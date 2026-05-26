@@ -32,7 +32,10 @@ from ..split_engine import (
 )
 from ..project_map import normalize_address_core
 from .grid import GridRow
-from .grid_columns import ViewMode
+from .grid_columns import (
+    MATRIX_TOTAL_FLOW_KEY, MATRIX_TOTAL_SPLIT_KEY, ViewMode,
+    matrix_project_column_key,
+)
 
 
 # Status -> short text for the download_info cell.
@@ -63,6 +66,7 @@ def build_rows(
     metric_mode: str = "unit_price",
     project_resolver=None,
     vendor_resolver=None,
+    cost_summary_token_overrides: Optional[Dict[str, str]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
@@ -90,7 +94,8 @@ def build_rows(
 
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(flat, budgets, contracts_by_row, analysis_overrides,
-                                        external_costs, project_resolver)
+                                        external_costs, project_resolver,
+                                        token_overrides=cost_summary_token_overrides)
     elif view_mode == ViewMode.COST_CODE:
         rows = _build_cost_code_view(flat, cost_codes, budgets, contracts_by_row, download_status,
                                      user_modified_cells, adjustment_logs, analysis_overrides,
@@ -420,12 +425,16 @@ def _split_amount_tokens(text: str) -> List[float]:
 
 
 def _display_split_amount(rec: Record, sr: SplitRow) -> Tuple[str, float]:
-    """一级行优先展示流程拆分 Amount 原文，比较时仍用其数值合计。"""
+    """统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。
+
+    返回 (展示文本, 用于比对的合计数值)。比对数值仍取一级行的原始
+    ``flow_split_amount`` 合计，以便校验“一级行流程拆分金额合计与流程金额”是否一致。
+    """
     if sr.level == 1:
         raw = (rec.get("flow_split_amount") or "").strip()
         vals = _split_amount_tokens(raw)
         if vals:
-            return " | ".join(_fmt_amount(v) for v in vals), round(sum(vals), 2)
+            return _fmt_amount(sr.split_amount), round(sum(vals), 2)
     return _fmt_amount(sr.split_amount), float(sr.split_amount or 0.0)
 
 
@@ -891,8 +900,19 @@ def _build_cost_summary_view(
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     external_costs: Optional[Dict[str, dict]] = None,
     project_resolver=None,
+    token_overrides: Optional[Dict[str, str]] = None,
 ) -> List[GridRow]:
+    """Build cost-summary rows.
+
+    ``token_overrides`` 把 sw_project_addr 拆分后的 token (casefold) 重路由到
+    指定 project_key (bucket id); 值为空字符串表示"从所有 bucket 中排除该
+    token"。
+    """
     analysis_overrides = analysis_overrides or {}
+    token_overrides = {
+        str(k or "").strip().casefold(): str(v or "")
+        for k, v in (token_overrides or {}).items()
+    }
     buckets: Dict[str, dict] = {}
     index = getattr(project_resolver, "index", None)
     if index is not None:
@@ -915,8 +935,23 @@ def _build_cost_summary_view(
         source_tokens = split_multi_token(raw_project) or ([raw_project] if raw_project else ["(未填写项目)"])
         token_share = 1.0 / max(1, len(source_tokens))
         for source_token in source_tokens:
+            token_key = source_token.strip().casefold()
+            override_target = token_overrides.get(token_key) if token_overrides else None
+            if override_target == "":
+                # 用户显式排除此 token, 不归入任何 bucket
+                continue
             resolution = project_resolver.resolve_token(source_token) if project_resolver is not None else None
-            if resolution is not None and getattr(resolution, "project_id", ""):
+            if override_target:
+                # 用户强制重路由到指定 bucket; 使用其 project_id 作为 key
+                project_id = override_target
+                # 名称仍用 resolver 推断, 找不到就用 override key 兜底
+                if resolution is not None and getattr(resolution, "project_name", ""):
+                    project_name = resolution.project_name
+                else:
+                    project_name = override_target if not override_target.startswith("raw:") else override_target[4:]
+                match_state = "user_override"
+                match_method = "用户手动映射"
+            elif resolution is not None and getattr(resolution, "project_id", ""):
                 project_id = resolution.project_id
                 project_name = resolution.project_name
                 match_state = resolution.state
@@ -934,6 +969,7 @@ def _build_cost_summary_view(
                 "project_name": project_name,
                 "raw_tokens": set(),
                 "mapped_tokens": set(),
+                "record_ids": set(),
                 "states": set(),
                 "methods": set(),
                 "incurred": 0.0,
@@ -942,6 +978,7 @@ def _build_cost_summary_view(
                 "seen_contracts": set(),
             })
             bucket.setdefault("mapped_tokens", set()).add(source_token)
+            bucket.setdefault("record_ids", set()).add(rec.record_id)
             bucket["raw_tokens"].add(source_token)
             bucket["states"].add(match_state)
             if match_method:
@@ -1029,6 +1066,7 @@ def _build_cost_summary_view(
             "match_state": status,
             "raw_tokens": sorted(bucket["raw_tokens"]),
             "filter_names": mapped_tokens,
+            "record_ids": sorted(bucket.get("record_ids") or []),
         })
         if status != "已确认":
             row.tooltips["summary_mapping_status"] = (
@@ -1135,6 +1173,8 @@ def _build_supplier_view(
         header.cells["supplier_name"] = supplier
         mapped_names = sorted(cluster.get("mapped_names") or cluster["variants"], key=str.casefold)
         header.cells["supplier_mapped_names"] = " | ".join(mapped_names)
+        project_summary = _supplier_project_summary(bucket)
+        header.cells.update(project_summary)
         variants = sorted(v for v in cluster["variants"] if v and v != supplier)
         if variants:
             state_note = ""
@@ -1154,7 +1194,10 @@ def _build_supplier_view(
         header.cells["split_amount"] = _fmt_amount(split_total)
         statuses = sorted({rec.status_text for rec, _ in bucket if rec.status_text})
         header.cells["flow_status"] = " / ".join(statuses[:4])
-        header.cell_bold.update({"vendor_id", "supplier_name", "supplier_flow_count", "flow_amount", "split_amount"})
+        header.cell_bold.update({
+            "vendor_id", "supplier_name", "supplier_flow_count", "flow_amount", "split_amount",
+            "supplier_projects", "supplier_project_amounts", "supplier_project_split_amounts",
+        })
         out.append(header)
         for rec, sr in bucket:
             grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
@@ -1163,8 +1206,42 @@ def _build_supplier_view(
             grow.cells["vendor_id"] = cluster.get("vendor_id", "")
             grow.cells["supplier_name"] = supplier
             grow.cells["supplier_mapped_names"] = " | ".join(mapped_names)
+            grow.cells["supplier_projects"] = _supplier_project_name(rec, sr)
+            grow.cells["supplier_project_flow_counts"] = "1"
+            grow.cells["supplier_project_amounts"] = _fmt_amount(rec.get("amount"))
+            grow.cells["supplier_project_split_amounts"] = _fmt_amount(sr.split_amount)
             out.append(grow)
     return out
+
+
+def _supplier_project_name(rec: Record, sr: SplitRow) -> str:
+    name = str(getattr(sr, "project_name", "") or "").strip()
+    if name:
+        return name
+    return str(rec.get("sw_project_addr") or rec.get("desc_project_addr") or "(未填写项目)").strip()
+
+
+def _supplier_project_summary(bucket: Sequence[Tuple[Record, SplitRow]]) -> Dict[str, str]:
+    by_project: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
+    for rec, sr in bucket:
+        by_project[_supplier_project_name(rec, sr)].append((rec, sr))
+    names = sorted(by_project.keys(), key=str.casefold)
+    flow_counts: List[str] = []
+    flow_amounts: List[str] = []
+    split_amounts: List[str] = []
+    for name in names:
+        rows = by_project[name]
+        flow_ids = {rec.record_id for rec, _ in rows}
+        unique_records = {rec.record_id: rec for rec, _ in rows}
+        flow_counts.append(str(len(flow_ids)))
+        flow_amounts.append(_fmt_amount(sum(_to_float(rec.get("amount")) for rec in unique_records.values())))
+        split_amounts.append(_fmt_amount(_sum_leaf_split_amount(rows)))
+    return {
+        "supplier_projects": " | ".join(names),
+        "supplier_project_flow_counts": " | ".join(flow_counts),
+        "supplier_project_amounts": " | ".join(flow_amounts),
+        "supplier_project_split_amounts": " | ".join(split_amounts),
+    }
 
 
 _SUPPLIER_STOP_WORDS = {
@@ -1509,4 +1586,558 @@ def _build_metrics_view(
             header.tooltips["dynamic_unit_metric"] = dynamic_unit.reason
         header.cell_bold.update({"metric_cc_code", "metric_budget_amount", "metric_dynamic_cost"})
         out.append(header)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 多项目矩阵视图 (Matrix mode)
+# ---------------------------------------------------------------------------
+#
+# 当用户在 ProjectFilterWidget 选了 >=2 个项目并切到 SUPPLIER / METRICS /
+# CONTRACT / COST_CODE 视角时,grid_columns.build_matrix_columns() 会生成
+# 「锚定列 + 每个项目一组关键金额列 + 合计列」的运行时列,本模块的
+# build_matrix_rows() 负责把同一行(供应商/指标/合约/科目)在不同项目下的
+# 数据填到对应的 matrix__<idx>__<leaf_key> 单元里。
+
+def _project_match_keys(rec: Record, sr: SplitRow) -> Set[str]:
+    """返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。"""
+    raw_project = (
+        sr.project_name
+        or rec.get("sw_project_addr")
+        or rec.get("desc_project_addr")
+        or ""
+    ).strip()
+    tokens = split_multi_token(raw_project) or ([raw_project] if raw_project else [])
+    keys: Set[str] = set()
+    for tok in tokens:
+        cleaned = (tok or "").strip()
+        if cleaned:
+            keys.add(cleaned.casefold())
+    return keys
+
+
+def build_matrix_rows(
+    records: Sequence[Record],
+    split_engine: SplitEngine,
+    cost_codes: CostCodeIndex,
+    *,
+    view_mode: ViewMode,
+    project_names: Sequence[str],
+    contracts_by_row: Optional[Dict[str, dict]] = None,
+    budgets: Optional[Dict[Tuple[str, str], dict]] = None,
+    analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
+    external_costs: Optional[Dict[str, dict]] = None,
+    hide_split_row_ids: Optional[Set[str]] = None,
+    vendor_resolver=None,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> List[GridRow]:
+    """构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。
+
+    与 build_rows() 的核心差异:
+    - 不再生成 group header / split children 嵌套结构,每个主实体只占一行。
+    - 用 matrix__<idx>__<leaf_key> 写每个项目的数值,合计写到
+      MATRIX_TOTAL_FLOW_KEY / MATRIX_TOTAL_SPLIT_KEY。
+    """
+    contracts_by_row = contracts_by_row or {}
+    budgets = budgets or {}
+    analysis_overrides = analysis_overrides or {}
+    external_costs = external_costs or {}
+    hide_split_row_ids = hide_split_row_ids or set()
+
+    flat: List[Tuple[Record, SplitRow]] = []
+    by_record = split_engine.rows_by_record
+    for rec in records:
+        rows = by_record.get(rec.record_id) or split_engine.auto_split(rec)
+        for sr in rows:
+            if sr.row_id in hide_split_row_ids:
+                continue
+            flat.append((rec, sr))
+
+    project_order = [str(n or "").strip() for n in project_names if str(n or "").strip()]
+    if not project_order:
+        return []
+
+    if view_mode == ViewMode.SUPPLIER:
+        return _build_supplier_matrix(
+            flat, project_order, contracts_by_row, vendor_resolver,
+            project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+    if view_mode == ViewMode.METRICS:
+        return _build_metrics_matrix(
+            flat, project_order, cost_codes, budgets, contracts_by_row,
+            analysis_overrides, external_costs,
+            project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+    if view_mode == ViewMode.CONTRACT:
+        return _build_contract_matrix(
+            flat, project_order, contracts_by_row,
+            project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+    if view_mode == ViewMode.COST_CODE:
+        return _build_cost_code_matrix(
+            flat, project_order, cost_codes, budgets, contracts_by_row,
+            analysis_overrides, external_costs,
+            project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+    return []
+
+
+def _matrix_assign_to_projects(
+    flat: Sequence[Tuple[Record, SplitRow]],
+    project_order: Sequence[str],
+    *,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> Dict[str, List[Tuple[Record, SplitRow]]]:
+    """按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。
+
+    优先级:
+    1. ``project_groups`` 非空时, 每个列对应一个用户在 ProjectFilter 里点
+       「添加筛选项目」固化的 FilterGroup; 列名 = group.label, 列下的数据 =
+       record/split 的项目 token 命中该 group.members 集合的所有行。
+       project_order 必须与 project_groups 的 label 顺序一致。
+    2. 否则按 ``project_resolver`` 的 canonical key 分桶 (旧逻辑兼容)。
+    """
+    # ---- 模式 1: chip group ----
+    if project_groups:
+        # 把 group members 全部 casefold 以便和 _project_match_keys 的输出比较
+        members_by_label: Dict[str, Set[str]] = {}
+        for label, members in project_groups:
+            members_by_label[label] = {str(m or "").strip().casefold() for m in members}
+        buckets: Dict[str, List[Tuple[Record, SplitRow]]] = {
+            label: [] for label, _ in project_groups
+        }
+        for rec, sr in flat:
+            matches = _project_match_keys(rec, sr)
+            if not matches:
+                continue
+            for label, member_keys in members_by_label.items():
+                if matches & member_keys:
+                    buckets[label].append((rec, sr))
+        return buckets
+
+    # ---- 模式 2: canonical resolver ----
+    def _canonical(token: str) -> str:
+        token = (token or "").strip()
+        if not token:
+            return ""
+        if project_resolver is not None:
+            try:
+                res = project_resolver.resolve_token(token)
+                if res and getattr(res, "project_id", ""):
+                    return res.project_id.upper()
+                if res and getattr(res, "project_name", ""):
+                    return res.project_name.casefold()
+            except Exception:
+                pass
+        return token.casefold()
+
+    column_by_canonical: Dict[str, str] = {}
+    buckets = {}
+    for name in project_order:
+        canon = _canonical(name) or name.casefold()
+        column_by_canonical.setdefault(canon, name)
+        buckets.setdefault(name, [])
+    for rec, sr in flat:
+        matches = _project_match_keys(rec, sr)
+        if not matches:
+            continue
+        seen_columns: Set[str] = set()
+        for cf in matches:
+            canon = _canonical(cf) or cf
+            target = column_by_canonical.get(canon)
+            if target is not None and target not in seen_columns:
+                buckets[target].append((rec, sr))
+                seen_columns.add(target)
+    return buckets
+
+
+def _matrix_cell_amount(value: float) -> str:
+    return _fmt_amount(value) if value else ""
+
+
+def _build_supplier_matrix(
+    flat: Sequence[Tuple[Record, SplitRow]],
+    project_order: Sequence[str],
+    contracts_by_row: Dict[str, dict],
+    vendor_resolver=None,
+    *,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> List[GridRow]:
+    # 先按供应商聚类(沿用 _build_supplier_view 同款逻辑的精简版)。
+    clusters_by_key: Dict[str, dict] = {}
+    clusters: List[dict] = []
+    vendor_index = getattr(vendor_resolver, "index", None)
+    if vendor_index is not None:
+        for vendor in vendor_index.all:
+            key = vendor.vendor_id or f"vendor:{vendor.name.casefold()}"
+            cluster = {
+                "vendor_id": vendor.vendor_id,
+                "supplier": vendor.name,
+                "profiles": [_supplier_profile(vendor.name)],
+                "items": [],
+                "variants": set(),
+            }
+            clusters_by_key[key] = cluster
+            clusters.append(cluster)
+    for rec, sr in flat:
+        raw_supplier = (rec.get("payee") or "").strip() or "(未填写收款单位)"
+        resolution = vendor_resolver.resolve(raw_supplier) if vendor_resolver is not None else None
+        target = None
+        if resolution is not None and getattr(resolution, "vendor_id", ""):
+            key = resolution.vendor_id
+            cluster = clusters_by_key.get(key)
+            if cluster is None:
+                cluster = {
+                    "vendor_id": resolution.vendor_id,
+                    "supplier": resolution.vendor_name,
+                    "profiles": [_supplier_profile(resolution.vendor_name)],
+                    "items": [],
+                    "variants": set(),
+                }
+                clusters_by_key[key] = cluster
+                clusters.append(cluster)
+            target = cluster
+        else:
+            profile = _supplier_profile(raw_supplier)
+            for cluster in clusters:
+                if cluster.get("vendor_id"):
+                    continue
+                if any(_supplier_profiles_match(profile, existing) for existing in cluster["profiles"]):
+                    target = cluster
+                    break
+        if target is None:
+            target = {
+                "vendor_id": "",
+                "supplier": raw_supplier,
+                "profiles": [_supplier_profile(raw_supplier)],
+                "items": [],
+                "variants": set(),
+            }
+            clusters.append(target)
+        target["items"].append((rec, sr))
+        target["variants"].add(raw_supplier)
+        target["profiles"].append(_supplier_profile(raw_supplier))
+    out: List[GridRow] = []
+    for idx, cluster in enumerate(sorted(
+        clusters,
+        key=lambda c: (str(c.get("supplier") or "").casefold(), str(c.get("vendor_id") or "")),
+    ), start=1):
+        items = cluster.get("items") or []
+        if not items:
+            continue
+        bucket_by_proj = _matrix_assign_to_projects(
+            items, project_order, project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+        if not any(bucket_by_proj.values()):
+            continue
+        supplier = cluster.get("supplier") or "(未识别)"
+        supplier_key = cluster.get("vendor_id") or f"supplier-{idx}"
+        row = GridRow(
+            row_id=f"matrix-supplier-{supplier_key}-{idx}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF",
+        )
+        row.cells["vendor_id"] = cluster.get("vendor_id", "")
+        row.cells["supplier_name"] = supplier
+        row.cell_bold.update({"vendor_id", "supplier_name"})
+        total_flow = 0.0
+        total_split = 0.0
+        for pidx, name in enumerate(project_order):
+            sub_bucket = bucket_by_proj.get(name, [])
+            flow_amt = _sum_unique_flow_amount(sub_bucket)
+            split_amt = _sum_leaf_split_amount(sub_bucket)
+            row.cells[matrix_project_column_key(pidx, "flow_amount")] = _matrix_cell_amount(flow_amt)
+            row.cells[matrix_project_column_key(pidx, "split_amount")] = _matrix_cell_amount(split_amt)
+            row.cells[matrix_project_column_key(pidx, "supplier_flow_count")] = (
+                str(len({r.record_id for r, _ in sub_bucket})) if sub_bucket else ""
+            )
+            statuses = sorted({r.status_text for r, _ in sub_bucket if r.status_text})
+            row.cells[matrix_project_column_key(pidx, "flow_status")] = " / ".join(statuses[:3])
+            flow_types = sorted({r.display_flow_type for r, _ in sub_bucket if r.display_flow_type})
+            row.cells[matrix_project_column_key(pidx, "flow_type")] = " / ".join(flow_types[:3])
+            payers = sorted({(r.get("payer") or "").strip() for r, _ in sub_bucket if r.get("payer")})
+            row.cells[matrix_project_column_key(pidx, "payer")] = " / ".join(payers[:2])
+            total_flow += flow_amt
+            total_split += split_amt
+        row.cells[MATRIX_TOTAL_FLOW_KEY] = _matrix_cell_amount(total_flow)
+        row.cells[MATRIX_TOTAL_SPLIT_KEY] = _matrix_cell_amount(total_split)
+        row.cell_bold.update({MATRIX_TOTAL_FLOW_KEY, MATRIX_TOTAL_SPLIT_KEY})
+        out.append(row)
+    return out
+
+
+def _build_contract_matrix(
+    flat: Sequence[Tuple[Record, SplitRow]],
+    project_order: Sequence[str],
+    contracts_by_row: Dict[str, dict],
+    *,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> List[GridRow]:
+    by_contract: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
+    for rec, sr in flat:
+        c = contracts_by_row.get(sr.row_id)
+        name = (c.get("name") if c and c.get("name") else _NO_CONTRACT_LABEL)
+        by_contract[str(name)].append((rec, sr))
+    out: List[GridRow] = []
+    contract_keys = sorted([k for k in by_contract if k != _NO_CONTRACT_LABEL]) + (
+        [_NO_CONTRACT_LABEL] if _NO_CONTRACT_LABEL in by_contract else []
+    )
+    for cname in contract_keys:
+        bucket = by_contract[cname]
+        bucket_by_proj = _matrix_assign_to_projects(
+            bucket, project_order, project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+        if not any(bucket_by_proj.values()):
+            continue
+        kinds = sorted({(contracts_by_row.get(sr.row_id) or {}).get("kind", "") for _, sr in bucket if contracts_by_row.get(sr.row_id)})
+        row = GridRow(
+            row_id=f"matrix-contract-{cname}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF" if cname != _NO_CONTRACT_LABEL else "#ECEFF1",
+        )
+        row.cells["contract_name"] = cname
+        row.cells["contract_kind"] = " / ".join(k for k in kinds if k)
+        row.cell_bold.update({"contract_name"})
+        total_flow = 0.0
+        total_split = 0.0
+        for pidx, name in enumerate(project_order):
+            sub_bucket = bucket_by_proj.get(name, [])
+            flow_amt = _sum_unique_flow_amount(sub_bucket)
+            split_amt = _sum_leaf_split_amount(sub_bucket)
+            row.cells[matrix_project_column_key(pidx, "flow_amount")] = _matrix_cell_amount(flow_amt)
+            row.cells[matrix_project_column_key(pidx, "split_amount")] = _matrix_cell_amount(split_amt)
+            # contract_amount / paid_total / remain_amount 取该项目下命中合同的金额聚合。
+            contract_amount = 0.0
+            planned_total = 0.0
+            paid_total = 0.0
+            seen_contracts: Set[str] = set()
+            for _, sr in sub_bucket:
+                c = contracts_by_row.get(sr.row_id)
+                if not c:
+                    continue
+                cid = str(c.get("contract_id") or "")
+                if not cid or cid in seen_contracts:
+                    continue
+                seen_contracts.add(cid)
+                contract_amount += _to_float(c.get("amount", 0.0))
+                planned_total += _to_float(c.get("planned_amount", 0.0))
+                paid_total += _to_float(c.get("paid", 0.0))
+            row.cells[matrix_project_column_key(pidx, "contract_amount")] = _matrix_cell_amount(contract_amount)
+            row.cells[matrix_project_column_key(pidx, "contract_planned")] = _matrix_cell_amount(planned_total)
+            row.cells[matrix_project_column_key(pidx, "paid_total")] = _matrix_cell_amount(paid_total)
+            remain = max(0.0, contract_amount - paid_total)
+            row.cells[matrix_project_column_key(pidx, "remain_amount")] = _matrix_cell_amount(remain)
+            if contract_amount:
+                row.cells[matrix_project_column_key(pidx, "paid_ratio")] = (
+                    f"{(paid_total / contract_amount) * 100:.2f}%"
+                )
+                row.cells[matrix_project_column_key(pidx, "remain_ratio")] = (
+                    f"{(remain / contract_amount) * 100:.2f}%"
+                )
+            total_flow += flow_amt
+            total_split += split_amt
+        row.cells[MATRIX_TOTAL_FLOW_KEY] = _matrix_cell_amount(total_flow)
+        row.cells[MATRIX_TOTAL_SPLIT_KEY] = _matrix_cell_amount(total_split)
+        row.cell_bold.update({MATRIX_TOTAL_FLOW_KEY, MATRIX_TOTAL_SPLIT_KEY})
+        out.append(row)
+    return out
+
+
+def _build_cost_code_matrix(
+    flat: Sequence[Tuple[Record, SplitRow]],
+    project_order: Sequence[str],
+    cost_codes: CostCodeIndex,
+    budgets: Dict[Tuple[str, str], dict],
+    contracts_by_row: Dict[str, dict],
+    analysis_overrides: Dict[str, Dict[str, str]],
+    external_costs: Dict[str, dict],
+    *,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> List[GridRow]:
+    grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
+    out: List[GridRow] = []
+    seen: Set[str] = set()
+    for code in iter_order:
+        if code in seen:
+            continue
+        seen.add(code)
+        bucket = grouped.get(code) or []
+        if not bucket and code == _NO_COST_CODE_LABEL:
+            continue
+        bucket_by_proj = _matrix_assign_to_projects(
+            bucket, project_order, project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+        if not any(bucket_by_proj.values()):
+            continue
+        ent = cost_codes.get(code)
+        row = GridRow(
+            row_id=f"matrix-cc-{code}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF",
+        )
+        row.cells["cc_code"] = code
+        row.cells["cc_desc"] = ent.description if ent else ""
+        row.cells["cc_desc_zh"] = ent.desc_zh if ent else ""
+        row.cell_bold.update({"cc_code"})
+        total_flow = 0.0
+        total_split = 0.0
+        rollup_keys = _rollup_cost_code_keys(code, cost_codes)
+        # group 模式下: label -> 该 group 的预算/数量查询 keys (members + "*")
+        group_budget_keys: Dict[str, List[str]] = {}
+        if project_groups:
+            for label, members in project_groups:
+                keys = list(members) + ["*"]
+                group_budget_keys[label] = keys
+        for pidx, name in enumerate(project_order):
+            sub_bucket = bucket_by_proj.get(name, [])
+            # 取该项目下汇总到当前 code 及其子节点的所有 flat 行(展开 rollup)。
+            sub_bucket_rollup: List[Tuple[Record, SplitRow]] = list(sub_bucket)
+            for rk in rollup_keys:
+                if rk == code:
+                    continue
+                rk_bucket = grouped.get(rk) or []
+                rk_by_proj = _matrix_assign_to_projects(
+                    rk_bucket, project_order, project_resolver=project_resolver,
+                    project_groups=project_groups,
+                )
+                sub_bucket_rollup.extend(rk_by_proj.get(name, []))
+            flow_amt = _sum_unique_flow_amount(sub_bucket_rollup)
+            split_amt = _sum_leaf_split_amount(sub_bucket_rollup)
+            row.cells[matrix_project_column_key(pidx, "flow_amount")] = _matrix_cell_amount(flow_amt)
+            row.cells[matrix_project_column_key(pidx, "split_amount")] = _matrix_cell_amount(split_amt)
+            # 该项目下当前 code 的预算 / 已发生 / 待发生。
+            # group 模式下 keys = group 所有 members + "*"; 否则 keys = [name, "*"]
+            budget_keys = group_budget_keys.get(name) if project_groups else [name, "*"]
+            project_budgets = [
+                budgets.get((proj_key, code), {})
+                for proj_key in budget_keys
+                if budgets.get((proj_key, code))
+            ]
+            budget_amount = sum(_to_float(b.get("budget")) for b in project_budgets)
+            incurred = _incurred_dynamic_for_code(sub_bucket_rollup, contracts_by_row, rollup_keys)
+            override_key = f"matrix-cc-{code}"
+            unincurred_override = (analysis_overrides.get(override_key) or {}).get("subject_unincurred_dynamic_cost")
+            unincurred = (
+                _to_float(unincurred_override)
+                if unincurred_override is not None
+                else max(0.0, budget_amount - incurred) if budget_amount else 0.0
+            )
+            dynamic_total = incurred + unincurred
+            row.cells[matrix_project_column_key(pidx, "bg_amount")] = _matrix_cell_amount(budget_amount)
+            row.cells[matrix_project_column_key(pidx, "subject_incurred_dynamic_cost")] = _matrix_cell_amount(incurred)
+            row.cells[matrix_project_column_key(pidx, "subject_unincurred_dynamic_cost")] = _matrix_cell_amount(unincurred)
+            row.cells[matrix_project_column_key(pidx, "subject_dynamic_cost")] = _matrix_cell_amount(dynamic_total)
+            total_flow += flow_amt
+            total_split += split_amt
+        row.cells[MATRIX_TOTAL_FLOW_KEY] = _matrix_cell_amount(total_flow)
+        row.cells[MATRIX_TOTAL_SPLIT_KEY] = _matrix_cell_amount(total_split)
+        row.cell_bold.update({MATRIX_TOTAL_FLOW_KEY, MATRIX_TOTAL_SPLIT_KEY})
+        out.append(row)
+    return out
+
+
+def _build_metrics_matrix(
+    flat: Sequence[Tuple[Record, SplitRow]],
+    project_order: Sequence[str],
+    cost_codes: CostCodeIndex,
+    budgets: Dict[Tuple[str, str], dict],
+    contracts_by_row: Dict[str, dict],
+    analysis_overrides: Dict[str, Dict[str, str]],
+    external_costs: Dict[str, dict],
+    *,
+    project_resolver=None,
+    project_groups: Optional[Sequence[Tuple[str, Set[str]]]] = None,
+) -> List[GridRow]:
+    grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
+    out: List[GridRow] = []
+    base_order = [e.code for e in cost_codes.ordered] or iter_order
+    extras = [code for code in iter_order if code not in set(base_order)]
+    # group 模式下: label -> 该 group 的预算/数量查询 keys (members + "*")
+    group_budget_keys_m: Dict[str, List[str]] = {}
+    if project_groups:
+        for label, members in project_groups:
+            group_budget_keys_m[label] = list(members) + ["*"]
+    for code in base_order + extras:
+        bucket = grouped.get(code) or []
+        bucket_by_proj = _matrix_assign_to_projects(
+            bucket, project_order, project_resolver=project_resolver,
+            project_groups=project_groups,
+        )
+        if not any(bucket_by_proj.values()):
+            continue
+        ent = cost_codes.get(code)
+        row = GridRow(
+            row_id=f"matrix-metric-{code}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF",
+        )
+        row.cells["metric_cc_code"] = code
+        row.cells["metric_cc_desc"] = ent.description if ent else ""
+        row.cells["metric_cc_desc_zh"] = ent.desc_zh if ent else ""
+        row.cell_bold.update({"metric_cc_code"})
+        rollup_keys = _rollup_cost_code_keys(code, cost_codes)
+        total_flow = 0.0
+        total_split = 0.0
+        for pidx, name in enumerate(project_order):
+            sub_bucket = bucket_by_proj.get(name, [])
+            flow_amt = _sum_unique_flow_amount(sub_bucket)
+            split_amt = _sum_leaf_split_amount(sub_bucket)
+            row.cells[matrix_project_column_key(pidx, "flow_amount")] = _matrix_cell_amount(flow_amt)
+            row.cells[matrix_project_column_key(pidx, "split_amount")] = _matrix_cell_amount(split_amt)
+            # 取该项目下当前 code 的预算 / 动态成本 / 单价指标 / 单方指标。
+            budget_keys = group_budget_keys_m.get(name) if project_groups else [name, "*"]
+            project_budgets = [
+                budgets.get((proj_key, code), {})
+                for proj_key in budget_keys
+                if budgets.get((proj_key, code))
+            ]
+            budget_amount = sum(_to_float(b.get("budget")) for b in project_budgets)
+            qty = sum(_to_float(b.get("quantity")) for b in project_budgets)
+            dynamic_total = _incurred_dynamic_for_code(sub_bucket, contracts_by_row, rollup_keys)
+            row.cells[matrix_project_column_key(pidx, "metric_budget_amount")] = _matrix_cell_amount(budget_amount)
+            row.cells[matrix_project_column_key(pidx, "metric_dynamic_cost")] = _matrix_cell_amount(dynamic_total)
+            budget_unit = compute_unit_price_metric(budget_amount, qty)
+            dynamic_unit = compute_unit_price_metric(dynamic_total, qty)
+            row.cells[matrix_project_column_key(pidx, "budget_unit_metric")] = (
+                _fmt_amount(budget_unit.value) if budget_unit.value is not None else ""
+            )
+            row.cells[matrix_project_column_key(pidx, "dynamic_unit_metric")] = (
+                _fmt_amount(dynamic_unit.value) if dynamic_unit.value is not None else ""
+            )
+            area_text = (analysis_overrides.get(f"metric-{code}") or {}).get("metric_area", "")
+            area = _to_float(area_text)
+            budget_area = compute_area_metric(budget_amount, area)
+            dynamic_area = compute_area_metric(dynamic_total, area)
+            row.cells[matrix_project_column_key(pidx, "budget_area_metric")] = (
+                _fmt_amount(budget_area.value) if budget_area.value is not None else ""
+            )
+            row.cells[matrix_project_column_key(pidx, "dynamic_area_metric")] = (
+                _fmt_amount(dynamic_area.value) if dynamic_area.value is not None else ""
+            )
+            total_flow += flow_amt
+            total_split += split_amt
+        row.cells[MATRIX_TOTAL_FLOW_KEY] = _matrix_cell_amount(total_flow)
+        row.cells[MATRIX_TOTAL_SPLIT_KEY] = _matrix_cell_amount(total_split)
+        row.cell_bold.update({MATRIX_TOTAL_FLOW_KEY, MATRIX_TOTAL_SPLIT_KEY})
+        out.append(row)
     return out

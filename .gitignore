@@ -28,3 +28,11 @@ Thumbs.db
 *.log
 *.tmp
 *.bak
+
+# 临时文件和缓存
+state/
+*.zip
+*.db
+~
+*.tmp
+*.bak

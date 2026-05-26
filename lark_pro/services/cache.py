@@ -16,8 +16,10 @@ prompt the user.
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -55,7 +57,20 @@ class AutoCacheService(QObject):
         self.db = db
         self.cache_dir = os.path.join(script_dir, STATE_DIRNAME, CACHE_DIRNAME)
         self.lock_path = os.path.join(script_dir, STATE_DIRNAME, LOCKFILE)
-        self.prefs_path = os.path.join(script_dir, STATE_DIRNAME, PREFS_FILENAME)
+        # 按当前 OS 用户名隔离 user_prefs：多人共用同一份脚本目录（例如 Google Drive
+        # 同步文件夹）时也能保持筛选/列偏好独立。
+        user = getpass.getuser() or "default"
+        safe_user = re.sub(r"[^A-Za-z0-9_.-]+", "_", user) or "default"
+        self.prefs_user = safe_user
+        user_prefs_name = f"user_prefs_{safe_user}.json"
+        self.prefs_path = os.path.join(script_dir, STATE_DIRNAME, user_prefs_name)
+        # 首次启动若仅存在历史共享文件，则迁移给当前用户作为初始值。
+        legacy_prefs = os.path.join(script_dir, STATE_DIRNAME, PREFS_FILENAME)
+        if not os.path.isfile(self.prefs_path) and os.path.isfile(legacy_prefs):
+            try:
+                shutil.copyfile(legacy_prefs, self.prefs_path)
+            except OSError:
+                pass
         os.makedirs(self.cache_dir, exist_ok=True)
         self._lock = threading.RLock()
         self._timer = QTimer(self)
@@ -212,3 +227,35 @@ class AutoCacheService(QObject):
         if not snaps:
             return None
         return snaps[-1]
+
+    # ---- public helpers used by UI -----------------------------------------
+    def list_snapshots(self) -> List[CacheSnapshot]:
+        """Return all cached snapshots sorted oldest -> newest."""
+        return self._list_snapshots()
+
+    def cache_dir_path(self) -> str:
+        return self.cache_dir
+
+    def export_snapshot(self, src_path: str, dest_path: str) -> None:
+        """Copy a snapshot zip to ``dest_path``. Raises on failure."""
+        shutil.copyfile(src_path, dest_path)
+
+    def snapshot_now(self) -> Optional[str]:
+        """Synchronously create a snapshot and return its path."""
+        return self.snapshot()
+
+    def protected_cells_dump(self) -> List[dict]:
+        """Return user-protected ``cell_state`` rows (``is_user_modified=1``)
+        as plain dicts for read-only inspection."""
+        try:
+            return [
+                dict(r)
+                for r in self.db.fetchall(
+                    "SELECT record_id, column, value, source, updated_at "
+                    "FROM cell_state WHERE is_user_modified=1 "
+                    "ORDER BY record_id, column"
+                )
+            ]
+        except Exception as e:  # noqa: BLE001
+            print(f"protected_cells_dump warning: {e}")
+            return []

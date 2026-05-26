@@ -20,7 +20,6 @@ keeps the widget code light enough to embed in the existing MainWindow.
 
 from __future__ import annotations
 
-import webbrowser
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -42,6 +41,19 @@ from .grid_columns import (
     COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn, GridGroup,
     ViewMode, visible_columns, visible_groups,
 )
+
+
+# 运行时矩阵组覆盖:GroupedHeader / GridModel 在画 group band 时优先看这个
+# 字典,再回退到 GROUP_BY_ID。Grid.set_matrix_columns() 会写入这里;
+# Grid.clear_matrix_columns() 清空回静态结构。
+_GROUP_OVERRIDES: Dict[str, GridGroup] = {}
+
+
+def _resolve_group(group_id: str) -> Optional[GridGroup]:
+    grp = _GROUP_OVERRIDES.get(group_id)
+    if grp is not None:
+        return grp
+    return GROUP_BY_ID.get(group_id)
 
 
 # ---------------------------------------------------------------------------
@@ -84,10 +96,18 @@ class GroupedHeader(QHeaderView):
     stays in lock-step with view mode changes.
     """
 
+    # 用户点击 group band 上的 +/- 图标时发出，由上层在 _collapsed_groups
+    # 中切换该 group_id 的折叠/展开状态，再回写给所有 GroupedHeader。
+    groupToggleRequested = pyqtSignal(str)
+
+    # +/- 图标边长（含内边距）。
+    GROUP_ICON_SIZE = 14
+
     def __init__(self, columns: Sequence[GridColumn], orientation=Qt.Orientation.Horizontal, parent=None):
         super().__init__(orientation, parent)
         self._columns: List[GridColumn] = list(columns)
         self._marked_keys: Set[str] = set()
+        self._collapsed_groups: Set[str] = set()
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -105,6 +125,10 @@ class GroupedHeader(QHeaderView):
         self._marked_keys = set(keys or ())
         self.viewport().update()
 
+    def set_collapsed_groups(self, group_ids: Set[str]) -> None:
+        self._collapsed_groups = set(group_ids or ())
+        self.viewport().update()
+
     def sizeHint(self) -> QSize:
         s = super().sizeHint()
         # 2 rows total + a tiny pad so descenders aren't clipped.
@@ -116,14 +140,14 @@ class GroupedHeader(QHeaderView):
             super().paintSection(painter, rect, logical_index)
             return
         col = self._columns[logical_index]
-        group = GROUP_BY_ID.get(col.group_id)
+        group = _resolve_group(col.group_id)
         # 项目 6 — 在新的扁平 group 结构中，top == sub == 该列所属 group。
         # 旧 parent_group 嵌套已废除；两行都画同一组的浅色背景，
         # 第二行留空以保持信息层次。
         top = group
         sub = group
         if group and group.parent_group:
-            top = GROUP_BY_ID.get(group.parent_group) or group
+            top = _resolve_group(group.parent_group) or group
 
         row_h = rect.height() // 2
         leaf_rect = QRect(rect.x(), rect.y() + row_h, rect.width(), rect.height() - row_h)
@@ -142,13 +166,16 @@ class GroupedHeader(QHeaderView):
         sub_bg = QColor(sub.bg) if sub and getattr(sub, "bg", "") else top_bg
         sub_fg = QColor(sub.fg) if sub and getattr(sub, "fg", "") else top_fg
 
-        # 顶层 group 行 — 在所属 group 的最左列绘制 label。
+        # 顶层 group 行 — 在所属 group 的最左列绘制 label，并按需绘制 +/- 折叠图标。
         if top and self._is_left_edge_of_group(logical_index, top.group_id):
             run_rect = self._merged_rect_for_group(logical_index, top.group_id, top_rect)
             painter.fillRect(run_rect, top_bg)
             painter.setPen(top_fg)
             painter.setFont(_bold_font(painter.font(), 10))
-            self._draw_label(painter, run_rect.adjusted(4, 0, -4, 0), top.label)
+            icon_rect = self._group_icon_rect(run_rect)
+            label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
+            self._draw_label(painter, label_rect, top.label)
+            self._draw_group_toggle_icon(painter, icon_rect, top.group_id in self._collapsed_groups, top_fg)
         else:
             painter.fillRect(top_rect, top_bg)
 
@@ -186,6 +213,51 @@ class GroupedHeader(QHeaderView):
         elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), elided)
 
+    # ---- group collapse/expand icon ---------------------------------------
+    def _group_icon_rect(self, run_rect: QRect) -> QRect:
+        """返回 group band 内 +/- 图标所占矩形（紧贴左侧）。"""
+        size = self.GROUP_ICON_SIZE
+        x = run_rect.x() + 4
+        y = run_rect.y() + (run_rect.height() - size) // 2
+        return QRect(x, y, size, size)
+
+    def _draw_group_toggle_icon(self, painter: QPainter, rect: QRect, collapsed: bool, fg: QColor) -> None:
+        painter.save()
+        pen = QPen(fg, 1.5)
+        painter.setPen(pen)
+        painter.setBrush(QBrush(QColor("#FFFFFF")))
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
+        cx = rect.center().x()
+        cy = rect.center().y()
+        pad = 3
+        painter.drawLine(rect.x() + pad, cy, rect.right() - pad, cy)
+        if collapsed:
+            painter.drawLine(cx, rect.y() + pad, cx, rect.bottom() - pad)
+        painter.restore()
+
+    def mousePressEvent(self, event):  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.pos()
+            section = self.logicalIndexAt(pos)
+            if 0 <= section < len(self._columns):
+                col = self._columns[section]
+                group = _resolve_group(col.group_id)
+                top = group
+                if group and group.parent_group:
+                    top = _resolve_group(group.parent_group) or group
+                if top is not None and pos.y() < self.height() // 2:
+                    section_x = self.sectionViewportPosition(section)
+                    section_w = self.sectionSize(section)
+                    section_rect = QRect(section_x, 0, section_w, self.height())
+                    top_rect = QRect(section_rect.x(), 0, section_rect.width(), self.height() // 2)
+                    if self._is_left_edge_of_group(section, top.group_id):
+                        run_rect = self._merged_rect_for_group(section, top.group_id, top_rect)
+                        icon_rect = self._group_icon_rect(run_rect)
+                        if icon_rect.contains(pos):
+                            self.groupToggleRequested.emit(top.group_id)
+                            return
+        super().mousePressEvent(event)
+
     # ---- tooltip support --------------------------------------------------
     def viewportEvent(self, event):  # type: ignore[override]
         if event.type() == QEvent.Type.ToolTip:
@@ -193,10 +265,10 @@ class GroupedHeader(QHeaderView):
             section = self.logicalIndexAt(pos)
             if 0 <= section < len(self._columns):
                 col = self._columns[section]
-                group = GROUP_BY_ID.get(col.group_id)
+                group = _resolve_group(col.group_id)
                 top = group
                 if group and group.parent_group:
-                    top = GROUP_BY_ID.get(group.parent_group) or group
+                    top = _resolve_group(group.parent_group) or group
                 parts = []
                 if top:
                     parts.append(top.label)
@@ -227,7 +299,7 @@ class GroupedHeader(QHeaderView):
 
     def _top_group_id(self, logical_index: int) -> str:
         c = self._columns[logical_index]
-        g = GROUP_BY_ID.get(c.group_id)
+        g = _resolve_group(c.group_id)
         if g and g.parent_group:
             return g.parent_group
         return c.group_id
@@ -252,7 +324,7 @@ class GroupedHeader(QHeaderView):
         c = self._columns[logical_index]
         if c.group_id == group_id:
             return True
-        g = GROUP_BY_ID.get(c.group_id)
+        g = _resolve_group(c.group_id)
         if g and g.parent_group == group_id:
             return True
         return False
@@ -283,6 +355,8 @@ class GridModel(QAbstractTableModel):
         self._mode: ViewMode = ViewMode.CONTRACT
         self._hidden_keys: Set[str] = set()
         self._retry_rows: Set[str] = set()  # yellow highlight (item 16)
+        # 多项目矩阵模式开关:为真时 columns() 来自外部注入而非 visible_columns()。
+        self._matrix_mode: bool = False
 
     # ---- row + column updates --------------------------------------------
     def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
@@ -290,10 +364,25 @@ class GridModel(QAbstractTableModel):
         self._mode = mode
         self._hidden_keys = set(hidden_keys or ())
         self._cols = visible_columns(mode, self._hidden_keys)
+        self._matrix_mode = False
         self.endResetModel()
 
     def set_hidden(self, hidden_keys: Set[str]) -> None:
+        if self._matrix_mode:
+            # 矩阵模式下不允许通过 hidden_keys 控制列;调用方应改走
+            # set_runtime_columns() 重新生成。
+            return
         self.set_view_mode(self._mode, hidden_keys)
+
+    def set_runtime_columns(self, cols: Sequence[GridColumn]) -> None:
+        """注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。"""
+        self.beginResetModel()
+        self._cols = list(cols)
+        self._matrix_mode = True
+        self.endResetModel()
+
+    def matrix_mode(self) -> bool:
+        return self._matrix_mode
 
     def set_rows(self, rows: Sequence[GridRow]) -> None:
         self.beginResetModel()
@@ -540,6 +629,7 @@ class Grid(QTableView):
     rowDoubleClicked = pyqtSignal(str, str)             # row_id, col_key
     contextRequest = pyqtSignal(str, str, QPoint)       # row_id, col_key, global_pos
     headerMenuRequested = pyqtSignal(str, QPoint)       # col_key, global_pos (Phase 8.2)
+    groupToggleRequested = pyqtSignal(str)              # group_id; Excel 风格列组 +/- 触发
 
     def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
@@ -596,6 +686,8 @@ class Grid(QTableView):
         self.customContextMenuRequested.connect(self._on_context)
         # Phase 8.2 — clicking a column header opens the Excel-like menu.
         self.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
+        # Excel 风格的 +/- 折叠：两个 header 共用同一上层折叠状态，统一上抛信号。
+        self._header.groupToggleRequested.connect(self.groupToggleRequested)
 
         # Phase 3.3 + 8.4 — long text wraps inside its cell, full text shows
         # in the tooltip when the row is shorter than the wrapped content.
@@ -632,6 +724,7 @@ class Grid(QTableView):
         frozen_header = GroupedHeader(self._model.columns(), Qt.Orientation.Horizontal, self._frozen_view)
         self._frozen_view.setHorizontalHeader(frozen_header)
         self._frozen_header = frozen_header
+        self._frozen_header.groupToggleRequested.connect(self.groupToggleRequested)
         self._frozen_view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._frozen_view.hide()
@@ -667,14 +760,67 @@ class Grid(QTableView):
 
     # ---- public API -------------------------------------------------------
     def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
+        # 视角切换时清理旧 overlay 状态：不同视角的列结构不同，沿用旧 _frozen_count
+        # 会让另一视角的冻结列“漏”到当前视角里。调用方（MainWindow._v2_apply_frozen_count_for_mode）
+        # 会在 set_view_mode 之后按当前视角恢复正确的冻结数量。
+        self._frozen_count = 0
+        self._frozen_view.hide()
+        # 切换视角时退出矩阵模式,确保后续 set_rows 走静态 schema。
+        self.clear_matrix_columns(refresh=False)
         self._model.set_view_mode(mode, hidden_keys)
         self._footer_model.set_view_mode(mode, hidden_keys)
         self._header.set_columns(self._model.columns())
         self._frozen_header.set_columns(self._model.columns())
+        total = len(self._model.columns())
+        for i in range(total):
+            self.setColumnHidden(i, False)
+            self._frozen_view.setColumnHidden(i, False)
         self._apply_column_widths()
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
+
+    def set_matrix_columns(
+        self,
+        cols: Sequence[GridColumn],
+        groups: Optional[Dict[str, GridGroup]] = None,
+    ) -> None:
+        """切换到多项目矩阵列结构。
+
+        ``cols`` 由 grid_columns.build_matrix_columns() 产出;``groups`` 是矩阵
+        专属的运行时组,会写入模块级 _GROUP_OVERRIDES,让 GroupedHeader 能绘
+        制项目 band。Footer 也会跟着重置(矩阵模式下脚部行另行管理或留空)。
+        """
+        _GROUP_OVERRIDES.clear()
+        if groups:
+            _GROUP_OVERRIDES.update(groups)
+        self._frozen_count = 0
+        self._frozen_view.hide()
+        self._model.set_runtime_columns(cols)
+        self._footer_model.set_runtime_columns(cols)
+        self._header.set_columns(self._model.columns())
+        self._frozen_header.set_columns(self._model.columns())
+        total = len(self._model.columns())
+        for i in range(total):
+            self.setColumnHidden(i, False)
+            self._frozen_view.setColumnHidden(i, False)
+        self._apply_column_widths()
+        self._apply_spans()
+        self._sync_frozen_view()
+        self._update_footer_geometry()
+
+    def clear_matrix_columns(self, *, refresh: bool = True) -> None:
+        """退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型,
+        留给上层调用者再调用 set_view_mode() 一次性切回静态 schema。"""
+        if not _GROUP_OVERRIDES and not self._model.matrix_mode():
+            return
+        _GROUP_OVERRIDES.clear()
+        if refresh and self._model.matrix_mode():
+            self._model.set_view_mode(self._model._mode, self._model._hidden_keys)
+            self._footer_model.set_view_mode(self._model._mode, self._model._hidden_keys)
+            self._header.set_columns(self._model.columns())
+            self._frozen_header.set_columns(self._model.columns())
+            self._apply_column_widths()
 
     def set_rows(self, rows: Sequence[GridRow]) -> None:
         self._model.set_rows(rows)
@@ -700,6 +846,12 @@ class Grid(QTableView):
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
         self._frozen_header.set_marked_keys(set(keys or ()))
+
+    def set_collapsed_groups(self, group_ids: Set[str]) -> None:
+        """同步两个表头的折叠状态，仅影响 +/- 图标显示；
+        真正的列可见性由调用方更新 hidden_keys 并触发 set_view_mode/set_rows。"""
+        self._header.set_collapsed_groups(set(group_ids or ()))
+        self._frozen_header.set_collapsed_groups(set(group_ids or ()))
 
     def mark_retry(self, row_ids: Set[str]) -> None:
         self._model.mark_retry(row_ids)
@@ -883,11 +1035,6 @@ class Grid(QTableView):
             return
         col = self._model.columns()[index.column()]
         row = self._model.rows()[index.row()]
-        # Open URL for attachment columns
-        if col.key == "attachment":
-            link = row.raw_cells.get("url") or row.raw_cells.get("link") or ""
-            if link:
-                webbrowser.open(link)
         self.rowDoubleClicked.emit(row.row_id, col.key)
 
     def _on_click(self, index: QModelIndex) -> None:

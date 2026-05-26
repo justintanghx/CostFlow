@@ -18,7 +18,6 @@ rebuild the heavy v2 grid on every keystroke.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Callable, Dict, List, Optional, Set, Tuple
@@ -31,18 +30,24 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from ..filter_terms import join_filter_terms, parse_filter_terms
+
 
 @dataclass
 class ComboCondition:
     keys: List[str] = field(default_factory=list)   # column keys to search in
     exclude: bool = False                            # 包含 / 不包含
     all_fields: bool = False                         # 任一列 / 全部列
-    terms: List[str] = field(default_factory=list)  # comma-separated keywords
+    terms: List[str] = field(default_factory=list)  # parsed keywords
     date_from: Optional[date] = None
     date_to: Optional[date] = None
 
     def is_empty(self) -> bool:
         return not self.terms and not (self.date_from or self.date_to)
+
+
+LOGIC_ALL = "all"
+LOGIC_ANY = "any"
 
 
 # ---------------------------------------------------------------------------
@@ -63,6 +68,7 @@ class KeyedCheckCombo(QComboBox):
         self._model = QStandardItemModel(self)
         self.setModel(self._model)
         self.setView(QListView(self))
+        self.view().setSelectionMode(QListView.SelectionMode.ExtendedSelection)
         self.view().pressed.connect(self._on_pressed)
         self.set_items(items)
         self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -104,11 +110,15 @@ class KeyedCheckCombo(QComboBox):
             self.setCurrentText(", ".join(labels))
 
     def checked_keys(self) -> List[str]:
-        return [
-            self._model.item(i).data(Qt.ItemDataRole.UserRole + 1)
-            for i in range(self._model.rowCount())
-            if self._model.item(i).checkState() == Qt.CheckState.Checked
-        ]
+        keys: List[str] = []
+        selected_rows = {ix.row() for ix in self.view().selectionModel().selectedRows()} if self.view().selectionModel() else set()
+        for i in range(self._model.rowCount()):
+            item = self._model.item(i)
+            if item.checkState() == Qt.CheckState.Checked or i in selected_rows:
+                key = item.data(Qt.ItemDataRole.UserRole + 1)
+                if key not in keys:
+                    keys.append(key)
+        return keys
 
     def set_checked_keys(self, keys: Set[str]) -> None:
         for i in range(self._model.rowCount()):
@@ -167,9 +177,9 @@ class _ConditionRow(QFrame):
         grid.addWidget(self.btn_remove, 0, 6)
 
         # Row 1 — keywords
-        grid.addWidget(QLabel("关键字 (逗号分隔):"), 1, 0)
+        grid.addWidget(QLabel("关键字:"), 1, 0)
         self.terms_edit = QLineEdit(self)
-        self.terms_edit.setPlaceholderText("例如:  1049,940 Altschul,Speed Request")
+        self.terms_edit.setPlaceholderText("多个值用换行或 ||；逗号按文本处理，例如 2 Lowery Dr, Atherton")
         grid.addWidget(self.terms_edit, 1, 1, 1, 6)
 
         # Row 2 — date range stays hidden until the user enables it.
@@ -220,7 +230,7 @@ class _ConditionRow(QFrame):
     def to_condition(self) -> ComboCondition:
         keys = self.col_combo.checked_keys()
         terms_raw = self.terms_edit.text().strip()
-        terms = [t.strip() for t in re.split(r"[,，;；\n]+", terms_raw) if t.strip()]
+        terms = parse_filter_terms(terms_raw)
         # QDateEdit may coerce an invalid QDate() placeholder to its minimum
         # date (2000-01-01 on this platform). Treat date widgets as active only
         # when the user explicitly includes the date-capable column.
@@ -240,7 +250,7 @@ class _ConditionRow(QFrame):
         self.col_combo.set_checked_keys(set(cond.keys))
         self.mode_combo.setCurrentIndex(1 if cond.exclude else 0)
         self.scope_combo.setCurrentIndex(1 if cond.all_fields else 0)
-        self.terms_edit.setText(",".join(cond.terms))
+        self.terms_edit.setText(join_filter_terms(cond.terms))
         date_enabled = bool(cond.date_from or cond.date_to)
         self.chk_date_enabled.setChecked(date_enabled)
         self._date_wrap.setVisible(date_enabled)
@@ -259,6 +269,7 @@ class ComboFilterPanel(QWidget):
         self._fields = available_fields
         self._date_key = date_field_key
         self._default_keys: Set[str] = {"flow_detail", "payee", "project_name", "sw_cost_code"}
+        self._logic = LOGIC_ALL
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 4, 4, 4)
@@ -269,13 +280,21 @@ class ComboFilterPanel(QWidget):
         bar.setSpacing(4)
         bar.addWidget(QLabel("组合筛选"))
         bar.addStretch(1)
+        self.btn_logic = QPushButton("逻辑：满足全部", self)
+        self.btn_logic.setCheckable(True)
+        self.btn_logic.setToolTip("切换多条组合条件之间的关系：满足全部 / 满足任一。点击确认筛选后生效。")
+        self.btn_logic.toggled.connect(self._on_logic_toggled)
+        bar.addWidget(self.btn_logic)
         btn_add = QPushButton("＋ 添加条件")
         btn_add.clicked.connect(self.add_row)
         bar.addWidget(btn_add)
         btn_clear = QPushButton("清空条件")
         btn_clear.clicked.connect(self.clear)
         bar.addWidget(btn_clear)
-        btn_apply = QPushButton("确认筛选")
+        from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
+        btn_apply = QPushButton(CONFIRM_FILTER_BTN_LABEL)
+        btn_apply.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
+        btn_apply.setToolTip("勾选/输入条件后点击此按钮才会重新筛选数据展示栏。")
         btn_apply.clicked.connect(self.filterChanged.emit)
         bar.addWidget(btn_apply)
         outer.addLayout(bar)
@@ -323,6 +342,13 @@ class ComboFilterPanel(QWidget):
     def conditions(self) -> List[ComboCondition]:
         return [r.to_condition() for r in self._rows if not r.to_condition().is_empty()]
 
+    def logic(self) -> str:
+        return self._logic
+
+    def _on_logic_toggled(self, checked: bool) -> None:
+        self._logic = LOGIC_ANY if checked else LOGIC_ALL
+        self.btn_logic.setText("逻辑：满足任一" if checked else "逻辑：满足全部")
+
     # ------------------------------------------------------------------
     # Phase 7.2 — populate default filters after a workbook load.
     # ------------------------------------------------------------------
@@ -330,7 +356,7 @@ class ComboFilterPanel(QWidget):
         """Replace the current rows with the supplied default conditions.
 
         Each ``ComboCondition`` becomes one row; ``terms`` are joined with
-        commas, ``keys`` map back to the column-selector checkbox state.
+        newlines, ``keys`` map back to the column-selector checkbox state.
         Emits ``filterChanged`` once at the end so the grid refreshes.
         """
         if not defaults:

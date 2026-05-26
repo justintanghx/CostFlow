@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "C:\\CodeGraphTool\\node_modules\\.bin\\codegraph.cmd",
+      "args": ["serve", "--mcp"]
+    }
+  }
+}

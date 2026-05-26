@@ -27,13 +27,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, List, Set
+from typing import Iterable, List, Optional, Set
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget,
 )
+
+from ..filter_terms import parse_filter_terms
 
 
 # Two filter modes — keep the legacy aliases so other callers don't break.
@@ -57,15 +60,27 @@ MATCH_FUZZY = "模糊匹配"
 def _split_terms(text: str) -> List[str]:
     """Split a refinement input into individual keyword terms.
 
-    Supports space / comma / semicolon (including full-width variants) as
-    separators. Empty / whitespace-only tokens are dropped.
+    Commas are treated as normal text. Use newlines, ``||``, or a JSON array
+    for multiple values.
     """
-    if not text:
-        return []
-    raw = str(text)
-    for sep in (",", "，", ";", "；", "\t"):
-        raw = raw.replace(sep, " ")
-    return [t.strip() for t in raw.split() if t.strip()]
+    return parse_filter_terms(text)
+
+
+@dataclass
+class FilterGroup:
+    """一组用户分批次"添加筛选项目"形成的项目分组。
+
+    每次用户在搜索框输入关键字并点击「添加筛选项目」时, 当前列表里勾选的
+    所有项目名 (``members``) 会和搜索关键字 (``label``) 一起冻结成一个 group;
+    在矩阵视角中, 每个 group 会被渲染成一个独立列, 列名 = ``label``,
+    列下面的数据 = 该 group 的 ``members`` 在 record 中命中。
+    """
+
+    label: str
+    members: Set[str] = field(default_factory=set)
+
+    def is_empty(self) -> bool:
+        return not self.members
 
 
 @dataclass
@@ -73,7 +88,8 @@ class ProjectFilterState:
     """筛选状态快照。
 
     ``selected_names`` 是核心字段；``selected_ids`` / ``selected_unmatched``
-    保留为空集合仅供旧代码读到时不会 KeyError。
+    保留为空集合仅供旧代码读到时不会 KeyError。``groups`` 给矩阵视角使用,
+    为按"添加批次"分组的展现入口; 若用户没有分批次添加, 默认只有 1 个 group。
     """
 
     selected_names: Set[str] = field(default_factory=set)
@@ -83,6 +99,7 @@ class ProjectFilterState:
     mode: str = MODE_INCLUDE
     match_mode: str = MATCH_EXACT
     confirmed: bool = False
+    groups: List[FilterGroup] = field(default_factory=list)
     # 兼容旧字段（不再使用，恒为空）。
     selected_ids: Set[str] = field(default_factory=set)
     selected_unmatched: Set[str] = field(default_factory=set)
@@ -100,8 +117,11 @@ class ProjectFilterWidget(QWidget):
         # casefold keys of items the user explicitly unchecked.
         self._user_unchecked: Set[str] = set()
         self._filter_terms: List[str] = []
+        # 每次「添加筛选项目」固化一个 FilterGroup; 未确认时存在 pending 中。
+        self._pending_groups: List[FilterGroup] = []
         self._confirmed_terms: List[str] = []
         self._confirmed_selected_names: Set[str] = set()
+        self._confirmed_groups: List[FilterGroup] = []
         self._confirmed_mode = MODE_INCLUDE
         self._confirmed_match_mode = MATCH_EXACT
         self._confirmed = False
@@ -138,7 +158,9 @@ class ProjectFilterWidget(QWidget):
         self.btn_add_term.setToolTip("把当前输入加入上方筛选项目小标；不会刷新数据展示栏。")
         self.btn_add_term.clicked.connect(self.add_current_term)
         row1.addWidget(self.btn_add_term)
-        self.btn_apply = QPushButton("确认筛选", self)
+        from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
+        self.btn_apply = QPushButton(CONFIRM_FILTER_BTN_LABEL, self)
+        self.btn_apply.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
         self.btn_apply.setToolTip("确认当前项目筛选条件并刷新数据展示栏。")
         self.btn_apply.clicked.connect(self.apply_filter)
         row1.addWidget(self.btn_apply)
@@ -164,16 +186,12 @@ class ProjectFilterWidget(QWidget):
         row2.setSpacing(4)
         row2.addWidget(QLabel("二次包含:"))
         self.include_input = QLineEdit(self)
-        self.include_input.setPlaceholderText(
-            "进一步收窄：候选必须同时包含这些关键词（例如 rd，多个用空格/逗号分隔）"
-        )
+        self.include_input.setPlaceholderText("进一步收窄：多个条件用换行或 ||，逗号按文本处理")
         self.include_input.textChanged.connect(self._on_refine)
         row2.addWidget(self.include_input, 1)
         row2.addWidget(QLabel("二次不包含:"))
         self.exclude_input = QLineEdit(self)
-        self.exclude_input.setPlaceholderText(
-            "进一步剔除：候选不得包含这些关键词（例如 mont，多个用空格/逗号分隔）"
-        )
+        self.exclude_input.setPlaceholderText("进一步剔除：多个条件用换行或 ||，逗号按文本处理")
         self.exclude_input.textChanged.connect(self._on_refine)
         row2.addWidget(self.exclude_input, 1)
         layout.addLayout(row2)
@@ -181,8 +199,9 @@ class ProjectFilterWidget(QWidget):
         # 候选勾选列表。
         self.list_widget = QListWidget(self)
         self.list_widget.setMinimumHeight(180)
-        self.list_widget.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.list_widget.itemChanged.connect(self._on_item_changed)
+        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.list_widget, 1)
 
         # 统计 + 全选/全不选 工具按钮。
@@ -202,9 +221,8 @@ class ProjectFilterWidget(QWidget):
 
         layout.addWidget(self._hline())
         self.hint = QLabel(
-            "提示：输入项目名称或门牌片段后，下方只刷新候选列表，不刷新数据展示栏。"
-            "点击『添加筛选项目』可形成多个小标；点击『确认筛选』后才正式刷新数据展示栏。"
-            "精确匹配会把输入当作独立词/数字匹配，模糊匹配会做包含匹配。"
+            "提示：点击列表行、Shift/Ctrl 多选或框选都会加入筛选范围；点击『确认筛选』后才正式刷新数据展示栏。"
+            "多个输入条件请用换行或 || 分隔，逗号会作为项目名称的一部分。"
         )
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet("color:#5f6368; font-size: 11px;")
@@ -256,6 +274,8 @@ class ProjectFilterWidget(QWidget):
 
     def state(self) -> ProjectFilterState:
         selected: Set[str] = set(self._confirmed_selected_names)
+        groups = [FilterGroup(label=g.label, members=set(g.members))
+                  for g in self._confirmed_groups if g.members]
         return ProjectFilterState(
             selected_names=selected,
             keyword=self.search.text().strip(),
@@ -264,9 +284,21 @@ class ProjectFilterWidget(QWidget):
             mode=self._confirmed_mode,
             match_mode=self._confirmed_match_mode,
             confirmed=self._confirmed,
+            groups=groups,
         )
 
-    def set_confirmed_names(self, names: Iterable[str], *, emit: bool = True) -> None:
+    def set_confirmed_names(
+        self,
+        names: Iterable[str],
+        *,
+        emit: bool = True,
+        group_label: str = "",
+    ) -> None:
+        """以"一组"项目名直接固化筛选 (供成本汇总钻取等外部调用使用)。
+
+        默认把传入 names 作为单一 group; 调用方若想跳过矩阵, 不传 group_label
+        即可(单 group 不会触发矩阵)。
+        """
         selected = {str(n or "").strip() for n in (names or []) if str(n or "").strip()}
         self.search.blockSignals(True)
         self.include_input.blockSignals(True)
@@ -280,8 +312,14 @@ class ProjectFilterWidget(QWidget):
             self.include_input.blockSignals(False)
             self.exclude_input.blockSignals(False)
         self._filter_terms = []
+        self._pending_groups = []
+        label = (group_label or "").strip() or (next(iter(selected), "") if selected else "")
         self._confirmed_terms = list(selected)
         self._confirmed_selected_names = set(selected)
+        self._confirmed_groups = (
+            [FilterGroup(label=label or "(全部)", members=set(selected))]
+            if selected else []
+        )
         self._confirmed_mode = MODE_INCLUDE
         self._confirmed_match_mode = MATCH_EXACT
         self._confirmed = True
@@ -306,8 +344,10 @@ class ProjectFilterWidget(QWidget):
             self.exclude_input.blockSignals(False)
         self._user_unchecked.clear()
         self._filter_terms.clear()
+        self._pending_groups.clear()
         self._confirmed_terms.clear()
         self._confirmed_selected_names.clear()
+        self._confirmed_groups.clear()
         self._confirmed_mode = self.mode_combo.currentText()
         self._confirmed_match_mode = self.match_combo.currentText()
         self._confirmed = False
@@ -315,22 +355,44 @@ class ProjectFilterWidget(QWidget):
         self._refresh_list(mark_pending=False)
 
     def add_current_term(self) -> None:
+        """把当前搜索关键字 + 列表里勾选/选中的项目名冻结成一个 group。"""
         term = self.search.text().strip()
-        if not term:
+        # 收集当前 group 的成员: 列表里已勾选/选中的可见项目名
+        members = set(self._checked_visible_names()) | set(self._selected_visible_names())
+        candidate_set = set(self._matched_names())
+        if candidate_set:
+            members &= candidate_set
+        if not members and not term:
             return
-        self._add_term(term)
+        label = term or (sorted(members, key=str.casefold)[0] if members else "未命名分组")
+        # 同一 label 的 group 已存在时,把 members 合并进去而不是重复添加
+        existing = next(
+            (g for g in self._pending_groups if g.label.casefold() == label.casefold()),
+            None,
+        )
+        if existing is not None:
+            existing.members |= members
+        else:
+            self._pending_groups.append(FilterGroup(label=label, members=set(members)))
+        if term:
+            self._add_term(term)
+        # 重置搜索输入框 + 重置勾选状态, 准备添加下一组
         self.search.blockSignals(True)
         try:
             self.search.clear()
         finally:
             self.search.blockSignals(False)
+        self._user_unchecked.clear()
         self._refresh_chips()
         self._refresh_list(mark_pending=True)
 
     def apply_filter(self) -> None:
+        """把 pending_groups + 当前列表勾选合并为 confirmed_groups 并 emit。
+
+        如果当前搜索框/列表里还有未"添加筛选项目"的内容, 会自动当作一个匿名
+        group 加入 (兼容用户只想做"单 batch"筛选的旧用法)。
+        """
         current = self.search.text().strip()
-        include_terms = _split_terms(self.include_input.text())
-        exclude_terms = _split_terms(self.exclude_input.text())
         if current:
             self._add_term(current)
             self.search.blockSignals(True)
@@ -338,17 +400,42 @@ class ProjectFilterWidget(QWidget):
                 self.search.clear()
             finally:
                 self.search.blockSignals(False)
-        self._confirmed_terms = list(self._filter_terms)
+        # 兜底 group: 列表里勾选了但还没点"添加筛选项目"的项目名当作单批
         candidate_names = self._matched_names()
-        checked_visible = set(self._checked_visible_names())
+        checked_visible = set(self._checked_visible_names()) | set(self._selected_visible_names())
         if candidate_names:
             candidate_set = set(candidate_names)
-            self._confirmed_selected_names = {
-                name for name in checked_visible
-                if name in candidate_set
-            }
+            stray = {n for n in checked_visible if n in candidate_set}
         else:
-            self._confirmed_selected_names = set(self._confirmed_terms)
+            stray = set()
+        # 去掉已经在 pending_groups 里出现过的成员, 避免重复
+        already_in_groups = set().union(*(g.members for g in self._pending_groups))
+        stray -= already_in_groups
+        groups: List[FilterGroup] = list(self._pending_groups)
+        if stray:
+            label = current or (sorted(stray, key=str.casefold)[0] if stray else "(未命名)")
+            # 与已有 group 同名时合并
+            existing = next(
+                (g for g in groups if g.label.casefold() == label.casefold()),
+                None,
+            )
+            if existing is not None:
+                existing.members |= stray
+            else:
+                groups.append(FilterGroup(label=label, members=set(stray)))
+        # 如果什么也没勾、也没 chip,则退化为 chip 关键字本身 (兼容旧行为)
+        if not groups and self._filter_terms:
+            groups = [
+                FilterGroup(label=t, members={t})
+                for t in self._filter_terms
+            ]
+        self._confirmed_groups = [g for g in groups if g.members]
+        self._confirmed_terms = list(self._filter_terms)
+        self._confirmed_selected_names = set()
+        for g in self._confirmed_groups:
+            self._confirmed_selected_names |= g.members
+        # 重置 pending 以便下次重新分批
+        self._pending_groups = []
         self._confirmed_mode = self.mode_combo.currentText()
         self._confirmed_match_mode = self.match_combo.currentText()
         self._confirmed = True
@@ -427,6 +514,16 @@ class ProjectFilterWidget(QWidget):
                 names.append(str(name))
         return names
 
+    def _selected_visible_names(self) -> List[str]:
+        names: List[str] = []
+        for item in self.list_widget.selectedItems():
+            if item.isHidden():
+                continue
+            name = item.data(Qt.ItemDataRole.UserRole)
+            if name:
+                names.append(str(name))
+        return names
+
     def _on_search(self, _text: str) -> None:
         # 主搜索变化时不重置已手动取消勾选的条目，保留用户偏好；
         # 用户主动点"清空"才会重置。
@@ -446,6 +543,24 @@ class ProjectFilterWidget(QWidget):
             self._user_unchecked.add(key)
         self._update_stats()
         self._mark_pending()
+
+    def _on_selection_changed(self) -> None:
+        changed = False
+        self.list_widget.blockSignals(True)
+        try:
+            for item in self.list_widget.selectedItems():
+                if item.checkState() == Qt.CheckState.Checked:
+                    continue
+                item.setCheckState(Qt.CheckState.Checked)
+                name = item.data(Qt.ItemDataRole.UserRole)
+                if name:
+                    self._user_unchecked.discard(str(name).casefold())
+                changed = True
+        finally:
+            self.list_widget.blockSignals(False)
+        if changed:
+            self._update_stats()
+            self._mark_pending()
 
     def _select_all_visible(self) -> None:
         self.list_widget.blockSignals(True)
@@ -497,21 +612,131 @@ class ProjectFilterWidget(QWidget):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        if not self._filter_terms:
+        # 渲染未确认 (pending) 的 groups + 已确认 groups
+        groups_to_show: List[FilterGroup] = []
+        groups_to_show.extend(self._pending_groups)
+        if self._confirmed:
+            # 已确认状态下若没有 pending, 显示确认过的 groups
+            if not self._pending_groups:
+                groups_to_show.extend(self._confirmed_groups)
+        if not groups_to_show and self._filter_terms:
+            # 还没确认 + 没分组但有 chip term 时, 仍然展示 term chip(兼容旧 UI)
+            for term in self._filter_terms:
+                self.chip_layout.addWidget(self._make_term_chip(term))
+            self.chip_layout.addStretch()
+            return
+        if not groups_to_show:
             empty = QLabel("未添加")
             empty.setStyleSheet("color:#9aa0a6;")
             self.chip_layout.addWidget(empty)
-        else:
-            for term in self._filter_terms:
-                btn = QPushButton(f"{term}  ×", self)
-                btn.setToolTip("点击取消这个项目筛选")
-                btn.setStyleSheet(
-                    "QPushButton { background:#E8F0FE; color:#174EA6; "
-                    "border:1px solid #C6DAFC; border-radius:10px; padding:2px 8px; }"
-                )
-                btn.clicked.connect(lambda _checked=False, t=term: self._remove_term(t))
-                self.chip_layout.addWidget(btn)
+            self.chip_layout.addStretch()
+            return
+        for idx, group in enumerate(groups_to_show):
+            self.chip_layout.addWidget(self._make_group_chip(idx, group))
         self.chip_layout.addStretch()
+
+    def _make_term_chip(self, term: str) -> QPushButton:
+        btn = QPushButton(f"{term}  ×", self)
+        btn.setToolTip("点击取消这个项目筛选关键字")
+        btn.setStyleSheet(
+            "QPushButton { background:#E8F0FE; color:#174EA6; "
+            "border:1px solid #C6DAFC; border-radius:10px; padding:2px 8px; }"
+        )
+        btn.clicked.connect(lambda _c=False, t=term: self._remove_term(t))
+        return btn
+
+    def _make_group_chip(self, idx: int, group: FilterGroup) -> QPushButton:
+        text = f"{group.label or '(未命名)'} · {len(group.members)} 项  ×"
+        btn = QPushButton(text, self)
+        btn.setToolTip(
+            "矩阵项目分组 (双击可重命名,右键可删除/查看成员)。\n"
+            "在矩阵视角下,每个分组会变成一列,列名即此处的名字。\n"
+            f"包含 {len(group.members)} 个项目名: "
+            + ", ".join(sorted(group.members, key=str.casefold)[:5])
+            + ("…" if len(group.members) > 5 else "")
+        )
+        btn.setStyleSheet(
+            "QPushButton { background:#E8F0FE; color:#174EA6; "
+            "border:1px solid #C6DAFC; border-radius:10px; padding:2px 10px; "
+            "font-weight: bold; }"
+        )
+        btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        btn.customContextMenuRequested.connect(
+            lambda _pt, i=idx: self._show_group_menu(i)
+        )
+        btn.clicked.connect(lambda _c=False, i=idx: self._remove_group(i))
+        # 双击重命名: QPushButton 没有 doubleClicked 信号; 用 eventFilter 简化为
+        # 右键菜单的"重命名"项, 避免重写事件循环。
+        return btn
+
+    def _all_visible_groups(self) -> List[FilterGroup]:
+        """返回 _refresh_chips 实际正在展示的 groups 列表的引用,以便编辑。"""
+        if self._pending_groups:
+            return self._pending_groups
+        return self._confirmed_groups
+
+    def _show_group_menu(self, idx: int) -> None:
+        groups = self._all_visible_groups()
+        if idx < 0 or idx >= len(groups):
+            return
+        group = groups[idx]
+        menu = QMenu(self)
+        rename_act = QAction("重命名分组…", menu)
+        delete_act = QAction("删除分组", menu)
+        list_act = QAction(f"查看 {len(group.members)} 个成员…", menu)
+        menu.addAction(rename_act)
+        menu.addAction(list_act)
+        menu.addSeparator()
+        menu.addAction(delete_act)
+
+        def do_rename():
+            new_label, ok = QInputDialog.getText(
+                self, "重命名分组", "新的分组名称:", text=group.label,
+            )
+            if not ok:
+                return
+            new_label = (new_label or "").strip()
+            if not new_label:
+                return
+            group.label = new_label
+            self._refresh_chips()
+            self._mark_pending_if_needed()
+
+        def do_list():
+            names = sorted(group.members, key=str.casefold)
+            text = "\n".join(names) if names else "(无)"
+            QInputDialog.getMultiLineText(
+                self, f"分组 [{group.label}] 成员",
+                "可在此查看(不修改),复制后粘贴可作为筛选依据。", text,
+            )
+
+        def do_delete():
+            self._remove_group(idx)
+
+        rename_act.triggered.connect(do_rename)
+        delete_act.triggered.connect(do_delete)
+        list_act.triggered.connect(do_list)
+        menu.exec(self.cursor().pos())
+
+    def _remove_group(self, idx: int) -> None:
+        groups = self._all_visible_groups()
+        if idx < 0 or idx >= len(groups):
+            return
+        del groups[idx]
+        # 同步重算 _confirmed_selected_names
+        if groups is self._confirmed_groups:
+            self._confirmed_selected_names = set().union(
+                *(g.members for g in self._confirmed_groups)
+            )
+            self.filterChanged.emit()
+        self._refresh_chips()
+        if groups is self._pending_groups:
+            self._mark_pending()
+
+    def _mark_pending_if_needed(self) -> None:
+        # rename 只是改 label,本身不影响数据,但矩阵列名会变,因此 emit
+        if self._confirmed:
+            self.filterChanged.emit()
 
     def _mark_pending(self, *_args) -> None:
         self._confirmed = False

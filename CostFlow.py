@@ -192,11 +192,13 @@ def safe_folder_name(value, fallback="Unknown"):
 
 
 def split_multi_value(value):
-    return [part.strip() for part in re.split(r"[,;，；\n]+", clean_text(value)) if part.strip()]
+    from lark_pro.filter_terms import parse_filter_terms
+    return parse_filter_terms(clean_text(value))
 
 
 def split_filter_terms(value):
-    return [part for part in re.split(r"[,;，；\n]+", clean_text(value)) if part != ""]
+    from lark_pro.filter_terms import parse_filter_terms
+    return parse_filter_terms(clean_text(value), keep_empty=True)
 
 
 def text_contains_term(value, term):
@@ -4290,7 +4292,7 @@ class LegacyMainWindow(QMainWindow):
             self.filter_column_checks[field].setChecked(True)
 
         self.txt_keyword_filter = QLineEdit()
-        self.txt_keyword_filter.setPlaceholderText("多列组合关键词；逗号可输入多个，所选列任意命中即显示")
+        self.txt_keyword_filter.setPlaceholderText("多列组合关键词；多个值用换行或 ||，逗号按文本处理")
         self.txt_keyword_filter.textChanged.connect(self.apply_filters)
         self.txt_door_filter = QLineEdit()
         self.txt_door_filter.setPlaceholderText("门牌号精确 token，多值用逗号，如 2,2316")
@@ -4805,7 +4807,7 @@ class DoorFilterWidget(QWidget):
     checkedChanged = pyqtSignal()
     searchChanged = pyqtSignal()
 
-    def __init__(self, placeholder="输入门牌号或点击下拉勾选；多个输入用逗号分隔", parent=None):
+    def __init__(self, placeholder="输入门牌号或点击下拉勾选；多个输入用换行或 ||", parent=None):
         super().__init__(parent)
         self.placeholder = placeholder
         self.items = []
@@ -4836,7 +4838,7 @@ class DoorFilterWidget(QWidget):
         popup_layout.setSpacing(6)
 
         self.popup_search = QLineEdit()
-        self.popup_search.setPlaceholderText("输入搜索或筛选门牌号，多个用逗号分隔")
+        self.popup_search.setPlaceholderText("输入搜索或筛选门牌号，多个用换行或 ||")
         self.popup_search.setClearButtonEnabled(True)
         popup_layout.addWidget(self.popup_search)
 
@@ -5191,9 +5193,12 @@ class RecordTableModel(QAbstractTableModel):
 
 
 class SearchDialog(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, target_grid=None):
         super().__init__(parent)
         self.parent_window = parent
+        # 当 target_grid 不为 None 时，搜索/跳转/替换都绑定在该 Grid 上；
+        # 否则回落到主窗口的 _v2_dyn_grid，保持旧行为。
+        self._target_grid = target_grid
         self.matches = []
         self.match_index = -1
         self.setWindowTitle("Ctrl+F 检索")
@@ -5232,6 +5237,31 @@ class SearchDialog(QDialog):
         self.lst_results.itemClicked.connect(self.jump_to_item)
         self.txt_query.returnPressed.connect(self.search_all)
 
+    def _resolve_target_grid(self):
+        """优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid），
+        否则回落到主窗口的 v2 主 Grid。"""
+        if self._target_grid is not None:
+            return self._target_grid
+        return getattr(self.parent_window, "_v2_dyn_grid", None)
+
+    def _scroll_grid_to(self, grid, row_id, col_key):
+        try:
+            model = grid.grid_model()
+        except Exception:
+            return
+        row_idx = model.row_for_id(row_id)
+        if row_idx is None:
+            return
+        cols = model.columns()
+        try:
+            col_idx = next(i for i, c in enumerate(cols) if c.key == col_key)
+        except StopIteration:
+            col_idx = 0
+        index = model.index(row_idx, col_idx)
+        grid.setCurrentIndex(index)
+        grid.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        grid.setFocus(Qt.FocusReason.OtherFocusReason)
+
     def search_all(self):
         query = normalize_for_search(self.txt_query.text())
         self.lst_results.clear()
@@ -5239,8 +5269,9 @@ class SearchDialog(QDialog):
         self.match_index = -1
         if not query:
             return
-        if USE_NEW_GRID and getattr(self.parent_window, "_v2_dyn_grid", None) is not None:
-            model = self.parent_window._v2_dyn_grid.grid_model()
+        grid = self._resolve_target_grid()
+        if USE_NEW_GRID and grid is not None:
+            model = grid.grid_model()
             rows = model.rows()
             cols = model.columns()
             for row_idx, row in enumerate(rows):
@@ -5279,11 +5310,17 @@ class SearchDialog(QDialog):
 
     def jump_to_item(self, item):
         pos = item.data(Qt.ItemDataRole.UserRole)
-        if pos:
-            if isinstance(pos, tuple) and pos and pos[0] == "v2":
-                self.parent_window.jump_to_cell(pos)
+        if not pos:
+            return
+        if isinstance(pos, tuple) and pos and pos[0] == "v2":
+            grid = self._resolve_target_grid()
+            if grid is not None:
+                _, row_id, col_key = pos
+                self._scroll_grid_to(grid, row_id, col_key)
             else:
-                self.parent_window.jump_to_cell(*pos)
+                self.parent_window.jump_to_cell(pos)
+        else:
+            self.parent_window.jump_to_cell(*pos)
 
     def jump(self, step):
         if not self.matches:
@@ -5293,7 +5330,12 @@ class SearchDialog(QDialog):
         self.match_index = (self.match_index + step) % len(self.matches)
         pos = self.matches[self.match_index]
         if isinstance(pos, tuple) and pos and pos[0] == "v2":
-            self.parent_window.jump_to_cell(pos)
+            grid = self._resolve_target_grid()
+            if grid is not None:
+                _, row_id, col_key = pos
+                self._scroll_grid_to(grid, row_id, col_key)
+            else:
+                self.parent_window.jump_to_cell(pos)
         else:
             row, col = pos
             self.parent_window.jump_to_cell(row, col)
@@ -5326,7 +5368,10 @@ class SearchDialog(QDialog):
             return False
         if isinstance(pos, tuple) and pos and pos[0] == "v2":
             _, row_id, col_key = pos
-            model = self.parent_window._v2_dyn_grid.grid_model()
+            grid = self._resolve_target_grid()
+            if grid is None:
+                return False
+            model = grid.grid_model()
             row = next((r for r in model.rows() if r.row_id == row_id), None)
             if row is None:
                 return False
@@ -5641,7 +5686,22 @@ class V2GridDetachedDialog(QDialog):
                 self.grid.contextRequest.connect(parent_window._v2_grid_context_stub)
             except Exception:
                 pass
+            try:
+                self.grid.rowDoubleClicked.connect(parent_window._v2_on_row_double_clicked)
+            except Exception:
+                pass
             layout.addWidget(self.grid, 1)
+
+            def _open_local_search(self=self):
+                sd = getattr(self, "_search_dialog", None)
+                if sd is None:
+                    sd = SearchDialog(self, target_grid=self.grid)
+                    self._search_dialog = sd
+                sd.show()
+                sd.raise_()
+                sd.activateWindow()
+
+            QShortcut(QKeySequence("Ctrl+F"), self, _open_local_search)
         except Exception as e:
             err = QLabel(f"打开独立网格失败：{e}")
             err.setStyleSheet("color:#d93025;")
@@ -6244,12 +6304,21 @@ class MainWindow(QMainWindow):
         self._v2_frozen_count_by_mode = {}
         self._v2_header_filters_by_mode = {}
         self._v2_header_sorts_by_mode = {}
+        self._v2_collapsed_groups_by_mode = {}
+        # 多项目矩阵视角:每个视角(value)记录已展开的项目名称集合。
+        self._v2_matrix_expanded_by_mode = {}
+        # 用户对每个视角是否手动关闭矩阵(True=不进入矩阵,即使条件满足)。
+        self._v2_matrix_disabled_by_mode = {}
+        # 用户为每个视角自定义的"展开态明细列"key 列表;空 / 未设 → 走默认值。
+        self._v2_matrix_detail_keys_by_mode = {}
         self._v2_grid_header_filters = {}
         self._v2_grid_header_sorts = {}
         self._v2_project_alias_version = 0
         self._v2_project_drilldown_key = ""
         self._v2_suppress_project_default_view = False
         self._v2_summary_drilldown_active = False
+        self._v2_summary_drilldown_record_ids: set = set()
+        self._v2_summary_drilldown_label = ""
         self._v2_summary_flow_types = {
             "Speed Lark", "Ramp", "Payment - Project Expense (Hard Cost)"
         }
@@ -6334,6 +6403,14 @@ class MainWindow(QMainWindow):
                     }
             except Exception as e:
                 print(f"restore frozen_columns_by_mode failed: {e}")
+            try:
+                collapsed_by_mode = self._lark_pro_cache.get_user_pref("collapsed_groups_by_mode", None)
+                if isinstance(collapsed_by_mode, dict):
+                    self._v2_collapsed_groups_by_mode = {
+                        str(k): set(v or []) for k, v in collapsed_by_mode.items()
+                    }
+            except Exception as e:
+                print(f"restore collapsed_groups_by_mode failed: {e}")
             self._load_source_meta()
         except Exception as e:
             print(f"lark_pro init warning: {e}")
@@ -6698,10 +6775,20 @@ class MainWindow(QMainWindow):
             self.cmb_status_filter.add_check_item(
                 status, status, status in _LP_DEFAULT_STATUS_FILTER
             )
+        # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
+        # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
+        from lark_pro.views import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
+        self.btn_apply_source_filter = QPushButton(CONFIRM_FILTER_BTN_LABEL)
+        self.btn_apply_source_filter.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
+        self.btn_apply_source_filter.setToolTip("勾选/取消勾选数据源后点击此按钮才会应用筛选")
+        self.lbl_source_filter_pending = QLabel("")
+        self.lbl_source_filter_pending.setStyleSheet("color:#d93025;font-weight:bold;")
         source_layout.addWidget(QLabel("数据源 (流程类型)"), 0, 0)
         source_layout.addWidget(self.cmb_source_filter, 0, 1)
         source_layout.addWidget(QLabel("流程状态"), 0, 2)
         source_layout.addWidget(self.cmb_status_filter, 0, 3)
+        source_layout.addWidget(self.btn_apply_source_filter, 0, 4)
+        source_layout.addWidget(self.lbl_source_filter_pending, 1, 0, 1, 5)
         self.filter_tab_layout.addWidget(QLabel("数据源筛选栏"))
         self.filter_tab_layout.addWidget(self.source_box)
 
@@ -6892,6 +6979,56 @@ class MainWindow(QMainWindow):
             self._v2_summary_project_btn.setVisible(False)
             self._v2_rebuild_summary_project_menu()
             grid_bar.addWidget(self._v2_summary_project_btn)
+
+            # 多级排序状态：显示当前活跃的排序链，便于用户查看 / 清空。
+            self._v2_sort_status = QLabel("排序：无")
+            self._v2_sort_status.setStyleSheet("color:#5f6368;")
+            self._v2_sort_status.setToolTip("多级排序：优先级 1=最早设置；点击右侧『清空排序』按钮清除全部排序。")
+            grid_bar.addWidget(self._v2_sort_status)
+            self._v2_clear_sorts_btn = QPushButton("清空排序")
+            self._v2_clear_sorts_btn.setToolTip("清除当前视角的所有多级排序条件")
+            self._v2_clear_sorts_btn.clicked.connect(self._v2_clear_all_header_sorts)
+            grid_bar.addWidget(self._v2_clear_sorts_btn)
+            grid_bar.addSpacing(8)
+
+            # 多项目矩阵状态徽章：三态指示 + 矩阵专属操作菜单。
+            self._v2_matrix_status = QLabel("矩阵：未启用")
+            self._v2_matrix_status.setStyleSheet("color:#5f6368;")
+            self._v2_matrix_status.setToolTip(
+                "多项目矩阵视角:在 ProjectFilter 选中 >=2 个 canonical 项目并切换到"
+                "供应商/指标/合约/科目视角时,自动按项目并列展示。"
+            )
+            grid_bar.addWidget(self._v2_matrix_status)
+            self._v2_matrix_btn = QToolButton(self)
+            self._v2_matrix_btn.setText("矩阵 ▾")
+            self._v2_matrix_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            matrix_menu = QMenu(self._v2_matrix_btn)
+            self._v2_matrix_toggle_action = matrix_menu.addAction(
+                "退出横向矩阵模式", self._v2_toggle_matrix_disabled,
+            )
+            self._v2_matrix_toggle_action.setCheckable(True)
+            matrix_menu.addSeparator()
+            matrix_menu.addAction("全部项目展开明细", self._v2_matrix_expand_all)
+            matrix_menu.addAction("全部项目折叠明细", self._v2_matrix_collapse_all)
+            matrix_menu.addSeparator()
+            matrix_menu.addAction("自定义展开明细列…", self._v2_open_matrix_detail_dialog)
+            self._v2_matrix_btn.setMenu(matrix_menu)
+            grid_bar.addWidget(self._v2_matrix_btn)
+            grid_bar.addSpacing(8)
+
+            # 缓存与冲突管理：刷新前生成快照，用户可随时查看/导出/查看保护单元格。
+            self._v2_cache_btn = QToolButton(self)
+            self._v2_cache_btn.setText("缓存管理 ▾")
+            self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            cache_menu = QMenu(self._v2_cache_btn)
+            cache_menu.addAction("查看缓存目录", self._v2_open_cache_folder)
+            cache_menu.addAction("立即生成快照", self._v2_snapshot_now)
+            cache_menu.addAction("导出最近的快照…", self._v2_export_latest_snapshot)
+            cache_menu.addSeparator()
+            cache_menu.addAction("查看被保护/冲突单元格…", self._v2_show_protected_cells_dialog)
+            self._v2_cache_btn.setMenu(cache_menu)
+            grid_bar.addWidget(self._v2_cache_btn)
+
             grid_bar.addStretch()
             data_layout.addLayout(grid_bar)
             # Compat shims so existing code that references the old radio /
@@ -6941,6 +7078,8 @@ class MainWindow(QMainWindow):
                 self._v2_dyn_grid.contextRequest.connect(self._v2_grid_context_stub)
                 # Phase 8.2 — Excel-like header menu on section click.
                 self._v2_dyn_grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
+                # Excel-like 列组 +/- 折叠/展开
+                self._v2_dyn_grid.groupToggleRequested.connect(self._v2_on_group_toggle)
                 # Phase 8.5 — live selection statistics on the bottom-right
                 # label. selectionChanged fires every time the user changes
                 # selection (drag, click, Shift+click, Ctrl+arrow, etc.).
@@ -6956,6 +7095,7 @@ class MainWindow(QMainWindow):
                 if self._v2_top_toolbar is not None:
                     self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
                 self._v2_set_home_view_mode(ViewMode.FLOW.value)
+                self._v2_update_subject_group_buttons()
             except Exception as e:
                 import traceback
                 traceback.print_exc()
@@ -7081,8 +7221,11 @@ class MainWindow(QMainWindow):
         self.filter_timer.setInterval(250)
         self.filter_timer.timeout.connect(self.apply_filters)
         # 项目1: 不再连接 cmb_door_filter 的信号（控件已删除）。
-        self.cmb_source_filter.checkedChanged.connect(self.apply_filters_from_user)
-        self.cmb_status_filter.checkedChanged.connect(self.apply_filters_from_user)
+        # 数据源/状态筛选改为只标记“待确认”，不自动重新筛选；
+        # 真正应用由 btn_apply_source_filter 触发。
+        self.cmb_source_filter.checkedChanged.connect(self._on_source_filter_pending)
+        self.cmb_status_filter.checkedChanged.connect(self._on_source_filter_pending)
+        self.btn_apply_source_filter.clicked.connect(self._on_source_filter_confirmed)
         # 项目3: 旧组合筛选按钮已删除，不再连接。
         self.btn_columns.clicked.connect(self.show_column_menu)
         self.btn_group_cost.clicked.connect(self.toggle_cost_grouping)
@@ -7286,6 +7429,14 @@ class MainWindow(QMainWindow):
         if not selected_sources:
             self.load_default_excel(startup=True)
             return
+
+        # 刷新前先生成一份完整快照，便于事后查看保护单元格/冲突或回滚。
+        try:
+            cache = getattr(self, "_lark_pro_cache", None)
+            if cache is not None:
+                cache.snapshot_async()
+        except Exception as e:
+            print(f"pre-refresh snapshot warning: {e}")
 
         self.refresh_failures = []
         self.refresh_successes = []
@@ -7677,6 +7828,17 @@ class MainWindow(QMainWindow):
             # 候选项目名称完全来自 sw_project_addr 列实际单元格内容。
             # Project 工作表改由 scope_bar 的「Project 工作表」按钮直接打开。
             self._refresh_project_filter_candidates()
+            # 首次加载后按用户命名空间还原项目/组合/数据源/表头筛选，避免每次启动都要重选。
+            if not getattr(self, "_v2_active_filters_restored", False):
+                try:
+                    self._v2_restore_active_filters()
+                except Exception as e:
+                    print(f"restore active filters warning: {e}")
+                try:
+                    self._v2_restore_matrix_expanded()
+                except Exception as e:
+                    print(f"restore matrix expanded warning: {e}")
+                self._v2_active_filters_restored = True
             # 组合筛选栏不再预填数据源默认值；数据源筛选仅由「数据源筛选栏」负责。
             # Build legacy dict list from Record objects so downloads, the
             # legacy QTableView, door filter, etc. keep working.
@@ -8200,6 +8362,8 @@ class MainWindow(QMainWindow):
         Performance: address resolution runs only when the user has selected
         projects in the ProjectFilterWidget.
         """
+        # 每次筛选发生变化时按用户命名空间持久化，重新打开软件即可恢复。
+        self._v2_persist_active_filters()
         if not self._lark_pro_records:
             self._v2_refresh_grid([])
             return
@@ -8229,17 +8393,29 @@ class MainWindow(QMainWindow):
         legacy_ids = {r.get("record_id") for r in self.filtered_records} if self.filtered_records else None
         need_project_filter = bool(getattr(proj_state, "selected_names", None))
         combo_conditions = []
+        combo_logic = "all"
         if self._v2_combo_panel is not None:
             try:
                 combo_conditions = self._v2_combo_panel.conditions()
+                if hasattr(self._v2_combo_panel, "logic"):
+                    combo_logic = self._v2_combo_panel.logic()
             except Exception as e:
                 print(f"ComboFilterPanel.conditions error: {e}")
                 combo_conditions = []
         drilldown_key = str(getattr(self, "_v2_project_drilldown_key", "") or "")
         resolver = self._v2_project_resolver() if drilldown_key else None
+        # 成本汇总钻取 → 严格按双击行的 record_ids 集合限定;
+        # 这是用户最新要求("跳转就意味着软件根据映射项目在数据源完成一次自动筛选")。
+        summary_record_ids = (
+            set(getattr(self, "_v2_summary_drilldown_record_ids", set()) or set())
+            if getattr(self, "_v2_summary_drilldown_active", False)
+            else None
+        )
         survivors = []
         for rec in self._lark_pro_records:
             if legacy_ids is not None and rec.record_id not in legacy_ids:
+                continue
+            if summary_record_ids is not None and rec.record_id not in summary_record_ids:
                 continue
             if getattr(self, "_v2_summary_drilldown_active", False) and not self._v2_summary_record_allowed(rec):
                 continue
@@ -8253,7 +8429,7 @@ class MainWindow(QMainWindow):
                 addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
                 if not self._v2_project_filter_match(proj_state, addr_text=addr):
                     continue
-            if combo_conditions and not self._v2_record_matches_combo(rec, combo_conditions):
+            if combo_conditions and not self._v2_record_matches_combo(rec, combo_conditions, combo_logic):
                 continue
             survivors.append(rec)
         self._v2_filtered_ids = {rec.record_id for rec in survivors}
@@ -8287,6 +8463,7 @@ class MainWindow(QMainWindow):
             self._v2_load_header_state_for_mode(ViewMode.FLOW)
             self._v2_flow_group_by_cost_code = True
             self._v2_update_flow_group_cost_button()
+            self._v2_update_subject_group_buttons()
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
             self._v2_set_home_view_mode(ViewMode.FLOW.value)
@@ -8295,6 +8472,11 @@ class MainWindow(QMainWindow):
 
     def _v2_clear_project_scoped_state(self) -> None:
         self._v2_project_drilldown_key = ""
+        # 退出成本汇总钻取状态，否则后续的项目筛选会被 _v2_summary_record_allowed
+        # 限制在汇总视角允许的小集合内，造成“项目筛选失效、数据为空”。
+        self._v2_summary_drilldown_active = False
+        self._v2_summary_drilldown_record_ids = set()
+        self._v2_summary_drilldown_label = ""
         self.save_dir = ""
         if hasattr(self, "lbl_dir_status"):
             self.lbl_dir_status.setText("尚未选择保存路径")
@@ -8371,49 +8553,56 @@ class MainWindow(QMainWindow):
             return [str(v) for v in values if v]
         return [str(rec.get(key) or "")]
 
-    def _v2_record_matches_combo(self, rec, conditions):
+    def _v2_record_matches_combo(self, rec, conditions, logic="all"):
         """Apply all ComboFilterPanel conditions to a Record. All conditions
         must pass (AND). Each condition itself is keyword / column / mode."""
+        if logic == "any":
+            return any(self._v2_record_matches_combo_condition(rec, cond) for cond in conditions)
         for cond in conditions:
-            try:
-                if cond.is_empty():
-                    continue
-                # Resolve cell texts for the selected columns.
-                values = []
-                for key in cond.keys:
-                    values.extend(self._v2_combo_field_values(rec, key))
-                if not values:
-                    # No column chosen -> treat as searching the whole record.
-                    values = [str(v or "") for v in rec.effective.values()]
-                # Keyword matching.
-                if cond.terms:
-                    if cond.all_fields:
-                        ok = all(
-                            any(term.lower() in val.lower() for val in values)
-                            for term in cond.terms
-                        )
-                    else:
-                        ok = any(
-                            term.lower() in val.lower()
-                            for term in cond.terms
-                            for val in values
-                        )
-                    if cond.exclude:
-                        ok = not ok
-                    if not ok:
-                        return False
-                # Date range matching (against rec.payment_date if available).
-                if cond.date_from or cond.date_to:
-                    pd_date = rec.payment_date
-                    if pd_date is None:
-                        return False
-                    if cond.date_from and pd_date < cond.date_from:
-                        return False
-                    if cond.date_to and pd_date > cond.date_to:
-                        return False
-            except Exception as e:
-                print(f"_v2_record_matches_combo cond error: {e}")
-                continue
+            if not self._v2_record_matches_combo_condition(rec, cond):
+                return False
+        return True
+
+    def _v2_record_matches_combo_condition(self, rec, cond):
+        try:
+            if cond.is_empty():
+                return True
+            # Resolve cell texts for the selected columns.
+            values = []
+            for key in cond.keys:
+                values.extend(self._v2_combo_field_values(rec, key))
+            if not values:
+                # No column chosen -> treat as searching the whole record.
+                values = [str(v or "") for v in rec.effective.values()]
+            # Keyword matching.
+            if cond.terms:
+                if cond.all_fields:
+                    ok = all(
+                        any(term.lower() in val.lower() for val in values)
+                        for term in cond.terms
+                    )
+                else:
+                    ok = any(
+                        term.lower() in val.lower()
+                        for term in cond.terms
+                        for val in values
+                    )
+                if cond.exclude:
+                    ok = not ok
+                if not ok:
+                    return False
+            # Date range matching (against rec.payment_date if available).
+            if cond.date_from or cond.date_to:
+                pd_date = rec.payment_date
+                if pd_date is None:
+                    return False
+                if cond.date_from and pd_date < cond.date_from:
+                    return False
+                if cond.date_to and pd_date > cond.date_to:
+                    return False
+        except Exception as e:
+            print(f"_v2_record_matches_combo cond error: {e}")
+            return True
         return True
 
     @staticmethod
@@ -8505,12 +8694,18 @@ class MainWindow(QMainWindow):
                 self.lbl_table_hint.setText("正在应用筛选...")
                 self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 QApplication.processEvents()
+            # is_cost_summary 必须在 records is None 与否两条分支前定义；
+            # _v2_apply_filters 会显式传入 survivors（非 None），此时仍要根据
+            # 当前视角决定是否再做一次 summary 兜底过滤。早期版本把定义放在
+            # `if records is None:` 内部，导致组合筛选 → records 已经传入时
+            # 触发 UnboundLocalError，外层 try/except 吞掉异常，数据展示栏
+            # 维持上一次的内容，看起来像“筛选不起作用”。
+            try:
+                from lark_pro.views.grid_columns import ViewMode as _GridViewMode
+                is_cost_summary = self._v2_view_mode == _GridViewMode.COST_SUMMARY
+            except Exception:
+                is_cost_summary = False
             if records is None:
-                try:
-                    from lark_pro.views.grid_columns import ViewMode as _GridViewMode
-                    is_cost_summary = self._v2_view_mode == _GridViewMode.COST_SUMMARY
-                except Exception:
-                    is_cost_summary = False
                 if is_cost_summary:
                     records = [r for r in self._lark_pro_records if self._v2_summary_record_allowed(r)]
                 elif self._v2_filtered_ids is None:
@@ -8569,8 +8764,74 @@ class MainWindow(QMainWindow):
                     tuple(sorted(self._v2_summary_flow_types or set())),
                     tuple(sorted(self._v2_summary_statuses or set())),
                     tuple(sorted(self._v2_load_summary_project_filter(), key=str.casefold)),
+                    tuple(sorted((self._v2_get_cost_summary_token_overrides() or {}).items())),
                 )
             cached = getattr(self, "_v2_cost_summary_cache", None)
+            # 多项目矩阵视角:用户在 ProjectFilterWidget 选了 >=2 项目并切换到
+            # 供应商 / 指标 / 合约 / 科目视角时,直接走 build_matrix_rows()
+            # + Grid.set_matrix_columns(),跳过常规 build_rows + set_view_mode 路径。
+            matrix_projects = self._v2_matrix_eligible_projects()
+            if matrix_projects:
+                from lark_pro.views.grid_columns import build_matrix_columns
+                from lark_pro.views.presenter import build_matrix_rows
+                expanded = set(self._v2_matrix_expanded_for_mode())
+                # 过滤掉已经不存在于当前选中项目集合的展开记录。
+                expanded &= set(matrix_projects)
+                detail_keys = self._v2_matrix_detail_keys_for_mode()
+                cols, groups = build_matrix_columns(
+                    self._v2_view_mode, matrix_projects,
+                    expanded_projects=expanded,
+                    detail_keys=detail_keys,
+                )
+                # 新语义: 矩阵列对应 ProjectFilter 的 chip groups, 不再依赖
+                # canonical project_id; 列名即 group.label。
+                matrix_groups = self._v2_matrix_groups()
+                rows = build_matrix_rows(
+                    records, split_engine, cost_codes,
+                    view_mode=self._v2_view_mode,
+                    project_names=matrix_projects,
+                    contracts_by_row=contracts_by_row,
+                    budgets=budgets,
+                    analysis_overrides=analysis_overrides,
+                    external_costs=external_costs,
+                    hide_split_row_ids=hide_split_ids,
+                    vendor_resolver=self._v2_vendor_resolver(),
+                    project_resolver=self._v2_project_resolver(),
+                    project_groups=matrix_groups,
+                )
+                self._v2_dyn_grid.set_matrix_columns(cols, groups)
+                # 矩阵模式：自动冻结锚定列（vendor_id/supplier_name 等主维度），
+                # 但不污染用户在普通模式下的 frozen_count 设置。
+                anchor_count = self._v2_matrix_anchor_count()
+                try:
+                    self._v2_dyn_grid.set_frozen_count(anchor_count)
+                except Exception as e:
+                    print(f"matrix freeze anchor warning: {e}")
+                # 同步状态条文案，加"(矩阵锚定)"后缀。
+                fs = getattr(self, "_v2_freeze_status", None)
+                if fs is not None and anchor_count:
+                    fs.setText(f"已冻结左侧 {anchor_count} 列 (矩阵锚定)")
+                    fs.setStyleSheet("color: #107c41; font-weight: bold;")
+                # 脚部合计行由列内自带,故清空 footer。
+                self._v2_base_grid_rows = list(rows)
+                rows = self._v2_apply_header_filters_to_rows(rows)
+                self._v2_dyn_grid.set_rows(rows)
+                try:
+                    self._v2_dyn_grid.set_collapsed_groups(set())
+                except Exception:
+                    pass
+                self._v2_dyn_grid.set_footer_row(None)
+                self._v2_update_header_markers()
+                self._v2_update_grid_summary_bar(records, rows)
+                self._v2_update_matrix_ui(matrix_active=True, matrix_projects=matrix_projects)
+                print(f"[v2_grid] 矩阵渲染 {len(rows)} 行 / 项目 {len(matrix_projects)} 个 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}")
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText(
+                        f"多项目矩阵模式：共 {len(matrix_projects)} 个项目并列展示。"
+                        f"点击项目列头 +/- 可展开/折叠该项目明细列。"
+                    )
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
             if is_cost_summary and cached and cached.get("key") == cache_key:
                 rows = list(cached.get("rows") or [])
             else:
@@ -8591,6 +8852,7 @@ class MainWindow(QMainWindow):
                     metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
                     project_resolver=self._v2_project_resolver(),
                     vendor_resolver=self._v2_vendor_resolver(),
+                    cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
                 )
                 if is_cost_summary:
                     self._v2_cost_summary_cache = {"key": cache_key, "rows": list(rows)}
@@ -8598,6 +8860,10 @@ class MainWindow(QMainWindow):
                 rows = self._v2_filter_cost_summary_rows(rows)
             self._v2_dyn_grid.set_view_mode(self._v2_view_mode, hidden_keys=self._v2_hidden_keys)
             self._v2_apply_frozen_count_for_mode()
+            try:
+                self._v2_dyn_grid.set_collapsed_groups(self._v2_collapsed_groups_for_mode())
+            except Exception as e:
+                print(f"set_collapsed_groups warning: {e}")
             self._v2_base_grid_rows = list(rows)
             rows = self._v2_apply_header_filters_to_rows(rows)
             self._v2_dyn_grid.set_rows(rows)
@@ -8609,6 +8875,7 @@ class MainWindow(QMainWindow):
                 self._v2_dyn_grid.set_footer_row(None)
             self._v2_update_header_markers()
             self._v2_update_grid_summary_bar(records, rows)
+            self._v2_update_matrix_ui(matrix_active=False)
             # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
             print(f"[v2_grid] 渲染 {len(rows)} 行 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}")
             if hasattr(self, "lbl_table_hint"):
@@ -8772,6 +9039,10 @@ class MainWindow(QMainWindow):
                 mode = cycle[(idx + 1) % len(cycle)]
             if mode == self._v2_view_mode:
                 return
+            # 视角切换默认退出成本汇总钻取（_v2_open_cost_summary_project 流程会
+            # 通过 _v2_suppress_project_default_view 抑制这里的清理）。
+            if not getattr(self, "_v2_suppress_project_default_view", False):
+                self._v2_summary_drilldown_active = False
             self._v2_remember_hidden_keys_for_mode()
             self._v2_remember_header_state_for_mode()
             self._v2_remember_frozen_count_for_mode()
@@ -8780,6 +9051,7 @@ class MainWindow(QMainWindow):
             self._v2_load_header_state_for_mode(mode)
             self._v2_update_flow_group_cost_button()
             self._v2_update_metric_mode_button()
+            self._v2_update_subject_group_buttons()
             self._v2_refresh_grid()
             # Keep TopToolbar toggle in sync (avoid recursion via blockSignals).
             if self._v2_top_toolbar is not None:
@@ -8827,6 +9099,885 @@ class MainWindow(QMainWindow):
         self._v2_hidden_keys = self._v2_hidden_keys_for_mode(self._v2_view_mode)
         self._v2_update_metric_mode_button()
         self._v2_refresh_grid()
+
+    def _v2_update_subject_group_buttons(self) -> None:
+        # 折叠/展开/预算栏按钮已被表头 +/- 图标取代，这里仅保留接口避免调用方报错。
+        return
+
+    def _v2_column_keys_for_group(self, group_id: str, mode=None) -> list:
+        try:
+            from lark_pro.views.grid_columns import COLUMNS
+            target_mode = mode or self._v2_view_mode
+            return [
+                c.key for c in COLUMNS
+                if c.group_id == group_id and c.visible_in(target_mode)
+            ]
+        except Exception:
+            return []
+
+    def _v2_current_column_group_id(self) -> str:
+        if self._v2_dyn_grid is None:
+            return ""
+        try:
+            ix = self._v2_dyn_grid.currentIndex()
+            if not ix.isValid():
+                return ""
+            cols = self._v2_dyn_grid.grid_model().columns()
+            if 0 <= ix.column() < len(cols):
+                return cols[ix.column()].group_id
+        except Exception:
+            return ""
+        return ""
+
+    def _v2_on_group_toggle(self, group_id: str) -> None:
+        """处理 Excel 风格列组 +/- 折叠/展开。
+
+        - 折叠：把该组除首列外的所有列加入 hidden_keys，并记录到当前视角的
+          ``_v2_collapsed_groups_by_mode``。
+        - 展开：把该组所有列从 hidden_keys 中移除，并从折叠集中移除。
+        - 多项目矩阵下点击项目列头 +/- 走 _v2_toggle_matrix_project,
+          切换该项目的关键金额列/全部明细列。
+        """
+        if not group_id or self._v2_dyn_grid is None or self._v2_view_mode is None:
+            return
+        # 矩阵模式下:matrix_proj_<N> 切换该项目的展开/折叠;其它矩阵组(锚定/合计)
+        # 暂不响应 toggle,以免误折叠主维度列。
+        try:
+            from lark_pro.views.grid_columns import (
+                is_matrix_group_id, parse_matrix_project_group_id,
+            )
+            if is_matrix_group_id(group_id):
+                proj_idx = parse_matrix_project_group_id(group_id)
+                if proj_idx is not None:
+                    self._v2_toggle_matrix_project(proj_idx)
+                return
+        except Exception as e:
+            print(f"_v2_on_group_toggle matrix dispatch warning: {e}")
+        try:
+            keys = self._v2_column_keys_for_group(group_id)
+            if not keys:
+                return
+            mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+            collapsed_map = getattr(self, "_v2_collapsed_groups_by_mode", None)
+            if collapsed_map is None:
+                collapsed_map = {}
+                self._v2_collapsed_groups_by_mode = collapsed_map
+            collapsed_set = set(collapsed_map.get(mode_key, set()))
+            hidden = set(self._v2_hidden_keys or set())
+            if group_id in collapsed_set:
+                hidden.difference_update(keys)
+                collapsed_set.discard(group_id)
+            else:
+                # 至少保留首列以便表头 +/- 仍然可点击。
+                hidden.update(k for k in keys[1:])
+                collapsed_set.add(group_id)
+            self._v2_hidden_keys = hidden
+            collapsed_map[mode_key] = collapsed_set
+            self._v2_collapsed_groups_by_mode = collapsed_map
+            self._v2_refresh_grid()
+            self._v2_persist_hidden_keys()
+            self._v2_persist_collapsed_groups()
+        except Exception as e:
+            print(f"_v2_on_group_toggle warning: {e}")
+
+    def _v2_collapsed_groups_for_mode(self, mode=None) -> set:
+        mode = mode or self._v2_view_mode
+        if mode is None:
+            return set()
+        key = getattr(mode, "value", str(mode))
+        return set((getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).get(key, set()))
+
+    # ---- 多项目矩阵视角 ----------------------------------------------------
+    def _v2_matrix_eligible_projects(self) -> list:
+        """当前视角是否进入多项目矩阵模式;返回列名列表 (即每列的显示标签),
+        不满足时返回 []。
+
+        新语义 (用户最新需求):
+        - 矩阵的"列"对应 ProjectFilterWidget 里用户分批次「添加筛选项目」生成
+          的每一个 FilterGroup; 每个 group 一列, 列名 = group.label。
+        - 当用户没有分批次 (只有 0 或 1 个 group) 时, 不进入矩阵。
+        - 成本汇总钻取 / 项目钻取 / 用户禁用矩阵时, 不进入矩阵。
+        """
+        try:
+            from lark_pro.views.grid_columns import is_matrix_supported
+        except Exception:
+            return []
+        if self._v2_view_mode is None or not is_matrix_supported(self._v2_view_mode):
+            return []
+        if getattr(self, "_v2_summary_drilldown_active", False):
+            return []
+        if str(getattr(self, "_v2_project_drilldown_key", "") or ""):
+            return []
+        if self._v2_project_filter is None:
+            return []
+        try:
+            state = self._v2_project_filter.state()
+        except Exception:
+            return []
+        # 用户禁用矩阵时，即使条件满足也返回 []
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        disabled = (getattr(self, "_v2_matrix_disabled_by_mode", {}) or {}).get(mode_key, False)
+        if disabled:
+            return []
+        groups = [g for g in (getattr(state, "groups", []) or []) if g.members]
+        if len(groups) >= 2:
+            return [g.label for g in groups]
+        return []
+
+    def _v2_matrix_groups(self) -> list:
+        """返回当前矩阵列对应的 (label, members_set) 列表; 矩阵未激活时返回 []。"""
+        if self._v2_project_filter is None:
+            return []
+        try:
+            state = self._v2_project_filter.state()
+        except Exception:
+            return []
+        return [
+            (g.label, set(g.members))
+            for g in (getattr(state, "groups", []) or [])
+            if g.members
+        ]
+
+    def _v2_matrix_canonical_projects(self, raw_names) -> list:
+        """把用户在 ProjectFilter 里选中的 raw 名称按 ProjectResolver canonical
+        归并，返回去重后的展示名列表（按 casefold 排序）。
+
+        - 解析得到 canonical key 优先用 ``project_id``；解析失败 / unmatched
+          则退回 ``casefold(raw_name)`` 作为 key，确保不会误并未识别的名字。
+        - 每个 canonical key 选择最长的 raw 名字作为展示名，便于在矩阵列头
+          看清完整地址（避免 "2 lowery" 这种短形式覆盖 "2 lowery dr"）。
+        """
+        try:
+            resolver = self._v2_project_resolver()
+        except Exception:
+            resolver = None
+        canonical_to_display: dict = {}
+        for raw in raw_names:
+            canonical = None
+            if resolver is not None:
+                try:
+                    res = resolver.resolve_token(raw)
+                    if res and getattr(res, "project_id", ""):
+                        canonical = res.project_id.upper()
+                    elif res and getattr(res, "project_name", ""):
+                        canonical = res.project_name.casefold()
+                except Exception:
+                    canonical = None
+            if not canonical:
+                canonical = raw.casefold()
+            cur = canonical_to_display.get(canonical)
+            if cur is None or len(raw) > len(cur):
+                canonical_to_display[canonical] = raw
+        return sorted(canonical_to_display.values(), key=str.casefold)
+
+    def _v2_matrix_expanded_for_mode(self, mode=None) -> set:
+        mode = mode or self._v2_view_mode
+        if mode is None:
+            return set()
+        key = getattr(mode, "value", str(mode))
+        return set((getattr(self, "_v2_matrix_expanded_by_mode", {}) or {}).get(key, set()))
+
+    def _v2_toggle_matrix_project(self, project_index: int) -> None:
+        """点击矩阵项目列组的 +/- 时调用:切换该项目的展开/折叠状态。"""
+        if self._v2_view_mode is None:
+            return
+        matrix_projects = self._v2_matrix_eligible_projects()
+        if project_index < 0 or project_index >= len(matrix_projects):
+            return
+        name = matrix_projects[project_index]
+        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        store = getattr(self, "_v2_matrix_expanded_by_mode", None)
+        if store is None:
+            store = {}
+            self._v2_matrix_expanded_by_mode = store
+        expanded = set(store.get(key, set()))
+        if name in expanded:
+            expanded.discard(name)
+        else:
+            expanded.add(name)
+        store[key] = expanded
+        self._v2_matrix_expanded_by_mode = store
+        try:
+            self._v2_persist_matrix_expanded()
+        except Exception as e:
+            print(f"_v2_persist_matrix_expanded warning: {e}")
+        self._v2_refresh_grid()
+
+    def _v2_persist_matrix_expanded(self) -> None:
+        if getattr(self, "_lark_pro_cache", None) is None:
+            return
+        try:
+            payload = {
+                k: sorted(v)
+                for k, v in (getattr(self, "_v2_matrix_expanded_by_mode", {}) or {}).items()
+                if v
+            }
+            self._lark_pro_cache.set_user_pref("matrix_expanded_by_mode", payload)
+        except Exception as e:
+            print(f"_v2_persist_matrix_expanded set_user_pref warning: {e}")
+
+    # ---- 矩阵开关 / 批量展开折叠 / 自定义明细列 -----------------------------
+    def _v2_toggle_matrix_disabled(self) -> None:
+        """切换当前视角的矩阵启用 / 禁用状态。"""
+        if self._v2_view_mode is None:
+            return
+        try:
+            from lark_pro.views.grid_columns import is_matrix_supported
+            if not is_matrix_supported(self._v2_view_mode):
+                return
+        except Exception:
+            return
+        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        store = getattr(self, "_v2_matrix_disabled_by_mode", None) or {}
+        store[key] = not bool(store.get(key, False))
+        self._v2_matrix_disabled_by_mode = store
+        try:
+            self._v2_persist_matrix_disabled()
+        except Exception as e:
+            print(f"persist matrix_disabled warning: {e}")
+        self._v2_refresh_grid()
+
+    def _v2_matrix_expand_all(self) -> None:
+        """把当前视角的矩阵所有项目都加入"已展开"集合。"""
+        if self._v2_view_mode is None:
+            return
+        # 这里临时清掉 disabled 标记的影响：用 raw canonical 列表，不需要矩阵真激活
+        try:
+            from lark_pro.views.grid_columns import is_matrix_supported
+            if not is_matrix_supported(self._v2_view_mode):
+                return
+        except Exception:
+            return
+        if self._v2_project_filter is None:
+            return
+        try:
+            state = self._v2_project_filter.state()
+        except Exception:
+            return
+        raw_names = [
+            str(n or "").strip()
+            for n in (getattr(state, "selected_names", set()) or set())
+            if str(n or "").strip()
+        ]
+        if not raw_names:
+            return
+        canon = self._v2_matrix_canonical_projects(raw_names)
+        if not canon:
+            return
+        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        store = getattr(self, "_v2_matrix_expanded_by_mode", None) or {}
+        store[key] = set(canon)
+        self._v2_matrix_expanded_by_mode = store
+        try:
+            self._v2_persist_matrix_expanded()
+        except Exception as e:
+            print(f"persist matrix_expanded warning: {e}")
+        self._v2_refresh_grid()
+
+    def _v2_matrix_collapse_all(self) -> None:
+        if self._v2_view_mode is None:
+            return
+        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        store = getattr(self, "_v2_matrix_expanded_by_mode", None) or {}
+        store[key] = set()
+        self._v2_matrix_expanded_by_mode = store
+        try:
+            self._v2_persist_matrix_expanded()
+        except Exception as e:
+            print(f"persist matrix_expanded warning: {e}")
+        self._v2_refresh_grid()
+
+    def _v2_matrix_detail_keys_for_mode(self, mode=None) -> list:
+        """返回当前视角下矩阵展开态使用的明细列 key 列表。"""
+        try:
+            from lark_pro.views.grid_columns import MATRIX_DETAIL_KEYS
+        except Exception:
+            return []
+        mode = mode or self._v2_view_mode
+        if mode is None:
+            return []
+        key = getattr(mode, "value", str(mode))
+        custom = (getattr(self, "_v2_matrix_detail_keys_by_mode", {}) or {}).get(key)
+        if custom is None:
+            return list(MATRIX_DETAIL_KEYS.get(mode, []))
+        # 空列表 = 用户明确选择"无明细"
+        return list(custom)
+
+    def _v2_open_matrix_detail_dialog(self) -> None:
+        """打开矩阵展开态明细列设置对话框。"""
+        if self._v2_view_mode is None:
+            QMessageBox.information(self, "矩阵设置", "请先选择数据视角。")
+            return
+        try:
+            from lark_pro.views.grid_columns import (
+                MATRIX_DETAIL_AVAILABLE, MATRIX_DETAIL_KEYS, COLUMN_BY_KEY,
+                is_matrix_supported,
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "矩阵设置", f"无法加载矩阵列定义：{e}")
+            return
+        if not is_matrix_supported(self._v2_view_mode):
+            QMessageBox.information(self, "矩阵设置", "当前视角不支持矩阵展示。")
+            return
+        available = MATRIX_DETAIL_AVAILABLE.get(self._v2_view_mode, [])
+        if not available:
+            QMessageBox.information(self, "矩阵设置", "当前视角暂无可配置的明细列。")
+            return
+        current = set(self._v2_matrix_detail_keys_for_mode())
+        dlg = QDialog(self)
+        dlg.setWindowTitle("矩阵展开态明细列设置")
+        dlg.resize(520, 480)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            "勾选你希望在点击项目列头『＋』时展开显示的明细列。\n"
+            "未勾选的列在折叠态保持隐藏（折叠态固定显示『流程金额』『流程拆分金额』）。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:6px;")
+        layout.addWidget(hint)
+        list_widget = QListWidget(dlg)
+        for col_key, label in available:
+            src = COLUMN_BY_KEY.get(col_key)
+            display = label or (src.label if src else col_key)
+            item = QListWidgetItem(f"{display}  [{col_key}]", list_widget)
+            item.setData(Qt.ItemDataRole.UserRole, col_key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Checked if col_key in current else Qt.CheckState.Unchecked
+            )
+        layout.addWidget(list_widget, 1)
+        btns = QHBoxLayout()
+        btn_default = QPushButton("恢复默认", dlg)
+        btn_cancel = QPushButton("取消", dlg)
+        btn_ok = QPushButton("确认", dlg)
+        btn_ok.setStyleSheet(
+            "QPushButton { background:#107c41; color:white; font-weight:bold;"
+            " border:1px solid #0e6e3a; border-radius:4px; padding:6px 14px; }"
+            "QPushButton:hover { background:#0e6e3a; }"
+        )
+
+        def apply_default():
+            defaults = set(MATRIX_DETAIL_KEYS.get(self._v2_view_mode, []))
+            for i in range(list_widget.count()):
+                it = list_widget.item(i)
+                it.setCheckState(
+                    Qt.CheckState.Checked if it.data(Qt.ItemDataRole.UserRole) in defaults
+                    else Qt.CheckState.Unchecked
+                )
+
+        btn_default.clicked.connect(apply_default)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_ok.clicked.connect(dlg.accept)
+        btns.addWidget(btn_default)
+        btns.addStretch()
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_ok)
+        layout.addLayout(btns)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = []
+        for i in range(list_widget.count()):
+            it = list_widget.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                chosen.append(it.data(Qt.ItemDataRole.UserRole))
+        key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        store = getattr(self, "_v2_matrix_detail_keys_by_mode", None) or {}
+        store[key] = chosen
+        self._v2_matrix_detail_keys_by_mode = store
+        try:
+            self._v2_persist_matrix_detail_keys()
+        except Exception as e:
+            print(f"persist matrix_detail_keys warning: {e}")
+        self._v2_refresh_grid()
+
+    def _v2_matrix_anchor_count(self, mode=None) -> int:
+        try:
+            from lark_pro.views.grid_columns import MATRIX_ANCHOR_KEYS
+        except Exception:
+            return 0
+        mode = mode or self._v2_view_mode
+        return len(MATRIX_ANCHOR_KEYS.get(mode, []))
+
+    def _v2_update_matrix_ui(self, *, matrix_active: bool, matrix_projects=None) -> None:
+        """刷新工具栏中矩阵相关 widget 的状态（按钮可见性 + 状态徽章文案）。"""
+        matrix_projects = matrix_projects or []
+        try:
+            from lark_pro.views.grid_columns import is_matrix_supported
+        except Exception:
+            is_matrix_supported = lambda _m: False  # noqa: E731
+        mode = self._v2_view_mode
+        mode_key = getattr(mode, "value", str(mode)) if mode else ""
+        supported = bool(mode and is_matrix_supported(mode))
+        disabled = bool((getattr(self, "_v2_matrix_disabled_by_mode", {}) or {}).get(mode_key, False))
+        # 判断"如果不禁用是否本来就能进入矩阵"——根据当前已选 canonical 项目数推断
+        eligible_count = 0
+        try:
+            if supported and self._v2_project_filter is not None:
+                state = self._v2_project_filter.state()
+                raw = [n for n in (state.selected_names or set()) if str(n or "").strip()]
+                eligible_count = len(self._v2_matrix_canonical_projects(raw))
+        except Exception:
+            eligible_count = 0
+
+        btn = getattr(self, "_v2_matrix_btn", None)
+        if btn is not None:
+            btn.setVisible(supported)
+        toggle_action = getattr(self, "_v2_matrix_toggle_action", None)
+        if toggle_action is not None:
+            toggle_action.setEnabled(supported and eligible_count >= 2)
+            toggle_action.blockSignals(True)
+            toggle_action.setChecked(disabled)
+            toggle_action.blockSignals(False)
+            toggle_action.setText(
+                "重新启用横向矩阵模式" if disabled else "退出横向矩阵模式"
+            )
+
+        label = getattr(self, "_v2_matrix_status", None)
+        if label is None:
+            return
+        if not supported:
+            label.setText("矩阵：当前视角不支持")
+            label.setStyleSheet("color:#9e9e9e;")
+            label.setToolTip("仅供应商 / 指标 / 合约 / 科目视角支持多项目矩阵展示。")
+            return
+        if matrix_active:
+            label.setText(f"矩阵：{len(matrix_projects)} 个项目并列")
+            label.setStyleSheet("color:#107c41;font-weight:bold;")
+            label.setToolTip(
+                "已激活多项目矩阵：" + "、".join(matrix_projects[:6])
+                + ("…" if len(matrix_projects) > 6 else "")
+            )
+            return
+        if disabled and eligible_count >= 2:
+            label.setText("矩阵：已手动关闭")
+            label.setStyleSheet("color:#e8710a;font-weight:bold;")
+            label.setToolTip(
+                f"满足条件 ({eligible_count} 个 canonical 项目),但你已手动退出矩阵；"
+                "通过『矩阵 ▾』菜单可重新启用。"
+            )
+            return
+        if eligible_count >= 2:
+            label.setText(f"矩阵：未启用 (待激活,{eligible_count} 个项目)")
+            label.setStyleSheet("color:#5f6368;")
+            label.setToolTip("满足条件但因钻取或汇总场景暂未进入矩阵。")
+            return
+        label.setText("矩阵：未启用 (需 ≥2 项目)")
+        label.setStyleSheet("color:#5f6368;")
+        label.setToolTip(
+            "矩阵在 ProjectFilter 确认 ≥2 个 canonical 项目时自动激活。"
+            "(\"2 lowery\" 与 \"2 lowery dr\" 视为同一个项目)"
+        )
+
+    def _v2_restore_matrix_expanded(self) -> None:
+        if getattr(self, "_lark_pro_cache", None) is None:
+            return
+        try:
+            payload = self._lark_pro_cache.get_user_pref("matrix_expanded_by_mode") or {}
+            self._v2_matrix_expanded_by_mode = {
+                str(k): set(v or []) for k, v in payload.items()
+            }
+        except Exception as e:
+            print(f"_v2_restore_matrix_expanded warning: {e}")
+        try:
+            disabled = self._lark_pro_cache.get_user_pref("matrix_disabled_by_mode") or {}
+            self._v2_matrix_disabled_by_mode = {
+                str(k): bool(v) for k, v in disabled.items()
+            }
+        except Exception as e:
+            print(f"restore matrix_disabled_by_mode warning: {e}")
+        try:
+            details = self._lark_pro_cache.get_user_pref("matrix_detail_keys_by_mode") or {}
+            self._v2_matrix_detail_keys_by_mode = {
+                str(k): list(v or []) for k, v in details.items()
+            }
+        except Exception as e:
+            print(f"restore matrix_detail_keys_by_mode warning: {e}")
+
+    def _v2_persist_matrix_disabled(self) -> None:
+        if getattr(self, "_lark_pro_cache", None) is None:
+            return
+        try:
+            payload = {
+                k: bool(v)
+                for k, v in (getattr(self, "_v2_matrix_disabled_by_mode", {}) or {}).items()
+            }
+            self._lark_pro_cache.set_user_pref("matrix_disabled_by_mode", payload)
+        except Exception as e:
+            print(f"_v2_persist_matrix_disabled warning: {e}")
+
+    def _v2_persist_matrix_detail_keys(self) -> None:
+        if getattr(self, "_lark_pro_cache", None) is None:
+            return
+        try:
+            payload = {
+                k: list(v or [])
+                for k, v in (getattr(self, "_v2_matrix_detail_keys_by_mode", {}) or {}).items()
+            }
+            self._lark_pro_cache.set_user_pref("matrix_detail_keys_by_mode", payload)
+        except Exception as e:
+            print(f"_v2_persist_matrix_detail_keys warning: {e}")
+
+    # ---- per-user filter persistence ---------------------------------------
+    def _v2_persist_active_filters(self) -> None:
+        """保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。
+
+        本方法在筛选变化后调用，幂等。每次失败仅打印警告，不影响主流程。
+        """
+        if getattr(self, "_lark_pro_cache", None) is None:
+            return
+        try:
+            payload = {
+                "project": self._v2_collect_project_filter_payload(),
+                "combo": self._v2_collect_combo_filter_payload(),
+                "source": self._v2_collect_source_filter_payload(),
+                "header": self._v2_collect_header_filter_payload(),
+            }
+            self._lark_pro_cache.set_user_pref("active_filters", payload)
+        except Exception as e:
+            print(f"_v2_persist_active_filters warning: {e}")
+
+    def _v2_collect_project_filter_payload(self) -> dict:
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is None:
+            return {}
+        try:
+            state = pf.state()
+            return {
+                "selected_names": sorted(list(getattr(state, "selected_names", set()) or set())),
+                "mode": getattr(state, "mode", ""),
+                "match_mode": getattr(state, "match_mode", ""),
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_combo_filter_payload(self) -> dict:
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is None:
+            return {}
+        try:
+            conds = cp.conditions()
+            serialized = []
+            for c in conds:
+                d_from = getattr(c, "date_from", None)
+                d_to = getattr(c, "date_to", None)
+                serialized.append({
+                    "keys": list(getattr(c, "keys", []) or []),
+                    "exclude": bool(getattr(c, "exclude", False)),
+                    "all_fields": bool(getattr(c, "all_fields", False)),
+                    "terms": list(getattr(c, "terms", []) or []),
+                    "date_from": d_from.isoformat() if d_from else "",
+                    "date_to": d_to.isoformat() if d_to else "",
+                })
+            return {
+                "conditions": serialized,
+                "logic": cp.logic() if hasattr(cp, "logic") else "all",
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_source_filter_payload(self) -> dict:
+        try:
+            source_box = getattr(self, "cmb_source_filter", None)
+            status_box = getattr(self, "cmb_status_filter", None)
+            return {
+                "flow_types": list(source_box.checked_data()) if source_box is not None else [],
+                "statuses": list(status_box.checked_data()) if status_box is not None else [],
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_header_filter_payload(self) -> dict:
+        """收集表头筛选 + 多级排序（按视角独立）。
+
+        - filters: {mode: {col: spec_dict_or_list}}  仅保留可序列化的值
+        - sorts:   {mode: [[col, direction], ...]}    保留添加顺序（多级排序优先级）
+        """
+        try:
+            by_mode_filters = getattr(self, "_v2_header_filters_by_mode", {}) or {}
+            filters_out = {}
+            for mode_key, filters in by_mode_filters.items():
+                serialized = {}
+                for col_key, val in (filters or {}).items():
+                    if isinstance(val, set):
+                        serialized[col_key] = sorted(list(val))
+                    elif isinstance(val, (list, tuple)):
+                        serialized[col_key] = list(val)
+                    elif isinstance(val, dict):
+                        serialized[col_key] = val
+                    else:
+                        # FilterSpec 等不可 JSON 化的对象跳过；下次启动时由
+                        # 列 header 重新触发筛选弹窗即可。
+                        continue
+                if serialized:
+                    filters_out[str(mode_key)] = serialized
+            by_mode_sorts = getattr(self, "_v2_header_sorts_by_mode", {}) or {}
+            sorts_out = {}
+            for mode_key, sorts in by_mode_sorts.items():
+                if not sorts:
+                    continue
+                sorts_out[str(mode_key)] = [[k, v] for k, v in sorts.items()]
+            return {"filters": filters_out, "sorts": sorts_out}
+        except Exception:
+            return {}
+
+    def _v2_restore_active_filters(self) -> None:
+        """启动后调用，按持久化的设置还原 4 类筛选。
+
+        仅在首次刷新前调用一次。调用顺序：先恢复数据源 + 表头筛选 + 组合筛选，
+        最后恢复项目筛选（最后一步会触发一次完整 _v2_apply_filters）。
+        """
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None:
+            return
+        try:
+            active = cache.get_user_pref("active_filters", None)
+            if not isinstance(active, dict):
+                return
+            self._v2_restore_source_filter(active.get("source", {}) or {})
+            self._v2_restore_header_filter(active.get("header", {}) or {})
+            self._v2_restore_combo_filter(active.get("combo", {}) or {})
+            self._v2_restore_project_filter(active.get("project", {}) or {})
+        except Exception as e:
+            print(f"_v2_restore_active_filters warning: {e}")
+
+    def _v2_restore_source_filter(self, payload: dict) -> None:
+        def _apply(box, allowed_values):
+            if box is None or allowed_values is None:
+                return
+            allowed = set(allowed_values)
+            model = box.model()
+            for row in range(model.rowCount()):
+                item = model.item(row)
+                if item is None:
+                    continue
+                data = item.data()
+                state = Qt.CheckState.Checked if data in allowed else Qt.CheckState.Unchecked
+                item.setData(state, Qt.ItemDataRole.CheckStateRole)
+            box.refresh_text()
+
+        try:
+            self.resetting_filters = True
+            _apply(getattr(self, "cmb_source_filter", None), payload.get("flow_types"))
+            _apply(getattr(self, "cmb_status_filter", None), payload.get("statuses"))
+        except Exception as e:
+            print(f"_v2_restore_source_filter warning: {e}")
+        finally:
+            self.resetting_filters = False
+
+    def _v2_restore_header_filter(self, payload: dict) -> None:
+        try:
+            # 兼容旧结构 (payload = {mode: {col: spec}}) 与新结构 ({filters, sorts})
+            filters_data = payload
+            sorts_data = {}
+            if isinstance(payload, dict) and ("filters" in payload or "sorts" in payload):
+                filters_data = payload.get("filters", {}) or {}
+                sorts_data = payload.get("sorts", {}) or {}
+            restored_filters = {}
+            for mode_key, filters in (filters_data or {}).items():
+                if not isinstance(filters, dict):
+                    continue
+                restored_filters[str(mode_key)] = dict(filters)
+            self._v2_header_filters_by_mode = restored_filters
+            restored_sorts = {}
+            for mode_key, entries in (sorts_data or {}).items():
+                if not isinstance(entries, list):
+                    continue
+                ordered = {}
+                for entry in entries:
+                    if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                        ordered[str(entry[0])] = str(entry[1])
+                if ordered:
+                    restored_sorts[str(mode_key)] = ordered
+            self._v2_header_sorts_by_mode = restored_sorts
+            # 同步当前视角的活跃 dict
+            if self._v2_view_mode is not None:
+                self._v2_load_header_state_for_mode(self._v2_view_mode)
+        except Exception as e:
+            print(f"_v2_restore_header_filter warning: {e}")
+
+    def _v2_restore_combo_filter(self, payload: dict) -> None:
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is None:
+            return
+        conds = payload.get("conditions") or []
+        if not conds:
+            return
+        try:
+            from lark_pro.views.combo_filter import ComboCondition, LOGIC_ALL, LOGIC_ANY
+            from datetime import date as _date
+            try:
+                cp.blockSignals(True)
+                # 移除现有行，但保持至少 1 行以维持 UI 一致
+                for r in list(cp._rows):
+                    cp.remove_row(r)
+                rows = []
+                for _ in conds:
+                    rows.append(cp.add_row())
+                for row_widget, cond_dict in zip(rows, conds):
+                    d_from_s = cond_dict.get("date_from", "")
+                    d_to_s = cond_dict.get("date_to", "")
+                    d_from = _date.fromisoformat(d_from_s) if d_from_s else None
+                    d_to = _date.fromisoformat(d_to_s) if d_to_s else None
+                    cond = ComboCondition(
+                        keys=list(cond_dict.get("keys", []) or []),
+                        exclude=bool(cond_dict.get("exclude", False)),
+                        all_fields=bool(cond_dict.get("all_fields", False)),
+                        terms=list(cond_dict.get("terms", []) or []),
+                        date_from=d_from,
+                        date_to=d_to,
+                    )
+                    row_widget.restore(cond)
+                logic_pref = str(payload.get("logic", "all"))
+                if hasattr(cp, "btn_logic"):
+                    cp.btn_logic.setChecked(logic_pref == LOGIC_ANY)
+            finally:
+                cp.blockSignals(False)
+        except Exception as e:
+            print(f"_v2_restore_combo_filter warning: {e}")
+
+    def _v2_restore_project_filter(self, payload: dict) -> None:
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is None:
+            return
+        try:
+            names = list(payload.get("selected_names") or [])
+            if names:
+                pf.set_confirmed_names(names, emit=True)
+        except Exception as e:
+            print(f"_v2_restore_project_filter warning: {e}")
+
+    def _v2_persist_collapsed_groups(self) -> None:
+        try:
+            if self._lark_pro_cache is None:
+                return
+            payload = {
+                k: sorted(list(v or set()))
+                for k, v in (getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).items()
+            }
+            self._lark_pro_cache.set_user_pref("collapsed_groups_by_mode", payload)
+        except Exception as e:
+            print(f"_v2_persist_collapsed_groups warning: {e}")
+
+    # ---- cache / conflict management ---------------------------------------
+    def _v2_open_cache_folder(self) -> None:
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        path = cache.cache_dir_path()
+        if not path or not os.path.isdir(path):
+            QMessageBox.warning(self, "缓存管理", f"缓存目录不存在：{path}")
+            return
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"打开目录失败：{e}")
+
+    def _v2_snapshot_now(self) -> None:
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        try:
+            path = cache.snapshot_now()
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"生成快照失败：{e}")
+            return
+        if path:
+            QMessageBox.information(self, "缓存管理", f"已生成快照：\n{path}")
+        else:
+            QMessageBox.warning(self, "缓存管理", "未能生成快照，请查看日志。")
+
+    def _v2_export_latest_snapshot(self) -> None:
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        snaps = cache.list_snapshots()
+        if not snaps:
+            QMessageBox.information(self, "缓存管理", "暂无可导出的快照，请先点击『立即生成快照』。")
+            return
+        latest = snaps[-1]
+        default_name = os.path.basename(latest.path)
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "导出快照为…", default_name, "Zip Archive (*.zip)"
+        )
+        if not dest:
+            return
+        try:
+            cache.export_snapshot(latest.path, dest)
+            QMessageBox.information(self, "缓存管理", f"已导出快照到：\n{dest}")
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"导出失败：{e}")
+
+    def _v2_show_protected_cells_dialog(self) -> None:
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        rows = cache.protected_cells_dump()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("被保护 / 冲突单元格")
+        dlg.resize(900, 520)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            f"以下 {len(rows)} 个单元格被标记为用户已修改，"
+            "刷新 Lark&Ramp 数据时不会被覆盖。"
+            "你可以选择行并点击下方按钮导出 CSV 留底。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:6px;")
+        layout.addWidget(hint)
+        table = QTableWidget(len(rows), 5, dlg)
+        table.setHorizontalHeaderLabels(["record_id", "column", "value", "source", "updated_at"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        for i, r in enumerate(rows):
+            for j, key in enumerate(("record_id", "column", "value", "source", "updated_at")):
+                item = QTableWidgetItem(str(r.get(key, "") or ""))
+                table.setItem(i, j, item)
+        table.resizeColumnsToContents()
+        layout.addWidget(table, 1)
+        btns = QHBoxLayout()
+        btn_export = QPushButton("导出为 CSV…", dlg)
+        btn_close = QPushButton("关闭", dlg)
+
+        def export_csv():
+            if not rows:
+                QMessageBox.information(dlg, "导出", "没有可导出的数据。")
+                return
+            dest, _ = QFileDialog.getSaveFileName(
+                dlg, "导出受保护单元格", "protected_cells.csv", "CSV (*.csv)"
+            )
+            if not dest:
+                return
+            try:
+                import csv as _csv
+                with open(dest, "w", encoding="utf-8-sig", newline="") as f:
+                    writer = _csv.writer(f)
+                    writer.writerow(["record_id", "column", "value", "source", "updated_at"])
+                    for r in rows:
+                        writer.writerow([
+                            r.get("record_id", ""), r.get("column", ""),
+                            r.get("value", ""), r.get("source", ""),
+                            r.get("updated_at", ""),
+                        ])
+                QMessageBox.information(dlg, "导出", f"已导出：\n{dest}")
+            except Exception as e:
+                QMessageBox.warning(dlg, "导出", f"导出失败：{e}")
+
+        btn_export.clicked.connect(export_csv)
+        btn_close.clicked.connect(dlg.accept)
+        btns.addStretch()
+        btns.addWidget(btn_export)
+        btns.addWidget(btn_close)
+        layout.addLayout(btns)
+        dlg.exec()
 
     # ---- Freeze column controls (Fix 2) -----------------------------------
     def _v2_freeze_at_current(self):
@@ -9144,7 +10295,29 @@ class MainWindow(QMainWindow):
             return {str(text or "").strip().casefold()} if str(text or "").strip() else set()
 
     def _v2_filter_cost_summary_rows(self, rows):
-        selected = self._v2_load_summary_project_filter()
+        """成本汇总视角的项目筛选门槛 (修复: 优先尊重侧栏 ProjectFilterWidget)。
+
+        - 若 ProjectFilterWidget 已确认且有选中项目, 直接以它的 selected_names
+          作为白名单 (用户最新需求: 数据源筛选确认后应立即体现在数据展示)。
+        - 否则 fallback 到 toolbar 上独立的「成本汇总项目下拉」白名单。
+        - 若两者都为空, 不展示任何 summary 行 (与原行为保持一致)。
+        """
+        proj_filter_names: set = set()
+        if self._v2_project_filter is not None:
+            try:
+                state = self._v2_project_filter.state()
+                if not state.is_empty():
+                    proj_filter_names = {
+                        str(n or "").strip()
+                        for n in (getattr(state, "selected_names", set()) or set())
+                        if str(n or "").strip()
+                    }
+            except Exception:
+                proj_filter_names = set()
+        if proj_filter_names:
+            selected = proj_filter_names
+        else:
+            selected = self._v2_load_summary_project_filter()
         if not selected:
             return []
         selected_keys = set()
@@ -10021,9 +11194,48 @@ class MainWindow(QMainWindow):
             self._v2_dyn_grid.set_marked_header_keys(marked)
         except Exception as e:
             print(f"_v2_update_header_markers warning: {e}")
+        self._v2_update_sort_status_label()
+
+    def _v2_update_sort_status_label(self) -> None:
+        lbl = getattr(self, "_v2_sort_status", None)
+        if lbl is None:
+            return
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if not sorts:
+            lbl.setText("排序：无")
+            lbl.setStyleSheet("color:#5f6368;")
+            lbl.setToolTip("尚未设置多级排序")
+            return
+        try:
+            cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+            label_by_key = {c.key: c.label for c in cols}
+        except Exception:
+            label_by_key = {}
+        parts = []
+        for i, (key, direction) in enumerate(sorts.items(), start=1):
+            arrow = "▲" if direction != "desc" else "▼"
+            parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
+        lbl.setText("排序：" + " → ".join(parts))
+        lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
+        lbl.setToolTip("多级排序优先级（从左到右）。点击右侧『清空排序』可一次性清除全部排序。")
+
+    def _v2_clear_all_header_sorts(self) -> None:
+        """清空当前视角的全部多级排序条件并立即刷新。"""
+        try:
+            self._v2_grid_header_sorts = {}
+            self._v2_remember_header_state_for_mode()
+            self._v2_apply_header_filters()
+            self._v2_persist_active_filters()
+        except Exception as e:
+            print(f"_v2_clear_all_header_sorts warning: {e}")
 
     def _v2_apply_header_filters_to_rows(self, rows):
-        """Apply persisted v2 header filters/sorts to freshly built GridRows."""
+        """Apply persisted v2 header filters/sorts to freshly built GridRows.
+
+        多级排序：``_v2_grid_header_sorts`` 是按用户添加顺序排列的 dict
+        ``{col_key: direction}``。优先级 = 添加顺序的反向（最早添加的为最高优先级）。
+        实现：以最低优先级开始，做多次稳定排序，最终高优先级覆盖在最上层。
+        """
         try:
             from lark_pro.views.excel_header_menu import SORT_ASC, SORT_DESC
         except Exception:
@@ -10032,23 +11244,48 @@ class MainWindow(QMainWindow):
         sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
         if not filters and not sorts:
             return rows
+        # 矩阵模式下静态视角持久化的 filter/sort 列在矩阵列里不存在(键名带
+        # matrix__N__ 前缀),直接套用会因为读到 "" 把全部行过滤掉。这里以
+        # 当前 grid 实际列为白名单,过滤掉不适用的条目。
+        try:
+            current_keys = {c.key for c in (self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else [])}
+        except Exception:
+            current_keys = set()
+        if current_keys:
+            filters = {k: v for k, v in filters.items() if k in current_keys}
+            sorts = {k: v for k, v in sorts.items() if k in current_keys}
+        if not filters and not sorts:
+            return rows
         if filters:
             rows = [
                 r for r in rows
                 if all(spec.matches(str(r.cells.get(k, ""))) for k, spec in filters.items())
             ]
-        # Apply the most recently chosen sort (single-column sort for now).
+        # 多级排序：先按最低优先级排序，再按更高优先级稳定排序。
         if sorts:
-            last_key, last_dir = next(reversed(sorts.items()))
-            reverse = last_dir == SORT_DESC
+            ordered = list(sorts.items())  # (col_key, direction) 按用户添加顺序
 
-            def keyfn(r):
-                val = r.cells.get(last_key, "")
-                try:
-                    return (0, float(str(val).replace(",", "").replace("$", "")))
-                except (ValueError, TypeError):
-                    return (1, str(val).lower())
-            rows = sorted(rows, key=keyfn, reverse=reverse)
+            def _make_keyfn(col_key):
+                def keyfn(r):
+                    val = r.cells.get(col_key, "")
+                    try:
+                        return (0, float(str(val).replace(",", "").replace("$", "")))
+                    except (ValueError, TypeError):
+                        return (1, str(val).lower())
+                return keyfn
+
+            if isinstance(rows, list):
+                row_list = rows
+            else:
+                row_list = list(rows)
+            # 反向：最早添加（最高优先级）放到最后一次排序，覆盖前面的结果
+            for col_key, direction in reversed(ordered):
+                row_list.sort(
+                    key=_make_keyfn(col_key),
+                    reverse=(direction == SORT_DESC),
+                )
+            return row_list
+
         return rows
 
     # ------------------------------------------------------------------
@@ -10771,7 +12008,6 @@ class MainWindow(QMainWindow):
         layout.addWidget(hint)
         tools = QHBoxLayout()
         btn_find = QPushButton("Ctrl+F 检索/替换", dlg)
-        btn_find.clicked.connect(self.show_search_dialog)
         tools.addWidget(btn_find)
         btn_translate = QPushButton("翻译所选单元格", dlg)
         btn_translate.clicked.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
@@ -10785,6 +12021,18 @@ class MainWindow(QMainWindow):
         grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
         layout.addWidget(grid, 1)
         dlg.grid = grid
+
+        def open_local_search():
+            sd = getattr(dlg, "_search_dialog", None)
+            if sd is None:
+                sd = SearchDialog(dlg, target_grid=grid)
+                dlg._search_dialog = sd
+            sd.show()
+            sd.raise_()
+            sd.activateWindow()
+
+        btn_find.clicked.connect(open_local_search)
+        QShortcut(QKeySequence("Ctrl+F"), dlg, open_local_search)
 
         def refresh_rows():
             try:
@@ -10822,6 +12070,7 @@ class MainWindow(QMainWindow):
         grid.cellEdited.connect(on_edited)
         grid.contextRequest.connect(self._v2_grid_context_stub)
         grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
+        grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
         refresh_rows()
         dlg.show()
         dlg.raise_()
@@ -11133,6 +12382,8 @@ class MainWindow(QMainWindow):
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
                 self._v2_open_cost_summary_project(row_id)
+            elif col_key == "summary_mapped_projects":
+                self._v2_open_mapping_editor(row_id)
             return
         rec_id = self._v2_row_id_to_record_id(row_id)
         if rec_id < 0:
@@ -11158,22 +12409,39 @@ class MainWindow(QMainWindow):
             return None
 
     def _v2_open_cost_summary_project(self, row_id: str) -> None:
+        """双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。
+
+        新语义 (用户最新需求): 跳转后展示的数据 = 该 summary 行映射的所有
+        record_id 集合所对应的 record, 不再走"按项目名字符串模糊匹配"。
+        这样既能保证子集严格正确, 也能让"映射项目"编辑后的结果立刻在钻取
+        时生效。
+        """
         row = self._v2_grid_row_by_id(row_id)
         if row is None:
             return
         filter_names = list(row.raw_cells.get("filter_names") or row.raw_cells.get("raw_tokens") or [])
-        if not filter_names:
+        record_ids = set(row.raw_cells.get("record_ids") or [])
+        if not record_ids and not filter_names:
             return
         try:
             from lark_pro.views.grid_columns import ViewMode
             self._v2_project_drilldown_key = ""
             self._v2_summary_drilldown_active = True
+            self._v2_summary_drilldown_record_ids = set(record_ids)
+            self._v2_summary_drilldown_label = str(
+                row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or ""
+            )
             self._v2_suppress_project_default_view = True
             self._v2_filtered_ids = None
             self._v2_base_grid_rows = []
             self._v2_last_project_filter_signature = None
-            if self._v2_project_filter is not None:
-                self._v2_project_filter.set_confirmed_names(filter_names, emit=False)
+            # 仍设置 project_filter 以便页面顶部显示当前钻取的项目名称; 真正
+            # 的过滤靠 record_ids。
+            if self._v2_project_filter is not None and filter_names:
+                self._v2_project_filter.set_confirmed_names(
+                    filter_names, emit=False,
+                    group_label=self._v2_summary_drilldown_label or "成本汇总钻取",
+                )
             self._v2_on_view_mode_changed(ViewMode.COST_CODE)
             try:
                 self._v2_apply_filters()
@@ -11182,6 +12450,174 @@ class MainWindow(QMainWindow):
                 self._v2_suppress_project_default_view = False
         except Exception as e:
             print(f"_v2_open_cost_summary_project warning: {e}")
+
+    # ---- 成本汇总「映射项目」token 级别 override -----------------------------
+    def _v2_get_cost_summary_token_overrides(self) -> dict:
+        """读取 token → 目标 bucket project_key 的映射 override。
+
+        持久化在 AutoCacheService 的 user_prefs 里, key = ``cost_summary_token_overrides``。
+        值为空字符串表示"排除该 token";否则为 project_key (Project ID 或
+        ``raw:xxx``)。
+        """
+        try:
+            cache = getattr(self, "_lark_pro_cache", None)
+            if cache is None:
+                return {}
+            data = cache.get_user_pref("cost_summary_token_overrides", {})
+            if isinstance(data, dict):
+                return {str(k).strip().casefold(): str(v or "") for k, v in data.items() if str(k).strip()}
+        except Exception as e:
+            print(f"_v2_get_cost_summary_token_overrides warning: {e}")
+        return {}
+
+    def _v2_set_cost_summary_token_overrides(self, mapping: dict) -> None:
+        try:
+            cache = getattr(self, "_lark_pro_cache", None)
+            if cache is None:
+                return
+            cleaned = {str(k).strip().casefold(): str(v or "")
+                       for k, v in (mapping or {}).items() if str(k).strip()}
+            cache.set_user_pref("cost_summary_token_overrides", cleaned)
+        except Exception as e:
+            print(f"_v2_set_cost_summary_token_overrides warning: {e}")
+
+    def _v2_open_mapping_editor(self, row_id: str) -> None:
+        """成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。
+
+        允许用户:
+          - 从当前 bucket 移除一个 token (它会被路由回 resolver 默认结果,
+            或在"排除"勾选时彻底从所有 bucket 中去掉)
+          - 把别的 bucket 里的 token 重路由到当前 bucket
+        保存后立刻刷新 grid。
+        """
+        from PyQt6.QtWidgets import (
+            QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+            QListWidgetItem, QPushButton, QLineEdit,
+        )
+        row = self._v2_grid_row_by_id(row_id)
+        if row is None:
+            return
+        target_key = str(row.raw_cells.get("project_key") or row.raw_cells.get("project_id") or "")
+        if not target_key:
+            return
+        target_name = str(
+            row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or target_key
+        )
+        # 收集所有 summary 行的 token + 对应当前 bucket project_key (用于 UI 候选区)
+        model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
+        all_rows = list(model.rows()) if model is not None else []
+        token_to_bucket: dict = {}  # token_casefold -> (display_token, current_bucket_key, bucket_label)
+        own_tokens: list = []
+        for r in all_rows:
+            if not str(r.row_id or "").startswith("summary-"):
+                continue
+            bucket_key = str(r.raw_cells.get("project_key") or r.raw_cells.get("project_id") or "")
+            bucket_label = str(r.cells.get("summary_project_name") or r.raw_cells.get("project_name") or bucket_key)
+            tokens = list(r.raw_cells.get("filter_names") or r.raw_cells.get("raw_tokens") or [])
+            for t in tokens:
+                if not t:
+                    continue
+                key = str(t).strip().casefold()
+                if key not in token_to_bucket:
+                    token_to_bucket[key] = (str(t).strip(), bucket_key, bucket_label)
+                if bucket_key == target_key:
+                    own_tokens.append((str(t).strip(), key))
+        overrides = dict(self._v2_get_cost_summary_token_overrides())
+        # 弹窗本体
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"编辑项目「{target_name}」的映射 token")
+        dlg.resize(640, 500)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel(
+            f"当前项目 [{target_name}] 包含 {len(own_tokens)} 个 token。\n"
+            "勾选 = 属于本项目；取消勾选 = 从本项目剔除（保持原解析或排除）。\n"
+            "下方『候选』区里勾选别项目的 token, 表示把它强制重路由到本项目。",
+        ))
+        search = QLineEdit(dlg)
+        search.setPlaceholderText("搜索 token (支持中英文片段)…")
+        v.addWidget(search)
+        # 上半: 本 bucket 的 token (默认勾选)
+        v.addWidget(QLabel("本项目当前包含的 token (取消勾选 = 从本项目剔除):"))
+        own_list = QListWidget(dlg)
+        for tok, key in sorted(set(own_tokens), key=lambda x: x[0].casefold()):
+            it = QListWidgetItem(tok)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            override = overrides.get(key)
+            checked = override is None or override == target_key
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            own_list.addItem(it)
+        v.addWidget(own_list, 2)
+        # 下半: 其他 bucket 的 token (默认不勾选)
+        v.addWidget(QLabel("其他项目的 token (勾选 = 重路由到本项目):"))
+        other_list = QListWidget(dlg)
+        own_keys = {k for _, k in own_tokens}
+        other_tokens = [(t, k, label) for k, (t, bk, label) in token_to_bucket.items()
+                        if k not in own_keys and bk != target_key]
+        for tok, key, label in sorted(other_tokens, key=lambda x: x[0].casefold()):
+            it = QListWidgetItem(f"{tok}   ←  当前在: {label}")
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            override = overrides.get(key)
+            checked = override == target_key
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            other_list.addItem(it)
+        v.addWidget(other_list, 3)
+
+        def _do_search(q: str):
+            q = (q or "").strip().casefold()
+            for lst in (own_list, other_list):
+                for i in range(lst.count()):
+                    item = lst.item(i)
+                    text = item.text().casefold()
+                    item.setHidden(bool(q) and q not in text)
+
+        search.textChanged.connect(_do_search)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("取消", dlg)
+        btn_save = QPushButton("应用并刷新", dlg)
+        btn_save.setStyleSheet("font-weight: bold;")
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_save)
+        v.addLayout(btn_row)
+        btn_cancel.clicked.connect(dlg.reject)
+
+        def _on_save():
+            new_overrides = dict(overrides)
+            # 处理本 bucket 取消勾选的 token (移除 / 排除)
+            for i in range(own_list.count()):
+                it = own_list.item(i)
+                key = it.data(Qt.ItemDataRole.UserRole)
+                if it.checkState() == Qt.CheckState.Checked:
+                    if new_overrides.get(key) == target_key:
+                        # 还原成 resolver 默认 → 删除 override
+                        del new_overrides[key]
+                else:
+                    # 用户主动剔除 → 排除该 token (用空字符串值)
+                    new_overrides[key] = ""
+            # 处理其他 bucket 勾选的 token (重路由)
+            for i in range(other_list.count()):
+                it = other_list.item(i)
+                key = it.data(Qt.ItemDataRole.UserRole)
+                if it.checkState() == Qt.CheckState.Checked:
+                    new_overrides[key] = target_key
+                else:
+                    # 之前重路由过来现在取消 → 还原成默认
+                    if new_overrides.get(key) == target_key:
+                        del new_overrides[key]
+            self._v2_set_cost_summary_token_overrides(new_overrides)
+            # 失效缓存 + 刷新
+            self._v2_cost_summary_cache = None
+            try:
+                self._v2_refresh_grid()
+            except Exception as e:
+                print(f"refresh after mapping edit failed: {e}")
+            dlg.accept()
+
+        btn_save.clicked.connect(_on_save)
+        dlg.exec()
 
     def _v2_adjust_project_mapping(self, row_id: str) -> None:
         row = self._v2_grid_row_by_id(row_id)
@@ -11281,7 +12717,7 @@ class MainWindow(QMainWindow):
         if eng is not None and row_id in eng.all_rows:
             sr = eng.all_rows[row_id]
             if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
-                act_parent = menu.addAction("显示上级行内容")
+                act_parent = menu.addAction("打开上级完整行")
                 act_parent.triggered.connect(lambda: self._v2_show_parent_row_content(row_id))
             if sr.level in (0, 1, 2):
                 act_ins = menu.addAction("插入拆分行")
@@ -11460,7 +12896,11 @@ class MainWindow(QMainWindow):
             print(f"_v2_show_cost_code_explanation error: {e}")
 
     def _v2_show_parent_row_content(self, row_id: str) -> None:
-        """Show the direct parent split row so users can compare hierarchy."""
+        """打开独立窗口，用 Grid 展示上级行的完整一行内容。
+
+        采用当前视角的列结构和列隐藏状态，提供“显示全部列”切换以便
+        临时查看在当前视角被隐藏的列。
+        """
         eng = getattr(self, "_lark_pro_split_engine", None)
         if eng is None or row_id not in eng.all_rows:
             return
@@ -11470,44 +12910,114 @@ class MainWindow(QMainWindow):
         if parent is None:
             QMessageBox.information(self, "上级行内容", "当前行没有可展示的上级行。")
             return
-
-        def _fmt_amount(value) -> str:
-            try:
-                return f"{float(value):,.2f}"
-            except Exception:
-                return clean_text(value)
-
-        split_lines = [
-            f"行层级：{parent.level_label}",
-            f"行 ID：{parent.row_id}",
-            f"项目名称：{clean_text(parent.project_name)}",
-            f"Cost Code：{clean_text(parent.cost_code)}",
-            f"拆分金额：{_fmt_amount(parent.split_amount)}",
-            f"拆分依据：{clean_text(parent.split_basis)}",
-            f"备注：{clean_text(getattr(parent, 'remark', ''))}",
-        ]
-
-        record_lines = []
         rec = self._record_by_id(parent.record_id)
-        if rec is not None:
-            record_lines = [
-                f"流程类型：{clean_text(rec.display_flow_type)}",
-                f"流程状态：{clean_text(rec.status_text)}",
-                f"流程编号或时间：{clean_text(rec.get('request_no'))}",
-                f"流程详情：{clean_text(rec.get('reason'))} / {clean_text(rec.get('detail'))}",
-                f"付款单位：{clean_text(rec.get('payer'))}",
-                f"收款单位：{clean_text(rec.get('payee'))}",
-                f"流程金额：{clean_text(rec.get('amount'))}",
-                f"链接：{clean_text(rec.get('url'))}",
-            ]
+        if rec is None:
+            QMessageBox.information(self, "上级行内容", "未找到上级行对应的流程数据。")
+            return
+        cost_codes = getattr(self, "_lark_pro_cost_codes", None)
+        if cost_codes is None:
+            QMessageBox.information(self, "上级行内容", "成本科目索引尚未加载，无法展示。")
+            return
 
-        msg = QMessageBox(self)
-        msg.setWindowTitle("显示上级行内容")
-        msg.setIcon(QMessageBox.Icon.Information)
-        msg.setText("\n".join(split_lines))
-        if record_lines:
-            msg.setDetailedText("\n".join(record_lines))
-        msg.exec()
+        # 隐藏该 record 下除目标父行以外的其它行
+        sibling_ids = {
+            r.row_id for r in eng.rows_by_record.get(parent.record_id, [])
+            if r.row_id != parent.row_id
+        }
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"上级行完整内容 — {clean_text(parent.project_name) or parent.row_id}")
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        dlg.resize(1400, 220)
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(4)
+
+        hint = QLabel(
+            f"上级行：{parent.level_label} / {clean_text(parent.project_name)} / "
+            f"{clean_text(parent.cost_code) or '(无 Cost Code)'}"
+        )
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
+        layout.addWidget(hint)
+
+        from lark_pro.views.grid import Grid
+        from lark_pro.views.presenter import build_rows
+
+        grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
+        dlg.grid = grid
+
+        state = {"show_all_columns": False}
+
+        def render():
+            hidden = set() if state["show_all_columns"] else set(self._v2_hidden_keys or set())
+            try:
+                rows = build_rows(
+                    [rec],
+                    eng,
+                    cost_codes,
+                    view_mode=self._v2_view_mode,
+                    contracts_by_row=self._v2_build_contracts_by_row(eng),
+                    budgets=self._v2_load_budgets(),
+                    external_costs=self._v2_load_external_costs(),
+                    download_status=getattr(self, "_v2_download_status_by_record", {}),
+                    hide_split_row_ids=sibling_ids,
+                    flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                    user_modified_cells=self._v2_user_modified_cells(),
+                    adjustment_logs=self._v2_adjustment_logs(),
+                    analysis_overrides=self._v2_analysis_overrides(),
+                    metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                    project_resolver=self._v2_project_resolver(),
+                    vendor_resolver=self._v2_vendor_resolver(),
+                )
+            except Exception as e:
+                print(f"_v2_show_parent_row_content build_rows error: {e}")
+                rows = []
+            # 仅保留与父行同一 row_id 的行（过滤掉视角内的分组/汇总行）
+            rows = [r for r in rows if getattr(r, "row_id", "") == parent.row_id]
+            grid.set_view_mode(self._v2_view_mode, hidden_keys=hidden)
+            grid.set_rows(rows)
+
+        tools = QHBoxLayout()
+        btn_toggle = QPushButton("显示全部列", dlg)
+        btn_toggle.setCheckable(True)
+
+        def on_toggle(checked: bool):
+            state["show_all_columns"] = bool(checked)
+            btn_toggle.setText("仅显示当前视角列" if checked else "显示全部列")
+            render()
+
+        btn_toggle.toggled.connect(on_toggle)
+        tools.addWidget(btn_toggle)
+        tools.addStretch()
+        layout.addLayout(tools)
+
+        layout.addWidget(grid, 1)
+        render()
+
+        try:
+            grid.contextRequest.connect(self._v2_grid_context_stub)
+        except Exception:
+            pass
+        try:
+            grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+        except Exception:
+            pass
+
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if not hasattr(self, "_v2_parent_row_dialogs"):
+            self._v2_parent_row_dialogs = []
+        self._v2_parent_row_dialogs.append(dlg)
+        dlg.finished.connect(
+            lambda _=None, d=dlg: self._v2_parent_row_dialogs.remove(d)
+            if d in self._v2_parent_row_dialogs else None
+        )
 
     # 项目1: 门牌号筛选已删除，refresh_door_filter_options 改为 no-op。
     def refresh_door_filter_options(self):
@@ -11560,6 +13070,21 @@ class MainWindow(QMainWindow):
             self.filter_timer.start()
         else:
             self.apply_filters()
+
+    def _on_source_filter_pending(self):
+        """勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。"""
+        if self.resetting_filters:
+            return
+        lbl = getattr(self, "lbl_source_filter_pending", None)
+        if lbl is not None:
+            lbl.setText("有待确认的筛选改动，点击右侧『确认筛选』后生效。")
+
+    def _on_source_filter_confirmed(self):
+        """点击数据源/状态的『确认筛选』后真正应用筛选。"""
+        lbl = getattr(self, "lbl_source_filter_pending", None)
+        if lbl is not None:
+            lbl.setText("")
+        self.apply_filters_from_user()
 
     def apply_filters(self):
         context = self.current_filter_context()

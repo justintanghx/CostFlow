@@ -152,6 +152,8 @@ class ExcelHeaderMenu(QDialog):
         actions.addStretch()
         cv.addLayout(actions)
         self.list_widget = QListWidget(check_tab)
+        self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
         cv.addWidget(self.list_widget, 1)
         for v in sorted(set(candidate_values)):
             it = QListWidgetItem(v, self.list_widget)
@@ -188,8 +190,10 @@ class ExcelHeaderMenu(QDialog):
         tabs.addTab(num_tab, "数值范围")
 
         # ---- bottom buttons ----
+        from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
         btn_box = QDialogButtonBox(parent=self)
-        ok = btn_box.addButton("应用", QDialogButtonBox.ButtonRole.AcceptRole)
+        ok = btn_box.addButton(CONFIRM_FILTER_BTN_LABEL, QDialogButtonBox.ButtonRole.AcceptRole)
+        ok.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
         clear = btn_box.addButton("清除筛选", QDialogButtonBox.ButtonRole.ResetRole)
         cancel = btn_box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
         ok.clicked.connect(self.accept)
@@ -222,6 +226,15 @@ class ExcelHeaderMenu(QDialog):
                 else Qt.CheckState.Checked
             )
 
+    def _on_selection_changed(self) -> None:
+        self.list_widget.blockSignals(True)
+        try:
+            for it in self.list_widget.selectedItems():
+                if not it.isHidden():
+                    it.setCheckState(Qt.CheckState.Checked)
+        finally:
+            self.list_widget.blockSignals(False)
+
     def _on_clear(self) -> None:
         self._cleared = True
         self.accept()
@@ -239,7 +252,7 @@ class ExcelHeaderMenu(QDialog):
         checked: List[str] = []
         for i in range(total):
             it = self.list_widget.item(i)
-            if it.checkState() == Qt.CheckState.Checked:
+            if it.checkState() == Qt.CheckState.Checked or it.isSelected():
                 checked.append(it.text())
         if 0 < len(checked) < total:
             spec.selected_values = set(checked)
