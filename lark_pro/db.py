@@ -1,0 +1,841 @@
+"""Local SQLite store for all user-writable state.
+
+Tables:
+    cell_state           Per-cell overrides keyed by (record_id, column).
+                         ``source`` ∈ {refresh, user, cloud}; resolution order
+                         on load is user > cloud > refresh.
+    split_rows           Hierarchical split tree (一级/二级/三级).
+    contracts            Contract-name groupings + 主/变更 selection.
+    budgets              Per-project budget rows (Phase 2 manual import).
+    undo_redo            Edit journal for left/right undo buttons.
+    downloads_index      Authoritative "已下载" record (item 17 fix).
+    translation_cache    Translator response cache.
+    sync_state           Cloud sync watermarks (Phase 4).
+    settings             Misc key/value config.
+    data_source_meta     Last refresh status per external data source.
+    external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
+
+The schema uses simple TEXT/INTEGER columns and JSON blobs where the shape is
+fluid (warning_flags, propagation_meta). All writes go through tiny DAO
+helpers below so callers never write raw SQL.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+
+DB_FILENAME = "lark_pro.db"
+SCHEMA_VERSION = 10
+
+
+# ---------------------------------------------------------------------------
+# Connection management
+# ---------------------------------------------------------------------------
+
+class Database:
+    """Thread-safe SQLite wrapper.
+
+    Uses one connection per database with an RLock for serialization. WAL mode
+    is enabled so the auto-cache snapshot worker can checkpoint without
+    blocking writers for long.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(
+            path,
+            check_same_thread=False,
+            isolation_level=None,  # autocommit; we use BEGIN explicitly
+            detect_types=sqlite3.PARSE_DECLTYPES,
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=NORMAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._migrate()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._conn
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def execute(self, sql: str, params: Iterable = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params))
+
+    def executemany(self, sql: str, rows: Iterable[Iterable]) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.executemany(sql, [tuple(r) for r in rows])
+
+    def fetchall(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
+        return list(self.execute(sql, params).fetchall())
+
+    def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
+        return self.execute(sql, params).fetchone()
+
+    def checkpoint(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+
+    # ---- schema migrations ---------------------------------------------------
+    def _migrate(self) -> None:
+        cur = self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
+        )
+        row = self._conn.execute(
+            "SELECT value FROM schema_meta WHERE key='version'"
+        ).fetchone()
+        current = int(row["value"]) if row else 0
+        if current < 1:
+            self._apply_v1()
+        if current < 2:
+            self._apply_v2()
+        if current < 3:
+            self._apply_v3()
+        if current < 4:
+            self._apply_v4()
+        if current < 5:
+            self._apply_v5()
+        if current < 6:
+            self._apply_v6()
+        if current < 7:
+            self._apply_v7()
+        if current < 8:
+            self._apply_v8()
+        if current < 9:
+            self._apply_v9()
+        if current < 10:
+            self._apply_v10()
+        self._conn.execute(
+            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+
+    def _apply_v1(self) -> None:
+        cur = self._conn
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cell_state (
+                record_id INTEGER NOT NULL,
+                column    TEXT    NOT NULL,
+                value     TEXT,
+                source    TEXT    NOT NULL DEFAULT 'user',
+                updated_at REAL   NOT NULL,
+                is_user_modified INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (record_id, column)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cell_state_user
+                ON cell_state(is_user_modified);
+
+            CREATE TABLE IF NOT EXISTS split_rows (
+                row_id      TEXT PRIMARY KEY,            -- e.g. "42-L1", "42-L2-0", "42-L3-0-1"
+                record_id   INTEGER NOT NULL,
+                parent_row_id TEXT,
+                level       INTEGER NOT NULL,            -- 1=一级, 2=二级, 3=三级
+                sort_order  INTEGER NOT NULL,
+                project_name TEXT,
+                cost_code   TEXT,
+                split_amount REAL,
+                split_basis  TEXT,                       -- 计算拆分 / 比例拆分 / ...
+                warning_flags TEXT,                      -- JSON list[str]
+                is_user_modified INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_split_rows_record
+                ON split_rows(record_id, sort_order);
+
+            CREATE TABLE IF NOT EXISTS contracts (
+                contract_id   TEXT PRIMARY KEY,
+                project_key   TEXT NOT NULL,             -- e.g. project name or '*'
+                name          TEXT NOT NULL,
+                cost_code     TEXT,
+                kind          TEXT NOT NULL DEFAULT '主合同',  -- 主合同 / 变更合同
+                standalone_change INTEGER NOT NULL DEFAULT 0,
+                amount_override REAL,
+                updated_at    REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_contracts_project
+                ON contracts(project_key);
+
+            CREATE TABLE IF NOT EXISTS contract_rows (
+                contract_id TEXT NOT NULL,
+                row_id      TEXT NOT NULL,
+                PRIMARY KEY (contract_id, row_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS budgets (
+                project_key TEXT NOT NULL,
+                cost_code   TEXT NOT NULL,
+                item        TEXT,
+                description TEXT,
+                quantity    REAL,
+                unit        TEXT,
+                unit_price  REAL,
+                budget      REAL,
+                remark      TEXT,
+                updated_at  REAL NOT NULL,
+                PRIMARY KEY (project_key, cost_code)
+            );
+
+            CREATE TABLE IF NOT EXISTS undo_redo (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts  REAL NOT NULL,
+                kind TEXT NOT NULL,        -- cell, split, contract, ...
+                payload TEXT NOT NULL,     -- JSON
+                applied INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS downloads_index (
+                record_id INTEGER NOT NULL,
+                link_hash TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                downloaded_at REAL NOT NULL,
+                PRIMARY KEY (record_id, link_hash)
+            );
+
+            CREATE TABLE IF NOT EXISTS translation_cache (
+                src_hash TEXT PRIMARY KEY,
+                src_text TEXT NOT NULL,
+                dst_text TEXT NOT NULL,
+                provider TEXT,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_state (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            );
+            """
+        )
+
+    def _apply_v2(self) -> None:
+        """Phase 1.5 — persistent split-row cache fingerprint table.
+
+        We key the cache by ``(excel_path, fingerprint)`` so multiple workbooks
+        can coexist in the same DB without trampling each other.
+        """
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS split_cache_meta (
+                excel_path  TEXT PRIMARY KEY,
+                fingerprint TEXT NOT NULL,
+                row_count   INTEGER NOT NULL DEFAULT 0,
+                record_count INTEGER NOT NULL DEFAULT 0,
+                updated_at  REAL NOT NULL
+            );
+            """
+        )
+
+    def _apply_v3(self) -> None:
+        """项目 8.1 — contracts 表新增 planned_amount 列（合约规划金额）。
+
+        允许用户在合约视角第一栏填入预先规划的合同金额，独立于
+        ``amount_override``（合同金额合计的人工修正值）。
+        """
+        try:
+            cols = [r["name"] for r in self._conn.execute(
+                "PRAGMA table_info(contracts)"
+            )]
+        except Exception:
+            cols = []
+        if "planned_amount" not in cols:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE contracts ADD COLUMN planned_amount REAL"
+                )
+            except Exception:
+                # Older sqlite or table missing — fall through; the field will
+                # simply remain unavailable until the table is rebuilt.
+                pass
+
+    def _apply_v4(self) -> None:
+        """Budget band now stores list item + list description."""
+        try:
+            cols = [r["name"] for r in self._conn.execute(
+                "PRAGMA table_info(budgets)"
+            )]
+        except Exception:
+            cols = []
+        for name in ("item", "description"):
+            if name not in cols:
+                try:
+                    self._conn.execute(f"ALTER TABLE budgets ADD COLUMN {name} TEXT")
+                except Exception:
+                    pass
+
+    def _apply_v5(self) -> None:
+        """Per-source refresh metadata for independent update tasks."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS data_source_meta (
+                source_key TEXT PRIMARY KEY,
+                updated_at REAL NOT NULL,
+                status TEXT NOT NULL,
+                detail TEXT,
+                excel_path TEXT
+            );
+            """
+        )
+
+    def _apply_v6(self) -> None:
+        """Effective per-cell adjustment journal for the 调整记录 column."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS adjustment_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                record_id INTEGER NOT NULL,
+                row_id TEXT,
+                column_key TEXT NOT NULL,
+                original_value TEXT,
+                old_value TEXT,
+                new_value TEXT,
+                user_name TEXT,
+                adjusted_at REAL NOT NULL,
+                adjusted_date TEXT NOT NULL,
+                action TEXT NOT NULL DEFAULT 'cell'
+            );
+            CREATE INDEX IF NOT EXISTS idx_adjustment_log_row
+                ON adjustment_log(row_id, column_key, adjusted_at);
+            CREATE INDEX IF NOT EXISTS idx_adjustment_log_record
+                ON adjustment_log(record_id, adjusted_at);
+            """
+        )
+
+    def _apply_v7(self) -> None:
+        """Contract split subject / amount rows for dynamic-cost grouping."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS contract_splits (
+                contract_id TEXT NOT NULL,
+                split_subject TEXT NOT NULL,
+                split_amount REAL,
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (contract_id, split_subject)
+            );
+            """
+        )
+
+    def _apply_v8(self) -> None:
+        """External dynamic-cost snapshots imported from Feishu or files."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS external_cost_snapshots (
+                source_key TEXT NOT NULL,
+                cost_code TEXT NOT NULL,
+                incurred_cost REAL NOT NULL,
+                pending_cost REAL,
+                dynamic_cost REAL,
+                source_record_id TEXT,
+                request_no TEXT,
+                updated_at REAL NOT NULL,
+                imported_at REAL NOT NULL,
+                raw_json TEXT,
+                PRIMARY KEY (source_key, cost_code)
+            );
+            CREATE INDEX IF NOT EXISTS idx_external_cost_snapshots_code
+                ON external_cost_snapshots(cost_code);
+            """
+        )
+
+    def _apply_v9(self) -> None:
+        """Contract split remarks for allocation audit trail."""
+        try:
+            cols = [r["name"] for r in self._conn.execute(
+                "PRAGMA table_info(contract_splits)"
+            )]
+        except Exception:
+            cols = []
+        if "split_remark" not in cols:
+            try:
+                self._conn.execute("ALTER TABLE contract_splits ADD COLUMN split_remark TEXT")
+            except Exception:
+                pass
+
+    def _apply_v10(self) -> None:
+        """Contract planning metadata: user-visible plan no/name."""
+        try:
+            cols = [r["name"] for r in self._conn.execute(
+                "PRAGMA table_info(contracts)"
+            )]
+        except Exception:
+            cols = []
+        for name in ("planned_no", "planned_name"):
+            if name not in cols:
+                try:
+                    self._conn.execute(f"ALTER TABLE contracts ADD COLUMN {name} TEXT")
+                except Exception:
+                    pass
+
+
+# ---------------------------------------------------------------------------
+# DAO helpers
+# ---------------------------------------------------------------------------
+
+@dataclass
+class CellOverride:
+    record_id: int
+    column: str
+    value: str
+    source: str
+    updated_at: float
+    is_user_modified: bool
+
+
+class CellStateDAO:
+    """Cell-level override storage with the user > cloud > refresh resolution."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def upsert(
+        self,
+        record_id: int,
+        column: str,
+        value: str,
+        source: str = "user",
+    ) -> None:
+        is_user = 1 if source == "user" else 0
+        # Don't downgrade a user-modified cell with a refresh-source write.
+        if source != "user":
+            existing = self.db.fetchone(
+                "SELECT is_user_modified FROM cell_state WHERE record_id=? AND column=?",
+                (record_id, column),
+            )
+            if existing and existing["is_user_modified"]:
+                return
+        self.db.execute(
+            """
+            INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified)
+            VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(record_id, column) DO UPDATE SET
+                value=excluded.value,
+                source=excluded.source,
+                updated_at=excluded.updated_at,
+                is_user_modified=excluded.is_user_modified
+            """,
+            (record_id, column, value, source, time.time(), is_user),
+        )
+
+    def all_overrides(self) -> Dict[Tuple[int, str], CellOverride]:
+        out: Dict[Tuple[int, str], CellOverride] = {}
+        for row in self.db.fetchall("SELECT * FROM cell_state"):
+            out[(row["record_id"], row["column"])] = CellOverride(
+                record_id=row["record_id"],
+                column=row["column"],
+                value=row["value"] or "",
+                source=row["source"],
+                updated_at=row["updated_at"],
+                is_user_modified=bool(row["is_user_modified"]),
+            )
+        return out
+
+    def is_user_modified(self, record_id: int, column: str) -> bool:
+        row = self.db.fetchone(
+            "SELECT is_user_modified FROM cell_state WHERE record_id=? AND column=?",
+            (record_id, column),
+        )
+        return bool(row and row["is_user_modified"])
+
+
+class AdjustmentLogDAO:
+    """Append-only edit log with final-effective summaries for grid display."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def append(
+        self,
+        *,
+        record_id: int,
+        row_id: str,
+        column_key: str,
+        original_value: str,
+        old_value: str,
+        new_value: str,
+        user_name: str,
+        action: str = "cell",
+    ) -> None:
+        existing = self.db.fetchone(
+            """
+            SELECT original_value FROM adjustment_log
+            WHERE row_id=? AND column_key=?
+            ORDER BY id ASC LIMIT 1
+            """,
+            (row_id or str(record_id), column_key),
+        )
+        if existing:
+            original_value = existing["original_value"] or ""
+        now = time.time()
+        bj = datetime.utcfromtimestamp(now) + timedelta(hours=8)
+        self.db.execute(
+            """
+            INSERT INTO adjustment_log(
+                record_id, row_id, column_key, original_value, old_value,
+                new_value, user_name, adjusted_at, adjusted_date, action
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                int(record_id),
+                row_id or str(record_id),
+                column_key,
+                str(original_value or ""),
+                str(old_value or ""),
+                str(new_value or ""),
+                user_name or "",
+                now,
+                bj.strftime("%Y/%m/%d"),
+                action or "cell",
+            ),
+        )
+
+    def effective_by_row(self) -> Dict[str, str]:
+        rows = self.db.fetchall("SELECT * FROM adjustment_log ORDER BY id ASC")
+        effective: Dict[Tuple[str, str], sqlite3.Row] = {}
+        for row in rows:
+            key = (row["row_id"] or str(row["record_id"]), row["column_key"])
+            if self._norm(row["new_value"]) == self._norm(row["original_value"]):
+                effective.pop(key, None)
+            else:
+                effective[key] = row
+        by_row: Dict[str, List[str]] = {}
+        for (row_id, _column), row in effective.items():
+            by_row.setdefault(row_id, []).append(self._format_row(row))
+        return {row_id: "；".join(parts) for row_id, parts in by_row.items()}
+
+    @staticmethod
+    def _norm(value) -> str:
+        return str(value or "").strip()
+
+    @staticmethod
+    def _format_row(row: sqlite3.Row) -> str:
+        user = row["user_name"] or "未知用户"
+        date = row["adjusted_date"] or ""
+        column = row["column_key"] or ""
+        if row["action"] == "insert_split":
+            return f"{user}于{date}插入拆分行"
+        return (
+            f"{user}于{date}修改{column}："
+            f"{row['original_value'] or ''} → {row['new_value'] or ''}"
+        )
+
+
+class SplitRowDAO:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def replace_for_record(self, record_id: int, rows: List[Dict]) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0", (record_id,))
+            for r in rows:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO split_rows(
+                        row_id, record_id, parent_row_id, level, sort_order,
+                        project_name, cost_code, split_amount, split_basis,
+                        warning_flags, is_user_modified, updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        r["row_id"], record_id, r.get("parent_row_id"), r["level"],
+                        r["sort_order"], r.get("project_name"), r.get("cost_code"),
+                        r.get("split_amount"), r.get("split_basis"),
+                        json.dumps(r.get("warning_flags") or []),
+                        1 if r.get("is_user_modified") else 0,
+                        time.time(),
+                    ),
+                )
+
+    def upsert_one(self, row: Dict) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO split_rows(
+                row_id, record_id, parent_row_id, level, sort_order,
+                project_name, cost_code, split_amount, split_basis,
+                warning_flags, is_user_modified, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                row["row_id"], row["record_id"], row.get("parent_row_id"), row["level"],
+                row["sort_order"], row.get("project_name"), row.get("cost_code"),
+                row.get("split_amount"), row.get("split_basis"),
+                json.dumps(row.get("warning_flags") or []),
+                1 if row.get("is_user_modified") else 0,
+                time.time(),
+            ),
+        )
+
+    def delete(self, row_id: str) -> None:
+        self.db.execute("DELETE FROM split_rows WHERE row_id=? OR parent_row_id=?", (row_id, row_id))
+
+    def for_record(self, record_id: int) -> List[sqlite3.Row]:
+        return self.db.fetchall(
+            "SELECT * FROM split_rows WHERE record_id=? ORDER BY sort_order",
+            (record_id,),
+        )
+
+    def all_rows(self) -> List[sqlite3.Row]:
+        return self.db.fetchall("SELECT * FROM split_rows ORDER BY record_id, sort_order")
+
+
+class DownloadsIndexDAO:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def mark_downloaded(self, record_id: int, link_hash: str, file_path: str) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO downloads_index(record_id, link_hash, file_path, downloaded_at)
+            VALUES(?,?,?,?)
+            """,
+            (record_id, link_hash, file_path, time.time()),
+        )
+
+    def is_downloaded(self, record_id: int, link_hash: str) -> Optional[str]:
+        row = self.db.fetchone(
+            "SELECT file_path FROM downloads_index WHERE record_id=? AND link_hash=?",
+            (record_id, link_hash),
+        )
+        return row["file_path"] if row else None
+
+    def clear_record(self, record_id: int) -> None:
+        self.db.execute("DELETE FROM downloads_index WHERE record_id=?", (record_id,))
+
+
+class TranslationCacheDAO:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, src_hash: str) -> Optional[str]:
+        row = self.db.fetchone(
+            "SELECT dst_text FROM translation_cache WHERE src_hash=?",
+            (src_hash,),
+        )
+        return row["dst_text"] if row else None
+
+    def put(self, src_hash: str, src_text: str, dst_text: str, provider: str) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO translation_cache(src_hash, src_text, dst_text, provider, updated_at)
+            VALUES(?,?,?,?,?)
+            """,
+            (src_hash, src_text, dst_text, provider, time.time()),
+        )
+
+
+class SettingsDAO:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        row = self.db.fetchone("SELECT value FROM settings WHERE key=?", (key,))
+        return row["value"] if row else default
+
+    def set(self, key: str, value: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)",
+            (key, value),
+        )
+
+
+class DataSourceMetaDAO:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def set(
+        self,
+        source_key: str,
+        *,
+        status: str,
+        detail: str = "",
+        excel_path: str = "",
+        updated_at: Optional[float] = None,
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO data_source_meta(
+                source_key, updated_at, status, detail, excel_path
+            ) VALUES(?,?,?,?,?)
+            """,
+            (source_key, updated_at or time.time(), status, detail, excel_path),
+        )
+
+    def get(self, source_key: str) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            "SELECT * FROM data_source_meta WHERE source_key=?",
+            (source_key,),
+        )
+        if not row:
+            return None
+        return {
+            "source_key": row["source_key"],
+            "updated_at": float(row["updated_at"]),
+            "status": row["status"],
+            "detail": row["detail"] or "",
+            "excel_path": row["excel_path"] or "",
+        }
+
+    def all(self) -> Dict[str, Dict[str, object]]:
+        return {
+            row["source_key"]: {
+                "source_key": row["source_key"],
+                "updated_at": float(row["updated_at"]),
+                "status": row["status"],
+                "detail": row["detail"] or "",
+                "excel_path": row["excel_path"] or "",
+            }
+            for row in self.db.fetchall("SELECT * FROM data_source_meta")
+        }
+
+
+class ExternalCostSnapshotDAO:
+    """Imported online dynamic-cost rows keyed by source and Cost Code."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def replace_source(self, source_key: str, rows: List[Dict[str, object]]) -> None:
+        now = time.time()
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM external_cost_snapshots WHERE source_key=?", (source_key,))
+            for row in rows:
+                conn.execute(
+                    """
+                    INSERT INTO external_cost_snapshots(
+                        source_key, cost_code, incurred_cost, pending_cost,
+                        dynamic_cost, source_record_id, request_no, updated_at,
+                        imported_at, raw_json
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        source_key,
+                        str(row.get("cost_code") or ""),
+                        float(row.get("incurred_cost") or 0.0),
+                        row.get("pending_cost"),
+                        row.get("dynamic_cost"),
+                        str(row.get("source_record_id") or ""),
+                        str(row.get("request_no") or ""),
+                        float(row.get("updated_at") or now),
+                        now,
+                        json.dumps(row.get("raw") or {}, ensure_ascii=False),
+                    ),
+                )
+
+    def all_latest(self) -> Dict[str, Dict[str, object]]:
+        out: Dict[str, Dict[str, object]] = {}
+        for row in self.db.fetchall(
+            """
+            SELECT * FROM external_cost_snapshots
+            ORDER BY imported_at ASC
+            """
+        ):
+            code = str(row["cost_code"] or "")
+            if not code:
+                continue
+            out[code] = {
+                "source_key": row["source_key"],
+                "cost_code": code,
+                "incurred_cost": row["incurred_cost"],
+                "pending_cost": row["pending_cost"],
+                "dynamic_cost": row["dynamic_cost"],
+                "source_record_id": row["source_record_id"] or "",
+                "request_no": row["request_no"] or "",
+                "updated_at": row["updated_at"],
+                "imported_at": row["imported_at"],
+            }
+        return out
+
+
+class SplitCacheMetaDAO:
+    """Fingerprint store for the persistent split-row cache (Phase 1.5)."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, excel_path: str) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            "SELECT * FROM split_cache_meta WHERE excel_path=?",
+            (excel_path,),
+        )
+        if not row:
+            return None
+        return {
+            "excel_path": row["excel_path"],
+            "fingerprint": row["fingerprint"],
+            "row_count": int(row["row_count"]),
+            "record_count": int(row["record_count"]),
+            "updated_at": float(row["updated_at"]),
+        }
+
+    def set(
+        self,
+        excel_path: str,
+        fingerprint: str,
+        row_count: int,
+        record_count: int,
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO split_cache_meta(
+                excel_path, fingerprint, row_count, record_count, updated_at
+            ) VALUES(?,?,?,?,?)
+            """,
+            (excel_path, fingerprint, row_count, record_count, time.time()),
+        )
+
+    def clear(self, excel_path: str) -> None:
+        self.db.execute(
+            "DELETE FROM split_cache_meta WHERE excel_path=?", (excel_path,)
+        )
+
+
+# ---------------------------------------------------------------------------
+# Module-level singleton accessor
+# ---------------------------------------------------------------------------
+
+_db_instance: Optional[Database] = None
+
+
+def open_db(path: str) -> Database:
+    """Open (or return the cached) database for ``path``."""
+    global _db_instance
+    if _db_instance is None or _db_instance.path != path:
+        if _db_instance is not None:
+            _db_instance.close()
+        # Ensure parent dir exists
+        parent = os.path.dirname(path)
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent, exist_ok=True)
+        _db_instance = Database(path)
+    return _db_instance
+
+
+def default_db_path(script_dir: str) -> str:
+    return os.path.join(script_dir, DB_FILENAME)

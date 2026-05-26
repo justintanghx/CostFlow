@@ -1,0 +1,24 @@
+# Lark Downloader Pro v2 — pinned dependencies.
+#
+# Install with:  pip install -r requirements.txt
+# Then run:      python -m playwright install chromium
+#
+# Versions are minimums; pinning a maximum is optional.
+
+PyQt6>=6.6.0
+PyQt6-WebEngine>=6.6.0           # Used by the embedded online tables (item 24) and AI dock
+playwright>=1.45.0               # Lark / Ramp browser automation
+pandas>=2.1.0
+openpyxl>=3.1.2
+xlwings>=0.31.0                  # Triggers VBA recalc + sheet writes
+translators>=6.0.0               # UlionTse/translators v6+
+deep-translator>=1.11.0          # Fallback translation chain (item 22)
+rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
+keyring>=24.0                    # Securely store AI / Supabase API keys
+
+# --- Optional services (Phase 4) ---
+# Comment out if you don't use them.
+openai>=1.30.0                   # AI provider (default)
+anthropic>=0.30.0                # AI provider
+google-generativeai>=0.7.0       # AI provider
+supabase>=2.4.0                  # Cloud sync + auth

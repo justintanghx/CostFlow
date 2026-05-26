@@ -1,0 +1,263 @@
+"""Excel-like header menu (Phase 8.2).
+
+Triggered when the user clicks a leaf-column label in the grouped header.
+Provides:
+
+* 升序 / 降序 / 取消排序
+* 文本搜索 + 多选 checklist (全选 / 反选 / 清空)
+* 文本条件 (包含 / 不包含 / 等于 / 不等于)
+* 数值范围 (>= / <=)
+
+Returns a :class:`HeaderFilterSpec` so the caller can apply the filter
+externally (the dialog doesn't touch the data model directly).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List, Optional, Sequence, Set
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QRadioButton, QTabWidget, QVBoxLayout,
+    QWidget,
+)
+
+
+SORT_NONE = ""
+SORT_ASC = "asc"
+SORT_DESC = "desc"
+
+TEXT_CONTAINS = "包含"
+TEXT_NOT_CONTAINS = "不包含"
+TEXT_EQUALS = "等于"
+TEXT_NOT_EQUALS = "不等于"
+
+
+@dataclass
+class HeaderFilterSpec:
+    """Output of the Excel-like header menu."""
+    column_key: str = ""
+    sort: str = SORT_NONE
+    selected_values: Optional[Set[str]] = None  # None = no checklist filter
+    text_mode: str = TEXT_CONTAINS
+    text_query: str = ""
+    num_min: Optional[float] = None
+    num_max: Optional[float] = None
+    cleared: bool = False  # True if user clicked 清除筛选
+
+    def is_empty(self) -> bool:
+        return (
+            self.sort == SORT_NONE
+            and self.selected_values is None
+            and not self.text_query
+            and self.num_min is None
+            and self.num_max is None
+        )
+
+    def matches(self, value: str) -> bool:
+        """Apply the spec to a single cell value (string form)."""
+        if self.selected_values is not None:
+            if value not in self.selected_values:
+                return False
+        if self.text_query:
+            q = self.text_query.lower()
+            v = (value or "").lower()
+            if self.text_mode == TEXT_CONTAINS and q not in v:
+                return False
+            if self.text_mode == TEXT_NOT_CONTAINS and q in v:
+                return False
+            if self.text_mode == TEXT_EQUALS and v != q:
+                return False
+            if self.text_mode == TEXT_NOT_EQUALS and v == q:
+                return False
+        if self.num_min is not None or self.num_max is not None:
+            try:
+                num = float(str(value).replace(",", "").replace("$", "").strip())
+            except (ValueError, TypeError):
+                return False
+            if self.num_min is not None and num < self.num_min:
+                return False
+            if self.num_max is not None and num > self.num_max:
+                return False
+        return True
+
+
+class ExcelHeaderMenu(QDialog):
+    """Modal popup positioned near the clicked header cell."""
+
+    def __init__(
+        self,
+        column_key: str,
+        column_label: str,
+        candidate_values: Sequence[str],
+        *,
+        current_sort: str = SORT_NONE,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.Popup)
+        self.setWindowTitle(f"筛选 / 排序 — {column_label}")
+        self.setMinimumWidth(360)
+        self._column_key = column_key
+        self._column_label = column_label
+        self._build_ui(candidate_values, current_sort)
+
+    def _build_ui(self, candidate_values: Sequence[str], current_sort: str) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(6)
+
+        outer.addWidget(QLabel(f"<b>{self._column_label}</b>"))
+
+        # ---- sort buttons (single row) ----
+        sort_box = QGroupBox("排序", self)
+        sort_row = QHBoxLayout(sort_box)
+        self.rb_sort_none = QRadioButton("不排序", sort_box)
+        self.rb_sort_asc = QRadioButton("升序 ↑", sort_box)
+        self.rb_sort_desc = QRadioButton("降序 ↓", sort_box)
+        sort_row.addWidget(self.rb_sort_none)
+        sort_row.addWidget(self.rb_sort_asc)
+        sort_row.addWidget(self.rb_sort_desc)
+        sort_row.addStretch()
+        {SORT_NONE: self.rb_sort_none,
+         SORT_ASC: self.rb_sort_asc,
+         SORT_DESC: self.rb_sort_desc}.get(current_sort, self.rb_sort_none).setChecked(True)
+        outer.addWidget(sort_box)
+
+        # ---- tabbed filters ----
+        tabs = QTabWidget(self)
+        outer.addWidget(tabs, 1)
+
+        # Tab 1: checklist
+        check_tab = QWidget(tabs)
+        cv = QVBoxLayout(check_tab)
+        cv.setContentsMargins(4, 4, 4, 4)
+        self.search_box = QLineEdit(check_tab)
+        self.search_box.setPlaceholderText("搜索值…")
+        self.search_box.textChanged.connect(self._on_search)
+        cv.addWidget(self.search_box)
+        actions = QHBoxLayout()
+        btn_all = QPushButton("全选", check_tab)
+        btn_none = QPushButton("反选", check_tab)
+        btn_clear = QPushButton("清空", check_tab)
+        btn_all.clicked.connect(lambda: self._set_all(True))
+        btn_none.clicked.connect(self._invert)
+        btn_clear.clicked.connect(lambda: self._set_all(False))
+        actions.addWidget(btn_all)
+        actions.addWidget(btn_none)
+        actions.addWidget(btn_clear)
+        actions.addStretch()
+        cv.addLayout(actions)
+        self.list_widget = QListWidget(check_tab)
+        cv.addWidget(self.list_widget, 1)
+        for v in sorted(set(candidate_values)):
+            it = QListWidgetItem(v, self.list_widget)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked)
+        tabs.addTab(check_tab, "勾选筛选")
+
+        # Tab 2: text condition
+        text_tab = QWidget(tabs)
+        tf = QFormLayout(text_tab)
+        self.text_mode = QComboBox(text_tab)
+        self.text_mode.addItems([TEXT_CONTAINS, TEXT_NOT_CONTAINS,
+                                 TEXT_EQUALS, TEXT_NOT_EQUALS])
+        self.text_input = QLineEdit(text_tab)
+        tf.addRow("条件：", self.text_mode)
+        tf.addRow("值：", self.text_input)
+        tabs.addTab(text_tab, "文本条件")
+
+        # Tab 3: number range
+        num_tab = QWidget(tabs)
+        nf = QFormLayout(num_tab)
+        self.num_min = QDoubleSpinBox(num_tab)
+        self.num_min.setRange(-1e12, 1e12)
+        self.num_min.setDecimals(2)
+        self.num_min.setSpecialValueText("(无下限)")
+        self.num_min.setValue(self.num_min.minimum())
+        self.num_max = QDoubleSpinBox(num_tab)
+        self.num_max.setRange(-1e12, 1e12)
+        self.num_max.setDecimals(2)
+        self.num_max.setSpecialValueText("(无上限)")
+        self.num_max.setValue(self.num_max.maximum())
+        nf.addRow("≥", self.num_min)
+        nf.addRow("≤", self.num_max)
+        tabs.addTab(num_tab, "数值范围")
+
+        # ---- bottom buttons ----
+        btn_box = QDialogButtonBox(parent=self)
+        ok = btn_box.addButton("应用", QDialogButtonBox.ButtonRole.AcceptRole)
+        clear = btn_box.addButton("清除筛选", QDialogButtonBox.ButtonRole.ResetRole)
+        cancel = btn_box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        ok.clicked.connect(self.accept)
+        cancel.clicked.connect(self.reject)
+        clear.clicked.connect(self._on_clear)
+        outer.addWidget(btn_box)
+        self._cleared = False
+
+    def _on_search(self, q: str) -> None:
+        q_low = (q or "").lower()
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            it.setHidden(bool(q_low) and q_low not in it.text().lower())
+
+    def _set_all(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            if not it.isHidden():
+                it.setCheckState(state)
+
+    def _invert(self) -> None:
+        for i in range(self.list_widget.count()):
+            it = self.list_widget.item(i)
+            if it.isHidden():
+                continue
+            it.setCheckState(
+                Qt.CheckState.Unchecked
+                if it.checkState() == Qt.CheckState.Checked
+                else Qt.CheckState.Checked
+            )
+
+    def _on_clear(self) -> None:
+        self._cleared = True
+        self.accept()
+
+    def result_spec(self) -> HeaderFilterSpec:
+        if self._cleared:
+            return HeaderFilterSpec(column_key=self._column_key, cleared=True)
+        spec = HeaderFilterSpec(column_key=self._column_key)
+        if self.rb_sort_asc.isChecked():
+            spec.sort = SORT_ASC
+        elif self.rb_sort_desc.isChecked():
+            spec.sort = SORT_DESC
+        # Selected checklist values (only when not all are checked).
+        total = self.list_widget.count()
+        checked: List[str] = []
+        for i in range(total):
+            it = self.list_widget.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                checked.append(it.text())
+        if 0 < len(checked) < total:
+            spec.selected_values = set(checked)
+        # Text condition
+        if self.text_input.text():
+            spec.text_mode = self.text_mode.currentText()
+            spec.text_query = self.text_input.text().strip()
+        elif self.search_box.text().strip() and len(checked) == total:
+            # Users naturally type in the first search box and press Apply.
+            # Treat that as an Excel-style "contains" filter when no checklist
+            # boxes were changed, instead of silently doing nothing.
+            spec.text_mode = TEXT_CONTAINS
+            spec.text_query = self.search_box.text().strip()
+        # Number range
+        nmin = self.num_min.value()
+        nmax = self.num_max.value()
+        if nmin > self.num_min.minimum():
+            spec.num_min = nmin
+        if nmax < self.num_max.maximum():
+            spec.num_max = nmax
+        return spec

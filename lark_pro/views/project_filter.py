@@ -1,0 +1,540 @@
+"""Project filter widget (重构版).
+
+设计要点（按用户最新需求）：
+  * 不再与 Project 工作表做勾稽关系；候选项目名称完全来自 ``sw_project_addr``
+    列的实际单元格内容（按 ``|`` 拆分去重后形成候选池）。
+  * 主筛选输入框：输入项目名称片段（例如 ``1049`` / ``214``），下方候选列表
+    立即列出所有 **包含该片段** 的项目名称（默认全部勾选）。
+  * 二次"包含 / 不包含"两个输入框：在主筛选结果上进一步收窄候选 ——
+        - 二次包含：候选必须同时包含所有这些关键词
+        - 二次不包含：候选不得包含任何一个这些关键词
+    多个关键词用空格 / 逗号 / 分号分隔。
+  * 用户可以手动取消勾选某些候选；取消勾选的条目通过内部
+    ``_user_unchecked`` 集合记忆，跨主/二次输入变化都会保留，直到用户点击
+    "清空"。
+  * 模式 ``包括`` / ``不包括`` 控制最终筛选语义 ——
+        - 包括：record 的 ``sw_project_addr`` 中任意一个 ``|`` 分隔片段命中
+          已勾选候选即通过；
+        - 不包括：所有片段都没命中已勾选候选才通过。
+
+兼容性：
+  * 旧的 ``selected_ids`` / ``selected_unmatched`` / ``set_index`` /
+    ``set_unmatched`` 接口保留为空壳/兼容路径，避免外部调用炸掉。
+  * 新 API：``set_project_names(names)`` —— 主程序在 records 加载后调用。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Iterable, List, Set
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QVBoxLayout, QWidget,
+)
+
+
+# Two filter modes — keep the legacy aliases so other callers don't break.
+MODE_INCLUDE = "包括"
+MODE_EXCLUDE = "不包括"
+
+MODE_INCLUDE_ANY = MODE_INCLUDE
+MODE_INCLUDE_ALL = MODE_INCLUDE
+MODE_EXCLUDE_ALL = MODE_EXCLUDE
+MODE_OR = MODE_INCLUDE
+MODE_AND = MODE_INCLUDE
+MODE_NOT = MODE_EXCLUDE
+MODE_CONTAINS_ALL = MODE_INCLUDE
+MODE_CONTAINS_ANY = MODE_INCLUDE
+MODE_CONTAINS_NONE = MODE_EXCLUDE
+
+MATCH_EXACT = "精确匹配"
+MATCH_FUZZY = "模糊匹配"
+
+
+def _split_terms(text: str) -> List[str]:
+    """Split a refinement input into individual keyword terms.
+
+    Supports space / comma / semicolon (including full-width variants) as
+    separators. Empty / whitespace-only tokens are dropped.
+    """
+    if not text:
+        return []
+    raw = str(text)
+    for sep in (",", "，", ";", "；", "\t"):
+        raw = raw.replace(sep, " ")
+    return [t.strip() for t in raw.split() if t.strip()]
+
+
+@dataclass
+class ProjectFilterState:
+    """筛选状态快照。
+
+    ``selected_names`` 是核心字段；``selected_ids`` / ``selected_unmatched``
+    保留为空集合仅供旧代码读到时不会 KeyError。
+    """
+
+    selected_names: Set[str] = field(default_factory=set)
+    keyword: str = ""
+    include_terms: List[str] = field(default_factory=list)
+    exclude_terms: List[str] = field(default_factory=list)
+    mode: str = MODE_INCLUDE
+    match_mode: str = MATCH_EXACT
+    confirmed: bool = False
+    # 兼容旧字段（不再使用，恒为空）。
+    selected_ids: Set[str] = field(default_factory=set)
+    selected_unmatched: Set[str] = field(default_factory=set)
+
+    def is_empty(self) -> bool:
+        return not self.selected_names
+
+
+class ProjectFilterWidget(QWidget):
+    filterChanged = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._all_names: List[str] = []
+        # casefold keys of items the user explicitly unchecked.
+        self._user_unchecked: Set[str] = set()
+        self._filter_terms: List[str] = []
+        self._confirmed_terms: List[str] = []
+        self._confirmed_selected_names: Set[str] = set()
+        self._confirmed_mode = MODE_INCLUDE
+        self._confirmed_match_mode = MATCH_EXACT
+        self._confirmed = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
+
+        # Row 1 — 模式 + 匹配方式 + 主筛选输入框 + 添加/确认/清空。
+        row1 = QHBoxLayout()
+        row1.setSpacing(4)
+        row1.addWidget(QLabel("项目筛选"))
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.addItems([MODE_INCLUDE, MODE_EXCLUDE])
+        self.mode_combo.setToolTip(
+            "包括：勾选的项目名称在 record 的项目名称列中命中任意一个即通过；\n"
+            "不包括：勾选的项目名称命中任意一个则被排除。"
+        )
+        self.mode_combo.currentTextChanged.connect(self._mark_pending)
+        row1.addWidget(self.mode_combo)
+        self.match_combo = QComboBox(self)
+        self.match_combo.addItems([MATCH_EXACT, MATCH_FUZZY])
+        self.match_combo.setToolTip(
+            "精确匹配：输入 61 时匹配独立的 61 或 61 Irving Ave，不匹配 6113/761。\n"
+            "模糊匹配：输入 61 时匹配任何包含 61 的项目字段。"
+        )
+        self.match_combo.currentTextChanged.connect(self._on_match_mode_changed)
+        row1.addWidget(self.match_combo)
+        self.search = QLineEdit(self)
+        self.search.setPlaceholderText("输入项目名称或门牌片段（例如 61 / 1049 / 214）…")
+        self.search.textChanged.connect(self._on_search)
+        row1.addWidget(self.search, 1)
+        self.btn_add_term = QPushButton("添加筛选项目", self)
+        self.btn_add_term.setToolTip("把当前输入加入上方筛选项目小标；不会刷新数据展示栏。")
+        self.btn_add_term.clicked.connect(self.add_current_term)
+        row1.addWidget(self.btn_add_term)
+        self.btn_apply = QPushButton("确认筛选", self)
+        self.btn_apply.setToolTip("确认当前项目筛选条件并刷新数据展示栏。")
+        self.btn_apply.clicked.connect(self.apply_filter)
+        row1.addWidget(self.btn_apply)
+        self.btn_clear = QPushButton("清空", self)
+        self.btn_clear.setToolTip("清空主筛选 / 小标 / 二次输入框与所有手动取消勾选。")
+        self.btn_clear.clicked.connect(self.clear)
+        row1.addWidget(self.btn_clear)
+        layout.addLayout(row1)
+
+        # Row 1.5 — selected project chips.
+        self.chip_row = QHBoxLayout()
+        self.chip_row.setSpacing(4)
+        self.chip_row.addWidget(QLabel("已添加:"))
+        self.chip_container = QWidget(self)
+        self.chip_layout = QHBoxLayout(self.chip_container)
+        self.chip_layout.setContentsMargins(0, 0, 0, 0)
+        self.chip_layout.setSpacing(4)
+        self.chip_row.addWidget(self.chip_container, 1)
+        layout.addLayout(self.chip_row)
+
+        # Row 2 — 二次包含 / 二次不包含。
+        row2 = QHBoxLayout()
+        row2.setSpacing(4)
+        row2.addWidget(QLabel("二次包含:"))
+        self.include_input = QLineEdit(self)
+        self.include_input.setPlaceholderText(
+            "进一步收窄：候选必须同时包含这些关键词（例如 rd，多个用空格/逗号分隔）"
+        )
+        self.include_input.textChanged.connect(self._on_refine)
+        row2.addWidget(self.include_input, 1)
+        row2.addWidget(QLabel("二次不包含:"))
+        self.exclude_input = QLineEdit(self)
+        self.exclude_input.setPlaceholderText(
+            "进一步剔除：候选不得包含这些关键词（例如 mont，多个用空格/逗号分隔）"
+        )
+        self.exclude_input.textChanged.connect(self._on_refine)
+        row2.addWidget(self.exclude_input, 1)
+        layout.addLayout(row2)
+
+        # 候选勾选列表。
+        self.list_widget = QListWidget(self)
+        self.list_widget.setMinimumHeight(180)
+        self.list_widget.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self.list_widget.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.list_widget, 1)
+
+        # 统计 + 全选/全不选 工具按钮。
+        bottom = QHBoxLayout()
+        bottom.setSpacing(4)
+        self.lbl_stats = QLabel("候选 0 / 已勾选 0")
+        self.lbl_stats.setStyleSheet("color:#5f6368;")
+        bottom.addWidget(self.lbl_stats)
+        bottom.addStretch()
+        self.btn_select_all = QPushButton("全选可见", self)
+        self.btn_select_all.clicked.connect(self._select_all_visible)
+        self.btn_select_none = QPushButton("全不选可见", self)
+        self.btn_select_none.clicked.connect(self._select_none_visible)
+        bottom.addWidget(self.btn_select_all)
+        bottom.addWidget(self.btn_select_none)
+        layout.addLayout(bottom)
+
+        layout.addWidget(self._hline())
+        self.hint = QLabel(
+            "提示：输入项目名称或门牌片段后，下方只刷新候选列表，不刷新数据展示栏。"
+            "点击『添加筛选项目』可形成多个小标；点击『确认筛选』后才正式刷新数据展示栏。"
+            "精确匹配会把输入当作独立词/数字匹配，模糊匹配会做包含匹配。"
+        )
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet("color:#5f6368; font-size: 11px;")
+        layout.addWidget(self.hint)
+        self._refresh_chips()
+
+    # ---- public API ------------------------------------------------------
+    def set_project_names(self, names: Iterable[str]) -> None:
+        """Replace the candidate pool with these project-name strings.
+
+        Duplicates are collapsed case-insensitively. The list is sorted
+        by case-folded name so the UI is stable across reloads.
+        """
+        seen: Set[str] = set()
+        ordered: List[str] = []
+        for n in names or []:
+            s = str(n or "").strip()
+            if not s:
+                continue
+            key = s.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            ordered.append(s)
+        ordered.sort(key=lambda s: s.casefold())
+        self._all_names = ordered
+        # Drop unchecks for names that no longer exist (workbook changed).
+        existing = {n.casefold() for n in ordered}
+        self._user_unchecked &= existing
+        self._confirmed_selected_names = {
+            n for n in self._confirmed_selected_names if n.casefold() in existing
+        }
+        self._refresh_list(mark_pending=False)
+
+    # 兼容旧接口：传入 ProjectIndex 时，从中抽取 parent 项目名称作为候选。
+    def set_index(self, index) -> None:
+        if index is None:
+            return
+        try:
+            names = [p.name for p in index.parent_projects() if getattr(p, "name", "")]
+        except Exception:
+            names = []
+        if names:
+            self.set_project_names(names)
+
+    # 兼容旧接口：旧版会把未匹配地址塞回 widget；新流程不再需要。
+    def set_unmatched(self, _tokens) -> None:  # pragma: no cover - legacy shim
+        return
+
+    def state(self) -> ProjectFilterState:
+        selected: Set[str] = set(self._confirmed_selected_names)
+        return ProjectFilterState(
+            selected_names=selected,
+            keyword=self.search.text().strip(),
+            include_terms=_split_terms(self.include_input.text()),
+            exclude_terms=_split_terms(self.exclude_input.text()),
+            mode=self._confirmed_mode,
+            match_mode=self._confirmed_match_mode,
+            confirmed=self._confirmed,
+        )
+
+    def set_confirmed_names(self, names: Iterable[str], *, emit: bool = True) -> None:
+        selected = {str(n or "").strip() for n in (names or []) if str(n or "").strip()}
+        self.search.blockSignals(True)
+        self.include_input.blockSignals(True)
+        self.exclude_input.blockSignals(True)
+        try:
+            self.search.clear()
+            self.include_input.clear()
+            self.exclude_input.clear()
+        finally:
+            self.search.blockSignals(False)
+            self.include_input.blockSignals(False)
+            self.exclude_input.blockSignals(False)
+        self._filter_terms = []
+        self._confirmed_terms = list(selected)
+        self._confirmed_selected_names = set(selected)
+        self._confirmed_mode = MODE_INCLUDE
+        self._confirmed_match_mode = MATCH_EXACT
+        self._confirmed = True
+        self.mode_combo.setCurrentText(MODE_INCLUDE)
+        self.match_combo.setCurrentText(MATCH_EXACT)
+        self._refresh_chips()
+        self._refresh_list(mark_pending=False)
+        if emit:
+            self.filterChanged.emit()
+
+    def clear(self) -> None:
+        self.search.blockSignals(True)
+        self.include_input.blockSignals(True)
+        self.exclude_input.blockSignals(True)
+        try:
+            self.search.clear()
+            self.include_input.clear()
+            self.exclude_input.clear()
+        finally:
+            self.search.blockSignals(False)
+            self.include_input.blockSignals(False)
+            self.exclude_input.blockSignals(False)
+        self._user_unchecked.clear()
+        self._filter_terms.clear()
+        self._confirmed_terms.clear()
+        self._confirmed_selected_names.clear()
+        self._confirmed_mode = self.mode_combo.currentText()
+        self._confirmed_match_mode = self.match_combo.currentText()
+        self._confirmed = False
+        self._refresh_chips()
+        self._refresh_list(mark_pending=False)
+
+    def add_current_term(self) -> None:
+        term = self.search.text().strip()
+        if not term:
+            return
+        self._add_term(term)
+        self.search.blockSignals(True)
+        try:
+            self.search.clear()
+        finally:
+            self.search.blockSignals(False)
+        self._refresh_chips()
+        self._refresh_list(mark_pending=True)
+
+    def apply_filter(self) -> None:
+        current = self.search.text().strip()
+        include_terms = _split_terms(self.include_input.text())
+        exclude_terms = _split_terms(self.exclude_input.text())
+        if current:
+            self._add_term(current)
+            self.search.blockSignals(True)
+            try:
+                self.search.clear()
+            finally:
+                self.search.blockSignals(False)
+        self._confirmed_terms = list(self._filter_terms)
+        candidate_names = self._matched_names()
+        checked_visible = set(self._checked_visible_names())
+        if candidate_names:
+            candidate_set = set(candidate_names)
+            self._confirmed_selected_names = {
+                name for name in checked_visible
+                if name in candidate_set
+            }
+        else:
+            self._confirmed_selected_names = set(self._confirmed_terms)
+        self._confirmed_mode = self.mode_combo.currentText()
+        self._confirmed_match_mode = self.match_combo.currentText()
+        self._confirmed = True
+        self._refresh_chips()
+        self._refresh_list(mark_pending=False)
+        self.filterChanged.emit()
+
+    # ---- helpers ---------------------------------------------------------
+    def _hline(self) -> QFrame:
+        f = QFrame(self)
+        f.setFrameShape(QFrame.Shape.HLine)
+        f.setFrameShadow(QFrame.Shadow.Sunken)
+        return f
+
+    def _matched_names(self) -> List[str]:
+        q = self.search.text().strip()
+        term_filters = list(self._filter_terms)
+        inc = _split_terms(self.include_input.text())
+        exc = _split_terms(self.exclude_input.text())
+        matched: List[str] = []
+        for n in self._all_names:
+            primary_terms = [t for t in term_filters + ([q] if q else []) if t]
+            if primary_terms and not any(self._name_matches(n, t) for t in primary_terms):
+                continue
+            if inc and not all(self._name_matches(n, t) for t in inc):
+                continue
+            if exc and any(self._name_matches(n, t) for t in exc):
+                continue
+            matched.append(n)
+        return matched
+
+    def _refresh_list(self, *, mark_pending: bool = True) -> None:
+        self.list_widget.blockSignals(True)
+        try:
+            self.list_widget.clear()
+            if self._confirmed and self._confirmed_selected_names:
+                names = [
+                    name for name in self._all_names
+                    if name in self._confirmed_selected_names
+                ]
+            else:
+                names = self._matched_names()
+            for name in names:
+                it = QListWidgetItem(name)
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                checked = name.casefold() not in self._user_unchecked
+                it.setCheckState(
+                    Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+                )
+                it.setData(Qt.ItemDataRole.UserRole, name)
+                self.list_widget.addItem(it)
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        if mark_pending:
+            self._mark_pending()
+
+    def _update_stats(self) -> None:
+        total = self.list_widget.count()
+        checked = sum(
+            1 for i in range(total)
+            if self.list_widget.item(i).checkState() == Qt.CheckState.Checked
+        )
+        self.lbl_stats.setText(
+            f"候选 {total} / 已勾选 {checked} （总项目名称 {len(self._all_names)}）"
+        )
+
+    def _checked_visible_names(self) -> List[str]:
+        names: List[str] = []
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            if item.checkState() != Qt.CheckState.Checked:
+                continue
+            name = item.data(Qt.ItemDataRole.UserRole)
+            if name:
+                names.append(str(name))
+        return names
+
+    def _on_search(self, _text: str) -> None:
+        # 主搜索变化时不重置已手动取消勾选的条目，保留用户偏好；
+        # 用户主动点"清空"才会重置。
+        self._refresh_list()
+
+    def _on_refine(self, _text: str) -> None:
+        self._refresh_list()
+
+    def _on_item_changed(self, item: QListWidgetItem) -> None:
+        name = item.data(Qt.ItemDataRole.UserRole)
+        if not name:
+            return
+        key = str(name).casefold()
+        if item.checkState() == Qt.CheckState.Checked:
+            self._user_unchecked.discard(key)
+        else:
+            self._user_unchecked.add(key)
+        self._update_stats()
+        self._mark_pending()
+
+    def _select_all_visible(self) -> None:
+        self.list_widget.blockSignals(True)
+        try:
+            for i in range(self.list_widget.count()):
+                it = self.list_widget.item(i)
+                it.setCheckState(Qt.CheckState.Checked)
+                name = it.data(Qt.ItemDataRole.UserRole)
+                if name:
+                    self._user_unchecked.discard(str(name).casefold())
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        self._mark_pending()
+
+    def _select_none_visible(self) -> None:
+        self.list_widget.blockSignals(True)
+        try:
+            for i in range(self.list_widget.count()):
+                it = self.list_widget.item(i)
+                it.setCheckState(Qt.CheckState.Unchecked)
+                name = it.data(Qt.ItemDataRole.UserRole)
+                if name:
+                    self._user_unchecked.add(str(name).casefold())
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        self._mark_pending()
+
+    def _add_term(self, term: str) -> None:
+        clean = str(term or "").strip()
+        if not clean:
+            return
+        existing = {t.casefold() for t in self._filter_terms}
+        if clean.casefold() not in existing:
+            self._filter_terms.append(clean)
+        self._mark_pending()
+
+    def _remove_term(self, term: str) -> None:
+        key = str(term or "").casefold()
+        self._filter_terms = [t for t in self._filter_terms if t.casefold() != key]
+        self._mark_pending()
+        self._refresh_chips()
+        self._refresh_list()
+
+    def _refresh_chips(self) -> None:
+        while self.chip_layout.count():
+            item = self.chip_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if not self._filter_terms:
+            empty = QLabel("未添加")
+            empty.setStyleSheet("color:#9aa0a6;")
+            self.chip_layout.addWidget(empty)
+        else:
+            for term in self._filter_terms:
+                btn = QPushButton(f"{term}  ×", self)
+                btn.setToolTip("点击取消这个项目筛选")
+                btn.setStyleSheet(
+                    "QPushButton { background:#E8F0FE; color:#174EA6; "
+                    "border:1px solid #C6DAFC; border-radius:10px; padding:2px 8px; }"
+                )
+                btn.clicked.connect(lambda _checked=False, t=term: self._remove_term(t))
+                self.chip_layout.addWidget(btn)
+        self.chip_layout.addStretch()
+
+    def _mark_pending(self, *_args) -> None:
+        self._confirmed = False
+
+    def _on_match_mode_changed(self, *_args) -> None:
+        self._mark_pending()
+        self._refresh_list()
+
+    def _name_matches(self, name: str, term: str) -> bool:
+        return project_name_matches(name, term, self.match_combo.currentText())
+
+
+def project_name_matches(name: str, term: str, match_mode: str = MATCH_EXACT) -> bool:
+    """Return whether one project token matches a user-entered filter term."""
+    needle = str(term or "").strip().casefold()
+    hay = str(name or "").strip().casefold()
+    if not needle:
+        return True
+    if match_mode == MATCH_FUZZY:
+        return needle in hay
+    if hay == needle:
+        return True
+    # Exact mode treats the input as a standalone word/number inside a token.
+    # This lets "61" match "61 Irving Ave" while excluding "6113" and "761".
+    pattern = r"(?<![0-9A-Za-z])" + re.escape(needle) + r"(?![0-9A-Za-z])"
+    return re.search(pattern, hay) is not None

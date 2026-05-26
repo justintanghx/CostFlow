@@ -1,0 +1,219 @@
+"""Supabase cloud sync + auth (item 13).
+
+Tables mirrored to Supabase Postgres:
+
+    cell_state            (record_id, column, value, updated_at, user_id)
+    split_rows            (row_id, ..., user_id)
+    contracts             (contract_id, ..., user_id)
+    budgets               (project_key, cost_code, ..., user_id)
+
+Sync algorithm:
+
+  1. ``push_local_changes`` — for each row in local SQLite where
+     ``updated_at`` > ``sync_state.last_push_ts``, upsert to Supabase with
+     the current user_id. Update ``last_push_ts``.
+  2. ``pull_remote_changes`` — for each row in Supabase where
+     ``updated_at`` > ``sync_state.last_pull_ts``, write into local SQLite
+     **with source='cloud'** so user-modified cells take precedence. Surface
+     conflicts (local user-modified vs. remote updated_at newer) into the
+     conflict log so the UI can prompt.
+  3. Each conflict is recorded in ``cell_state`` only when the user accepts
+     the remote value — otherwise we keep the local user version.
+
+Login uses Supabase email/password (``supabase.auth.sign_in_with_password``).
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from ..db import Database
+
+log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Configuration (loaded from settings table)
+# ---------------------------------------------------------------------------
+
+CONFIG_KEYS = {
+    "url":         "cloud.supabase_url",
+    "anon_key":    "cloud.supabase_anon_key",
+    "user_id":     "cloud.user_id",
+    "last_push":   "cloud.last_push_ts",
+    "last_pull":   "cloud.last_pull_ts",
+}
+
+
+# ---------------------------------------------------------------------------
+# Conflict representation
+# ---------------------------------------------------------------------------
+
+@dataclass
+class SyncConflict:
+    record_id: int
+    column: str
+    local_value: str
+    local_updated_at: float
+    remote_value: str
+    remote_updated_at: float
+
+
+# ---------------------------------------------------------------------------
+# Client wrapper
+# ---------------------------------------------------------------------------
+
+class CloudClient:
+    """Lazy Supabase client wrapper.
+
+    Importing ``supabase`` only when actually needed keeps the optional
+    dependency lazy (the app must remain runnable without it).
+    """
+
+    def __init__(self, db: Database):
+        self.db = db
+        self._client = None
+        self._user_id: Optional[str] = None
+        self._configured = False
+        self._load_config()
+
+    # ---- config ----
+    def _setting(self, key: str) -> Optional[str]:
+        row = self.db.fetchone("SELECT value FROM settings WHERE key=?", (key,))
+        return row["value"] if row else None
+
+    def _save_setting(self, key: str, value: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
+            (key, value),
+        )
+
+    def _load_config(self) -> None:
+        url = self._setting(CONFIG_KEYS["url"])
+        key = self._setting(CONFIG_KEYS["anon_key"])
+        if url and key:
+            self._configured = True
+
+    def configure(self, url: str, anon_key: str) -> None:
+        self._save_setting(CONFIG_KEYS["url"], url)
+        self._save_setting(CONFIG_KEYS["anon_key"], anon_key)
+        self._configured = True
+        self._client = None  # force rebuild
+
+    @property
+    def is_configured(self) -> bool:
+        return self._configured
+
+    @property
+    def is_logged_in(self) -> bool:
+        return bool(self._user_id)
+
+    def _ensure_client(self):
+        if self._client:
+            return self._client
+        if not self._configured:
+            raise RuntimeError("尚未配置 Supabase URL / Anon Key")
+        from supabase import create_client
+        url = self._setting(CONFIG_KEYS["url"])
+        key = self._setting(CONFIG_KEYS["anon_key"])
+        self._client = create_client(url, key)
+        return self._client
+
+    # ---- auth ----
+    def login(self, email: str, password: str) -> bool:
+        c = self._ensure_client()
+        rsp = c.auth.sign_in_with_password({"email": email, "password": password})
+        user = getattr(rsp, "user", None)
+        if user and getattr(user, "id", None):
+            self._user_id = user.id
+            self._save_setting(CONFIG_KEYS["user_id"], user.id)
+            return True
+        return False
+
+    def logout(self) -> None:
+        if self._client:
+            try:
+                self._client.auth.sign_out()
+            except Exception:
+                pass
+        self._user_id = None
+
+    def restore_user_from_settings(self) -> Optional[str]:
+        self._user_id = self._setting(CONFIG_KEYS["user_id"])
+        return self._user_id
+
+    # ---- sync ----
+    def push_local_changes(self, progress: Optional[Callable[[str], None]] = None) -> int:
+        progress = progress or (lambda m: None)
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        last = float(self._setting(CONFIG_KEYS["last_push"]) or 0.0)
+        rows = self.db.fetchall(
+            "SELECT record_id, column, value, updated_at, is_user_modified "
+            "FROM cell_state WHERE updated_at > ? AND is_user_modified = 1",
+            (last,),
+        )
+        if not rows:
+            progress("没有需要推送的修改。")
+            return 0
+        payload = [{
+            "record_id": r["record_id"],
+            "column": r["column"],
+            "value": r["value"] or "",
+            "updated_at": r["updated_at"],
+            "user_id": self._user_id,
+        } for r in rows]
+        progress(f"推送 {len(payload)} 个修改至云端…")
+        c.table("cell_state").upsert(payload).execute()
+        now = time.time()
+        self._save_setting(CONFIG_KEYS["last_push"], str(now))
+        return len(payload)
+
+    def pull_remote_changes(self, progress: Optional[Callable[[str], None]] = None
+                            ) -> Tuple[int, List[SyncConflict]]:
+        progress = progress or (lambda m: None)
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        last = float(self._setting(CONFIG_KEYS["last_pull"]) or 0.0)
+        rsp = c.table("cell_state").select("*").gt("updated_at", last).execute()
+        rows = rsp.data or []
+        conflicts: List[SyncConflict] = []
+        applied = 0
+        for r in rows:
+            rid = int(r["record_id"])
+            col = r["column"]
+            remote_val = r.get("value") or ""
+            remote_ts = float(r.get("updated_at") or 0.0)
+            local = self.db.fetchone(
+                "SELECT value, updated_at, is_user_modified "
+                "FROM cell_state WHERE record_id=? AND column=?",
+                (rid, col),
+            )
+            if local and local["is_user_modified"]:
+                if (local["updated_at"] or 0.0) >= remote_ts:
+                    continue  # keep local
+                conflicts.append(SyncConflict(
+                    record_id=rid, column=col,
+                    local_value=local["value"] or "",
+                    local_updated_at=float(local["updated_at"] or 0.0),
+                    remote_value=remote_val, remote_updated_at=remote_ts,
+                ))
+                continue
+            self.db.execute(
+                "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified) "
+                "VALUES(?,?,?,?,?,0) "
+                "ON CONFLICT(record_id, column) DO UPDATE SET "
+                "  value=excluded.value, source='cloud', updated_at=excluded.updated_at "
+                "WHERE is_user_modified = 0",
+                (rid, col, remote_val, "cloud", remote_ts),
+            )
+            applied += 1
+        now = time.time()
+        self._save_setting(CONFIG_KEYS["last_pull"], str(now))
+        progress(f"同步：应用 {applied} 个云端修改，{len(conflicts)} 个冲突。")
+        return applied, conflicts

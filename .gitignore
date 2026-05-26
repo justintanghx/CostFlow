@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.class
+.env
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# 浏览器缓存（绝对不能提交！）
+chrome_profile/
+*.crx
+*.pem
+
+# Cursor临时文件
+.cursor/chat/
+.cursor/plans/
+.cursor/state.vscdb
+.cursor/state.vscdb-wal
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 日志文件
+*.log
+*.tmp
+*.bak

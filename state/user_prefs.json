@@ -1,0 +1,32 @@
+{
+  "hidden_columns": [],
+  "hidden_columns_by_mode": {
+    "flow": [],
+    "cost_code": [
+      "adjustment_log",
+      "contract_amount",
+      "contract_kind",
+      "contract_name",
+      "contract_planned",
+      "contract_split_amount",
+      "contract_split_subject",
+      "contract_standalone",
+      "contract_total",
+      "incurred_dynamic_cost"
+    ],
+    "contract": [],
+    "supplier": [
+      "adjustment_log"
+    ],
+    "fee_category": [
+      "adjustment_log"
+    ],
+    "metrics": [
+      "adjustment_log",
+      "budget_area_metric",
+      "dynamic_area_metric",
+      "metric_area",
+      "metric_area_type"
+    ]
+  }
+}

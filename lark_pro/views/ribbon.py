@@ -1,0 +1,176 @@
+"""Excel 365 style ribbon container used by the main workbench."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PyQt6.QtCore import QEvent, QPropertyAnimation, Qt
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QSizePolicy,
+    QStackedWidget,
+    QTabBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class ExcelRibbon(QWidget):
+    """Compact multi-tab ribbon with animated command-band switching.
+
+    The tab strip is always visible. Clicking a tab opens that tab's command
+    band; clicking outside the ribbon collapses it back to the tab strip.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("excelRibbon")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        self._expanded_height = 180
+        self._collapsed = True
+        self._animation: Optional[QPropertyAnimation] = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.tab_bar = QTabBar(self)
+        self.tab_bar.setObjectName("excelRibbonTabs")
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.currentChanged.connect(self._on_tab_changed)
+        self.tab_bar.tabBarClicked.connect(self._on_tab_clicked)
+        layout.addWidget(self.tab_bar)
+
+        self.body = QFrame(self)
+        self.body.setObjectName("excelRibbonBody")
+        body_layout = QVBoxLayout(self.body)
+        body_layout.setContentsMargins(8, 6, 8, 8)
+        body_layout.setSpacing(0)
+        self.pages = QStackedWidget(self.body)
+        body_layout.addWidget(self.pages)
+        self.body.setMaximumHeight(0)
+        self.body.setVisible(False)
+        layout.addWidget(self.body)
+
+        self.setStyleSheet(
+            """
+            #excelRibbon {
+                background: #f3f3f3;
+                border: 1px solid #d0d7de;
+                border-radius: 6px;
+            }
+            #excelRibbonTabs {
+                background: #f3f3f3;
+            }
+            #excelRibbonTabs::tab {
+                color: #24292f;
+                padding: 7px 16px 6px 16px;
+                margin: 0 1px;
+                border: none;
+                background: transparent;
+            }
+            #excelRibbonTabs::tab:hover {
+                background: #e9eef6;
+                border-radius: 4px;
+            }
+            #excelRibbonTabs::tab:selected {
+                color: #107c41;
+                background: #ffffff;
+                border-bottom: 2px solid #107c41;
+                font-weight: 600;
+            }
+            #excelRibbonBody {
+                background: #ffffff;
+                border-top: 1px solid #d0d7de;
+            }
+            #excelRibbonBody QGroupBox {
+                border: 1px solid #d0d7de;
+                border-radius: 4px;
+                margin-top: 4px;
+                padding: 8px 8px 6px 8px;
+                background: #ffffff;
+            }
+            #excelRibbonBody QToolButton, #excelRibbonBody QPushButton {
+                padding: 4px 10px;
+                min-height: 22px;
+                border: 1px solid transparent;
+                border-radius: 4px;
+                background: transparent;
+            }
+            #excelRibbonBody QToolButton:hover, #excelRibbonBody QPushButton:hover {
+                background: #e9eef6;
+                border-color: #d0d7de;
+            }
+            #excelRibbonBody QToolButton:pressed, #excelRibbonBody QPushButton:pressed {
+                background: #d9e8fb;
+            }
+            """
+        )
+
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    def add_page(self, title: str, widget: QWidget) -> None:
+        first = self.pages.count() == 0
+        self.tab_bar.blockSignals(True)
+        self.pages.addWidget(widget)
+        self.tab_bar.addTab(title)
+        self.tab_bar.blockSignals(False)
+        if first:
+            self.tab_bar.setCurrentIndex(0)
+            self.pages.setCurrentIndex(0)
+        self._recompute_body_height()
+
+    def collapse(self) -> None:
+        if self._collapsed:
+            return
+        self._collapsed = True
+        self._animate_body(self.body.maximumHeight(), 0)
+
+    def expand(self) -> None:
+        self._recompute_body_height()
+        if not self.body.isVisible():
+            self.body.setVisible(True)
+        self._collapsed = False
+        self._animate_body(self.body.maximumHeight(), self._expanded_height)
+
+    def eventFilter(self, watched, event):  # type: ignore[override]
+        if event.type() == QEvent.Type.MouseButtonPress and not self._collapsed:
+            pos = event.globalPosition().toPoint()
+            local = self.mapFromGlobal(pos)
+            if not self.rect().contains(local):
+                self.collapse()
+        return super().eventFilter(watched, event)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        self.pages.setCurrentIndex(index)
+        self.expand()
+
+    def _on_tab_clicked(self, index: int) -> None:
+        if index < 0:
+            return
+        self.pages.setCurrentIndex(index)
+        self.expand()
+
+    def _recompute_body_height(self) -> None:
+        hint = self.pages.currentWidget().sizeHint().height() if self.pages.currentWidget() else 160
+        self._expanded_height = max(110, min(320, hint + 18))
+
+    def _animate_body(self, start: int, end: int) -> None:
+        if self._animation is not None:
+            self._animation.stop()
+        self._animation = QPropertyAnimation(self.body, b"maximumHeight", self)
+        self._animation.setDuration(160)
+        self._animation.setStartValue(max(0, start))
+        self._animation.setEndValue(max(0, end))
+        if end <= 0:
+            self._animation.finished.connect(self.body.hide)
+        else:
+            self.body.setVisible(True)
+        self._animation.start()

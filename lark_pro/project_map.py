@@ -1,0 +1,791 @@
+"""Project sheet loader + fuzzy address-to-Name resolver.
+
+Source: ``Project`` worksheet inside ``Lark&Ramp.xlsm`` (refreshed by
+``workers/project_refresh.py``). Columns we look for: ``Project ID`` and
+``Name``. Other columns are read but ignored.
+
+Resolution pipeline for an arbitrary text token (item 5):
+    1. Split input on ``|`` (multi-project separator).
+    2. For each token, try:
+        a) Exact ``Project ID`` match (case-insensitive).
+        b) Exact ``Name`` substring match (case-insensitive).
+        c) Door-number-only fuzzy: if token is digits ⇒ match against leading
+           number in each Name; uniqueness required, else ambiguous.
+        d) Street-token fuzzy: rapidfuzz ``WRatio`` ≥ 75 wins.
+    3. Collapse Sxxxx-NN children into Sxxxx-00 parent ("母项目 rule").
+    4. Unmatched tokens recorded so the filter panel can show them.
+
+`rapidfuzz` is preferred; if not installed we fall back to
+``difflib.SequenceMatcher``.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+import pandas as pd
+
+try:
+    from rapidfuzz import fuzz, process as _rf_process
+    _HAS_RAPIDFUZZ = True
+except ImportError:  # pragma: no cover - fallback
+    _rf_process = None  # type: ignore
+    fuzz = None  # type: ignore
+    _HAS_RAPIDFUZZ = False
+
+
+PROJECT_SHEET_NAME = "Project"
+VENDOR_SHEET_NAME = "Vendor"
+MASTER_DATA_FILENAME = "Master Data in Speed Sage.xlsx"
+ID_PARENT_SUFFIX = "-00"
+ID_CHILD_PATTERN = re.compile(r"^(S\d{4})-(\d{2})$", re.IGNORECASE)
+
+# Street-type tokens normalized to a single canonical suffix for matching.
+_STREET_SUFFIX_MAP = {
+    "drive": "dr", "drv": "dr", "dr": "dr",
+    "street": "st", "str": "st", "st": "st",
+    "avenue": "ave", "av": "ave", "ave": "ave",
+    "road": "rd", "rd": "rd",
+    "boulevard": "blvd", "blvd": "blvd",
+    "lane": "ln", "ln": "ln",
+    "court": "ct", "ct": "ct",
+    "place": "pl", "pl": "pl",
+    "way": "way",
+    "circle": "cir", "cir": "cir",
+    "terrace": "ter", "ter": "ter",
+    "parkway": "pkwy", "pkwy": "pkwy",
+}
+_STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
+_DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
+
+
+# ---------------------------------------------------------------------------
+# Data classes
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Project:
+    project_id: str
+    name: str
+    door_number: str = ""          # leading numeric token in Name
+    street_tokens: List[str] = field(default_factory=list)
+    is_parent: bool = True         # S0069-00 is parent; S0069-01 is child
+    parent_id: Optional[str] = None  # for children, the parent project_id
+
+    @property
+    def display(self) -> str:
+        return f"{self.project_id}  {self.name}".strip()
+
+
+@dataclass
+class ProjectMatch:
+    token: str                 # original input token
+    matched: Optional[Project]  # best parent project (after collapse)
+    raw_match: Optional[Project] = None  # the actual matched project (may be child)
+    method: str = ""           # exact_id / exact_name / door / fuzzy / none
+    score: float = 0.0
+    ambiguous: List[Project] = field(default_factory=list)
+
+    @property
+    def is_matched(self) -> bool:
+        return self.matched is not None and not self.ambiguous
+
+
+@dataclass
+class ProjectResolution:
+    raw_token: str
+    project_id: str = ""
+    project_name: str = ""
+    state: str = "unmatched"  # confirmed / suggested / unmatched / ambiguous / ignored
+    method: str = ""
+    score: float = 0.0
+    candidates: List[Project] = field(default_factory=list)
+
+    @property
+    def key(self) -> str:
+        if self.project_id:
+            return self.project_id
+        return f"raw:{self.raw_token}".strip()
+
+
+@dataclass
+class Vendor:
+    vendor_id: str
+    name: str
+
+    @property
+    def display(self) -> str:
+        return f"{self.vendor_id}  {self.name}".strip()
+
+
+@dataclass
+class VendorResolution:
+    raw_name: str
+    vendor_id: str = ""
+    vendor_name: str = ""
+    state: str = "unmatched"
+    method: str = ""
+    score: float = 0.0
+
+    @property
+    def key(self) -> str:
+        return self.vendor_id or f"raw:{self.raw_name}".strip()
+
+
+# ---------------------------------------------------------------------------
+# Loader
+# ---------------------------------------------------------------------------
+
+def _leading_number(text: str) -> str:
+    m = re.match(r"^\s*(\d+[A-Za-z]?)\b", text or "")
+    return m.group(1) if m else ""
+
+
+def _tokenize_address(text: str) -> List[str]:
+    if not text:
+        return []
+    tokens = re.split(r"[\s,，\.;/\\\-_#]+", text.lower())
+    return [t for t in tokens if t and t not in {"st", "ave", "rd", "blvd", "ln", "dr"}]
+
+
+def _normalize_token(tok: str) -> str:
+    tok = (tok or "").strip().lower().rstrip(".")
+    return _STREET_SUFFIX_MAP.get(tok, tok)
+
+
+def _address_tokens(text: str) -> List[str]:
+    """Split an address string into normalized tokens."""
+    if not text:
+        return []
+    cleaned = re.sub(r"[,，\.;#/\\\-_#]+", " ", text.lower())
+    raw = re.split(r"\s+", cleaned.strip())
+    return [_normalize_token(t) for t in raw if t]
+
+
+def _door_number(text: str) -> str:
+    m = _DOOR_RE.match((text or "").strip())
+    return m.group(1).lower() if m else ""
+
+
+def normalize_address_core(text: str) -> str:
+    """Compact address key: door number + street name, suffix normalized.
+
+    Examples:
+        ``2 Lowery Drive, Atherton CA 94027`` → ``2 lowery dr``
+        ``2 Lowey Dr.`` → ``2 lowey dr``
+    """
+    tokens = _address_tokens(text)
+    if not tokens:
+        return ""
+    stop_tokens = {
+        "apt", "apartment", "unit", "suite", "ste", "lot", "lots", "building",
+        "bldg", "phase", "labor", "material", "materials", "fee",
+    }
+    core: List[str] = []
+    for tok in tokens:
+        if tok in stop_tokens:
+            break
+        core.append(tok)
+        if tok in _STREET_SUFFIX_VALUES or tok in {"way", "cir", "ter", "pkwy"}:
+            break
+    return " ".join(core).strip()
+
+
+def expanded_address_cores(text: str) -> List[str]:
+    """Return canonical address cores plus split-door variants.
+
+    Project parent names sometimes combine multiple lots/doors in one label,
+    e.g. ``1152 & 1172 Pierce St``. Data rows may then contain only
+    ``1152 Pierce St`` or ``1172 Pierce St``. For matching, both should point
+    back to the same parent project.
+    """
+    core = normalize_address_core(text)
+    if not core:
+        return []
+    out: List[str] = [core]
+    tokens = core.split()
+    if len(tokens) < 3:
+        return out
+    suffix_idx = next(
+        (i for i, tok in enumerate(tokens) if tok in _STREET_SUFFIX_VALUES or tok in {"way", "cir", "ter", "pkwy"}),
+        -1,
+    )
+    if suffix_idx < 1:
+        return out
+    street_tail = tokens[suffix_idx - 1:suffix_idx + 1]
+    leading = tokens[:suffix_idx - 1]
+    doors = [tok for tok in leading if re.fullmatch(r"\d+[a-z]?", tok, re.IGNORECASE)]
+    for door in doors:
+        variant = " ".join([door] + street_tail).strip()
+        if variant and variant not in out:
+            out.append(variant)
+    return out
+
+
+def address_prefix_core(text: str) -> str:
+    """Door + first street word, used for weak city/suffix tolerant matching."""
+    tokens = _address_tokens(text)
+    if len(tokens) < 2:
+        return ""
+    if not re.fullmatch(r"\d+[a-z]?", tokens[0], re.IGNORECASE):
+        return ""
+    return " ".join(tokens[:2]).strip()
+
+
+def _doors_compatible(a: str, b: str) -> bool:
+    da, db = _door_number(a), _door_number(b)
+    if da and db:
+        return da == db
+    return True
+
+
+class ProjectIndex:
+    """Search structure over the Project sheet."""
+
+    def __init__(self, projects: Sequence[Project]):
+        self.all: List[Project] = list(projects)
+        self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
+        self.by_name_lower: Dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
+        self.parent_by_base: Dict[str, Project] = {}
+        base_groups: Dict[str, List[Project]] = {}
+        for p in self.all:
+            m = ID_CHILD_PATTERN.match(p.project_id or "")
+            base = m.group(1).upper() if m else (p.project_id or "").upper()
+            if base:
+                base_groups.setdefault(base, []).append(p)
+        for base, items in base_groups.items():
+            plain = next((p for p in items if (p.project_id or "").upper() == base), None)
+            parent00 = next((p for p in items if (p.project_id or "").upper() == f"{base}-00"), None)
+            self.parent_by_base[base] = plain or parent00 or items[0]
+        # Door-number -> list of parent projects sharing that leading number.
+        self.by_door: Dict[str, List[Project]] = {}
+        for p in self.all:
+            if not p.is_parent:
+                continue
+            doors = {
+                _door_number(core)
+                for core in expanded_address_cores(p.name)
+                if _door_number(core)
+            }
+            if p.door_number:
+                doors.add(p.door_number.lower())
+            for door in doors:
+                self.by_door.setdefault(door, []).append(p)
+        # Map child -> parent for collapse rule
+        self.child_to_parent: Dict[str, Project] = {}
+        for p in self.all:
+            m = ID_CHILD_PATTERN.match(p.project_id or "")
+            if m and m.group(1).upper() in self.parent_by_base:
+                self.child_to_parent[p.project_id.upper()] = self.parent_by_base[m.group(1).upper()]
+            elif p.parent_id and p.parent_id.upper() in self.by_id:
+                self.child_to_parent[p.project_id.upper()] = self.by_id[p.parent_id.upper()]
+        # Cache the fuzzy choice list once (full label + normalized street core).
+        self._fuzzy_choices: List[Tuple[str, Project]] = [
+            (f"{p.project_id} {p.name}".lower(), p) for p in self.all if p.is_parent
+        ]
+        self._norm_core_choices: List[Tuple[str, Project]] = [
+            (core, p)
+            for p in self.all if p.is_parent
+            for core in expanded_address_cores(p.name)
+        ]
+        self._prefix_core_choices: List[Tuple[str, Project]] = [
+            (address_prefix_core(core), p)
+            for core, p in self._norm_core_choices
+            if address_prefix_core(core)
+        ]
+        self._lock = threading.RLock()
+
+    # ---- single-token resolution ---------------------------------------
+    def resolve_one(self, token: str) -> ProjectMatch:
+        token = (token or "").strip()
+        if not token:
+            return ProjectMatch(token="", matched=None, method="none")
+
+        # 1) exact ID
+        if token.upper() in self.by_id:
+            project = self.by_id[token.upper()]
+            return self._wrap(token, project, "exact_id", 1.0)
+
+        # 2) exact Name (case insensitive) — direct dict, then substring
+        low = token.lower()
+        if low in self.by_name_lower:
+            return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
+        substring_hits = [p for p in self.all if low in p.name.lower()]
+        if len(substring_hits) == 1:
+            return self._wrap(token, substring_hits[0], "exact_name", 0.95)
+        if len(substring_hits) > 1:
+            # Prefer parents
+            parents = [p for p in substring_hits if p.is_parent]
+            if len(parents) == 1:
+                return self._wrap(token, parents[0], "exact_name", 0.9)
+
+        # 2.5) normalized street-core match (Drive↔Dr, strip city/state/zip)
+        norm_hits = self._normalized_core_hits(token)
+        if len(norm_hits) == 1:
+            return self._wrap(token, norm_hits[0], "norm_core", 0.92)
+        if len(norm_hits) > 1:
+            parents = [p for p in norm_hits if p.is_parent]
+            if len(parents) == 1:
+                return self._wrap(token, parents[0], "norm_core", 0.88)
+        prefix_hits = self._prefix_core_hits(token)
+        if len(prefix_hits) == 1:
+            return self._wrap(token, prefix_hits[0], "prefix_core", 0.86)
+        if len(prefix_hits) > 1:
+            m = ProjectMatch(token=token, matched=None, method="prefix_core", score=0.86)
+            m.ambiguous = prefix_hits
+            return m
+
+        # 3) door-number only (token is purely digits or digits+letter)
+        if re.fullmatch(r"\d+[A-Za-z]?", token):
+            candidates = self.by_door.get(token.lower(), [])
+            if len(candidates) == 1:
+                return self._wrap(token, candidates[0], "door", 0.95)
+            if len(candidates) > 1:
+                m = ProjectMatch(token=token, matched=None, method="door")
+                m.ambiguous = candidates
+                return m
+
+        # 4) street-token fuzzy
+        match = self._fuzzy_lookup(token)
+        if match:
+            project, score = match
+            return self._wrap(token, project, "fuzzy", score / 100.0)
+
+        return ProjectMatch(token=token, matched=None, method="none")
+
+    def _normalized_core_hits(self, token: str) -> List[Project]:
+        core = normalize_address_core(token)
+        if not core:
+            return []
+        hits: List[Project] = []
+        seen: Set[str] = set()
+        for norm_name, project in self._norm_core_choices:
+            if not norm_name or not _doors_compatible(core, norm_name):
+                continue
+            if core == norm_name or core in norm_name or norm_name in core:
+                pid = project.project_id.upper()
+                if pid not in seen:
+                    seen.add(pid)
+                    hits.append(project)
+        if len(hits) == 1:
+            return hits
+        if len(hits) > 1:
+            return hits
+        # Fuzzy on normalized cores only (higher cutoff for accuracy).
+        match = self._fuzzy_lookup(core, threshold=82.0, choices=self._norm_core_choices)
+        if match:
+            return [match[0]]
+        return []
+
+    def _prefix_core_hits(self, token: str) -> List[Project]:
+        prefix = address_prefix_core(token)
+        if not prefix:
+            return []
+        hits: List[Project] = []
+        seen: Set[str] = set()
+        for candidate_prefix, project in self._prefix_core_choices:
+            if not candidate_prefix or candidate_prefix != prefix:
+                continue
+            pid = project.project_id.upper()
+            if pid not in seen:
+                seen.add(pid)
+                hits.append(project)
+        return hits
+
+    def _fuzzy_lookup(
+        self,
+        token: str,
+        threshold: float = 75.0,
+        choices: Optional[Sequence[Tuple[str, Project]]] = None,
+    ) -> Optional[Tuple[Project, float]]:
+        pool = list(choices or self._fuzzy_choices)
+        if not pool:
+            return None
+        query = token.lower()
+        if _HAS_RAPIDFUZZ:
+            best = _rf_process.extractOne(
+                query,
+                [c[0] for c in pool],
+                scorer=fuzz.WRatio,
+                score_cutoff=threshold,
+            )
+            if best is None:
+                return None
+            _, score, idx = best
+            return (pool[idx][1], float(score))
+        # Fallback: difflib
+        best_score = 0.0
+        best_proj: Optional[Project] = None
+        for label, proj in pool:
+            s = SequenceMatcher(None, query, label).ratio() * 100.0
+            if s > best_score:
+                best_score = s
+                best_proj = proj
+        if best_proj and best_score >= threshold:
+            return (best_proj, best_score)
+        return None
+
+    def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:
+        # Collapse to parent if applicable.
+        parent = self.child_to_parent.get(project.project_id.upper(), project)
+        return ProjectMatch(
+            token=token,
+            matched=parent,
+            raw_match=project,
+            method=method,
+            score=score,
+        )
+
+    # ---- multi-token (pipe-delimited) ----------------------------------
+    def resolve(self, addr_text: str) -> List[ProjectMatch]:
+        tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
+        return [self.resolve_one(t) for t in tokens]
+
+    # ---- conveniences for the UI --------------------------------------
+    def dropdown_options(self) -> List[str]:
+        """Strings shown in the project filter dropdown."""
+        return [p.display for p in self.all if p.is_parent]
+
+    def parent_projects(self) -> List[Project]:
+        seen: Set[str] = set()
+        out: List[Project] = []
+        for p in self.all:
+            rep = self.child_to_parent.get((p.project_id or "").upper(), p)
+            key = (rep.project_id or rep.name).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(rep)
+        return out
+
+
+class ProjectResolver:
+    """Resolve messy project tokens into Project-sheet canonical keys.
+
+    The resolver deliberately distinguishes confirmed matches from suggested
+    matches so short door-only data like "1231" can be rolled up while still
+    asking users to confirm the mapping.
+    """
+
+    def __init__(
+        self,
+        index: Optional[ProjectIndex],
+        *,
+        aliases: Optional[Dict[str, str]] = None,
+        ignores: Optional[Iterable[str]] = None,
+    ):
+        self.index = index or ProjectIndex([])
+        self.aliases = {str(k or "").strip().casefold(): str(v or "").strip()
+                        for k, v in (aliases or {}).items()}
+        self.ignores = {str(v or "").strip().casefold() for v in (ignores or [])}
+        self._cache: Dict[str, ProjectResolution] = {}
+
+    def resolve_token(self, token: str) -> ProjectResolution:
+        raw = str(token or "").strip()
+        cache_key = raw.casefold()
+        if not raw:
+            return ProjectResolution(raw_token="")
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+        if cache_key in self.ignores:
+            res = ProjectResolution(raw_token=raw, state="ignored", method="user_ignore")
+            self._cache[cache_key] = res
+            return res
+        alias_pid = self.aliases.get(cache_key)
+        if alias_pid:
+            project = self.index.by_id.get(alias_pid.upper())
+            if project is not None:
+                res = self._from_project(raw, project, "alias", 1.0, "confirmed")
+                self._cache[cache_key] = res
+                return res
+
+        match = self.index.resolve_one(raw)
+        state = self._state_for_match(raw, match)
+        if match.ambiguous:
+            res = ProjectResolution(
+                raw_token=raw,
+                state="ambiguous",
+                method=match.method,
+                score=match.score,
+                candidates=list(match.ambiguous),
+            )
+        elif match.matched:
+            res = self._from_project(raw, match.matched, match.method, match.score, state)
+        else:
+            res = ProjectResolution(raw_token=raw, state="unmatched", method=match.method, score=match.score)
+        self._cache[cache_key] = res
+        return res
+
+    def resolve_text(self, text: str) -> List[ProjectResolution]:
+        tokens = [t.strip() for t in (text or "").split("|") if t.strip()]
+        return [self.resolve_token(t) for t in tokens]
+
+    def _from_project(
+        self, raw: str, project: Project, method: str, score: float, state: str
+    ) -> ProjectResolution:
+        return ProjectResolution(
+            raw_token=raw,
+            project_id=project.project_id,
+            project_name=project.name,
+            state=state,
+            method=method,
+            score=score,
+        )
+
+    def _state_for_match(self, raw: str, match: ProjectMatch) -> str:
+        if not match.is_matched:
+            return "ambiguous" if match.ambiguous else "unmatched"
+        if match.method in {"exact_id", "exact_name", "norm_core"}:
+            return "confirmed"
+        if match.method == "prefix_core":
+            return "suggested"
+        if match.method == "door":
+            return "suggested"
+        if match.method == "fuzzy" and match.score >= 0.90:
+            return "confirmed"
+        return "suggested"
+
+
+_VENDOR_STOP_WORDS = {
+    "the", "inc", "incorporated", "llc", "ltd", "co", "corp", "corporation",
+    "company", "limited", "services", "service", "group", "lot", "unit", "apt",
+    "suite", "ste",
+}
+
+
+def _vendor_profile(name: str) -> dict:
+    raw = str(name or "").strip()
+    folded = raw.casefold().replace("&", " and ")
+    words = [
+        w for w in re.split(r"[^0-9a-z]+", folded)
+        if w and w not in _VENDOR_STOP_WORDS
+    ]
+    compact = "".join(words) or re.sub(r"[^0-9a-z]+", "", folded)
+    return {
+        "raw": raw,
+        "key": compact,
+        "words": set(words),
+        "word_count": len(words),
+        "acronym": "".join(w[0] for w in words if w),
+        "token_key": " ".join(sorted(words)),
+    }
+
+
+class VendorIndex:
+    def __init__(self, vendors: Sequence[Vendor]):
+        self.all: List[Vendor] = list(vendors)
+        self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
+        self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
+        self._profiles: List[Tuple[dict, Vendor]] = [(_vendor_profile(v.name), v) for v in self.all if v.name]
+
+    def resolve_one(self, raw_name: str) -> VendorResolution:
+        raw = str(raw_name or "").strip()
+        if not raw:
+            return VendorResolution(raw_name="")
+        if raw.upper() in self.by_id:
+            vendor = self.by_id[raw.upper()]
+            return self._wrap(raw, vendor, "exact_id", 1.0, "confirmed")
+        folded = raw.casefold()
+        if folded in self.by_name_lower:
+            return self._wrap(raw, self.by_name_lower[folded], "exact_name", 1.0, "confirmed")
+        substring_hits = [v for v in self.all if folded and (folded in v.name.casefold() or v.name.casefold() in folded)]
+        if len(substring_hits) == 1:
+            return self._wrap(raw, substring_hits[0], "contains", 0.92, "confirmed")
+        profile = _vendor_profile(raw)
+        scored: List[Tuple[float, Vendor, str]] = []
+        for vendor_profile, vendor in self._profiles:
+            score, method = self._profile_score(profile, vendor_profile)
+            if score >= 0.86:
+                scored.append((score, vendor, method))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if not scored:
+            return VendorResolution(raw_name=raw, state="unmatched")
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.04:
+            return VendorResolution(raw_name=raw, state="ambiguous", method=scored[0][2], score=scored[0][0])
+        score, vendor, method = scored[0]
+        state = "confirmed" if score >= 0.93 else "suggested"
+        return self._wrap(raw, vendor, method, score, state)
+
+    @staticmethod
+    def _profile_score(a: dict, b: dict) -> Tuple[float, str]:
+        if a.get("key") and a["key"] == b.get("key"):
+            return 1.0, "normalized"
+        if a.get("key") and b.get("acronym") and a["key"] == b["acronym"]:
+            return 0.94, "acronym"
+        if b.get("key") and a.get("acronym") and b["key"] == a["acronym"]:
+            return 0.94, "acronym"
+        words_a = a.get("words", set())
+        words_b = b.get("words", set())
+        if words_a and words_b:
+            overlap = len(words_a & words_b)
+            ratio = overlap / max(1, min(len(words_a), len(words_b)))
+            if ratio >= 0.8 and min(len(words_a), len(words_b)) >= 2:
+                return ratio, "tokens"
+        token_a = a.get("token_key", "")
+        token_b = b.get("token_key", "")
+        if token_a and token_b:
+            return SequenceMatcher(None, token_a, token_b).ratio(), "fuzzy"
+        return 0.0, ""
+
+    @staticmethod
+    def _wrap(raw: str, vendor: Vendor, method: str, score: float, state: str) -> VendorResolution:
+        return VendorResolution(
+            raw_name=raw,
+            vendor_id=vendor.vendor_id,
+            vendor_name=vendor.name,
+            state=state,
+            method=method,
+            score=score,
+        )
+
+
+class VendorResolver:
+    def __init__(self, index: Optional[VendorIndex], *, aliases: Optional[Dict[str, str]] = None):
+        self.index = index or VendorIndex([])
+        self.aliases = {str(k or "").strip().casefold(): str(v or "").strip()
+                        for k, v in (aliases or {}).items()}
+        self._cache: Dict[str, VendorResolution] = {}
+
+    def resolve(self, raw_name: str) -> VendorResolution:
+        raw = str(raw_name or "").strip()
+        key = raw.casefold()
+        if key in self._cache:
+            return self._cache[key]
+        alias = self.aliases.get(key)
+        if alias:
+            vendor = self.index.by_id.get(alias.upper())
+            if vendor is not None:
+                res = VendorIndex._wrap(raw, vendor, "alias", 1.0, "confirmed")
+                self._cache[key] = res
+                return res
+        res = self.index.resolve_one(raw)
+        self._cache[key] = res
+        return res
+
+
+# ---------------------------------------------------------------------------
+# Loading
+# ---------------------------------------------------------------------------
+
+def _resolve_column(df: pd.DataFrame, candidates: Sequence[str]) -> Optional[str]:
+    cmap = {str(c).strip().casefold(): c for c in df.columns}
+    for cand in candidates:
+        if cand.casefold() in cmap:
+            return cmap[cand.casefold()]
+    return None
+
+
+def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) -> str:
+    """Prefer the shared Master Data workbook for Project definitions."""
+    candidates = []
+    if script_dir:
+        candidates.append(os.path.join(script_dir, MASTER_DATA_FILENAME))
+    if excel_path:
+        candidates.append(os.path.join(os.path.dirname(excel_path), MASTER_DATA_FILENAME))
+        candidates.append(excel_path)
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return excel_path
+
+
+def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
+    """Read the Project sheet from Master Data, falling back to workbook sheet."""
+    source_path = _project_workbook_path(excel_path, script_dir)
+    if not os.path.isfile(source_path):
+        return ProjectIndex([])
+
+    try:
+        df = pd.read_excel(source_path, sheet_name=PROJECT_SHEET_NAME, engine="openpyxl")
+    except Exception:
+        return ProjectIndex([])
+
+    if df.empty:
+        return ProjectIndex([])
+
+    col_id = _resolve_column(df, ["Project ID", "ProjectID", "ID", "项目编号"])
+    col_name = _resolve_column(df, ["Name", "Project Name", "项目名称", "名称"])
+    if col_id is None or col_name is None:
+        return ProjectIndex([])
+
+    projects: List[Project] = []
+    for _, row in df.iterrows():
+        pid = str(row.get(col_id, "") or "").strip()
+        name = str(row.get(col_name, "") or "").strip()
+        if not pid and not name:
+            continue
+        parent_id: Optional[str] = None
+        is_parent = True
+        m = ID_CHILD_PATTERN.match(pid)
+        if m:
+            seq = int(m.group(2))
+            if seq != 0:
+                parent_id = f"{m.group(1)}-00"
+                is_parent = False
+        projects.append(Project(
+            project_id=pid,
+            name=name,
+            door_number=_leading_number(name),
+            street_tokens=_tokenize_address(name),
+            is_parent=is_parent,
+            parent_id=parent_id,
+        ))
+
+    return ProjectIndex(projects)
+
+
+def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorIndex:
+    """Read the Vendor sheet from Master Data."""
+    source_path = _project_workbook_path(excel_path, script_dir)
+    if not os.path.isfile(source_path):
+        return VendorIndex([])
+    try:
+        df = pd.read_excel(source_path, sheet_name=VENDOR_SHEET_NAME, engine="openpyxl")
+    except Exception:
+        return VendorIndex([])
+    if df.empty:
+        return VendorIndex([])
+    col_id = _resolve_column(df, [
+        "Vendor ID", "VendorID", "ID", "供应商编号", "供应商ID", "Vendor No", "Vendor No.",
+    ])
+    col_name = _resolve_column(df, [
+        "Vendor Name", "Name", "Supplier Name", "供应商名称", "收款单位", "Vendor",
+    ])
+    if col_id is None and col_name is None:
+        return VendorIndex([])
+    vendors: List[Vendor] = []
+    seen = set()
+    for _, row in df.iterrows():
+        vendor_id = str(row.get(col_id, "") or "").strip() if col_id is not None else ""
+        name = str(row.get(col_name, "") or "").strip() if col_name is not None else ""
+        if not vendor_id and not name:
+            continue
+        key = (vendor_id.casefold(), name.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        vendors.append(Vendor(vendor_id=vendor_id, name=name))
+    return VendorIndex(vendors)
+
+
+# ---------------------------------------------------------------------------
+# Convenience for the legacy resolver use-case (Lark&Ramp_total mapping)
+# ---------------------------------------------------------------------------
+
+def resolve_record_addresses(
+    addr_text: str,
+    index: ProjectIndex,
+) -> Tuple[List[ProjectMatch], List[str]]:
+    """Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``.
+
+    ``unmatched_tokens`` keeps any token that didn't find a unique match;
+    the UI surfaces them under the project filter dropdown (item 5).
+    """
+    matches = index.resolve(addr_text)
+    unmatched = [m.token for m in matches if not m.is_matched]
+    return matches, unmatched
