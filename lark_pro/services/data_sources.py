@@ -17,6 +17,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from lark_pro.db import DataSourceMetaDAO, Database, ExternalCostSnapshotDAO
 from lark_pro.services.budget_import import read_tabular_file
+from lark_pro.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
 
 FEISHU_KEYRING_SERVICE = "lark_pro.feishu"
 DEFAULT_DYNAMIC_COST_SOURCE = "scope.dynamic_cost"
@@ -390,15 +391,11 @@ def _norm_header(value: str) -> str:
 
 
 def _normalise_cost_code(value: str) -> str:
-    text = _as_text(value)
-    m = re.match(r"^(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(\d{1,4})", text)
-    if not m:
-        return text
-    return f"{int(m.group(1)):02d}-{int(m.group(2)):02d}-{int(m.group(3)):04d}"
+    return normalise_cost_code(_as_text(value))
 
 
 def _looks_like_cost_code(value: str) -> bool:
-    return bool(re.match(r"^\d{2}-\d{2}-\d{4}$", value or ""))
+    return looks_like_cost_code(value)
 
 
 def _as_text(value) -> str:
