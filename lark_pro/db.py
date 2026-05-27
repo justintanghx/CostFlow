@@ -88,9 +88,10 @@ class Database:
     def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
         return self.execute(sql, params).fetchone()
 
-    def checkpoint(self) -> None:
+    def checkpoint(self, *, truncate: bool = True) -> None:
         with self._lock:
-            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            mode = "TRUNCATE" if truncate else "PASSIVE"
+            self._conn.execute(f"PRAGMA wal_checkpoint({mode})")
 
     def close(self) -> None:
         with self._lock:

@@ -6325,6 +6325,15 @@ class MainWindow(QMainWindow):
         self._v2_summary_statuses = {"Approved", "Under Review", "Ramp"}
         self._v2_summary_project_filter = None
         self._v2_cost_summary_cache = None
+        self._v2_perf_enabled = True
+        self._v2_refresh_input_cache = {}
+        self._v2_contracts_by_row_cache = None
+        self._v2_db_generation = 0
+        self._v2_pending_active_filters_payload = None
+        self._v2_active_filter_persist_timer = QTimer(self)
+        self._v2_active_filter_persist_timer.setSingleShot(True)
+        self._v2_active_filter_persist_timer.setInterval(600)
+        self._v2_active_filter_persist_timer.timeout.connect(self._v2_flush_active_filters)
         self._v2_rb_cost_code = None
         self._v2_rb_contract = None
         # Phase 1.5 — split cache + precompute worker
@@ -6349,6 +6358,42 @@ class MainWindow(QMainWindow):
         self.apply_branding()
         QTimer.singleShot(0, self.ensure_lark_pro)
         QTimer.singleShot(0, self.ask_initial_lark_refresh)
+
+    def _v2_perf(self, label: str, start: float, **fields) -> None:
+        if not getattr(self, "_v2_perf_enabled", False):
+            return
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        detail = " ".join(f"{k}={v}" for k, v in fields.items())
+        print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
+
+    def _v2_mark_db_dirty(self, *, refresh_inputs: bool = True, contracts: bool = True) -> None:
+        self._v2_db_generation = int(getattr(self, "_v2_db_generation", 0)) + 1
+        if refresh_inputs:
+            self._v2_refresh_input_cache = {}
+        if contracts:
+            self._v2_contracts_by_row_cache = None
+        self._v2_cost_summary_cache = None
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is not None and hasattr(cache, "mark_dirty"):
+            try:
+                cache.mark_dirty()
+            except Exception as e:
+                print(f"mark auto-cache dirty warning: {e}")
+
+    def _v2_cached_refresh_input(self, key: str, loader):
+        cache = getattr(self, "_v2_refresh_input_cache", None)
+        if cache is None:
+            cache = {}
+            self._v2_refresh_input_cache = cache
+        gen = int(getattr(self, "_v2_db_generation", 0))
+        hit = cache.get(key)
+        if hit is not None and hit[0] == gen:
+            return hit[1]
+        start = time.perf_counter()
+        value = loader()
+        cache[key] = (gen, value)
+        self._v2_perf(f"refresh_input.{key}", start)
+        return value
 
     def ensure_lark_pro(self):
         """Initialise the lark_pro package state on first use (item 10 + 14)."""
@@ -6477,6 +6522,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         try:
+            self._v2_flush_active_filters()
             if self._lark_pro_cache is not None:
                 self._lark_pro_cache.snapshot()
                 self._lark_pro_cache.stop()
@@ -7852,7 +7898,13 @@ class MainWindow(QMainWindow):
             self.column_filters = {}
             self.refresh_header_filter_styles()
             self.refresh_door_filter_options()
-            self.apply_filters()  # populates self.filtered_records + legacy table
+            # Populate primary filter state before split precompute decides
+            # whether the first v2 refresh should be deferred.
+            self._v2_in_apply = True
+            try:
+                self.apply_filters()
+            finally:
+                self._v2_in_apply = False
 
             # Phase 1.5 — try the persistent split cache before falling back
             # to a full background precompute. Returns True if a worker was
@@ -7890,11 +7942,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _maybe_start_split_precompute(self, excel_path: str) -> bool:
-        """Hydrate from cache and defer missing splits until a project is confirmed.
-
-        Returns ``False`` in the lazy-split path so the grid can refresh
-        immediately. Missing rows are computed only for confirmed survivors.
-        """
+        """Hydrate fresh split cache or rebuild stale cache in the background."""
         cache = self._lark_pro_split_cache
         engine = self._lark_pro_split_engine
         records = self._lark_pro_records
@@ -7923,8 +7971,26 @@ class MainWindow(QMainWindow):
                 traceback.print_exc()
                 print(f"hydrate failed, falling back to full precompute: {e}")
 
-        print("split cache: lazy mode enabled; splits will be computed after project confirmation")
-        return False
+        missing = [r for r in records if r.record_id not in engine.rows_by_record]
+        if not missing:
+            return False
+        print(f"split cache: stale/missing; precomputing {len(missing):,} records in background")
+        worker = SplitPrecomputeWorker(missing, engine, cache, excel_path, status.fingerprint, parent=self)
+        worker.progress.connect(self._on_split_precompute_progress)
+        worker.finished_ok.connect(self._on_split_precompute_finished)
+        worker.failed.connect(self._on_split_precompute_failed)
+        worker.finished.connect(lambda: setattr(self, "_split_precompute_worker", None))
+        self._split_precompute_worker = worker
+        if len(missing) >= 1000:
+            dlg = QProgressDialog("正在后台准备拆分缓存...", "取消", 0, len(missing), self)
+            dlg.setWindowTitle("正在准备数据展示栏")
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.setMinimumDuration(500)
+            dlg.canceled.connect(worker.request_abort)
+            self._split_progress_dialog = dlg
+            dlg.show()
+        worker.start()
+        return True
 
     def _on_split_precompute_progress(self, done: int, total: int, message: str):
         dlg = self._split_progress_dialog
@@ -7946,6 +8012,10 @@ class MainWindow(QMainWindow):
                 pass
             self._split_progress_dialog = None
         self._split_precompute_worker = None
+        self._v2_contracts_by_row_cache = None
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is not None and hasattr(cache, "mark_dirty"):
+            cache.mark_dirty()
         try:
             self._v2_apply_filters()
         except Exception as e:
@@ -8362,6 +8432,7 @@ class MainWindow(QMainWindow):
         Performance: address resolution runs only when the user has selected
         projects in the ProjectFilterWidget.
         """
+        start = time.perf_counter()
         # 每次筛选发生变化时按用户命名空间持久化，重新打开软件即可恢复。
         self._v2_persist_active_filters()
         if not self._lark_pro_records:
@@ -8433,6 +8504,13 @@ class MainWindow(QMainWindow):
                 continue
             survivors.append(rec)
         self._v2_filtered_ids = {rec.record_id for rec in survivors}
+        self._v2_perf(
+            "v2_apply_filters.scan",
+            start,
+            records=len(self._lark_pro_records),
+            survivors=len(survivors),
+            combo=len(combo_conditions),
+        )
         self._v2_refresh_grid(survivors)
         self.update_data_stats()
 
@@ -8687,6 +8765,7 @@ class MainWindow(QMainWindow):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if not USE_NEW_GRID or self._v2_dyn_grid is None:
             return
+        refresh_start = time.perf_counter()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             from lark_pro.views.presenter import build_footer_row, build_rows
@@ -8719,7 +8798,9 @@ class MainWindow(QMainWindow):
             if split_engine is None or cost_codes is None:
                 self._v2_dyn_grid.set_rows([])
                 return
+            t0 = time.perf_counter()
             self._v2_ensure_splits_for_records(records)
+            self._v2_perf("v2_refresh.ensure_splits", t0, records=len(records))
             if hasattr(self, "lbl_table_hint"):
                 self.lbl_table_hint.setText("正在渲染数据展示栏...")
                 self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
@@ -8730,6 +8811,7 @@ class MainWindow(QMainWindow):
             # the L2 / L3 sub-rows whose project matches. If a record only has
             # one matching child, also hide its aggregate L1 so the column
             # cleanly shows the single project.
+            t0 = time.perf_counter()
             hide_split_ids = self._v2_compute_project_hide_ids(records)
             parent_split_ids = set(split_engine.rows_to_hide_when_split_hidden())
             # ?????? (toolbar toggle, bullet ?): hide L1 + parent L2's.
@@ -8743,7 +8825,8 @@ class MainWindow(QMainWindow):
             # Phase 5.1/5.4 — pull contract aggregations from the engine so
             # the presenter can fill contract-band cells. Falls back to {}
             # when no contracts have been assigned yet (legacy / first-run).
-            contracts_by_row = self._v2_build_contracts_by_row(split_engine)
+            self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
+            contracts_by_row = self._v2_build_contracts_by_row(split_engine, records)
             budgets = self._v2_load_budgets()
             user_modified_cells = self._v2_user_modified_cells()
             adjustment_logs = self._v2_adjustment_logs()
@@ -8786,6 +8869,7 @@ class MainWindow(QMainWindow):
                 # 新语义: 矩阵列对应 ProjectFilter 的 chip groups, 不再依赖
                 # canonical project_id; 列名即 group.label。
                 matrix_groups = self._v2_matrix_groups()
+                t0 = time.perf_counter()
                 rows = build_matrix_rows(
                     records, split_engine, cost_codes,
                     view_mode=self._v2_view_mode,
@@ -8799,14 +8883,10 @@ class MainWindow(QMainWindow):
                     project_resolver=self._v2_project_resolver(),
                     project_groups=matrix_groups,
                 )
-                self._v2_dyn_grid.set_matrix_columns(cols, groups)
+                self._v2_perf("v2_refresh.build_matrix_rows", t0, rows=len(rows), records=len(records))
                 # 矩阵模式：自动冻结锚定列（vendor_id/supplier_name 等主维度），
                 # 但不污染用户在普通模式下的 frozen_count 设置。
                 anchor_count = self._v2_matrix_anchor_count()
-                try:
-                    self._v2_dyn_grid.set_frozen_count(anchor_count)
-                except Exception as e:
-                    print(f"matrix freeze anchor warning: {e}")
                 # 同步状态条文案，加"(矩阵锚定)"后缀。
                 fs = getattr(self, "_v2_freeze_status", None)
                 if fs is not None and anchor_count:
@@ -8815,12 +8895,16 @@ class MainWindow(QMainWindow):
                 # 脚部合计行由列内自带,故清空 footer。
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
-                self._v2_dyn_grid.set_rows(rows)
-                try:
-                    self._v2_dyn_grid.set_collapsed_groups(set())
-                except Exception:
-                    pass
-                self._v2_dyn_grid.set_footer_row(None)
+                t0 = time.perf_counter()
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=None,
+                    matrix_columns=cols,
+                    matrix_groups=groups,
+                    frozen_count=anchor_count,
+                    collapsed_groups=set(),
+                )
+                self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=1)
                 self._v2_update_header_markers()
                 self._v2_update_grid_summary_bar(records, rows)
                 self._v2_update_matrix_ui(matrix_active=True, matrix_projects=matrix_projects)
@@ -8831,10 +8915,12 @@ class MainWindow(QMainWindow):
                         f"点击项目列头 +/- 可展开/折叠该项目明细列。"
                     )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                self._v2_perf("v2_refresh.total", refresh_start, rows=len(rows), records=len(records))
                 return
             if is_cost_summary and cached and cached.get("key") == cache_key:
                 rows = list(cached.get("rows") or [])
             else:
+                t0 = time.perf_counter()
                 rows = build_rows(
                     records,
                     split_engine,
@@ -8854,30 +8940,48 @@ class MainWindow(QMainWindow):
                     vendor_resolver=self._v2_vendor_resolver(),
                     cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
                 )
+                self._v2_perf(
+                    "v2_refresh.build_rows",
+                    t0,
+                    rows=len(rows),
+                    records=len(records),
+                    view=getattr(self._v2_view_mode, "value", self._v2_view_mode),
+                )
                 if is_cost_summary:
                     self._v2_cost_summary_cache = {"key": cache_key, "rows": list(rows)}
             if is_cost_summary:
                 rows = self._v2_filter_cost_summary_rows(rows)
-            self._v2_dyn_grid.set_view_mode(self._v2_view_mode, hidden_keys=self._v2_hidden_keys)
-            self._v2_apply_frozen_count_for_mode()
-            try:
-                self._v2_dyn_grid.set_collapsed_groups(self._v2_collapsed_groups_for_mode())
-            except Exception as e:
-                print(f"set_collapsed_groups warning: {e}")
             self._v2_base_grid_rows = list(rows)
             rows = self._v2_apply_header_filters_to_rows(rows)
-            self._v2_dyn_grid.set_rows(rows)
             try:
-                footer = build_footer_row(rows, self._v2_dyn_grid.grid_model().columns(), self._v2_view_mode)
-                self._v2_dyn_grid.set_footer_row(footer)
+                from lark_pro.views.grid_columns import visible_columns
+                footer = build_footer_row(
+                    rows,
+                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                    self._v2_view_mode,
+                )
             except Exception as e:
                 print(f"footer build warning: {e}")
-                self._v2_dyn_grid.set_footer_row(None)
+                footer = None
+            mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+            frozen_count = int((getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0)
+            t0 = time.perf_counter()
+            self._v2_dyn_grid.apply_state(
+                rows=rows,
+                footer=footer,
+                mode=self._v2_view_mode,
+                hidden_keys=self._v2_hidden_keys,
+                frozen_count=frozen_count,
+                collapsed_groups=self._v2_collapsed_groups_for_mode(),
+            )
+            self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+            self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
             self._v2_update_header_markers()
             self._v2_update_grid_summary_bar(records, rows)
             self._v2_update_matrix_ui(matrix_active=False)
             # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
             print(f"[v2_grid] 渲染 {len(rows)} 行 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}")
+            self._v2_perf("v2_refresh.total", refresh_start, rows=len(rows), records=len(records))
             if hasattr(self, "lbl_table_hint"):
                 if warn_too_many:
                     self.lbl_table_hint.setText(
@@ -8901,6 +9005,9 @@ class MainWindow(QMainWindow):
                 pass
 
     def _v2_user_modified_cells(self):
+        return self._v2_cached_refresh_input("user_modified_cells", self._v2_user_modified_cells_uncached)
+
+    def _v2_user_modified_cells_uncached(self):
         if self._lark_pro_db is None:
             return set()
         try:
@@ -8915,6 +9022,9 @@ class MainWindow(QMainWindow):
             return set()
 
     def _v2_adjustment_logs(self):
+        return self._v2_cached_refresh_input("adjustment_logs", self._v2_adjustment_logs_uncached)
+
+    def _v2_adjustment_logs_uncached(self):
         if self._lark_pro_db is None:
             return {}
         try:
@@ -9174,11 +9284,44 @@ class MainWindow(QMainWindow):
             self._v2_hidden_keys = hidden
             collapsed_map[mode_key] = collapsed_set
             self._v2_collapsed_groups_by_mode = collapsed_map
-            self._v2_refresh_grid()
+            if not self._v2_apply_grid_column_state_only():
+                self._v2_refresh_grid()
             self._v2_persist_hidden_keys()
             self._v2_persist_collapsed_groups()
         except Exception as e:
             print(f"_v2_on_group_toggle warning: {e}")
+
+    def _v2_apply_grid_column_state_only(self) -> bool:
+        """Apply hidden/frozen/collapsed column state without rebuilding rows."""
+        if self._v2_dyn_grid is None or self._v2_view_mode is None:
+            return False
+        base_rows = getattr(self, "_v2_base_grid_rows", None)
+        if base_rows is None:
+            return False
+        try:
+            from lark_pro.views.presenter import build_footer_row
+            from lark_pro.views.grid_columns import visible_columns
+            rows = self._v2_apply_header_filters_to_rows(list(base_rows))
+            mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+            frozen_count = int((getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0)
+            cols = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
+            footer = build_footer_row(rows, cols, self._v2_view_mode)
+            start = time.perf_counter()
+            self._v2_dyn_grid.apply_state(
+                rows=rows,
+                footer=footer,
+                mode=self._v2_view_mode,
+                hidden_keys=self._v2_hidden_keys,
+                frozen_count=frozen_count,
+                collapsed_groups=self._v2_collapsed_groups_for_mode(),
+            )
+            self._v2_perf("v2_column_state_only", start, rows=len(rows))
+            self._v2_update_header_markers()
+            self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+            return True
+        except Exception as e:
+            print(f"_v2_apply_grid_column_state_only warning: {e}")
+            return False
 
     def _v2_collapsed_groups_for_mode(self, mode=None) -> set:
         mode = mode or self._v2_view_mode
@@ -9621,20 +9764,35 @@ class MainWindow(QMainWindow):
     def _v2_persist_active_filters(self) -> None:
         """保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。
 
-        本方法在筛选变化后调用，幂等。每次失败仅打印警告，不影响主流程。
+        热路径只采集 payload 并延迟写入，避免每次筛选同步读写 JSON。
         """
         if getattr(self, "_lark_pro_cache", None) is None:
             return
         try:
-            payload = {
+            self._v2_pending_active_filters_payload = {
                 "project": self._v2_collect_project_filter_payload(),
                 "combo": self._v2_collect_combo_filter_payload(),
                 "source": self._v2_collect_source_filter_payload(),
                 "header": self._v2_collect_header_filter_payload(),
             }
-            self._lark_pro_cache.set_user_pref("active_filters", payload)
+            timer = getattr(self, "_v2_active_filter_persist_timer", None)
+            if timer is not None:
+                timer.start()
+            else:
+                self._v2_flush_active_filters()
         except Exception as e:
             print(f"_v2_persist_active_filters warning: {e}")
+
+    def _v2_flush_active_filters(self) -> None:
+        payload = getattr(self, "_v2_pending_active_filters_payload", None)
+        cache = getattr(self, "_lark_pro_cache", None)
+        if cache is None or payload is None:
+            return
+        try:
+            cache.set_user_pref("active_filters", payload)
+            self._v2_pending_active_filters_payload = None
+        except Exception as e:
+            print(f"_v2_flush_active_filters warning: {e}")
 
     def _v2_collect_project_filter_payload(self) -> dict:
         pf = getattr(self, "_v2_project_filter", None)
@@ -9884,14 +10042,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
             return
         try:
-            path = cache.snapshot_now()
+            if hasattr(cache, "mark_dirty"):
+                cache.mark_dirty()
+            cache.snapshot_async()
         except Exception as e:
-            QMessageBox.warning(self, "缓存管理", f"生成快照失败：{e}")
+            QMessageBox.warning(self, "缓存管理", f"启动快照失败：{e}")
             return
-        if path:
-            QMessageBox.information(self, "缓存管理", f"已生成快照：\n{path}")
-        else:
-            QMessageBox.warning(self, "缓存管理", "未能生成快照，请查看日志。")
+        QMessageBox.information(self, "缓存管理", "已在后台开始生成快照，完成后会写入自动缓存目录。")
 
     def _v2_export_latest_snapshot(self) -> None:
         cache = getattr(self, "_lark_pro_cache", None)
@@ -11495,6 +11652,7 @@ class MainWindow(QMainWindow):
     def _on_data_source_import_finished(self, report) -> None:
         try:
             self._load_source_meta()
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
             QMessageBox.information(
                 self,
                 "数据源导入完成",
@@ -11517,6 +11675,9 @@ class MainWindow(QMainWindow):
 
     def _v2_load_budgets(self) -> dict:
         """Return presenter budget mapping keyed by (project_key, cost_code)."""
+        return self._v2_cached_refresh_input("budgets", self._v2_load_budgets_uncached)
+
+    def _v2_load_budgets_uncached(self) -> dict:
         if self._lark_pro_db is None:
             return {}
         try:
@@ -11532,6 +11693,9 @@ class MainWindow(QMainWindow):
 
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""
+        return self._v2_cached_refresh_input("external_costs", self._v2_load_external_costs_uncached)
+
+    def _v2_load_external_costs_uncached(self) -> dict:
         if self._lark_pro_db is None:
             return {}
         try:
@@ -11551,6 +11715,9 @@ class MainWindow(QMainWindow):
             return set()
 
     def _v2_analysis_overrides(self) -> dict:
+        return self._v2_cached_refresh_input("analysis_overrides", self._v2_analysis_overrides_uncached)
+
+    def _v2_analysis_overrides_uncached(self) -> dict:
         if self._lark_pro_db is None:
             return {}
         try:
@@ -11577,10 +11744,11 @@ class MainWindow(QMainWindow):
             row = data.setdefault(str(row_id), {})
             row[str(col_key)] = str(value or "")
             dao.set("analysis_overrides", _json.dumps(data, ensure_ascii=False))
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
         except Exception as e:
             print(f"_v2_save_analysis_override warning: {e}")
 
-    def _v2_build_contracts_by_row(self, split_engine) -> dict:
+    def _v2_build_contracts_by_row(self, split_engine, records=None) -> dict:
         """Return a ``row_id -> contract dict`` mapping the presenter accepts.
 
         Each contract dict has keys consumed by ``presenter._populate``:
@@ -11598,32 +11766,50 @@ class MainWindow(QMainWindow):
                 self._lark_pro_contract_engine = ContractEngine(self._lark_pro_db)
                 self._lark_pro_contract_engine.reload()
             eng = self._lark_pro_contract_engine
-            aggs = eng.aggregate(split_engine.all_rows)
-            for agg in aggs:
-                cell = {
-                    "contract_id": agg.contract_id,
-                    "name": agg.name,
-                    "total_amount": agg.total_amount,
-                    "amount": agg.primary_change_amount,
-                    "cost_code": agg.cost_code,
-                    "kind": agg.kind,
-                    "standalone_change": agg.standalone_change,
-                    "paid": agg.cum_paid,
-                    "cum_ratio": agg.cum_ratio,
-                    "remaining": agg.remaining,
-                    "overpaid": agg.overpaid,
-                    "amount_confirmed": agg.amount_confirmed,
-                    # 项目 8.4 — 把 ContractAggregate.planned_amount 透传给
-                    # presenter，让 contract_planned 单元格显示该值。
-                    "planned_no": getattr(agg, "planned_no", ""),
-                    "planned_name": getattr(agg, "planned_name", ""),
-                    "planned_amount": agg.planned_amount,
-                    "split_subject": agg.split_subject,
-                    "split_amount": agg.split_amount,
-                    "splits": list(getattr(eng, "splits_by_contract", {}).get(agg.contract_id, []) or []),
-                }
-                for rid in agg.row_ids:
-                    out[rid] = cell
+            gen = int(getattr(self, "_v2_db_generation", 0))
+            split_count = len(getattr(split_engine, "all_rows", {}) or {})
+            cache_key = (gen, split_count, len(getattr(eng, "contract_for_row", {}) or {}))
+            cached = getattr(self, "_v2_contracts_by_row_cache", None)
+            if cached and cached.get("key") == cache_key:
+                all_out = cached.get("rows") or {}
+            else:
+                start = time.perf_counter()
+                aggs = eng.aggregate(split_engine.all_rows)
+                all_out: dict = {}
+                for agg in aggs:
+                    cell = {
+                        "contract_id": agg.contract_id,
+                        "name": agg.name,
+                        "total_amount": agg.total_amount,
+                        "amount": agg.primary_change_amount,
+                        "cost_code": agg.cost_code,
+                        "kind": agg.kind,
+                        "standalone_change": agg.standalone_change,
+                        "paid": agg.cum_paid,
+                        "cum_ratio": agg.cum_ratio,
+                        "remaining": agg.remaining,
+                        "overpaid": agg.overpaid,
+                        "amount_confirmed": agg.amount_confirmed,
+                        # 项目 8.4 — 把 ContractAggregate.planned_amount 透传给
+                        # presenter，让 contract_planned 单元格显示该值。
+                        "planned_no": getattr(agg, "planned_no", ""),
+                        "planned_name": getattr(agg, "planned_name", ""),
+                        "planned_amount": agg.planned_amount,
+                        "split_subject": agg.split_subject,
+                        "split_amount": agg.split_amount,
+                        "splits": list(getattr(eng, "splits_by_contract", {}).get(agg.contract_id, []) or []),
+                    }
+                    for rid in agg.row_ids:
+                        all_out[rid] = cell
+                self._v2_contracts_by_row_cache = {"key": cache_key, "rows": all_out}
+                self._v2_perf("v2_refresh.contract_aggregate", start, rows=len(all_out), splits=split_count)
+            if records is not None:
+                visible_ids = set()
+                for rec in records:
+                    for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
+                        visible_ids.add(sr.row_id)
+                return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
+            return dict(all_out)
         except Exception as e:
             print(f"_v2_build_contracts_by_row warning: {e}")
         return out
@@ -11936,6 +12122,7 @@ class MainWindow(QMainWindow):
                     old_value=old_value, new_value=value,
                 )
             # Always refresh the grid so the displayed cell value matches.
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
             self._v2_refresh_grid()
         finally:
             self._v2_silent_undo = False
@@ -12309,6 +12496,7 @@ class MainWindow(QMainWindow):
                 idx += 1
                 subject = f"未填写科目{idx}"
             engine.set_split(meta.contract_id, subject, None)
+            self._v2_mark_db_dirty(refresh_inputs=False, contracts=True)
             self._v2_refresh_grid()
         except Exception as e:
             print(f"_v2_insert_contract_split_row warning: {e}")
@@ -13087,6 +13275,7 @@ class MainWindow(QMainWindow):
         self.apply_filters_from_user()
 
     def apply_filters(self):
+        start = time.perf_counter()
         context = self.current_filter_context()
         filtered = []
         for record in self.all_records:
@@ -13095,6 +13284,19 @@ class MainWindow(QMainWindow):
             if not self.accepts_column_filters(record):
                 continue
             filtered.append(record)
+        if USE_NEW_GRID and self._v2_dyn_grid is not None:
+            self.filtered_records = filtered
+            self.update_data_stats()
+            self.update_selection_stats()
+            self.check_ready()
+            self._v2_perf("legacy_filter.primary_only", start, records=len(filtered))
+            if not getattr(self, "_v2_in_apply", False):
+                self._v2_in_apply = True
+                try:
+                    self._v2_apply_filters()
+                finally:
+                    self._v2_in_apply = False
+            return
         if self.group_by_cost_code:
             filtered.sort(key=lambda item: (clean_text(item.get("cost_code", "")).casefold(), clean_text(item.get("process_id", ""))))
             display_records = self.records_with_cost_subtotals(filtered)
@@ -13117,6 +13319,7 @@ class MainWindow(QMainWindow):
                 self._v2_apply_filters()
             finally:
                 self._v2_in_apply = False
+        self._v2_perf("legacy_filter.full", start, records=len(filtered))
 
     def records_with_cost_subtotals(self, records):
         display_records = []

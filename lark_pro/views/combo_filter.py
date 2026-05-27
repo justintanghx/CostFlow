@@ -340,7 +340,12 @@ class ComboFilterPanel(QWidget):
         self.filterChanged.emit()
 
     def conditions(self) -> List[ComboCondition]:
-        return [r.to_condition() for r in self._rows if not r.to_condition().is_empty()]
+        conditions: List[ComboCondition] = []
+        for row in self._rows:
+            cond = row.to_condition()
+            if not cond.is_empty():
+                conditions.append(cond)
+        return conditions
 
     def logic(self) -> str:
         return self._logic

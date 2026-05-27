@@ -73,6 +73,8 @@ class AutoCacheService(QObject):
                 pass
         os.makedirs(self.cache_dir, exist_ok=True)
         self._lock = threading.RLock()
+        self._dirty = False
+        self._snapshot_running = False
         self._timer = QTimer(self)
         self._timer.setInterval(INTERVAL_MS)
         self._timer.timeout.connect(self.snapshot_async)
@@ -97,23 +99,37 @@ class AutoCacheService(QObject):
 
     # ---- snapshot ------------------------------------------------------
     def snapshot_async(self) -> None:
+        with self._lock:
+            if self._snapshot_running or not self._dirty:
+                return
+            self._snapshot_running = True
         threading.Thread(target=self._safe_snapshot, daemon=True).start()
 
     def _safe_snapshot(self) -> None:
         try:
-            path = self.snapshot()
+            path = self.snapshot(force=True)
             if path:
                 self.snapshotTaken.emit(path)
         except Exception as e:  # noqa: BLE001
             self.snapshotFailed.emit(str(e))
+        finally:
+            with self._lock:
+                self._snapshot_running = False
 
-    def snapshot(self) -> Optional[str]:
+    def mark_dirty(self) -> None:
         with self._lock:
+            self._dirty = True
+
+    def snapshot(self, *, force: bool = False) -> Optional[str]:
+        with self._lock:
+            if not force and not self._dirty:
+                return None
             ts = time.strftime("%Y%m%d_%H%M%S")
             zip_path = os.path.join(self.cache_dir, f"cache_{ts}.zip")
-            # 1. Checkpoint
+            # 1. Checkpoint. PASSIVE avoids the worst active-use stalls; the
+            # SQLite backup API still gives us a consistent DB snapshot.
             try:
-                self.db.checkpoint()
+                self.db.checkpoint(truncate=False)
             except Exception:
                 pass
             # 2. Snapshot DB file via APIs
@@ -135,6 +151,7 @@ class AutoCacheService(QObject):
                         pass
             # 5. Rotate
             self._rotate()
+            self._dirty = False
             return zip_path
 
     def _copy_db(self, dest: str) -> None:
@@ -242,7 +259,7 @@ class AutoCacheService(QObject):
 
     def snapshot_now(self) -> Optional[str]:
         """Synchronously create a snapshot and return its path."""
-        return self.snapshot()
+        return self.snapshot(force=True)
 
     def protected_cells_dump(self) -> List[dict]:
         """Return user-protected ``cell_state`` rows (``is_user_modified=1``)

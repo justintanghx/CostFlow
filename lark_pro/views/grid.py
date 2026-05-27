@@ -20,6 +20,7 @@ keeps the widget code light enough to embed in the existing MainWindow.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -384,6 +385,27 @@ class GridModel(QAbstractTableModel):
     def matrix_mode(self) -> bool:
         return self._matrix_mode
 
+    def set_state(
+        self,
+        *,
+        rows: Sequence[GridRow],
+        mode: Optional[ViewMode] = None,
+        hidden_keys: Optional[Set[str]] = None,
+        runtime_columns: Optional[Sequence[GridColumn]] = None,
+    ) -> None:
+        """Apply columns and rows in one reset to avoid Qt relayout storms."""
+        self.beginResetModel()
+        if runtime_columns is not None:
+            self._cols = list(runtime_columns)
+            self._matrix_mode = True
+        elif mode is not None:
+            self._mode = mode
+            self._hidden_keys = set(hidden_keys or ())
+            self._cols = visible_columns(mode, self._hidden_keys)
+            self._matrix_mode = False
+        self._rows = list(rows)
+        self.endResetModel()
+
     def set_rows(self, rows: Sequence[GridRow]) -> None:
         self.beginResetModel()
         self._rows = list(rows)
@@ -689,9 +711,8 @@ class Grid(QTableView):
         # Excel 风格的 +/- 折叠：两个 header 共用同一上层折叠状态，统一上抛信号。
         self._header.groupToggleRequested.connect(self.groupToggleRequested)
 
-        # Phase 3.3 + 8.4 — long text wraps inside its cell, full text shows
-        # in the tooltip when the row is shorter than the wrapped content.
-        self.setWordWrap(True)
+        # Keep large grids responsive: long text is elided and available via tooltip.
+        self.setWordWrap(False)
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setMouseTracking(True)
 
@@ -823,10 +844,12 @@ class Grid(QTableView):
             self._apply_column_widths()
 
     def set_rows(self, rows: Sequence[GridRow]) -> None:
+        start = time.perf_counter()
         self._model.set_rows(rows)
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
+        print(f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
 
     def set_footer_row(self, row: Optional[GridRow]) -> None:
         if row is None:
@@ -842,6 +865,53 @@ class Grid(QTableView):
         self._apply_column_widths()
         self._update_footer_geometry()
         self._update_frozen_geometry()
+
+    def apply_state(
+        self,
+        *,
+        rows: Sequence[GridRow],
+        footer: Optional[GridRow] = None,
+        mode: Optional[ViewMode] = None,
+        hidden_keys: Optional[Set[str]] = None,
+        matrix_columns: Optional[Sequence[GridColumn]] = None,
+        matrix_groups: Optional[Dict[str, GridGroup]] = None,
+        frozen_count: Optional[int] = None,
+        collapsed_groups: Optional[Set[str]] = None,
+    ) -> None:
+        """Batch a full grid refresh into the minimum number of model resets."""
+        start = time.perf_counter()
+        if matrix_columns is not None:
+            _GROUP_OVERRIDES.clear()
+            if matrix_groups:
+                _GROUP_OVERRIDES.update(matrix_groups)
+            self._frozen_count = 0
+            self._frozen_view.hide()
+            self._model.set_state(rows=rows, runtime_columns=matrix_columns)
+            self._footer_model.set_runtime_columns(matrix_columns)
+        else:
+            if mode is None:
+                mode = self._model._mode
+            self._frozen_count = 0
+            self._frozen_view.hide()
+            self.clear_matrix_columns(refresh=False)
+            self._model.set_state(rows=rows, mode=mode, hidden_keys=hidden_keys)
+            self._footer_model.set_view_mode(mode, hidden_keys)
+        self._header.set_columns(self._model.columns())
+        self._frozen_header.set_columns(self._model.columns())
+        if collapsed_groups is not None:
+            self.set_collapsed_groups(collapsed_groups)
+        total = len(self._model.columns())
+        for i in range(total):
+            self.setColumnHidden(i, False)
+            self._frozen_view.setColumnHidden(i, False)
+        if frozen_count is not None:
+            self._frozen_count = max(0, min(int(frozen_count), total))
+        self.set_footer_row(footer)
+        self._apply_column_widths()
+        self._apply_spans()
+        self._sync_frozen_view()
+        self._update_footer_geometry()
+        print(f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))

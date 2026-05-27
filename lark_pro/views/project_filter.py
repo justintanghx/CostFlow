@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
@@ -125,6 +125,10 @@ class ProjectFilterWidget(QWidget):
         self._confirmed_mode = MODE_INCLUDE
         self._confirmed_match_mode = MATCH_EXACT
         self._confirmed = False
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(200)
+        self._refresh_timer.timeout.connect(self._refresh_list)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -527,10 +531,13 @@ class ProjectFilterWidget(QWidget):
     def _on_search(self, _text: str) -> None:
         # 主搜索变化时不重置已手动取消勾选的条目，保留用户偏好；
         # 用户主动点"清空"才会重置。
-        self._refresh_list()
+        self._schedule_refresh_list()
 
     def _on_refine(self, _text: str) -> None:
-        self._refresh_list()
+        self._schedule_refresh_list()
+
+    def _schedule_refresh_list(self) -> None:
+        self._refresh_timer.start()
 
     def _on_item_changed(self, item: QListWidgetItem) -> None:
         name = item.data(Qt.ItemDataRole.UserRole)
