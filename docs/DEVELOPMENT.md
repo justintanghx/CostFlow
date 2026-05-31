@@ -24,39 +24,38 @@ Table of contents
 ## 1. What CostFlow is
 
 CostFlow is a Windows desktop application (PyQt6) for construction cost / payment
-analysis. It ingests a working Excel workbook (`Lark&Ramp.xlsm`) plus reference
-sheets, normalizes every row into a typed `Record`, resolves each row to a
-project and vendor, splits and classifies amounts, and presents the result
-through several interactive analytical views. It can also refresh its source
-data directly from Lark (Feishu) bitables and Ramp via headless browser
-automation, download attachments, run AI analysis/translation, and snapshot its
-state for crash recovery.
+analysis. It refreshes online Speed Lark, Payment Lark and Ramp exports into
+SQLite through the legacy Lark/Ramp transformer, loads every row into a typed
+`Record`, resolves each row to a project and vendor, splits and classifies
+amounts, and presents the result through several interactive analytical views.
+If online download fails, users can manually import the original source files
+instead of using `Lark&Ramp.xlsm`.
 
 - Language/runtime: Python 3.13+, PyQt6 GUI.
-- External engines: `openpyxl`/`pandas` for Excel, `xlwings` for in-place
-  recalculation, `playwright` for browser automation, `keyring` for secrets,
-  SQLite for the local cache.
+- External engines: `openpyxl`/`pandas` for tabular files, `playwright` for
+  browser automation, `keyring` for secrets, SQLite for the local cache and
+  canonical online transaction store.
 - Entry point: `python CostFlow.py` (thin launcher) or `python -m costflow`.
 
 ## 2. Feature catalogue and feature logic
 
 | Feature | Where it lives | Logic summary |
 | --- | --- | --- |
-| Workbook load | `costflow/workers/load_worker.py`, `costflow/loader.py`, `costflow/app/controllers/workbook.py` | Read the `Lark&Ramp_total` sheet off the UI thread, build `Record`s, attach cost-code/project/vendor indices, hand the bundle to the window. |
+| Data load | `costflow/workers/load_worker.py`, `costflow/loader.py`, `costflow/app/controllers/workbook.py` | Load SQLite `flow_transactions`, build `Record`s and attach cost-code/project/vendor indices. |
 | Project / vendor resolution | `costflow/project_map.py`, `costflow/app/controllers/project_resolution.py` | Match each record's address/name to a known project/vendor with alias and fuzzy rules; expose a project filter. |
 | Amount split & classification | `costflow/split_engine.py`, `costflow/amount_classifier.py`, `costflow/workers/split_worker.py` | Decompose each amount into typed components (hard/soft cost, fees) and precompute split rows in the background. |
 | Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, contract, fee-category and metrics views (table + matrix variants). |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/grid_controller.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. |
-| Cell editing + undo | `costflow/app/controllers/editing.py` | `CellEditCommand` undo stack; edits persist to SQLite (`cell_state`) and can be saved back to the workbook. |
+| Cell editing + undo | `costflow/app/controllers/editing.py` | `CellEditCommand` undo stack; edits persist to SQLite (`cell_state`) for local display and future cloud sync. |
 | Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs`. |
-| Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py` | Drive Playwright to export Lark bitables / Ramp transactions and merge them into the workbook; deferred xlwings recalculation. |
+| Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py`, `costflow/integrations/source_ingestion.py`, `costflow/integrations/legacy_lark_ramp_transformer.py` | Drive Playwright to export Speed Lark, Payment Lark and Ramp, run the unchanged legacy transformer, and replace that source in SQLite `flow_transactions`. |
 | Attachment download | `costflow/app/controllers/download_controller.py`, `costflow/integrations/download.py` | Batch-download attachments/documents per record, track progress, dedupe via `downloads_index`. |
 | AI analysis | `costflow/services/ai.py`, `costflow/workers/ai_worker.py` | Send selected rows to a configured LLM provider; results rendered in the grid. |
 | Translation | `costflow/services/translate.py`, `costflow/workers/translate_worker.py` | Translate text fields via a provider; key stored in keyring. |
 | Data-source import | `costflow/services/data_sources.py`, `costflow/services/budget_import.py` | Import budgets / external snapshots into the DB. |
 | Auto-cache & recovery | `costflow/services/cache.py` | Snapshot DB+state to `data/state/auto_cache` every 10 min; offer recovery after an unclean exit. |
 | Cloud sync | `costflow/services/cloud.py` | Optional pull/push of state via `CloudClient`. |
-| Local save | `costflow/services/local_save.py` | Write user edits back into `Lark&Ramp.xlsm` with a backup first. |
+| Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
 | Crash guard | `costflow/services/error_guard.py` | Global excepthook + per-thread guard logging to `data/logs`. |
 
 ## 3. High-level architecture
@@ -72,7 +71,8 @@ flowchart TD
   mixins --> views["views (grid, dialogs, presenter)"]
   services --> db[("SQLite: data/costflow.db")]
   workers --> domain["domain modules (loader, schema, split_engine, project_map, cost_*)"]
-  integrations --> workbook[["inputs/Lark&Ramp.xlsm"]]
+  integrations --> transformer["legacy_lark_ramp_transformer"]
+  transformer --> db
 ```
 
 `MainWindow` is a thin shell: it owns Qt widgets and wiring, but its behavior is
@@ -84,8 +84,11 @@ it is unit-testable without a GUI.
 
 ```mermaid
 flowchart LR
-  xlsm[["inputs/Lark&Ramp.xlsm"]] --> loader["loader.load_total_sheet"]
-  loader --> records["schema.Record list"]
+  online["Speed Lark / Payment Lark / Ramp"] --> exports["downloaded source files"]
+  exports --> transformer["legacy_lark_ramp_transformer"]
+  transformer --> transactions[("SQLite flow_transactions")]
+  transactions --> loader["loader.load_flow_transactions"]
+  loader --> records
   records --> resolve["project_map resolvers"]
   records --> split["split_engine + amount_classifier"]
   split --> cache["services.split_cache (SQLite)"]
@@ -95,21 +98,49 @@ flowchart LR
   presenter --> grid["views.grid"]
 ```
 
-1. **Load**: `loader.load_total_sheet` reads the `Lark&Ramp_total` sheet, maps
-   columns via `schema.COLUMN_KEYS`/`COLUMN_HEADERS`, and returns typed
-   `Record`s plus header warnings.
-2. **Reference data**: cost codes (`cost_code.load_cost_codes`), projects and
+1. **Online refresh / manual source import**: integration workers or toolbar
+   import actions provide Speed Lark, Payment Lark and Ramp source files to
+   `source_ingestion.ingest_source_artifact`.
+   Speed Lark browser export must open the "下载的数据范围" dropdown and select
+   `Construction Cost Request / 全部数据表`, producing a workbook with all three
+   Construction Cost Request sheets.
+2. **Transform**: `legacy_lark_ramp_transformer.analyze_workbook` reads the raw
+   source workbook directly and returns canonical Lark/Ramp analysis rows.
+   `source_ingestion` maps those rows into `flow_transactions`; there is no
+   `legacy_output.xlsx`/`Lark&Ramp_total` staging file in the normal Excel path.
+3. **Load**: `loader.load_flow_transactions` reads `flow_transactions` and maps
+   columns via `schema.COLUMN_KEYS`.
+4. **Reference data**: cost codes (`cost_code.load_cost_codes`), projects and
    vendors (`project_map.load_projects`/`load_vendors`) are loaded from
    `inputs/` and indexed for O(1) lookups.
-3. **Resolve**: each record is matched to a project (address/door-number/token
+5. **Resolve**: each record is matched to a project (address/door-number/token
    matching with aliases) and a vendor.
-4. **Split & classify**: `split_engine.SplitEngine` + `amount_classifier`
+6. **Split & classify**: `split_engine.SplitEngine` + `amount_classifier`
    decompose amounts into typed components; results are cached in SQLite so
    re-renders are instant.
-5. **Roll up**: `cost_rollup`/`cost_logic` aggregate by cost code, supplier,
+7. **Roll up**: `cost_rollup`/`cost_logic` aggregate by cost code, supplier,
    contract, fee category and metrics.
-6. **Present**: `views.presenter.build_*` turns aggregates into row/matrix
+8. **Present**: `views.presenter.build_*` turns aggregates into row/matrix
    structures for the grid.
+
+Manual source import accepts Speed/Payment `.xlsx/.xlsm/.csv` exports and Ramp
+`.xlsx/.xlsm/.csv/.zip` exports. Excel workbooks with expected source sheets are
+passed directly to the analyzer. Speed Lark Excel workbooks are rejected unless
+they contain `Construction Cost Request`, `Construction Cost Request（1）` and
+`Construction Cost Request（1）（2）`, preventing a single-table export from being
+silently analyzed as complete data. Ramp ZIP files are unpacked safely, and CSV
+or renamed single-sheet inputs use a small temporary workbook only when the raw
+artifact is not already a readable source workbook.
+
+`flow_transactions` columns are split into business fields and sync/audit
+fields. Business fields mirror `schema.COLUMN_KEYS`: `flow_type`, `request_no`,
+`status`, `desc_project`, `has_attachment`, `url`, `attachment_count`,
+`desc_reason`, `desc_details`, `desc_cost_code`, `sw_cost_code`, `payer`,
+`payee`, `amount`, `flow_split_amount`, `sw_split_amount`, `d_door_numbers`,
+`fg_door_numbers`, `desc_project_addr`, `sw_project_addr`, `split_row_type`,
+`split_basis`, and `remark`. Sync/audit fields are `record_key`, `source_key`,
+`source_artifact_path`, `source_sheet`, `source_row`, `source_record_id`,
+`imported_at`, `updated_at`, and `raw_json`.
 
 ## 5. User-interface display logic
 
@@ -148,8 +179,8 @@ CostFlow/
   scripts/             # check.ps1, gen_docs.py, audit_code.py
   docs/                # documentation
     DEVELOPMENT.md     # THIS FILE (the full development document)
-  inputs/              # user-supplied source files (gitignored)
-    Lark&Ramp.xlsm, Master Data in Speed Sage.xlsx, Explanation of Scope 中英文.xlsx, ...
+  inputs/              # user-supplied reference/manual files (gitignored)
+    Master Data in Speed Sage.xlsx, Explanation of Scope 中英文.xlsx, optional Lark&Ramp_total workbook, ...
   data/                # generated runtime data (gitignored)
     costflow.db, chrome_profile/, logs/, downloads/, backups/, state/
   AGENTS.md            # cross-AI workflow contract
@@ -195,10 +226,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 7 |
 | Packages (dirs with `__init__.py`) | 7 |
-| Modules (`.py` files) | 73 |
-| Classes | 119 |
-| Module-level functions | 222 |
-| Methods (functions inside classes) | 930 |
+| Modules (`.py` files) | 75 |
+| Classes | 121 |
+| Module-level functions | 252 |
+| Methods (functions inside classes) | 937 |
 
 ### Cluster: `costflow (root)`
 
@@ -214,9 +245,9 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_code.py` | 2 | 3 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_logic.py` | 1 | 8 | 0 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 7 | 0 | Shared cost rollup helpers for all v2 grid views. |
-| `costflow/db.py` | 11 | 2 | 55 | Local SQLite store for all user-writable state. |
+| `costflow/db.py` | 12 | 2 | 61 | Local SQLite store for all user-writable state. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
-| `costflow/loader.py` | 1 | 5 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
+| `costflow/loader.py` | 1 | 6 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/paths.py` | 0 | 17 | 0 | Application-root path resolution and the standard project folders. |
 | `costflow/project_map.py` | 9 | 15 | 25 | Project sheet loader + fuzzy address-to-Name resolver. |
@@ -243,14 +274,14 @@ _MainWindow controller mixins (one responsibility each)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
-| `costflow/app/controllers/analysis.py` | 1 | 0 | 42 | Summary views, data imports, AI analysis and translation for the main window. |
+| `costflow/app/controllers/analysis.py` | 1 | 0 | 43 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/download_controller.py` | 1 | 0 | 32 | Download workflow + legacy-table bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 2 | 0 | 23 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 31 | Filtering, header-state and search behavior for the CostFlow main window. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 43 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 15 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 12 | Project- and vendor-resolution behavior for the CostFlow main window. |
-| `costflow/app/controllers/refresh.py` | 1 | 0 | 25 | Lark / Ramp data-refresh orchestration for the main window. |
+| `costflow/app/controllers/refresh.py` | 1 | 0 | 22 | Lark / Ramp data-refresh orchestration for the main window. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 14 | Workbook loading and v2-state initialization for the main window. |
 
 ### Cluster: `costflow/integrations`
@@ -261,8 +292,10 @@ _Browser-automation workers (Lark / Ramp / downloads)._
 | --- | --- | --- | --- | --- |
 | `costflow/integrations/__init__.py` | 0 | 0 | 0 | Browser-automation / external-service integration workers. |
 | `costflow/integrations/download.py` | 1 | 0 | 28 | Attachment/document download worker (Playwright). |
-| `costflow/integrations/lark_refresh.py` | 5 | 0 | 43 | Lark bitable export workers (Speed Lark / Payment Lark). |
+| `costflow/integrations/lark_refresh.py` | 5 | 0 | 45 | Lark bitable export workers (Speed Lark / Payment Lark). |
+| `costflow/integrations/legacy_lark_ramp_transformer.py` | 0 | 9 | 0 |  |
 | `costflow/integrations/ramp_refresh.py` | 1 | 0 | 72 | Ramp transactions export worker. |
+| `costflow/integrations/source_ingestion.py` | 1 | 20 | 1 | Persist online or manually imported source artifacts into SQLite. |
 
 ### Cluster: `costflow/workers`
 

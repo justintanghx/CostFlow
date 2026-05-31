@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 
 
 REFRESH_KEYS = [
-    ("speed_lark",   "Speed Lark (Construction Cost Request3)"),
+    ("speed_lark",   "Speed Lark (Construction Cost Request)"),
     ("ramp",         "Ramp"),
     ("payment_lark", "Payment Lark (Payment Request 2026)"),
     ("project",      "Project"),

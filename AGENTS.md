@@ -18,6 +18,12 @@ auto-generated structure inventory).
 2. Keep code, tests, and `docs/DEVELOPMENT.md` in sync in the **same** change.
 3. Never put feature logic in the `CostFlow.py` launcher — it stays a thin entry point.
 4. Resolve files through `costflow/paths.py` helpers, never hard-coded paths.
+5. Do **not** edit `costflow/integrations/legacy_lark_ramp_transformer.py`.
+   This file is frozen: no developer, AI assistant, formatter, or refactor may
+   modify it. It is a byte-for-byte migration of the user-provided Lark/Ramp
+   transformer; changing its regexes or sheet mappings can break project/address
+   recognition. Put integration changes in adapter/orchestration code such as
+   `source_ingestion.py` or `lark_refresh.py`.
 
 ---
 

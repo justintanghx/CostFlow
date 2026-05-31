@@ -1,10 +1,9 @@
 """Lark bitable export workers (Speed Lark / Payment Lark).
 
-Extracted verbatim from ``CostFlow.py``. These Playwright-driven QThread
-workers log into Lark, export the configured bitable view to CSV and write
-the result into the local ``Lark&Ramp.xlsm`` workbook. ``sync_playwright`` is
-imported lazily inside ``run`` (as in the monolith) so importing this module
-never requires Playwright to be installed.
+These Playwright-driven QThread workers log into Lark, export the configured
+bitable view and ingest the downloaded artifact into SQLite. ``sync_playwright``
+is imported lazily inside ``run`` so importing this module never requires
+Playwright to be installed.
 """
 
 import csv
@@ -43,6 +42,7 @@ from costflow.paths import (
     resolve_script_dir,
     workbook_path,
 )
+from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.text_utils import clean_text
 
 
@@ -117,6 +117,15 @@ class LarkDataRefreshWorker(QThread):
         "div:has-text('All data in current table')",
         'text="All data in current table"',
     ]
+    ALL_TABLES_RANGE_TITLES = ["Construction Cost Request"]
+    ALL_TABLES_RANGE_SUBTITLES = [
+        "全部数据表",
+        "所有数据表",
+        "All tables",
+        "All data tables",
+        "All data in all tables",
+    ]
+    CURRENT_TABLE_RANGE_SUBTITLES = ["当前数据表的全部数据", "All data in current table"]
     DOWNLOAD_RANGE_DROPDOWN_SELECTORS = [
         "div[role='dialog'] [role='combobox']:has-text('Construction Cost Request')",
         "div[role='dialog'] [class*='select']:has-text('Construction Cost Request')",
@@ -189,7 +198,7 @@ class LarkDataRefreshWorker(QThread):
                     self.require_login_signal.emit()
                     self.downloaded_paths = self.export_lark_data_with_browser(p, headless=False)
 
-            target_path = workbook_path(self.script_dir)
+            target_path = "SQLite:flow_transactions"
             self.emit_stage_progress("正在整理分析数据", 60)
             construction_path = self.downloaded_paths[0] if self.downloaded_paths else ""
             payment_path = self.downloaded_paths[1] if len(self.downloaded_paths) > 1 else ""
@@ -245,6 +254,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         allow_first_source_sheet=False,
         require_data_rows=True,
         select_download_range=True,
+        download_range_scope="current_table",
     ):
         super().__init__(script_dir)
         self.source_key = source_key
@@ -262,6 +272,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         self.allow_first_source_sheet = allow_first_source_sheet
         self.require_data_rows = require_data_rows
         self.select_download_range = select_download_range
+        self.download_range_scope = download_range_scope
 
     def run(self):
         try:
@@ -281,17 +292,12 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                     downloaded_path = self.export_lark_excel_with_source_browser(p, headless=False)
             target_path = workbook_path(self.script_dir)
             self.emit_stage_progress("正在写入工作簿", 70)
-            self.merge_export_into_workbook(
-                downloaded_path,
-                target_path,
-                source_sheet_name=self.source_sheet_name,
-                target_sheet_name=self.target_sheet_name,
-                max_col=self.max_col,
-                fill_geturl=self.fill_geturl,
-                allow_first_source_sheet=self.allow_first_source_sheet,
-                require_data_rows=self.require_data_rows,
-                calculate=not self.defer_excel_calculation,
+            report = ingest_source_artifact_for_root(
+                self.source_key, downloaded_path, self.script_dir
             )
+            if not report.ok:
+                raise RuntimeError("; ".join(report.errors))
+            self.emit_progress(f"{self.page_label} 已写入 SQLite：{report.rows_imported} 行。")
             self.emit_stage_progress("等待自动刷新展示", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
         except Exception as e:
@@ -326,6 +332,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
                 timeout_debug_name=self.timeout_debug_name,
                 download_range_table_name=self.download_range_table_name,
                 select_download_range=self.select_download_range,
+                download_range_scope=self.download_range_scope,
             )
         finally:
             if context:
@@ -345,14 +352,15 @@ class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             export_url=LARK_BASE_EXPORT_URL,
             expected_url_marker=LARK_BASE_ID,
             prefix="lark_export",
-            page_label="Construction Cost Request3",
-            login_message="检测到需要登录，请在弹出的浏览器中完成飞书登录，以便导出 Construction Cost Request3。",
+            page_label="Construction Cost Request",
+            login_message="检测到需要登录，请在弹出的浏览器中完成飞书登录，以便导出 Construction Cost Request。",
             timeout_debug_name="login_or_bitable_timeout",
             download_range_table_name=LARK_DOWNLOAD_RANGE_TABLE_NAME,
             source_sheet_name=LARK_SOURCE_SHEET_NAME,
             target_sheet_name=LARK_TARGET_SHEET_NAME,
             max_col=LARK_EXPORT_MAX_COL,
             fill_geturl=True,
+            download_range_scope="all_tables",
         )
 
 
@@ -390,7 +398,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             page = context.pages[0] if context.pages else context.new_page()
             construction_path = self.export_lark_excel(page, interactive_login=not headless)
             self.emit_progress(
-                "Construction Cost Request3 已导出，继续导出 Payment Request 2026..."
+                "Construction Cost Request 已导出，继续导出 Payment Request 2026..."
             )
             payment_page = context.new_page()
             payment_path = self.export_lark_excel(
@@ -531,6 +539,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         timeout_debug_name="login_or_bitable_timeout",
         download_range_table_name=LARK_DOWNLOAD_RANGE_TABLE_NAME,
         select_download_range=True,
+        download_range_scope="current_table",
     ):
         self.emit_stage_progress("正在获取最新数据", 10)
         self.emit_progress(f"正在打开{page_label}...")
@@ -558,6 +567,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             page,
             download_range_table_name=download_range_table_name,
             select_download_range=select_download_range,
+            download_range_scope=download_range_scope,
         )
         return self.download_export_file(page, prefix=prefix)
 
@@ -810,6 +820,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         page,
         download_range_table_name=LARK_DOWNLOAD_RANGE_TABLE_NAME,
         select_download_range=True,
+        download_range_scope="current_table",
     ):
         try:
             self.wait_for_first_visible(
@@ -838,8 +849,35 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             self.emit_progress("下载设置弹窗已出现，使用默认数据范围直接下载。")
             return
 
-        self.select_current_table_all_data_range(
+        if download_range_scope == "all_tables":
+            self.select_all_tables_data_range(page, download_range_table_name=download_range_table_name)
+        else:
+            self.select_current_table_all_data_range(
+                page, download_range_table_name=download_range_table_name
+            )
+
+    def select_all_tables_data_range(
+        self, page, download_range_table_name=LARK_DOWNLOAD_RANGE_TABLE_NAME
+    ):
+        self.emit_progress("正在选择下载的数据范围...")
+        if not self.open_download_range_dropdown(
             page, download_range_table_name=download_range_table_name
+        ):
+            self.capture_debug(page, "download_range_dropdown_missing")
+            raise RuntimeError("未能打开“下载的数据范围”下拉框。")
+
+        time.sleep(0.5)
+        if self.click_option_by_title_and_subtitle(
+            page,
+            titles=[download_range_table_name, *self.ALL_TABLES_RANGE_TITLES],
+            subtitles=self.ALL_TABLES_RANGE_SUBTITLES,
+        ):
+            self.emit_progress("已在下载范围下拉框选择全部数据表。")
+            return
+
+        self.capture_debug(page, "download_all_tables_option_missing")
+        raise RuntimeError(
+            "已打开“下载的数据范围”下拉框，但未找到“Construction Cost Request / 全部数据表”选项。"
         )
 
     def select_current_table_all_data_range(
@@ -864,9 +902,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
         except Exception:
             pass
 
-        if self.click_option_by_subtitle(
-            page, ["当前数据表的全部数据", "All data in current table"]
-        ):
+        if self.click_option_by_subtitle(page, self.CURRENT_TABLE_RANGE_SUBTITLES):
             self.emit_progress("已通过文本回溯选择当前数据表的全部数据。")
             return
 
@@ -1011,6 +1047,63 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
 """
         try:
             return bool(page.evaluate(script, subtitles))
+        except Exception:
+            return False
+
+    def click_option_by_title_and_subtitle(self, page, titles, subtitles):
+        script = """
+(payload) => {
+    const titles = payload.titles || [];
+    const subtitles = payload.subtitles || [];
+    const normalize = (text) => String(text || '').replace(/\\s+/g, ' ').trim();
+    const visible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+    const clickElement = (el) => {
+        const rect = el.getBoundingClientRect();
+        const options = {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2
+        };
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        for (const eventName of ['mouseover', 'mousedown', 'mouseup', 'click']) {
+            el.dispatchEvent(new MouseEvent(eventName, options));
+        }
+        return true;
+    };
+    const optionSelector = [
+        '[role="option"]',
+        '[role="menuitem"]',
+        'li',
+        'div[class*="option"]',
+        'div[class*="item"]',
+        'div[class*="select"]',
+        'div[class*="dropdown"]'
+    ].join(',');
+    const candidates = Array.from(document.querySelectorAll(optionSelector)).filter(visible);
+    for (const candidate of candidates) {
+        const text = normalize(candidate.innerText || candidate.textContent || '');
+        if (!text) continue;
+        const hasTitle = titles.some((title) => text.includes(title));
+        const hasSubtitle = subtitles.some((subtitle) => text.includes(subtitle));
+        const isCurrentView = text.includes('当前视图显示的数据') || /current\\s+view/i.test(text);
+        const isCurrentTable = text.includes('当前数据表的全部数据') || /current\\s+table/i.test(text);
+        if (hasTitle && hasSubtitle && !isCurrentView && !isCurrentTable) {
+            return clickElement(candidate);
+        }
+    }
+    return false;
+}
+"""
+        try:
+            payload = {"titles": [title for title in titles if title], "subtitles": subtitles}
+            return bool(page.evaluate(script, payload))
         except Exception:
             return False
 

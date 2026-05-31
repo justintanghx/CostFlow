@@ -55,7 +55,7 @@ costflow/                    应用代码包
 tests/                       pytest 测试套件（含 conftest fixtures）
 scripts/                     check.ps1（质量门）/ gen_docs.py（文档生成）/ audit_code.py
 docs/                        文档：DEVELOPMENT.md（完整开发文档）
-inputs/                      用户提供的源文件（不入库）：Lark&Ramp.xlsm / Master Data / Scope ...
+inputs/                      用户提供的参考/手动源文件（不入库）：Master Data / Scope / 线上导出文件 ...
 data/                        程序生成的运行时数据（不入库）：costflow.db / chrome_profile / logs / downloads / backups / state
 AGENTS.md                    跨 AI 的维护约定（每次改代码必读）
 ```

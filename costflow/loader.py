@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from .db import CellStateDAO, Database
+from .db import CellStateDAO, Database, FlowTransactionDAO
 from .schema import (
     COLUMN_INDEX,
     COLUMN_KEYS,
@@ -221,6 +221,51 @@ def load_total_sheet(
         )
 
     return LoadResult(records=records, header_warnings=warnings, raw_path=excel_path)
+
+
+def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transactions") -> LoadResult:
+    """Read canonical online-source rows from SQLite and return ``Record`` objects."""
+    rows = FlowTransactionDAO(db).all_rows()
+    overrides: Dict[Tuple[int, str], str] = {}
+    for (rid, col), ov in CellStateDAO(db).all_overrides().items():
+        overrides[(rid, col)] = ov.value
+
+    records: List[Record] = []
+    for idx, row in enumerate(rows):
+        raw: Dict[str, str] = {}
+        for key in COLUMN_KEYS:
+            raw[key] = _clean(row.get(key))
+
+        if _is_empty_request_no(raw.get("request_no", "")):
+            continue
+
+        effective = dict(raw)
+        for src, dst in DESC_TO_SW_COPIES:
+            if not effective.get(dst) and effective.get(src):
+                effective[dst] = effective[src]
+
+        rid = len(records)
+        if overrides:
+            for key in COLUMN_KEYS:
+                if (rid, key) in overrides:
+                    effective[key] = overrides[(rid, key)]
+
+        record_key = _clean(row.get("record_key")) or build_record_key(raw)
+        records.append(
+            Record(
+                record_id=rid,
+                excel_row=idx + 2,
+                raw=raw,
+                effective=effective,
+                record_key=record_key,
+                payment_date=_parse_payment_date(effective.get("request_no", "")),
+            )
+        )
+
+    warnings = []
+    if not records:
+        warnings.append("SQLite flow_transactions 当前没有可展示的线上源数据。")
+    return LoadResult(records=records, header_warnings=warnings, raw_path=raw_path)
 
 
 def record_search_blob(rec: Record) -> str:

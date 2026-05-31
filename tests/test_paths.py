@@ -63,7 +63,7 @@ def test_input_path_defaults_to_inputs_when_missing(tmp_path):
 
 def test_named_input_helpers_use_known_filenames(tmp_path):
     root = str(tmp_path)
-    assert paths.workbook_path(root).endswith(os.path.join("inputs", "Lark&Ramp.xlsm"))
+    assert paths.workbook_path(root).endswith(os.path.join("inputs", "Lark&Ramp_total.xlsx"))
     assert paths.master_data_path(root).endswith(
         os.path.join("inputs", "Master Data in Speed Sage.xlsx")
     )

@@ -4,8 +4,8 @@
 repository root in source checkouts, the executable's directory in frozen
 builds). On top of that anchor this module defines the canonical layout:
 
-- ``inputs/``  user-supplied source files (the working ``Lark&Ramp.xlsm``
-  workbook, ``Master Data in Speed Sage.xlsx``, the cost-code scope file, ...);
+- ``inputs/``  user-supplied reference/manual files (``Master Data in Speed
+  Sage.xlsx``, the cost-code scope file, optional manually downloaded source files, ...);
 - ``data/``    generated runtime data (the SQLite cache ``costflow.db``,
   ``chrome_profile/``, ``logs/``, ``downloads/``, ``backups/``, ``state/``);
 - ``costflow/assets/``  static assets bundled with the package (``logo.png``).
@@ -29,7 +29,7 @@ DATA_DIRNAME = "data"
 # Canonical user-supplied input filenames. Duplicated here (rather than imported
 # from ``constants``/``project_map``/``cost_code``) so ``paths`` stays a leaf
 # module with no intra-package import dependencies.
-WORKBOOK_FILENAME = "Lark&Ramp.xlsm"
+WORKBOOK_FILENAME = "Lark&Ramp_total.xlsx"
 MASTER_DATA_FILENAME = "Master Data in Speed Sage.xlsx"
 SCOPE_FILENAME = "Explanation of Scope 中英文.xlsx"
 

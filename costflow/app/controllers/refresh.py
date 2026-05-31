@@ -29,8 +29,6 @@ from costflow.integrations import (
     RampDataRefreshWorker,
     SpeedLarkRefreshWorker,
 )
-from costflow.paths import workbook_path
-from costflow.workers import WorkbookRecalculateWorker
 
 
 class RefreshMixin:
@@ -110,7 +108,7 @@ class RefreshMixin:
         box = QMessageBox(self)
         box.setWindowTitle("更新 Lark/Ramp 数据源")
         box.setText("请选择要更新的数据源：")
-        box.setInformativeText("更新完成后会自动读取同目录的 Lark&Ramp.xlsm。")
+        box.setInformativeText("更新完成后会写入 SQLite 并自动刷新展示。")
         btn_lark = box.addButton("只更新 Lark", QMessageBox.ButtonRole.AcceptRole)
         btn_ramp = box.addButton("只更新 Ramp", QMessageBox.ButtonRole.AcceptRole)
         btn_both = box.addButton("都更新", QMessageBox.ButtonRole.AcceptRole)
@@ -409,8 +407,7 @@ class RefreshMixin:
             self.update_lark_refresh_stage(f"{label} 数据已保存", 100)
             self.set_source_refresh_progress(source_key, "数据已保存", 100, visible=True)
             self._start_next_lark_source_refresh()
-        if not getattr(self, "defer_excel_calculation_for_batch", False):
-            self.schedule_refresh_reload()
+        self.schedule_refresh_reload()
         self.finish_combined_refresh_if_ready()
 
     def on_source_refresh_failed(self, source_key, error):
@@ -446,12 +443,7 @@ class RefreshMixin:
         if worker is not None and worker.isRunning():
             self.schedule_refresh_reload()
             return
-        default_path = workbook_path(self.script_dir())
-        if not os.path.exists(default_path):
-            self.lbl_excel_status.setText("数据源已更新，但未找到 Lark&Ramp.xlsm")
-            self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-            return
-        self.lbl_excel_status.setText("数据源已更新，正在自动刷新当前展示")
+        self.lbl_excel_status.setText("数据源已更新，正在从 SQLite 自动刷新当前展示")
         self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         self.load_default_excel(startup=True, allow_during_refresh=True)
 
@@ -459,9 +451,6 @@ class RefreshMixin:
         if self.refresh_active():
             return
         self.restore_after_refresh()
-        if self.refresh_successes and getattr(self, "defer_excel_calculation_for_batch", False):
-            self.start_deferred_workbook_recalculate()
-            return
         if self.refresh_failures:
             if self.refresh_successes:
                 self.lbl_excel_status.setText("部分数据源更新失败；成功项已写入并将自动刷新")
@@ -477,25 +466,3 @@ class RefreshMixin:
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
             self.lbl_excel_status.setToolTip("")
 
-    def start_deferred_workbook_recalculate(self):
-        target_path = workbook_path(self.script_dir())
-        if self.recalculate_worker is not None and self.recalculate_worker.isRunning():
-            return
-        self.lbl_excel_status.setText("所有成功数据源已写入，正在统一计算并保存 XLSM")
-        self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
-        self.recalculate_worker = WorkbookRecalculateWorker(target_path)
-        self.recalculate_worker.succeeded.connect(self.on_deferred_recalculate_succeeded)
-        self.recalculate_worker.failed.connect(self.on_deferred_recalculate_failed)
-        self.recalculate_worker.start()
-
-    def on_deferred_recalculate_succeeded(self, path):
-        self.lbl_excel_status.setText("XLSM 已统一计算完成，正在自动刷新当前展示")
-        self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
-        self.defer_excel_calculation_for_batch = False
-        self.schedule_refresh_reload()
-
-    def on_deferred_recalculate_failed(self, error):
-        self.lbl_excel_status.setText("XLSM 统一计算失败，已保留写入结果")
-        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-        self.lbl_excel_status.setToolTip(str(error))
-        self.defer_excel_calculation_for_batch = False

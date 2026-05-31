@@ -676,7 +676,7 @@ class MainWindow(
             ("AL Homes Budget", "scope.budget_alhomes"),
             ("Alera Home Budget", "scope.budget_alera"),
             # 项目筛选改造：Project 工作表不再参与筛选勾稽，仅作为
-            # 参考资料供用户随时点击查看（位于 Lark&Ramp.xlsm 内）。
+            # 参考资料供用户随时点击查看（来自 Master Data 或手动源文件）。
             ("Project 工作表", "scope.project"),
             ("线上动态成本", "scope.dynamic_cost"),
         ):
@@ -1448,7 +1448,7 @@ class MainWindow(
         return out
 
     # ------------------------------------------------------------------
-    # Phase 14.1 — Save user edits back to Lark&Ramp.xlsm
+    # Phase 14.1 — Legacy save-back helper
     # ------------------------------------------------------------------
 
     # ------------------------------------------------------------------

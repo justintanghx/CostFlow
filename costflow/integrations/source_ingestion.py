@@ -1,0 +1,451 @@
+"""Persist online or manually imported source artifacts into SQLite.
+
+``legacy_lark_ramp_transformer`` owns only source workbook analysis. This module
+owns artifact normalization, row mapping, duplicate key handling and SQLite
+persistence.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import shutil
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Iterable
+
+from openpyxl import Workbook, load_workbook
+
+from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
+from costflow.db import DataSourceMetaDAO, Database, FlowTransactionDAO, open_db
+from costflow.paths import db_path
+
+from . import legacy_lark_ramp_transformer
+
+TOTAL_SHEET_NAME = "Lark&Ramp_total"
+LEGACY_TOTAL_HEADERS = [
+    "流程编号/时间",
+    "流程状态",
+    "流程描述PROJECT",
+    "流程是否有附件",
+    "流程附件URL",
+    "流程附件数量",
+    "流程描述Reason for payment",
+    "流程描述Details",
+    "流程描述COST CODE",
+    "流程付款人",
+    "流程收款人",
+    "流程金额",
+    "流程拆分金额",
+    "VBA代码识别D门牌号",
+    "VBA代码识别FG门牌号",
+    "流程VBA分析项目地址",
+]
+
+LEGACY_TOTAL_TO_FLOW = {
+    "流程编号/时间": "request_no",
+    "流程状态": "status",
+    "流程描述PROJECT": "desc_project",
+    "流程是否有附件": "has_attachment",
+    "流程附件URL": "url",
+    "流程附件数量": "attachment_count",
+    "流程描述Reason for payment": "desc_reason",
+    "流程描述Details": "desc_details",
+    "流程描述COST CODE": "desc_cost_code",
+    "流程付款人": "payer",
+    "流程收款人": "payee",
+    "流程金额": "amount",
+    "流程拆分金额": "flow_split_amount",
+    "VBA代码识别D门牌号": "d_door_numbers",
+    "VBA代码识别FG门牌号": "fg_door_numbers",
+    "流程VBA分析项目地址": "desc_project_addr",
+}
+
+SOURCE_TO_EXPECTED_SHEETS = {
+    SOURCE_SPEED_LARK: (
+        "Construction Cost Request",
+        "Construction Cost Request（1）",
+        "Construction Cost Request（1）（2）",
+    ),
+    SOURCE_PAYMENT_LARK: ("Payment Request 2026",),
+    SOURCE_RAMP: ("Ramp",),
+}
+
+
+@dataclass
+class SourceIngestionReport:
+    source_key: str
+    artifact_path: str
+    rows_imported: int = 0
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def ingest_source_artifact(
+    source_key: str,
+    artifact_path: str,
+    db: Database,
+) -> SourceIngestionReport:
+    report = SourceIngestionReport(source_key=source_key, artifact_path=artifact_path)
+    try:
+        rows = transform_artifact_to_flow_rows(source_key, artifact_path)
+        FlowTransactionDAO(db).replace_source(source_key, rows)
+        DataSourceMetaDAO(db).set(
+            source_key,
+            status="success",
+            detail=f"导入 {len(rows)} 行线上源数据。",
+            excel_path=artifact_path,
+        )
+        report.rows_imported = len(rows)
+    except Exception as e:
+        report.errors.append(str(e))
+        DataSourceMetaDAO(db).set(
+            source_key,
+            status="failed",
+            detail=str(e),
+            excel_path=artifact_path,
+        )
+    return report
+
+
+def ingest_source_artifact_for_root(
+    source_key: str,
+    artifact_path: str,
+    root: str,
+) -> SourceIngestionReport:
+    return ingest_source_artifact(source_key, artifact_path, open_db(db_path(root)))
+
+
+def transform_artifact_to_flow_rows(source_key: str, artifact_path: str) -> list[dict[str, object]]:
+    with tempfile.TemporaryDirectory(prefix="costflow_ingest_") as tmp:
+        analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
+        raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
+        return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
+
+
+def prepare_analysis_input_path(
+    source_key: str,
+    artifact_path: str,
+    temp_dir: str,
+) -> str:
+    ext = os.path.splitext(artifact_path)[1].lower()
+
+    if source_key == SOURCE_SPEED_LARK:
+        validate_speed_lark_workbook(artifact_path)
+
+    if source_key == SOURCE_RAMP:
+        ramp_path = normalize_ramp_artifact(artifact_path, temp_dir)
+        if is_direct_excel_source(ramp_path, SOURCE_TO_EXPECTED_SHEETS[source_key]):
+            return ramp_path
+        staging_path = os.path.join(temp_dir, "normalized_source.xlsx")
+        write_single_sheet_workbook(ramp_path, staging_path, "Ramp")
+        return staging_path
+
+    if ext in {".xlsx", ".xlsm"} and is_direct_excel_source(
+        artifact_path, SOURCE_TO_EXPECTED_SHEETS.get(source_key, ())
+    ):
+        return artifact_path
+
+    staging_path = os.path.join(temp_dir, "normalized_source.xlsx")
+    if ext == ".csv":
+        sheet_name = SOURCE_TO_EXPECTED_SHEETS[source_key][0]
+        write_single_sheet_workbook(artifact_path, staging_path, sheet_name)
+        return staging_path
+
+    copy_selected_sheets(
+        artifact_path,
+        staging_path,
+        SOURCE_TO_EXPECTED_SHEETS.get(source_key, ()),
+    )
+    return staging_path
+
+
+def is_direct_excel_source(path: str, expected_sheets: Iterable[str]) -> bool:
+    if os.path.splitext(path)[1].lower() not in {".xlsx", ".xlsm"}:
+        return False
+    try:
+        wb = load_workbook(path, read_only=True, data_only=False)
+        try:
+            return any(sheet_name in wb.sheetnames for sheet_name in expected_sheets)
+        finally:
+            wb.close()
+    except Exception:
+        return False
+
+
+def validate_speed_lark_workbook(path: str) -> None:
+    if os.path.splitext(path)[1].lower() not in {".xlsx", ".xlsm"}:
+        return
+    expected = SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]
+    try:
+        wb = load_workbook(path, read_only=True, data_only=False)
+        try:
+            missing = [sheet_name for sheet_name in expected if sheet_name not in wb.sheetnames]
+            if not missing:
+                return
+            raise RuntimeError(
+                "Speed Lark 导出工作簿缺少预期工作表: "
+                f"{', '.join(missing)}。请在飞书下载设置的“下载的数据范围”下拉框中"
+                "选择“Construction Cost Request / 全部数据表”后重新下载。"
+                f" 实际工作表: {', '.join(wb.sheetnames)}"
+            )
+        finally:
+            wb.close()
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"无法校验 Speed Lark 工作簿: {e}") from e
+
+
+def normalize_ramp_artifact(path: str, temp_dir: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".zip":
+        return extract_ramp_table_from_zip(path, temp_dir)
+    if ext in {".csv", ".xlsx", ".xlsm"}:
+        return path
+    if looks_like_csv_file(path):
+        csv_path = os.path.join(temp_dir, "ramp_export.csv")
+        shutil.copy2(path, csv_path)
+        return csv_path
+    raise RuntimeError(f"不支持的 Ramp 文件格式: {ext}")
+
+
+def extract_ramp_table_from_zip(path: str, temp_dir: str) -> str:
+    if not zipfile.is_zipfile(path):
+        raise RuntimeError("Ramp ZIP 文件无效。")
+    with zipfile.ZipFile(path) as archive:
+        candidates = []
+        for info in archive.infolist():
+            normalized = info.filename.replace("\\", "/")
+            if normalized.startswith("/") or ".." in normalized.split("/"):
+                raise RuntimeError(f"Ramp ZIP 包含不安全路径: {info.filename}")
+            if info.is_dir():
+                continue
+            if normalized.lower().endswith((".csv", ".xlsx", ".xlsm")):
+                candidates.append(info)
+        if not candidates:
+            raise RuntimeError("Ramp ZIP 中未找到 CSV/XLSX 明细文件。")
+        candidates.sort(key=lambda item: (item.file_size, item.date_time), reverse=True)
+        selected = candidates[0]
+        target_path = os.path.join(temp_dir, os.path.basename(selected.filename))
+        with archive.open(selected) as src, open(target_path, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    return target_path
+
+
+def copy_selected_sheets(source_path: str, target_path: str, sheet_names: Iterable[str]) -> None:
+    source_wb = load_workbook(source_path, data_only=False)
+    target_wb = Workbook()
+    target_wb.remove(target_wb.active)
+    try:
+        copied = 0
+        for sheet_name in sheet_names:
+            if sheet_name not in source_wb.sheetnames:
+                continue
+            copy_sheet_values(source_wb[sheet_name], target_wb.create_sheet(sheet_name))
+            copied += 1
+        if copied == 0:
+            raise RuntimeError(
+                f"源文件缺少预期工作表: {', '.join(sheet_names)}。实际工作表: {', '.join(source_wb.sheetnames)}"
+            )
+        target_wb.save(target_path)
+    finally:
+        source_wb.close()
+        target_wb.close()
+
+
+def write_single_sheet_workbook(source_path: str, target_path: str, sheet_name: str) -> None:
+    ext = os.path.splitext(source_path)[1].lower()
+    target_wb = Workbook()
+    target_ws = target_wb.active
+    target_ws.title = sheet_name
+    try:
+        if ext == ".csv":
+            for row in read_csv_rows(source_path):
+                target_ws.append(row)
+        else:
+            source_wb = load_workbook(source_path, data_only=False)
+            try:
+                source_ws = source_wb[sheet_name] if sheet_name in source_wb.sheetnames else source_wb[source_wb.sheetnames[0]]
+                copy_sheet_values(source_ws, target_ws)
+            finally:
+                source_wb.close()
+        target_wb.save(target_path)
+    finally:
+        target_wb.close()
+
+
+def copy_sheet_values(source_ws, target_ws) -> None:
+    for row in source_ws.iter_rows(values_only=False):
+        values = []
+        for cell in row:
+            value = cell.value
+            if cell.hyperlink and cell.hyperlink.target and value:
+                value = f'=HYPERLINK("{cell.hyperlink.target}","{str(value).replace(chr(34), chr(34) + chr(34))}")'
+            values.append(value)
+        target_ws.append(values)
+
+
+def read_legacy_total_output(
+    output_path: str,
+    source_key: str,
+    artifact_path: str,
+) -> list[dict[str, object]]:
+    wb = load_workbook(output_path, read_only=True, data_only=True)
+    try:
+        if TOTAL_SHEET_NAME not in wb.sheetnames:
+            raise RuntimeError(f"legacy transformer 未输出 {TOTAL_SHEET_NAME} 工作表。")
+        ws = wb[TOTAL_SHEET_NAME]
+        headers = [clean_cell(cell) for cell in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
+        rows = []
+        imported_at = time.time()
+        for source_row, values in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            raw = {headers[idx]: clean_cell(value) for idx, value in enumerate(values) if idx < len(headers)}
+            if not any(raw.values()):
+                continue
+            row = flow_row_from_legacy_total(raw, source_key, artifact_path, source_row, imported_at)
+            if clean_cell(row.get("request_no")):
+                rows.append(row)
+        return rows
+    finally:
+        wb.close()
+
+
+def flow_rows_from_legacy_analysis(
+    raw_rows: Iterable[dict[str, object]],
+    source_key: str,
+    artifact_path: str,
+) -> list[dict[str, object]]:
+    rows = []
+    imported_at = time.time()
+    for source_row, raw in enumerate(raw_rows, start=2):
+        cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
+        if not any(cleaned.values()):
+            continue
+        row = flow_row_from_legacy_total(cleaned, source_key, artifact_path, source_row, imported_at)
+        if clean_cell(row.get("request_no")):
+            rows.append(row)
+    ensure_unique_record_keys(rows)
+    return rows
+
+
+def flow_row_from_legacy_total(
+    raw: dict[str, str],
+    source_key: str,
+    artifact_path: str,
+    source_row: int,
+    imported_at: float,
+) -> dict[str, object]:
+    row = {key: "" for key in FlowTransactionDAO.COLUMNS}
+    row["source_key"] = source_key
+    row["flow_type"] = classify_flow_type(source_key, raw)
+    for legacy_header, key in LEGACY_TOTAL_TO_FLOW.items():
+        row[key] = clean_cell(raw.get(legacy_header))
+    row["sw_cost_code"] = row["desc_cost_code"]
+    row["sw_split_amount"] = row["flow_split_amount"] or row["amount"]
+    row["sw_project_addr"] = row["desc_project_addr"]
+    row["source_artifact_path"] = artifact_path
+    row["source_sheet"] = "legacy_analysis"
+    row["source_row"] = source_row
+    row["source_record_id"] = ""
+    row["imported_at"] = imported_at
+    row["updated_at"] = imported_at
+    row["raw_json"] = json.dumps(raw, ensure_ascii=False)
+    row["record_key"] = build_record_key(row)
+    return row
+
+
+def ensure_unique_record_keys(rows: list[dict[str, object]]) -> None:
+    import hashlib
+
+    seen: dict[str, int] = {}
+    for row in rows:
+        record_key = clean_cell(row.get("record_key"))
+        count = seen.get(record_key, 0)
+        seen[record_key] = count + 1
+        if count == 0:
+            continue
+        raw_json = clean_cell(row.get("raw_json"))
+        source_row = clean_cell(row.get("source_row"))
+        digest = hashlib.sha1(f"{record_key}|{source_row}|{raw_json}".encode("utf-8")).hexdigest()[:12]
+        row["record_key"] = f"{record_key}:dup:{digest}"
+
+
+def classify_flow_type(source_key: str, raw: dict[str, str]) -> str:
+    if source_key == SOURCE_SPEED_LARK:
+        return "Speed Lark"
+    if source_key == SOURCE_RAMP:
+        return "Ramp"
+    blob = " ".join(raw.values()).casefold()
+    if "entity expense" in blob:
+        return "Payment - Entity Expense"
+    if "soft cost" in blob:
+        return "Payment - Project Expense (Soft Cost)"
+    if "hard cost" in blob:
+        return "Payment - Project Expense (Hard Cost)"
+    if "project expense" in blob:
+        return "Payment - Project Expense"
+    return "Payment Lark"
+
+
+def build_record_key(row: dict[str, object]) -> str:
+    import hashlib
+
+    source_key = clean_cell(row.get("source_key"))
+    request_no = clean_cell(row.get("request_no"))
+    if request_no and request_no.casefold() not in {"0", "0.0", "nan", "none", "null"}:
+        return f"{source_key}:request:{request_no.casefold()}"
+    parts = [
+        clean_cell(row.get(key)).casefold()
+        for key in ("flow_type", "amount", "payee", "payer", "desc_reason", "desc_details", "desc_project")
+    ]
+    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]
+    return f"{source_key}:fingerprint:{digest}"
+
+
+def read_csv_rows(path: str) -> list[list[str]]:
+    last_error: Exception | None = None
+    for encoding in ("utf-8-sig", "utf-8", "cp1252", "gbk"):
+        try:
+            with open(path, newline="", encoding=encoding) as f:
+                return [row for row in csv.reader(f)]
+        except UnicodeDecodeError as e:
+            last_error = e
+    raise RuntimeError(f"无法识别 CSV 编码: {last_error}")
+
+
+def looks_like_csv_file(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            sample = f.read(4096)
+        if sample.startswith(b"PK\x03\x04"):
+            return False
+        text = sample.decode("utf-8-sig", errors="ignore")
+        return "," in text or "\t" in text or "\n" in text
+    except Exception:
+        return False
+
+
+def clean_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    text = str(value).strip()
+    if text.casefold() in {"nan", "none", "nat"}:
+        return ""
+    if text.endswith(".0"):
+        try:
+            numeric = float(text)
+            if numeric.is_integer():
+                return str(int(numeric))
+        except ValueError:
+            pass
+    return text

@@ -404,6 +404,12 @@ class AnalysisMixin:
                 self._v2_import_external_cost_feishu()
             elif action_id == "manual_import.scope":
                 self._v2_import_scope_file()
+            elif action_id == "manual_import.speed_lark":
+                self._v2_import_online_source_file(SOURCE_SPEED_LARK)
+            elif action_id == "manual_import.payment_lark":
+                self._v2_import_online_source_file(SOURCE_PAYMENT_LARK)
+            elif action_id == "manual_import.ramp":
+                self._v2_import_online_source_file(SOURCE_RAMP)
             else:
                 self.select_excel_file()
             return
@@ -1031,6 +1037,40 @@ class AnalysisMixin:
             + "\n".join(f"  • {k}: {v}" for k, v in report.matched_columns.items()),
         )
         self._v2_refresh_grid()
+
+    def _v2_import_online_source_file(self, source_key: str) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "导入线上源文件", "数据库未初始化，无法导入。")
+            return
+        if source_key == SOURCE_RAMP:
+            title = "选择 Ramp 导出文件"
+            file_filter = (
+                "Ramp Files (*.xlsx *.xlsm *.csv *.zip);;"
+                "Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv);;ZIP Files (*.zip)"
+            )
+        elif source_key == SOURCE_PAYMENT_LARK:
+            title = "选择 Payment Lark 导出工作簿"
+            file_filter = "Excel/CSV Files (*.xlsx *.xlsm *.csv);;Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv)"
+        else:
+            title = "选择 Speed Lark 导出工作簿"
+            file_filter = "Excel/CSV Files (*.xlsx *.xlsm *.csv);;Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv)"
+        path, _ = QFileDialog.getOpenFileName(self, title, self.script_dir(), file_filter)
+        if not path:
+            return
+        try:
+            from costflow.constants import SOURCE_LABELS
+            from costflow.integrations.source_ingestion import ingest_source_artifact
+
+            report = ingest_source_artifact(source_key, path, self._costflow_db)
+        except Exception as e:
+            QMessageBox.critical(self, title, f"导入模块执行失败:\n{e}")
+            return
+        label = SOURCE_LABELS.get(source_key, source_key)
+        if report.errors:
+            QMessageBox.warning(self, title, f"{label} 导入失败:\n" + "\n".join(report.errors))
+            return
+        QMessageBox.information(self, title, f"{label} 已导入 {report.rows_imported:,} 行。")
+        self.load_default_excel(startup=True, allow_during_refresh=True)
 
     def _v2_import_external_cost_file(self) -> None:
         if self._costflow_db is None:

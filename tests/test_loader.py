@@ -6,11 +6,12 @@ from datetime import date
 import pandas as pd
 from openpyxl import Workbook
 
-from costflow.db import CellStateDAO, Database
+from costflow.db import CellStateDAO, Database, FlowTransactionDAO
 from costflow.loader import (
     _clean,
     _is_empty_request_no,
     _parse_payment_date,
+    load_flow_transactions,
     load_total_sheet,
     record_search_blob,
 )
@@ -177,6 +178,37 @@ class LoaderHelperTest(unittest.TestCase):
             result = load_total_sheet(path)
 
         self.assertTrue(any("第 2 列表头不匹配" in warning for warning in result.header_warnings))
+
+    def test_load_flow_transactions_applies_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "state.db")
+            db = Database(db_path)
+            try:
+                FlowTransactionDAO(db).replace_source(
+                    "ramp",
+                    [
+                        {
+                            "record_key": "ramp:1",
+                            "source_key": "ramp",
+                            "flow_type": "Ramp",
+                            "request_no": "20260531",
+                            "status": "Ramp",
+                            "amount": "300",
+                            "remark": "from db",
+                            "imported_at": 1,
+                            "updated_at": 1,
+                        }
+                    ],
+                )
+                CellStateDAO(db).upsert(0, "remark", "from override", source="user")
+
+                result = load_flow_transactions(db)
+            finally:
+                db.close()
+
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0].record_key, "ramp:1")
+        self.assertEqual(result.records[0].get("remark"), "from override")
 
 
 if __name__ == "__main__":

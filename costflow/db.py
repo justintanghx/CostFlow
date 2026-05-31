@@ -14,6 +14,7 @@ Tables:
     settings             Misc key/value config.
     data_source_meta     Last refresh status per external data source.
     external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
+    flow_transactions    Canonical Speed/Payment/Ramp rows imported from online exports.
 
 The schema uses simple TEXT/INTEGER columns and JSON blobs where the shape is
 fluid (warning_flags, propagation_meta). All writes go through tiny DAO
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +130,8 @@ class Database:
             self._apply_v9()
         if current < 10:
             self._apply_v10()
+        if current < 11:
+            self._apply_v11()
         self._conn.execute(
             "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', ?)",
             (str(SCHEMA_VERSION),),
@@ -394,6 +397,51 @@ class Database:
                     self._conn.execute(f"ALTER TABLE contracts ADD COLUMN {name} TEXT")
                 except Exception:
                     pass
+
+    def _apply_v11(self) -> None:
+        """Online source ingestion canonical transaction table."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS flow_transactions (
+                record_key TEXT PRIMARY KEY,
+                source_key TEXT NOT NULL,
+                flow_type TEXT,
+                request_no TEXT,
+                status TEXT,
+                desc_project TEXT,
+                has_attachment TEXT,
+                url TEXT,
+                attachment_count TEXT,
+                desc_reason TEXT,
+                desc_details TEXT,
+                desc_cost_code TEXT,
+                sw_cost_code TEXT,
+                payer TEXT,
+                payee TEXT,
+                amount TEXT,
+                flow_split_amount TEXT,
+                sw_split_amount TEXT,
+                d_door_numbers TEXT,
+                fg_door_numbers TEXT,
+                desc_project_addr TEXT,
+                sw_project_addr TEXT,
+                split_row_type TEXT,
+                split_basis TEXT,
+                remark TEXT,
+                source_artifact_path TEXT,
+                source_sheet TEXT,
+                source_row INTEGER,
+                source_record_id TEXT,
+                imported_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                raw_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_flow_transactions_source
+                ON flow_transactions(source_key, imported_at);
+            CREATE INDEX IF NOT EXISTS idx_flow_transactions_request
+                ON flow_transactions(request_no);
+            """
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -772,6 +820,87 @@ class ExternalCostSnapshotDAO:
                 "imported_at": row["imported_at"],
             }
         return out
+
+
+class FlowTransactionDAO:
+    """Canonical online Speed/Payment/Ramp transaction rows."""
+
+    COLUMNS = (
+        "record_key",
+        "source_key",
+        "flow_type",
+        "request_no",
+        "status",
+        "desc_project",
+        "has_attachment",
+        "url",
+        "attachment_count",
+        "desc_reason",
+        "desc_details",
+        "desc_cost_code",
+        "sw_cost_code",
+        "payer",
+        "payee",
+        "amount",
+        "flow_split_amount",
+        "sw_split_amount",
+        "d_door_numbers",
+        "fg_door_numbers",
+        "desc_project_addr",
+        "sw_project_addr",
+        "split_row_type",
+        "split_basis",
+        "remark",
+        "source_artifact_path",
+        "source_sheet",
+        "source_row",
+        "source_record_id",
+        "imported_at",
+        "updated_at",
+        "raw_json",
+    )
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def replace_source(self, source_key: str, rows: List[Dict[str, object]]) -> None:
+        placeholders = ",".join("?" for _ in self.COLUMNS)
+        columns_sql = ",".join(self.COLUMNS)
+        sql = f"INSERT INTO flow_transactions({columns_sql}) VALUES({placeholders})"
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM flow_transactions WHERE source_key=?", (source_key,))
+            for row in rows:
+                values = [self._coerce_value(name, row.get(name)) for name in self.COLUMNS]
+                conn.execute(sql, values)
+
+    def all_rows(self) -> List[Dict[str, object]]:
+        return [
+            {key: row[key] for key in row.keys()}
+            for row in self.db.fetchall(
+                """
+                SELECT * FROM flow_transactions
+                ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
+                """
+            )
+        ]
+
+    def count(self) -> int:
+        row = self.db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")
+        return int(row["n"] if row else 0)
+
+    @staticmethod
+    def _coerce_value(name: str, value: object) -> object:
+        if name in {"source_row"}:
+            try:
+                return int(value or 0)
+            except (TypeError, ValueError):
+                return 0
+        if name in {"imported_at", "updated_at"}:
+            try:
+                return float(value or time.time())
+            except (TypeError, ValueError):
+                return time.time()
+        return "" if value is None else str(value)
 
 
 class SplitCacheMetaDAO:

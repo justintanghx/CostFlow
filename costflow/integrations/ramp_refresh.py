@@ -37,6 +37,7 @@ from costflow.constants import (
     RAMP_TARGET_SHEET_NAME,
     RAMP_TRANSACTIONS_URL,
 )
+from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.integrations.lark_refresh import (
     LarkDataRefreshWorker,
     LarkLoginRequiredError,
@@ -158,13 +159,14 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
 
             self.emit_stage_progress("正在解析 Ramp 文件", 70)
             self.extracted_csv_path = self.normalize_ramp_export_to_csv(self.downloaded_zip_path)
-            target_path = workbook_path(self.script_dir)
+            target_path = "SQLite:flow_transactions"
             self.emit_stage_progress("正在写入 Ramp 数据", 80)
-            self.merge_csv_into_workbook(
-                self.extracted_csv_path,
-                target_path,
-                calculate=not self.defer_excel_calculation,
+            report = ingest_source_artifact_for_root(
+                "ramp", self.extracted_csv_path, self.script_dir
             )
+            if not report.ok:
+                raise RuntimeError("; ".join(report.errors))
+            self.emit_progress(f"Ramp 已写入 SQLite：{report.rows_imported} 行。")
             self.cleanup_success_files()
             self.emit_stage_progress("Ramp 数据更新完成", 100)
             self.succeeded.emit(target_path, self.extracted_csv_path)

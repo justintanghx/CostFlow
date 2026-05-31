@@ -1,8 +1,8 @@
 """Project sheet loader + fuzzy address-to-Name resolver.
 
-Source: ``Project`` worksheet inside ``Lark&Ramp.xlsm`` (refreshed by
-``workers/project_refresh.py``). Columns we look for: ``Project ID`` and
-``Name``. Other columns are read but ignored.
+Source: the shared Master Data workbook, with a legacy fallback to a selected
+workbook's ``Project`` sheet. Columns we look for: ``Project ID`` and ``Name``.
+Other columns are read but ignored.
 
 Resolution pipeline for an arbitrary text token (item 5):
     1. Split input on ``|`` (multi-project separator).

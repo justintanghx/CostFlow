@@ -110,16 +110,27 @@ class WorkbookMixin:
             print(f"cost_code preload warning: {e}")
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
-        default_path = workbook_path(self.script_dir())
-        if not os.path.exists(default_path):
-            if not startup:
-                QMessageBox.warning(
-                    self,
-                    "未找到文件",
-                    f"未找到：\n{default_path}\n\n请使用“选择 Excel 文件”手动导入。",
+        self.ensure_costflow()
+        try:
+            from costflow.db import FlowTransactionDAO
+
+            if self._costflow_db is not None and FlowTransactionDAO(self._costflow_db).count() > 0:
+                self.load_excel(
+                    "SQLite:flow_transactions",
+                    silent=startup,
+                    allow_during_refresh=allow_during_refresh,
                 )
-            return
-        self.load_excel(default_path, silent=startup, allow_during_refresh=allow_during_refresh)
+                return
+        except Exception as e:
+            print(f"SQLite default load warning: {e}")
+        self.lbl_excel_status.setText("尚无 SQLite 数据，请自动更新或手动导入源文件")
+        self.lbl_excel_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+        if not startup:
+            QMessageBox.information(
+                self,
+                "尚无数据",
+                "当前 SQLite 中没有线上源数据。\n\n请使用“自动更新”下载线上数据，或使用“手动导入”导入 Speed/Payment/Ramp 源文件。",
+            )
 
     def select_excel_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -420,9 +431,11 @@ class WorkbookMixin:
         # Try the legacy ExcelLoadWorker path as a safety net so the user still
         # sees something rather than a blank app.
         try:
-            self.excel_worker = ExcelLoadWorker(
-                self.excel_path or workbook_path(self.script_dir())
-            )
+            if self.excel_path == "SQLite:flow_transactions":
+                raise RuntimeError(error)
+            if not self.excel_path:
+                raise RuntimeError(error)
+            self.excel_worker = ExcelLoadWorker(self.excel_path)
             self.excel_worker.loaded.connect(self.on_excel_loaded)
             self.excel_worker.failed.connect(self.on_excel_failed)
             self.excel_worker.finished.connect(lambda: self.set_loading_state(False))

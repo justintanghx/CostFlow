@@ -40,13 +40,12 @@ DISPLAY_TYPE_MAP = {
 
 # --- Lark / Ramp browser-automation source configuration ---------------------
 # Bitable export URLs, expected URL markers, sheet names and column extents used
-# by the integration workers (Speed Lark / Payment Lark / Ramp) when exporting
-# source data into the local ``Lark&Ramp.xlsm`` workbook.
-LARK_BASE_EXPORT_URL = "https://z1wxnr4c1l.sg.larksuite.com/base/YqjGbwqxLabsmls8Ss3utAltsXd?table=tblnO1OxDv2LiT2W&view=vewfF0B4Lw"
+# by the integration workers when exporting source files for SQLite ingestion.
+LARK_BASE_EXPORT_URL = "https://z1wxnr4c1l.sg.larksuite.com/base/YqjGbwqxLabsmls8Ss3utAltsXd?table=tblyRUpzKNAi4Iet&view=vewVCvgw7k"
 LARK_BASE_ID = "YqjGbwqxLabsmls8Ss3utAltsXd"
-LARK_SOURCE_SHEET_NAME = "Construction Cost Request（1）（2）"
-LARK_TARGET_WORKBOOK_NAME = "Lark&Ramp.xlsm"
-LARK_TARGET_SHEET_NAME = "Construction Cost Request3"
+LARK_SOURCE_SHEET_NAME = "Construction Cost Request"
+LARK_TARGET_WORKBOOK_NAME = "legacy_lark_ramp_staging.xlsx"
+LARK_TARGET_SHEET_NAME = "Construction Cost Request"
 LARK_DOWNLOAD_RANGE_TABLE_NAME = "Construction Cost Request"
 LARK_EXPORT_MAX_COL = 84  # A:CF
 LARK_FORMULA_START_ROW = 2

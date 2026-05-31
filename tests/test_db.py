@@ -2,7 +2,15 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import SCHEMA_VERSION, CellStateDAO, Database, SettingsDAO, SplitRowDAO, open_db
+from costflow.db import (
+    SCHEMA_VERSION,
+    CellStateDAO,
+    Database,
+    FlowTransactionDAO,
+    SettingsDAO,
+    SplitRowDAO,
+    open_db,
+)
 
 
 class DatabaseLightTest(unittest.TestCase):
@@ -95,6 +103,51 @@ class DatabaseLightTest(unittest.TestCase):
 
         dao.delete("1-L1")
         self.assertEqual(dao.for_record(1), [])
+
+    def test_flow_transaction_dao_replaces_one_source_only(self):
+        self.db = Database(self.db_path)
+        dao = FlowTransactionDAO(self.db)
+
+        dao.replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "speed:1",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-1",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        dao.replace_source(
+            "ramp",
+            [
+                {
+                    "record_key": "ramp:1",
+                    "source_key": "ramp",
+                    "request_no": "20260531",
+                    "imported_at": 2,
+                    "updated_at": 2,
+                }
+            ],
+        )
+        dao.replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "speed:2",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-2",
+                    "imported_at": 3,
+                    "updated_at": 3,
+                }
+            ],
+        )
+
+        rows = dao.all_rows()
+        self.assertEqual({row["record_key"] for row in rows}, {"speed:2", "ramp:1"})
+        self.assertEqual(dao.count(), 2)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 
 These guard mutually exclusive operations across worker threads:
 
-- ``EXCEL_WRITE_LOCK`` serializes writes to the local ``Lark&Ramp.xlsm`` workbook
-  (only one worker may drive xlwings / write the file at a time).
+- ``EXCEL_WRITE_LOCK`` is retained for legacy workbook helpers that may still
+  serialize Excel writes in maintenance tools.
 - ``LARK_BROWSER_PROFILE_LOCK`` serializes use of the shared Chromium user-data
   profile so two Playwright sessions never open the same profile concurrently.
 

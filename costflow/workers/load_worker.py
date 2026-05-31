@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from ..cost_code import load_cost_codes
-from ..loader import load_total_sheet
+from ..db import FlowTransactionDAO
+from ..loader import load_flow_transactions, load_total_sheet
 from ..paths import inputs_dir
 from ..project_map import load_projects, load_vendors
 
@@ -28,14 +29,20 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
     Cost-code / project / vendor reference files live under ``inputs/`` (with a
     legacy fallback to the app root handled by :func:`costflow.paths.inputs_dir`).
     """
-    result = load_total_sheet(path, db=db)
+    is_sqlite_source = path == "SQLite:flow_transactions"
+    if is_sqlite_source:
+        result = load_flow_transactions(db)
+        lookup_path = ""
+    else:
+        result = load_total_sheet(path, db=db)
+        lookup_path = path
     idir = inputs_dir(script_dir)
     return LoadBundle(
-        path=path,
+        path=result.raw_path if is_sqlite_source else path,
         records=result.records,
         cost_codes=load_cost_codes(idir),
-        projects=load_projects(path, idir),
-        vendors=load_vendors(path, idir),
+        projects=load_projects(lookup_path, idir),
+        vendors=load_vendors(lookup_path, idir),
         warnings=list(result.header_warnings),
     )
 
