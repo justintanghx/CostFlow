@@ -36,3 +36,15 @@ state/
 ~
 *.tmp
 *.bak
+
+# SQLite数据库文件（绝对不能提交！）
+*.db
+*.db-shm
+*.db-wal
+
+# Office临时文件
+~
+
+# 日志和缓存
+*.log
+*.tmp

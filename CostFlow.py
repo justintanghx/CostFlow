@@ -8175,54 +8175,8 @@ class MainWindow(QMainWindow):
         """Map a lark_pro ``Record`` to the legacy dict shape expected by
         ``DownloadWorker`` / ``RecordTableModel`` / the legacy filters.
         """
-        ft_group = rec.flow_type_group
-        source_type = "Ramp" if ft_group == "Ramp" else "Lark"
-        # Door numbers: prefer the dedicated D / FG cache columns, otherwise
-        # fall back to extracting from sw_project_addr / desc_project_addr.
-        door_text = rec.get("d_door_numbers") or rec.get("fg_door_numbers")
-        if not door_text:
-            door_text = rec.get("sw_project_addr") or rec.get("desc_project_addr")
-        cost_code = rec.get("sw_cost_code") or rec.get("desc_cost_code")
-        amount_text = rec.get("amount")
-        record = {
-            "record_id": rec.record_id,
-            "record_key": getattr(rec, "record_key", ""),
-            "excel_row": rec.excel_row,
-            "source_type": source_type,
-            "display_type": rec.display_flow_type,
-            "lark_status": "" if source_type == "Ramp" else rec.get("status"),
-            "status_text": rec.status_text,
-            "process_id": rec.get("request_no"),
-            "payment_date": rec.payment_date,
-            "name": rec.get("desc_project"),
-            "has_attachment": rec.get("has_attachment"),
-            "link": rec.get("url"),
-            "attachment_count": parse_int(rec.get("attachment_count")),
-            "attachment_count_text": rec.get("attachment_count"),
-            "reason": rec.get("desc_reason"),
-            "detail": rec.get("desc_details"),
-            "cost_code": cost_code,
-            "payer": rec.get("payer"),
-            "payee": rec.get("payee"),
-            "amount": amount_text,
-            "amount_value": parse_amount(amount_text),
-            "door_numbers": door_text,
-            "door_tokens": {tok.lower() for tok in tokenize_door_numbers(door_text)},
-            "search_cache": "",
-            "web_count_text": "等待扫描",
-            "actual_count_text": "0",
-            "validation_text": "等待校验",
-            "progress_text": "0%",
-            "task_status_text": "等待中",
-        }
-        searchable = [
-            record["display_type"], record["source_type"], record["status_text"],
-            record["process_id"], record["name"], record["door_numbers"],
-            record["reason"], record["detail"], record["cost_code"],
-            record["payer"], record["payee"], record["amount"], record["link"],
-        ]
-        record["search_cache"] = normalize_for_search(" ".join(searchable))
-        return record
+        from lark_pro.app.legacy_adapter import record_to_legacy_dict
+        return record_to_legacy_dict(rec)
 
     def _dropdown_options(self, key, row):
         """Provider for Grid combo-box editors (Batch A2 + Phase 6.4)."""

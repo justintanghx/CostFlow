@@ -1,0 +1,117 @@
+import unittest
+
+from lark_pro.cost_code import CostCodeEntry, CostCodeIndex
+from lark_pro.project_map import ProjectIndex
+from lark_pro.schema import Record
+from lark_pro.split_engine import SplitEngine, SplitRow
+from lark_pro.views.grid import GridRow
+from lark_pro.views.grid_columns import (
+    MATRIX_TOTAL_FLOW_KEY,
+    MATRIX_TOTAL_SPLIT_KEY,
+    GridColumn,
+    ViewMode,
+    matrix_project_column_key,
+)
+from lark_pro.views.presenter import build_footer_row, build_matrix_rows, build_rows
+
+
+class PresenterSmokeTest(unittest.TestCase):
+    def setUp(self):
+        self.cost_codes = CostCodeIndex([
+            CostCodeEntry(code="04-02-0010", description="Concrete", scope_en="Concrete", scope_zh="混凝土", level=3)
+        ])
+        self.split_engine = SplitEngine(ProjectIndex([]), self.cost_codes)
+        self.record = Record(
+            record_id=1,
+            excel_row=2,
+            raw={},
+            effective={
+                "flow_type": "Payment - Project Expense",
+                "request_no": "REQ-001",
+                "status": "Approved",
+                "amount": "300.00",
+                "sw_split_amount": "300.00",
+                "sw_project_addr": "Project A",
+                "desc_project_addr": "Project A",
+                "desc_reason": "Foundation",
+                "desc_details": "Concrete work",
+                "payee": "Vendor A",
+                "payer": "AlphaX",
+                "url": "https://example.com/file",
+                "attachment_count": "1",
+            },
+        )
+        self.split_row = SplitRow(
+            row_id="1-L2-0",
+            record_id=1,
+            parent_row_id="1-L1",
+            level=2,
+            sort_order=0,
+            project_name="Project A",
+            cost_code="04-02-0010",
+            split_amount=300.0,
+            split_basis="manual",
+        )
+        self.split_engine.rows_by_record[1] = [self.split_row]
+        self.split_engine.all_rows[self.split_row.row_id] = self.split_row
+
+    def test_build_rows_populates_flow_view_basic_cells(self):
+        rows = build_rows([self.record], self.split_engine, self.cost_codes, view_mode=ViewMode.FLOW)
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.row_id, "1-L2-0")
+        self.assertEqual(row.cells["request_no"], "REQ-001")
+        self.assertEqual(row.cells["flow_type"], "Payment - Project Expense")
+        self.assertEqual(row.cells["project_name"], "Project A")
+        self.assertEqual(row.cells["split_amount"], "300.00")
+
+    def test_build_footer_row_does_not_double_count_flow_amount(self):
+        rows = [
+            GridRow("1-L1", 1, 1, cells={"flow_amount": "300.00", "split_amount": "300.00"}),
+            GridRow("1-L2-0", 1, 2, cells={"flow_amount": "300.00", "split_amount": "100.00"}),
+            GridRow("1-L2-1", 1, 2, cells={"flow_amount": "300.00", "split_amount": "200.00"}),
+        ]
+        columns = [
+            GridColumn("label", "Label", "g"),
+            GridColumn("flow_amount", "Flow", "g", is_amount=True),
+            GridColumn("split_amount", "Split", "g", is_amount=True),
+        ]
+
+        footer = build_footer_row(rows, columns, ViewMode.FLOW)
+
+        self.assertIsNotNone(footer)
+        self.assertEqual(footer.cells["flow_amount"], "300.00")
+        self.assertEqual(footer.cells["split_amount"], "600.00")
+
+    def test_build_matrix_rows_generates_project_columns(self):
+        rows = build_matrix_rows(
+            [self.record],
+            self.split_engine,
+            self.cost_codes,
+            view_mode=ViewMode.CONTRACT,
+            project_names=["Project A"],
+            contracts_by_row={
+                "1-L2-0": {
+                    "contract_id": "ct-1",
+                    "name": "Prime Contract",
+                    "kind": "主合同",
+                    "amount": 500.0,
+                    "planned_amount": 600.0,
+                    "paid": 300.0,
+                }
+            },
+        )
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.cells["contract_name"], "Prime Contract")
+        self.assertEqual(row.cells[matrix_project_column_key(0, "flow_amount")], "300.00")
+        self.assertEqual(row.cells[matrix_project_column_key(0, "split_amount")], "300.00")
+        self.assertEqual(row.cells[matrix_project_column_key(0, "contract_amount")], "500.00")
+        self.assertEqual(row.cells[MATRIX_TOTAL_FLOW_KEY], "300.00")
+        self.assertEqual(row.cells[MATRIX_TOTAL_SPLIT_KEY], "300.00")
+
+
+if __name__ == "__main__":
+    unittest.main()

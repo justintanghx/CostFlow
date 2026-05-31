@@ -5,9 +5,9 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 
 ## Summary
 
-- Python files: 54
-- Classes: 131
-- Functions/methods: 1271
+- Python files: 59
+- Classes: 136
+- Functions/methods: 1295
 - Parse errors: 0
 
 ## Largest Classes
@@ -95,6 +95,7 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - `copy_selection` (3 definitions): `CostFlow.py:5796`, `CostFlow.py:13855`, `lark_pro\views\grid.py:954`
 - `clear` (3 definitions): `lark_pro\db.py:814`, `lark_pro\views\combo_filter.py:335`, `lark_pro\views\project_filter.py:337`
 - `set_view_mode` (3 definitions): `lark_pro\views\grid.py:363`, `lark_pro\views\grid.py:783`, `lark_pro\views\toolbar.py:255`
+- `setUp` (3 definitions): `test_contract_engine.py:11`, `test_db.py:9`, `test_presenter.py:19`
 
 ## Static No-Caller Candidates
 
@@ -259,16 +260,10 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - `_selftest` in `lark_pro\amount_classifier.py:370`
 - `CostCodeEntry.combined` in `lark_pro\cost_code.py:63`
 - `paid_amount` in `lark_pro\cost_rollup.py:83`
-- `CellStateDAO.is_user_modified` in `lark_pro\db.py:461`
-- `SplitRowDAO.replace_for_record` in `lark_pro\db.py:555`
-- `SplitRowDAO.upsert_one` in `lark_pro\db.py:577`
-- `SplitRowDAO.delete` in `lark_pro\db.py:596`
-- `SplitRowDAO.for_record` in `lark_pro\db.py:599`
 - `DownloadsIndexDAO.mark_downloaded` in `lark_pro\db.py:613`
 - `DownloadsIndexDAO.is_downloaded` in `lark_pro\db.py:622`
 - `DownloadsIndexDAO.clear_record` in `lark_pro\db.py:629`
 - `has_legacy_comma_separator` in `lark_pro\filter_terms.py:48`
-- `record_search_blob` in `lark_pro\loader.py:226`
 - `Project.display` in `lark_pro\project_map.py:81`
 - `ProjectMatch.is_matched` in `lark_pro\project_map.py:95`
 - `ProjectResolution.key` in `lark_pro\project_map.py:110`
@@ -359,6 +354,11 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - `unhide_all` in `lark_pro\workers\xlwings_helpers.py:23`
 - `full_rebuild` in `lark_pro\workers\xlwings_helpers.py:52`
 - `safe_save` in `lark_pro\workers\xlwings_helpers.py:67`
+- `ContractEngineTest.setUp` in `test_contract_engine.py:11`
+- `ContractEngineTest.cleanup_db` in `test_contract_engine.py:19`
+- `DatabaseLightTest.setUp` in `test_db.py:9`
+- `DatabaseLightTest.cleanup_db` in `test_db.py:15`
+- `PresenterSmokeTest.setUp` in `test_presenter.py:19`
 
 ## File Inventory
 
@@ -1078,36 +1078,36 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 
 - [class] `ContractMeta` lines 37-53; callers~2; calls: (none)
 - [class] `ContractAggregate` lines 57-79; callers~2; calls: field
-- [class] `ContractEngine` lines 82-339; callers~2; calls: ContractAggregate, ContractMeta, ValueError, append, bool, conn.execute, float, getattr, join, out.append, out.sort, round
+- [class] `ContractEngine` lines 82-339; callers~4; calls: ContractAggregate, ContractMeta, ValueError, append, bool, conn.execute, float, getattr, join, out.append, out.sort, round
   - [function] `ContractEngine.__init__` lines 89-94; callers~99; calls: (none)
   - [function] `ContractEngine.reload` lines 97-143; callers~15; calls: ContractMeta, append, bool, float, self.contract_for_row.clear, self.db.fetchall, self.meta_by_id.clear, self.rows_by_contract.clear, self.rows_by_contract.setdefault, self.splits_by_contract.clear, self.splits_by_contract.setdefault
-  - [function] `ContractEngine.assign` lines 145-171; callers~2; calls: conn.execute, self._find_or_create, self.db.transaction, self.reload
-  - [function] `ContractEngine.unassign` lines 173-177; callers~2; calls: conn.execute, self.db.transaction, self.reload
+  - [function] `ContractEngine.assign` lines 145-171; callers~6; calls: conn.execute, self._find_or_create, self.db.transaction, self.reload
+  - [function] `ContractEngine.unassign` lines 173-177; callers~4; calls: conn.execute, self.db.transaction, self.reload
   - [function] `ContractEngine.set_kind` lines 179-186; callers~2; calls: ValueError, self.db.execute, self.reload, time.time
   - [function] `ContractEngine.set_standalone` lines 188-193; callers~2; calls: self.db.execute, self.reload, time.time
-  - [function] `ContractEngine.set_amount_override` lines 195-200; callers~2; calls: self.db.execute, self.reload, time.time
-  - [function] `ContractEngine.set_planned_amount` lines 202-208; callers~2; calls: self.db.execute, self.reload, time.time
-  - [function] `ContractEngine.set_planned_no` lines 210-215; callers~2; calls: self.db.execute, self.reload, str, strip, time.time
-  - [function] `ContractEngine.set_planned_name` lines 217-222; callers~2; calls: self.db.execute, self.reload, str, strip, time.time
-  - [function] `ContractEngine.set_split` lines 224-239; callers~4; calls: self.db.execute, self.reload, str, strip, time.time
+  - [function] `ContractEngine.set_amount_override` lines 195-200; callers~4; calls: self.db.execute, self.reload, time.time
+  - [function] `ContractEngine.set_planned_amount` lines 202-208; callers~4; calls: self.db.execute, self.reload, time.time
+  - [function] `ContractEngine.set_planned_no` lines 210-215; callers~4; calls: self.db.execute, self.reload, str, strip, time.time
+  - [function] `ContractEngine.set_planned_name` lines 217-222; callers~4; calls: self.db.execute, self.reload, str, strip, time.time
+  - [function] `ContractEngine.set_split` lines 224-239; callers~6; calls: self.db.execute, self.reload, str, strip, time.time
   - [function] `ContractEngine.delete_split` lines 241-246; callers~2; calls: self.db.execute, self.reload, str, strip
-  - [function] `ContractEngine.aggregate` lines 249-304; callers~5; calls: ContractAggregate, float, getattr, join, out.append, out.sort, round, self.meta_by_id.items, self.rows_by_contract.get, self.splits_by_contract.get, sum
+  - [function] `ContractEngine.aggregate` lines 249-304; callers~8; calls: ContractAggregate, float, getattr, join, out.append, out.sort, round, self.meta_by_id.items, self.rows_by_contract.get, self.splits_by_contract.get, sum
   - [function] `ContractEngine._find_or_create` lines 307-333; callers~2; calls: self.db.execute, self.db.fetchone, time.time, uuid.uuid4
-  - [function] `ContractEngine.contract_for` lines 335-339; callers~3; calls: self.contract_for_row.get, self.meta_by_id.get
+  - [function] `ContractEngine.contract_for` lines 335-339; callers~5; calls: self.contract_for_row.get, self.meta_by_id.get
 
 ### `lark_pro\cost_code.py`
 
 - Imports: `__future__`, `dataclasses`, `os`, `pandas`, `re`, `typing`
 - Classes: 2; functions/methods: 12
 
-- [class] `CostCodeEntry` lines 53-70; callers~5; calls: LEVEL_BG.get, LEVEL_COLOR.get, strip
+- [class] `CostCodeEntry` lines 53-70; callers~7; calls: LEVEL_BG.get, LEVEL_COLOR.get, strip
   - [function] `CostCodeEntry.combined` lines 63-64; callers~0; calls: strip
   - [function] `CostCodeEntry.color` lines 66-67; callers~2; calls: LEVEL_COLOR.get
   - [function] `CostCodeEntry.background` lines 69-70; callers~2; calls: LEVEL_BG.get
 - [function] `classify_level` lines 73-86; callers~3; calls: int, m.groups, re.match, strip
-- [class] `CostCodeIndex` lines 89-129; callers~5; calls: code_or_combined.strip, entry.background, entry.color, m.group, re.match, self.get
+- [class] `CostCodeIndex` lines 89-129; callers~7; calls: code_or_combined.strip, entry.background, entry.color, m.group, re.match, self.get
   - [function] `CostCodeIndex.__init__` lines 90-97; callers~99; calls: (none)
-  - [function] `CostCodeIndex.get` lines 100-112; callers~559; calls: code_or_combined.strip, m.group, re.match
+  - [function] `CostCodeIndex.get` lines 100-112; callers~561; calls: code_or_combined.strip, m.group, re.match
   - [function] `CostCodeIndex.explain` lines 114-119; callers~4; calls: self.get
   - [function] `CostCodeIndex.dropdown_options` lines 121-122; callers~4; calls: (none)
   - [function] `CostCodeIndex.level_palette` lines 124-129; callers~2; calls: entry.background, entry.color, self.get
@@ -1149,15 +1149,15 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Imports: `__future__`, `contextlib`, `dataclasses`, `datetime`, `json`, `os`, `sqlite3`, `threading`, `time`, `typing`
 - Classes: 11; functions/methods: 57
 
-- [class] `Database` lines 43-396; callers~1; calls: cur.executescript, fetchall, fetchone, int, list, self._apply_v1, self._apply_v10, self._apply_v2, self._apply_v3, self._apply_v4, self._apply_v5, self._apply_v6
+- [class] `Database` lines 43-396; callers~6; calls: cur.executescript, fetchall, fetchone, int, list, self._apply_v1, self._apply_v10, self._apply_v2, self._apply_v3, self._apply_v4, self._apply_v5, self._apply_v6
   - [function] `Database.__init__` lines 51-64; callers~99; calls: self._conn.execute, self._migrate, sqlite3.connect, threading.RLock
   - [function] `Database.transaction` lines 67-75; callers~11; calls: self._conn.execute
   - [function] `Database.execute` lines 77-79; callers~58; calls: self._conn.execute, tuple
   - [function] `Database.executemany` lines 81-83; callers~1; calls: self._conn.executemany, tuple
   - [function] `Database.fetchall` lines 85-86; callers~21; calls: fetchall, list, self.execute
-  - [function] `Database.fetchone` lines 88-89; callers~22; calls: fetchone, self.execute
+  - [function] `Database.fetchone` lines 88-89; callers~24; calls: fetchone, self.execute
   - [function] `Database.checkpoint` lines 91-94; callers~2; calls: self._conn.execute
-  - [function] `Database.close` lines 96-101; callers~30; calls: self._conn.close
+  - [function] `Database.close` lines 96-101; callers~38; calls: self._conn.close
   - [function] `Database._migrate` lines 104-135; callers~2; calls: fetchone, int, self._apply_v1, self._apply_v10, self._apply_v2, self._apply_v3, self._apply_v4, self._apply_v5, self._apply_v6, self._apply_v7, self._apply_v8, self._apply_v9
   - [function] `Database._apply_v1` lines 137-238; callers~2; calls: cur.executescript
   - [function] `Database._apply_v2` lines 240-256; callers~2; calls: self._conn.executescript
@@ -1170,23 +1170,23 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `Database._apply_v9` lines 369-381; callers~2; calls: self._conn.execute
   - [function] `Database._apply_v10` lines 383-396; callers~2; calls: self._conn.execute
 - [class] `CellOverride` lines 404-410; callers~2; calls: (none)
-- [class] `CellStateDAO` lines 413-466; callers~5; calls: CellOverride, bool, self.db.execute, self.db.fetchall, self.db.fetchone, time.time
+- [class] `CellStateDAO` lines 413-466; callers~7; calls: CellOverride, bool, self.db.execute, self.db.fetchall, self.db.fetchone, time.time
   - [function] `CellStateDAO.__init__` lines 416-417; callers~99; calls: (none)
-  - [function] `CellStateDAO.upsert` lines 419-446; callers~4; calls: self.db.execute, self.db.fetchone, time.time
-  - [function] `CellStateDAO.all_overrides` lines 448-459; callers~4; calls: CellOverride, bool, self.db.fetchall
-  - [function] `CellStateDAO.is_user_modified` lines 461-466; callers~0; calls: bool, self.db.fetchone
+  - [function] `CellStateDAO.upsert` lines 419-446; callers~6; calls: self.db.execute, self.db.fetchone, time.time
+  - [function] `CellStateDAO.all_overrides` lines 448-459; callers~6; calls: CellOverride, bool, self.db.fetchall
+  - [function] `CellStateDAO.is_user_modified` lines 461-466; callers~2; calls: bool, self.db.fetchone
 - [class] `AdjustmentLogDAO` lines 469-548; callers~3; calls: append, bj.strftime, by_row.items, by_row.setdefault, datetime.utcfromtimestamp, effective.items, effective.pop, int, join, self._format_row, self._norm, self.db.execute
   - [function] `AdjustmentLogDAO.__init__` lines 472-473; callers~99; calls: (none)
   - [function] `AdjustmentLogDAO.append` lines 475-518; callers~277; calls: bj.strftime, datetime.utcfromtimestamp, int, self.db.execute, self.db.fetchone, str, time.time, timedelta
   - [function] `AdjustmentLogDAO.effective_by_row` lines 520-532; callers~2; calls: append, by_row.items, by_row.setdefault, effective.items, effective.pop, join, self._format_row, self._norm, self.db.fetchall, str
   - [function] `AdjustmentLogDAO._norm` lines 535-536; callers~2; calls: str, strip
   - [function] `AdjustmentLogDAO._format_row` lines 539-548; callers~2; calls: (none)
-- [class] `SplitRowDAO` lines 551-606; callers~2; calls: conn.execute, json.dumps, r.get, row.get, self.db.execute, self.db.fetchall, self.db.transaction, time.time
+- [class] `SplitRowDAO` lines 551-606; callers~4; calls: conn.execute, json.dumps, r.get, row.get, self.db.execute, self.db.fetchall, self.db.transaction, time.time
   - [function] `SplitRowDAO.__init__` lines 552-553; callers~99; calls: (none)
-  - [function] `SplitRowDAO.replace_for_record` lines 555-575; callers~0; calls: conn.execute, json.dumps, r.get, self.db.transaction, time.time
-  - [function] `SplitRowDAO.upsert_one` lines 577-594; callers~0; calls: json.dumps, row.get, self.db.execute, time.time
-  - [function] `SplitRowDAO.delete` lines 596-597; callers~0; calls: self.db.execute
-  - [function] `SplitRowDAO.for_record` lines 599-603; callers~0; calls: self.db.fetchall
+  - [function] `SplitRowDAO.replace_for_record` lines 555-575; callers~2; calls: conn.execute, json.dumps, r.get, self.db.transaction, time.time
+  - [function] `SplitRowDAO.upsert_one` lines 577-594; callers~2; calls: json.dumps, row.get, self.db.execute, time.time
+  - [function] `SplitRowDAO.delete` lines 596-597; callers~2; calls: self.db.execute
+  - [function] `SplitRowDAO.for_record` lines 599-603; callers~2; calls: self.db.fetchall
   - [function] `SplitRowDAO.all_rows` lines 605-606; callers~2; calls: self.db.fetchall
 - [class] `DownloadsIndexDAO` lines 609-630; callers~0; calls: self.db.execute, self.db.fetchone, time.time
   - [function] `DownloadsIndexDAO.__init__` lines 610-611; callers~99; calls: (none)
@@ -1195,16 +1195,16 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `DownloadsIndexDAO.clear_record` lines 629-630; callers~0; calls: self.db.execute
 - [class] `TranslationCacheDAO` lines 633-651; callers~2; calls: self.db.execute, self.db.fetchone, time.time
   - [function] `TranslationCacheDAO.__init__` lines 634-635; callers~99; calls: (none)
-  - [function] `TranslationCacheDAO.get` lines 637-642; callers~559; calls: self.db.fetchone
+  - [function] `TranslationCacheDAO.get` lines 637-642; callers~561; calls: self.db.fetchone
   - [function] `TranslationCacheDAO.put` lines 644-651; callers~2; calls: self.db.execute, time.time
-- [class] `SettingsDAO` lines 654-666; callers~16; calls: self.db.execute, self.db.fetchone
+- [class] `SettingsDAO` lines 654-666; callers~18; calls: self.db.execute, self.db.fetchone
   - [function] `SettingsDAO.__init__` lines 655-656; callers~99; calls: (none)
-  - [function] `SettingsDAO.get` lines 658-660; callers~559; calls: self.db.fetchone
-  - [function] `SettingsDAO.set` lines 662-666; callers~165; calls: self.db.execute
+  - [function] `SettingsDAO.get` lines 658-660; callers~561; calls: self.db.fetchone
+  - [function] `SettingsDAO.set` lines 662-666; callers~167; calls: self.db.execute
 - [class] `DataSourceMetaDAO` lines 669-716; callers~4; calls: float, self.db.execute, self.db.fetchall, self.db.fetchone, time.time
   - [function] `DataSourceMetaDAO.__init__` lines 670-671; callers~99; calls: (none)
-  - [function] `DataSourceMetaDAO.set` lines 673-689; callers~165; calls: self.db.execute, time.time
-  - [function] `DataSourceMetaDAO.get` lines 691-704; callers~559; calls: float, self.db.fetchone
+  - [function] `DataSourceMetaDAO.set` lines 673-689; callers~167; calls: self.db.execute, time.time
+  - [function] `DataSourceMetaDAO.get` lines 691-704; callers~561; calls: float, self.db.fetchone
   - [function] `DataSourceMetaDAO.all` lines 706-716; callers~13; calls: float, self.db.fetchall
 - [class] `ExternalCostSnapshotDAO` lines 719-774; callers~3; calls: conn.execute, float, json.dumps, row.get, self.db.fetchall, self.db.transaction, str, time.time
   - [function] `ExternalCostSnapshotDAO.__init__` lines 722-723; callers~99; calls: (none)
@@ -1212,10 +1212,10 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `ExternalCostSnapshotDAO.all_latest` lines 752-774; callers~2; calls: self.db.fetchall, str
 - [class] `SplitCacheMetaDAO` lines 777-817; callers~2; calls: float, int, self.db.execute, self.db.fetchone, time.time
   - [function] `SplitCacheMetaDAO.__init__` lines 780-781; callers~99; calls: (none)
-  - [function] `SplitCacheMetaDAO.get` lines 783-796; callers~559; calls: float, int, self.db.fetchone
-  - [function] `SplitCacheMetaDAO.set` lines 798-812; callers~165; calls: self.db.execute, time.time
+  - [function] `SplitCacheMetaDAO.get` lines 783-796; callers~561; calls: float, int, self.db.fetchone
+  - [function] `SplitCacheMetaDAO.set` lines 798-812; callers~167; calls: self.db.execute, time.time
   - [function] `SplitCacheMetaDAO.clear` lines 814-817; callers~62; calls: self.db.execute
-- [function] `open_db` lines 827-838; callers~2; calls: Database, _db_instance.close, os.makedirs, os.path.dirname, os.path.isdir
+- [function] `open_db` lines 827-838; callers~4; calls: Database, _db_instance.close, os.makedirs, os.path.dirname, os.path.isdir
 - [function] `default_db_path` lines 841-842; callers~2; calls: os.path.join
 
 ### `lark_pro\filter_terms.py`
@@ -1234,12 +1234,12 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Imports: `.db`, `.schema`, `__future__`, `dataclasses`, `datetime`, `pandas`, `re`, `typing`
 - Classes: 1; functions/methods: 5
 
-- [function] `_clean` lines 35-67; callers~1; calls: f.is_integer, float, int, isinstance, pd.isna, str, strip, text.endswith, text.lower, value.is_integer
-- [function] `_parse_payment_date` lines 70-77; callers~1; calls: date, datetime.strptime, len, re.sub
+- [function] `_clean` lines 35-67; callers~3; calls: f.is_integer, float, int, isinstance, pd.isna, str, strip, text.endswith, text.lower, value.is_integer
+- [function] `_parse_payment_date` lines 70-77; callers~3; calls: date, datetime.strptime, len, re.sub
 - [class] `LoadResult` lines 81-84; callers~1; calls: (none)
-- [function] `_is_empty_request_no` lines 91-109; callers~1; calls: float, lower, str, strip
+- [function] `_is_empty_request_no` lines 91-109; callers~3; calls: float, lower, str, strip
 - [function] `load_total_sheet` lines 112-223; callers~2; calls: CellStateDAO, LoadResult, Record, _clean, _is_empty_request_no, _parse_payment_date, all_overrides, any, build_record_key, df.itertuples, dict, effective.get
-- [function] `record_search_blob` lines 226-237; callers~0; calls: join, lower, rec.get
+- [function] `record_search_blob` lines 226-237; callers~2; calls: join, lower, rec.get
 
 ### `lark_pro\project_map.py`
 
@@ -1265,7 +1265,7 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - [function] `expanded_address_cores` lines 199-227; callers~4; calls: core.split, enumerate, join, len, next, normalize_address_core, out.append, re.fullmatch, strip
 - [function] `address_prefix_core` lines 230-237; callers~5; calls: _address_tokens, join, len, re.fullmatch, strip
 - [function] `_doors_compatible` lines 240-244; callers~2; calls: _door_number
-- [class] `ProjectIndex` lines 247-464; callers~5; calls: ID_CHILD_PATTERN.match, ProjectMatch, SequenceMatcher, _door_number, _doors_compatible, _rf_process.extractOne, address_prefix_core, append, base_groups.items, base_groups.setdefault, casefold, doors.add
+- [class] `ProjectIndex` lines 247-464; callers~7; calls: ID_CHILD_PATTERN.match, ProjectMatch, SequenceMatcher, _door_number, _doors_compatible, _rf_process.extractOne, address_prefix_core, append, base_groups.items, base_groups.setdefault, casefold, doors.add
   - [function] `ProjectIndex.__init__` lines 250-301; callers~99; calls: ID_CHILD_PATTERN.match, _door_number, address_prefix_core, append, base_groups.items, base_groups.setdefault, doors.add, expanded_address_cores, list, lower, m.group, next
   - [function] `ProjectIndex.resolve_one` lines 304-359; callers~10; calls: ProjectMatch, len, p.name.lower, re.fullmatch, self._fuzzy_lookup, self._normalized_core_hits, self._prefix_core_hits, self._wrap, self.by_door.get, strip, token.lower, token.upper
   - [function] `ProjectIndex._normalized_core_hits` lines 361-383; callers~2; calls: _doors_compatible, hits.append, len, normalize_address_core, project.project_id.upper, seen.add, self._fuzzy_lookup, set
@@ -1302,16 +1302,16 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Classes: 1; functions/methods: 11
 
 - [function] `_record_key_part` lines 71-72; callers~1; calls: casefold, re.sub, str, strip
-- [function] `build_record_key` lines 75-103; callers~1; calls: _record_key_part, encode, hashlib.sha1, hexdigest, join, raw.get, url.encode
-- [class] `Record` lines 132-189; callers~2; calls: bool, d.startswith, field, ft.casefold, low.startswith, self.effective.get, self.get, self.raw.get, strip
-  - [function] `Record.get` lines 150-151; callers~558; calls: self.effective.get
+- [function] `build_record_key` lines 75-103; callers~5; calls: _record_key_part, encode, hashlib.sha1, hexdigest, join, raw.get, url.encode
+- [class] `Record` lines 132-189; callers~8; calls: bool, d.startswith, field, ft.casefold, low.startswith, self.effective.get, self.get, self.raw.get, strip
+  - [function] `Record.get` lines 150-151; callers~560; calls: self.effective.get
   - [function] `Record.raw_get` lines 153-154; callers~2; calls: self.raw.get
   - [function] `Record.display_flow_type` lines 157-168; callers~0; calls: ft.casefold, low.startswith, self.get, strip
   - [function] `Record.flow_type_group` lines 171-176; callers~0; calls: d.startswith
   - [function] `Record.status_text` lines 179-181; callers~0; calls: self.get, strip
   - [function] `Record.link` lines 184-185; callers~0; calls: self.get
   - [function] `Record.has_url` lines 188-189; callers~0; calls: bool
-- [function] `validate_header` lines 192-207; callers~1; calls: actual.casefold, enumerate, expected.casefold, len, replace, strip, warnings.append
+- [function] `validate_header` lines 192-207; callers~4; calls: actual.casefold, enumerate, expected.casefold, len, replace, strip, warnings.append
 - [function] `split_multi_token` lines 210-215; callers~11; calls: split, str, tok.strip
 
 ### `lark_pro\services\ai.py`
@@ -1552,12 +1552,12 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Imports: `.`, `.cost_code`, `.project_map`, `.schema`, `__future__`, `dataclasses`, `json`, `time`, `typing`
 - Classes: 4; functions/methods: 22
 
-- [class] `SplitRow` lines 56-90; callers~4; calls: field
+- [class] `SplitRow` lines 56-90; callers~9; calls: field
   - [function] `SplitRow.background` lines 73-80; callers~2; calls: (none)
   - [function] `SplitRow.level_label` lines 83-90; callers~0; calls: (none)
 - [class] `Propagation` lines 94-104; callers~4; calls: (none)
 - [class] `Issue` lines 108-110; callers~2; calls: (none)
-- [class] `SplitEngine` lines 117-646; callers~3; calls: Issue, Propagation, SplitRow, ac._to_float, ac.classify_and_split, any, append, bool, children.append, dict.fromkeys, enumerate, float
+- [class] `SplitEngine` lines 117-646; callers~5; calls: Issue, Propagation, SplitRow, ac._to_float, ac.classify_and_split, any, append, bool, children.append, dict.fromkeys, enumerate, float
   - [function] `SplitEngine.__init__` lines 125-135; callers~99; calls: (none)
   - [function] `SplitEngine.auto_split` lines 138-303; callers~13; calls: SplitRow, ac._to_float, ac.classify_and_split, children.append, dict.fromkeys, enumerate, getattr, join, len, list, record.get, row.warning_flags.append
   - [function] `SplitEngine.insert_child` lines 306-342; callers~2; calls: SplitRow, append, self._next_child_index, self._next_sort_order, self._recompute_aggregate, self._row_suffix_int, self.all_rows.get, self.rows_by_record.get, self.rows_by_record.setdefault
@@ -1699,7 +1699,7 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Classes: 6; functions/methods: 75
 
 - [function] `_resolve_group` lines 53-57; callers~6; calls: GROUP_BY_ID.get, _GROUP_OVERRIDES.get
-- [class] `GridRow` lines 65-80; callers~13; calls: field
+- [class] `GridRow` lines 65-80; callers~15; calls: field
 - [class] `GroupedHeader` lines 90-331; callers~2; calls: QBrush, QColor, QPen, QRect, QSize, QToolTip.showText, __init__, _bold_font, _resolve_group, base_rect.height, base_rect.y, bounding.height
   - [function] `GroupedHeader.__init__` lines 107-118; callers~98; calls: __init__, list, self.setDefaultAlignment, self.setMinimumSectionSize, self.setMouseTracking, self.setSectionsClickable, self.setStretchLastSection, set, super
   - [function] `GroupedHeader.set_columns` lines 120-123; callers~10; calls: list, self.updateGeometries, self.viewport, update
@@ -1787,13 +1787,13 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 
 - [class] `ViewMode` lines 26-33; callers~0; calls: (none)
 - [class] `GridGroup` lines 63-70; callers~1; calls: field
-- [class] `GridColumn` lines 74-89; callers~2; calls: field
+- [class] `GridColumn` lines 74-89; callers~4; calls: field
   - [function] `GridColumn.visible_in` lines 88-89; callers~3; calls: (none)
 - [function] `visible_columns` lines 399-401; callers~8; calls: c.visible_in, set
 - [function] `visible_groups` lines 404-407; callers~0; calls: visible_columns
 - [function] `column_span_for_group` lines 410-421; callers~0; calls: enumerate
 - [function] `is_matrix_supported` lines 526-527; callers~6; calls: (none)
-- [function] `matrix_project_column_key` lines 530-531; callers~5; calls: (none)
+- [function] `matrix_project_column_key` lines 530-531; callers~7; calls: (none)
 - [function] `matrix_project_group_id` lines 534-535; callers~1; calls: (none)
 - [function] `_clone_for_matrix` lines 538-554; callers~1; calls: GridColumn
 - [function] `build_matrix_columns` lines 557-643; callers~2; calls: COLUMN_BY_KEY.get, GridColumn, GridGroup, MATRIX_ANCHOR_KEYS.get, MATRIX_DETAIL_KEYS.get, _clone_for_matrix, cols.append, enumerate, leaf_keys.extend, len, list, matrix_project_column_key
@@ -1815,8 +1815,8 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - Imports: `..`, `..cost_code`, `..cost_logic`, `..project_map`, `..schema`, `..split_engine`, `.grid`, `.grid_columns`, `__future__`, `collections`, `dataclasses`, `difflib`, `lark_pro.services.formula_engine`, `re`, `typing`
 - Classes: 0; functions/methods: 46
 
-- [function] `build_rows` lines 51-129; callers~6; calls: _build_contract_view, _build_cost_code_view, _build_cost_summary_view, _build_fee_category_view, _build_flow_cost_code_view, _build_metrics_view, _build_supplier_view, _populate, by_record.get, contracts_by_row.get, download_status.get, flat.append
-- [function] `build_footer_row` lines 132-221; callers~4; calls: GridRow, _fmt_amount, _to_float, footer.cell_bold.add, footer.cell_bold.update, footer.cells.get, getattr, key.startswith, m.group, parent_row_ids.add, re.match, row.cells.get
+- [function] `build_rows` lines 51-129; callers~8; calls: _build_contract_view, _build_cost_code_view, _build_cost_summary_view, _build_fee_category_view, _build_flow_cost_code_view, _build_metrics_view, _build_supplier_view, _populate, by_record.get, contracts_by_row.get, download_status.get, flat.append
+- [function] `build_footer_row` lines 132-221; callers~6; calls: GridRow, _fmt_amount, _to_float, footer.cell_bold.add, footer.cell_bold.update, footer.cells.get, getattr, key.startswith, m.group, parent_row_ids.add, re.match, row.cells.get
 - [function] `_populate` lines 228-362; callers~5; calls: GridRow, _compose_attachment, _compose_detail, _display_split_amount, _fmt_amount, _to_float, abs, adjustment_logs.get, contract.get, download.get, float, grow.cell_bold.add
 - [function] `_compose_detail` lines 365-381; callers~3; calls: join, parts.append, rec.get, strip
 - [function] `_compose_attachment` lines 384-399; callers~1; calls: casefold, float, int, rec.get, strip
@@ -1853,7 +1853,7 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
 - [function] `_build_fee_category_view` lines 1367-1495; callers~1; calls: GridRow, _contract_split_amounts_by_code, _fmt_amount, _snapshot_for_rollup, _to_float, _uncontracted_split_amounts_by_code, append, b.get, bool, budget.get, budgets.get, classify_fee_category
 - [function] `_build_metrics_view` lines 1498-1589; callers~1; calls: GridRow, LEVEL_BG.get, _fmt_amount, _group_flat_by_cost_code, _incurred_dynamic_for_code, _rollup_cost_code_keys, _snapshot_for_rollup, _to_float, b.get, budget.get, budgets.get, compute_area_metric
 - [function] `_project_match_keys` lines 1602-1616; callers~1; calls: cleaned.casefold, keys.add, rec.get, set, split_multi_token, strip
-- [function] `build_matrix_rows` lines 1619-1687; callers~2; calls: _build_contract_matrix, _build_cost_code_matrix, _build_metrics_matrix, _build_supplier_matrix, by_record.get, flat.append, set, split_engine.auto_split, str, strip
+- [function] `build_matrix_rows` lines 1619-1687; callers~4; calls: _build_contract_matrix, _build_cost_code_matrix, _build_metrics_matrix, _build_supplier_matrix, by_record.get, flat.append, set, split_engine.auto_split, str, strip
 - [function] `_matrix_assign_to_projects` lines 1690-1757; callers~4; calls: _canonical, _project_match_keys, append, buckets.setdefault, casefold, column_by_canonical.get, column_by_canonical.setdefault, getattr, members_by_label.items, name.casefold, project_resolver.resolve_token, res.project_id.upper
   - [function] `_matrix_assign_to_projects._canonical` lines 1725-1738; callers~1; calls: getattr, project_resolver.resolve_token, res.project_id.upper, res.project_name.casefold, strip, token.casefold
 - [function] `_matrix_cell_amount` lines 1760-1761; callers~4; calls: _fmt_amount
@@ -1983,6 +1983,18 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `AmountClassifierTest.test_average_split_when_no_parseable_details` lines 51-55; callers~0; calls: classify_and_split, self.assertEqual
   - [function] `AmountClassifierTest.test_explicit_project_amounts_are_summed_and_flag_mismatch` lines 57-67; callers~0; calls: classify_and_split, self.assertEqual
 
+### `test_contract_engine.py`
+
+- Imports: `lark_pro.contract_engine`, `lark_pro.db`, `lark_pro.split_engine`, `os`, `tempfile`, `unittest`
+- Classes: 1; functions/methods: 5
+
+- [class] `ContractEngineTest` lines 10-80; callers~0; calls: ContractEngine, Database, SplitRow, handle.close, os.remove, self.addCleanup, self.assertEqual, self.assertFalse, self.assertIsNone, self.assertIsNotNone, self.assertTrue, self.db.close
+  - [function] `ContractEngineTest.setUp` lines 11-17; callers~0; calls: ContractEngine, Database, handle.close, self.addCleanup, tempfile.NamedTemporaryFile
+  - [function] `ContractEngineTest.cleanup_db` lines 19-25; callers~0; calls: os.remove, self.db.close
+  - [function] `ContractEngineTest.test_assign_unassign_and_contract_for` lines 27-38; callers~0; calls: self.assertEqual, self.assertIsNone, self.assertIsNotNone, self.engine.assign, self.engine.contract_for, self.engine.unassign
+  - [function] `ContractEngineTest.test_aggregate_uses_override_planning_and_payment_totals` lines 40-64; callers~0; calls: SplitRow, self.assertEqual, self.assertFalse, self.engine.aggregate, self.engine.assign, self.engine.set_amount_override, self.engine.set_planned_amount, self.engine.set_planned_name, self.engine.set_planned_no, self.engine.set_split
+  - [function] `ContractEngineTest.test_standalone_change_excludes_primary_change_amount_and_sorts_last` lines 66-80; callers~0; calls: SplitRow, self.assertEqual, self.assertTrue, self.engine.aggregate, self.engine.assign
+
 ### `test_cost_code.py`
 
 - Imports: `lark_pro.cost_code`, `unittest`
@@ -2013,6 +2025,18 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `DataSourcesTest.test_validate_external_cost_rows_reports_invariants` lines 47-59; callers~0; calls: any, detect_external_cost_columns, self.assertEqual, self.assertTrue, validate_external_cost_rows
   - [function] `DataSourcesTest.test_parse_feishu_link_recognizes_supported_link_shapes` lines 61-70; callers~0; calls: parse_feishu_link, self.assertEqual, self.assertRaises
 
+### `test_db.py`
+
+- Imports: `lark_pro.db`, `os`, `tempfile`, `unittest`
+- Classes: 1; functions/methods: 5
+
+- [class] `DatabaseLightTest` lines 8-77; callers~0; calls: CellStateDAO, Database, SettingsDAO, SplitRowDAO, dao.all_overrides, dao.delete, dao.for_record, dao.is_user_modified, dao.replace_for_record, dao.upsert, dao.upsert_one, db.close
+  - [function] `DatabaseLightTest.setUp` lines 9-13; callers~0; calls: handle.close, self.addCleanup, tempfile.NamedTemporaryFile
+  - [function] `DatabaseLightTest.cleanup_db` lines 15-25; callers~0; calls: db.close, getattr, os.remove
+  - [function] `DatabaseLightTest.test_open_db_creates_current_schema_and_settings_roundtrip` lines 27-36; callers~0; calls: SettingsDAO, open_db, self.assertEqual, self.db.fetchone, settings.get, settings.set, str
+  - [function] `DatabaseLightTest.test_cell_state_user_override_is_not_downgraded_by_refresh` lines 38-48; callers~0; calls: CellStateDAO, Database, dao.all_overrides, dao.is_user_modified, dao.upsert, self.assertEqual, self.assertTrue
+  - [function] `DatabaseLightTest.test_split_row_dao_replace_upsert_delete_and_ordering` lines 50-77; callers~0; calls: Database, SplitRowDAO, dao.delete, dao.for_record, dao.replace_for_record, dao.upsert_one, self.assertEqual
+
 ### `test_filter_terms.py`
 
 - Imports: `lark_pro.filter_terms`, `unittest`
@@ -2037,6 +2061,28 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `FormulaEngineTest.test_evaluate_rejects_unknown_variable_and_unsupported_syntax` lines 19-23; callers~0; calls: FormulaContext, evaluate, self.assertRaises
   - [function] `FormulaEngineTest.test_safe_eval_returns_none_on_formula_error` lines 25-27; callers~0; calls: safe_eval, self.assertEqual, self.assertIsNone
 
+### `test_loader.py`
+
+- Imports: `datetime`, `lark_pro.loader`, `lark_pro.schema`, `pandas`, `unittest`
+- Classes: 1; functions/methods: 4
+
+- [class] `LoaderHelperTest` lines 10-53; callers~0; calls: Record, _clean, _is_empty_request_no, _parse_payment_date, date, float, record_search_blob, self.assertEqual, self.assertFalse, self.assertIn, self.assertIsNone, self.assertTrue
+  - [function] `LoaderHelperTest.test_clean_normalizes_empty_nan_and_integer_floats` lines 11-17; callers~0; calls: _clean, float, self.assertEqual
+  - [function] `LoaderHelperTest.test_parse_payment_date_extracts_first_yyyymmdd` lines 19-23; callers~0; calls: _parse_payment_date, date, self.assertEqual, self.assertIsNone
+  - [function] `LoaderHelperTest.test_is_empty_request_no_filters_legacy_noise` lines 25-29; callers~0; calls: _is_empty_request_no, self.assertFalse, self.assertTrue, self.subTest
+  - [function] `LoaderHelperTest.test_record_search_blob_contains_key_fields_lowercase` lines 31-53; callers~0; calls: Record, record_search_blob, self.assertIn
+
+### `test_presenter.py`
+
+- Imports: `lark_pro.cost_code`, `lark_pro.project_map`, `lark_pro.schema`, `lark_pro.split_engine`, `lark_pro.views.grid`, `lark_pro.views.grid_columns`, `lark_pro.views.presenter`, `unittest`
+- Classes: 1; functions/methods: 4
+
+- [class] `PresenterSmokeTest` lines 18-113; callers~0; calls: CostCodeEntry, CostCodeIndex, GridColumn, GridRow, ProjectIndex, Record, SplitEngine, SplitRow, build_footer_row, build_matrix_rows, build_rows, len
+  - [function] `PresenterSmokeTest.setUp` lines 19-56; callers~0; calls: CostCodeEntry, CostCodeIndex, ProjectIndex, Record, SplitEngine, SplitRow
+  - [function] `PresenterSmokeTest.test_build_rows_populates_flow_view_basic_cells` lines 58-67; callers~0; calls: build_rows, len, self.assertEqual
+  - [function] `PresenterSmokeTest.test_build_footer_row_does_not_double_count_flow_amount` lines 69-85; callers~0; calls: GridColumn, GridRow, build_footer_row, self.assertEqual, self.assertIsNotNone
+  - [function] `PresenterSmokeTest.test_build_matrix_rows_generates_project_columns` lines 87-113; callers~0; calls: build_matrix_rows, len, matrix_project_column_key, self.assertEqual
+
 ### `test_project_map.py`
 
 - Imports: `lark_pro.project_map`, `unittest`
@@ -2050,6 +2096,19 @@ It is a static baseline: dynamic Qt signals, string imports, and reflection may 
   - [function] `ProjectMapTest.test_resolve_normalized_address_match` lines 42-47; callers~0; calls: make_index, resolve_one, self.assertEqual, self.assertTrue
   - [function] `ProjectMapTest.test_resolve_ambiguous_door_number` lines 49-54; callers~0; calls: make_index, resolve_one, self.assertEqual, self.assertFalse
   - [function] `ProjectMapTest.test_project_resolver_alias_ignore_and_suggested_door` lines 56-64; callers~0; calls: ProjectResolver, make_index, resolver.resolve_token, self.assertEqual
+
+### `test_schema.py`
+
+- Imports: `lark_pro.schema`, `unittest`
+- Classes: 1; functions/methods: 6
+
+- [class] `SchemaTest` lines 6-58; callers~0; calls: Record, build_record_key, dict, key.startswith, len, self.assertEqual, self.assertIn, self.assertTrue, startswith, validate_header
+  - [function] `SchemaTest.test_build_record_key_prefers_request_no` lines 7-11; callers~0; calls: build_record_key, self.assertEqual
+  - [function] `SchemaTest.test_build_record_key_uses_url_hash_when_request_no_is_empty` lines 13-17; callers~0; calls: build_record_key, key.startswith, len, self.assertEqual, self.assertTrue
+  - [function] `SchemaTest.test_build_record_key_fingerprint_is_stable_for_same_business_fields` lines 19-33; callers~0; calls: build_record_key, dict, self.assertEqual, self.assertTrue, startswith
+  - [function] `SchemaTest.test_validate_header_accepts_canonical_headers` lines 35-36; callers~0; calls: self.assertEqual, validate_header
+  - [function] `SchemaTest.test_validate_header_reports_short_and_mismatched_headers` lines 38-46; callers~0; calls: len, self.assertEqual, self.assertIn, self.assertTrue, validate_header
+  - [function] `SchemaTest.test_record_flow_and_status_classification` lines 48-58; callers~0; calls: Record, self.assertEqual
 
 ### `test_split_engine.py`
 
