@@ -1,0 +1,418 @@
+"""Persistence, cache and local-save behavior for the CostFlow main window.
+
+Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
+intermediate step toward a fully composed controller). ``MainWindow`` mixes
+this in, so every ``self`` reference resolves through the normal MRO and runtime
+behavior is unchanged.
+
+Heavier service/DAO symbols (``CellStateDAO``, ``AdjustmentLogDAO``,
+``save_user_edits_to_workbook``, ``CloudClient`` ...) are imported lazily inside
+the methods; only the module-level symbols below are needed here.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+
+class PersistenceMixin:
+    """DB-dirty tracking, cache snapshots, local save and cloud sync glue."""
+
+    def _v2_mark_db_dirty(self, *, refresh_inputs: bool = True, contracts: bool = True) -> None:
+        self._v2_db_generation = int(getattr(self, "_v2_db_generation", 0)) + 1
+        if refresh_inputs:
+            self._v2_refresh_input_cache = {}
+        if contracts:
+            self._v2_contracts_by_row_cache = None
+        self._v2_cost_summary_cache = None
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is not None and hasattr(cache, "mark_dirty"):
+            try:
+                cache.mark_dirty()
+            except Exception as e:
+                print(f"mark auto-cache dirty warning: {e}")
+
+    def _v2_cached_refresh_input(self, key: str, loader):
+        cache = getattr(self, "_v2_refresh_input_cache", None)
+        if cache is None:
+            cache = {}
+            self._v2_refresh_input_cache = cache
+        gen = int(getattr(self, "_v2_db_generation", 0))
+        hit = cache.get(key)
+        if hit is not None and hit[0] == gen:
+            return hit[1]
+        start = time.perf_counter()
+        value = loader()
+        cache[key] = (gen, value)
+        self._v2_perf(f"refresh_input.{key}", start)
+        return value
+
+    def _v2_user_modified_cells(self):
+        return self._v2_cached_refresh_input(
+            "user_modified_cells", self._v2_user_modified_cells_uncached
+        )
+
+    def _v2_user_modified_cells_uncached(self):
+        if self._costflow_db is None:
+            return set()
+        try:
+            from costflow.db import CellStateDAO
+
+            return {
+                (record_id, column)
+                for (record_id, column), override in CellStateDAO(self._costflow_db)
+                .all_overrides()
+                .items()
+                if getattr(override, "is_user_modified", False)
+            }
+        except Exception as e:
+            print(f"user modified cell lookup warning: {e}")
+            return set()
+
+    def _v2_adjustment_logs(self):
+        return self._v2_cached_refresh_input("adjustment_logs", self._v2_adjustment_logs_uncached)
+
+    def _v2_adjustment_logs_uncached(self):
+        if self._costflow_db is None:
+            return {}
+        try:
+            from costflow.db import AdjustmentLogDAO
+
+            return AdjustmentLogDAO(self._costflow_db).effective_by_row()
+        except Exception as e:
+            print(f"adjustment log lookup warning: {e}")
+            return {}
+
+    def _v2_current_user_name(self) -> str:
+        try:
+            return (
+                os.getlogin()
+                or os.environ.get("COMPUTERNAME")
+                or os.environ.get("USERNAME")
+                or "?????"
+            )
+        except Exception:
+            return os.environ.get("COMPUTERNAME") or os.environ.get("USERNAME") or "?????"
+
+    def _v2_log_adjustment(
+        self,
+        *,
+        record_id: int,
+        row_id: str,
+        column_key: str,
+        original_value,
+        old_value,
+        new_value,
+        action: str = "cell",
+    ) -> None:
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import AdjustmentLogDAO
+
+            AdjustmentLogDAO(self._costflow_db).append(
+                record_id=int(record_id),
+                row_id=row_id or str(record_id),
+                column_key=str(column_key or ""),
+                original_value="" if original_value is None else str(original_value),
+                old_value="" if old_value is None else str(old_value),
+                new_value="" if new_value is None else str(new_value),
+                user_name=self._v2_current_user_name(),
+                action=action,
+            )
+        except Exception as e:
+            print(f"adjustment log append warning: {e}")
+
+    def _v2_open_cache_folder(self) -> None:
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        path = cache.cache_dir_path()
+        if not path or not os.path.isdir(path):
+            QMessageBox.warning(self, "缓存管理", f"缓存目录不存在：{path}")
+            return
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"打开目录失败：{e}")
+
+    def _v2_snapshot_now(self) -> None:
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        try:
+            if hasattr(cache, "mark_dirty"):
+                cache.mark_dirty()
+            cache.snapshot_async()
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"启动快照失败：{e}")
+            return
+        QMessageBox.information(
+            self, "缓存管理", "已在后台开始生成快照，完成后会写入自动缓存目录。"
+        )
+
+    def _v2_export_latest_snapshot(self) -> None:
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        snaps = cache.list_snapshots()
+        if not snaps:
+            QMessageBox.information(
+                self, "缓存管理", "暂无可导出的快照，请先点击『立即生成快照』。"
+            )
+            return
+        latest = snaps[-1]
+        default_name = os.path.basename(latest.path)
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "导出快照为…", default_name, "Zip Archive (*.zip)"
+        )
+        if not dest:
+            return
+        try:
+            cache.export_snapshot(latest.path, dest)
+            QMessageBox.information(self, "缓存管理", f"已导出快照到：\n{dest}")
+        except Exception as e:
+            QMessageBox.warning(self, "缓存管理", f"导出失败：{e}")
+
+    def _v2_show_protected_cells_dialog(self) -> None:
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            QMessageBox.information(self, "缓存管理", "缓存服务尚未就绪。")
+            return
+        rows = cache.protected_cells_dump()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("被保护 / 冲突单元格")
+        dlg.resize(900, 520)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            f"以下 {len(rows)} 个单元格被标记为用户已修改，"
+            "刷新 Lark&Ramp 数据时不会被覆盖。"
+            "你可以选择行并点击下方按钮导出 CSV 留底。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:6px;")
+        layout.addWidget(hint)
+        table = QTableWidget(len(rows), 5, dlg)
+        table.setHorizontalHeaderLabels(["record_id", "column", "value", "source", "updated_at"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        for i, r in enumerate(rows):
+            for j, key in enumerate(("record_id", "column", "value", "source", "updated_at")):
+                item = QTableWidgetItem(str(r.get(key, "") or ""))
+                table.setItem(i, j, item)
+        table.resizeColumnsToContents()
+        layout.addWidget(table, 1)
+        btns = QHBoxLayout()
+        btn_export = QPushButton("导出为 CSV…", dlg)
+        btn_close = QPushButton("关闭", dlg)
+
+        def export_csv():
+            if not rows:
+                QMessageBox.information(dlg, "导出", "没有可导出的数据。")
+                return
+            dest, _ = QFileDialog.getSaveFileName(
+                dlg, "导出受保护单元格", "protected_cells.csv", "CSV (*.csv)"
+            )
+            if not dest:
+                return
+            try:
+                import csv as _csv
+
+                with open(dest, "w", encoding="utf-8-sig", newline="") as f:
+                    writer = _csv.writer(f)
+                    writer.writerow(["record_id", "column", "value", "source", "updated_at"])
+                    for r in rows:
+                        writer.writerow(
+                            [
+                                r.get("record_id", ""),
+                                r.get("column", ""),
+                                r.get("value", ""),
+                                r.get("source", ""),
+                                r.get("updated_at", ""),
+                            ]
+                        )
+                QMessageBox.information(dlg, "导出", f"已导出：\n{dest}")
+            except Exception as e:
+                QMessageBox.warning(dlg, "导出", f"导出失败：{e}")
+
+        btn_export.clicked.connect(export_csv)
+        btn_close.clicked.connect(dlg.accept)
+        btns.addStretch()
+        btns.addWidget(btn_export)
+        btns.addWidget(btn_close)
+        layout.addLayout(btns)
+        dlg.exec()
+
+    def _v2_save_local(self) -> None:
+        """Persist user-modified cells back to the active workbook.
+
+        Reads from ``cell_state`` (is_user_modified=1) and rewrites the
+        matching cells in ``Lark&Ramp_total``. The source path is the same
+        one the loader used (`self._costflow_excel_path`).
+
+        Phase 4.5 — runs ``split_engine.validate_for_save`` before writing
+        and refuses to save if any record has < 2 二级 / < 2 三级 rows.
+        """
+        excel_path = getattr(self, "_costflow_excel_path", "") or ""
+        if not excel_path:
+            QMessageBox.warning(
+                self,
+                "保存至本地",
+                "尚未加载任何 Lark&Ramp 文件，无法保存。",
+            )
+            return
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "保存至本地", "数据库未初始化。")
+            return
+        records = getattr(self, "_costflow_records", None) or []
+        if not records:
+            QMessageBox.warning(self, "保存至本地", "尚未加载任何记录。")
+            return
+
+        # Phase 4.5 — block saves while split-row counts are invalid.
+        engine = getattr(self, "_costflow_split_engine", None)
+        if engine is not None:
+            try:
+                issues = engine.validate_for_save()
+            except Exception as e:
+                print(f"validate_for_save warning: {e}")
+                issues = []
+            if issues:
+                preview = "\n".join(f"• {iss.message}" for iss in issues[:10])
+                more = f"\n... 共 {len(issues)} 条" if len(issues) > 10 else ""
+                QMessageBox.warning(
+                    self,
+                    "保存前需修复",
+                    "拆分行结构不完整，请修复后再保存：\n\n" + preview + more,
+                )
+                return
+
+        reply = QMessageBox.question(
+            self,
+            "保存至本地",
+            f"将把所有用户修改保存回:\n{excel_path}\n\n原文件会先备份。是否继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            from costflow.services.local_save import save_user_edits_to_workbook
+        except Exception as e:
+            QMessageBox.critical(self, "保存至本地", f"加载保存模块失败:\n{e}")
+            return
+
+        # Heavy openpyxl roundtrip can block the UI on big files. Wrap in a
+        # busy cursor so the user sees feedback.
+        from PyQt6.QtCore import Qt as _Qt
+        from PyQt6.QtGui import QGuiApplication
+
+        QGuiApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
+        try:
+            report = save_user_edits_to_workbook(
+                excel_path,
+                records,
+                self._costflow_db,
+            )
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+
+        if report.ok:
+            QMessageBox.information(self, "保存成功", report.summary())
+        else:
+            QMessageBox.warning(self, "保存提示", report.summary())
+
+    def _cloud_sync_action(self, *, direction: str) -> None:
+        """Handle ``sync.upload`` / ``sync.pull`` toolbar actions.
+
+        Lazily builds the ``CloudClient`` from ``costflow.services.cloud``;
+        prompts for login if not authenticated. The actual push / pull
+        implementation lives in CloudClient — this wrapper just translates
+        between PyQt widgets and the service layer.
+        """
+        client = None
+        try:
+            from costflow.services.cloud import CloudClient
+
+            if self._costflow_db is not None:
+                client = CloudClient(self._costflow_db)
+                client.restore_user_from_settings()
+        except Exception as e:
+            print(f"CloudClient init warning: {e}")
+
+        # Authenticate first if needed.
+        if client is None or not client.is_logged_in:
+            try:
+                from costflow.views.cloud_login_dialog import CloudLoginDialog
+
+                dlg = CloudLoginDialog(client=client, parent=self)
+                if dlg.exec() != QDialog.DialogCode.Accepted:
+                    return
+            except Exception as e:
+                QMessageBox.warning(self, "云端同步", f"无法打开登录对话框：\n{e}")
+                return
+            if client is None or not client.is_logged_in:
+                # Either supabase isn't installed (stub case) or the user
+                # cancelled. The dialog already showed the appropriate hint.
+                return
+
+        # Perform the sync. For now we just show the result counts — a
+        # dedicated conflict-resolution UI ships in a later batch.
+        try:
+            if direction == "upload":
+                pushed = client.push_local_changes()
+                QMessageBox.information(
+                    self,
+                    "上传完成",
+                    f"已推送 {pushed} 个修改到云端。" if pushed else "没有需要上传的修改。",
+                )
+            else:
+                applied, conflicts = client.pull_remote_changes()
+                msg = f"已同步 {applied} 个云端修改。"
+                if conflicts:
+                    msg += f"\n冲突 {len(conflicts)} 条，请在审阅面板处理。"
+                QMessageBox.information(self, "同步完成", msg)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            QMessageBox.warning(self, "云端同步", str(e))
+
+    def _v2_persist_split_records(self, record_ids) -> None:
+        """Persist edited split rows to the incremental split cache."""
+        cache = getattr(self, "_costflow_split_cache", None)
+        engine = getattr(self, "_costflow_split_engine", None)
+        if cache is None or engine is None:
+            return
+        excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
+        if not excel_path:
+            return
+        try:
+            cache.update_for_records(excel_path, engine, list(dict.fromkeys(record_ids or [])))
+        except Exception as e:
+            print(f"split cache update warning: {e}")

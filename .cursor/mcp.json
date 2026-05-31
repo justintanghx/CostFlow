@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "codegraph": {
-      "command": "C:\\CodeGraphTool\\node_modules\\.bin\\codegraph.cmd",
+      "command": "C:\\Users\\thuai\\AppData\\Local\\codegraph\\current\\bin\\codegraph.cmd",
       "args": ["serve", "--mcp"]
     }
   }

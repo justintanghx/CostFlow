@@ -9,12 +9,23 @@ venv/
 dist/
 build/
 
-# 浏览器缓存（绝对不能提交！）
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.codegraph/
+
+# Generated runtime data (NEVER commit) — see costflow/paths.py
+data/
+
+# User-supplied source files (NEVER commit; provided per machine)
+inputs/
+
+# Browser profiles / certs (absolutely never commit)
 chrome_profile/
 *.crx
 *.pem
 
-# Cursor临时文件
+# Cursor 临时文件
 .cursor/chat/
 .cursor/plans/
 .cursor/state.vscdb
@@ -24,27 +35,17 @@ chrome_profile/
 .DS_Store
 Thumbs.db
 
-# 日志文件
-*.log
-*.tmp
-*.bak
-
-# 临时文件和缓存
-state/
-*.zip
-*.db
-~
-*.tmp
-*.bak
-
-# SQLite数据库文件（绝对不能提交！）
+# SQLite databases
 *.db
 *.db-shm
 *.db-wal
 
-# Office临时文件
-~
-
-# 日志和缓存
+# 日志、缓存、临时文件
 *.log
 *.tmp
+*.bak
+*.zip
+~
+
+# Stale audit report (regenerate via scripts/audit_code.py)
+code_audit_report.txt

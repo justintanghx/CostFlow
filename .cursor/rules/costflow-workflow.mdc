@@ -1,0 +1,29 @@
+---
+description: CostFlow maintenance workflow — where code goes, plus mandatory test + doc + quality-gate loop after every change
+alwaysApply: true
+---
+
+# CostFlow workflow (enforced)
+
+Full contract: `AGENTS.md`. Reference doc: `docs/DEVELOPMENT.md`. Follow this on
+every code change.
+
+## Where does the code go? (do not re-create a monolith)
+
+- Launch/deps only -> `CostFlow.py` / `costflow/app/bootstrap.py` (NEVER put feature logic in `CostFlow.py`).
+- Pure logic (no Qt/I/O) -> `costflow/*.py` domain modules or `costflow/services/`.
+- Background/browser/network/Excel work -> `costflow/workers/` (QThread) or `costflow/integrations/` (lazy Playwright imports).
+- Reusable widget/dialog -> `costflow/views/`.
+- A MainWindow feature/orchestration -> the matching mixin in `costflow/app/controllers/` (filtering, editing, analysis, refresh, download, grid, workbook, persistence, project_resolution). New concern -> new mixin, mixed into `MainWindow`.
+- `costflow/app/main_window.py` = widget wiring only. Constants -> `costflow/constants.py`. Paths -> `costflow/paths.py` helpers (never hard-code `os.path.join(script_dir, ...)`).
+- Dependency direction is one-way: `costflow` must never import `CostFlow.py`.
+
+## After EVERY change (all required, in order)
+
+1. Add/update tests under `tests/` (headless + offline; use `conftest.py` mocks). New pure logic = unit test; new window behavior = extend `test_mainwindow_smoke.py`.
+2. `python scripts/gen_docs.py` to refresh the structure section, then update affected narrative sections of `docs/DEVELOPMENT.md`.
+3. `powershell -File scripts/check.ps1` — must print "All gating checks passed."
+4. If the gate fails: fix the root cause (never delete tests to pass), re-run until green.
+5. Report: what changed, where it lives and why, the gate result, and that the doc was updated.
+
+A change is done only when tests exist and pass, the doc is synced, and the gate is green.

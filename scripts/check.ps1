@@ -1,0 +1,40 @@
+# One-button local quality gate for CostFlow.
+#
+# Usage (from anywhere):  powershell -File scripts/check.ps1
+#
+# Gating steps (must all pass):
+#   1. byte-compile the package, tests, and entry point
+#   2. run the full test suite (pure-logic + headless GUI smoke tests)
+#   3. lint + format-check the freshly maintained code under tests/
+#   4. regenerate the auto-managed structure section of docs/DEVELOPMENT.md
+#
+# Advisory (non-gating):
+#   5. report the remaining repo-wide lint debt so it can be cleaned up
+#      module-by-module as the refactor progresses.
+
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
+
+Write-Host "==> [1/5] compileall" -ForegroundColor Cyan
+python -m compileall -q costflow tests CostFlow.py
+if ($LASTEXITCODE -ne 0) { Write-Host "compileall FAILED" -ForegroundColor Red; exit 1 }
+
+Write-Host "==> [2/5] pytest" -ForegroundColor Cyan
+python -m pytest -q
+if ($LASTEXITCODE -ne 0) { Write-Host "pytest FAILED" -ForegroundColor Red; exit 1 }
+
+Write-Host "==> [3/5] ruff (enforced on tests/)" -ForegroundColor Cyan
+python -m ruff check tests
+if ($LASTEXITCODE -ne 0) { Write-Host "ruff check FAILED" -ForegroundColor Red; exit 1 }
+python -m ruff format --check tests
+if ($LASTEXITCODE -ne 0) { Write-Host "ruff format check FAILED" -ForegroundColor Red; exit 1 }
+
+Write-Host "==> [4/5] regenerate docs/DEVELOPMENT.md structure" -ForegroundColor Cyan
+python scripts/gen_docs.py
+if ($LASTEXITCODE -ne 0) { Write-Host "gen_docs FAILED" -ForegroundColor Red; exit 1 }
+
+Write-Host "==> [5/5] ruff (advisory: repo-wide lint debt)" -ForegroundColor Cyan
+python -m ruff check . --statistics
+# Advisory only: legacy debt does not fail the gate yet.
+
+Write-Host "All gating checks passed." -ForegroundColor Green

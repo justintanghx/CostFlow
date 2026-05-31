@@ -1,0 +1,37 @@
+# Project tooling configuration for CostFlow.
+#
+# This file configures the test runner (pytest) and the linter/formatter
+# (ruff). It does not change how the app is run (`python CostFlow.py`).
+#
+# Lint adoption strategy: the legacy monolith `CostFlow.py` carries a large
+# backlog of style/modernization findings. We do NOT mass-reformat it. Instead
+# the automated gate (scripts/check.ps1) enforces lint strictly on freshly
+# written/clean code, and the rest is reported as debt that gets cleaned up as
+# each module is extracted into the `costflow` package during the refactor.
+
+[tool.pytest.ini_options]
+# Make the repo root importable so tests can `import CostFlow` and `import costflow`.
+pythonpath = ["."]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+# Note: headless Qt (QT_QPA_PLATFORM=offscreen) is set in tests/conftest.py
+# before any QApplication is created.
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["data", "inputs", ".codegraph"]
+
+[tool.ruff.lint]
+# A pragmatic, high-signal rule set:
+#   E/W  pycodestyle    F  pyflakes (unused imports, undefined names)
+#   I    import sorting B  flake8-bugbear   UP pyupgrade (modernization)
+select = ["E", "W", "F", "I", "B", "UP"]
+ignore = [
+    "E501",  # line length: legacy lines are long; not worth churning now
+    "B008",  # function call in default arg: common/safe PyQt idiom (QModelIndex())
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

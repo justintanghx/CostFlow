@@ -1,0 +1,435 @@
+"""Workbook loading and v2-state initialization for the main window.
+
+Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
+intermediate step toward a fully composed controller). ``MainWindow`` mixes
+``WorkbookMixin`` in, so every ``self`` reference resolves through the normal
+MRO and runtime behavior is unchanged.
+
+The v2 loader / split engine / cache live in ``costflow`` and are imported
+lazily inside the methods; ``ExcelLoadWorker``/``LarkProLoadWorker``/
+``SplitPrecomputeWorker`` come from ``costflow.workers``.
+"""
+
+from __future__ import annotations
+
+import os
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
+
+from costflow.paths import inputs_dir, workbook_path
+from costflow.workers import (
+    ExcelLoadWorker,
+    LarkProLoadWorker,
+    SplitPrecomputeWorker,
+)
+
+
+class WorkbookMixin:
+    """Default/selected workbook load, v2 pipeline wiring and split precompute."""
+
+    def ensure_costflow(self):
+        """Initialise the costflow package state on first use (item 10 + 14)."""
+        if self._costflow_db is not None:
+            return
+        try:
+            from costflow.db import default_db_path, open_db
+            from costflow.services.cache import AutoCacheService
+
+            db_path = default_db_path(self.script_dir())
+            self._costflow_db = open_db(db_path)
+            self._costflow_cache = AutoCacheService(
+                self.script_dir(), self._costflow_db, parent=self
+            )
+            # Offer crash-recovery prompt if last run was unclean.
+            snap = self._costflow_cache.offer_recovery()
+            if snap:
+                reply = QMessageBox.question(
+                    self,
+                    "上次启动异常",
+                    f"检测到上次运行未正常退出。\n\n是否查看自动缓存快照：\n{os.path.basename(snap.path)}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if reply == QMessageBox.StandardButton.Yes:
+                    os.startfile(os.path.dirname(snap.path))
+            self._costflow_cache.start()
+            # Phase 1.5 — persistent split-row cache service.
+            try:
+                from costflow.services.split_cache import SplitCacheService
+
+                self._costflow_split_cache = SplitCacheService(self._costflow_db)
+            except Exception as e:
+                print(f"SplitCacheService init warning: {e}")
+                self._costflow_split_cache = None
+            # Restore persisted view prefs (Batch B4).
+            try:
+                hidden_by_mode = self._costflow_cache.get_user_pref("hidden_columns_by_mode", None)
+                if isinstance(hidden_by_mode, dict):
+                    self._v2_hidden_keys_by_mode = {
+                        str(k): set(v or []) for k, v in hidden_by_mode.items()
+                    }
+                    self._v2_hidden_keys = set(
+                        self._v2_hidden_keys_by_mode.get("flow", self._v2_hidden_keys)
+                    )
+                else:
+                    hidden = self._costflow_cache.get_user_pref("hidden_columns", None)
+                    if isinstance(hidden, list):
+                        self._v2_hidden_keys = set(hidden)
+            except Exception as e:
+                print(f"restore hidden_columns failed: {e}")
+            try:
+                frozen_by_mode = self._costflow_cache.get_user_pref("frozen_columns_by_mode", None)
+                if isinstance(frozen_by_mode, dict):
+                    self._v2_frozen_count_by_mode = {
+                        str(k): max(0, int(v or 0)) for k, v in frozen_by_mode.items()
+                    }
+            except Exception as e:
+                print(f"restore frozen_columns_by_mode failed: {e}")
+            try:
+                collapsed_by_mode = self._costflow_cache.get_user_pref(
+                    "collapsed_groups_by_mode", None
+                )
+                if isinstance(collapsed_by_mode, dict):
+                    self._v2_collapsed_groups_by_mode = {
+                        str(k): set(v or []) for k, v in collapsed_by_mode.items()
+                    }
+            except Exception as e:
+                print(f"restore collapsed_groups_by_mode failed: {e}")
+            self._load_source_meta()
+        except Exception as e:
+            print(f"costflow init warning: {e}")
+        # Pre-load the cost-code index so the cost-code dropdown is populated
+        # before the first workbook even loads (cheap, file lives next to the
+        # script).
+        try:
+            from costflow.cost_code import load_cost_codes
+
+            if self._costflow_cost_codes is None:
+                self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
+        except Exception as e:
+            print(f"cost_code preload warning: {e}")
+
+    def load_default_excel(self, startup=False, allow_during_refresh=False):
+        default_path = workbook_path(self.script_dir())
+        if not os.path.exists(default_path):
+            if not startup:
+                QMessageBox.warning(
+                    self,
+                    "未找到文件",
+                    f"未找到：\n{default_path}\n\n请使用“选择 Excel 文件”手动导入。",
+                )
+            return
+        self.load_excel(default_path, silent=startup, allow_during_refresh=allow_during_refresh)
+
+    def select_excel_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择 Lark&Ramp 动态数据 Excel",
+            inputs_dir(self.script_dir()),
+            "Excel Files (*.xlsm *.xlsx)",
+        )
+        if path:
+            self.load_excel(path)
+
+    def load_excel(self, path, silent=False, allow_during_refresh=False):
+        if self.download_active and not self.confirm_cancel_for_refilter():
+            return
+        if self.refresh_active() and not allow_during_refresh:
+            QMessageBox.information(
+                self, "正在更新", "当前正在更新 Lark/Ramp 数据源，请等待完成后再导入 Excel。"
+            )
+            return
+        self.silent_excel_load = silent
+        self.set_loading_state(True, f"正在后台导入：{os.path.basename(path)} ...")
+        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
+            self.update_lark_refresh_stage("正在展示数据", 96)
+            self.update_ramp_refresh_stage("正在展示数据", 96)
+        self._v2_load_workbook(path)
+
+    def set_loading_state(self, loading, text=None):
+        busy = loading
+        self.btn_auto_excel.setEnabled(not busy)
+        self.btn_refresh_lark_data.setEnabled(not busy)
+        self.btn_select_excel.setEnabled(not busy)
+        self.btn_excel_help.setEnabled(not busy)
+        if loading and (
+            self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible()
+        ):
+            text = "正在展示数据"
+        if text:
+            self.lbl_excel_status.setText(text)
+            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+
+    def on_excel_loaded(self, path, records):
+        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
+            if self.lark_refresh_progress.isVisible():
+                self.update_lark_refresh_stage("正在展示数据", 98)
+            if self.ramp_refresh_progress.isVisible():
+                self.update_ramp_refresh_stage("正在展示数据", 98)
+        self.excel_path = path
+        self.all_records = records
+        self.failed_task_list = []
+        self.column_filters = {}
+        self.refresh_header_filter_styles()
+        self.refresh_door_filter_options()
+        self.apply_filters()
+        self.lbl_excel_status.setText(f"已分析 {len(records)} 条数据")
+        self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
+        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
+            self.lark_refresh_progress.setValue(100)
+            self.lark_refresh_progress.setFormat("100%")
+            self.ramp_refresh_progress.setValue(100)
+            self.ramp_refresh_progress.setFormat("100%")
+            QTimer.singleShot(1200, lambda: self.lark_refresh_progress.setVisible(False))
+            QTimer.singleShot(1200, lambda: self.ramp_refresh_progress.setVisible(False))
+            QTimer.singleShot(1200, lambda: self.speed_refresh_progress.setVisible(False))
+            QTimer.singleShot(1200, lambda: self.payment_refresh_progress.setVisible(False))
+        if not self.silent_excel_load:
+            QMessageBox.information(self, "导入完成", f"已导入 {len(records)} 行 Lark/Ramp 数据。")
+        self.silent_excel_load = False
+
+    def on_excel_failed(self, error):
+        self.lbl_excel_status.setText("导入失败")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        if not self.silent_excel_load:
+            QMessageBox.warning(
+                self,
+                "Excel 导入失败",
+                f"无法识别所选 Excel。\n\n{self.excel_requirements_text()}\n\n错误详情：{error}",
+            )
+        self.silent_excel_load = False
+
+    def _v2_load_workbook(self, path):
+        """Kick off the new costflow pipeline on a QThread (Batch A1)."""
+        self.ensure_costflow()
+        if self._costflow_load_worker is not None and self._costflow_load_worker.isRunning():
+            self._costflow_load_worker.wait(200)
+        worker = LarkProLoadWorker(path, self.script_dir(), self._costflow_db)
+        worker.loaded.connect(self._on_v2_loaded)
+        worker.failed.connect(self._on_v2_load_failed)
+        worker.finished.connect(lambda: self.set_loading_state(False))
+        self._costflow_load_worker = worker
+        worker.start()
+
+    def _on_v2_loaded(self, path, records, cost_codes, projects, vendors, warnings):
+        """Receiver for ``LarkProLoadWorker.loaded``.
+
+        Re-populates both the legacy ``self.all_records`` dict list and the
+        new ``self._costflow_records`` Record list, then refreshes both
+        widgets.
+        """
+        try:
+            self._costflow_records = list(records)
+            self._v2_cost_summary_cache = None
+            self._costflow_cost_codes = cost_codes
+            self._costflow_projects = projects
+            self._costflow_vendors = vendors
+            self._v2_summary_project_filter = None
+            self._v2_rebuild_summary_project_menu()
+            # Build split engine for the new grid (single source of truth for
+            # split rows; Batch C will deepen this).
+            try:
+                from costflow.split_engine import SplitEngine
+
+                self._costflow_split_engine = SplitEngine(projects, cost_codes)
+            except Exception as e:
+                print(f"split engine init warning: {e}")
+                self._costflow_split_engine = None
+            # 项目筛选改造：不再与 Project 工作表做勾稽关系，
+            # 候选项目名称完全来自 sw_project_addr 列实际单元格内容。
+            # Project 工作表改由 scope_bar 的「Project 工作表」按钮直接打开。
+            self._refresh_project_filter_candidates()
+            # 首次加载后按用户命名空间还原项目/组合/数据源/表头筛选，避免每次启动都要重选。
+            if not getattr(self, "_v2_active_filters_restored", False):
+                try:
+                    self._v2_restore_active_filters()
+                except Exception as e:
+                    print(f"restore active filters warning: {e}")
+                try:
+                    self._v2_restore_matrix_expanded()
+                except Exception as e:
+                    print(f"restore matrix expanded warning: {e}")
+                self._v2_active_filters_restored = True
+            # 组合筛选栏不再预填数据源默认值；数据源筛选仅由「数据源筛选栏」负责。
+            # Build legacy dict list from Record objects so downloads, the
+            # legacy QTableView, door filter, etc. keep working.
+            legacy_records = [self._record_to_legacy_dict(rec) for rec in records]
+            self.excel_path = path
+            # Mirror to a v2-namespaced attr so Phase 14.1 save-back can find
+            # the source workbook without depending on legacy state.
+            self._costflow_excel_path = path
+            self.all_records = legacy_records
+            self.failed_task_list = []
+            self.column_filters = {}
+            self.refresh_header_filter_styles()
+            self.refresh_door_filter_options()
+            # Populate primary filter state before split precompute decides
+            # whether the first v2 refresh should be deferred.
+            self._v2_in_apply = True
+            try:
+                self.apply_filters()
+            finally:
+                self._v2_in_apply = False
+
+            # Phase 1.5 — try the persistent split cache before falling back
+            # to a full background precompute. Returns True if a worker was
+            # spawned (caller defers grid refresh until it finishes).
+            if not self._maybe_start_split_precompute(path):
+                # Either the cache hydrated synchronously, or the engine
+                # is unavailable — either way we can refresh the grid now.
+                self._v2_apply_filters()
+
+            self.lbl_excel_status.setText(f"已分析 {len(records)} 条数据 (v2)")
+            self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
+            if warnings:
+                preview = "\n".join(warnings[:5])
+                more = f"\n…另有 {len(warnings) - 5} 条警告" if len(warnings) > 5 else ""
+                self.lbl_excel_status.setToolTip(f"表头警告：\n{preview}{more}")
+            if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
+                self.lark_refresh_progress.setValue(100)
+                self.lark_refresh_progress.setFormat("100%")
+                self.ramp_refresh_progress.setValue(100)
+                self.ramp_refresh_progress.setFormat("100%")
+                QTimer.singleShot(1200, lambda: self.lark_refresh_progress.setVisible(False))
+                QTimer.singleShot(1200, lambda: self.ramp_refresh_progress.setVisible(False))
+                QTimer.singleShot(1200, lambda: self.speed_refresh_progress.setVisible(False))
+                QTimer.singleShot(1200, lambda: self.payment_refresh_progress.setVisible(False))
+            if not self.silent_excel_load:
+                QMessageBox.information(
+                    self, "导入完成", f"已导入 {len(records)} 行 Lark/Ramp 数据 (v2 管线)。"
+                )
+            self.silent_excel_load = False
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            self._on_v2_load_failed(str(e))
+
+    def _maybe_start_split_precompute(self, excel_path: str) -> bool:
+        """Hydrate fresh split cache or rebuild stale cache in the background."""
+        cache = self._costflow_split_cache
+        engine = self._costflow_split_engine
+        records = self._costflow_records
+        if cache is None or engine is None or not records or not excel_path:
+            return False
+
+        try:
+            status = cache.status(excel_path)
+            self._costflow_split_fingerprint = status.fingerprint
+        except Exception as e:
+            print(f"SplitCacheService.status error: {e}")
+            return False
+
+        if status.fresh and status.row_count > 0:
+            # Fast path — hydrate the engine and skip the precompute thread.
+            try:
+                db_rows = cache.load_all()
+                engine.hydrate_from_db_rows(db_rows)
+                print(
+                    f"split cache: hydrated {len(db_rows):,} rows for "
+                    f"{status.record_count:,} records (fresh)"
+                )
+                return False
+            except Exception as e:
+                import traceback
+
+                traceback.print_exc()
+                print(f"hydrate failed, falling back to full precompute: {e}")
+
+        missing = [r for r in records if r.record_id not in engine.rows_by_record]
+        if not missing:
+            return False
+        print(f"split cache: stale/missing; precomputing {len(missing):,} records in background")
+        worker = SplitPrecomputeWorker(
+            missing, engine, cache, excel_path, status.fingerprint, parent=self
+        )
+        worker.progress.connect(self._on_split_precompute_progress)
+        worker.finished_ok.connect(self._on_split_precompute_finished)
+        worker.failed.connect(self._on_split_precompute_failed)
+        worker.finished.connect(lambda: setattr(self, "_split_precompute_worker", None))
+        self._split_precompute_worker = worker
+        if len(missing) >= 1000:
+            dlg = QProgressDialog("正在后台准备拆分缓存...", "取消", 0, len(missing), self)
+            dlg.setWindowTitle("正在准备数据展示栏")
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.setMinimumDuration(500)
+            dlg.canceled.connect(worker.request_abort)
+            self._split_progress_dialog = dlg
+            dlg.show()
+        worker.start()
+        return True
+
+    def _on_split_precompute_progress(self, done: int, total: int, message: str):
+        dlg = self._split_progress_dialog
+        if dlg is None:
+            return
+        try:
+            dlg.setMaximum(max(1, total))
+            dlg.setValue(done)
+            dlg.setLabelText(message)
+        except Exception:
+            pass
+
+    def _on_split_precompute_finished(self, record_count: int, row_count: int):
+        dlg = self._split_progress_dialog
+        if dlg is not None:
+            try:
+                dlg.close()
+            except Exception:
+                pass
+            self._split_progress_dialog = None
+        self._split_precompute_worker = None
+        self._v2_contracts_by_row_cache = None
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is not None and hasattr(cache, "mark_dirty"):
+            cache.mark_dirty()
+        try:
+            self._v2_apply_filters()
+        except Exception as e:
+            print(f"refresh after precompute warning: {e}")
+        # Update status label so the user sees the cache landed.
+        try:
+            self.lbl_excel_status.setText(
+                f"已分析 {record_count:,} 条数据 (v2，拆分行 {row_count:,})"
+            )
+            self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
+        except Exception:
+            pass
+
+    def _on_split_precompute_failed(self, error: str):
+        dlg = self._split_progress_dialog
+        if dlg is not None:
+            try:
+                dlg.close()
+            except Exception:
+                pass
+            self._split_progress_dialog = None
+        self._split_precompute_worker = None
+        print(f"SplitPrecomputeWorker failed: {error}")
+        # Fall back to legacy on-demand split path (auto_split runs in presenter).
+        try:
+            self._v2_apply_filters()
+        except Exception:
+            pass
+
+    def _on_v2_load_failed(self, error):
+        # If the new pipeline fails for any reason and we have a legacy
+        # ExcelLoadWorker available, fall back to it so the user still sees
+        # something rather than a blank app.
+        print(f"v2 pipeline failed: {error}")
+        # Try the legacy ExcelLoadWorker path as a safety net so the user still
+        # sees something rather than a blank app.
+        try:
+            self.excel_worker = ExcelLoadWorker(
+                self.excel_path or workbook_path(self.script_dir())
+            )
+            self.excel_worker.loaded.connect(self.on_excel_loaded)
+            self.excel_worker.failed.connect(self.on_excel_failed)
+            self.excel_worker.finished.connect(lambda: self.set_loading_state(False))
+            self.excel_worker.start()
+            self.lbl_excel_status.setText("v2 加载失败，正在尝试旧管线…")
+            self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+            return
+        except Exception:
+            pass
+        self.on_excel_failed(error)

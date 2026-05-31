@@ -1,0 +1,196 @@
+"""Tests for the extracted costflow.workers wrappers.
+
+SplitPrecomputeWorker.run() is invoked directly (not via start()) so the logic
+runs synchronously on the test thread with direct-connected signals.
+"""
+
+import sys
+import types
+
+from costflow.workers import (
+    AIAnalyzeWorker,
+    DataSourceImportWorker,
+    ExcelLoadWorker,
+    LarkProLoadWorker,
+    SplitPrecomputeWorker,
+    TranslationWorker,
+)
+
+
+class _FakeRecord:
+    def __init__(self, rid):
+        self.record_id = rid
+
+
+class _FakeEngine:
+    def __init__(self):
+        self.split_ids = []
+        self.rows_by_record = {}
+
+    def auto_split(self, rec):
+        self.split_ids.append(rec.record_id)
+        self.rows_by_record[rec.record_id] = [object()]
+
+
+class _FakeCache:
+    def __init__(self, row_count=42):
+        self.row_count = row_count
+        self.stored = None
+
+    def store_all(self, excel_path, fingerprint, engine):
+        self.stored = (excel_path, fingerprint, engine)
+        return self.row_count
+
+
+def test_workbook_controller_uses_canonical_workers():
+    # The workbook-load / split-precompute cluster moved into WorkbookMixin, which
+    # must reference the canonical costflow.workers classes (no local copies).
+    from costflow.app.controllers import workbook
+
+    assert workbook.LarkProLoadWorker is LarkProLoadWorker
+    assert workbook.SplitPrecomputeWorker is SplitPrecomputeWorker
+    assert workbook.ExcelLoadWorker is ExcelLoadWorker
+
+
+def test_analysis_controller_uses_canonical_workers():
+    # The AI / data-source workers moved with the analysis cluster into the
+    # AnalysisMixin module, which must reference the canonical costflow.workers
+    # classes (no divergent local copies).
+    from costflow.app.controllers import analysis
+
+    assert analysis.AIAnalyzeWorker is AIAnalyzeWorker
+    assert analysis.DataSourceImportWorker is DataSourceImportWorker
+
+
+def test_split_worker_empty_emits_finished(qapp):
+    worker = SplitPrecomputeWorker([], _FakeEngine(), _FakeCache(), "wb.xlsm", "fp")
+    results = []
+    worker.finished_ok.connect(lambda rc, rows: results.append((rc, rows)))
+    worker.run()
+    assert results == [(0, 0)]
+
+
+def test_split_worker_processes_and_persists(qapp):
+    engine = _FakeEngine()
+    cache = _FakeCache(row_count=7)
+    records = [_FakeRecord(1), _FakeRecord(2), _FakeRecord(3)]
+    worker = SplitPrecomputeWorker(records, engine, cache, "wb.xlsm", "fp123", batch_size=1)
+
+    progress, finished, failed = [], [], []
+    worker.progress.connect(lambda *a: progress.append(a))
+    worker.finished_ok.connect(lambda *a: finished.append(a))
+    worker.failed.connect(lambda *a: failed.append(a))
+
+    worker.run()
+
+    assert failed == []
+    assert engine.split_ids == [1, 2, 3]
+    assert cache.stored[0] == "wb.xlsm"
+    assert cache.stored[1] == "fp123"
+    assert finished == [(3, 7)]
+    # progress emitted per record plus the final "persisting" message
+    assert len(progress) >= 3
+
+
+def test_split_worker_abort(qapp):
+    worker = SplitPrecomputeWorker([_FakeRecord(1)], _FakeEngine(), _FakeCache(), "wb", "fp")
+    failed = []
+    worker.failed.connect(lambda msg: failed.append(msg))
+    worker.request_abort()
+    worker.run()
+    assert failed and "取消" in failed[0]
+
+
+def test_split_worker_bad_record_does_not_halt(qapp):
+    class _BoomEngine(_FakeEngine):
+        def auto_split(self, rec):
+            if rec.record_id == 2:
+                raise ValueError("boom")
+            super().auto_split(rec)
+
+    engine = _BoomEngine()
+    cache = _FakeCache()
+    worker = SplitPrecomputeWorker(
+        [_FakeRecord(1), _FakeRecord(2), _FakeRecord(3)], engine, cache, "wb", "fp", batch_size=1
+    )
+    finished = []
+    worker.finished_ok.connect(lambda *a: finished.append(a))
+    worker.run()
+    # records 1 and 3 split successfully; 2 logged and skipped; persist still runs
+    assert engine.split_ids == [1, 3]
+    assert finished and finished[0][1] == cache.row_count
+
+
+def _fake_ai_module(provider=object()):
+    mod = types.ModuleType("costflow.services.ai")
+
+    class AIAnalysisOptions:
+        def __init__(self, **kw):
+            self.kw = kw
+
+    def build_provider(name, model=None, base_url=None):
+        return provider
+
+    def analyze_row_text(prov, payload, **kw):
+        return f"raw:{payload.get('row_id')}"
+
+    def parse_analysis_response(raw, payload):
+        return {"row_id": payload.get("row_id"), "analysis": raw, "suggestions": []}
+
+    mod.AIAnalysisOptions = AIAnalysisOptions
+    mod.build_provider = build_provider
+    mod.analyze_row_text = analyze_row_text
+    mod.parse_analysis_response = parse_analysis_response
+    return mod
+
+
+def test_ai_worker_runs(qapp, monkeypatch):
+    monkeypatch.setitem(sys.modules, "costflow.services.ai", _fake_ai_module())
+    worker = AIAnalyzeWorker(
+        {"provider": "openai"}, [{"row_id": "1"}, {"row_id": "2"}], {"tasks": ["t"]}
+    )
+    results, progress = [], []
+    worker.finished_ok.connect(lambda r: results.append(r))
+    worker.progress.connect(lambda *a: progress.append(a))
+    worker.run()
+    assert len(results) == 1
+    rows = results[0]
+    assert len(rows) == 2
+    assert all(r["ok"] for r in rows)
+    assert rows[0]["analysis"] == "raw:1"
+    assert progress  # progress was reported
+
+
+def test_ai_worker_provider_none_fails(qapp, monkeypatch):
+    monkeypatch.setitem(sys.modules, "costflow.services.ai", _fake_ai_module(provider=None))
+    worker = AIAnalyzeWorker({}, [{"row_id": "1"}], {})
+    failed = []
+    worker.failed.connect(lambda msg: failed.append(msg))
+    worker.run()
+    assert failed and "Provider" in failed[0]
+
+
+def test_translation_worker_runs(qapp, monkeypatch):
+    mod = types.ModuleType("costflow.services.translate")
+
+    class _Result:
+        def __init__(self, text):
+            self.text = text
+
+    def translate_text(text, **kw):
+        return _Result("ZH:" + text)
+
+    mod.translate_text = translate_text
+    mod.TranslationUnavailable = RuntimeError
+    monkeypatch.setitem(sys.modules, "costflow.services.translate", mod)
+
+    # second item has empty text -> filtered out, leaving a single item
+    worker = TranslationWorker([(1, "原因", "hello"), (2, "明细", "")], timeout_seconds=5)
+    out = []
+    worker.finished_ok.connect(lambda *a: out.append(a))
+    worker.run()
+    assert out
+    translated, source_text, count = out[0]
+    assert translated == "ZH:hello"
+    assert source_text == "hello"
+    assert count == 2  # reports the original item count

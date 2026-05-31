@@ -1,0 +1,2943 @@
+"""CostFlow desktop application window and entry point.
+
+This is the real application module. ``MainWindow`` is a thin shell that mixes in
+the per-responsibility controllers from :mod:`costflow.app.controllers` (project
+resolution, persistence, editing, filtering, grid, analysis, workbook load,
+refresh orchestration and downloads) and wires together the views and workers.
+
+``main()`` builds the QApplication (guarded by the global exception handler when
+available) and shows the window. The thin ``CostFlow.py`` launcher bootstraps
+dependencies and then calls :func:`main`.
+"""
+
+import csv
+import os
+import sys
+import time
+import webbrowser
+from datetime import datetime
+
+import pandas as pd
+from PyQt6.QtCore import QPoint, Qt, QTimer
+from PyQt6.QtGui import (
+    QAction,
+    QIcon,
+    QKeySequence,
+    QShortcut,
+    QUndoStack,
+)
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QTableView,
+    QTabWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from costflow.app.controllers import (
+    AnalysisMixin,
+    DownloadMixin,
+    EditingMixin,
+    FilteringMixin,
+    GridMixin,
+    PersistenceMixin,
+    ProjectResolutionMixin,
+    RefreshMixin,
+    WorkbookMixin,
+)
+from costflow.constants import (
+    LARK_STATUSES,
+    SAVE_MODE_COST_CODE,
+    SAVE_MODE_DIRECT,
+    SAVE_MODE_FLAT,
+    SOURCE_LABELS,
+    SOURCE_PAYMENT_LARK,
+    SOURCE_RAMP,
+    SOURCE_SPEED_LARK,
+)
+from costflow.paths import (
+    asset_path,
+    input_path,
+    logs_dir,
+    master_data_path,
+    resolve_script_dir,
+    scope_path,
+)
+from costflow.text_utils import (
+    clean_text,
+    text_contains_term,
+)
+from costflow.views.app_widgets import (
+    CheckableComboBox,
+    CollapsiblePanel,
+    ColumnFilterDialog,
+    RecordTableModel,
+    TableViewerDialog,
+    V2GridDetachedDialog,
+)
+from costflow.workers import (
+    TranslationWorker,
+)
+
+# ==========================================
+# 第二阶段：后台下载引擎 (Playwright 守护线程)
+# ==========================================
+
+# ==========================================
+# 第三阶段：桌面交互界面 (PyQt6)
+# ==========================================
+
+
+class MainWindow(
+    ProjectResolutionMixin,
+    PersistenceMixin,
+    EditingMixin,
+    FilteringMixin,
+    GridMixin,
+    AnalysisMixin,
+    WorkbookMixin,
+    RefreshMixin,
+    DownloadMixin,
+    QMainWindow,
+):
+    NO_DOOR_VALUE = "__NO_DOOR__"
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Lark&Ramp数据中心")
+        self.resize(1600, 900)
+        self.setMinimumSize(980, 620)
+        self.save_dir = ""
+        self.excel_path = ""
+        self.all_records = []
+        self.filtered_records = []
+        self.task_list = []
+        self.active_tasks_by_row = {}
+        self.failed_task_list = []
+        self.worker = None
+        self.excel_worker = None
+        self.lark_refresh_worker = None
+        self.ramp_refresh_worker = None
+        self.lark_refresh_active = False
+        self.ramp_refresh_active = False
+        self.source_refresh_workers = {}
+        self.refresh_pending = set()
+        self.refresh_results = {}
+        self.refresh_reload_timer = None
+        self.source_meta = {}
+        self.pending_lark_sources = []
+        self.defer_excel_calculation_for_batch = False
+        self.recalculate_worker = None
+        self.download_active = False
+        self.refresh_failures = []
+        self.refresh_successes = []
+        self.download_start_time = 0
+        self.auto_retries_current = 0
+        # Item 16: retry up to 4 times with exponential back-off.
+        self.MAX_AUTO_RETRIES = 4
+        self.AUTO_RETRY_DELAYS_MS = [5000, 15000, 60000, 300000]
+        self.column_filters = {}
+        self.search_dialog = None
+        self.pending_combo_refresh = False
+        self.filter_timer = None
+        self.detached_table_window = None
+        self.auto_row_height_enabled = False
+        self.group_by_cost_code = False
+        self.silent_excel_load = False
+        self.resetting_filters = False
+        self.sort_columns = []
+        # v2 wiring: initialise costflow SQLite + auto-cache + cost-code +
+        # project indices lazily on first call to ensure_costflow().
+        self._costflow_db = None
+        self._costflow_cache = None
+        self._costflow_cost_codes = None
+        self._costflow_projects = None
+        self._costflow_vendors = None
+        self._costflow_split_engine = None
+        # Batch A v2 grid state.
+        self._costflow_records = []  # List[Record] from costflow.loader
+        self._costflow_load_worker = None  # active LarkProLoadWorker, if any
+        self._v2_filtered_ids = None  # Optional[Set[int]] from _v2_apply_filters
+        self._v2_hidden_keys = {"adjustment_log"}  # column keys hidden in the grid
+        self._v2_view_mode = None  # ViewMode.CONTRACT once Grid is built
+        self._v2_undo_stack = None  # QUndoStack created in initUI
+        self._v2_silent_undo = False  # guard while undo/redo writes
+        self._v2_dyn_grid = None  # the new Grid widget
+        self._v2_project_filter = None  # ProjectFilterWidget instance
+        self._v2_top_toolbar = None  # costflow TopToolbar
+        self._v2_combo_panel = None  # costflow ComboFilterPanel
+        self._v2_hide_split_rows = True  # 默认隐藏被拆分父行
+        self._v2_flow_group_by_cost_code = True  # 流程视角专属：按动态成本 Cost Code 展示
+        self._v2_metric_mode = "unit_price"  # 指标分析：unit_price / area
+        self._v2_download_status_by_record = {}  # record_id -> v2 download status dict
+        self._v2_last_project_filter_signature = None
+        self._v2_hidden_keys_by_mode = {}
+        self._v2_frozen_count_by_mode = {}
+        self._v2_header_filters_by_mode = {}
+        self._v2_header_sorts_by_mode = {}
+        self._v2_collapsed_groups_by_mode = {}
+        # 多项目矩阵视角:每个视角(value)记录已展开的项目名称集合。
+        self._v2_matrix_expanded_by_mode = {}
+        # 用户对每个视角是否手动关闭矩阵(True=不进入矩阵,即使条件满足)。
+        self._v2_matrix_disabled_by_mode = {}
+        # 用户为每个视角自定义的"展开态明细列"key 列表;空 / 未设 → 走默认值。
+        self._v2_matrix_detail_keys_by_mode = {}
+        self._v2_grid_header_filters = {}
+        self._v2_grid_header_sorts = {}
+        self._v2_project_alias_version = 0
+        self._v2_project_drilldown_key = ""
+        self._v2_suppress_project_default_view = False
+        self._v2_summary_drilldown_active = False
+        self._v2_summary_drilldown_record_ids: set = set()
+        self._v2_summary_drilldown_label = ""
+        self._v2_summary_flow_types = {
+            "Speed Lark",
+            "Ramp",
+            "Payment - Project Expense (Hard Cost)",
+        }
+        self._v2_summary_statuses = {"Approved", "Under Review", "Ramp"}
+        self._v2_summary_project_filter = None
+        self._v2_cost_summary_cache = None
+        self._v2_perf_enabled = True
+        self._v2_refresh_input_cache = {}
+        self._v2_contracts_by_row_cache = None
+        self._v2_db_generation = 0
+        self._v2_pending_active_filters_payload = None
+        self._v2_active_filter_persist_timer = QTimer(self)
+        self._v2_active_filter_persist_timer.setSingleShot(True)
+        self._v2_active_filter_persist_timer.setInterval(600)
+        self._v2_active_filter_persist_timer.timeout.connect(self._v2_flush_active_filters)
+        self._v2_rb_cost_code = None
+        self._v2_rb_contract = None
+        # Phase 1.5 — split cache + precompute worker
+        self._costflow_split_cache = None  # SplitCacheService
+        self._split_precompute_worker = None  # SplitPrecomputeWorker, if running
+        self._split_progress_dialog = None  # QProgressDialog, if shown
+        self._costflow_split_fingerprint = ""  # current workbook fingerprint for lazy cache writes
+        self._v2_ai_worker = None  # AIAnalyzeWorker, if running
+        self._v2_ai_progress_dialog = None  # QProgressDialog, if shown
+        self._v2_ai_last_results = []  # last AI analysis response payloads
+        self._data_source_import_worker = None  # DataSourceImportWorker, if running
+        self._data_source_import_progress = None  # QProgressDialog, if shown
+        self._translation_worker = None  # TranslationWorker, if running
+        self._translation_progress = None  # QProgressDialog, if shown
+        # Phase 7.2 — once-only flag for applying default combo conditions
+        # (流程类型 + 流程状态) on the first workbook load.
+        self._v2_combo_defaults_applied = False
+        # 项目1.3 — auto-resolve project addresses 输出。
+        self._costflow_unmatched_addrs = []
+        self._costflow_ambiguous_addrs = []
+        self.initUI()
+        self.apply_branding()
+        QTimer.singleShot(0, self.ensure_costflow)
+        QTimer.singleShot(0, self.ask_initial_lark_refresh)
+
+    def _v2_perf(self, label: str, start: float, **fields) -> None:
+        if not getattr(self, "_v2_perf_enabled", False):
+            return
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        detail = " ".join(f"{k}={v}" for k, v in fields.items())
+        print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
+
+    def _load_source_meta(self):
+        self.source_meta = {}
+        if self._costflow_db is None:
+            return {}
+        try:
+            from costflow.db import DataSourceMetaDAO
+
+            self.source_meta = DataSourceMetaDAO(self._costflow_db).all()
+        except Exception as e:
+            print(f"load source meta warning: {e}")
+            self.source_meta = {}
+        self._update_source_meta_label()
+        return self.source_meta
+
+    def _set_source_meta(self, source_key, *, status, detail="", excel_path=""):
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import DataSourceMetaDAO
+
+            DataSourceMetaDAO(self._costflow_db).set(
+                source_key,
+                status=status,
+                detail=detail,
+                excel_path=excel_path,
+            )
+            self._load_source_meta()
+        except Exception as e:
+            print(f"set source meta warning: {e}")
+
+    def _format_source_meta_text(self):
+        self._load_source_meta()
+        parts = []
+        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP, "scope.dynamic_cost"):
+            meta = self.source_meta.get(key) or {}
+            ts = meta.get("updated_at")
+            if ts:
+                label = SOURCE_LABELS.get(key, key)
+                parts.append(
+                    f"{label}: {datetime.fromtimestamp(float(ts)).strftime('%Y-%m-%d %H:%M')}"
+                )
+        return " | ".join(parts)
+
+    def _update_source_meta_label(self):
+        label = getattr(self, "lbl_source_meta_status", None)
+        if label is None:
+            return
+        parts = []
+        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP, "scope.dynamic_cost"):
+            meta = self.source_meta.get(key) or {}
+            ts = meta.get("updated_at")
+            if ts:
+                parts.append(
+                    f"{SOURCE_LABELS.get(key, key)} {datetime.fromtimestamp(float(ts)).strftime('%m-%d %H:%M')}"
+                )
+        label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
+
+    def closeEvent(self, event):
+        try:
+            self._v2_flush_active_filters()
+            if self._costflow_cache is not None:
+                self._costflow_cache.snapshot()
+                self._costflow_cache.stop()
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+    def script_dir(self):
+        return resolve_script_dir()
+
+    def initUI(self):
+        # Item 20: tighter paddings/spacings, more vertical real-estate for the grid.
+        self.setStyleSheet("""
+            QMainWindow { background: #f3f3f3; }
+            QGroupBox { border: 1px solid #d0d7de; border-radius: 6px; margin-top: 4px; padding: 6px 8px; background: #ffffff; }
+            QPushButton { padding: 4px 10px; border-radius: 4px; background: #ffffff; border: 1px solid #d0d7de; color: #24292f; }
+            QPushButton:hover { background: #e9eef6; border-color: #b7c2cf; }
+            QPushButton:pressed { background: #d9e8fb; }
+            QPushButton:disabled { color: #8c959f; background: #f6f8fa; border-color: #d8dee4; }
+            QToolButton { padding: 4px 10px; border-radius: 4px; color: #24292f; }
+            QToolButton:hover { background: #e9eef6; }
+            QToolButton:checked { background: #dff0e6; color: #107c41; border: 1px solid #107c41; }
+            QLineEdit, QComboBox, QDateEdit { padding: 4px 6px; border: 1px solid #d0d7de; border-radius: 4px; background: white; selection-background-color: #c6e0b4; }
+            QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border: 1px solid #107c41; }
+            QMenu { background: #ffffff; border: 1px solid #d0d7de; padding: 4px; }
+            QMenu::item { padding: 6px 28px 6px 24px; border-radius: 3px; }
+            QMenu::item:selected { background: #e9eef6; color: #24292f; }
+            QMenu::separator { height: 1px; background: #eaeef2; margin: 4px 6px; }
+            QTableView { background: white; gridline-color: #d9d9d9; selection-background-color: #c6e0b4; selection-color: #111111; }
+            QHeaderView::section { background: #f8f9fa; border: 1px solid #d9d9d9; padding: 3px 6px; }
+            QTabWidget::pane { border: 1px solid #d0d7de; border-radius: 4px; background: #ffffff; }
+            QTabBar::tab { padding: 6px 14px; margin-right: 1px; border: none; background: transparent; color: #24292f; }
+            QTabBar::tab:hover { background: #e9eef6; border-radius: 4px; }
+            QTabBar::tab:selected { background: #ffffff; color: #107c41; border-bottom: 2px solid #107c41; font-weight: bold; }
+            QLabel { padding: 0px; }
+        """)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(6, 4, 6, 4)
+        root.setSpacing(4)
+
+        # Batch B1: costflow TopToolbar with the 4 dropdown buttons + view
+        # toggle + undo/redo + columns dialog + hide-splits + AI / translate.
+        # Inserted above the legacy status row so users see all primary
+        # actions in one place.
+        try:
+            from costflow.views.toolbar import TopToolbar
+
+            self._v2_top_toolbar = TopToolbar(self, show_view_buttons=False)
+            self._v2_top_toolbar.triggered.connect(self._v2_on_toolbar_action)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            print(f"TopToolbar init failed: {e}")
+            self._v2_top_toolbar = None
+
+        top = QHBoxLayout()
+        self.btn_auto_excel = QPushButton("自动读取 Lark&Ramp动态数据")
+        self.btn_refresh_lark_data = QPushButton("从 Lark/Ramp 更新数据源")
+        self.btn_select_excel = QPushButton("选择 Excel 文件")
+        self.btn_excel_help = QPushButton("格式说明")
+        self.btn_info = QPushButton("软件信息")
+        self.lbl_excel_status = QLabel("尚未导入 Excel")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self.lbl_source_meta_status = QLabel("上次更新：暂无记录")
+        self.lbl_source_meta_status.setStyleSheet("color: #5f6368;")
+        self.lbl_lark_refresh_status = QLabel("Lark: 空闲")
+        self.lbl_lark_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+        self.lbl_speed_refresh_status = QLabel("Speed: 空闲")
+        self.lbl_speed_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+        self.speed_refresh_progress = QProgressBar()
+        self.speed_refresh_progress.setRange(0, 100)
+        self.speed_refresh_progress.setValue(0)
+        self.speed_refresh_progress.setTextVisible(True)
+        self.speed_refresh_progress.setFixedWidth(120)
+        self.speed_refresh_progress.setVisible(False)
+        self.speed_refresh_progress.setStyleSheet(
+            "QProgressBar { border: 1px solid #c9d6ea; border-radius: 7px; height: 16px; "
+            "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
+            "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
+        )
+        self.lbl_payment_refresh_status = QLabel("Payment: 空闲")
+        self.lbl_payment_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+        self.payment_refresh_progress = QProgressBar()
+        self.payment_refresh_progress.setRange(0, 100)
+        self.payment_refresh_progress.setValue(0)
+        self.payment_refresh_progress.setTextVisible(True)
+        self.payment_refresh_progress.setFixedWidth(120)
+        self.payment_refresh_progress.setVisible(False)
+        self.payment_refresh_progress.setStyleSheet(
+            "QProgressBar { border: 1px solid #c9d6ea; border-radius: 7px; height: 16px; "
+            "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
+            "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
+        )
+        self.lark_refresh_progress = QProgressBar()
+        self.lark_refresh_progress.setRange(0, 100)
+        self.lark_refresh_progress.setValue(0)
+        self.lark_refresh_progress.setTextVisible(True)
+        self.lark_refresh_progress.setFixedWidth(150)
+        self.lark_refresh_progress.setVisible(False)
+        self.lark_refresh_progress.setStyleSheet(
+            "QProgressBar { border: 1px solid #c9d6ea; border-radius: 7px; height: 16px; "
+            "background: #eef3fb; text-align: center; color: #174ea6; font-weight: bold; }"
+            "QProgressBar::chunk { border-radius: 6px; background: #1a73e8; }"
+        )
+        self.lbl_ramp_refresh_status = QLabel("Ramp: 空闲")
+        self.lbl_ramp_refresh_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+        self.btn_ramp_manual_done = QPushButton("已手动发送下载链接，程序继续操作")
+        self.btn_ramp_manual_done.setVisible(False)
+        self.btn_ramp_manual_done.clicked.connect(self.confirm_ramp_manual_download_link)
+        self.ramp_refresh_progress = QProgressBar()
+        self.ramp_refresh_progress.setRange(0, 100)
+        self.ramp_refresh_progress.setValue(0)
+        self.ramp_refresh_progress.setTextVisible(True)
+        self.ramp_refresh_progress.setFixedWidth(150)
+        self.ramp_refresh_progress.setVisible(False)
+        self.ramp_refresh_progress.setStyleSheet(
+            "QProgressBar { border: 1px solid #d7c6ea; border-radius: 7px; height: 16px; "
+            "background: #f5eefb; text-align: center; color: #6f42c1; font-weight: bold; }"
+            "QProgressBar::chunk { border-radius: 6px; background: #8e44ad; }"
+        )
+        top.addWidget(self.btn_auto_excel)
+        top.addWidget(self.btn_refresh_lark_data)
+        top.addWidget(self.lbl_excel_status, 1)
+        top.addWidget(self.lbl_source_meta_status)
+        top.addWidget(self.lbl_lark_refresh_status)
+        top.addWidget(self.lark_refresh_progress)
+        top.addWidget(self.lbl_speed_refresh_status)
+        top.addWidget(self.speed_refresh_progress)
+        top.addWidget(self.lbl_payment_refresh_status)
+        top.addWidget(self.payment_refresh_progress)
+        top.addWidget(self.lbl_ramp_refresh_status)
+        top.addWidget(self.btn_ramp_manual_done)
+        top.addWidget(self.ramp_refresh_progress)
+        top.addWidget(self.btn_info)
+        root.addLayout(top)
+        self._v2_home_view_bar = self._build_v2_home_view_bar()
+        root.addWidget(self._v2_home_view_bar, 0)
+
+        self.btn_auto_excel.clicked.connect(self.load_default_excel)
+        self.btn_refresh_lark_data.clicked.connect(self.ask_manual_data_refresh)
+        self.btn_select_excel.clicked.connect(self.select_excel_file)
+        self.btn_excel_help.clicked.connect(self.show_excel_requirements)
+        self.btn_info.clicked.connect(self.show_about)
+
+        controls = QWidget()
+        self.controls_container = controls
+        self.controls_layout = QVBoxLayout(controls)
+        self.controls_layout.setContentsMargins(0, 0, 0, 0)
+        self.controls_layout.setSpacing(2)
+        self._v2_ribbon = None
+        try:
+            from costflow.views.ribbon import ExcelRibbon
+
+            self._v2_ribbon = ExcelRibbon(self)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            print(f"ExcelRibbon init failed: {e}")
+        self.function_tabs = None
+        self.function_panel = None
+        if self._v2_ribbon is None:
+            self.function_tabs = QTabWidget()
+            self.function_tabs.setDocumentMode(True)
+            self.function_panel = CollapsiblePanel(
+                "功能区：项目+数据源 / 组合筛选 / 下载（点击展开）",
+                self.function_tabs,
+                self,
+                expanded=False,
+            )
+            self.function_panel.toggled.connect(self.adjust_controls_splitter_height)
+            self.controls_layout.addWidget(self.function_panel)
+        root.addWidget(controls, 0)
+
+        self.filter_tab = QWidget()
+        self.filter_tab_layout = QVBoxLayout(self.filter_tab)
+        self.filter_tab_layout.setContentsMargins(8, 8, 8, 8)
+        self.filter_tab_layout.setSpacing(8)
+        self.combo_tab = QWidget()
+        self.combo_tab_layout = QVBoxLayout(self.combo_tab)
+        self.combo_tab_layout.setContentsMargins(8, 8, 8, 8)
+        self.combo_tab_layout.setSpacing(8)
+        self.download_tab = QWidget()
+        self.download_tab_layout = QVBoxLayout(self.download_tab)
+        self.download_tab_layout.setContentsMargins(8, 8, 8, 8)
+        self.download_tab_layout.setSpacing(8)
+        # Phase 7.3 — 3 fixed tabs. In the v2 UI these pages are hosted by the
+        # Excel-style ribbon; legacy mode keeps the old QTabWidget host.
+        if self.function_tabs is not None:
+            self.function_tabs.addTab(self.filter_tab, "项目 + 数据源")
+            self.function_tabs.addTab(self.combo_tab, "组合筛选")
+            self.function_tabs.addTab(self.download_tab, "下载")
+
+        # 项目1: 项目门牌号筛选已删除；改为单一 Project 工作表精确筛选。
+        # 数据源筛选改为 6 类流程类型（项目2）。
+        self.source_box = QGroupBox()
+        source_layout = QGridLayout(self.source_box)
+        source_layout.setHorizontalSpacing(8)
+        source_layout.setColumnStretch(1, 1)
+        source_layout.setColumnStretch(3, 1)
+        # 项目2: 数据源 → 6 类 DISPLAY_FLOW_TYPES。映射 record["display_type"]。
+        from costflow.schema import (
+            DEFAULT_FLOW_TYPE_FILTER as _LP_DEFAULT_FLOW_TYPE_FILTER,
+        )
+        from costflow.schema import (
+            DEFAULT_STATUS_FILTER as _LP_DEFAULT_STATUS_FILTER,
+        )
+        from costflow.schema import (
+            DISPLAY_FLOW_TYPES as _LP_DISPLAY_FLOW_TYPES,
+        )
+
+        self.cmb_source_filter = CheckableComboBox("筛选流程类型 (映射流程类型列)")
+        for ft in _LP_DISPLAY_FLOW_TYPES:
+            self.cmb_source_filter.add_check_item(ft, ft, ft in _LP_DEFAULT_FLOW_TYPE_FILTER)
+        self.cmb_status_filter = CheckableComboBox("筛选流程状态")
+        for status in list(LARK_STATUSES) + ["Ramp"]:
+            self.cmb_status_filter.add_check_item(
+                status, status, status in _LP_DEFAULT_STATUS_FILTER
+            )
+        # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
+        # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
+        from costflow.views import CONFIRM_FILTER_BTN_LABEL, CONFIRM_FILTER_BTN_STYLE
+
+        self.btn_apply_source_filter = QPushButton(CONFIRM_FILTER_BTN_LABEL)
+        self.btn_apply_source_filter.setStyleSheet(CONFIRM_FILTER_BTN_STYLE)
+        self.btn_apply_source_filter.setToolTip("勾选/取消勾选数据源后点击此按钮才会应用筛选")
+        self.lbl_source_filter_pending = QLabel("")
+        self.lbl_source_filter_pending.setStyleSheet("color:#d93025;font-weight:bold;")
+        source_layout.addWidget(QLabel("数据源 (流程类型)"), 0, 0)
+        source_layout.addWidget(self.cmb_source_filter, 0, 1)
+        source_layout.addWidget(QLabel("流程状态"), 0, 2)
+        source_layout.addWidget(self.cmb_status_filter, 0, 3)
+        source_layout.addWidget(self.btn_apply_source_filter, 0, 4)
+        source_layout.addWidget(self.lbl_source_filter_pending, 1, 0, 1, 5)
+        self.filter_tab_layout.addWidget(QLabel("数据源筛选栏"))
+        self.filter_tab_layout.addWidget(self.source_box)
+
+        # 项目1: 项目筛选 — 单一 ProjectFilterWidget，下拉选项=Project 表 ID+Name。
+        try:
+            from costflow.views.project_filter import ProjectFilterWidget
+
+            self._v2_project_filter = ProjectFilterWidget(self)
+            self._v2_project_filter.setMinimumHeight(300)
+            self._v2_project_filter.filterChanged.connect(self._v2_apply_filters)
+            self.filter_tab_layout.addWidget(QLabel("项目筛选"))
+            self.filter_tab_layout.addWidget(self._v2_project_filter, 1)
+        except Exception as e:
+            print(f"ProjectFilterWidget init warning: {e}")
+
+        self.filter_tab_layout.addStretch()
+
+        # 项目3: 旧组合条件检索栏（ComboConditionRow + combo_box）已删除。
+        # combo_tab 现在只承载 v2 ComboFilterPanel。filter_fields 保留供兼容代码读取。
+        self.filter_fields = {
+            "display_type": "A 类型",
+            "process_id": "B 编号/支付时间",
+            "status_text": "C 类型/状态",
+            "name": "D 项目/费用名称",
+            "has_attachment": "E 是否有附件",
+            "link": "F 链接",
+            "attachment_count_text": "G 附件数量",
+            "reason": "H 支付原因",
+            "detail": "I 支付明细",
+            "cost_code": "K 动态成本Cost Code",
+            "payer": "L 付款单位",
+            "payee": "M 收款单位",
+            "amount": "N 金额",
+            "door_numbers": "Q/R 门牌号",
+        }
+        try:
+            from costflow.views.combo_filter import ComboFilterPanel
+            from costflow.views.grid_columns import COLUMNS as _V2_COLUMNS
+
+            field_items = [(c.key, c.label) for c in _V2_COLUMNS]
+            self._v2_combo_panel = ComboFilterPanel(
+                field_items,
+                date_field_key="request_no",
+                parent=self,
+            )
+            self._v2_combo_panel.filterChanged.connect(self._v2_apply_filters)
+            self.combo_tab_layout.addWidget(QLabel("组合筛选"))
+            self.combo_tab_layout.addWidget(self._v2_combo_panel, 1)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            print(f"ComboFilterPanel init failed: {e}")
+            self._v2_combo_panel = None
+        self.combo_tab_layout.addStretch()
+
+        data_widget = QWidget()
+        data_layout = QVBoxLayout(data_widget)
+        data_layout.setContentsMargins(0, 0, 0, 0)
+        toolbar = QHBoxLayout()
+        self.btn_columns = QPushButton("数据列显示/隐藏")
+        self.btn_group_cost = QPushButton("按成本代码归类展示")
+        self.btn_export_excel = QPushButton("导出 Excel")
+        self.btn_export_csv = QPushButton("导出 CSV")
+        self.btn_find = QPushButton("Ctrl+F 检索")
+        self.btn_detach_table = QPushButton("单独窗口查看")
+        self.btn_auto_row_height = QPushButton("自动调整行高")
+        self.btn_reset_row_height = QPushButton("返回默认行高")
+        self.lbl_summary = QLabel("数据总行数：0 | 收款人：0 | 总金额：0")
+        self.lbl_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_summary.setWordWrap(True)
+        self.lbl_summary.setStyleSheet(
+            "font-size: 14px; font-weight: bold; color: #174ea6; "
+            "background: #eef3fb; border: 1px solid #c9d6ea; border-radius: 8px; padding: 7px;"
+        )
+        toolbar.addWidget(self.btn_columns)
+        toolbar.addWidget(self.btn_group_cost)
+        toolbar.addWidget(self.btn_export_excel)
+        toolbar.addWidget(self.btn_export_csv)
+        toolbar.addWidget(self.btn_find)
+        toolbar.addWidget(self.btn_auto_row_height)
+        toolbar.addWidget(self.btn_reset_row_height)
+        # Phase 9.1 — when the v2 grid is active, TopToolbar already provides
+        # 列显示/隐藏 + 导出 + 按成本代码分组 (科目视角). Hide the duplicates
+        # here so the user sees one canonical button per action.
+        self.btn_columns.setVisible(False)
+        self.btn_group_cost.setVisible(False)
+        self.btn_export_excel.setVisible(False)
+        self.btn_export_csv.setVisible(False)
+        self.lbl_table_hint = QLabel(
+            "提示：双击链接列打开链接；点击表头可选择排序/筛选，右键表格可单个下载或翻译。"
+        )
+        self.lbl_table_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
+        toolbar.addWidget(self.lbl_table_hint)
+        toolbar.addStretch()
+        data_layout.addLayout(toolbar)
+        self.lbl_summary.setVisible(False)
+
+        # Phase 9.2 — 科目释义与预算 toolbar (warm beige to set it apart from
+        # the freeze-column row below). Lives directly above the v2 grid.
+        scope_bar_widget = QFrame(self)
+        scope_bar_widget.setObjectName("scope_bar")
+        scope_bar_widget.setStyleSheet(
+            "#scope_bar { background:#F4ECE0; border:1px solid #D7C1A0; border-radius:6px; }"
+            "#scope_bar QPushButton { color:#7C5E2C; background:#FBF6EE; border:1px solid #E0CDA9; "
+            "padding:2px 10px; border-radius:3px; }"
+            "#scope_bar QPushButton:hover { background:#F2E7CC; }"
+            "#scope_bar QLabel { color:#7C5E2C; font-weight:bold; }"
+        )
+        scope_layout = QHBoxLayout(scope_bar_widget)
+        scope_layout.setContentsMargins(8, 4, 8, 4)
+        scope_layout.setSpacing(6)
+        scope_layout.addWidget(QLabel("科目释义与预算："))
+        for label, action_id in (
+            ("科目释义 Excel", "scope.explanation"),
+            ("AL Homes Budget", "scope.budget_alhomes"),
+            ("Alera Home Budget", "scope.budget_alera"),
+            # 项目筛选改造：Project 工作表不再参与筛选勾稽，仅作为
+            # 参考资料供用户随时点击查看（位于 Lark&Ramp.xlsm 内）。
+            ("Project 工作表", "scope.project"),
+            ("线上动态成本", "scope.dynamic_cost"),
+        ):
+            btn = QPushButton(label)
+            btn.clicked.connect(lambda _checked=False, aid=action_id: self._scope_bar_action(aid))
+            if action_id == "scope.explanation":
+                btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                btn.customContextMenuRequested.connect(
+                    lambda pos, b=btn: self._show_scope_file_menu(b, pos)
+                )
+            scope_layout.addWidget(btn)
+        try:
+            from costflow.services.embed_browser import ONLINE_LINKS
+
+            online_items = list(ONLINE_LINKS.items())
+        except Exception:
+            online_items = []
+        for action_id, (label, _url) in online_items:
+            if action_id.startswith("scope."):
+                continue
+            btn = QPushButton(label)
+            btn.clicked.connect(lambda _checked=False, aid=action_id: self._scope_bar_action(aid))
+            scope_layout.addWidget(btn)
+        scope_layout.addStretch()
+        data_layout.addWidget(scope_bar_widget)
+
+        # Batch B1 + Fix 2: freeze-column controls. View toggle / undo / redo
+        # / columns dialog now live on TopToolbar, so this bar is dedicated
+        # to grid-display actions.
+        grid_bar = QHBoxLayout()
+        grid_bar.setSpacing(8)
+        grid_bar.addWidget(QLabel("冻结列："))
+        self._v2_freeze_btn = QPushButton("冻结到当前列")
+        self._v2_freeze_btn.setToolTip("把表格当前选中列以左的所有列固定在左侧不随横向滚动")
+        self._v2_freeze_btn.clicked.connect(self._v2_freeze_at_current)
+        self._v2_unfreeze_btn = QPushButton("取消冻结")
+        self._v2_unfreeze_btn.clicked.connect(self._v2_unfreeze)
+        self._v2_freeze_status = QLabel("当前未冻结")
+        self._v2_freeze_status.setStyleSheet("color: #5f6368;")
+        grid_bar.addWidget(self._v2_freeze_btn)
+        grid_bar.addWidget(self._v2_unfreeze_btn)
+        grid_bar.addWidget(self._v2_freeze_status)
+        grid_bar.addSpacing(16)
+        self._v2_flow_group_cost_btn = QPushButton("按成本科目展示")
+        self._v2_flow_group_cost_btn.setCheckable(True)
+        self._v2_flow_group_cost_btn.setToolTip(
+            "流程视角专属：按动态成本 Cost Code 归类并按 Cost Code 顺序展示"
+        )
+        self._v2_flow_group_cost_btn.toggled.connect(self._v2_on_flow_group_cost_toggled)
+        self._v2_flow_group_cost_btn.setVisible(False)
+        grid_bar.addWidget(self._v2_flow_group_cost_btn)
+        self._v2_metric_mode_btn = QPushButton("指标：单价")
+        self._v2_metric_mode_btn.setCheckable(True)
+        self._v2_metric_mode_btn.setToolTip("指标分析专属：切换单价指标 / 单方指标")
+        self._v2_metric_mode_btn.toggled.connect(self._v2_on_metric_mode_toggled)
+        self._v2_metric_mode_btn.setVisible(False)
+        grid_bar.addWidget(self._v2_metric_mode_btn)
+        self._v2_summary_filter_btn = self._v2_create_summary_filter_button(self)
+        self._v2_summary_filter_btn.setVisible(False)
+        grid_bar.addWidget(self._v2_summary_filter_btn)
+        self._v2_summary_project_btn = QToolButton(self)
+        self._v2_summary_project_btn.setText("成本汇总项目 ▾")
+        self._v2_summary_project_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._v2_summary_project_btn.setVisible(False)
+        self._v2_rebuild_summary_project_menu()
+        grid_bar.addWidget(self._v2_summary_project_btn)
+
+        # 多级排序状态：显示当前活跃的排序链，便于用户查看 / 清空。
+        self._v2_sort_status = QLabel("排序：无")
+        self._v2_sort_status.setStyleSheet("color:#5f6368;")
+        self._v2_sort_status.setToolTip(
+            "多级排序：优先级 1=最早设置；点击右侧『清空排序』按钮清除全部排序。"
+        )
+        grid_bar.addWidget(self._v2_sort_status)
+        self._v2_clear_sorts_btn = QPushButton("清空排序")
+        self._v2_clear_sorts_btn.setToolTip("清除当前视角的所有多级排序条件")
+        self._v2_clear_sorts_btn.clicked.connect(self._v2_clear_all_header_sorts)
+        grid_bar.addWidget(self._v2_clear_sorts_btn)
+        grid_bar.addSpacing(8)
+
+        # 多项目矩阵状态徽章：三态指示 + 矩阵专属操作菜单。
+        self._v2_matrix_status = QLabel("矩阵：未启用")
+        self._v2_matrix_status.setStyleSheet("color:#5f6368;")
+        self._v2_matrix_status.setToolTip(
+            "多项目矩阵视角:在 ProjectFilter 选中 >=2 个 canonical 项目并切换到"
+            "供应商/指标/合约/科目视角时,自动按项目并列展示。"
+        )
+        grid_bar.addWidget(self._v2_matrix_status)
+        self._v2_matrix_btn = QToolButton(self)
+        self._v2_matrix_btn.setText("矩阵 ▾")
+        self._v2_matrix_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        matrix_menu = QMenu(self._v2_matrix_btn)
+        self._v2_matrix_toggle_action = matrix_menu.addAction(
+            "退出横向矩阵模式",
+            self._v2_toggle_matrix_disabled,
+        )
+        self._v2_matrix_toggle_action.setCheckable(True)
+        matrix_menu.addSeparator()
+        matrix_menu.addAction("全部项目展开明细", self._v2_matrix_expand_all)
+        matrix_menu.addAction("全部项目折叠明细", self._v2_matrix_collapse_all)
+        matrix_menu.addSeparator()
+        matrix_menu.addAction("自定义展开明细列…", self._v2_open_matrix_detail_dialog)
+        self._v2_matrix_btn.setMenu(matrix_menu)
+        grid_bar.addWidget(self._v2_matrix_btn)
+        grid_bar.addSpacing(8)
+
+        # 缓存与冲突管理：刷新前生成快照，用户可随时查看/导出/查看保护单元格。
+        self._v2_cache_btn = QToolButton(self)
+        self._v2_cache_btn.setText("缓存管理 ▾")
+        self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        cache_menu = QMenu(self._v2_cache_btn)
+        cache_menu.addAction("查看缓存目录", self._v2_open_cache_folder)
+        cache_menu.addAction("立即生成快照", self._v2_snapshot_now)
+        cache_menu.addAction("导出最近的快照…", self._v2_export_latest_snapshot)
+        cache_menu.addSeparator()
+        cache_menu.addAction("查看被保护/冲突单元格…", self._v2_show_protected_cells_dialog)
+        self._v2_cache_btn.setMenu(cache_menu)
+        grid_bar.addWidget(self._v2_cache_btn)
+
+        grid_bar.addStretch()
+        data_layout.addLayout(grid_bar)
+        # Compat shims so existing code that references the old radio /
+        # button attributes keeps working. The TopToolbar drives the
+        # actual UI; these objects just track / mirror state.
+        self._v2_rb_contract = None
+        self._v2_rb_cost_code = None
+        self._v2_view_group = None
+        self._v2_undo_btn = None
+        self._v2_redo_btn = None
+
+        self.table_model = RecordTableModel(self)
+        self.table = QTableView()
+        self.table.setModel(self.table_model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setSortingEnabled(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().sectionClicked.connect(self.show_header_menu)
+        self.table.doubleClicked.connect(self.handle_table_double_click)
+        self.table.customContextMenuRequested.connect(self.show_table_context_menu)
+        self.table.selectionModel().selectionChanged.connect(self.update_selection_stats)
+        # Hide the legacy QTableView entirely. Keeping the instance alive
+        # preserves all the legacy code paths (selection_stats, copy_selection,
+        # downloads, etc.) that still wire into self.table, but the user only
+        # sees the new Grid.
+        self.table.setVisible(False)
+        data_layout.addWidget(self.table)
+
+        # Batch A2: the new costflow Grid widget.
+        try:
+            from costflow.views.grid import Grid
+            from costflow.views.grid_columns import ViewMode
+
+            self._v2_view_mode = ViewMode.FLOW
+            self._v2_dyn_grid = Grid(dropdown_provider=self._dropdown_options, parent=self)
+            self._v2_dyn_grid.cellEdited.connect(self._v2_on_cell_edited)
+            self._v2_dyn_grid.rowClicked.connect(self._v2_on_row_clicked)
+            self._v2_dyn_grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+            self._v2_dyn_grid.contextRequest.connect(self._v2_grid_context_stub)
+            # Phase 8.2 — Excel-like header menu on section click.
+            self._v2_dyn_grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
+            # Excel-like 列组 +/- 折叠/展开
+            self._v2_dyn_grid.groupToggleRequested.connect(self._v2_on_group_toggle)
+            # Phase 8.5 — live selection statistics on the bottom-right
+            # label. selectionChanged fires every time the user changes
+            # selection (drag, click, Shift+click, Ctrl+arrow, etc.).
+            try:
+                sm = self._v2_dyn_grid.selectionModel()
+                if sm is not None:
+                    sm.selectionChanged.connect(lambda *_: self._v2_update_selection_stats())
+            except Exception as e:
+                print(f"v2 selection signal wire warning: {e}")
+            data_layout.addWidget(self._v2_dyn_grid, 1)
+            if self._v2_top_toolbar is not None:
+                self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
+            self._v2_set_home_view_mode(ViewMode.FLOW.value)
+            self._v2_update_subject_group_buttons()
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            print(f"v2 Grid init failed, falling back to legacy table: {e}")
+            self._v2_dyn_grid = None
+            # Fall back to the legacy table since the new grid did not
+            # appear: restore stretch and make it visible again.
+            self.table.setMaximumHeight(16777215)
+            self.table.setVisible(True)
+
+        self._v2_grid_summary_bar = QLabel(
+            "当前展示：流程 0 | Lark 0 / Ramp 0 | 流程金额 0.00 | 拆分金额 0.00"
+        )
+        self._v2_grid_summary_bar.setObjectName("v2_grid_summary_bar")
+        self._v2_grid_summary_bar.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self._v2_grid_summary_bar.setStyleSheet(
+            "font-size: 13px; font-weight: 600; color: #0f5132; "
+            "background: #e9f5ee; border: 1px solid #b7dfc4; "
+            "border-radius: 4px; padding: 6px 10px;"
+        )
+        data_layout.addWidget(self._v2_grid_summary_bar)
+
+        # Batch A5: undo/redo stack for cell edits. The TopToolbar buttons
+        # are toggled via the canUndoChanged / canRedoChanged signals.
+        self._v2_undo_stack = QUndoStack(self)
+        if self._v2_top_toolbar is not None:
+            self._v2_undo_stack.canUndoChanged.connect(self._v2_top_toolbar.btn_undo.setEnabled)
+            self._v2_undo_stack.canRedoChanged.connect(self._v2_top_toolbar.btn_redo.setEnabled)
+            self._v2_top_toolbar.btn_undo.setEnabled(False)
+            self._v2_top_toolbar.btn_redo.setEnabled(False)
+        QShortcut(QKeySequence("Ctrl+Z"), self, activated=self._v2_undo_stack.undo)
+        QShortcut(QKeySequence("Ctrl+Y"), self, activated=self._v2_undo_stack.redo)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self._v2_undo_stack.redo)
+
+        self.lbl_selection_stats = QLabel("选区：金额数量0 合计0.00 平均0.00")
+        self.lbl_selection_stats.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.lbl_selection_stats.setStyleSheet(
+            "font-size: 13px; font-weight: bold; color: #188038; padding: 4px;"
+        )
+        data_layout.addWidget(self.lbl_selection_stats)
+        self.lbl_feature_hint = QLabel(
+            "高级功能：右键翻译/单行下载 | 视角切换（科目/合约） | 冻结到当前列 | Ctrl+Z/Y 撤销重做 | 列显示隐藏 | 项目 / 组合检索 / 流程状态筛选"
+        )
+        self.lbl_feature_hint.setWordWrap(True)
+        self.lbl_feature_hint.setStyleSheet(
+            "color: #5f6368; background: #ffffff; border: 1px solid #e8edf5; border-radius: 6px; padding: 5px;"
+        )
+        data_layout.addWidget(self.lbl_feature_hint)
+        self.budget_box = QGroupBox()
+        budget_layout = QHBoxLayout(self.budget_box)
+        budget_layout.setContentsMargins(8, 8, 8, 8)
+        self.btn_scope_excel = QPushButton("打开科目释义 Excel")
+        self.btn_al_budget = QPushButton("AL Homes Budget")
+        self.btn_alera_budget = QPushButton("Alera Home Budget")
+        self.btn_dynamic_cost = QPushButton("线上动态成本")
+        budget_layout.addWidget(QLabel("科目释义与预算栏"))
+        budget_layout.addWidget(self.btn_scope_excel)
+        budget_layout.addWidget(self.btn_al_budget)
+        budget_layout.addWidget(self.btn_alera_budget)
+        budget_layout.addWidget(self.btn_dynamic_cost)
+        budget_layout.addStretch()
+        self.budget_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.data_panel = data_widget
+        root.addWidget(data_widget, 1)
+
+        self.download_box = QGroupBox()
+        download_layout = QGridLayout(self.download_box)
+        self.btn_select_dir = QPushButton("选择保存地址")
+        self.lbl_dir_status = QLabel("尚未选择保存路径")
+        self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self.cmb_save_mode = QComboBox()
+        self.cmb_save_mode.addItem("按Lark流程归类保存", SAVE_MODE_DIRECT)
+        self.cmb_save_mode.addItem("按成本代码归类后再按Lark流程归类保存", SAVE_MODE_COST_CODE)
+        self.cmb_save_mode.addItem("直接保存到所选地址", SAVE_MODE_FLAT)
+        self.chk_show_browser = QCheckBox("显示下载浏览器窗口")
+        self.btn_start = QPushButton("开始下载筛选出的附件")
+        self.btn_pause = QPushButton("暂停下载")
+        self.btn_resume = QPushButton("继续下载")
+        self.btn_cancel = QPushButton("取消下载")
+        self.btn_retry_failed = QPushButton("手动重试失败任务")
+        self.lbl_download_hint = QLabel(
+            "批量下载：选择保存地址和保存方式后点击开始。单个下载：在数据展示栏某一行右键选择下载。翻译：右键单元格选择翻译，需联网。"
+        )
+        self.lbl_download_hint.setWordWrap(True)
+        self.lbl_task_stats = QLabel("数量：总0 已下载0 剩余0 成功0 失败0")
+        self.lbl_file_stats = QLabel("文件：成功0")
+        self.lbl_time_stats = QLabel("时间：预测总时间00:00:00 已用00:00:00 剩余00:00:00")
+        self.btn_start.setEnabled(False)
+        self.btn_pause.setEnabled(False)
+        self.btn_resume.setEnabled(False)
+        self.btn_cancel.setEnabled(False)
+        self.btn_retry_failed.setEnabled(False)
+        download_layout.addWidget(self.btn_select_dir, 0, 0)
+        download_layout.addWidget(self.lbl_dir_status, 0, 1, 1, 2)
+        download_layout.addWidget(QLabel("保存方式"), 0, 3)
+        download_layout.addWidget(self.cmb_save_mode, 0, 4)
+        download_layout.addWidget(self.chk_show_browser, 0, 5)
+        download_layout.addWidget(self.btn_start, 1, 0)
+        download_layout.addWidget(self.btn_pause, 1, 1)
+        download_layout.addWidget(self.btn_resume, 1, 2)
+        download_layout.addWidget(self.btn_cancel, 1, 3)
+        download_layout.addWidget(self.btn_retry_failed, 1, 4)
+        download_layout.addWidget(self.lbl_download_hint, 2, 0, 1, 6)
+        download_layout.addWidget(self.lbl_task_stats, 3, 0, 1, 2)
+        download_layout.addWidget(self.lbl_file_stats, 3, 2)
+        download_layout.addWidget(self.lbl_time_stats, 3, 3, 1, 3)
+        self.download_tab_layout.addWidget(QLabel("下载功能栏"))
+        self.download_tab_layout.addWidget(self.download_box)
+        # Phase 7.3 — budget_box surface is provided by the scope toolbar above
+        # the grid, so the legacy copy in this tab stays hidden.
+        self.budget_box.setVisible(False)
+        self.download_tab_layout.addStretch()
+        if self._v2_ribbon is not None:
+            if self._v2_top_toolbar is not None:
+                self._v2_ribbon.add_page("开始", self._v2_top_toolbar)
+            self._v2_ribbon.add_page("数据源", self.filter_tab)
+            self._v2_ribbon.add_page("组合筛选", self.combo_tab)
+            self._v2_ribbon.add_page("下载", self.download_tab)
+            self.controls_layout.addWidget(self._v2_ribbon)
+        QTimer.singleShot(0, self.adjust_controls_splitter_height)
+
+        self.filter_timer = QTimer(self)
+        self.filter_timer.setSingleShot(True)
+        self.filter_timer.setInterval(250)
+        self.filter_timer.timeout.connect(self.apply_filters)
+        # 项目1: 不再连接 cmb_door_filter 的信号（控件已删除）。
+        # 数据源/状态筛选改为只标记“待确认”，不自动重新筛选；
+        # 真正应用由 btn_apply_source_filter 触发。
+        self.cmb_source_filter.checkedChanged.connect(self._on_source_filter_pending)
+        self.cmb_status_filter.checkedChanged.connect(self._on_source_filter_pending)
+        self.btn_apply_source_filter.clicked.connect(self._on_source_filter_confirmed)
+        # 项目3: 旧组合筛选按钮已删除，不再连接。
+        self.btn_columns.clicked.connect(self.show_column_menu)
+        self.btn_group_cost.clicked.connect(self.toggle_cost_grouping)
+        self.btn_export_excel.clicked.connect(lambda: self.export_data("excel"))
+        self.btn_export_csv.clicked.connect(lambda: self.export_data("csv"))
+        self.btn_find.clicked.connect(self.show_search_dialog)
+        self.btn_detach_table.clicked.connect(self.show_detached_table)
+        self.btn_auto_row_height.clicked.connect(self.apply_auto_row_height)
+        self.btn_reset_row_height.clicked.connect(self.reset_row_height)
+        self.btn_select_dir.clicked.connect(self.select_directory)
+        self.btn_start.clicked.connect(self.start_download_initial)
+        self.btn_pause.clicked.connect(self.pause_download)
+        self.btn_resume.clicked.connect(self.resume_download)
+        self.btn_cancel.clicked.connect(self.cancel_download)
+        self.btn_retry_failed.clicked.connect(self.retry_failed_tasks)
+        self.btn_scope_excel.clicked.connect(self.open_scope_excel)
+        self.btn_al_budget.clicked.connect(
+            lambda: webbrowser.open(
+                "https://z1wxnr4c1l.sg.larksuite.com/sheets/Qm6qsfHvbhUhR6tpHN8uBtlfsjf?sheet=xmx1Vp"
+            )
+        )
+        self.btn_alera_budget.clicked.connect(
+            lambda: webbrowser.open(
+                "https://z1wxnr4c1l.sg.larksuite.com/sheets/DwCjscL0ZhSqkBtnCbflN0VMg0c?sheet=0MzXBe"
+            )
+        )
+        self.btn_dynamic_cost.clicked.connect(
+            lambda: webbrowser.open(
+                "https://z1wxnr4c1l.sg.larksuite.com/wiki/QYb2wbE04igkHhkplqrlpkp0gqg?table=tblgPRgxFv8UiQQe&view=vew3ukw5NP"
+            )
+        )
+
+        QShortcut(QKeySequence.StandardKey.Copy, self.table, self.copy_selection)
+        QShortcut(QKeySequence("Ctrl+F"), self, self.show_search_dialog)
+
+    def apply_branding(self):
+        icon_path = asset_path("logo.png")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+    def excel_requirements_text(self):
+        return (
+            "请选择 Lark&Ramp 动态数据 Excel 文件，程序按固定格式识别：\n\n"
+            "1. 工作表名称必须是：Lark&Ramp_total。\n"
+            "2. 程序按固定物理列读取，Q/R 的 D门牌号、FG门牌号可以隐藏但不能删除。\n"
+            "3. 必需列：A 流程类型、B Request No.、C Status、D 流程描述PROJECT、E 是否有附件、F URL、"
+            "G 附件数量、H Reason for payment、I Details、J 流程描述COST CODE、K 软件分析COST CODE、"
+            "L 付款人、M 收款人、N Amount、O 流程拆分Amount、P 软件拆分Amount、Q D门牌号、R FG门牌号、"
+            "S 流程描述项目地址、T 软件分析项目地址、U 流程拆分行、V 拆分金额依据、W 备注。\n"
+            "4. A 列类型支持 Speed Request1/2/3、Payment - Entity Expense、Payment - Project Expense、"
+            "Payment - Project Expense (Hard Cost)、Payment - Project Expense (Soft Cost)、Ramp。\n"
+            "5. C 列必须是 Ramp，或 Lark 流程状态：Approved、Recalled、Rejected、Under Review。\n"
+            "6. 前端可编辑列只写回软件分析COST CODE、软件分析项目地址、软件拆分Amount和备注；"
+            "流程描述、付款信息、状态编号和隐藏缓存列保持只读。"
+        )
+
+    def show_excel_requirements(self):
+        QMessageBox.information(self, "Excel 文件格式说明", self.excel_requirements_text())
+
+    # 项目3: 旧组合筛选 ComboConditionRow 已删除；保留以下方法的空实现，
+    # 供仍调用它们的兼容代码使用（v2 ComboFilterPanel 已接管真实筛选逻辑）。
+    def add_combo_condition_row(self):
+        return None
+
+    def remove_combo_condition_row(self, row):
+        return None
+
+    def combo_conditions(self):
+        return []
+
+    def adjust_controls_splitter_height(self):
+        if not hasattr(self, "controls_container"):
+            return
+        max_controls_height = max(360, int(max(self.height(), 620) * 0.45))
+        if getattr(self, "_v2_ribbon", None) is not None:
+            self.controls_container.setMaximumHeight(max_controls_height)
+            self.controls_container.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+            )
+            return
+        controls_height = min(self.controls_layout.sizeHint().height() + 8, max_controls_height)
+        self.controls_container.setMaximumHeight(controls_height)
+        self.controls_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+
+    def show_detached_table(self):
+        # Phase 12 — prefer the v2 grid clone when the new UI is enabled so
+        # the detached window reflects the same column groupings, hidden
+        # columns, freeze settings, and split-row colors as the main grid.
+        if self._v2_dyn_grid is not None:
+            dlg = V2GridDetachedDialog(self)
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+            # Keep a reference so the GC doesn't kill the window.
+            if not hasattr(self, "_v2_detached_dialogs"):
+                self._v2_detached_dialogs = []
+            self._v2_detached_dialogs.append(dlg)
+            dlg.finished.connect(
+                lambda _=None, d=dlg: (
+                    self._v2_detached_dialogs.remove(d) if d in self._v2_detached_dialogs else None
+                )
+            )
+            return
+        if self.detached_table_window is None:
+            self.detached_table_window = TableViewerDialog(self)
+            self.detached_table_window.finished.connect(
+                lambda _=None: setattr(self, "detached_table_window", None)
+            )
+        self.detached_table_window.show()
+        self.detached_table_window.raise_()
+        self.detached_table_window.activateWindow()
+        self.detached_table_window.refresh_row_height()
+
+    def apply_auto_row_height(self):
+        self.auto_row_height_enabled = True
+        if self._v2_dyn_grid is not None:
+            self._v2_dyn_grid.setWordWrap(True)
+            self._v2_dyn_grid.verticalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            self._v2_dyn_grid.resizeRowsToContents()
+            return
+        self.table.setWordWrap(True)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.resizeRowsToContents()
+        if self.detached_table_window:
+            self.detached_table_window.apply_auto_row_height()
+
+    def reset_row_height(self):
+        self.auto_row_height_enabled = False
+        if self._v2_dyn_grid is not None:
+            self._v2_dyn_grid.verticalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.Interactive
+            )
+            self._v2_dyn_grid.verticalHeader().setDefaultSectionSize(22)
+            for row in range(self._v2_dyn_grid.model().rowCount()):
+                self._v2_dyn_grid.setRowHeight(row, 22)
+            return
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        for row in range(self.table_model.rowCount()):
+            self.table.setRowHeight(row, 28)
+        if self.detached_table_window:
+            self.detached_table_window.reset_row_height()
+
+    def set_table_sorting_enabled(self, enabled):
+        self.table.horizontalHeader().setEnabled(enabled)
+        if self.detached_table_window:
+            self.detached_table_window.table.horizontalHeader().setEnabled(enabled)
+
+    def refresh_table_row_heights(self):
+        if self.auto_row_height_enabled:
+            self.table.resizeRowsToContents()
+        else:
+            self.table.verticalHeader().setDefaultSectionSize(28)
+        if self.detached_table_window:
+            self.detached_table_window.refresh_row_height()
+
+    # ------------------------------------------------------------------
+    # Batch A — v2 data pipeline + grid integration
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Phase 1.5 — split-row precompute + persistent cache
+    # ------------------------------------------------------------------
+
+    # Phase 1.5 — the persistent split cache makes the previous 2,000-record
+    # truncation unnecessary; QTableView is fully virtualised by Qt. We keep a
+    # soft warning threshold so the user notices when filters are too wide.
+    V2_GRID_WARN_RECORD_COUNT = 10000
+
+    # ---- 多项目矩阵视角 ----------------------------------------------------
+    # ---- 矩阵开关 / 批量展开折叠 / 自定义明细列 -----------------------------
+    # ---- per-user filter persistence ---------------------------------------
+    # ---- cache / conflict management ---------------------------------------
+    # ---- Freeze column controls (Fix 2) -----------------------------------
+    # ---- TopToolbar action dispatcher (Batch B1) --------------------------
+    # ------------------------------------------------------------------
+    # Phase 8.5 — v2 grid selection statistics
+    # ------------------------------------------------------------------
+
+    _AMOUNT_COLUMN_KEYS = (
+        "amount",
+        "flow_amount",
+        "split_amount",
+        "sw_split_amount",
+        "contract_total",
+        "contract_amount",
+        "paid_total",
+        "remain_amount",
+        "bg_amount",
+        "bg_price",
+        "metric_budget_amount",
+        "metric_dynamic_cost",
+        "fee_budget_amount",
+        "fee_contract_amount",
+        "fee_incurred_dynamic_cost",
+        "fee_unincurred_dynamic_cost",
+        "fee_dynamic_cost",
+    )
+
+    def _v2_update_selection_stats(self) -> None:
+        """Recompute and display selection-amount statistics for the v2 grid.
+
+        Pulls values from the currently selected cells in the dynamic Grid.
+        Only the columns in ``_AMOUNT_COLUMN_KEYS`` are summed — selections
+        in text columns are ignored. The bottom-right ``lbl_selection_stats``
+        label is updated in-place.
+        """
+        if self._v2_dyn_grid is None or not hasattr(self, "lbl_selection_stats"):
+            return
+        try:
+            sm = self._v2_dyn_grid.selectionModel()
+            if sm is None:
+                return
+            model = self._v2_dyn_grid.grid_model()
+            cols = model.columns()
+            indexes = sm.selectedIndexes()
+            values: list = []
+            for ix in indexes:
+                if not ix.isValid():
+                    continue
+                col = cols[ix.column()] if 0 <= ix.column() < len(cols) else None
+                if col is None or col.key not in self._AMOUNT_COLUMN_KEYS:
+                    continue
+                raw = model.data(ix, Qt.ItemDataRole.DisplayRole) or ""
+                text = str(raw).replace(",", "").replace("$", "").strip()
+                if not text or text in {"-", "—"}:
+                    continue
+                try:
+                    values.append(float(text))
+                except ValueError:
+                    continue
+            count = len(values)
+            if count == 0:
+                self.lbl_selection_stats.setText(
+                    "选区：金额数量 0 合计 0.00 平均 0.00 最小 0.00 最大 0.00"
+                )
+                return
+            total = sum(values)
+            avg = total / count
+            mn = min(values)
+            mx = max(values)
+            self.lbl_selection_stats.setText(
+                f"选区：金额数量 {count} 合计 {total:,.2f} 平均 {avg:,.2f} "
+                f"最小 {mn:,.2f} 最大 {mx:,.2f}"
+            )
+        except Exception as e:
+            # Never let stats updates crash the grid signal flow.
+            print(f"_v2_update_selection_stats warning: {e}")
+
+    # ------------------------------------------------------------------
+    # Phase 7.2 — default combo conditions
+    # ------------------------------------------------------------------
+
+    def _apply_default_combo_conditions(self) -> None:
+        """Seed the v2 ComboFilterPanel with the user's preferred defaults.
+
+        Per the spec (item 1.⑦ + Phase 7.2):
+            * 流程类型 should default to Speed Lark / Ramp / Payment Hard Cost
+            * 流程状态 should default to Approved / Under Review / Ramp
+
+        The implementation uses an "include keywords" condition because the
+        existing ``ComboFilterPanel`` data model supports exactly that.
+        """
+        panel = self._v2_combo_panel
+        if panel is None:
+            return
+        try:
+            from costflow.schema import DEFAULT_FLOW_TYPE_FILTER, DEFAULT_STATUS_FILTER
+            from costflow.views.combo_filter import ComboCondition
+
+            defaults = [
+                ComboCondition(
+                    keys=["flow_type"],
+                    exclude=False,
+                    all_fields=False,
+                    terms=list(DEFAULT_FLOW_TYPE_FILTER),
+                ),
+                ComboCondition(
+                    keys=["flow_status"],
+                    exclude=False,
+                    all_fields=False,
+                    terms=list(DEFAULT_STATUS_FILTER),
+                ),
+            ]
+            panel.apply_default_conditions(defaults)
+        except Exception as e:
+            print(f"_apply_default_combo_conditions warning: {e}")
+
+    # ------------------------------------------------------------------
+    # Phase 9.2 — Scope/Budget toolbar (warm-color row above the v2 grid)
+    # ------------------------------------------------------------------
+
+    def _scope_bar_action(self, action_id: str) -> None:
+        """Open the Excel file backing the clicked scope-bar button."""
+        import subprocess
+
+        # 项目 7 — 在线表格菜单从顶栏迁到此处后，由本方法统一调度。
+        if action_id.startswith("online.") or action_id in {
+            "scope.budget_alhomes",
+            "scope.budget_alera",
+            "scope.dynamic_cost",
+        }:
+            try:
+                from costflow.services.embed_browser import ONLINE_LINKS
+            except Exception:
+                ONLINE_LINKS = {}
+            item = ONLINE_LINKS.get(action_id)
+            url = item[1] if item else ""
+            if not url:
+                return
+            try:
+                webbrowser.open(url)
+            except Exception as e:
+                QMessageBox.warning(self, "在线表格", f"无法打开链接：{e}")
+            return
+        targets = {
+            "scope.explanation": "Explanation of Scope 中英文.xlsx",
+        }
+        if action_id == "scope.project":
+            # Project 工作表改到 Master Data in Speed Sage.xlsx。
+            path = master_data_path(self.script_dir())
+            if not path or not os.path.isfile(path):
+                QMessageBox.information(
+                    self,
+                    "未找到文件",
+                    "未找到「Master Data in Speed Sage.xlsx」。\n"
+                    "请确认该文件位于软件同目录后再查看 Project 工作表。",
+                )
+                return
+            try:
+                if os.name == "nt":
+                    os.startfile(path)
+                else:
+                    subprocess.Popen(["xdg-open", path])
+            except Exception as e:
+                QMessageBox.warning(self, "打开失败", f"无法打开文件:\n{e}")
+            return
+        fname = targets.get(action_id)
+        if not fname:
+            return
+        path = input_path(fname, self.script_dir())
+        if not os.path.isfile(path):
+            QMessageBox.information(
+                self,
+                "未找到文件",
+                f"未找到「{fname}」。\n请放置该文件到程序目录后再点击此按钮。",
+            )
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(path)
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            QMessageBox.warning(self, "打开失败", f"无法打开文件:\n{e}")
+
+    # ------------------------------------------------------------------
+    # Phase 8.2 — Excel-like header menu
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Phase 16 — Explanation-of-Scope file import (copies into script dir)
+    # ------------------------------------------------------------------
+
+    def _show_scope_file_menu(self, button, pos) -> None:
+        menu = QMenu(self)
+        menu.addAction("打开当前版本", self.open_scope_excel)
+        menu.addAction("更换科目释义版本…", self._v2_import_scope_file)
+        menu.exec(button.mapToGlobal(pos))
+
+    # ------------------------------------------------------------------
+    # Phase 6.2 — Budget file import
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Phase 5 — Contract engine bridge for the presenter
+    # ------------------------------------------------------------------
+
+    def _v2_build_contracts_by_row(self, split_engine, records=None) -> dict:
+        """Return a ``row_id -> contract dict`` mapping the presenter accepts.
+
+        Each contract dict has keys consumed by ``presenter._populate``:
+        ``name``, ``total_amount``, ``amount``, ``kind``,
+        ``standalone_change``, ``paid``, ``cum_ratio``, ``remaining``,
+        ``overpaid``, ``amount_confirmed``.
+        """
+        out: dict = {}
+        if self._costflow_db is None:
+            return out
+        try:
+            from costflow.contract_engine import ContractEngine
+
+            if (
+                not hasattr(self, "_costflow_contract_engine")
+                or self._costflow_contract_engine is None
+            ):
+                self._costflow_contract_engine = ContractEngine(self._costflow_db)
+                self._costflow_contract_engine.reload()
+            eng = self._costflow_contract_engine
+            gen = int(getattr(self, "_v2_db_generation", 0))
+            split_count = len(getattr(split_engine, "all_rows", {}) or {})
+            cache_key = (gen, split_count, len(getattr(eng, "contract_for_row", {}) or {}))
+            cached = getattr(self, "_v2_contracts_by_row_cache", None)
+            if cached and cached.get("key") == cache_key:
+                all_out = cached.get("rows") or {}
+            else:
+                start = time.perf_counter()
+                aggs = eng.aggregate(split_engine.all_rows)
+                all_out: dict = {}
+                for agg in aggs:
+                    cell = {
+                        "contract_id": agg.contract_id,
+                        "name": agg.name,
+                        "total_amount": agg.total_amount,
+                        "amount": agg.primary_change_amount,
+                        "cost_code": agg.cost_code,
+                        "kind": agg.kind,
+                        "standalone_change": agg.standalone_change,
+                        "paid": agg.cum_paid,
+                        "cum_ratio": agg.cum_ratio,
+                        "remaining": agg.remaining,
+                        "overpaid": agg.overpaid,
+                        "amount_confirmed": agg.amount_confirmed,
+                        # 项目 8.4 — 把 ContractAggregate.planned_amount 透传给
+                        # presenter，让 contract_planned 单元格显示该值。
+                        "planned_no": getattr(agg, "planned_no", ""),
+                        "planned_name": getattr(agg, "planned_name", ""),
+                        "planned_amount": agg.planned_amount,
+                        "split_subject": agg.split_subject,
+                        "split_amount": agg.split_amount,
+                        "splits": list(
+                            getattr(eng, "splits_by_contract", {}).get(agg.contract_id, []) or []
+                        ),
+                    }
+                    for rid in agg.row_ids:
+                        all_out[rid] = cell
+                self._v2_contracts_by_row_cache = {"key": cache_key, "rows": all_out}
+                self._v2_perf(
+                    "v2_refresh.contract_aggregate", start, rows=len(all_out), splits=split_count
+                )
+            if records is not None:
+                visible_ids = set()
+                for rec in records:
+                    for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
+                        visible_ids.add(sr.row_id)
+                return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
+            return dict(all_out)
+        except Exception as e:
+            print(f"_v2_build_contracts_by_row warning: {e}")
+        return out
+
+    # ------------------------------------------------------------------
+    # Phase 14.1 — Save user edits back to Lark&Ramp.xlsm
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Phase 19 — Cloud sync UI bridge (stub)
+    # ------------------------------------------------------------------
+
+    def _v2_on_row_clicked(self, row_id, col_key):
+        return
+
+    def _v2_on_row_double_clicked(self, row_id, col_key):
+        """Placeholder double-click handler (Batch B will wire this up
+        properly through the toolbar + context-menu dispatch)."""
+        if str(row_id or "").startswith("summary-"):
+            if col_key == "summary_project_name":
+                self._v2_open_cost_summary_project(row_id)
+            elif col_key == "summary_mapped_projects":
+                self._v2_open_mapping_editor(row_id)
+            return
+        rec_id = self._v2_row_id_to_record_id(row_id)
+        if rec_id < 0:
+            return
+        rec = self._record_by_id(rec_id)
+        if rec is None:
+            return
+        # The "attachment" column opens the URL — a small but useful early win
+        # so the new grid behaves like the legacy one in this respect.
+        if col_key in {"attachment", "request_no"} and rec.has_url:
+            try:
+                webbrowser.open(rec.link)
+            except Exception as e:
+                print(f"open url failed: {e}")
+
+    def _v2_grid_row_by_id(self, row_id):
+        try:
+            model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
+            if model is None:
+                return None
+            return next((r for r in model.rows() if r.row_id == row_id), None)
+        except Exception:
+            return None
+
+    def _v2_open_cost_summary_project(self, row_id: str) -> None:
+        """双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。
+
+        新语义 (用户最新需求): 跳转后展示的数据 = 该 summary 行映射的所有
+        record_id 集合所对应的 record, 不再走"按项目名字符串模糊匹配"。
+        这样既能保证子集严格正确, 也能让"映射项目"编辑后的结果立刻在钻取
+        时生效。
+        """
+        row = self._v2_grid_row_by_id(row_id)
+        if row is None:
+            return
+        filter_names = list(
+            row.raw_cells.get("filter_names") or row.raw_cells.get("raw_tokens") or []
+        )
+        record_ids = set(row.raw_cells.get("record_ids") or [])
+        if not record_ids and not filter_names:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            self._v2_project_drilldown_key = ""
+            self._v2_summary_drilldown_active = True
+            self._v2_summary_drilldown_record_ids = set(record_ids)
+            self._v2_summary_drilldown_label = str(
+                row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or ""
+            )
+            self._v2_suppress_project_default_view = True
+            self._v2_filtered_ids = None
+            self._v2_base_grid_rows = []
+            self._v2_last_project_filter_signature = None
+            # 仍设置 project_filter 以便页面顶部显示当前钻取的项目名称; 真正
+            # 的过滤靠 record_ids。
+            if self._v2_project_filter is not None and filter_names:
+                self._v2_project_filter.set_confirmed_names(
+                    filter_names,
+                    emit=False,
+                    group_label=self._v2_summary_drilldown_label or "成本汇总钻取",
+                )
+            self._v2_on_view_mode_changed(ViewMode.COST_CODE)
+            try:
+                self._v2_apply_filters()
+                QApplication.processEvents()
+            finally:
+                self._v2_suppress_project_default_view = False
+        except Exception as e:
+            print(f"_v2_open_cost_summary_project warning: {e}")
+
+    # ---- 成本汇总「映射项目」token 级别 override -----------------------------
+    def _v2_get_cost_summary_token_overrides(self) -> dict:
+        """读取 token → 目标 bucket project_key 的映射 override。
+
+        持久化在 AutoCacheService 的 user_prefs 里, key = ``cost_summary_token_overrides``。
+        值为空字符串表示"排除该 token";否则为 project_key (Project ID 或
+        ``raw:xxx``)。
+        """
+        try:
+            cache = getattr(self, "_costflow_cache", None)
+            if cache is None:
+                return {}
+            data = cache.get_user_pref("cost_summary_token_overrides", {})
+            if isinstance(data, dict):
+                return {
+                    str(k).strip().casefold(): str(v or "")
+                    for k, v in data.items()
+                    if str(k).strip()
+                }
+        except Exception as e:
+            print(f"_v2_get_cost_summary_token_overrides warning: {e}")
+        return {}
+
+    def _v2_set_cost_summary_token_overrides(self, mapping: dict) -> None:
+        try:
+            cache = getattr(self, "_costflow_cache", None)
+            if cache is None:
+                return
+            cleaned = {
+                str(k).strip().casefold(): str(v or "")
+                for k, v in (mapping or {}).items()
+                if str(k).strip()
+            }
+            cache.set_user_pref("cost_summary_token_overrides", cleaned)
+        except Exception as e:
+            print(f"_v2_set_cost_summary_token_overrides warning: {e}")
+
+    def _v2_open_mapping_editor(self, row_id: str) -> None:
+        """成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。
+
+        允许用户:
+          - 从当前 bucket 移除一个 token (它会被路由回 resolver 默认结果,
+            或在"排除"勾选时彻底从所有 bucket 中去掉)
+          - 把别的 bucket 里的 token 重路由到当前 bucket
+        保存后立刻刷新 grid。
+        """
+        from PyQt6.QtWidgets import (
+            QDialog,
+            QHBoxLayout,
+            QLabel,
+            QLineEdit,
+            QListWidget,
+            QListWidgetItem,
+            QPushButton,
+            QVBoxLayout,
+        )
+
+        row = self._v2_grid_row_by_id(row_id)
+        if row is None:
+            return
+        target_key = str(row.raw_cells.get("project_key") or row.raw_cells.get("project_id") or "")
+        if not target_key:
+            return
+        target_name = str(
+            row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or target_key
+        )
+        # 收集所有 summary 行的 token + 对应当前 bucket project_key (用于 UI 候选区)
+        model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
+        all_rows = list(model.rows()) if model is not None else []
+        token_to_bucket: dict = {}  # token_casefold -> (display_token, current_bucket_key, bucket_label)
+        own_tokens: list = []
+        for r in all_rows:
+            if not str(r.row_id or "").startswith("summary-"):
+                continue
+            bucket_key = str(r.raw_cells.get("project_key") or r.raw_cells.get("project_id") or "")
+            bucket_label = str(
+                r.cells.get("summary_project_name") or r.raw_cells.get("project_name") or bucket_key
+            )
+            tokens = list(r.raw_cells.get("filter_names") or r.raw_cells.get("raw_tokens") or [])
+            for t in tokens:
+                if not t:
+                    continue
+                key = str(t).strip().casefold()
+                if key not in token_to_bucket:
+                    token_to_bucket[key] = (str(t).strip(), bucket_key, bucket_label)
+                if bucket_key == target_key:
+                    own_tokens.append((str(t).strip(), key))
+        overrides = dict(self._v2_get_cost_summary_token_overrides())
+        # 弹窗本体
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"编辑项目「{target_name}」的映射 token")
+        dlg.resize(640, 500)
+        v = QVBoxLayout(dlg)
+        v.addWidget(
+            QLabel(
+                f"当前项目 [{target_name}] 包含 {len(own_tokens)} 个 token。\n"
+                "勾选 = 属于本项目；取消勾选 = 从本项目剔除（保持原解析或排除）。\n"
+                "下方『候选』区里勾选别项目的 token, 表示把它强制重路由到本项目。",
+            )
+        )
+        search = QLineEdit(dlg)
+        search.setPlaceholderText("搜索 token (支持中英文片段)…")
+        v.addWidget(search)
+        # 上半: 本 bucket 的 token (默认勾选)
+        v.addWidget(QLabel("本项目当前包含的 token (取消勾选 = 从本项目剔除):"))
+        own_list = QListWidget(dlg)
+        for tok, key in sorted(set(own_tokens), key=lambda x: x[0].casefold()):
+            it = QListWidgetItem(tok)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            override = overrides.get(key)
+            checked = override is None or override == target_key
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            own_list.addItem(it)
+        v.addWidget(own_list, 2)
+        # 下半: 其他 bucket 的 token (默认不勾选)
+        v.addWidget(QLabel("其他项目的 token (勾选 = 重路由到本项目):"))
+        other_list = QListWidget(dlg)
+        own_keys = {k for _, k in own_tokens}
+        other_tokens = [
+            (t, k, label)
+            for k, (t, bk, label) in token_to_bucket.items()
+            if k not in own_keys and bk != target_key
+        ]
+        for tok, key, label in sorted(other_tokens, key=lambda x: x[0].casefold()):
+            it = QListWidgetItem(f"{tok}   ←  当前在: {label}")
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            override = overrides.get(key)
+            checked = override == target_key
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            other_list.addItem(it)
+        v.addWidget(other_list, 3)
+
+        def _do_search(q: str):
+            q = (q or "").strip().casefold()
+            for lst in (own_list, other_list):
+                for i in range(lst.count()):
+                    item = lst.item(i)
+                    text = item.text().casefold()
+                    item.setHidden(bool(q) and q not in text)
+
+        search.textChanged.connect(_do_search)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton("取消", dlg)
+        btn_save = QPushButton("应用并刷新", dlg)
+        btn_save.setStyleSheet("font-weight: bold;")
+        btn_row.addWidget(btn_cancel)
+        btn_row.addWidget(btn_save)
+        v.addLayout(btn_row)
+        btn_cancel.clicked.connect(dlg.reject)
+
+        def _on_save():
+            new_overrides = dict(overrides)
+            # 处理本 bucket 取消勾选的 token (移除 / 排除)
+            for i in range(own_list.count()):
+                it = own_list.item(i)
+                key = it.data(Qt.ItemDataRole.UserRole)
+                if it.checkState() == Qt.CheckState.Checked:
+                    if new_overrides.get(key) == target_key:
+                        # 还原成 resolver 默认 → 删除 override
+                        del new_overrides[key]
+                else:
+                    # 用户主动剔除 → 排除该 token (用空字符串值)
+                    new_overrides[key] = ""
+            # 处理其他 bucket 勾选的 token (重路由)
+            for i in range(other_list.count()):
+                it = other_list.item(i)
+                key = it.data(Qt.ItemDataRole.UserRole)
+                if it.checkState() == Qt.CheckState.Checked:
+                    new_overrides[key] = target_key
+                else:
+                    # 之前重路由过来现在取消 → 还原成默认
+                    if new_overrides.get(key) == target_key:
+                        del new_overrides[key]
+            self._v2_set_cost_summary_token_overrides(new_overrides)
+            # 失效缓存 + 刷新
+            self._v2_cost_summary_cache = None
+            try:
+                self._v2_refresh_grid()
+            except Exception as e:
+                print(f"refresh after mapping edit failed: {e}")
+            dlg.accept()
+
+        btn_save.clicked.connect(_on_save)
+        dlg.exec()
+
+    def _v2_grid_context_stub(self, row_id, col_key, global_pos):
+        """Phase 11 — full right-click menu for the v2 grid.
+
+        Sections (top → bottom):
+          复制 / 粘贴 / 翻译 当前单元格
+          ─────────────────
+          显示科目详细解释 (if col_key looks like cost code)
+          AI 分析此行 (per-row stub for Phase 18)
+          ─────────────────
+          下载此行 / 打开链接 / 打开文件夹
+          ─────────────────
+          插入二级行 / 插入三级行 / 删除此行 (split context)
+          批量替换…
+        """
+        menu = QMenu(self)
+        rec_id = self._v2_row_id_to_record_id(row_id)
+
+        if str(row_id or "").startswith("summary-"):
+            act_open_summary = menu.addAction("跳转到该项目科目明细")
+            act_open_summary.triggered.connect(lambda: self._v2_open_cost_summary_project(row_id))
+            act_map_summary = menu.addAction("调整项目映射…")
+            act_map_summary.triggered.connect(lambda: self._v2_adjust_project_mapping(row_id))
+            menu.addSeparator()
+
+        # --- Clipboard / translate ---
+        if self._v2_dyn_grid is not None:
+            act_copy = menu.addAction("复制单元格 (Ctrl+C)")
+            act_copy.triggered.connect(self._v2_dyn_grid.copy_selection)
+            act_paste = menu.addAction("粘贴 (Ctrl+V)")
+            act_paste.triggered.connect(self._v2_dyn_grid.paste_clipboard)
+            act_hide_cols = menu.addAction("隐藏所选列")
+            act_hide_cols.triggered.connect(lambda: self._v2_hide_selected_columns(col_key))
+        act_translate = menu.addAction("翻译所选单元格")
+        act_translate.triggered.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
+        menu.addSeparator()
+
+        # --- Cost code explanation ---
+        if self._costflow_cost_codes is not None:
+            act_explain = menu.addAction("显示科目详细解释")
+            act_explain.triggered.connect(
+                lambda: self._v2_show_cost_code_explanation(row_id, col_key)
+            )
+
+        # --- AI per-row stub ---
+        act_ai = menu.addAction("AI 分析此行…")
+        act_ai.triggered.connect(lambda: self._v2_prepare_ai_analysis(row_id=row_id))
+        menu.addSeparator()
+
+        # --- Download / link / folder ---
+        if rec_id >= 0:
+            act_open = menu.addAction("打开此行链接")
+            act_open.triggered.connect(lambda: self._v2_on_row_double_clicked(row_id, "attachment"))
+            act_dl = menu.addAction("下载此行附件")
+            act_dl.triggered.connect(lambda: self._v2_download_single_row(rec_id))
+            act_folder = menu.addAction("打开下载文件夹")
+            act_folder.triggered.connect(lambda: self._v2_open_row_folder(rec_id))
+        menu.addSeparator()
+
+        # --- Split tree mutations ---
+        eng = getattr(self, "_costflow_split_engine", None)
+        if col_key in {
+            "contract_name",
+            "contract_amount",
+            "contract_split_subject",
+            "contract_split_amount",
+            "contract_kind",
+        }:
+            act_contract_split = menu.addAction("插入合同拆分行")
+            act_contract_split.triggered.connect(lambda: self._v2_insert_contract_split_row(row_id))
+        if eng is not None and row_id in eng.all_rows:
+            sr = eng.all_rows[row_id]
+            if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
+                act_parent = menu.addAction("打开上级完整行")
+                act_parent.triggered.connect(lambda: self._v2_show_parent_row_content(row_id))
+            if sr.level in (0, 1, 2):
+                act_ins = menu.addAction("插入拆分行")
+                act_ins.triggered.connect(lambda: self._v2_insert_split_child(row_id))
+            if sr.level in (2, 3):
+                act_del = menu.addAction("删除此拆分行")
+                act_del.triggered.connect(lambda: self._v2_delete_split_row(row_id))
+        menu.addSeparator()
+
+        act_batch = menu.addAction("批量替换…")
+        act_batch.triggered.connect(lambda: self._v2_open_batch_replace(col_key))
+
+        menu.exec(global_pos)
+
+    def _v2_hide_selected_columns(self, fallback_col_key: str) -> None:
+        if self._v2_dyn_grid is None:
+            return
+        try:
+            model = self._v2_dyn_grid.grid_model()
+            selected = self._v2_dyn_grid.selectionModel().selectedIndexes()
+            keys = {
+                model.columns()[ix.column()].key
+                for ix in selected
+                if ix.isValid() and 0 <= ix.column() < len(model.columns())
+            }
+            if not keys and fallback_col_key:
+                keys = {fallback_col_key}
+            if not keys:
+                return
+            self._v2_hidden_keys.update(keys)
+            self._v2_refresh_grid()
+            self._v2_persist_hidden_keys()
+        except Exception as e:
+            print(f"_v2_hide_selected_columns warning: {e}")
+
+    def _v2_show_cost_code_explanation(self, row_id, col_key):
+        """Popup the English + Chinese explanation for the cell's cost code."""
+        if self._v2_dyn_grid is None or self._costflow_cost_codes is None:
+            return
+        try:
+            model = self._v2_dyn_grid.grid_model()
+            rows = model.rows()
+            for r in rows:
+                if r.row_id == row_id:
+                    code = (
+                        r.cells.get(col_key)
+                        or r.cells.get("sw_cost_code")
+                        or r.cells.get("cc_code")
+                    )
+                    if not code:
+                        return
+                    en, zh = self._costflow_cost_codes.explain(code)
+                    if not en and not zh:
+                        QMessageBox.information(
+                            self, "科目解释", f"未找到 Cost Code「{code}」对应的释义。"
+                        )
+                        return
+                    QMessageBox.information(
+                        self, f"科目解释 — {code}", f"English:\n{en}\n\n中文:\n{zh}"
+                    )
+                    return
+        except Exception as e:
+            print(f"_v2_show_cost_code_explanation error: {e}")
+
+    def _v2_show_parent_row_content(self, row_id: str) -> None:
+        """打开独立窗口，用 Grid 展示上级行的完整一行内容。
+
+        采用当前视角的列结构和列隐藏状态，提供“显示全部列”切换以便
+        临时查看在当前视角被隐藏的列。
+        """
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None or row_id not in eng.all_rows:
+            return
+        sr = eng.all_rows[row_id]
+        parent_id = getattr(sr, "parent_row_id", None)
+        parent = eng.all_rows.get(parent_id) if parent_id else None
+        if parent is None:
+            QMessageBox.information(self, "上级行内容", "当前行没有可展示的上级行。")
+            return
+        rec = self._record_by_id(parent.record_id)
+        if rec is None:
+            QMessageBox.information(self, "上级行内容", "未找到上级行对应的流程数据。")
+            return
+        cost_codes = getattr(self, "_costflow_cost_codes", None)
+        if cost_codes is None:
+            QMessageBox.information(self, "上级行内容", "成本科目索引尚未加载，无法展示。")
+            return
+
+        # 隐藏该 record 下除目标父行以外的其它行
+        sibling_ids = {
+            r.row_id
+            for r in eng.rows_by_record.get(parent.record_id, [])
+            if r.row_id != parent.row_id
+        }
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"上级行完整内容 — {clean_text(parent.project_name) or parent.row_id}")
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        dlg.resize(1400, 220)
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(4)
+
+        hint = QLabel(
+            f"上级行：{parent.level_label} / {clean_text(parent.project_name)} / "
+            f"{clean_text(parent.cost_code) or '(无 Cost Code)'}"
+        )
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
+        layout.addWidget(hint)
+
+        from costflow.views.grid import Grid
+        from costflow.views.presenter import build_rows
+
+        grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
+        dlg.grid = grid
+
+        state = {"show_all_columns": False}
+
+        def render():
+            hidden = set() if state["show_all_columns"] else set(self._v2_hidden_keys or set())
+            try:
+                rows = build_rows(
+                    [rec],
+                    eng,
+                    cost_codes,
+                    view_mode=self._v2_view_mode,
+                    contracts_by_row=self._v2_build_contracts_by_row(eng),
+                    budgets=self._v2_load_budgets(),
+                    external_costs=self._v2_load_external_costs(),
+                    download_status=getattr(self, "_v2_download_status_by_record", {}),
+                    hide_split_row_ids=sibling_ids,
+                    flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                    user_modified_cells=self._v2_user_modified_cells(),
+                    adjustment_logs=self._v2_adjustment_logs(),
+                    analysis_overrides=self._v2_analysis_overrides(),
+                    metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                    project_resolver=self._v2_project_resolver(),
+                    vendor_resolver=self._v2_vendor_resolver(),
+                )
+            except Exception as e:
+                print(f"_v2_show_parent_row_content build_rows error: {e}")
+                rows = []
+            # 仅保留与父行同一 row_id 的行（过滤掉视角内的分组/汇总行）
+            rows = [r for r in rows if getattr(r, "row_id", "") == parent.row_id]
+            grid.set_view_mode(self._v2_view_mode, hidden_keys=hidden)
+            grid.set_rows(rows)
+
+        tools = QHBoxLayout()
+        btn_toggle = QPushButton("显示全部列", dlg)
+        btn_toggle.setCheckable(True)
+
+        def on_toggle(checked: bool):
+            state["show_all_columns"] = bool(checked)
+            btn_toggle.setText("仅显示当前视角列" if checked else "显示全部列")
+            render()
+
+        btn_toggle.toggled.connect(on_toggle)
+        tools.addWidget(btn_toggle)
+        tools.addStretch()
+        layout.addLayout(tools)
+
+        layout.addWidget(grid, 1)
+        render()
+
+        try:
+            grid.contextRequest.connect(self._v2_grid_context_stub)
+        except Exception:
+            pass
+        try:
+            grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+        except Exception:
+            pass
+
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if not hasattr(self, "_v2_parent_row_dialogs"):
+            self._v2_parent_row_dialogs = []
+        self._v2_parent_row_dialogs.append(dlg)
+        dlg.finished.connect(
+            lambda _=None, d=dlg: (
+                self._v2_parent_row_dialogs.remove(d) if d in self._v2_parent_row_dialogs else None
+            )
+        )
+
+    # 项目1: 门牌号筛选已删除，refresh_door_filter_options 改为 no-op。
+    def refresh_door_filter_options(self):
+        return
+
+    def selected_sources(self):
+        return set(self.cmb_source_filter.checked_data())
+
+    def selected_statuses(self):
+        return set(self.cmb_status_filter.checked_data())
+
+    def selected_combo_fields(self):
+        return []
+
+    # 项目3: 旧组合筛选清理逻辑改为重置 v2 ComboFilterPanel。
+    def clear_combo_filter(self):
+        self.resetting_filters = True
+        try:
+            if getattr(self, "_v2_combo_panel", None) is not None:
+                self._v2_combo_panel.clear()
+        finally:
+            self.resetting_filters = False
+        self.apply_filters_from_user()
+
+    # 项目1: 项目筛选变化时只走重置 + 重新筛选，不再触碰已删除的门牌号控件。
+    def on_project_filter_changed(self):
+        if self.resetting_filters:
+            return
+        self.reset_dependent_filters()
+        self.apply_filters_from_user()
+
+    def reset_dependent_filters(self):
+        self.resetting_filters = True
+        try:
+            self.save_dir = ""
+            if hasattr(self, "lbl_dir_status"):
+                self.lbl_dir_status.setText("尚未选择保存路径")
+                self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
+            self.column_filters = {}
+            self.refresh_header_filter_styles()
+        finally:
+            self.resetting_filters = False
+
+    def apply_filters_from_user(self):
+        if self.resetting_filters:
+            return
+        if self.download_active and not self.confirm_cancel_for_refilter():
+            return
+        if self.filter_timer:
+            self.filter_timer.start()
+        else:
+            self.apply_filters()
+
+    def _on_source_filter_pending(self):
+        """勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。"""
+        if self.resetting_filters:
+            return
+        lbl = getattr(self, "lbl_source_filter_pending", None)
+        if lbl is not None:
+            lbl.setText("有待确认的筛选改动，点击右侧『确认筛选』后生效。")
+
+    def _on_source_filter_confirmed(self):
+        """点击数据源/状态的『确认筛选』后真正应用筛选。"""
+        lbl = getattr(self, "lbl_source_filter_pending", None)
+        if lbl is not None:
+            lbl.setText("")
+        self.apply_filters_from_user()
+
+    def records_with_cost_subtotals(self, records):
+        display_records = []
+        current_key = None
+        group_records = []
+
+        def flush_group():
+            if not group_records:
+                return
+            display_records.extend(group_records)
+            display_records.append(self.cost_subtotal_record(current_key, group_records))
+
+        for record in records:
+            key = clean_text(record.get("cost_code", "")) or "未填写成本代码"
+            if current_key is None:
+                current_key = key
+            if key != current_key:
+                flush_group()
+                group_records = []
+                current_key = key
+            group_records.append(record)
+        flush_group()
+        return display_records
+
+    def cost_subtotal_record(self, cost_code, records):
+        total_count = len(records)
+        lark_count = sum(1 for record in records if record.get("source_type") == "Lark")
+        ramp_count = sum(1 for record in records if record.get("source_type") == "Ramp")
+        total_amount = sum(record.get("amount_value", 0.0) for record in records)
+        return {
+            "_row_type": "cost_subtotal",
+            "_tooltip": f"{cost_code} 小计：{total_count} 行，Lark {lark_count}，Ramp {ramp_count}，金额 {total_amount:,.2f}",
+            "source_type": "小计",
+            "display_type": "小计",
+            "status_text": f"{cost_code} 小计",
+            "process_id": f"{total_count} 行",
+            "name": f"Lark {lark_count} / Ramp {ramp_count}",
+            "door_numbers": "",
+            "reason": "成本代码小计",
+            "detail": f"数据行数 {total_count}；Lark {lark_count}；Ramp {ramp_count}",
+            "cost_code": cost_code,
+            "payer": "",
+            "payee": "",
+            "amount": f"{total_amount:,.2f}",
+            "amount_value": total_amount,
+            "attachment_display": "",
+            "web_count_text": "",
+            "actual_count_text": "",
+            "validation_text": "",
+            "progress_text": "",
+            "task_status_text": "小计行，不参与下载",
+            "link": "",
+        }
+
+    def sort_value_for_record(self, record, field):
+        if field == "amount":
+            return record.get("amount_value", 0.0)
+        if field == "process_id":
+            return (
+                record.get("payment_date") or datetime.min.date(),
+                clean_text(record.get(field, "")),
+            )
+        return clean_text(record.get(field, "")).casefold()
+
+    def apply_sort_columns(self, records):
+        for field, order in reversed(self.sort_columns):
+            records.sort(
+                key=lambda record, f=field: self.sort_value_for_record(record, f),
+                reverse=order == Qt.SortOrder.DescendingOrder,
+            )
+
+    # 项目1+2+3+5: 已移除门牌号 / 旧组合筛选；新结构基于 6 类 display_type + 状态。
+    def current_filter_context(self):
+        return {
+            "sources": self.selected_sources(),  # 选中的 6 类 display_type
+            "statuses": self.selected_statuses(),  # 选中的状态（含 Ramp）
+        }
+
+    def accepts_primary_filters(self, record, context=None):
+        context = context or self.current_filter_context()
+        sources = context["sources"]
+        statuses = context["statuses"]
+        # 项目2: sources 现在比对 record["display_type"]（6 类细分），而不是 source_type。
+        if sources:
+            display_type = record.get("display_type", "")
+            if display_type not in sources:
+                return False
+        # 状态过滤：Ramp 走 status_text="Ramp"，Lark 走 lark_status。
+        if statuses:
+            if record["source_type"] == "Lark":
+                if record.get("lark_status", "") not in statuses:
+                    return False
+            else:
+                # Ramp / 其他源 → 用 status_text 比对（默认 status_text="Ramp"）。
+                if record.get("status_text", "") not in statuses:
+                    return False
+        # 项目5: 不再要求门牌号必选。已删除门牌号筛选硬约束。
+        return True
+
+    def record_matches_combo_condition(self, record, condition):
+        if condition.get("date_mode") != "none" and not self.record_matches_date_condition(
+            record, condition
+        ):
+            return False
+        fields = condition.get("fields") or []
+        terms = condition.get("terms") or []
+        if not terms or not fields:
+            return True
+        field_matches = []
+        for field in fields:
+            text = clean_text(record.get(field, ""))
+            matches_terms = any(text_contains_term(text, term) for term in terms)
+            if condition.get("match") == "exclude":
+                matches_terms = not matches_terms
+            field_matches.append(matches_terms)
+        if condition.get("field_logic") == "all":
+            return all(field_matches)
+        return any(field_matches)
+
+    def record_matches_date_condition(self, record, condition):
+        payment_date = record.get("payment_date")
+        if not payment_date:
+            return False
+        start = condition.get("date_from")
+        end = condition.get("date_to")
+        mode = condition.get("date_mode")
+        if mode == "year":
+            return payment_date.year == start.year
+        if mode == "month":
+            return payment_date.year == start.year and payment_date.month == start.month
+        if mode == "day":
+            return payment_date == start
+        if mode == "range":
+            if start and end and start > end:
+                start, end = end, start
+            return (start is None or payment_date >= start) and (end is None or payment_date <= end)
+        return True
+
+    def accepts_column_filters(self, record, skip_field=None):
+        for field, payload in self.column_filters.items():
+            if field == skip_field:
+                continue
+            if payload is None:
+                continue
+            if not isinstance(payload, dict):
+                payload = {
+                    "allowed": payload,
+                    "include_terms": [],
+                    "exclude_terms": [],
+                    "date_mode": "none",
+                }
+            value = clean_text(record.get(field, ""))
+            display = value or "(空白)"
+            allowed = payload.get("allowed")
+            if allowed is not None and display not in allowed:
+                return False
+            include_terms = payload.get("include_terms") or []
+            exclude_terms = payload.get("exclude_terms") or []
+            if include_terms and not any(text_contains_term(value, term) for term in include_terms):
+                return False
+            if exclude_terms and any(text_contains_term(value, term) for term in exclude_terms):
+                return False
+            if field == "process_id" and payload.get("date_mode") != "none":
+                if not self.record_matches_date_condition(record, payload):
+                    return False
+        return True
+
+    def header_filter_source_records(self, skip_field):
+        context = self.current_filter_context()
+        return [
+            record
+            for record in self.all_records
+            if self.accepts_primary_filters(record, context)
+            and self.accepts_column_filters(record, skip_field=skip_field)
+        ]
+
+    # 项目1: 门牌号筛选已删除，update_selected_doors_label 改为 no-op。
+    def update_selected_doors_label(self):
+        return
+
+    def refresh_header_filter_styles(self):
+        last_col = self.table_model.columnCount() - 1
+        if last_col >= 0:
+            self.table_model.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, last_col)
+
+    def _v2_update_grid_summary_bar(self, records=None, rows=None):
+        if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
+            return
+        try:
+            if rows is None and self._v2_dyn_grid is not None:
+                rows = self._v2_dyn_grid.grid_model().rows()
+            rows = list(rows or [])
+            visible_rows = [
+                r
+                for r in rows
+                if not getattr(r, "is_group", False) and getattr(r, "record_id", -1) >= 0
+            ]
+            record_ids = {r.record_id for r in visible_rows}
+            records_by_id = {}
+            if records is not None:
+                records_by_id.update({r.record_id: r for r in records})
+            for rid in record_ids:
+                if rid not in records_by_id:
+                    rec = self._record_by_id(rid)
+                    if rec is not None:
+                        records_by_id[rid] = rec
+
+            lark_count = 0
+            ramp_count = 0
+            flow_total = 0.0
+            for rec in records_by_id.values():
+                if (
+                    getattr(rec, "flow_type_group", "") == "Ramp"
+                    or getattr(rec, "display_flow_type", "") == "Ramp"
+                ):
+                    ramp_count += 1
+                else:
+                    lark_count += 1
+                try:
+                    flow_total += float(str(rec.get("amount") or 0.0).replace(",", ""))
+                except (TypeError, ValueError):
+                    pass
+
+            split_total = 0.0
+            seen_row_ids = set()
+            payers = set()
+            payees = set()
+            visible_row_ids = {r.row_id for r in visible_rows}
+            engine = getattr(self, "_costflow_split_engine", None)
+            parent_row_ids = set()
+            if engine is not None:
+                for r in visible_rows:
+                    sr = getattr(engine, "all_rows", {}).get(r.row_id)
+                    parent_id = getattr(sr, "parent_row_id", None) if sr is not None else None
+                    if parent_id in visible_row_ids:
+                        parent_row_ids.add(parent_id)
+            for r in visible_rows:
+                if r.row_id in seen_row_ids:
+                    continue
+                seen_row_ids.add(r.row_id)
+                payers.add(r.cells.get("payer", ""))
+                payees.add(r.cells.get("payee", ""))
+                if r.row_id in parent_row_ids:
+                    continue
+                try:
+                    split_total += float(r.raw_cells.get("split_amount") or 0.0)
+                except (TypeError, ValueError):
+                    pass
+            payers.discard("")
+            payees.discard("")
+
+            download_note = ""
+            if getattr(self, "download_active", False):
+                total = len(getattr(self, "active_tasks_by_row", {}) or {})
+                status_values = list(
+                    (getattr(self, "_v2_download_status_by_record", {}) or {}).values()
+                )
+                success = sum(
+                    1
+                    for st in status_values
+                    if "完成" in str(st.get("status", "")) or "✅" in str(st.get("status", ""))
+                )
+                failed = sum(
+                    1
+                    for st in status_values
+                    if "失败" in str(st.get("status", "")) or "❌" in str(st.get("status", ""))
+                )
+                skipped = sum(1 for st in status_values if "跳过" in str(st.get("status", "")))
+                done = min(total, success + failed + skipped)
+                progress = f"{done}/{total}" if total else "0/0"
+                download_note = f" | 本次下载 {progress} 成功{success} 失败{failed} 跳过{skipped}"
+            self._v2_grid_summary_bar.setText(
+                f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
+                f"付款人 {len(payers):,} 收款人 {len(payees):,} | "
+                f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}{download_note}"
+            )
+        except Exception as e:
+            print(f"_v2_update_grid_summary_bar warning: {e}")
+
+    def update_data_stats(self):
+        if self._v2_dyn_grid is not None:
+            if hasattr(self, "lbl_summary"):
+                self.lbl_summary.setVisible(False)
+            self._v2_update_grid_summary_bar()
+            return
+        stats_records = list(self.filtered_records)
+        if self._v2_dyn_grid is not None:
+            try:
+                proj_state = self._v2_project_filter.state() if self._v2_project_filter else None
+                if proj_state and not proj_state.is_empty() and self._v2_filtered_ids is not None:
+                    ids = set(self._v2_filtered_ids)
+                    stats_records = [
+                        record for record in self.filtered_records if record.get("record_id") in ids
+                    ]
+            except Exception:
+                stats_records = list(self.filtered_records)
+        total_lark = sum(1 for record in stats_records if record["source_type"] == "Lark")
+        total_ramp = len(stats_records) - total_lark
+        payers = {record.get("payer") for record in stats_records if record.get("payer")}
+        payees = {record.get("payee") for record in stats_records if record.get("payee")}
+        total_amount = sum(record.get("amount_value", 0.0) for record in stats_records)
+        lark_amount = sum(
+            record.get("amount_value", 0.0)
+            for record in stats_records
+            if record["source_type"] == "Lark"
+        )
+        ramp_amount = sum(
+            record.get("amount_value", 0.0)
+            for record in stats_records
+            if record["source_type"] == "Ramp"
+        )
+        loaded_count = (
+            len(self.all_records) if hasattr(self, "all_records") else len(self.filtered_records)
+        )
+        visible_count = len(self.filtered_records)
+        proj_pending = False
+        if self._v2_dyn_grid is not None:
+            proj_state = self._v2_project_filter.state() if self._v2_project_filter else None
+            if proj_state and proj_state.is_empty():
+                visible_count = 0
+                proj_pending = True
+            else:
+                try:
+                    grid_rows = self._v2_dyn_grid.grid_model().rows()
+                    visible_count = max(
+                        0,
+                        len(grid_rows)
+                        - (1 if grid_rows and grid_rows[-1].row_id == "__totals__" else 0),
+                    )
+                except Exception:
+                    visible_count = len(self._v2_filtered_ids or [])
+        else:
+            try:
+                visible_count = self.table_model.rowCount()
+            except Exception:
+                visible_count = len(self.filtered_records)
+        pending_note = " | 请先勾选项目" if proj_pending else ""
+        self.lbl_summary.setText(
+            f"已加载 {loaded_count:,} / 通过筛选 {len(stats_records):,} / 显示 {visible_count:,}{pending_note} | "
+            f"(Lark {total_lark} / Ramp {total_ramp}) "
+            f"付款人 {len(payers)} 收款人 {len(payees)} | "
+            f"总金额 {total_amount:,.2f} (Lark {lark_amount:,.2f} / Ramp {ramp_amount:,.2f})"
+        )
+
+    def update_selection_stats(self):
+        if not hasattr(self, "lbl_selection_stats"):
+            return
+        self.lbl_selection_stats.setText(self.selection_stats_text(self.table))
+
+    def selection_stats_text(self, table):
+        amount_col = next(
+            (idx for idx, (key, _) in enumerate(self.table_model.COLUMNS) if key == "amount"), -1
+        )
+        selected_amount_rows = set()
+        for index in table.selectedIndexes():
+            if index.column() == amount_col:
+                selected_amount_rows.add(index.row())
+        values = []
+        for row in selected_amount_rows:
+            record = self.record_at_model_row(row)
+            if record:
+                values.append(record.get("amount_value", 0.0))
+        count = len(values)
+        total = sum(values)
+        average = total / count if count else 0.0
+        minimum = min(values) if values else 0.0
+        maximum = max(values) if values else 0.0
+        return f"选区：金额数量{count} 合计{total:,.2f} 平均{average:,.2f} 最小{minimum:,.2f} 最大{maximum:,.2f}"
+
+    def show_column_menu(self):
+        menu = QMenu(self)
+        for col, (_, label) in enumerate(self.table_model.COLUMNS):
+            action = QAction(label, self, checkable=True)
+            action.setChecked(not self.table.isColumnHidden(col))
+            action.triggered.connect(
+                lambda checked, c=col: self.table.setColumnHidden(c, not checked)
+            )
+            menu.addAction(action)
+        menu.exec(self.btn_columns.mapToGlobal(self.btn_columns.rect().bottomLeft()))
+
+    def toggle_cost_grouping(self):
+        self.group_by_cost_code = not self.group_by_cost_code
+        self.btn_group_cost.setText(
+            "取消成本代码归类" if self.group_by_cost_code else "按成本代码归类展示"
+        )
+        self.apply_filters()
+
+    def record_at_model_row(self, row):
+        if 0 <= row < len(self.table_model.records):
+            record = self.table_model.records[row]
+            if record.get("_row_type") == "cost_subtotal":
+                return None
+            return record
+        return None
+
+    def open_scope_excel(self):
+        path = scope_path(self.script_dir())
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "未找到文件", f"未找到：\n{path}")
+            return
+        os.startfile(path)
+
+    def show_header_menu(self, section, table=None):
+        table = table or self.table
+        field = self.table_model.column_key(section)
+        label = self.table_model.column_label(section)
+        if field in {"attachment_display", "link_action", "folder_action"}:
+            return
+        menu = QMenu(self)
+        action_asc = menu.addAction(f"{label} 升序排序（可多列）")
+        action_desc = menu.addAction(f"{label} 降序排序（可多列）")
+        action_clear_sort = menu.addAction("取消此列排序")
+        action_clear_sort.setEnabled(any(item[0] == field for item in self.sort_columns))
+        action_clear_all_sorts = menu.addAction("清除全部排序")
+        action_clear_all_sorts.setEnabled(bool(self.sort_columns))
+        menu.addSeparator()
+        action_filter = menu.addAction(f"{label} 筛选...")
+        action_clear = menu.addAction("清除此列筛选")
+        action_clear.setEnabled(field in self.column_filters)
+        header = table.horizontalHeader()
+        global_pos = header.mapToGlobal(
+            QPoint(header.sectionViewportPosition(section), header.height())
+        )
+        action = menu.exec(global_pos)
+        if action == action_asc:
+            self.sort_table_by_column(section, Qt.SortOrder.AscendingOrder)
+        elif action == action_desc:
+            self.sort_table_by_column(section, Qt.SortOrder.DescendingOrder)
+        elif action == action_clear_sort:
+            self.clear_sort_for_column(section)
+        elif action == action_clear_all_sorts:
+            self.clear_all_sorts()
+        elif action == action_filter:
+            self.show_header_filter_dialog(section)
+        elif action == action_clear:
+            self.column_filters.pop(field, None)
+            self.refresh_header_filter_styles()
+            self.apply_filters()
+
+    def sort_table_by_column(self, section, order):
+        field = self.table_model.column_key(section)
+        self.sort_columns = [item for item in self.sort_columns if item[0] != field]
+        self.sort_columns.append((field, order))
+        self.apply_filters()
+        self.refresh_sort_indicators()
+        self.update_selection_stats()
+
+    def clear_sort_for_column(self, section):
+        field = self.table_model.column_key(section)
+        self.sort_columns = [item for item in self.sort_columns if item[0] != field]
+        self.apply_filters()
+        self.refresh_sort_indicators()
+
+    def clear_all_sorts(self):
+        self.sort_columns = []
+        self.apply_filters()
+        self.refresh_sort_indicators()
+
+    def refresh_sort_indicators(self):
+        self.refresh_header_filter_styles()
+        if not self.sort_columns:
+            self.table.horizontalHeader().setSortIndicatorShown(False)
+            if self.detached_table_window:
+                self.detached_table_window.table.horizontalHeader().setSortIndicatorShown(False)
+            return
+        field, order = self.sort_columns[0]
+        section = next(
+            (idx for idx, (key, _) in enumerate(self.table_model.COLUMNS) if key == field), 0
+        )
+        self.table.horizontalHeader().setSortIndicatorShown(True)
+        self.table.horizontalHeader().setSortIndicator(section, order)
+        if self.detached_table_window:
+            self.detached_table_window.table.horizontalHeader().setSortIndicatorShown(True)
+            self.detached_table_window.table.horizontalHeader().setSortIndicator(section, order)
+
+    def show_header_filter_dialog(self, section):
+        field = self.table_model.column_key(section)
+        if field in {"attachment_display", "link_action", "folder_action"}:
+            return
+        source_records = self.header_filter_source_records(field)
+        values = sorted(
+            {clean_text(record.get(field, "")) or "(空白)" for record in source_records},
+            key=str.lower,
+        )
+        if not values:
+            return
+        current = self.column_filters.get(field)
+        dialog = ColumnFilterDialog(
+            f"{self.table_model.column_label(section)} 筛选", values, current, field, self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_values = dialog.selected_values()
+        if not self.column_filter_is_active(selected_values, values):
+            self.column_filters.pop(field, None)
+        else:
+            self.column_filters[field] = selected_values
+        self.refresh_header_filter_styles()
+        self.apply_filters()
+
+    def column_filter_is_active(self, payload, values):
+        allowed = payload.get("allowed")
+        all_values_selected = allowed is None or len(allowed) == len(values)
+        has_terms = bool(payload.get("include_terms") or payload.get("exclude_terms"))
+        has_date = payload.get("date_mode") not in (None, "none")
+        if all_values_selected:
+            payload["allowed"] = None
+        return (not all_values_selected) or has_terms or has_date
+
+    def handle_table_double_click(self, index):
+        if not index.isValid():
+            return
+        key = self.table_model.column_key(index.column())
+        if key == "link_action":
+            self.open_link(index.row())
+        elif key == "folder_action":
+            self.open_task_folder(index.row())
+
+    def show_table_context_menu(self, pos, table=None):
+        table = table or self.table
+        index = table.indexAt(pos)
+        if not index.isValid():
+            return
+        row = index.row()
+        col = index.column()
+        record = self.record_at_model_row(row)
+        if not record:
+            return
+        display = clean_text(self.table_model.data(index, Qt.ItemDataRole.DisplayRole))
+        menu = QMenu(self)
+        action_copy = menu.addAction("复制此单元格")
+        action_translate = menu.addAction("翻译所选单元格")
+        menu.addSeparator()
+        action_download = menu.addAction("下载此行附件到文件夹")
+        action_open_link = menu.addAction("打开此行链接")
+        action_open_folder = menu.addAction("打开此行文件夹")
+        if not record.get("link"):
+            action_open_link.setEnabled(False)
+        action = menu.exec(table.viewport().mapToGlobal(pos))
+        if action == action_copy:
+            QApplication.clipboard().setText(display)
+        elif action == action_translate:
+            self.translate_selected_legacy_cells(table, fallback_index=index)
+        elif action == action_download:
+            self.download_single_record(row, record)
+        elif action == action_open_link:
+            self.open_link(row)
+        elif action == action_open_folder:
+            self.open_task_folder(row)
+
+    def copy_selection(self):
+        self.copy_selection_from_table(self.table)
+
+    def copy_selection_from_table(self, table):
+        indexes = table.selectedIndexes()
+        if not indexes:
+            return
+        indexes = sorted(indexes, key=lambda idx: (idx.row(), idx.column()))
+        rows = sorted({idx.row() for idx in indexes})
+        cols = sorted({idx.column() for idx in indexes})
+        selected = {(idx.row(), idx.column()): idx for idx in indexes}
+        lines = []
+        for row in rows:
+            values = []
+            for col in cols:
+                idx = selected.get((row, col))
+                values.append(
+                    clean_text(self.table_model.data(idx, Qt.ItemDataRole.DisplayRole))
+                    if idx
+                    else ""
+                )
+            lines.append("\t".join(values))
+        QApplication.clipboard().setText("\n".join(lines))
+
+    def export_data(self, mode):
+        # Phase 15 — prefer the v2 grid as the export source when it's active.
+        # That way the user gets exactly the columns/rows/formatted text shown
+        # on screen (hidden columns excluded, splits respected, "$1,234.50"
+        # style formatting preserved).
+        if self._v2_dyn_grid is not None:
+            v2_rows = self._v2_grid_export_rows()
+            if v2_rows:
+                if mode == "excel":
+                    path, _ = QFileDialog.getSaveFileName(
+                        self,
+                        "导出 Excel (所见即所得)",
+                        self.script_dir(),
+                        "Excel Files (*.xlsx)",
+                    )
+                    if not path:
+                        return
+                    pd.DataFrame(v2_rows).to_excel(path, index=False)
+                else:
+                    path, _ = QFileDialog.getSaveFileName(
+                        self,
+                        "导出 CSV (所见即所得)",
+                        self.script_dir(),
+                        "CSV Files (*.csv)",
+                    )
+                    if not path:
+                        return
+                    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                        writer = csv.DictWriter(f, fieldnames=list(v2_rows[0].keys()))
+                        writer.writeheader()
+                        writer.writerows(v2_rows)
+                QMessageBox.information(self, "导出完成", f"已导出：\n{path}")
+                return
+
+        # Legacy fallback (used when v2 grid is disabled or has no rows).
+        if not self.filtered_records:
+            QMessageBox.information(self, "导出", "当前没有可导出的数据。")
+            return
+        if mode == "excel":
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出 Excel", self.script_dir(), "Excel Files (*.xlsx)"
+            )
+            if not path:
+                return
+            rows = self.export_rows()
+            pd.DataFrame(rows).to_excel(path, index=False)
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出 CSV", self.script_dir(), "CSV Files (*.csv)"
+            )
+            if not path:
+                return
+            rows = self.export_rows()
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows)
+        QMessageBox.information(self, "导出完成", f"已导出：\n{path}")
+
+    def _v2_grid_export_rows(self):
+        """Build dict-rows for a WYSIWYG export from the active v2 grid.
+
+        Iterates the QAbstractTableModel using the same DisplayRole the UI
+        sees, then skips:
+          * hidden columns (queried from the grid's horizontalHeader)
+          * hidden rows (queried via ``isRowHidden``)
+        """
+        grid = self._v2_dyn_grid
+        if grid is None:
+            return []
+        model = grid.model()
+        if model is None:
+            return []
+        if not hasattr(model, "columns"):
+            return []
+
+        cols = model.columns()
+        # Hidden-column preferences are already applied by GridModel.columns().
+        # Do not consult QHeaderView hidden state here: frozen columns are
+        # implemented by hiding sections in the main view and showing them in
+        # the frozen overlay, but they are still visible to the user.
+        visible_cols = list(enumerate(cols))
+        # Disambiguate duplicate Chinese labels by suffixing with column key.
+        label_index = {}
+        labels = []
+        for _, c in visible_cols:
+            base = c.label or c.key
+            if base in label_index:
+                label_index[base] += 1
+                labels.append(f"{base} ({c.key})")
+            else:
+                label_index[base] = 1
+                labels.append(base)
+
+        out = []
+        row_count = model.rowCount()
+        from PyQt6.QtCore import Qt as _Qt
+
+        for r in range(row_count):
+            if grid.isRowHidden(r):
+                continue
+            row_dict = {}
+            for (i, _), label in zip(visible_cols, labels, strict=False):
+                ix = model.index(r, i)
+                val = model.data(ix, _Qt.ItemDataRole.DisplayRole)
+                row_dict[label] = "" if val is None else str(val)
+            out.append(row_dict)
+        return out
+
+    def export_rows(self):
+        rows = []
+        source_records = (
+            self.table_model.records if self.group_by_cost_code else self.filtered_records
+        )
+        for record in source_records:
+            row = {}
+            for key, label in self.table_model.COLUMNS:
+                if key == "attachment_display":
+                    if record.get("_row_type") == "cost_subtotal":
+                        row[label] = record.get("attachment_display", "")
+                    else:
+                        row[label] = (
+                            f"{record.get('has_attachment', '')} / {record.get('attachment_count') or '未提供'}"
+                        )
+                elif key == "link_action":
+                    row[label] = record.get("link", "")
+                elif key == "folder_action":
+                    row[label] = ""
+                else:
+                    row[label] = record.get(key, "")
+            rows.append(row)
+        return rows
+
+    def translate_selected_legacy_cells(self, table=None, fallback_index=None):
+        table = table or self.table
+        try:
+            indexes = table.selectionModel().selectedIndexes() if table.selectionModel() else []
+            if not indexes and fallback_index is not None and fallback_index.isValid():
+                indexes = [fallback_index]
+            indexes = sorted(
+                (ix for ix in indexes if ix.isValid()),
+                key=lambda ix: (ix.row(), ix.column()),
+            )
+            items = []
+            for ix in indexes:
+                label = self.table_model.column_label(ix.column())
+                text = clean_text(self.table_model.data(ix, Qt.ItemDataRole.DisplayRole))
+                if text:
+                    items.append((ix.row() + 1, label, text))
+            self.translate_cell_texts(items)
+        except Exception as e:
+            QMessageBox.warning(self, "翻译失败", f"读取选区失败：\n{e}")
+
+    def translate_cell_text(self, text):
+        self.translate_cell_texts([(1, "当前单元格", clean_text(text))])
+
+    def translate_cell_texts(self, items):
+        items = [
+            (row, label, clean_text(text)) for row, label, text in (items or []) if clean_text(text)
+        ]
+        if not items:
+            QMessageBox.information(self, "翻译", "所选单元格没有可翻译内容。")
+            return
+        if not self._ensure_deepseek_translation_config():
+            return
+        if self._translation_worker is not None and self._translation_worker.isRunning():
+            return
+        worker = TranslationWorker(
+            items, db=getattr(self, "_costflow_db", None), timeout_seconds=15, parent=self
+        )
+        self._translation_worker = worker
+        self._translation_progress = None
+        worker.finished_ok.connect(self._on_translation_finished)
+        worker.failed.connect(self._on_translation_failed)
+        worker.finished.connect(lambda: setattr(self, "_translation_worker", None))
+        worker.start()
+
+    def _ensure_deepseek_translation_config(self):
+        try:
+            from costflow.services.translate import (
+                load_translation_api_key,
+                store_translation_api_key,
+            )
+
+            if load_translation_api_key():
+                return True
+        except Exception:
+            load_translation_api_key = None
+            store_translation_api_key = None
+        msg = QMessageBox(self)
+        msg.setWindowTitle("翻译设置")
+        msg.setIcon(QMessageBox.Icon.Warning)
+        msg.setText("翻译专用 DeepSeek API Key 未配置。")
+        msg.setInformativeText("翻译功能与 AI 数据分析使用独立配置；请为右键翻译单独保存 API Key。")
+        settings_button = msg.addButton("保存翻译 Key", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        msg.exec()
+        if msg.clickedButton() == settings_button:
+            key, ok = QInputDialog.getText(
+                self,
+                "翻译 API Key",
+                "请输入翻译专用 DeepSeek API Key：",
+                QLineEdit.EchoMode.Password,
+            )
+            if not ok or not clean_text(key):
+                return False
+            try:
+                if store_translation_api_key is None:
+                    from costflow.services.translate import (
+                        load_translation_api_key as _load_key,
+                    )
+                    from costflow.services.translate import (
+                        store_translation_api_key as _store_key,
+                    )
+
+                    _store_key(clean_text(key))
+                else:
+                    store_translation_api_key(clean_text(key))
+                    _load_key = load_translation_api_key
+                if not _load_key():
+                    raise RuntimeError(
+                        "Key 已提交保存，但无法从系统 keyring 读取，请检查 Windows 凭据管理器或 keyring 后端。"
+                    )
+                return True
+            except Exception as e:
+                QMessageBox.warning(self, "翻译设置", f"保存翻译 API Key 失败：\n{e}")
+                return False
+        return False
+
+    def _on_translation_finished(self, translated, source_text, item_count):
+        msg = QMessageBox(self)
+        msg.setWindowTitle("翻译结果")
+        msg.setText(translated)
+        msg.setDetailedText(
+            f"原文（{item_count} 个单元格，DeepSeek deepseek-v4-flash）：\n{source_text}"
+        )
+        copy_button = msg.addButton("复制译文", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        msg.exec()
+        if msg.clickedButton() == copy_button:
+            QApplication.clipboard().setText(translated)
+
+    def _on_translation_failed(self, error):
+        msg = QMessageBox(self)
+        msg.setWindowTitle("翻译失败")
+        msg.setIcon(QMessageBox.Icon.Warning)
+        msg.setText(str(error))
+        msg.setInformativeText("请检查翻译专用 DeepSeek API Key、模型权限和网络状态。")
+        settings_button = None
+        if "API Key" in str(error) or "未配置" in str(error):
+            settings_button = msg.addButton("保存翻译 Key", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
+        msg.exec()
+        if settings_button is not None and msg.clickedButton() == settings_button:
+            self._ensure_deepseek_translation_config()
+
+    def show_about(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("软件信息")
+        dialog.resize(520, 360)
+        layout = QVBoxLayout(dialog)
+        info = QLabel(
+            "软件名称：Lark&Ramp数据中心\n"
+            "当前版本：v2.0\n"
+            "发布时间：2026-05-14\n"
+            "创建人：tanghuaixin\n\n"
+            "主要功能：\n"
+            "1. 后台获取并导入 Lark/Ramp 动态数据。\n"
+            "2. 支持门牌号、数据源、流程状态、组合条件和表头二次筛选。\n"
+            "3. 支持成本代码归类、小计汇总、动态金额统计、复制和导出 Excel/CSV。\n"
+            "4. 支持 Ctrl+F 检索、右键翻译、打开流程链接、单行/批量下载 Lark 附件。\n"
+            "5. 支持列显示隐藏、独立窗口查看、下载暂停/继续/取消与失败重试。\n\n"
+            "提示：Ramp 文件请到 Ramp 官网批量下载。"
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        actions = QHBoxLayout()
+        btn_select_excel = QPushButton("选择 Excel 文件")
+        btn_format_help = QPushButton("格式说明")
+        btn_close = QPushButton("关闭")
+        actions.addWidget(btn_select_excel)
+        actions.addWidget(btn_format_help)
+        actions.addStretch()
+        actions.addWidget(btn_close)
+        layout.addLayout(actions)
+
+        btn_select_excel.clicked.connect(lambda: (dialog.accept(), self.select_excel_file()))
+        btn_format_help.clicked.connect(self.show_excel_requirements)
+        btn_close.clicked.connect(dialog.accept)
+        dialog.exec()
+
+
+def main():
+    try:
+        from costflow.services.error_guard import (
+            build_safe_application_class,
+            install_global_exception_guard,
+        )
+
+        install_global_exception_guard(logs_dir())
+        QApplicationClass = build_safe_application_class(QApplication)
+    except Exception:
+        QApplicationClass = QApplication
+    app = QApplicationClass(sys.argv)
+    app.setStyle("Fusion")
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

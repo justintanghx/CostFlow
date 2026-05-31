@@ -1,0 +1,105 @@
+# AGENTS.md — CostFlow maintenance contract
+
+This file is the binding workflow for **any** AI assistant or developer that
+changes this repository. It exists so that, no matter which tool or model edits
+the code next, the project stays organized, tested, and documented. Read it
+fully before making changes. (Cursor also enforces a short version of this via
+`.cursor/rules/costflow-workflow.mdc`.)
+
+The companion reference is [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): the
+full development document (features, data/UI/testing logic, and an
+auto-generated structure inventory).
+
+---
+
+## 0. Golden rules
+
+1. Do not break existing behavior. CostFlow is a working app.
+2. Keep code, tests, and `docs/DEVELOPMENT.md` in sync in the **same** change.
+3. Never put feature logic in the `CostFlow.py` launcher — it stays a thin entry point.
+4. Resolve files through `costflow/paths.py` helpers, never hard-coded paths.
+
+---
+
+## 1. Decide WHERE the change goes (avoid re-creating a monolith)
+
+Before writing code, classify the change and place it in the correct module.
+When unsure, prefer a focused module over the window/launcher.
+
+```mermaid
+flowchart TD
+  start["New code / change"] --> q1{"Only about launching / installing deps?"}
+  q1 -- yes --> launcher["CostFlow.py or costflow/app/bootstrap.py"]
+  q1 -- no --> q2{"Pure logic, no Qt, no I/O side effects?"}
+  q2 -- yes --> helpers["costflow/*.py domain modules or costflow/services/ (e.g. text_utils, cost_logic, schema)"]
+  q2 -- no --> q3{"Long-running / browser / network / Excel work?"}
+  q3 -- yes --> workers["costflow/workers/ (QThread) or costflow/integrations/ (Playwright)"]
+  q3 -- no --> q4{"Reusable widget or dialog?"}
+  q4 -- yes --> views["costflow/views/"]
+  q4 -- no --> q5{"A MainWindow feature / orchestration?"}
+  q5 -- yes --> controllers["costflow/app/controllers/<concern>.py mixin"]
+  q5 -- no --> mw["costflow/app/main_window.py (widget wiring ONLY)"]
+```
+
+Placement rules:
+- Constants -> `costflow/constants.py`. Filesystem paths -> `costflow/paths.py`.
+- New user-facing feature on the window -> extend the matching mixin in
+  `costflow/app/controllers/` (e.g. filtering, editing, analysis, refresh,
+  download, grid, workbook, persistence, project_resolution). Create a new
+  mixin only for a genuinely new concern, and mix it into `MainWindow`.
+- New background job -> a `QThread` in `costflow/workers/`; browser/network in
+  `costflow/integrations/` with lazy imports inside `run()`.
+- `MainWindow.__init__` may grow only with widget creation/wiring, not logic.
+- Dependency direction is one-way: `costflow` must never import `CostFlow.py`.
+
+## 2. Update the tests (always)
+
+- New pure logic -> add a unit test under `tests/` (see `test_text_utils.py`,
+  `test_paths.py`, `test_load_worker.py`, `test_workers.py`).
+- New/changed window behavior -> extend `tests/test_mainwindow_smoke.py`.
+- Keep tests headless and offline: never hit a real browser, network, Excel
+  process, or keyring. Use the fixtures/mocks in `tests/conftest.py`.
+- A change is not done until its tests exist and pass.
+
+## 3. Update the development document (always)
+
+1. Run `python scripts/gen_docs.py` to refresh the auto-generated structure
+   section (clusters/modules/classes/functions/methods) in
+   `docs/DEVELOPMENT.md`.
+2. Manually update any narrative section affected by the change (feature
+   catalogue, data-analysis logic, UI logic, testing logic, layout).
+
+## 4. Run the quality gate and auto-fix
+
+Run the one-button gate:
+
+```
+powershell -File scripts/check.ps1
+```
+
+It must end with "All gating checks passed." (compile + full pytest + ruff on
+`tests/`). If anything fails:
+
+1. Read the failure, fix the root cause (do not delete tests to make them pass).
+2. Re-run the gate.
+3. Repeat until green. Only then is the change complete.
+
+Linting: keep new/edited code clean for `ruff` rules `E/W/F/I/B/UP`. Do not
+mass-reformat legacy modules; fix only what you touch.
+
+## 5. Report back
+
+When done, report: what changed and why, where it lives (which module/mixin and
+why there), the test result (`check.ps1` output summary), and confirm
+`docs/DEVELOPMENT.md` was regenerated/updated.
+
+---
+
+## Definition of done (checklist)
+
+- [ ] Code placed in the correct module per the decision tree (no logic in `CostFlow.py`).
+- [ ] Paths go through `costflow/paths.py`.
+- [ ] Tests added/updated and headless/offline.
+- [ ] `python scripts/gen_docs.py` run; narrative docs updated.
+- [ ] `scripts/check.ps1` is green.
+- [ ] Change summary reported to the user.

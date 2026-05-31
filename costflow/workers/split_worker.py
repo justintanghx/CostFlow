@@ -1,0 +1,76 @@
+"""Bulk auto-split + cache-persist worker for the v2 pipeline."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import QThread, pyqtSignal
+
+
+class SplitPrecomputeWorker(QThread):
+    """Phase 1.5 — bulk auto-split + persist to SQLite off the UI thread.
+
+    Inputs:
+        records         : iterable of costflow.schema.Record
+        engine          : costflow.split_engine.SplitEngine (mutable; rows
+                          are written into it directly)
+        cache_service   : costflow.services.split_cache.SplitCacheService
+        excel_path      : workbook path (used for fingerprint metadata)
+        fingerprint     : pre-computed fingerprint to persist together with
+                          the rows
+        batch_size      : how often progress is emitted
+
+    Signals:
+        progress(done, total, message)  — for QProgressDialog wiring
+        finished_ok(record_count, row_count)
+        failed(error_text)
+    """
+
+    progress = pyqtSignal(int, int, str)
+    finished_ok = pyqtSignal(int, int)
+    failed = pyqtSignal(str)
+
+    def __init__(
+        self, records, engine, cache_service, excel_path, fingerprint, batch_size=200, parent=None
+    ):
+        super().__init__(parent)
+        self._records = list(records or [])
+        self._engine = engine
+        self._cache = cache_service
+        self._excel_path = excel_path
+        self._fingerprint = fingerprint
+        self._batch_size = max(1, int(batch_size))
+        self._abort = False
+
+    def request_abort(self):
+        self._abort = True
+
+    def run(self):
+        try:
+            total = len(self._records)
+            if total == 0:
+                self.finished_ok.emit(0, 0)
+                return
+
+            # First pass — auto_split with progress emission every batch_size
+            for i, rec in enumerate(self._records, 1):
+                if self._abort:
+                    self.failed.emit("用户取消")
+                    return
+                try:
+                    self._engine.auto_split(rec)
+                except Exception as inner:
+                    # One bad record must not halt the whole precompute;
+                    # log and continue. The row will be missing from the
+                    # cache so the next launch will retry it.
+                    print(f"auto_split failed for record_id={rec.record_id}: {inner}")
+                if i % self._batch_size == 0 or i == total:
+                    self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
+
+            # Second pass — persist
+            self.progress.emit(total, total, "正在写入缓存数据库…")
+            row_count = self._cache.store_all(self._excel_path, self._fingerprint, self._engine)
+            self.finished_ok.emit(len(self._engine.rows_by_record), row_count)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            self.failed.emit(str(e))

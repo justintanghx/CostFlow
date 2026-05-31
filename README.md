@@ -1,0 +1,69 @@
+# CostFlow
+
+CostFlow 是一个基于 PyQt6 的桌面应用，用于从飞书（Lark）/ Ramp 拉取成本数据、在本地表格中查看与编辑、并下载相关附件。
+
+本仓库经过一轮增量重构：原先约 14,500 行的单体 `CostFlow.py` 已拆分为分层的 `costflow` 包，`CostFlow.py` 仅作为瘦启动器保留，行为保持不变。
+
+## 运行
+
+```bash
+python CostFlow.py
+```
+
+或使用模块入口：
+
+```bash
+python -m costflow
+```
+
+`CostFlow.py` 会先做依赖自举（首次运行自动 `pip install` 缺失的依赖并安装 Playwright 浏览器内核），随后交给 `costflow.app.main_window` 启动界面。
+
+> 完整的开发文档（功能、数据分析逻辑、界面逻辑、测试逻辑、自动生成的项目结构清单等）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md) 的维护约定。
+
+## 开发
+
+安装开发依赖并运行一键质量门（编译 + 测试 + lint）：
+
+```bash
+pip install -r requirements-dev.txt
+powershell -File scripts/check.ps1
+```
+
+`scripts/check.ps1` 依次执行：
+
+1. `compileall`：字节编译 `costflow`、`tests`、`CostFlow.py`
+2. `pytest`：完整测试套件（纯逻辑单测 + 无头 Qt 的 `MainWindow` 冒烟测试）
+3. `ruff`：对 `tests/` 强制执行 lint 与格式检查
+4. `ruff`（advisory）：报告仓库其余历史 lint 债务，便于随重构逐步清理
+
+测试默认以无头模式运行（`QT_QPA_PLATFORM=offscreen`，在 `tests/conftest.py` 中设置），并对 Playwright / 网络 / xlwings / keyring 做 mock，因此不会真正打开浏览器或访问网络。
+
+## 目录结构
+
+```
+CostFlow.py                  瘦启动器：依赖自举 + 调用 costflow.app.main_window.main()
+costflow/                    应用代码包
+  assets/                    内置静态资源（logo.png）
+  app/                       外壳：bootstrap / main_window / legacy_adapter
+    controllers/             按职责拆分的 MainWindow mixin
+  integrations/              浏览器自动化（Playwright，惰性导入）
+  workers/                   轻量 QThread 壳（加载/拆分/AI/翻译/重算等）
+  views/                     PyQt 控件、对话框、表格 presenter
+  services/                  服务层（缓存/AI/翻译/云同步/本地保存等）
+  *.py                       领域与基础模块（loader / schema / paths / split_engine / ...）
+  __main__.py                python -m costflow 入口
+tests/                       pytest 测试套件（含 conftest fixtures）
+scripts/                     check.ps1（质量门）/ gen_docs.py（文档生成）/ audit_code.py
+docs/                        文档：DEVELOPMENT.md（完整开发文档）
+inputs/                      用户提供的源文件（不入库）：Lark&Ramp.xlsm / Master Data / Scope ...
+data/                        程序生成的运行时数据（不入库）：costflow.db / chrome_profile / logs / downloads / backups / state
+AGENTS.md                    跨 AI 的维护约定（每次改代码必读）
+```
+
+详见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 第 6 节“文件布局”。
+
+## 设计原则
+
+- **依赖方向单向**：`costflow` 不反向 import `CostFlow.py`；启动器只依赖 `costflow`。
+- **重依赖收拢**：Playwright / 网络访问只存在于 `costflow/integrations`，且在 `run()` 内惰性导入，导入包本身不需要安装浏览器。
+- **`MainWindow` 为瘦外壳**：通过混入 `controllers/` 中的各职责 mixin 组合而成；这是迈向完全组合式 controller 的中间形态，行为与原单体逐一致。

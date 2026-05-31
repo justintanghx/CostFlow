@@ -1,0 +1,12 @@
+# Development-only dependencies (not required to run the app).
+#
+# Install with:  pip install -r requirements-dev.txt
+#
+# Includes the runtime deps plus the test runner and linter used by
+# scripts/check.ps1.
+
+-r requirements.txt
+
+pytest>=8.0          # test runner
+pytest-qt>=4.4       # headless Qt fixtures (offscreen) for GUI tests
+ruff>=0.6            # linter + formatter

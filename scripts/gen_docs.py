@@ -1,0 +1,216 @@
+"""Regenerate the auto-managed structure section of ``docs/DEVELOPMENT.md``.
+
+This walks the ``costflow`` package with the ``ast`` module and rewrites the
+block delimited by the ``<!-- BEGIN AUTOGEN: structure -->`` /
+``<!-- END AUTOGEN: structure -->`` markers in ``docs/DEVELOPMENT.md`` with an
+up-to-date inventory:
+
+* totals (packages / modules / classes / module-level functions / methods);
+* a per-cluster table of every module, its class/function/method counts and its
+  one-line summary (taken from the module docstring).
+
+Run it after any code change so the development document never drifts:
+
+    python scripts/gen_docs.py
+
+The script is deterministic and idempotent: running it without code changes
+leaves ``DEVELOPMENT.md`` byte-for-byte identical. Exit code is non-zero only on
+an unexpected error, so it is safe to call from the quality gate.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+from dataclasses import dataclass, field
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PACKAGE = "costflow"
+DOC_PATH = os.path.join(REPO_ROOT, "docs", "DEVELOPMENT.md")
+
+BEGIN_MARKER = "<!-- BEGIN AUTOGEN: structure -->"
+END_MARKER = "<!-- END AUTOGEN: structure -->"
+
+# Human-readable description for each cluster (top-level area of the package).
+CLUSTER_LABELS = {
+    ".": "Foundation / domain modules (package root)",
+    "app": "Application shell: window wiring, bootstrap, legacy adapter",
+    "app/controllers": "MainWindow controller mixins (one responsibility each)",
+    "integrations": "Browser-automation workers (Lark / Ramp / downloads)",
+    "workers": "Background QThread workers (load / split / AI / translate / recalc)",
+    "services": "Service layer (DB cache, AI, translation, cloud, local save, ...)",
+    "views": "Reusable PyQt widgets, dialogs and the data grid",
+    "assets": "Bundled static assets (icons)",
+}
+
+
+@dataclass
+class ModuleInfo:
+    rel_path: str
+    cluster: str
+    classes: int = 0
+    functions: int = 0
+    methods: int = 0
+    summary: str = ""
+
+
+@dataclass
+class Totals:
+    packages: int = 0
+    modules: int = 0
+    classes: int = 0
+    functions: int = 0
+    methods: int = 0
+    clusters: int = 0
+    modules_by_cluster: dict = field(default_factory=dict)
+
+
+def _summary(tree: ast.Module) -> str:
+    doc = ast.get_docstring(tree) or ""
+    first = doc.strip().splitlines()[0].strip() if doc.strip() else ""
+    return first
+
+
+def _cluster_of(rel_dir: str) -> str:
+    rel_dir = rel_dir.replace(os.sep, "/")
+    if rel_dir in ("", "."):
+        return "."
+    # Collapse anything below app/controllers and the top-level areas.
+    if rel_dir.startswith("app/controllers"):
+        return "app/controllers"
+    if rel_dir.startswith("app"):
+        return "app"
+    return rel_dir.split("/")[0]
+
+
+def analyze() -> tuple[list[ModuleInfo], Totals]:
+    pkg_dir = os.path.join(REPO_ROOT, PACKAGE)
+    modules: list[ModuleInfo] = []
+    totals = Totals()
+    package_dirs: set[str] = set()
+
+    for dirpath, _dirnames, filenames in os.walk(pkg_dir):
+        if "__pycache__" in dirpath:
+            continue
+        py_files = [f for f in filenames if f.endswith(".py")]
+        if "__init__.py" in py_files:
+            package_dirs.add(dirpath)
+        for fname in sorted(py_files):
+            full = os.path.join(dirpath, fname)
+            rel = os.path.relpath(full, pkg_dir).replace(os.sep, "/")
+            rel_dir = os.path.dirname(rel)
+            with open(full, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=full)
+            info = ModuleInfo(
+                rel_path=f"{PACKAGE}/{rel}",
+                cluster=_cluster_of(rel_dir),
+                summary=_summary(tree),
+            )
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef):
+                    info.classes += 1
+                    for sub in node.body:
+                        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            info.methods += 1
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    info.functions += 1
+            modules.append(info)
+
+    modules.sort(key=lambda m: (m.cluster != ".", m.cluster, m.rel_path))
+    totals.modules = len(modules)
+    totals.packages = len(package_dirs)
+    totals.classes = sum(m.classes for m in modules)
+    totals.functions = sum(m.functions for m in modules)
+    totals.methods = sum(m.methods for m in modules)
+    by_cluster: dict[str, list[ModuleInfo]] = {}
+    for m in modules:
+        by_cluster.setdefault(m.cluster, []).append(m)
+    totals.clusters = len(by_cluster)
+    totals.modules_by_cluster = by_cluster
+    return modules, totals
+
+
+def render(totals: Totals) -> str:
+    lines: list[str] = []
+    lines.append(BEGIN_MARKER)
+    lines.append("")
+    lines.append(
+        "_Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; "
+        "re-run the script after code changes._"
+    )
+    lines.append("")
+    lines.append("### Totals")
+    lines.append("")
+    lines.append("| Metric | Count |")
+    lines.append("| --- | --- |")
+    lines.append(f"| Clusters (top-level areas) | {totals.clusters} |")
+    lines.append(f"| Packages (dirs with `__init__.py`) | {totals.packages} |")
+    lines.append(f"| Modules (`.py` files) | {totals.modules} |")
+    lines.append(f"| Classes | {totals.classes} |")
+    lines.append(f"| Module-level functions | {totals.functions} |")
+    lines.append(f"| Methods (functions inside classes) | {totals.methods} |")
+    lines.append("")
+
+    # Order clusters with the documented labels first, then any extras.
+    ordered = [c for c in CLUSTER_LABELS if c in totals.modules_by_cluster]
+    ordered += [c for c in totals.modules_by_cluster if c not in CLUSTER_LABELS]
+
+    for cluster in ordered:
+        mods = totals.modules_by_cluster[cluster]
+        label = CLUSTER_LABELS.get(cluster, "")
+        title = "costflow (root)" if cluster == "." else f"costflow/{cluster}"
+        lines.append(f"### Cluster: `{title}`")
+        if label:
+            lines.append("")
+            lines.append(f"_{label}._")
+        lines.append("")
+        lines.append("| Module | Classes | Funcs | Methods | Summary |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for m in mods:
+            summary = m.summary.replace("|", "\\|") if m.summary else ""
+            lines.append(
+                f"| `{m.rel_path}` | {m.classes} | {m.functions} | {m.methods} | {summary} |"
+            )
+        lines.append("")
+
+    lines.append(END_MARKER)
+    return "\n".join(lines)
+
+
+def main() -> int:
+    _modules, totals = analyze()
+    block = render(totals)
+
+    if not os.path.isfile(DOC_PATH):
+        raise SystemExit(
+            f"{DOC_PATH} not found. Create docs/DEVELOPMENT.md with the AUTOGEN markers first."
+        )
+
+    with open(DOC_PATH, encoding="utf-8") as fh:
+        content = fh.read()
+
+    if BEGIN_MARKER not in content or END_MARKER not in content:
+        raise SystemExit(
+            "AUTOGEN markers not found in docs/DEVELOPMENT.md. "
+            f"Add a block delimited by:\n  {BEGIN_MARKER}\n  {END_MARKER}"
+        )
+
+    pre = content.split(BEGIN_MARKER)[0]
+    post = content.split(END_MARKER, 1)[1]
+    new_content = f"{pre}{block}{post}"
+
+    if new_content != content:
+        with open(DOC_PATH, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new_content)
+        print("docs/DEVELOPMENT.md structure section updated.")
+    else:
+        print("docs/DEVELOPMENT.md already up to date.")
+    print(
+        f"clusters={totals.clusters} packages={totals.packages} modules={totals.modules} "
+        f"classes={totals.classes} functions={totals.functions} methods={totals.methods}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

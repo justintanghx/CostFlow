@@ -1,0 +1,910 @@
+"""Cell-editing, split-row, contract and undo behavior for the main window.
+
+Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
+intermediate step toward a fully composed controller). ``MainWindow`` mixes
+``EditingMixin`` in, so every ``self`` reference resolves through the normal MRO
+and runtime behavior is unchanged. ``CellEditCommand`` lives here too because it
+is the undo command paired with these edits; it talks to the window purely via
+the ``window`` reference passed at construction (no import back into the shell).
+
+Heavier engines/DAOs (``SplitEngine``/``ContractEngine``/``CellStateDAO`` ...)
+are imported lazily inside the methods.
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QShortcut, QUndoCommand
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QProgressDialog,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from costflow.text_utils import clean_text, parse_amount
+from costflow.views.app_widgets import SearchDialog
+
+
+class CellEditCommand(QUndoCommand):
+    """Single-cell edit command for the v2 grid (item 9 — undo/redo).
+
+    Persists the new value through ``CellStateDAO`` with source='user' and
+    asks the parent ``MainWindow`` to refresh the grid row. ``undo()`` writes
+    the original value back the same way so a Ctrl+Z fully reverses the edit.
+    """
+
+    def __init__(self, window, record_id, col_key, old_value, new_value, row_id=None):
+        super().__init__(f"编辑 {col_key}")
+        self.window = window
+        self.record_id = int(record_id)
+        self.row_id = row_id
+        self.col_key = col_key
+        self.old_value = "" if old_value is None else str(old_value)
+        self.new_value = "" if new_value is None else str(new_value)
+
+    def redo(self):
+        self.window._v2_write_cell(
+            self.record_id,
+            self.col_key,
+            self.new_value,
+            row_id=self.row_id,
+            old_value=self.old_value,
+        )
+
+    def undo(self):
+        self.window._v2_write_cell(
+            self.record_id,
+            self.col_key,
+            self.old_value,
+            row_id=self.row_id,
+            old_value=self.new_value,
+        )
+
+
+class EditingMixin:
+    def _v2_split_cell_value(self, split_row, col_key: str) -> str:
+        if split_row is None:
+            return ""
+        if col_key == "split_amount":
+            try:
+                return f"{float(split_row.split_amount or 0.0):.2f}"
+            except Exception:
+                return str(split_row.split_amount or "")
+        if col_key == "project_name":
+            return str(getattr(split_row, "project_name", "") or "")
+        if col_key == "sw_cost_code":
+            return str(getattr(split_row, "cost_code", "") or "")
+        return ""
+
+    def _v2_ensure_splits_for_records(self, records) -> None:
+        """Compute and persist split rows only for the currently visible records."""
+        engine = self._costflow_split_engine
+        if engine is None or not records:
+            return
+        missing = [r for r in records if r.record_id not in engine.rows_by_record]
+        if not missing:
+            return
+        dialog = None
+        if len(missing) >= 50:
+            dialog = QProgressDialog("正在拆分计算 0 / 0", "", 0, len(missing), self)
+            dialog.setWindowTitle("正在准备数据展示栏")
+            dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+            dialog.setMinimumDuration(300)
+            dialog.setCancelButton(None)
+            dialog.setValue(0)
+            dialog.show()
+        changed_ids = []
+        for idx, rec in enumerate(missing, start=1):
+            try:
+                engine.auto_split(rec)
+                changed_ids.append(rec.record_id)
+            except Exception as e:
+                print(f"lazy auto_split failed for record_id={rec.record_id}: {e}")
+            if dialog is not None and (idx == 1 or idx == len(missing) or idx % 20 == 0):
+                dialog.setLabelText(f"正在拆分计算 {idx:,} / {len(missing):,}")
+                dialog.setValue(idx)
+                QApplication.processEvents()
+        cache = self._costflow_split_cache
+        excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
+        if cache is None or not excel_path:
+            return
+        try:
+            fingerprint = self._costflow_split_fingerprint
+            if not fingerprint:
+                status = cache.status(excel_path)
+                fingerprint = status.fingerprint
+                self._costflow_split_fingerprint = fingerprint
+            if fingerprint and changed_ids:
+                if dialog is not None:
+                    dialog.setLabelText("正在写入拆分缓存...")
+                    dialog.setValue(len(missing))
+                    QApplication.processEvents()
+                cache.update_for_records(excel_path, engine, changed_ids)
+        except Exception as e:
+            print(f"lazy split cache write warning: {e}")
+        finally:
+            if dialog is not None:
+                dialog.setValue(len(missing))
+                dialog.close()
+
+    def _v2_on_cell_edited(self, row_id, col_key, old, new):
+        """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
+        if self._v2_silent_undo:
+            return
+        if str(row_id or "").startswith("contractsplit-"):
+            self._v2_save_contract_split_row(row_id, col_key, old, new)
+            self._v2_refresh_grid()
+            return
+        record_id = self._v2_row_id_to_record_id(row_id)
+        if record_id < 0:
+            if col_key in {
+                "metric_qty",
+                "metric_unit",
+                "metric_area_type",
+                "metric_area",
+                "subject_unincurred_dynamic_cost",
+                "subject_unincurred_remark",
+            }:
+                self._v2_save_analysis_override(row_id, col_key, new)
+                self._v2_refresh_grid()
+            return
+        if self._v2_undo_stack is None:
+            self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
+            return
+        cmd = CellEditCommand(self, record_id, col_key, old, new, row_id=row_id)
+        # push() calls redo() once which writes the value.
+        self._v2_undo_stack.push(cmd)
+
+    def _v2_write_cell(self, record_id, col_key, value, row_id=None, old_value=None):
+        """Persist a single cell value and refresh the affected row.
+
+        Called from ``CellEditCommand.redo()`` / ``undo()``. Only persists
+        through ``CellStateDAO`` when the column is one of the costflow schema
+        keys; otherwise the value lives only in the in-memory grid (e.g.
+        contract_name will move to a dedicated table in Batch C).
+        """
+        from costflow.schema import EDITABLE_KEYS
+
+        rec = self._record_by_id(record_id)
+        if rec is None:
+            return
+        split_col_to_engine = {
+            "project_name": "project_name",
+            "sw_cost_code": "cost_code",
+            "split_amount": "split_amount",
+        }
+        # 项目 1.5: 把 grid 列名映射到 costflow Record schema 列名。
+        # 数据展示栏的「项目名称」列 key=project_name → schema sw_project_addr。
+        col_key_to_schema = {
+            "project_name": "sw_project_addr",
+            "sw_cost_code": "sw_cost_code",
+            "split_amount": "sw_split_amount",
+        }
+        schema_key = col_key_to_schema.get(col_key, col_key)
+        self._v2_cost_summary_cache = None
+        self._v2_silent_undo = True
+        try:
+            eng = getattr(self, "_costflow_split_engine", None)
+            if (
+                eng is not None
+                and row_id in getattr(eng, "all_rows", {})
+                and col_key in split_col_to_engine
+            ):
+                try:
+                    split_row = eng.all_rows.get(row_id)
+                    original_value = self._v2_split_cell_value(split_row, col_key)
+                    propagations = eng.on_cell_changed(
+                        row_id,
+                        split_col_to_engine[col_key],
+                        "" if old_value is None else str(old_value),
+                        value,
+                    )
+                    self._v2_persist_split_records([record_id])
+                    self._v2_log_adjustment(
+                        record_id=record_id,
+                        row_id=row_id,
+                        column_key=col_key,
+                        original_value=original_value,
+                        old_value=old_value,
+                        new_value=value,
+                    )
+                    for p in propagations or []:
+                        if getattr(p, "op", "") == "warn" and getattr(p, "message", ""):
+                            QMessageBox.warning(self, "拆分行调整", p.message)
+                except Exception as e:
+                    print(f"split row write failed for {row_id}/{col_key}: {e}")
+            elif schema_key in EDITABLE_KEYS:
+                original_value = (
+                    rec.raw_get(schema_key) if hasattr(rec, "raw_get") else rec.get(schema_key)
+                )
+                # Update the in-memory Record and persist the override.
+                rec.effective[schema_key] = value
+                try:
+                    from costflow.db import CellStateDAO
+
+                    CellStateDAO(self._costflow_db).upsert(
+                        record_id, schema_key, value, source="user"
+                    )
+                except Exception as e:
+                    print(f"CellStateDAO.upsert failed for {schema_key}: {e}")
+                # Mirror to the legacy dict so downloads / legacy table reflect
+                # the edit too.
+                self._mirror_record_to_legacy(rec)
+                # If projects/cost-codes changed, the splits may need
+                # recomputation. Do a cheap re-auto-split.
+                if (
+                    schema_key in {"sw_project_addr", "sw_cost_code", "amount"}
+                    and self._costflow_split_engine is not None
+                ):
+                    try:
+                        self._costflow_split_engine.auto_split(rec)
+                        if self._costflow_split_cache is not None:
+                            excel_path = getattr(self, "_costflow_excel_path", None) or getattr(
+                                self, "excel_path", ""
+                            )
+                            if excel_path:
+                                self._costflow_split_cache.update_for_records(
+                                    excel_path, self._costflow_split_engine, [record_id]
+                                )
+                    except Exception as e:
+                        print(f"auto_split/cache refresh failed: {e}")
+                # 项目 1.5: 用户输入了 Project 工作表中没有的新项目名称，
+                # 持久化到 settings.custom_projects 让下次下拉也能看到。
+                if schema_key == "sw_project_addr":
+                    self._register_custom_project_value(value)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value=original_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif schema_key in {
+                "desc_cost_code",
+                "desc_project_addr",
+                "desc_reason",
+                "desc_details",
+                "amount",
+                "flow_split_amount",
+                "flow_type",
+                "request_no",
+                "status",
+                "payer",
+                "payee",
+                "has_attachment",
+                "url",
+                "attachment_count",
+                "d_door_numbers",
+                "fg_door_numbers",
+                "split_row_type",
+                "split_basis",
+            }:
+                print(f"ignored read-only grid write: {col_key} -> {schema_key}")
+            # 项目 8.5: contract_planned 编辑回写到 ContractEngine。
+            elif col_key == "contract_planned":
+                self._v2_save_contract_planned(record_id, value)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif col_key in {"contract_planned_no", "contract_planned_name"}:
+                self._v2_save_contract_planned_text(record_id, col_key, value, row_id=row_id)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif col_key == "contract_name":
+                self._v2_save_contract_name(record_id, value, row_id=row_id)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif col_key == "contract_amount":
+                self._v2_save_contract_amount(record_id, value, row_id=row_id)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif col_key in {"contract_split_subject", "contract_split_amount"}:
+                self._v2_save_contract_split(record_id, col_key, value, row_id=row_id)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif col_key in {"contract_kind", "contract_standalone"}:
+                self._v2_save_contract_flags(record_id, col_key, value, row_id=row_id)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value="" if old_value is None else old_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            # Always refresh the grid so the displayed cell value matches.
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
+            self._v2_refresh_grid()
+        finally:
+            self._v2_silent_undo = False
+
+    def _v2_open_current_project_split_parents(self) -> None:
+        """Open a live editable window for split parent rows in current filters."""
+        if self._v2_dyn_grid is None:
+            return
+        engine = getattr(self, "_costflow_split_engine", None)
+        cost_codes = getattr(self, "_costflow_cost_codes", None)
+        if engine is None or cost_codes is None:
+            return
+        if self._v2_filtered_ids is None:
+            records = list(getattr(self, "_costflow_records", []) or [])
+        else:
+            ids = set(self._v2_filtered_ids)
+            records = [r for r in self._costflow_records if r.record_id in ids]
+        if not records:
+            QMessageBox.information(
+                self,
+                "\u62c6\u5206\u9875\u9762",
+                "\u5f53\u524d\u7b5b\u9009\u4e0b\u6ca1\u6709\u53ef\u5c55\u793a\u7684\u6570\u636e\u3002",
+            )
+            return
+        self._v2_ensure_splits_for_records(records)
+
+        allowed = set()
+        for rec in records:
+            rows = engine.rows_by_record.get(rec.record_id, [])
+            child_parent_ids = {r.parent_row_id for r in rows if getattr(r, "parent_row_id", None)}
+            if not child_parent_ids:
+                continue
+            frontier = list(child_parent_ids)
+            allowed.update(child_parent_ids)
+            while frontier:
+                parent_id = frontier.pop()
+                for r in rows:
+                    if r.parent_row_id == parent_id and r.row_id not in allowed:
+                        allowed.add(r.row_id)
+                        frontier.append(r.row_id)
+        if not allowed:
+            QMessageBox.information(
+                self,
+                "\u62c6\u5206\u9875\u9762",
+                "\u5f53\u524d\u7b5b\u9009\u9879\u76ee\u6ca1\u6709\u88ab\u62c6\u5206\u884c\u3002",
+            )
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("\u5f53\u524d\u9879\u76ee\u6240\u6709\u88ab\u62c6\u5206\u884c")
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        dlg.resize(1400, 820)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            "\u5c55\u793a\u5f53\u524d\u7b5b\u9009\u9879\u76ee\u6d89\u53ca\u7684\u6240\u6709\u88ab\u62c6\u5206\u884c\u53ca\u5176\u62c6\u5206\u884c\uff1b\u7f16\u8f91\u4f1a\u540c\u6b65\u56de\u4e3b\u6570\u636e\u5c55\u793a\u680f\u3002"
+        )
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
+        layout.addWidget(hint)
+        tools = QHBoxLayout()
+        btn_find = QPushButton("Ctrl+F 检索/替换", dlg)
+        tools.addWidget(btn_find)
+        btn_translate = QPushButton("翻译所选单元格", dlg)
+        btn_translate.clicked.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
+        tools.addWidget(btn_translate)
+        btn_columns = QPushButton("列显示/隐藏", dlg)
+        btn_columns.clicked.connect(self._v2_open_column_dialog)
+        tools.addWidget(btn_columns)
+        tools.addStretch()
+        layout.addLayout(tools)
+        from costflow.views.grid import Grid
+
+        grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
+        layout.addWidget(grid, 1)
+        dlg.grid = grid
+
+        def open_local_search():
+            sd = getattr(dlg, "_search_dialog", None)
+            if sd is None:
+                sd = SearchDialog(dlg, target_grid=grid)
+                dlg._search_dialog = sd
+            sd.show()
+            sd.raise_()
+            sd.activateWindow()
+
+        btn_find.clicked.connect(open_local_search)
+        QShortcut(QKeySequence("Ctrl+F"), dlg, open_local_search)
+
+        def refresh_rows():
+            try:
+                from costflow.views.presenter import build_rows
+
+                all_ids = {
+                    sr.row_id
+                    for rec in records
+                    for sr in engine.rows_by_record.get(rec.record_id, [])
+                }
+                hide_ids = all_ids - allowed
+                rows = build_rows(
+                    records,
+                    engine,
+                    cost_codes,
+                    view_mode=self._v2_view_mode,
+                    contracts_by_row=self._v2_build_contracts_by_row(engine),
+                    budgets=self._v2_load_budgets(),
+                    external_costs=self._v2_load_external_costs(),
+                    hide_split_row_ids=hide_ids,
+                    flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                    user_modified_cells=self._v2_user_modified_cells(),
+                    adjustment_logs=self._v2_adjustment_logs(),
+                    analysis_overrides=self._v2_analysis_overrides(),
+                    metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                )
+                grid.set_view_mode(self._v2_view_mode, hidden_keys=self._v2_hidden_keys)
+                grid.set_rows(rows)
+            except Exception as e:
+                print(f"split parent dialog refresh warning: {e}")
+
+        def on_edited(row_id, col_key, old, new):
+            self._v2_on_cell_edited(row_id, col_key, old, new)
+            refresh_rows()
+
+        grid.cellEdited.connect(on_edited)
+        grid.contextRequest.connect(self._v2_grid_context_stub)
+        grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
+        grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+        refresh_rows()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if not hasattr(self, "_v2_split_parent_dialogs"):
+            self._v2_split_parent_dialogs = []
+        self._v2_split_parent_dialogs.append(dlg)
+        dlg.finished.connect(
+            lambda _=None, d=dlg: (
+                self._v2_split_parent_dialogs.remove(d)
+                if d in self._v2_split_parent_dialogs
+                else None
+            )
+        )
+
+    def _v2_save_contract_name(self, record_id, value, row_id=None):
+        """Persist 合同名称 edits to ContractEngine so refresh keeps the value."""
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            if engine is None:
+                return
+            split_engine = self._costflow_split_engine
+            if split_engine is None:
+                return
+            target_row_ids = []
+            if row_id and row_id in split_engine.all_rows:
+                target_row_ids = [row_id]
+            else:
+                target_row_ids = [
+                    sr.row_id for sr in split_engine.rows_by_record.get(record_id, [])
+                ]
+            if not target_row_ids:
+                return
+            name = clean_text(value)
+            if name:
+                engine.assign(target_row_ids, name)
+            else:
+                engine.unassign(target_row_ids)
+        except Exception as e:
+            print(f"_v2_save_contract_name warning: {e}")
+
+    def _v2_save_contract_planned(self, record_id, value):
+        """项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。"""
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            if engine is None:
+                return
+            split_engine = self._costflow_split_engine
+            if split_engine is None:
+                return
+            # 找该 record 的任一 split row 关联的合同。
+            target_meta = None
+            try:
+                rows = split_engine.rows_by_record.get(record_id) or []
+                for sr in rows:
+                    meta = engine.contract_for(sr.row_id)
+                    if meta is not None:
+                        target_meta = meta
+                        break
+            except Exception:
+                pass
+            if target_meta is None:
+                return
+            try:
+                amount = float(value) if str(value).strip() else None
+            except (TypeError, ValueError):
+                amount = None
+            engine.set_planned_amount(target_meta.contract_id, amount)
+        except Exception as e:
+            print(f"_v2_save_contract_planned warning: {e}")
+
+    def _v2_save_contract_planned_text(self, record_id, col_key, value, row_id=None):
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
+            if engine is None or meta is None:
+                return
+            text = clean_text(value)
+            if col_key == "contract_planned_no":
+                engine.set_planned_no(meta.contract_id, text)
+            else:
+                engine.set_planned_name(meta.contract_id, text)
+        except Exception as e:
+            print(f"_v2_save_contract_planned_text warning: {e}")
+
+    def _v2_contract_meta_for_row(self, record_id, row_id=None):
+        engine = getattr(self, "_costflow_contract_engine", None)
+        split_engine = getattr(self, "_costflow_split_engine", None)
+        if engine is None or split_engine is None:
+            return None
+        if row_id and row_id in split_engine.all_rows:
+            meta = engine.contract_for(row_id)
+            if meta is not None:
+                return meta
+        for sr in split_engine.rows_by_record.get(record_id, []) or []:
+            meta = engine.contract_for(sr.row_id)
+            if meta is not None:
+                return meta
+        return None
+
+    def _v2_save_contract_amount(self, record_id, value, row_id=None):
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
+            if engine is None or meta is None:
+                return
+            try:
+                amount = float(str(value).replace(",", "")) if str(value).strip() else None
+            except (TypeError, ValueError):
+                QMessageBox.warning(self, "合同金额", "请输入有效数字。")
+                return
+            engine.set_amount_override(meta.contract_id, amount)
+        except Exception as e:
+            print(f"_v2_save_contract_amount warning: {e}")
+
+    def _v2_save_contract_split(self, record_id, col_key, value, row_id=None):
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
+            if engine is None or meta is None:
+                return
+            subject = ""
+            amount = None
+            if col_key == "contract_split_subject":
+                subject = clean_text(value)
+            else:
+                try:
+                    amount = float(str(value).replace(",", "")) if str(value).strip() else None
+                except (TypeError, ValueError):
+                    QMessageBox.warning(self, "合同金额拆分", "请输入有效数字。")
+                    return
+            # Preserve the other half of the split row when editing one cell.
+            try:
+                splits = getattr(engine, "splits_by_contract", {}).get(meta.contract_id) or []
+                if splits:
+                    old_subject, old_amount = splits[0]
+                    if col_key != "contract_split_subject":
+                        subject = old_subject
+                    if col_key != "contract_split_amount":
+                        amount = old_amount
+            except Exception:
+                pass
+            split_rows = []
+            for old_subject, old_amount in (
+                getattr(engine, "splits_by_contract", {}).get(meta.contract_id, []) or []
+            ):
+                if old_subject != subject:
+                    split_rows.append((old_subject, old_amount))
+            if subject:
+                split_rows.append((subject, amount))
+            split_total = sum(parse_amount(a) for _, a in split_rows if a is not None)
+            contract_limit = meta.amount_override
+            if contract_limit is None:
+                try:
+                    aggs = engine.aggregate(getattr(self._costflow_split_engine, "all_rows", {}))
+                    match = next((a for a in aggs if a.contract_id == meta.contract_id), None)
+                    contract_limit = match.primary_change_amount if match is not None else None
+                except Exception:
+                    contract_limit = None
+            if contract_limit is not None and split_total > float(contract_limit) + 0.01:
+                QMessageBox.warning(
+                    self,
+                    "合同金额拆分",
+                    f"合同金额拆分合计 {split_total:,.2f} 不能大于主合同/变更合同金额 {float(contract_limit):,.2f}。",
+                )
+                return
+            engine.set_split(meta.contract_id, subject, amount)
+        except Exception as e:
+            print(f"_v2_save_contract_split warning: {e}")
+
+    def _v2_save_contract_split_row(self, row_id: str, col_key: str, old_value, value) -> None:
+        if col_key not in {"contract_split_subject", "contract_split_amount"}:
+            return
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            if engine is None:
+                return
+            rest = str(row_id).replace("contractsplit-", "", 1)
+            contract_id, _idx = rest.rsplit("-", 1)
+            model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
+            row = (
+                next((r for r in model.rows() if r.row_id == row_id), None)
+                if model is not None
+                else None
+            )
+            old_subject = clean_text(
+                (row.cells.get("contract_split_subject") if row else "") or old_value
+            )
+            if col_key == "contract_split_subject":
+                new_subject = clean_text(value)
+                old_amount = (
+                    parse_amount(row.cells.get("contract_split_amount", "")) if row else None
+                )
+                if old_subject and old_subject != new_subject and hasattr(engine, "delete_split"):
+                    engine.delete_split(contract_id, old_subject)
+                if new_subject:
+                    engine.set_split(contract_id, new_subject, old_amount)
+            else:
+                subject = old_subject
+                amount = float(str(value).replace(",", "")) if str(value).strip() else None
+                if subject:
+                    meta = engine.meta_by_id.get(contract_id)
+                    split_total = 0.0
+                    for split_subject, split_amount in (
+                        getattr(engine, "splits_by_contract", {}).get(contract_id, []) or []
+                    ):
+                        split_total += (
+                            amount if split_subject == subject else parse_amount(split_amount)
+                        )
+                    contract_limit = meta.amount_override if meta is not None else None
+                    if contract_limit is None:
+                        try:
+                            aggs = engine.aggregate(
+                                getattr(self._costflow_split_engine, "all_rows", {})
+                            )
+                            match = next((a for a in aggs if a.contract_id == contract_id), None)
+                            contract_limit = (
+                                match.primary_change_amount if match is not None else None
+                            )
+                        except Exception:
+                            contract_limit = None
+                    if contract_limit is not None and split_total > float(contract_limit) + 0.01:
+                        QMessageBox.warning(
+                            self,
+                            "合同金额拆分",
+                            f"合同金额拆分合计 {split_total:,.2f} 不能大于主合同/变更合同金额 {float(contract_limit):,.2f}。",
+                        )
+                        return
+                    engine.set_split(contract_id, subject, amount)
+        except Exception as e:
+            print(f"_v2_save_contract_split_row warning: {e}")
+
+    def _v2_insert_contract_split_row(self, row_id: str) -> None:
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            if engine is None:
+                return
+            meta = None
+            if str(row_id or "").startswith("contractsplit-"):
+                rest = str(row_id).replace("contractsplit-", "", 1)
+                contract_id, _idx = rest.rsplit("-", 1)
+                meta = engine.meta_by_id.get(contract_id)
+            elif str(row_id or "").startswith("contract-"):
+                contract_name = str(row_id).replace("contract-", "", 1)
+                meta = next(
+                    (
+                        m
+                        for m in getattr(engine, "meta_by_id", {}).values()
+                        if m.name == contract_name
+                    ),
+                    None,
+                )
+            else:
+                record_id = self._v2_row_id_to_record_id(row_id)
+                meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
+            if meta is None:
+                QMessageBox.information(self, "合同拆分行", "请先在此行填写或选择合同名称。")
+                return
+            existing = {
+                s
+                for s, _ in getattr(engine, "splits_by_contract", {}).get(meta.contract_id, [])
+                or []
+            }
+            idx = len(existing) + 1
+            subject = f"未填写科目{idx}"
+            while subject in existing:
+                idx += 1
+                subject = f"未填写科目{idx}"
+            engine.set_split(meta.contract_id, subject, None)
+            self._v2_mark_db_dirty(refresh_inputs=False, contracts=True)
+            self._v2_refresh_grid()
+        except Exception as e:
+            print(f"_v2_insert_contract_split_row warning: {e}")
+
+    def _v2_save_contract_flags(self, record_id, col_key, value, row_id=None):
+        try:
+            engine = getattr(self, "_costflow_contract_engine", None)
+            meta = self._v2_contract_meta_for_row(record_id, row_id=row_id)
+            if engine is None or meta is None:
+                return
+            if col_key == "contract_kind":
+                engine.set_kind(meta.contract_id, clean_text(value) or "主合同")
+            elif col_key == "contract_standalone":
+                engine.set_standalone(meta.contract_id, clean_text(value) == "是")
+        except Exception as e:
+            print(f"_v2_save_contract_flags warning: {e}")
+
+    def _v2_row_id_to_record_id(self, row_id):
+        """Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…")
+        to the underlying record_id, or -1 if it's a group header row.
+        """
+        try:
+            if not row_id:
+                return -1
+            if row_id.startswith("cc-") or row_id.startswith("contract-"):
+                return -1
+            head = row_id.split("-", 1)[0]
+            return int(head)
+        except (ValueError, AttributeError):
+            return -1
+
+    def _record_by_id(self, record_id):
+        if record_id < 0 or record_id >= len(self._costflow_records):
+            return None
+        rec = self._costflow_records[record_id]
+        if rec.record_id != record_id:
+            # records are kept in record_id order, but fall back to a scan
+            for r in self._costflow_records:
+                if r.record_id == record_id:
+                    return r
+            return None
+        return rec
+
+    def _mirror_record_to_legacy(self, rec):
+        """After an in-memory edit, refresh the matching legacy dict in
+        ``self.all_records`` / ``self.filtered_records`` so downloads, the old
+        QTableView, etc. reflect the user edit immediately.
+        """
+        try:
+            new_legacy = self._record_to_legacy_dict(rec)
+            for i, leg in enumerate(self.all_records):
+                if leg.get("record_id") == rec.record_id:
+                    self.all_records[i].update(new_legacy)
+                    break
+            for i, leg in enumerate(self.filtered_records):
+                if leg.get("record_id") == rec.record_id:
+                    self.filtered_records[i].update(new_legacy)
+                    break
+            # Refresh the visible legacy model row.
+            if hasattr(self, "table_model"):
+                self.table_model.layoutChanged.emit()
+        except Exception as e:
+            print(f"_mirror_record_to_legacy error: {e}")
+
+    def _v2_insert_split_child(self, parent_row_id: str) -> None:
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None:
+            return
+        new_row = eng.insert_child(parent_row_id)
+        if new_row is None:
+            QMessageBox.information(
+                self,
+                "\u63d2\u5165\u62c6\u5206\u884c",
+                "\u65e0\u6cd5\u7ee7\u7eed\u63d2\u5165\uff08\u5df2\u8fbe\u5230\u4e09\u7ea7\u884c\u4e0a\u9650\uff09\u3002",
+            )
+            return
+        self._v2_persist_split_records([new_row.record_id])
+        self._v2_log_adjustment(
+            record_id=new_row.record_id,
+            row_id=parent_row_id,
+            column_key=f"insert_split:{new_row.row_id}",
+            original_value="",
+            old_value="",
+            new_value=new_row.row_id,
+            action="insert_split",
+        )
+        self._v2_refresh_grid()
+
+    def _v2_delete_split_row(self, row_id: str) -> None:
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None:
+            return
+        row = eng.all_rows.get(row_id)
+        parent_row_id = getattr(row, "parent_row_id", "") if row is not None else ""
+        record_id = self._v2_row_id_to_record_id(row_id)
+        reply = QMessageBox.question(
+            self,
+            "\u5220\u9664\u62c6\u5206\u884c",
+            "\u786e\u5b9a\u5220\u9664\u6b64\u62c6\u5206\u884c\uff08\u53ca\u5176\u6240\u6709\u5b50\u884c\uff09\uff1f",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        warnings = eng.delete_row(row_id)
+        for w in warnings:
+            QMessageBox.warning(self, "\u5220\u9664\u62c6\u5206\u884c", w)
+        self._v2_persist_split_records([record_id])
+        if parent_row_id:
+            self._v2_log_adjustment(
+                record_id=record_id,
+                row_id=parent_row_id,
+                column_key=f"insert_split:{row_id}",
+                original_value="",
+                old_value=row_id,
+                new_value="",
+                action="insert_split",
+            )
+        self._v2_refresh_grid()
+
+    def _v2_open_batch_replace(self, col_key: str) -> None:
+        """Phase 3.5 — minimal batch-replace dialog scoped to one column."""
+        from PyQt6.QtWidgets import QInputDialog
+
+        if self._v2_dyn_grid is None:
+            return
+        old, ok = QInputDialog.getText(self, "批量替换", f"在「{col_key}」列中查找：")
+        if not ok or not old:
+            return
+        new, ok = QInputDialog.getText(self, "批量替换", "替换为：")
+        if not ok:
+            return
+        model = self._v2_dyn_grid.grid_model()
+        rows = model.rows()
+        cols = model.columns()
+        try:
+            col_idx = next(i for i, c in enumerate(cols) if c.key == col_key)
+        except StopIteration:
+            return
+        if not cols[col_idx].editable:
+            QMessageBox.information(self, "批量替换", "该列不可编辑，无法替换。")
+            return
+        n_replaced = 0
+        for r_idx, row in enumerate(rows):
+            cell = row.cells.get(col_key, "")
+            if old not in cell:
+                continue
+            new_value = cell.replace(old, new)
+            ix = model.index(r_idx, col_idx)
+            try:
+                model.setData(ix, new_value, Qt.ItemDataRole.EditRole)
+                n_replaced += 1
+            except Exception as e:
+                print(f"batch replace setData failed at row {r_idx}: {e}")
+        QMessageBox.information(
+            self,
+            "批量替换",
+            f"已替换 {n_replaced} 个单元格。",
+        )

@@ -1,0 +1,536 @@
+"""Download workflow + legacy-table bridge for the main window.
+
+Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
+intermediate step toward a composed controller). ``MainWindow`` mixes
+``DownloadMixin`` in, so every ``self`` reference resolves through the normal MRO
+and runtime behavior is unchanged.
+
+Drives the Playwright ``DownloadWorker`` (in ``costflow.integrations``), manages
+pause/resume/cancel/retry and per-row status, and keeps the hidden legacy
+``RecordTableModel`` / ``all_records`` dict bridge in sync (downloads still
+consume legacy dict rows via ``_record_to_legacy_dict``).
+"""
+
+from __future__ import annotations
+
+import os
+import time
+import webbrowser
+
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+from costflow.constants import SAVE_MODE_DIRECT
+from costflow.integrations import DownloadWorker
+from costflow.text_utils import build_task_dir, clean_text, parse_int
+
+
+class DownloadMixin:
+    """Attachment download orchestration and legacy-table row bridging."""
+
+    def _record_to_legacy_dict(self, rec):
+        """Map a costflow ``Record`` to the legacy dict shape expected by
+        ``DownloadWorker`` / ``RecordTableModel`` / the legacy filters.
+        """
+        from costflow.app.legacy_adapter import record_to_legacy_dict
+
+        return record_to_legacy_dict(rec)
+
+    def _v2_download_single_row(self, record_id: int) -> None:
+        """Right-click "下载此行附件" — delegate to the legacy single-row downloader."""
+        if record_id < 0 or record_id >= len(self.all_records):
+            return
+        try:
+            self.download_single_record(record_id, self.all_records[record_id])
+        except Exception as e:
+            QMessageBox.warning(self, "下载", f"无法启动下载:\n{e}")
+
+    def _v2_open_row_folder(self, record_id: int) -> None:
+        """Right-click "打开下载文件夹" — opens the per-task download dir if exists."""
+        if record_id < 0 or record_id >= len(self.all_records):
+            return
+        rec = self.all_records[record_id].copy()
+        try:
+            # Reuse the same builder the downloader uses so the path matches.
+            import subprocess
+            from os.path import isdir
+
+            if not self.save_dir:
+                QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
+                return
+            rec["save_mode"] = self.cmb_save_mode.currentData()
+            folder = build_task_dir(self.save_dir, rec)
+            if folder and isdir(folder):
+                if os.name == "nt":
+                    os.startfile(folder)
+                else:
+                    subprocess.Popen(["xdg-open", folder])
+            else:
+                QMessageBox.information(self, "打开文件夹", "下载文件夹不存在或尚未下载。")
+        except Exception as e:
+            QMessageBox.warning(self, "打开文件夹", f"无法打开:\n{e}")
+
+    def select_directory(self):
+        dir_path = QFileDialog.getExistingDirectory(self, "选择文件保存主目录")
+        if dir_path:
+            self.save_dir = dir_path
+            self.lbl_dir_status.setText(f"已选择: {self.save_dir}")
+            self.lbl_dir_status.setStyleSheet("color: #188038; font-weight: bold;")
+            self.check_ready()
+
+    def check_ready(self):
+        records = self._download_source_records()
+        downloadable = any(record.get("link") for record in records)
+        ready = bool(
+            self.save_dir
+            and downloadable
+            and not self.download_active
+            and not self.refresh_active()
+        )
+        self.btn_start.setEnabled(ready)
+        self.btn_start.setStyleSheet(
+            "background-color: #1a73e8; color: white; font-weight: bold;" if ready else ""
+        )
+
+    def _download_source_records(self):
+        if self._v2_dyn_grid is not None:
+            return self._v2_download_records_from_grid()
+        return list(self.filtered_records)
+
+    def _v2_download_records_from_grid(self):
+        try:
+            rows = self._v2_dyn_grid.grid_model().rows()
+        except Exception:
+            rows = []
+        seen = set()
+        out = []
+        for grow in rows:
+            if getattr(grow, "is_group", False) or getattr(grow, "record_id", -1) < 0:
+                continue
+            rid = grow.record_id
+            if rid in seen:
+                continue
+            seen.add(rid)
+            rec = next((r for r in self.filtered_records if r.get("record_id") == rid), None)
+            if rec is None:
+                source = self._record_by_id(rid)
+                rec = self._record_to_legacy_dict(source) if source is not None else None
+            if rec is not None:
+                out.append(rec)
+        return out
+
+    def build_worker_data(self, source_records):
+        worker_data = []
+        save_mode = self.cmb_save_mode.currentData()
+        for row, record in enumerate(source_records):
+            if not record.get("link"):
+                continue
+            task = record.copy()
+            task["row_idx"] = row
+            task["save_mode"] = save_mode
+            worker_data.append(task)
+        return worker_data
+
+    def connect_download_worker(self):
+        self.worker.update_task_status.connect(self.update_row_status)
+        self.worker.update_file_count.connect(self.update_row_file_count)
+        self.worker.update_actual_count.connect(self.update_row_actual_count)
+        self.worker.update_validation.connect(self.update_row_validation)
+        self.worker.update_task_progress.connect(self.update_row_progress)
+        self.worker.update_global_stats.connect(self.update_global_dash)
+        self.worker.require_login_signal.connect(self.show_login_warning)
+        self.worker.finished_signal.connect(self.on_download_finished)
+
+    def prepare_download_ui(self, worker_data):
+        self.download_active = True
+        self.download_start_time = time.time()
+        self.btn_start.setEnabled(False)
+        self.btn_pause.setEnabled(True)
+        self.btn_resume.setEnabled(False)
+        self.btn_cancel.setEnabled(True)
+        self.btn_retry_failed.setEnabled(False)
+        self.btn_auto_excel.setEnabled(False)
+        self.btn_refresh_lark_data.setEnabled(False)
+        self.btn_select_excel.setEnabled(False)
+        self.btn_select_dir.setEnabled(False)
+        self.cmb_save_mode.setEnabled(False)
+        self.set_table_sorting_enabled(False)
+        self.failed_task_list = []
+        self.task_list = [task.copy() for task in worker_data]
+        self.active_tasks_by_row = {task["row_idx"]: task.copy() for task in worker_data}
+        self._v2_download_status_by_record = {}
+        for task in worker_data:
+            rid = task.get("record_id")
+            if rid is None:
+                continue
+            self._v2_download_status_by_record[rid] = {
+                "actual": 0,
+                "expected": parse_int(task.get("attachment_count", 0)) or "?",
+                "status": "等待中",
+                "validation": "等待校验",
+                "progress": "0%",
+            }
+        self.lbl_task_stats.setText(
+            f"数量：总{len(worker_data)} 已下载0 剩余{len(worker_data)} 成功0 失败0"
+        )
+        self.lbl_file_stats.setText("文件：成功0")
+        self._v2_refresh_download_cells()
+
+    def start_download_initial(self):
+        self.auto_retries_current = 0
+        self.start_download()
+
+    def start_download(self):
+        if self.refresh_active():
+            QMessageBox.information(
+                self, "正在更新", "当前正在更新 Lark/Ramp 数据源，请等待完成后再下载。"
+            )
+            return
+        worker_data = self.build_worker_data(self._download_source_records())
+        if not worker_data:
+            QMessageBox.information(self, "无可下载任务", "当前筛选结果没有可下载链接。")
+            return
+        self.prepare_download_ui(worker_data)
+        self.worker = DownloadWorker(worker_data, self.save_dir, self.chk_show_browser.isChecked())
+        self.connect_download_worker()
+        self.worker.emit_global_stats()
+        self.worker.start()
+
+    def download_single_record(self, row, record):
+        # Item 18 fix: support single-row right-click downloads correctly.
+        # Previously this always prompted for a folder + used SAVE_MODE_FLAT
+        # which dumped files directly into the chosen dir with no per-task
+        # subfolder, so the download_index couldn't distinguish multiple
+        # single-row downloads. We now reuse the configured save_dir +
+        # save_mode by default and only prompt as a last resort.
+        if self.download_active:
+            QMessageBox.information(
+                self, "正在下载", "当前已有下载任务运行，请完成或取消后再执行单个下载。"
+            )
+            return
+        if not record.get("link"):
+            QMessageBox.information(self, "无法下载", "该流程没有可下载链接。")
+            return
+        target_dir = self.save_dir
+        save_mode = self.cmb_save_mode.currentData() if self.save_dir else None
+        if not target_dir:
+            target_dir = QFileDialog.getExistingDirectory(self, "选择此行附件保存文件夹")
+            if not target_dir:
+                return
+            save_mode = SAVE_MODE_DIRECT  # always create a named sub-folder
+        task = record.copy()
+        # row_idx must reference the *active* filtered_records list so the
+        # worker callbacks land on the right row even after subsequent
+        # filtering. Resolve via record_id to be safe.
+        rid = record.get("record_id")
+        try:
+            actual_row = next(
+                i for i, r in enumerate(self.filtered_records) if r.get("record_id") == rid
+            )
+        except StopIteration:
+            actual_row = row
+        task["row_idx"] = actual_row
+        task["save_mode"] = save_mode or SAVE_MODE_DIRECT
+        worker_data = [task]
+        self.prepare_download_ui(worker_data)
+        self.worker = DownloadWorker(worker_data, target_dir, self.chk_show_browser.isChecked())
+        self.connect_download_worker()
+        self.worker.emit_global_stats()
+        self.worker.start()
+
+    def pause_download(self):
+        if self.worker:
+            self.worker.pause()
+            self.btn_pause.setEnabled(False)
+            self.btn_resume.setEnabled(True)
+            self.lbl_task_stats.setText(self.lbl_task_stats.text() + " | 已暂停")
+
+    def resume_download(self):
+        if self.worker:
+            self.worker.resume()
+            self.btn_pause.setEnabled(True)
+            self.btn_resume.setEnabled(False)
+
+    def cancel_download(self, silent=False):
+        if self.worker:
+            self.worker.stop()
+        self.download_active = False
+        self.btn_pause.setEnabled(False)
+        self.btn_resume.setEnabled(False)
+        self.btn_cancel.setEnabled(False)
+        self.btn_auto_excel.setEnabled(True)
+        self.btn_refresh_lark_data.setEnabled(True)
+        self.btn_select_excel.setEnabled(True)
+        self.btn_select_dir.setEnabled(True)
+        self.cmb_save_mode.setEnabled(True)
+        self.set_table_sorting_enabled(True)
+        self.check_ready()
+        if not silent:
+            QMessageBox.information(
+                self, "已取消", "当前下载任务已请求取消。正在处理的浏览器动作会尽快停止。"
+            )
+
+    def confirm_cancel_for_refilter(self):
+        reply = QMessageBox.question(
+            self,
+            "正在下载",
+            "当前正在下载。如果重新筛选，下载将自动取消。\n\n是否取消下载并继续筛选？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.cancel_download(silent=True)
+            return True
+        return False
+
+    def show_login_warning(self):
+        QMessageBox.information(
+            self,
+            "需要授权",
+            "系统检测到您尚未登录飞书。\n\n请在刚刚弹出的浏览器窗口中完成登录，程序会自动识别并继续执行接下来的下载任务。",
+        )
+
+    def on_download_finished(self):
+        self.download_active = False
+        if self.failed_task_list and self.auto_retries_current < self.MAX_AUTO_RETRIES:
+            # Item 16: exponential back-off (5s / 15s / 60s / 300s).
+            delay_idx = min(self.auto_retries_current, len(self.AUTO_RETRY_DELAYS_MS) - 1)
+            delay = self.AUTO_RETRY_DELAYS_MS[delay_idx]
+            self.auto_retries_current += 1
+            self.lbl_task_stats.setText(
+                self.lbl_task_stats.text()
+                + f" | 第 {self.auto_retries_current}/{self.MAX_AUTO_RETRIES} 次自动重试（{delay // 1000}秒后开始）"
+            )
+            QTimer.singleShot(delay, self.auto_execute_retry)
+            return
+        self.btn_auto_excel.setEnabled(True)
+        self.btn_refresh_lark_data.setEnabled(True)
+        self.btn_select_excel.setEnabled(True)
+        self.btn_select_dir.setEnabled(True)
+        self.cmb_save_mode.setEnabled(True)
+        self.set_table_sorting_enabled(True)
+        self.btn_pause.setEnabled(False)
+        self.btn_resume.setEnabled(False)
+        self.btn_cancel.setEnabled(False)
+        self.check_ready()
+        self.btn_retry_failed.setEnabled(len(self.failed_task_list) > 0)
+        if self.failed_task_list:
+            QMessageBox.warning(
+                self,
+                "部分任务未完成",
+                f"经过 {self.auto_retries_current} 次自动重试后，仍有 {len(self.failed_task_list)} 个任务未能下载完整。\n\n请查阅表格中的错误原因，可继续手动重试。",
+            )
+        else:
+            QMessageBox.information(self, "完成", "筛选出的附件已按照数量校验规则执行完毕。")
+
+    def auto_execute_retry(self):
+        # Auto-retry: do NOT touch the filter view; just re-enqueue the
+        # currently-failed tasks (item 16).
+        if not self.failed_task_list:
+            return
+        # Use the same retry path as the manual button.
+        self.retry_failed_tasks()
+
+    def retry_failed_tasks(self):
+        # Item 16 fix: previously this replaced filtered_records with just the
+        # failed ones, which destroyed the user's current filter view. Now we
+        # keep the display intact, paint the failed rows yellow, and enqueue
+        # only the failed tasks for re-download.
+        if not self.failed_task_list:
+            QMessageBox.information(self, "提示", "当前没有失败任务可重试。")
+            return
+        failed_ids = {item.get("record_id") for item in self.failed_task_list}
+        # Highlight failed rows yellow (will be cleared as they succeed).
+        if hasattr(self.table_model, "set_retry_highlight"):
+            try:
+                self.table_model.set_retry_highlight(failed_ids)
+            except Exception:
+                pass
+        # Phase 13.2 — also highlight failed L1 rows in the v2 grid.
+        if self._v2_dyn_grid is not None:
+            try:
+                # v2 grid keys rows by composite row_id (e.g. "42-L1"); map
+                # failed record_ids to all of their split rows so children
+                # are highlighted too.
+                row_ids = set()
+                eng = self._costflow_split_engine
+                if eng is not None:
+                    for rid in failed_ids:
+                        for r in eng.rows_by_record.get(rid, []):
+                            row_ids.add(r.row_id)
+                if row_ids:
+                    self._v2_dyn_grid.mark_retry(row_ids)
+            except Exception as e:
+                print(f"v2 mark_retry warning: {e}")
+        # Build worker data from the failed tasks without changing filter view.
+        worker_data = []
+        for item in self.failed_task_list:
+            task = item.copy()
+            rid = task.get("record_id")
+            try:
+                task["row_idx"] = next(
+                    i for i, r in enumerate(self.filtered_records) if r.get("record_id") == rid
+                )
+            except StopIteration:
+                pass
+            worker_data.append(task)
+        self.failed_task_list = []
+        self.btn_retry_failed.setEnabled(False)
+        if not worker_data:
+            return
+        self.prepare_download_ui(worker_data)
+        self.worker = DownloadWorker(worker_data, self.save_dir, self.chk_show_browser.isChecked())
+        self.connect_download_worker()
+        self.worker.emit_global_stats()
+        self.worker.start()
+
+    def open_link(self, row):
+        record = self.record_at_model_row(row)
+        if not record:
+            return
+        url = clean_text(record.get("link", ""))
+        if not url:
+            QMessageBox.information(self, "提示", "该流程没有链接。")
+            return
+        webbrowser.open(url)
+
+    def open_task_folder(self, row):
+        record = self.record_at_model_row(row)
+        if not record:
+            return
+        if not self.save_dir:
+            QMessageBox.information(self, "提示", "请先选择保存地址。")
+            return
+        record = record.copy()
+        record["save_mode"] = self.cmb_save_mode.currentData()
+        folder_path = build_task_dir(self.save_dir, record)
+        if not os.path.isdir(folder_path):
+            QMessageBox.information(self, "提示", f"该任务文件夹还不存在：\n{folder_path}")
+            return
+        os.startfile(folder_path)
+
+    def update_row_status(self, row, text):
+        self._update_v2_download_status(row, status=text)
+        if row < len(self.filtered_records):
+            self.filtered_records[row]["task_status_text"] = text
+        self.table_model.update_record(row, {"task_status_text": text})
+        if row in self.active_tasks_by_row:
+            task_copy = self.active_tasks_by_row[row].copy()
+            task_copy["task_status_text"] = text
+            if any(
+                mark in text
+                for mark in ["失败", "超时", "未定位到下载入口", "未捕获下载", "❌", "数量不符"]
+            ):
+                if not any(
+                    item.get("record_id") == task_copy.get("record_id")
+                    for item in self.failed_task_list
+                ):
+                    self.failed_task_list.append(task_copy)
+                    self.btn_retry_failed.setEnabled(True)
+
+    def update_row_file_count(self, row, count):
+        value = f"{count} 个文件"
+        self._update_v2_download_status(row, expected=count)
+        if row < len(self.filtered_records):
+            self.filtered_records[row]["web_count_text"] = value
+        self.table_model.update_record(row, {"web_count_text": value})
+
+    def update_row_actual_count(self, row, count):
+        value = f"{count}"
+        self._update_v2_download_status(row, actual=count)
+        if row < len(self.filtered_records):
+            self.filtered_records[row]["actual_count_text"] = value
+        self.table_model.update_record(row, {"actual_count_text": value})
+
+    def update_row_validation(self, row, text):
+        self._update_v2_download_status(row, validation=text)
+        if row < len(self.filtered_records):
+            self.filtered_records[row]["validation_text"] = text
+        self.table_model.update_record(row, {"validation_text": text})
+
+    def update_row_progress(self, row, downloaded, total):
+        text = f"已下 {downloaded}/{total}" if total else "0%"
+        self._update_v2_download_status(row, actual=downloaded, expected=total, progress=text)
+        if row < len(self.filtered_records):
+            self.filtered_records[row]["progress_text"] = text
+        self.table_model.update_record(row, {"progress_text": text})
+
+    def _update_v2_download_status(self, row, **updates):
+        task = (getattr(self, "active_tasks_by_row", {}) or {}).get(row)
+        if not task:
+            return
+        rid = task.get("record_id")
+        if rid is None:
+            return
+        status = self._v2_download_status_by_record.setdefault(rid, {})
+        status.update({k: v for k, v in updates.items() if v is not None})
+        if "validation" in updates:
+            status.setdefault("status", task.get("task_status_text", ""))
+        task.update(
+            {
+                "task_status_text": status.get("status", task.get("task_status_text", "")),
+                "web_count_text": f"{status.get('expected', '?')} 个文件",
+                "actual_count_text": str(status.get("actual", 0)),
+                "validation_text": status.get("validation", ""),
+                "progress_text": status.get("progress", ""),
+            }
+        )
+        self.active_tasks_by_row[row] = task
+        self._v2_refresh_download_cells(record_id=rid)
+
+    def _v2_refresh_download_cells(self, record_id=None):
+        if self._v2_dyn_grid is None:
+            return
+        try:
+            model = self._v2_dyn_grid.grid_model()
+            rows = model._rows
+            cols = model._cols
+            col_idx = next((i for i, c in enumerate(cols) if c.key == "download_info"), -1)
+            changed_rows = []
+            for idx, grow in enumerate(rows):
+                if record_id is not None and grow.record_id != record_id:
+                    continue
+                st = self._v2_download_status_by_record.get(grow.record_id)
+                if not st:
+                    continue
+                actual = st.get("actual", 0)
+                expected = st.get("expected", "?")
+                status = st.get("status", "")
+                progress = st.get("progress", "")
+                validation = st.get("validation", "")
+                grow.cells["download_info"] = (
+                    f"{actual}/{expected} {progress} {status} {validation}".strip()
+                )
+                changed_rows.append(idx)
+            if changed_rows and col_idx >= 0:
+                for idx in changed_rows:
+                    model.dataChanged.emit(model.index(idx, col_idx), model.index(idx, col_idx))
+            self._v2_update_grid_summary_bar()
+        except Exception as e:
+            print(f"_v2_refresh_download_cells warning: {e}")
+
+    def update_global_dash(
+        self,
+        total_success,
+        completed_tasks,
+        failed_tasks,
+        skipped_tasks,
+        remaining_tasks,
+        elapsed_sec,
+    ):
+        total_tasks = completed_tasks + failed_tasks + skipped_tasks + remaining_tasks
+        done = completed_tasks + failed_tasks + skipped_tasks
+        avg = elapsed_sec / done if done else 0
+        estimated_total = avg * total_tasks if done else 0
+        remaining_sec = max(estimated_total - elapsed_sec, 0)
+        self.lbl_task_stats.setText(
+            f"数量：总{total_tasks} 已下载{done} 剩余{remaining_tasks} 成功{completed_tasks} 失败{failed_tasks} 跳过{skipped_tasks}"
+        )
+        self.lbl_file_stats.setText(f"文件：成功{total_success}")
+        self.lbl_time_stats.setText(
+            f"时间：预测总时间{self.format_seconds(estimated_total)} 已用{self.format_seconds(elapsed_sec)} 剩余{self.format_seconds(remaining_sec)}"
+        )
+
+    def format_seconds(self, seconds):
+        m, s = divmod(int(seconds), 60)
+        h, m = divmod(m, 60)
+        return f"{h:02d}:{m:02d}:{s:02d}"

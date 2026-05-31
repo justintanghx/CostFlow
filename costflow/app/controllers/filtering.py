@@ -1,0 +1,892 @@
+"""Filtering, header-state and search behavior for the CostFlow main window.
+
+Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
+intermediate step toward a fully composed controller). ``MainWindow`` mixes
+``FilteringMixin`` in, so every ``self`` reference resolves through the normal
+MRO and runtime behavior is unchanged.
+
+View widgets / engines (``ProjectFilterWidget``, ``ComboFilterPanel``,
+``ExcelHeaderMenu`` ...) are imported lazily inside the methods.
+"""
+
+from __future__ import annotations
+
+import time
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QAbstractItemView, QDialog
+
+from costflow.text_utils import clean_text
+from costflow.views.app_widgets import SearchDialog
+
+
+class FilteringMixin:
+    """Project / combo / source / header filters, persistence and search."""
+
+    def _v2_apply_filters(self):
+        """Apply v2 filter chain on top of the legacy ``filtered_records``
+        and rebuild the grid (Batch A4 + B3).
+
+        Composition (all AND-ed):
+            * Legacy filter set (data source / status only)
+            * ProjectFilterWidget — required before any grid data is shown
+            * ComboFilterPanel — user-defined secondary conditions (optional)
+
+        Performance: address resolution runs only when the user has selected
+        projects in the ProjectFilterWidget.
+        """
+        start = time.perf_counter()
+        # 每次筛选发生变化时按用户命名空间持久化，重新打开软件即可恢复。
+        self._v2_persist_active_filters()
+        if not self._costflow_records:
+            self._v2_refresh_grid([])
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode as _GridViewMode
+
+            is_cost_summary = self._v2_view_mode == _GridViewMode.COST_SUMMARY
+        except Exception:
+            is_cost_summary = False
+        proj_state = self._v2_project_filter.state() if self._v2_project_filter else None
+        self._v2_handle_project_filter_change(proj_state)
+        if proj_state is None or proj_state.is_empty():
+            if is_cost_summary:
+                self._v2_filtered_ids = None
+                self._v2_show_project_select_hint(False)
+                self._v2_refresh_grid(
+                    [r for r in self._costflow_records if self._v2_summary_record_allowed(r)]
+                )
+                self.update_data_stats()
+                return
+            if getattr(self, "_v2_project_drilldown_key", ""):
+                proj_state = None
+            else:
+                self._v2_filtered_ids = set()
+                self._v2_refresh_grid([])
+                self._v2_show_project_select_hint(True)
+                self.update_data_stats()
+                return
+        self._v2_show_project_select_hint(False)
+        legacy_ids = (
+            {r.get("record_id") for r in self.filtered_records} if self.filtered_records else None
+        )
+        need_project_filter = bool(getattr(proj_state, "selected_names", None))
+        combo_conditions = []
+        combo_logic = "all"
+        if self._v2_combo_panel is not None:
+            try:
+                combo_conditions = self._v2_combo_panel.conditions()
+                if hasattr(self._v2_combo_panel, "logic"):
+                    combo_logic = self._v2_combo_panel.logic()
+            except Exception as e:
+                print(f"ComboFilterPanel.conditions error: {e}")
+                combo_conditions = []
+        drilldown_key = str(getattr(self, "_v2_project_drilldown_key", "") or "")
+        resolver = self._v2_project_resolver() if drilldown_key else None
+        # 成本汇总钻取 → 严格按双击行的 record_ids 集合限定;
+        # 这是用户最新要求("跳转就意味着软件根据映射项目在数据源完成一次自动筛选")。
+        summary_record_ids = (
+            set(getattr(self, "_v2_summary_drilldown_record_ids", set()) or set())
+            if getattr(self, "_v2_summary_drilldown_active", False)
+            else None
+        )
+        survivors = []
+        for rec in self._costflow_records:
+            if legacy_ids is not None and rec.record_id not in legacy_ids:
+                continue
+            if summary_record_ids is not None and rec.record_id not in summary_record_ids:
+                continue
+            if getattr(
+                self, "_v2_summary_drilldown_active", False
+            ) and not self._v2_summary_record_allowed(rec):
+                continue
+            if drilldown_key:
+                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+                resolutions = resolver.resolve_text(addr) if resolver is not None else []
+                keys = {getattr(r, "project_id", "") or getattr(r, "key", "") for r in resolutions}
+                if drilldown_key not in keys:
+                    continue
+            if need_project_filter:
+                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+                if not self._v2_project_filter_match(proj_state, addr_text=addr):
+                    continue
+            if combo_conditions and not self._v2_record_matches_combo(
+                rec, combo_conditions, combo_logic
+            ):
+                continue
+            survivors.append(rec)
+        self._v2_filtered_ids = {rec.record_id for rec in survivors}
+        self._v2_perf(
+            "v2_apply_filters.scan",
+            start,
+            records=len(self._costflow_records),
+            survivors=len(survivors),
+            combo=len(combo_conditions),
+        )
+        self._v2_refresh_grid(survivors)
+        self.update_data_stats()
+
+    def _v2_project_filter_signature(self, state):
+        if state is None or state.is_empty():
+            return None
+        return (
+            tuple(sorted(getattr(state, "selected_names", set()) or set())),
+            getattr(state, "mode", ""),
+            getattr(state, "match_mode", ""),
+        )
+
+    def _v2_handle_project_filter_change(self, state) -> None:
+        sig = self._v2_project_filter_signature(state)
+        if sig is None or sig == self._v2_last_project_filter_signature:
+            return
+        self._v2_last_project_filter_signature = sig
+        if getattr(self, "_v2_suppress_project_default_view", False):
+            return
+        self._v2_clear_project_scoped_state()
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            self._v2_remember_hidden_keys_for_mode()
+            self._v2_remember_header_state_for_mode()
+            self._v2_remember_frozen_count_for_mode()
+            self._v2_view_mode = ViewMode.FLOW
+            self._v2_hidden_keys = self._v2_hidden_keys_for_mode(ViewMode.FLOW)
+            self._v2_load_header_state_for_mode(ViewMode.FLOW)
+            self._v2_flow_group_by_cost_code = True
+            self._v2_update_flow_group_cost_button()
+            self._v2_update_subject_group_buttons()
+            if self._v2_top_toolbar is not None:
+                self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
+            self._v2_set_home_view_mode(ViewMode.FLOW.value)
+        except Exception as e:
+            print(f"project default view warning: {e}")
+
+    def _v2_clear_project_scoped_state(self) -> None:
+        self._v2_project_drilldown_key = ""
+        # 退出成本汇总钻取状态，否则后续的项目筛选会被 _v2_summary_record_allowed
+        # 限制在汇总视角允许的小集合内，造成“项目筛选失效、数据为空”。
+        self._v2_summary_drilldown_active = False
+        self._v2_summary_drilldown_record_ids = set()
+        self._v2_summary_drilldown_label = ""
+        self.save_dir = ""
+        if hasattr(self, "lbl_dir_status"):
+            self.lbl_dir_status.setText("尚未选择保存路径")
+            self.lbl_dir_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        if self._v2_combo_panel is not None:
+            try:
+                self._v2_combo_panel.blockSignals(True)
+                self._v2_combo_panel.clear()
+            finally:
+                self._v2_combo_panel.blockSignals(False)
+        self._v2_grid_header_filters = {}
+        self._v2_grid_header_sorts = {}
+        self._v2_header_filters_by_mode = {}
+        self._v2_header_sorts_by_mode = {}
+        self.column_filters = {}
+        self._v2_update_header_markers()
+        self.check_ready()
+
+    def _v2_show_project_select_hint(self, show: bool) -> None:
+        if not hasattr(self, "lbl_table_hint"):
+            return
+        if show:
+            self.lbl_table_hint.setText(
+                "请先在「项目 + 数据源」页勾选至少一个项目，数据展示栏才会加载数据。"
+            )
+            self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
+        elif not self.lbl_table_hint.text().startswith("当前显示"):
+            self.lbl_table_hint.setText("")
+            self.lbl_table_hint.setStyleSheet("")
+
+    def _v2_combo_field_values(self, rec, key: str):
+        """Map grid column keys to values matching what the v2 grid displays."""
+        if key == "flow_type":
+            return [rec.display_flow_type]
+        if key == "flow_status":
+            return [rec.status_text]
+        if key == "flow_detail":
+            try:
+                from costflow.views.presenter import _compose_detail
+
+                return [_compose_detail(rec)]
+            except Exception:
+                return [
+                    "\n".join(
+                        p
+                        for p in (
+                            f"【原因】{rec.get('desc_reason')}" if rec.get("desc_reason") else "",
+                            f"【明细】{rec.get('desc_details')}" if rec.get("desc_details") else "",
+                            f"【归属】{rec.get('desc_project')}" if rec.get("desc_project") else "",
+                        )
+                        if p
+                    )
+                ]
+        if key == "project_name":
+            values = [rec.get("sw_project_addr"), rec.get("desc_project_addr")]
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None:
+                values.extend(
+                    sr.project_name
+                    for sr in eng.rows_by_record.get(rec.record_id, [])
+                    if getattr(sr, "project_name", "")
+                )
+            return [str(v) for v in values if v]
+        if key in {"sw_cost_code", "split_amount", "split_basis", "split_row_type"}:
+            values = []
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None:
+                for sr in eng.rows_by_record.get(rec.record_id, []):
+                    if key == "sw_cost_code":
+                        values.append(sr.cost_code)
+                    elif key == "split_amount":
+                        values.append(str(sr.split_amount or ""))
+                    elif key == "split_basis":
+                        values.append(sr.split_basis)
+                    elif key == "split_row_type":
+                        values.append(sr.level_label)
+            return [str(v) for v in values if v]
+        return [str(rec.get(key) or "")]
+
+    def _v2_record_matches_combo(self, rec, conditions, logic="all"):
+        """Apply all ComboFilterPanel conditions to a Record. All conditions
+        must pass (AND). Each condition itself is keyword / column / mode."""
+        if logic == "any":
+            return any(self._v2_record_matches_combo_condition(rec, cond) for cond in conditions)
+        for cond in conditions:
+            if not self._v2_record_matches_combo_condition(rec, cond):
+                return False
+        return True
+
+    def _v2_record_matches_combo_condition(self, rec, cond):
+        try:
+            if cond.is_empty():
+                return True
+            # Resolve cell texts for the selected columns.
+            values = []
+            for key in cond.keys:
+                values.extend(self._v2_combo_field_values(rec, key))
+            if not values:
+                # No column chosen -> treat as searching the whole record.
+                values = [str(v or "") for v in rec.effective.values()]
+            # Keyword matching.
+            if cond.terms:
+                if cond.all_fields:
+                    ok = all(
+                        any(term.lower() in val.lower() for val in values) for term in cond.terms
+                    )
+                else:
+                    ok = any(term.lower() in val.lower() for term in cond.terms for val in values)
+                if cond.exclude:
+                    ok = not ok
+                if not ok:
+                    return False
+            # Date range matching (against rec.payment_date if available).
+            if cond.date_from or cond.date_to:
+                pd_date = rec.payment_date
+                if pd_date is None:
+                    return False
+                if cond.date_from and pd_date < cond.date_from:
+                    return False
+                if cond.date_to and pd_date > cond.date_to:
+                    return False
+        except Exception as e:
+            print(f"_v2_record_matches_combo cond error: {e}")
+            return True
+        return True
+
+    @staticmethod
+    def _v2_project_filter_match(state, *, addr_text: str = ""):
+        """Match project filter terms against each ``|``-separated token."""
+        from costflow.views.project_filter import MATCH_EXACT, MODE_EXCLUDE, project_name_matches
+
+        selected = getattr(state, "selected_names", set()) or set()
+        if not selected:
+            return True
+        match_mode = getattr(state, "match_mode", MATCH_EXACT) or MATCH_EXACT
+        tokens = [t.strip() for t in (addr_text or "").split("|") if t.strip()]
+        if match_mode == MATCH_EXACT:
+            selected_cf = {str(term).casefold() for term in selected}
+            hit = any(token.casefold() in selected_cf for token in tokens)
+        else:
+            hit = any(
+                project_name_matches(token, term, match_mode)
+                for token in tokens
+                for term in selected
+            )
+        if state.mode == MODE_EXCLUDE:
+            return not hit
+        return hit  # MODE_INCLUDE 默认
+
+    def _v2_compute_project_hide_ids(self, records):
+        """Return the set of SplitRow.row_id values that should be hidden from
+        the grid because they don't match the current project filter.
+
+        The visible record set has already passed the record-level project
+        filter in ``_v2_apply_filters``; this helper trims the per-record
+        sub-rows so the 项目名称 column only shows the matched projects.
+
+        新筛选语义：直接对 ``SplitRow.project_name`` 做字符串比对（与
+        ``_v2_project_filter_match`` 保持一致），不再走 ProjectIndex。
+        """
+        try:
+            if self._v2_project_filter is None:
+                return set()
+            state = self._v2_project_filter.state()
+            if not state or not getattr(state, "selected_names", None):
+                return set()
+            split_engine = self._costflow_split_engine
+            if split_engine is None:
+                return set()
+            hide: set = set()
+            for rec in records:
+                rows = split_engine.rows_by_record.get(rec.record_id) or []
+                l2_rows = [r for r in rows if r.level == 2]
+                l1_row = next((r for r in rows if r.level == 1), None)
+                if not l2_rows:
+                    continue
+                children_by_parent = {}
+                for r in rows:
+                    if r.level == 3 and r.parent_row_id:
+                        children_by_parent.setdefault(r.parent_row_id, []).append(r)
+                kept_l2 = []
+                for sr in l2_rows:
+                    pname = sr.project_name or ""
+                    if self._v2_project_filter_match(state, addr_text=pname):
+                        kept_l2.append(sr)
+                    else:
+                        hide.add(sr.row_id)
+                        # Also hide L3 grandchildren of an excluded L2.
+                        for r in children_by_parent.get(sr.row_id, []):
+                            hide.add(r.row_id)
+                # If only a single L2 survives, collapse: hide L1 too so the
+                # grid shows the single matched row only.
+                if l1_row is not None and len(kept_l2) <= 1:
+                    hide.add(l1_row.row_id)
+            return hide
+        except Exception as e:
+            print(f"_v2_compute_project_hide_ids error: {e}")
+            return set()
+
+    def _v2_persist_active_filters(self) -> None:
+        """保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。
+
+        热路径只采集 payload 并延迟写入，避免每次筛选同步读写 JSON。
+        """
+        if getattr(self, "_costflow_cache", None) is None:
+            return
+        try:
+            self._v2_pending_active_filters_payload = {
+                "project": self._v2_collect_project_filter_payload(),
+                "combo": self._v2_collect_combo_filter_payload(),
+                "source": self._v2_collect_source_filter_payload(),
+                "header": self._v2_collect_header_filter_payload(),
+            }
+            timer = getattr(self, "_v2_active_filter_persist_timer", None)
+            if timer is not None:
+                timer.start()
+            else:
+                self._v2_flush_active_filters()
+        except Exception as e:
+            print(f"_v2_persist_active_filters warning: {e}")
+
+    def _v2_flush_active_filters(self) -> None:
+        payload = getattr(self, "_v2_pending_active_filters_payload", None)
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None or payload is None:
+            return
+        try:
+            cache.set_user_pref("active_filters", payload)
+            self._v2_pending_active_filters_payload = None
+        except Exception as e:
+            print(f"_v2_flush_active_filters warning: {e}")
+
+    def _v2_collect_project_filter_payload(self) -> dict:
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is None:
+            return {}
+        try:
+            state = pf.state()
+            return {
+                "selected_names": sorted(list(getattr(state, "selected_names", set()) or set())),
+                "mode": getattr(state, "mode", ""),
+                "match_mode": getattr(state, "match_mode", ""),
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_combo_filter_payload(self) -> dict:
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is None:
+            return {}
+        try:
+            conds = cp.conditions()
+            serialized = []
+            for c in conds:
+                d_from = getattr(c, "date_from", None)
+                d_to = getattr(c, "date_to", None)
+                serialized.append(
+                    {
+                        "keys": list(getattr(c, "keys", []) or []),
+                        "exclude": bool(getattr(c, "exclude", False)),
+                        "all_fields": bool(getattr(c, "all_fields", False)),
+                        "terms": list(getattr(c, "terms", []) or []),
+                        "date_from": d_from.isoformat() if d_from else "",
+                        "date_to": d_to.isoformat() if d_to else "",
+                    }
+                )
+            return {
+                "conditions": serialized,
+                "logic": cp.logic() if hasattr(cp, "logic") else "all",
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_source_filter_payload(self) -> dict:
+        try:
+            source_box = getattr(self, "cmb_source_filter", None)
+            status_box = getattr(self, "cmb_status_filter", None)
+            return {
+                "flow_types": list(source_box.checked_data()) if source_box is not None else [],
+                "statuses": list(status_box.checked_data()) if status_box is not None else [],
+            }
+        except Exception:
+            return {}
+
+    def _v2_collect_header_filter_payload(self) -> dict:
+        """收集表头筛选 + 多级排序（按视角独立）。
+
+        - filters: {mode: {col: spec_dict_or_list}}  仅保留可序列化的值
+        - sorts:   {mode: [[col, direction], ...]}    保留添加顺序（多级排序优先级）
+        """
+        try:
+            by_mode_filters = getattr(self, "_v2_header_filters_by_mode", {}) or {}
+            filters_out = {}
+            for mode_key, filters in by_mode_filters.items():
+                serialized = {}
+                for col_key, val in (filters or {}).items():
+                    if isinstance(val, set):
+                        serialized[col_key] = sorted(list(val))
+                    elif isinstance(val, (list, tuple)):
+                        serialized[col_key] = list(val)
+                    elif isinstance(val, dict):
+                        serialized[col_key] = val
+                    else:
+                        # FilterSpec 等不可 JSON 化的对象跳过；下次启动时由
+                        # 列 header 重新触发筛选弹窗即可。
+                        continue
+                if serialized:
+                    filters_out[str(mode_key)] = serialized
+            by_mode_sorts = getattr(self, "_v2_header_sorts_by_mode", {}) or {}
+            sorts_out = {}
+            for mode_key, sorts in by_mode_sorts.items():
+                if not sorts:
+                    continue
+                sorts_out[str(mode_key)] = [[k, v] for k, v in sorts.items()]
+            return {"filters": filters_out, "sorts": sorts_out}
+        except Exception:
+            return {}
+
+    def _v2_restore_active_filters(self) -> None:
+        """启动后调用，按持久化的设置还原 4 类筛选。
+
+        仅在首次刷新前调用一次。调用顺序：先恢复数据源 + 表头筛选 + 组合筛选，
+        最后恢复项目筛选（最后一步会触发一次完整 _v2_apply_filters）。
+        """
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is None:
+            return
+        try:
+            active = cache.get_user_pref("active_filters", None)
+            if not isinstance(active, dict):
+                return
+            self._v2_restore_source_filter(active.get("source", {}) or {})
+            self._v2_restore_header_filter(active.get("header", {}) or {})
+            self._v2_restore_combo_filter(active.get("combo", {}) or {})
+            self._v2_restore_project_filter(active.get("project", {}) or {})
+        except Exception as e:
+            print(f"_v2_restore_active_filters warning: {e}")
+
+    def _v2_restore_source_filter(self, payload: dict) -> None:
+        def _apply(box, allowed_values):
+            if box is None or allowed_values is None:
+                return
+            allowed = set(allowed_values)
+            model = box.model()
+            for row in range(model.rowCount()):
+                item = model.item(row)
+                if item is None:
+                    continue
+                data = item.data()
+                state = Qt.CheckState.Checked if data in allowed else Qt.CheckState.Unchecked
+                item.setData(state, Qt.ItemDataRole.CheckStateRole)
+            box.refresh_text()
+
+        try:
+            self.resetting_filters = True
+            _apply(getattr(self, "cmb_source_filter", None), payload.get("flow_types"))
+            _apply(getattr(self, "cmb_status_filter", None), payload.get("statuses"))
+        except Exception as e:
+            print(f"_v2_restore_source_filter warning: {e}")
+        finally:
+            self.resetting_filters = False
+
+    def _v2_restore_header_filter(self, payload: dict) -> None:
+        try:
+            # 兼容旧结构 (payload = {mode: {col: spec}}) 与新结构 ({filters, sorts})
+            filters_data = payload
+            sorts_data = {}
+            if isinstance(payload, dict) and ("filters" in payload or "sorts" in payload):
+                filters_data = payload.get("filters", {}) or {}
+                sorts_data = payload.get("sorts", {}) or {}
+            restored_filters = {}
+            for mode_key, filters in (filters_data or {}).items():
+                if not isinstance(filters, dict):
+                    continue
+                restored_filters[str(mode_key)] = dict(filters)
+            self._v2_header_filters_by_mode = restored_filters
+            restored_sorts = {}
+            for mode_key, entries in (sorts_data or {}).items():
+                if not isinstance(entries, list):
+                    continue
+                ordered = {}
+                for entry in entries:
+                    if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                        ordered[str(entry[0])] = str(entry[1])
+                if ordered:
+                    restored_sorts[str(mode_key)] = ordered
+            self._v2_header_sorts_by_mode = restored_sorts
+            # 同步当前视角的活跃 dict
+            if self._v2_view_mode is not None:
+                self._v2_load_header_state_for_mode(self._v2_view_mode)
+        except Exception as e:
+            print(f"_v2_restore_header_filter warning: {e}")
+
+    def _v2_restore_combo_filter(self, payload: dict) -> None:
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is None:
+            return
+        conds = payload.get("conditions") or []
+        if not conds:
+            return
+        try:
+            from datetime import date as _date
+
+            from costflow.views.combo_filter import LOGIC_ANY, ComboCondition
+
+            try:
+                cp.blockSignals(True)
+                # 移除现有行，但保持至少 1 行以维持 UI 一致
+                for r in list(cp._rows):
+                    cp.remove_row(r)
+                rows = []
+                for _ in conds:
+                    rows.append(cp.add_row())
+                for row_widget, cond_dict in zip(rows, conds, strict=False):
+                    d_from_s = cond_dict.get("date_from", "")
+                    d_to_s = cond_dict.get("date_to", "")
+                    d_from = _date.fromisoformat(d_from_s) if d_from_s else None
+                    d_to = _date.fromisoformat(d_to_s) if d_to_s else None
+                    cond = ComboCondition(
+                        keys=list(cond_dict.get("keys", []) or []),
+                        exclude=bool(cond_dict.get("exclude", False)),
+                        all_fields=bool(cond_dict.get("all_fields", False)),
+                        terms=list(cond_dict.get("terms", []) or []),
+                        date_from=d_from,
+                        date_to=d_to,
+                    )
+                    row_widget.restore(cond)
+                logic_pref = str(payload.get("logic", "all"))
+                if hasattr(cp, "btn_logic"):
+                    cp.btn_logic.setChecked(logic_pref == LOGIC_ANY)
+            finally:
+                cp.blockSignals(False)
+        except Exception as e:
+            print(f"_v2_restore_combo_filter warning: {e}")
+
+    def _v2_restore_project_filter(self, payload: dict) -> None:
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is None:
+            return
+        try:
+            names = list(payload.get("selected_names") or [])
+            if names:
+                pf.set_confirmed_names(names, emit=True)
+        except Exception as e:
+            print(f"_v2_restore_project_filter warning: {e}")
+
+    def _v2_show_grid_header_menu(self, col_key: str, global_pos) -> None:
+        """Open the Excel-style sort + filter menu under the clicked header."""
+        if self._v2_dyn_grid is None:
+            return
+        try:
+            from costflow.views.excel_header_menu import (
+                SORT_NONE,
+                ExcelHeaderMenu,
+            )
+            from costflow.views.grid_columns import COLUMN_BY_KEY
+        except Exception as e:
+            print(f"_v2_show_grid_header_menu import warning: {e}")
+            return
+        col = COLUMN_BY_KEY.get(col_key)
+        if col is None:
+            return
+        model = self._v2_dyn_grid.grid_model()
+        rows = model.rows()
+        # Build candidate values from currently rendered rows for this column.
+        values = []
+        seen = set()
+        for r in rows:
+            v = r.cells.get(col_key, "")
+            if v is None:
+                continue
+            sv = str(v)
+            if sv in seen:
+                continue
+            seen.add(sv)
+            values.append(sv)
+        current_sort = getattr(self, "_v2_grid_header_sorts", {}).get(col_key, SORT_NONE)
+        dlg = ExcelHeaderMenu(
+            col_key,
+            col.label,
+            values,
+            current_sort=current_sort,
+            parent=self,
+        )
+        dlg.move(global_pos)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        spec = dlg.result_spec()
+        # Persist + apply.
+        if not hasattr(self, "_v2_grid_header_filters"):
+            self._v2_grid_header_filters = {}
+        if not hasattr(self, "_v2_grid_header_sorts"):
+            self._v2_grid_header_sorts = {}
+        if spec.cleared or spec.is_empty():
+            self._v2_grid_header_filters.pop(col_key, None)
+            self._v2_grid_header_sorts.pop(col_key, None)
+        else:
+            self._v2_grid_header_filters[col_key] = spec
+            if spec.sort:
+                self._v2_grid_header_sorts[col_key] = spec.sort
+            else:
+                self._v2_grid_header_sorts.pop(col_key, None)
+        self._v2_remember_header_state_for_mode()
+        self._v2_apply_header_filters()
+
+    def _v2_apply_header_filters(self) -> None:
+        """Apply column-header sort + filter specs to the grid in-place."""
+        if self._v2_dyn_grid is None:
+            return
+        rows = list(
+            getattr(self, "_v2_base_grid_rows", None) or self._v2_dyn_grid.grid_model().rows()
+        )
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        self._v2_dyn_grid.set_rows(rows)
+        try:
+            from costflow.views.presenter import build_footer_row
+
+            footer = build_footer_row(
+                rows, self._v2_dyn_grid.grid_model().columns(), self._v2_view_mode
+            )
+            self._v2_dyn_grid.set_footer_row(footer)
+        except Exception as e:
+            print(f"header footer rebuild warning: {e}")
+        self._v2_update_header_markers()
+        self.update_data_stats()
+
+    def _v2_update_header_markers(self) -> None:
+        if self._v2_dyn_grid is None:
+            return
+        filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        marked = set(filters.keys()) | set(sorts.keys())
+        try:
+            self._v2_dyn_grid.set_marked_header_keys(marked)
+        except Exception as e:
+            print(f"_v2_update_header_markers warning: {e}")
+        self._v2_update_sort_status_label()
+
+    def _v2_update_sort_status_label(self) -> None:
+        lbl = getattr(self, "_v2_sort_status", None)
+        if lbl is None:
+            return
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if not sorts:
+            lbl.setText("排序：无")
+            lbl.setStyleSheet("color:#5f6368;")
+            lbl.setToolTip("尚未设置多级排序")
+            return
+        try:
+            cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+            label_by_key = {c.key: c.label for c in cols}
+        except Exception:
+            label_by_key = {}
+        parts = []
+        for i, (key, direction) in enumerate(sorts.items(), start=1):
+            arrow = "▲" if direction != "desc" else "▼"
+            parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
+        lbl.setText("排序：" + " → ".join(parts))
+        lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
+        lbl.setToolTip("多级排序优先级（从左到右）。点击右侧『清空排序』可一次性清除全部排序。")
+
+    def _v2_clear_all_header_sorts(self) -> None:
+        """清空当前视角的全部多级排序条件并立即刷新。"""
+        try:
+            self._v2_grid_header_sorts = {}
+            self._v2_remember_header_state_for_mode()
+            self._v2_apply_header_filters()
+            self._v2_persist_active_filters()
+        except Exception as e:
+            print(f"_v2_clear_all_header_sorts warning: {e}")
+
+    def _v2_apply_header_filters_to_rows(self, rows):
+        """Apply persisted v2 header filters/sorts to freshly built GridRows.
+
+        多级排序：``_v2_grid_header_sorts`` 是按用户添加顺序排列的 dict
+        ``{col_key: direction}``。优先级 = 添加顺序的反向（最早添加的为最高优先级）。
+        实现：以最低优先级开始，做多次稳定排序，最终高优先级覆盖在最上层。
+        """
+        try:
+            from costflow.views.excel_header_menu import SORT_DESC
+        except Exception:
+            SORT_DESC = "desc"
+        filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if not filters and not sorts:
+            return rows
+        # 矩阵模式下静态视角持久化的 filter/sort 列在矩阵列里不存在(键名带
+        # matrix__N__ 前缀),直接套用会因为读到 "" 把全部行过滤掉。这里以
+        # 当前 grid 实际列为白名单,过滤掉不适用的条目。
+        try:
+            current_keys = {
+                c.key
+                for c in (self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else [])
+            }
+        except Exception:
+            current_keys = set()
+        if current_keys:
+            filters = {k: v for k, v in filters.items() if k in current_keys}
+            sorts = {k: v for k, v in sorts.items() if k in current_keys}
+        if not filters and not sorts:
+            return rows
+        if filters:
+            rows = [
+                r
+                for r in rows
+                if all(spec.matches(str(r.cells.get(k, ""))) for k, spec in filters.items())
+            ]
+        # 多级排序：先按最低优先级排序，再按更高优先级稳定排序。
+        if sorts:
+            ordered = list(sorts.items())  # (col_key, direction) 按用户添加顺序
+
+            def _make_keyfn(col_key):
+                def keyfn(r):
+                    val = r.cells.get(col_key, "")
+                    try:
+                        return (0, float(str(val).replace(",", "").replace("$", "")))
+                    except (ValueError, TypeError):
+                        return (1, str(val).lower())
+
+                return keyfn
+
+            if isinstance(rows, list):
+                row_list = rows
+            else:
+                row_list = list(rows)
+            # 反向：最早添加（最高优先级）放到最后一次排序，覆盖前面的结果
+            for col_key, direction in reversed(ordered):
+                row_list.sort(
+                    key=_make_keyfn(col_key),
+                    reverse=(direction == SORT_DESC),
+                )
+            return row_list
+
+        return rows
+
+    def apply_filters(self):
+        start = time.perf_counter()
+        context = self.current_filter_context()
+        filtered = []
+        for record in self.all_records:
+            if not self.accepts_primary_filters(record, context):
+                continue
+            if not self.accepts_column_filters(record):
+                continue
+            filtered.append(record)
+        if self._v2_dyn_grid is not None:
+            self.filtered_records = filtered
+            self.update_data_stats()
+            self.update_selection_stats()
+            self.check_ready()
+            self._v2_perf("legacy_filter.primary_only", start, records=len(filtered))
+            if not getattr(self, "_v2_in_apply", False):
+                self._v2_in_apply = True
+                try:
+                    self._v2_apply_filters()
+                finally:
+                    self._v2_in_apply = False
+            return
+        if self.group_by_cost_code:
+            filtered.sort(
+                key=lambda item: (
+                    clean_text(item.get("cost_code", "")).casefold(),
+                    clean_text(item.get("process_id", "")),
+                )
+            )
+            display_records = self.records_with_cost_subtotals(filtered)
+        else:
+            self.apply_sort_columns(filtered)
+            display_records = filtered
+        self.filtered_records = filtered
+        self.table_model.set_records(display_records)
+        self.refresh_table_row_heights()
+        self.update_selected_doors_label()
+        self.update_data_stats()
+        self.update_selection_stats()
+        self.check_ready()
+        # Batch A4: re-run the v2 filter chain so the new grid stays in sync
+        # with every legacy filter change. Guard so we don't loop during the
+        # initial _on_v2_loaded flow (which calls both explicitly).
+        if self._v2_dyn_grid is not None and not getattr(self, "_v2_in_apply", False):
+            self._v2_in_apply = True
+            try:
+                self._v2_apply_filters()
+            finally:
+                self._v2_in_apply = False
+        self._v2_perf("legacy_filter.full", start, records=len(filtered))
+
+    def jump_to_cell(self, row, col=None):
+        if isinstance(row, tuple) and row and row[0] == "v2":
+            _, row_id, col_key = row
+            self._v2_jump_to_cell(row_id, col_key)
+            return
+        if self._v2_dyn_grid is not None and isinstance(row, str):
+            self._v2_jump_to_cell(row, col)
+            return
+        index = self.table_model.index(row, col)
+        self.table.setCurrentIndex(index)
+        self.table.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def _v2_jump_to_cell(self, row_id, col_key):
+        if self._v2_dyn_grid is None:
+            return
+        model = self._v2_dyn_grid.grid_model()
+        row_idx = model.row_for_id(row_id)
+        if row_idx is None:
+            return
+        cols = model.columns()
+        try:
+            col_idx = next(i for i, c in enumerate(cols) if c.key == col_key)
+        except StopIteration:
+            col_idx = 0
+        index = model.index(row_idx, col_idx)
+        self._v2_dyn_grid.setCurrentIndex(index)
+        self._v2_dyn_grid.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        self._v2_dyn_grid.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def show_search_dialog(self):
+        if self.search_dialog is None:
+            self.search_dialog = SearchDialog(self)
+        self.search_dialog.show()
+        self.search_dialog.raise_()
+        self.search_dialog.activateWindow()
