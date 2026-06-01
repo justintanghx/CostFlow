@@ -21,9 +21,21 @@ SCOPE_PROJECT_ID_KEY = "project_id"
 class Scope:
     scope_type: str
     scope_key: str
+    scope_keys: tuple[str, ...] = ()
+
+    def keys(self) -> tuple[str, ...]:
+        values = self.scope_keys or (self.scope_key,)
+        return tuple(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
 
     def as_report_scope(self) -> ReportScope:
         return ReportScope(self.scope_type, self.scope_key)
+
+
+def scoped_column_view_key(scope: Scope, mode) -> str:
+    """Stable ColumnPreferenceService view_key for a scoped workbench mode."""
+    keys = "|".join(sorted(scope.keys()))
+    mode_value = getattr(mode, "value", str(mode))
+    return f"scoped:{scope.scope_type}:{keys}:{mode_value}"
 
 
 @dataclass(frozen=True)
@@ -50,24 +62,29 @@ class ScopedViewService:
         return ScopedWindowEntry(scope, tuple(sorted(self.project_ids_for_scope(scope))))
 
     def project_ids_for_scope(self, scope: Scope) -> set[str]:
+        keys = set(scope.keys())
+        if not keys:
+            return set()
         if scope.scope_type == SCOPE_PROJECT_ID_KEY:
-            return {scope.scope_key}
+            return keys
         if scope.scope_type == SCOPE_COST_OWNER_KEY:
+            placeholders = ",".join("?" for _ in keys)
             rows = self.db.fetchall(
-                """
+                f"""
                 SELECT project_id FROM cloud_project_profile
-                WHERE org_id=? AND is_deleted=0 AND cost_owner=?
+                WHERE org_id=? AND is_deleted=0 AND cost_owner IN ({placeholders})
                 """,
-                (self.org_id, scope.scope_key),
+                [self.org_id, *sorted(keys)],
             )
             return {str(row["project_id"]) for row in rows}
         if scope.scope_type == SCOPE_PROJECT_TYPE_KEY:
+            placeholders = ",".join("?" for _ in keys)
             rows = self.db.fetchall(
-                """
+                f"""
                 SELECT project_id FROM cloud_project_profile
-                WHERE org_id=? AND is_deleted=0 AND project_type=?
+                WHERE org_id=? AND is_deleted=0 AND project_type IN ({placeholders})
                 """,
-                (self.org_id, scope.scope_key),
+                [self.org_id, *sorted(keys)],
             )
             return {str(row["project_id"]) for row in rows}
         raise ValueError(f"Unsupported scope type: {scope.scope_type}")
@@ -146,16 +163,17 @@ class ScopedViewService:
             "user can edit every project in scope",
             ACTION_EDIT_BUSINESS,
             user_id,
-            {"scope_type": scope.scope_type, "scope_key": scope.scope_key},
+            {"scope_type": scope.scope_type, "scope_key": scope.scope_key, "scope_keys": scope.keys()},
         )
 
     def _cost_summary_filter(self, scope: Scope) -> CostSummaryFilter:
+        keys = frozenset(scope.keys())
         if scope.scope_type == SCOPE_COST_OWNER_KEY:
-            return CostSummaryFilter(cost_owners=frozenset({scope.scope_key}))
+            return CostSummaryFilter(cost_owners=keys)
         if scope.scope_type == SCOPE_PROJECT_TYPE_KEY:
-            return CostSummaryFilter(project_types=frozenset({scope.scope_key}))
+            return CostSummaryFilter(project_types=keys)
         if scope.scope_type == SCOPE_PROJECT_ID_KEY:
-            return CostSummaryFilter(project_ids=frozenset({scope.scope_key}))
+            return CostSummaryFilter(project_ids=keys)
         raise ValueError(f"Unsupported scope type: {scope.scope_type}")
 
 

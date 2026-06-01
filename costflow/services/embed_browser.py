@@ -33,7 +33,7 @@ ONLINE_LINKS: Dict[str, Tuple[str, str]] = {
         "https://z1wxnr4c1l.larksuite.com/base/V58pbeYEaahd9HsGjKdu1ifgsCc?table=tblFzApsj6DGcpo0&view=vewxycGIAm",
     ),
     "online.contract": (
-        "合同台账",
+        "在线合同台账",
         "https://z1wxnr4c1l.sg.larksuite.com/wiki/CiHIwskRPiLf6rkM67flpSsYgyh?table=tblvvNg3mDdwRi52&view=vewuCREkVn",
     ),
     "scope.budget_alhomes": (

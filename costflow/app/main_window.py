@@ -59,8 +59,10 @@ from costflow.app.controllers import (
     DownloadMixin,
     EditingMixin,
     FilteringMixin,
+    GridInteractionMixin,
     GridMixin,
     PersistenceMixin,
+    PlanAcceptanceMixin,
     ProjectResolutionMixin,
     RefreshMixin,
     WorkbookMixin,
@@ -111,8 +113,10 @@ from costflow.workers import (
 class MainWindow(
     ProjectResolutionMixin,
     PersistenceMixin,
+    PlanAcceptanceMixin,
     EditingMixin,
     FilteringMixin,
+    GridInteractionMixin,
     GridMixin,
     AnalysisMixin,
     WorkbookMixin,
@@ -751,6 +755,22 @@ class MainWindow(
         grid_bar.addWidget(self._v2_project_info_btn)
 
         # 多级排序状态：显示当前活跃的排序链，便于用户查看 / 清空。
+        self._v2_filter_status = QLabel("筛选：无")
+        self._v2_filter_status.setStyleSheet("color:#5f6368;")
+        self._v2_filter_status.setToolTip("当前视角活跃筛选摘要。点击「查看筛选」查看完整条件。")
+        grid_bar.addWidget(self._v2_filter_status)
+        self._v2_view_filters_btn = QPushButton("查看筛选")
+        self._v2_view_filters_btn.setToolTip("查看当前视角的全部筛选与排序条件")
+        self._v2_view_filters_btn.clicked.connect(self._v2_show_view_filters_dialog)
+        grid_bar.addWidget(self._v2_view_filters_btn)
+        self._v2_clear_filters_btn = QPushButton("清空全部筛选")
+        self._v2_clear_filters_btn.setToolTip("清除组合筛选、表头筛选和成本汇总展示筛选（保留项目筛选）")
+        self._v2_clear_filters_btn.clicked.connect(self._v2_clear_all_view_filters)
+        grid_bar.addWidget(self._v2_clear_filters_btn)
+        self._v2_clear_header_filters_btn = QPushButton("清空表头筛选")
+        self._v2_clear_header_filters_btn.setToolTip("仅清除当前视角的表头列筛选（保留排序与其他筛选）")
+        self._v2_clear_header_filters_btn.clicked.connect(self._v2_clear_all_header_filters)
+        grid_bar.addWidget(self._v2_clear_header_filters_btn)
         self._v2_sort_status = QLabel("排序：无")
         self._v2_sort_status.setStyleSheet("color:#5f6368;")
         self._v2_sort_status.setToolTip(
@@ -1469,7 +1489,7 @@ class MainWindow(
         properly through the toolbar + context-menu dispatch)."""
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
-                self._v2_open_cost_summary_project(row_id)
+                self._v2_open_scoped_project_window(row_id)
             elif col_key == "summary_source_project_tokens":
                 self._v2_open_mapping_editor(row_id)
             elif col_key == "summary_weekly_report":
@@ -1961,113 +1981,6 @@ class MainWindow(
         btn_save.clicked.connect(_on_save)
         dlg.exec()
 
-    def _v2_grid_context_stub(self, row_id, col_key, global_pos):
-        """Phase 11 — full right-click menu for the v2 grid.
-
-        Sections (top → bottom):
-          复制 / 粘贴 / 翻译 当前单元格
-          ─────────────────
-          显示科目详细解释 (if col_key looks like cost code)
-          AI 分析此行 (per-row stub for Phase 18)
-          ─────────────────
-          下载此行 / 打开链接 / 打开文件夹
-          ─────────────────
-          插入二级行 / 插入三级行 / 删除此行 (split context)
-          批量替换…
-        """
-        menu = QMenu(self)
-        rec_id = self._v2_row_id_to_record_id(row_id)
-
-        if str(row_id or "").startswith("summary-"):
-            act_open_summary = menu.addAction("跳转到该项目科目明细")
-            act_open_summary.triggered.connect(lambda: self._v2_open_cost_summary_project(row_id))
-            act_open_scoped = menu.addAction("在独立窗口打开该项目")
-            act_open_scoped.triggered.connect(lambda: self._v2_open_scoped_project_window(row_id))
-            act_map_summary = menu.addAction("调整项目映射…")
-            act_map_summary.triggered.connect(lambda: self._v2_adjust_project_mapping(row_id))
-            menu.addSeparator()
-
-        # --- Clipboard / translate ---
-        if self._v2_dyn_grid is not None:
-            act_copy = menu.addAction("复制单元格 (Ctrl+C)")
-            act_copy.triggered.connect(self._v2_dyn_grid.copy_selection)
-            act_paste = menu.addAction("粘贴 (Ctrl+V)")
-            act_paste.triggered.connect(self._v2_dyn_grid.paste_clipboard)
-            act_hide_cols = menu.addAction("隐藏所选列")
-            act_hide_cols.triggered.connect(lambda: self._v2_hide_selected_columns(col_key))
-        act_translate = menu.addAction("翻译所选单元格")
-        act_translate.triggered.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
-        menu.addSeparator()
-
-        # --- Cost code explanation ---
-        if self._costflow_cost_codes is not None:
-            act_explain = menu.addAction("显示科目详细解释")
-            act_explain.triggered.connect(
-                lambda: self._v2_show_cost_code_explanation(row_id, col_key)
-            )
-
-        # --- AI per-row stub ---
-        act_ai = menu.addAction("AI 分析此行…")
-        act_ai.triggered.connect(lambda: self._v2_prepare_ai_analysis(row_id=row_id))
-        menu.addSeparator()
-
-        # --- Download / link / folder ---
-        if rec_id >= 0:
-            act_open = menu.addAction("打开此行链接")
-            act_open.triggered.connect(lambda: self._v2_on_row_double_clicked(row_id, "attachment"))
-            act_dl = menu.addAction("下载此行附件")
-            act_dl.triggered.connect(lambda: self._v2_download_single_row(rec_id))
-            act_folder = menu.addAction("打开下载文件夹")
-            act_folder.triggered.connect(lambda: self._v2_open_row_folder(rec_id))
-        menu.addSeparator()
-
-        # --- Split tree mutations ---
-        eng = getattr(self, "_costflow_split_engine", None)
-        if col_key in {
-            "contract_name",
-            "contract_amount",
-            "contract_split_subject",
-            "contract_split_amount",
-            "contract_kind",
-        }:
-            act_contract_split = menu.addAction("插入合同拆分行")
-            act_contract_split.triggered.connect(lambda: self._v2_insert_contract_split_row(row_id))
-        if eng is not None and row_id in eng.all_rows:
-            sr = eng.all_rows[row_id]
-            if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
-                act_parent = menu.addAction("打开上级完整行")
-                act_parent.triggered.connect(lambda: self._v2_show_parent_row_content(row_id))
-            if sr.level in (0, 1, 2):
-                act_ins = menu.addAction("插入拆分行")
-                act_ins.triggered.connect(lambda: self._v2_insert_split_child(row_id))
-            if sr.level in (2, 3):
-                act_del = menu.addAction("删除此拆分行")
-                act_del.triggered.connect(lambda: self._v2_delete_split_row(row_id))
-        menu.addSeparator()
-
-        act_batch = menu.addAction("批量替换…")
-        act_batch.triggered.connect(lambda: self._v2_open_batch_replace(col_key))
-
-        service_actions = self._v2_right_click_service_actions(row_id, col_key)
-        if service_actions:
-            menu.addSeparator()
-            service_menu = menu.addMenu("统一动作服务")
-            for svc_action in service_actions:
-                act = service_menu.addAction(svc_action.label)
-                act.setEnabled(svc_action.allowed)
-                if not svc_action.allowed and svc_action.reason:
-                    act.setToolTip(svc_action.reason)
-                if svc_action.action_id == "translate.selected_cells":
-                    act.triggered.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
-                elif svc_action.action_id == "download.selected_rows":
-                    act.triggered.connect(lambda: self._v2_download_single_row(rec_id))
-                elif svc_action.action_id == "ai.analyze_selection":
-                    act.triggered.connect(lambda: self._v2_prepare_ai_analysis(row_id=row_id))
-                elif svc_action.action_id == "details.modify":
-                    act.triggered.connect(lambda: self._v2_show_right_click_details(row_id, col_key))
-
-        menu.exec(global_pos)
-
     def _v2_cost_summary_mapping_allowed(self, project_id: str) -> bool:
         if self._costflow_db is None:
             return False
@@ -2087,11 +2000,12 @@ class MainWindow(
             QMessageBox.warning(self, "项目映射", f"权限检查失败：\n{e}")
             return False
 
-    def _v2_grid_row_values_for_context(self, row_id: str) -> dict:
-        if self._v2_dyn_grid is None:
+    def _v2_grid_row_values_for_context(self, row_id: str, grid=None) -> dict:
+        target_grid = grid if grid is not None else self._v2_dyn_grid
+        if target_grid is None:
             return {}
         try:
-            model = self._v2_dyn_grid.grid_model()
+            model = target_grid.grid_model()
             for row in model.rows():
                 if row.row_id == row_id:
                     values = dict(row.raw_cells or {})
@@ -2101,12 +2015,29 @@ class MainWindow(
             return {}
         return {}
 
-    def _v2_selection_context_for_action_service(self, row_id: str, col_key: str):
+    def _v2_record_id_for_grid_row(self, grid, row_id: str) -> int:
+        if grid is not None:
+            try:
+                for row in grid.grid_model().rows():
+                    if row.row_id == row_id:
+                        return int(row.record_id)
+            except Exception:
+                pass
+        return self._v2_row_id_to_record_id(row_id)
+
+    def _v2_selection_context_for_action_service(
+        self,
+        row_id: str,
+        col_key: str,
+        *,
+        grid=None,
+        view_mode=None,
+    ):
         from costflow.services.right_click_actions import SelectionCell, SelectionContext, SelectionRow
 
-        rec_id = self._v2_row_id_to_record_id(row_id)
+        rec_id = self._v2_record_id_for_grid_row(grid, row_id)
         rec = self._record_by_id(rec_id) if rec_id >= 0 else None
-        values = self._v2_grid_row_values_for_context(row_id)
+        values = self._v2_grid_row_values_for_context(row_id, grid=grid)
         display_text = str(values.get(col_key) or "")
         record_key = str((rec or {}).get("record_key") or values.get("record_key") or "")
         source_key = str((rec or {}).get("source_key") or values.get("source_key") or "")
@@ -2136,27 +2067,64 @@ class MainWindow(
             flow_url=flow_url,
             values=values,
         )
+        active_mode = view_mode if view_mode is not None else self._v2_view_mode
         return SelectionContext(
-            view_key=str(getattr(self._v2_view_mode, "value", self._v2_view_mode)),
+            view_key=str(getattr(active_mode, "value", active_mode)),
             cells=(cell,),
             rows=(row,),
             anchor=cell,
         )
 
-    def _v2_right_click_service_actions(self, row_id: str, col_key: str):
+    def _v2_right_click_service_actions(self, row_id: str, col_key: str, *, grid=None, view_mode=None):
+        target_grid = grid if grid is not None else self._v2_dyn_grid
+        if target_grid is not None:
+            return self._v2_right_click_service_actions_from_grid(
+                target_grid,
+                row_id,
+                col_key,
+                view_mode=view_mode,
+            )
         if self._costflow_db is None:
             return ()
         from costflow.services.right_click_actions import RightClickActionService
 
-        context = self._v2_selection_context_for_action_service(row_id, col_key)
+        context = self._v2_selection_context_for_action_service(
+            row_id,
+            col_key,
+            grid=grid,
+            view_mode=view_mode,
+        )
         return RightClickActionService(self._costflow_db).available_actions(context)
 
-    def _v2_show_right_click_details(self, row_id: str, col_key: str) -> None:
+    def _v2_show_right_click_details(
+        self,
+        row_id: str,
+        col_key: str,
+        *,
+        grid=None,
+        view_mode=None,
+        context=None,
+    ) -> None:
         if self._costflow_db is None:
             return
         from costflow.services.right_click_actions import RightClickActionService
 
-        context = self._v2_selection_context_for_action_service(row_id, col_key)
+        target_grid = grid if grid is not None else self._v2_dyn_grid
+        if context is None:
+            if target_grid is not None:
+                context = self._v2_selection_context_from_grid(
+                    target_grid,
+                    row_id,
+                    col_key,
+                    view_mode=view_mode,
+                )
+            else:
+                context = self._v2_selection_context_for_action_service(
+                    row_id,
+                    col_key,
+                    grid=grid,
+                    view_mode=view_mode,
+                )
         result = RightClickActionService(self._costflow_db).modify_details(context)
         QMessageBox.information(
             self,
@@ -2219,6 +2187,34 @@ class MainWindow(
             lines.append(f"冲突记录：{len(conflicts)} 条")
         return "\n".join(lines)
 
+    def _v2_show_cost_code_explanation_for_grid(self, grid, row_id, col_key):
+        if grid is None or self._costflow_cost_codes is None:
+            return
+        try:
+            model = grid.grid_model()
+            for row in model.rows():
+                if row.row_id != row_id:
+                    continue
+                code = (
+                    row.cells.get(col_key)
+                    or row.cells.get("sw_cost_code")
+                    or row.cells.get("cc_code")
+                )
+                if not code:
+                    return
+                en, zh = self._costflow_cost_codes.explain(code)
+                if not en and not zh:
+                    QMessageBox.information(
+                        self, "科目解释", f"未找到 Cost Code「{code}」对应的释义。"
+                    )
+                    return
+                QMessageBox.information(
+                    self, f"科目解释 — {code}", f"English:\n{en}\n\n中文:\n{zh}"
+                )
+                return
+        except Exception as e:
+            print(f"_v2_show_cost_code_explanation_for_grid warning: {e}")
+
     def _v2_open_scoped_project_window(self, row_id: str):
         values = self._v2_grid_row_values_for_context(row_id)
         project_id = str(values.get("summary_project_id") or "").strip()
@@ -2241,7 +2237,7 @@ class MainWindow(
             cells = {key: "" if value is None else str(value) for key, value in row.values.items()}
             rows.append(
                 GridRow(
-                    row_id=f"scoped-summary-{row.row_key}",
+                    row_id=f"summary-{row.row_key}",
                     record_id=-1,
                     level=0,
                     cells=cells,
@@ -2260,7 +2256,7 @@ class MainWindow(
                     continue
                 rows.append(
                     GridRow(
-                        row_id=f"scoped-{row.row_id}",
+                        row_id=row.row_id,
                         record_id=row.record_id,
                         level=row.level,
                         cells=dict(row.cells),
@@ -2271,35 +2267,52 @@ class MainWindow(
             pass
         return rows
 
-    def _v2_open_scoped_cost_summary_window(self, scope_type: str, scope_key: str):
-        from costflow.views.grid import Grid
-        from costflow.views.grid_columns import ViewMode
+    def _v2_open_scoped_cost_summary_window(self, scope_type: str, scope_key: str, scope_keys=None):
+        from costflow.services.scoped_views import Scope
+        from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
 
-        rows = self._v2_scoped_summary_rows(scope_type, scope_key)
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"独立成本汇总 — {scope_type}: {scope_key}")
-        dlg.setWindowFlags(
-            Qt.WindowType.Window
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
+            return None
+        keys = tuple(str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip())
+        if not keys:
+            QMessageBox.information(self, "独立作用域窗口", "请先选择至少一个作用域。")
+            return None
+        scope = Scope(scope_type, keys[0], keys)
+
+        def module_action(action_id: str) -> None:
+            if action_id == "reports.browser":
+                self._v2_open_report_browser(scope.scope_type, scope.scope_key)
+                return
+            self._v2_on_toolbar_action(action_id, {})
+
+        dlg = ScopedWorkbenchDialog(
+            self._costflow_db,
+            scope,
+            cost_codes=self._costflow_cost_codes,
+            dropdown_provider=getattr(self, "_dropdown_options", None),
+            fallback_summary_rows=lambda active_scope: self._v2_scoped_summary_rows(
+                active_scope.scope_type,
+                active_scope.scope_key,
+            ),
+            on_cell_edited=self._v2_on_cell_edited,
+            on_module_action=module_action,
+            parent=self,
         )
-        dlg.setWindowModality(Qt.WindowModality.NonModal)
-        dlg.resize(1280, 720)
-        layout = QVBoxLayout(dlg)
-        hint = QLabel(f"Scoped window: {scope_type} = {scope_key}，共 {len(rows)} 行。", dlg)
-        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
-        layout.addWidget(hint)
-        grid = Grid(dropdown_provider=getattr(self, "_dropdown_options", None), parent=dlg)
-        grid.set_view_mode(ViewMode.COST_SUMMARY, hidden_keys=getattr(self, "_v2_hidden_keys", set()))
-        grid.set_rows(rows)
-        try:
-            grid.contextRequest.connect(self._v2_grid_context_stub)
-            grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
-        except Exception:
-            pass
-        layout.addWidget(grid, 1)
-        dlg.grid = grid
+
+        def _scoped_context(rid, ck, pos):
+            self._v2_scoped_grid_context_stub(dlg, rid, ck, pos)
+
+        def _scoped_header(col_key, global_pos):
+            self._v2_show_grid_header_menu(
+                col_key,
+                global_pos,
+                grid=dlg.grid,
+                state_owner=dlg,
+            )
+
+        dlg._on_context_request = _scoped_context
+        dlg._on_header_menu_request = _scoped_header
         scoped_dialogs = getattr(self, "_v2_scoped_dialogs", [])
         scoped_dialogs.append(dlg)
         self._v2_scoped_dialogs = scoped_dialogs

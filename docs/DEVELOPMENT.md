@@ -52,7 +52,7 @@ that future code changes must follow.
 | Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, contract, fee-category and metrics views (table + matrix variants). The active cost-summary UI now exposes the redesign fixed-column set rather than the older abbreviated summary columns. |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/grid_controller.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. |
 | Cell editing + undo | `costflow/app/controllers/editing.py` | `CellEditCommand` undo stack; edits persist to SQLite (`cell_state`) for local display and future cloud sync. |
-| Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs`. |
+| Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py`, `costflow/views/excel_header_menu.py`, `costflow/services/grid_filter_sort.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs` (including `HeaderFilterSpec` round-trip); shared header sort/filter helpers power the main grid, scoped workbench and pop-out grid.
 | Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py`, `costflow/integrations/source_ingestion.py`, `costflow/integrations/legacy_lark_ramp_transformer.py` | Drive Playwright to export Speed Lark, Payment Lark and Ramp, run the unchanged legacy transformer, and replace that source in SQLite `flow_transactions`. |
 | Attachment download | `costflow/app/controllers/download_controller.py`, `costflow/integrations/download.py` | Batch-download attachments/documents per record, track progress, dedupe via `downloads_index`. |
 | AI analysis | `costflow/services/ai.py`, `costflow/workers/ai_worker.py` | Send selected rows to a configured LLM provider; results rendered in the grid. |
@@ -64,10 +64,11 @@ that future code changes must follow.
 | Project cost summary / project info redesign services | `costflow/services/project_views.py`, `costflow/views/grid_columns.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/editing.py`, `costflow/app/controllers/grid_controller.py` | Build Phase 4/5/6 project cost summary and project info presenters from local SQLite mirror tables; expose the cost summary and Project Info PyQt grid views, formula fields, custom-column management, service-backed column preferences, permission-aware editable fields and project profile writes with audit/sync queue entries. |
 | Unified analysis redesign presenters | `costflow/services/analysis_views.py` | Provide Phase 8 service-level presenters for flow, scope cost-code, contract planning, supplier, fee category and cost metrics views using shared field semantics, leaf split amounts, project/vendor mapping and cost summary formulas. |
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
-| Auth, permissions and scoped windows | `costflow/services/permissions.py`, `costflow/services/scoped_views.py` | Provide Phase 10 local Supabase Auth mirror services, account approval, role/project permission checks with allow/deny reasons, and Phase 13 cost-owner/project-type/project scoped presenter filtering that reuses existing cost summary, report and analysis services. |
+| Auth, permissions and scoped windows | `costflow/services/permissions.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Provide Phase 10 local Supabase Auth mirror services, account approval, role/project permission checks with allow/deny reasons, and Phase 13 cost-owner/project-type/project scoped presenter filtering plus a non-modal PyQt scoped workbench that reuses existing cost summary, report and analysis services. |
 | Source versioning and background refresh | `costflow/services/source_versioning.py` | Provide Phase 11 local source version records, row fingerprints, incremental import decisions, manual-edit overwrite prompts, rollback payloads and mockable headless browser refresh status handling without hitting Lark/Ramp or a real browser. |
-| Special business modules | `costflow/services/special_modules.py`, `costflow/app/controllers/analysis.py` | Provide Phase 12 labor recognition, worker master maintenance, contract ledger flexible import/commit and supplier mapping services with local audit/sync writes and recognition cache updates; expose PyQt entries for contract ledger, labor analysis and supplier maintenance. |
-| Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/app/main_window.py` | Provide Phase 14 selection normalization and shared translate/download/AI/modify-details action execution for grid and scoped-window UI entry points, with permission checks and mockable offline adapters. |
+| Special business modules | `costflow/services/special_modules.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Provide Phase 12 labor recognition, worker master maintenance, contract ledger manual entry/import and supplier mapping services with local audit/sync writes and recognition cache updates; expose PyQt entries for contract ledger, labor analysis, worker maintenance and a full supplier maintenance workbench. |
+| Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared translate/download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. |
+| Plan consistency acceptance | `costflow/services/plan_acceptance.py`, `costflow/views/plan_acceptance_dialog.py`, `costflow/app/controllers/plan_acceptance.py`, `costflow/views/toolbar.py` | Final redesign acceptance workbench: registry of plan/UI_ARCHITECTURE requirements, runtime MainWindow probes classifying each item as UI-operable vs service-only vs missing, filterable PyQt checklist with refresh/copy/open-shortcut, toolbar **计划验收** entry. |
 | Auto-cache & recovery | `costflow/services/cache.py` | Snapshot DB+state to `data/state/auto_cache` every 10 min; offer recovery after an unclean exit. |
 | Cloud sync | `costflow/services/cloud.py` | Optional pull/push of state via `CloudClient`. |
 | Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
@@ -299,19 +300,40 @@ Phase 12 adds `services.special_modules` for the first service-layer version of
 the labor, worker, contract and supplier modules. Labor recognition parses payee,
 reason and detail text into atomic labor entries and returns low-confidence
 `pending` rows instead of dropping ambiguous text. Worker master rows allow the
-same worker name under different `scope_cost_code` values and effective dates.
-Contract ledger import performs flexible column matching/preflight and writes
-contracts plus split lines using `scope_cost_code`. Supplier mapping writes
+same worker name under different `scope_cost_code` values and effective dates,
+and labor parsing uses those rows to fill missing trade, rate and
+`scope_cost_code` defaults before the UI confirmation step. Labor Project ID
+defaults use the same project contract as the rest of the UI: active
+`cloud_project_mapping` rows first, then `flow_transactions.recognized_project_*`
+cache values, then exact Project ID/name matches from `cloud_project_master`.
+The resolver only fills labor confirmation rows and does not create a separate
+mapping source, so cost summary and analysis views stay consistent. Contract
+ledger import performs flexible column matching/preflight, duplicate
+contract-no update/skip decisions and writes contracts plus split lines using
+`scope_cost_code`. The service also lists ledger rows with project-name joins so
+the PyQt ledger browser does not query SQLite ad hoc. Supplier mapping writes
 `cloud_vendor_mapping`, updates `flow_transactions.recognized_vendor_*` cache
-columns and appends audit/sync records.
+columns, appends audit/sync records and mirrors the mapping into the legacy
+vendor-alias setting so the current supplier grid refresh can reflect the
+confirmed Vendor ID immediately. The same service now provides supplier
+maintenance read models: Vendor master rows, raw-payee mappings, flow counts,
+leaf split-amount totals, last editor information and unmapped payees.
 
 Phase 13 adds `services.scoped_views` for independent scoped window data access.
-It models `cost_owner`, `project_type` and `project_id` scopes, derives the
+It models `cost_owner`, `project_type` and `project_id` scopes, supports both
+single-value and multi-value cost-owner/project-type windows, derives the
 matching project set from `cloud_project_profile`, and applies that scope to the
 existing cost summary presenter and Phase 8 analysis views instead of copying
-formula logic. It also produces matching report scopes and checks edit access
-through the Phase 10 permission service so scoped windows cannot bypass project
-permissions.
+formula logic. `ScopedWorkbenchDialog` is the non-modal PyQt shell: it exposes
+the same major view navigation as the main grid, keeps local filter/sort/hidden
+column state per sub-window (persisted through `ColumnPreferenceService` with
+`scoped:{scope_type}:{keys}:{mode}` view keys), opens scoped reports and business
+modules, routes cost-summary/project-info edits back through the main edit services
+so the writes land in the same SQLite/Supabase mirror tables, and uses the same
+right-click menu/actions as the main grid (including `RightClickActionService`).
+It also produces matching report scopes and checks edit access through the Phase 10
+permission service so scoped windows cannot bypass project permissions. UI labels
+use **成本经办人** consistently (see `DATA_DICTIONARY.md`).
 
 Phase 14 adds `services.right_click_actions` as the unified service layer for
 right-click actions across future grids and scoped windows. `SelectionResolver`
@@ -394,28 +416,69 @@ rows.
   file or to PDF. The same dialog has an automatic generation rule tab for
   enabling a local weekly/monthly rule and setting its run time. The cost-summary
   Weekly Report cell opens this browser already filtered to that project scope.
-- **Special module UI**: the `业务模块` toolbar menu opens PyQt screens for
-  contract ledger, labor analysis, worker maintenance and supplier maintenance.
-  Contract ledger rows can be entered manually or imported via the
-  `ContractLedgerService` preflight/commit path; labor analysis parses current
-  records and can confirm parsed rows into `cloud_labor_entries`; worker
-  maintenance writes `WorkerMasterService`; supplier maintenance writes raw payee
-  to Vendor mappings through `SupplierMappingService`.
+- **Special module UI**: the `业务模块` toolbar menu remains visible in the main
+  workbench and opens PyQt screens for contract ledger, labor analysis, worker
+  maintenance and supplier maintenance. The online Lark contract table is labeled
+  separately as `在线合同台账` so it is not confused with the local module.
+  `ContractLedgerDialog` is the local contract-ledger UI: it exposes the full
+  manual field set from the redesign plan, a read-only ledger list backed by
+  `ContractLedgerService.list_contracts`, double-click-to-edit, Excel/CSV import
+  column matching confirmation, project/vendor confirmation, Cost Code warning
+  confirmation and duplicate contract-no update/skip choice before commit. The
+  dialog checks `ACTION_EDIT_CONTRACTS`; users without edit permission can still
+  browse rows but cannot save or import. `LaborAnalysisDialog` is the local
+  labor-analysis UI: it parses current records into a full editable labor table
+  with worker/trade/hours/cost/project/date/rate/Cost Code/status/confidence
+  columns, highlights pending or low-confidence rows, filters pending and
+  low-confidence entries, auto-fills Project ID/project name from the shared
+  project mapping and recognition cache, confirms selected or visible rows into
+  `cloud_labor_entries`, and refreshes a lower confirmed-records table so the
+  user can verify the write. Worker maintenance writes `WorkerMasterService`.
+  `SupplierMaintenanceDialog` is the local supplier-maintenance UI: it shows the
+  Vendor master list, each vendor's mapped Lark/Ramp raw payee names, mapping
+  state/method/confidence, flow count, leaf split-amount total, last update/user
+  metadata and an unmapped-payee confirmation area. Saving a mapping calls
+  `SupplierMappingService`, refreshes the dialog and refreshes the main grid so
+  supplier view and related flow rows pick up the confirmed Vendor mapping.
 - **Grid**: `views/grid.py` provides grouped headers, column visibility,
   copy/paste, sorting and inline editing; `views/grid_columns.py` defines the
-  column groups/spans.
+  column groups/spans. Clicking a column header opens `ExcelHeaderMenu` for
+  per-column sort and filter; active header filters/sorts are highlighted on the
+  grouped header and summarized in the grid bar (`筛选` / `排序` labels).
+- **Filter / sort channel (main grid)**: the grid bar shows live filter and sort
+  summaries, a **查看筛选** dialog listing project/combo/source/header/summary-display
+  conditions, **清空筛选** (clears combo/header/summary-display while keeping the
+  mandatory project filter) and **清空排序**. Header filter/sort state persists
+  per view mode in `user_prefs.active_filters`.
+- **Filter / sort channel (scoped workbench)**: each `ScopedWorkbenchDialog` keeps
+  independent text search, Excel-style header sort/filter (via the same
+  `ExcelHeaderMenu`), filter/sort status labels, **查看筛选**, **清空筛选** and
+  **清空排序** controls per scope/mode.
 - **Dialogs/widgets**: search, column filter/mapping, AI settings, cloud login,
   startup prompt, import help and the embedded table viewer live under
   `costflow/views` and `costflow/views/app_widgets.py`.
-- **Right-click action entry point**: new UI wiring should build a
-  `SelectionContext` through `services.right_click_actions.SelectionResolver`
-  and dispatch translate/download/AI/modify-details through
-  `RightClickActionService` instead of implementing per-view action logic. The
-  cost summary detail popup formats formula lineage, participating split/budget/
-  contract/override IDs, warnings, audit history and conflict counts into a
-  readable PyQt message instead of dumping raw payload dictionaries.
+- **Right-click action entry point**: `views/grid_context_menu.py` builds the
+  standard menu (修改详情 / 翻译 / 下载 / AI at the top, then clipboard utilities,
+  then view-specific extras). `GridInteractionMixin` resolves multi-cell
+  selections through `SelectionResolver`, dispatches service actions through
+  `RightClickActionService`, and is shared by the main grid and scoped
+  workbench. The modify-details popup formats formula lineage, participating
+  split/budget/contract/override IDs, warnings, audit history and conflict
+  counts into a readable PyQt message.
 - **Branding**: the window icon comes from the bundled asset
   `costflow/assets/logo.png` via `paths.asset_path`.
+- **Plan acceptance UI**: the main toolbar exposes **计划验收**, opening
+  `PlanAcceptanceDialog` (non-modal). `PlanAcceptanceService.evaluate(MainWindow)`
+  runs live probes against toolbar buttons, dialog classes, opener methods and
+  known service-only modules (`ProjectBudgetImportService`, `SourceVersionService`,
+  permission admin, field-catalog browser, etc.). Each row shows category, plan
+  reference, tri-state status (**已有 UI 且可操作** / **仅 Service 未接 UI** /
+  **未实现**), and evidence text. Users can filter by status/category, refresh
+  after wiring changes, copy the full checklist to the clipboard, and use
+  **打开相关界面** to dispatch existing toolbar actions for `ui_ready` rows.
+  Only PyQt-visible operable features count as complete; service/repository/test
+  alone do not. The static priority list below remains narrative context; treat
+  the acceptance dialog as the live source of truth for completion status.
 
 ### UI Gap Checklist
 
@@ -458,18 +521,42 @@ rows.
   background scheduler, approval flow and richer cross-period comparison beyond
   revision-to-revision summary deltas.
 - Priority 5 — Contract ledger, labor analysis, worker maintenance and supplier
-  maintenance: all four modules now have PyQt entries. Contract import uses the
-  service preflight/commit path, labor entries can be confirmed into the mirror
-  table, worker master rows are maintainable and supplier mappings update the
-  vendor recognition cache. Remaining gaps are richer contract column-match UI,
-  editable labor confirmation rows and supplier merge/undo flows.
-- Priority 6 — Independent scoped windows and unified right-click menu:
-  cost-summary rows can open non-modal project-scoped summary windows; the
-  summary menu can also open cost-owner and project-type scoped windows. The
-  main grid right-click context now carries formula lineage into
-  `RightClickActionService` details. Remaining gaps are full scoped workbench
-  shells with every main-window view and moving every legacy menu action to
-  service execution.
+  maintenance: all four modules now have PyQt entries. The local contract ledger
+  is visible from `业务模块`, supports full-field manual entry, ledger browsing,
+  import column matching confirmation, project/vendor confirmation, Cost Code
+  warning confirmation, duplicate update/skip handling and permission-aware
+  save/import controls. Labor analysis now has a full editable confirmation
+  dialog with pending/low-confidence filters, selected-row confirmation,
+  worker-master default completion, shared Project ID auto-fill and
+  confirmed-entry browsing. Worker master rows are maintainable. Supplier
+  maintenance now has a complete workbench that displays Vendor master rows,
+  mapped raw payee names, unmapped payees and mapping statistics, and saves
+  mappings through the service layer so `vendor_mapping`, recognition cache,
+  audit, sync queue and the active supplier view stay aligned. Remaining gaps are
+  supplier merge/undo flows and richer in-dialog audit timelines.
+- Priority 6 — Independent scoped windows and unified right-click / filter /
+  sort channel: cost-summary project-name double-click opens a non-modal
+  single-project workbench; the summary menu opens single or multiple
+  cost-owner/project-type workbenches. Each scoped workbench has main-view
+  navigation for cost summary, project info, flow, cost-code, contract, supplier,
+  metrics and fee-category views; applies the scope before rendering; keeps
+  independent text filtering, Excel-style header sort/filter, readable filter/sort
+  status labels, one-click clear and hidden-column state (persisted per scope/mode
+  via `ColumnPreferenceService`); exposes report and business-module buttons;
+  routes editable cost-summary/project-info cells through the same services as
+  the main grid; and reuses the same standard PyQt right-click menu built by
+  `grid_context_menu.py` plus `RightClickActionService`. The main grid bar now
+  exposes the same filter/sort summary channel (status labels, view dialog,
+  clear buttons) alongside the existing header menu and multi-level sort label.
+  Remaining gaps are named personal-view save/load presets for filter/sort
+  combinations and moving every legacy split-tree menu action to service
+  execution.
+
+The **计划验收** dialog also tracks cross-cutting gaps not repeated above:
+redesign project-level budget import UI (§9), source-version browser/rollback UI
+(§24), full permissions/user-approval admin UI (§21), aggregated §11.1 global
+menus, field-catalog browser, query-layer permission row hiding, named personal
+view presets, and a real report background scheduler.
 
 ## 6. Folder & file layout
 
@@ -538,10 +625,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 7 |
 | Packages (dirs with `__init__.py`) | 7 |
-| Modules (`.py` files) | 87 |
-| Classes | 193 |
-| Module-level functions | 364 |
-| Methods (functions inside classes) | 1174 |
+| Modules (`.py` files) | 97 |
+| Classes | 212 |
+| Module-level functions | 421 |
+| Methods (functions inside classes) | 1309 |
 
 ### Cluster: `costflow (root)`
 
@@ -579,7 +666,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/__init__.py` | 0 | 0 | 0 | Application-layer helpers used while ``CostFlow.py`` remains the entry point. |
 | `costflow/app/bootstrap.py` | 0 | 1 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
-| `costflow/app/main_window.py` | 1 | 1 | 102 | CostFlow desktop application window and entry point. |
+| `costflow/app/main_window.py` | 1 | 1 | 103 | CostFlow desktop application window and entry point. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -588,12 +675,14 @@ _MainWindow controller mixins (one responsibility each)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
-| `costflow/app/controllers/analysis.py` | 1 | 0 | 82 | Summary views, data imports, AI analysis and translation for the main window. |
+| `costflow/app/controllers/analysis.py` | 1 | 0 | 86 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/download_controller.py` | 1 | 0 | 32 | Download workflow + legacy-table bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 2 | 0 | 25 | Cell-editing, split-row, contract and undo behavior for the main window. |
-| `costflow/app/controllers/filtering.py` | 1 | 0 | 31 | Filtering, header-state and search behavior for the CostFlow main window. |
+| `costflow/app/controllers/filtering.py` | 1 | 0 | 39 | Filtering, header-state and search behavior for the CostFlow main window. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 45 | Grid rendering, matrix mode and column-state behavior for the main window. |
+| `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 11 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 15 | Persistence, cache and local-save behavior for the CostFlow main window. |
+| `costflow/app/controllers/plan_acceptance.py` | 1 | 0 | 2 | Plan consistency acceptance workbench controller mixin. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 12 | Project- and vendor-resolution behavior for the CostFlow main window. |
 | `costflow/app/controllers/refresh.py` | 1 | 0 | 22 | Lark / Ramp data-refresh orchestration for the main window. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 14 | Workbook loading and v2-state initialization for the main window. |
@@ -643,15 +732,17 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/embed_browser.py` | 0 | 2 | 0 | Embedded online tables (item 24). |
 | `costflow/services/error_guard.py` | 1 | 6 | 1 | Global exception guard for the PyQt application. |
 | `costflow/services/formula_engine.py` | 2 | 8 | 0 | Lightweight Excel-style formula evaluator for the 预算栏 (Phase 6.3). |
+| `costflow/services/grid_filter_sort.py` | 0 | 5 | 0 | Pure header filter/sort helpers shared by main and scoped grids. |
 | `costflow/services/local_save.py` | 1 | 2 | 2 | Persist user edits back to the source ``Lark&Ramp.xlsm`` (Phase 14.1). |
 | `costflow/services/permissions.py` | 4 | 1 | 12 | Local Supabase Auth and permission abstractions for the UI redesign. |
+| `costflow/services/plan_acceptance.py` | 4 | 30 | 5 | Plan consistency acceptance registry and runtime UI probes. |
 | `costflow/services/project_budget_import.py` | 6 | 9 | 6 | Project-level budget import service for the UI redesign. |
-| `costflow/services/project_views.py` | 11 | 28 | 30 | Project-level presenters and edit services for the UI redesign. |
+| `costflow/services/project_views.py` | 11 | 28 | 34 | Project-level presenters and edit services for the UI redesign. |
 | `costflow/services/reports.py` | 5 | 8 | 16 | Report version and snapshot service for the UI redesign. |
 | `costflow/services/right_click_actions.py` | 12 | 15 | 16 | Unified right-click selection and action services for the UI redesign. |
-| `costflow/services/scoped_views.py` | 3 | 1 | 12 | Scope filtering services for independent CostFlow windows. |
+| `costflow/services/scoped_views.py` | 3 | 2 | 13 | Scope filtering services for independent CostFlow windows. |
 | `costflow/services/source_versioning.py` | 9 | 11 | 14 | Source versioning, row fingerprints and mockable background refresh services. |
-| `costflow/services/special_modules.py` | 9 | 13 | 11 | Labor, worker, contract-ledger and supplier-maintenance services. |
+| `costflow/services/special_modules.py` | 14 | 17 | 30 | Labor, worker, contract-ledger and supplier-maintenance services. |
 | `costflow/services/split_cache.py` | 2 | 1 | 8 | Persistent split-row cache (Phase 1.5). |
 | `costflow/services/translate.py` | 3 | 7 | 2 | DeepSeek-backed translation service with SQLite cache. |
 
@@ -668,15 +759,21 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/column_dialog.py` | 1 | 0 | 5 | Column show/hide dialog (Batch B4). |
 | `costflow/views/column_mapping_dialog.py` | 2 | 0 | 4 | Generic column-mapping dialog for ad-hoc Excel imports (Phase 6.2). |
 | `costflow/views/combo_filter.py` | 4 | 0 | 21 | Combo filter widget — fixes item 21 bugs. |
-| `costflow/views/excel_header_menu.py` | 2 | 0 | 10 | Excel-like header menu (Phase 8.2). |
+| `costflow/views/contract_ledger_dialog.py` | 2 | 4 | 17 | PyQt contract-ledger browser, editor and import confirmation UI. |
+| `costflow/views/excel_header_menu.py` | 2 | 0 | 12 | Excel-like header menu (Phase 8.2). |
 | `costflow/views/grid.py` | 6 | 2 | 73 | Excel-like grid for the dynamic-cost workbench (item 8). |
 | `costflow/views/grid_columns.py` | 3 | 10 | 2 | Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8). |
+| `costflow/views/grid_context_menu.py` | 2 | 3 | 0 | Unified standard grid right-click menu (UI redesign §11.1 / §23). |
 | `costflow/views/import_help_dialog.py` | 1 | 0 | 3 | Per-file-type import format documentation (Phase 16). |
+| `costflow/views/labor_analysis_dialog.py` | 1 | 4 | 11 | Editable labor-analysis confirmation dialog. |
+| `costflow/views/plan_acceptance_dialog.py` | 1 | 0 | 9 | PyQt workbench for UI redesign plan consistency acceptance. |
 | `costflow/views/presenter.py` | 0 | 46 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
 | `costflow/views/project_filter.py` | 3 | 2 | 36 | Project filter widget (重构版). |
 | `costflow/views/report_browser.py` | 1 | 5 | 17 | PyQt report browser for weekly/monthly CostFlow snapshots. |
 | `costflow/views/ribbon.py` | 1 | 0 | 9 | Excel 365 style ribbon container used by the main workbench. |
+| `costflow/views/scoped_workbench_dialog.py` | 1 | 5 | 29 | Non-modal scoped workbench for cost-owner, project-type and project windows. |
 | `costflow/views/startup_dialog.py` | 1 | 0 | 3 | Startup data-refresh dialog (item 7). |
+| `costflow/views/supplier_maintenance_dialog.py` | 1 | 1 | 12 | Complete PyQt supplier-maintenance workbench. |
 | `costflow/views/toolbar.py` | 1 | 0 | 6 | Top toolbar with the 4 dropdown buttons + UX shortcuts (item 6). |
 
 <!-- END AUTOGEN: structure -->
@@ -710,11 +807,24 @@ The automated safety net is a headless (offscreen) Qt test suite under
     formulas; `tests/test_redesign_phase_7_8_9.py` covers project-level budget
     import previews/commits, unified analysis presenters and report
     versions/revisions/snapshots; `tests/test_redesign_phase_10_13.py` covers
-    local permissions, source versioning, mock browser refresh, labor/contract/
-    supplier special-module services and scoped presenter filtering;
+    local permissions, source versioning, mock browser refresh, labor/worker
+    defaults, shared labor Project ID resolution, contract/supplier
+    special-module services, supplier maintenance read-model statistics and
+    scoped presenter filtering; `tests/test_mainwindow_smoke.py` covers the
+    labor-analysis PyQt confirmation dialog, shared Project ID auto-fill,
+    editable selected-row confirmation, confirmed-row refresh and the full
+    supplier-maintenance PyQt workflow from Vendor selection to raw-payee mapping
+    save and supplier-view refresh;
     `tests/test_redesign_phase_14_15.py` covers unified selection/action
     services, modify-details payloads, release-hardened migrations, offline local
-    service startup and parent-split rollup regressions.
+    service startup and parent-split rollup regressions;
+    `tests/test_plan_acceptance.py` and `test_plan_acceptance_dialog_opens_and_lists_items`
+    in `test_mainwindow_smoke.py` cover the plan acceptance registry probes and PyQt dialog;
+    `tests/test_grid_context_menu.py` covers the standard PyQt context-menu layout,
+    `HeaderFilterSpec` serialization and shared header filter/sort helpers;
+    `tests/test_mainwindow_smoke.py` also covers the main-grid filter/sort status
+    bar, unified context-menu builder, scoped-workbench header filter/sort controls
+    and pop-out grid header menus.
 - **Mocking**: external systems (Playwright, xlwings, network, keyring) are
   never touched in tests; the workbook loader runs against the synthetic file.
 
@@ -756,3 +866,6 @@ MUST follow [`AGENTS.md`](../AGENTS.md). In short:
 4. Run `powershell -File scripts/check.ps1`; if it fails, fix and re-run until
    green.
 5. Report what changed, the test result, and confirm the doc was updated.
+
+Also follow [`AGENTS.md`](../AGENTS.md) §6 (coding behavior) and §7
+(CodeGraph/MCP, optional).

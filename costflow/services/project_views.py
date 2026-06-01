@@ -628,9 +628,39 @@ class ColumnPreferenceService:
         self.org_id = org_id
 
     def set_hidden_columns(self, user_id: str, view_key: str, hidden_columns: Iterable[str]) -> None:
-        hidden = sorted({str(col) for col in hidden_columns if col})
+        prefs = self.view_preferences(user_id, view_key)
+        prefs["hidden_columns"] = tuple(str(col) for col in hidden_columns if col)
+        self.set_view_preferences(user_id, view_key, prefs)
+
+    def hidden_columns(self, user_id: str, view_key: str) -> tuple[str, ...]:
+        return tuple(self.view_preferences(user_id, view_key).get("hidden_columns") or ())
+
+    def view_preferences(self, user_id: str, view_key: str) -> dict:
+        row = self.db.fetchone(
+            """
+            SELECT preferences_json FROM cloud_user_column_preferences
+            WHERE org_id=? AND user_id=? AND view_key=? AND is_deleted=0
+            """,
+            (self.org_id, user_id, view_key),
+        )
+        if not row:
+            return {}
+        try:
+            payload = json.loads(row["preferences_json"] or "{}")
+        except json.JSONDecodeError:
+            return {}
+        hidden = payload.get("hidden_columns") or ()
+        return {
+            **payload,
+            "hidden_columns": tuple(str(col) for col in hidden if col),
+        }
+
+    def set_view_preferences(self, user_id: str, view_key: str, preferences: dict) -> None:
+        hidden = sorted({str(col) for col in preferences.get("hidden_columns") or () if col})
+        payload = {k: v for k, v in preferences.items() if k != "hidden_columns"}
+        payload["hidden_columns"] = hidden
         now = str(time.time())
-        payload = json.dumps({"hidden_columns": hidden}, ensure_ascii=False, sort_keys=True)
+        blob = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         self.db.execute(
             """
             INSERT INTO cloud_user_column_preferences(
@@ -643,24 +673,39 @@ class ColumnPreferenceService:
                 is_deleted=0,
                 deleted_at=NULL
             """,
-            (self.org_id, user_id, view_key, payload, now, now),
+            (self.org_id, user_id, view_key, blob, now, now),
         )
 
-    def hidden_columns(self, user_id: str, view_key: str) -> tuple[str, ...]:
-        row = self.db.fetchone(
-            """
-            SELECT preferences_json FROM cloud_user_column_preferences
-            WHERE org_id=? AND user_id=? AND view_key=? AND is_deleted=0
-            """,
-            (self.org_id, user_id, view_key),
+    def header_channel(self, user_id: str, view_key: str) -> tuple[dict, dict]:
+        prefs = self.view_preferences(user_id, view_key)
+        from costflow.services.grid_filter_sort import (
+            deserialize_header_filters,
+            deserialize_header_sorts,
         )
-        if not row:
-            return ()
-        try:
-            payload = json.loads(row["preferences_json"] or "{}")
-        except json.JSONDecodeError:
-            return ()
-        return tuple(str(col) for col in payload.get("hidden_columns") or () if col)
+
+        filters = deserialize_header_filters(prefs.get("header_filters") or {})
+        sorts = deserialize_header_sorts(prefs.get("header_sorts") or [])
+        return filters, sorts
+
+    def set_header_channel(
+        self,
+        user_id: str,
+        view_key: str,
+        *,
+        header_filters: dict | None = None,
+        header_sorts: dict | None = None,
+    ) -> None:
+        from costflow.services.grid_filter_sort import (
+            serialize_header_filters,
+            serialize_header_sorts,
+        )
+
+        prefs = self.view_preferences(user_id, view_key)
+        if header_filters is not None:
+            prefs["header_filters"] = serialize_header_filters(header_filters)
+        if header_sorts is not None:
+            prefs["header_sorts"] = serialize_header_sorts(header_sorts)
+        self.set_view_preferences(user_id, view_key, prefs)
 
     def clear_filters(self) -> CostSummaryFilter:
         return CostSummaryFilter.empty()

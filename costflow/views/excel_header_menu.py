@@ -84,6 +84,36 @@ class HeaderFilterSpec:
                 return False
         return True
 
+    def to_dict(self) -> dict:
+        payload = {
+            "column_key": self.column_key,
+            "sort": self.sort,
+            "text_mode": self.text_mode,
+            "text_query": self.text_query,
+            "cleared": self.cleared,
+        }
+        if self.selected_values is not None:
+            payload["selected_values"] = sorted(self.selected_values)
+        if self.num_min is not None:
+            payload["num_min"] = self.num_min
+        if self.num_max is not None:
+            payload["num_max"] = self.num_max
+        return payload
+
+    @classmethod
+    def from_dict(cls, data: dict) -> HeaderFilterSpec:
+        selected = data.get("selected_values")
+        return cls(
+            column_key=str(data.get("column_key") or ""),
+            sort=str(data.get("sort") or SORT_NONE),
+            selected_values=set(selected) if selected is not None else None,
+            text_mode=str(data.get("text_mode") or TEXT_CONTAINS),
+            text_query=str(data.get("text_query") or ""),
+            num_min=data.get("num_min"),
+            num_max=data.get("num_max"),
+            cleared=bool(data.get("cleared")),
+        )
+
 
 class ExcelHeaderMenu(QDialog):
     """Modal popup positioned near the clicked header cell."""

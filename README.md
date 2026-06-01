@@ -18,7 +18,7 @@ python -m costflow
 
 `CostFlow.py` 会先做依赖自举（首次运行自动 `pip install` 缺失的依赖并安装 Playwright 浏览器内核），随后交给 `costflow.app.main_window` 启动界面。
 
-> 完整的开发文档（功能、数据分析逻辑、界面逻辑、测试逻辑、自动生成的项目结构清单等）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md) 的维护约定。
+> 完整的开发文档（功能、数据分析逻辑、界面逻辑、测试逻辑、自动生成的项目结构清单等）见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)。任何 AI 或开发者修改代码都必须遵循 [`AGENTS.md`](AGENTS.md) 的维护约定（含编码行为准则与 CodeGraph/MCP 配置）。
 
 ## 开发
 
@@ -57,7 +57,7 @@ scripts/                     check.ps1（质量门）/ gen_docs.py（文档生�
 docs/                        文档：DEVELOPMENT.md（完整开发文档）
 inputs/                      用户提供的参考/手动源文件（不入库）：Master Data / Scope / 线上导出文件 ...
 data/                        程序生成的运行时数据（不入库）：costflow.db / chrome_profile / logs / downloads / backups / state
-AGENTS.md                    跨 AI 的维护约定（每次改代码必读）
+AGENTS.md                    跨 AI 的维护约定（工作流、编码行为、CodeGraph/MCP；每次改代码必读）
 ```
 
 详见 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) 第 6 节“文件布局”。

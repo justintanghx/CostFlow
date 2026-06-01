@@ -359,9 +359,47 @@ class AnalysisMixin:
         if not values:
             QMessageBox.information(self, title, "当前没有可选择的值。")
             return
-        value, ok = QInputDialog.getItem(self, title, "请选择作用域：", values, 0, False)
-        if ok and value:
-            self._v2_open_scoped_cost_summary_window(field_key, value)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.setObjectName("scoped_profile_picker_dialog")
+        dlg.resize(420, 520)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel("请选择一个或多个作用域：", dlg))
+        selector = QListWidget(dlg)
+        selector.setObjectName("scoped_profile_picker_list")
+        for value in values:
+            item = QListWidgetItem(value, selector)
+            item.setData(Qt.ItemDataRole.UserRole, value)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+        layout.addWidget(selector, 1)
+        buttons = QHBoxLayout()
+        btn_cancel = QPushButton("取消", dlg)
+        btn_open = QPushButton("打开独立窗口", dlg)
+        btn_open.setObjectName("scoped_profile_picker_open_btn")
+        btn_open.setStyleSheet("font-weight:bold;")
+        buttons.addStretch()
+        buttons.addWidget(btn_cancel)
+        buttons.addWidget(btn_open)
+        layout.addLayout(buttons)
+        btn_cancel.clicked.connect(dlg.reject)
+
+        def open_checked() -> None:
+            chosen = [
+                str(selector.item(idx).data(Qt.ItemDataRole.UserRole))
+                for idx in range(selector.count())
+                if selector.item(idx).checkState() == Qt.CheckState.Checked
+            ]
+            if not chosen and selector.currentItem() is not None:
+                chosen = [str(selector.currentItem().data(Qt.ItemDataRole.UserRole))]
+            if not chosen:
+                QMessageBox.information(dlg, title, "请至少选择一个作用域。")
+                return
+            self._v2_open_scoped_cost_summary_window(field_key, chosen[0], scope_keys=chosen)
+            dlg.accept()
+
+        btn_open.clicked.connect(open_checked)
+        dlg.exec()
 
     def _v2_add_cost_summary_custom_column(self, label: str, column_key: str = "") -> None:
         from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
@@ -1130,6 +1168,9 @@ class AnalysisMixin:
         if action_id == "view.fee_category" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FEE_CATEGORY)
             return
+        if action_id == "acceptance.open":
+            self._v2_open_plan_acceptance()
+            return
         if action_id == "reports.browser":
             self._v2_open_report_browser()
             return
@@ -1214,24 +1255,35 @@ class AnalysisMixin:
             contract_no=str(values.get("contract_no") or "").strip(),
             contract_name=str(values.get("contract_name") or "").strip(),
             vendor=str(values.get("vendor") or "").strip(),
+            vendor_id=str(values.get("vendor_id") or "").strip(),
             contract_amount=float(values.get("contract_amount") or 0.0),
-            contract_split_scope_cost_code=str(values.get("scope_cost_code") or "").strip(),
-            contract_split_amount=float(values.get("split_amount") or 0.0),
+            contract_split_scope_cost_code=str(
+                values.get("contract_split_scope_cost_code") or values.get("scope_cost_code") or ""
+            ).strip(),
+            contract_split_amount=float(
+                values.get("contract_split_amount") or values.get("split_amount") or 0.0
+            ),
             payment_terms=str(values.get("payment_terms") or "").strip(),
             signed_date=str(values.get("signed_date") or "").strip(),
             remark=str(values.get("remark") or "").strip(),
             contract_plan_no=str(values.get("contract_plan_no") or "").strip(),
             contract_plan_name=str(values.get("contract_plan_name") or "").strip(),
             project_id=str(values.get("project_id") or "").strip(),
+            contract_type=str(values.get("contract_type") or "").strip(),
             contract_status=str(values.get("contract_status") or "draft").strip(),
             contract_kind=str(values.get("contract_kind") or "").strip(),
+            attachment_url=str(values.get("attachment_url") or "").strip(),
         )
         if not row.contract_no or not row.contract_name:
             raise ValueError("合同编号和合同名称不能为空")
         return ContractLedgerService(self._costflow_db).upsert_contract(row, updated_by="local")
 
     def _v2_parse_labor_entries_for_ui(self) -> list:
-        from costflow.services.special_modules import LaborRecognitionService
+        from costflow.services.special_modules import (
+            LaborProjectResolverService,
+            LaborRecognitionService,
+            WorkerMasterService,
+        )
 
         service = LaborRecognitionService()
         entries = []
@@ -1249,6 +1301,16 @@ class AnalysisMixin:
                 )
             except Exception as e:
                 print(f"labor parse warning: {e}")
+        if self._costflow_db is not None and entries:
+            try:
+                workers = WorkerMasterService(self._costflow_db).list_workers()
+                entries = list(service.apply_worker_defaults(tuple(entries), workers))
+            except Exception as e:
+                print(f"labor worker-default warning: {e}")
+            try:
+                entries = list(LaborProjectResolverService(self._costflow_db).apply_project_defaults(tuple(entries)))
+            except Exception as e:
+                print(f"labor project-default warning: {e}")
         return entries
 
     def _v2_confirm_labor_entries_for_ui(self, entries=None) -> int:
@@ -1329,17 +1391,58 @@ class AnalysisMixin:
         )
         return count
 
+    def _v2_list_confirmed_labor_entries_for_ui(self) -> list[dict]:
+        if self._costflow_db is None:
+            return []
+        import json
+
+        rows = self._costflow_db.fetchall(
+            """
+            SELECT worker_name, labor_trade, project_id, labor_total_hours,
+                   labor_total_cost, labor_state, labor_confidence,
+                   source_request_no, raw_json
+            FROM cloud_labor_entries
+            WHERE org_id='local' AND is_deleted=0
+            ORDER BY updated_at DESC, worker_name
+            """
+        )
+        out = []
+        for row in rows:
+            try:
+                raw = json.loads(row["raw_json"] or "{}")
+            except (TypeError, ValueError):
+                raw = {}
+            out.append(
+                {
+                    "worker_name": row["worker_name"],
+                    "labor_trade": row["labor_trade"],
+                    "project_id": row["project_id"],
+                    "project_name": raw.get("project_name", ""),
+                    "labor_total_hours": row["labor_total_hours"],
+                    "labor_total_cost": row["labor_total_cost"],
+                    "scope_cost_code": raw.get("scope_cost_code", ""),
+                    "flow_cost_code": raw.get("flow_cost_code", ""),
+                    "source_request_no": row["source_request_no"],
+                    "labor_state": row["labor_state"],
+                    "labor_confidence": row["labor_confidence"],
+                }
+            )
+        return out
+
     def _v2_map_supplier_for_ui(self, raw_payee_name: str, vendor_id: str, vendor_name: str):
         from costflow.services.special_modules import SupplierMappingService
 
         if not raw_payee_name.strip() or not vendor_id.strip() or not vendor_name.strip():
             raise ValueError("Raw Payee、Vendor ID 和 Vendor Name 均不能为空")
-        return SupplierMappingService(self._costflow_db).map_payee(
+        result = SupplierMappingService(self._costflow_db).map_payee(
             raw_payee_name=raw_payee_name.strip(),
             vendor_id=vendor_id.strip(),
             vendor_name=vendor_name.strip(),
             updated_by="local",
         )
+        if hasattr(self, "_v2_mark_db_dirty"):
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+        return result
 
     def _v2_import_contract_ledger_file(self, path: str) -> tuple[str, ...]:
         import pandas as pd
@@ -1357,139 +1460,36 @@ class AnalysisMixin:
         if self._costflow_db is None:
             QMessageBox.warning(self, "合同台账", "数据库未初始化。")
             return
-        dlg = QDialog(self)
-        dlg.setWindowTitle("合同台账")
-        dlg.resize(1180, 620)
-        layout = QVBoxLayout(dlg)
-
-        form = QFormLayout()
-        fields = {
-            "contract_no": QLineEdit(dlg),
-            "contract_name": QLineEdit(dlg),
-            "vendor": QLineEdit(dlg),
-            "contract_amount": QLineEdit(dlg),
-            "scope_cost_code": QLineEdit(dlg),
-            "split_amount": QLineEdit(dlg),
-            "project_id": QLineEdit(dlg),
-            "contract_status": QLineEdit(dlg),
-        }
-        labels = {
-            "contract_no": "合同编号",
-            "contract_name": "合同名称",
-            "vendor": "供应商",
-            "contract_amount": "合同金额",
-            "scope_cost_code": "拆分 Scope Cost Code",
-            "split_amount": "拆分金额",
-            "project_id": "Project ID",
-            "contract_status": "合同状态",
-        }
-        for key, widget in fields.items():
-            form.addRow(labels[key], widget)
-        layout.addLayout(form)
-        btn_import = QPushButton("导入合同台账 Excel/CSV…", dlg)
-        layout.addWidget(btn_import)
-        btn_add = QPushButton("保存/更新合同", dlg)
-        layout.addWidget(btn_add)
-
-        table = QTableWidget(dlg)
-        headers = ["合同编号", "合同名称", "供应商", "合同金额", "Scope Cost Code", "拆分金额", "Project ID", "状态"]
-        table.setColumnCount(len(headers))
-        table.setHorizontalHeaderLabels(headers)
-        layout.addWidget(table, 1)
-
-        def load_rows() -> None:
-            rows = self._costflow_db.fetchall(
-                """
-                SELECT c.contract_no, c.contract_name, c.vendor_name, c.contract_amount,
-                       l.scope_cost_code, l.split_amount, c.project_id, c.contract_status
-                FROM cloud_contract_ledger c
-                LEFT JOIN cloud_contract_ledger_lines l ON l.contract_id = c.id
-                WHERE c.org_id='local' AND c.is_deleted=0
-                ORDER BY c.updated_at DESC
-                """
-            )
-            table.setRowCount(len(rows))
-            for r_idx, row in enumerate(rows):
-                values = [row[key] for key in row.keys()]
-                for c_idx, value in enumerate(values):
-                    table.setItem(r_idx, c_idx, QTableWidgetItem(str(value or "")))
-            table.resizeColumnsToContents()
-
-        def save_row() -> None:
-            try:
-                self._v2_upsert_contract_ledger_row({k: w.text() for k, w in fields.items()})
-                load_rows()
-            except Exception as e:
-                QMessageBox.warning(self, "合同台账", f"保存失败：\n{e}")
-
-        def import_rows() -> None:
-            path, _ = QFileDialog.getOpenFileName(
-                dlg,
-                "导入合同台账",
-                "",
-                "Contract files (*.xlsx *.xls *.csv);;All files (*.*)",
-            )
-            if not path:
-                return
-            try:
-                ids = self._v2_import_contract_ledger_file(path)
-                QMessageBox.information(self, "合同台账导入", f"已导入/更新 {len(ids)} 条合同。")
-                load_rows()
-            except Exception as e:
-                QMessageBox.warning(self, "合同台账导入", f"导入失败：\n{e}")
-
-        btn_import.clicked.connect(import_rows)
-        btn_add.clicked.connect(save_row)
-        load_rows()
+        dlg = self._v2_build_contract_ledger_dialog()
         dlg.exec()
+
+    def _v2_build_contract_ledger_dialog(self):
+        from costflow.services.permissions import ACTION_EDIT_CONTRACTS, PermissionService
+        from costflow.services.special_modules import ContractLedgerService
+        from costflow.views.contract_ledger_dialog import ContractLedgerDialog
+
+        decision = PermissionService(self._costflow_db).check("local", ACTION_EDIT_CONTRACTS, scope={})
+        return ContractLedgerDialog(
+            ContractLedgerService(self._costflow_db),
+            can_edit=decision.allowed,
+            deny_reason=decision.reason,
+            parent=self,
+        )
 
     def _v2_open_labor_analysis(self) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle("工时分析")
-        dlg.resize(1100, 560)
-        layout = QVBoxLayout(dlg)
-        btn_refresh = QPushButton("重新解析当前记录", dlg)
-        btn_confirm = QPushButton("确认写入工时条目", dlg)
-        layout.addWidget(btn_refresh)
-        layout.addWidget(btn_confirm)
-        table = QTableWidget(dlg)
-        headers = ["Worker", "Trade", "Project Token", "Date Range", "Days", "Hours", "Day Rate", "Hour Rate", "Total", "Request No", "State", "Confidence"]
-        table.setColumnCount(len(headers))
-        table.setHorizontalHeaderLabels(headers)
-        layout.addWidget(table, 1)
-
-        def load_rows() -> None:
-            entries = self._v2_parse_labor_entries_for_ui()
-            table.setRowCount(len(entries))
-            for r_idx, entry in enumerate(entries):
-                values = [
-                    entry.worker_name,
-                    entry.trade,
-                    entry.project_token,
-                    entry.date_range,
-                    entry.days,
-                    entry.hours,
-                    entry.day_rate,
-                    entry.hour_rate,
-                    entry.total_cost,
-                    entry.source_request_no,
-                    entry.state,
-                    entry.confidence,
-                ]
-                for c_idx, value in enumerate(values):
-                    table.setItem(r_idx, c_idx, QTableWidgetItem("" if value is None else str(value)))
-            table.resizeColumnsToContents()
-
-        btn_refresh.clicked.connect(load_rows)
-        btn_confirm.clicked.connect(
-            lambda: QMessageBox.information(
-                dlg,
-                "工时确认",
-                f"已写入 {self._v2_confirm_labor_entries_for_ui()} 条工时记录。",
-            )
-        )
-        load_rows()
+        dlg = self._v2_build_labor_analysis_dialog()
         dlg.exec()
+        return dlg
+
+    def _v2_build_labor_analysis_dialog(self):
+        from costflow.views.labor_analysis_dialog import LaborAnalysisDialog
+
+        return LaborAnalysisDialog(
+            load_entries=self._v2_parse_labor_entries_for_ui,
+            confirm_entries=self._v2_confirm_labor_entries_for_ui,
+            load_confirmed_rows=self._v2_list_confirmed_labor_entries_for_ui,
+            parent=self,
+        )
 
     def _v2_open_worker_maintenance(self) -> None:
         if self._costflow_db is None:
@@ -1561,53 +1561,23 @@ class AnalysisMixin:
         if self._costflow_db is None:
             QMessageBox.warning(self, "供应商维护", "数据库未初始化。")
             return
-        dlg = QDialog(self)
-        dlg.setWindowTitle("供应商维护")
-        dlg.resize(980, 560)
-        layout = QVBoxLayout(dlg)
-        form = QFormLayout()
-        raw_payee = QLineEdit(dlg)
-        vendor_id = QLineEdit(dlg)
-        vendor_name = QLineEdit(dlg)
-        form.addRow("Raw Payee", raw_payee)
-        form.addRow("Vendor ID", vendor_id)
-        form.addRow("Vendor Name", vendor_name)
-        layout.addLayout(form)
-        btn_save = QPushButton("保存供应商映射", dlg)
-        layout.addWidget(btn_save)
-        table = QTableWidget(dlg)
-        headers = ["Raw Payee", "Vendor ID", "Vendor Name", "状态", "方法", "置信度"]
-        table.setColumnCount(len(headers))
-        table.setHorizontalHeaderLabels(headers)
-        layout.addWidget(table, 1)
-
-        def load_rows() -> None:
-            rows = self._costflow_db.fetchall(
-                """
-                SELECT raw_vendor_name, vendor_id, vendor_name, mapping_state,
-                       mapping_method, confidence
-                FROM cloud_vendor_mapping
-                WHERE org_id='local' AND is_deleted=0
-                ORDER BY updated_at DESC
-                """
-            )
-            table.setRowCount(len(rows))
-            for r_idx, row in enumerate(rows):
-                values = [row[key] for key in row.keys()]
-                for c_idx, value in enumerate(values):
-                    table.setItem(r_idx, c_idx, QTableWidgetItem(str(value or "")))
-            table.resizeColumnsToContents()
-
-        def save_mapping() -> None:
-            try:
-                self._v2_map_supplier_for_ui(raw_payee.text(), vendor_id.text(), vendor_name.text())
-                load_rows()
-            except Exception as e:
-                QMessageBox.warning(self, "供应商维护", f"保存失败：\n{e}")
-
-        btn_save.clicked.connect(save_mapping)
-        load_rows()
+        dlg = self._v2_build_supplier_maintenance_dialog()
         dlg.exec()
+
+    def _v2_build_supplier_maintenance_dialog(self):
+        from costflow.services.special_modules import SupplierMappingService
+        from costflow.views.supplier_maintenance_dialog import SupplierMaintenanceDialog
+
+        def refresh_after_save() -> None:
+            if hasattr(self, "_v2_mark_db_dirty"):
+                self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+            self._v2_refresh_grid()
+
+        return SupplierMaintenanceDialog(
+            SupplierMappingService(self._costflow_db),
+            on_saved=refresh_after_save,
+            parent=self,
+        )
 
     def _v2_generate_global_report(self, report_type: str):
         return self._v2_generate_scoped_report(report_type)

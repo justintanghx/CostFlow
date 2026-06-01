@@ -10,7 +10,9 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 
 from __future__ import annotations
 
+import pandas as pd
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QCheckBox, QLabel, QLineEdit, QPushButton, QTableWidget
 
 from costflow.views.grid_columns import ViewMode
 
@@ -805,30 +807,183 @@ def test_report_browser_entry_generates_global_report(loaded_window, tmp_path):
 
 
 def test_special_module_ui_helpers_write_services(loaded_window):
+    import json
+
     from costflow.db import FlowTransactionDAO
+    from costflow.services.special_modules import (
+        ContractLedgerService,
+        WorkerMasterRow,
+        WorkerMasterService,
+    )
+    from costflow.views.contract_ledger_dialog import ContractLedgerImportDialog
 
     window = loaded_window
+    assert not window._v2_top_toolbar.btn_special_modules.isHidden()
 
     contract_id = window._v2_upsert_contract_ledger_row(
         {
             "contract_no": "UI-C-1",
             "contract_name": "UI Contract",
             "vendor": "Vendor UI",
+            "vendor_id": "V-UI",
             "contract_amount": "1200",
             "scope_cost_code": "01-00-0010",
             "split_amount": "1200",
             "project_id": "P1",
+            "payment_terms": "Net 30",
+            "signed_date": "2026-06-01",
+            "remark": "Smoke row",
+            "contract_plan_no": "CP-1",
+            "contract_plan_name": "Plan One",
+            "contract_type": "Subcontract",
             "contract_status": "signed",
+            "contract_kind": "主合同",
+            "attachment_url": "https://example.test/contract",
         }
     )
     assert window._costflow_db.fetchone(
         "SELECT id FROM cloud_contract_ledger WHERE id=?",
         (contract_id,),
     )
+    saved = window._costflow_db.fetchone(
+        "SELECT vendor_id, contract_type, attachment_url FROM cloud_contract_ledger WHERE id=?",
+        (contract_id,),
+    )
+    assert saved["vendor_id"] == "V-UI"
+    assert saved["contract_type"] == "Subcontract"
+    assert saved["attachment_url"] == "https://example.test/contract"
+
+    dialog = window._v2_build_contract_ledger_dialog()
+    assert dialog.objectName() == "contract_ledger_dialog"
+    assert dialog.findChild(QPushButton, "contract_ledger_save_btn").isEnabled()
+    assert dialog.findChild(QPushButton, "contract_ledger_import_btn") is not None
+    table = dialog.findChild(QTableWidget, "contract_ledger_table")
+    assert table is not None and table.rowCount() >= 1
+    assert dialog.findChild(QLineEdit, "contract_ledger_field_attachment_url") is not None
+
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_no").setText("UI-C-2")
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_name").setText("UI Contract Two")
+    dialog.findChild(QLineEdit, "contract_ledger_field_vendor").setText("Vendor Two")
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_amount").setText("200")
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_split_scope_cost_code").setText(
+        "01-00-0020"
+    )
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_split_amount").setText("200")
+    dialog.findChild(QLineEdit, "contract_ledger_field_project_id").setText("P1")
+    dialog.findChild(QLineEdit, "contract_ledger_field_contract_status").setText("signed")
+    dialog.findChild(QPushButton, "contract_ledger_save_btn").click()
+    assert window._costflow_db.fetchone(
+        "SELECT id FROM cloud_contract_ledger WHERE contract_no='UI-C-2'"
+    )
+
+    import_dialog = ContractLedgerImportDialog(
+        pd.DataFrame(
+            [
+                {
+                    "Contract No": "UI-C-3",
+                    "Contract Name": "Import Contract",
+                    "Vendor": "Import Vendor",
+                    "Contract Amount": 300,
+                    "Contract Split Cost Code": "flow-code-needs-confirm",
+                    "Contract Split Amount": 300,
+                    "Project ID": "P1",
+                    "Contract Status": "signed",
+                }
+            ]
+        ),
+        ContractLedgerService(window._costflow_db),
+        parent=window,
+    )
+    assert import_dialog.preview.warnings
+    assert import_dialog.findChild(QCheckBox, "contract_import_confirm_project_vendor") is not None
 
     labor_entries = window._v2_parse_labor_entries_for_ui()
     assert labor_entries
     assert window._v2_confirm_labor_entries_for_ui(labor_entries[:1]) == 1
+
+    WorkerMasterService(window._costflow_db).upsert_worker(
+        WorkerMasterRow(
+            "Bin He",
+            trade="labor",
+            day_rate=350,
+            scope_cost_code="01-00-0010",
+        )
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'P-LAB', 'Labor Project', '1', '1')
+        """
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_project_mapping(
+            org_id, source_project_token, project_id, mapping_state,
+            mapping_method, confidence, created_at, updated_at
+        ) VALUES('local', '715 sunnyvale saratoga rd', 'P-LAB',
+            'manual_override', 'manual', 1, '1', '1')
+        """
+    )
+    window._costflow_records = list(window._costflow_records) + [
+        {
+            "payee": "Bin He",
+            "desc_reason": "Bin He labor allocation",
+            "desc_details": "6 days at 715 sunnyvale saratoga rd",
+            "amount": "2100",
+            "request_no": "LAB-UI-1",
+            "sw_cost_code": "FLOW-LAB",
+        }
+    ]
+    labor_dialog = window._v2_build_labor_analysis_dialog()
+    assert labor_dialog.objectName() == "labor_analysis_dialog"
+    assert labor_dialog.findChild(QPushButton, "labor_analysis_confirm_selected_btn") is not None
+    assert labor_dialog.findChild(QCheckBox, "labor_analysis_pending_only") is not None
+    parsed_table = labor_dialog.findChild(QTableWidget, "labor_analysis_entries_table")
+    confirmed_table = labor_dialog.findChild(QTableWidget, "labor_analysis_confirmed_table")
+    assert parsed_table is not None and confirmed_table is not None
+
+    headers = [
+        parsed_table.horizontalHeaderItem(idx).text() for idx in range(parsed_table.columnCount())
+    ]
+    for label in (
+        "工种",
+        "工人姓名",
+        "累计工时",
+        "项目名称",
+        "Project ID",
+        "scope_cost_code",
+        "备注",
+    ):
+        assert label in headers
+    worker_col = headers.index("工人姓名")
+    project_col = headers.index("Project ID")
+    project_name_col = headers.index("项目名称")
+    remark_col = headers.index("备注")
+    target_row = next(
+        row
+        for row in range(parsed_table.rowCount())
+        if parsed_table.item(row, worker_col).text() == "Bin He"
+    )
+    assert parsed_table.item(target_row, headers.index("日薪")).text() == "350"
+    assert parsed_table.item(target_row, headers.index("scope_cost_code")).text() == "01-00-0010"
+    assert parsed_table.item(target_row, project_col).text() == "P-LAB"
+    assert parsed_table.item(target_row, project_name_col).text() == "Labor Project"
+    assert "项目映射表自动匹配" in parsed_table.item(target_row, remark_col).text()
+    parsed_table.item(target_row, remark_col).setText("UI confirmed row")
+    parsed_table.selectRow(target_row)
+    labor_dialog.findChild(QPushButton, "labor_analysis_confirm_selected_btn").click()
+
+    saved_labor = window._costflow_db.fetchone(
+        "SELECT project_id, raw_json FROM cloud_labor_entries WHERE source_request_no='LAB-UI-1'"
+    )
+    assert saved_labor["project_id"] == "P-LAB"
+    raw_labor = json.loads(saved_labor["raw_json"])
+    assert raw_labor["remark"] == "UI confirmed row"
+    assert raw_labor["scope_cost_code"] == "01-00-0010"
+    assert confirmed_table.rowCount() >= 1
+    window._costflow_records = [r for r in window._costflow_records if hasattr(r, "record_id")]
+    window._v2_filtered_ids = None
 
     FlowTransactionDAO(window._costflow_db).replace_source(
         "speed_lark",
@@ -839,11 +994,87 @@ def test_special_module_ui_helpers_write_services(loaded_window):
                 "source_row": 1,
                 "payee": "Raw UI Payee",
                 "amount": 100,
-            }
+            },
+            {
+                "record_key": "SUP-2",
+                "source_key": "speed_lark",
+                "source_row": 2,
+                "payee": "Vendor A",
+                "amount": 200,
+            },
         ],
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_vendor_master(
+            org_id, vendor_id, vendor_name, created_at, updated_at
+        ) VALUES('local', 'V-UI', 'Vendor UI', '1', '1')
+        """
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR REPLACE INTO split_rows(
+            row_id, record_id, parent_row_id, level, sort_order,
+            project_name, split_amount, updated_at
+        ) VALUES('SUP-1-L1', 1, NULL, 1, 0, 'P1', 100, 1)
+        """
     )
     result = window._v2_map_supplier_for_ui("Raw UI Payee", "V-UI", "Vendor UI")
     assert result.affected_record_keys == ("SUP-1",)
+
+    from costflow.project_map import Vendor, VendorIndex
+
+    window._costflow_vendors = VendorIndex([Vendor(vendor_id="V-UI", name="Vendor UI")])
+    supplier_dialog = window._v2_build_supplier_maintenance_dialog()
+    assert supplier_dialog.objectName() == "supplier_maintenance_dialog"
+    vendor_table = supplier_dialog.findChild(QTableWidget, "supplier_maintenance_vendor_table")
+    mapping_table = supplier_dialog.findChild(QTableWidget, "supplier_maintenance_mapping_table")
+    unmapped_table = supplier_dialog.findChild(QTableWidget, "supplier_maintenance_unmapped_table")
+    raw_payee_edit = supplier_dialog.findChild(QLineEdit, "supplier_maintenance_raw_payee_edit")
+    vendor_id_edit = supplier_dialog.findChild(QLineEdit, "supplier_maintenance_vendor_id_edit")
+    vendor_name_edit = supplier_dialog.findChild(QLineEdit, "supplier_maintenance_vendor_name_edit")
+    save_btn = supplier_dialog.findChild(QPushButton, "supplier_maintenance_save_btn")
+    assert vendor_table is not None and vendor_table.rowCount() >= 1
+    assert mapping_table is not None and mapping_table.rowCount() >= 1
+    assert unmapped_table is not None and unmapped_table.rowCount() >= 1
+    assert (
+        raw_payee_edit is not None and vendor_id_edit is not None and vendor_name_edit is not None
+    )
+    assert save_btn is not None
+    vendor_table.cellClicked.emit(0, 0)
+    unmapped_row = next(
+        row
+        for row in range(unmapped_table.rowCount())
+        if unmapped_table.item(row, 0).text() == "Vendor A"
+    )
+    unmapped_table.cellDoubleClicked.emit(unmapped_row, 0)
+    assert raw_payee_edit.text() == "Vendor A"
+    assert vendor_id_edit.text() == "V-UI"
+    assert vendor_name_edit.text() == "Vendor UI"
+    save_btn.click()
+    saved_mapping = window._costflow_db.fetchone(
+        """
+        SELECT vendor_id, vendor_name FROM cloud_vendor_mapping
+        WHERE org_id='local' AND raw_vendor_name='Vendor A'
+        """
+    )
+    assert saved_mapping["vendor_id"] == "V-UI"
+    saved_flow = window._costflow_db.fetchone(
+        """
+        SELECT recognized_vendor_id, recognized_vendor_state
+        FROM flow_transactions WHERE record_key='SUP-2'
+        """
+    )
+    assert saved_flow["recognized_vendor_id"] == "V-UI"
+    assert saved_flow["recognized_vendor_state"] == "manual_override"
+    assert any(
+        supplier_dialog.mapping_table.item(row, 0).text() == "Vendor A"
+        for row in range(supplier_dialog.mapping_table.rowCount())
+    )
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    assert any(
+        row.cells.get("vendor_id") == "V-UI" for row in window._v2_dyn_grid.grid_model().rows()
+    )
 
     window._v2_open_contract_ledger_browser()
     window._v2_open_labor_analysis()
@@ -855,7 +1086,13 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
     window = loaded_window
     _select_projects(window, sample_projects)
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
-    summary_row = window._v2_dyn_grid.grid_model().rows()[0]
+    summary_rows = window._v2_dyn_grid.grid_model().rows()
+    summary_row = summary_rows[0]
+
+    assert window._v2_filter_status is not None
+    assert window._v2_clear_filters_btn is not None
+    assert window._v2_clear_header_filters_btn is not None
+    assert window._v2_view_filters_btn is not None
 
     actions = window._v2_right_click_service_actions(
         summary_row.row_id,
@@ -875,7 +1112,228 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
 
     dlg = window._v2_open_scoped_project_window(summary_row.row_id)
     assert dlg is not None
+    assert dlg.windowModality() == Qt.WindowModality.NonModal
+    assert dlg.findChild(QLineEdit, "scoped_workbench_filter_edit") is not None
+    assert dlg.findChild(QPushButton, "scoped_workbench_hide_column_btn") is not None
+    assert dlg.findChild(QPushButton, "scoped_workbench_clear_filters_btn") is not None
+    assert dlg.findChild(QPushButton, "scoped_workbench_clear_sorts_btn") is not None
+    assert dlg.findChild(QLabel, "scoped_workbench_filter_status") is not None
+    assert dlg.findChild(QLabel, "scoped_workbench_sort_status") is not None
     assert dlg.grid.grid_model().rows()
+    dlg.set_view_mode(ViewMode.FLOW)
+    assert dlg.grid.grid_model().columns()
+    dlg.set_view_mode(ViewMode.COST_SUMMARY)
+
+    edited_row = dlg.grid.grid_model().rows()[0]
+    edited_project_id = (
+        edited_row.raw_cells.get("summary_project_id")
+        or edited_row.raw_cells.get("project_id")
+        or str(edited_row.row_id).removeprefix("summary-")
+    )
+    old_value = edited_row.cells.get("summary_pending_cost", "")
+    dlg._cell_edited(edited_row.row_id, "summary_pending_cost", old_value, "777")
+    saved_override = window._costflow_db.fetchone(
+        """
+        SELECT override_value FROM cloud_project_cost_overrides
+        WHERE org_id='local' AND project_id=? AND field_key='override_pending_cost'
+        """,
+        (edited_project_id,),
+    )
+    assert saved_override["override_value"] == "777"
+
+    selected = [
+        row.raw_cells.get("summary_project_id")
+        or row.cells.get("summary_project_id")
+        or str(row.row_id).removeprefix("summary-")
+        for row in summary_rows
+        if str(row.row_id).startswith("summary-")
+    ][:2]
+    assert len(selected) == 2
+    for idx, pid in enumerate(selected):
+        window._costflow_db.execute(
+            """
+            INSERT INTO cloud_project_master(
+                org_id, project_id, project_name, created_at, updated_at
+            ) VALUES('local', ?, ?, '1', '1')
+            ON CONFLICT(org_id, project_id) DO UPDATE SET
+                project_name=excluded.project_name,
+                updated_at='1',
+                is_deleted=0
+            """,
+            (pid, f"Scoped Project {idx + 1}"),
+        )
+        window._costflow_db.execute(
+            """
+            INSERT INTO cloud_project_profile(
+                org_id, project_id, project_type, cost_owner, created_at, updated_at
+            ) VALUES('local', ?, ?, ?, '1', '1')
+            ON CONFLICT(org_id, project_id) DO UPDATE SET
+                project_type=excluded.project_type,
+                cost_owner=excluded.cost_owner,
+                updated_at='1',
+                is_deleted=0
+            """,
+            (pid, f"Scoped Type {idx + 1}", f"Scoped Owner {idx + 1}"),
+        )
+    owner_dlg = window._v2_open_scoped_cost_summary_window(
+        "cost_owner",
+        "Scoped Owner 1",
+        scope_keys=("Scoped Owner 1", "Scoped Owner 2"),
+    )
+    assert owner_dlg is not None
+    owner_projects = {
+        row.raw_cells.get("summary_project_id") for row in owner_dlg.grid.grid_model().rows()
+    }
+    assert set(selected).issubset(owner_projects)
+    type_dlg = window._v2_open_scoped_cost_summary_window(
+        "project_type",
+        "Scoped Type 1",
+        scope_keys=("Scoped Type 1", "Scoped Type 2"),
+    )
+    assert type_dlg is not None
+    type_projects = {
+        row.raw_cells.get("summary_project_id") for row in type_dlg.grid.grid_model().rows()
+    }
+    assert set(selected).issubset(type_projects)
+
+    from costflow.services.project_views import ColumnPreferenceService
+    from costflow.services.scoped_views import scoped_column_view_key
+
+    first_col = dlg.grid.grid_model().columns()[0].key
+    dlg.hide_selected_columns(first_col)
+    hidden_key = scoped_column_view_key(dlg.scope, ViewMode.COST_SUMMARY)
+    persisted = ColumnPreferenceService(window._costflow_db).hidden_columns("local", hidden_key)
+    assert first_col in persisted
+    dlg2 = window._v2_open_scoped_project_window(summary_row.row_id)
+    assert (
+        ColumnPreferenceService(window._costflow_db).hidden_columns("local", hidden_key)
+        == persisted
+    )
+    dlg2.close()
+
+    opened = []
+    original_open = window._v2_open_scoped_project_window
+    window._v2_open_scoped_project_window = lambda row_id: opened.append(row_id)
+    try:
+        window._v2_on_row_double_clicked(summary_row.row_id, "summary_project_name")
+    finally:
+        window._v2_open_scoped_project_window = original_open
+    assert opened == [summary_row.row_id]
+
+
+def test_header_menu_sort_and_filter_renders_fewer_rows(loaded_window, sample_projects):
+    from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
+
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    before = len(window._v2_dyn_grid.grid_model().rows())
+    assert before > 0
+    col_key = window._v2_dyn_grid.grid_model().columns()[0].key
+    sample_value = str(window._v2_dyn_grid.grid_model().rows()[0].cells.get(col_key, "") or "X")
+    window._v2_grid_header_filters = {
+        col_key: HeaderFilterSpec(
+            column_key=col_key,
+            text_mode=TEXT_CONTAINS,
+            text_query=sample_value[: max(1, len(sample_value) // 2)],
+        )
+    }
+    window._v2_grid_header_sorts = {col_key: "asc"}
+    window._v2_apply_header_filters()
+    after = len(window._v2_dyn_grid.grid_model().rows())
+    assert after <= before
+    assert "排序" in window._v2_sort_status.text()
+
+
+def test_unified_context_menu_actions_visible(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    row = _record_rows(window)[0]
+    col_key = window._v2_dyn_grid.grid_model().columns()[0].key
+    menu = window._v2_build_grid_context_menu(
+        window._v2_dyn_grid,
+        row.row_id,
+        col_key,
+    )
+    labels = [action.text() for action in menu.actions() if not action.isSeparator()]
+    assert any("翻译" in label for label in labels)
+    assert any("修改详情" in label or "公式来源" in label for label in labels)
+    assert not any(action.text() == "统一动作服务" for action in menu.actions())
+
+
+def test_scoped_window_header_filter_and_context_menu(loaded_window, sample_projects):
+    from costflow.views.excel_header_menu import HeaderFilterSpec
+
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    summary_row = window._v2_dyn_grid.grid_model().rows()[0]
+    dlg = window._v2_open_scoped_project_window(summary_row.row_id)
+    assert dlg is not None
+    assert dlg._on_header_menu_request is not None
+    dlg.search_edit.clear()
+    dlg._header_filters().clear()
+    dlg._header_sorts().clear()
+    dlg.apply_local_filter()
+    assert dlg._base_rows
+    before = len(dlg.grid.grid_model().rows())
+    assert before > 0
+
+    col_key = None
+    sample_value = None
+    visible_keys = {c.key for c in dlg.grid.grid_model().columns()}
+    for row in dlg._base_rows:
+        for key in visible_keys:
+            val = str(row.cells.get(key, "") or "").strip()
+            if val:
+                col_key, sample_value = key, val
+                break
+        if col_key:
+            break
+    assert col_key and sample_value
+
+    dlg._header_filters()[col_key] = HeaderFilterSpec(
+        column_key=col_key,
+        selected_values=frozenset({sample_value}),
+    )
+    dlg.apply_local_filter()
+    filtered_rows = dlg.grid.grid_model().rows()
+    assert 0 < len(filtered_rows) <= before
+    menu = window._v2_build_grid_context_menu(
+        dlg.grid,
+        filtered_rows[0].row_id,
+        col_key,
+        view_mode=dlg._mode,
+    )
+    assert menu.actions()
+
+
+def test_filter_sort_channel_ui_and_clear(loaded_window, sample_projects):
+    from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
+
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.FLOW)
+    rows = window._v2_dyn_grid.grid_model().rows()
+    assert rows
+    col_key = window._v2_dyn_grid.grid_model().columns()[0].key
+    sample_value = str(rows[0].cells.get(col_key, "") or "SMOKE_FILTER_VALUE")
+
+    window._v2_grid_header_filters = {
+        col_key: HeaderFilterSpec(
+            column_key=col_key,
+            text_mode=TEXT_CONTAINS,
+            text_query=sample_value[: max(1, len(sample_value) // 2)],
+        )
+    }
+    window._v2_apply_header_filters()
+    assert "表头" in window._v2_filter_status.text() or "筛选：" in window._v2_filter_status.text()
+
+    window._v2_clear_all_view_filters()
+    assert not window._v2_grid_header_filters
+    assert "表头" not in window._v2_filter_status.text()
+    assert "项目" in window._v2_filter_status.text()
 
 
 def test_cell_edit_and_undo(loaded_window, sample_projects):
@@ -892,3 +1350,41 @@ def test_cell_edit_and_undo(loaded_window, sample_projects):
 
     window._v2_undo_stack.undo()
     assert record.get("remark") == original
+
+
+def test_plan_acceptance_dialog_opens_and_lists_items(loaded_window):
+    from PyQt6.QtWidgets import QTableWidget
+
+    from costflow.services.plan_acceptance import AcceptanceStatus, PlanAcceptanceService
+    from costflow.views.plan_acceptance_dialog import PlanAcceptanceDialog
+
+    window = loaded_window
+    toolbar = window._v2_top_toolbar
+    assert toolbar is not None
+    assert getattr(toolbar, "btn_plan_acceptance", None) is not None
+
+    window._v2_on_toolbar_action("acceptance.open", {})
+    dialog = getattr(window, "_plan_acceptance_dialog", None)
+    assert dialog is not None
+    assert dialog.isVisible()
+
+    table = dialog.findChild(QTableWidget)
+    assert table is not None
+    assert table.rowCount() >= 30
+
+    items = PlanAcceptanceService().evaluate(window)
+    statuses = {item.status for item in items}
+    assert AcceptanceStatus.UI_READY in statuses
+    assert AcceptanceStatus.SERVICE_ONLY in statuses
+    assert AcceptanceStatus.MISSING in statuses
+
+    dialog.refresh()
+    assert dialog._summary_label.text().startswith("共 ")
+
+    standalone = PlanAcceptanceDialog(
+        evaluate_fn=lambda: PlanAcceptanceService().evaluate(window),
+        open_action_fn=window._v2_on_toolbar_action,
+        parent=window,
+    )
+    standalone.refresh()
+    assert standalone._table.rowCount() >= 30

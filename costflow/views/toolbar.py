@@ -174,6 +174,16 @@ class TopToolbar(QWidget):
         ])
         layout.addWidget(self.btn_special_modules)
 
+        self.btn_plan_acceptance = QToolButton(self)
+        self.btn_plan_acceptance.setText("计划验收")
+        self.btn_plan_acceptance.setToolTip(
+            "打开 UI 重构计划一致性验收工作台（仅 PyQt 可见可操作算完成）"
+        )
+        self.btn_plan_acceptance.clicked.connect(
+            lambda: self.triggered.emit("acceptance.open", {})
+        )
+        layout.addWidget(self.btn_plan_acceptance)
+
         layout.addWidget(self._vline())
         for btn in (
             self.btn_view_cost_summary,
@@ -185,9 +195,12 @@ class TopToolbar(QWidget):
             self.btn_view_metrics,
             self.btn_view_fee_category,
             self.btn_reports,
-            self.btn_special_modules,
         ):
             btn.setVisible(show_view_buttons)
+        # Business modules are operational dialogs, not view toggles. Keep this
+        # menu visible in the compact main workbench so users can open them.
+        self.btn_special_modules.setVisible(True)
+        self.btn_plan_acceptance.setVisible(True)
 
         # ---- Undo / Redo (item 9) ----
         self.btn_undo = QToolButton(self)

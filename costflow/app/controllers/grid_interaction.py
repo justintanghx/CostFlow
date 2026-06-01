@@ -1,0 +1,450 @@
+"""Unified grid context menu, sort/filter channel wiring for MainWindow."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PyQt6.QtCore import QPoint
+
+from costflow.services.right_click_actions import (
+    ACTION_AI_ANALYZE,
+    ACTION_DOWNLOAD,
+    ACTION_MODIFY_DETAILS,
+    ACTION_TRANSLATE,
+    SelectionResolver,
+)
+from costflow.views.grid_context_menu import (
+    GridContextMenuRequest,
+    GridContextMenuSection,
+    build_grid_context_menu,
+    show_standard_grid_context_menu,
+)
+
+
+class GridInteractionMixin:
+    """Standard right-click menu and multi-cell selection for all v2 grids."""
+
+    def _v2_selection_context_from_grid(
+        self,
+        grid,
+        row_id: str,
+        col_key: str,
+        *,
+        view_mode=None,
+    ):
+        """Build ``SelectionContext`` honoring current multi-cell / multi-row selection."""
+        if grid is None:
+            return self._v2_selection_context_for_action_service(
+                row_id,
+                col_key,
+                grid=grid,
+                view_mode=view_mode,
+            )
+        model = grid.grid_model()
+        row_payloads = []
+        for row in model.rows():
+            values = dict(row.raw_cells or {})
+            values.update(row.cells or {})
+            row_payloads.append(
+                {
+                    "row_id": row.row_id,
+                    "record_id": row.record_id,
+                    **values,
+                }
+            )
+        selected_cells: list[tuple[str, str]] = []
+        try:
+            for ix in grid.selectionModel().selectedIndexes():
+                if not ix.isValid():
+                    continue
+                r = model.rows()[ix.row()]
+                c = model.columns()[ix.column()]
+                selected_cells.append((r.row_id, c.key))
+        except Exception:
+            selected_cells = []
+        if not selected_cells:
+            selected_cells = [(row_id, col_key)]
+        active_mode = view_mode if view_mode is not None else self._v2_view_mode
+        view_key = str(getattr(active_mode, "value", active_mode))
+        return SelectionResolver().resolve(
+            view_key=view_key,
+            rows=row_payloads,
+            selected_cells=selected_cells,
+            anchor=(row_id, col_key),
+        )
+
+    def _v2_right_click_service_actions_from_grid(
+        self,
+        grid,
+        row_id: str,
+        col_key: str,
+        *,
+        view_mode=None,
+    ):
+        if self._costflow_db is None:
+            return ()
+        from costflow.services.right_click_actions import RightClickActionService
+
+        context = self._v2_selection_context_from_grid(
+            grid,
+            row_id,
+            col_key,
+            view_mode=view_mode,
+        )
+        return RightClickActionService(self._costflow_db).available_actions(context)
+
+    def _v2_dispatch_right_click_action(
+        self,
+        action_id: str,
+        *,
+        grid,
+        row_id: str,
+        col_key: str,
+        view_mode=None,
+        context=None,
+    ) -> None:
+        if context is None:
+            context = self._v2_selection_context_from_grid(
+                grid,
+                row_id,
+                col_key,
+                view_mode=view_mode,
+            )
+        if action_id == ACTION_TRANSLATE:
+            self._v2_on_toolbar_action("translate.cell", {})
+        elif action_id == ACTION_DOWNLOAD:
+            seen: set[int] = set()
+            for row in context.rows:
+                rec_id = int(getattr(row, "record_id", -1))
+                if rec_id < 0 or rec_id in seen:
+                    continue
+                seen.add(rec_id)
+                self._v2_download_single_row(rec_id)
+        elif action_id == ACTION_AI_ANALYZE:
+            row_ids = [str(row.row_id) for row in context.rows if getattr(row, "row_id", "")]
+            if len(row_ids) == 1:
+                self._v2_prepare_ai_analysis(row_id=row_ids[0])
+            elif len(row_ids) > 1:
+                self._v2_prepare_ai_analysis(row_id=row_ids[0])
+            else:
+                self._v2_prepare_ai_analysis(row_id=row_id)
+        elif action_id == ACTION_MODIFY_DETAILS:
+            self._v2_show_right_click_details(
+                row_id,
+                col_key,
+                grid=grid,
+                view_mode=view_mode,
+                context=context,
+            )
+
+    def _v2_build_grid_context_menu(
+        self,
+        grid,
+        row_id: str,
+        col_key: str,
+        *,
+        view_mode=None,
+        hide_columns_fn=None,
+        extra_sections=None,
+    ):
+        service_actions = self._v2_right_click_service_actions_from_grid(
+            grid,
+            row_id,
+            col_key,
+            view_mode=view_mode,
+        )
+        context = self._v2_selection_context_from_grid(
+            grid,
+            row_id,
+            col_key,
+            view_mode=view_mode,
+        )
+
+        def on_service(action_id: str) -> None:
+            self._v2_dispatch_right_click_action(
+                action_id,
+                grid=grid,
+                row_id=row_id,
+                col_key=col_key,
+                view_mode=view_mode,
+                context=context,
+            )
+
+        copy_fn = paste_fn = None
+        if grid is not None:
+            copy_fn = grid.copy_selection
+            paste_fn = grid.paste_clipboard
+        if hide_columns_fn is None and grid is self._v2_dyn_grid:
+            hide_columns_fn = lambda: self._v2_hide_selected_columns(col_key)
+
+        return build_grid_context_menu(
+            GridContextMenuRequest(
+                parent=self,
+                global_pos=grid.mapToGlobal(grid.rect().topLeft()) if grid is not None else self.rect().topLeft(),
+                service_actions=service_actions,
+                on_service_action=on_service,
+                copy_fn=copy_fn,
+                paste_fn=paste_fn,
+                hide_columns_fn=hide_columns_fn,
+                extra_sections=tuple(extra_sections or ()),
+            )
+        )
+
+    def _v2_dispatch_right_click_service_action(
+        self,
+        action_id: str,
+        *,
+        grid,
+        row_id: str,
+        col_key: str,
+        view_mode=None,
+    ) -> None:
+        self._v2_dispatch_right_click_action(
+            action_id,
+            grid=grid,
+            row_id=row_id,
+            col_key=col_key,
+            view_mode=view_mode,
+        )
+
+    def _v2_show_standard_grid_context_menu(
+        self,
+        grid,
+        row_id: str,
+        col_key: str,
+        global_pos: QPoint,
+        *,
+        view_mode=None,
+        hide_columns_fn=None,
+        extra_sections=None,
+    ) -> None:
+        """Unified PyQt right-click menu for main and scoped grids."""
+        service_actions = self._v2_right_click_service_actions_from_grid(
+            grid,
+            row_id,
+            col_key,
+            view_mode=view_mode,
+        )
+        context = self._v2_selection_context_from_grid(
+            grid,
+            row_id,
+            col_key,
+            view_mode=view_mode,
+        )
+
+        def on_service(action_id: str) -> None:
+            self._v2_dispatch_right_click_action(
+                action_id,
+                grid=grid,
+                row_id=row_id,
+                col_key=col_key,
+                view_mode=view_mode,
+                context=context,
+            )
+
+        copy_fn = paste_fn = None
+        if grid is not None:
+            copy_fn = grid.copy_selection
+            paste_fn = grid.paste_clipboard
+        if hide_columns_fn is None and grid is self._v2_dyn_grid:
+            hide_columns_fn = lambda: self._v2_hide_selected_columns(col_key)
+
+        show_standard_grid_context_menu(
+            GridContextMenuRequest(
+                parent=self,
+                global_pos=global_pos,
+                service_actions=service_actions,
+                on_service_action=on_service,
+                copy_fn=copy_fn,
+                paste_fn=paste_fn,
+                hide_columns_fn=hide_columns_fn,
+                extra_sections=tuple(extra_sections or ()),
+            )
+        )
+
+    def _v2_build_grid_context_extra_sections(self, row_id: str, col_key: str, *, grid=None):
+        """View-specific entries that sit below the standard service/clipboard block."""
+        sections: list[GridContextMenuSection] = []
+        summary_actions: list[tuple[str, Callable[[], None], bool]] = []
+        if str(row_id or "").startswith("summary-"):
+            summary_actions.extend(
+                [
+                    ("跳转到该项目科目明细", lambda: self._v2_open_cost_summary_project(row_id), True),
+                    ("在独立窗口打开该项目", lambda: self._v2_open_scoped_project_window(row_id), True),
+                    ("调整项目映射…", lambda: self._v2_adjust_project_mapping(row_id), True),
+                ]
+            )
+        if summary_actions:
+            sections.append(GridContextMenuSection(actions=summary_actions, separator_before=True))
+
+        explain_actions: list[tuple[str, Callable[[], None], bool]] = []
+        if self._costflow_cost_codes is not None:
+            if grid is not None and grid is not self._v2_dyn_grid:
+                explain_actions.append(
+                    (
+                        "显示科目详细解释",
+                        lambda: self._v2_show_cost_code_explanation_for_grid(grid, row_id, col_key),
+                        True,
+                    )
+                )
+            else:
+                explain_actions.append(
+                    (
+                        "显示科目详细解释",
+                        lambda: self._v2_show_cost_code_explanation(row_id, col_key),
+                        True,
+                    )
+                )
+        if explain_actions:
+            sections.append(GridContextMenuSection(actions=explain_actions, separator_before=True))
+
+        rec_id = self._v2_record_id_for_grid_row(grid, row_id)
+        download_actions: list[tuple[str, Callable[[], None], bool]] = []
+        if rec_id >= 0:
+            download_actions.extend(
+                [
+                    ("打开此行链接", lambda: self._v2_on_row_double_clicked(row_id, "attachment"), True),
+                    ("下载此行附件", lambda: self._v2_download_single_row(rec_id), True),
+                    ("打开下载文件夹", lambda: self._v2_open_row_folder(rec_id), True),
+                ]
+            )
+        if download_actions:
+            sections.append(GridContextMenuSection(actions=download_actions, separator_before=True))
+
+        split_actions: list[tuple[str, Callable[[], None], bool]] = []
+        eng = getattr(self, "_costflow_split_engine", None)
+        if col_key in {
+            "contract_name",
+            "contract_amount",
+            "contract_split_subject",
+            "contract_split_amount",
+            "contract_kind",
+        }:
+            split_actions.append(
+                ("插入合同拆分行", lambda: self._v2_insert_contract_split_row(row_id), True)
+            )
+        if eng is not None and row_id in eng.all_rows:
+            sr = eng.all_rows[row_id]
+            if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
+                split_actions.append(
+                    ("打开上级完整行", lambda: self._v2_show_parent_row_content(row_id), True)
+                )
+            if sr.level in (0, 1, 2):
+                split_actions.append(
+                    ("插入拆分行", lambda: self._v2_insert_split_child(row_id), True)
+                )
+            if sr.level in (2, 3):
+                split_actions.append(
+                    ("删除此拆分行", lambda: self._v2_delete_split_row(row_id), True)
+                )
+        if split_actions:
+            sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
+
+        batch_actions = [
+            ("批量替换…", lambda: self._v2_open_batch_replace(col_key), True),
+        ]
+        sections.append(GridContextMenuSection(actions=batch_actions, separator_before=True))
+        return sections
+
+    def _v2_grid_context_stub(self, row_id, col_key, global_pos):
+        """Phase 11+ — unified right-click menu for the main v2 grid."""
+        extra = self._v2_build_grid_context_extra_sections(
+            row_id,
+            col_key,
+            grid=self._v2_dyn_grid,
+        )
+        self._v2_show_standard_grid_context_menu(
+            self._v2_dyn_grid,
+            row_id,
+            col_key,
+            global_pos,
+            extra_sections=extra,
+        )
+
+    def _v2_scoped_grid_context_stub(self, dlg, row_id, col_key, global_pos):
+        """Unified right-click menu for scoped workbench grids."""
+        extra = self._v2_build_grid_context_extra_sections(row_id, col_key, grid=dlg.grid)
+        self._v2_show_standard_grid_context_menu(
+            dlg.grid,
+            row_id,
+            col_key,
+            global_pos,
+            view_mode=dlg._mode,
+            hide_columns_fn=lambda: dlg.hide_selected_columns(col_key),
+            extra_sections=extra,
+        )
+
+    def _v2_show_view_filters_dialog(self) -> None:
+        """Show a readable summary of the active filter/sort channel."""
+        lines = self._v2_active_filter_summary_lines()
+        if not lines:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.information(self, "当前筛选 / 排序", "当前视角没有额外的筛选或排序条件。")
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.information(self, "当前筛选 / 排序", "\n".join(lines))
+
+    def _v2_active_filter_summary_lines(self) -> list[str]:
+        lines: list[str] = []
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None:
+            try:
+                state = pf.state()
+                names = sorted(getattr(state, "selected_names", set()) or set())
+                if names:
+                    lines.append(f"项目筛选：{len(names)} 项（{', '.join(names[:5])}{'…' if len(names) > 5 else ''}）")
+            except Exception:
+                pass
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is not None:
+            try:
+                conds = [c for c in cp.conditions() if not c.is_empty()]
+                if conds:
+                    logic = cp.logic() if hasattr(cp, "logic") else "all"
+                    lines.append(f"组合筛选：{len(conds)} 条条件（{'任一' if logic == 'any' else '全部'}满足）")
+            except Exception:
+                pass
+        try:
+            source_box = getattr(self, "cmb_source_filter", None)
+            status_box = getattr(self, "cmb_status_filter", None)
+            if source_box is not None:
+                flow_types = list(source_box.checked_data())
+                if flow_types:
+                    lines.append(f"数据源类型：{', '.join(flow_types)}")
+            if status_box is not None:
+                statuses = list(status_box.checked_data())
+                if statuses:
+                    lines.append(f"流程状态：{', '.join(statuses)}")
+        except Exception:
+            pass
+        header_filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        if header_filters:
+            lines.append(f"表头筛选：{len(header_filters)} 列")
+            try:
+                cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+                label_by_key = {c.key: c.label for c in cols}
+            except Exception:
+                label_by_key = {}
+            for key in header_filters:
+                lines.append(f"  · {label_by_key.get(key, key)}")
+        header_sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if header_sorts:
+            try:
+                cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+                label_by_key = {c.key: c.label for c in cols}
+            except Exception:
+                label_by_key = {}
+            sort_parts = []
+            for i, (key, direction) in enumerate(header_sorts.items(), start=1):
+                arrow = "升序" if direction != "desc" else "降序"
+                sort_parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
+            lines.append("表头排序：" + " → ".join(sort_parts))
+        display_state = getattr(self, "_v2_summary_display_filter", None)
+        if display_state and any(
+            getattr(display_state, attr, None)
+            for attr in ("cost_owners", "project_types", "project_ids")
+        ):
+            lines.append("成本汇总展示筛选：已启用")
+        return lines

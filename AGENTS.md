@@ -1,10 +1,9 @@
 # AGENTS.md — CostFlow maintenance contract
 
-This file is the binding workflow for **any** AI assistant or developer that
-changes this repository. It exists so that, no matter which tool or model edits
-the code next, the project stays organized, tested, and documented. Read it
-fully before making changes. (Cursor also enforces a short version of this via
-`.cursor/rules/costflow-workflow.mdc`.)
+This file is the **single** binding contract for **any** AI assistant or
+developer that changes this repository — Cursor, CLI agents, and other tools
+alike. Read it fully before making changes; no separate `.cursor/rules` files
+are required.
 
 The companion reference is [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): the
 full development document (features, data/UI/testing logic, and an
@@ -99,6 +98,67 @@ When done, report: what changed and why, where it lives (which module/mixin and
 why there), the test result (`check.ps1` output summary), and confirm
 `docs/DEVELOPMENT.md` was regenerated/updated.
 
+## 6. Coding behavior
+
+These guidelines complement §0 (project constraints). They bias toward caution
+over speed; use judgment on trivial tasks.
+
+1. **Think before coding** — State assumptions explicitly. If uncertain, ask. If
+   a simpler approach exists, say so. Do not pick silently among multiple
+   interpretations.
+2. **Simplicity first** — Implement only what was requested. No abstractions for
+   single-use code. No error handling for impossible scenarios. If the diff is
+   much larger than needed, simplify.
+3. **Surgical changes** — Touch only code that traces directly to the request.
+   Match existing style. Do not "improve" adjacent code, comments, or formatting.
+   Remove dead code only when **your** changes made it unused; do not delete
+   pre-existing dead code unless asked.
+4. **Goal-driven execution** — Turn tasks into verifiable goals (e.g. "write a
+   failing test, then fix the bug"). For multi-step work, list brief steps with
+   a verify check for each.
+
+## 7. Code intelligence and MCP (optional)
+
+### 7.1 CodeGraph index
+
+This project has CodeGraph initialized at `.codegraph/`.
+
+For architecture, "where is X", call-chain, impact, or navigation questions,
+prefer CodeGraph MCP tools before broad file scans:
+
+- `codegraph_context` — focused context for a task or feature area
+- `codegraph_search` — find symbols by name
+- `codegraph_callers`, `codegraph_callees`, `codegraph_trace`, `codegraph_impact`
+  — dependency and change-impact analysis
+
+Use raw file reads only when CodeGraph lacks enough detail or when verifying a
+precise implementation detail.
+
+Keep the index fresh: run `codegraph sync` after notable edits, or
+`codegraph index --force` after large refactors. Adjust the command path to your
+local CodeGraph install.
+
+### 7.2 MCP server configuration (Cursor)
+
+If you use Cursor with CodeGraph MCP, create or update `.cursor/mcp.json` (paths
+are machine-specific):
+
+```json
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "<path-to>/codegraph.cmd",
+      "args": ["serve", "--mcp"]
+    }
+  }
+}
+```
+
+Example on this machine: `C:\Users\thuai\AppData\Local\codegraph\current\bin\codegraph.cmd`.
+
+AI tools without MCP can still navigate via `.codegraph/` and normal file search;
+MCP is an optional enhancement.
+
 ---
 
 ## Definition of done (checklist)
@@ -109,3 +169,4 @@ why there), the test result (`check.ps1` output summary), and confirm
 - [ ] `python scripts/gen_docs.py` run; narrative docs updated.
 - [ ] `scripts/check.ps1` is green.
 - [ ] Change summary reported to the user.
+- [ ] CodeGraph index synced if the change was structural or a large refactor.

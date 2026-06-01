@@ -125,6 +125,7 @@ class FilteringMixin:
         )
         self._v2_refresh_grid(survivors)
         self.update_data_stats()
+        self._v2_update_filter_status_label()
 
     def _v2_project_filter_signature(self, state):
         if state is None or state.is_empty():
@@ -453,27 +454,17 @@ class FilteringMixin:
             return {}
 
     def _v2_collect_header_filter_payload(self) -> dict:
-        """收集表头筛选 + 多级排序（按视角独立）。
-
-        - filters: {mode: {col: spec_dict_or_list}}  仅保留可序列化的值
-        - sorts:   {mode: [[col, direction], ...]}    保留添加顺序（多级排序优先级）
-        """
+        """收集表头筛选 + 多级排序（按视角独立）。"""
         try:
+            from costflow.services.grid_filter_sort import (
+                serialize_header_filters,
+                serialize_header_sorts,
+            )
+
             by_mode_filters = getattr(self, "_v2_header_filters_by_mode", {}) or {}
             filters_out = {}
             for mode_key, filters in by_mode_filters.items():
-                serialized = {}
-                for col_key, val in (filters or {}).items():
-                    if isinstance(val, set):
-                        serialized[col_key] = sorted(list(val))
-                    elif isinstance(val, (list, tuple)):
-                        serialized[col_key] = list(val)
-                    elif isinstance(val, dict):
-                        serialized[col_key] = val
-                    else:
-                        # FilterSpec 等不可 JSON 化的对象跳过；下次启动时由
-                        # 列 header 重新触发筛选弹窗即可。
-                        continue
+                serialized = serialize_header_filters(filters or {})
                 if serialized:
                     filters_out[str(mode_key)] = serialized
             by_mode_sorts = getattr(self, "_v2_header_sorts_by_mode", {}) or {}
@@ -481,7 +472,7 @@ class FilteringMixin:
             for mode_key, sorts in by_mode_sorts.items():
                 if not sorts:
                     continue
-                sorts_out[str(mode_key)] = [[k, v] for k, v in sorts.items()]
+                sorts_out[str(mode_key)] = serialize_header_sorts(sorts)
             return {"filters": filters_out, "sorts": sorts_out}
         except Exception:
             return {}
@@ -532,7 +523,11 @@ class FilteringMixin:
 
     def _v2_restore_header_filter(self, payload: dict) -> None:
         try:
-            # 兼容旧结构 (payload = {mode: {col: spec}}) 与新结构 ({filters, sorts})
+            from costflow.services.grid_filter_sort import (
+                deserialize_header_filters,
+                deserialize_header_sorts,
+            )
+
             filters_data = payload
             sorts_data = {}
             if isinstance(payload, dict) and ("filters" in payload or "sorts" in payload):
@@ -542,24 +537,123 @@ class FilteringMixin:
             for mode_key, filters in (filters_data or {}).items():
                 if not isinstance(filters, dict):
                     continue
-                restored_filters[str(mode_key)] = dict(filters)
+                specs = deserialize_header_filters(filters)
+                if specs:
+                    restored_filters[str(mode_key)] = specs
             self._v2_header_filters_by_mode = restored_filters
             restored_sorts = {}
             for mode_key, entries in (sorts_data or {}).items():
-                if not isinstance(entries, list):
-                    continue
-                ordered = {}
-                for entry in entries:
-                    if isinstance(entry, (list, tuple)) and len(entry) == 2:
-                        ordered[str(entry[0])] = str(entry[1])
+                ordered = deserialize_header_sorts(entries)
                 if ordered:
                     restored_sorts[str(mode_key)] = ordered
             self._v2_header_sorts_by_mode = restored_sorts
-            # 同步当前视角的活跃 dict
             if self._v2_view_mode is not None:
                 self._v2_load_header_state_for_mode(self._v2_view_mode)
         except Exception as e:
             print(f"_v2_restore_header_filter warning: {e}")
+
+    def _v2_resolve_header_owner(self, state_owner=None):
+        return state_owner if state_owner is not None else self
+
+    def _v2_owner_header_filters(self, owner) -> dict:
+        if hasattr(owner, "_header_filters"):
+            return owner._header_filters()
+        filters = getattr(owner, "_v2_grid_header_filters", None)
+        if filters is None:
+            owner._v2_grid_header_filters = {}
+            return owner._v2_grid_header_filters
+        return filters
+
+    def _v2_owner_header_sorts(self, owner) -> dict:
+        if hasattr(owner, "_header_sorts"):
+            return owner._header_sorts()
+        sorts = getattr(owner, "_v2_grid_header_sorts", None)
+        if sorts is None:
+            owner._v2_grid_header_sorts = {}
+            return owner._v2_grid_header_sorts
+        return sorts
+
+    def _v2_owner_base_rows(self, owner, grid) -> list:
+        if hasattr(owner, "_base_rows"):
+            return list(owner._base_rows)
+        cached = getattr(self, "_v2_base_grid_rows", None)
+        if cached is not None:
+            return list(cached)
+        return list(grid.grid_model().rows())
+
+    def _v2_owner_on_header_changed(self, owner) -> None:
+        if hasattr(owner, "apply_local_filter"):
+            owner.apply_local_filter()
+            if hasattr(owner, "_persist_header_state_for_mode"):
+                owner._persist_header_state_for_mode()
+            return
+        self._v2_remember_header_state_for_mode()
+        self._v2_apply_header_filters()
+        self._v2_persist_active_filters()
+
+    def _v2_show_grid_header_menu(
+        self,
+        col_key: str,
+        global_pos,
+        *,
+        grid=None,
+        state_owner=None,
+    ) -> None:
+        """Open the Excel-style sort + filter menu under the clicked header."""
+        target_grid = grid if grid is not None else self._v2_dyn_grid
+        if target_grid is None:
+            return
+        owner = self._v2_resolve_header_owner(state_owner)
+        try:
+            from costflow.views.excel_header_menu import SORT_NONE, ExcelHeaderMenu
+            from costflow.views.grid_columns import COLUMN_BY_KEY
+        except Exception as e:
+            print(f"_v2_show_grid_header_menu import warning: {e}")
+            return
+        col = COLUMN_BY_KEY.get(col_key)
+        if col is None:
+            for grid_col in target_grid.grid_model().columns():
+                if grid_col.key == col_key:
+                    col = grid_col
+                    break
+        if col is None:
+            return
+        values = []
+        seen = set()
+        for row in self._v2_owner_base_rows(owner, target_grid):
+            cell_values = getattr(row, "cells", row if isinstance(row, dict) else {})
+            v = cell_values.get(col_key, "") if isinstance(cell_values, dict) else ""
+            if v is None:
+                continue
+            sv = str(v)
+            if sv in seen:
+                continue
+            seen.add(sv)
+            values.append(sv)
+        header_sorts = self._v2_owner_header_sorts(owner)
+        current_sort = header_sorts.get(col_key, SORT_NONE)
+        dlg = ExcelHeaderMenu(
+            col_key,
+            col.label,
+            values,
+            current_sort=current_sort,
+            parent=self,
+        )
+        dlg.move(global_pos)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        spec = dlg.result_spec()
+        header_filters = self._v2_owner_header_filters(owner)
+        if spec.cleared or spec.is_empty():
+            header_filters.pop(col_key, None)
+            header_sorts.pop(col_key, None)
+        else:
+            header_filters[col_key] = spec
+            if spec.sort:
+                header_sorts[col_key] = spec.sort
+            else:
+                header_sorts.pop(col_key, None)
+        self._v2_owner_on_header_changed(owner)
 
     def _v2_restore_combo_filter(self, payload: dict) -> None:
         cp = getattr(self, "_v2_combo_panel", None)
@@ -575,7 +669,6 @@ class FilteringMixin:
 
             try:
                 cp.blockSignals(True)
-                # 移除现有行，但保持至少 1 行以维持 UI 一致
                 for r in list(cp._rows):
                     cp.remove_row(r)
                 rows = []
@@ -614,65 +707,6 @@ class FilteringMixin:
         except Exception as e:
             print(f"_v2_restore_project_filter warning: {e}")
 
-    def _v2_show_grid_header_menu(self, col_key: str, global_pos) -> None:
-        """Open the Excel-style sort + filter menu under the clicked header."""
-        if self._v2_dyn_grid is None:
-            return
-        try:
-            from costflow.views.excel_header_menu import (
-                SORT_NONE,
-                ExcelHeaderMenu,
-            )
-            from costflow.views.grid_columns import COLUMN_BY_KEY
-        except Exception as e:
-            print(f"_v2_show_grid_header_menu import warning: {e}")
-            return
-        col = COLUMN_BY_KEY.get(col_key)
-        if col is None:
-            return
-        model = self._v2_dyn_grid.grid_model()
-        rows = model.rows()
-        # Build candidate values from currently rendered rows for this column.
-        values = []
-        seen = set()
-        for r in rows:
-            v = r.cells.get(col_key, "")
-            if v is None:
-                continue
-            sv = str(v)
-            if sv in seen:
-                continue
-            seen.add(sv)
-            values.append(sv)
-        current_sort = getattr(self, "_v2_grid_header_sorts", {}).get(col_key, SORT_NONE)
-        dlg = ExcelHeaderMenu(
-            col_key,
-            col.label,
-            values,
-            current_sort=current_sort,
-            parent=self,
-        )
-        dlg.move(global_pos)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        spec = dlg.result_spec()
-        # Persist + apply.
-        if not hasattr(self, "_v2_grid_header_filters"):
-            self._v2_grid_header_filters = {}
-        if not hasattr(self, "_v2_grid_header_sorts"):
-            self._v2_grid_header_sorts = {}
-        if spec.cleared or spec.is_empty():
-            self._v2_grid_header_filters.pop(col_key, None)
-            self._v2_grid_header_sorts.pop(col_key, None)
-        else:
-            self._v2_grid_header_filters[col_key] = spec
-            if spec.sort:
-                self._v2_grid_header_sorts[col_key] = spec.sort
-            else:
-                self._v2_grid_header_sorts.pop(col_key, None)
-        self._v2_remember_header_state_for_mode()
-        self._v2_apply_header_filters()
-
     def _v2_apply_header_filters(self) -> None:
         """Apply column-header sort + filter specs to the grid in-place."""
         if self._v2_dyn_grid is None:
@@ -692,6 +726,7 @@ class FilteringMixin:
         except Exception as e:
             print(f"header footer rebuild warning: {e}")
         self._v2_update_header_markers()
+        self._v2_update_filter_status_label()
         self.update_data_stats()
 
     def _v2_update_header_markers(self) -> None:
@@ -736,27 +771,94 @@ class FilteringMixin:
             self._v2_remember_header_state_for_mode()
             self._v2_apply_header_filters()
             self._v2_persist_active_filters()
+            self._v2_update_filter_status_label()
         except Exception as e:
             print(f"_v2_clear_all_header_sorts warning: {e}")
 
-    def _v2_apply_header_filters_to_rows(self, rows):
-        """Apply persisted v2 header filters/sorts to freshly built GridRows.
-
-        多级排序：``_v2_grid_header_sorts`` 是按用户添加顺序排列的 dict
-        ``{col_key: direction}``。优先级 = 添加顺序的反向（最早添加的为最高优先级）。
-        实现：以最低优先级开始，做多次稳定排序，最终高优先级覆盖在最上层。
-        """
+    def _v2_clear_all_header_filters(self) -> None:
+        """Clear only column-header filters for the active view (keep sorts)."""
         try:
-            from costflow.views.excel_header_menu import SORT_DESC
-        except Exception:
-            SORT_DESC = "desc"
+            self._v2_grid_header_filters = {}
+            self._v2_remember_header_state_for_mode()
+            self._v2_apply_header_filters()
+            self._v2_persist_active_filters()
+            self._v2_update_filter_status_label()
+        except Exception as e:
+            print(f"_v2_clear_all_header_filters warning: {e}")
+
+    def _v2_update_filter_status_label(self) -> None:
+        """Refresh the grid-bar label summarising active view filters."""
+        lbl = getattr(self, "_v2_filter_status", None)
+        if lbl is None:
+            return
+        parts: list[str] = []
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None:
+            try:
+                state = pf.state()
+                names = getattr(state, "selected_names", set()) or set()
+                if names:
+                    parts.append(f"项目 {len(names)}")
+            except Exception:
+                pass
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is not None:
+            try:
+                cond_count = len([c for c in cp.conditions() if not c.is_empty()])
+                if cond_count:
+                    parts.append(f"组合 {cond_count}")
+            except Exception:
+                pass
+        header_filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        if header_filters:
+            parts.append(f"表头筛 {len(header_filters)}")
+        header_sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if header_sorts:
+            parts.append(f"排序 {len(header_sorts)}")
+        display_state = getattr(self, "_v2_summary_display_filter", None)
+        if display_state and any(
+            getattr(display_state, attr, None)
+            for attr in ("cost_owners", "project_types", "project_ids")
+        ):
+            parts.append("汇总展示")
+        if not parts:
+            lbl.setText("筛选：无")
+            lbl.setStyleSheet("color:#5f6368;")
+            lbl.setToolTip("尚未设置额外筛选。点击「查看筛选」可查看详情。")
+            return
+        lbl.setText("筛选：" + " · ".join(parts))
+        lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
+        lbl.setToolTip("当前视角活跃筛选摘要。点击「查看筛选」查看完整条件。")
+
+    def _v2_clear_all_view_filters(self) -> None:
+        """Clear combo/header/summary-display filters for the active view."""
+        try:
+            self._v2_grid_header_filters = {}
+            self._v2_grid_header_sorts = {}
+            self._v2_remember_header_state_for_mode()
+            self.column_filters = {}
+            if self._v2_combo_panel is not None:
+                try:
+                    self._v2_combo_panel.blockSignals(True)
+                    self._v2_combo_panel.clear()
+                finally:
+                    self._v2_combo_panel.blockSignals(False)
+            if hasattr(self, "_v2_clear_summary_display_filter"):
+                self._v2_clear_summary_display_filter()
+            self._v2_apply_filters()
+            self._v2_persist_active_filters()
+            self._v2_update_filter_status_label()
+        except Exception as e:
+            print(f"_v2_clear_all_view_filters warning: {e}")
+
+    def _v2_apply_header_filters_to_rows(self, rows):
+        """Apply persisted v2 header filters/sorts to freshly built GridRows."""
+        from costflow.services.grid_filter_sort import apply_header_state_to_rows
+
         filters = getattr(self, "_v2_grid_header_filters", {}) or {}
         sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
         if not filters and not sorts:
             return rows
-        # 矩阵模式下静态视角持久化的 filter/sort 列在矩阵列里不存在(键名带
-        # matrix__N__ 前缀),直接套用会因为读到 "" 把全部行过滤掉。这里以
-        # 当前 grid 实际列为白名单,过滤掉不适用的条目。
         try:
             current_keys = {
                 c.key
@@ -764,44 +866,12 @@ class FilteringMixin:
             }
         except Exception:
             current_keys = set()
-        if current_keys:
-            filters = {k: v for k, v in filters.items() if k in current_keys}
-            sorts = {k: v for k, v in sorts.items() if k in current_keys}
-        if not filters and not sorts:
-            return rows
-        if filters:
-            rows = [
-                r
-                for r in rows
-                if all(spec.matches(str(r.cells.get(k, ""))) for k, spec in filters.items())
-            ]
-        # 多级排序：先按最低优先级排序，再按更高优先级稳定排序。
-        if sorts:
-            ordered = list(sorts.items())  # (col_key, direction) 按用户添加顺序
-
-            def _make_keyfn(col_key):
-                def keyfn(r):
-                    val = r.cells.get(col_key, "")
-                    try:
-                        return (0, float(str(val).replace(",", "").replace("$", "")))
-                    except (ValueError, TypeError):
-                        return (1, str(val).lower())
-
-                return keyfn
-
-            if isinstance(rows, list):
-                row_list = rows
-            else:
-                row_list = list(rows)
-            # 反向：最早添加（最高优先级）放到最后一次排序，覆盖前面的结果
-            for col_key, direction in reversed(ordered):
-                row_list.sort(
-                    key=_make_keyfn(col_key),
-                    reverse=(direction == SORT_DESC),
-                )
-            return row_list
-
-        return rows
+        return apply_header_state_to_rows(
+            rows,
+            filters,
+            sorts,
+            column_keys=current_keys or None,
+        )
 
     def apply_filters(self):
         start = time.perf_counter()

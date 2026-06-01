@@ -792,6 +792,16 @@ class V2GridDetachedDialog(QDialog):
             except Exception:
                 pass
             try:
+                self.grid.headerMenuRequested.connect(
+                    lambda col_key, pos: parent_window._v2_show_grid_header_menu(
+                        col_key,
+                        pos,
+                        grid=self.grid,
+                    )
+                )
+            except Exception:
+                pass
+            try:
                 self.grid.rowDoubleClicked.connect(parent_window._v2_on_row_double_clicked)
             except Exception:
                 pass
