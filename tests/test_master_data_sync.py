@@ -1,0 +1,146 @@
+import os
+import tempfile
+import unittest
+
+from costflow.db import Database, FlowTransactionDAO, MasterDataMirrorDAO
+from costflow.master_data_sync import FlowRecognitionService, sync_master_indexes_to_local
+from costflow.project_map import Project, ProjectIndex, Vendor, VendorIndex
+from costflow.schema import Record
+
+
+def make_project_index():
+    return ProjectIndex(
+        [
+            Project("S1000-00", "2 Lowery Drive", door_number="2", is_parent=True),
+            Project("S2000-00", "9 Oak Avenue", door_number="9", is_parent=True),
+            Project("S3000-00", "9 Oak Street", door_number="9", is_parent=True),
+            Project("S4000-00", "Hidden Door Project", door_number="77", is_parent=True),
+        ]
+    )
+
+
+def make_vendor_index():
+    return VendorIndex(
+        [
+            Vendor("V-100", "Supply Co"),
+            Vendor("V-200", "Build Partners LLC"),
+        ]
+    )
+
+
+class MasterDataSyncTest(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.addCleanup(self.cleanup_db)
+
+    def cleanup_db(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def service(self):
+        return FlowRecognitionService.from_indexes(make_project_index(), make_vendor_index())
+
+    def test_sync_master_indexes_to_local_mirror_tables(self):
+        result = sync_master_indexes_to_local(
+            self.db,
+            make_project_index(),
+            make_vendor_index(),
+            source_file_hash="hash-1",
+            import_batch_id="batch-1",
+        )
+        dao = MasterDataMirrorDAO(self.db)
+
+        self.assertEqual(result.project_count, 4)
+        self.assertEqual(result.vendor_count, 2)
+        self.assertEqual(dao.project_count("local"), 4)
+        self.assertEqual(dao.vendor_count("local"), 2)
+
+    def test_project_id_exact_match_from_source_project_token(self):
+        result = self.service().recognize_project({"source_project_token": "S1000-00"})
+
+        self.assertEqual(result.project_id, "S1000-00")
+        self.assertEqual(result.project_name, "2 Lowery Drive")
+        self.assertEqual(result.state, "confirmed")
+        self.assertEqual(result.method, "exact_id")
+
+    def test_project_name_exact_match_from_record(self):
+        record = Record(
+            0,
+            2,
+            {},
+            {"sw_project_addr": "2 Lowery Drive", "payee": ""},
+            record_key="speed:1",
+        )
+
+        result = self.service().recognize_project(record.effective)
+
+        self.assertEqual(result.project_id, "S1000-00")
+        self.assertEqual(result.state, "confirmed")
+        self.assertEqual(result.method, "exact_name")
+
+    def test_project_address_and_door_matching_reuse_project_map_logic(self):
+        service = self.service()
+
+        norm_core = service.recognize_project({"sw_project_addr": "2 Lowery Dr Atherton"})
+        door = service.recognize_project({"sw_project_addr": "77"})
+
+        self.assertEqual(norm_core.project_id, "S1000-00")
+        self.assertEqual(norm_core.method, "norm_core")
+        self.assertEqual(door.project_id, "S4000-00")
+        self.assertEqual(door.state, "suggested")
+        self.assertEqual(door.method, "door")
+
+    def test_project_unmatched_and_ambiguous_states(self):
+        service = self.service()
+
+        unmatched = service.recognize_project({"sw_project_addr": "No Such Project"})
+        ambiguous = service.recognize_project({"sw_project_addr": "9"})
+
+        self.assertEqual(unmatched.state, "unmatched")
+        self.assertEqual(ambiguous.state, "ambiguous")
+        self.assertEqual(ambiguous.method, "ambiguous")
+
+    def test_vendor_payee_recognition(self):
+        result = self.service().recognize_vendor({"payee": "Supply Company LLC"})
+
+        self.assertEqual(result.vendor_id, "V-100")
+        self.assertEqual(result.vendor_name, "Supply Co")
+        self.assertEqual(result.state, "confirmed")
+
+    def test_flow_transaction_recognition_writes_cache_columns(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "speed:1",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-1",
+                    "sw_project_addr": "S1000-00",
+                    "payee": "Build Partners",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+
+        results = self.service().recognize_flow_transactions(self.db)
+
+        row = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='speed:1'")
+        self.assertEqual(len(results), 1)
+        self.assertEqual(row["recognized_project_id"], "S1000-00")
+        self.assertEqual(row["recognized_project_method"], "exact_id")
+        self.assertEqual(row["recognized_vendor_id"], "V-200")
+        self.assertEqual(row["recognized_vendor_state"], "confirmed")
+
+
+if __name__ == "__main__":
+    unittest.main()

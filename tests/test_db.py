@@ -1,14 +1,18 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 
 from costflow.db import (
     SCHEMA_VERSION,
+    AuditLogDAO,
     CellStateDAO,
+    ConflictLogDAO,
     Database,
     FlowTransactionDAO,
     SettingsDAO,
     SplitRowDAO,
+    SyncQueueDAO,
     open_db,
 )
 
@@ -148,6 +152,162 @@ class DatabaseLightTest(unittest.TestCase):
         rows = dao.all_rows()
         self.assertEqual({row["record_key"] for row in rows}, {"speed:2", "ramp:1"})
         self.assertEqual(dao.count(), 2)
+
+    def test_migrates_v11_flow_transactions_to_phase1_schema(self):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute("INSERT INTO schema_meta(key, value) VALUES('version', '11')")
+            conn.execute(
+                """
+                CREATE TABLE flow_transactions (
+                    record_key TEXT PRIMARY KEY,
+                    source_key TEXT NOT NULL,
+                    request_no TEXT,
+                    imported_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    raw_json TEXT
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO flow_transactions(
+                    record_key, source_key, request_no, imported_at, updated_at, raw_json
+                ) VALUES('speed:1', 'speed_lark', 'REQ-1', 1, 1, '{}')
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        self.db = Database(self.db_path)
+
+        version = self.db.fetchone("SELECT value FROM schema_meta WHERE key='version'")
+        flow_columns = {
+            row["name"] for row in self.db.fetchall("PRAGMA table_info(flow_transactions)")
+        }
+        tables = {
+            row["name"]
+            for row in self.db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+
+        self.assertEqual(version["value"], str(SCHEMA_VERSION))
+        self.assertIn("recognized_project_id", flow_columns)
+        self.assertIn("recognized_vendor_score", flow_columns)
+        self.assertIn("cloud_project_master", tables)
+        self.assertIn("cloud_vendor_mapping", tables)
+        self.assertIn("sync_queue", tables)
+        self.assertIn("audit_log", tables)
+        self.assertIn("conflict_log", tables)
+        row = self.db.fetchone("SELECT request_no FROM flow_transactions")
+        self.assertEqual(row["request_no"], "REQ-1")
+
+    def test_flow_transaction_recognition_cache_columns_roundtrip(self):
+        self.db = Database(self.db_path)
+        dao = FlowTransactionDAO(self.db)
+        dao.replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "speed:1",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-1",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+
+        dao.update_recognition_cache(
+            "speed:1",
+            project_id="P-100",
+            project_name="100 Main",
+            project_state="confirmed",
+            project_method="exact_id",
+            project_score=1.0,
+            vendor_id="V-200",
+            vendor_name="Supply Co",
+            vendor_state="suggested",
+            vendor_method="fuzzy",
+            vendor_score=0.82,
+        )
+
+        row = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='speed:1'")
+        self.assertEqual(row["recognized_project_id"], "P-100")
+        self.assertEqual(row["recognized_project_state"], "confirmed")
+        self.assertEqual(row["recognized_vendor_name"], "Supply Co")
+        self.assertAlmostEqual(row["recognized_vendor_score"], 0.82)
+
+    def test_sync_queue_writes_pending_items_and_tracks_status(self):
+        self.db = Database(self.db_path)
+        dao = SyncQueueDAO(self.db)
+
+        queue_id = dao.enqueue(
+            entity_type="project_mapping",
+            entity_key="token:main",
+            action="upsert",
+            payload={"project_id": "P-100"},
+        )
+        pending = dao.pending()
+
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["id"], queue_id)
+        self.assertEqual(pending[0]["payload"], {"project_id": "P-100"})
+
+        dao.mark_failed(queue_id, "offline")
+        failed = dao.pending()[0]
+        self.assertEqual(failed["attempts"], 1)
+        self.assertEqual(failed["last_error"], "offline")
+
+        dao.mark_done(queue_id)
+        self.assertEqual(dao.pending(), [])
+
+    def test_audit_log_is_append_only(self):
+        self.db = Database(self.db_path)
+        dao = AuditLogDAO(self.db)
+
+        first_id = dao.append(
+            entity_type="project_mapping",
+            entity_key="token:main",
+            field_key="project_id",
+            old_value="",
+            new_value="P-100",
+            action="insert",
+            created_by="tester",
+        )
+        second_id = dao.append(
+            entity_type="project_mapping",
+            entity_key="token:main",
+            field_key="project_id",
+            old_value="P-100",
+            new_value="P-101",
+            action="update",
+            created_by="tester",
+        )
+
+        rows = dao.for_entity("project_mapping", "token:main")
+        self.assertEqual([row["id"] for row in rows], [first_id, second_id])
+        self.assertEqual([row["new_value"] for row in rows], ["P-100", "P-101"])
+
+    def test_conflict_log_records_and_resolves_conflicts(self):
+        self.db = Database(self.db_path)
+        dao = ConflictLogDAO(self.db)
+
+        conflict_id = dao.append(
+            entity_type="project_profile",
+            entity_key="P-100",
+            field_key="cost_owner",
+            local_value="Alice",
+            remote_value="Bob",
+        )
+        unresolved = dao.unresolved()
+
+        self.assertEqual(len(unresolved), 1)
+        self.assertEqual(unresolved[0]["id"], conflict_id)
+
+        dao.resolve(conflict_id, resolution="local", resolved_by="tester")
+        self.assertEqual(dao.unresolved(), [])
 
 
 if __name__ == "__main__":

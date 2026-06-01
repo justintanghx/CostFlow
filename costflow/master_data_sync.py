@@ -1,0 +1,220 @@
+"""Master-data mirror sync and flow recognition cache services.
+
+Phase 3 intentionally reuses ``project_map`` for all Project/Vendor matching
+rules. This module only adapts those resolvers to local SQLite mirror/cache
+writes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Mapping, Optional
+
+from .db import Database, FlowTransactionDAO, MasterDataMirrorDAO
+from .project_map import (
+    ProjectIndex,
+    ProjectResolution,
+    ProjectResolver,
+    VendorIndex,
+    VendorResolution,
+    VendorResolver,
+)
+from .schema import Record
+
+
+LOCAL_ORG_ID = "local"
+
+
+@dataclass(frozen=True)
+class MasterDataSyncResult:
+    project_count: int = 0
+    vendor_count: int = 0
+
+
+@dataclass(frozen=True)
+class FlowRecognitionResult:
+    record_key: str
+    project: ProjectResolution
+    vendor: VendorResolution
+
+
+def sync_master_indexes_to_local(
+    db: Database,
+    project_index: ProjectIndex,
+    vendor_index: VendorIndex,
+    *,
+    org_id: str = LOCAL_ORG_ID,
+    source_file_hash: str = "",
+    import_batch_id: str = "",
+) -> MasterDataSyncResult:
+    """Mirror already-loaded Project/Vendor master indexes into local SQLite."""
+    dao = MasterDataMirrorDAO(db)
+    project_count = dao.replace_projects(
+        org_id,
+        project_index.all,
+        source_file_hash=source_file_hash,
+        import_batch_id=import_batch_id,
+    )
+    vendor_count = dao.replace_vendors(
+        org_id,
+        vendor_index.all,
+        source_file_hash=source_file_hash,
+    )
+    return MasterDataSyncResult(project_count=project_count, vendor_count=vendor_count)
+
+
+class FlowRecognitionService:
+    """Recognize Project/Vendor for flow rows and persist cache columns."""
+
+    def __init__(self, project_resolver: ProjectResolver, vendor_resolver: VendorResolver):
+        self.project_resolver = project_resolver
+        self.vendor_resolver = vendor_resolver
+
+    @classmethod
+    def from_indexes(
+        cls,
+        project_index: ProjectIndex,
+        vendor_index: VendorIndex,
+        *,
+        project_aliases: Optional[Dict[str, str]] = None,
+        project_ignores: Optional[Iterable[str]] = None,
+        vendor_aliases: Optional[Dict[str, str]] = None,
+    ) -> "FlowRecognitionService":
+        return cls(
+            ProjectResolver(project_index, aliases=project_aliases, ignores=project_ignores),
+            VendorResolver(vendor_index, aliases=vendor_aliases),
+        )
+
+    def recognize_row(self, row_or_record: Mapping[str, object] | Record) -> FlowRecognitionResult:
+        row = _row_values(row_or_record)
+        record_key = _clean(row.get("record_key"))
+        project = self.recognize_project(row)
+        vendor = self.recognize_vendor(row)
+        return FlowRecognitionResult(record_key=record_key, project=project, vendor=vendor)
+
+    def recognize_project(self, row: Mapping[str, object]) -> ProjectResolution:
+        tokens = _project_tokens(row)
+        if not tokens:
+            return ProjectResolution(raw_token="", state="unmatched", method="none", score=0.0)
+        resolutions: List[ProjectResolution] = []
+        for token in tokens:
+            resolutions.extend(self.project_resolver.resolve_text(token) or [])
+        if not resolutions:
+            return ProjectResolution(raw_token=" | ".join(tokens), state="unmatched", method="none")
+        if any(res.state == "ambiguous" for res in resolutions):
+            candidates = []
+            for res in resolutions:
+                candidates.extend(res.candidates)
+            return ProjectResolution(
+                raw_token=" | ".join(tokens),
+                state="ambiguous",
+                method="ambiguous",
+                score=max((res.score for res in resolutions), default=0.0),
+                candidates=candidates,
+            )
+        matched = [res for res in resolutions if res.project_id]
+        unmatched = [res for res in resolutions if not res.project_id]
+        if not matched:
+            return ProjectResolution(
+                raw_token=" | ".join(tokens),
+                state="unmatched",
+                method=resolutions[0].method or "none",
+                score=max((res.score for res in resolutions), default=0.0),
+            )
+        project_ids = {res.project_id for res in matched}
+        if len(project_ids) > 1:
+            return ProjectResolution(
+                raw_token=" | ".join(tokens),
+                state="ambiguous",
+                method="multi_project",
+                score=max(res.score for res in matched),
+            )
+        best = max(matched, key=lambda res: res.score)
+        state = best.state
+        method = best.method
+        score = best.score
+        if unmatched:
+            state = "suggested"
+            method = f"{method}+partial" if method else "partial"
+            score = min(score, 0.75)
+        return ProjectResolution(
+            raw_token=best.raw_token,
+            project_id=best.project_id,
+            project_name=best.project_name,
+            state=state,
+            method=method,
+            score=score,
+        )
+
+    def recognize_vendor(self, row: Mapping[str, object]) -> VendorResolution:
+        raw_name = _first_text(row, ("raw_vendor_name", "payee", "flow_payee", "vendor_name"))
+        if not raw_name:
+            return VendorResolution(raw_name="", state="unmatched", method="none", score=0.0)
+        return self.vendor_resolver.resolve(raw_name)
+
+    def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
+        dao = FlowTransactionDAO(db)
+        results: List[FlowRecognitionResult] = []
+        for row in dao.all_rows():
+            result = self.recognize_row(row)
+            if not result.record_key:
+                continue
+            dao.update_project_recognition(
+                result.record_key,
+                project_id=result.project.project_id,
+                project_name=result.project.project_name,
+                state=result.project.state,
+                method=result.project.method,
+                score=result.project.score,
+            )
+            dao.update_vendor_recognition(
+                result.record_key,
+                vendor_id=result.vendor.vendor_id,
+                vendor_name=result.vendor.vendor_name,
+                state=result.vendor.state,
+                method=result.vendor.method,
+                score=result.vendor.score,
+            )
+            results.append(result)
+        return results
+
+
+def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, object]:
+    if isinstance(row_or_record, Record):
+        data: Dict[str, object] = dict(row_or_record.effective)
+        data["record_key"] = row_or_record.record_key
+        return data
+    return dict(row_or_record)
+
+
+def _project_tokens(row: Mapping[str, object]) -> List[str]:
+    values = [
+        _clean(row.get("source_project_token")),
+        _clean(row.get("source_project_text")),
+        _clean(row.get("sw_project_addr")),
+        _clean(row.get("desc_project_addr")),
+        _clean(row.get("desc_project")),
+    ]
+    seen: set[str] = set()
+    out: List[str] = []
+    for value in values:
+        if not value:
+            continue
+        key = value.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(value)
+    return out
+
+
+def _first_text(row: Mapping[str, object], keys: Iterable[str]) -> str:
+    for key in keys:
+        value = _clean(row.get(key))
+        if value:
+            return value
+    return ""
+
+
+def _clean(value: object) -> str:
+    return "" if value is None else str(value).strip()

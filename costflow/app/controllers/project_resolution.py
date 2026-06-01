@@ -157,6 +157,8 @@ class ProjectResolutionMixin:
                     return list(AREA_TYPES)
                 except Exception:
                     return []
+            if key == "project_area_types":
+                return ["建筑面积", "生活面积"]
             if key in {"units", "unit"}:
                 # Phase 6.4 — cache the unit list on first request so we don't
                 # re-read the Excel sheet on every dropdown open.

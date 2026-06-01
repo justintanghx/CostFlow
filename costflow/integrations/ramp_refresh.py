@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -93,6 +94,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         self.lark_link_page = None
         self.manual_download_link_sent = threading.Event()
         self.lark_link_profile_lock_acquired = False
+        self.unavailable_ramp_links = set()
 
     def notify_lark_login_required(self, message):
         self.require_action_signal.emit(message)
@@ -152,10 +154,20 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             with sync_playwright() as p:
                 self.emit_stage_progress("正在触发 Ramp 导出", 5)
                 trigger_time = self.trigger_ramp_export(p)
-                self.emit_stage_progress("正在等待邮件链接", 35)
-                download_link = self.poll_ramp_download_link(p, trigger_time)
-                self.emit_stage_progress("正在下载 Ramp 文件", 58)
-                self.downloaded_zip_path = self.download_ramp_file(p, download_link)
+                while True:
+                    self.emit_stage_progress("正在等待邮件链接", 35)
+                    download_link = self.poll_ramp_download_link(p, trigger_time)
+                    self.emit_stage_progress("正在下载 Ramp 文件", 58)
+                    try:
+                        self.downloaded_zip_path = self.download_ramp_file(p, download_link)
+                        break
+                    except urllib.error.HTTPError as e:
+                        if e.code != 404:
+                            raise
+                        self.unavailable_ramp_links.add(download_link)
+                        self.emit_progress(
+                            "Ramp 链接表最新链接已失效（404），继续等待新的下载链接出现..."
+                        )
 
             self.emit_stage_progress("正在解析 Ramp 文件", 70)
             self.extracted_csv_path = self.normalize_ramp_export_to_csv(self.downloaded_zip_path)
@@ -1303,12 +1315,21 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             else time.time() + RAMP_LINK_POLL_TIMEOUT_SECONDS
         )
         last_error = None
+        last_export_fallback_at = 0.0
         while deadline is None or time.time() < deadline:
             try:
                 link = self.copy_latest_ramp_download_link(playwright, trigger_time)
                 if link:
                     self.emit_progress("已从飞书 Ramp 链接表最上面一行读取到本次导出链接。")
                     return link
+                if time.time() - last_export_fallback_at >= max(RAMP_LINK_POLL_SECONDS, 30):
+                    last_export_fallback_at = time.time()
+                    export_path = self.export_ramp_link_table(playwright)
+                    self.link_export_paths.append(export_path)
+                    link = self.find_latest_ramp_link(export_path, trigger_time)
+                    if link:
+                        self.emit_progress("已通过导出 Ramp 链接表读取到本次下载链接。")
+                        return link
                 self.emit_progress("飞书 Ramp 链接表最上面一行尚未出现本次导出链接，继续等待...")
             except LarkLoginRequiredError as e:
                 self.require_action_signal.emit(
@@ -1415,13 +1436,16 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         if sent_at:
             diff = (sent_at - trigger_time).total_seconds()
             if -60 <= diff <= RAMP_LINK_TOLERANCE_SECONDS:
+                if link in self.unavailable_ramp_links:
+                    self.emit_progress("已跳过此前确认失效的 Ramp 下载链接。")
+                    return ""
                 return link
             self.emit_progress("已复制到 Ramp 链接表第一行，但时间不属于本次导出，继续等待...")
             return ""
         self.emit_progress(
-            "已复制到 Ramp 链接表第一行链接但未读到时间；按用户刚刚确认的下载链接直接处理。"
+            "已复制到 Ramp 链接表第一行链接但未读到时间；不使用未经时间确认的链接，改用导出链接表校验。"
         )
-        return link
+        return ""
 
     def copy_lark_table_cell_text(self, page, click_points):
         try:
@@ -1631,21 +1655,38 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             usecols=[0, 1],
             engine="openpyxl",
         )
-        candidates = []
+        matched_candidates = []
+        dated_candidates = []
         for row in df.itertuples(index=False, name=None):
             link = clean_text(row[0] if len(row) > 0 else "")
             if not self.is_download_url(link):
                 continue
+            if link in self.unavailable_ramp_links:
+                continue
             sent_at = self.parse_ramp_link_time(row[1] if len(row) > 1 else "")
             if not sent_at:
                 continue
+            dated_candidates.append((sent_at, link))
             diff = (sent_at - trigger_time).total_seconds()
             if -60 <= diff <= RAMP_LINK_TOLERANCE_SECONDS:
-                candidates.append((sent_at, link))
-        if not candidates:
-            return ""
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return candidates[0][1]
+                matched_candidates.append((sent_at, link))
+        selection_reason = ""
+        selected = None
+        if matched_candidates:
+            matched_candidates.sort(key=lambda item: item[0], reverse=True)
+            selected = matched_candidates[0]
+            selection_reason = "matched_trigger_time"
+        elif dated_candidates:
+            dated_candidates.sort(key=lambda item: item[0], reverse=True)
+            selected = dated_candidates[0]
+            selection_reason = "latest_dated_link"
+
+        if selected:
+            if selection_reason == "matched_trigger_time":
+                self.emit_progress("已在 Ramp 链接表导出文件中找到本次时间匹配的下载链接。")
+            else:
+                self.emit_progress("未找到本次时间匹配链接，改用 Ramp 链接表中最新日期的下载链接。")
+        return selected[1] if selected else ""
 
     def is_download_url(self, value):
         return bool(re.match(r"^https?://", clean_text(value), re.I))

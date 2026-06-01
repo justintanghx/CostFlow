@@ -42,11 +42,233 @@ from .grid_columns import (
 _DEFAULT_DOWNLOAD_TEXT = "0 / —"
 _NO_CONTRACT_LABEL = "(无合同)"
 _NO_COST_CODE_LABEL = "(未分类)"
+_PROJECT_INFO_FIELD_MAP = {
+    "project_id": "project_info_project_id",
+    "project_name": "project_info_project_name",
+    "project_type": "project_info_project_type",
+    "project_cost_owner": "project_info_cost_owner",
+    "project_latest_progress": "project_info_latest_progress",
+    "area_type": "project_info_area_type",
+    "house_type": "project_info_house_type",
+    "floor_count": "project_info_floor_count",
+    "main_living_area": "project_info_main_living_area",
+    "main_floor_1_area": "project_info_main_floor_1_area",
+    "main_floor_2_area": "project_info_main_floor_2_area",
+    "main_garage_area": "project_info_main_garage_area",
+    "main_porch_area": "project_info_main_porch_area",
+    "main_balcony_deck_area": "project_info_main_balcony_deck_area",
+    "main_exterior_wall_area": "project_info_main_exterior_wall_area",
+    "main_roof_area": "project_info_main_roof_area",
+    "adu_living_area": "project_info_adu_living_area",
+    "adu_garage_area": "project_info_adu_garage_area",
+    "adu_porch_area": "project_info_adu_porch_area",
+    "adu_balcony_deck_area": "project_info_adu_balcony_deck_area",
+    "main_building_area": "project_info_main_building_area",
+    "adu_building_area": "project_info_adu_building_area",
+    "building_area": "project_info_building_area",
+    "living_area": "project_info_living_area",
+    "garage_area": "project_info_garage_area",
+    "porch_balcony_deck_area": "project_info_porch_balcony_deck_area",
+    "exterior_wall_area": "project_info_exterior_wall_area",
+    "roof_area": "project_info_roof_area",
+}
+
+_PROJECT_INFO_EDITABLE_GRID_KEYS = {
+    "project_info_project_type",
+    "project_info_cost_owner",
+    "project_info_latest_progress",
+    "project_info_area_type",
+    "project_info_house_type",
+    "project_info_floor_count",
+    "project_info_main_living_area",
+    "project_info_main_floor_1_area",
+    "project_info_main_floor_2_area",
+    "project_info_main_garage_area",
+    "project_info_main_porch_area",
+    "project_info_main_balcony_deck_area",
+    "project_info_main_exterior_wall_area",
+    "project_info_main_roof_area",
+    "project_info_adu_living_area",
+    "project_info_adu_garage_area",
+    "project_info_adu_porch_area",
+    "project_info_adu_balcony_deck_area",
+}
 
 
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
+def build_project_info_rows(db) -> List[GridRow]:
+    """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid."""
+    from costflow.services.project_views import ProjectInfoPresenter
+
+    view = ProjectInfoPresenter(db).build_view()
+    custom_columns = list(view.custom_columns or ())
+    hidden_columns = tuple(view.hidden_columns or ())
+    custom_values = {
+        (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
+        for row in db.fetchall(
+            """
+            SELECT row_key, column_key, value FROM cloud_custom_cell_values
+            WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
+            """
+        )
+    }
+    rows: List[GridRow] = []
+    for presented in view.rows:
+        values = dict(presented.values)
+        project_id = str(values.get("project_id") or presented.row_key or "")
+        row = GridRow(
+            row_id=f"project-info-{project_id}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF",
+        )
+        for source_key, grid_key in _PROJECT_INFO_FIELD_MAP.items():
+            value = values.get(source_key)
+            if isinstance(value, (int, float)):
+                row.cells[grid_key] = _fmt_amount(value)
+            else:
+                row.cells[grid_key] = "" if value is None else str(value)
+        for custom_col in custom_columns:
+            column_key = str(custom_col.get("column_key") or "")
+            if not column_key:
+                continue
+            row.cells[column_key] = custom_values.get((project_id, column_key), "")
+            row.editable_override.add(column_key)
+        row.editable_override.update(_PROJECT_INFO_EDITABLE_GRID_KEYS)
+        lineage = dict(presented.lineage or {})
+        for source_key, grid_key in _PROJECT_INFO_FIELD_MAP.items():
+            if source_key in lineage:
+                lineage[grid_key] = lineage[source_key]
+        row.raw_cells.update({
+            "project_id": project_id,
+            "project_name": values.get("project_name") or "",
+            "view_key": "project_info",
+            "lineage": lineage,
+            "hidden_columns": hidden_columns,
+            "custom_columns": custom_columns,
+        })
+        row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
+        rows.append(row)
+    return rows
+
+
+def build_cost_summary_rows(db, *, filters=None, user_id: str = "local") -> List[GridRow]:
+    """Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid."""
+    from costflow.services.project_views import CostSummaryPresenter
+
+    view = CostSummaryPresenter(db).build_view(filters=filters, user_id=user_id)
+    custom_columns = list(view.custom_columns or ())
+    hidden_columns = tuple(view.hidden_columns or ())
+    custom_values = {
+        (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
+        for row in db.fetchall(
+            """
+            SELECT row_key, column_key, value FROM cloud_custom_cell_values
+            WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
+            """
+        )
+    }
+    confirmed = sorted(
+        (row for row in view.rows if row.section == "confirmed"),
+        key=lambda row: (
+            str(row.values.get("summary_cost_owner") or "").casefold(),
+            str(row.values.get("summary_project_type") or "").casefold(),
+            str(row.values.get("summary_project_id") or "").casefold(),
+            str(row.values.get("summary_project_name") or "").casefold(),
+        ),
+    )
+    unconfirmed = [row for row in view.rows if row.section != "confirmed"]
+    rows: List[GridRow] = []
+    for presented in [*confirmed, *unconfirmed]:
+        values = dict(presented.values)
+        project_id = str(values.get("summary_project_id") or "")
+        project_name = str(values.get("summary_project_name") or "")
+        source_tokens = [
+            token.strip()
+            for token in str(values.get("summary_source_project_tokens") or "").split("|")
+            if token.strip()
+        ]
+        filter_names = list(dict.fromkeys([*source_tokens, project_name] if project_name else source_tokens))
+        row_key = str(presented.row_key or project_id or project_name)
+        row = GridRow(
+            row_id=f"summary-{row_key}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FCE8E6" if presented.section == "unconfirmed" else "#FFFFFF",
+        )
+        for key, value in values.items():
+            if key == "summary_paid_dynamic_ratio":
+                row.cells[key] = "" if value in (None, "") else f"{float(value) * 100:.1f}%"
+            elif key.startswith("summary_") and any(
+                marker in key
+                for marker in (
+                    "_amount",
+                    "_cost",
+                    "_metric",
+                    "_overrun",
+                    "_payment",
+                    "_area",
+                    "_budget",
+                    "_paid",
+                    "_remaining",
+                )
+            ):
+                row.cells[key] = _fmt_amount(value)
+            else:
+                row.cells[key] = "" if value is None else str(value)
+        for custom_col in custom_columns:
+            column_key = str(custom_col.get("column_key") or "")
+            if not column_key:
+                continue
+            row.cells[column_key] = custom_values.get((row_key, column_key), "")
+            row.editable_override.add(column_key)
+        if project_id:
+            row.editable_override.update(
+                {
+                    "summary_project_type",
+                    "summary_cost_owner",
+                    "summary_latest_progress",
+                    "summary_area_type",
+                    "summary_pending_cost",
+                    "summary_pending_cost_note",
+                }
+            )
+            row.cells.setdefault("summary_weekly_report", "打开周报")
+        row.raw_cells.update(values)
+        row.raw_cells.update(
+            {
+                "project_id": project_id,
+                "project_key": project_id or row_key,
+                "project_name": project_name,
+                "row_key": row_key,
+                "filter_names": filter_names,
+                "raw_tokens": source_tokens,
+                "view_key": "cost_summary",
+                "section": presented.section,
+                "lineage": presented.lineage,
+                "hidden_columns": hidden_columns,
+                "custom_columns": custom_columns,
+            }
+        )
+        mapping_status = row.cells.get("summary_mapping_status", "")
+        if mapping_status:
+            row.tooltips["summary_mapping_status"] = " | ".join(
+                str(part).strip()
+                for part in mapping_status.split("|")
+                if str(part).strip()
+            )
+        row.cell_bold.update({"summary_project_id", "summary_project_name"})
+        if presented.section == "unconfirmed":
+            row.cell_fg["summary_project_name"] = "#B3261E"
+            row.tooltips["summary_project_name"] = "SQL 项目 token 未确认或未匹配 Project master。"
+        rows.append(row)
+    return rows
+
 
 def build_rows(
     records: Sequence[Record],
@@ -1045,20 +1267,36 @@ def _build_cost_summary_view(
         )
         row.cells["summary_project_id"] = project_id
         row.cells["summary_project_name"] = project_name
+        row.cells["summary_project_type"] = override.get("summary_project_type", "")
+        row.cells["summary_cost_owner"] = override.get("summary_cost_owner", "")
+        row.cells["summary_latest_progress"] = override.get("summary_latest_progress", "")
+        row.cells["summary_area_type"] = override.get("summary_area_type", "")
         row.cells["summary_area"] = f"{area:,.2f}" if area else ""
-        row.cells["summary_budget"] = _fmt_amount(budget)
+        row.cells["summary_budget_amount"] = _fmt_amount(budget)
+        row.cells["summary_budget_unit_metric"] = f"{budget / area:,.2f}" if area else ""
         row.cells["summary_dynamic_cost"] = _fmt_amount(dynamic)
+        row.cells["summary_dynamic_unit_metric"] = f"{dynamic / area:,.2f}" if area else ""
         row.cells["summary_incurred_cost"] = _fmt_amount(incurred)
-        row.cells["summary_unincurred_cost"] = _fmt_amount(unincurred)
-        row.cells["summary_area_unit_cost"] = f"{dynamic / area:,.2f}" if area else ""
-        row.cells["summary_paid"] = _fmt_amount(paid)
-        row.cells["summary_remain"] = _fmt_amount(remain)
-        row.cells["summary_payment_ratio"] = f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
-        row.cells["summary_over_budget"] = _fmt_amount(over_budget) if over_budget > 0 else ""
-        row.cells["summary_over_budget_ratio"] = f"{(over_budget / budget) * 100:.2f}%" if budget and over_budget > 0 else ""
+        row.cells["summary_pending_cost"] = _fmt_amount(unincurred)
+        row.cells["summary_pending_cost_note"] = override.get("summary_pending_cost_note", "")
+        row.cells["summary_budget_overrun"] = _fmt_amount(over_budget) if over_budget > 0 else ""
+        row.cells["summary_paid_amount"] = _fmt_amount(paid)
+        row.cells["summary_paid_dynamic_ratio"] = f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
+        row.cells["summary_remaining_payment"] = _fmt_amount(remain)
+        row.cells["summary_weekly_report"] = "双击查看" if project_id else ""
         mapped_tokens = sorted(bucket.get("mapped_tokens") or bucket["raw_tokens"], key=str.casefold)
-        row.cells["summary_mapped_projects"] = " | ".join(mapped_tokens)
+        row.cells["summary_source_project_tokens"] = " | ".join(mapped_tokens)
         row.cells["summary_mapping_status"] = status
+        # Backward-compatible aliases kept for filters/drilldowns that may still
+        # read older keys while the UI displays the redesign field names.
+        row.cells["summary_budget"] = row.cells["summary_budget_amount"]
+        row.cells["summary_unincurred_cost"] = row.cells["summary_pending_cost"]
+        row.cells["summary_area_unit_cost"] = row.cells["summary_dynamic_unit_metric"]
+        row.cells["summary_paid"] = row.cells["summary_paid_amount"]
+        row.cells["summary_remain"] = row.cells["summary_remaining_payment"]
+        row.cells["summary_payment_ratio"] = row.cells["summary_paid_dynamic_ratio"]
+        row.cells["summary_over_budget"] = row.cells["summary_budget_overrun"]
+        row.cells["summary_mapped_projects"] = row.cells["summary_source_project_tokens"]
         row.raw_cells.update({
             "project_id": project_id,
             "project_key": bucket["project_key"],
@@ -1075,9 +1313,9 @@ def _build_cost_summary_view(
             )
             row.cell_bold.add("summary_mapping_status")
         if over_budget > 0:
-            row.cell_backgrounds["summary_over_budget"] = "#FCE8E6"
-            row.cell_fg["summary_over_budget"] = "#B71C1C"
-            row.cell_bold.add("summary_over_budget")
+            row.cell_backgrounds["summary_budget_overrun"] = "#FCE8E6"
+            row.cell_fg["summary_budget_overrun"] = "#B71C1C"
+            row.cell_bold.add("summary_budget_overrun")
         row.cell_bold.update({"summary_project_name", "summary_dynamic_cost"})
         out.append(row)
     return out

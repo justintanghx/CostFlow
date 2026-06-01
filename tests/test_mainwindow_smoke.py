@@ -10,6 +10,8 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
+
 from costflow.views.grid_columns import ViewMode
 
 
@@ -79,6 +81,801 @@ def test_view_mode_switch_round_trip(loaded_window, sample_projects):
     window._v2_on_view_mode_changed(ViewMode.FLOW)
     assert window._v2_view_mode == ViewMode.FLOW
     assert _record_rows(window), "flow view should still render rows after switching back"
+
+
+def test_cost_summary_uses_redesign_fixed_columns(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+
+    model = window._v2_dyn_grid.grid_model()
+    column_keys = [col.key for col in model.columns()]
+    for key in (
+        "summary_project_type",
+        "summary_cost_owner",
+        "summary_latest_progress",
+        "summary_area_type",
+        "summary_budget_amount",
+        "summary_budget_unit_metric",
+        "summary_pending_cost",
+        "summary_pending_cost_note",
+        "summary_budget_overrun",
+        "summary_paid_amount",
+        "summary_paid_dynamic_ratio",
+        "summary_remaining_payment",
+        "summary_weekly_report",
+        "summary_source_project_tokens",
+    ):
+        assert key in column_keys
+
+    rows = _grid_rows(window)
+    assert rows, "cost summary should render project summary rows"
+    assert any(row.cells.get("summary_source_project_tokens") for row in rows)
+    window._v2_on_row_double_clicked(rows[0].row_id, "summary_weekly_report")
+
+
+def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_window):
+    from costflow.db import FlowTransactionDAO
+    from costflow.services.project_views import (
+        VIEW_COST_SUMMARY,
+        ColumnPreferenceService,
+        CustomColumnService,
+    )
+
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'UI-P1', 'UI Project One', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, project_type, cost_owner, area_type,
+            main_living_area, main_garage_area, created_at, updated_at
+        ) VALUES('local', 'UI-P1', 'Residential', 'Owner A', 'building_area', 80, 20, '1', '1')
+        ON CONFLICT(org_id, project_id) DO UPDATE SET
+            project_type='Residential', cost_owner='Owner A', area_type='building_area',
+            main_living_area=80, main_garage_area=20, updated_at='1'
+        """
+    )
+    FlowTransactionDAO(db).replace_source(
+        "speed_lark",
+        [
+            {
+                "record_key": "101",
+                "source_key": "speed_lark",
+                "source_row": 101,
+                "sw_project_addr": "UI-P1",
+                "recognized_project_id": "UI-P1",
+                "recognized_project_name": "UI Project One",
+                "recognized_project_state": "confirmed",
+                "recognized_project_method": "exact_id",
+                "amount": 500,
+            }
+        ],
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO split_rows(
+            row_id, record_id, parent_row_id, level, sort_order,
+            project_name, split_amount, updated_at
+        ) VALUES('101-L1', 101, NULL, 1, 0, 'UI-P1', 500, 1)
+        """
+    )
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "UI-P1")
+    assert row.cells["summary_cost_owner"] == "Owner A"
+    assert row.cells["summary_mapping_status"] == "confirmed"
+    assert "summary_pending_cost" in row.editable_override
+
+    window._v2_on_cell_edited(row.row_id, "summary_pending_cost", "", "1234")
+    saved = db.fetchone(
+        """
+        SELECT override_value FROM cloud_project_cost_overrides
+        WHERE org_id='local' AND project_id='UI-P1' AND field_key='override_pending_cost'
+        """
+    )
+    assert saved["override_value"] == "1234"
+
+    window._v2_apply_summary_display_filter(cost_owners={"Owner A"}, persist=False)
+    assert any(r.raw_cells.get("project_id") == "UI-P1" for r in _grid_rows(window))
+
+    from PyQt6.QtWidgets import QListWidget, QPushButton
+
+    filter_dialog = window._v2_build_summary_display_filter_dialog()
+    owner_list = filter_dialog.findChild(QListWidget, "summary_display_owner_list")
+    type_list = filter_dialog.findChild(QListWidget, "summary_display_type_list")
+    project_list = filter_dialog.findChild(QListWidget, "summary_display_project_list")
+    save_btn = filter_dialog.findChild(QPushButton, "summary_display_save_btn")
+    clear_btn = filter_dialog.findChild(QPushButton, "summary_display_clear_btn")
+    assert owner_list is not None and owner_list.count() >= 1
+    assert type_list is not None and type_list.count() >= 1
+    assert project_list is not None and project_list.count() >= 1
+    assert save_btn is not None and clear_btn is not None
+    for idx in range(project_list.count()):
+        item = project_list.item(idx)
+        if item.data(Qt.ItemDataRole.UserRole) == "UI-P1":
+            item.setCheckState(Qt.CheckState.Checked)
+            break
+    save_btn.click()
+    display_state = window._v2_load_summary_display_filter()
+    assert "Owner A" in display_state["cost_owners"]
+    assert "UI-P1" in display_state["project_ids"]
+
+    window._v2_add_cost_summary_custom_column("Reviewer Note", "custom_reviewer_note")
+    window._v2_on_cell_edited(row.row_id, "custom_reviewer_note", "", "Checked")
+    saved_cell = db.fetchone(
+        """
+        SELECT value FROM cloud_custom_cell_values
+        WHERE org_id='local' AND view_key='cost_summary'
+          AND row_key='UI-P1' AND column_key='custom_reviewer_note'
+        """
+    )
+    assert saved_cell["value"] == "Checked"
+
+    window._v2_set_cost_summary_column_hidden("custom_reviewer_note", True)
+    assert "custom_reviewer_note" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+    assert "custom_reviewer_note" in ColumnPreferenceService(db).hidden_columns(
+        "local", VIEW_COST_SUMMARY
+    )
+
+    window._v2_set_cost_summary_column_hidden("custom_reviewer_note", False)
+    assert "custom_reviewer_note" in [col.key for col in window._v2_dyn_grid.grid_model().columns()]
+
+    window._v2_soft_delete_cost_summary_custom_column("custom_reviewer_note")
+    assert "custom_reviewer_note" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+    deleted = CustomColumnService(db).list_columns(VIEW_COST_SUMMARY, include_deleted=True)
+    assert next(item for item in deleted if item["column_key"] == "custom_reviewer_note")[
+        "is_deleted"
+    ]
+
+    window._v2_restore_cost_summary_custom_column("custom_reviewer_note")
+    assert "custom_reviewer_note" in [col.key for col in window._v2_dyn_grid.grid_model().columns()]
+
+
+def test_cost_summary_applies_service_column_preferences(loaded_window):
+    from costflow.services.project_views import VIEW_COST_SUMMARY, ColumnPreferenceService
+
+    window = loaded_window
+    ColumnPreferenceService(window._costflow_db).set_hidden_columns(
+        "local",
+        VIEW_COST_SUMMARY,
+        ["summary_budget_amount"],
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+
+    assert "summary_budget_amount" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+
+
+def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window):
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_profiles(
+            user_id, org_id, display_name, email, status, created_at, updated_at
+        ) VALUES('local', 'local', 'Read Only Local', 'local@example.test', 'active', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_user_roles(
+            user_id, org_id, role, created_at, updated_at, is_deleted
+        ) VALUES('local', 'local', 'guest', '1', '1', 0)
+        """
+    )
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'RO-1', 'Read Only Project', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_user_project_permissions(
+            user_id, org_id, project_id, can_view, can_edit_profile,
+            can_edit_mapping, can_import_budget, can_edit_contracts,
+            can_generate_reports, created_at, updated_at, is_deleted
+        ) VALUES('local', 'local', 'RO-1', 1, 0, 0, 0, 0, 0, '1', '1', 0)
+        """
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "RO-1")
+    assert "summary_pending_cost" not in row.editable_override
+
+    window._v2_on_cell_edited(row.row_id, "summary_pending_cost", "", "99")
+    saved = db.fetchone(
+        """
+        SELECT override_value FROM cloud_project_cost_overrides
+        WHERE org_id='local' AND project_id='RO-1' AND field_key='override_pending_cost'
+        """
+    )
+    assert saved is None
+
+
+def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_window):
+    from costflow.db import FlowTransactionDAO
+
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'LINE-1', 'Lineage Project', '1', '1')
+        """
+    )
+    FlowTransactionDAO(db).replace_source(
+        "speed_lark",
+        [
+            {
+                "record_key": "201",
+                "source_key": "speed_lark",
+                "source_row": 201,
+                "sw_project_addr": "LINE-1",
+                "recognized_project_id": "LINE-1",
+                "recognized_project_name": "Lineage Project",
+                "recognized_project_state": "confirmed",
+                "recognized_project_method": "exact_id",
+                "amount": 75,
+            }
+        ],
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO split_rows(
+            row_id, record_id, parent_row_id, level, sort_order,
+            project_name, split_amount, updated_at
+        ) VALUES('201-L1', 201, NULL, 1, 0, 'LINE-1', 75, 1)
+        """
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "LINE-1")
+    lineage = row.raw_cells["lineage"]["summary_paid_amount"]
+
+    text = window._v2_format_modify_details_payload(
+        {"details": {"kind": "formula", "field_key": "summary_paid_amount", "lineage": lineage}}
+    )
+
+    assert "公式：" in text
+    assert "参与拆分行：" in text
+
+
+def test_project_info_view_edits_profile_fields(loaded_window):
+    window = loaded_window
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'PINFO-1', 'Project Info Smoke', '1', '1')
+        """
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+
+    model = window._v2_dyn_grid.grid_model()
+    column_keys = [col.key for col in model.columns()]
+    for key in (
+        "project_info_project_id",
+        "project_info_project_name",
+        "project_info_area_type",
+        "project_info_house_type",
+        "project_info_main_living_area",
+        "project_info_building_area",
+    ):
+        assert key in column_keys
+
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PINFO-1")
+    assert "project_info_area_type" in row.editable_override
+    window._v2_on_cell_edited(row.row_id, "project_info_house_type", "", "Single Family")
+    window._v2_on_cell_edited(row.row_id, "project_info_area_type", "建筑面积", "生活面积")
+
+    saved = window._costflow_db.fetchone(
+        """
+        SELECT house_type, area_type FROM cloud_project_profile
+        WHERE org_id='local' AND project_id='PINFO-1'
+        """
+    )
+    assert saved["house_type"] == "Single Family"
+    assert saved["area_type"] == "living_area"
+
+
+def test_project_info_area_edit_refreshes_cost_summary_metric(loaded_window):
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'AREA-1', 'Area Smoke', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_budget_rows(
+            id, org_id, project_id, scope_cost_code, budget_amount, created_at, updated_at
+        ) VALUES('AREA-B1', 'local', 'AREA-1', 'C1', 1000, '1', '1')
+        """
+    )
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "AREA-1")
+    window._v2_on_cell_edited(row.row_id, "project_info_area_type", "建筑面积", "生活面积")
+    window._v2_on_cell_edited(row.row_id, "project_info_main_living_area", "", "100")
+    window._v2_on_cell_edited(row.row_id, "project_info_main_garage_area", "", "25")
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    summary = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "AREA-1")
+    assert summary.cells["summary_area_type"] == "living_area"
+    assert summary.cells["summary_area"] == "100.00"
+    assert summary.cells["summary_budget_unit_metric"] == "10.00"
+    assert summary.cells["summary_dynamic_unit_metric"] == "10.00"
+
+
+def test_project_info_custom_columns_preferences_and_formula_details(loaded_window):
+    from costflow.services.project_views import (
+        VIEW_PROJECT_INFO,
+        ColumnPreferenceService,
+        CustomColumnService,
+    )
+
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'PINFO-CUSTOM', 'Project Info Custom', '1', '1')
+        ON CONFLICT(org_id, project_id) DO NOTHING
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, main_living_area, main_garage_area, created_at, updated_at
+        ) VALUES('local', 'PINFO-CUSTOM', 80, 20, '1', '1')
+        ON CONFLICT(org_id, project_id) DO UPDATE SET
+            main_living_area=80, main_garage_area=20, updated_at='1'
+        """
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    window._v2_add_project_info_custom_column("Reviewer Note", "custom_project_info_note")
+    assert "custom_project_info_note" in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PINFO-CUSTOM")
+    window._v2_on_cell_edited(row.row_id, "custom_project_info_note", "", "Checked")
+    saved_cell = db.fetchone(
+        """
+        SELECT value FROM cloud_custom_cell_values
+        WHERE org_id='local' AND view_key='project_info'
+          AND row_key='PINFO-CUSTOM' AND column_key='custom_project_info_note'
+        """
+    )
+    assert saved_cell["value"] == "Checked"
+
+    text = window._v2_format_modify_details_payload(
+        {
+            "details": {
+                "kind": "formula",
+                "field_key": "project_info_building_area",
+                "lineage": row.raw_cells["lineage"]["project_info_building_area"],
+            }
+        }
+    )
+    assert "公式：" in text
+    assert "main_building_area" in text
+
+    window._v2_set_project_info_column_hidden("custom_project_info_note", True)
+    assert "custom_project_info_note" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+    assert "custom_project_info_note" in ColumnPreferenceService(db).hidden_columns(
+        "local", VIEW_PROJECT_INFO
+    )
+
+    window._v2_set_project_info_column_hidden("custom_project_info_note", False)
+    assert "custom_project_info_note" in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+
+    window._v2_soft_delete_project_info_custom_column("custom_project_info_note")
+    assert "custom_project_info_note" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+    deleted = CustomColumnService(db).list_columns(VIEW_PROJECT_INFO, include_deleted=True)
+    assert next(item for item in deleted if item["column_key"] == "custom_project_info_note")[
+        "is_deleted"
+    ]
+
+    window._v2_restore_project_info_custom_column("custom_project_info_note")
+    assert "custom_project_info_note" in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+
+
+def test_project_info_applies_service_column_preferences(loaded_window):
+    from costflow.services.project_views import VIEW_PROJECT_INFO, ColumnPreferenceService
+
+    window = loaded_window
+    ColumnPreferenceService(window._costflow_db).set_hidden_columns(
+        "local",
+        VIEW_PROJECT_INFO,
+        ["project_info_roof_area"],
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+
+    assert "project_info_roof_area" not in [
+        col.key for col in window._v2_dyn_grid.grid_model().columns()
+    ]
+
+
+def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
+    window = loaded_window
+    db = window._costflow_db
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_profiles(
+            user_id, org_id, display_name, email, status, created_at, updated_at
+        ) VALUES('local', 'local', 'Read Only Local', 'local@example.test', 'active', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_user_roles(
+            user_id, org_id, role, created_at, updated_at, is_deleted
+        ) VALUES('local', 'local', 'guest', '1', '1', 0)
+        """
+    )
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'PINFO-RO', 'Project Info Read Only', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_user_project_permissions(
+            user_id, org_id, project_id, can_view, can_edit_profile,
+            can_edit_mapping, can_import_budget, can_edit_contracts,
+            can_generate_reports, created_at, updated_at, is_deleted
+        ) VALUES('local', 'local', 'PINFO-RO', 1, 0, 0, 0, 0, 0, '1', '1', 0)
+        """
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PINFO-RO")
+    assert "project_info_house_type" not in row.editable_override
+    col_index = [col.key for col in window._v2_dyn_grid.grid_model().columns()].index(
+        "project_info_house_type"
+    )
+    model_index = window._v2_dyn_grid.grid_model().index(_grid_rows(window).index(row), col_index)
+    assert not (window._v2_dyn_grid.grid_model().flags(model_index) & Qt.ItemFlag.ItemIsEditable)
+
+    window._v2_on_cell_edited(row.row_id, "project_info_house_type", "", "Should Not Save")
+    saved = db.fetchone(
+        """
+        SELECT house_type FROM cloud_project_profile
+        WHERE org_id='local' AND project_id='PINFO-RO'
+        """
+    )
+    assert saved is None
+
+
+def test_project_mapping_editor_commits_service_layer(loaded_window):
+    from PyQt6.QtWidgets import QDialog, QListWidget, QPushButton
+
+    from costflow.db import FlowTransactionDAO
+    from costflow.project_map import Project, ProjectIndex, VendorIndex
+
+    window = loaded_window
+    db = window._costflow_db
+    window._costflow_projects = ProjectIndex([Project(project_id="AUTO-1", name="Raw Token")])
+    window._costflow_vendors = VendorIndex([])
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'PMAP-1', 'Project Mapping Smoke', '1', '1')
+        """
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'AUTO-1', 'Raw Token', '1', '1')
+        """
+    )
+    FlowTransactionDAO(db).replace_source(
+        "speed_lark",
+        [
+            {
+                "record_key": "PMAP-FLOW-1",
+                "source_key": "speed_lark",
+                "source_row": 201,
+                "sw_project_addr": "Raw Token",
+                "recognized_project_id": "PMAP-1",
+                "recognized_project_name": "Project Mapping Smoke",
+                "recognized_project_state": "manual_override",
+                "recognized_project_method": "manual",
+                "amount": 800,
+            }
+        ],
+    )
+
+    warnings = window._v2_commit_project_mapping_service_changes(
+        "PMAP-1",
+        {"raw token": "Raw Token"},
+        {},
+        {"raw token": "PMAP-1"},
+    )
+
+    assert warnings == []
+    mapping = window._costflow_db.fetchone(
+        """
+        SELECT project_id, mapping_state FROM cloud_project_mapping
+        WHERE org_id='local' AND source_project_token='Raw Token'
+        """
+    )
+    assert mapping["project_id"] == "PMAP-1"
+    assert mapping["mapping_state"] == "manual_override"
+    flow_row = window._costflow_db.fetchone(
+        """
+        SELECT recognized_project_id, recognized_project_state, recognized_project_method
+        FROM flow_transactions
+        WHERE record_key='PMAP-FLOW-1'
+        """
+    )
+    assert flow_row["recognized_project_id"] == "PMAP-1"
+    assert flow_row["recognized_project_state"] == "manual_override"
+
+    restore_warnings = window._v2_commit_project_mapping_service_changes(
+        "PMAP-1",
+        {"raw token": "Raw Token"},
+        {"raw token": "PMAP-1"},
+        {},
+    )
+    assert restore_warnings == []
+    restored_flow_row = window._costflow_db.fetchone(
+        """
+        SELECT recognized_project_id, recognized_project_method
+        FROM flow_transactions
+        WHERE record_key='PMAP-FLOW-1'
+        """
+    )
+    assert restored_flow_row["recognized_project_id"] == "AUTO-1"
+    assert restored_flow_row["recognized_project_method"] != "automatic_restore_pending"
+    audit_count = window._costflow_db.fetchone(
+        """
+        SELECT COUNT(*) AS count FROM audit_log
+        WHERE entity_type='project_mapping' AND entity_key='Raw Token'
+        """
+    )["count"]
+    assert audit_count >= 2
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    window._v2_apply_summary_display_filter(project_ids={"PMAP-1"}, persist=False)
+    summary_row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PMAP-1")
+
+    captured_dialogs = []
+    original_exec = QDialog.exec
+
+    def capture_exec(dialog, *args, **kwargs):
+        captured_dialogs.append(dialog)
+        return QDialog.DialogCode.Rejected
+
+    QDialog.exec = capture_exec
+    try:
+        window._v2_open_mapping_editor(summary_row.row_id)
+    finally:
+        QDialog.exec = original_exec
+    assert captured_dialogs
+    mapping_dialog = captured_dialogs[-1]
+    assert "编辑项目" in mapping_dialog.windowTitle()
+    assert mapping_dialog.findChildren(QListWidget)
+    button_texts = {button.text() for button in mapping_dialog.findChildren(QPushButton)}
+    assert {
+        "只看未匹配 token",
+        "只看低置信度 token",
+        "查看受影响流程明细",
+        "恢复系统自动识别",
+        "应用并刷新",
+        "取消",
+    } <= button_texts
+
+    opened = []
+    original_open_mapping_editor = window._v2_open_mapping_editor
+    window._v2_open_mapping_editor = lambda row_id: opened.append(row_id)
+    try:
+        window._v2_adjust_project_mapping(summary_row.row_id)
+    finally:
+        window._v2_open_mapping_editor = original_open_mapping_editor
+    assert opened == [summary_row.row_id]
+
+
+def test_report_browser_entry_generates_global_report(loaded_window, tmp_path):
+    from PyQt6.QtWidgets import (
+        QCheckBox,
+        QLineEdit,
+        QPushButton,
+        QTableWidget,
+        QTabWidget,
+        QTextEdit,
+    )
+
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    window._costflow_db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', 'PREP-1', 'Report Smoke', '1', '1')
+        """
+    )
+
+    generated = window._v2_generate_global_report("weekly")
+    dlg = window._v2_open_report_browser()
+
+    row = window._costflow_db.fetchone(
+        """
+        SELECT id FROM cloud_report_snapshots
+        WHERE org_id='local' AND id=?
+        """,
+        (generated.snapshot_id,),
+    )
+    assert row["id"] == generated.snapshot_id
+
+    snapshot = window._v2_generate_scoped_report("weekly", "project_id", "PREP-1")
+    assert snapshot.snapshot_id
+    project_dlg = window._v2_open_report_browser("project_id", "PREP-1")
+
+    assert dlg is not None
+    version_table = dlg.findChild(QTableWidget, "report_browser_version_table")
+    revision_table = dlg.findChild(QTableWidget, "report_browser_revision_table")
+    tabs = dlg.findChild(QTabWidget, "report_browser_snapshot_tabs")
+    period_edit = dlg.findChild(QLineEdit, "report_browser_period_edit")
+    schedule_enabled = dlg.findChild(QCheckBox, "report_browser_schedule_enabled")
+    save_schedule = dlg.findChild(QPushButton, "report_browser_save_schedule_btn")
+    final_editor = dlg.findChild(QTextEdit, "report_browser_final_editor")
+    assert version_table is not None and version_table.rowCount() >= 1
+    assert revision_table is not None and revision_table.rowCount() >= 1
+    assert tabs is not None and tabs.count() >= 7
+    assert period_edit is not None
+    assert schedule_enabled is not None and save_schedule is not None
+    assert final_editor is not None
+    assert "CostFlow 成本周报" in final_editor.toPlainText()
+
+    period_edit.setText("2099-W01")
+    weekly_btn = dlg.findChild(QPushButton, "report_browser_generate_weekly_btn")
+    assert weekly_btn is not None
+    weekly_btn.click()
+    generated_row = window._costflow_db.fetchone(
+        """
+        SELECT period_key FROM cloud_report_versions
+        WHERE org_id='local' AND report_type='weekly' AND period_key='2099-W01'
+        """
+    )
+    assert generated_row["period_key"] == "2099-W01"
+
+    assert project_dlg is not None
+    project_version_table = project_dlg.findChild(QTableWidget, "report_browser_version_table")
+    assert project_version_table is not None and project_version_table.rowCount() == 1
+    assert project_version_table.item(0, 1).text() == "project_id"
+    assert project_version_table.item(0, 2).text() == "PREP-1"
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    summary_row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PREP-1")
+    opened = []
+    original_open = window._v2_open_report_browser
+    window._v2_open_report_browser = lambda scope_type="", scope_key="": opened.append(
+        (scope_type, scope_key)
+    )
+    try:
+        window._v2_open_project_weekly_report(summary_row.row_id)
+    finally:
+        window._v2_open_report_browser = original_open
+    assert opened == [("project_id", "PREP-1")]
+
+    final_editor.setHtml("<h1>Edited Report</h1><p>Manual note from UI</p>")
+    word_path = str(tmp_path / "edited_report.doc")
+    pdf_path = str(tmp_path / "edited_report.pdf")
+    assert dlg.export_word(word_path) == word_path
+    assert dlg.export_pdf(pdf_path) == pdf_path
+    assert "Manual note from UI" in (tmp_path / "edited_report.doc").read_text(encoding="utf-8")
+    assert (tmp_path / "edited_report.pdf").stat().st_size > 0
+
+
+def test_special_module_ui_helpers_write_services(loaded_window):
+    from costflow.db import FlowTransactionDAO
+
+    window = loaded_window
+
+    contract_id = window._v2_upsert_contract_ledger_row(
+        {
+            "contract_no": "UI-C-1",
+            "contract_name": "UI Contract",
+            "vendor": "Vendor UI",
+            "contract_amount": "1200",
+            "scope_cost_code": "01-00-0010",
+            "split_amount": "1200",
+            "project_id": "P1",
+            "contract_status": "signed",
+        }
+    )
+    assert window._costflow_db.fetchone(
+        "SELECT id FROM cloud_contract_ledger WHERE id=?",
+        (contract_id,),
+    )
+
+    labor_entries = window._v2_parse_labor_entries_for_ui()
+    assert labor_entries
+    assert window._v2_confirm_labor_entries_for_ui(labor_entries[:1]) == 1
+
+    FlowTransactionDAO(window._costflow_db).replace_source(
+        "speed_lark",
+        [
+            {
+                "record_key": "SUP-1",
+                "source_key": "speed_lark",
+                "source_row": 1,
+                "payee": "Raw UI Payee",
+                "amount": 100,
+            }
+        ],
+    )
+    result = window._v2_map_supplier_for_ui("Raw UI Payee", "V-UI", "Vendor UI")
+    assert result.affected_record_keys == ("SUP-1",)
+
+    window._v2_open_contract_ledger_browser()
+    window._v2_open_labor_analysis()
+    window._v2_open_worker_maintenance()
+    window._v2_open_supplier_maintenance()
+
+
+def test_scoped_window_and_right_click_service_integration(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    summary_row = window._v2_dyn_grid.grid_model().rows()[0]
+
+    actions = window._v2_right_click_service_actions(
+        summary_row.row_id,
+        "summary_total_paid",
+    )
+    assert {action.action_id for action in actions} >= {
+        "translate.selected_cells",
+        "download.selected_rows",
+        "ai.analyze_selection",
+        "details.modify",
+    }
+
+    project_id = window._v2_grid_row_values_for_context(summary_row.row_id)["summary_project_id"]
+    scoped_rows = window._v2_scoped_summary_rows("project_id", project_id)
+    assert scoped_rows
+    assert all(row.raw_cells["summary_project_id"] == project_id for row in scoped_rows)
+
+    dlg = window._v2_open_scoped_project_window(summary_row.row_id)
+    assert dlg is not None
+    assert dlg.grid.grid_model().rows()
 
 
 def test_cell_edit_and_undo(loaded_window, sample_projects):

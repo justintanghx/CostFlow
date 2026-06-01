@@ -108,6 +108,14 @@ class TopToolbar(QWidget):
         self.btn_view_cost_summary.clicked.connect(lambda: self.triggered.emit("view.cost_summary", {}))
         layout.addWidget(self.btn_view_cost_summary)
 
+        self.btn_view_project_info = QToolButton(self)
+        self.btn_view_project_info.setCheckable(True)
+        self.btn_view_project_info.setText("项目信息")
+        self.btn_view_project_info.setToolTip("Project master + profile 面积信息表")
+        self.btn_view_project_info.setAutoExclusive(True)
+        self.btn_view_project_info.clicked.connect(lambda: self.triggered.emit("view.project_info", {}))
+        layout.addWidget(self.btn_view_project_info)
+
         self.btn_view_flow = QToolButton(self)
         self.btn_view_flow.setCheckable(True)
         self.btn_view_flow.setText("流程视角")
@@ -152,15 +160,32 @@ class TopToolbar(QWidget):
         self.btn_view_fee_category.clicked.connect(lambda: self.triggered.emit("view.fee_category", {}))
         layout.addWidget(self.btn_view_fee_category)
 
+        self.btn_reports = QToolButton(self)
+        self.btn_reports.setText("报表")
+        self.btn_reports.setToolTip("打开周报/月报浏览器")
+        self.btn_reports.clicked.connect(lambda: self.triggered.emit("reports.browser", {}))
+        layout.addWidget(self.btn_reports)
+
+        self.btn_special_modules = self._mk_menu_button("业务模块 ▾", [
+            ("modules.contract_ledger", "合同台账"),
+            ("modules.labor_analysis", "工时分析"),
+            ("modules.worker_maintenance", "工人维护"),
+            ("modules.supplier_maintenance", "供应商维护"),
+        ])
+        layout.addWidget(self.btn_special_modules)
+
         layout.addWidget(self._vline())
         for btn in (
             self.btn_view_cost_summary,
+            self.btn_view_project_info,
             self.btn_view_flow,
             self.btn_view_contract,
             self.btn_view_costcode,
             self.btn_view_supplier,
             self.btn_view_metrics,
             self.btn_view_fee_category,
+            self.btn_reports,
+            self.btn_special_modules,
         ):
             btn.setVisible(show_view_buttons)
 
@@ -254,6 +279,7 @@ class TopToolbar(QWidget):
     # ---- public state ----------------------------------------------------
     def set_view_mode(self, mode: str) -> None:
         self.btn_view_cost_summary.setChecked(mode == "cost_summary")
+        self.btn_view_project_info.setChecked(mode == "project_info")
         self.btn_view_costcode.setChecked(mode == "cost_code")
         self.btn_view_contract.setChecked(mode == "contract")
         self.btn_view_flow.setChecked(mode == "flow")

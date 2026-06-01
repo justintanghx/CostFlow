@@ -1,0 +1,1479 @@
+"""Project-level presenters and edit services for the UI redesign.
+
+This module is intentionally Qt-free.  It reads the local SQLite mirror tables
+introduced in Phase 1 and exposes the Phase 4-6 cost summary / project info
+behavior as services that the current or future UI can call.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping
+
+from ..cost_logic import compute_area_metric
+from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
+from ..schema import split_multi_token
+
+
+VIEW_COST_SUMMARY = "cost_summary"
+VIEW_PROJECT_INFO = "project_info"
+
+FIELD_OVERRIDE_PENDING_COST = "override_pending_cost"
+FIELD_OVERRIDE_PENDING_COST_NOTE = "override_pending_cost_note"
+
+CONFIRMED_PROJECT_STATES = {"confirmed", "suggested", "manual_override"}
+PROFILE_EDITABLE_FIELDS = {
+    "project_type",
+    "cost_owner",
+    "latest_progress",
+    "area_type",
+    "house_type",
+    "floor_count",
+    "main_living_area",
+    "main_floor_1_area",
+    "main_floor_2_area",
+    "main_garage_area",
+    "main_porch_area",
+    "main_balcony_deck_area",
+    "main_exterior_wall_area",
+    "main_roof_area",
+    "adu_living_area",
+    "adu_garage_area",
+    "adu_porch_area",
+    "adu_balcony_deck_area",
+}
+
+COST_SUMMARY_FIXED_FIELDS = (
+    "summary_project_id",
+    "summary_project_name",
+    "summary_project_type",
+    "summary_cost_owner",
+    "summary_latest_progress",
+    "summary_area_type",
+    "summary_area",
+    "summary_budget_amount",
+    "summary_budget_unit_metric",
+    "summary_incurred_cost",
+    "summary_pending_cost",
+    "summary_pending_cost_note",
+    "summary_dynamic_cost",
+    "summary_dynamic_unit_metric",
+    "summary_budget_overrun",
+    "summary_paid_amount",
+    "summary_paid_dynamic_ratio",
+    "summary_remaining_payment",
+    "summary_weekly_report",
+    "summary_source_project_tokens",
+)
+
+PROJECT_INFO_FIXED_FIELDS = (
+    "project_id",
+    "project_name",
+    "project_type",
+    "project_cost_owner",
+    "project_latest_progress",
+    "area_type",
+    "house_type",
+    "floor_count",
+    "main_living_area",
+    "main_floor_1_area",
+    "main_floor_2_area",
+    "main_garage_area",
+    "main_porch_area",
+    "main_balcony_deck_area",
+    "main_exterior_wall_area",
+    "main_roof_area",
+    "adu_living_area",
+    "adu_garage_area",
+    "adu_porch_area",
+    "adu_balcony_deck_area",
+    "main_building_area",
+    "adu_building_area",
+    "building_area",
+    "living_area",
+    "garage_area",
+    "porch_balcony_deck_area",
+    "exterior_wall_area",
+    "roof_area",
+)
+
+
+@dataclass(frozen=True)
+class FormulaLineage:
+    field_key: str
+    label: str
+    formula: str
+    value: Any
+    inputs: Mapping[str, Any] = field(default_factory=dict)
+    source_filters: Mapping[str, Any] = field(default_factory=dict)
+    included_record_keys: tuple[str, ...] = ()
+    included_split_row_ids: tuple[str, ...] = ()
+    included_budget_row_ids: tuple[str, ...] = ()
+    included_contract_ids: tuple[str, ...] = ()
+    included_override_ids: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PresentedRow:
+    row_key: str
+    section: str
+    values: Mapping[str, Any]
+    lineage: Mapping[str, FormulaLineage] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PresentedView:
+    view_key: str
+    rows: tuple[PresentedRow, ...]
+    hidden_columns: tuple[str, ...] = ()
+    custom_columns: tuple[Mapping[str, Any], ...] = ()
+
+    @property
+    def confirmed_rows(self) -> tuple[PresentedRow, ...]:
+        return tuple(row for row in self.rows if row.section == "confirmed")
+
+    @property
+    def unconfirmed_rows(self) -> tuple[PresentedRow, ...]:
+        return tuple(row for row in self.rows if row.section == "unconfirmed")
+
+
+@dataclass(frozen=True)
+class CostSummaryFilter:
+    cost_owners: frozenset[str] = frozenset()
+    project_types: frozenset[str] = frozenset()
+    project_ids: frozenset[str] = frozenset()
+
+    @classmethod
+    def empty(cls) -> "CostSummaryFilter":
+        return cls()
+
+    def matches(self, values: Mapping[str, Any]) -> bool:
+        if self.cost_owners and str(values.get("summary_cost_owner") or "") not in self.cost_owners:
+            return False
+        if self.project_types and str(values.get("summary_project_type") or "") not in self.project_types:
+            return False
+        if self.project_ids and str(values.get("summary_project_id") or "") not in self.project_ids:
+            return False
+        return True
+
+
+@dataclass(frozen=True)
+class LeafSplitAssignment:
+    row_id: str
+    record_id: int
+    record_key: str
+    amount: float
+    project_id: str
+    source_token: str
+    state: str
+    method: str
+    warning: str = ""
+
+    @property
+    def is_confirmed(self) -> bool:
+        return bool(self.project_id) and self.state in CONFIRMED_PROJECT_STATES and not self.warning
+
+
+class ProjectInfoPresenter:
+    """Build the Project Info view from project master and project profile."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+
+    def build_view(self) -> PresentedView:
+        rows = []
+        for project in _project_master_rows(self.db, self.org_id):
+            profile = _profile_by_project(self.db, self.org_id).get(project["project_id"], {})
+            values = project_info_values(project, profile)
+            lineage = _project_info_lineage(values)
+            rows.append(
+                PresentedRow(
+                    row_key=str(project["project_id"]),
+                    section="confirmed",
+                    values=values,
+                    lineage=lineage,
+                )
+            )
+        return PresentedView(
+            VIEW_PROJECT_INFO,
+            tuple(rows),
+            hidden_columns=ColumnPreferenceService(self.db, org_id=self.org_id).hidden_columns(
+                "local", VIEW_PROJECT_INFO
+            ),
+            custom_columns=tuple(CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_PROJECT_INFO)),
+        )
+
+
+class CostSummaryPresenter:
+    """Read-only project cost summary presenter for Phase 4."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+
+    def build_view(self, filters: CostSummaryFilter | None = None, *, user_id: str = "local") -> PresentedView:
+        filters = filters or CostSummaryFilter.empty()
+        projects = _project_master_rows(self.db, self.org_id)
+        profiles = _profile_by_project(self.db, self.org_id)
+        project_ids = {str(row["project_id"]) for row in projects}
+        budgets = _budget_totals(self.db, self.org_id)
+        budget_ids = _budget_ids(self.db, self.org_id)
+        signed_contracts = _signed_contract_totals(self.db, self.org_id)
+        contract_ids = _signed_contract_ids(self.db, self.org_id)
+        overrides = _cost_overrides(self.db, self.org_id)
+        contract_row_ids = _legacy_contract_row_ids(self.db)
+        assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
+        assignments_by_project: dict[str, list[LeafSplitAssignment]] = {}
+        unconfirmed: dict[str, list[LeafSplitAssignment]] = {}
+        for assignment in assignments:
+            if assignment.is_confirmed:
+                assignments_by_project.setdefault(assignment.project_id, []).append(assignment)
+            else:
+                key = assignment.source_token or "(blank)"
+                unconfirmed.setdefault(key, []).append(assignment)
+
+        rows: list[PresentedRow] = []
+        for project in projects:
+            project_id = str(project["project_id"])
+            values, lineage = self._summary_row(
+                project,
+                profiles.get(project_id, {}),
+                budgets.get(project_id, 0.0),
+                tuple(budget_ids.get(project_id, ())),
+                signed_contracts.get(project_id, 0.0),
+                tuple(contract_ids.get(project_id, ())),
+                overrides.get(project_id, {}),
+                assignments_by_project.get(project_id, []),
+                contract_row_ids,
+            )
+            if filters.matches(values):
+                rows.append(
+                    PresentedRow(
+                        row_key=project_id,
+                        section="confirmed",
+                        values=values,
+                        lineage=lineage,
+                    )
+                )
+
+        for token, token_assignments in sorted(unconfirmed.items(), key=lambda item: item[0].casefold()):
+            rows.append(self._unconfirmed_row(token, token_assignments))
+
+        return PresentedView(
+            VIEW_COST_SUMMARY,
+            tuple(rows),
+            hidden_columns=ColumnPreferenceService(self.db, org_id=self.org_id).hidden_columns(
+                user_id, VIEW_COST_SUMMARY
+            ),
+            custom_columns=tuple(CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_COST_SUMMARY)),
+        )
+
+    def _summary_row(
+        self,
+        project: Mapping[str, Any],
+        profile: Mapping[str, Any],
+        budget_amount: float,
+        budget_row_ids: tuple[str, ...],
+        signed_contract_amount: float,
+        contract_ids: tuple[str, ...],
+        overrides: Mapping[str, Mapping[str, Any]],
+        assignments: list[LeafSplitAssignment],
+        contract_row_ids: set[str],
+    ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
+        project_id = str(project["project_id"])
+        info_values = project_info_values(project, profile)
+        area_type = _normalize_area_type(profile.get("area_type") or "building_area")
+        area = _to_float(info_values.get(area_type))
+        budget_unit_metric = _metric_or_none(budget_amount, area)
+        paid_amount = round(sum(item.amount for item in assignments), 2)
+        uncontracted = round(
+            sum(item.amount for item in assignments if item.row_id not in contract_row_ids),
+            2,
+        )
+        incurred_cost = round(signed_contract_amount + uncontracted, 2)
+        default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
+        pending_override = overrides.get(FIELD_OVERRIDE_PENDING_COST)
+        pending_note_override = overrides.get(FIELD_OVERRIDE_PENDING_COST_NOTE)
+        pending_cost = (
+            _to_float(pending_override.get("override_value"))
+            if pending_override and not pending_override.get("is_deleted")
+            else default_pending_cost
+        )
+        pending_cost = round(pending_cost, 2)
+        dynamic_cost = round(incurred_cost + pending_cost, 2)
+        dynamic_unit_metric = _metric_or_none(dynamic_cost, area)
+        budget_overrun = round(max(dynamic_cost - budget_amount, 0.0), 2)
+        paid_dynamic_ratio = None if dynamic_cost == 0 else paid_amount / dynamic_cost
+        remaining_payment = round(dynamic_cost - paid_amount, 2)
+        source_tokens = " | ".join(
+            dict.fromkeys(item.source_token for item in assignments if item.source_token)
+        )
+        mapping_status = " | ".join(
+            dict.fromkeys(
+                item.state or item.warning or "mapped"
+                for item in assignments
+                if item.source_token or item.state or item.warning
+            )
+        )
+        values = {
+            "summary_project_id": project_id,
+            "summary_project_name": project.get("project_name") or "",
+            "summary_project_type": profile.get("project_type") or "",
+            "summary_cost_owner": profile.get("cost_owner") or "",
+            "summary_latest_progress": profile.get("latest_progress") or "",
+            "summary_area_type": area_type,
+            "summary_area": area if area else None,
+            "summary_budget_amount": round(budget_amount, 2),
+            "summary_budget_unit_metric": budget_unit_metric,
+            "summary_incurred_cost": incurred_cost,
+            "summary_pending_cost": pending_cost,
+            "summary_pending_cost_note": (
+                pending_note_override.get("override_value")
+                if pending_note_override and not pending_note_override.get("is_deleted")
+                else ""
+            ),
+            "summary_dynamic_cost": dynamic_cost,
+            "summary_dynamic_unit_metric": dynamic_unit_metric,
+            "summary_budget_overrun": budget_overrun,
+            "summary_paid_amount": paid_amount,
+            "summary_paid_dynamic_ratio": paid_dynamic_ratio,
+            "summary_remaining_payment": remaining_payment,
+            "summary_weekly_report": "",
+            "summary_mapping_status": mapping_status,
+            "summary_source_project_tokens": source_tokens,
+            "signed_contract_amount": round(signed_contract_amount, 2),
+            "uncontracted_direct_payment_amount": uncontracted,
+            "default_pending_cost": default_pending_cost,
+            # Backward-compatible aliases for the older static grid column names.
+            "summary_budget": round(budget_amount, 2),
+            "summary_unincurred_cost": pending_cost,
+            "summary_paid": paid_amount,
+            "summary_remain": remaining_payment,
+            "summary_payment_ratio": paid_dynamic_ratio,
+            "summary_over_budget": budget_overrun,
+            "summary_area_unit_cost": dynamic_unit_metric,
+        }
+        split_ids = tuple(item.row_id for item in assignments)
+        record_keys = tuple(dict.fromkeys(item.record_key for item in assignments if item.record_key))
+        override_ids = tuple(
+            str(row.get("id")) for row in (pending_override, pending_note_override) if row and row.get("id")
+        )
+        lineage = {
+            "summary_budget_amount": FormulaLineage(
+                "summary_budget_amount",
+                "Budget Amount",
+                "sum(budget_rows.budget_amount where project_id = project_id)",
+                values["summary_budget_amount"],
+                {"project_id": project_id},
+                included_budget_row_ids=budget_row_ids,
+            ),
+            "summary_incurred_cost": FormulaLineage(
+                "summary_incurred_cost",
+                "Incurred Cost",
+                "signed_contract_amount + uncontracted_direct_payment_amount",
+                incurred_cost,
+                {
+                    "signed_contract_amount": signed_contract_amount,
+                    "uncontracted_direct_payment_amount": uncontracted,
+                },
+                included_record_keys=record_keys,
+                included_split_row_ids=split_ids,
+                included_contract_ids=contract_ids,
+            ),
+            "summary_pending_cost": FormulaLineage(
+                "summary_pending_cost",
+                "Pending Cost",
+                "override_pending_cost else max(summary_budget_amount - summary_incurred_cost, 0)",
+                pending_cost,
+                {
+                    "budget_amount": budget_amount,
+                    "incurred_cost": incurred_cost,
+                    "default_pending_cost": default_pending_cost,
+                    "override_pending_cost": pending_override.get("override_value")
+                    if pending_override
+                    else None,
+                },
+                included_override_ids=override_ids,
+            ),
+            "summary_dynamic_cost": FormulaLineage(
+                "summary_dynamic_cost",
+                "Dynamic Cost",
+                "summary_incurred_cost + summary_pending_cost",
+                dynamic_cost,
+                {"incurred_cost": incurred_cost, "pending_cost": pending_cost},
+            ),
+            "summary_paid_amount": FormulaLineage(
+                "summary_paid_amount",
+                "Paid Amount",
+                "sum(leaf split_amount where project matches current project)",
+                paid_amount,
+                {"leaf_split_count": len(assignments)},
+                included_record_keys=record_keys,
+                included_split_row_ids=split_ids,
+            ),
+            "summary_area": FormulaLineage(
+                "summary_area",
+                "Area",
+                "building_area if project_area_type=building_area else living_area",
+                values["summary_area"],
+                {"area_type": area_type, "building_area": info_values["building_area"], "living_area": info_values["living_area"]},
+                warnings=() if area else ("area is blank or zero",),
+            ),
+        }
+        return values, lineage
+
+    def _unconfirmed_row(
+        self, token: str, assignments: list[LeafSplitAssignment]
+    ) -> PresentedRow:
+        paid_amount = round(sum(item.amount for item in assignments), 2)
+        states = " | ".join(dict.fromkeys(item.state or item.warning or "unmatched" for item in assignments))
+        values = {
+            "summary_project_id": "",
+            "summary_project_name": "(Unconfirmed)",
+            "summary_source_project_tokens": "" if token == "(blank)" else token,
+            "summary_mapping_status": states,
+            "summary_paid_amount": paid_amount,
+            "summary_paid": paid_amount,
+            "uncontracted_direct_payment_amount": paid_amount,
+        }
+        return PresentedRow(
+            row_key=f"unconfirmed:{token}",
+            section="unconfirmed",
+            values=values,
+            lineage={
+                "summary_paid_amount": FormulaLineage(
+                    "summary_paid_amount",
+                    "Unconfirmed Paid Amount",
+                    "sum(leaf split_amount for unconfirmed source token)",
+                    paid_amount,
+                    {"source_project_token": token},
+                    included_record_keys=tuple(
+                        dict.fromkeys(item.record_key for item in assignments if item.record_key)
+                    ),
+                    included_split_row_ids=tuple(item.row_id for item in assignments),
+                    warnings=tuple(
+                        dict.fromkeys(item.warning for item in assignments if item.warning)
+                    ),
+                )
+            },
+        )
+
+
+class ProjectProfileService:
+    """Writable project profile API for Phase 5/6 editable fields."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+        self.audit = AuditLogDAO(db)
+        self.sync_queue = SyncQueueDAO(db)
+
+    def update_field(
+        self,
+        project_id: str,
+        field_key: str,
+        value: Any,
+        *,
+        user_id: str = "local",
+        source_window: str = VIEW_COST_SUMMARY,
+    ) -> None:
+        if field_key not in PROFILE_EDITABLE_FIELDS:
+            raise ValueError(f"{field_key} is not editable on project_profile")
+        if field_key == "area_type":
+            value = _normalize_area_type(value)
+        old_row = self.db.fetchone(
+            f"SELECT {field_key} FROM cloud_project_profile WHERE org_id=? AND project_id=?",
+            (self.org_id, project_id),
+        )
+        old_value = "" if old_row is None else old_row[field_key]
+        now = str(time.time())
+        self.db.execute(
+            f"""
+            INSERT INTO cloud_project_profile(org_id, project_id, {field_key}, created_at, updated_at)
+            VALUES(?,?,?,?,?)
+            ON CONFLICT(org_id, project_id) DO UPDATE SET
+                {field_key}=excluded.{field_key},
+                updated_at=excluded.updated_at,
+                revision=revision + 1,
+                is_deleted=0,
+                deleted_at=NULL
+            """,
+            (self.org_id, project_id, value, now, now),
+        )
+        self.audit.append(
+            entity_type="project_profile",
+            entity_key=project_id,
+            field_key=field_key,
+            old_value=_stringify(old_value),
+            new_value=_stringify(value),
+            action="update",
+            source_window=source_window,
+            created_by=user_id,
+        )
+        self.sync_queue.enqueue(
+            entity_type="project_profile",
+            entity_key=project_id,
+            action="upsert",
+            payload={"org_id": self.org_id, "project_id": project_id, field_key: value},
+        )
+
+    def set_pending_cost_override(
+        self,
+        project_id: str,
+        value: Any,
+        *,
+        note: str = "",
+        default_value_at_edit: Any = "",
+        user_id: str = "local",
+    ) -> None:
+        self._upsert_override(
+            project_id,
+            FIELD_OVERRIDE_PENDING_COST,
+            value,
+            default_value_at_edit=default_value_at_edit,
+            reason=note,
+            user_id=user_id,
+        )
+        if note:
+            self._upsert_override(
+                project_id,
+                FIELD_OVERRIDE_PENDING_COST_NOTE,
+                note,
+                default_value_at_edit="",
+                reason=note,
+                user_id=user_id,
+            )
+
+    def set_pending_cost_note(self, project_id: str, note: str, *, user_id: str = "local") -> None:
+        self._upsert_override(
+            project_id,
+            FIELD_OVERRIDE_PENDING_COST_NOTE,
+            note,
+            default_value_at_edit="",
+            reason=note,
+            user_id=user_id,
+        )
+
+    def _upsert_override(
+        self,
+        project_id: str,
+        field_key: str,
+        value: Any,
+        *,
+        default_value_at_edit: Any,
+        reason: str,
+        user_id: str,
+    ) -> None:
+        old_row = self.db.fetchone(
+            """
+            SELECT override_value FROM cloud_project_cost_overrides
+            WHERE org_id=? AND project_id=? AND field_key=?
+            """,
+            (self.org_id, project_id, field_key),
+        )
+        old_value = "" if old_row is None else old_row["override_value"]
+        now = str(time.time())
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_cost_overrides(
+                org_id, project_id, field_key, override_value, default_value_at_edit,
+                reason, created_at, updated_at, is_deleted, deleted_at
+            ) VALUES(?,?,?,?,?,?,?,?,0,NULL)
+            ON CONFLICT(org_id, project_id, field_key) DO UPDATE SET
+                override_value=excluded.override_value,
+                default_value_at_edit=excluded.default_value_at_edit,
+                reason=excluded.reason,
+                updated_at=excluded.updated_at,
+                revision=revision + 1,
+                is_deleted=0,
+                deleted_at=NULL
+            """,
+            (self.org_id, project_id, field_key, _stringify(value), _stringify(default_value_at_edit), reason, now, now),
+        )
+        self.audit.append(
+            entity_type="project_cost_override",
+            entity_key=f"{project_id}:{field_key}",
+            field_key=field_key,
+            old_value=_stringify(old_value),
+            new_value=_stringify(value),
+            action="upsert",
+            source_window=VIEW_COST_SUMMARY,
+            created_by=user_id,
+        )
+        self.sync_queue.enqueue(
+            entity_type="project_cost_override",
+            entity_key=f"{project_id}:{field_key}",
+            action="upsert",
+            payload={
+                "org_id": self.org_id,
+                "project_id": project_id,
+                "field_key": field_key,
+                "override_value": _stringify(value),
+                "default_value_at_edit": _stringify(default_value_at_edit),
+                "reason": reason,
+            },
+        )
+
+
+class ColumnPreferenceService:
+    """Persist show/hide preferences per user and view."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+
+    def set_hidden_columns(self, user_id: str, view_key: str, hidden_columns: Iterable[str]) -> None:
+        hidden = sorted({str(col) for col in hidden_columns if col})
+        now = str(time.time())
+        payload = json.dumps({"hidden_columns": hidden}, ensure_ascii=False, sort_keys=True)
+        self.db.execute(
+            """
+            INSERT INTO cloud_user_column_preferences(
+                org_id, user_id, view_key, preferences_json, created_at, updated_at
+            ) VALUES(?,?,?,?,?,?)
+            ON CONFLICT(org_id, user_id, view_key) DO UPDATE SET
+                preferences_json=excluded.preferences_json,
+                updated_at=excluded.updated_at,
+                revision=revision + 1,
+                is_deleted=0,
+                deleted_at=NULL
+            """,
+            (self.org_id, user_id, view_key, payload, now, now),
+        )
+
+    def hidden_columns(self, user_id: str, view_key: str) -> tuple[str, ...]:
+        row = self.db.fetchone(
+            """
+            SELECT preferences_json FROM cloud_user_column_preferences
+            WHERE org_id=? AND user_id=? AND view_key=? AND is_deleted=0
+            """,
+            (self.org_id, user_id, view_key),
+        )
+        if not row:
+            return ()
+        try:
+            payload = json.loads(row["preferences_json"] or "{}")
+        except json.JSONDecodeError:
+            return ()
+        return tuple(str(col) for col in payload.get("hidden_columns") or () if col)
+
+    def clear_filters(self) -> CostSummaryFilter:
+        return CostSummaryFilter.empty()
+
+
+class CustomColumnService:
+    """View-scoped custom column definitions."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+        self.audit = AuditLogDAO(db)
+
+    def add_column(
+        self,
+        view_key: str,
+        column_key: str,
+        label: str,
+        *,
+        value_type: str = "text",
+        order_index: int = 1000,
+        created_by: str = "local",
+    ) -> None:
+        if column_key in fixed_columns_for_view(view_key):
+            raise ValueError(f"{column_key} is a fixed column")
+        now = str(time.time())
+        self.db.execute(
+            """
+            INSERT INTO cloud_custom_columns(
+                org_id, view_key, column_key, label, value_type, order_index,
+                created_by, is_fixed, created_at, updated_at, is_deleted, deleted_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL)
+            ON CONFLICT(org_id, view_key, column_key) DO UPDATE SET
+                label=excluded.label,
+                value_type=excluded.value_type,
+                order_index=excluded.order_index,
+                updated_at=excluded.updated_at,
+                is_deleted=0,
+                deleted_at=NULL
+            """,
+            (
+                self.org_id,
+                view_key,
+                column_key,
+                label,
+                value_type,
+                int(order_index),
+                created_by,
+                0,
+                now,
+                now,
+            ),
+        )
+        self.audit.append(
+            entity_type="custom_column",
+            entity_key=f"{view_key}:{column_key}",
+            field_key="column_key",
+            old_value="",
+            new_value=column_key,
+            action="upsert",
+            source_window=view_key,
+            created_by=created_by,
+        )
+
+    def soft_delete_column(self, view_key: str, column_key: str, *, user_id: str = "local") -> None:
+        if column_key in fixed_columns_for_view(view_key):
+            raise ValueError(f"{column_key} is a fixed column and cannot be deleted")
+        row = self.db.fetchone(
+            """
+            SELECT is_fixed FROM cloud_custom_columns
+            WHERE org_id=? AND view_key=? AND column_key=?
+            """,
+            (self.org_id, view_key, column_key),
+        )
+        if row and bool(row["is_fixed"]):
+            raise ValueError(f"{column_key} is a fixed column and cannot be deleted")
+        self.db.execute(
+            """
+            UPDATE cloud_custom_columns SET
+                is_deleted=1,
+                deleted_at=?,
+                updated_at=?,
+                revision=revision + 1
+            WHERE org_id=? AND view_key=? AND column_key=?
+            """,
+            (str(time.time()), str(time.time()), self.org_id, view_key, column_key),
+        )
+        self.audit.append(
+            entity_type="custom_column",
+            entity_key=f"{view_key}:{column_key}",
+            field_key="is_deleted",
+            old_value="0",
+            new_value="1",
+            action="soft_delete",
+            source_window=view_key,
+            created_by=user_id,
+        )
+
+    def list_columns(self, view_key: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+        where_deleted = "" if include_deleted else "AND is_deleted=0"
+        rows = self.db.fetchall(
+            f"""
+            SELECT * FROM cloud_custom_columns
+            WHERE org_id=? AND view_key=? {where_deleted}
+            ORDER BY order_index ASC, column_key ASC
+            """,
+            (self.org_id, view_key),
+        )
+        return [{key: row[key] for key in row.keys()} for row in rows]
+
+
+class ProjectMappingService:
+    """Data-layer API for the source project token mapping editor."""
+
+    def __init__(
+        self,
+        db: Database,
+        *,
+        org_id: str = LOCAL_ORG_ID,
+        recognition_service: FlowRecognitionService | None = None,
+    ):
+        self.db = db
+        self.org_id = org_id
+        self.recognition_service = recognition_service
+        self.audit = AuditLogDAO(db)
+        self.sync_queue = SyncQueueDAO(db)
+
+    def add_token_to_project(
+        self,
+        source_project_token: str,
+        project_id: str,
+        *,
+        user_id: str = "local",
+    ) -> None:
+        project = self.db.fetchone(
+            """
+            SELECT project_name FROM cloud_project_master
+            WHERE org_id=? AND project_id=? AND is_deleted=0
+            """,
+            (self.org_id, project_id),
+        )
+        if not project:
+            raise ValueError(f"Project {project_id} does not exist in project master")
+        self._upsert_mapping(
+            source_project_token,
+            project_id,
+            state="manual_override",
+            method="manual",
+            confidence=1.0,
+            user_id=user_id,
+        )
+        affected = self._affected_flow_rows(source_project_token)
+        dao = FlowTransactionDAO(self.db)
+        for row in affected:
+            dao.update_project_recognition(
+                str(row["record_key"]),
+                project_id=project_id,
+                project_name=project["project_name"] or "",
+                state="manual_override",
+                method="manual",
+                score=1.0,
+            )
+        self.audit.append(
+            entity_type="project_mapping",
+            entity_key=source_project_token,
+            field_key="project_id",
+            old_value="",
+            new_value=project_id,
+            action="add_token",
+            source_window=VIEW_COST_SUMMARY,
+            created_by=user_id,
+            payload={"affected_record_keys": [row["record_key"] for row in affected]},
+        )
+
+    def remove_token_from_project(
+        self,
+        source_project_token: str,
+        *,
+        user_id: str = "local",
+    ) -> None:
+        self._upsert_mapping(
+            source_project_token,
+            "",
+            state="unmatched",
+            method="manual",
+            confidence=0.0,
+            user_id=user_id,
+        )
+        affected = self._affected_flow_rows(source_project_token)
+        dao = FlowTransactionDAO(self.db)
+        for row in affected:
+            dao.update_project_recognition(
+                str(row["record_key"]),
+                project_id="",
+                project_name="",
+                state="unmatched",
+                method="manual",
+                score=0.0,
+            )
+        self.audit.append(
+            entity_type="project_mapping",
+            entity_key=source_project_token,
+            field_key="project_id",
+            old_value="",
+            new_value="",
+            action="remove_token",
+            source_window=VIEW_COST_SUMMARY,
+            created_by=user_id,
+            payload={"affected_record_keys": [row["record_key"] for row in affected]},
+        )
+
+    def restore_automatic_recognition(
+        self,
+        source_project_token: str,
+        *,
+        user_id: str = "local",
+    ) -> None:
+        now = str(time.time())
+        self.db.execute(
+            """
+            UPDATE cloud_project_mapping SET
+                mapping_state='suggested',
+                mapping_method='automatic',
+                is_deleted=1,
+                deleted_at=?,
+                updated_at=?,
+                revision=revision + 1
+            WHERE org_id=? AND source_project_token=?
+            """,
+            (now, now, self.org_id, source_project_token),
+        )
+        affected = self._affected_flow_rows(source_project_token)
+        dao = FlowTransactionDAO(self.db)
+        for row in affected:
+            if self.recognition_service is None:
+                dao.update_project_recognition(
+                    str(row["record_key"]),
+                    project_id="",
+                    project_name="",
+                    state="unmatched",
+                    method="automatic_restore_pending",
+                    score=0.0,
+                )
+                continue
+            result = self.recognition_service.recognize_project(dict(row))
+            dao.update_project_recognition(
+                str(row["record_key"]),
+                project_id=result.project_id,
+                project_name=result.project_name,
+                state=result.state,
+                method=result.method,
+                score=result.score,
+            )
+        self.audit.append(
+            entity_type="project_mapping",
+            entity_key=source_project_token,
+            field_key="mapping_state",
+            old_value="manual_override",
+            new_value="automatic",
+            action="restore_automatic",
+            source_window=VIEW_COST_SUMMARY,
+            created_by=user_id,
+            payload={"affected_record_keys": [row["record_key"] for row in affected]},
+        )
+        self.sync_queue.enqueue(
+            entity_type="project_mapping",
+            entity_key=source_project_token,
+            action="delete",
+            payload={"org_id": self.org_id, "source_project_token": source_project_token},
+        )
+
+    def _upsert_mapping(
+        self,
+        source_project_token: str,
+        project_id: str,
+        *,
+        state: str,
+        method: str,
+        confidence: float,
+        user_id: str,
+    ) -> None:
+        token = _clean_token(source_project_token)
+        now = str(time.time())
+        flow_count, amount_total = _token_flow_stats(self.db, token)
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_mapping(
+                org_id, source_project_token, project_id, mapping_state,
+                mapping_method, confidence, flow_count, split_amount_total,
+                created_at, updated_at, is_deleted, deleted_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL)
+            ON CONFLICT(org_id, source_project_token) DO UPDATE SET
+                project_id=excluded.project_id,
+                mapping_state=excluded.mapping_state,
+                mapping_method=excluded.mapping_method,
+                confidence=excluded.confidence,
+                flow_count=excluded.flow_count,
+                split_amount_total=excluded.split_amount_total,
+                updated_at=excluded.updated_at,
+                revision=revision + 1,
+                is_deleted=0,
+                deleted_at=NULL
+            """,
+            (
+                self.org_id,
+                token,
+                project_id,
+                state,
+                method,
+                confidence,
+                flow_count,
+                amount_total,
+                now,
+                now,
+            ),
+        )
+        self.sync_queue.enqueue(
+            entity_type="project_mapping",
+            entity_key=token,
+            action="upsert",
+            payload={
+                "org_id": self.org_id,
+                "source_project_token": token,
+                "project_id": project_id,
+                "mapping_state": state,
+                "mapping_method": method,
+                "confidence": confidence,
+                "updated_by": user_id,
+            },
+        )
+
+    def _affected_flow_rows(self, source_project_token: str) -> list[Mapping[str, Any]]:
+        token = _clean_token(source_project_token)
+        return [
+            row
+            for row in FlowTransactionDAO(self.db).all_rows()
+            if token and token in _source_tokens_from_flow(row)
+        ]
+
+
+def fixed_columns_for_view(view_key: str) -> tuple[str, ...]:
+    if view_key == VIEW_COST_SUMMARY:
+        return COST_SUMMARY_FIXED_FIELDS
+    if view_key == VIEW_PROJECT_INFO:
+        return PROJECT_INFO_FIXED_FIELDS
+    return ()
+
+
+def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) -> dict[str, Any]:
+    values = {
+        "project_id": project.get("project_id") or "",
+        "project_name": project.get("project_name") or "",
+        "project_type": profile.get("project_type") or "",
+        "project_cost_owner": profile.get("cost_owner") or "",
+        "project_latest_progress": profile.get("latest_progress") or "",
+        "area_type": _area_type_label(profile.get("area_type") or "building_area"),
+        "house_type": profile.get("house_type") or "",
+        "floor_count": _number_or_none(profile.get("floor_count")),
+        "main_living_area": _to_float(profile.get("main_living_area")),
+        "main_floor_1_area": _to_float(profile.get("main_floor_1_area")),
+        "main_floor_2_area": _to_float(profile.get("main_floor_2_area")),
+        "main_garage_area": _to_float(profile.get("main_garage_area")),
+        "main_porch_area": _to_float(profile.get("main_porch_area")),
+        "main_balcony_deck_area": _to_float(profile.get("main_balcony_deck_area")),
+        "main_exterior_wall_area": _to_float(profile.get("main_exterior_wall_area")),
+        "main_roof_area": _to_float(profile.get("main_roof_area")),
+        "adu_living_area": _to_float(profile.get("adu_living_area")),
+        "adu_garage_area": _to_float(profile.get("adu_garage_area")),
+        "adu_porch_area": _to_float(profile.get("adu_porch_area")),
+        "adu_balcony_deck_area": _to_float(profile.get("adu_balcony_deck_area")),
+    }
+    values["main_building_area"] = values["main_living_area"] + values["main_garage_area"]
+    values["adu_building_area"] = values["adu_living_area"] + values["adu_garage_area"]
+    values["building_area"] = values["main_building_area"] + values["adu_building_area"]
+    values["living_area"] = values["main_living_area"] + values["adu_living_area"]
+    values["garage_area"] = values["main_garage_area"] + values["adu_garage_area"]
+    values["porch_balcony_deck_area"] = (
+        values["main_porch_area"]
+        + values["main_balcony_deck_area"]
+        + values["adu_porch_area"]
+        + values["adu_balcony_deck_area"]
+    )
+    values["exterior_wall_area"] = values["main_exterior_wall_area"]
+    values["roof_area"] = values["main_roof_area"]
+    return values
+
+
+def _normalize_area_type(value: Any) -> str:
+    text = str(value or "").strip()
+    if text in {"生活面积", "living", "living_area"}:
+        return "living_area"
+    if text in {"建筑面积", "总建筑面积", "building", "building_area", ""}:
+        return "building_area"
+    return text
+
+
+def _area_type_label(value: Any) -> str:
+    normalized = _normalize_area_type(value)
+    if normalized == "living_area":
+        return "生活面积"
+    return "建筑面积"
+
+
+def _project_master_rows(db: Database, org_id: str) -> list[Mapping[str, Any]]:
+    return [
+        {key: row[key] for key in row.keys()}
+        for row in db.fetchall(
+            """
+            SELECT * FROM cloud_project_master
+            WHERE org_id=? AND is_deleted=0
+            ORDER BY project_id ASC
+            """,
+            (org_id,),
+        )
+    ]
+
+
+def _profile_by_project(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
+    return {
+        str(row["project_id"]): {key: row[key] for key in row.keys()}
+        for row in db.fetchall(
+            """
+            SELECT * FROM cloud_project_profile
+            WHERE org_id=? AND is_deleted=0
+            """,
+            (org_id,),
+        )
+    }
+
+
+def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
+    return {
+        str(row["project_id"]): _to_float(row["amount"])
+        for row in db.fetchall(
+            """
+            SELECT project_id, SUM(COALESCE(budget_amount, 0)) AS amount
+            FROM cloud_budget_rows
+            WHERE org_id=? AND is_deleted=0
+            GROUP BY project_id
+            """,
+            (org_id,),
+        )
+    }
+
+
+def _budget_ids(db: Database, org_id: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for row in db.fetchall(
+        """
+        SELECT id, project_id FROM cloud_budget_rows
+        WHERE org_id=? AND is_deleted=0
+        ORDER BY id ASC
+        """,
+        (org_id,),
+    ):
+        out.setdefault(str(row["project_id"]), []).append(str(row["id"]))
+    return out
+
+
+def _signed_contract_totals(db: Database, org_id: str) -> dict[str, float]:
+    return {
+        str(row["project_id"]): _to_float(row["amount"])
+        for row in db.fetchall(
+            """
+            SELECT project_id, SUM(COALESCE(contract_amount, 0)) AS amount
+            FROM cloud_contract_ledger
+            WHERE org_id=? AND is_deleted=0 AND contract_status IN ('signed', 'closed')
+            GROUP BY project_id
+            """,
+            (org_id,),
+        )
+    }
+
+
+def _signed_contract_ids(db: Database, org_id: str) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for row in db.fetchall(
+        """
+        SELECT id, project_id FROM cloud_contract_ledger
+        WHERE org_id=? AND is_deleted=0 AND contract_status IN ('signed', 'closed')
+        ORDER BY id ASC
+        """,
+        (org_id,),
+    ):
+        out.setdefault(str(row["project_id"]), []).append(str(row["id"]))
+    return out
+
+
+def _cost_overrides(db: Database, org_id: str) -> dict[str, dict[str, Mapping[str, Any]]]:
+    out: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for row in db.fetchall(
+        """
+        SELECT rowid AS id, * FROM cloud_project_cost_overrides
+        WHERE org_id=?
+        """,
+        (org_id,),
+    ):
+        out.setdefault(str(row["project_id"]), {})[str(row["field_key"])] = {
+            key: row[key] for key in row.keys()
+        }
+    return out
+
+
+def _legacy_contract_row_ids(db: Database) -> set[str]:
+    return {str(row["row_id"]) for row in db.fetchall("SELECT row_id FROM contract_rows")}
+
+
+def _leaf_split_assignments(
+    db: Database, org_id: str, project_ids: set[str]
+) -> list[LeafSplitAssignment]:
+    split_rows = db.fetchall("SELECT * FROM split_rows ORDER BY record_id ASC, sort_order ASC")
+    parent_ids = {str(row["parent_row_id"]) for row in split_rows if row["parent_row_id"]}
+    flow_by_record_id = _flow_rows_by_record_id(db)
+    mappings = _project_mappings(db, org_id)
+    projects_by_name = _projects_by_name(db, org_id)
+    out: list[LeafSplitAssignment] = []
+    for row in split_rows:
+        row_id = str(row["row_id"])
+        if row_id in parent_ids:
+            continue
+        flow = flow_by_record_id.get(int(row["record_id"] or 0), {})
+        assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
+        out.append(assignment)
+    out.extend(_flow_unconfirmed_without_split_rows(db, split_rows, project_ids))
+    return out
+
+
+def _assign_leaf_split(
+    split_row: Mapping[str, Any],
+    flow: Mapping[str, Any],
+    mappings: Mapping[str, Mapping[str, Any]],
+    project_ids: set[str],
+    projects_by_name: Mapping[str, str],
+) -> LeafSplitAssignment:
+    split_token = _clean_token(split_row["project_name"])
+    source_tokens = [split_token, *_source_tokens_from_flow(flow)]
+    source_tokens = [token for token in dict.fromkeys(source_tokens) if token]
+    record_key = str(flow.get("record_key") or split_row["record_id"])
+    amount = _to_float(split_row["split_amount"])
+    for token in source_tokens:
+        mapped = mappings.get(token.casefold())
+        if not mapped:
+            continue
+        mapped_project_id = str(mapped.get("project_id") or "")
+        if not mapped_project_id:
+            return LeafSplitAssignment(
+                str(split_row["row_id"]),
+                int(split_row["record_id"] or 0),
+                record_key,
+                amount,
+                "",
+                token,
+                str(mapped.get("mapping_state") or "unmatched"),
+                str(mapped.get("mapping_method") or "manual"),
+                "token mapped without project",
+            )
+        if mapped_project_id not in project_ids:
+            return LeafSplitAssignment(
+                str(split_row["row_id"]),
+                int(split_row["record_id"] or 0),
+                record_key,
+                amount,
+                "",
+                token,
+                str(mapped.get("mapping_state") or "manual_override"),
+                str(mapped.get("mapping_method") or "manual"),
+                "mapped project missing from master",
+            )
+        return LeafSplitAssignment(
+            str(split_row["row_id"]),
+            int(split_row["record_id"] or 0),
+            record_key,
+            amount,
+            mapped_project_id,
+            token,
+            str(mapped.get("mapping_state") or "manual_override"),
+            str(mapped.get("mapping_method") or "manual"),
+        )
+
+    recognized_project_id = str(flow.get("recognized_project_id") or "")
+    recognized_state = str(flow.get("recognized_project_state") or "")
+    recognized_method = str(flow.get("recognized_project_method") or "")
+    if recognized_project_id:
+        if recognized_state not in CONFIRMED_PROJECT_STATES:
+            return _unconfirmed_assignment(split_row, record_key, amount, source_tokens, recognized_state, recognized_method)
+        if recognized_project_id not in project_ids:
+            return _unconfirmed_assignment(
+                split_row,
+                record_key,
+                amount,
+                source_tokens,
+                recognized_state,
+                recognized_method,
+                "recognized project missing from master",
+            )
+        return LeafSplitAssignment(
+            str(split_row["row_id"]),
+            int(split_row["record_id"] or 0),
+            record_key,
+            amount,
+            recognized_project_id,
+            source_tokens[0] if source_tokens else "",
+            recognized_state,
+            recognized_method,
+        )
+
+    if split_token in project_ids:
+        return LeafSplitAssignment(
+            str(split_row["row_id"]),
+            int(split_row["record_id"] or 0),
+            record_key,
+            amount,
+            split_token,
+            split_token,
+            "confirmed",
+            "split_project_id",
+        )
+    project_id_by_name = projects_by_name.get(split_token.casefold())
+    if project_id_by_name:
+        return LeafSplitAssignment(
+            str(split_row["row_id"]),
+            int(split_row["record_id"] or 0),
+            record_key,
+            amount,
+            project_id_by_name,
+            split_token,
+            "confirmed",
+            "split_project_name",
+        )
+    state = recognized_state or ("blank" if not source_tokens else "unmatched")
+    return _unconfirmed_assignment(split_row, record_key, amount, source_tokens, state, recognized_method)
+
+
+def _unconfirmed_assignment(
+    split_row: Mapping[str, Any],
+    record_key: str,
+    amount: float,
+    source_tokens: list[str],
+    state: str,
+    method: str,
+    warning: str = "",
+) -> LeafSplitAssignment:
+    return LeafSplitAssignment(
+        str(split_row["row_id"]),
+        int(split_row["record_id"] or 0),
+        record_key,
+        amount,
+        "",
+        source_tokens[0] if source_tokens else "",
+        state or "unmatched",
+        method or "",
+        warning,
+    )
+
+
+def _flow_rows_by_record_id(db: Database) -> dict[int, Mapping[str, Any]]:
+    out: dict[int, Mapping[str, Any]] = {}
+    for row in FlowTransactionDAO(db).all_rows():
+        candidates = []
+        try:
+            candidates.append(int(row.get("source_row") or 0))
+        except (TypeError, ValueError):
+            pass
+        try:
+            candidates.append(int(str(row.get("record_key") or "")))
+        except (TypeError, ValueError):
+            pass
+        for candidate in candidates:
+            if candidate and candidate not in out:
+                out[candidate] = row
+    return out
+
+
+def _project_mappings(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
+    return {
+        str(row["source_project_token"]).casefold(): {key: row[key] for key in row.keys()}
+        for row in db.fetchall(
+            """
+            SELECT * FROM cloud_project_mapping
+            WHERE org_id=? AND is_deleted=0
+            """,
+            (org_id,),
+        )
+    }
+
+
+def _projects_by_name(db: Database, org_id: str) -> dict[str, str]:
+    return {
+        str(row["project_name"] or "").casefold(): str(row["project_id"])
+        for row in db.fetchall(
+            """
+            SELECT project_id, project_name FROM cloud_project_master
+            WHERE org_id=? AND is_deleted=0
+            """,
+            (org_id,),
+        )
+        if str(row["project_name"] or "").strip()
+    }
+
+
+def _flow_unconfirmed_without_split_rows(
+    db: Database, split_rows: Iterable[Mapping[str, Any]], project_ids: set[str]
+) -> list[LeafSplitAssignment]:
+    record_ids_with_splits = {int(row["record_id"] or 0) for row in split_rows}
+    out = []
+    for row in FlowTransactionDAO(db).all_rows():
+        source_row = _to_int(row.get("source_row"))
+        record_key_as_int = _to_int(row.get("record_key"))
+        if source_row in record_ids_with_splits or record_key_as_int in record_ids_with_splits:
+            continue
+        state = str(row.get("recognized_project_state") or "")
+        recognized_project_id = str(row.get("recognized_project_id") or "")
+        if recognized_project_id and recognized_project_id in project_ids and state in CONFIRMED_PROJECT_STATES:
+            continue
+        if state in {"", "confirmed", "suggested", "manual_override"} and recognized_project_id in project_ids:
+            continue
+        tokens = _source_tokens_from_flow(row)
+        out.append(
+            LeafSplitAssignment(
+                row_id=f"flow:{row.get('record_key')}",
+                record_id=source_row,
+                record_key=str(row.get("record_key") or ""),
+                amount=0.0,
+                project_id="",
+                source_token=tokens[0] if tokens else "",
+                state=state or ("blank" if not tokens else "unmatched"),
+                method=str(row.get("recognized_project_method") or ""),
+            )
+        )
+    return out
+
+
+def _source_tokens_from_flow(row: Mapping[str, Any]) -> list[str]:
+    values = [
+        row.get("source_project_token"),
+        row.get("source_project_text"),
+        row.get("sw_project_addr"),
+        row.get("desc_project_addr"),
+        row.get("desc_project"),
+    ]
+    tokens: list[str] = []
+    for value in values:
+        for token in split_multi_token(str(value or "")):
+            cleaned = _clean_token(token)
+            if cleaned:
+                tokens.append(cleaned)
+    return list(dict.fromkeys(tokens))
+
+
+def _token_flow_stats(db: Database, token: str) -> tuple[int, float]:
+    affected_records = {
+        row["record_key"]
+        for row in FlowTransactionDAO(db).all_rows()
+        if token and token in _source_tokens_from_flow(row)
+    }
+    total = 0.0
+    for assignment in _leaf_split_assignments(db, LOCAL_ORG_ID, set()):
+        if assignment.source_token == token:
+            total += assignment.amount
+    return len(affected_records), round(total, 2)
+
+
+def _project_info_lineage(values: Mapping[str, Any]) -> dict[str, FormulaLineage]:
+    formulas = {
+        "main_building_area": "main_living_area + main_garage_area",
+        "adu_building_area": "adu_living_area + adu_garage_area",
+        "building_area": "main_building_area + adu_building_area",
+        "living_area": "main_living_area + adu_living_area",
+        "garage_area": "main_garage_area + adu_garage_area",
+        "porch_balcony_deck_area": "main_porch_area + main_balcony_deck_area + adu_porch_area + adu_balcony_deck_area",
+        "exterior_wall_area": "main_exterior_wall_area",
+        "roof_area": "main_roof_area",
+    }
+    return {
+        key: FormulaLineage(
+            key,
+            key,
+            formula,
+            values.get(key),
+            {part: values.get(part) for part in formula.replace("+", " ").split() if part.endswith("_area")},
+        )
+        for key, formula in formulas.items()
+    }
+
+
+def _metric_or_none(amount: float, area: float) -> float | None:
+    result = compute_area_metric(amount, area)
+    return None if result.value is None else result.value
+
+
+def _to_float(value: Any) -> float:
+    try:
+        return float(str(value or "0").replace(",", "").strip() or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _number_or_none(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    return _to_float(value)
+
+
+def _to_int(value: Any) -> int:
+    try:
+        return int(str(value or "0").strip() or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _clean_token(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _stringify(value: Any) -> str:
+    return "" if value is None else str(value)

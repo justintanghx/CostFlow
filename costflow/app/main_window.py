@@ -738,11 +738,17 @@ class MainWindow(
         self._v2_summary_filter_btn.setVisible(False)
         grid_bar.addWidget(self._v2_summary_filter_btn)
         self._v2_summary_project_btn = QToolButton(self)
-        self._v2_summary_project_btn.setText("成本汇总项目 ▾")
+        self._v2_summary_project_btn.setText("筛选汇总展示项目 ▾")
         self._v2_summary_project_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._v2_summary_project_btn.setVisible(False)
         self._v2_rebuild_summary_project_menu()
         grid_bar.addWidget(self._v2_summary_project_btn)
+        self._v2_project_info_btn = QToolButton(self)
+        self._v2_project_info_btn.setText("项目信息列 ▾")
+        self._v2_project_info_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._v2_project_info_btn.setVisible(False)
+        self._v2_rebuild_project_info_menu()
+        grid_bar.addWidget(self._v2_project_info_btn)
 
         # 多级排序状态：显示当前活跃的排序链，便于用户查看 / 清空。
         self._v2_sort_status = QLabel("排序：无")
@@ -1464,8 +1470,10 @@ class MainWindow(
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
                 self._v2_open_cost_summary_project(row_id)
-            elif col_key == "summary_mapped_projects":
+            elif col_key == "summary_source_project_tokens":
                 self._v2_open_mapping_editor(row_id)
+            elif col_key == "summary_weekly_report":
+                self._v2_open_project_weekly_report(row_id)
             return
         rec_id = self._v2_row_id_to_record_id(row_id)
         if rec_id < 0:
@@ -1489,6 +1497,34 @@ class MainWindow(
             return next((r for r in model.rows() if r.row_id == row_id), None)
         except Exception:
             return None
+
+    def _v2_open_project_weekly_report(self, row_id: str) -> None:
+        row = self._v2_grid_row_by_id(row_id)
+        if row is None:
+            return
+        project_id = str(row.raw_cells.get("project_id") or row.cells.get("summary_project_id") or "")
+        project_name = str(row.raw_cells.get("project_name") or row.cells.get("summary_project_name") or project_id)
+        if not project_id:
+            QMessageBox.information(self, "成本周报", "未确认项目暂不能打开项目周报。")
+            return
+        if hasattr(self, "_v2_open_report_browser"):
+            self._v2_open_report_browser("project_id", project_id)
+            return
+        try:
+            from costflow.services.reports import ReportService
+
+            reports = ReportService(self._costflow_db).list_project_weekly_reports(project_id)
+        except Exception as e:
+            QMessageBox.warning(self, "成本周报", f"读取项目周报失败：\n{e}")
+            return
+        if not reports:
+            QMessageBox.information(self, "成本周报", f"{project_name} 暂无已生成的周报版本。")
+            return
+        preview = "\n".join(
+            f"{r.get('period_key', '')} / {r.get('revision_label', '')}"
+            for r in reports[:20]
+        )
+        QMessageBox.information(self, f"成本周报 — {project_name}", preview)
 
     def _v2_open_cost_summary_project(self, row_id: str) -> None:
         """双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。
@@ -1574,6 +1610,113 @@ class MainWindow(
         except Exception as e:
             print(f"_v2_set_cost_summary_token_overrides warning: {e}")
 
+    def _v2_commit_project_mapping_service_changes(
+        self,
+        target_key: str,
+        key_to_token: dict,
+        old_overrides: dict,
+        new_overrides: dict,
+    ) -> list[str]:
+        """Persist mapping-editor changes through the redesign service layer.
+
+        The existing cost-summary grid still uses user-pref overrides for instant
+        local rerouting. This service call is the durable business write:
+        project_mapping, flow recognition cache, audit_log and sync_queue.
+        """
+        if self._costflow_db is None:
+            return []
+        warnings: list[str] = []
+        try:
+            service = self._v2_project_mapping_service()
+        except Exception as e:
+            return [f"项目映射服务不可用：{e}"]
+
+        all_keys = set(old_overrides or {}) | set(new_overrides or {})
+        target_key = str(target_key or "")
+        for key in sorted(all_keys):
+            old_target = str((old_overrides or {}).get(key, "__default__"))
+            new_target = str((new_overrides or {}).get(key, "__default__"))
+            if old_target == new_target:
+                continue
+            token = str((key_to_token or {}).get(key) or key).strip()
+            if not token:
+                continue
+            try:
+                if new_target == target_key and target_key and not target_key.startswith("raw:"):
+                    service.add_token_to_project(token, target_key, user_id="local")
+                elif new_target == "":
+                    service.remove_token_from_project(token, user_id="local")
+                elif old_target == target_key:
+                    service.restore_automatic_recognition(token, user_id="local")
+            except Exception as e:
+                warnings.append(f"{token}: {e}")
+        return warnings
+
+    def _v2_project_mapping_service(self):
+        """Build the project mapping service with live auto-recognition support."""
+        if self._costflow_db is None:
+            raise RuntimeError("数据库未初始化。")
+        from costflow.services.project_views import ProjectMappingService
+
+        recognition_service = None
+        try:
+            if self._costflow_projects is not None and self._costflow_vendors is not None:
+                from costflow.master_data_sync import FlowRecognitionService
+
+                recognition_service = FlowRecognitionService.from_indexes(
+                    self._costflow_projects,
+                    self._costflow_vendors,
+                    project_aliases=self._v2_project_aliases(),
+                    project_ignores=self._v2_project_alias_ignores(),
+                    vendor_aliases=self._v2_vendor_aliases(),
+                )
+        except Exception as e:
+            print(f"_v2_project_mapping_service recognition warning: {e}")
+        return ProjectMappingService(
+            self._costflow_db,
+            recognition_service=recognition_service,
+        )
+
+    def _v2_project_mapping_metadata(self) -> dict:
+        if self._costflow_db is None:
+            return {}
+        rows = self._costflow_db.fetchall(
+            """
+            SELECT source_project_token, project_id, mapping_state, mapping_method,
+                   confidence, flow_count, split_amount_total
+            FROM cloud_project_mapping
+            WHERE org_id='local' AND is_deleted=0
+            """
+        )
+        return {
+            str(row["source_project_token"] or "").strip().casefold(): {key: row[key] for key in row.keys()}
+            for row in rows
+            if str(row["source_project_token"] or "").strip()
+        }
+
+    def _v2_project_mapping_item_text(self, token: str, *, bucket_label: str = "") -> str:
+        metadata = self._v2_project_mapping_metadata().get(str(token or "").strip().casefold(), {})
+        state = str(metadata.get("mapping_state") or "unmatched")
+        method = str(metadata.get("mapping_method") or "system")
+        confidence = metadata.get("confidence")
+        flow_count = metadata.get("flow_count") or 0
+        amount = metadata.get("split_amount_total") or 0
+        prefix = f"{token}"
+        if bucket_label:
+            prefix = f"{prefix}   ←  当前在: {bucket_label}"
+        try:
+            confidence_text = f"{float(confidence):.2f}" if confidence is not None else ""
+        except (TypeError, ValueError):
+            confidence_text = str(confidence or "")
+        try:
+            amount_text = f"{float(amount):,.2f}"
+        except (TypeError, ValueError):
+            amount_text = str(amount or "")
+        return (
+            f"{prefix} | 状态:{state} | 方法:{method} | 置信度:{confidence_text} "
+            f"| 流程:{flow_count} | 金额:{amount_text}"
+        )
+
     def _v2_open_mapping_editor(self, row_id: str) -> None:
         """成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。
 
@@ -1600,6 +1743,8 @@ class MainWindow(
         target_key = str(row.raw_cells.get("project_key") or row.raw_cells.get("project_id") or "")
         if not target_key:
             return
+        if not self._v2_cost_summary_mapping_allowed(target_key):
+            return
         target_name = str(
             row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or target_key
         )
@@ -1625,6 +1770,7 @@ class MainWindow(
                 if bucket_key == target_key:
                     own_tokens.append((str(t).strip(), key))
         overrides = dict(self._v2_get_cost_summary_token_overrides())
+        key_to_token = {k: v[0] for k, v in token_to_bucket.items()}
         # 弹窗本体
         dlg = QDialog(self)
         dlg.setWindowTitle(f"编辑项目「{target_name}」的映射 token")
@@ -1644,7 +1790,7 @@ class MainWindow(
         v.addWidget(QLabel("本项目当前包含的 token (取消勾选 = 从本项目剔除):"))
         own_list = QListWidget(dlg)
         for tok, key in sorted(set(own_tokens), key=lambda x: x[0].casefold()):
-            it = QListWidgetItem(tok)
+            it = QListWidgetItem(self._v2_project_mapping_item_text(tok))
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             override = overrides.get(key)
             checked = override is None or override == target_key
@@ -1662,7 +1808,7 @@ class MainWindow(
             if k not in own_keys and bk != target_key
         ]
         for tok, key, label in sorted(other_tokens, key=lambda x: x[0].casefold()):
-            it = QListWidgetItem(f"{tok}   ←  当前在: {label}")
+            it = QListWidgetItem(self._v2_project_mapping_item_text(tok, bucket_label=label))
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             override = overrides.get(key)
             checked = override == target_key
@@ -1682,6 +1828,14 @@ class MainWindow(
         search.textChanged.connect(_do_search)
 
         btn_row = QHBoxLayout()
+        btn_unmatched = QPushButton("只看未匹配 token", dlg)
+        btn_low_conf = QPushButton("只看低置信度 token", dlg)
+        btn_affected = QPushButton("查看受影响流程明细", dlg)
+        btn_restore = QPushButton("恢复系统自动识别", dlg)
+        btn_row.addWidget(btn_unmatched)
+        btn_row.addWidget(btn_low_conf)
+        btn_row.addWidget(btn_affected)
+        btn_row.addWidget(btn_restore)
         btn_row.addStretch()
         btn_cancel = QPushButton("取消", dlg)
         btn_save = QPushButton("应用并刷新", dlg)
@@ -1690,6 +1844,74 @@ class MainWindow(
         btn_row.addWidget(btn_save)
         v.addLayout(btn_row)
         btn_cancel.clicked.connect(dlg.reject)
+
+        def _metadata_for_item(item):
+            key = item.data(Qt.ItemDataRole.UserRole)
+            token = key_to_token.get(key, key)
+            return self._v2_project_mapping_metadata().get(str(token or "").strip().casefold(), {})
+
+        def _filter_items(kind: str):
+            for lst in (own_list, other_list):
+                for i in range(lst.count()):
+                    item = lst.item(i)
+                    meta = _metadata_for_item(item)
+                    if kind == "unmatched":
+                        hidden = str(meta.get("mapping_state") or "unmatched") not in {"unmatched", "ambiguous", ""}
+                    else:
+                        try:
+                            hidden = float(meta.get("confidence") or 0.0) >= 0.8
+                        except (TypeError, ValueError):
+                            hidden = False
+                    item.setHidden(hidden)
+
+        def _selected_mapping_tokens() -> list[str]:
+            tokens = []
+            for lst in (own_list, other_list):
+                for item in lst.selectedItems():
+                    key = item.data(Qt.ItemDataRole.UserRole)
+                    tokens.append(key_to_token.get(key, key))
+            return [str(token) for token in tokens if str(token).strip()]
+
+        def _show_affected():
+            tokens = _selected_mapping_tokens()
+            if not tokens:
+                QMessageBox.information(dlg, "受影响流程", "请先选中一个 token。")
+                return
+            token = tokens[0].strip().casefold()
+            rows = [
+                row for row in self._costflow_db.fetchall("SELECT * FROM flow_transactions")
+                if token and token in " ".join(
+                    str(row[key] or "").casefold()
+                    for key in ("sw_project_addr", "desc_project_addr", "desc_project")
+                    if key in row.keys()
+                )
+            ]
+            preview = "\n".join(
+                f"{row['record_key']} | {row['request_no']} | {row['amount']}" for row in rows[:30]
+            )
+            QMessageBox.information(dlg, "受影响流程", preview or "未找到受影响流程。")
+
+        def _restore_selected():
+            tokens = _selected_mapping_tokens()
+            if not tokens:
+                QMessageBox.information(dlg, "恢复系统自动识别", "请先选中一个 token。")
+                return
+            service = self._v2_project_mapping_service()
+            warnings = []
+            for token in tokens:
+                try:
+                    service.restore_automatic_recognition(token, user_id="local")
+                except Exception as e:
+                    warnings.append(f"{token}: {e}")
+            if warnings:
+                QMessageBox.warning(dlg, "恢复系统自动识别", "\n".join(warnings[:8]))
+            self._v2_cost_summary_cache = None
+            self._v2_refresh_grid()
+
+        btn_unmatched.clicked.connect(lambda: _filter_items("unmatched"))
+        btn_low_conf.clicked.connect(lambda: _filter_items("low_conf"))
+        btn_affected.clicked.connect(_show_affected)
+        btn_restore.clicked.connect(_restore_selected)
 
         def _on_save():
             new_overrides = dict(overrides)
@@ -1714,6 +1936,12 @@ class MainWindow(
                     # 之前重路由过来现在取消 → 还原成默认
                     if new_overrides.get(key) == target_key:
                         del new_overrides[key]
+            service_warnings = self._v2_commit_project_mapping_service_changes(
+                target_key,
+                key_to_token,
+                overrides,
+                new_overrides,
+            )
             self._v2_set_cost_summary_token_overrides(new_overrides)
             # 失效缓存 + 刷新
             self._v2_cost_summary_cache = None
@@ -1721,6 +1949,13 @@ class MainWindow(
                 self._v2_refresh_grid()
             except Exception as e:
                 print(f"refresh after mapping edit failed: {e}")
+            if service_warnings:
+                QMessageBox.warning(
+                    self,
+                    "项目映射",
+                    "部分映射已用于当前视图刷新，但业务表写入失败：\n"
+                    + "\n".join(service_warnings[:5]),
+                )
             dlg.accept()
 
         btn_save.clicked.connect(_on_save)
@@ -1746,6 +1981,8 @@ class MainWindow(
         if str(row_id or "").startswith("summary-"):
             act_open_summary = menu.addAction("跳转到该项目科目明细")
             act_open_summary.triggered.connect(lambda: self._v2_open_cost_summary_project(row_id))
+            act_open_scoped = menu.addAction("在独立窗口打开该项目")
+            act_open_scoped.triggered.connect(lambda: self._v2_open_scoped_project_window(row_id))
             act_map_summary = menu.addAction("调整项目映射…")
             act_map_summary.triggered.connect(lambda: self._v2_adjust_project_mapping(row_id))
             menu.addSeparator()
@@ -1811,7 +2048,263 @@ class MainWindow(
         act_batch = menu.addAction("批量替换…")
         act_batch.triggered.connect(lambda: self._v2_open_batch_replace(col_key))
 
+        service_actions = self._v2_right_click_service_actions(row_id, col_key)
+        if service_actions:
+            menu.addSeparator()
+            service_menu = menu.addMenu("统一动作服务")
+            for svc_action in service_actions:
+                act = service_menu.addAction(svc_action.label)
+                act.setEnabled(svc_action.allowed)
+                if not svc_action.allowed and svc_action.reason:
+                    act.setToolTip(svc_action.reason)
+                if svc_action.action_id == "translate.selected_cells":
+                    act.triggered.connect(lambda: self._v2_on_toolbar_action("translate.cell", {}))
+                elif svc_action.action_id == "download.selected_rows":
+                    act.triggered.connect(lambda: self._v2_download_single_row(rec_id))
+                elif svc_action.action_id == "ai.analyze_selection":
+                    act.triggered.connect(lambda: self._v2_prepare_ai_analysis(row_id=row_id))
+                elif svc_action.action_id == "details.modify":
+                    act.triggered.connect(lambda: self._v2_show_right_click_details(row_id, col_key))
+
         menu.exec(global_pos)
+
+    def _v2_cost_summary_mapping_allowed(self, project_id: str) -> bool:
+        if self._costflow_db is None:
+            return False
+        try:
+            from costflow.services.permissions import ACTION_EDIT_MAPPING, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local",
+                ACTION_EDIT_MAPPING,
+                scope={"project_id": str(project_id or "")},
+            )
+            if decision.allowed:
+                return True
+            QMessageBox.warning(self, "项目映射", f"当前用户无项目映射编辑权限：\n{decision.reason}")
+            return False
+        except Exception as e:
+            QMessageBox.warning(self, "项目映射", f"权限检查失败：\n{e}")
+            return False
+
+    def _v2_grid_row_values_for_context(self, row_id: str) -> dict:
+        if self._v2_dyn_grid is None:
+            return {}
+        try:
+            model = self._v2_dyn_grid.grid_model()
+            for row in model.rows():
+                if row.row_id == row_id:
+                    values = dict(row.raw_cells or {})
+                    values.update(row.cells or {})
+                    return values
+        except Exception:
+            return {}
+        return {}
+
+    def _v2_selection_context_for_action_service(self, row_id: str, col_key: str):
+        from costflow.services.right_click_actions import SelectionCell, SelectionContext, SelectionRow
+
+        rec_id = self._v2_row_id_to_record_id(row_id)
+        rec = self._record_by_id(rec_id) if rec_id >= 0 else None
+        values = self._v2_grid_row_values_for_context(row_id)
+        display_text = str(values.get(col_key) or "")
+        record_key = str((rec or {}).get("record_key") or values.get("record_key") or "")
+        source_key = str((rec or {}).get("source_key") or values.get("source_key") or "")
+        request_no = str((rec or {}).get("request_no") or values.get("request_no") or "")
+        project_id = str(values.get("summary_project_id") or values.get("project_id") or "")
+        flow_url = str((rec or {}).get("flow_url") or (rec or {}).get("attachment") or "")
+        cell = SelectionCell(
+            row_id=str(row_id),
+            record_id=rec_id,
+            field_key=str(col_key),
+            display_text=display_text,
+            record_key=record_key,
+            source_key=source_key,
+            request_no=request_no,
+            project_id=project_id,
+            flow_url=flow_url,
+            trace_metadata=values,
+            lineage=(values.get("lineage") or {}).get(col_key, {}) if isinstance(values.get("lineage"), dict) else {},
+        )
+        row = SelectionRow(
+            row_id=str(row_id),
+            record_id=rec_id,
+            record_key=record_key,
+            source_key=source_key,
+            request_no=request_no,
+            project_id=project_id,
+            flow_url=flow_url,
+            values=values,
+        )
+        return SelectionContext(
+            view_key=str(getattr(self._v2_view_mode, "value", self._v2_view_mode)),
+            cells=(cell,),
+            rows=(row,),
+            anchor=cell,
+        )
+
+    def _v2_right_click_service_actions(self, row_id: str, col_key: str):
+        if self._costflow_db is None:
+            return ()
+        from costflow.services.right_click_actions import RightClickActionService
+
+        context = self._v2_selection_context_for_action_service(row_id, col_key)
+        return RightClickActionService(self._costflow_db).available_actions(context)
+
+    def _v2_show_right_click_details(self, row_id: str, col_key: str) -> None:
+        if self._costflow_db is None:
+            return
+        from costflow.services.right_click_actions import RightClickActionService
+
+        context = self._v2_selection_context_for_action_service(row_id, col_key)
+        result = RightClickActionService(self._costflow_db).modify_details(context)
+        QMessageBox.information(
+            self,
+            "单元格详情",
+            self._v2_format_modify_details_payload(result.payload) if result.allowed else result.reason,
+        )
+
+    def _v2_format_modify_details_payload(self, payload) -> str:
+        details = (payload or {}).get("details") if isinstance(payload, dict) else None
+        if not isinstance(details, dict):
+            return str(payload or "")
+        kind = details.get("kind", "")
+        field_key = details.get("field_key", "")
+        lines = [f"字段：{field_key}", f"类型：{kind or 'unknown'}"]
+        if kind == "formula":
+            lineage = details.get("lineage") or {}
+            formula = getattr(lineage, "formula", None) or getattr(lineage, "expression", None)
+            result = getattr(lineage, "value", None)
+            inputs = getattr(lineage, "inputs", None)
+            warnings = getattr(lineage, "warnings", None)
+            lines.append(f"公式：{formula or lineage}")
+            if result not in (None, ""):
+                lines.append(f"结果：{result}")
+            if inputs:
+                lines.append(f"输入：{inputs}")
+            for attr, label in (
+                ("included_record_keys", "参与流程"),
+                ("included_split_row_ids", "参与拆分行"),
+                ("included_budget_row_ids", "参与预算行"),
+                ("included_contract_ids", "参与合同"),
+                ("included_override_ids", "参与覆盖记录"),
+            ):
+                values = getattr(lineage, attr, None)
+                if values:
+                    lines.append(f"{label}：{', '.join(map(str, values))}")
+            if warnings:
+                lines.append(f"异常说明：{'; '.join(map(str, warnings))}")
+        elif kind == "override":
+            lines.append(f"默认值：{details.get('default_value', '')}")
+            lines.append(f"覆盖值：{details.get('override_value', '')}")
+            if details.get("reason"):
+                lines.append(f"原因：{details.get('reason')}")
+        else:
+            lines.append(f"当前值：{details.get('current_value', '')}")
+        audit = details.get("audit_history") or ()
+        if audit:
+            lines.append("")
+            lines.append("修改历史：")
+            for row in list(audit)[:8]:
+                if isinstance(row, dict):
+                    lines.append(
+                        f"- {row.get('created_at', '')} {row.get('created_by', '')}: "
+                        f"{row.get('old_value', '')} -> {row.get('new_value', '')}"
+                    )
+                else:
+                    lines.append(f"- {row}")
+        conflicts = details.get("conflicts") or ()
+        if conflicts:
+            lines.append("")
+            lines.append(f"冲突记录：{len(conflicts)} 条")
+        return "\n".join(lines)
+
+    def _v2_open_scoped_project_window(self, row_id: str):
+        values = self._v2_grid_row_values_for_context(row_id)
+        project_id = str(values.get("summary_project_id") or "").strip()
+        if not project_id and str(row_id).startswith("summary-"):
+            project_id = str(row_id)[len("summary-") :]
+        if not project_id:
+            QMessageBox.information(self, "独立项目窗口", "当前行没有可用 Project ID。")
+            return None
+        return self._v2_open_scoped_cost_summary_window("project_id", project_id)
+
+    def _v2_scoped_summary_rows(self, scope_type: str, scope_key: str):
+        from costflow.services.scoped_views import Scope, ScopedViewService
+        from costflow.views.grid import GridRow
+
+        if self._costflow_db is None:
+            return []
+        view = ScopedViewService(self._costflow_db).cost_summary(Scope(scope_type, scope_key))
+        rows = []
+        for row in view.rows:
+            cells = {key: "" if value is None else str(value) for key, value in row.values.items()}
+            rows.append(
+                GridRow(
+                    row_id=f"scoped-summary-{row.row_key}",
+                    record_id=-1,
+                    level=0,
+                    cells=cells,
+                    raw_cells=dict(row.values),
+                )
+            )
+        if rows or scope_type != "project_id" or self._v2_dyn_grid is None:
+            return rows
+        try:
+            for row in self._v2_dyn_grid.grid_model().rows():
+                values = dict(row.raw_cells or {})
+                values.update(row.cells or {})
+                value_project_id = str(values.get("summary_project_id") or "")
+                row_scope_key = str(row.row_id)[len("summary-") :] if str(row.row_id).startswith("summary-") else ""
+                if value_project_id != scope_key and row_scope_key != scope_key:
+                    continue
+                rows.append(
+                    GridRow(
+                        row_id=f"scoped-{row.row_id}",
+                        record_id=row.record_id,
+                        level=row.level,
+                        cells=dict(row.cells),
+                        raw_cells=values,
+                    )
+                )
+        except Exception:
+            pass
+        return rows
+
+    def _v2_open_scoped_cost_summary_window(self, scope_type: str, scope_key: str):
+        from costflow.views.grid import Grid
+        from costflow.views.grid_columns import ViewMode
+
+        rows = self._v2_scoped_summary_rows(scope_type, scope_key)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"独立成本汇总 — {scope_type}: {scope_key}")
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        dlg.setWindowModality(Qt.WindowModality.NonModal)
+        dlg.resize(1280, 720)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(f"Scoped window: {scope_type} = {scope_key}，共 {len(rows)} 行。", dlg)
+        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
+        layout.addWidget(hint)
+        grid = Grid(dropdown_provider=getattr(self, "_dropdown_options", None), parent=dlg)
+        grid.set_view_mode(ViewMode.COST_SUMMARY, hidden_keys=getattr(self, "_v2_hidden_keys", set()))
+        grid.set_rows(rows)
+        try:
+            grid.contextRequest.connect(self._v2_grid_context_stub)
+            grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
+        except Exception:
+            pass
+        layout.addWidget(grid, 1)
+        dlg.grid = grid
+        scoped_dialogs = getattr(self, "_v2_scoped_dialogs", [])
+        scoped_dialogs.append(dlg)
+        self._v2_scoped_dialogs = scoped_dialogs
+        dlg.show()
+        return dlg
 
     def _v2_hide_selected_columns(self, fallback_col_key: str) -> None:
         if self._v2_dyn_grid is None:

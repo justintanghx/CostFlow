@@ -15,6 +15,10 @@ Tables:
     data_source_meta     Last refresh status per external data source.
     external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
     flow_transactions    Canonical Speed/Payment/Ramp rows imported from online exports.
+    cloud_*              Local mirrors for Supabase business tables.
+    sync_queue           Local-first write queue for cloud sync.
+    audit_log            Append-only business audit entries.
+    conflict_log         Local/remote sync conflict records.
 
 The schema uses simple TEXT/INTEGER columns and JSON blobs where the shape is
 fluid (warning_flags, propagation_meta). All writes go through tiny DAO
@@ -34,7 +38,20 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 14
+
+FLOW_RECOGNITION_COLUMNS = {
+    "recognized_project_id": "TEXT",
+    "recognized_project_name": "TEXT",
+    "recognized_project_state": "TEXT",
+    "recognized_project_method": "TEXT",
+    "recognized_project_score": "REAL",
+    "recognized_vendor_id": "TEXT",
+    "recognized_vendor_name": "TEXT",
+    "recognized_vendor_state": "TEXT",
+    "recognized_vendor_method": "TEXT",
+    "recognized_vendor_score": "REAL",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +149,11 @@ class Database:
             self._apply_v10()
         if current < 11:
             self._apply_v11()
+        if current < 12:
+            self._apply_v12()
+        if current < 13:
+            self._apply_v13()
+        self._ensure_current_schema()
         self._conn.execute(
             "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', ?)",
             (str(SCHEMA_VERSION),),
@@ -442,6 +464,603 @@ class Database:
                 ON flow_transactions(request_no);
             """
         )
+
+    def _apply_v12(self) -> None:
+        """UI redesign Phase 1 local data foundation."""
+        self._ensure_flow_recognition_columns()
+        self._conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_flow_transactions_recognized_project
+                ON flow_transactions(recognized_project_id, recognized_project_state);
+            CREATE INDEX IF NOT EXISTS idx_flow_transactions_recognized_vendor
+                ON flow_transactions(recognized_vendor_id, recognized_vendor_state);
+
+            CREATE TABLE IF NOT EXISTS cloud_profiles (
+                user_id TEXT PRIMARY KEY,
+                org_id TEXT,
+                display_name TEXT,
+                email TEXT,
+                status TEXT,
+                created_at TEXT,
+                approved_by TEXT,
+                approved_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_user_roles (
+                user_id TEXT NOT NULL,
+                org_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (user_id, org_id, role)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_user_project_permissions (
+                user_id TEXT NOT NULL,
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                can_view INTEGER NOT NULL DEFAULT 0,
+                can_edit_profile INTEGER NOT NULL DEFAULT 0,
+                can_edit_mapping INTEGER NOT NULL DEFAULT 0,
+                can_import_budget INTEGER NOT NULL DEFAULT 0,
+                can_edit_contracts INTEGER NOT NULL DEFAULT 0,
+                can_generate_reports INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (user_id, org_id, project_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_account_requests (
+                id TEXT PRIMARY KEY,
+                org_id TEXT,
+                display_name TEXT,
+                email TEXT,
+                status TEXT,
+                requested_at TEXT,
+                approved_by TEXT,
+                approved_at TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_project_master (
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                project_name TEXT,
+                raw_json TEXT,
+                source_file_hash TEXT,
+                import_batch_id TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                PRIMARY KEY (org_id, project_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_vendor_master (
+                org_id TEXT NOT NULL,
+                vendor_id TEXT NOT NULL,
+                vendor_name TEXT,
+                normalized_vendor_name TEXT,
+                raw_json TEXT,
+                source_file_hash TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                PRIMARY KEY (org_id, vendor_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_project_profile (
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                project_type TEXT,
+                cost_owner TEXT,
+                latest_progress TEXT,
+                area_type TEXT,
+                house_type TEXT,
+                floor_count REAL,
+                main_living_area REAL,
+                main_floor_1_area REAL,
+                main_floor_2_area REAL,
+                main_garage_area REAL,
+                main_porch_area REAL,
+                main_balcony_deck_area REAL,
+                main_exterior_wall_area REAL,
+                main_roof_area REAL,
+                adu_living_area REAL,
+                adu_garage_area REAL,
+                adu_porch_area REAL,
+                adu_balcony_deck_area REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, project_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_project_mapping (
+                org_id TEXT NOT NULL,
+                source_project_token TEXT NOT NULL,
+                project_id TEXT,
+                mapping_state TEXT,
+                mapping_method TEXT,
+                confidence REAL,
+                flow_count INTEGER NOT NULL DEFAULT 0,
+                split_amount_total REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, source_project_token)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_vendor_mapping (
+                org_id TEXT NOT NULL,
+                raw_vendor_name TEXT NOT NULL,
+                vendor_id TEXT,
+                vendor_name TEXT,
+                mapping_state TEXT,
+                mapping_method TEXT,
+                confidence REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, raw_vendor_name)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_source_version_records (
+                org_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                version_id TEXT NOT NULL,
+                source_updated_at TEXT,
+                artifact_name TEXT,
+                artifact_hash TEXT,
+                row_count INTEGER,
+                insert_count INTEGER,
+                update_count INTEGER,
+                delete_or_missing_count INTEGER,
+                row_fingerprint_hash TEXT,
+                created_by TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, source_key, version_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_source_row_fingerprints (
+                org_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                version_id TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                row_hash TEXT NOT NULL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, source_key, version_id, record_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_source_import_versions (
+                org_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                version_id TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                imported_at TEXT,
+                affected_record_keys TEXT,
+                rollback_payload_ref TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, source_key, version_id, client_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_budget_import_batches (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                file_name TEXT,
+                file_hash TEXT,
+                imported_by TEXT,
+                imported_at TEXT,
+                project_match_json TEXT,
+                column_match_json TEXT,
+                header_row_number INTEGER,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_budget_rows (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                scope_cost_code TEXT NOT NULL,
+                item TEXT,
+                description TEXT,
+                quantity REAL,
+                unit TEXT,
+                unit_price REAL,
+                budget_amount REAL,
+                remark TEXT,
+                import_batch_id TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_budget_rows_project
+                ON cloud_budget_rows(org_id, project_id, scope_cost_code, import_batch_id);
+
+            CREATE TABLE IF NOT EXISTS cloud_project_cost_overrides (
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                field_key TEXT NOT NULL,
+                override_value TEXT,
+                default_value_at_edit TEXT,
+                reason TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, project_id, field_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_custom_columns (
+                org_id TEXT NOT NULL,
+                view_key TEXT NOT NULL,
+                column_key TEXT NOT NULL,
+                label TEXT,
+                value_type TEXT,
+                order_index INTEGER,
+                created_by TEXT,
+                is_fixed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, view_key, column_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_custom_cell_values (
+                org_id TEXT NOT NULL,
+                view_key TEXT NOT NULL,
+                row_key TEXT NOT NULL,
+                column_key TEXT NOT NULL,
+                value TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, view_key, row_key, column_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_user_column_preferences (
+                org_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                view_key TEXT NOT NULL,
+                preferences_json TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, user_id, view_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_report_definitions (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                report_type TEXT,
+                definition_json TEXT,
+                created_at TEXT,
+                created_by TEXT,
+                updated_at TEXT,
+                updated_by TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_report_versions (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                report_type TEXT,
+                scope_type TEXT,
+                scope_key TEXT,
+                period_key TEXT,
+                generated_by TEXT,
+                generated_at TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_report_revision_versions (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                report_version_id TEXT,
+                revision_label TEXT,
+                created_at TEXT,
+                created_by TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_report_snapshots (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                report_revision_id TEXT,
+                snapshot_json TEXT,
+                created_at TEXT,
+                created_by TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_contract_ledger (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                contract_no TEXT,
+                contract_name TEXT,
+                vendor_id TEXT,
+                vendor_name TEXT,
+                contract_amount REAL,
+                payment_terms TEXT,
+                signed_date TEXT,
+                remark TEXT,
+                contract_plan_no TEXT,
+                contract_plan_name TEXT,
+                project_id TEXT,
+                contract_type TEXT,
+                contract_status TEXT,
+                contract_kind TEXT,
+                attachment_url TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_contract_ledger_project
+                ON cloud_contract_ledger(org_id, project_id);
+
+            CREATE TABLE IF NOT EXISTS cloud_contract_ledger_lines (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                contract_id TEXT NOT NULL,
+                scope_cost_code TEXT,
+                split_amount REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_labor_recognition_rules (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                rule_json TEXT,
+                created_at TEXT,
+                created_by TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_labor_entries (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                project_id TEXT,
+                worker_name TEXT,
+                labor_trade TEXT,
+                labor_total_hours REAL,
+                labor_total_cost REAL,
+                labor_state TEXT,
+                labor_confidence REAL,
+                source_request_no TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS cloud_worker_master (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                worker_name TEXT NOT NULL,
+                labor_trade TEXT,
+                day_rate REAL,
+                hour_rate REAL,
+                scope_cost_code TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS sync_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                action TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_sync_queue_pending
+                ON sync_queue(status, created_at);
+            CREATE INDEX IF NOT EXISTS idx_sync_queue_entity
+                ON sync_queue(entity_type, entity_key);
+
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                field_key TEXT,
+                old_value TEXT,
+                new_value TEXT,
+                action TEXT NOT NULL,
+                source_window TEXT,
+                created_by TEXT,
+                created_at REAL NOT NULL,
+                payload_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_log_entity
+                ON audit_log(entity_type, entity_key, created_at);
+
+            CREATE TABLE IF NOT EXISTS conflict_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_key TEXT NOT NULL,
+                field_key TEXT,
+                local_value TEXT,
+                remote_value TEXT,
+                resolution TEXT,
+                resolved_by TEXT,
+                resolved_at REAL,
+                created_at REAL NOT NULL,
+                payload_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_conflict_log_unresolved
+                ON conflict_log(resolution, created_at);
+            """
+        )
+
+    def _apply_v13(self) -> None:
+        """UI redesign Phase 10-13 local service additions."""
+        try:
+            cols = [r["name"] for r in self._conn.execute(
+                "PRAGMA table_info(cloud_worker_master)"
+            )]
+        except Exception:
+            cols = []
+        if "effective_date" not in cols:
+            try:
+                self._conn.execute("ALTER TABLE cloud_worker_master ADD COLUMN effective_date TEXT")
+            except Exception:
+                pass
+
+    def _apply_v14(self) -> None:
+        """UI redesign Phase 15 release-hardening indexes."""
+        self._conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_flow_transactions_record_key_source
+                ON flow_transactions(record_key, source_key);
+            CREATE INDEX IF NOT EXISTS idx_split_rows_parent
+                ON split_rows(parent_row_id);
+            CREATE INDEX IF NOT EXISTS idx_cloud_project_profile_scope
+                ON cloud_project_profile(org_id, cost_owner, project_type, project_id);
+            CREATE INDEX IF NOT EXISTS idx_cloud_project_mapping_token
+                ON cloud_project_mapping(org_id, source_project_token, is_deleted);
+            CREATE INDEX IF NOT EXISTS idx_cloud_source_version_latest
+                ON cloud_source_version_records(org_id, source_key, created_at);
+            CREATE INDEX IF NOT EXISTS idx_cloud_user_permissions_lookup
+                ON cloud_user_project_permissions(org_id, user_id, project_id, is_deleted);
+            CREATE INDEX IF NOT EXISTS idx_cloud_report_versions_scope
+                ON cloud_report_versions(org_id, report_type, scope_type, scope_key, period_key);
+            CREATE INDEX IF NOT EXISTS idx_cloud_contract_ledger_status
+                ON cloud_contract_ledger(org_id, project_id, contract_status, is_deleted);
+            """
+        )
+
+    def _ensure_current_schema(self) -> None:
+        """Repair partially migrated local DBs without touching user data."""
+        self._apply_v1()
+        self._apply_v2()
+        self._apply_v3()
+        self._apply_v4()
+        self._apply_v5()
+        self._apply_v6()
+        self._apply_v7()
+        self._apply_v8()
+        self._apply_v9()
+        self._apply_v10()
+        self._apply_v11()
+        self._apply_v12()
+        self._apply_v13()
+        self._apply_v14()
+
+    def _ensure_flow_recognition_columns(self) -> None:
+        cols = set(self._table_columns("flow_transactions"))
+        for name, sql_type in FLOW_RECOGNITION_COLUMNS.items():
+            if name not in cols:
+                self._conn.execute(
+                    f"ALTER TABLE flow_transactions ADD COLUMN {name} {sql_type}"
+                )
+
+    def _table_columns(self, table_name: str) -> List[str]:
+        try:
+            return [row["name"] for row in self._conn.execute(f"PRAGMA table_info({table_name})")]
+        except Exception:
+            return []
 
 
 # ---------------------------------------------------------------------------
@@ -859,6 +1478,20 @@ class FlowTransactionDAO:
         "updated_at",
         "raw_json",
     )
+    PROJECT_RECOGNITION_COLUMNS = (
+        "recognized_project_id",
+        "recognized_project_name",
+        "recognized_project_state",
+        "recognized_project_method",
+        "recognized_project_score",
+    )
+    VENDOR_RECOGNITION_COLUMNS = (
+        "recognized_vendor_id",
+        "recognized_vendor_name",
+        "recognized_vendor_state",
+        "recognized_vendor_method",
+        "recognized_vendor_score",
+    )
 
     def __init__(self, db: Database):
         self.db = db
@@ -888,6 +1521,101 @@ class FlowTransactionDAO:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")
         return int(row["n"] if row else 0)
 
+    def update_recognition_cache(
+        self,
+        record_key: str,
+        *,
+        project_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        project_state: Optional[str] = None,
+        project_method: Optional[str] = None,
+        project_score: Optional[float] = None,
+        vendor_id: Optional[str] = None,
+        vendor_name: Optional[str] = None,
+        vendor_state: Optional[str] = None,
+        vendor_method: Optional[str] = None,
+        vendor_score: Optional[float] = None,
+    ) -> None:
+        self.db.execute(
+            """
+            UPDATE flow_transactions SET
+                recognized_project_id=?,
+                recognized_project_name=?,
+                recognized_project_state=?,
+                recognized_project_method=?,
+                recognized_project_score=?,
+                recognized_vendor_id=?,
+                recognized_vendor_name=?,
+                recognized_vendor_state=?,
+                recognized_vendor_method=?,
+                recognized_vendor_score=?,
+                updated_at=?
+            WHERE record_key=?
+            """,
+            (
+                project_id,
+                project_name,
+                project_state,
+                project_method,
+                project_score,
+                vendor_id,
+                vendor_name,
+                vendor_state,
+                vendor_method,
+                vendor_score,
+                time.time(),
+                record_key,
+            ),
+        )
+
+    def update_project_recognition(
+        self,
+        record_key: str,
+        *,
+        project_id: str,
+        project_name: str,
+        state: str,
+        method: str,
+        score: float,
+    ) -> None:
+        self.db.execute(
+            """
+            UPDATE flow_transactions SET
+                recognized_project_id=?,
+                recognized_project_name=?,
+                recognized_project_state=?,
+                recognized_project_method=?,
+                recognized_project_score=?,
+                updated_at=?
+            WHERE record_key=?
+            """,
+            (project_id, project_name, state, method, score, time.time(), record_key),
+        )
+
+    def update_vendor_recognition(
+        self,
+        record_key: str,
+        *,
+        vendor_id: str,
+        vendor_name: str,
+        state: str,
+        method: str,
+        score: float,
+    ) -> None:
+        self.db.execute(
+            """
+            UPDATE flow_transactions SET
+                recognized_vendor_id=?,
+                recognized_vendor_name=?,
+                recognized_vendor_state=?,
+                recognized_vendor_method=?,
+                recognized_vendor_score=?,
+                updated_at=?
+            WHERE record_key=?
+            """,
+            (vendor_id, vendor_name, state, method, score, time.time(), record_key),
+        )
+
     @staticmethod
     def _coerce_value(name: str, value: object) -> object:
         if name in {"source_row"}:
@@ -901,6 +1629,315 @@ class FlowTransactionDAO:
             except (TypeError, ValueError):
                 return time.time()
         return "" if value is None else str(value)
+
+
+class MasterDataMirrorDAO:
+    """Local mirror writes for Project/Vendor master data."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def replace_projects(
+        self,
+        org_id: str,
+        projects: Iterable[object],
+        *,
+        source_file_hash: str = "",
+        import_batch_id: str = "",
+    ) -> int:
+        now = str(time.time())
+        rows = list(projects)
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM cloud_project_master WHERE org_id=?", (org_id,))
+            for project in rows:
+                raw = {
+                    "project_id": getattr(project, "project_id", ""),
+                    "project_name": getattr(project, "name", ""),
+                    "door_number": getattr(project, "door_number", ""),
+                    "is_parent": bool(getattr(project, "is_parent", True)),
+                    "parent_id": getattr(project, "parent_id", None),
+                }
+                conn.execute(
+                    """
+                    INSERT INTO cloud_project_master(
+                        org_id, project_id, project_name, raw_json,
+                        source_file_hash, import_batch_id, created_at, updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        org_id,
+                        str(raw["project_id"] or ""),
+                        str(raw["project_name"] or ""),
+                        json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                        source_file_hash,
+                        import_batch_id,
+                        now,
+                        now,
+                    ),
+                )
+        return len(rows)
+
+    def replace_vendors(
+        self,
+        org_id: str,
+        vendors: Iterable[object],
+        *,
+        source_file_hash: str = "",
+    ) -> int:
+        now = str(time.time())
+        rows = list(vendors)
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM cloud_vendor_master WHERE org_id=?", (org_id,))
+            for vendor in rows:
+                vendor_id = str(getattr(vendor, "vendor_id", "") or "").strip()
+                vendor_name = str(getattr(vendor, "name", "") or "").strip()
+                normalized = _normalize_master_name(vendor_name)
+                raw = {
+                    "vendor_id": vendor_id,
+                    "vendor_name": vendor_name,
+                    "normalized_vendor_name": normalized,
+                }
+                conn.execute(
+                    """
+                    INSERT INTO cloud_vendor_master(
+                        org_id, vendor_id, vendor_name, normalized_vendor_name,
+                        raw_json, source_file_hash, created_at, updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        org_id,
+                        vendor_id or normalized,
+                        vendor_name,
+                        normalized,
+                        json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                        source_file_hash,
+                        now,
+                        now,
+                    ),
+                )
+        return len(rows)
+
+    def project_count(self, org_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_project_master WHERE org_id=?",
+            (org_id,),
+        )
+        return int(row["n"] if row else 0)
+
+    def vendor_count(self, org_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_vendor_master WHERE org_id=?",
+            (org_id,),
+        )
+        return int(row["n"] if row else 0)
+
+
+def _normalize_master_name(value: str) -> str:
+    return " ".join(str(value or "").casefold().split())
+
+
+class SyncQueueDAO:
+    """Local-first queue for writes that must later sync to Supabase."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def enqueue(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        action: str,
+        payload: Dict[str, object],
+    ) -> int:
+        now = time.time()
+        cur = self.db.execute(
+            """
+            INSERT INTO sync_queue(
+                entity_type, entity_key, action, payload_json, status,
+                attempts, created_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?)
+            """,
+            (
+                entity_type,
+                entity_key,
+                action,
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                "pending",
+                0,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def pending(self, *, limit: int = 100) -> List[Dict[str, object]]:
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM sync_queue
+            WHERE status='pending'
+            ORDER BY created_at ASC, id ASC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [self._row_to_dict(row) for row in rows]
+
+    def mark_failed(self, queue_id: int, error: str) -> None:
+        self.db.execute(
+            """
+            UPDATE sync_queue SET
+                attempts=attempts + 1,
+                last_error=?,
+                updated_at=?
+            WHERE id=?
+            """,
+            (error, time.time(), queue_id),
+        )
+
+    def mark_done(self, queue_id: int) -> None:
+        self.db.execute(
+            "UPDATE sync_queue SET status='done', updated_at=? WHERE id=?",
+            (time.time(), queue_id),
+        )
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+        out = {key: row[key] for key in row.keys()}
+        try:
+            out["payload"] = json.loads(row["payload_json"] or "{}")
+        except json.JSONDecodeError:
+            out["payload"] = {}
+        return out
+
+
+class AuditLogDAO:
+    """Append-only business audit log for user and sync-visible changes."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def append(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        action: str,
+        field_key: str = "",
+        old_value: str = "",
+        new_value: str = "",
+        source_window: str = "",
+        created_by: str = "",
+        payload: Optional[Dict[str, object]] = None,
+    ) -> int:
+        cur = self.db.execute(
+            """
+            INSERT INTO audit_log(
+                entity_type, entity_key, field_key, old_value, new_value,
+                action, source_window, created_by, created_at, payload_json
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                entity_type,
+                entity_key,
+                field_key,
+                old_value,
+                new_value,
+                action,
+                source_window,
+                created_by,
+                time.time(),
+                json.dumps(payload or {}, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def for_entity(self, entity_type: str, entity_key: str) -> List[Dict[str, object]]:
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM audit_log
+            WHERE entity_type=? AND entity_key=?
+            ORDER BY created_at ASC, id ASC
+            """,
+            (entity_type, entity_key),
+        )
+        return [self._row_to_dict(row) for row in rows]
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+        out = {key: row[key] for key in row.keys()}
+        try:
+            out["payload"] = json.loads(row["payload_json"] or "{}")
+        except json.JSONDecodeError:
+            out["payload"] = {}
+        return out
+
+
+class ConflictLogDAO:
+    """Local/remote conflict records resolved explicitly by sync code or users."""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def append(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        field_key: str,
+        local_value: str,
+        remote_value: str,
+        payload: Optional[Dict[str, object]] = None,
+    ) -> int:
+        cur = self.db.execute(
+            """
+            INSERT INTO conflict_log(
+                entity_type, entity_key, field_key, local_value, remote_value,
+                created_at, payload_json
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            (
+                entity_type,
+                entity_key,
+                field_key,
+                local_value,
+                remote_value,
+                time.time(),
+                json.dumps(payload or {}, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+        return int(cur.lastrowid)
+
+    def unresolved(self) -> List[Dict[str, object]]:
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM conflict_log
+            WHERE resolution IS NULL OR resolution=''
+            ORDER BY created_at ASC, id ASC
+            """
+        )
+        return [self._row_to_dict(row) for row in rows]
+
+    def resolve(self, conflict_id: int, *, resolution: str, resolved_by: str) -> None:
+        self.db.execute(
+            """
+            UPDATE conflict_log SET
+                resolution=?,
+                resolved_by=?,
+                resolved_at=?
+            WHERE id=?
+            """,
+            (resolution, resolved_by, time.time(), conflict_id),
+        )
+
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
+        out = {key: row[key] for key in row.keys()}
+        try:
+            out["payload"] = json.loads(row["payload_json"] or "{}")
+        except json.JSONDecodeError:
+            out["payload"] = {}
+        return out
 
 
 class SplitCacheMetaDAO:

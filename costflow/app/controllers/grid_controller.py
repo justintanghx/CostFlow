@@ -39,7 +39,12 @@ class GridMixin:
         refresh_start = time.perf_counter()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            from costflow.views.presenter import build_footer_row, build_rows
+            from costflow.views.presenter import (
+                build_cost_summary_rows,
+                build_footer_row,
+                build_project_info_rows,
+                build_rows,
+            )
 
             if hasattr(self, "lbl_table_hint"):
                 self.lbl_table_hint.setText("正在应用筛选...")
@@ -70,6 +75,180 @@ class GridMixin:
                     ]
             if is_cost_summary:
                 records = [r for r in records if self._v2_summary_record_allowed(r)]
+            if getattr(self._v2_view_mode, "value", "") == "project_info":
+                rows = build_project_info_rows(self._costflow_db) if self._costflow_db is not None else []
+                self._v2_apply_project_info_ui_permissions(rows)
+                self._v2_base_grid_rows = list(rows)
+                rows = self._v2_apply_header_filters_to_rows(rows)
+                mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+                frozen_count = int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+                )
+                runtime_columns = None
+                runtime_groups = None
+                try:
+                    from costflow.views.grid_columns import GridColumn, GridGroup, visible_columns
+
+                    static_columns = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
+                    custom_columns = []
+                    if self._costflow_db is not None:
+                        for custom in self._costflow_db.fetchall(
+                            """
+                            SELECT column_key, label FROM cloud_custom_columns
+                            WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
+                            ORDER BY order_index ASC, column_key ASC
+                            """
+                        ):
+                            key = str(custom["column_key"] or "")
+                            if key and key not in (self._v2_hidden_keys or set()):
+                                custom_columns.append(
+                                    GridColumn(
+                                        key,
+                                        str(custom["label"] or key),
+                                        "project_info_custom_band",
+                                        editable=False,
+                                        width=140,
+                                        visible_modes={self._v2_view_mode},
+                                    )
+                                )
+                    if custom_columns:
+                        runtime_columns = [*static_columns, *custom_columns]
+                        runtime_groups = {
+                            "project_info_custom_band": GridGroup(
+                                "project_info_custom_band",
+                                "项目信息自定义列",
+                                visible_modes={self._v2_view_mode},
+                                bg="#F1ECE3",
+                                fg="#5D4037",
+                            )
+                        }
+                except Exception as e:
+                    print(f"project info custom columns warning: {e}")
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=None,
+                    mode=self._v2_view_mode,
+                    hidden_keys=self._v2_hidden_keys,
+                    matrix_columns=runtime_columns,
+                    matrix_groups=runtime_groups,
+                    frozen_count=frozen_count,
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
+                )
+                self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+                self._v2_update_header_markers()
+                self._v2_update_grid_summary_bar(records, rows)
+                self._v2_update_matrix_ui(matrix_active=False)
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText(
+                        f"项目信息表：共 {len(rows):,} 个 Project master 项目。"
+                    )
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            if is_cost_summary:
+                filters = None
+                if hasattr(self, "_v2_cost_summary_filter_for_presenter"):
+                    filters = self._v2_cost_summary_filter_for_presenter()
+                rows = (
+                    build_cost_summary_rows(self._costflow_db, filters=filters, user_id="local")
+                    if self._costflow_db is not None
+                    else []
+                )
+                if not rows and self._costflow_split_engine is not None and self._costflow_cost_codes is not None:
+                    self._v2_ensure_splits_for_records(records)
+                    rows = build_rows(
+                        records,
+                        self._costflow_split_engine,
+                        self._costflow_cost_codes,
+                        view_mode=self._v2_view_mode,
+                        contracts_by_row=self._v2_build_contracts_by_row(
+                            self._costflow_split_engine, records
+                        ),
+                        budgets=self._v2_load_budgets(),
+                        external_costs=self._v2_load_external_costs(),
+                        analysis_overrides=self._v2_analysis_overrides(),
+                        project_resolver=self._v2_project_resolver(),
+                        vendor_resolver=self._v2_vendor_resolver(),
+                        cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
+                    )
+                self._v2_apply_cost_summary_ui_permissions(rows)
+                self._v2_base_grid_rows = list(rows)
+                rows = self._v2_apply_header_filters_to_rows(rows)
+                mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+                frozen_count = int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+                )
+                try:
+                    from costflow.views.grid_columns import (
+                        GridColumn,
+                        GridGroup,
+                        visible_columns,
+                    )
+
+                    runtime_columns = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
+                    custom_columns = []
+                    if self._costflow_db is not None:
+                        for custom in self._costflow_db.fetchall(
+                            """
+                            SELECT column_key, label FROM cloud_custom_columns
+                            WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
+                            ORDER BY order_index ASC, column_key ASC
+                            """
+                        ):
+                            key = str(custom["column_key"] or "")
+                            if key and key not in (self._v2_hidden_keys or set()):
+                                custom_columns.append(
+                                    GridColumn(
+                                        key,
+                                        str(custom["label"] or key),
+                                        "summary_custom_band",
+                                        editable=True,
+                                        width=140,
+                                        visible_modes={self._v2_view_mode},
+                                    )
+                                )
+                    runtime_columns = [*runtime_columns, *custom_columns]
+                    footer = build_footer_row(
+                        rows,
+                        runtime_columns,
+                        self._v2_view_mode,
+                    )
+                except Exception as e:
+                    print(f"footer build warning: {e}")
+                    footer = None
+                    runtime_columns = None
+                    custom_columns = []
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=footer,
+                    mode=self._v2_view_mode,
+                    hidden_keys=self._v2_hidden_keys,
+                    matrix_columns=runtime_columns if custom_columns else None,
+                    matrix_groups={
+                        "summary_custom_band": GridGroup(
+                            "summary_custom_band",
+                            "自定义列",
+                            visible_modes={self._v2_view_mode},
+                            bg="#F1ECE3",
+                            fg="#5D4037",
+                        )
+                    }
+                    if custom_columns
+                    else None,
+                    frozen_count=frozen_count,
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
+                )
+                self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+                self._v2_update_header_markers()
+                self._v2_update_grid_summary_bar(records, rows)
+                self._v2_update_matrix_ui(matrix_active=False)
+                if hasattr(self, "lbl_table_hint"):
+                    confirmed = sum(1 for row in rows if row.raw_cells.get("section") == "confirmed")
+                    unconfirmed = len(rows) - confirmed
+                    self.lbl_table_hint.setText(
+                        f"成本汇总：Project master {confirmed:,} 行，未确认区域 {unconfirmed:,} 行。"
+                    )
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
             split_engine = self._costflow_split_engine
             cost_codes = self._costflow_cost_codes
             if split_engine is None or cost_codes is None:
@@ -306,6 +485,7 @@ class GridMixin:
                 # Cycle through the common workbook views.
                 cycle = [
                     ViewMode.COST_SUMMARY,
+                    ViewMode.PROJECT_INFO,
                     ViewMode.FLOW,
                     ViewMode.CONTRACT,
                     ViewMode.COST_CODE,
@@ -1037,6 +1217,96 @@ class GridMixin:
             traceback.print_exc()
             print(f"_v2_open_column_dialog error: {e}")
 
+    def _v2_apply_cost_summary_ui_permissions(self, rows) -> None:
+        """Disable cost-summary edits in the PyQt grid when permissions deny them."""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            service = PermissionService(self._costflow_db)
+            editable_keys = {
+                "summary_project_type",
+                "summary_cost_owner",
+                "summary_latest_progress",
+                "summary_area_type",
+                "summary_pending_cost",
+                "summary_pending_cost_note",
+            }
+            for row in rows:
+                project_id = str(row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or "")
+                if not project_id:
+                    row.editable_override.difference_update(editable_keys)
+                    row.editable_override.difference_update(
+                        key for key in list(row.editable_override) if key.startswith("custom_")
+                    )
+                    continue
+                decision = service.check(
+                    "local",
+                    ACTION_EDIT_BUSINESS,
+                    scope={"project_id": project_id},
+                )
+                if decision.allowed:
+                    continue
+                row.editable_override.difference_update(editable_keys)
+                row.editable_override.difference_update(
+                    key for key in list(row.editable_override) if key.startswith("custom_")
+                )
+                row.tooltips["summary_project_name"] = f"当前用户无编辑权限：{decision.reason}"
+        except Exception as e:
+            print(f"_v2_apply_cost_summary_ui_permissions warning: {e}")
+
+    def _v2_apply_project_info_ui_permissions(self, rows) -> None:
+        """Disable project-info edits in the PyQt grid when permissions deny them."""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            service = PermissionService(self._costflow_db)
+            editable_keys = {
+                "project_info_project_type",
+                "project_info_cost_owner",
+                "project_info_latest_progress",
+                "project_info_area_type",
+                "project_info_house_type",
+                "project_info_floor_count",
+                "project_info_main_living_area",
+                "project_info_main_floor_1_area",
+                "project_info_main_floor_2_area",
+                "project_info_main_garage_area",
+                "project_info_main_porch_area",
+                "project_info_main_balcony_deck_area",
+                "project_info_main_exterior_wall_area",
+                "project_info_main_roof_area",
+                "project_info_adu_living_area",
+                "project_info_adu_garage_area",
+                "project_info_adu_porch_area",
+                "project_info_adu_balcony_deck_area",
+            }
+            for row in rows:
+                project_id = str(row.raw_cells.get("project_id") or "")
+                if not project_id:
+                    row.editable_override.difference_update(editable_keys)
+                    row.editable_override.difference_update(
+                        key for key in list(row.editable_override) if key.startswith("custom_")
+                    )
+                    continue
+                decision = service.check(
+                    "local",
+                    ACTION_EDIT_BUSINESS,
+                    scope={"project_id": project_id},
+                )
+                if decision.allowed:
+                    continue
+                row.editable_override.difference_update(editable_keys)
+                row.editable_override.difference_update(
+                    key for key in list(row.editable_override) if key.startswith("custom_")
+                )
+                row.tooltips["project_info_project_name"] = f"当前用户无编辑权限：{decision.reason}"
+        except Exception as e:
+            print(f"_v2_apply_project_info_ui_permissions warning: {e}")
+
     def _v2_default_hidden_keys_for_mode(self, mode) -> set:
         try:
             from costflow.views.grid_columns import ViewMode
@@ -1105,7 +1375,30 @@ class GridMixin:
             except Exception:
                 pass
             return hidden
-        return self._v2_default_hidden_keys_for_mode(mode)
+        hidden = self._v2_default_hidden_keys_for_mode(mode)
+        try:
+            from costflow.services.project_views import (
+                VIEW_COST_SUMMARY,
+                VIEW_PROJECT_INFO,
+                ColumnPreferenceService,
+            )
+            from costflow.views.grid_columns import ViewMode
+
+            if mode == ViewMode.COST_SUMMARY and self._costflow_db is not None:
+                hidden.update(
+                    ColumnPreferenceService(self._costflow_db).hidden_columns(
+                        "local", VIEW_COST_SUMMARY
+                    )
+                )
+            if mode == ViewMode.PROJECT_INFO and self._costflow_db is not None:
+                hidden.update(
+                    ColumnPreferenceService(self._costflow_db).hidden_columns(
+                        "local", VIEW_PROJECT_INFO
+                    )
+                )
+        except Exception as e:
+            print(f"_v2_hidden_keys_for_mode service preference warning: {e}")
+        return hidden
 
     def _v2_remember_hidden_keys_for_mode(self) -> None:
         if self._v2_view_mode is None:
@@ -1125,10 +1418,35 @@ class GridMixin:
                 self._costflow_cache.set_user_pref("hidden_columns_by_mode", payload)
         except Exception as e:
             print(f"persist hidden_columns failed: {e}")
+        try:
+            from costflow.services.project_views import (
+                VIEW_COST_SUMMARY,
+                VIEW_PROJECT_INFO,
+                ColumnPreferenceService,
+            )
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode == ViewMode.COST_SUMMARY and self._costflow_db is not None:
+                ColumnPreferenceService(self._costflow_db).set_hidden_columns(
+                    "local",
+                    VIEW_COST_SUMMARY,
+                    self._v2_hidden_keys or set(),
+                )
+            if self._v2_view_mode == ViewMode.PROJECT_INFO and self._costflow_db is not None:
+                ColumnPreferenceService(self._costflow_db).set_hidden_columns(
+                    "local",
+                    VIEW_PROJECT_INFO,
+                    self._v2_hidden_keys or set(),
+                )
+        except Exception as e:
+            print(f"persist cost summary column preferences failed: {e}")
 
     def _v2_adjust_project_mapping(self, row_id: str) -> None:
         row = self._v2_grid_row_by_id(row_id)
         if row is None:
+            return
+        if str(row.row_id or "").startswith("summary-") and hasattr(self, "_v2_open_mapping_editor"):
+            self._v2_open_mapping_editor(row_id)
             return
         raw_tokens = list(row.raw_cells.get("raw_tokens") or [])
         raw_token = raw_tokens[0] if raw_tokens else row.cells.get("summary_project_name", "")
@@ -1150,6 +1468,8 @@ class GridMixin:
             return
         project_id = choice.split()[0].strip()
         if not project_id:
+            return
+        if hasattr(self, "_v2_cost_summary_mapping_allowed") and not self._v2_cost_summary_mapping_allowed(project_id):
             return
         self._v2_save_project_alias(raw_token, project_id)
         self._v2_refresh_grid()

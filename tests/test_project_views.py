@@ -1,0 +1,366 @@
+import os
+import tempfile
+import unittest
+
+from costflow.db import AuditLogDAO, Database, FlowTransactionDAO
+from costflow.master_data_sync import FlowRecognitionService
+from costflow.project_map import Project, ProjectIndex, VendorIndex
+from costflow.services.project_views import (
+    VIEW_COST_SUMMARY,
+    VIEW_PROJECT_INFO,
+    ColumnPreferenceService,
+    CostSummaryFilter,
+    CostSummaryPresenter,
+    CustomColumnService,
+    ProjectInfoPresenter,
+    ProjectMappingService,
+    ProjectProfileService,
+)
+
+
+class ProjectViewsTest(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.addCleanup(self.cleanup_db)
+        self.seed_projects()
+
+    def cleanup_db(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def seed_projects(self):
+        now = "1"
+        for project_id, name in (
+            ("P1", "Project One"),
+            ("P2", "Project Two"),
+            ("P3", "Project Three"),
+        ):
+            self.db.execute(
+                """
+                INSERT INTO cloud_project_master(
+                    org_id, project_id, project_name, created_at, updated_at
+                ) VALUES('local', ?, ?, ?, ?)
+                """,
+                (project_id, name, now, now),
+            )
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_profile(
+                org_id, project_id, project_type, cost_owner, latest_progress,
+                area_type, main_living_area, main_garage_area, adu_living_area,
+                adu_garage_area, main_porch_area, main_balcony_deck_area,
+                adu_porch_area, adu_balcony_deck_area, main_exterior_wall_area,
+                main_roof_area, created_at, updated_at
+            ) VALUES(
+                'local', 'P1', 'Type A', 'Alice', 'Framing', 'building_area',
+                80, 20, 0, 0, 5, 6, 1, 2, 120, 130, '1', '1'
+            )
+            """
+        )
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_profile(
+                org_id, project_id, project_type, cost_owner, latest_progress,
+                area_type, main_living_area, main_garage_area, created_at, updated_at
+            ) VALUES('local', 'P2', 'Type B', 'Bob', 'Permit', 'living_area', 50, 10, '1', '1')
+            """
+        )
+
+    def seed_cost_summary_data(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "1",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "sw_project_addr": "P1",
+                    "amount": "9999",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Project One",
+                    "recognized_project_state": "confirmed",
+                    "recognized_project_method": "exact_id",
+                    "recognized_project_score": 1,
+                    "imported_at": 1,
+                    "updated_at": 1,
+                },
+                {
+                    "record_key": "2",
+                    "source_key": "speed_lark",
+                    "source_row": 2,
+                    "sw_project_addr": "P1",
+                    "amount": "9999",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Project One",
+                    "recognized_project_state": "confirmed",
+                    "recognized_project_method": "exact_id",
+                    "recognized_project_score": 1,
+                    "imported_at": 2,
+                    "updated_at": 2,
+                },
+                {
+                    "record_key": "3",
+                    "source_key": "speed_lark",
+                    "source_row": 3,
+                    "sw_project_addr": "No Such",
+                    "recognized_project_state": "unmatched",
+                    "recognized_project_method": "none",
+                    "imported_at": 3,
+                    "updated_at": 3,
+                },
+                {
+                    "record_key": "4",
+                    "source_key": "speed_lark",
+                    "source_row": 4,
+                    "sw_project_addr": "",
+                    "recognized_project_state": "unmatched",
+                    "recognized_project_method": "none",
+                    "imported_at": 4,
+                    "updated_at": 4,
+                },
+                {
+                    "record_key": "5",
+                    "source_key": "speed_lark",
+                    "source_row": 5,
+                    "sw_project_addr": "Ambig",
+                    "recognized_project_state": "ambiguous",
+                    "recognized_project_method": "ambiguous",
+                    "imported_at": 5,
+                    "updated_at": 5,
+                },
+                {
+                    "record_key": "6",
+                    "source_key": "speed_lark",
+                    "source_row": 6,
+                    "sw_project_addr": "Ghost",
+                    "recognized_project_id": "P999",
+                    "recognized_project_name": "Ghost",
+                    "recognized_project_state": "confirmed",
+                    "recognized_project_method": "manual",
+                    "recognized_project_score": 1,
+                    "imported_at": 6,
+                    "updated_at": 6,
+                },
+            ],
+        )
+        rows = [
+            ("1-L1", 1, None, 0, 0, "P1", 100),
+            ("2-L1", 2, None, 1, 0, "P1", 500),
+            ("2-L2-0", 2, "2-L1", 2, 1, "P1", 200),
+            ("2-L2-1", 2, "2-L1", 2, 2, "P1", 300),
+            ("3-L1", 3, None, 0, 0, "No Such", 30),
+            ("4-L1", 4, None, 0, 0, "", 40),
+            ("5-L1", 5, None, 0, 0, "Ambig", 50),
+            ("6-L1", 6, None, 0, 0, "Ghost", 60),
+        ]
+        for row_id, record_id, parent_id, level, order, project_name, amount in rows:
+            self.db.execute(
+                """
+                INSERT INTO split_rows(
+                    row_id, record_id, parent_row_id, level, sort_order,
+                    project_name, split_amount, updated_at
+                ) VALUES(?,?,?,?,?,?,?,1)
+                """,
+                (row_id, record_id, parent_id, level, order, project_name, amount),
+            )
+        self.db.execute(
+            """
+            INSERT INTO cloud_budget_rows(
+                id, org_id, project_id, scope_cost_code, budget_amount, created_at, updated_at
+            ) VALUES('B1', 'local', 'P1', 'C1', 1000, '1', '1')
+            """
+        )
+        self.db.execute(
+            """
+            INSERT INTO cloud_contract_ledger(
+                id, org_id, project_id, contract_amount, contract_status, created_at, updated_at
+            ) VALUES('C1', 'local', 'P1', 200, 'signed', '1', '1')
+            """
+        )
+        self.db.execute(
+            "INSERT INTO contracts(contract_id, project_key, name, amount_override, updated_at) VALUES('LC1', 'P1', 'Old', 300, 1)"
+        )
+        self.db.execute("INSERT INTO contract_rows(contract_id, row_id) VALUES('LC1', '2-L2-1')")
+
+    def cost_summary_row(self, project_id):
+        view = CostSummaryPresenter(self.db).build_view()
+        return next(
+            row for row in view.confirmed_rows if row.values["summary_project_id"] == project_id
+        )
+
+    def test_cost_summary_lists_all_projects_and_bottom_unconfirmed_rows(self):
+        self.seed_cost_summary_data()
+
+        view = CostSummaryPresenter(self.db).build_view()
+
+        self.assertEqual(
+            [row.values["summary_project_id"] for row in view.confirmed_rows],
+            ["P1", "P2", "P3"],
+        )
+        tokens = {row.values["summary_source_project_tokens"] for row in view.unconfirmed_rows}
+        self.assertEqual(tokens, {"", "Ambig", "Ghost", "No Such"})
+
+    def test_cost_summary_uses_leaf_split_amounts_and_formulas(self):
+        self.seed_cost_summary_data()
+
+        row = self.cost_summary_row("P1")
+        values = row.values
+
+        self.assertEqual(values["summary_paid_amount"], 600)
+        self.assertEqual(values["uncontracted_direct_payment_amount"], 300)
+        self.assertEqual(values["signed_contract_amount"], 200)
+        self.assertEqual(values["summary_incurred_cost"], 500)
+        self.assertEqual(values["summary_pending_cost"], 500)
+        self.assertEqual(values["summary_dynamic_cost"], 1000)
+        self.assertEqual(values["summary_budget_overrun"], 0)
+        self.assertEqual(values["summary_remaining_payment"], 400)
+        self.assertAlmostEqual(values["summary_paid_dynamic_ratio"], 0.6)
+        self.assertEqual(
+            set(row.lineage["summary_paid_amount"].included_split_row_ids),
+            {"1-L1", "2-L2-0", "2-L2-1"},
+        )
+        self.assertNotIn("2-L1", row.lineage["summary_paid_amount"].included_split_row_ids)
+
+    def test_pending_cost_override_updates_formula_and_audit_log(self):
+        self.seed_cost_summary_data()
+        service = ProjectProfileService(self.db)
+
+        service.set_pending_cost_override(
+            "P1", 700, note="risk", default_value_at_edit=500, user_id="tester"
+        )
+        row = self.cost_summary_row("P1")
+        audits = AuditLogDAO(self.db).for_entity(
+            "project_cost_override", "P1:override_pending_cost"
+        )
+
+        self.assertEqual(row.values["summary_pending_cost"], 700)
+        self.assertEqual(row.values["summary_pending_cost_note"], "risk")
+        self.assertEqual(row.values["summary_dynamic_cost"], 1200)
+        self.assertEqual(row.values["summary_budget_overrun"], 200)
+        self.assertEqual(audits[-1]["new_value"], "700")
+
+    def test_cost_summary_filters_can_be_combined_and_cleared(self):
+        self.seed_cost_summary_data()
+        presenter = CostSummaryPresenter(self.db)
+
+        owner_view = presenter.build_view(CostSummaryFilter(cost_owners=frozenset({"Alice"})))
+        type_view = presenter.build_view(CostSummaryFilter(project_types=frozenset({"Type B"})))
+        selected_view = presenter.build_view(CostSummaryFilter(project_ids=frozenset({"P1", "P3"})))
+        cleared_view = presenter.build_view(ColumnPreferenceService(self.db).clear_filters())
+
+        self.assertEqual(
+            [row.values["summary_project_id"] for row in owner_view.confirmed_rows], ["P1"]
+        )
+        self.assertEqual(
+            [row.values["summary_project_id"] for row in type_view.confirmed_rows], ["P2"]
+        )
+        self.assertEqual(
+            [row.values["summary_project_id"] for row in selected_view.confirmed_rows], ["P1", "P3"]
+        )
+        self.assertEqual(len(cleared_view.confirmed_rows), 3)
+
+    def test_custom_columns_and_column_preferences_are_view_scoped(self):
+        columns = CustomColumnService(self.db)
+        prefs = ColumnPreferenceService(self.db)
+
+        with self.assertRaises(ValueError):
+            columns.soft_delete_column(VIEW_COST_SUMMARY, "summary_project_id")
+        columns.add_column(VIEW_COST_SUMMARY, "custom_risk", "Risk", created_by="tester")
+        columns.add_column(VIEW_PROJECT_INFO, "custom_info", "Info", created_by="tester")
+        columns.soft_delete_column(VIEW_COST_SUMMARY, "custom_risk", user_id="tester")
+        prefs.set_hidden_columns("tester", VIEW_COST_SUMMARY, ["summary_budget_amount"])
+        prefs.set_hidden_columns("tester", VIEW_PROJECT_INFO, ["project_info_roof_area"])
+
+        self.assertEqual(columns.list_columns(VIEW_COST_SUMMARY), [])
+        self.assertEqual(columns.list_columns(VIEW_PROJECT_INFO)[0]["column_key"], "custom_info")
+        self.assertEqual(
+            columns.list_columns(VIEW_COST_SUMMARY, include_deleted=True)[0]["is_deleted"],
+            1,
+        )
+        self.assertEqual(
+            prefs.hidden_columns("tester", VIEW_COST_SUMMARY), ("summary_budget_amount",)
+        )
+        self.assertEqual(
+            prefs.hidden_columns("tester", VIEW_PROJECT_INFO), ("project_info_roof_area",)
+        )
+
+    def test_project_token_mapping_add_remove_restore_updates_cache_and_audit(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "7",
+                    "source_key": "speed_lark",
+                    "source_row": 7,
+                    "sw_project_addr": "P2",
+                    "recognized_project_state": "unmatched",
+                    "imported_at": 7,
+                    "updated_at": 7,
+                }
+            ],
+        )
+        service = ProjectMappingService(
+            self.db,
+            recognition_service=FlowRecognitionService.from_indexes(
+                ProjectIndex([Project("P2", "Project Two")]),
+                VendorIndex([]),
+            ),
+        )
+
+        service.add_token_to_project("P2", "P2", user_id="tester")
+        mapping = self.db.fetchone(
+            "SELECT * FROM cloud_project_mapping WHERE source_project_token='P2'"
+        )
+        flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
+        self.assertEqual(mapping["mapping_state"], "manual_override")
+        self.assertEqual(flow["recognized_project_state"], "manual_override")
+
+        service.remove_token_from_project("P2", user_id="tester")
+        flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
+        self.assertEqual(flow["recognized_project_state"], "unmatched")
+
+        service.restore_automatic_recognition("P2", user_id="tester")
+        flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
+        audits = AuditLogDAO(self.db).for_entity("project_mapping", "P2")
+        self.assertEqual(flow["recognized_project_id"], "P2")
+        self.assertEqual(flow["recognized_project_method"], "exact_id")
+        self.assertIn("restore_automatic", [row["action"] for row in audits])
+
+    def test_project_info_area_formulas_and_cost_summary_area_type_metrics(self):
+        info_row = ProjectInfoPresenter(self.db).build_view().confirmed_rows[0]
+
+        self.assertEqual(info_row.values["main_building_area"], 100)
+        self.assertEqual(info_row.values["area_type"], "建筑面积")
+        self.assertEqual(info_row.values["adu_building_area"], 0)
+        self.assertEqual(info_row.values["building_area"], 100)
+        self.assertEqual(info_row.values["living_area"], 80)
+        self.assertEqual(info_row.values["garage_area"], 20)
+        self.assertEqual(info_row.values["porch_balcony_deck_area"], 14)
+        self.assertEqual(info_row.values["exterior_wall_area"], 120)
+        self.assertEqual(info_row.values["roof_area"], 130)
+
+        self.seed_cost_summary_data()
+        ProjectProfileService(self.db).update_field("P1", "area_type", "生活面积", user_id="tester")
+        saved = self.db.fetchone(
+            "SELECT area_type FROM cloud_project_profile WHERE org_id='local' AND project_id='P1'"
+        )
+        self.assertEqual(saved["area_type"], "living_area")
+        row = self.cost_summary_row("P1")
+
+        self.assertEqual(row.values["summary_area"], 80)
+        self.assertEqual(row.values["summary_budget_unit_metric"], 12.5)
+        self.assertEqual(row.values["summary_dynamic_unit_metric"], 12.5)
+        self.assertIsNone(self.cost_summary_row("P3").values["summary_dynamic_unit_metric"])
+
+
+if __name__ == "__main__":
+    unittest.main()

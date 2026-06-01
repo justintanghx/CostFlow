@@ -235,6 +235,17 @@ class WorkbookMixin:
             self._costflow_cost_codes = cost_codes
             self._costflow_projects = projects
             self._costflow_vendors = vendors
+            try:
+                from costflow.master_data_sync import sync_master_indexes_to_local
+
+                if self._costflow_db is not None:
+                    sync_master_indexes_to_local(
+                        self._costflow_db,
+                        projects,
+                        vendors,
+                    )
+            except Exception as e:
+                print(f"master data mirror sync warning: {e}")
             self._v2_summary_project_filter = None
             self._v2_rebuild_summary_project_menu()
             # Build split engine for the new grid (single source of truth for

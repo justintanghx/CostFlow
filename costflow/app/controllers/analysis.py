@@ -21,15 +21,22 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QMessageBox,
     QProgressDialog,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QToolButton,
+    QVBoxLayout,
 )
 
 from costflow.app.controllers.editing import CellEditCommand
@@ -63,6 +70,7 @@ class AnalysisMixin:
         self._v2_home_view_buttons = {}
         for mode_value, label, action_id in (
             ("cost_summary", "成本汇总", "view.cost_summary"),
+            ("project_info", "项目信息", "view.project_info"),
             ("flow", "流程视角", "view.flow"),
             ("contract", "合约视角", "view.contract"),
             ("cost_code", "科目视角", "view.cost_code"),
@@ -125,6 +133,8 @@ class AnalysisMixin:
             self._v2_summary_filter_btn.setVisible(mode_value == "cost_summary")
         if getattr(self, "_v2_summary_project_btn", None) is not None:
             self._v2_summary_project_btn.setVisible(mode_value == "cost_summary")
+        if getattr(self, "_v2_project_info_btn", None) is not None:
+            self._v2_project_info_btn.setVisible(mode_value == "project_info")
 
     def _v2_summary_record_allowed(self, rec) -> bool:
         flow_type = str(getattr(rec, "display_flow_type", "") or rec.get("flow_type") or "").strip()
@@ -229,7 +239,7 @@ class AnalysisMixin:
     def _v2_load_summary_project_filter(self) -> set:
         if self._v2_summary_project_filter is not None:
             return set(self._v2_summary_project_filter)
-        values = self._v2_default_summary_projects()
+        values = []
         try:
             import json as _json
 
@@ -245,6 +255,546 @@ class AnalysisMixin:
             print(f"_v2_load_summary_project_filter warning: {e}")
         self._v2_summary_project_filter = set(values)
         return set(values)
+
+    def _v2_load_summary_display_filter(self) -> dict:
+        current = getattr(self, "_v2_summary_display_filter", None)
+        if isinstance(current, dict):
+            return {
+                "cost_owners": set(current.get("cost_owners") or set()),
+                "project_types": set(current.get("project_types") or set()),
+                "project_ids": set(current.get("project_ids") or set()),
+            }
+        data = {"cost_owners": set(), "project_types": set(), "project_ids": set()}
+        try:
+            import json as _json
+
+            from costflow.db import SettingsDAO
+
+            if self._costflow_db is not None:
+                raw = SettingsDAO(self._costflow_db).get("cost_summary_display_filter")
+                if raw:
+                    payload = _json.loads(raw)
+                    if isinstance(payload, dict):
+                        data = {
+                            "cost_owners": set(map(str, payload.get("cost_owners") or [])),
+                            "project_types": set(map(str, payload.get("project_types") or [])),
+                            "project_ids": set(map(str, payload.get("project_ids") or [])),
+                        }
+        except Exception as e:
+            print(f"_v2_load_summary_display_filter warning: {e}")
+        self._v2_summary_display_filter = data
+        return data
+
+    def _v2_save_summary_display_filter(self) -> None:
+        try:
+            import json as _json
+
+            from costflow.db import SettingsDAO
+
+            if self._costflow_db is not None:
+                state = self._v2_load_summary_display_filter()
+                SettingsDAO(self._costflow_db).set(
+                    "cost_summary_display_filter",
+                    _json.dumps(
+                        {key: sorted(values) for key, values in state.items()},
+                        ensure_ascii=False,
+                    ),
+                )
+        except Exception as e:
+            print(f"_v2_save_summary_display_filter warning: {e}")
+
+    def _v2_cost_summary_filter_for_presenter(self):
+        from costflow.services.project_views import CostSummaryFilter
+
+        state = self._v2_load_summary_display_filter()
+        legacy_projects = self._v2_load_summary_project_filter()
+        return CostSummaryFilter(
+            cost_owners=frozenset(state.get("cost_owners") or set()),
+            project_types=frozenset(state.get("project_types") or set()),
+            project_ids=frozenset((state.get("project_ids") or set()) | legacy_projects),
+        )
+
+    def _v2_apply_summary_display_filter(
+        self,
+        *,
+        cost_owners=None,
+        project_types=None,
+        project_ids=None,
+        persist: bool = True,
+    ) -> None:
+        self._v2_summary_display_filter = {
+            "cost_owners": {str(v).strip() for v in (cost_owners or set()) if str(v).strip()},
+            "project_types": {str(v).strip() for v in (project_types or set()) if str(v).strip()},
+            "project_ids": {str(v).strip() for v in (project_ids or set()) if str(v).strip()},
+        }
+        self._v2_summary_project_filter = set()
+        if persist:
+            self._v2_save_summary_display_filter()
+        self._v2_cost_summary_cache = None
+        self._v2_rebuild_summary_project_menu()
+        self._v2_refresh_grid()
+
+    def _v2_clear_summary_display_filter(self) -> None:
+        self._v2_apply_summary_display_filter(persist=True)
+
+    def _v2_open_scoped_cost_owner_picker(self) -> None:
+        self._v2_open_scoped_profile_picker("cost_owner", "按成本经办人展示")
+
+    def _v2_open_scoped_project_type_picker(self) -> None:
+        self._v2_open_scoped_profile_picker("project_type", "按项目类型展示")
+
+    def _v2_open_scoped_profile_picker(self, field_key: str, title: str) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, title, "数据库未初始化。")
+            return
+        rows = self._costflow_db.fetchall(
+            f"""
+            SELECT DISTINCT {field_key} AS value
+            FROM cloud_project_profile
+            WHERE org_id='local' AND is_deleted=0 AND COALESCE({field_key}, '') <> ''
+            ORDER BY {field_key}
+            """
+        )
+        values = [str(row["value"]) for row in rows if str(row["value"] or "").strip()]
+        if not values:
+            QMessageBox.information(self, title, "当前没有可选择的值。")
+            return
+        value, ok = QInputDialog.getItem(self, title, "请选择作用域：", values, 0, False)
+        if ok and value:
+            self._v2_open_scoped_cost_summary_window(field_key, value)
+
+    def _v2_add_cost_summary_custom_column(self, label: str, column_key: str = "") -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+
+        if not self._v2_cost_summary_custom_columns_allowed():
+            return
+        label = str(label or "").strip()
+        if not label:
+            raise ValueError("自定义列名称不能为空")
+        if not column_key:
+            import re
+            import time
+
+            slug = re.sub(r"[^0-9a-zA-Z_]+", "_", label).strip("_").lower() or "custom"
+            column_key = f"custom_{slug}_{int(time.time())}"
+        CustomColumnService(self._costflow_db).add_column(
+            VIEW_COST_SUMMARY,
+            column_key,
+            label,
+            created_by="local",
+        )
+        self._v2_refresh_grid()
+
+    def _v2_cost_summary_custom_columns_allowed(self) -> bool:
+        if self._costflow_db is None:
+            return False
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local",
+                ACTION_EDIT_BUSINESS,
+                scope={},
+            )
+            if decision.allowed:
+                return True
+            QMessageBox.warning(self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            return False
+        except Exception as e:
+            QMessageBox.warning(self, "成本汇总自定义列", f"权限检查失败：\n{e}")
+            return False
+
+    def _v2_cost_summary_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
+        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+
+        if self._costflow_db is None:
+            return []
+        return CustomColumnService(self._costflow_db).list_columns(
+            VIEW_COST_SUMMARY,
+            include_deleted=include_deleted,
+        )
+
+    def _v2_set_cost_summary_column_hidden(self, column_key: str, hidden: bool) -> None:
+        column_key = str(column_key or "").strip()
+        if not column_key:
+            return
+        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        if hidden:
+            hidden_keys.add(column_key)
+        else:
+            hidden_keys.discard(column_key)
+        self._v2_hidden_keys = hidden_keys
+        if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
+            self._v2_remember_hidden_keys_for_mode()
+        if hasattr(self, "_v2_persist_hidden_keys"):
+            self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_soft_delete_cost_summary_custom_column(self, column_key: str) -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+
+        if self._costflow_db is None or not self._v2_cost_summary_custom_columns_allowed():
+            return
+        CustomColumnService(self._costflow_db).soft_delete_column(
+            VIEW_COST_SUMMARY,
+            str(column_key or ""),
+            user_id="local",
+        )
+        self._v2_hidden_keys.discard(str(column_key or ""))
+        self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_restore_cost_summary_custom_column(self, column_key: str) -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+
+        if self._costflow_db is None or not self._v2_cost_summary_custom_columns_allowed():
+            return
+        column_key = str(column_key or "")
+        row = next(
+            (
+                item
+                for item in self._v2_cost_summary_custom_column_records(include_deleted=True)
+                if str(item.get("column_key") or "") == column_key
+            ),
+            None,
+        )
+        if row is None:
+            raise ValueError(f"未知自定义列：{column_key}")
+        CustomColumnService(self._costflow_db).add_column(
+            VIEW_COST_SUMMARY,
+            column_key,
+            str(row.get("label") or column_key),
+            value_type=str(row.get("value_type") or "text"),
+            order_index=int(row.get("order_index") or 1000),
+            created_by="local",
+        )
+        self._v2_hidden_keys.discard(column_key)
+        self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_open_cost_summary_custom_column_dialog(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "插入列", "数据库未初始化。")
+            return
+        label, ok = QInputDialog.getText(self, "插入成本汇总自定义列", "列名称：")
+        if not ok:
+            return
+        try:
+            self._v2_add_cost_summary_custom_column(label)
+        except Exception as e:
+            QMessageBox.warning(self, "插入列", f"新增自定义列失败：\n{e}")
+
+    def _v2_open_cost_summary_columns_manager(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "成本汇总列管理", "数据库未初始化。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("管理成本汇总自定义列 / 列显示")
+        dlg.resize(640, 460)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            "勾选表示显示自定义列；取消勾选表示隐藏。固定列请使用“列显示/隐藏”，固定列不能删除。"
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        items = QListWidget(dlg)
+        hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        for row in self._v2_cost_summary_custom_column_records(include_deleted=True):
+            column_key = str(row.get("column_key") or "")
+            if not column_key:
+                continue
+            deleted = bool(row.get("is_deleted"))
+            label = str(row.get("label") or column_key)
+            text = f"{label} ({column_key})" + (" - 已删除，可恢复" if deleted else "")
+            item = QListWidgetItem(text, items)
+            item.setData(Qt.ItemDataRole.UserRole, column_key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+            )
+            if deleted:
+                item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在成本汇总。")
+        layout.addWidget(items, 1)
+
+        buttons = QHBoxLayout()
+        btn_apply_visibility = QPushButton("应用显示/隐藏", dlg)
+        btn_delete = QPushButton("删除所选列", dlg)
+        btn_restore = QPushButton("恢复所选列", dlg)
+        btn_close = QPushButton("关闭", dlg)
+        buttons.addWidget(btn_apply_visibility)
+        buttons.addWidget(btn_delete)
+        buttons.addWidget(btn_restore)
+        buttons.addStretch()
+        buttons.addWidget(btn_close)
+        layout.addLayout(buttons)
+
+        def selected_column_key() -> str:
+            selected = items.selectedItems()
+            return str(selected[0].data(Qt.ItemDataRole.UserRole)) if selected else ""
+
+        def apply_visibility() -> None:
+            hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+            for i in range(items.count()):
+                item = items.item(i)
+                column_key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+                if not column_key:
+                    continue
+                if item.checkState() == Qt.CheckState.Checked:
+                    hidden_keys.discard(column_key)
+                else:
+                    hidden_keys.add(column_key)
+            self._v2_hidden_keys = hidden_keys
+            self._v2_persist_hidden_keys()
+            self._v2_refresh_grid()
+
+        def delete_selected() -> None:
+            column_key = selected_column_key()
+            if not column_key:
+                QMessageBox.information(dlg, "删除自定义列", "请先选择一个自定义列。")
+                return
+            try:
+                self._v2_soft_delete_cost_summary_custom_column(column_key)
+                dlg.accept()
+            except Exception as e:
+                QMessageBox.warning(dlg, "删除自定义列", f"删除失败：\n{e}")
+
+        def restore_selected() -> None:
+            column_key = selected_column_key()
+            if not column_key:
+                QMessageBox.information(dlg, "恢复自定义列", "请先选择一个自定义列。")
+                return
+            try:
+                self._v2_restore_cost_summary_custom_column(column_key)
+                dlg.accept()
+            except Exception as e:
+                QMessageBox.warning(dlg, "恢复自定义列", f"恢复失败：\n{e}")
+
+        btn_apply_visibility.clicked.connect(apply_visibility)
+        btn_delete.clicked.connect(delete_selected)
+        btn_restore.clicked.connect(restore_selected)
+        btn_close.clicked.connect(dlg.accept)
+        dlg.exec()
+
+    def _v2_add_project_info_custom_column(self, label: str, column_key: str = "") -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+
+        if not self._v2_project_info_custom_columns_allowed():
+            return
+        label = str(label or "").strip()
+        if not label:
+            raise ValueError("自定义列名称不能为空")
+        if not column_key:
+            import re
+            import time
+
+            slug = re.sub(r"[^0-9a-zA-Z_]+", "_", label).strip("_").lower() or "custom"
+            column_key = f"custom_{slug}_{int(time.time())}"
+        CustomColumnService(self._costflow_db).add_column(
+            VIEW_PROJECT_INFO,
+            column_key,
+            label,
+            created_by="local",
+        )
+        self._v2_refresh_grid()
+
+    def _v2_project_info_custom_columns_allowed(self) -> bool:
+        if self._costflow_db is None:
+            return False
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local",
+                ACTION_EDIT_BUSINESS,
+                scope={},
+            )
+            if decision.allowed:
+                return True
+            QMessageBox.warning(self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            return False
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息自定义列", f"权限检查失败：\n{e}")
+            return False
+
+    def _v2_project_info_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
+        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+
+        if self._costflow_db is None:
+            return []
+        return CustomColumnService(self._costflow_db).list_columns(
+            VIEW_PROJECT_INFO,
+            include_deleted=include_deleted,
+        )
+
+    def _v2_set_project_info_column_hidden(self, column_key: str, hidden: bool) -> None:
+        column_key = str(column_key or "").strip()
+        if not column_key:
+            return
+        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        if hidden:
+            hidden_keys.add(column_key)
+        else:
+            hidden_keys.discard(column_key)
+        self._v2_hidden_keys = hidden_keys
+        if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
+            self._v2_remember_hidden_keys_for_mode()
+        if hasattr(self, "_v2_persist_hidden_keys"):
+            self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_soft_delete_project_info_custom_column(self, column_key: str) -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+
+        if self._costflow_db is None or not self._v2_project_info_custom_columns_allowed():
+            return
+        CustomColumnService(self._costflow_db).soft_delete_column(
+            VIEW_PROJECT_INFO,
+            str(column_key or ""),
+            user_id="local",
+        )
+        self._v2_hidden_keys.discard(str(column_key or ""))
+        self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_restore_project_info_custom_column(self, column_key: str) -> None:
+        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+
+        if self._costflow_db is None or not self._v2_project_info_custom_columns_allowed():
+            return
+        column_key = str(column_key or "")
+        row = next(
+            (
+                item
+                for item in self._v2_project_info_custom_column_records(include_deleted=True)
+                if str(item.get("column_key") or "") == column_key
+            ),
+            None,
+        )
+        if row is None:
+            raise ValueError(f"未知自定义列：{column_key}")
+        CustomColumnService(self._costflow_db).add_column(
+            VIEW_PROJECT_INFO,
+            column_key,
+            str(row.get("label") or column_key),
+            value_type=str(row.get("value_type") or "text"),
+            order_index=int(row.get("order_index") or 1000),
+            created_by="local",
+        )
+        self._v2_hidden_keys.discard(column_key)
+        self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_open_project_info_custom_column_dialog(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "插入列", "数据库未初始化。")
+            return
+        label, ok = QInputDialog.getText(self, "插入项目信息自定义列", "列名称：")
+        if not ok:
+            return
+        try:
+            self._v2_add_project_info_custom_column(label)
+        except Exception as e:
+            QMessageBox.warning(self, "插入列", f"新增自定义列失败：\n{e}")
+
+    def _v2_open_project_info_columns_manager(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "项目信息列管理", "数据库未初始化。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("管理项目信息自定义列 / 列显示")
+        dlg.resize(640, 460)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            "勾选表示显示自定义列；取消勾选表示隐藏。固定列请使用“列显示/隐藏”，固定列不能删除。"
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        items = QListWidget(dlg)
+        hidden = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        for row in self._v2_project_info_custom_column_records(include_deleted=True):
+            column_key = str(row.get("column_key") or "")
+            if not column_key:
+                continue
+            deleted = bool(row.get("is_deleted"))
+            label = str(row.get("label") or column_key)
+            text = f"{label} ({column_key})" + (" - 已删除，可恢复" if deleted else "")
+            item = QListWidgetItem(text, items)
+            item.setData(Qt.ItemDataRole.UserRole, column_key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+            )
+            if deleted:
+                item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在项目信息表。")
+        layout.addWidget(items, 1)
+
+        buttons = QHBoxLayout()
+        btn_apply_visibility = QPushButton("应用显示/隐藏", dlg)
+        btn_delete = QPushButton("删除所选列", dlg)
+        btn_restore = QPushButton("恢复所选列", dlg)
+        btn_close = QPushButton("关闭", dlg)
+        buttons.addWidget(btn_apply_visibility)
+        buttons.addWidget(btn_delete)
+        buttons.addWidget(btn_restore)
+        buttons.addStretch()
+        buttons.addWidget(btn_close)
+        layout.addLayout(buttons)
+
+        def selected_column_key() -> str:
+            selected = items.selectedItems()
+            return str(selected[0].data(Qt.ItemDataRole.UserRole)) if selected else ""
+
+        def apply_visibility() -> None:
+            hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+            for i in range(items.count()):
+                item = items.item(i)
+                column_key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+                if not column_key:
+                    continue
+                if item.checkState() == Qt.CheckState.Checked:
+                    hidden_keys.discard(column_key)
+                else:
+                    hidden_keys.add(column_key)
+            self._v2_hidden_keys = hidden_keys
+            self._v2_persist_hidden_keys()
+            self._v2_refresh_grid()
+
+        def delete_selected() -> None:
+            column_key = selected_column_key()
+            if not column_key:
+                QMessageBox.information(dlg, "删除自定义列", "请先选择一个自定义列。")
+                return
+            try:
+                self._v2_soft_delete_project_info_custom_column(column_key)
+                dlg.accept()
+            except Exception as e:
+                QMessageBox.warning(dlg, "删除自定义列", f"删除失败：\n{e}")
+
+        def restore_selected() -> None:
+            column_key = selected_column_key()
+            if not column_key:
+                QMessageBox.information(dlg, "恢复自定义列", "请先选择一个自定义列。")
+                return
+            try:
+                self._v2_restore_project_info_custom_column(column_key)
+                dlg.accept()
+            except Exception as e:
+                QMessageBox.warning(dlg, "恢复自定义列", f"恢复失败：\n{e}")
+
+        btn_apply_visibility.clicked.connect(apply_visibility)
+        btn_delete.clicked.connect(delete_selected)
+        btn_restore.clicked.connect(restore_selected)
+        btn_close.clicked.connect(dlg.accept)
+        dlg.exec()
+
+    def _v2_rebuild_project_info_menu(self) -> None:
+        btn = getattr(self, "_v2_project_info_btn", None)
+        if btn is None:
+            return
+        menu = QMenu(btn)
+        menu.addAction("插入项目信息自定义列…", self._v2_open_project_info_custom_column_dialog)
+        menu.addAction("管理项目信息自定义列/列显示…", self._v2_open_project_info_columns_manager)
+        btn.setMenu(menu)
 
     def _v2_save_summary_project_filter(self) -> None:
         try:
@@ -267,19 +817,19 @@ class AnalysisMixin:
         btn = getattr(self, "_v2_summary_project_btn", None)
         if btn is None:
             return
-        selected = self._v2_load_summary_project_filter()
         menu = QMenu(btn)
-        menu.addAction("全选默认项目", lambda: self._v2_set_all_summary_projects(True))
-        menu.addAction("清空项目筛选", lambda: self._v2_set_all_summary_projects(False))
+        state = self._v2_load_summary_display_filter()
+        active_count = sum(len(values) for values in state.values()) + len(self._v2_load_summary_project_filter())
+        menu.addAction("打开筛选汇总展示项目…", self._v2_open_summary_display_filter_dialog)
+        menu.addAction("清除筛选，展示所有项目", self._v2_clear_summary_display_filter)
         menu.addSeparator()
-        for value in self._v2_default_summary_projects():
-            act = QAction(value, menu)
-            act.setCheckable(True)
-            act.setChecked(value in selected)
-            act.triggered.connect(
-                lambda checked, v=value: self._v2_toggle_summary_project(v, checked)
-            )
-            menu.addAction(act)
+        menu.addAction("插入成本汇总自定义列…", self._v2_open_cost_summary_custom_column_dialog)
+        menu.addAction("管理成本汇总自定义列/列显示…", self._v2_open_cost_summary_columns_manager)
+        menu.addAction("按成本经办人展示…", self._v2_open_scoped_cost_owner_picker)
+        menu.addAction("按项目类型展示…", self._v2_open_scoped_project_type_picker)
+        if active_count:
+            menu.addSeparator()
+            menu.addAction(f"当前已选条件：{active_count} 项").setEnabled(False)
         btn.setMenu(menu)
 
     def _v2_set_all_summary_projects(self, checked: bool) -> None:
@@ -343,7 +893,7 @@ class AnalysisMixin:
         else:
             selected = self._v2_load_summary_project_filter()
         if not selected:
-            return []
+            return list(rows)
         selected_keys = set()
         for item in selected:
             selected_keys.update(self._v2_project_filter_key(item))
@@ -351,6 +901,7 @@ class AnalysisMixin:
         for row in rows:
             values = [
                 row.cells.get("summary_project_name", ""),
+                row.cells.get("summary_source_project_tokens", ""),
                 row.cells.get("summary_mapped_projects", ""),
             ]
             values.extend(row.raw_cells.get("filter_names") or [])
@@ -360,6 +911,127 @@ class AnalysisMixin:
             if row_keys & selected_keys:
                 out.append(row)
         return out
+
+    def _v2_build_summary_display_filter_dialog(self) -> QDialog:
+        if self._costflow_db is None:
+            raise RuntimeError("数据库未初始化。")
+        state = self._v2_load_summary_display_filter()
+        rows = self._costflow_db.fetchall(
+            """
+            SELECT m.project_id, m.project_name, p.cost_owner, p.project_type
+            FROM cloud_project_master m
+            LEFT JOIN cloud_project_profile p
+              ON p.org_id=m.org_id AND p.project_id=m.project_id AND p.is_deleted=0
+            WHERE m.org_id='local' AND m.is_deleted=0
+            ORDER BY COALESCE(p.cost_owner, ''), COALESCE(p.project_type, ''), m.project_id
+            """
+        )
+        owners = sorted(
+            {str(row["cost_owner"] or "") for row in rows if str(row["cost_owner"] or "").strip()}
+        )
+        types = sorted(
+            {str(row["project_type"] or "") for row in rows if str(row["project_type"] or "").strip()}
+        )
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("筛选汇总展示项目")
+        dlg.setObjectName("summary_display_filter_dialog")
+        dlg.resize(760, 620)
+        layout = QVBoxLayout(dlg)
+        hint = QLabel(
+            "该筛选只控制当前成本汇总表展示哪些项目；不影响项目数据源筛选，也不打开独立窗口。"
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        def make_list(
+            title: str,
+            values: list[str],
+            checked: set[str],
+            object_name: str,
+        ) -> QListWidget:
+            layout.addWidget(QLabel(title))
+            widget = QListWidget(dlg)
+            widget.setObjectName(object_name)
+            for value in values:
+                item = QListWidgetItem(value, widget)
+                item.setData(Qt.ItemDataRole.UserRole, value)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Checked if value in checked else Qt.CheckState.Unchecked
+                )
+            layout.addWidget(widget, 1)
+            return widget
+
+        owner_list = make_list(
+            "成本经办人",
+            owners,
+            state.get("cost_owners") or set(),
+            "summary_display_owner_list",
+        )
+        type_list = make_list(
+            "项目类型",
+            types,
+            state.get("project_types") or set(),
+            "summary_display_type_list",
+        )
+        project_values = [f"{row['project_id']} | {row['project_name'] or ''}" for row in rows]
+        project_list = make_list(
+            "点选多选项目",
+            project_values,
+            set(),
+            "summary_display_project_list",
+        )
+        checked_project_ids = state.get("project_ids") or set()
+        for idx in range(project_list.count()):
+            item = project_list.item(idx)
+            project_id = str(item.text().split("|", 1)[0]).strip()
+            item.setData(Qt.ItemDataRole.UserRole, project_id)
+            item.setCheckState(
+                Qt.CheckState.Checked if project_id in checked_project_ids else Qt.CheckState.Unchecked
+            )
+
+        buttons = QHBoxLayout()
+        btn_clear = QPushButton("清除筛选", dlg)
+        btn_clear.setObjectName("summary_display_clear_btn")
+        btn_cancel = QPushButton("取消", dlg)
+        btn_cancel.setObjectName("summary_display_cancel_btn")
+        btn_save = QPushButton("保存为个人视图并应用", dlg)
+        btn_save.setObjectName("summary_display_save_btn")
+        btn_save.setStyleSheet("font-weight:bold;")
+        buttons.addWidget(btn_clear)
+        buttons.addStretch()
+        buttons.addWidget(btn_cancel)
+        buttons.addWidget(btn_save)
+        layout.addLayout(buttons)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_clear.clicked.connect(lambda: (self._v2_clear_summary_display_filter(), dlg.accept()))
+
+        def checked_values(widget: QListWidget) -> set[str]:
+            return {
+                str(widget.item(i).data(Qt.ItemDataRole.UserRole))
+                for i in range(widget.count())
+                if widget.item(i).checkState() == Qt.CheckState.Checked
+            }
+
+        def apply() -> None:
+            self._v2_apply_summary_display_filter(
+                cost_owners=checked_values(owner_list),
+                project_types=checked_values(type_list),
+                project_ids=checked_values(project_list),
+            )
+            dlg.accept()
+
+        btn_save.clicked.connect(apply)
+        return dlg
+
+    def _v2_open_summary_display_filter_dialog(self) -> None:
+        try:
+            dlg = self._v2_build_summary_display_filter_dialog()
+        except RuntimeError as e:
+            QMessageBox.warning(self, "筛选汇总展示项目", str(e))
+            return
+        dlg.exec()
 
     def _v2_on_toolbar_action(self, action_id: str, payload: dict):
         """Single fan-out for every TopToolbar emit. Keeps the main window
@@ -437,6 +1109,9 @@ class AnalysisMixin:
             self._v2_summary_drilldown_active = False
             self._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
             return
+        if action_id == "view.project_info" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+            return
         if action_id == "view.cost_code" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.COST_CODE)
             return
@@ -454,6 +1129,21 @@ class AnalysisMixin:
             return
         if action_id == "view.fee_category" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FEE_CATEGORY)
+            return
+        if action_id == "reports.browser":
+            self._v2_open_report_browser()
+            return
+        if action_id == "modules.contract_ledger":
+            self._v2_open_contract_ledger_browser()
+            return
+        if action_id == "modules.labor_analysis":
+            self._v2_open_labor_analysis()
+            return
+        if action_id == "modules.worker_maintenance":
+            self._v2_open_worker_maintenance()
+            return
+        if action_id == "modules.supplier_maintenance":
+            self._v2_open_supplier_maintenance()
             return
 
         # --- 撤销 / 重做 ---
@@ -516,6 +1206,447 @@ class AnalysisMixin:
             return
 
         print(f"unknown toolbar action: {action_id} payload={payload}")
+
+    def _v2_upsert_contract_ledger_row(self, values: dict) -> str:
+        from costflow.services.special_modules import ContractLedgerRow, ContractLedgerService
+
+        row = ContractLedgerRow(
+            contract_no=str(values.get("contract_no") or "").strip(),
+            contract_name=str(values.get("contract_name") or "").strip(),
+            vendor=str(values.get("vendor") or "").strip(),
+            contract_amount=float(values.get("contract_amount") or 0.0),
+            contract_split_scope_cost_code=str(values.get("scope_cost_code") or "").strip(),
+            contract_split_amount=float(values.get("split_amount") or 0.0),
+            payment_terms=str(values.get("payment_terms") or "").strip(),
+            signed_date=str(values.get("signed_date") or "").strip(),
+            remark=str(values.get("remark") or "").strip(),
+            contract_plan_no=str(values.get("contract_plan_no") or "").strip(),
+            contract_plan_name=str(values.get("contract_plan_name") or "").strip(),
+            project_id=str(values.get("project_id") or "").strip(),
+            contract_status=str(values.get("contract_status") or "draft").strip(),
+            contract_kind=str(values.get("contract_kind") or "").strip(),
+        )
+        if not row.contract_no or not row.contract_name:
+            raise ValueError("合同编号和合同名称不能为空")
+        return ContractLedgerService(self._costflow_db).upsert_contract(row, updated_by="local")
+
+    def _v2_parse_labor_entries_for_ui(self) -> list:
+        from costflow.services.special_modules import LaborRecognitionService
+
+        service = LaborRecognitionService()
+        entries = []
+        for rec in list(getattr(self, "_costflow_records", []) or []):
+            try:
+                entries.extend(
+                    service.parse_flow(
+                        payee=rec.get("payee"),
+                        desc_reason=rec.get("desc_reason"),
+                        desc_details=rec.get("desc_details"),
+                        amount=float(str(rec.get("amount") or 0).replace(",", "") or 0),
+                        request_no=rec.get("request_no"),
+                        flow_cost_code=rec.get("sw_cost_code") or rec.get("desc_cost_code"),
+                    )
+                )
+            except Exception as e:
+                print(f"labor parse warning: {e}")
+        return entries
+
+    def _v2_confirm_labor_entries_for_ui(self, entries=None) -> int:
+        if self._costflow_db is None:
+            return 0
+        import json
+        import time
+        import uuid
+
+        from costflow.db import AuditLogDAO, SyncQueueDAO
+
+        entries = list(entries if entries is not None else self._v2_parse_labor_entries_for_ui())
+        now = str(time.time())
+        count = 0
+        with self._costflow_db.transaction() as conn:
+            for entry in entries:
+                row_id = str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"local:{entry.source_request_no}:{entry.worker_name}:{entry.project_token}:{entry.raw_text}",
+                    )
+                )
+                total_hours = entry.hours
+                if total_hours is None and entry.days is not None:
+                    total_hours = float(entry.days) * 8.0
+                conn.execute(
+                    """
+                    INSERT INTO cloud_labor_entries(
+                        id, org_id, project_id, worker_name, labor_trade,
+                        labor_total_hours, labor_total_cost, labor_state,
+                        labor_confidence, source_request_no, created_at, updated_at, raw_json
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        project_id=excluded.project_id,
+                        worker_name=excluded.worker_name,
+                        labor_trade=excluded.labor_trade,
+                        labor_total_hours=excluded.labor_total_hours,
+                        labor_total_cost=excluded.labor_total_cost,
+                        labor_state=excluded.labor_state,
+                        labor_confidence=excluded.labor_confidence,
+                        source_request_no=excluded.source_request_no,
+                        updated_at=excluded.updated_at,
+                        raw_json=excluded.raw_json,
+                        revision=cloud_labor_entries.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL
+                    """,
+                    (
+                        row_id,
+                        "local",
+                        entry.project_id,
+                        entry.worker_name,
+                        entry.trade,
+                        total_hours,
+                        entry.total_cost,
+                        "confirmed",
+                        entry.confidence,
+                        entry.source_request_no,
+                        now,
+                        now,
+                        json.dumps(entry.__dict__, ensure_ascii=False, sort_keys=True),
+                    ),
+                )
+                count += 1
+        AuditLogDAO(self._costflow_db).append(
+            entity_type="labor_entries",
+            entity_key="bulk_confirm",
+            action="confirm",
+            source_window="labor_analysis",
+            created_by="local",
+            payload={"count": count},
+        )
+        SyncQueueDAO(self._costflow_db).enqueue(
+            entity_type="labor_entries",
+            entity_key="bulk_confirm",
+            action="upsert",
+            payload={"org_id": "local", "count": count},
+        )
+        return count
+
+    def _v2_map_supplier_for_ui(self, raw_payee_name: str, vendor_id: str, vendor_name: str):
+        from costflow.services.special_modules import SupplierMappingService
+
+        if not raw_payee_name.strip() or not vendor_id.strip() or not vendor_name.strip():
+            raise ValueError("Raw Payee、Vendor ID 和 Vendor Name 均不能为空")
+        return SupplierMappingService(self._costflow_db).map_payee(
+            raw_payee_name=raw_payee_name.strip(),
+            vendor_id=vendor_id.strip(),
+            vendor_name=vendor_name.strip(),
+            updated_by="local",
+        )
+
+    def _v2_import_contract_ledger_file(self, path: str) -> tuple[str, ...]:
+        import pandas as pd
+
+        from costflow.services.special_modules import ContractLedgerService
+
+        data = pd.read_csv(path) if path.lower().endswith(".csv") else pd.read_excel(path)
+        service = ContractLedgerService(self._costflow_db)
+        preview = service.preview_rows(data)
+        if not preview.can_import:
+            raise ValueError("\n".join(preview.errors))
+        return service.commit_preview(preview, imported_by="local")
+
+    def _v2_open_contract_ledger_browser(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "合同台账", "数据库未初始化。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("合同台账")
+        dlg.resize(1180, 620)
+        layout = QVBoxLayout(dlg)
+
+        form = QFormLayout()
+        fields = {
+            "contract_no": QLineEdit(dlg),
+            "contract_name": QLineEdit(dlg),
+            "vendor": QLineEdit(dlg),
+            "contract_amount": QLineEdit(dlg),
+            "scope_cost_code": QLineEdit(dlg),
+            "split_amount": QLineEdit(dlg),
+            "project_id": QLineEdit(dlg),
+            "contract_status": QLineEdit(dlg),
+        }
+        labels = {
+            "contract_no": "合同编号",
+            "contract_name": "合同名称",
+            "vendor": "供应商",
+            "contract_amount": "合同金额",
+            "scope_cost_code": "拆分 Scope Cost Code",
+            "split_amount": "拆分金额",
+            "project_id": "Project ID",
+            "contract_status": "合同状态",
+        }
+        for key, widget in fields.items():
+            form.addRow(labels[key], widget)
+        layout.addLayout(form)
+        btn_import = QPushButton("导入合同台账 Excel/CSV…", dlg)
+        layout.addWidget(btn_import)
+        btn_add = QPushButton("保存/更新合同", dlg)
+        layout.addWidget(btn_add)
+
+        table = QTableWidget(dlg)
+        headers = ["合同编号", "合同名称", "供应商", "合同金额", "Scope Cost Code", "拆分金额", "Project ID", "状态"]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        layout.addWidget(table, 1)
+
+        def load_rows() -> None:
+            rows = self._costflow_db.fetchall(
+                """
+                SELECT c.contract_no, c.contract_name, c.vendor_name, c.contract_amount,
+                       l.scope_cost_code, l.split_amount, c.project_id, c.contract_status
+                FROM cloud_contract_ledger c
+                LEFT JOIN cloud_contract_ledger_lines l ON l.contract_id = c.id
+                WHERE c.org_id='local' AND c.is_deleted=0
+                ORDER BY c.updated_at DESC
+                """
+            )
+            table.setRowCount(len(rows))
+            for r_idx, row in enumerate(rows):
+                values = [row[key] for key in row.keys()]
+                for c_idx, value in enumerate(values):
+                    table.setItem(r_idx, c_idx, QTableWidgetItem(str(value or "")))
+            table.resizeColumnsToContents()
+
+        def save_row() -> None:
+            try:
+                self._v2_upsert_contract_ledger_row({k: w.text() for k, w in fields.items()})
+                load_rows()
+            except Exception as e:
+                QMessageBox.warning(self, "合同台账", f"保存失败：\n{e}")
+
+        def import_rows() -> None:
+            path, _ = QFileDialog.getOpenFileName(
+                dlg,
+                "导入合同台账",
+                "",
+                "Contract files (*.xlsx *.xls *.csv);;All files (*.*)",
+            )
+            if not path:
+                return
+            try:
+                ids = self._v2_import_contract_ledger_file(path)
+                QMessageBox.information(self, "合同台账导入", f"已导入/更新 {len(ids)} 条合同。")
+                load_rows()
+            except Exception as e:
+                QMessageBox.warning(self, "合同台账导入", f"导入失败：\n{e}")
+
+        btn_import.clicked.connect(import_rows)
+        btn_add.clicked.connect(save_row)
+        load_rows()
+        dlg.exec()
+
+    def _v2_open_labor_analysis(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("工时分析")
+        dlg.resize(1100, 560)
+        layout = QVBoxLayout(dlg)
+        btn_refresh = QPushButton("重新解析当前记录", dlg)
+        btn_confirm = QPushButton("确认写入工时条目", dlg)
+        layout.addWidget(btn_refresh)
+        layout.addWidget(btn_confirm)
+        table = QTableWidget(dlg)
+        headers = ["Worker", "Trade", "Project Token", "Date Range", "Days", "Hours", "Day Rate", "Hour Rate", "Total", "Request No", "State", "Confidence"]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        layout.addWidget(table, 1)
+
+        def load_rows() -> None:
+            entries = self._v2_parse_labor_entries_for_ui()
+            table.setRowCount(len(entries))
+            for r_idx, entry in enumerate(entries):
+                values = [
+                    entry.worker_name,
+                    entry.trade,
+                    entry.project_token,
+                    entry.date_range,
+                    entry.days,
+                    entry.hours,
+                    entry.day_rate,
+                    entry.hour_rate,
+                    entry.total_cost,
+                    entry.source_request_no,
+                    entry.state,
+                    entry.confidence,
+                ]
+                for c_idx, value in enumerate(values):
+                    table.setItem(r_idx, c_idx, QTableWidgetItem("" if value is None else str(value)))
+            table.resizeColumnsToContents()
+
+        btn_refresh.clicked.connect(load_rows)
+        btn_confirm.clicked.connect(
+            lambda: QMessageBox.information(
+                dlg,
+                "工时确认",
+                f"已写入 {self._v2_confirm_labor_entries_for_ui()} 条工时记录。",
+            )
+        )
+        load_rows()
+        dlg.exec()
+
+    def _v2_open_worker_maintenance(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "工人维护", "数据库未初始化。")
+            return
+        from costflow.services.special_modules import WorkerMasterRow, WorkerMasterService
+
+        service = WorkerMasterService(self._costflow_db)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("工人维护")
+        dlg.resize(920, 560)
+        layout = QVBoxLayout(dlg)
+        form = QFormLayout()
+        fields = {
+            "worker_name": QLineEdit(dlg),
+            "trade": QLineEdit(dlg),
+            "day_rate": QLineEdit(dlg),
+            "hour_rate": QLineEdit(dlg),
+            "scope_cost_code": QLineEdit(dlg),
+        }
+        labels = {
+            "worker_name": "工人姓名",
+            "trade": "工种",
+            "day_rate": "日薪",
+            "hour_rate": "时薪",
+            "scope_cost_code": "Scope Cost Code",
+        }
+        for key, widget in fields.items():
+            form.addRow(labels[key], widget)
+        layout.addLayout(form)
+        btn_save = QPushButton("保存工人规则", dlg)
+        layout.addWidget(btn_save)
+        table = QTableWidget(dlg)
+        headers = ["工人姓名", "工种", "日薪", "时薪", "Scope Cost Code"]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        layout.addWidget(table, 1)
+
+        def load_rows() -> None:
+            rows = service.list_workers()
+            table.setRowCount(len(rows))
+            for r_idx, row in enumerate(rows):
+                values = [row.worker_name, row.trade, row.day_rate, row.hour_rate, row.scope_cost_code]
+                for c_idx, value in enumerate(values):
+                    table.setItem(r_idx, c_idx, QTableWidgetItem("" if value is None else str(value)))
+            table.resizeColumnsToContents()
+
+        def save_row() -> None:
+            try:
+                service.upsert_worker(
+                    WorkerMasterRow(
+                        worker_name=fields["worker_name"].text().strip(),
+                        trade=fields["trade"].text().strip(),
+                        day_rate=float(fields["day_rate"].text() or 0) or None,
+                        hour_rate=float(fields["hour_rate"].text() or 0) or None,
+                        scope_cost_code=fields["scope_cost_code"].text().strip(),
+                    ),
+                    updated_by="local",
+                )
+                load_rows()
+            except Exception as e:
+                QMessageBox.warning(self, "工人维护", f"保存失败：\n{e}")
+
+        btn_save.clicked.connect(save_row)
+        load_rows()
+        dlg.exec()
+
+    def _v2_open_supplier_maintenance(self) -> None:
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "供应商维护", "数据库未初始化。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("供应商维护")
+        dlg.resize(980, 560)
+        layout = QVBoxLayout(dlg)
+        form = QFormLayout()
+        raw_payee = QLineEdit(dlg)
+        vendor_id = QLineEdit(dlg)
+        vendor_name = QLineEdit(dlg)
+        form.addRow("Raw Payee", raw_payee)
+        form.addRow("Vendor ID", vendor_id)
+        form.addRow("Vendor Name", vendor_name)
+        layout.addLayout(form)
+        btn_save = QPushButton("保存供应商映射", dlg)
+        layout.addWidget(btn_save)
+        table = QTableWidget(dlg)
+        headers = ["Raw Payee", "Vendor ID", "Vendor Name", "状态", "方法", "置信度"]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        layout.addWidget(table, 1)
+
+        def load_rows() -> None:
+            rows = self._costflow_db.fetchall(
+                """
+                SELECT raw_vendor_name, vendor_id, vendor_name, mapping_state,
+                       mapping_method, confidence
+                FROM cloud_vendor_mapping
+                WHERE org_id='local' AND is_deleted=0
+                ORDER BY updated_at DESC
+                """
+            )
+            table.setRowCount(len(rows))
+            for r_idx, row in enumerate(rows):
+                values = [row[key] for key in row.keys()]
+                for c_idx, value in enumerate(values):
+                    table.setItem(r_idx, c_idx, QTableWidgetItem(str(value or "")))
+            table.resizeColumnsToContents()
+
+        def save_mapping() -> None:
+            try:
+                self._v2_map_supplier_for_ui(raw_payee.text(), vendor_id.text(), vendor_name.text())
+                load_rows()
+            except Exception as e:
+                QMessageBox.warning(self, "供应商维护", f"保存失败：\n{e}")
+
+        btn_save.clicked.connect(save_mapping)
+        load_rows()
+        dlg.exec()
+
+    def _v2_generate_global_report(self, report_type: str):
+        return self._v2_generate_scoped_report(report_type)
+
+    def _v2_generate_scoped_report(self, report_type: str, scope_type: str = "global", scope_key: str = ""):
+        from costflow.services.reports import ReportScope, ReportService
+
+        now = datetime.now()
+        if report_type == "weekly":
+            year, week, _ = now.isocalendar()
+            period_key = f"{year}-W{week:02d}"
+        else:
+            period_key = now.strftime("%Y-%m")
+        scope = ReportScope(scope_type, scope_key)
+        return ReportService(self._costflow_db).generate_report(
+            report_type=report_type,
+            period_key=period_key,
+            scope=scope,
+            generated_by="local",
+        )
+
+    def _v2_open_report_browser(self, scope_type: str = "", scope_key: str = ""):
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "报表浏览", "数据库未初始化，无法打开报表。")
+            return None
+        scope_type = scope_type or "global"
+        scope_key = scope_key or ""
+        from costflow.services.reports import ReportScope, ReportService
+        from costflow.views.report_browser import ReportBrowserDialog
+
+        dlg = ReportBrowserDialog(
+            ReportService(self._costflow_db),
+            scope=ReportScope(scope_type, scope_key),
+            generated_by="local",
+            parent=self,
+        )
+        self._v2_last_report_browser = dlg
+        dlg.exec()
+        return dlg
 
     def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
         try:

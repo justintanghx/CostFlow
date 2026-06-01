@@ -382,7 +382,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             fill_geturl=True,
             allow_first_source_sheet=True,
             require_data_rows=False,
-            select_download_range=True,
+            select_download_range=False,
         )
 
     def export_lark_data_with_browser(self, playwright, headless):

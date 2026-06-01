@@ -22,9 +22,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Iterable, List, Optional, Sequence, Set, Tuple
 
+from costflow.field_catalog import standard_field_key_for_grid_key
+
 
 class ViewMode(str, Enum):
     COST_SUMMARY = "cost_summary"  # 跨项目成本汇总视角
+    PROJECT_INFO = "project_info"  # 项目信息表
     COST_CODE = "cost_code"   # 动态成本科目视角
     CONTRACT = "contract"     # 动态成本合约视角
     FLOW = "flow"             # 流程视角 (Phase 2.1) — flat single-group columns
@@ -54,6 +57,10 @@ G_SUMMARY_PROJECT = "summary_project_band"
 G_SUMMARY_COST = "summary_cost_band"
 G_SUMMARY_PAYMENT = "summary_payment_band"
 G_SUMMARY_STATUS = "summary_status_band"
+G_PROJECT_INFO_BASE = "project_info_base_band"
+G_PROJECT_INFO_MAIN = "project_info_main_band"
+G_PROJECT_INFO_ADU = "project_info_adu_band"
+G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -84,9 +91,14 @@ class GridColumn:
     is_amount: bool = False
     is_percent: bool = False
     description: str = ""
+    field_key: Optional[str] = None
 
     def visible_in(self, mode: ViewMode) -> bool:
         return mode in self.visible_modes
+
+    def __post_init__(self) -> None:
+        if self.field_key is None:
+            self.field_key = standard_field_key_for_grid_key(self.key)
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +165,18 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_SUMMARY_STATUS, "映射/超支",
               visible_modes={ViewMode.COST_SUMMARY},
               bg="#FBEEE2", fg="#8A4A1A"),
+    GridGroup(G_PROJECT_INFO_BASE, "项目基础信息",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#E8ECEF", fg="#263238"),
+    GridGroup(G_PROJECT_INFO_MAIN, "主屋面积录入",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#E3EFE0", fg="#2E5331"),
+    GridGroup(G_PROJECT_INFO_ADU, "ADU 面积录入",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#E2F2EF", fg="#0F4C46"),
+    GridGroup(G_PROJECT_INFO_FORMULA, "面积公式",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#FFF4E0", fg="#7C5E2C"),
 ]
 
 
@@ -358,36 +382,106 @@ COLUMNS: List[GridColumn] = [
     GridColumn("fee_notes", "口径说明", G_FEE_DYNAMIC, editable=False, width=260,
                visible_modes={ViewMode.FEE_CATEGORY}),
 
+    # ----- 项目信息表 -----
+    GridColumn("project_info_project_id", "项目编号", G_PROJECT_INFO_BASE, editable=False, width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_id"),
+    GridColumn("project_info_project_name", "项目名称", G_PROJECT_INFO_BASE, editable=False, width=220,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_name"),
+    GridColumn("project_info_project_type", "项目类型", G_PROJECT_INFO_BASE, editable=False, width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_type"),
+    GridColumn("project_info_cost_owner", "成本负责人", G_PROJECT_INFO_BASE, editable=False, width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="cost_owner"),
+    GridColumn("project_info_latest_progress", "最新进度", G_PROJECT_INFO_BASE, editable=False, width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="latest_progress"),
+    GridColumn("project_info_area_type", "面积类型", G_PROJECT_INFO_BASE, editable=False, width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, dropdown="project_area_types", field_key="project_area_type"),
+    GridColumn("project_info_house_type", "House Type", G_PROJECT_INFO_BASE, editable=False, width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="house_type"),
+    GridColumn("project_info_floor_count", "楼层数", G_PROJECT_INFO_BASE, editable=False, align="right", width=90,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="floor_count"),
+    GridColumn("project_info_main_living_area", "主屋 Living", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_living_area"),
+    GridColumn("project_info_main_floor_1_area", "主屋 1F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_floor_1_area"),
+    GridColumn("project_info_main_floor_2_area", "主屋 2F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_floor_2_area"),
+    GridColumn("project_info_main_garage_area", "主屋 Garage", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_garage_area"),
+    GridColumn("project_info_main_porch_area", "主屋 Porch", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_porch_area"),
+    GridColumn("project_info_main_balcony_deck_area", "主屋 Balcony/Deck", G_PROJECT_INFO_MAIN, editable=False, align="right", width=150,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_balcony_deck_area"),
+    GridColumn("project_info_main_exterior_wall_area", "主屋外墙", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_exterior_wall_area"),
+    GridColumn("project_info_main_roof_area", "主屋屋顶", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_roof_area"),
+    GridColumn("project_info_adu_living_area", "ADU Living", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_living_area"),
+    GridColumn("project_info_adu_garage_area", "ADU Garage", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_garage_area"),
+    GridColumn("project_info_adu_porch_area", "ADU Porch", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_porch_area"),
+    GridColumn("project_info_adu_balcony_deck_area", "ADU Balcony/Deck", G_PROJECT_INFO_ADU, editable=False, align="right", width=150,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_balcony_deck_area"),
+    GridColumn("project_info_main_building_area", "主屋建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_building_area"),
+    GridColumn("project_info_adu_building_area", "ADU 建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_building_area"),
+    GridColumn("project_info_building_area", "总建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="building_area"),
+    GridColumn("project_info_living_area", "Living Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="living_area"),
+    GridColumn("project_info_garage_area", "Garage Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="garage_area"),
+    GridColumn("project_info_porch_balcony_deck_area", "Porch/Balcony/Deck", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=160,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="porch_balcony_deck_area"),
+    GridColumn("project_info_exterior_wall_area", "Exterior Wall", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="exterior_wall_area"),
+    GridColumn("project_info_roof_area", "Roof Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="roof_area"),
+
     # ----- 跨项目成本汇总视角 -----
     GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,
                visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_project_name", "项目名称", G_SUMMARY_PROJECT, editable=False, width=220,
                visible_modes={ViewMode.COST_SUMMARY}),
+    GridColumn("summary_project_type", "项目类型", G_SUMMARY_PROJECT, editable=False, width=110,
+               visible_modes={ViewMode.COST_SUMMARY}),
+    GridColumn("summary_cost_owner", "成本负责人", G_SUMMARY_PROJECT, editable=False, width=120,
+               visible_modes={ViewMode.COST_SUMMARY}),
+    GridColumn("summary_latest_progress", "最新进度", G_SUMMARY_PROJECT, editable=False, width=120,
+               visible_modes={ViewMode.COST_SUMMARY}),
+    GridColumn("summary_area_type", "面积类型", G_SUMMARY_PROJECT, editable=False, width=110,
+               visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_area", "面积", G_SUMMARY_PROJECT, editable=False, align="right", width=100,
                visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_budget", "预算", G_SUMMARY_COST, editable=False, align="right", width=120,
+    GridColumn("summary_budget_amount", "预算金额", G_SUMMARY_COST, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
+    GridColumn("summary_budget_unit_metric", "预算单方指标", G_SUMMARY_COST, editable=False, align="right", width=130,
+               visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_dynamic_cost", "动态成本", G_SUMMARY_COST, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
+    GridColumn("summary_dynamic_unit_metric", "动态单方指标", G_SUMMARY_COST, editable=False, align="right", width=130,
+               visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_incurred_cost", "已发生成本", G_SUMMARY_COST, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_unincurred_cost", "待发生成本", G_SUMMARY_COST, editable=False, align="right", width=120,
+    GridColumn("summary_pending_cost", "待发生成本", G_SUMMARY_COST, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_area_unit_cost", "面积单方指标", G_SUMMARY_COST, editable=False, align="right", width=130,
+    GridColumn("summary_pending_cost_note", "待发生成本备注", G_SUMMARY_COST, editable=False, width=170,
                visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_paid", "累计已付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
+    GridColumn("summary_budget_overrun", "预算超支", G_SUMMARY_STATUS, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_remain", "剩余未付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
+    GridColumn("summary_paid_amount", "累计已付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_payment_ratio", "付款比例", G_SUMMARY_PAYMENT, editable=False, align="right", width=100,
+    GridColumn("summary_paid_dynamic_ratio", "付款/动态比例", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_percent=True),
-    GridColumn("summary_over_budget", "超支金额", G_SUMMARY_STATUS, editable=False, align="right", width=120,
+    GridColumn("summary_remaining_payment", "剩余未付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_over_budget_ratio", "超支比例", G_SUMMARY_STATUS, editable=False, align="right", width=100,
-               visible_modes={ViewMode.COST_SUMMARY}, is_percent=True),
+    GridColumn("summary_weekly_report", "成本周报", G_SUMMARY_STATUS, editable=False, width=110,
+               visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_mapping_status", "映射状态", G_SUMMARY_STATUS, editable=False, width=170,
                visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_mapped_projects", "映射项目", G_SUMMARY_STATUS, editable=False, width=220,
+    GridColumn("summary_source_project_tokens", "Source Project Tokens", G_SUMMARY_STATUS, editable=False, width=240,
                visible_modes={ViewMode.COST_SUMMARY}),
 ]
 

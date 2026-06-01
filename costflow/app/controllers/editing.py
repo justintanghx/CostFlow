@@ -136,6 +136,14 @@ class EditingMixin:
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
         if self._v2_silent_undo:
             return
+        if str(row_id or "").startswith("project-info-"):
+            self._v2_save_project_info_field(row_id, col_key, new)
+            self._v2_refresh_grid()
+            return
+        if str(row_id or "").startswith("summary-"):
+            self._v2_save_cost_summary_field(row_id, col_key, new)
+            self._v2_refresh_grid()
+            return
         if str(row_id or "").startswith("contractsplit-"):
             self._v2_save_contract_split_row(row_id, col_key, old, new)
             self._v2_refresh_grid()
@@ -159,6 +167,167 @@ class EditingMixin:
         cmd = CellEditCommand(self, record_id, col_key, old, new, row_id=row_id)
         # push() calls redo() once which writes the value.
         self._v2_undo_stack.push(cmd)
+
+    def _v2_save_project_info_field(self, row_id: str, col_key: str, value) -> None:
+        project_id = str(row_id or "").removeprefix("project-info-")
+        if not project_id or self._costflow_db is None:
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local",
+                ACTION_EDIT_BUSINESS,
+                scope={"project_id": project_id},
+            )
+            if not decision.allowed:
+                QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息表", f"权限检查失败：\n{e}")
+            return
+        if str(col_key).startswith("custom_"):
+            try:
+                import time
+
+                now = str(time.time())
+                self._costflow_db.execute(
+                    """
+                    INSERT INTO cloud_custom_cell_values(
+                        org_id, view_key, row_key, column_key, value, created_at, updated_at
+                    ) VALUES('local', 'project_info', ?, ?, ?, ?, ?)
+                    ON CONFLICT(org_id, view_key, row_key, column_key) DO UPDATE SET
+                        value=excluded.value,
+                        updated_at=excluded.updated_at,
+                        revision=cloud_custom_cell_values.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL
+                    """,
+                    (project_id, str(col_key), str(value or ""), now, now),
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "项目信息表", f"保存自定义列失败：\n{e}")
+            return
+        field_by_col = {
+            "project_info_project_type": "project_type",
+            "project_info_cost_owner": "cost_owner",
+            "project_info_latest_progress": "latest_progress",
+            "project_info_area_type": "area_type",
+            "project_info_house_type": "house_type",
+            "project_info_floor_count": "floor_count",
+            "project_info_main_living_area": "main_living_area",
+            "project_info_main_floor_1_area": "main_floor_1_area",
+            "project_info_main_floor_2_area": "main_floor_2_area",
+            "project_info_main_garage_area": "main_garage_area",
+            "project_info_main_porch_area": "main_porch_area",
+            "project_info_main_balcony_deck_area": "main_balcony_deck_area",
+            "project_info_main_exterior_wall_area": "main_exterior_wall_area",
+            "project_info_main_roof_area": "main_roof_area",
+            "project_info_adu_living_area": "adu_living_area",
+            "project_info_adu_garage_area": "adu_garage_area",
+            "project_info_adu_porch_area": "adu_porch_area",
+            "project_info_adu_balcony_deck_area": "adu_balcony_deck_area",
+        }
+        field_key = field_by_col.get(str(col_key or ""))
+        if not field_key:
+            return
+        try:
+            from costflow.services.project_views import ProjectProfileService
+
+            ProjectProfileService(self._costflow_db).update_field(
+                project_id,
+                field_key,
+                value,
+                user_id="local",
+                source_window="project_info",
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息表", f"保存项目字段失败：\n{e}")
+
+    def _v2_save_cost_summary_field(self, row_id: str, col_key: str, value) -> None:
+        if self._costflow_db is None:
+            return
+        row = self._v2_grid_row_by_id(row_id) if hasattr(self, "_v2_grid_row_by_id") else None
+        project_id = ""
+        default_pending = ""
+        if row is not None:
+            project_id = str(row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or "")
+            default_pending = row.raw_cells.get("default_pending_cost", "")
+        if not project_id and str(row_id or "").startswith("summary-"):
+            project_id = str(row_id)[len("summary-") :]
+        if not project_id or project_id.startswith("unconfirmed"):
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local",
+                ACTION_EDIT_BUSINESS,
+                scope={"project_id": project_id},
+            )
+            if not decision.allowed:
+                QMessageBox.warning(self, "成本汇总", f"当前用户无编辑权限：\n{decision.reason}")
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "成本汇总", f"权限检查失败：\n{e}")
+            return
+        profile_field_by_col = {
+            "summary_project_type": "project_type",
+            "summary_cost_owner": "cost_owner",
+            "summary_latest_progress": "latest_progress",
+            "summary_area_type": "area_type",
+        }
+        try:
+            if str(col_key).startswith("custom_"):
+                import time
+
+                row_key = project_id
+                if row is not None:
+                    row_key = str(row.raw_cells.get("row_key") or project_id)
+                now = str(time.time())
+                self._costflow_db.execute(
+                    """
+                    INSERT INTO cloud_custom_cell_values(
+                        org_id, view_key, row_key, column_key, value, created_at, updated_at
+                    ) VALUES('local', 'cost_summary', ?, ?, ?, ?, ?)
+                    ON CONFLICT(org_id, view_key, row_key, column_key) DO UPDATE SET
+                        value=excluded.value,
+                        updated_at=excluded.updated_at,
+                        revision=cloud_custom_cell_values.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL
+                    """,
+                    (row_key, col_key, str(value or ""), now, now),
+                )
+                return
+            from costflow.services.project_views import ProjectProfileService
+
+            service = ProjectProfileService(self._costflow_db)
+            if col_key in profile_field_by_col:
+                service.update_field(
+                    project_id,
+                    profile_field_by_col[col_key],
+                    value,
+                    user_id="local",
+                    source_window="cost_summary",
+                )
+                return
+            if col_key == "summary_pending_cost":
+                note = ""
+                if row is not None:
+                    note = str(row.raw_cells.get("summary_pending_cost_note") or "")
+                service.set_pending_cost_override(
+                    project_id,
+                    value,
+                    note=note,
+                    default_value_at_edit=default_pending,
+                    user_id="local",
+                )
+                return
+            if col_key == "summary_pending_cost_note":
+                service.set_pending_cost_note(project_id, str(value or ""), user_id="local")
+        except Exception as e:
+            QMessageBox.warning(self, "成本汇总", f"保存成本汇总字段失败：\n{e}")
 
     def _v2_write_cell(self, record_id, col_key, value, row_id=None, old_value=None):
         """Persist a single cell value and refresh the affected row.
