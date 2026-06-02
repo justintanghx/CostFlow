@@ -62,7 +62,18 @@ class UnifiedAnalysisPresenter:
         self.cost_codes = cost_codes
         self.org_id = org_id
 
+    def _cached_view(self, key: str, builder) -> AnalysisView:
+        from .cache_coordinator import CacheCoordinator, CacheKey
+
+        return CacheCoordinator(self.db).get(CacheKey("analysis", key), builder)
+
     def build_flow_view(self, *, group_by: str = FLOW_GROUP_PROJECT_ID) -> AnalysisView:
+        return self._cached_view(
+            f"flow:{group_by}",
+            lambda: self._build_flow_view_uncached(group_by=group_by),
+        )
+
+    def _build_flow_view_uncached(self, *, group_by: str = FLOW_GROUP_PROJECT_ID) -> AnalysisView:
         rows = sorted(self._detail_rows(), key=lambda row: self._flow_sort_key(row, group_by))
         grouped: dict[str, list[AnalysisRow]] = {}
         for row in rows:
@@ -87,6 +98,9 @@ class UnifiedAnalysisPresenter:
         return AnalysisView(VIEW_FLOW, tuple(group_rows), metadata={"group_by": group_by})
 
     def build_cost_code_view(self) -> AnalysisView:
+        return self._cached_view("cost_code", self._build_cost_code_view_uncached)
+
+    def _build_cost_code_view_uncached(self) -> AnalysisView:
         detail_rows = self._detail_rows()
         grouped: dict[str, list[AnalysisRow]] = {}
         unmatched: list[AnalysisRow] = []
@@ -140,6 +154,9 @@ class UnifiedAnalysisPresenter:
         return AnalysisView(VIEW_COST_CODE, tuple(rows))
 
     def build_contract_planning_view(self) -> AnalysisView:
+        return self._cached_view("contract", self._build_contract_planning_view_uncached)
+
+    def _build_contract_planning_view_uncached(self) -> AnalysisView:
         detail_rows = self._detail_rows()
         contract_rows = _contract_rows_by_split(self.db)
         grouped: dict[str, list[AnalysisRow]] = {}
@@ -222,6 +239,9 @@ class UnifiedAnalysisPresenter:
         return AnalysisView(VIEW_CONTRACT_PLANNING, tuple(out))
 
     def build_supplier_view(self) -> AnalysisView:
+        return self._cached_view("supplier", self._build_supplier_view_uncached)
+
+    def _build_supplier_view_uncached(self) -> AnalysisView:
         grouped: dict[str, list[AnalysisRow]] = {}
         for row in self._detail_rows():
             key = str(
@@ -250,6 +270,9 @@ class UnifiedAnalysisPresenter:
         return AnalysisView(VIEW_SUPPLIER, tuple(rows))
 
     def build_fee_category_view(self) -> AnalysisView:
+        return self._cached_view("fee_category", self._build_fee_category_view_uncached)
+
+    def _build_fee_category_view_uncached(self) -> AnalysisView:
         contract_row_ids = set(_contract_rows_by_split(self.db))
         grouped: dict[str, list[AnalysisRow]] = {}
         for row in self._detail_rows():
@@ -286,6 +309,9 @@ class UnifiedAnalysisPresenter:
         return AnalysisView(VIEW_FEE_CATEGORY, tuple(rows))
 
     def build_cost_metrics_view(self) -> AnalysisView:
+        return self._cached_view("metrics", self._build_cost_metrics_view_uncached)
+
+    def _build_cost_metrics_view_uncached(self) -> AnalysisView:
         summary = CostSummaryPresenter(self.db, org_id=self.org_id).build_view()
         rows = []
         for row in summary.confirmed_rows:

@@ -14,9 +14,10 @@ module stays import-light (no PyQt dependency in costflow.* core modules).
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 import pandas as pd
 
@@ -198,7 +199,8 @@ def load_total_sheet(
             if not effective.get(dst) and effective.get(src):
                 effective[dst] = effective[src]
 
-        rid = len(records)
+        excel_row = i + 1 + skip_header_rows
+        rid = stable_record_id_from_excel_row(excel_row, fallback_index=len(records))
         # Step 4: apply SQLite overrides (user > cloud > refresh).
         if overrides:
             for key in COLUMN_KEYS:
@@ -207,7 +209,7 @@ def load_total_sheet(
 
         rec = Record(
             record_id=rid,
-            excel_row=i + 1 + skip_header_rows,
+            excel_row=excel_row,
             raw=raw,
             effective=effective,
             record_key=build_record_key(raw),
@@ -221,6 +223,27 @@ def load_total_sheet(
         )
 
     return LoadResult(records=records, header_warnings=warnings, raw_path=excel_path)
+
+
+def stable_record_id_from_flow_row(row: Mapping[str, object], *, fallback_index: int) -> int:
+    """Stable in-memory id for SQLite rows (survives re-import order changes)."""
+    try:
+        source_row = int(row.get("source_row") or 0)
+    except (TypeError, ValueError):
+        source_row = 0
+    if source_row > 0:
+        return source_row
+    record_key = str(row.get("record_key") or "").strip()
+    if record_key:
+        return int(zlib.crc32(record_key.encode("utf-8")) & 0x7FFFFFFF) or 1
+    return fallback_index
+
+
+def stable_record_id_from_excel_row(excel_row: int, *, fallback_index: int) -> int:
+    """Prefer sheet row number so ids stay stable across reloads of the same file."""
+    if excel_row > 0:
+        return excel_row
+    return fallback_index
 
 
 def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transactions") -> LoadResult:
@@ -244,13 +267,13 @@ def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transac
             if not effective.get(dst) and effective.get(src):
                 effective[dst] = effective[src]
 
-        rid = len(records)
+        record_key = _clean(row.get("record_key")) or build_record_key(raw)
+        rid = stable_record_id_from_flow_row(row, fallback_index=len(records))
         if overrides:
             for key in COLUMN_KEYS:
                 if (rid, key) in overrides:
                     effective[key] = overrides[(rid, key)]
 
-        record_key = _clean(row.get("record_key")) or build_record_key(raw)
         records.append(
             Record(
                 record_id=rid,

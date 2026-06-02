@@ -97,6 +97,12 @@ def ingest_source_artifact(
     try:
         rows = transform_artifact_to_flow_rows(source_key, artifact_path)
         FlowTransactionDAO(db).replace_source(source_key, rows)
+        try:
+            from costflow.services.split_cache import invalidate_source_split_cache
+
+            invalidate_source_split_cache(db)
+        except Exception:
+            pass
         DataSourceMetaDAO(db).set(
             source_key,
             status="success",

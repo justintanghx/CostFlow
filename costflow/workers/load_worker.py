@@ -21,6 +21,7 @@ class LoadBundle:
     projects: object
     vendors: object
     warnings: list[str]
+    split_engine: object | None = None
 
 
 def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
@@ -37,20 +38,40 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
         result = load_total_sheet(path, db=db)
         lookup_path = path
     idir = inputs_dir(script_dir)
+    projects = load_projects(lookup_path, idir)
+    cost_codes = load_cost_codes(idir)
+    vendors = load_vendors(lookup_path, idir)
+    split_engine = None
+    try:
+        from costflow.split_engine import SplitEngine
+
+        split_engine = SplitEngine(projects, cost_codes)
+    except Exception as e:
+        print(f"split engine init warning: {e}")
+    if split_engine is not None:
+        try:
+            from costflow.services.split_cache import SplitCacheService
+
+            cache = SplitCacheService(db)
+            if cache.persisted_row_count() > 0:
+                cache.try_hydrate(split_engine, result.records)
+        except Exception as e:
+            print(f"split cache hydrate warning: {e}")
     return LoadBundle(
         path=result.raw_path if is_sqlite_source else path,
         records=result.records,
-        cost_codes=load_cost_codes(idir),
-        projects=load_projects(lookup_path, idir),
-        vendors=load_vendors(lookup_path, idir),
+        cost_codes=cost_codes,
+        projects=projects,
+        vendors=vendors,
         warnings=list(result.header_warnings),
+        split_engine=split_engine,
     )
 
 
 class LarkProLoadWorker(QThread):
     """v2 workbook loader QThread shell."""
 
-    loaded = pyqtSignal(str, object, object, object, object, list)
+    loaded = pyqtSignal(str, object, object, object, object, list, object)
     failed = pyqtSignal(str)
 
     def __init__(self, path, script_dir, db):
@@ -69,6 +90,7 @@ class LarkProLoadWorker(QThread):
                 bundle.projects,
                 bundle.vendors,
                 bundle.warnings,
+                bundle.split_engine,
             )
         except Exception as e:
             import traceback

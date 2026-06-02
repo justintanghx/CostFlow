@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QAbstractItemView, QDialog
 
 from costflow.text_utils import clean_text
@@ -23,7 +23,21 @@ from costflow.views.app_widgets import SearchDialog
 class FilteringMixin:
     """Project / combo / source / header filters, persistence and search."""
 
-    def _v2_apply_filters(self):
+    def _v2_apply_filters(self, *, immediate: bool = False):
+        """Debounced entry point; use ``immediate=True`` during workbook restore."""
+        if immediate or getattr(self, "_v2_in_apply", False):
+            self._v2_apply_filters_impl()
+            return
+        timer = getattr(self, "_v2_apply_filters_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(200)
+            timer.timeout.connect(self._v2_apply_filters_impl)
+            self._v2_apply_filters_timer = timer
+        timer.start()
+
+    def _v2_apply_filters_impl(self):
         """Apply v2 filter chain on top of the legacy ``filtered_records``
         and rebuild the grid (Batch A4 + B3).
 

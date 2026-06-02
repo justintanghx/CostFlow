@@ -1,0 +1,18 @@
+# Install once after cloning (requires requirements-dev.txt):
+#   pip install -r requirements-dev.txt
+#   pre-commit install
+#
+# Hooks run automatically on `git commit`. Bypass only when intentional:
+#   git commit --no-verify
+#
+# Same check runs in CI (.github/workflows/ci.yml).
+
+repos:
+  - repo: local
+    hooks:
+      - id: gen-docs-check
+        name: verify auto-generated docs (SYMBOLS.md + DEVELOPMENT §8)
+        entry: python scripts/gen_docs.py --check
+        language: system
+        pass_filenames: false
+        always_run: true

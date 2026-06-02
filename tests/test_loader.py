@@ -14,6 +14,8 @@ from costflow.loader import (
     load_flow_transactions,
     load_total_sheet,
     record_search_blob,
+    stable_record_id_from_excel_row,
+    stable_record_id_from_flow_row,
 )
 from costflow.schema import COLUMN_KEYS, COLUMNS, TOTAL_SHEET_NAME, Record
 
@@ -95,7 +97,7 @@ class LoaderHelperTest(unittest.TestCase):
 
         self.assertEqual(len(result.records), 1)
         rec = result.records[0]
-        self.assertEqual(rec.record_id, 0)
+        self.assertEqual(rec.record_id, rec.excel_row)
         self.assertEqual(rec.excel_row, 4)
         self.assertEqual(rec.payment_date, date(2026, 5, 27))
         self.assertTrue(any("已跳过 2 行" in warning for warning in result.header_warnings))
@@ -153,13 +155,13 @@ class LoaderHelperTest(unittest.TestCase):
             )
             db = Database(db_path)
             try:
-                CellStateDAO(db).upsert(0, "remark", "from override", source="user")
+                CellStateDAO(db).upsert(3, "remark", "from override", source="user")
                 result = load_total_sheet(path, db=db)
             finally:
                 db.close()
 
         self.assertEqual(len(result.records), 1)
-        self.assertEqual(result.records[0].record_id, 0)
+        self.assertEqual(result.records[0].record_id, 3)
         self.assertEqual(result.records[0].get("remark"), "from override")
 
     def test_load_total_sheet_reports_header_mismatch(self):
@@ -190,6 +192,7 @@ class LoaderHelperTest(unittest.TestCase):
                         {
                             "record_key": "ramp:1",
                             "source_key": "ramp",
+                            "source_row": 1,
                             "flow_type": "Ramp",
                             "request_no": "20260531",
                             "status": "Ramp",
@@ -200,7 +203,7 @@ class LoaderHelperTest(unittest.TestCase):
                         }
                     ],
                 )
-                CellStateDAO(db).upsert(0, "remark", "from override", source="user")
+                CellStateDAO(db).upsert(1, "remark", "from override", source="user")
 
                 result = load_flow_transactions(db)
             finally:
@@ -209,6 +212,13 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(len(result.records), 1)
         self.assertEqual(result.records[0].record_key, "ramp:1")
         self.assertEqual(result.records[0].get("remark"), "from override")
+        self.assertEqual(result.records[0].record_id, 1)
+
+    def test_stable_record_id_helpers(self):
+        self.assertEqual(stable_record_id_from_flow_row({"source_row": 42}, fallback_index=0), 42)
+        self.assertEqual(stable_record_id_from_excel_row(99, fallback_index=0), 99)
+        key_id = stable_record_id_from_flow_row({"record_key": "request_no:abc"}, fallback_index=7)
+        self.assertNotEqual(key_id, 7)
 
 
 if __name__ == "__main__":

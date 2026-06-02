@@ -222,6 +222,7 @@ class MainWindow(
         self._v2_summary_statuses = {"Approved", "Under Review", "Ramp"}
         self._v2_summary_project_filter = None
         self._v2_cost_summary_cache = None
+        self._v2_view_session_cache_obj = None
         self._v2_perf_enabled = True
         self._v2_refresh_input_cache = {}
         self._v2_contracts_by_row_cache = None
@@ -2217,21 +2218,37 @@ class MainWindow(
 
     def _v2_open_scoped_project_window(self, row_id: str):
         values = self._v2_grid_row_values_for_context(row_id)
-        project_id = str(values.get("summary_project_id") or "").strip()
+        project_id = str(
+            values.get("summary_project_id")
+            or values.get("project_info_project_id")
+            or values.get("project_id")
+            or ""
+        ).strip()
         if not project_id and str(row_id).startswith("summary-"):
-            project_id = str(row_id)[len("summary-") :]
+            project_id = str(row_id)[len("summary-") :].strip()
         if not project_id:
             QMessageBox.information(self, "独立项目窗口", "当前行没有可用 Project ID。")
             return None
         return self._v2_open_scoped_cost_summary_window("project_id", project_id)
 
-    def _v2_scoped_summary_rows(self, scope_type: str, scope_key: str):
+    def _v2_scoped_summary_rows(self, scope_type: str, scope_key: str, scope_keys=None):
         from costflow.services.scoped_views import Scope, ScopedViewService
         from costflow.views.grid import GridRow
 
         if self._costflow_db is None:
             return []
-        view = ScopedViewService(self._costflow_db).cost_summary(Scope(scope_type, scope_key))
+        keys = tuple(
+            str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip()
+        )
+        scope = Scope(scope_type, keys[0] if keys else str(scope_key or ""), keys)
+        if not scope.keys():
+            if scope_type == "project_id":
+                return self._v2_main_grid_cost_summary_rows_for_scope(
+                    scope,
+                    scope_key_fallback=str(scope_key or ""),
+                )
+            return []
+        view = ScopedViewService(self._costflow_db).cost_summary(scope)
         rows = []
         for row in view.rows:
             cells = {key: "" if value is None else str(value) for key, value in row.values.items()}
@@ -2244,15 +2261,48 @@ class MainWindow(
                     raw_cells=dict(row.values),
                 )
             )
-        if rows or scope_type != "project_id" or self._v2_dyn_grid is None:
+        if rows:
             return rows
+        return self._v2_main_grid_cost_summary_rows_for_scope(
+            scope,
+            scope_key_fallback=str(scope_key or ""),
+        )
+
+    def _v2_main_grid_cost_summary_rows_for_scope(self, scope, *, scope_key_fallback: str = ""):
+        from costflow.views.grid import GridRow
+
+        if self._v2_dyn_grid is None:
+            return []
+        field_by_type = {
+            "cost_owner": "summary_cost_owner",
+            "project_type": "summary_project_type",
+            "project_id": "summary_project_id",
+        }
+        field = field_by_type.get(scope.scope_type)
+        if field is None:
+            return []
+        allowed = set(scope.keys())
+        if not allowed and scope.scope_type == "project_id":
+            fallback = str(scope_key_fallback or "").strip()
+            if fallback:
+                allowed = {fallback}
+        rows = []
         try:
             for row in self._v2_dyn_grid.grid_model().rows():
+                if not str(row.row_id).startswith("summary-"):
+                    continue
                 values = dict(row.raw_cells or {})
                 values.update(row.cells or {})
-                value_project_id = str(values.get("summary_project_id") or "")
-                row_scope_key = str(row.row_id)[len("summary-") :] if str(row.row_id).startswith("summary-") else ""
-                if value_project_id != scope_key and row_scope_key != scope_key:
+                cell_value = str(values.get(field) or "")
+                row_key = (
+                    str(row.row_id)[len("summary-") :]
+                    if str(row.row_id).startswith("summary-")
+                    else ""
+                )
+                if scope.scope_type == "project_id":
+                    if cell_value not in allowed and row_key not in allowed:
+                        continue
+                elif cell_value not in allowed:
                     continue
                 rows.append(
                     GridRow(
@@ -2267,6 +2317,200 @@ class MainWindow(
             pass
         return rows
 
+    def _v2_record_ids_matching_scope(self, scope) -> set[int]:
+        if self._costflow_db is None:
+            return set()
+        try:
+            from costflow.services.scoped_views import ScopedViewService
+
+            project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+            if not project_ids:
+                return set()
+            placeholders = ",".join("?" for _ in project_ids)
+            rows = self._costflow_db.fetchall(
+                f"""
+                SELECT DISTINCT source_row, record_key FROM flow_transactions
+                WHERE recognized_project_id IN ({placeholders})
+                """,
+                list(sorted(project_ids)),
+            )
+            out: set[int] = set()
+            for row in rows:
+                try:
+                    source_row = int(row["source_row"] or 0)
+                except (TypeError, ValueError):
+                    source_row = 0
+                if source_row > 0:
+                    out.add(source_row)
+                    continue
+                try:
+                    record_key = int(str(row["record_key"] or ""))
+                except (TypeError, ValueError):
+                    record_key = 0
+                if record_key > 0:
+                    out.add(record_key)
+            return out
+        except Exception as e:
+            print(f"_v2_record_ids_matching_scope warning: {e}")
+            return set()
+
+    def _v2_resolve_project_id_for_token(self, token: str, project_ids: set[str]) -> str:
+        text = str(token or "").strip()
+        if not text:
+            return ""
+        if text in project_ids:
+            return text
+        resolver = self._v2_project_resolver()
+        if resolver is None:
+            return ""
+        resolution = resolver.resolve_token(text)
+        project_id = str(resolution.project_id or "").strip()
+        if not project_id or project_id not in project_ids:
+            return ""
+        if resolution.state in {"confirmed", "suggested", "manual_override"}:
+            return project_id
+        return ""
+
+    def _v2_record_ids_from_engine_for_scope(self, scope, engine) -> tuple[set[int], dict[int, str]]:
+        if scope is None or engine is None or self._costflow_db is None:
+            return set(), {}
+        try:
+            from costflow.services.scoped_views import ScopedViewService
+
+            project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+            if not project_ids:
+                return set(), {}
+            records_by_id = {
+                int(rec.record_id): rec
+                for rec in (getattr(self, "_costflow_records", None) or [])
+            }
+            record_ids: set[int] = set()
+            project_id_by_record: dict[int, str] = {}
+            for record_id, rows in engine.rows_by_record.items():
+                parent_ids = {str(row.parent_row_id) for row in rows if row.parent_row_id}
+                matched_project_id = ""
+                for split_row in rows:
+                    if str(split_row.row_id) in parent_ids:
+                        continue
+                    project_id = self._v2_resolve_project_id_for_token(
+                        split_row.project_name,
+                        project_ids,
+                    )
+                    if project_id:
+                        matched_project_id = project_id
+                        break
+                if not matched_project_id:
+                    record = records_by_id.get(int(record_id))
+                    if record is not None:
+                        for field in ("sw_project_addr", "desc_project_addr"):
+                            project_id = self._v2_resolve_project_id_for_token(
+                                record.get(field),
+                                project_ids,
+                            )
+                            if project_id:
+                                matched_project_id = project_id
+                                break
+                if matched_project_id:
+                    record_ids.add(int(record_id))
+                    project_id_by_record[int(record_id)] = matched_project_id
+            return record_ids, project_id_by_record
+        except Exception as e:
+            print(f"_v2_record_ids_from_engine_for_scope warning: {e}")
+            return set(), {}
+
+    def _v2_sync_flow_recognition_for_scope(
+        self,
+        scope,
+        record_ids: set[int],
+        project_id_by_record: dict[int, str] | None = None,
+    ) -> None:
+        if not record_ids or self._costflow_db is None or scope is None:
+            return
+        try:
+            from costflow.db import FlowTransactionDAO
+            from costflow.services.project_views import _flow_rows_by_record_id
+            from costflow.services.scoped_views import ScopedViewService
+
+            project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+            project_id_by_record = dict(project_id_by_record or {})
+            flow_by_record = _flow_rows_by_record_id(self._costflow_db)
+            index = getattr(self, "_costflow_projects", None)
+            dao = FlowTransactionDAO(self._costflow_db)
+            for record_id in sorted(record_ids):
+                flow = flow_by_record.get(int(record_id), {})
+                project_id = str(project_id_by_record.get(int(record_id)) or "").strip()
+                if not project_id:
+                    project_id = str(flow.get("recognized_project_id") or "").strip()
+                if not project_id or project_id not in project_ids:
+                    continue
+                record_key = str(flow.get("record_key") or record_id)
+                project_name = project_id
+                if index is not None:
+                    project = index.by_id.get(project_id.upper()) or index.by_id.get(project_id)
+                    if project is not None:
+                        project_name = project.name
+                dao.update_project_recognition(
+                    record_key,
+                    project_id=project_id,
+                    project_name=project_name,
+                    state="confirmed",
+                    method="scoped_open",
+                    score=1.0,
+                )
+        except Exception as e:
+            print(f"_v2_sync_flow_recognition_for_scope warning: {e}")
+
+    def _v2_prepare_scoped_workbench_data(self, scope=None) -> None:
+        """Persist in-memory split rows so scoped analysis presenters can read SQLite."""
+        records = getattr(self, "_costflow_records", None) or []
+        engine = getattr(self, "_costflow_split_engine", None)
+        if engine is None:
+            return
+
+        scope_record_ids: set[int] = set()
+        project_id_by_record: dict[int, str] = {}
+        if scope is not None:
+            scope_record_ids = self._v2_record_ids_matching_scope(scope)
+            engine_ids, project_id_by_record = self._v2_record_ids_from_engine_for_scope(
+                scope,
+                engine,
+            )
+            scope_record_ids |= engine_ids
+
+        target_ids = sorted(scope_record_ids) if scope_record_ids else None
+        if records and hasattr(self, "_v2_ensure_splits_for_records"):
+            if scope_record_ids:
+                scoped_records = [rec for rec in records if int(rec.record_id) in scope_record_ids]
+            else:
+                scoped_records = list(records)
+            missing = [
+                rec for rec in scoped_records if rec.record_id not in engine.rows_by_record
+            ]
+            if missing:
+                self._v2_ensure_splits_for_records(missing)
+
+        if scope is not None and scope_record_ids:
+            self._v2_sync_flow_recognition_for_scope(
+                scope,
+                scope_record_ids,
+                project_id_by_record,
+            )
+
+        cache = getattr(self, "_costflow_split_cache", None)
+        excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
+        try:
+            if cache is not None and excel_path:
+                persist_target = target_ids or list(engine.rows_by_record.keys())
+                if persist_target:
+                    cache.update_for_records(excel_path, engine, persist_target)
+                return
+            if self._costflow_db is not None:
+                from costflow.services.split_cache import persist_engine_splits
+
+                persist_engine_splits(self._costflow_db, engine, target_ids)
+        except Exception as e:
+            print(f"_v2_prepare_scoped_workbench_data warning: {e}")
+
     def _v2_open_scoped_cost_summary_window(self, scope_type: str, scope_key: str, scope_keys=None):
         from costflow.services.scoped_views import Scope
         from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
@@ -2279,6 +2523,7 @@ class MainWindow(
             QMessageBox.information(self, "独立作用域窗口", "请先选择至少一个作用域。")
             return None
         scope = Scope(scope_type, keys[0], keys)
+        self._v2_prepare_scoped_workbench_data(scope)
 
         def module_action(action_id: str) -> None:
             if action_id == "reports.browser":
@@ -2294,6 +2539,7 @@ class MainWindow(
             fallback_summary_rows=lambda active_scope: self._v2_scoped_summary_rows(
                 active_scope.scope_type,
                 active_scope.scope_key,
+                active_scope.keys(),
             ),
             on_cell_edited=self._v2_on_cell_edited,
             on_module_action=module_action,

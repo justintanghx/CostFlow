@@ -37,7 +37,6 @@ class GridMixin:
         if self._v2_dyn_grid is None:
             return
         refresh_start = time.perf_counter()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             from costflow.views.presenter import (
                 build_cost_summary_rows,
@@ -434,14 +433,18 @@ class GridMixin:
                 (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
             )
             t0 = time.perf_counter()
-            self._v2_dyn_grid.apply_state(
-                rows=rows,
-                footer=footer,
-                mode=self._v2_view_mode,
-                hidden_keys=self._v2_hidden_keys,
-                frozen_count=frozen_count,
-                collapsed_groups=self._v2_collapsed_groups_for_mode(),
-            )
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=footer,
+                    mode=self._v2_view_mode,
+                    hidden_keys=self._v2_hidden_keys,
+                    frozen_count=frozen_count,
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
+                )
+            finally:
+                QApplication.restoreOverrideCursor()
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
             self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
             self._v2_update_header_markers()
@@ -467,11 +470,6 @@ class GridMixin:
 
             traceback.print_exc()
             print(f"_v2_refresh_grid error: {e}")
-        finally:
-            try:
-                QApplication.restoreOverrideCursor()
-            except Exception:
-                pass
 
     def _v2_on_view_mode_changed(self, mode=None):
         """Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a

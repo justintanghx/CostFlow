@@ -47,6 +47,19 @@ log = logging.getLogger(__name__)
 
 _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 _SPLIT_ALGORITHM_VERSION = "explicit-project-amounts-v1"
+SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
+
+
+def _revision_cache_for_db(db: Database) -> Dict[str, str]:
+    cache = getattr(db, "_split_revision_cache", None)
+    if cache is None:
+        cache = {}
+        setattr(db, "_split_revision_cache", cache)
+    return cache
+
+
+def is_sqlite_source(source_path: str) -> bool:
+    return source_path == SQLITE_FLOW_SOURCE or str(source_path or "").startswith("SQLite:")
 
 
 def compute_fingerprint(excel_path: str) -> str:
@@ -66,6 +79,180 @@ def compute_fingerprint(excel_path: str) -> str:
         return f"{_SPLIT_ALGORITHM_VERSION}|{int(st.st_mtime)}|{st.st_size}|{h.hexdigest()}"
     except OSError:
         return ""
+
+
+def _table_exists(db: Database, table_name: str) -> bool:
+    row = db.fetchone(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    )
+    return row is not None
+
+
+def _aggregate_fingerprint_hash(db: Database) -> str:
+    if not _table_exists(db, "cloud_source_row_fingerprints"):
+        return "0"
+    row = db.fetchone(
+        """
+        SELECT COUNT(*) AS n,
+               COALESCE(MAX(row_hash), '') AS mx
+        FROM cloud_source_row_fingerprints
+        WHERE org_id='local' AND is_deleted=0
+        """
+    )
+    if not row or int(row["n"] or 0) == 0:
+        return "0"
+    return f"{int(row['n'])}|{row['mx']}"
+
+
+def clear_revision_cache(db: Database | None = None) -> None:
+    """Drop cached source revisions (call after ingest or split invalidation)."""
+    if db is None:
+        return
+    cache = getattr(db, "_split_revision_cache", None)
+    if cache is not None:
+        cache.clear()
+
+
+def _flow_row_is_visible(request_no: object) -> bool:
+    if request_no is None:
+        return False
+    text = str(request_no).strip().lower()
+    if text in {"", "0", "0.0", "0.00", "nan", "none", "null", "n/a", "na"}:
+        return False
+    try:
+        return float(text) != 0.0
+    except ValueError:
+        return bool(text)
+
+
+def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
+    """Map old 0-based load-order indices to ``source_row`` (matches loader.py)."""
+    if not _table_exists(db, "flow_transactions"):
+        return {}
+    out: Dict[int, int] = {}
+    seq = 0
+    for row in db.fetchall(
+        """
+        SELECT source_row, request_no FROM flow_transactions
+        ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
+        """
+    ):
+        if not _flow_row_is_visible(row["request_no"]):
+            continue
+        try:
+            source_row = int(row["source_row"] or 0)
+        except (TypeError, ValueError):
+            continue
+        if source_row > 0:
+            out[seq] = source_row
+            seq += 1
+    return out
+
+
+def flow_record_key_to_id(db: Database) -> Dict[str, int]:
+    """Map business ``record_key`` → current ``record_id`` (``source_row``)."""
+    out: Dict[str, int] = {}
+    if not _table_exists(db, "flow_transactions"):
+        return out
+    for row in db.fetchall("SELECT source_row, record_key FROM flow_transactions"):
+        rk = str(row["record_key"] or "").strip()
+        if not rk:
+            continue
+        try:
+            record_id = int(row["source_row"] or 0)
+        except (TypeError, ValueError):
+            continue
+        if record_id > 0:
+            out[rk] = record_id
+    return out
+
+
+def _master_data_revision(db: Database) -> str:
+    parts: list[str] = []
+    for table in ("cloud_project_master", "cloud_project_mapping"):
+        if not _table_exists(db, table):
+            parts.append("0")
+            continue
+        row = db.fetchone(f"SELECT COALESCE(MAX(updated_at), 0) AS mx FROM {table} WHERE org_id='local'")
+        parts.append(str(row["mx"] if row else 0))
+    return "|".join(parts)
+
+
+def compute_source_revision(db: Database, source_path: str) -> str:
+    """Content revision for virtual SQLite sources (not file-backed)."""
+    if not is_sqlite_source(source_path):
+        return ""
+    if not _table_exists(db, "flow_transactions"):
+        return ""
+    row = db.fetchone(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(imported_at), 0) AS imported_mx FROM flow_transactions"
+    )
+    flow_count = int(row["n"] or 0) if row else 0
+    imported_mx = row["imported_mx"] if row else 0
+    fp_hash = _aggregate_fingerprint_hash(db)
+    master_rev = _master_data_revision(db)
+    return (
+        f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|"
+        f"{fp_hash}|{master_rev}"
+    )
+
+
+def compute_cache_fingerprint(db: Database, source_path: str) -> str:
+    """Unified fingerprint for Excel files or SQLite flow_transactions."""
+    if is_sqlite_source(source_path):
+        cache = _revision_cache_for_db(db)
+        cached = cache.get(source_path)
+        if cached is not None:
+            return cached
+        fp = compute_source_revision(db, source_path)
+        if fp:
+            cache[source_path] = fp
+        return fp
+    return compute_fingerprint(source_path)
+
+
+def flow_record_key_map(db: Database) -> Dict[int, str]:
+    """Map stable ``record_id`` (source_row) → business ``record_key``."""
+    out: Dict[int, str] = {}
+    if not _table_exists(db, "flow_transactions"):
+        return out
+    for row in db.fetchall("SELECT source_row, record_key FROM flow_transactions"):
+        try:
+            record_id = int(row["source_row"] or 0)
+        except (TypeError, ValueError):
+            continue
+        if record_id > 0:
+            out[record_id] = str(row["record_key"] or "")
+    return out
+
+
+def invalidate_source_split_cache(db: Database, source_path: str = SQLITE_FLOW_SOURCE) -> None:
+    """Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate."""
+    clear_revision_cache(db)
+    SplitCacheMetaDAO(db).clear(source_path)
+
+
+def invalidate_split_rows_for_record_keys(
+    db: Database, record_keys: Iterable[str]
+) -> int:
+    """Remove auto-generated split rows for changed source keys."""
+    keys = [str(k).strip() for k in record_keys if str(k).strip()]
+    if not keys or not _table_exists(db, "split_rows"):
+        return 0
+    cols = {row["name"] for row in db.fetchall("PRAGMA table_info(split_rows)")}
+    if "record_key" not in cols:
+        return 0
+    placeholders = ",".join("?" for _ in keys)
+    with db.transaction() as conn:
+        cur = conn.execute(
+            f"""
+            DELETE FROM split_rows
+            WHERE is_user_modified=0 AND record_key IN ({placeholders})
+            """,
+            keys,
+        )
+        return int(cur.rowcount or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -90,22 +277,80 @@ class SplitCacheService:
 
     # ---- staleness check --------------------------------------------------
     def status(self, excel_path: str) -> CacheStatus:
-        fp = compute_fingerprint(excel_path)
+        fp = compute_cache_fingerprint(self.db, excel_path)
         if not fp:
             return CacheStatus(fresh=False, fingerprint="")
         entry = self._meta.get(excel_path)
+        persisted = self.persisted_row_count()
         if not entry:
-            return CacheStatus(fresh=False, fingerprint=fp)
+            return CacheStatus(fresh=False, fingerprint=fp, row_count=persisted)
         fresh = entry["fingerprint"] == fp
+        row_count = max(int(entry["row_count"]), persisted)
         return CacheStatus(
             fresh=fresh,
             fingerprint=fp,
-            row_count=int(entry["row_count"]),
+            row_count=row_count,
             record_count=int(entry["record_count"]),
         )
 
     def is_fresh(self, excel_path: str) -> bool:
         return self.status(excel_path).fresh
+
+    def persisted_row_count(self) -> int:
+        row = self.db.fetchone("SELECT COUNT(*) AS n FROM split_rows")
+        return int(row["n"] or 0) if row else 0
+
+    def try_hydrate(self, engine: SplitEngine, records: Sequence | None = None) -> int:
+        """Load persisted rows into ``engine``; returns row count hydrated."""
+        rows = self.load_all()
+        if not rows:
+            return 0
+        remapped = self._remap_hydrate_rows(rows, records)
+        engine.hydrate_from_db_rows(remapped)
+        return len(remapped)
+
+    def _remap_hydrate_rows(
+        self,
+        rows: List[Dict],
+        records: Sequence | None,
+    ) -> List[Dict]:
+        """Align persisted ``record_id`` values with current in-memory ids."""
+        valid_ids: set[int] = set()
+        key_to_id: Dict[str, int] = {}
+        if records:
+            for rec in records:
+                try:
+                    rid = int(getattr(rec, "record_id", 0) or 0)
+                except (TypeError, ValueError):
+                    continue
+                if rid <= 0:
+                    continue
+                valid_ids.add(rid)
+                rk = str(getattr(rec, "record_key", "") or "").strip()
+                if rk:
+                    key_to_id[rk] = rid
+        id_to_key = flow_record_key_map(self.db)
+        key_to_id.update(flow_record_key_to_id(self.db))
+        seq_map = build_legacy_seq_to_source_row(self.db)
+
+        out: List[Dict] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                old_rid = int(item.get("record_id") or 0)
+            except (TypeError, ValueError):
+                old_rid = 0
+            new_rid = old_rid
+            if old_rid not in valid_ids:
+                rk = str(item.get("record_key") or "").strip() or id_to_key.get(old_rid, "")
+                if rk and rk in key_to_id:
+                    new_rid = key_to_id[rk]
+                elif old_rid in seq_map:
+                    new_rid = seq_map[old_rid]
+            if new_rid > 0:
+                item["record_id"] = new_rid
+            out.append(item)
+        return out
 
     # ---- whole-table load -------------------------------------------------
     def load_all(self) -> List[Dict]:
@@ -129,32 +374,31 @@ class SplitCacheService:
         """
         rows_written = 0
         record_count = 0
+        key_map = flow_record_key_map(self.db)
         with self.db.transaction() as conn:
             if clear_first:
                 conn.execute("DELETE FROM split_rows WHERE is_user_modified=0")
             for record_id, rows in engine.rows_by_record.items():
                 record_count += 1
+                record_key = key_map.get(int(record_id), "")
                 for r in rows:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO split_rows(
-                            row_id, record_id, parent_row_id, level, sort_order,
-                            project_name, cost_code, split_amount, split_basis,
-                            warning_flags, is_user_modified, updated_at
-                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                        """,
-                        (
-                            r.row_id, r.record_id, r.parent_row_id, r.level,
-                            r.sort_order, r.project_name, r.cost_code,
-                            float(r.split_amount or 0.0), r.split_basis or "",
-                            self._json_flags(r.warning_flags),
-                            1 if r.is_user_modified else 0,
-                            time.time(),
-                        ),
-                    )
+                    self._insert_split_row(conn, r, record_key)
                     rows_written += 1
         self._meta.set(excel_path, fingerprint, rows_written, record_count)
+        clear_revision_cache(self.db)
         return rows_written
+
+    def finalize_incremental(
+        self,
+        excel_path: str,
+        fingerprint: str,
+        engine: SplitEngine,
+    ) -> None:
+        """Refresh meta after incremental precompute without wiping existing rows."""
+        row_count = self.persisted_row_count()
+        record_count = len(getattr(engine, "rows_by_record", {}) or {})
+        self._meta.set(excel_path, fingerprint, row_count, record_count)
+        clear_revision_cache(self.db)
 
     # ---- incremental update ----------------------------------------------
     def update_for_records(
@@ -169,39 +413,81 @@ class SplitCacheService:
         as a whole remains fresh.
         """
         rows_written = 0
+        key_map = flow_record_key_map(self.db)
         with self.db.transaction() as conn:
             for rid in changed_record_ids:
                 conn.execute(
                     "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0",
                     (rid,),
                 )
+                record_key = key_map.get(int(rid), "")
                 for r in engine.rows_by_record.get(rid, []):
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO split_rows(
-                            row_id, record_id, parent_row_id, level, sort_order,
-                            project_name, cost_code, split_amount, split_basis,
-                            warning_flags, is_user_modified, updated_at
-                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                        """,
-                        (
-                            r.row_id, r.record_id, r.parent_row_id, r.level,
-                            r.sort_order, r.project_name, r.cost_code,
-                            float(r.split_amount or 0.0), r.split_basis or "",
-                            self._json_flags(r.warning_flags),
-                            1 if r.is_user_modified else 0,
-                            time.time(),
-                        ),
-                    )
+                    self._insert_split_row(conn, r, record_key)
                     rows_written += 1
         return rows_written
 
     def invalidate(self, excel_path: str) -> None:
         """Force the next start to recompute splits (e.g. after a 自动更新)."""
+        clear_revision_cache(self.db)
         self._meta.clear(excel_path)
+
+    def _insert_split_row(self, conn, r: SplitRow, record_key: str = "") -> None:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO split_rows(
+                row_id, record_id, record_key, parent_row_id, level, sort_order,
+                project_name, cost_code, split_amount, split_basis,
+                warning_flags, is_user_modified, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                r.row_id, r.record_id, record_key or None, r.parent_row_id, r.level,
+                r.sort_order, r.project_name, r.cost_code,
+                float(r.split_amount or 0.0), r.split_basis or "",
+                self._json_flags(r.warning_flags),
+                1 if r.is_user_modified else 0,
+                time.time(),
+            ),
+        )
 
     # ---- internal --------------------------------------------------------
     @staticmethod
     def _json_flags(flags: Sequence[str]) -> str:
         import json
         return json.dumps(list(flags or []))
+
+
+def split_row_to_persist_dict(row: SplitRow) -> dict:
+    return {
+        "row_id": row.row_id,
+        "parent_row_id": row.parent_row_id,
+        "level": row.level,
+        "sort_order": row.sort_order,
+        "project_name": row.project_name,
+        "cost_code": row.cost_code,
+        "split_amount": float(row.split_amount or 0.0),
+        "split_basis": row.split_basis or "",
+        "warning_flags": list(row.warning_flags or []),
+        "is_user_modified": row.is_user_modified,
+    }
+
+
+def persist_engine_splits(
+    db: Database,
+    engine: SplitEngine,
+    record_ids: Iterable[int] | None = None,
+) -> int:
+    """Write in-memory split rows to SQLite for scoped presenters and cost summary."""
+    ids = list(dict.fromkeys(int(rid) for rid in (record_ids or engine.rows_by_record.keys())))
+    dao = SplitRowDAO(db)
+    rows_written = 0
+    for record_id in ids:
+        split_rows = engine.rows_by_record.get(record_id, [])
+        if not split_rows:
+            continue
+        dao.replace_for_record(
+            record_id,
+            [split_row_to_persist_dict(row) for row in split_rows],
+        )
+        rows_written += len(split_rows)
+    return rows_written

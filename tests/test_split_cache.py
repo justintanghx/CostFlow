@@ -3,9 +3,17 @@ import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeIndex
-from costflow.db import Database, SplitRowDAO
+from costflow.db import Database, FlowTransactionDAO, SplitRowDAO
 from costflow.project_map import ProjectIndex
-from costflow.services.split_cache import SplitCacheService, compute_fingerprint
+from costflow.schema import Record
+from costflow.services.split_cache import (
+    SQLITE_FLOW_SOURCE,
+    SplitCacheService,
+    build_legacy_seq_to_source_row,
+    compute_cache_fingerprint,
+    compute_fingerprint,
+    compute_source_revision,
+)
 from costflow.split_engine import SplitEngine, SplitRow
 
 
@@ -95,6 +103,45 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.assertEqual(restored.all_rows["1-L2-0"].warning_flags, ["check"])
         self.assertEqual(restored.all_rows["1-L2-1"].split_amount, 200.0)
 
+    def test_sqlite_source_revision_stable_and_changes_on_import(self):
+        first = compute_source_revision(self.db, SQLITE_FLOW_SOURCE)
+        self.assertTrue(first)
+        self.assertEqual(first, compute_source_revision(self.db, SQLITE_FLOW_SOURCE))
+
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "rev-test-1",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "imported_at": 100.0,
+                    "amount": 10,
+                }
+            ],
+        )
+        second = compute_source_revision(self.db, SQLITE_FLOW_SOURCE)
+        self.assertNotEqual(first, second)
+
+        status = self.service.status(SQLITE_FLOW_SOURCE)
+        self.assertTrue(status.fingerprint)
+        self.assertFalse(status.fresh)
+
+    def test_status_uses_sqlite_revision_not_file_stat(self):
+        fp = compute_cache_fingerprint(self.db, SQLITE_FLOW_SOURCE)
+        self.assertTrue(fp)
+        self.service.store_all(SQLITE_FLOW_SOURCE, fp, self._engine_with_rows())
+        self.assertTrue(self.service.status(SQLITE_FLOW_SOURCE).fresh)
+
+    def test_try_hydrate_loads_persisted_rows(self):
+        fp = compute_cache_fingerprint(self.db, SQLITE_FLOW_SOURCE)
+        engine = self._engine_with_rows()
+        self.service.store_all(SQLITE_FLOW_SOURCE, fp, engine)
+        restored = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        hydrated = self.service.try_hydrate(restored)
+        self.assertEqual(hydrated, 3)
+        self.assertIn(1, restored.rows_by_record)
+
     def test_store_all_clear_first_keeps_user_modified_rows(self):
         SplitRowDAO(self.db).upsert_one(
             {
@@ -117,6 +164,76 @@ class SplitCacheServiceTest(unittest.TestCase):
 
         self.assertIn("99-L1", row_ids)
         self.assertIn("1-L1", row_ids)
+
+    def test_try_hydrate_remaps_legacy_record_id_via_record_key(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "legacy-key-1",
+                    "source_key": "speed_lark",
+                    "source_row": 1001,
+                    "imported_at": 1.0,
+                    "request_no": "REQ-1001",
+                    "amount": 10,
+                }
+            ],
+        )
+        SplitRowDAO(self.db).upsert_one(
+            {
+                "row_id": "0-L1",
+                "record_id": 0,
+                "parent_row_id": None,
+                "level": 1,
+                "sort_order": 0,
+                "project_name": "P1",
+                "cost_code": "04-02-0010",
+                "split_amount": 10.0,
+            }
+        )
+        self.db.execute(
+            "UPDATE split_rows SET record_key=? WHERE row_id=?",
+            ("legacy-key-1", "0-L1"),
+        )
+        restored = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        records = [
+            Record(
+                record_id=1001,
+                excel_row=2,
+                raw={"request_no": "REQ-1001"},
+                effective={"request_no": "REQ-1001"},
+                record_key="legacy-key-1",
+            )
+        ]
+        hydrated = self.service.try_hydrate(restored, records)
+        self.assertEqual(hydrated, 1)
+        self.assertIn(1001, restored.rows_by_record)
+
+    def test_build_legacy_seq_to_source_row_skips_blank_request_no(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "skip-me",
+                    "source_key": "speed_lark",
+                    "source_row": 5,
+                    "imported_at": 1.0,
+                    "request_no": "",
+                    "amount": 1,
+                },
+                {
+                    "record_key": "keep-me",
+                    "source_key": "speed_lark",
+                    "source_row": 42,
+                    "imported_at": 2.0,
+                    "request_no": "REQ-42",
+                    "amount": 2,
+                },
+            ],
+        )
+        seq_map = build_legacy_seq_to_source_row(self.db)
+        self.assertEqual(seq_map.get(0), 42)
+        self.assertNotIn(5, seq_map.values())
 
 
 if __name__ == "__main__":

@@ -9,7 +9,12 @@ from ..db import Database
 from ..master_data_sync import LOCAL_ORG_ID
 from .analysis_views import AnalysisRow, AnalysisView, UnifiedAnalysisPresenter
 from .permissions import ACTION_EDIT_BUSINESS, PermissionDecision, PermissionService
-from .project_views import CostSummaryFilter, CostSummaryPresenter, PresentedView
+from .project_views import (
+    CostSummaryFilter,
+    CostSummaryPresenter,
+    PresentedView,
+    ui_analysis_overrides_by_project,
+)
 from .reports import ReportScope, SCOPE_COST_OWNER, SCOPE_PROJECT_ID, SCOPE_PROJECT_TYPE
 
 SCOPE_COST_OWNER_KEY = "cost_owner"
@@ -67,6 +72,13 @@ class ScopedViewService:
             return set()
         if scope.scope_type == SCOPE_PROJECT_ID_KEY:
             return keys
+        profile_ids = self._project_ids_from_profile(scope)
+        presenter_ids = self._project_ids_from_cost_summary(scope)
+        override_ids = _project_ids_from_ui_overrides(self.db, scope)
+        return profile_ids | presenter_ids | override_ids
+
+    def _project_ids_from_profile(self, scope: Scope) -> set[str]:
+        keys = set(scope.keys())
         if scope.scope_type == SCOPE_COST_OWNER_KEY:
             placeholders = ",".join("?" for _ in keys)
             rows = self.db.fetchall(
@@ -89,10 +101,24 @@ class ScopedViewService:
             return {str(row["project_id"]) for row in rows}
         raise ValueError(f"Unsupported scope type: {scope.scope_type}")
 
-    def cost_summary(self, scope: Scope, presenter: CostSummaryPresenter | None = None) -> PresentedView:
+    def _project_ids_from_cost_summary(self, scope: Scope) -> set[str]:
+        view = self.cost_summary(scope)
+        return {
+            str(row.values.get("summary_project_id") or "")
+            for row in view.confirmed_rows
+            if row.values.get("summary_project_id")
+        }
+
+    def cost_summary(
+        self,
+        scope: Scope,
+        presenter: CostSummaryPresenter | None = None,
+        *,
+        include_unconfirmed: bool = False,
+    ) -> PresentedView:
         presenter = presenter or CostSummaryPresenter(self.db, org_id=self.org_id)
         filters = self._cost_summary_filter(scope)
-        return presenter.build_view(filters=filters)
+        return presenter.build_view(filters=filters, include_unconfirmed=include_unconfirmed)
 
     def filter_analysis_view(self, view: AnalysisView, scope: Scope) -> AnalysisView:
         project_ids = self.project_ids_for_scope(scope)
@@ -175,6 +201,24 @@ class ScopedViewService:
         if scope.scope_type == SCOPE_PROJECT_ID_KEY:
             return CostSummaryFilter(project_ids=keys)
         raise ValueError(f"Unsupported scope type: {scope.scope_type}")
+
+
+def _project_ids_from_ui_overrides(db: Database, scope: Scope) -> set[str]:
+    """Match legacy grid override cells when profile scope columns are blank."""
+    keys = set(scope.keys())
+    if not keys:
+        return set()
+    if scope.scope_type == SCOPE_COST_OWNER_KEY:
+        field = "summary_cost_owner"
+    elif scope.scope_type == SCOPE_PROJECT_TYPE_KEY:
+        field = "summary_project_type"
+    else:
+        return set()
+    return {
+        project_id
+        for project_id, row_vals in ui_analysis_overrides_by_project(db).items()
+        if str(row_vals.get(field) or "") in keys
+    }
 
 
 def _filter_analysis_row(row: AnalysisRow, project_ids: set[str]) -> AnalysisRow | None:

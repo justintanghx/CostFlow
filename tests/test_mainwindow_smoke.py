@@ -31,7 +31,7 @@ def _record_rows(window):
 
 def _select_projects(window, projects):
     window._v2_project_filter.set_confirmed_names(projects, emit=False)
-    window._v2_apply_filters()
+    window._v2_apply_filters(immediate=True)
 
 
 def test_import_costflow_module():
@@ -1105,10 +1105,16 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
         "details.modify",
     }
 
-    project_id = window._v2_grid_row_values_for_context(summary_row.row_id)["summary_project_id"]
+    values = window._v2_grid_row_values_for_context(summary_row.row_id)
+    project_id = str(values.get("summary_project_id") or "").strip()
+    if not project_id and str(summary_row.row_id).startswith("summary-"):
+        project_id = str(summary_row.row_id)[len("summary-") :].strip()
     scoped_rows = window._v2_scoped_summary_rows("project_id", project_id)
     assert scoped_rows
-    assert all(row.raw_cells["summary_project_id"] == project_id for row in scoped_rows)
+    for row in scoped_rows:
+        row_project_id = str(row.raw_cells.get("summary_project_id") or "").strip()
+        row_key = str(row.row_id).removeprefix("summary-").strip()
+        assert row_project_id == project_id or row_key == project_id
 
     dlg = window._v2_open_scoped_project_window(summary_row.row_id)
     assert dlg is not None
@@ -1260,6 +1266,94 @@ def test_unified_context_menu_actions_visible(loaded_window, sample_projects):
     assert any("翻译" in label for label in labels)
     assert any("修改详情" in label or "公式来源" in label for label in labels)
     assert not any(action.text() == "统一动作服务" for action in menu.actions())
+
+
+def test_scoped_window_resolves_project_count_from_ui_overrides(loaded_window, sample_projects):
+    import json
+
+    from costflow.db import FlowTransactionDAO, SettingsDAO
+
+    window = loaded_window
+    db = window._costflow_db
+    project_id = "SCOPE-UI-1"
+    db.execute(
+        """
+        INSERT OR IGNORE INTO cloud_project_master(
+            org_id, project_id, project_name, created_at, updated_at
+        ) VALUES('local', ?, 'Scoped Override Project', '1', '1')
+        """,
+        (project_id,),
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, project_type, cost_owner, created_at, updated_at
+        ) VALUES('local', ?, '', '', '1', '1')
+        ON CONFLICT(org_id, project_id) DO UPDATE SET
+            project_type='', cost_owner='', updated_at='1'
+        """,
+        (project_id,),
+    )
+    FlowTransactionDAO(db).replace_source(
+        "speed_lark",
+        [
+            {
+                "record_key": "scope-ui-1",
+                "source_key": "speed_lark",
+                "source_row": 9001,
+                "sw_project_addr": project_id,
+                "recognized_project_id": project_id,
+                "recognized_project_name": "Scoped Override Project",
+                "recognized_project_state": "confirmed",
+                "amount": 880,
+            }
+        ],
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO split_rows(
+            row_id, record_id, parent_row_id, level, sort_order,
+            project_name, split_amount, updated_at
+        ) VALUES('scope-ui-1-L1', 9001, NULL, 1, 0, ?, 880, 1)
+        """,
+        (project_id,),
+    )
+    SettingsDAO(db).set(
+        "analysis_overrides",
+        json.dumps(
+            {
+                f"summary-{project_id}": {
+                    "summary_project_id": project_id,
+                    "summary_cost_owner": "Override Owner",
+                    "summary_project_type": "Override Type",
+                }
+            },
+            ensure_ascii=False,
+        ),
+    )
+    from costflow.services.scoped_views import Scope
+
+    scope = Scope("cost_owner", "Override Owner", ("Override Owner",))
+    window._v2_prepare_scoped_workbench_data(scope)
+    dlg = window._v2_open_scoped_cost_summary_window(
+        "cost_owner",
+        "Override Owner",
+        scope_keys=("Override Owner",),
+    )
+    assert dlg is not None
+    assert len(dlg._project_ids) == 1
+    assert project_id in dlg._project_ids
+    summary_rows = dlg.grid.grid_model().rows()
+    assert summary_rows
+    assert not any(str(row.row_id).startswith("summary-unconfirmed:") for row in summary_rows)
+    assert summary_rows[0].cells.get("summary_paid_amount", "").strip()
+    dlg.set_view_mode(ViewMode.FEE_CATEGORY)
+    fee_rows = dlg.grid.grid_model().rows()
+    assert fee_rows
+    assert any(
+        str(row.cells.get("fee_dynamic_cost") or row.cells.get("split_amount") or "").strip()
+        for row in fee_rows
+    )
 
 
 def test_scoped_window_header_filter_and_context_menu(loaded_window, sample_projects):

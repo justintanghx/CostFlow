@@ -216,8 +216,41 @@ class CostSummaryPresenter:
         self.db = db
         self.org_id = org_id
 
-    def build_view(self, filters: CostSummaryFilter | None = None, *, user_id: str = "local") -> PresentedView:
+    def build_view(
+        self,
+        filters: CostSummaryFilter | None = None,
+        *,
+        user_id: str = "local",
+        include_unconfirmed: bool = True,
+    ) -> PresentedView:
+        from .cache_coordinator import (
+            CacheCoordinator,
+            CacheKey,
+            deserialize_presented_view,
+            serialize_presented_view,
+        )
+
         filters = filters or CostSummaryFilter.empty()
+        cache_key = _cost_summary_cache_key(filters, user_id, include_unconfirmed)
+        coordinator = CacheCoordinator(self.db)
+        return coordinator.get(
+            CacheKey("cost_summary", cache_key),
+            lambda: self._build_view_uncached(
+                filters,
+                user_id=user_id,
+                include_unconfirmed=include_unconfirmed,
+            ),
+            serializer=serialize_presented_view,
+            deserializer=deserialize_presented_view,
+        )
+
+    def _build_view_uncached(
+        self,
+        filters: CostSummaryFilter,
+        *,
+        user_id: str = "local",
+        include_unconfirmed: bool = True,
+    ) -> PresentedView:
         projects = _project_master_rows(self.db, self.org_id)
         profiles = _profile_by_project(self.db, self.org_id)
         project_ids = {str(row["project_id"]) for row in projects}
@@ -226,8 +259,17 @@ class CostSummaryPresenter:
         signed_contracts = _signed_contract_totals(self.db, self.org_id)
         contract_ids = _signed_contract_ids(self.db, self.org_id)
         overrides = _cost_overrides(self.db, self.org_id)
+        ui_overrides_by_project = ui_analysis_overrides_by_project(self.db)
         contract_row_ids = _legacy_contract_row_ids(self.db)
-        assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
+        scoped_record_ids = None
+        if filters.project_ids:
+            scoped_record_ids = _record_ids_for_projects(self.db, filters.project_ids)
+        assignments = _leaf_split_assignments(
+            self.db,
+            self.org_id,
+            project_ids,
+            record_ids=scoped_record_ids,
+        )
         assignments_by_project: dict[str, list[LeafSplitAssignment]] = {}
         unconfirmed: dict[str, list[LeafSplitAssignment]] = {}
         for assignment in assignments:
@@ -250,6 +292,7 @@ class CostSummaryPresenter:
                 overrides.get(project_id, {}),
                 assignments_by_project.get(project_id, []),
                 contract_row_ids,
+                ui_row_overrides=ui_overrides_by_project.get(project_id, {}),
             )
             if filters.matches(values):
                 rows.append(
@@ -261,8 +304,9 @@ class CostSummaryPresenter:
                     )
                 )
 
-        for token, token_assignments in sorted(unconfirmed.items(), key=lambda item: item[0].casefold()):
-            rows.append(self._unconfirmed_row(token, token_assignments))
+        if include_unconfirmed:
+            for token, token_assignments in sorted(unconfirmed.items(), key=lambda item: item[0].casefold()):
+                rows.append(self._unconfirmed_row(token, token_assignments))
 
         return PresentedView(
             VIEW_COST_SUMMARY,
@@ -284,8 +328,11 @@ class CostSummaryPresenter:
         overrides: Mapping[str, Mapping[str, Any]],
         assignments: list[LeafSplitAssignment],
         contract_row_ids: set[str],
+        *,
+        ui_row_overrides: Mapping[str, str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
         project_id = str(project["project_id"])
+        ui_row_overrides = ui_row_overrides or {}
         info_values = project_info_values(project, profile)
         area_type = _normalize_area_type(profile.get("area_type") or "building_area")
         area = _to_float(info_values.get(area_type))
@@ -323,9 +370,15 @@ class CostSummaryPresenter:
         values = {
             "summary_project_id": project_id,
             "summary_project_name": project.get("project_name") or "",
-            "summary_project_type": profile.get("project_type") or "",
-            "summary_cost_owner": profile.get("cost_owner") or "",
-            "summary_latest_progress": profile.get("latest_progress") or "",
+            "summary_project_type": _summary_field_with_ui_override(
+                ui_row_overrides, "summary_project_type", profile.get("project_type")
+            ),
+            "summary_cost_owner": _summary_field_with_ui_override(
+                ui_row_overrides, "summary_cost_owner", profile.get("cost_owner")
+            ),
+            "summary_latest_progress": _summary_field_with_ui_override(
+                ui_row_overrides, "summary_latest_progress", profile.get("latest_progress")
+            ),
             "summary_area_type": area_type,
             "summary_area": area if area else None,
             "summary_budget_amount": round(budget_amount, 2),
@@ -1194,6 +1247,36 @@ def _signed_contract_ids(db: Database, org_id: str) -> dict[str, list[str]]:
     return out
 
 
+def ui_analysis_overrides_by_project(db: Database) -> dict[str, dict[str, str]]:
+    """Map project_id -> cost-summary cells stored in the legacy UI override settings."""
+    try:
+        from ..db import SettingsDAO
+
+        raw = SettingsDAO(db).get("analysis_overrides")
+        data = json.loads(raw) if raw else {}
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    by_project: dict[str, dict[str, str]] = {}
+    for row_id, row_vals in data.items():
+        if not isinstance(row_vals, dict):
+            continue
+        project_id = str(row_vals.get("summary_project_id") or "").strip()
+        if not project_id:
+            rid = str(row_id)
+            if rid.startswith("summary-"):
+                project_id = rid[len("summary-") :].strip()
+        if not project_id:
+            continue
+        merged = by_project.setdefault(project_id, {})
+        for key, value in row_vals.items():
+            key_text = str(key)
+            if key_text.startswith("summary_"):
+                merged[key_text] = str(value or "")
+    return by_project
+
+
 def _cost_overrides(db: Database, org_id: str) -> dict[str, dict[str, Mapping[str, Any]]]:
     out: dict[str, dict[str, Mapping[str, Any]]] = {}
     for row in db.fetchall(
@@ -1213,10 +1296,61 @@ def _legacy_contract_row_ids(db: Database) -> set[str]:
     return {str(row["row_id"]) for row in db.fetchall("SELECT row_id FROM contract_rows")}
 
 
+def _cost_summary_cache_key(
+    filters: CostSummaryFilter, user_id: str, include_unconfirmed: bool
+) -> str:
+    return "|".join(
+        [
+            user_id,
+            str(include_unconfirmed),
+            ",".join(sorted(filters.cost_owners)),
+            ",".join(sorted(filters.project_types)),
+            ",".join(sorted(filters.project_ids)),
+        ]
+    )
+
+
+def _record_ids_for_projects(db: Database, project_ids: frozenset[str]) -> set[int]:
+    if not project_ids:
+        return set()
+    placeholders = ",".join("?" for _ in project_ids)
+    rows = db.fetchall(
+        f"""
+        SELECT DISTINCT source_row FROM flow_transactions
+        WHERE recognized_project_id IN ({placeholders}) AND source_row IS NOT NULL
+        """,
+        list(sorted(project_ids)),
+    )
+    out: set[int] = set()
+    for row in rows:
+        try:
+            rid = int(row["source_row"] or 0)
+        except (TypeError, ValueError):
+            continue
+        if rid > 0:
+            out.add(rid)
+    return out
+
+
 def _leaf_split_assignments(
-    db: Database, org_id: str, project_ids: set[str]
+    db: Database,
+    org_id: str,
+    project_ids: set[str],
+    *,
+    record_ids: set[int] | None = None,
 ) -> list[LeafSplitAssignment]:
-    split_rows = db.fetchall("SELECT * FROM split_rows ORDER BY record_id ASC, sort_order ASC")
+    if record_ids:
+        placeholders = ",".join("?" for _ in record_ids)
+        split_rows = db.fetchall(
+            f"""
+            SELECT * FROM split_rows
+            WHERE record_id IN ({placeholders})
+            ORDER BY record_id ASC, sort_order ASC
+            """,
+            sorted(record_ids),
+        )
+    else:
+        split_rows = db.fetchall("SELECT * FROM split_rows ORDER BY record_id ASC, sort_order ASC")
     parent_ids = {str(row["parent_row_id"]) for row in split_rows if row["parent_row_id"]}
     flow_by_record_id = _flow_rows_by_record_id(db)
     mappings = _project_mappings(db, org_id)
@@ -1494,6 +1628,16 @@ def _project_info_lineage(values: Mapping[str, Any]) -> dict[str, FormulaLineage
 def _metric_or_none(amount: float, area: float) -> float | None:
     result = compute_area_metric(amount, area)
     return None if result.value is None else result.value
+
+
+def _summary_field_with_ui_override(
+    ui_row_overrides: Mapping[str, str],
+    summary_key: str,
+    profile_value: Any,
+) -> str:
+    if summary_key in ui_row_overrides:
+        return str(ui_row_overrides[summary_key] or "")
+    return str(profile_value or "")
 
 
 def _to_float(value: Any) -> float:

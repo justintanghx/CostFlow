@@ -156,11 +156,21 @@ def build_project_info_rows(db) -> List[GridRow]:
     return rows
 
 
-def build_cost_summary_rows(db, *, filters=None, user_id: str = "local") -> List[GridRow]:
+def build_cost_summary_rows(
+    db,
+    *,
+    filters=None,
+    user_id: str = "local",
+    include_unconfirmed: bool = True,
+) -> List[GridRow]:
     """Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import CostSummaryPresenter
 
-    view = CostSummaryPresenter(db).build_view(filters=filters, user_id=user_id)
+    view = CostSummaryPresenter(db).build_view(
+        filters=filters,
+        user_id=user_id,
+        include_unconfirmed=include_unconfirmed,
+    )
     custom_columns = list(view.custom_columns or ())
     hidden_columns = tuple(view.hidden_columns or ())
     custom_values = {

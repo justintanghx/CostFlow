@@ -6,7 +6,7 @@
 #   1. byte-compile the package, tests, and entry point
 #   2. run the full test suite (pure-logic + headless GUI smoke tests)
 #   3. lint + format-check the freshly maintained code under tests/
-#   4. regenerate the auto-managed structure section of docs/DEVELOPMENT.md
+#   4. verify docs/DEVELOPMENT.md §8 and docs/SYMBOLS.md match costflow/ (gen_docs --check)
 #
 # Advisory (non-gating):
 #   5. report the remaining repo-wide lint debt so it can be cleaned up
@@ -29,9 +29,12 @@ if ($LASTEXITCODE -ne 0) { Write-Host "ruff check FAILED" -ForegroundColor Red; 
 python -m ruff format --check tests
 if ($LASTEXITCODE -ne 0) { Write-Host "ruff format check FAILED" -ForegroundColor Red; exit 1 }
 
-Write-Host "==> [4/5] regenerate docs/DEVELOPMENT.md structure" -ForegroundColor Cyan
-python scripts/gen_docs.py
-if ($LASTEXITCODE -ne 0) { Write-Host "gen_docs FAILED" -ForegroundColor Red; exit 1 }
+Write-Host "==> [4/5] verify auto-generated docs (gen_docs --check)" -ForegroundColor Cyan
+python scripts/gen_docs.py --check
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "gen_docs --check FAILED (run: python scripts/gen_docs.py)" -ForegroundColor Red
+  exit 1
+}
 
 Write-Host "==> [5/5] ruff (advisory: repo-wide lint debt)" -ForegroundColor Cyan
 python -m ruff check . --statistics

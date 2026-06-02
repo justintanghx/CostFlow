@@ -5,8 +5,21 @@
 > [Maintenance contract](#11-maintenance-contract-read-this-first) and
 > [`AGENTS.md`](../AGENTS.md)).
 
+## 0. Document metadata
+
+| Item | Value |
+| --- | --- |
+| **Audience** | Contributors, reviewers, AI agents and automated tools |
+| **Language** | English primary; bilingual UI terms in [§10.5 Glossary](#105-glossary) |
+| **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
+| **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
+| **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
+| **Verified against** | `SCHEMA_VERSION=16` in `costflow/db.py`; module counts from §8 autogen block |
+
 Table of contents
 
+0. [Document metadata](#0-document-metadata)
+0.5. [AI and contributor onboarding](#05-ai-and-contributor-onboarding)
 1. [What CostFlow is](#1-what-costflow-is)
 2. [Feature catalogue and feature logic](#2-feature-catalogue-and-feature-logic)
 3. [High-level architecture](#3-high-level-architecture)
@@ -14,10 +27,75 @@ Table of contents
 5. [User-interface display logic](#5-user-interface-display-logic)
 6. [Folder & file layout](#6-folder--file-layout)
 7. [Path resolution rules](#7-path-resolution-rules)
+7.5. [Domain model reference](#75-domain-model-reference)
+7.6. [Redesign phase map](#76-redesign-phase-map)
 8. [Project structure (auto-generated)](#8-project-structure-auto-generated)
+8.5. [Symbol index (auto-generated)](#85-symbol-index-auto-generated)
+8.6. [Curated public entry points](#86-curated-public-entry-points)
 9. [Testing logic](#9-testing-logic)
 10. [Build, run & quality gate](#10-build-run--quality-gate)
+10.5. [Glossary](#105-glossary)
 11. [Maintenance contract (read this first)](#11-maintenance-contract-read-this-first)
+
+---
+
+## 0.5 AI and contributor onboarding
+
+**Recommended read order**
+
+1. [`AGENTS.md`](../AGENTS.md) — placement rules, quality gate, frozen files
+2. This document §0.5, §3, §7.5 — architecture and domain model
+3. §2 feature row for the area you are changing
+4. [`docs/SYMBOLS.md`](SYMBOLS.md) — locate classes and functions by name
+5. Matching `docs/ui_redesign/*.md` before changing fields, formulas or roles
+
+**Where to put new code** (from [`AGENTS.md`](../AGENTS.md) §1):
+
+```mermaid
+flowchart TD
+  start["New code / change"] --> q1{"Only about launching / installing deps?"}
+  q1 -- yes --> launcher["CostFlow.py or costflow/app/bootstrap.py"]
+  q1 -- no --> q2{"Pure logic, no Qt, no I/O side effects?"}
+  q2 -- yes --> helpers["costflow/*.py domain modules or costflow/services/"]
+  q2 -- no --> q3{"Long-running / browser / network / Excel work?"}
+  q3 -- yes --> workers["costflow/workers/ or costflow/integrations/"]
+  q3 -- no --> q4{"Reusable widget or dialog?"}
+  q4 -- yes --> views["costflow/views/"]
+  q4 -- no --> q5{"A MainWindow feature / orchestration?"}
+  q5 -- yes --> controllers["costflow/app/controllers/ mixin"]
+  q5 -- no --> mw["costflow/app/main_window.py widget wiring ONLY"]
+```
+
+**CodeGraph** (optional, see [`AGENTS.md`](../AGENTS.md) §7): prefer MCP tools
+(`codegraph_context`, `codegraph_search`, `codegraph_trace`, `codegraph_impact`)
+for call-chain and impact questions before broad file scans. Run `codegraph sync`
+after structural refactors. The `.codegraph/` directory may exist only on local
+machines.
+
+**Key entry points**
+
+| Task | Start file | Key symbols |
+| --- | --- | --- |
+| App boot | `CostFlow.py` → `costflow/app/bootstrap.py` → `main_window.py` | `main()`, `MainWindow` |
+| Load data | `app/controllers/workbook.py` → `workers/load_worker.py` | `load_workbook_bundle`, `_v2_load_workbook`, `_on_v2_loaded` |
+| Show grid | `app/controllers/grid_controller.py` → `views/presenter.py` → `views/grid.py` | `_v2_refresh_grid`, `build_rows`, `Grid.apply_state` |
+| Edit cell | `app/controllers/editing.py` | `CellEditCommand`, split/contract edit handlers |
+| Filter / search | `app/controllers/filtering.py` | `_v2_apply_filters` (200 ms debounce), `_v2_apply_filters_impl` |
+| Online refresh | `app/controllers/refresh.py` → `integrations/*` | `RefreshMixin`, `ingest_source_artifact` |
+| Redesign writes | `services/project_views.py` | `CostSummaryPresenter`, `ProjectProfileService`, `ProjectMappingService` |
+| Permissions | `services/permissions.py` | `PermissionService.check_action` |
+| Scoped windows | `views/scoped_workbench_dialog.py` | `ScopedWorkbenchDialog`, `ScopedViewService` |
+
+**Shared runtime state** (on `MainWindow`)
+
+| Attribute | Role | Set by | Invalidated by |
+| --- | --- | --- | --- |
+| `_costflow_records` | v2 `List[Record]` | `_on_v2_loaded` | reload, ingest |
+| `all_records` | legacy `List[dict]` mirror | `_on_v2_loaded` via `legacy_adapter` | same |
+| `_costflow_split_engine` | `SplitEngine` instance | load worker / hydrate | reload, split precompute |
+| `_v2_db_generation` | stamp for memoized DB reads | `PersistenceMixin` | edits, ingest |
+| `_v2_cost_summary_cache` | ad-hoc tuple cache for legacy fallback path | `GridMixin` | view/filter change |
+| `_v2_view_session_cache_obj` | reserved; **not wired** (`None`) | — | — |
 
 ---
 
@@ -41,6 +119,23 @@ The planned UI/data redesign is specified under `docs/ui_redesign/`. Those
 documents freeze the shared field dictionary, Supabase schema, formulas,
 permissions, report model, source-version strategy and implementation phases
 that future code changes must follow.
+
+**Design contract index** (do not change code without updating the matching doc):
+
+| Document | Governs |
+| --- | --- |
+| [`DATA_DICTIONARY.md`](ui_redesign/DATA_DICTIONARY.md) | Field keys, prefixes, terminology, source columns |
+| [`SUPABASE_SCHEMA.md`](ui_redesign/SUPABASE_SCHEMA.md) | Cloud schema, local `cloud_*` mirrors, sync/audit keys |
+| [`UI_ARCHITECTURE.md`](ui_redesign/UI_ARCHITECTURE.md) | Screens, menus, toolbars, scoped windows, right-click actions |
+| [`FORMULAS_AND_LINEAGE.md`](ui_redesign/FORMULAS_AND_LINEAGE.md) | Cost formulas, split rollups, formula lineage |
+| [`REPORTS.md`](ui_redesign/REPORTS.md) | Weekly/monthly reports, snapshots, revisions |
+| [`PERMISSIONS.md`](ui_redesign/PERMISSIONS.md) | Roles, approval, project permissions, conflicts |
+| [`SPECIAL_MODULES.md`](ui_redesign/SPECIAL_MODULES.md) | Labor, contract ledger, worker/supplier maintenance |
+| [`SOURCE_VERSIONING.md`](ui_redesign/SOURCE_VERSIONING.md) | Source versions, fingerprints, incremental import |
+| [`HEADLESS_BROWSER_REFRESH.md`](ui_redesign/HEADLESS_BROWSER_REFRESH.md) | Login vs headless refresh, session fallback |
+| [`IMPLEMENTATION_PHASES.md`](ui_redesign/IMPLEMENTATION_PHASES.md) | Phases 0–15 deliverables and acceptance criteria |
+
+See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 
 ## 2. Feature catalogue and feature logic
 
@@ -70,6 +165,10 @@ that future code changes must follow.
 | Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared translate/download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. |
 | Plan consistency acceptance | `costflow/services/plan_acceptance.py`, `costflow/views/plan_acceptance_dialog.py`, `costflow/app/controllers/plan_acceptance.py`, `costflow/views/toolbar.py` | Final redesign acceptance workbench: registry of plan/UI_ARCHITECTURE requirements, runtime MainWindow probes classifying each item as UI-operable vs service-only vs missing, filterable PyQt checklist with refresh/copy/open-shortcut, toolbar **计划验收** entry. |
 | Auto-cache & recovery | `costflow/services/cache.py` | Snapshot DB+state to `data/state/auto_cache` every 10 min; offer recovery after an unclean exit. |
+| Split-row cache (L1) | `costflow/services/split_cache.py` | Persist `SplitEngine` output in SQLite; fingerprint Excel via mtime/sha1 or SQLite via `flow_transactions` revision + master-data revision; hydrate on startup (stale-while-revalidate) and background incremental precompute. |
+| Presenter cache (L2) | `costflow/services/cache_coordinator.py` | Revision-keyed in-memory (+ optional `presenter_cache` table) cache for `CostSummaryPresenter` and `UnifiedAnalysisPresenter` builds. |
+| Filter debounce | `costflow/app/controllers/filtering.py` | `FilteringMixin` debounces `_v2_apply_filters` with a 200 ms `QTimer` so rapid filter changes coalesce before grid refresh. |
+| View session cache (L3) | `costflow/services/view_session_cache.py` | **Stub only** — `ViewSessionCache` is implemented but not wired (`MainWindow._v2_view_session_cache_obj = None`). Planned L3 in-process grid payload cache; filter debouncing is separate (see row above). |
 | Cloud sync | `costflow/services/cloud.py` | Optional pull/push of state via `CloudClient`. |
 | Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
 | Crash guard | `costflow/services/error_guard.py` | Global excepthook + per-thread guard logging to `data/logs`. |
@@ -96,6 +195,101 @@ flowchart TD
 composed from single-responsibility **controller mixins**. Domain logic (parsing,
 splitting, rollups, resolution) is Qt-free and lives in package-root modules so
 it is unit-testable without a GUI.
+
+### 3.1 Layering and dependency rules
+
+```
+CostFlow.py                    # launcher only — no feature logic
+  costflow/app/                # Qt shell + controller mixins
+    controllers/               # MainWindow behavior (one concern each)
+  costflow/views/              # reusable PyQt widgets and dialogs
+  costflow/workers/            # QThread wrappers (load, split, AI, translate)
+  costflow/integrations/       # Playwright / network (lazy-import in run())
+  costflow/services/           # presenters, cache, permissions, reports
+  costflow/*.py                # Qt-free domain (loader, split_engine, schema, …)
+    db.py, paths.py            # persistence and path anchors
+```
+
+- Domain modules at package root must **not** import PyQt6.
+- `costflow` must **never** import `CostFlow.py` (one-way dependency).
+- Playwright and network I/O live only under `integrations/` with lazy imports
+  inside worker `run()` methods.
+- Redesign **presenters** build `PresentedView` in `services/`; `views/presenter.py`
+  adapts them to `GridRow` for PyQt — do not put business formulas in views.
+
+### 3.2 MainWindow mixin composition
+
+Inheritance order (leftmost wins on method name conflicts):
+
+| Order | Mixin | Module | Primary responsibility |
+| --- | --- | --- | --- |
+| 1 | `ProjectResolutionMixin` | `project_resolution.py` | Project/vendor resolution, filter candidates |
+| 2 | `PersistenceMixin` | `persistence.py` | DB generation stamp, refresh-input memoization, save/sync |
+| 3 | `PlanAcceptanceMixin` | `plan_acceptance.py` | Plan acceptance dialog entry |
+| 4 | `EditingMixin` | `editing.py` | Cell edits, undo stack, lazy split, contract mutations |
+| 5 | `FilteringMixin` | `filtering.py` | Filter chain, 200 ms debounce, search, filter persistence |
+| 6 | `GridInteractionMixin` | `grid_interaction.py` | Right-click menu, selection, header sort/filter channel |
+| 7 | `GridMixin` | `grid_controller.py` | Grid refresh, matrix mode, column/view state |
+| 8 | `AnalysisMixin` | `analysis.py` | Summaries, imports, AI, translation, reports |
+| 9 | `WorkbookMixin` | `workbook.py` | v2 load pipeline, costflow init, split precompute |
+| 10 | `RefreshMixin` | `refresh.py` | Lark/Ramp online refresh orchestration |
+| 11 | `DownloadMixin` | `download_controller.py` | Attachment downloads, legacy dict bridge |
+
+The shell in `main_window.py` still owns widget creation (`initUI`), shared
+attributes (`_costflow_*`, `_v2_*`), the hidden legacy `QTableView`, and startup
+timers.
+
+### 3.3 Runtime load sequence
+
+```mermaid
+sequenceDiagram
+  participant WB as WorkbookMixin
+  participant LW as LarkProLoadWorker
+  participant L as load_workbook_bundle
+  participant SC as SplitCacheService
+  participant UI as MainWindow UI thread
+  participant SP as SplitPrecomputeWorker
+
+  WB->>LW: _v2_load_workbook
+  LW->>L: load records, indices, SplitEngine
+  L->>SC: try_hydrate on worker thread
+  LW->>UI: loaded signal
+  UI->>UI: sync_master_indexes_to_local
+  UI->>UI: mirror legacy all_records
+  UI->>UI: debounced _v2_apply_filters
+  UI->>UI: _v2_refresh_grid
+  UI->>SP: _maybe_start_split_precompute if cache stale
+  SP->>UI: incremental split rows
+```
+
+On v2 load failure for non-SQLite paths, `_on_v2_load_failed` falls back to
+`ExcelLoadWorker` so the grid is not blank.
+
+### 3.4 Cache tiers
+
+| Tier | Module | Status | Invalidation |
+| --- | --- | --- | --- |
+| L0 crash recovery | `services/cache.py` (`AutoCacheService`) | Active | Periodic snapshot to `data/state/auto_cache` |
+| L1 split rows | `services/split_cache.py` | Active | `compute_cache_fingerprint` (Excel mtime/sha1 or SQLite revision) |
+| L2 presenters | `services/cache_coordinator.py` | Active | Shared fingerprint + budget/override revision for `cost_summary` namespace |
+| L3 view session | `services/view_session_cache.py` | **Stub** (not wired) | — |
+| Ad-hoc | `_v2_cost_summary_cache` on `MainWindow` | Active | Inline tuple key for legacy cost-summary fallback path |
+
+**Stale-while-revalidate:** hydrated split rows render immediately; background
+`SplitPrecomputeWorker` fills gaps when the fingerprint is stale. Lazy split:
+fewer than 50 missing records → sync `auto_split` on UI thread; 50 or more →
+worker thread.
+
+### 3.5 Dual record model and legacy bridge
+
+- **v2 path:** `List[Record]` in `_costflow_records` plus `SplitEngine`.
+- **Legacy mirror:** `all_records: List[dict]` built via
+  [`legacy_adapter.py`](costflow/app/legacy_adapter.py) for downloads, door
+  filter and the hidden `RecordTableModel` / `QTableView`.
+- **Presenter safety net:** `build_rows` may call `split_engine.auto_split(rec)`
+  when no cached split rows exist for a record.
+- **Matrix mode:** when two or more projects are selected in supported view
+  modes, `GridMixin` uses `build_matrix_rows` instead of flat `build_rows`.
 
 ## 4. Data analysis logic
 
@@ -145,7 +339,14 @@ flowchart LR
    cache values.
 6. **Split & classify**: `split_engine.SplitEngine` + `amount_classifier`
    decompose amounts into typed components; results are cached in SQLite so
-   re-renders are instant.
+   restarts hydrate without recomputing (see `split_cache.compute_cache_fingerprint`
+   for `SQLite:flow_transactions`). Stable `record_id` for SQLite loads uses
+   `flow_transactions.source_row`; `split_rows.record_key` (schema v15+) supports
+   targeted invalidation after source ingest. Schema v16 remaps legacy sequential
+   `split_rows.record_id` values to `source_row`, and `SplitCacheService.try_hydrate`
+   re-aligns rows in memory via `record_key` so existing caches survive loader
+   id changes. Incremental precompute uses `update_for_records` (not full
+   `store_all`); hydrate runs on the load worker thread before the UI paints.
 7. **Roll up**: `cost_rollup`/`cost_logic` aggregate by cost code, supplier,
    contract, fee category and metrics.
 8. **Present**: `views.presenter.build_*` turns aggregates into row/matrix
@@ -174,12 +375,14 @@ fields and sync/audit fields. Business fields mirror `schema.COLUMN_KEYS`: `flow
 are `record_key`, `source_key`, `source_artifact_path`, `source_sheet`,
 `source_row`, `source_record_id`, `imported_at`, `updated_at`, and `raw_json`.
 
-SQLite schema version 12 is the local data foundation for the UI redesign. It
-adds `cloud_*` mirror tables for the Supabase business tables defined in
-`docs/ui_redesign/SUPABASE_SCHEMA.md`, plus `sync_queue` for local-first writes,
-append-only `audit_log` entries and `conflict_log` records for local/remote sync
-conflicts. Phase 1 intentionally adds storage and DAO primitives only; project
-and vendor recognition services are implemented in later phases.
+SQLite **schema version 16** (`SCHEMA_VERSION` in `costflow/db.py`) is the
+current local data foundation for the UI redesign. Version 12 introduced
+`cloud_*` mirror tables for the Supabase business tables defined in
+`docs/ui_redesign/SUPABASE_SCHEMA.md`, plus `sync_queue`, `audit_log` and
+`conflict_log`. Later migrations added recognition cache columns, split-row
+`record_key` (v15+), legacy split `record_id` remap to `source_row` (v16), and
+idempotent repair indexes (v14–v15 release hardening). See [§7.5](#75-domain-model-reference)
+for table groups.
 
 `field_catalog.FIELD_CATALOG` is the shared field dictionary for the redesign.
 It registers the frozen `flow`, `source`, `recognized`, `project`, `vendor`,
@@ -578,6 +781,7 @@ CostFlow/
   scripts/             # check.ps1, gen_docs.py, audit_code.py
   docs/                # documentation
     DEVELOPMENT.md     # THIS FILE (the full development document)
+    SYMBOLS.md         # auto-generated class/function/method index
   inputs/              # user-supplied reference/manual files (gitignored)
     Master Data in Speed Sage.xlsx, Explanation of Scope 中英文.xlsx, optional Lark&Ramp_total workbook, ...
   data/                # generated runtime data (gitignored)
@@ -610,6 +814,86 @@ On-disk names that are NOT renamed for compatibility were intentionally aligned
 to `costflow` in this revision: the database is `costflow.db` and the keyring
 services are `costflow.ai` / `costflow.translation` / `costflow.feishu`.
 
+## 7.5 Domain model reference
+
+Condensed reference for the core data shapes. Full DDL lives in
+[`SUPABASE_SCHEMA.md`](ui_redesign/SUPABASE_SCHEMA.md); physical SQLite DAOs in
+[`costflow/db.py`](../costflow/db.py).
+
+### Record and stable IDs
+
+- **`Record`** ([`schema.py`](../costflow/schema.py)): in-memory row keyed by
+  `schema.COLUMN_KEYS`. For SQLite loads, stable `record_id` uses
+  `flow_transactions.source_row`.
+- **Cell overrides:** on load, resolution order is **`user > cloud > refresh`**
+  (see `cell_state.source` in `db.py`).
+
+### flow_transactions column groups
+
+| Group | Columns |
+| --- | --- |
+| Business | `flow_type`, `request_no`, `status`, `desc_project`, attachment fields, `desc_*`, `sw_*`, `amount`, split amounts, door numbers, addresses, `split_row_type`, `split_basis`, `remark` |
+| Recognition cache | `recognized_project_*`, `recognized_vendor_*` (id, name, state, method, score) |
+| Sync / provenance | `record_key`, `source_key`, `source_artifact_path`, `source_sheet`, `source_row`, `source_record_id`, `imported_at`, `updated_at`, `raw_json` |
+
+`flow_transactions` is always local; it is **not** fully synced to Supabase
+(per redesign source-versioning policy).
+
+### split_rows tree
+
+- Hierarchical **一级 / 二级 / 三级** rows produced by `SplitEngine`.
+- **Rollups use leaf `split_amount` only** — parent rows are skipped when another
+  row references them as `parent_row_id`.
+- **`record_key`** (v15+): stable key for cache invalidation after ingest;
+  v16 remaps legacy sequential `record_id` values to `source_row`.
+
+### cloud_* mirror map (design name → SQLite → primary service)
+
+| Supabase / design table | Local SQLite | Primary module |
+| --- | --- | --- |
+| `project_master`, `vendor_master` | `cloud_project_master`, `cloud_vendor_master` | `master_data_sync.py` |
+| `project_profile`, `project_mapping`, `vendor_mapping` | `cloud_project_profile`, `cloud_project_mapping`, `cloud_vendor_mapping` | `project_views.py`, `special_modules.py` |
+| `budget_import_batches`, `budget_rows` | `cloud_budget_import_batches`, `cloud_budget_rows` | `project_budget_import.py` |
+| `project_cost_overrides`, custom columns / prefs | `cloud_project_cost_overrides`, `cloud_custom_*`, `cloud_user_column_preferences` | `project_views.py` |
+| `report_*` | `cloud_report_definitions`, `cloud_report_versions`, … | `reports.py` |
+| `source_version_*` | `cloud_source_version_records`, fingerprints, import versions | `source_versioning.py` |
+| `contract_ledger` (+ lines) | `cloud_contract_ledger`, `cloud_contract_ledger_lines` | `special_modules.py` |
+| `labor_*`, `worker_master` | `cloud_labor_*`, `cloud_worker_master` | `special_modules.py` |
+| Auth / permissions | `cloud_profiles`, `cloud_user_roles`, `cloud_user_project_permissions`, `cloud_account_requests` | `permissions.py` |
+| Audit / sync | `audit_log`, `conflict_log`, `sync_queue` | all write services via `db.py` |
+
+### Shared field dictionary
+
+[`field_catalog.FIELD_CATALOG`](../costflow/field_catalog.py) registers frozen
+prefixes from [`DATA_DICTIONARY.md`](ui_redesign/DATA_DICTIONARY.md). Critical
+distinction: **`scope_cost_code`** (canonical category) vs **`flow_cost_code`**
+(source flow trace). Grid bridge: `views/grid_columns.standard_field_key_for_grid_key`.
+
+## 7.6 Redesign phase map
+
+Maps [`IMPLEMENTATION_PHASES.md`](ui_redesign/IMPLEMENTATION_PHASES.md) to code
+and tests. **Note:** inline comments such as “Phase 18 AI settings” in older
+modules refer to a **pre-redesign v2 plan**, not this phase list.
+
+| Phase | Design doc(s) | Primary code | Primary tests |
+| --- | --- | --- | --- |
+| 0 | All `ui_redesign/*.md` | — | — |
+| 1 | `SUPABASE_SCHEMA.md` | `db.py` | `test_db.py` |
+| 2 | `DATA_DICTIONARY.md` | `field_catalog.py`, `grid_columns.py` | `test_field_catalog.py` |
+| 3 | `DATA_DICTIONARY.md`, `SUPABASE_SCHEMA.md` | `master_data_sync.py`, `project_map.py` | `test_master_data_sync.py` |
+| 4–6 | `FORMULAS_AND_LINEAGE.md`, `UI_ARCHITECTURE.md` | `services/project_views.py`, presenters, editing | `test_project_views.py`, smoke |
+| 7 | `DATA_DICTIONARY.md`, `UI_ARCHITECTURE.md` | `project_budget_import.py` | `test_redesign_phase_7_8_9.py` |
+| 8 | `FORMULAS_AND_LINEAGE.md`, `UI_ARCHITECTURE.md` | `analysis_views.py` | `test_redesign_phase_7_8_9.py` |
+| 9 | `REPORTS.md` | `reports.py`, `report_browser.py` | `test_redesign_phase_7_8_9.py`, smoke |
+| 10 | `PERMISSIONS.md` | `permissions.py` | `test_redesign_phase_10_13.py` |
+| 11 | `SOURCE_VERSIONING.md`, `HEADLESS_BROWSER_REFRESH.md` | `source_versioning.py`, `source_ingestion.py` | `test_redesign_phase_10_13.py`, `test_source_ingestion.py` |
+| 12 | `SPECIAL_MODULES.md` | `special_modules.py`, labor/contract/supplier dialogs | `test_redesign_phase_10_13.py`, smoke |
+| 13 | `UI_ARCHITECTURE.md`, `PERMISSIONS.md` | `scoped_views.py`, `scoped_workbench_dialog.py` | `test_redesign_phase_10_13.py`, smoke |
+| 14 | `UI_ARCHITECTURE.md`, `SPECIAL_MODULES.md` | `right_click_actions.py`, `grid_context_menu.py`, `grid_interaction.py` | `test_redesign_phase_14_15.py`, `test_grid_context_menu.py` |
+| 15 | Release hardening | `db.py` idempotent schema repair | `test_redesign_phase_14_15.py` |
+
+Live UI completion status: toolbar **计划验收** → `PlanAcceptanceService` (see §5).
+
 ## 8. Project structure (auto-generated)
 
 The block below is produced by `scripts/gen_docs.py` (run it after any code
@@ -625,10 +909,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 7 |
 | Packages (dirs with `__init__.py`) | 7 |
-| Modules (`.py` files) | 97 |
-| Classes | 212 |
-| Module-level functions | 421 |
-| Methods (functions inside classes) | 1309 |
+| Modules (`.py` files) | 99 |
+| Classes | 215 |
+| Module-level functions | 449 |
+| Methods (functions inside classes) | 1353 |
 
 ### Cluster: `costflow (root)`
 
@@ -644,10 +928,10 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_code.py` | 2 | 3 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_logic.py` | 1 | 8 | 0 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 7 | 0 | Shared cost rollup helpers for all v2 grid views. |
-| `costflow/db.py` | 16 | 3 | 90 | Local SQLite store for all user-writable state. |
+| `costflow/db.py` | 16 | 3 | 92 | Local SQLite store for all user-writable state. |
 | `costflow/field_catalog.py` | 2 | 6 | 0 | Shared field catalog for the CostFlow UI/data redesign. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
-| `costflow/loader.py` | 1 | 6 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
+| `costflow/loader.py` | 1 | 8 | 0 | Load ``Lark&Ramp_total`` into in-memory ``Record`` objects. |
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 3 | 5 | 6 | Master-data mirror sync and flow recognition cache services. |
 | `costflow/paths.py` | 0 | 17 | 0 | Application-root path resolution and the standard project folders. |
@@ -666,7 +950,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/__init__.py` | 0 | 0 | 0 | Application-layer helpers used while ``CostFlow.py`` remains the entry point. |
 | `costflow/app/bootstrap.py` | 0 | 1 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
-| `costflow/app/main_window.py` | 1 | 1 | 103 | CostFlow desktop application window and entry point. |
+| `costflow/app/main_window.py` | 1 | 1 | 109 | CostFlow desktop application window and entry point. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -677,15 +961,15 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
 | `costflow/app/controllers/analysis.py` | 1 | 0 | 86 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/download_controller.py` | 1 | 0 | 32 | Download workflow + legacy-table bridge for the main window. |
-| `costflow/app/controllers/editing.py` | 2 | 0 | 25 | Cell-editing, split-row, contract and undo behavior for the main window. |
-| `costflow/app/controllers/filtering.py` | 1 | 0 | 39 | Filtering, header-state and search behavior for the CostFlow main window. |
+| `costflow/app/controllers/editing.py` | 2 | 0 | 28 | Cell-editing, split-row, contract and undo behavior for the main window. |
+| `costflow/app/controllers/filtering.py` | 1 | 0 | 40 | Filtering, header-state and search behavior for the CostFlow main window. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 45 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 11 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 15 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/plan_acceptance.py` | 1 | 0 | 2 | Plan consistency acceptance workbench controller mixin. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 12 | Project- and vendor-resolution behavior for the CostFlow main window. |
 | `costflow/app/controllers/refresh.py` | 1 | 0 | 22 | Lark / Ramp data-refresh orchestration for the main window. |
-| `costflow/app/controllers/workbook.py` | 1 | 0 | 14 | Workbook loading and v2-state initialization for the main window. |
+| `costflow/app/controllers/workbook.py` | 1 | 0 | 18 | Workbook loading and v2-state initialization for the main window. |
 
 ### Cluster: `costflow/integrations`
 
@@ -723,9 +1007,10 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | --- | --- | --- | --- | --- |
 | `costflow/services/__init__.py` | 0 | 0 | 0 |  |
 | `costflow/services/ai.py` | 8 | 11 | 13 | Pluggable AI provider façade (item 12). |
-| `costflow/services/analysis_views.py` | 3 | 7 | 10 | Unified analysis presenters for the UI redesign. |
+| `costflow/services/analysis_views.py` | 3 | 7 | 17 | Unified analysis presenters for the UI redesign. |
 | `costflow/services/budget_import.py` | 1 | 11 | 0 | Strict Budget CSV/Excel import. |
 | `costflow/services/cache.py` | 2 | 0 | 21 | Auto-cache service (item 14). |
+| `costflow/services/cache_coordinator.py` | 2 | 4 | 8 | Unified presenter / view cache with revision-based invalidation. |
 | `costflow/services/cloud.py` | 2 | 0 | 13 | Supabase cloud sync + auth (item 13). |
 | `costflow/services/cost_code_utils.py` | 0 | 2 | 0 | Shared helpers for importing and validating cost-code shaped values. |
 | `costflow/services/data_sources.py` | 3 | 15 | 7 | External cost data source ingestion. |
@@ -737,14 +1022,15 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/permissions.py` | 4 | 1 | 12 | Local Supabase Auth and permission abstractions for the UI redesign. |
 | `costflow/services/plan_acceptance.py` | 4 | 30 | 5 | Plan consistency acceptance registry and runtime UI probes. |
 | `costflow/services/project_budget_import.py` | 6 | 9 | 6 | Project-level budget import service for the UI redesign. |
-| `costflow/services/project_views.py` | 11 | 28 | 34 | Project-level presenters and edit services for the UI redesign. |
+| `costflow/services/project_views.py` | 11 | 32 | 35 | Project-level presenters and edit services for the UI redesign. |
 | `costflow/services/reports.py` | 5 | 8 | 16 | Report version and snapshot service for the UI redesign. |
 | `costflow/services/right_click_actions.py` | 12 | 15 | 16 | Unified right-click selection and action services for the UI redesign. |
-| `costflow/services/scoped_views.py` | 3 | 2 | 13 | Scope filtering services for independent CostFlow windows. |
+| `costflow/services/scoped_views.py` | 3 | 3 | 15 | Scope filtering services for independent CostFlow windows. |
 | `costflow/services/source_versioning.py` | 9 | 11 | 14 | Source versioning, row fingerprints and mockable background refresh services. |
 | `costflow/services/special_modules.py` | 14 | 17 | 30 | Labor, worker, contract-ledger and supplier-maintenance services. |
-| `costflow/services/split_cache.py` | 2 | 1 | 8 | Persistent split-row cache (Phase 1.5). |
+| `costflow/services/split_cache.py` | 2 | 17 | 13 | Persistent split-row cache (Phase 1.5). |
 | `costflow/services/translate.py` | 3 | 7 | 2 | DeepSeek-backed translation service with SQLite cache. |
+| `costflow/services/view_session_cache.py` | 1 | 0 | 4 | Lightweight in-process cache for grid row payloads keyed by view revision. |
 
 ### Cluster: `costflow/views`
 
@@ -771,66 +1057,136 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/project_filter.py` | 3 | 2 | 36 | Project filter widget (重构版). |
 | `costflow/views/report_browser.py` | 1 | 5 | 17 | PyQt report browser for weekly/monthly CostFlow snapshots. |
 | `costflow/views/ribbon.py` | 1 | 0 | 9 | Excel 365 style ribbon container used by the main workbench. |
-| `costflow/views/scoped_workbench_dialog.py` | 1 | 5 | 29 | Non-modal scoped workbench for cost-owner, project-type and project windows. |
+| `costflow/views/scoped_workbench_dialog.py` | 1 | 6 | 30 | Non-modal scoped workbench for cost-owner, project-type and project windows. |
 | `costflow/views/startup_dialog.py` | 1 | 0 | 3 | Startup data-refresh dialog (item 7). |
 | `costflow/views/supplier_maintenance_dialog.py` | 1 | 1 | 12 | Complete PyQt supplier-maintenance workbench. |
 | `costflow/views/toolbar.py` | 1 | 0 | 6 | Top toolbar with the 4 dropdown buttons + UX shortcuts (item 6). |
 
 <!-- END AUTOGEN: structure -->
 
+<!-- END AUTOGEN: structure -->
+
+## 8.5 Symbol index (auto-generated)
+
+Every class, module-level function and method in `costflow/` is listed in
+[`docs/SYMBOLS.md`](SYMBOLS.md), regenerated by `scripts/gen_docs.py` alongside
+§8 above. Use it for symbol lookup; use §8 for module-level summaries and counts.
+
+Do not edit the autogen block in `SYMBOLS.md` by hand.
+
+## 8.6 Curated public entry points
+
+Intentional APIs and orchestration hooks (not every private `_v2_*` helper).
+Full signatures: see [`SYMBOLS.md`](SYMBOLS.md).
+
+### Domain (Qt-free)
+
+| Symbol | Module | Purpose |
+| --- | --- | --- |
+| `load_flow_transactions` | `loader.py` | SQLite `flow_transactions` → `Record[]` with overrides |
+| `load_workbook_bundle` | `workers/load_worker.py` | Records, indices, `SplitEngine`, optional cache hydrate |
+| `SplitEngine.auto_split` | `split_engine.py` | Build L1/L2/L3 split tree for one record |
+| `ProjectResolver.resolve` | `project_map.py` | Match project token/address to master row |
+| `VendorResolver.resolve_payee` | `project_map.py` | Match payee to vendor master |
+| `compute_cache_fingerprint` | `services/split_cache.py` | Shared invalidation key for L1/L2 caches |
+| `build_rows` | `views/presenter.py` | Flat/grid row payloads for analysis view modes |
+| `build_cost_summary_rows` | `views/presenter.py` | Adapt `CostSummaryPresenter` to `GridRow` |
+
+### Services (redesign)
+
+| Symbol | Module | Purpose |
+| --- | --- | --- |
+| `CostSummaryPresenter.build_view` | `project_views.py` | Project cost summary rows + formulas |
+| `ProjectInfoPresenter.build_view` | `project_views.py` | Project info grid rows |
+| `ProjectProfileService.save_profile` | `project_views.py` | Profile/pending-cost writes + audit/sync |
+| `ProjectMappingService.commit` | `project_views.py` | Token mapping + recognition cache updates |
+| `UnifiedAnalysisPresenter.build_view` | `analysis_views.py` | Phase 8 unified analysis views |
+| `ReportService.generate_report` | `reports.py` | Weekly/monthly snapshot + revision |
+| `PermissionService.check_action` | `permissions.py` | Allow/deny with reason |
+| `FlowRecognitionService.recognize_record` | `master_data_sync.py` | Project/vendor recognition cache writes |
+| `RightClickActionService.run_action` | `right_click_actions.py` | Translate/download/AI/modify-details |
+| `SourceVersionService.classify_import` | `source_versioning.py` | Incremental import row classification |
+| `SplitCacheService.try_hydrate` | `split_cache.py` | Load split rows from SQLite before UI paint |
+| `CacheCoordinator.get_or_build` | `cache_coordinator.py` | L2 presenter cache with revision key |
+
+### Integrations (I/O)
+
+| Symbol | Module | Purpose |
+| --- | --- | --- |
+| `ingest_source_artifact` | `integrations/source_ingestion.py` | Persist manual/online source into SQLite |
+| `analyze_workbook` | `integrations/legacy_lark_ramp_transformer.py` | **Frozen** — legacy transform only |
+
+### Controller mixins (orchestration)
+
+| Symbol | Mixin | Purpose |
+| --- | --- | --- |
+| `_v2_load_workbook` | `WorkbookMixin` | Start load worker / init pipeline |
+| `_on_v2_loaded` | `WorkbookMixin` | Post-load sync, filters, precompute |
+| `_v2_refresh_grid` | `GridMixin` | Presenter → grid apply_state |
+| `_v2_apply_filters_impl` | `FilteringMixin` | Filter chain → filtered record set |
+| `CellEditCommand` | `EditingMixin` | Undoable cell edit |
+| `_v2_ensure_splits_for_records` | `EditingMixin` | Lazy split tiering |
+| `_start_lark_refresh` / `_start_ramp_refresh` | `RefreshMixin` | Online export orchestration |
+
+### Workers
+
+| Symbol | Module | Purpose |
+| --- | --- | --- |
+| `LarkProLoadWorker` | `load_worker.py` | Background load + cache hydrate |
+| `SplitPrecomputeWorker` | `split_worker.py` | Background incremental split persist |
+| `TranslationWorker` / `AIWorker` | `translate_worker.py`, `ai_worker.py` | Network calls off UI thread |
+
 ## 9. Testing logic
 
-The automated safety net is a headless (offscreen) Qt test suite under
-`tests/`, run with `pytest` + `pytest-qt`.
+Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
 
-- **Headless Qt**: `tests/conftest.py` forces `QT_QPA_PLATFORM=offscreen` before
-  any `QApplication` is created and neutralizes every blocking dialog so tests
-  never hang.
-- **Fixtures**: `sample_workbook` writes a tiny synthetic `Lark&Ramp_total`
-  workbook (loads in ms); `main_window` builds a real `MainWindow` bound to an
-  isolated `tmp_path` (so the SQLite cache lands in `tmp_path/data`);
-  `loaded_window` loads the synthetic bundle synchronously.
-- **Test kinds**:
-  - smoke/integration: `tests/test_mainwindow_smoke.py` constructs the window,
-    loads data, filters, switches views, edits + undoes.
-  - unit: `tests/test_text_utils.py`, `tests/test_workers.py`,
-    `tests/test_load_worker.py`, `tests/test_paths.py`, `tests/test_db.py`
-    cover pure helpers, worker payloads, the loader bundle, path helpers,
-    SQLite migrations and local data-foundation DAOs; `tests/test_field_catalog.py`
-    verifies shared field keys, required prefixes and the `scope_cost_code` /
-    `flow_cost_code` distinction; `tests/test_master_data_sync.py` covers local
-    Project/Vendor mirror sync, project/vendor recognition states and writes to
-    `flow_transactions.recognized_*` cache columns; `tests/test_project_views.py`
-    covers Phase 4/5/6 cost summary, unconfirmed source-token rows, leaf split
-    formula rollups, pending-cost overrides/audits, project filters, fixed vs
-    custom columns, project token mapping cache writes and project info area
-    formulas; `tests/test_redesign_phase_7_8_9.py` covers project-level budget
-    import previews/commits, unified analysis presenters and report
-    versions/revisions/snapshots; `tests/test_redesign_phase_10_13.py` covers
-    local permissions, source versioning, mock browser refresh, labor/worker
-    defaults, shared labor Project ID resolution, contract/supplier
-    special-module services, supplier maintenance read-model statistics and
-    scoped presenter filtering; `tests/test_mainwindow_smoke.py` covers the
-    labor-analysis PyQt confirmation dialog, shared Project ID auto-fill,
-    editable selected-row confirmation, confirmed-row refresh and the full
-    supplier-maintenance PyQt workflow from Vendor selection to raw-payee mapping
-    save and supplier-view refresh;
-    `tests/test_redesign_phase_14_15.py` covers unified selection/action
-    services, modify-details payloads, release-hardened migrations, offline local
-    service startup and parent-split rollup regressions;
-    `tests/test_plan_acceptance.py` and `test_plan_acceptance_dialog_opens_and_lists_items`
-    in `test_mainwindow_smoke.py` cover the plan acceptance registry probes and PyQt dialog;
-    `tests/test_grid_context_menu.py` covers the standard PyQt context-menu layout,
-    `HeaderFilterSpec` serialization and shared header filter/sort helpers;
-    `tests/test_mainwindow_smoke.py` also covers the main-grid filter/sort status
-    bar, unified context-menu builder, scoped-workbench header filter/sort controls
-    and pop-out grid header menus.
-- **Mocking**: external systems (Playwright, xlwings, network, keyring) are
-  never touched in tests; the workbook loader runs against the synthetic file.
+### Environment and fixtures
 
-Test policy: every code change ships with matching tests; new pure logic gets a
-unit test, new window behavior extends the smoke tests. Tests must be green
-before the change is considered done.
+- **`tests/conftest.py`:** sets `QT_QPA_PLATFORM=offscreen`; autouse dialog
+  neutralization (`QMessageBox`, `QFileDialog`, etc.).
+- **`sample_workbook`:** session-scoped synthetic `Lark&Ramp.xlsm`.
+- **`main_window`:** real `MainWindow` on isolated `tmp_path`.
+- **`loaded_window`:** synchronous load via `load_workbook_bundle` + `_on_v2_loaded`.
+
+**Policy:** never touch Playwright, xlwings, network or keyring in tests; mock
+or inject fakes per `conftest.py` patterns.
+
+### Feature ↔ test coverage matrix
+
+| Feature (§2) | Test file(s) | Coverage |
+| --- | --- | --- |
+| Data load | `test_loader.py`, `test_load_worker.py`, `test_db.py`, smoke | **Strong** |
+| Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, smoke | **Strong** |
+| Split & classification | `test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`, `test_workers.py`, `test_split_persist.py` | **Strong** |
+| Cost rollups & summaries | `test_presenter.py`, `test_project_views.py`, phase 7–9, smoke | **Partial** — no direct `cost_rollup`/`cost_logic` unit tests |
+| Interactive grid | smoke, `test_grid_context_menu.py` | **Partial** — no dedicated `grid.py` copy/paste tests |
+| Cell editing + undo | smoke, `test_db.py` (`cell_state`) | **Strong** |
+| Filtering & search | `test_filter_terms.py`, `test_grid_context_menu.py`, smoke | **Strong** |
+| Lark/Ramp refresh | `test_source_ingestion.py` | **Partial** — transform/ingest only; no Playwright controller tests |
+| Attachment download | `test_text_utils.py` (import alias only) | **Minimal** |
+| AI / translation | `test_workers.py` (injected fakes) | **Partial** |
+| Data-source import | `test_data_sources.py`, phase 7–9 | **Partial** — `budget_import.py` not singled out |
+| Local data foundation | `test_db.py` | **Strong** |
+| Field catalog | `test_field_catalog.py` | **Strong** |
+| Master data sync | `test_master_data_sync.py` | **Strong** |
+| Project views (4–6) | `test_project_views.py`, smoke | **Strong** |
+| Unified analysis (8) | `test_redesign_phase_7_8_9.py` | **Strong** |
+| Reports (9) | `test_redesign_phase_7_8_9.py`, smoke | **Partial** — no Word/PDF export or scheduler tests |
+| Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, smoke | **Partial** — no full admin UI tests |
+| Source versioning | `test_redesign_phase_10_13.py` | **Partial** — service/mock only; no rollback UI tests |
+| Special modules | `test_redesign_phase_10_13.py`, smoke | **Strong** |
+| Right-click actions | `test_redesign_phase_14_15.py`, `test_grid_context_menu.py`, smoke | **Strong** |
+| Plan acceptance | `test_plan_acceptance.py`, smoke | **Strong** |
+| Presenter cache L2 | `test_cache_coordinator.py` | **Thin** |
+| gen_docs autogen | `test_gen_docs.py` | **Strong** (`--check` stale detection) |
+| View session cache L3 | — | **None** (stub not wired) |
+| Auto-cache & recovery | — | **None** |
+| Cloud sync | — | **None** |
+| Local save | — | **None** |
+| Crash guard | — | **None** |
+
+Every code change ships matching tests: new pure logic → unit test under
+`tests/`; new/changed window behavior → extend `test_mainwindow_smoke.py`.
 
 ## 10. Build, run & quality gate
 
@@ -838,34 +1194,77 @@ before the change is considered done.
 # install
 pip install -r requirements.txt -r requirements-dev.txt
 
+# one-time: git hooks (catch stale SYMBOLS.md / §8 before commit)
+pre-commit install
+
 # run the app
 python CostFlow.py          # or: python -m costflow
 
-# one-button quality gate (compile + tests + lint on tests/)
-powershell -File scripts/check.ps1
-
-# regenerate this doc's structure section
+# regenerate auto-managed docs after changing costflow/ code
 python scripts/gen_docs.py
+
+# verify docs match code (no writes; used by check.ps1 / pre-commit / CI)
+python scripts/gen_docs.py --check
+
+# one-button quality gate (compile + tests + lint + gen_docs --check)
+powershell -File scripts/check.ps1
 ```
+
+### Automated doc enforcement
+
+| Layer | When | What it runs |
+| --- | --- | --- |
+| **gen_docs write** | You, after code changes | `python scripts/gen_docs.py` → updates §8 + `SYMBOLS.md` |
+| **gen_docs --check** | Quality gate / hook / CI | Fails if autogen blocks are stale (does not write) |
+| **pre-commit** | Every `git commit` (after `pre-commit install`) | `python scripts/gen_docs.py --check` via [`.pre-commit-config.yaml`](../.pre-commit-config.yaml) |
+| **CI** | Every push/PR to GitHub | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — pytest, ruff, `gen_docs --check` |
+
+Narrative sections of this file (§0–§7, §9–§11 except §8) are **not** auto-verified;
+update them manually when behavior changes.
 
 Linting: `ruff` enforces `E/W/F/I/B/UP` strictly on `tests/`; the monolith-era
 modules carry advisory debt that is paid down as code is touched. Do not
 mass-reformat; keep newly written/edited code clean.
 
+## 10.5 Glossary
+
+Bilingual anchors for fields and UI labels. Canonical keys live in
+[`DATA_DICTIONARY.md`](ui_redesign/DATA_DICTIONARY.md).
+
+| English key / term | Chinese UI (where shown) | Meaning |
+| --- | --- | --- |
+| `cost_owner` | 成本经办人 | Person responsible for project cost on the owner side |
+| `project_type` | 项目类型 | Project category for filtering and reports |
+| `scope_cost_code` | Cost Code (scope) | Canonical Explanation-of-Scope / category code |
+| `flow_cost_code` | (source flow code) | Code traced from source flow or split row, not the scope canonical |
+| `record_key` | — | Stable row identity for source versioning and split cache |
+| `source_key` | — | Which source feed (Speed Lark, Payment Lark, Ramp) |
+| `recognized_*` | — | Automatic project/vendor recognition cache on `flow_transactions` |
+| `cloud_*` | — | Local SQLite mirror of Supabase business tables |
+| `leaf split amount` | — | `split_rows.split_amount` on rows with no child pointing to them as parent |
+| `pending cost` | 待发生成本 | Override or formula-derived remaining expected cost |
+| `unconfirmed row` | 未确认 | Cost-summary row for unmatched/ambiguous source project token |
+| `scoped workbench` | 独立窗口 | Non-modal window filtered by cost owner, project type or project |
+| `plan acceptance` | 计划验收 | Runtime checklist against redesign plan UI requirements |
+
 ## 11. Maintenance contract (read this first)
 
 This project is maintained by changing code through AI assistants. To keep the
 codebase and this document from drifting, every change — by any AI or human —
-MUST follow [`AGENTS.md`](../AGENTS.md). In short:
+MUST follow [`AGENTS.md`](../AGENTS.md). Start with [§0.5 AI onboarding](#05-ai-and-contributor-onboarding)
+for navigation. In short:
 
 1. Put new code in the right place (see the decision tree in `AGENTS.md`); never
    add feature logic to the `CostFlow.py` launcher.
-2. Add/update tests for the change.
-3. Run `python scripts/gen_docs.py` and update the affected narrative sections of
-   this document.
+2. Add/update tests for the change (see [§9 coverage matrix](#9-testing-logic)).
+3. Run `python scripts/gen_docs.py` (updates §8 and [`SYMBOLS.md`](SYMBOLS.md))
+   and update narrative sections when [`AGENTS.md` §3.1](../AGENTS.md#31-narrative-docs-trigger-based)
+   triggers apply (not every refactor needs a narrative edit).
 4. Run `powershell -File scripts/check.ps1`; if it fails, fix and re-run until
    green.
-5. Report what changed, the test result, and confirm the doc was updated.
+5. Report what changed, the test result, and include the **Documentation** block
+   from [`AGENTS.md` §5](../AGENTS.md#5-report-back) (autogen status + narrative
+   updates or N/A with reason).
 
 Also follow [`AGENTS.md`](../AGENTS.md) §6 (coding behavior) and §7
 (CodeGraph/MCP, optional).

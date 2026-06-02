@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QFileDialog, QMessageBox, QProgressDialog
+from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from costflow.paths import inputs_dir, workbook_path
 from costflow.workers import (
@@ -108,6 +108,33 @@ class WorkbookMixin:
                 self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
         except Exception as e:
             print(f"cost_code preload warning: {e}")
+
+    def _schedule_presenter_cache_warm(self, delay_ms: int = 3000) -> None:
+        import os
+
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        QTimer.singleShot(max(0, int(delay_ms)), self._warm_presenter_caches_async)
+
+    def _warm_presenter_caches_async(self) -> None:
+        import os
+        import threading
+
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        db = self._costflow_db
+        if db is None:
+            return
+
+        def run() -> None:
+            try:
+                from costflow.services.project_views import CostSummaryPresenter
+
+                CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+            except Exception as e:
+                print(f"presenter cache warm warning: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
         self.ensure_costflow()
@@ -222,7 +249,9 @@ class WorkbookMixin:
         self._costflow_load_worker = worker
         worker.start()
 
-    def _on_v2_loaded(self, path, records, cost_codes, projects, vendors, warnings):
+    def _on_v2_loaded(
+        self, path, records, cost_codes, projects, vendors, warnings, split_engine=None
+    ):
         """Receiver for ``LarkProLoadWorker.loaded``.
 
         Re-populates both the legacy ``self.all_records`` dict list and the
@@ -253,7 +282,10 @@ class WorkbookMixin:
             try:
                 from costflow.split_engine import SplitEngine
 
-                self._costflow_split_engine = SplitEngine(projects, cost_codes)
+                if split_engine is not None:
+                    self._costflow_split_engine = split_engine
+                else:
+                    self._costflow_split_engine = SplitEngine(projects, cost_codes)
             except Exception as e:
                 print(f"split engine init warning: {e}")
                 self._costflow_split_engine = None
@@ -293,13 +325,10 @@ class WorkbookMixin:
             finally:
                 self._v2_in_apply = False
 
-            # Phase 1.5 — try the persistent split cache before falling back
-            # to a full background precompute. Returns True if a worker was
-            # spawned (caller defers grid refresh until it finishes).
-            if not self._maybe_start_split_precompute(path):
-                # Either the cache hydrated synchronously, or the engine
-                # is unavailable — either way we can refresh the grid now.
-                self._v2_apply_filters()
+            # Phase 1.5 — hydrate cache (if load worker did not), show grid, background delta.
+            self._maybe_start_split_precompute(path, records, split_engine is not None)
+            self._v2_startup_apply_filters()
+            self._schedule_presenter_cache_warm()
 
             self.lbl_excel_status.setText(f"已分析 {len(records)} 条数据 (v2)")
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
@@ -327,11 +356,24 @@ class WorkbookMixin:
             traceback.print_exc()
             self._on_v2_load_failed(str(e))
 
-    def _maybe_start_split_precompute(self, excel_path: str) -> bool:
-        """Hydrate fresh split cache or rebuild stale cache in the background."""
+    def _v2_startup_apply_filters(self) -> None:
+        """First grid paint after load — skip heavy scan when no project is selected."""
+        proj_state = self._v2_project_filter.state() if self._v2_project_filter else None
+        if proj_state is None or proj_state.is_empty():
+            self._v2_filtered_ids = set()
+            self._v2_show_project_select_hint(True)
+            self._v2_refresh_grid([])
+            self.update_data_stats()
+            return
+        self._v2_apply_filters(immediate=True)
+
+    def _maybe_start_split_precompute(
+        self, excel_path: str, records=None, already_hydrated: bool = False
+    ) -> bool:
+        """Hydrate persisted splits, then background-precompute only missing records."""
         cache = self._costflow_split_cache
         engine = self._costflow_split_engine
-        records = self._costflow_records
+        records = list(records or self._costflow_records or [])
         if cache is None or engine is None or not records or not excel_path:
             return False
 
@@ -342,53 +384,66 @@ class WorkbookMixin:
             print(f"SplitCacheService.status error: {e}")
             return False
 
-        if status.fresh and status.row_count > 0:
-            # Fast path — hydrate the engine and skip the precompute thread.
+        hydrated = 0
+        if not already_hydrated and cache.persisted_row_count() > 0:
             try:
-                db_rows = cache.load_all()
-                engine.hydrate_from_db_rows(db_rows)
+                hydrated = cache.try_hydrate(engine, records)
+                label = "fresh" if status.fresh else "stale-while-revalidate"
                 print(
-                    f"split cache: hydrated {len(db_rows):,} rows for "
-                    f"{status.record_count:,} records (fresh)"
+                    f"split cache: hydrated {hydrated:,} rows "
+                    f"({label}, meta records {status.record_count:,})"
                 )
-                return False
             except Exception as e:
                 import traceback
 
                 traceback.print_exc()
-                print(f"hydrate failed, falling back to full precompute: {e}")
+                print(f"hydrate failed, will precompute missing records: {e}")
+        elif already_hydrated:
+            hydrated = sum(len(rows) for rows in engine.rows_by_record.values())
+            print(f"split cache: hydrated {hydrated:,} rows (load-worker path)")
+
+        if status.fresh and hydrated > 0:
+            return False
 
         missing = [r for r in records if r.record_id not in engine.rows_by_record]
         if not missing:
             return False
-        print(f"split cache: stale/missing; precomputing {len(missing):,} records in background")
+
+        print(
+            f"split cache: incremental precompute for {len(missing):,} / {len(records):,} records"
+        )
         worker = SplitPrecomputeWorker(
-            missing, engine, cache, excel_path, status.fingerprint, parent=self
+            missing,
+            engine,
+            cache,
+            excel_path,
+            status.fingerprint,
+            parent=self,
+            incremental=True,
         )
         worker.progress.connect(self._on_split_precompute_progress)
         worker.finished_ok.connect(self._on_split_precompute_finished)
         worker.failed.connect(self._on_split_precompute_failed)
         worker.finished.connect(lambda: setattr(self, "_split_precompute_worker", None))
         self._split_precompute_worker = worker
-        if len(missing) >= 1000:
-            dlg = QProgressDialog("正在后台准备拆分缓存...", "取消", 0, len(missing), self)
-            dlg.setWindowTitle("正在准备数据展示栏")
-            dlg.setWindowModality(Qt.WindowModality.WindowModal)
-            dlg.setMinimumDuration(500)
-            dlg.canceled.connect(worker.request_abort)
-            self._split_progress_dialog = dlg
-            dlg.show()
+        self._split_progress_dialog = None
+        self._show_split_precompute_status(len(missing), len(records))
         worker.start()
         return True
 
-    def _on_split_precompute_progress(self, done: int, total: int, message: str):
-        dlg = self._split_progress_dialog
-        if dlg is None:
-            return
+    def _show_split_precompute_status(self, missing_count: int, total_count: int) -> None:
         try:
-            dlg.setMaximum(max(1, total))
-            dlg.setValue(done)
-            dlg.setLabelText(message)
+            self.lbl_excel_status.setText(
+                f"已加载缓存，后台补齐拆分 {missing_count:,} / {total_count:,} 条…"
+            )
+            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+        except Exception:
+            pass
+
+    def _on_split_precompute_progress(self, done: int, total: int, message: str):
+        try:
+            self.lbl_excel_status.setText(message)
+            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         except Exception:
             pass
 

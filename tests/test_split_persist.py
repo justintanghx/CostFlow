@@ -1,0 +1,195 @@
+"""Tests for writing in-memory split rows into SQLite."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from costflow.db import Database, FlowTransactionDAO
+from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope, ScopedViewService
+from costflow.services.split_cache import persist_engine_splits
+from costflow.split_engine import SplitRow
+
+
+class SplitPersistTest(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.addCleanup(self.cleanup)
+
+    def cleanup(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def test_persist_engine_splits_enables_scoped_flow_view(self):
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_master(
+                org_id, project_id, project_name, created_at, updated_at
+            ) VALUES('local', 'S0014', 'Atherton', '1', '1')
+            """
+        )
+        dao = FlowTransactionDAO(self.db)
+        dao.replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "s0014-1",
+                    "source_key": "speed_lark",
+                    "source_row": 14001,
+                    "amount": 1500,
+                }
+            ],
+        )
+        dao.update_project_recognition(
+            "s0014-1",
+            project_id="S0014",
+            project_name="Atherton",
+            state="confirmed",
+            method="exact_id",
+            score=1.0,
+        )
+        engine = SimpleNamespace(
+            rows_by_record={
+                14001: [
+                    SplitRow(
+                        row_id="s0014-L1",
+                        record_id=14001,
+                        parent_row_id=None,
+                        level=1,
+                        sort_order=0,
+                        project_name="S0014",
+                        split_amount=1500.0,
+                    )
+                ]
+            }
+        )
+        written = persist_engine_splits(self.db, engine, [14001])
+        self.assertEqual(written, 1)
+
+        from costflow.cost_code import CostCodeEntry, CostCodeIndex
+        from costflow.services.analysis_views import UnifiedAnalysisPresenter
+
+        presenter = UnifiedAnalysisPresenter(
+            self.db,
+            CostCodeIndex([CostCodeEntry("01-00-0010", "labor")]),
+        )
+        scoped_flow = ScopedViewService(self.db).analysis_view(
+            Scope(SCOPE_PROJECT_ID_KEY, "S0014"),
+            presenter,
+            "build_flow_view",
+        )
+        child_amounts = [
+            child.values.get("split_amount") for row in scoped_flow.rows for child in row.children
+        ]
+        self.assertEqual(child_amounts, [1500.0])
+
+    def test_record_ids_matching_scope_uses_source_row(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
+
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_master(
+                org_id, project_id, project_name, created_at, updated_at
+            ) VALUES('local', 'S0014', 'Atherton', '1', '1')
+            """
+        )
+        dao = FlowTransactionDAO(self.db)
+        dao.replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "s0014-scope",
+                    "source_key": "speed_lark",
+                    "source_row": 14099,
+                    "amount": 10,
+                }
+            ],
+        )
+        dao.update_project_recognition(
+            "s0014-scope",
+            project_id="S0014",
+            project_name="Atherton",
+            state="confirmed",
+            method="exact_id",
+            score=1.0,
+        )
+        window = MainWindow.__new__(MainWindow)
+        window._costflow_db = self.db
+        scope = Scope(SCOPE_PROJECT_ID_KEY, "S0014")
+        record_ids = window._v2_record_ids_matching_scope(scope)
+        self.assertIn(14099, record_ids)
+
+    def test_sync_recognition_enables_scoped_flow_view_without_prior_flow_recognition(self):
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_master(
+                org_id, project_id, project_name, created_at, updated_at
+            ) VALUES('local', 'S0014', 'Atherton', '1', '1')
+            """
+        )
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "s0014-addr",
+                    "source_key": "speed_lark",
+                    "source_row": 14002,
+                    "recognized_project_id": "",
+                    "recognized_project_state": "",
+                    "amount": 2200,
+                }
+            ],
+        )
+        engine = SimpleNamespace(
+            rows_by_record={
+                14002: [
+                    SplitRow(
+                        row_id="s0014-addr-L1",
+                        record_id=14002,
+                        parent_row_id=None,
+                        level=1,
+                        sort_order=0,
+                        project_name="561 Walsh Rd",
+                        split_amount=2200.0,
+                    )
+                ]
+            }
+        )
+        persist_engine_splits(self.db, engine, [14002])
+        FlowTransactionDAO(self.db).update_project_recognition(
+            "s0014-addr",
+            project_id="S0014",
+            project_name="Atherton",
+            state="confirmed",
+            method="scoped_open",
+            score=1.0,
+        )
+
+        from costflow.cost_code import CostCodeEntry, CostCodeIndex
+        from costflow.services.analysis_views import UnifiedAnalysisPresenter
+
+        presenter = UnifiedAnalysisPresenter(
+            self.db,
+            CostCodeIndex([CostCodeEntry("01-00-0010", "labor")]),
+        )
+        scoped_flow = ScopedViewService(self.db).analysis_view(
+            Scope(SCOPE_PROJECT_ID_KEY, "S0014"),
+            presenter,
+            "build_flow_view",
+        )
+        child_amounts = [
+            child.values.get("split_amount") for row in scoped_flow.rows for child in row.children
+        ]
+        self.assertEqual(child_amounts, [2200.0])

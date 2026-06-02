@@ -10,3 +10,4 @@
 pytest>=8.0          # test runner
 pytest-qt>=4.4       # headless Qt fixtures (offscreen) for GUI tests
 ruff>=0.6            # linter + formatter
+pre-commit>=3.0      # git pre-commit hooks (see .pre-commit-config.yaml)

@@ -89,26 +89,25 @@ class EditingMixin:
         missing = [r for r in records if r.record_id not in engine.rows_by_record]
         if not missing:
             return
-        dialog = None
         if len(missing) >= 50:
-            dialog = QProgressDialog("正在拆分计算 0 / 0", "", 0, len(missing), self)
-            dialog.setWindowTitle("正在准备数据展示栏")
-            dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
-            dialog.setMinimumDuration(300)
-            dialog.setCancelButton(None)
-            dialog.setValue(0)
-            dialog.show()
-        changed_ids = []
-        for idx, rec in enumerate(missing, start=1):
+            self._v2_schedule_lazy_split_precompute(missing)
+            return
+        changed_ids = self._v2_auto_split_records(missing, engine)
+        self._v2_persist_lazy_split_changes(changed_ids, engine)
+
+    def _v2_auto_split_records(self, records, engine) -> list[int]:
+        changed_ids: list[int] = []
+        for rec in records:
             try:
                 engine.auto_split(rec)
                 changed_ids.append(rec.record_id)
             except Exception as e:
                 print(f"lazy auto_split failed for record_id={rec.record_id}: {e}")
-            if dialog is not None and (idx == 1 or idx == len(missing) or idx % 20 == 0):
-                dialog.setLabelText(f"正在拆分计算 {idx:,} / {len(missing):,}")
-                dialog.setValue(idx)
-                QApplication.processEvents()
+        return changed_ids
+
+    def _v2_persist_lazy_split_changes(self, changed_ids: list[int], engine) -> None:
+        if not changed_ids:
+            return
         cache = self._costflow_split_cache
         excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
         if cache is None or not excel_path:
@@ -119,18 +118,40 @@ class EditingMixin:
                 status = cache.status(excel_path)
                 fingerprint = status.fingerprint
                 self._costflow_split_fingerprint = fingerprint
-            if fingerprint and changed_ids:
-                if dialog is not None:
-                    dialog.setLabelText("正在写入拆分缓存...")
-                    dialog.setValue(len(missing))
-                    QApplication.processEvents()
+            if fingerprint:
                 cache.update_for_records(excel_path, engine, changed_ids)
         except Exception as e:
             print(f"lazy split cache write warning: {e}")
-        finally:
-            if dialog is not None:
-                dialog.setValue(len(missing))
-                dialog.close()
+
+    def _v2_schedule_lazy_split_precompute(self, records) -> None:
+        """Background split for large visible sets — non-blocking UI."""
+        worker = getattr(self, "_split_precompute_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        engine = self._costflow_split_engine
+        cache = self._costflow_split_cache
+        excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
+        if engine is None or cache is None or not excel_path:
+            return
+        try:
+            from costflow.workers import SplitPrecomputeWorker
+
+            status = cache.status(excel_path)
+            self._costflow_split_fingerprint = status.fingerprint
+            precompute_worker = SplitPrecomputeWorker(
+                records, engine, cache, excel_path, status.fingerprint, parent=self
+            )
+            precompute_worker.progress.connect(self._on_split_precompute_progress)
+            precompute_worker.finished_ok.connect(self._on_split_precompute_finished)
+            precompute_worker.failed.connect(self._on_split_precompute_failed)
+            precompute_worker.finished.connect(
+                lambda: setattr(self, "_split_precompute_worker", None)
+            )
+            self._split_precompute_worker = precompute_worker
+            self._show_split_precompute_status(len(records), len(self._costflow_records or records))
+            precompute_worker.start()
+        except Exception as e:
+            print(f"lazy split precompute schedule warning: {e}")
 
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""

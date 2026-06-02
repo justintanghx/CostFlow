@@ -1,37 +1,37 @@
-"""Regenerate the auto-managed structure section of ``docs/DEVELOPMENT.md``.
+"""Regenerate auto-managed documentation for the CostFlow package.
 
-This walks the ``costflow`` package with the ``ast`` module and rewrites the
-block delimited by the ``<!-- BEGIN AUTOGEN: structure -->`` /
-``<!-- END AUTOGEN: structure -->`` markers in ``docs/DEVELOPMENT.md`` with an
-up-to-date inventory:
+Walks ``costflow/`` with ``ast`` and updates:
 
-* totals (packages / modules / classes / module-level functions / methods);
-* a per-cluster table of every module, its class/function/method counts and its
-  one-line summary (taken from the module docstring).
+* ``docs/DEVELOPMENT.md`` — structure inventory block (§8)
+* ``docs/SYMBOLS.md`` — full class / function / method index
 
-Run it after any code change so the development document never drifts:
+Usage::
 
-    python scripts/gen_docs.py
+    python scripts/gen_docs.py          # write updates
+    python scripts/gen_docs.py --check  # exit 1 if docs are stale (CI / pre-commit)
 
-The script is deterministic and idempotent: running it without code changes
-leaves ``DEVELOPMENT.md`` byte-for-byte identical. Exit code is non-zero only on
-an unexpected error, so it is safe to call from the quality gate.
+Deterministic and idempotent: running without code changes leaves both files
+byte-for-byte identical.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 import os
+import sys
 from dataclasses import dataclass, field
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = "costflow"
 DOC_PATH = os.path.join(REPO_ROOT, "docs", "DEVELOPMENT.md")
+SYMBOLS_PATH = os.path.join(REPO_ROOT, "docs", "SYMBOLS.md")
 
-BEGIN_MARKER = "<!-- BEGIN AUTOGEN: structure -->"
-END_MARKER = "<!-- END AUTOGEN: structure -->"
+STRUCTURE_BEGIN = "<!-- BEGIN AUTOGEN: structure -->"
+STRUCTURE_END = "<!-- END AUTOGEN: structure -->"
+SYMBOLS_BEGIN = "<!-- BEGIN AUTOGEN: symbols -->"
+SYMBOLS_END = "<!-- END AUTOGEN: symbols -->"
 
-# Human-readable description for each cluster (top-level area of the package).
 CLUSTER_LABELS = {
     ".": "Foundation / domain modules (package root)",
     "app": "Application shell: window wiring, bootstrap, legacy adapter",
@@ -45,6 +45,16 @@ CLUSTER_LABELS = {
 
 
 @dataclass
+class SymbolInfo:
+    kind: str  # class | function | method
+    name: str
+    qualified_name: str
+    line: int
+    summary: str
+    is_private: bool
+
+
+@dataclass
 class ModuleInfo:
     rel_path: str
     cluster: str
@@ -52,6 +62,7 @@ class ModuleInfo:
     functions: int = 0
     methods: int = 0
     summary: str = ""
+    symbols: list[SymbolInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -65,8 +76,8 @@ class Totals:
     modules_by_cluster: dict = field(default_factory=dict)
 
 
-def _summary(tree: ast.Module) -> str:
-    doc = ast.get_docstring(tree) or ""
+def _summary(node: ast.AST) -> str:
+    doc = ast.get_docstring(node) or ""
     first = doc.strip().splitlines()[0].strip() if doc.strip() else ""
     return first
 
@@ -75,12 +86,53 @@ def _cluster_of(rel_dir: str) -> str:
     rel_dir = rel_dir.replace(os.sep, "/")
     if rel_dir in ("", "."):
         return "."
-    # Collapse anything below app/controllers and the top-level areas.
     if rel_dir.startswith("app/controllers"):
         return "app/controllers"
     if rel_dir.startswith("app"):
         return "app"
     return rel_dir.split("/")[0]
+
+
+def _collect_symbols(tree: ast.Module, rel_path: str) -> list[SymbolInfo]:
+    symbols: list[SymbolInfo] = []
+
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            symbols.append(
+                SymbolInfo(
+                    kind="class",
+                    name=node.name,
+                    qualified_name=node.name,
+                    line=node.lineno,
+                    summary=_summary(node),
+                    is_private=node.name.startswith("_"),
+                )
+            )
+            for sub in node.body:
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    symbols.append(
+                        SymbolInfo(
+                            kind="method",
+                            name=sub.name,
+                            qualified_name=f"{node.name}.{sub.name}",
+                            line=sub.lineno,
+                            summary=_summary(sub),
+                            is_private=sub.name.startswith("_"),
+                        )
+                    )
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            symbols.append(
+                SymbolInfo(
+                    kind="function",
+                    name=node.name,
+                    qualified_name=node.name,
+                    line=node.lineno,
+                    summary=_summary(node),
+                    is_private=node.name.startswith("_"),
+                )
+            )
+
+    return symbols
 
 
 def analyze() -> tuple[list[ModuleInfo], Totals]:
@@ -105,6 +157,7 @@ def analyze() -> tuple[list[ModuleInfo], Totals]:
                 rel_path=f"{PACKAGE}/{rel}",
                 cluster=_cluster_of(rel_dir),
                 summary=_summary(tree),
+                symbols=_collect_symbols(tree, rel),
             )
             for node in tree.body:
                 if isinstance(node, ast.ClassDef):
@@ -130,9 +183,13 @@ def analyze() -> tuple[list[ModuleInfo], Totals]:
     return modules, totals
 
 
-def render(totals: Totals) -> str:
+def _escape_cell(text: str) -> str:
+    return text.replace("|", "\\|") if text else ""
+
+
+def render_structure(totals: Totals) -> str:
     lines: list[str] = []
-    lines.append(BEGIN_MARKER)
+    lines.append(STRUCTURE_BEGIN)
     lines.append("")
     lines.append(
         "_Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; "
@@ -151,7 +208,6 @@ def render(totals: Totals) -> str:
     lines.append(f"| Methods (functions inside classes) | {totals.methods} |")
     lines.append("")
 
-    # Order clusters with the documented labels first, then any extras.
     ordered = [c for c in CLUSTER_LABELS if c in totals.modules_by_cluster]
     ordered += [c for c in totals.modules_by_cluster if c not in CLUSTER_LABELS]
 
@@ -167,48 +223,184 @@ def render(totals: Totals) -> str:
         lines.append("| Module | Classes | Funcs | Methods | Summary |")
         lines.append("| --- | --- | --- | --- | --- |")
         for m in mods:
-            summary = m.summary.replace("|", "\\|") if m.summary else ""
+            summary = _escape_cell(m.summary)
             lines.append(
                 f"| `{m.rel_path}` | {m.classes} | {m.functions} | {m.methods} | {summary} |"
             )
         lines.append("")
 
-    lines.append(END_MARKER)
+    lines.append(STRUCTURE_END)
     return "\n".join(lines)
 
 
-def main() -> int:
-    _modules, totals = analyze()
-    block = render(totals)
+def render_symbols(modules: list[ModuleInfo], totals: Totals) -> str:
+    lines: list[str] = []
+    lines.append(SYMBOLS_BEGIN)
+    lines.append("")
+    lines.append(
+        "_Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; "
+        "re-run the script after code changes._"
+    )
+    lines.append("")
+    lines.append("### Totals")
+    lines.append("")
+    lines.append("| Metric | Count |")
+    lines.append("| --- | --- |")
+    lines.append(f"| Modules | {totals.modules} |")
+    lines.append(f"| Classes | {totals.classes} |")
+    lines.append(f"| Module-level functions | {totals.functions} |")
+    lines.append(f"| Methods | {totals.methods} |")
+    lines.append("")
+    lines.append("### Cluster index")
+    lines.append("")
 
-    if not os.path.isfile(DOC_PATH):
-        raise SystemExit(
-            f"{DOC_PATH} not found. Create docs/DEVELOPMENT.md with the AUTOGEN markers first."
-        )
+    by_cluster: dict[str, list[ModuleInfo]] = {}
+    for m in modules:
+        by_cluster.setdefault(m.cluster, []).append(m)
 
-    with open(DOC_PATH, encoding="utf-8") as fh:
+    ordered = [c for c in CLUSTER_LABELS if c in by_cluster]
+    ordered += [c for c in by_cluster if c not in CLUSTER_LABELS]
+
+    for cluster in ordered:
+        title = "costflow (root)" if cluster == "." else f"costflow/{cluster}"
+        anchor = title.replace(" ", "-").replace("/", "-").replace("(", "").replace(")", "")
+        lines.append(f"- [{title}](#cluster-{anchor.lower()})")
+
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+
+    for cluster in ordered:
+        mods = by_cluster[cluster]
+        label = CLUSTER_LABELS.get(cluster, "")
+        title = "costflow (root)" if cluster == "." else f"costflow/{cluster}"
+        anchor = title.replace(" ", "-").replace("/", "-").replace("(", "").replace(")", "")
+        lines.append(f"## Cluster: `{title}` {{#cluster-{anchor.lower()}}}")
+        if label:
+            lines.append("")
+            lines.append(f"_{label}._")
+        lines.append("")
+
+        for mod in mods:
+            lines.append(f"### `{mod.rel_path}`")
+            if mod.summary:
+                lines.append("")
+                lines.append(f"_{_escape_cell(mod.summary)}._")
+            lines.append("")
+            if not mod.symbols:
+                lines.append("_No top-level symbols._")
+                lines.append("")
+                continue
+            lines.append("| Kind | Name | Line | Summary |")
+            lines.append("| --- | --- | --- | --- |")
+            for sym in mod.symbols:
+                name = sym.qualified_name
+                if sym.is_private:
+                    name = f"{name} `(private)`"
+                summary = _escape_cell(sym.summary)
+                lines.append(f"| {sym.kind} | `{name}` | {sym.line} | {summary} |")
+            lines.append("")
+
+    lines.append(SYMBOLS_END)
+    return "\n".join(lines)
+
+
+def _merged_content(path: str, begin: str, end: str, block: str) -> str:
+    if not os.path.isfile(path):
+        raise SystemExit(f"{path} not found.")
+    with open(path, encoding="utf-8") as fh:
         content = fh.read()
-
-    if BEGIN_MARKER not in content or END_MARKER not in content:
+    if begin not in content or end not in content:
         raise SystemExit(
-            "AUTOGEN markers not found in docs/DEVELOPMENT.md. "
-            f"Add a block delimited by:\n  {BEGIN_MARKER}\n  {END_MARKER}"
+            f"AUTOGEN markers not found in {path}. "
+            f"Add a block delimited by:\n  {begin}\n  {end}"
         )
+    pre = content.split(begin)[0]
+    post = content.split(end, 1)[1]
+    return f"{pre}{block}{post}"
 
-    pre = content.split(BEGIN_MARKER)[0]
-    post = content.split(END_MARKER, 1)[1]
-    new_content = f"{pre}{block}{post}"
 
-    if new_content != content:
-        with open(DOC_PATH, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(new_content)
-        print("docs/DEVELOPMENT.md structure section updated.")
-    else:
-        print("docs/DEVELOPMENT.md already up to date.")
+def _block_is_stale(path: str, begin: str, end: str, block: str) -> bool:
+    current = _merged_content(path, begin, end, block)
+    with open(path, encoding="utf-8") as fh:
+        return fh.read() != current
+
+
+def check_docs(structure_block: str, symbols_block: str) -> int:
+    stale: list[str] = []
+    if _block_is_stale(DOC_PATH, STRUCTURE_BEGIN, STRUCTURE_END, structure_block):
+        stale.append("docs/DEVELOPMENT.md (§8 autogen block)")
+    if _block_is_stale(SYMBOLS_PATH, SYMBOLS_BEGIN, SYMBOLS_END, symbols_block):
+        stale.append("docs/SYMBOLS.md (autogen block)")
+
+    if stale:
+        print("Auto-generated documentation is stale:", file=sys.stderr)
+        for item in stale:
+            print(f"  - {item}", file=sys.stderr)
+        print("", file=sys.stderr)
+        print("Fix:", file=sys.stderr)
+        print("  python scripts/gen_docs.py", file=sys.stderr)
+        print("  git add docs/DEVELOPMENT.md docs/SYMBOLS.md", file=sys.stderr)
+        return 1
+
+    print("Auto-generated documentation is up to date.")
+    return 0
+
+
+def write_docs(structure_block: str, symbols_block: str) -> None:
+    changed = False
+
+    new_dev = _merged_content(DOC_PATH, STRUCTURE_BEGIN, STRUCTURE_END, structure_block)
+    with open(DOC_PATH, encoding="utf-8") as fh:
+        if fh.read() != new_dev:
+            with open(DOC_PATH, "w", encoding="utf-8", newline="\n") as out:
+                out.write(new_dev)
+            print("docs/DEVELOPMENT.md structure section updated.")
+            changed = True
+        else:
+            print("docs/DEVELOPMENT.md structure section already up to date.")
+
+    new_symbols = _merged_content(SYMBOLS_PATH, SYMBOLS_BEGIN, SYMBOLS_END, symbols_block)
+    with open(SYMBOLS_PATH, encoding="utf-8") as fh:
+        if fh.read() != new_symbols:
+            with open(SYMBOLS_PATH, "w", encoding="utf-8", newline="\n") as out:
+                out.write(new_symbols)
+            print("docs/SYMBOLS.md updated.")
+            changed = True
+        else:
+            print("docs/SYMBOLS.md already up to date.")
+
+    if not changed:
+        print("No documentation changes needed.")
+
+
+def _print_totals(totals: Totals) -> None:
     print(
         f"clusters={totals.clusters} packages={totals.packages} modules={totals.modules} "
         f"classes={totals.classes} functions={totals.functions} methods={totals.methods}"
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Regenerate or verify auto-managed docs.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if docs/DEVELOPMENT.md §8 or docs/SYMBOLS.md is stale (no writes)",
+    )
+    args = parser.parse_args(argv)
+
+    modules, totals = analyze()
+    structure_block = render_structure(totals)
+    symbols_block = render_symbols(modules, totals)
+
+    if args.check:
+        rc = check_docs(structure_block, symbols_block)
+        _print_totals(totals)
+        return rc
+
+    write_docs(structure_block, symbols_block)
+    _print_totals(totals)
     return 0
 
 

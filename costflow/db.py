@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 16
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1008,6 +1008,36 @@ class Database:
             except Exception:
                 pass
 
+    def _apply_v15(self) -> None:
+        """Split-row stable record_key for incremental cache invalidation."""
+        cols = set(self._table_columns("split_rows"))
+        if "record_key" not in cols:
+            self._conn.execute("ALTER TABLE split_rows ADD COLUMN record_key TEXT")
+        self._conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_split_rows_record_key
+                ON split_rows(record_key);
+            """
+        )
+        try:
+            self._conn.execute(
+                """
+                UPDATE split_rows
+                SET record_key = (
+                    SELECT ft.record_key FROM flow_transactions ft
+                    WHERE ft.source_row = split_rows.record_id
+                    LIMIT 1
+                )
+                WHERE (record_key IS NULL OR record_key = '')
+                  AND EXISTS (
+                    SELECT 1 FROM flow_transactions ft
+                    WHERE ft.source_row = split_rows.record_id
+                  )
+                """
+            )
+        except Exception:
+            pass
+
     def _apply_v14(self) -> None:
         """UI redesign Phase 15 release-hardening indexes."""
         self._conn.executescript(
@@ -1047,6 +1077,72 @@ class Database:
         self._apply_v12()
         self._apply_v13()
         self._apply_v14()
+        self._apply_v15()
+        self._apply_v16()
+
+    def _apply_v16(self) -> None:
+        """Remap legacy sequential split_rows.record_id values to flow source_row."""
+        cols = set(self._table_columns("split_rows"))
+        if "record_key" not in cols or "record_id" not in cols:
+            return
+        if not self._table_columns("flow_transactions"):
+            return
+        try:
+            self._conn.execute(
+                """
+                UPDATE split_rows
+                SET record_key = (
+                    SELECT ft.record_key FROM flow_transactions ft
+                    WHERE ft.source_row = split_rows.record_id
+                    LIMIT 1
+                )
+                WHERE (record_key IS NULL OR record_key = '')
+                  AND EXISTS (
+                    SELECT 1 FROM flow_transactions ft
+                    WHERE ft.source_row = split_rows.record_id
+                  )
+                """
+            )
+            from costflow.services.split_cache import build_legacy_seq_to_source_row
+
+            seq_map = build_legacy_seq_to_source_row(self)
+            valid_source_rows = {
+                int(row["source_row"])
+                for row in self._conn.execute(
+                    "SELECT source_row FROM flow_transactions WHERE source_row IS NOT NULL"
+                ).fetchall()
+                if row["source_row"] is not None
+            }
+            for old_id, new_id in seq_map.items():
+                if old_id == new_id or new_id not in valid_source_rows:
+                    continue
+                if old_id in valid_source_rows:
+                    continue
+                self._conn.execute(
+                    "UPDATE split_rows SET record_id=? WHERE record_id=?",
+                    (new_id, old_id),
+                )
+            self._conn.execute(
+                """
+                UPDATE split_rows
+                SET record_id = (
+                    SELECT ft.source_row FROM flow_transactions ft
+                    WHERE ft.record_key = split_rows.record_key
+                    LIMIT 1
+                )
+                WHERE record_key IS NOT NULL AND record_key != ''
+                  AND record_id NOT IN (
+                    SELECT source_row FROM flow_transactions WHERE source_row IS NOT NULL
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM flow_transactions ft
+                    WHERE ft.record_key = split_rows.record_key
+                  )
+                """
+            )
+            self._conn.execute("DELETE FROM split_cache_meta")
+        except Exception:
+            pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))

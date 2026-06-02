@@ -36,10 +36,19 @@ class _FakeCache:
     def __init__(self, row_count=42):
         self.row_count = row_count
         self.stored = None
+        self.updated = None
+        self.finalized = None
 
     def store_all(self, excel_path, fingerprint, engine):
         self.stored = (excel_path, fingerprint, engine)
         return self.row_count
+
+    def update_for_records(self, excel_path, engine, changed_ids):
+        self.updated = (excel_path, engine, list(changed_ids))
+        return self.row_count
+
+    def finalize_incremental(self, excel_path, fingerprint, engine):
+        self.finalized = (excel_path, fingerprint, engine)
 
 
 def test_workbook_controller_uses_canonical_workers():
@@ -68,6 +77,19 @@ def test_split_worker_empty_emits_finished(qapp):
     worker.finished_ok.connect(lambda rc, rows: results.append((rc, rows)))
     worker.run()
     assert results == [(0, 0)]
+
+
+def test_split_worker_incremental_uses_update_for_records(qapp):
+    engine = _FakeEngine()
+    cache = _FakeCache(row_count=7)
+    records = [_FakeRecord(1), _FakeRecord(2)]
+    worker = SplitPrecomputeWorker(
+        records, engine, cache, "wb.xlsm", "fp123", batch_size=1, incremental=True
+    )
+    worker.run()
+    assert cache.stored is None
+    assert cache.updated == ("wb.xlsm", engine, [1, 2])
+    assert cache.finalized == ("wb.xlsm", "fp123", engine)
 
 
 def test_split_worker_processes_and_persists(qapp):
@@ -194,3 +216,41 @@ def test_translation_worker_runs(qapp, monkeypatch):
     assert translated == "ZH:hello"
     assert source_text == "hello"
     assert count == 2  # reports the original item count
+
+
+def test_maybe_start_split_precompute_skips_worker_when_cache_fresh(
+    main_window, sample_workbook, monkeypatch
+):
+    from costflow.services.split_cache import SplitCacheService
+    from costflow.split_engine import SplitEngine
+    from costflow.workers.load_worker import load_workbook_bundle
+
+    window = main_window
+    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    engine = SplitEngine(bundle.projects, bundle.cost_codes)
+    for rec in bundle.records:
+        engine.auto_split(rec)
+    cache = SplitCacheService(window._costflow_db)
+    fp = cache.status(bundle.path).fingerprint
+    cache.store_all(bundle.path, fp, engine)
+
+    started = []
+
+    class _SpyWorker:
+        def __init__(self, *args, **kwargs):
+            started.append(1)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(
+        "costflow.app.controllers.workbook.SplitPrecomputeWorker",
+        _SpyWorker,
+    )
+
+    window._costflow_records = list(bundle.records)
+    window._costflow_split_engine = engine
+    window._costflow_split_cache = cache
+    window._costflow_excel_path = bundle.path
+    window._maybe_start_split_precompute(bundle.path, bundle.records, True)
+    assert not started

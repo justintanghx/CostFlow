@@ -24,3 +24,5 @@ data redesign.
 These documents are the implementation contract for future code changes. Do not
 change field names, formulas, roles or source-version behavior in code without
 updating the corresponding document.
+
+Implementation status and code/test mapping: [`docs/DEVELOPMENT.md` §7.6](../DEVELOPMENT.md#76-redesign-phase-map).

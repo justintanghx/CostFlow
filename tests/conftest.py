@@ -183,5 +183,6 @@ def loaded_window(main_window, sample_workbook):
         bundle.projects,
         bundle.vendors,
         bundle.warnings,
+        bundle.split_engine,
     )
     return window

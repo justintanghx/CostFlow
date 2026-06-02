@@ -461,6 +461,103 @@ class RedesignPhase1013Test(unittest.TestCase):
         alias_setting = self.db.fetchone("SELECT value FROM settings WHERE key='vendor_aliases'")
         self.assertIn("Raw Payee", alias_setting["value"])
 
+    def test_scoped_cost_summary_excludes_unconfirmed_rows(self):
+        self.seed_projects()
+        self.seed_flow_data()
+        self.db.execute(
+            """
+            INSERT INTO split_rows(
+                row_id, record_id, level, sort_order, project_name,
+                cost_code, split_amount, updated_at
+            ) VALUES('99-L1', 99, 1, 99, 'Unknown Token', '', 50, 1)
+            """
+        )
+        from costflow.services.project_views import CostSummaryFilter, CostSummaryPresenter
+        from costflow.views.presenter import build_cost_summary_rows
+
+        all_rows = build_cost_summary_rows(self.db, include_unconfirmed=True)
+        scoped_rows = build_cost_summary_rows(
+            self.db,
+            filters=CostSummaryFilter(project_ids=frozenset({"P1"})),
+            include_unconfirmed=False,
+        )
+        full_view = CostSummaryPresenter(self.db).build_view(
+            CostSummaryFilter.empty(),
+            include_unconfirmed=True,
+        )
+        scoped_view = CostSummaryPresenter(self.db).build_view(
+            CostSummaryFilter(project_ids=frozenset({"P1"})),
+            include_unconfirmed=False,
+        )
+        self.assertTrue(any(row.section == "unconfirmed" for row in full_view.rows))
+        self.assertFalse(any(row.section == "unconfirmed" for row in scoped_view.rows))
+        self.assertTrue(any(str(row.row_id).startswith("summary-unconfirmed:") for row in all_rows))
+        self.assertFalse(
+            any(str(row.row_id).startswith("summary-unconfirmed:") for row in scoped_rows)
+        )
+        self.assertEqual(
+            {str(row.cells.get("summary_project_id") or "") for row in scoped_rows},
+            {"P1"},
+        )
+
+    def test_scoped_flow_view_after_split_rows_for_project(self):
+        self.seed_projects()
+        self.seed_flow_data()
+        service = ScopedViewService(self.db)
+        presenter = UnifiedAnalysisPresenter(
+            self.db,
+            CostCodeIndex([CostCodeEntry("01-00-0010", "labor")]),
+        )
+        scoped_flow = service.analysis_view(
+            Scope(SCOPE_PROJECT_ID_KEY, "P1"),
+            presenter,
+            "build_flow_view",
+        )
+        child_project_ids = {
+            child.values["project_id"] for row in scoped_flow.rows for child in row.children
+        }
+        self.assertEqual(child_project_ids, {"P1"})
+
+    def test_project_ids_for_scope_uses_ui_overrides_when_profile_scope_blank(self):
+        import json
+
+        from costflow.db import SettingsDAO
+        from costflow.services.project_views import CostSummaryFilter, CostSummaryPresenter
+
+        self.seed_projects()
+        self.db.execute(
+            """
+            UPDATE cloud_project_profile
+            SET cost_owner='', project_type=''
+            WHERE org_id='local'
+            """
+        )
+        SettingsDAO(self.db).set(
+            "analysis_overrides",
+            json.dumps(
+                {
+                    "summary-P1": {
+                        "summary_project_id": "P1",
+                        "summary_cost_owner": "Alice",
+                        "summary_project_type": "Type A",
+                    }
+                },
+                ensure_ascii=False,
+            ),
+        )
+        service = ScopedViewService(self.db)
+        owner_scope = Scope(SCOPE_COST_OWNER_KEY, "Alice")
+        type_scope = Scope(SCOPE_PROJECT_TYPE_KEY, "Type A")
+        self.assertEqual(service.project_ids_for_scope(owner_scope), {"P1"})
+        self.assertEqual(service.project_ids_for_scope(type_scope), {"P1"})
+        owner_view = CostSummaryPresenter(self.db).build_view(
+            CostSummaryFilter(cost_owners=frozenset({"Alice"}))
+        )
+        self.assertEqual(
+            {row.values["summary_project_id"] for row in owner_view.confirmed_rows},
+            {"P1"},
+        )
+
     def test_phase13_scoped_views_and_permissions_reuse_presenters(self):
         self.seed_projects()
         self.seed_flow_data()

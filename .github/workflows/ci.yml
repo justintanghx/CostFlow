@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Byte-compile
+        run: python -m compileall -q costflow tests CostFlow.py
+
+      - name: Pytest
+        run: python -m pytest -q
+
+      - name: Ruff (tests/)
+        run: |
+          python -m ruff check tests
+          python -m ruff format --check tests
+
+      - name: Verify auto-generated docs
+        run: python scripts/gen_docs.py --check

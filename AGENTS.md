@@ -6,8 +6,8 @@ alike. Read it fully before making changes; no separate `.cursor/rules` files
 are required.
 
 The companion reference is [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md): the
-full development document (features, data/UI/testing logic, and an
-auto-generated structure inventory).
+full development document (features, data/UI/testing logic, architecture,
+onboarding for AI agents, and auto-generated structure + symbol indexes).
 
 ---
 
@@ -68,11 +68,65 @@ Placement rules:
 
 ## 3. Update the development document (always)
 
-1. Run `python scripts/gen_docs.py` to refresh the auto-generated structure
-   section (clusters/modules/classes/functions/methods) in
-   `docs/DEVELOPMENT.md`.
-2. Manually update any narrative section affected by the change (feature
-   catalogue, data-analysis logic, UI logic, testing logic, layout).
+Documentation has two tiers: **auto-generated** (always, machine-enforced) and
+**narrative** (trigger-based, declared in the report-back).
+
+### 3.0 Auto-generated docs (always)
+
+Applies to **any** change under `costflow/`:
+
+1. Run `python scripts/gen_docs.py` to refresh §8 in
+   [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) and
+   [`docs/SYMBOLS.md`](docs/SYMBOLS.md).
+2. **Commit those files in the same change** as the code.
+
+If you skip this, `python scripts/gen_docs.py --check`, `scripts/check.ps1`,
+pre-commit and CI will **fail** until docs are regenerated and committed.
+
+This tier does not depend on change size — there is no "small change" exemption.
+
+### 3.1 Narrative docs (trigger-based)
+
+Narrative sections are the **hand-written** parts of `docs/DEVELOPMENT.md` (§0–§7,
+§9–§11 except §8, plus §8.5–§8.6). Update them when a **trigger** fires — not
+when the diff is "large", and not by skipping because the change feels minor.
+
+```mermaid
+flowchart TD
+  codeChange["costflow/ code changed"] --> autogen["Always: gen_docs.py + commit SYMBOLS + §8"]
+  codeChange --> triggers{"Any narrative trigger T1-T7?"}
+  triggers -- yes --> narrative["Update DEVELOPMENT narrative sections"]
+  triggers -- no --> declare["Report: Narrative docs N/A + reason"]
+  narrative --> report["Report: sections updated + trigger IDs"]
+  declare --> report
+```
+
+**Narrative triggers** — update if **any** applies (when in doubt, update):
+
+| ID | Trigger | Typical DEVELOPMENT sections |
+| --- | --- | --- |
+| T1 | User-visible UI: menus, views, dialogs, labels, shortcuts, editability | §2 row, §5 |
+| T2 | Data pipeline: load, ingest, split, cache, recognition, rollups | §2 row, §3.3–3.5, §4 |
+| T3 | Schema / persistence: `db.py`, new columns/tables, migration version | §4, §7.5, §7.6 |
+| T4 | Public entry points: new module, mixin, service API in §8.6 scope | §2 row, §8.6, §0.5 table |
+| T5 | Permissions, formulas, field keys (also update matching `docs/ui_redesign/` doc) | §2, §4, §10.5 + redesign doc |
+| T6 | Tests: new test file or materially new coverage area | §9 matrix row |
+| T7 | Repo layout, paths, bootstrap, quality gate / hooks / CI | §6, §7, §10 |
+
+**Narrative N/A allowed** only when **all** of the following are true:
+
+- No trigger T1–T7 applies.
+- Observable behavior and contracts are unchanged (refactor, rename private
+  symbols, performance-only, comments/formatting).
+- Autogen (§3.0) and tests (§2) still run and pass.
+
+**Anti-lazy rule:** Do not classify a change as "small" to skip narrative updates.
+Use the trigger list above. If unsure whether a trigger applies, treat it as
+triggered and update the minimum narrative delta.
+
+**Minimum narrative delta when triggered:** the smallest edit that restores
+accuracy (e.g. one §2 table row, one paragraph, one §8.6 row) — not a full
+document rewrite.
 
 ## 4. Run the quality gate and auto-fix
 
@@ -83,7 +137,22 @@ powershell -File scripts/check.ps1
 ```
 
 It must end with "All gating checks passed." (compile + full pytest + ruff on
-`tests/`). If anything fails:
+`tests/` + **gen_docs --check**). Step 4 verifies §8 and `SYMBOLS.md` match
+`costflow/`; it does **not** write files — run `python scripts/gen_docs.py`
+first if check fails.
+
+**One-time setup (recommended):** install git pre-commit hooks so stale docs are
+caught before commit:
+
+```
+pip install -r requirements-dev.txt
+pre-commit install
+```
+
+Hooks are defined in [`.pre-commit-config.yaml`](.pre-commit-config.yaml).
+**Remote CI** (`.github/workflows/ci.yml`) runs the same checks on every push/PR.
+
+If anything fails:
 
 1. Read the failure, fix the root cause (do not delete tests to make them pass).
 2. Re-run the gate.
@@ -94,9 +163,21 @@ mass-reformat legacy modules; fix only what you touch.
 
 ## 5. Report back
 
-When done, report: what changed and why, where it lives (which module/mixin and
-why there), the test result (`check.ps1` output summary), and confirm
-`docs/DEVELOPMENT.md` was regenerated/updated.
+When done, report:
+
+- What changed and why, and where it lives (module/mixin and placement rationale).
+- Test result (`check.ps1` output summary or equivalent).
+
+Include a **Documentation** block in every completion message:
+
+```markdown
+### Documentation
+- Autogen: ran gen_docs.py; SYMBOLS.md + §8 committed (or unchanged)
+- Narrative: updated §X, §Y (triggers T2, T4) | N/A — no T1–T7; reason: ...
+```
+
+Use trigger IDs from §3.1. If narrative is N/A, state which triggers you checked
+and why none apply — do not omit this block.
 
 ## 6. Coding behavior
 
@@ -124,7 +205,8 @@ over speed; use judgment on trivial tasks.
 This project has CodeGraph initialized at `.codegraph/`.
 
 For architecture, "where is X", call-chain, impact, or navigation questions,
-prefer CodeGraph MCP tools before broad file scans:
+prefer CodeGraph MCP tools before broad file scans (see also
+[`docs/DEVELOPMENT.md` §0.5](docs/DEVELOPMENT.md#05-ai-and-contributor-onboarding)):
 
 - `codegraph_context` — focused context for a task or feature area
 - `codegraph_search` — find symbols by name
@@ -166,7 +248,8 @@ MCP is an optional enhancement.
 - [ ] Code placed in the correct module per the decision tree (no logic in `CostFlow.py`).
 - [ ] Paths go through `costflow/paths.py`.
 - [ ] Tests added/updated and headless/offline.
-- [ ] `python scripts/gen_docs.py` run; narrative docs updated.
-- [ ] `scripts/check.ps1` is green.
+- [ ] `python scripts/gen_docs.py` run; `docs/SYMBOLS.md` and §8 committed with the code.
+- [ ] Narrative docs: updated per §3.1 triggers **or** explicit N/A with reason in report (§5).
+- [ ] `python scripts/gen_docs.py --check` and `scripts/check.ps1` are green.
 - [ ] Change summary reported to the user.
 - [ ] CodeGraph index synced if the change was structural or a large refactor.

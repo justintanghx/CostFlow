@@ -29,7 +29,16 @@ class SplitPrecomputeWorker(QThread):
     failed = pyqtSignal(str)
 
     def __init__(
-        self, records, engine, cache_service, excel_path, fingerprint, batch_size=200, parent=None
+        self,
+        records,
+        engine,
+        cache_service,
+        excel_path,
+        fingerprint,
+        batch_size=200,
+        *,
+        incremental=False,
+        parent=None,
     ):
         super().__init__(parent)
         self._records = list(records or [])
@@ -38,6 +47,7 @@ class SplitPrecomputeWorker(QThread):
         self._excel_path = excel_path
         self._fingerprint = fingerprint
         self._batch_size = max(1, int(batch_size))
+        self._incremental = bool(incremental)
         self._abort = False
 
     def request_abort(self):
@@ -67,7 +77,18 @@ class SplitPrecomputeWorker(QThread):
 
             # Second pass — persist
             self.progress.emit(total, total, "正在写入缓存数据库…")
-            row_count = self._cache.store_all(self._excel_path, self._fingerprint, self._engine)
+            if self._incremental:
+                changed_ids = [rec.record_id for rec in self._records]
+                row_count = self._cache.update_for_records(
+                    self._excel_path, self._engine, changed_ids
+                )
+                self._cache.finalize_incremental(
+                    self._excel_path, self._fingerprint, self._engine
+                )
+            else:
+                row_count = self._cache.store_all(
+                    self._excel_path, self._fingerprint, self._engine
+                )
             self.finished_ok.emit(len(self._engine.rows_by_record), row_count)
         except Exception as e:
             import traceback

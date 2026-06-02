@@ -84,6 +84,7 @@ class ScopedWorkbenchDialog(QDialog):
         self._on_header_menu_request = on_header_menu_request
         self._on_module_action = on_module_action
         self._fallback_summary_rows = fallback_summary_rows
+        self._rows_cache: dict[tuple, list[GridRow]] = {}
 
         self.setWindowTitle(f"独立作用域工作台 - {self.scope_label()}")
         self._build_ui(dropdown_provider)
@@ -456,11 +457,28 @@ class ScopedWorkbenchDialog(QDialog):
         ColumnPreferenceService(self.db).set_hidden_columns("local", view_key, hidden)
 
     def _rows_for_mode(self, mode: ViewMode) -> list[GridRow]:
+        from costflow.services.cache_coordinator import CacheCoordinator
+
+        revision = CacheCoordinator(self.db).current_revision("scoped")
+        cache_key = (mode.value, revision, self.scope.scope_type, self.scope.keys())
+        cached = self._rows_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = self._build_rows_for_mode(mode)
+        self._rows_cache[cache_key] = rows
+        return rows
+
+    def _build_rows_for_mode(self, mode: ViewMode) -> list[GridRow]:
         if mode == ViewMode.COST_SUMMARY:
-            rows = build_cost_summary_rows(self.db, filters=self._cost_summary_filter())
+            rows = build_cost_summary_rows(
+                self.db,
+                filters=self._cost_summary_filter(),
+                include_unconfirmed=False,
+            )
             if not rows and self._fallback_summary_rows is not None:
-                return self._fallback_summary_rows(self.scope)
-            return rows
+                fallback_rows = self._fallback_summary_rows(self.scope)
+                return _scoped_confirmed_summary_rows(fallback_rows)
+            return _scoped_confirmed_summary_rows(rows)
         if mode == ViewMode.PROJECT_INFO:
             return [
                 row
@@ -502,6 +520,19 @@ class ScopedWorkbenchDialog(QDialog):
     def _trigger_module_action(self, action_id: str) -> None:
         if self._on_module_action is not None:
             self._on_module_action(action_id)
+
+
+def _scoped_confirmed_summary_rows(rows: Sequence[GridRow]) -> list[GridRow]:
+    """Drop global unconfirmed token rows from scoped cost-summary views."""
+    confirmed: list[GridRow] = []
+    for row in rows:
+        if str(row.row_id).startswith("summary-unconfirmed:"):
+            continue
+        section = str((row.raw_cells or {}).get("section") or "")
+        if section == "unconfirmed":
+            continue
+        confirmed.append(row)
+    return confirmed
 
 
 def _flatten_analysis_rows(rows: Sequence[Any]) -> list[Any]:
