@@ -102,10 +102,13 @@ class MasterDataSyncTest(unittest.TestCase):
     def test_project_unmatched_and_ambiguous_states(self):
         service = self.service()
 
-        unmatched = service.recognize_project({"sw_project_addr": "No Such Project"})
+        # Avoid generic tokens like "No Such Project": with rapidfuzz installed,
+        # WRatio can spuriously match "Hidden Door Project" as suggested.
+        unmatched = service.recognize_project({"sw_project_addr": "XYZZY Unknown Place"})
         ambiguous = service.recognize_project({"sw_project_addr": "9"})
 
         self.assertEqual(unmatched.state, "unmatched")
+        self.assertEqual(unmatched.method, "none")
         self.assertEqual(ambiguous.state, "ambiguous")
         self.assertEqual(ambiguous.method, "ambiguous")
 
