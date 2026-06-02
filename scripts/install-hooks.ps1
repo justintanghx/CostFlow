@@ -9,6 +9,6 @@ Write-Host "==> pip install pre-commit (from requirements-dev.txt)" -ForegroundC
 python -m pip install -q pre-commit
 
 Write-Host "==> pre-commit install" -ForegroundColor Cyan
-pre-commit install
+python -m pre_commit install
 
 Write-Host "Hooks installed. They run gen_docs --check on every git commit." -ForegroundColor Green
