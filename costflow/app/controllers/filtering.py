@@ -104,6 +104,9 @@ class FilteringMixin:
             if getattr(self, "_v2_summary_drilldown_active", False)
             else None
         )
+        # Build the project matcher once per pass (memoized) instead of
+        # re-deriving the casefolded selected-set for every record.
+        proj_matcher = self._v2_make_project_matcher(proj_state) if need_project_filter else None
         survivors = []
         for rec in self._costflow_records:
             if legacy_ids is not None and rec.record_id not in legacy_ids:
@@ -120,9 +123,9 @@ class FilteringMixin:
                 keys = {getattr(r, "project_id", "") or getattr(r, "key", "") for r in resolutions}
                 if drilldown_key not in keys:
                     continue
-            if need_project_filter:
+            if proj_matcher is not None:
                 addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
-                if not self._v2_project_filter_match(proj_state, addr_text=addr):
+                if not proj_matcher(addr):
                     continue
             if combo_conditions and not self._v2_record_matches_combo(
                 rec, combo_conditions, combo_logic
@@ -332,6 +335,63 @@ class FilteringMixin:
             return not hit
         return hit  # MODE_INCLUDE 默认
 
+    @staticmethod
+    def _v2_make_project_matcher(state):
+        """Memoized, per-pass equivalent of :meth:`_v2_project_filter_match`.
+
+        The filter scan and ``_v2_compute_project_hide_ids`` call the project
+        match tens of thousands of times per refresh (once per record, once per
+        L2 split row), but the *distinct* address/project strings are far fewer
+        (≤ the project-master size). The original static method rebuilt the
+        casefolded selected-set, re-ran the import and re-split the address on
+        **every** call. This factory hoists those per-pass invariants out once
+        and caches the boolean result by input string — same result, but the hot
+        path collapses from O(records) heavy calls to O(distinct strings).
+
+        Keep the matching rules here in sync with :meth:`_v2_project_filter_match`.
+        """
+        from costflow.views.project_filter import MATCH_EXACT, MODE_EXCLUDE, project_name_matches
+
+        selected = getattr(state, "selected_names", set()) or set()
+        if not selected:
+            return lambda _text: True
+        match_mode = getattr(state, "match_mode", MATCH_EXACT) or MATCH_EXACT
+        exclude = state.mode == MODE_EXCLUDE
+        cache: dict = {}
+
+        if match_mode == MATCH_EXACT:
+            selected_cf = {str(term).casefold() for term in selected}
+
+            def _match(text):
+                key = text or ""
+                cached = cache.get(key, None)
+                if cached is not None:
+                    return cached
+                tokens = [t.strip() for t in key.split("|") if t.strip()]
+                hit = any(token.casefold() in selected_cf for token in tokens)
+                result = (not hit) if exclude else hit
+                cache[key] = result
+                return result
+        else:
+            selected_terms = list(selected)
+
+            def _match(text):
+                key = text or ""
+                cached = cache.get(key, None)
+                if cached is not None:
+                    return cached
+                tokens = [t.strip() for t in key.split("|") if t.strip()]
+                hit = any(
+                    project_name_matches(token, term, match_mode)
+                    for token in tokens
+                    for term in selected_terms
+                )
+                result = (not hit) if exclude else hit
+                cache[key] = result
+                return result
+
+        return _match
+
     def _v2_compute_project_hide_ids(self, records):
         """Return the set of SplitRow.row_id values that should be hidden from
         the grid because they don't match the current project filter.
@@ -352,6 +412,7 @@ class FilteringMixin:
             split_engine = self._costflow_split_engine
             if split_engine is None:
                 return set()
+            matcher = self._v2_make_project_matcher(state)
             hide: set = set()
             for rec in records:
                 rows = split_engine.rows_by_record.get(rec.record_id) or []
@@ -366,7 +427,7 @@ class FilteringMixin:
                 kept_l2 = []
                 for sr in l2_rows:
                     pname = sr.project_name or ""
-                    if self._v2_project_filter_match(state, addr_text=pname):
+                    if matcher(pname):
                         kept_l2.append(sr)
                     else:
                         hide.add(sr.row_id)
