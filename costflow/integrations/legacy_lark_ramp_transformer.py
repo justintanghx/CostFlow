@@ -451,7 +451,7 @@ def get_door(txt):
             if clean not in raw_dict: raw_dict[clean] = 1
 
     # 后处理
-    noNumWhitelist = re.compile(r"(?i)^westmont$|^kassa$|^lisa'?s?\s*house$|^ncc$|^南加$")
+    noNumWhitelist = re.compile(r"(?i)^westmont$|^kassa$|^lisa'?s?\s*house$|^ncc$|^南加$|^n\s+capitol$|^north\s+capitol$")
     keys_to_remove = []
     for k in raw_dict.keys():
         if not re.search(r'\d', k) and not noNumWhitelist.match(k):
