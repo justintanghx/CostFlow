@@ -441,32 +441,32 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `SplitRow` | 56 |  |
-| method | `SplitRow.background` | 73 |  |
-| method | `SplitRow.level_label` | 83 |  |
-| class | `Propagation` | 94 | One side-effect produced by ``on_cell_changed``. |
-| class | `Issue` | 108 |  |
-| class | `SplitEngine` | 117 | Manages the hierarchical splits for all records. |
-| method | `SplitEngine.__init__ `(private)`` | 125 |  |
-| method | `SplitEngine.auto_split` | 138 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.insert_child` | 306 |  |
-| method | `SplitEngine.delete_row` | 344 |  |
-| method | `SplitEngine.on_cell_changed` | 365 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 448 |  |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 467 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
-| method | `SplitEngine._install `(private)`` | 490 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 498 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 506 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 519 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 523 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 534 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 550 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 556 |  |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 574 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 579 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
-| method | `SplitEngine._propagate_l2_collapse `(private)`` | 593 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
-| method | `SplitEngine.to_dict_rows` | 608 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 626 | Restore previously persisted split rows. |
+| class | `SplitRow` | 57 |  |
+| method | `SplitRow.background` | 74 |  |
+| method | `SplitRow.level_label` | 84 |  |
+| class | `Propagation` | 95 | One side-effect produced by ``on_cell_changed``. |
+| class | `Issue` | 110 |  |
+| class | `SplitEngine` | 120 | Manages the hierarchical splits for all records. |
+| method | `SplitEngine.__init__ `(private)`` | 128 |  |
+| method | `SplitEngine.auto_split` | 141 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.insert_child` | 324 |  |
+| method | `SplitEngine.delete_row` | 365 |  |
+| method | `SplitEngine.on_cell_changed` | 384 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 483 |  |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 505 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
+| method | `SplitEngine._install `(private)`` | 528 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 536 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 544 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 557 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 561 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 572 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 590 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 596 |  |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 616 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 623 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
+| method | `SplitEngine._propagate_l2_collapse `(private)`` | 639 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
+| method | `SplitEngine.to_dict_rows` | 653 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 673 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 

@@ -39,10 +39,10 @@ LABEL_L3 = "三级行"
 # Background hex colors per row level (Phase 4.2 / item 1.⑩).
 # Use distinct hue families so a glance at the grid tells you the level
 # regardless of saturation differences from theming.
-COLOR_NONE = "#FFFFFF"   # 无需拆分: white
-COLOR_L1 = "#E3F2FD"     # 一级: light blue
-COLOR_L2 = "#FFF9C4"     # 二级: light yellow
-COLOR_L3 = "#F8BBD0"     # 三级: light pink
+COLOR_NONE = "#FFFFFF"  # 无需拆分: white
+COLOR_L1 = "#E3F2FD"  # 一级: light blue
+COLOR_L2 = "#FFF9C4"  # 二级: light yellow
+COLOR_L3 = "#F8BBD0"  # 三级: light pink
 
 # Cell warning red (item 1.②).
 COLOR_WARN = "#FFCDD2"
@@ -52,12 +52,13 @@ COLOR_WARN = "#FFCDD2"
 # Data classes
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class SplitRow:
     row_id: str
     record_id: int
     parent_row_id: Optional[str]
-    level: int                       # 1, 2, or 3 (0 = unsplit, treated as level 1 visually)
+    level: int  # 1, 2, or 3 (0 = unsplit, treated as level 1 visually)
     sort_order: int
     project_name: str = ""
     cost_code: str = ""
@@ -66,8 +67,8 @@ class SplitRow:
     warning_flags: List[str] = field(default_factory=list)
     is_user_modified: bool = False
     # Volatile metadata (not persisted):
-    is_synthetic: bool = False       # True for the unsplit primary row
-    split_dim: str = ""              # "project" | "cost_code" | "both" | "none"
+    is_synthetic: bool = False  # True for the unsplit primary row
+    split_dim: str = ""  # "project" | "cost_code" | "both" | "none"
 
     @property
     def background(self) -> str:
@@ -97,7 +98,8 @@ class Propagation:
     The grid uses ``op`` to decide whether to refresh a single cell, redraw
     rows, or show a warning popup.
     """
-    op: str          # "update" | "delete" | "warn"
+
+    op: str  # "update" | "delete" | "warn"
     row_id: str = ""
     column: str = ""
     value: str = ""
@@ -113,6 +115,7 @@ class Issue:
 # ---------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------
+
 
 class SplitEngine:
     """Manages the hierarchical splits for all records.
@@ -151,14 +154,24 @@ class SplitEngine:
             single empty row with ``cost_code=""``, ``split_amount=0`` and
             no basis label so the grid does not invent defaults.
         """
-        projects = list(dict.fromkeys(split_multi_token(record.get("sw_project_addr"))))
-        codes = list(dict.fromkeys(split_multi_token(record.get("sw_cost_code"))))
+        proj_raw = split_multi_token(record.get("sw_project_addr"))
+        code_raw = split_multi_token(record.get("sw_cost_code"))
+        projects = list(dict.fromkeys(proj_raw))
+        codes = list(dict.fromkeys(code_raw))
         total = ac._to_float(record.get("amount"))
         flow_split_amt = record.get("flow_split_amount", "")
+        amt_raw = split_multi_token(flow_split_amt)
+        detail_projects = split_multi_token(record.get("desc_details"))
+        parsed_amts = [ac._to_float(a) for a in amt_raw]
         amount_blank = not (record.get("amount") or "").strip()
 
-        # If neither has multiple unique tokens, this row doesn't need splitting.
-        if len(projects) <= 1 and len(codes) <= 1:
+        # 流程拆分金额给出每个分项金额时 → 一项一行、保留重复成本码 (决策Q1)。
+        has_entry_amounts = len(amt_raw) >= 2
+        multi_project = len(projects) > 1
+        multi_code = len(codes) > 1 or (has_entry_amounts and len(code_raw) >= 2)
+
+        # If neither dimension needs splitting, this row is a single row.
+        if not multi_project and not multi_code:
             # Item 16 fix — neither Amount nor flow_split_amount populated:
             # leave the row blank so the user notices the missing data
             # instead of seeing a misleading 0.00 / default basis.
@@ -208,97 +221,102 @@ class SplitEngine:
         )
         children: List[SplitRow] = [l1]
 
-        # Decide dimension.
-        if len(projects) > 1 and len(codes) <= 1:
-            # Bullet ①: split by project, share the single cost code.
-            l1.split_dim = "project"
-            amounts = ac.classify_and_split(
-                record.get("desc_reason"), record.get("desc_details"),
-                flow_split_amt, projects, total,
+        def _amounts_for(tokens):
+            """Allocate amounts to ``tokens``. When 流程拆分金额 supplies exactly one
+            value per row, honour it by position (决策Q1/Q2: 按位置/按流程详情顺序,
+            包含 0 元分项); otherwise fall back to the heuristic classifier."""
+            n = len(tokens)
+            if n >= 1 and len(amt_raw) == n:
+                return [(parsed_amts[i], ac.BASIS_FLOW, "") for i in range(n)]
+            res = ac.classify_and_split(
+                record.get("desc_reason"),
+                record.get("desc_details"),
+                flow_split_amt,
+                tokens,
+                total,
             )
-            shared_code = codes[0] if codes else ""
-            for i, p in enumerate(projects):
-                amt = amounts[i].amount if i < len(amounts) else 0.0
-                basis = amounts[i].basis if i < len(amounts) else ac.BASIS_AVERAGE
-                child = SplitRow(
-                    row_id=f"{record.record_id}-L2-{i}",
-                    record_id=record.record_id,
-                    parent_row_id=l1.row_id,
-                    level=2,
-                    sort_order=i + 1,
-                    project_name=p,
-                    cost_code=shared_code,
-                    split_amount=amt,
-                    split_basis=basis,
-                    warning_flags=["split_amount_total_mismatch"] if i < len(amounts) and getattr(amounts[i], "note", "") == "sum_mismatch" else [],
+            return [
+                (
+                    res[i].amount if i < len(res) else 0.0,
+                    res[i].basis if i < len(res) else ac.BASIS_AVERAGE,
+                    getattr(res[i], "note", "") if i < len(res) else "",
                 )
-                self._mark_unknown_cost_codes(child)
-                children.append(child)
-            l1.split_basis = children[1].split_basis if len(children) > 1 else ""
+                for i in range(n)
+            ]
 
-        elif len(projects) > 1 and len(codes) > 1:
-            # Bullet ②: multi project × multi cost code.
-            l1.split_dim = "both"
-            amounts = ac.classify_and_split(
-                record.get("desc_reason"), record.get("desc_details"),
-                flow_split_amt, projects, total,
+        def _add_l2(i, project_name, cost_code, amt, basis, note="", *, extra_flags=()):
+            flags = list(extra_flags)
+            if note == "sum_mismatch":
+                flags.append("split_amount_total_mismatch")
+            row = SplitRow(
+                row_id=f"{record.record_id}-L2-{i}",
+                record_id=record.record_id,
+                parent_row_id=l1.row_id,
+                level=2,
+                sort_order=i + 1,
+                project_name=project_name,
+                cost_code=cost_code,
+                split_amount=amt,
+                split_basis=basis,
+                warning_flags=flags,
             )
-            if len(projects) == len(codes):
-                pairs = list(zip(projects, codes))
-                warn_codes = False
+            self._mark_unknown_cost_codes(row)
+            children.append(row)
+
+        if multi_project:
+            # 流程项目名称 的顺序对多项目行不可靠；流程详情(desc_details) 给出
+            # 成本码/金额对应的正确项目顺序 (决策Q2/Q3)。能对上数量就用它，否则退回
+            # 原顺序并标记 project_order_unconfirmed 让用户确认 (决策2)。
+            order_source_ok = len(detail_projects) >= 2 and (
+                len(detail_projects) == len(code_raw)
+                or (len(code_raw) <= 1 and len(detail_projects) == len(proj_raw))
+            )
+            row_projects = detail_projects if order_source_ok else proj_raw
+
+            if len(code_raw) <= 1:
+                # Bullet ①: 多项目共享单一成本码。
+                l1.split_dim = "project"
+                shared_code = code_raw[0] if code_raw else (codes[0] if codes else "")
+                amts = _amounts_for(row_projects)
+                for i, p in enumerate(row_projects):
+                    amt, basis, note = amts[i]
+                    _add_l2(i, p, shared_code, amt, basis, note)
+            elif len(code_raw) == len(row_projects):
+                # Bullet ②: 项目↔成本码↔金额按流程详情顺序一一配对。
+                l1.split_dim = "both"
+                amts = _amounts_for(row_projects)
+                extra = () if order_source_ok else ("project_order_unconfirmed",)
+                for i, p in enumerate(row_projects):
+                    amt, basis, note = amts[i]
+                    _add_l2(i, p, code_raw[i], amt, basis, note, extra_flags=extra)
             else:
-                # Split by project, mark cost-code red (bullet ②.2).
-                pairs = [(p, " | ".join(codes)) for p in projects]
-                warn_codes = True
-            for i, (p, c) in enumerate(pairs):
-                amt = amounts[i].amount if i < len(amounts) else 0.0
-                basis = amounts[i].basis if i < len(amounts) else ac.BASIS_AVERAGE
-                row = SplitRow(
-                    row_id=f"{record.record_id}-L2-{i}",
-                    record_id=record.record_id,
-                    parent_row_id=l1.row_id,
-                    level=2,
-                    sort_order=i + 1,
-                    project_name=p,
-                    cost_code=c,
-                    split_amount=amt,
-                    split_basis=basis,
-                )
-                if i < len(amounts) and getattr(amounts[i], "note", "") == "sum_mismatch":
-                    row.warning_flags.append("split_amount_total_mismatch")
-                if warn_codes:
-                    row.warning_flags.append("cost_code_count_mismatch")
-                self._mark_unknown_cost_codes(row)
-                children.append(row)
-            l1.split_basis = children[1].split_basis if len(children) > 1 else ""
-
+                # Bullet ②.2 / 决策Q4: 数量对不上 → 按项目拆、成本码合并显示并标红。
+                l1.split_dim = "both"
+                merged_code = " | ".join(codes)
+                amts = _amounts_for(projects)
+                for i, p in enumerate(projects):
+                    amt, basis, note = amts[i]
+                    _add_l2(
+                        i,
+                        p,
+                        merged_code,
+                        amt,
+                        basis,
+                        note,
+                        extra_flags=("cost_code_count_mismatch",),
+                    )
         else:
-            # len(projects) <= 1 and len(codes) > 1 — bullet ③: split by cost code.
+            # Bullet ③ / 案例①: 单项目、多成本码。有每项金额则保留全部条目(含重复)，
+            # 否则去重 (Fix 5)。
             l1.split_dim = "cost_code"
-            amounts = ac.classify_and_split(
-                record.get("desc_reason"), record.get("desc_details"),
-                flow_split_amt, codes, total,
-            )
-            shared_proj = projects[0] if projects else ""
-            for i, c in enumerate(codes):
-                amt = amounts[i].amount if i < len(amounts) else 0.0
-                basis = amounts[i].basis if i < len(amounts) else ac.BASIS_AVERAGE
-                child = SplitRow(
-                    row_id=f"{record.record_id}-L2-{i}",
-                    record_id=record.record_id,
-                    parent_row_id=l1.row_id,
-                    level=2,
-                    sort_order=i + 1,
-                    project_name=shared_proj,
-                    cost_code=c,
-                    split_amount=amt,
-                    split_basis=basis,
-                    warning_flags=["split_amount_total_mismatch"] if i < len(amounts) and getattr(amounts[i], "note", "") == "sum_mismatch" else [],
-                )
-                self._mark_unknown_cost_codes(child)
-                children.append(child)
-            l1.split_basis = children[1].split_basis if len(children) > 1 else ""
+            effective_codes = code_raw if has_entry_amounts else codes
+            shared_proj = proj_raw[0] if proj_raw else (projects[0] if projects else "")
+            amts = _amounts_for(effective_codes)
+            for i, c in enumerate(effective_codes):
+                amt, basis, note = amts[i]
+                _add_l2(i, shared_proj, c, amt, basis, note)
 
+        l1.split_basis = children[1].split_basis if len(children) > 1 else ""
         self._install(record.record_id, children)
         return children
 
@@ -307,8 +325,11 @@ class SplitEngine:
         parent = self.all_rows.get(parent_row_id)
         if not parent or parent.level >= 3:
             return None
-        siblings = [r for r in self.rows_by_record.get(parent.record_id, [])
-                    if r.parent_row_id == parent_row_id]
+        siblings = [
+            r
+            for r in self.rows_by_record.get(parent.record_id, [])
+            if r.parent_row_id == parent_row_id
+        ]
         if parent.level in (0, 1):
             if parent.level == 0:
                 parent.level = 1
@@ -357,9 +378,7 @@ class SplitEngine:
         if row.level == 2:
             remaining = [r for r in survivors if r.level == 2]
             if 0 < len(remaining) < 2:
-                warnings.append(
-                    f"流程编号 {rid} 的二级行数量少于 2，请补齐或删除所有二级行。"
-                )
+                warnings.append(f"流程编号 {rid} 的二级行数量少于 2，请补齐或删除所有二级行。")
         return warnings
 
     def on_cell_changed(
@@ -385,22 +404,26 @@ class SplitEngine:
             if limit is not None:
                 rows = self.rows_by_record.get(row.record_id, [])
                 siblings = [
-                    r for r in rows
+                    r
+                    for r in rows
                     if r.parent_row_id == row.parent_row_id and r.row_id != row.row_id
                 ]
                 sibling_total = sum(float(r.split_amount or 0.0) for r in siblings)
                 if sibling_total + new_amount > limit + 0.01:
-                    out.append(Propagation(
-                        op="warn",
-                        message=f"拆分金额合计不能大于被拆分金额 {limit:,.2f}。",
-                    ))
+                    out.append(
+                        Propagation(
+                            op="warn",
+                            message=f"拆分金额合计不能大于被拆分金额 {limit:,.2f}。",
+                        )
+                    )
                     return out
             row.split_amount = new_amount
             row.split_basis = ac.BASIS_MANUAL
             row.is_user_modified = True
             self._recompute_aggregate(row.record_id)
-            out.append(Propagation(op="update", row_id=row_id, column="split_basis",
-                                   value=ac.BASIS_MANUAL))
+            out.append(
+                Propagation(op="update", row_id=row_id, column="split_basis", value=ac.BASIS_MANUAL)
+            )
             return out
 
         if column == "project_name":
@@ -411,8 +434,14 @@ class SplitEngine:
                 parent = self.all_rows.get(row.parent_row_id)
                 if parent:
                     parent.project_name = row.project_name
-                    out.append(Propagation(op="update", row_id=parent.row_id,
-                                           column="project_name", value=parent.project_name))
+                    out.append(
+                        Propagation(
+                            op="update",
+                            row_id=parent.row_id,
+                            column="project_name",
+                            value=parent.project_name,
+                        )
+                    )
             # Bullet ⑤: L1 multi-project -> single -> auto-delete L2 children that
             # were created from project split.
             if row.level == 1:
@@ -430,8 +459,14 @@ class SplitEngine:
                 parent = self.all_rows.get(row.parent_row_id)
                 if parent:
                     self._rebuild_parent_aggregate_str(parent, "cost_code")
-                    out.append(Propagation(op="update", row_id=parent.row_id,
-                                           column="cost_code", value=parent.cost_code))
+                    out.append(
+                        Propagation(
+                            op="update",
+                            row_id=parent.row_id,
+                            column="cost_code",
+                            value=parent.cost_code,
+                        )
+                    )
             if row.level == 1:
                 self._propagate_l1_collapse(row, out, dim="cost_code")
             if row.level == 2:
@@ -454,13 +489,16 @@ class SplitEngine:
                 continue
             l2 = [r for r in rows if r.level == 2]
             if l2 and len(l2) < 2:
-                issues.append(Issue(row_id=l1.row_id,
-                                    message=f"流程 {rid} 的二级行少于 2 个"))
+                issues.append(Issue(row_id=l1.row_id, message=f"流程 {rid} 的二级行少于 2 个"))
             for parent in l2:
                 kids = [r for r in rows if r.parent_row_id == parent.row_id]
                 if kids and len(kids) < 2:
-                    issues.append(Issue(row_id=parent.row_id,
-                                        message=f"流程 {rid} 的二级行 {parent.row_id} 的三级行少于 2 个"))
+                    issues.append(
+                        Issue(
+                            row_id=parent.row_id,
+                            message=f"流程 {rid} 的二级行 {parent.row_id} 的三级行少于 2 个",
+                        )
+                    )
         return issues
 
     # ---- "hide split rows" helper (bullet ⑪) ------------------------------
@@ -518,7 +556,7 @@ class SplitEngine:
 
     def _next_sort_order(self, record_id: int) -> int:
         rows = self.rows_by_record.get(record_id, [])
-        return (max((r.sort_order for r in rows), default=0) + 1)
+        return max((r.sort_order for r in rows), default=0) + 1
 
     def _collect_descendants(self, rows: Sequence[SplitRow], row_id: str) -> set:
         out = set()
@@ -531,7 +569,9 @@ class SplitEngine:
                     frontier.append(r.row_id)
         return out
 
-    def _next_child_index(self, record_id: int, level_tag: str, parent_idx: Optional[int] = None) -> int:
+    def _next_child_index(
+        self, record_id: int, level_tag: str, parent_idx: Optional[int] = None
+    ) -> int:
         """Return the next numeric suffix without reusing deleted row ids."""
         prefix = f"{record_id}-{level_tag}-"
         if level_tag == "L3" and parent_idx is not None:
@@ -561,7 +601,9 @@ class SplitEngine:
         l2s = [r for r in rows if r.level == 2]
         if l2s:
             l1.split_amount = round(sum(r.split_amount for r in l2s), 2)
-            l1.project_name = " | ".join(dict.fromkeys(r.project_name for r in l2s if r.project_name))
+            l1.project_name = " | ".join(
+                dict.fromkeys(r.project_name for r in l2s if r.project_name)
+            )
             l1.cost_code = " | ".join(dict.fromkeys(r.cost_code for r in l2s if r.cost_code))
         # And L3 -> L2 aggregation
         for parent in l2s:
@@ -573,7 +615,9 @@ class SplitEngine:
 
     def _rebuild_parent_aggregate_str(self, parent: SplitRow, attr: str) -> None:
         rows = self.rows_by_record.get(parent.record_id, [])
-        kids = [getattr(r, attr) for r in rows if r.parent_row_id == parent.row_id and getattr(r, attr)]
+        kids = [
+            getattr(r, attr) for r in rows if r.parent_row_id == parent.row_id and getattr(r, attr)
+        ]
         setattr(parent, attr, " | ".join(dict.fromkeys(kids)))
 
     def _propagate_l1_collapse(self, l1: SplitRow, out: List[Propagation], *, dim: str) -> None:
@@ -585,8 +629,10 @@ class SplitEngine:
             if l2_kids:
                 for r in l2_kids:
                     self.delete_row(r.row_id)
-                msg = (f"流程 {l1.record_id} 的多 {'项目' if dim == 'project' else 'Cost Code'} "
-                       f"改为单 {'项目' if dim == 'project' else 'Cost Code'}，已自动删除二级 / 三级行。")
+                msg = (
+                    f"流程 {l1.record_id} 的多 {'项目' if dim == 'project' else 'Cost Code'} "
+                    f"改为单 {'项目' if dim == 'project' else 'Cost Code'}，已自动删除二级 / 三级行。"
+                )
                 self.warn_callback(msg)
                 out.append(Propagation(op="warn", message=msg))
 
@@ -599,8 +645,7 @@ class SplitEngine:
             if l3_kids:
                 for r in l3_kids:
                     self.delete_row(r.row_id)
-                msg = (f"二级行 {l2.row_id} 的多 Cost Code 改为单 Cost Code，"
-                       "已自动删除其三级行。")
+                msg = f"二级行 {l2.row_id} 的多 Cost Code 改为单 Cost Code，已自动删除其三级行。"
                 self.warn_callback(msg)
                 out.append(Propagation(op="warn", message=msg))
 
@@ -608,19 +653,21 @@ class SplitEngine:
     def to_dict_rows(self, record_id: int) -> List[Dict]:
         out: List[Dict] = []
         for r in self.rows_by_record.get(record_id, []):
-            out.append({
-                "row_id": r.row_id,
-                "record_id": r.record_id,
-                "parent_row_id": r.parent_row_id,
-                "level": r.level,
-                "sort_order": r.sort_order,
-                "project_name": r.project_name,
-                "cost_code": r.cost_code,
-                "split_amount": r.split_amount,
-                "split_basis": r.split_basis,
-                "warning_flags": list(r.warning_flags),
-                "is_user_modified": r.is_user_modified,
-            })
+            out.append(
+                {
+                    "row_id": r.row_id,
+                    "record_id": r.record_id,
+                    "parent_row_id": r.parent_row_id,
+                    "level": r.level,
+                    "sort_order": r.sort_order,
+                    "project_name": r.project_name,
+                    "cost_code": r.cost_code,
+                    "split_amount": r.split_amount,
+                    "split_basis": r.split_basis,
+                    "warning_flags": list(r.warning_flags),
+                    "is_user_modified": r.is_user_modified,
+                }
+            )
         return out
 
     def hydrate_from_db_rows(self, db_rows) -> None:

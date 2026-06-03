@@ -82,6 +82,77 @@ class SplitEngineTest(unittest.TestCase):
         self.assertEqual(rows[0].split_dim, "both")
         self.assertTrue(all("cost_code_count_mismatch" in r.warning_flags for r in rows[1:]))
 
+    def test_case1_single_project_keeps_duplicate_cost_codes_by_position(self):
+        # 用户案例①：单项目，成本码含重复，流程拆分金额按位置对应 → 保留 3 行。
+        record = make_record(
+            sw_project_addr="16970 Cypress Way",
+            sw_cost_code="09-60-0030|09-60-0030|08-10-0030",
+            flow_split_amount="11970.00|15000.00|5000.00",
+            amount="31970",
+        )
+        rows = make_engine(["09-60-0030", "08-10-0030"]).auto_split(record)
+
+        self.assertEqual(rows[0].split_dim, "cost_code")
+        self.assertEqual(
+            [(r.project_name, r.cost_code, r.split_amount) for r in rows[1:]],
+            [
+                ("16970 Cypress Way", "09-60-0030", 11970.0),
+                ("16970 Cypress Way", "09-60-0030", 15000.0),
+                ("16970 Cypress Way", "08-10-0030", 5000.0),
+            ],
+        )
+
+    def test_case2_multi_project_pairs_by_flow_detail_order(self):
+        # 用户案例②：流程项目名称顺序错误，按流程详情顺序配对成本码/金额。
+        record = make_record(
+            sw_project_addr="8120 White Oak Ave | 8126 White Oak Ave | 1258 Doral",
+            sw_cost_code="08-10-0020|08-10-0020|09-90-0030",
+            flow_split_amount="15161.60|9888.00|41200",
+            desc_details="8126 White Oak Ave | 1258 Doral | 8120 White Oak Ave",
+            amount="66249.60",
+        )
+        rows = make_engine(["08-10-0020", "09-90-0030"]).auto_split(record)
+
+        self.assertEqual(rows[0].split_dim, "both")
+        self.assertEqual(
+            [(r.project_name, r.cost_code, r.split_amount) for r in rows[1:]],
+            [
+                ("8126 White Oak Ave", "08-10-0020", 15161.60),
+                ("1258 Doral", "08-10-0020", 9888.0),
+                ("8120 White Oak Ave", "09-90-0030", 41200.0),
+            ],
+        )
+        self.assertTrue(all("project_order_unconfirmed" not in r.warning_flags for r in rows[1:]))
+
+    def test_multi_project_without_flow_detail_flags_order_unconfirmed(self):
+        # 流程详情给不出可靠顺序 → 按原顺序配对并整组标记待确认 (决策2)。
+        record = make_record(
+            sw_project_addr="8120 White Oak Ave | 8126 White Oak Ave | 1258 Doral",
+            sw_cost_code="08-10-0020|08-10-0020|09-90-0030",
+            flow_split_amount="15161.60|9888.00|41200",
+            desc_details="May 1-13",
+            amount="66249.60",
+        )
+        rows = make_engine().auto_split(record)
+
+        self.assertEqual(
+            [r.project_name for r in rows[1:]],
+            ["8120 White Oak Ave", "8126 White Oak Ave", "1258 Doral"],
+        )
+        self.assertTrue(all("project_order_unconfirmed" in r.warning_flags for r in rows[1:]))
+
+    def test_zero_amount_entry_is_kept(self):
+        # 真实数据 B：单项目两成本码、金额 41200|0 → 保留 0 元分项行。
+        record = make_record(
+            sw_project_addr="6418 Elmhurst Ave",
+            sw_cost_code="06-11-0010|06-11-0020",
+            flow_split_amount="41200.00|0.00",
+            amount="41200",
+        )
+        rows = make_engine(["06-11-0010", "06-11-0020"]).auto_split(record)
+
+        self.assertEqual([r.split_amount for r in rows[1:]], [41200.0, 0.0])
+
 
 if __name__ == "__main__":
     unittest.main()
