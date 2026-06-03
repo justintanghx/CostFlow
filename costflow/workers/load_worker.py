@@ -54,7 +54,14 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
 
             cache = SplitCacheService(db)
             if cache.persisted_row_count() > 0:
-                cache.try_hydrate(split_engine, result.records)
+                # Only hydrate when the persisted tree matches the current
+                # algorithm + data revision. A stale cache may hold rows keyed to
+                # an older import's record_ids that mis-attach to the wrong flow
+                # rows; drop them so the precompute rebuilds a correct tree.
+                if cache.is_fresh(path):
+                    cache.try_hydrate(split_engine, result.records)
+                else:
+                    cache.clear_auto_rows()
         except Exception as e:
             print(f"split cache hydrate warning: {e}")
     return LoadBundle(
@@ -94,5 +101,6 @@ class LarkProLoadWorker(QThread):
             )
         except Exception as e:
             import traceback
+
             traceback.print_exc()
             self.failed.emit(str(e))

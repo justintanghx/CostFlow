@@ -46,7 +46,11 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
-_SPLIT_ALGORITHM_VERSION = "explicit-project-amounts-v1"
+# Bump this whenever auto_split's output can change so the cache invalidates and
+# rebuilds. v2: 1C rewrite (keep duplicate cost codes, 流程详情-ordered multi-project
+# pairing) AND fixes legacy caches whose record_ids were keyed to an older import's
+# row numbering and mis-attached splits to the wrong flow rows.
+_SPLIT_ALGORITHM_VERSION = "split-rules-v2"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 
@@ -174,7 +178,9 @@ def _master_data_revision(db: Database) -> str:
         if not _table_exists(db, table):
             parts.append("0")
             continue
-        row = db.fetchone(f"SELECT COALESCE(MAX(updated_at), 0) AS mx FROM {table} WHERE org_id='local'")
+        row = db.fetchone(
+            f"SELECT COALESCE(MAX(updated_at), 0) AS mx FROM {table} WHERE org_id='local'"
+        )
         parts.append(str(row["mx"] if row else 0))
     return "|".join(parts)
 
@@ -192,10 +198,7 @@ def compute_source_revision(db: Database, source_path: str) -> str:
     imported_mx = row["imported_mx"] if row else 0
     fp_hash = _aggregate_fingerprint_hash(db)
     master_rev = _master_data_revision(db)
-    return (
-        f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|"
-        f"{fp_hash}|{master_rev}"
-    )
+    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{master_rev}"
 
 
 def compute_cache_fingerprint(db: Database, source_path: str) -> str:
@@ -233,9 +236,7 @@ def invalidate_source_split_cache(db: Database, source_path: str = SQLITE_FLOW_S
     SplitCacheMetaDAO(db).clear(source_path)
 
 
-def invalidate_split_rows_for_record_keys(
-    db: Database, record_keys: Iterable[str]
-) -> int:
+def invalidate_split_rows_for_record_keys(db: Database, record_keys: Iterable[str]) -> int:
     """Remove auto-generated split rows for changed source keys."""
     keys = [str(k).strip() for k in record_keys if str(k).strip()]
     if not keys or not _table_exists(db, "split_rows"):
@@ -258,6 +259,7 @@ def invalidate_split_rows_for_record_keys(
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class CacheStatus:
@@ -431,6 +433,21 @@ class SplitCacheService:
         clear_revision_cache(self.db)
         self._meta.clear(excel_path)
 
+    def clear_auto_rows(self) -> int:
+        """Delete every non-user-modified split row.
+
+        Used when the cache is stale: legacy persisted rows can carry
+        ``record_id`` values from an older import's row numbering (with empty
+        ``record_key``) that collide with current ids and mis-attach splits to
+        the wrong flow rows. Dropping them lets the precompute rebuild a clean,
+        correctly-aligned, ``record_key``-stamped tree. User edits are kept.
+        """
+        if not _table_exists(self.db, "split_rows"):
+            return 0
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM split_rows WHERE is_user_modified=0")
+            return cur.rowcount or 0
+
     def _insert_split_row(self, conn, r: SplitRow, record_key: str = "") -> None:
         conn.execute(
             """
@@ -441,9 +458,16 @@ class SplitCacheService:
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                r.row_id, r.record_id, record_key or None, r.parent_row_id, r.level,
-                r.sort_order, r.project_name, r.cost_code,
-                float(r.split_amount or 0.0), r.split_basis or "",
+                r.row_id,
+                r.record_id,
+                record_key or None,
+                r.parent_row_id,
+                r.level,
+                r.sort_order,
+                r.project_name,
+                r.cost_code,
+                float(r.split_amount or 0.0),
+                r.split_basis or "",
                 self._json_flags(r.warning_flags),
                 1 if r.is_user_modified else 0,
                 time.time(),
@@ -454,6 +478,7 @@ class SplitCacheService:
     @staticmethod
     def _json_flags(flags: Sequence[str]) -> str:
         import json
+
         return json.dumps(list(flags or []))
 
 

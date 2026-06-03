@@ -165,6 +165,35 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.assertIn("99-L1", row_ids)
         self.assertIn("1-L1", row_ids)
 
+    def test_clear_auto_rows_drops_auto_keeps_user_edits(self):
+        # A user-edited row + auto rows from the engine.
+        SplitRowDAO(self.db).upsert_one(
+            {
+                "row_id": "99-L1",
+                "record_id": 99,
+                "parent_row_id": None,
+                "level": 1,
+                "sort_order": 0,
+                "project_name": "Manual",
+                "cost_code": "manual",
+                "split_amount": 1.0,
+                "is_user_modified": True,
+            }
+        )
+        self.service.store_all(
+            self.excel_path, compute_fingerprint(self.excel_path), self._engine_with_rows()
+        )
+        before = {row["row_id"] for row in self.service.load_all()}
+        self.assertIn("99-L1", before)
+        self.assertIn("1-L1", before)
+
+        removed = self.service.clear_auto_rows()
+
+        self.assertGreaterEqual(removed, 1)
+        # Stale auto rows gone (would otherwise mis-attach to wrong flow rows);
+        # the user's manual edit is preserved.
+        self.assertEqual({row["row_id"] for row in self.service.load_all()}, {"99-L1"})
+
     def test_try_hydrate_remaps_legacy_record_id_via_record_key(self):
         FlowTransactionDAO(self.db).replace_source(
             "speed_lark",
