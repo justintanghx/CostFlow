@@ -47,6 +47,35 @@ class DatabaseLightTest(unittest.TestCase):
         settings.set("theme", "dark")
         self.assertEqual(settings.get("theme"), "dark")
 
+    def test_source_row_index_keeps_record_key_backfill_off_full_scan(self):
+        """The v15/v16 record_key backfill runs on every open via
+        ``_ensure_current_schema``; without an index on
+        ``flow_transactions.source_row`` it full-scans flow_transactions per
+        split row (38k x 26k) and stalls startup for minutes. Guard that the
+        index exists and the backfill uses it instead of a SCAN."""
+        self.db = open_db(self.db_path)
+
+        indexes = {
+            row["name"] for row in self.db.fetchall("PRAGMA index_list('flow_transactions')")
+        }
+        self.assertIn("idx_flow_transactions_source_row", indexes)
+
+        plan = self.db.fetchall(
+            """
+            EXPLAIN QUERY PLAN
+            UPDATE split_rows SET record_key = (
+                SELECT ft.record_key FROM flow_transactions ft
+                WHERE ft.source_row = split_rows.record_id LIMIT 1)
+            WHERE (record_key IS NULL OR record_key = '')
+              AND EXISTS (SELECT 1 FROM flow_transactions ft
+                          WHERE ft.source_row = split_rows.record_id)
+            """
+        )
+        detail = " | ".join(str(row["detail"]) for row in plan)
+        # The correlated subquery must SEARCH ft via the index, never SCAN it.
+        self.assertIn("idx_flow_transactions_source_row", detail)
+        self.assertNotIn("SCAN ft", detail)
+
     def test_cell_state_user_override_is_not_downgraded_by_refresh(self):
         self.db = Database(self.db_path)
         dao = CellStateDAO(self.db)

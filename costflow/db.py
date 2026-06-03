@@ -1019,6 +1019,17 @@ class Database:
                 ON split_rows(record_key);
             """
         )
+        # The backfill below (and the identical one in ``_apply_v16``) joins on
+        # ``flow_transactions.source_row``. ``_ensure_current_schema`` re-runs
+        # this on every open, so without an index each pass full-scans
+        # flow_transactions per split row (38k x 26k) and stalls startup for
+        # minutes. Index it once source_row exists (guarded for the v11->phase1
+        # migration path where the column is added later).
+        if "source_row" in set(self._table_columns("flow_transactions")):
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_flow_transactions_source_row "
+                "ON flow_transactions(source_row)"
+            )
         try:
             self._conn.execute(
                 """
