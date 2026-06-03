@@ -178,6 +178,62 @@ class FlowRecognitionService:
             results.append(result)
         return results
 
+    def recognize_and_persist_all(
+        self,
+        db: Database,
+        *,
+        progress=None,
+        should_abort=None,
+        batch_size: int = 2000,
+    ) -> Dict[str, int]:
+        """Recognize every flow row and persist the result, batching the writes.
+
+        Designed for a background worker: recognition itself is in-memory
+        (~1.3ms/row); the 2-UPDATEs-per-row persist is wrapped in transactions
+        of ``batch_size`` so it doesn't issue 50k+ auto-commits. ``progress(done,
+        total)`` is called periodically and ``should_abort()`` lets the caller
+        cancel between rows. Returns counts keyed by recognition state.
+        """
+        dao = FlowTransactionDAO(db)
+        rows = dao.all_rows()
+        total = len(rows)
+        results: List[FlowRecognitionResult] = []
+        for idx, row in enumerate(rows):
+            if should_abort is not None and should_abort():
+                break
+            result = self.recognize_row(row)
+            if result.record_key:
+                results.append(result)
+            if progress is not None and (idx % 500 == 0 or idx == total - 1):
+                progress(idx + 1, total)
+
+        counts: Dict[str, int] = {}
+        for start in range(0, len(results), max(1, batch_size)):
+            if should_abort is not None and should_abort():
+                break
+            chunk = results[start : start + batch_size]
+            with db.transaction():
+                for result in chunk:
+                    dao.update_project_recognition(
+                        result.record_key,
+                        project_id=result.project.project_id,
+                        project_name=result.project.project_name,
+                        state=result.project.state,
+                        method=result.project.method,
+                        score=result.project.score,
+                    )
+                    dao.update_vendor_recognition(
+                        result.record_key,
+                        vendor_id=result.vendor.vendor_id,
+                        vendor_name=result.vendor.vendor_name,
+                        state=result.vendor.state,
+                        method=result.vendor.method,
+                        score=result.vendor.score,
+                    )
+                    key = f"project_{result.project.state}"
+                    counts[key] = counts.get(key, 0) + 1
+        return counts
+
 
 def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, object]:
     if isinstance(row_or_record, Record):

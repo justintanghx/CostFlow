@@ -214,6 +214,51 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(result.records[0].get("remark"), "from override")
         self.assertEqual(result.records[0].record_id, 1)
 
+    def test_load_flow_transactions_lifts_recognition_into_derived(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(os.path.join(tmp, "state.db"))
+            try:
+                dao = FlowTransactionDAO(db)
+                dao.replace_source(
+                    "ramp",
+                    [
+                        {
+                            "record_key": "ramp:1",
+                            "source_key": "ramp",
+                            "source_row": 1,
+                            "request_no": "20260531",
+                            "amount": "300",
+                            "imported_at": 1,
+                            "updated_at": 1,
+                        }
+                    ],
+                )
+                dao.update_project_recognition(
+                    "ramp:1",
+                    project_id="S0009",
+                    project_name="2049 Santa Cruz Ave",
+                    state="ambiguous",
+                    method="door",
+                    score=0.9,
+                )
+                dao.update_vendor_recognition(
+                    "ramp:1",
+                    vendor_id="V001",
+                    vendor_name="ABC Construction",
+                    state="confirmed",
+                    method="exact_name",
+                    score=1.0,
+                )
+                result = load_flow_transactions(db)
+            finally:
+                db.close()
+
+        derived = result.records[0].derived
+        self.assertEqual(derived["recognized_project_name"], "2049 Santa Cruz Ave")
+        self.assertEqual(derived["recognized_project_state"], "ambiguous")
+        self.assertEqual(derived["recognized_vendor_name"], "ABC Construction")
+        self.assertEqual(derived["recognized_vendor_state"], "confirmed")
+
     def test_stable_record_id_helpers(self):
         self.assertEqual(stable_record_id_from_flow_row({"source_row": 42}, fallback_index=0), 42)
         self.assertEqual(stable_record_id_from_excel_row(99, fallback_index=0), 99)

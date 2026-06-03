@@ -64,6 +64,57 @@ class MasterDataSyncTest(unittest.TestCase):
         self.assertEqual(dao.project_count("local"), 4)
         self.assertEqual(dao.vendor_count("local"), 2)
 
+    def test_recognize_and_persist_all_populates_and_reports_progress(self):
+        dao = FlowTransactionDAO(self.db)
+        dao.replace_source(
+            "ramp",
+            [
+                {
+                    "record_key": "ramp:1",
+                    "source_key": "ramp",
+                    "source_row": 1,
+                    "sw_project_addr": "2 Lowery Drive",
+                    "payee": "Supply Co",
+                    "request_no": "20260531",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        seen = []
+        counts = self.service().recognize_and_persist_all(
+            self.db, progress=lambda done, total: seen.append((done, total))
+        )
+
+        row = dao.all_rows()[0]
+        self.assertEqual(row["recognized_project_name"], "2 Lowery Drive")
+        self.assertEqual(row["recognized_project_state"], "confirmed")
+        self.assertEqual(row["recognized_vendor_name"], "Supply Co")
+        self.assertEqual(counts.get("project_confirmed"), 1)
+        self.assertTrue(seen and seen[-1] == (1, 1))
+
+    def test_recognize_and_persist_all_honours_abort(self):
+        dao = FlowTransactionDAO(self.db)
+        dao.replace_source(
+            "ramp",
+            [
+                {
+                    "record_key": "ramp:1",
+                    "source_key": "ramp",
+                    "source_row": 1,
+                    "sw_project_addr": "2 Lowery Drive",
+                    "request_no": "20260531",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        self.service().recognize_and_persist_all(self.db, should_abort=lambda: True)
+
+        # Aborted before any persist → recognition columns stay empty.
+        row = dao.all_rows()[0]
+        self.assertIn(row["recognized_project_name"], (None, ""))
+
     def test_project_id_exact_match_from_source_project_token(self):
         result = self.service().recognize_project({"source_project_token": "S1000-00"})
 

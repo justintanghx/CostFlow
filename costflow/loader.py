@@ -218,9 +218,7 @@ def load_total_sheet(
         records.append(rec)
 
     if skipped_blank_request_no:
-        warnings.append(
-            f"已跳过 {skipped_blank_request_no} 行 Request No. 为空或 0 的数据。"
-        )
+        warnings.append(f"已跳过 {skipped_blank_request_no} 行 Request No. 为空或 0 的数据。")
 
     return LoadResult(records=records, header_warnings=warnings, raw_path=excel_path)
 
@@ -246,7 +244,35 @@ def stable_record_id_from_excel_row(excel_row: int, *, fallback_index: int) -> i
     return fallback_index
 
 
-def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transactions") -> LoadResult:
+RECOGNITION_DERIVED_KEYS = (
+    "recognized_project_id",
+    "recognized_project_name",
+    "recognized_project_state",
+    "recognized_project_method",
+    "recognized_project_score",
+    "recognized_vendor_id",
+    "recognized_vendor_name",
+    "recognized_vendor_state",
+    "recognized_vendor_method",
+    "recognized_vendor_score",
+)
+
+
+def _recognition_derived(row) -> Dict[str, object]:
+    """Lift the persisted recognition cache columns into ``Record.derived`` so the
+    grid can surface 识别项目名称 / 识别收款单位 (and highlight ambiguous matches)
+    without re-running the ~1.3ms/row recognition on the UI thread."""
+    out: Dict[str, object] = {}
+    for key in RECOGNITION_DERIVED_KEYS:
+        val = row.get(key)
+        if val is not None and val != "":
+            out[key] = val
+    return out
+
+
+def load_flow_transactions(
+    db: Database, *, raw_path: str = "SQLite:flow_transactions"
+) -> LoadResult:
     """Read canonical online-source rows from SQLite and return ``Record`` objects."""
     rows = FlowTransactionDAO(db).all_rows()
     overrides: Dict[Tuple[int, str], str] = {}
@@ -282,6 +308,7 @@ def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transac
                 effective=effective,
                 record_key=record_key,
                 payment_date=_parse_payment_date(effective.get("request_no", "")),
+                derived=_recognition_derived(row),
             )
         )
 
@@ -294,12 +321,20 @@ def load_flow_transactions(db: Database, *, raw_path: str = "SQLite:flow_transac
 def record_search_blob(rec: Record) -> str:
     """Lower-case concatenated text used by the global search box."""
     parts = [
-        rec.get("flow_type"), rec.get("request_no"), rec.get("status"),
-        rec.get("desc_project"), rec.get("desc_reason"), rec.get("desc_details"),
-        rec.get("sw_cost_code"), rec.get("desc_cost_code"),
-        rec.get("payer"), rec.get("payee"),
-        rec.get("amount"), rec.get("sw_split_amount"),
-        rec.get("sw_project_addr"), rec.get("desc_project_addr"),
+        rec.get("flow_type"),
+        rec.get("request_no"),
+        rec.get("status"),
+        rec.get("desc_project"),
+        rec.get("desc_reason"),
+        rec.get("desc_details"),
+        rec.get("sw_cost_code"),
+        rec.get("desc_cost_code"),
+        rec.get("payer"),
+        rec.get("payee"),
+        rec.get("amount"),
+        rec.get("sw_split_amount"),
+        rec.get("sw_project_addr"),
+        rec.get("desc_project_addr"),
         rec.get("remark"),
     ]
     return " ".join(p for p in parts if p).lower()
