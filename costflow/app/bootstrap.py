@@ -4,11 +4,32 @@
 the heavy GUI/automation modules are imported, so a fresh machine can pip-install
 the runtime dependencies (and the Playwright Chromium kernel) on first run.
 
-Extracted verbatim from ``CostFlow.py``; only ``sys``/``subprocess`` are needed.
+Presence is checked with :func:`importlib.util.find_spec` (which only locates a
+module, never executes its top-level code) instead of ``__import__``. Importing
+some dependencies — notably ``translators`` — performs blocking network requests
+at import time, which on a restricted/slow network could hang the self-check for
+many minutes *before the GUI ever appears*. ``find_spec`` makes the check
+near-instant and side-effect free.
+
+Extracted from ``CostFlow.py``; only ``importlib.util``/``subprocess``/``sys``
+are needed.
 """
 
+import importlib.util
 import subprocess
 import sys
+
+
+def _is_installed(module_name: str) -> bool:
+    """Return True if ``module_name`` is importable, without importing it.
+
+    ``find_spec`` may raise (e.g. a broken parent package) — treat any failure
+    as "not installed" so the caller can attempt a reinstall.
+    """
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except Exception:
+        return False
 
 
 def install_requirements():
@@ -19,16 +40,13 @@ def install_requirements():
         "pandas": "pandas",
         "openpyxl": "openpyxl",
         "xlwings": "xlwings",
-        "translators": "translators",
         "keyring": "keyring",
     }
 
     needs_playwright_install = False
 
     for module_name, pip_name in required_packages.items():
-        try:
-            __import__(module_name)
-        except ImportError:
+        if not _is_installed(module_name):
             print(f"检测到未安装 {pip_name}，正在自动为您安装，请稍候...")
             subprocess.check_call(
                 [

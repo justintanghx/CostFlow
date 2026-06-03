@@ -11,7 +11,8 @@ playwright>=1.45.0               # Lark / Ramp browser automation
 pandas>=2.1.0
 openpyxl>=3.1.2
 xlwings>=0.31.0                  # Triggers VBA recalc + sheet writes
-translators>=6.0.0               # UlionTse/translators v6+
+# NOTE: `translators` removed — unused by the app, and its import-time network
+# probe could hang startup for many minutes on a restricted network.
 deep-translator>=1.11.0          # Fallback translation chain (item 22)
 rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
 keyring>=24.0                    # Securely store AI / Supabase API keys
