@@ -259,7 +259,7 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.SUPPLIER}),
 
     # ----- 动态成本Cost Code (项目 8 — 单列组，所有视角都显示) -----
-    GridColumn("sw_cost_code",   "动态成本Cost Code", G_DYN_CODE, editable=True, width=220,
+    GridColumn("sw_cost_code",   "流程Cost Code", G_DYN_CODE, editable=True, width=220,
                dropdown="cost_codes", multi_select=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
 
@@ -269,14 +269,14 @@ COLUMNS: List[GridColumn] = [
     GridColumn("flow_amount",   "流程金额",       G_PAYMENT, editable=False, align="right",
                width=110, is_amount=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("split_amount",  "流程拆分金额",       G_PAYMENT, editable=True, align="right",
+    GridColumn("split_amount",  "识别拆分金额",       G_PAYMENT, editable=True, align="right",
                width=110, is_amount=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("payer",         "付款单位",       G_PAYMENT, editable=False, width=140,
+    GridColumn("payer",         "流程付款单位",       G_PAYMENT, editable=False, width=140,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("payee",         "收款单位",       G_PAYMENT, editable=False, width=140,
+    GridColumn("payee",         "流程收款单位",       G_PAYMENT, editable=False, width=140,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("project_name",  "项目名称",       G_PAYMENT, editable=True, width=200,
+    GridColumn("project_name",  "流程项目名称",       G_PAYMENT, editable=True, width=200,
                dropdown="projects",
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("flow_type",     "流程类型",       G_PAYMENT, editable=False, width=120,
