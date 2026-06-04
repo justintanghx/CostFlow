@@ -20,6 +20,7 @@ Row id convention:
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -46,6 +47,44 @@ COLOR_L3 = "#F8BBD0"  # 三级: light pink
 
 # Cell warning red (item 1.②).
 COLOR_WARN = "#FFCDD2"
+
+
+# 流程详情(desc_details) 里的劳务措辞前缀，如 "6 days at"、"3 days 1h at"、
+# "2h 40 min at"、"92 hours at"。去掉它即得到项目 token。
+_LABOUR_AT_PREFIX = re.compile(
+    r"(?i)^\s*\d[\d.\s]*(?:days?|hours?|hrs?|h|mins?|minutes?)\b.*?\bat\s+"
+)
+
+
+def _strip_labour_prefix(segment: str) -> str:
+    """Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情
+    segment, leaving just the project token (``"6 days at 1585"`` → ``"1585"``,
+    ``"3 days 1h at 374 s"`` → ``"374 s"``). Returns the input unchanged when it
+    has no such prefix (e.g. the segment already IS a clean project name)."""
+    s = (segment or "").strip()
+    m = _LABOUR_AT_PREFIX.match(s)
+    return s[m.end():].strip() if m else s
+
+
+def project_name_from_detail(segment: str, l1_tokens: Sequence[str]) -> str:
+    """Map a 流程详情 segment back to the canonical project name from
+    ``sw_project_addr`` (the L1 row, item 1C).
+
+    The frozen transformer already extracted clean project names into
+    ``sw_project_addr`` (combining the Reason / Details / PROJECT columns), so
+    that is the authoritative spelling. ``desc_details`` sometimes carries the
+    same project wrapped in a ``"N days at <project>"`` labour phrase; showing
+    that raw text as the 二级行 project name both reads badly and breaks the
+    项目筛选 exact-match (which silently hides the whole flow). We strip the
+    labour prefix and match the remainder to an L1 token (case-insensitive
+    exact). Falls back to the stripped text when nothing matches — rare, messy
+    源数据 we'd rather surface verbatim than mis-map."""
+    stripped = _strip_labour_prefix(segment)
+    sc = stripped.casefold()
+    for tok in l1_tokens:
+        if str(tok).strip().casefold() == sc:
+            return str(tok).strip()
+    return stripped or str(segment).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -272,13 +311,23 @@ class SplitEngine:
                 or (len(code_raw) <= 1 and len(detail_projects) == len(proj_raw))
             )
             row_projects = detail_projects if order_source_ok else proj_raw
+            # 二级行名字一律显示 L1(sw_project_addr) 的干净项目名 (item 1C)。当
+            # row_projects 取自 desc_details 时，其文本带 "N days at <项目>" 措辞，
+            # 这里把每段映射回对应的 L1 token；金额/成本码仍按 row_projects 顺序配对
+            # （顺序与配对关系完全不变，只替换显示名）。order_source_ok 为 False 时
+            # row_projects 已是 proj_raw(干净 L1)，无需映射。
+            display_projects = (
+                [project_name_from_detail(seg, proj_raw) for seg in row_projects]
+                if order_source_ok
+                else row_projects
+            )
 
             if len(code_raw) <= 1:
                 # Bullet ①: 多项目共享单一成本码。
                 l1.split_dim = "project"
                 shared_code = code_raw[0] if code_raw else (codes[0] if codes else "")
                 amts = _amounts_for(row_projects)
-                for i, p in enumerate(row_projects):
+                for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]
                     _add_l2(i, p, shared_code, amt, basis, note)
             elif len(code_raw) == len(row_projects):
@@ -286,7 +335,7 @@ class SplitEngine:
                 l1.split_dim = "both"
                 amts = _amounts_for(row_projects)
                 extra = () if order_source_ok else ("project_order_unconfirmed",)
-                for i, p in enumerate(row_projects):
+                for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]
                     _add_l2(i, p, code_raw[i], amt, basis, note, extra_flags=extra)
             else:

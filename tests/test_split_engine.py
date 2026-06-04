@@ -173,6 +173,38 @@ class SplitEngineTest(unittest.TestCase):
 
         self.assertEqual([r.split_amount for r in rows[1:]], [41200.0, 0.0])
 
+    def test_labor_detail_uses_clean_l1_name_not_days_at_prefix(self):
+        # 真实行 0038：流程详情用 "N days at <项目>" 劳务措辞。二级行名字必须显示
+        # 干净的 L1 项目名（"1585"），而不是 "6 days at 1585"——后者会让项目筛选
+        # 精确匹配失败、整条流程在主窗口消失 (item 1C)。
+        record = make_record(
+            sw_project_addr="1585 | 374 s | 15851 Izorah way | 906",
+            sw_cost_code="01-21-0016 Contractor Overhead",
+            amount="3107.5",
+            desc_reason="Romeo Gomez labor   16-31 Oct  14 days 1h *220",
+            desc_details="6 days at 1585|3 days 1h at 374 s|4 days at 15851 Izorah way|1 day at 906",
+        )
+        rows = make_engine(["01-21-0016 Contractor Overhead"]).auto_split(record)
+
+        self.assertEqual(
+            [r.project_name for r in rows[1:]],
+            ["1585", "374 s", "15851 Izorah way", "906"],
+        )
+
+    def test_labor_detail_clean_name_follows_detail_order(self):
+        # 流程详情顺序与 L1 顺序不同 → 名字仍是干净 L1，但按流程详情顺序排列，
+        # 以保持与金额/成本码的配对 (决策Q2/Q3)。
+        record = make_record(
+            sw_project_addr="1585 | 906",
+            sw_cost_code="01-21-0016",
+            amount="1540",
+            desc_reason="labor 7 days *220",
+            desc_details="1 day at 906|6 days at 1585",
+        )
+        rows = make_engine(["01-21-0016"]).auto_split(record)
+
+        self.assertEqual([r.project_name for r in rows[1:]], ["906", "1585"])
+
 
 if __name__ == "__main__":
     unittest.main()

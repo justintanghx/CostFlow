@@ -54,7 +54,9 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v3: record_id is now a globally-unique hash of record_key (was source_row, which
 # drifted on re-import and collided across sources) — rebuild so the persisted
 # split tree is re-keyed to the new ids.
-_SPLIT_ALGORITHM_VERSION = "split-rules-v3"
+# v4: 二级行项目名改用 L1(sw_project_addr) 的干净名字，去掉 desc_details 的
+# "N days at <项目>" 措辞（"6 days at 1585" → "1585"），修复显示与项目筛选误隐藏。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v4"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 
