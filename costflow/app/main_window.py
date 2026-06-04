@@ -765,11 +765,15 @@ class MainWindow(
         self._v2_view_filters_btn.clicked.connect(self._v2_show_view_filters_dialog)
         grid_bar.addWidget(self._v2_view_filters_btn)
         self._v2_clear_filters_btn = QPushButton("清空全部筛选")
-        self._v2_clear_filters_btn.setToolTip("清除组合筛选、表头筛选和成本汇总展示筛选（保留项目筛选）")
+        self._v2_clear_filters_btn.setToolTip(
+            "清除组合筛选、表头筛选和成本汇总展示筛选（保留项目筛选）"
+        )
         self._v2_clear_filters_btn.clicked.connect(self._v2_clear_all_view_filters)
         grid_bar.addWidget(self._v2_clear_filters_btn)
         self._v2_clear_header_filters_btn = QPushButton("清空表头筛选")
-        self._v2_clear_header_filters_btn.setToolTip("仅清除当前视角的表头列筛选（保留排序与其他筛选）")
+        self._v2_clear_header_filters_btn.setToolTip(
+            "仅清除当前视角的表头列筛选（保留排序与其他筛选）"
+        )
         self._v2_clear_header_filters_btn.clicked.connect(self._v2_clear_all_header_filters)
         grid_bar.addWidget(self._v2_clear_header_filters_btn)
         self._v2_sort_status = QLabel("排序：无")
@@ -1523,8 +1527,12 @@ class MainWindow(
         row = self._v2_grid_row_by_id(row_id)
         if row is None:
             return
-        project_id = str(row.raw_cells.get("project_id") or row.cells.get("summary_project_id") or "")
-        project_name = str(row.raw_cells.get("project_name") or row.cells.get("summary_project_name") or project_id)
+        project_id = str(
+            row.raw_cells.get("project_id") or row.cells.get("summary_project_id") or ""
+        )
+        project_name = str(
+            row.raw_cells.get("project_name") or row.cells.get("summary_project_name") or project_id
+        )
         if not project_id:
             QMessageBox.information(self, "成本周报", "未确认项目暂不能打开项目周报。")
             return
@@ -1542,8 +1550,7 @@ class MainWindow(
             QMessageBox.information(self, "成本周报", f"{project_name} 暂无已生成的周报版本。")
             return
         preview = "\n".join(
-            f"{r.get('period_key', '')} / {r.get('revision_label', '')}"
-            for r in reports[:20]
+            f"{r.get('period_key', '')} / {r.get('revision_label', '')}" for r in reports[:20]
         )
         QMessageBox.information(self, f"成本周报 — {project_name}", preview)
 
@@ -1710,7 +1717,9 @@ class MainWindow(
             """
         )
         return {
-            str(row["source_project_token"] or "").strip().casefold(): {key: row[key] for key in row.keys()}
+            str(row["source_project_token"] or "").strip().casefold(): {
+                key: row[key] for key in row.keys()
+            }
             for row in rows
             if str(row["source_project_token"] or "").strip()
         }
@@ -1877,7 +1886,11 @@ class MainWindow(
                     item = lst.item(i)
                     meta = _metadata_for_item(item)
                     if kind == "unmatched":
-                        hidden = str(meta.get("mapping_state") or "unmatched") not in {"unmatched", "ambiguous", ""}
+                        hidden = str(meta.get("mapping_state") or "unmatched") not in {
+                            "unmatched",
+                            "ambiguous",
+                            "",
+                        }
                     else:
                         try:
                             hidden = float(meta.get("confidence") or 0.0) >= 0.8
@@ -1900,8 +1913,11 @@ class MainWindow(
                 return
             token = tokens[0].strip().casefold()
             rows = [
-                row for row in self._costflow_db.fetchall("SELECT * FROM flow_transactions")
-                if token and token in " ".join(
+                row
+                for row in self._costflow_db.fetchall("SELECT * FROM flow_transactions")
+                if token
+                and token
+                in " ".join(
                     str(row[key] or "").casefold()
                     for key in ("sw_project_addr", "desc_project_addr", "desc_project")
                     if key in row.keys()
@@ -1995,7 +2011,9 @@ class MainWindow(
             )
             if decision.allowed:
                 return True
-            QMessageBox.warning(self, "项目映射", f"当前用户无项目映射编辑权限：\n{decision.reason}")
+            QMessageBox.warning(
+                self, "项目映射", f"当前用户无项目映射编辑权限：\n{decision.reason}"
+            )
             return False
         except Exception as e:
             QMessageBox.warning(self, "项目映射", f"权限检查失败：\n{e}")
@@ -2034,7 +2052,11 @@ class MainWindow(
         grid=None,
         view_mode=None,
     ):
-        from costflow.services.right_click_actions import SelectionCell, SelectionContext, SelectionRow
+        from costflow.services.right_click_actions import (
+            SelectionCell,
+            SelectionContext,
+            SelectionRow,
+        )
 
         rec_id = self._v2_record_id_for_grid_row(grid, row_id)
         rec = self._record_by_id(rec_id) if rec_id >= 0 else None
@@ -2056,7 +2078,9 @@ class MainWindow(
             project_id=project_id,
             flow_url=flow_url,
             trace_metadata=values,
-            lineage=(values.get("lineage") or {}).get(col_key, {}) if isinstance(values.get("lineage"), dict) else {},
+            lineage=(values.get("lineage") or {}).get(col_key, {})
+            if isinstance(values.get("lineage"), dict)
+            else {},
         )
         row = SelectionRow(
             row_id=str(row_id),
@@ -2076,7 +2100,9 @@ class MainWindow(
             anchor=cell,
         )
 
-    def _v2_right_click_service_actions(self, row_id: str, col_key: str, *, grid=None, view_mode=None):
+    def _v2_right_click_service_actions(
+        self, row_id: str, col_key: str, *, grid=None, view_mode=None
+    ):
         target_grid = grid if grid is not None else self._v2_dyn_grid
         if target_grid is not None:
             return self._v2_right_click_service_actions_from_grid(
@@ -2130,7 +2156,9 @@ class MainWindow(
         QMessageBox.information(
             self,
             "单元格详情",
-            self._v2_format_modify_details_payload(result.payload) if result.allowed else result.reason,
+            self._v2_format_modify_details_payload(result.payload)
+            if result.allowed
+            else result.reason,
         )
 
     def _v2_format_modify_details_payload(self, payload) -> str:
@@ -2371,7 +2399,9 @@ class MainWindow(
             return project_id
         return ""
 
-    def _v2_record_ids_from_engine_for_scope(self, scope, engine) -> tuple[set[int], dict[int, str]]:
+    def _v2_record_ids_from_engine_for_scope(
+        self, scope, engine
+    ) -> tuple[set[int], dict[int, str]]:
         if scope is None or engine is None or self._costflow_db is None:
             return set(), {}
         try:
@@ -2381,8 +2411,7 @@ class MainWindow(
             if not project_ids:
                 return set(), {}
             records_by_id = {
-                int(rec.record_id): rec
-                for rec in (getattr(self, "_costflow_records", None) or [])
+                int(rec.record_id): rec for rec in (getattr(self, "_costflow_records", None) or [])
             }
             record_ids: set[int] = set()
             project_id_by_record: dict[int, str] = {}
@@ -2483,9 +2512,7 @@ class MainWindow(
                 scoped_records = [rec for rec in records if int(rec.record_id) in scope_record_ids]
             else:
                 scoped_records = list(records)
-            missing = [
-                rec for rec in scoped_records if rec.record_id not in engine.rows_by_record
-            ]
+            missing = [rec for rec in scoped_records if rec.record_id not in engine.rows_by_record]
             if missing:
                 self._v2_ensure_splits_for_records(missing)
 
@@ -2518,7 +2545,9 @@ class MainWindow(
         if self._costflow_db is None:
             QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
             return None
-        keys = tuple(str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip())
+        keys = tuple(
+            str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip()
+        )
         if not keys:
             QMessageBox.information(self, "独立作用域窗口", "请先选择至少一个作用域。")
             return None
@@ -2639,11 +2668,13 @@ class MainWindow(
             QMessageBox.information(self, "上级行内容", "成本科目索引尚未加载，无法展示。")
             return
 
-        # 隐藏该 record 下除目标父行以外的其它行
+        # 项目⑤：展示「目标父行 + 其全部下级(二级/三级)」子树，隐藏该 record 下
+        # 其它无关行，便于用户连带查看/修改拆分明细。
+        subtree_ids = eng.subtree_row_ids(parent.row_id)
         sibling_ids = {
             r.row_id
             for r in eng.rows_by_record.get(parent.record_id, [])
-            if r.row_id != parent.row_id
+            if r.row_id not in subtree_ids
         }
 
         dlg = QDialog(self)
@@ -2654,7 +2685,7 @@ class MainWindow(
             | Qt.WindowType.WindowMaximizeButtonHint
             | Qt.WindowType.WindowCloseButtonHint
         )
-        dlg.resize(1400, 220)
+        dlg.resize(1400, min(720, 200 + 30 * max(1, len(subtree_ids))))
         layout = QVBoxLayout(dlg)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(4)
@@ -2698,8 +2729,8 @@ class MainWindow(
             except Exception as e:
                 print(f"_v2_show_parent_row_content build_rows error: {e}")
                 rows = []
-            # 仅保留与父行同一 row_id 的行（过滤掉视角内的分组/汇总行）
-            rows = [r for r in rows if getattr(r, "row_id", "") == parent.row_id]
+            # 保留父行及其下级子树行（过滤掉视角内的分组/汇总行）
+            rows = [r for r in rows if getattr(r, "row_id", "") in subtree_ids]
             grid.set_view_mode(self._v2_view_mode, hidden_keys=hidden)
             grid.set_rows(rows)
 

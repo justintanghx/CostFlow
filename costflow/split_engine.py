@@ -320,6 +320,26 @@ class SplitEngine:
         self._install(record.record_id, children)
         return children
 
+    def subtree_row_ids(self, row_id: str) -> set:
+        """Return ``row_id`` plus every descendant split-row id (二级/三级).
+
+        Used by 「打开上级完整行」 so the parent 一级行 can be shown together with
+        its child split rows (项目⑤).
+        """
+        root = self.all_rows.get(row_id)
+        if root is None:
+            return set()
+        record_rows = self.rows_by_record.get(root.record_id, [])
+        subtree = {row_id}
+        changed = True
+        while changed:
+            changed = False
+            for r in record_rows:
+                if r.parent_row_id in subtree and r.row_id not in subtree:
+                    subtree.add(r.row_id)
+                    changed = True
+        return subtree
+
     # ---- mutations --------------------------------------------------------
     def insert_child(self, parent_row_id: str) -> Optional[SplitRow]:
         parent = self.all_rows.get(parent_row_id)

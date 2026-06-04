@@ -141,6 +141,26 @@ class SplitEngineTest(unittest.TestCase):
         )
         self.assertTrue(all("project_order_unconfirmed" in r.warning_flags for r in rows[1:]))
 
+    def test_subtree_row_ids_returns_l1_plus_children(self):
+        # 项目⑤：打开上级完整行应连带二级/三级行。
+        record = make_record(
+            sw_project_addr="Project A | Project B | Project C",
+            sw_cost_code="01-00-0000",
+            amount="300",
+            flow_split_amount="100|100|100",
+        )
+        engine = make_engine(["01-00-0000"])
+        rows = engine.auto_split(record)
+        l1 = rows[0]
+        l2_first = rows[1]
+
+        subtree = engine.subtree_row_ids(l1.row_id)
+        # L1 + its 3 L2 children.
+        self.assertEqual(subtree, {r.row_id for r in rows})
+        # From a leaf L2 the subtree is just itself (no descendants).
+        self.assertEqual(engine.subtree_row_ids(l2_first.row_id), {l2_first.row_id})
+        self.assertEqual(engine.subtree_row_ids("missing"), set())
+
     def test_zero_amount_entry_is_kept(self):
         # 真实数据 B：单项目两成本码、金额 41200|0 → 保留 0 元分项行。
         record = make_record(
