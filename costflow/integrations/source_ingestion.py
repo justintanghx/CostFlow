@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -279,7 +280,11 @@ def write_single_sheet_workbook(source_path: str, target_path: str, sheet_name: 
         else:
             source_wb = load_workbook(source_path, data_only=False)
             try:
-                source_ws = source_wb[sheet_name] if sheet_name in source_wb.sheetnames else source_wb[source_wb.sheetnames[0]]
+                source_ws = (
+                    source_wb[sheet_name]
+                    if sheet_name in source_wb.sheetnames
+                    else source_wb[source_wb.sheetnames[0]]
+                )
                 copy_sheet_values(source_ws, target_ws)
             finally:
                 source_wb.close()
@@ -309,14 +314,22 @@ def read_legacy_total_output(
         if TOTAL_SHEET_NAME not in wb.sheetnames:
             raise RuntimeError(f"legacy transformer 未输出 {TOTAL_SHEET_NAME} 工作表。")
         ws = wb[TOTAL_SHEET_NAME]
-        headers = [clean_cell(cell) for cell in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))]
+        headers = [
+            clean_cell(cell) for cell in next(ws.iter_rows(min_row=1, max_row=1, values_only=True))
+        ]
         rows = []
         imported_at = time.time()
         for source_row, values in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-            raw = {headers[idx]: clean_cell(value) for idx, value in enumerate(values) if idx < len(headers)}
+            raw = {
+                headers[idx]: clean_cell(value)
+                for idx, value in enumerate(values)
+                if idx < len(headers)
+            }
             if not any(raw.values()):
                 continue
-            row = flow_row_from_legacy_total(raw, source_key, artifact_path, source_row, imported_at)
+            row = flow_row_from_legacy_total(
+                raw, source_key, artifact_path, source_row, imported_at
+            )
             if clean_cell(row.get("request_no")):
                 rows.append(row)
         return rows
@@ -335,11 +348,56 @@ def flow_rows_from_legacy_analysis(
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
             continue
-        row = flow_row_from_legacy_total(cleaned, source_key, artifact_path, source_row, imported_at)
+        row = flow_row_from_legacy_total(
+            cleaned, source_key, artifact_path, source_row, imported_at
+        )
         if clean_cell(row.get("request_no")):
             rows.append(row)
     ensure_unique_record_keys(rows)
     return rows
+
+
+_DOOR_RE = re.compile(r"^(\d+)\s*(.*)$")
+
+
+def drop_prefix_phantom_projects(addr: str) -> str:
+    """Remove a phantom ``"D STREET"`` project token from a transformer-produced
+    project address.
+
+    Bug ②: when two ``"X days at N"`` segments collide and ``N`` is a prefix of a
+    longer door ``L`` on the same street (e.g. ``1585`` ⊂ ``15851``), the frozen
+    transformer's number handling leaves the trailing digits as a fake door, e.g.
+    ``"1585 | 15851 Izorah way | 1 Izorah way"`` (the last token is spurious).
+
+    This is a strict post-filter (does NOT touch the frozen transformer): it drops
+    ``"D STREET"`` only when both a bare number token ``N`` and a token
+    ``"L STREET"`` (same street) exist with ``str(N) + str(D) == str(L)``. That
+    guard makes a false positive on a genuine project astronomically unlikely.
+    """
+    if not addr or "|" not in addr:
+        return addr
+    parsed = []  # (original, leading_door_digits, street_rest)
+    for tok in (t.strip() for t in addr.split("|")):
+        if not tok:
+            continue
+        m = _DOOR_RE.match(tok)
+        parsed.append((tok, m.group(1), m.group(2).strip()) if m else (tok, "", tok))
+    bare_numbers = {door for (_o, door, rest) in parsed if door and not rest}
+    if not bare_numbers:
+        return addr
+    drop = set()
+    for orig, d, rest in parsed:
+        if not d or not rest:
+            continue
+        for _o2, l, rest2 in parsed:
+            if l and l != d and rest2 == rest and l.endswith(d):
+                prefix = l[: len(l) - len(d)]
+                if prefix and prefix in bare_numbers:
+                    drop.add(orig)
+                    break
+    if not drop:
+        return addr
+    return " | ".join(o for (o, _d, _r) in parsed if o not in drop)
 
 
 def flow_row_from_legacy_total(
@@ -356,7 +414,7 @@ def flow_row_from_legacy_total(
         row[key] = clean_cell(raw.get(legacy_header))
     row["sw_cost_code"] = row["desc_cost_code"]
     row["sw_split_amount"] = row["flow_split_amount"] or row["amount"]
-    row["sw_project_addr"] = row["desc_project_addr"]
+    row["sw_project_addr"] = drop_prefix_phantom_projects(row["desc_project_addr"])
     row["source_artifact_path"] = artifact_path
     row["source_sheet"] = "legacy_analysis"
     row["source_row"] = source_row
@@ -380,7 +438,9 @@ def ensure_unique_record_keys(rows: list[dict[str, object]]) -> None:
             continue
         raw_json = clean_cell(row.get("raw_json"))
         source_row = clean_cell(row.get("source_row"))
-        digest = hashlib.sha1(f"{record_key}|{source_row}|{raw_json}".encode("utf-8")).hexdigest()[:12]
+        digest = hashlib.sha1(f"{record_key}|{source_row}|{raw_json}".encode("utf-8")).hexdigest()[
+            :12
+        ]
         row["record_key"] = f"{record_key}:dup:{digest}"
 
 
@@ -410,7 +470,15 @@ def build_record_key(row: dict[str, object]) -> str:
         return f"{source_key}:request:{request_no.casefold()}"
     parts = [
         clean_cell(row.get(key)).casefold()
-        for key in ("flow_type", "amount", "payee", "payer", "desc_reason", "desc_details", "desc_project")
+        for key in (
+            "flow_type",
+            "amount",
+            "payee",
+            "payer",
+            "desc_reason",
+            "desc_details",
+            "desc_project",
+        )
     ]
     digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]
     return f"{source_key}:fingerprint:{digest}"
