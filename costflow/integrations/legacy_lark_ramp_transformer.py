@@ -32,6 +32,7 @@ def get_door_address(txt):
         r'\b\d+\.\d+\b',
         r'\$\s*\d+(?:\.\d+)?\b',
         r'(?i)\b(?:Invoice|Inv|PO|Job|Estimate|Quote|Project|Order|Ticket)\b\s*(?:No\b|Num\b|Number\b|#)?\.?\s*[:：\.\-]?\s*[A-Za-z0-9-]+',
+        r'(?i)\bPayment\s+application\s+\d+\b',
         r'(?i)\b(?:Plumbing|HVAC|Electrical|Windows|Doors|Insulation|Roof|Counters|Paint|Framing|MEP|locks|Sub\s*Total|Tax|Total|Mileage|Amount|Balance|Due|Payment|Paid|Fee|Cost|Price)\b\s*[:=\-]?\s*\$?\s*\d+(?:\.\d+)?\b',
         r'(?:每天|每小时|共|合计|共计|总计|总价|总数|总额|支票|工资|还剩|剩余|已付|未付|预付|尾款|定金|押金|转账|付款|金额|余款|全款)\s*[:：]?\s*\d+(?:\.\d+)?',
         r'\b(?:Page|Pages|pg|pgs)\b\s*\d+(?:\s*-\s*\d+)?\b',

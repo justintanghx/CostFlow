@@ -6,7 +6,7 @@ Capitol" were missing, so e.g. "1.5 day at N Capitol" silently dropped the
 project. These tests pin the fix and the existing whitelist behaviour.
 """
 
-from costflow.integrations.legacy_lark_ramp_transformer import get_door
+from costflow.integrations.legacy_lark_ramp_transformer import get_door, get_door_address
 
 
 def _tokens(text):
@@ -28,6 +28,18 @@ def test_n_capitol_kept_inside_multi_project_detail():
     # The previously-extracted projects must still be present.
     for expected in ["236", "701", "931", "10050", "761", "850 Villa Ave"]:
         assert expected in toks
+
+
+def test_payment_application_number_is_not_a_door():
+    # Bug ③: "Payment application 1" 的尾随数字被 get_door_address 误当门牌号。
+    assert (
+        get_door_address("1232 Fieldgate Ave\nInvoice No.: 2681\n\nPayment application 1")
+        == "1232 Fieldgate Ave"
+    )
+    # 现有"Payment 紧跟数字"已能处理，回归保护。
+    assert get_door_address("1232 Fieldgate Ave Payment 1") == "1232 Fieldgate Ave"
+    # 真实门牌号不应被误删。
+    assert "236 Oak" in get_door_address("236 Oak | Payment application 7")
 
 
 def test_existing_whitelist_and_numbered_forms_still_work():
