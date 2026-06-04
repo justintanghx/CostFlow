@@ -1092,7 +1092,20 @@ class Database:
         self._apply_v16()
 
     def _apply_v16(self) -> None:
-        """Remap legacy sequential split_rows.record_id values to flow source_row."""
+        """Backfill ``split_rows.record_key`` for legacy rows.
+
+        Historically this ALSO remapped ``split_rows.record_id`` to
+        ``flow_transactions.source_row`` on every open. That is now obsolete and
+        HARMFUL: since the Q1 fix, ``record_id`` is a globally-unique hash of
+        ``record_key`` (see ``schema.record_id_for_key``), NOT source_row. The
+        old remap clobbered the freshly-rebuilt hash ids back to source_row on
+        every launch, breaking the split-row↔flow-row join (and re-collided
+        across sources). The split-cache rebuild re-derives the correct
+        record_id from record_key on load, so all this migration must still
+        guarantee is that every legacy split row carries a ``record_key``; the
+        record_id remap (and its companion ``DELETE FROM split_cache_meta``)
+        have been removed.
+        """
         cols = set(self._table_columns("split_rows"))
         if "record_key" not in cols or "record_id" not in cols:
             return
@@ -1114,44 +1127,6 @@ class Database:
                   )
                 """
             )
-            from costflow.services.split_cache import build_legacy_seq_to_source_row
-
-            seq_map = build_legacy_seq_to_source_row(self)
-            valid_source_rows = {
-                int(row["source_row"])
-                for row in self._conn.execute(
-                    "SELECT source_row FROM flow_transactions WHERE source_row IS NOT NULL"
-                ).fetchall()
-                if row["source_row"] is not None
-            }
-            for old_id, new_id in seq_map.items():
-                if old_id == new_id or new_id not in valid_source_rows:
-                    continue
-                if old_id in valid_source_rows:
-                    continue
-                self._conn.execute(
-                    "UPDATE split_rows SET record_id=? WHERE record_id=?",
-                    (new_id, old_id),
-                )
-            self._conn.execute(
-                """
-                UPDATE split_rows
-                SET record_id = (
-                    SELECT ft.source_row FROM flow_transactions ft
-                    WHERE ft.record_key = split_rows.record_key
-                    LIMIT 1
-                )
-                WHERE record_key IS NOT NULL AND record_key != ''
-                  AND record_id NOT IN (
-                    SELECT source_row FROM flow_transactions WHERE source_row IS NOT NULL
-                  )
-                  AND EXISTS (
-                    SELECT 1 FROM flow_transactions ft
-                    WHERE ft.record_key = split_rows.record_key
-                  )
-                """
-            )
-            self._conn.execute("DELETE FROM split_cache_meta")
         except Exception:
             pass
 

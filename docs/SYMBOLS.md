@@ -179,91 +179,91 @@ _Local SQLite store for all user-writable state.._
 | method | `Database._apply_v15 `(private)`` | 1011 | Split-row stable record_key for incremental cache invalidation. |
 | method | `Database._apply_v14 `(private)`` | 1052 | UI redesign Phase 15 release-hardening indexes. |
 | method | `Database._ensure_current_schema `(private)`` | 1075 | Repair partially migrated local DBs without touching user data. |
-| method | `Database._apply_v16 `(private)`` | 1094 | Remap legacy sequential split_rows.record_id values to flow source_row. |
-| method | `Database._ensure_flow_recognition_columns `(private)`` | 1158 |  |
-| method | `Database._table_columns `(private)`` | 1166 |  |
-| class | `CellOverride` | 1178 |  |
-| class | `CellStateDAO` | 1187 | Cell-level override storage with the user > cloud > refresh resolution. |
-| method | `CellStateDAO.__init__ `(private)`` | 1190 |  |
-| method | `CellStateDAO.upsert` | 1193 |  |
-| method | `CellStateDAO.all_overrides` | 1222 |  |
-| method | `CellStateDAO.is_user_modified` | 1235 |  |
-| class | `AdjustmentLogDAO` | 1243 | Append-only edit log with final-effective summaries for grid display. |
-| method | `AdjustmentLogDAO.__init__ `(private)`` | 1246 |  |
-| method | `AdjustmentLogDAO.append` | 1249 |  |
-| method | `AdjustmentLogDAO.effective_by_row` | 1294 |  |
-| method | `AdjustmentLogDAO._norm `(private)`` | 1309 |  |
-| method | `AdjustmentLogDAO._format_row `(private)`` | 1313 |  |
-| class | `SplitRowDAO` | 1325 |  |
-| method | `SplitRowDAO.__init__ `(private)`` | 1326 |  |
-| method | `SplitRowDAO.replace_for_record` | 1329 |  |
-| method | `SplitRowDAO.upsert_one` | 1351 |  |
-| method | `SplitRowDAO.delete` | 1370 |  |
-| method | `SplitRowDAO.for_record` | 1373 |  |
-| method | `SplitRowDAO.all_rows` | 1379 |  |
-| class | `DownloadsIndexDAO` | 1383 |  |
-| method | `DownloadsIndexDAO.__init__ `(private)`` | 1384 |  |
-| method | `DownloadsIndexDAO.mark_downloaded` | 1387 |  |
-| method | `DownloadsIndexDAO.is_downloaded` | 1396 |  |
-| method | `DownloadsIndexDAO.clear_record` | 1403 |  |
-| class | `TranslationCacheDAO` | 1407 |  |
-| method | `TranslationCacheDAO.__init__ `(private)`` | 1408 |  |
-| method | `TranslationCacheDAO.get` | 1411 |  |
-| method | `TranslationCacheDAO.put` | 1418 |  |
-| class | `SettingsDAO` | 1428 |  |
-| method | `SettingsDAO.__init__ `(private)`` | 1429 |  |
-| method | `SettingsDAO.get` | 1432 |  |
-| method | `SettingsDAO.set` | 1436 |  |
-| class | `DataSourceMetaDAO` | 1443 |  |
-| method | `DataSourceMetaDAO.__init__ `(private)`` | 1444 |  |
-| method | `DataSourceMetaDAO.set` | 1447 |  |
-| method | `DataSourceMetaDAO.get` | 1465 |  |
-| method | `DataSourceMetaDAO.all` | 1480 |  |
-| class | `ExternalCostSnapshotDAO` | 1493 | Imported online dynamic-cost rows keyed by source and Cost Code. |
-| method | `ExternalCostSnapshotDAO.__init__ `(private)`` | 1496 |  |
-| method | `ExternalCostSnapshotDAO.replace_source` | 1499 |  |
-| method | `ExternalCostSnapshotDAO.all_latest` | 1526 |  |
-| class | `FlowTransactionDAO` | 1551 | Canonical online Speed/Payment/Ramp transaction rows. |
-| method | `FlowTransactionDAO.__init__ `(private)`` | 1603 |  |
-| method | `FlowTransactionDAO.replace_source` | 1606 |  |
-| method | `FlowTransactionDAO.all_rows` | 1616 |  |
-| method | `FlowTransactionDAO.count` | 1627 |  |
-| method | `FlowTransactionDAO.update_recognition_cache` | 1631 |  |
-| method | `FlowTransactionDAO.update_project_recognition` | 1678 |  |
-| method | `FlowTransactionDAO.update_vendor_recognition` | 1702 |  |
-| method | `FlowTransactionDAO._coerce_value `(private)`` | 1727 |  |
-| class | `MasterDataMirrorDAO` | 1741 | Local mirror writes for Project/Vendor master data. |
-| method | `MasterDataMirrorDAO.__init__ `(private)`` | 1744 |  |
-| method | `MasterDataMirrorDAO.replace_projects` | 1747 |  |
-| method | `MasterDataMirrorDAO.replace_vendors` | 1787 |  |
-| method | `MasterDataMirrorDAO.project_count` | 1827 |  |
-| method | `MasterDataMirrorDAO.vendor_count` | 1834 |  |
-| function | `_normalize_master_name `(private)`` | 1842 |  |
-| class | `SyncQueueDAO` | 1846 | Local-first queue for writes that must later sync to Supabase. |
-| method | `SyncQueueDAO.__init__ `(private)`` | 1849 |  |
-| method | `SyncQueueDAO.enqueue` | 1852 |  |
-| method | `SyncQueueDAO.pending` | 1881 |  |
-| method | `SyncQueueDAO.mark_failed` | 1893 |  |
-| method | `SyncQueueDAO.mark_done` | 1905 |  |
-| method | `SyncQueueDAO._row_to_dict `(private)`` | 1912 |  |
-| class | `AuditLogDAO` | 1921 | Append-only business audit log for user and sync-visible changes. |
-| method | `AuditLogDAO.__init__ `(private)`` | 1924 |  |
-| method | `AuditLogDAO.append` | 1927 |  |
-| method | `AuditLogDAO.for_entity` | 1962 |  |
-| method | `AuditLogDAO._row_to_dict `(private)`` | 1974 |  |
-| class | `ConflictLogDAO` | 1983 | Local/remote conflict records resolved explicitly by sync code or users. |
-| method | `ConflictLogDAO.__init__ `(private)`` | 1986 |  |
-| method | `ConflictLogDAO.append` | 1989 |  |
-| method | `ConflictLogDAO.unresolved` | 2018 |  |
-| method | `ConflictLogDAO.resolve` | 2028 |  |
-| method | `ConflictLogDAO._row_to_dict `(private)`` | 2041 |  |
-| class | `SplitCacheMetaDAO` | 2050 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
-| method | `SplitCacheMetaDAO.__init__ `(private)`` | 2053 |  |
-| method | `SplitCacheMetaDAO.get` | 2056 |  |
-| method | `SplitCacheMetaDAO.set` | 2071 |  |
-| method | `SplitCacheMetaDAO.clear` | 2087 |  |
-| function | `open_db` | 2100 | Open (or return the cached) database for ``path``. |
-| function | `default_db_path` | 2114 |  |
+| method | `Database._apply_v16 `(private)`` | 1094 | Backfill ``split_rows.record_key`` for legacy rows. |
+| method | `Database._ensure_flow_recognition_columns `(private)`` | 1133 |  |
+| method | `Database._table_columns `(private)`` | 1141 |  |
+| class | `CellOverride` | 1153 |  |
+| class | `CellStateDAO` | 1162 | Cell-level override storage with the user > cloud > refresh resolution. |
+| method | `CellStateDAO.__init__ `(private)`` | 1165 |  |
+| method | `CellStateDAO.upsert` | 1168 |  |
+| method | `CellStateDAO.all_overrides` | 1197 |  |
+| method | `CellStateDAO.is_user_modified` | 1210 |  |
+| class | `AdjustmentLogDAO` | 1218 | Append-only edit log with final-effective summaries for grid display. |
+| method | `AdjustmentLogDAO.__init__ `(private)`` | 1221 |  |
+| method | `AdjustmentLogDAO.append` | 1224 |  |
+| method | `AdjustmentLogDAO.effective_by_row` | 1269 |  |
+| method | `AdjustmentLogDAO._norm `(private)`` | 1284 |  |
+| method | `AdjustmentLogDAO._format_row `(private)`` | 1288 |  |
+| class | `SplitRowDAO` | 1300 |  |
+| method | `SplitRowDAO.__init__ `(private)`` | 1301 |  |
+| method | `SplitRowDAO.replace_for_record` | 1304 |  |
+| method | `SplitRowDAO.upsert_one` | 1326 |  |
+| method | `SplitRowDAO.delete` | 1345 |  |
+| method | `SplitRowDAO.for_record` | 1348 |  |
+| method | `SplitRowDAO.all_rows` | 1354 |  |
+| class | `DownloadsIndexDAO` | 1358 |  |
+| method | `DownloadsIndexDAO.__init__ `(private)`` | 1359 |  |
+| method | `DownloadsIndexDAO.mark_downloaded` | 1362 |  |
+| method | `DownloadsIndexDAO.is_downloaded` | 1371 |  |
+| method | `DownloadsIndexDAO.clear_record` | 1378 |  |
+| class | `TranslationCacheDAO` | 1382 |  |
+| method | `TranslationCacheDAO.__init__ `(private)`` | 1383 |  |
+| method | `TranslationCacheDAO.get` | 1386 |  |
+| method | `TranslationCacheDAO.put` | 1393 |  |
+| class | `SettingsDAO` | 1403 |  |
+| method | `SettingsDAO.__init__ `(private)`` | 1404 |  |
+| method | `SettingsDAO.get` | 1407 |  |
+| method | `SettingsDAO.set` | 1411 |  |
+| class | `DataSourceMetaDAO` | 1418 |  |
+| method | `DataSourceMetaDAO.__init__ `(private)`` | 1419 |  |
+| method | `DataSourceMetaDAO.set` | 1422 |  |
+| method | `DataSourceMetaDAO.get` | 1440 |  |
+| method | `DataSourceMetaDAO.all` | 1455 |  |
+| class | `ExternalCostSnapshotDAO` | 1468 | Imported online dynamic-cost rows keyed by source and Cost Code. |
+| method | `ExternalCostSnapshotDAO.__init__ `(private)`` | 1471 |  |
+| method | `ExternalCostSnapshotDAO.replace_source` | 1474 |  |
+| method | `ExternalCostSnapshotDAO.all_latest` | 1501 |  |
+| class | `FlowTransactionDAO` | 1526 | Canonical online Speed/Payment/Ramp transaction rows. |
+| method | `FlowTransactionDAO.__init__ `(private)`` | 1578 |  |
+| method | `FlowTransactionDAO.replace_source` | 1581 |  |
+| method | `FlowTransactionDAO.all_rows` | 1591 |  |
+| method | `FlowTransactionDAO.count` | 1602 |  |
+| method | `FlowTransactionDAO.update_recognition_cache` | 1606 |  |
+| method | `FlowTransactionDAO.update_project_recognition` | 1653 |  |
+| method | `FlowTransactionDAO.update_vendor_recognition` | 1677 |  |
+| method | `FlowTransactionDAO._coerce_value `(private)`` | 1702 |  |
+| class | `MasterDataMirrorDAO` | 1716 | Local mirror writes for Project/Vendor master data. |
+| method | `MasterDataMirrorDAO.__init__ `(private)`` | 1719 |  |
+| method | `MasterDataMirrorDAO.replace_projects` | 1722 |  |
+| method | `MasterDataMirrorDAO.replace_vendors` | 1762 |  |
+| method | `MasterDataMirrorDAO.project_count` | 1802 |  |
+| method | `MasterDataMirrorDAO.vendor_count` | 1809 |  |
+| function | `_normalize_master_name `(private)`` | 1817 |  |
+| class | `SyncQueueDAO` | 1821 | Local-first queue for writes that must later sync to Supabase. |
+| method | `SyncQueueDAO.__init__ `(private)`` | 1824 |  |
+| method | `SyncQueueDAO.enqueue` | 1827 |  |
+| method | `SyncQueueDAO.pending` | 1856 |  |
+| method | `SyncQueueDAO.mark_failed` | 1868 |  |
+| method | `SyncQueueDAO.mark_done` | 1880 |  |
+| method | `SyncQueueDAO._row_to_dict `(private)`` | 1887 |  |
+| class | `AuditLogDAO` | 1896 | Append-only business audit log for user and sync-visible changes. |
+| method | `AuditLogDAO.__init__ `(private)`` | 1899 |  |
+| method | `AuditLogDAO.append` | 1902 |  |
+| method | `AuditLogDAO.for_entity` | 1937 |  |
+| method | `AuditLogDAO._row_to_dict `(private)`` | 1949 |  |
+| class | `ConflictLogDAO` | 1958 | Local/remote conflict records resolved explicitly by sync code or users. |
+| method | `ConflictLogDAO.__init__ `(private)`` | 1961 |  |
+| method | `ConflictLogDAO.append` | 1964 |  |
+| method | `ConflictLogDAO.unresolved` | 1993 |  |
+| method | `ConflictLogDAO.resolve` | 2003 |  |
+| method | `ConflictLogDAO._row_to_dict `(private)`` | 2016 |  |
+| class | `SplitCacheMetaDAO` | 2025 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
+| method | `SplitCacheMetaDAO.__init__ `(private)`` | 2028 |  |
+| method | `SplitCacheMetaDAO.get` | 2031 |  |
+| method | `SplitCacheMetaDAO.set` | 2046 |  |
+| method | `SplitCacheMetaDAO.clear` | 2062 |  |
+| function | `open_db` | 2075 | Open (or return the cached) database for ``path``. |
+| function | `default_db_path` | 2089 |  |
 
 ### `costflow/field_catalog.py`
 

@@ -76,6 +76,47 @@ class DatabaseLightTest(unittest.TestCase):
         self.assertIn("idx_flow_transactions_source_row", detail)
         self.assertNotIn("SCAN ft", detail)
 
+    def test_reopen_does_not_clobber_hash_record_id_to_source_row(self):
+        """Regression (Q1): the legacy v16 migration used to rewrite
+        ``split_rows.record_id`` to ``flow_transactions.source_row`` on every
+        open. After the Q1 fix record_id is a stable hash of record_key, so that
+        clobber broke the split↔flow join (and re-collided across sources) on
+        every launch. A hash-keyed split row must survive a reopen unchanged."""
+        from costflow.schema import record_id_for_key
+
+        self.db = Database(self.db_path)
+        key = "speed_lark:request:202511030038"
+        rid = record_id_for_key(key)
+        self.assertNotEqual(rid, 20113)
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": key,
+                    "source_key": "speed_lark",
+                    "source_row": 20113,
+                    "request_no": "202511030038",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        self.db.execute(
+            """
+            INSERT INTO split_rows(
+                row_id, record_id, record_key, level, sort_order,
+                project_name, split_amount, updated_at
+            ) VALUES(?,?,?,?,?,?,?,1)
+            """,
+            (f"{rid}-L1", rid, key, 1, 0, "1585", 100.0),
+        )
+        self.db.close()
+
+        # Reopen → triggers _migrate → _ensure_current_schema → _apply_v16.
+        self.db = Database(self.db_path)
+        row = self.db.fetchone("SELECT record_id FROM split_rows WHERE row_id=?", (f"{rid}-L1",))
+        self.assertEqual(int(row["record_id"]), rid)  # NOT clobbered to 20113
+
     def test_cell_state_user_override_is_not_downgraded_by_refresh(self):
         self.db = Database(self.db_path)
         dao = CellStateDAO(self.db)
