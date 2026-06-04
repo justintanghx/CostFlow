@@ -2349,6 +2349,7 @@ class MainWindow(
         if self._costflow_db is None:
             return set()
         try:
+            from costflow.schema import record_id_for_key
             from costflow.services.scoped_views import ScopedViewService
 
             project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
@@ -2357,26 +2358,16 @@ class MainWindow(
             placeholders = ",".join("?" for _ in project_ids)
             rows = self._costflow_db.fetchall(
                 f"""
-                SELECT DISTINCT source_row, record_key FROM flow_transactions
+                SELECT DISTINCT record_key FROM flow_transactions
                 WHERE recognized_project_id IN ({placeholders})
                 """,
                 list(sorted(project_ids)),
             )
             out: set[int] = set()
             for row in rows:
-                try:
-                    source_row = int(row["source_row"] or 0)
-                except (TypeError, ValueError):
-                    source_row = 0
-                if source_row > 0:
-                    out.add(source_row)
-                    continue
-                try:
-                    record_key = int(str(row["record_key"] or ""))
-                except (TypeError, ValueError):
-                    record_key = 0
-                if record_key > 0:
-                    out.add(record_key)
+                rid = record_id_for_key(str(row["record_key"] or ""))
+                if rid > 0:
+                    out.add(rid)
             return out
         except Exception as e:
             print(f"_v2_record_ids_matching_scope warning: {e}")

@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence
 
 from ..db import Database, SplitCacheMetaDAO, SplitRowDAO
+from ..schema import record_id_for_key
 from ..split_engine import SplitEngine, SplitRow
 
 
@@ -50,7 +51,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # rebuilds. v2: 1C rewrite (keep duplicate cost codes, 流程详情-ordered multi-project
 # pairing) AND fixes legacy caches whose record_ids were keyed to an older import's
 # row numbering and mis-attached splits to the wrong flow rows.
-_SPLIT_ALGORITHM_VERSION = "split-rules-v2"
+# v3: record_id is now a globally-unique hash of record_key (was source_row, which
+# drifted on re-import and collided across sources) — rebuild so the persisted
+# split tree is re-keyed to the new ids.
+_SPLIT_ALGORITHM_VERSION = "split-rules-v3"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 
@@ -155,18 +159,15 @@ def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
 
 
 def flow_record_key_to_id(db: Database) -> Dict[str, int]:
-    """Map business ``record_key`` → current ``record_id`` (``source_row``)."""
+    """Map business ``record_key`` → current ``record_id`` (hash of record_key)."""
     out: Dict[str, int] = {}
     if not _table_exists(db, "flow_transactions"):
         return out
-    for row in db.fetchall("SELECT source_row, record_key FROM flow_transactions"):
+    for row in db.fetchall("SELECT record_key FROM flow_transactions"):
         rk = str(row["record_key"] or "").strip()
         if not rk:
             continue
-        try:
-            record_id = int(row["source_row"] or 0)
-        except (TypeError, ValueError):
-            continue
+        record_id = record_id_for_key(rk)
         if record_id > 0:
             out[rk] = record_id
     return out
@@ -216,17 +217,17 @@ def compute_cache_fingerprint(db: Database, source_path: str) -> str:
 
 
 def flow_record_key_map(db: Database) -> Dict[int, str]:
-    """Map stable ``record_id`` (source_row) → business ``record_key``."""
+    """Map stable ``record_id`` (hash of record_key) → business ``record_key``."""
     out: Dict[int, str] = {}
     if not _table_exists(db, "flow_transactions"):
         return out
-    for row in db.fetchall("SELECT source_row, record_key FROM flow_transactions"):
-        try:
-            record_id = int(row["source_row"] or 0)
-        except (TypeError, ValueError):
+    for row in db.fetchall("SELECT record_key FROM flow_transactions"):
+        rk = str(row["record_key"] or "").strip()
+        if not rk:
             continue
+        record_id = record_id_for_key(rk)
         if record_id > 0:
-            out[record_id] = str(row["record_key"] or "")
+            out[record_id] = rk
     return out
 
 

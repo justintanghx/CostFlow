@@ -5,7 +5,7 @@ import unittest
 from costflow.cost_code import CostCodeIndex
 from costflow.db import Database, FlowTransactionDAO, SplitRowDAO
 from costflow.project_map import ProjectIndex
-from costflow.schema import Record
+from costflow.schema import Record, record_id_for_key
 from costflow.services.split_cache import (
     SQLITE_FLOW_SOURCE,
     SplitCacheService,
@@ -225,9 +225,10 @@ class SplitCacheServiceTest(unittest.TestCase):
             ("legacy-key-1", "0-L1"),
         )
         restored = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        rid = record_id_for_key("legacy-key-1")
         records = [
             Record(
-                record_id=1001,
+                record_id=rid,
                 excel_row=2,
                 raw={"request_no": "REQ-1001"},
                 effective={"request_no": "REQ-1001"},
@@ -236,7 +237,9 @@ class SplitCacheServiceTest(unittest.TestCase):
         ]
         hydrated = self.service.try_hydrate(restored, records)
         self.assertEqual(hydrated, 1)
-        self.assertIn(1001, restored.rows_by_record)
+        # The persisted row carried record_id=0 but record_key="legacy-key-1";
+        # it must remap to the current hash-based id, not the stale 0.
+        self.assertIn(rid, restored.rows_by_record)
 
     def test_build_legacy_seq_to_source_row_skips_blank_request_no(self):
         FlowTransactionDAO(self.db).replace_source(

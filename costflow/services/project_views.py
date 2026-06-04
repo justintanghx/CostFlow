@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping
 from ..cost_logic import compute_area_metric
 from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
-from ..schema import split_multi_token
+from ..schema import record_id_for_key, split_multi_token
 
 
 VIEW_COST_SUMMARY = "cost_summary"
@@ -1316,17 +1316,14 @@ def _record_ids_for_projects(db: Database, project_ids: frozenset[str]) -> set[i
     placeholders = ",".join("?" for _ in project_ids)
     rows = db.fetchall(
         f"""
-        SELECT DISTINCT source_row FROM flow_transactions
-        WHERE recognized_project_id IN ({placeholders}) AND source_row IS NOT NULL
+        SELECT DISTINCT record_key FROM flow_transactions
+        WHERE recognized_project_id IN ({placeholders}) AND record_key IS NOT NULL
         """,
         list(sorted(project_ids)),
     )
     out: set[int] = set()
     for row in rows:
-        try:
-            rid = int(row["source_row"] or 0)
-        except (TypeError, ValueError):
-            continue
+        rid = record_id_for_key(str(row["record_key"] or ""))
         if rid > 0:
             out.add(rid)
     return out
@@ -1498,18 +1495,9 @@ def _unconfirmed_assignment(
 def _flow_rows_by_record_id(db: Database) -> dict[int, Mapping[str, Any]]:
     out: dict[int, Mapping[str, Any]] = {}
     for row in FlowTransactionDAO(db).all_rows():
-        candidates = []
-        try:
-            candidates.append(int(row.get("source_row") or 0))
-        except (TypeError, ValueError):
-            pass
-        try:
-            candidates.append(int(str(row.get("record_key") or "")))
-        except (TypeError, ValueError):
-            pass
-        for candidate in candidates:
-            if candidate and candidate not in out:
-                out[candidate] = row
+        rid = record_id_for_key(str(row.get("record_key") or ""))
+        if rid and rid not in out:
+            out[rid] = row
     return out
 
 
@@ -1546,9 +1534,8 @@ def _flow_unconfirmed_without_split_rows(
     record_ids_with_splits = {int(row["record_id"] or 0) for row in split_rows}
     out = []
     for row in FlowTransactionDAO(db).all_rows():
-        source_row = _to_int(row.get("source_row"))
-        record_key_as_int = _to_int(row.get("record_key"))
-        if source_row in record_ids_with_splits or record_key_as_int in record_ids_with_splits:
+        record_id = record_id_for_key(str(row.get("record_key") or ""))
+        if record_id in record_ids_with_splits:
             continue
         state = str(row.get("recognized_project_state") or "")
         recognized_project_id = str(row.get("recognized_project_id") or "")
@@ -1560,7 +1547,7 @@ def _flow_unconfirmed_without_split_rows(
         out.append(
             LeafSplitAssignment(
                 row_id=f"flow:{row.get('record_key')}",
-                record_id=source_row,
+                record_id=record_id,
                 record_key=str(row.get("record_key") or ""),
                 amount=0.0,
                 project_id="",

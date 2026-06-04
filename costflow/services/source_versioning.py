@@ -11,6 +11,7 @@ from typing import Any, Mapping, Protocol
 
 from ..db import AuditLogDAO, ConflictLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
+from ..schema import record_id_for_key
 
 ROW_NEW = "new"
 ROW_UPDATED = "updated"
@@ -488,14 +489,9 @@ def _is_user_modified(db: Database, record_id: int, field_key: str) -> bool:
 
 
 def _record_id(row: Mapping[str, Any]) -> int:
-    for key in ("source_row", "record_key"):
-        try:
-            value = int(str(row.get(key) or "0"))
-            if value:
-                return value
-        except (TypeError, ValueError):
-            pass
-    return 0
+    """Stable in-memory record_id for cell_state lookups — hash of record_key,
+    matching ``loader.stable_record_id_from_flow_row``."""
+    return record_id_for_key(str(row.get("record_key") or ""))
 
 
 def _rows_payload(rows: list[Mapping[str, Any]]) -> bytes:

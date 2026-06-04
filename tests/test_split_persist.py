@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 
 from costflow.db import Database, FlowTransactionDAO
+from costflow.schema import record_id_for_key
 from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope, ScopedViewService
 from costflow.services.split_cache import persist_engine_splits
 from costflow.split_engine import SplitRow
@@ -59,12 +60,13 @@ class SplitPersistTest(unittest.TestCase):
             method="exact_id",
             score=1.0,
         )
+        rid = record_id_for_key("s0014-1")
         engine = SimpleNamespace(
             rows_by_record={
-                14001: [
+                rid: [
                     SplitRow(
                         row_id="s0014-L1",
-                        record_id=14001,
+                        record_id=rid,
                         parent_row_id=None,
                         level=1,
                         sort_order=0,
@@ -74,7 +76,7 @@ class SplitPersistTest(unittest.TestCase):
                 ]
             }
         )
-        written = persist_engine_splits(self.db, engine, [14001])
+        written = persist_engine_splits(self.db, engine, [rid])
         self.assertEqual(written, 1)
 
         from costflow.cost_code import CostCodeEntry, CostCodeIndex
@@ -94,7 +96,7 @@ class SplitPersistTest(unittest.TestCase):
         ]
         self.assertEqual(child_amounts, [1500.0])
 
-    def test_record_ids_matching_scope_uses_source_row(self):
+    def test_record_ids_matching_scope_uses_record_key_hash(self):
         from costflow.app.main_window import MainWindow
         from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
 
@@ -129,7 +131,7 @@ class SplitPersistTest(unittest.TestCase):
         window._costflow_db = self.db
         scope = Scope(SCOPE_PROJECT_ID_KEY, "S0014")
         record_ids = window._v2_record_ids_matching_scope(scope)
-        self.assertIn(14099, record_ids)
+        self.assertIn(record_id_for_key("s0014-scope"), record_ids)
 
     def test_sync_recognition_enables_scoped_flow_view_without_prior_flow_recognition(self):
         self.db.execute(
@@ -152,12 +154,13 @@ class SplitPersistTest(unittest.TestCase):
                 }
             ],
         )
+        rid = record_id_for_key("s0014-addr")
         engine = SimpleNamespace(
             rows_by_record={
-                14002: [
+                rid: [
                     SplitRow(
                         row_id="s0014-addr-L1",
-                        record_id=14002,
+                        record_id=rid,
                         parent_row_id=None,
                         level=1,
                         sort_order=0,
@@ -167,7 +170,7 @@ class SplitPersistTest(unittest.TestCase):
                 ]
             }
         )
-        persist_engine_splits(self.db, engine, [14002])
+        persist_engine_splits(self.db, engine, [rid])
         FlowTransactionDAO(self.db).update_project_recognition(
             "s0014-addr",
             project_id="S0014",

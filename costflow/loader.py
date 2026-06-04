@@ -14,7 +14,6 @@ module stays import-light (no PyQt dependency in costflow.* core modules).
 from __future__ import annotations
 
 import re
-import zlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Dict, List, Mapping, Optional, Tuple
@@ -29,6 +28,7 @@ from .schema import (
     Record,
     TOTAL_SHEET_NAME,
     build_record_key,
+    record_id_for_key,
     validate_header,
 )
 
@@ -223,18 +223,27 @@ def load_total_sheet(
     return LoadResult(records=records, header_warnings=warnings, raw_path=excel_path)
 
 
-def stable_record_id_from_flow_row(row: Mapping[str, object], *, fallback_index: int) -> int:
-    """Stable in-memory id for SQLite rows (survives re-import order changes)."""
+def stable_record_id_from_flow_row(
+    row: Mapping[str, object], *, fallback_index: int, record_key: str = ""
+) -> int:
+    """Stable, globally-unique in-memory id for a SQLite flow_transactions row.
+
+    Derived from ``record_key`` (which embeds ``source_key``) via
+    :func:`record_id_for_key`, so the id survives re-import and never collides
+    across sources. ``source_row`` is only a last-resort fallback for legacy
+    rows that have no ``record_key`` at all. Pass ``record_key`` explicitly when
+    the caller has already resolved it (e.g. via ``build_record_key``) so the id
+    matches the ``Record.record_key`` exactly.
+    """
+    key = (record_key or str(row.get("record_key") or "")).strip()
+    rid = record_id_for_key(key)
+    if rid > 0:
+        return rid
     try:
         source_row = int(row.get("source_row") or 0)
     except (TypeError, ValueError):
         source_row = 0
-    if source_row > 0:
-        return source_row
-    record_key = str(row.get("record_key") or "").strip()
-    if record_key:
-        return int(zlib.crc32(record_key.encode("utf-8")) & 0x7FFFFFFF) or 1
-    return fallback_index
+    return source_row if source_row > 0 else fallback_index
 
 
 def stable_record_id_from_excel_row(excel_row: int, *, fallback_index: int) -> int:
@@ -294,7 +303,9 @@ def load_flow_transactions(
                 effective[dst] = effective[src]
 
         record_key = _clean(row.get("record_key")) or build_record_key(raw)
-        rid = stable_record_id_from_flow_row(row, fallback_index=len(records))
+        rid = stable_record_id_from_flow_row(
+            row, fallback_index=len(records), record_key=record_key
+        )
         if overrides:
             for key in COLUMN_KEYS:
                 if (rid, key) in overrides:

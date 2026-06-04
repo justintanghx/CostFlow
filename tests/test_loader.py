@@ -17,7 +17,7 @@ from costflow.loader import (
     stable_record_id_from_excel_row,
     stable_record_id_from_flow_row,
 )
-from costflow.schema import COLUMN_KEYS, COLUMNS, TOTAL_SHEET_NAME, Record
+from costflow.schema import COLUMN_KEYS, COLUMNS, TOTAL_SHEET_NAME, Record, record_id_for_key
 
 
 class LoaderHelperTest(unittest.TestCase):
@@ -203,7 +203,9 @@ class LoaderHelperTest(unittest.TestCase):
                         }
                     ],
                 )
-                CellStateDAO(db).upsert(1, "remark", "from override", source="user")
+                CellStateDAO(db).upsert(
+                    record_id_for_key("ramp:1"), "remark", "from override", source="user"
+                )
 
                 result = load_flow_transactions(db)
             finally:
@@ -212,7 +214,8 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(len(result.records), 1)
         self.assertEqual(result.records[0].record_key, "ramp:1")
         self.assertEqual(result.records[0].get("remark"), "from override")
-        self.assertEqual(result.records[0].record_id, 1)
+        # record_id is now the stable hash of record_key, not source_row.
+        self.assertEqual(result.records[0].record_id, record_id_for_key("ramp:1"))
 
     def test_load_flow_transactions_lifts_recognition_into_derived(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,10 +263,46 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(derived["recognized_vendor_state"], "confirmed")
 
     def test_stable_record_id_helpers(self):
+        # No record_key → fall back to source_row, then to the load index.
         self.assertEqual(stable_record_id_from_flow_row({"source_row": 42}, fallback_index=0), 42)
+        self.assertEqual(stable_record_id_from_flow_row({}, fallback_index=7), 7)
         self.assertEqual(stable_record_id_from_excel_row(99, fallback_index=0), 99)
         key_id = stable_record_id_from_flow_row({"record_key": "request_no:abc"}, fallback_index=7)
         self.assertNotEqual(key_id, 7)
+        self.assertGreater(key_id, 0)
+
+    def test_record_id_prefers_record_key_over_source_row(self):
+        # The Q1 fix: record_key wins over source_row so the id never depends on
+        # the per-source import position. A row keyed by request_no must hash to
+        # the same id regardless of its source_row, and the explicit record_key
+        # argument must match reading it off the row.
+        a = stable_record_id_from_flow_row(
+            {"source_row": 42, "record_key": "speed_lark:request:1001"}, fallback_index=0
+        )
+        b = stable_record_id_from_flow_row(
+            {"source_row": 999, "record_key": "speed_lark:request:1001"}, fallback_index=0
+        )
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, 42)
+        explicit = stable_record_id_from_flow_row(
+            {"source_row": 42}, fallback_index=0, record_key="speed_lark:request:1001"
+        )
+        self.assertEqual(explicit, a)
+
+    def test_record_id_no_cross_source_collision(self):
+        # The exact bug: payment_lark and speed_lark share source_row ranges, so
+        # source_row-based ids collided. record_key embeds source_key, so the two
+        # sources' rows get distinct, positive, signed-64-bit ids.
+        pay = stable_record_id_from_flow_row(
+            {"source_row": 2, "record_key": "payment_lark:request:7"}, fallback_index=0
+        )
+        speed = stable_record_id_from_flow_row(
+            {"source_row": 2, "record_key": "speed_lark:request:7"}, fallback_index=0
+        )
+        self.assertNotEqual(pay, speed)
+        for rid in (pay, speed):
+            self.assertGreater(rid, 0)
+            self.assertLess(rid, 1 << 63)
 
 
 if __name__ == "__main__":

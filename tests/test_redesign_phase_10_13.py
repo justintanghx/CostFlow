@@ -6,6 +6,7 @@ import pandas as pd
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import CellStateDAO, Database, FlowTransactionDAO
+from costflow.schema import record_id_for_key
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.permissions import (
     ACTION_EDIT_BUSINESS,
@@ -145,18 +146,18 @@ class RedesignPhase1013Test(unittest.TestCase):
                 },
             ],
         )
-        for row_id, record_id, project_id, code, amount in (
-            ("1-L1", 1, "P1", "01-00-0010", 100),
-            ("2-L1", 2, "P2", "01-00-0020", 200),
+        for row_id, record_key, project_id, code, amount in (
+            ("1-L1", "1", "P1", "01-00-0010", 100),
+            ("2-L1", "2", "P2", "01-00-0020", 200),
         ):
             self.db.execute(
                 """
                 INSERT INTO split_rows(
-                    row_id, record_id, level, sort_order, project_name,
+                    row_id, record_id, record_key, level, sort_order, project_name,
                     cost_code, split_amount, updated_at
-                ) VALUES(?,?,?,?,?,?,?,1)
+                ) VALUES(?,?,?,?,?,?,?,?,1)
                 """,
-                (row_id, record_id, 1, record_id, project_id, code, amount),
+                (row_id, record_id_for_key(record_key), record_key, 1, 0, project_id, code, amount),
             )
 
     def test_phase10_permission_roles_and_reasons(self):
@@ -209,7 +210,7 @@ class RedesignPhase1013Test(unittest.TestCase):
             _flow_row("4", amount="400", source_row=4),
         ]
         service.record_version("speed_lark", old_rows, version_id="v1", apply=True)
-        CellStateDAO(self.db).upsert(1, "amount", "user amount", source="user")
+        CellStateDAO(self.db).upsert(record_id_for_key("1"), "amount", "user amount", source="user")
 
         new_rows = [
             {**_flow_row("1", amount="150", source_row=1), "_previous": {"amount": "100"}},
@@ -424,10 +425,11 @@ class RedesignPhase1013Test(unittest.TestCase):
         self.db.execute(
             """
             INSERT OR REPLACE INTO split_rows(
-                row_id, record_id, parent_row_id, level, sort_order,
+                row_id, record_id, record_key, parent_row_id, level, sort_order,
                 project_name, split_amount, updated_at
-            ) VALUES('10-L1', 10, NULL, 1, 0, 'P1', 125, 1)
-            """
+            ) VALUES('10-L1', ?, '10', NULL, 1, 0, 'P1', 125, 1)
+            """,
+            (record_id_for_key("10"),),
         )
         supplier_service = SupplierMappingService(self.db)
         result = supplier_service.map_payee(

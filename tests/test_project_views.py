@@ -5,6 +5,7 @@ import unittest
 from costflow.db import AuditLogDAO, Database, FlowTransactionDAO
 from costflow.master_data_sync import FlowRecognitionService
 from costflow.project_map import Project, ProjectIndex, VendorIndex
+from costflow.schema import record_id_for_key
 from costflow.services.project_views import (
     VIEW_COST_SUMMARY,
     VIEW_PROJECT_INFO,
@@ -152,25 +153,36 @@ class ProjectViewsTest(unittest.TestCase):
                 },
             ],
         )
+        # record_id mirrors the loader: a stable hash of the flow row's
+        # record_key (here the keys are "1".."6"), not the source_row.
         rows = [
-            ("1-L1", 1, None, 0, 0, "P1", 100),
-            ("2-L1", 2, None, 1, 0, "P1", 500),
-            ("2-L2-0", 2, "2-L1", 2, 1, "P1", 200),
-            ("2-L2-1", 2, "2-L1", 2, 2, "P1", 300),
-            ("3-L1", 3, None, 0, 0, "No Such", 30),
-            ("4-L1", 4, None, 0, 0, "", 40),
-            ("5-L1", 5, None, 0, 0, "Ambig", 50),
-            ("6-L1", 6, None, 0, 0, "Ghost", 60),
+            ("1-L1", "1", None, 0, 0, "P1", 100),
+            ("2-L1", "2", None, 1, 0, "P1", 500),
+            ("2-L2-0", "2", "2-L1", 2, 1, "P1", 200),
+            ("2-L2-1", "2", "2-L1", 2, 2, "P1", 300),
+            ("3-L1", "3", None, 0, 0, "No Such", 30),
+            ("4-L1", "4", None, 0, 0, "", 40),
+            ("5-L1", "5", None, 0, 0, "Ambig", 50),
+            ("6-L1", "6", None, 0, 0, "Ghost", 60),
         ]
-        for row_id, record_id, parent_id, level, order, project_name, amount in rows:
+        for row_id, record_key, parent_id, level, order, project_name, amount in rows:
             self.db.execute(
                 """
                 INSERT INTO split_rows(
-                    row_id, record_id, parent_row_id, level, sort_order,
+                    row_id, record_id, record_key, parent_row_id, level, sort_order,
                     project_name, split_amount, updated_at
-                ) VALUES(?,?,?,?,?,?,?,1)
+                ) VALUES(?,?,?,?,?,?,?,?,1)
                 """,
-                (row_id, record_id, parent_id, level, order, project_name, amount),
+                (
+                    row_id,
+                    record_id_for_key(record_key),
+                    record_key,
+                    parent_id,
+                    level,
+                    order,
+                    project_name,
+                    amount,
+                ),
             )
         self.db.execute(
             """

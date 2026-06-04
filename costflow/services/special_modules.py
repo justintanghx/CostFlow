@@ -13,6 +13,7 @@ from typing import Any
 
 from ..db import AuditLogDAO, Database, FlowTransactionDAO, SettingsDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
+from ..schema import record_id_for_key
 
 LABOR_STATE_CONFIRMED = "confirmed"
 LABOR_STATE_PENDING = "pending"
@@ -975,15 +976,8 @@ class SupplierMappingService:
 
     @staticmethod
     def _possible_record_ids(row: Mapping[str, Any]) -> tuple[int, ...]:
-        ids = []
-        for value in (row["source_row"], row["record_key"]):
-            try:
-                record_id = int(str(value or "").strip())
-            except (TypeError, ValueError):
-                continue
-            if record_id not in ids:
-                ids.append(record_id)
-        return tuple(ids)
+        record_id = record_id_for_key(str(row["record_key"] or ""))
+        return (record_id,) if record_id > 0 else ()
 
     def _last_mapping_user(self, raw_payee_name: str) -> str:
         row = self.db.fetchone(

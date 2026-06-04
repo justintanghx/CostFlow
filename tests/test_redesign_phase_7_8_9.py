@@ -7,6 +7,7 @@ import pandas as pd
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import Database, FlowTransactionDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
+from costflow.schema import record_id_for_key
 from costflow.services.analysis_views import (
     FLOW_GROUP_COST_OWNER,
     FLOW_GROUP_FLOW_COST_CODE,
@@ -150,20 +151,31 @@ class RedesignPhase789Test(unittest.TestCase):
             method="exact",
             score=1,
         )
+        # record_id mirrors the loader: hash of the flow row's record_key.
         split_rows = [
-            ("1-L1", 1, None, 0, 0, "P1", "01-00-0010", 100.0),
-            ("2-L1", 2, None, 0, 0, "P1", "99-99-9999", 200.0),
-            ("3-L1", 3, None, 0, 0, "P2", "01-00-0020", 300.0),
+            ("1-L1", "1", None, 0, 0, "P1", "01-00-0010", 100.0),
+            ("2-L1", "2", None, 0, 0, "P1", "99-99-9999", 200.0),
+            ("3-L1", "3", None, 0, 0, "P2", "01-00-0020", 300.0),
         ]
-        for row in split_rows:
+        for row_id, record_key, parent, level, order, project, code, amount in split_rows:
             self.db.execute(
                 """
                 INSERT INTO split_rows(
-                    row_id, record_id, parent_row_id, level, sort_order,
+                    row_id, record_id, record_key, parent_row_id, level, sort_order,
                     project_name, cost_code, split_amount, updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,1)
+                ) VALUES(?,?,?,?,?,?,?,?,?,1)
                 """,
-                row,
+                (
+                    row_id,
+                    record_id_for_key(record_key),
+                    record_key,
+                    parent,
+                    level,
+                    order,
+                    project,
+                    code,
+                    amount,
+                ),
             )
         self.db.execute(
             """

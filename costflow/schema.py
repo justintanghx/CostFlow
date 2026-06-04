@@ -102,6 +102,29 @@ def build_record_key(raw: Dict[str, str]) -> str:
     digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:20]
     return f"fingerprint:{digest}"
 
+
+def record_id_for_key(record_key: str) -> int:
+    """Stable, globally-unique in-memory ``record_id`` derived from the business
+    ``record_key``.
+
+    Replaces the old ``source_row``-based id, which had two bugs:
+      * it DRIFTS on re-import when rows reorder / are added / removed, and
+      * it COLLIDES across sources — ``source_row`` is a per-source import
+        position, so payment_lark rows 2..2477 share numbers with speed_lark
+        rows 2..24103 and their split trees overwrite each other.
+
+    ``record_key`` already embeds ``source_key`` (see
+    ``source_ingestion.build_record_key``), so it is globally unique and stable
+    across re-imports. We hash a 63-bit slice of its SHA-1 so the id fits a
+    positive signed 64-bit int; at ~26k rows the birthday-collision probability
+    is ~3e-10 (vs ~8% for crc32's 31 bits). Returns 0 for an empty key so
+    callers can fall back to a positional id.
+    """
+    key = str(record_key or "").strip()
+    if not key:
+        return 0
+    return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1
+
 # Lark flow-type categories per user spec (item 1.⑦).
 SPEED_LARK_LABEL = "Speed Lark"
 RAMP_LABEL = "Ramp"
