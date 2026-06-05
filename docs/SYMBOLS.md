@@ -867,32 +867,32 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 | method | `FilteringMixin._v2_persist_active_filters `(private)`` | 446 | 保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。 |
 | method | `FilteringMixin._v2_flush_active_filters `(private)`` | 468 |  |
 | method | `FilteringMixin._v2_collect_project_filter_payload `(private)`` | 479 |  |
-| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 493 |  |
-| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 520 |  |
-| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 531 | 收集表头筛选 + 多级排序（按视角独立）。 |
-| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 555 | 启动后调用，按持久化的设置还原 4 类筛选。 |
-| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 575 |  |
-| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 599 |  |
-| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 630 |  |
-| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 633 |  |
-| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 642 |  |
-| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 651 |  |
-| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 659 |  |
-| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 669 | Open the Excel-style sort + filter menu under the clicked header. |
-| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 733 |  |
-| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 774 |  |
-| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 785 | Apply column-header sort + filter specs to the grid in-place. |
-| method | `FilteringMixin._v2_update_header_markers `(private)`` | 807 |  |
-| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 819 |  |
-| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 842 | 清空当前视角的全部多级排序条件并立即刷新。 |
-| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 853 | Clear only column-header filters for the active view (keep sorts). |
-| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 864 | Refresh the grid-bar label summarising active view filters. |
-| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 908 | Clear combo/header/summary-display filters for the active view. |
-| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 929 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
-| method | `FilteringMixin.apply_filters` | 951 |  |
-| method | `FilteringMixin.jump_to_cell` | 1003 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1015 |  |
-| method | `FilteringMixin.show_search_dialog` | 1032 |  |
+| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 487 |  |
+| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 514 |  |
+| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 525 | 收集表头筛选 + 多级排序（按视角独立）。 |
+| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 549 | 启动后调用，按持久化的设置还原 4 类筛选。 |
+| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 570 |  |
+| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 594 |  |
+| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 625 |  |
+| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 628 |  |
+| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 637 |  |
+| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 646 |  |
+| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 654 |  |
+| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 664 | Open the Excel-style sort + filter menu under the clicked header. |
+| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 728 |  |
+| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 769 |  |
+| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 780 | Apply column-header sort + filter specs to the grid in-place. |
+| method | `FilteringMixin._v2_update_header_markers `(private)`` | 802 |  |
+| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 814 |  |
+| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 837 | 清空当前视角的全部多级排序条件并立即刷新。 |
+| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 848 | Clear only column-header filters for the active view (keep sorts). |
+| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 859 | Refresh the grid-bar label summarising active view filters. |
+| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 903 | Clear combo/header/summary-display filters for the active view. |
+| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 924 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
+| method | `FilteringMixin.apply_filters` | 946 |  |
+| method | `FilteringMixin.jump_to_cell` | 998 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1010 |  |
+| method | `FilteringMixin.show_search_dialog` | 1027 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 

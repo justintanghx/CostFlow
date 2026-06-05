@@ -477,18 +477,12 @@ class FilteringMixin:
             print(f"_v2_flush_active_filters warning: {e}")
 
     def _v2_collect_project_filter_payload(self) -> dict:
-        pf = getattr(self, "_v2_project_filter", None)
-        if pf is None:
-            return {}
-        try:
-            state = pf.state()
-            return {
-                "selected_names": sorted(list(getattr(state, "selected_names", set()) or set())),
-                "mode": getattr(state, "mode", ""),
-                "match_mode": getattr(state, "match_mode", ""),
-            }
-        except Exception:
-            return {}
+        # 项目筛选不再跨会话记忆 (owner 决定, 2026-06-06)。旧逻辑把一份"全选"
+        # 名单快照存进 user_prefs，重启后按"精确匹配"逐个二级行比对，凡项目名不在
+        # 旧名单里的二级行被静默隐藏 → 主界面只显示部分项目，与"打开被拆分行"窗口
+        # 不一致 (信息失真)。改为永不持久化项目筛选；每次启动都从"无筛选/全显示"
+        # 开始。项目筛选本身待专项改造 (见 plan)。
+        return {}
 
     def _v2_collect_combo_filter_payload(self) -> dict:
         cp = getattr(self, "_v2_combo_panel", None)
@@ -568,7 +562,8 @@ class FilteringMixin:
             self._v2_restore_source_filter(active.get("source", {}) or {})
             self._v2_restore_header_filter(active.get("header", {}) or {})
             self._v2_restore_combo_filter(active.get("combo", {}) or {})
-            self._v2_restore_project_filter(active.get("project", {}) or {})
+            # 项目筛选不再恢复 (不跨会话记忆, owner 决定 2026-06-06)；忽略历史
+            # 持久化的 "project" 名单，避免旧"全选"快照隐藏新项目的二级行。
         except Exception as e:
             print(f"_v2_restore_active_filters warning: {e}")
 
