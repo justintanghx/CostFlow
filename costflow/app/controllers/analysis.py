@@ -1186,6 +1186,9 @@ class AnalysisMixin:
         if action_id == "modules.supplier_maintenance":
             self._v2_open_supplier_maintenance()
             return
+        if action_id == "modules.master_data":
+            self._v2_open_master_data_dialog()
+            return
 
         # --- 撤销 / 重做 ---
         if action_id == "edit.undo":
@@ -1562,6 +1565,28 @@ class AnalysisMixin:
             QMessageBox.warning(self, "供应商维护", "数据库未初始化。")
             return
         dlg = self._v2_build_supplier_maintenance_dialog()
+        dlg.exec()
+
+    def _v2_open_master_data_dialog(self) -> None:
+        """标准项目·供应商 管理界面 (Step 0b)。DB 为准；保存后下次加载即用新数据。"""
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "标准项目·供应商", "数据库未初始化。")
+            return
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+        from costflow.views.master_data_dialog import MasterDataDialog
+
+        def refresh_after_save() -> None:
+            # 主数据已变 → 标记需要刷新输入索引(下次刷新/加载用新主数据重建识别)。
+            if hasattr(self, "_v2_mark_db_dirty"):
+                self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+
+        dlg = MasterDataDialog(
+            MasterDataMirrorDAO(self._costflow_db),
+            org_id=LOCAL_ORG_ID,
+            on_saved=refresh_after_save,
+            parent=self,
+        )
         dlg.exec()
 
     def _v2_build_supplier_maintenance_dialog(self):

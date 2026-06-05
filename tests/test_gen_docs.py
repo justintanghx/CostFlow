@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +34,10 @@ def test_gen_docs_check_fails_when_symbols_stale(tmp_path, monkeypatch):
     symbols = REPO_ROOT / "docs" / "SYMBOLS.md"
     original = symbols.read_text(encoding="utf-8")
     try:
-        stale = original.replace("| Modules | 99 |", "| Modules | 0 |", 1)
+        # Corrupt the module count regardless of its current value (robust to
+        # adding/removing modules).
+        stale = re.sub(r"\| Modules \| \d+ \|", "| Modules | -1 |", original, count=1)
+        assert stale != original, "module-count row not found in SYMBOLS.md"
         symbols.write_text(stale, encoding="utf-8", newline="\n")
 
         check = _run("--check")

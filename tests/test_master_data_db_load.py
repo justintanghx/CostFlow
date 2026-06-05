@@ -106,5 +106,67 @@ class MasterDataDbLoadTest(unittest.TestCase):
         self.assertIsNone(idx.resolve_one("924 Magnolia Dr").matched)
 
 
+class MasterDataCrudTest(unittest.TestCase):
+    """Step 0b: editable master-data CRUD (the backbone the mgmt UI drives)."""
+
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.dao = MasterDataMirrorDAO(self.db)
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def test_upsert_insert_then_update_bumps_revision(self):
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Dr")
+        rows = self.dao.list_projects(LOCAL_ORG_ID)
+        self.assertEqual(
+            [(r["project_id"], r["project_name"]) for r in rows], [("S0001", "1 Larch Dr")]
+        )
+        self.assertEqual(rows[0]["revision"], 1)
+        # update same id → name changes, revision++ (not a duplicate row)
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Drive")
+        rows = self.dao.list_projects(LOCAL_ORG_ID)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["project_name"], "1 Larch Drive")
+        self.assertEqual(rows[0]["revision"], 2)
+
+    def test_soft_delete_hides_from_list_count_and_index(self):
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Dr")
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0002", "924 Magnolia Dr")
+        self.dao.soft_delete_project(LOCAL_ORG_ID, "S0001")
+        ids = {r["project_id"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
+        self.assertEqual(ids, {"S0002"})
+        self.assertEqual(self.dao.project_count(LOCAL_ORG_ID), 1)
+        # recognition index also excludes the soft-deleted project
+        idx = load_projects_from_db(self.db)
+        self.assertEqual({p.project_id for p in idx.all}, {"S0002"})
+
+    def test_upsert_revives_soft_deleted_row(self):
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Dr")
+        self.dao.soft_delete_project(LOCAL_ORG_ID, "S0001")
+        self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Dr")
+        ids = {r["project_id"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
+        self.assertEqual(ids, {"S0001"})
+
+    def test_vendor_crud_with_normalized_name(self):
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V-1", "Build Partners LLC")
+        rows = self.dao.list_vendors(LOCAL_ORG_ID)
+        self.assertEqual(rows[0]["vendor_name"], "Build Partners LLC")
+        self.assertTrue(rows[0]["normalized_vendor_name"])  # normalized populated
+        self.dao.soft_delete_vendor(LOCAL_ORG_ID, "V-1")
+        self.assertEqual(self.dao.vendor_count(LOCAL_ORG_ID), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

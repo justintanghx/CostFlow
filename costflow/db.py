@@ -1801,17 +1801,116 @@ class MasterDataMirrorDAO:
 
     def project_count(self, org_id: str) -> int:
         row = self.db.fetchone(
-            "SELECT COUNT(*) AS n FROM cloud_project_master WHERE org_id=?",
+            "SELECT COUNT(*) AS n FROM cloud_project_master WHERE org_id=? AND COALESCE(is_deleted,0)=0",
             (org_id,),
         )
         return int(row["n"] if row else 0)
 
     def vendor_count(self, org_id: str) -> int:
         row = self.db.fetchone(
-            "SELECT COUNT(*) AS n FROM cloud_vendor_master WHERE org_id=?",
+            "SELECT COUNT(*) AS n FROM cloud_vendor_master WHERE org_id=? AND COALESCE(is_deleted,0)=0",
             (org_id,),
         )
         return int(row["n"] if row else 0)
+
+    # ---- editable master-data CRUD (Step 0b 管理界面) -----------------------
+    # The DB is the source of truth; the management UI edits these tables. Every
+    # write bumps updated_at + revision (for the later sync feature) and clears
+    # the soft-delete flag. Deletes are SOFT (is_deleted=1) so a row never
+    # silently vanishes and edits remain auditable/syncable.
+
+    def list_projects(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+        sql = (
+            "SELECT project_id, project_name, revision, updated_at, is_deleted "
+            "FROM cloud_project_master WHERE org_id=?"
+        )
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY project_id, project_name"
+        return self.db.fetchall(sql, (org_id,))
+
+    def upsert_project(self, org_id: str, project_id: str, project_name: str) -> None:
+        now = str(time.time())
+        pid = str(project_id or "").strip()
+        name = str(project_name or "").strip()
+        raw = json.dumps(
+            {"project_id": pid, "project_name": name}, ensure_ascii=False, sort_keys=True
+        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_project_master(
+                    org_id, project_id, project_name, raw_json,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(org_id, project_id) DO UPDATE SET
+                    project_name=excluded.project_name,
+                    raw_json=excluded.raw_json,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_project_master.revision+1,
+                    is_deleted=0,
+                    deleted_at=NULL
+                """,
+                (org_id, pid, name, raw, now, now),
+            )
+
+    def soft_delete_project(self, org_id: str, project_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_project_master SET is_deleted=1, deleted_at=?, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
+                (now, now, org_id, str(project_id or "").strip()),
+            )
+
+    def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+        sql = (
+            "SELECT vendor_id, vendor_name, normalized_vendor_name, revision, updated_at, is_deleted "
+            "FROM cloud_vendor_master WHERE org_id=?"
+        )
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY vendor_id, vendor_name"
+        return self.db.fetchall(sql, (org_id,))
+
+    def upsert_vendor(self, org_id: str, vendor_id: str, vendor_name: str) -> None:
+        now = str(time.time())
+        vid = str(vendor_id or "").strip()
+        name = str(vendor_name or "").strip()
+        normalized = _normalize_master_name(name)
+        vid = vid or normalized
+        raw = json.dumps(
+            {"vendor_id": vid, "vendor_name": name, "normalized_vendor_name": normalized},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_vendor_master(
+                    org_id, vendor_id, vendor_name, normalized_vendor_name, raw_json,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(org_id, vendor_id) DO UPDATE SET
+                    vendor_name=excluded.vendor_name,
+                    normalized_vendor_name=excluded.normalized_vendor_name,
+                    raw_json=excluded.raw_json,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_vendor_master.revision+1,
+                    is_deleted=0,
+                    deleted_at=NULL
+                """,
+                (org_id, vid, name, normalized, raw, now, now),
+            )
+
+    def soft_delete_vendor(self, org_id: str, vendor_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_vendor_master SET is_deleted=1, deleted_at=?, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND vendor_id=?",
+                (now, now, org_id, str(vendor_id or "").strip()),
+            )
 
 
 def _normalize_master_name(value: str) -> str:
