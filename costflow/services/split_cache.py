@@ -59,7 +59,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v5: 二级行金额修复 (Phase B)——天+小时混合按 8h/天 合并、个工作日/half day、
 # 回退解析 Reason、"/"分隔；D 类(源无每项目拆分)平均分并标红 amount_assumed_average。
 # v6: 拆分金额依据合并为 3 类显示(分析计算/平均/人工)，重算刷新已存的 basis 文案。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v6"
+# v7: 金额引擎 Phase B v2——按门牌号(door#)配对各项目金额而非按位置，修复 5 类 bug
+# (每小时费率/换行斜杠行、"A&B"/"A/B"一段多项目、百分比、明细总额≠流程额标红、
+# 重复项目与顺序错配)；无每项目数据时平均分+标红。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v7"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户

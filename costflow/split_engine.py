@@ -329,14 +329,16 @@ class SplitEngine:
                 # Bullet ①: 多项目共享单一成本码。
                 l1.split_dim = "project"
                 shared_code = code_raw[0] if code_raw else (codes[0] if codes else "")
-                amts = _amounts_for(row_projects)
+                # 金额引擎 (Phase B v2) 按门牌号配对，需要干净项目 token；display_projects
+                # 已是 L1 干净名 (含门牌号)，不能传带 "X days at" 措辞的 row_projects。
+                amts = _amounts_for(display_projects)
                 for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]
                     _add_l2(i, p, shared_code, amt, basis, note)
             elif len(code_raw) == len(row_projects):
                 # Bullet ②: 项目↔成本码↔金额按流程详情顺序一一配对。
                 l1.split_dim = "both"
-                amts = _amounts_for(row_projects)
+                amts = _amounts_for(display_projects)
                 extra = () if order_source_ok else ("project_order_unconfirmed",)
                 for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]

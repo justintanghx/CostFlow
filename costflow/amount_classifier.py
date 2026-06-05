@@ -297,6 +297,254 @@ def _parseable_segments(text: str, fallback_rate: float):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Phase B v2: door-number (门牌号) keyed splitting
+# ---------------------------------------------------------------------------
+#
+# The v1 engine paired detail amounts to projects BY POSITION, which silently
+# mispairs whenever the project list (sw order, de-duplicated) and the detail
+# segments differ in order or count — the root cause behind the 5 bug classes
+# the owner found.  v2 instead keys each project by its leading door number and
+# matches every detail segment back to the project(s) it names, so order and
+# duplicates no longer matter.  A segment naming several projects ("1 day at
+# 870&872", "4 days at 1270/1250") shares its 工天/金额 equally among them.
+
+# Per-project percentage: "667（50%）" / "97：25%" / "355 30%".
+_RE_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+# Time-unit word, used to reject a number that is really a quantity (e.g. the
+# "8" in "8 Hours") from being mistaken for a project door number.
+_RE_LEADING_UNIT = re.compile(
+    r"(?i)^\s*(?:hours?|hrs?|days?|个工作日|工作日|小时|天|mins?|minutes?|分钟)\b"
+)
+
+
+def _door_key(token: str) -> Optional[str]:
+    """Leading door number of a project token ("2469 Richard" → "2469",
+    "8 fern Way" → "8"); ``None`` when the token has no leading number."""
+    m = re.match(r"\s*(\d+)", str(token or ""))
+    return m.group(1) if m else None
+
+
+def _seg_references(seg: str, key: str) -> bool:
+    """True when ``seg`` names door number ``key`` as a project (not as a
+    quantity).  A match immediately followed by a time unit ("8 Hours") is a
+    quantity, not a door number, so it is ignored."""
+    for m in re.finditer(rf"(?<!\d){re.escape(key)}(?!\d)", seg):
+        if not _RE_LEADING_UNIT.match(seg[m.end():m.end() + 10]):
+            return True
+    return False
+
+
+def _segment_single_dollar(seg: str) -> Optional[float]:
+    """The one explicit ``$amount`` in a segment, or ``None`` (only trust a
+    single occurrence — multi-``$`` segments go through the legacy
+    ``_explicit_project_amounts`` per-alias parser)."""
+    hits = re.findall(rf"\$\s*({_NUM})", seg)
+    if len(hits) == 1:
+        return _to_float(hits[0])
+    return None
+
+
+def _maybe_split_slash(seg: str, keys: Sequence[Optional[str]]) -> List[str]:
+    """Split ``seg`` on "/" only when EVERY resulting piece names a door number
+    and carries a 工天/工时 weight (so "372 17hrs/1467 28hrs" splits into
+    per-project pieces, but "4 days at 1270/1250" — where "1250" has no weight —
+    stays whole and shares its 4 days between 1270 and 1250)."""
+    if "/" not in seg:
+        return [seg]
+    pieces = [p.strip() for p in seg.split("/") if p.strip()]
+    if len(pieces) < 2:
+        return [seg]
+
+    def _ok(piece: str) -> bool:
+        names = any(k and _seg_references(piece, k) for k in keys)
+        return names and _combined_day_weight(piece) is not None
+
+    return pieces if all(_ok(p) for p in pieces) else [seg]
+
+
+def _keying_segments(text: str, keys: Sequence[Optional[str]]) -> List[str]:
+    """Break ``text`` into per-project segments for door-number keying: by
+    ``|`` else by newline, then apply the guarded "/" split per segment."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    if "|" in text:
+        base = [s.strip() for s in text.split("|") if s.strip()]
+        if len(base) < 2:
+            base = [text]
+    else:
+        base = [s.strip() for s in re.split(r"[\r\n]+", text) if s.strip()] or [text]
+    out: List[str] = []
+    for seg in base:
+        out.extend(_maybe_split_slash(seg, keys))
+    return out
+
+
+def _unit_hint(text: str) -> str:
+    """Whether a breakdown is dominated by 工时 or 工天 — used to read a bare
+    rate ("*$27.50") as per-hour vs per-day."""
+    hours = len(_RE_HOUR_QTY.findall(text or ""))
+    days = len(_RE_DAY_QTY.findall(text or ""))
+    return "hour" if hours > days else "day"
+
+
+def _detect_day_rate(reason: str, hint: str) -> Optional[float]:
+    """A per-WORKDAY rate from the reason line, normalising 工时 rates ×8.
+    Returns ``None`` when no rate is stated (so no mismatch check is made)."""
+    t = reason or ""
+    # 1) explicit unit: "$37.5/hour", "$300/day"
+    m = re.search(rf"\$?\s*({_NUM})\s*/\s*(hour|hr|day)", t, re.IGNORECASE)
+    if m:
+        r = _to_float(m.group(1))
+        return r * WORKDAY_HOURS if m.group(2).lower().startswith(("hour", "hr")) else r
+    # 2) "rate x qty Unit": "$160x25 Days", "$ 250 x 12 Days"
+    m = re.search(rf"\$?\s*({_NUM})\s*[xX×*]\s*{_NUM}\s*(days?|hours?|hrs?)", t, re.IGNORECASE)
+    if m:
+        r = _to_float(m.group(1))
+        return r * WORKDAY_HOURS if m.group(2).lower().startswith(("hour", "hr")) else r
+    # 3) Chinese "每天340"
+    m = RE_CN_DAILY_RATE.search(t)
+    if m:
+        return _to_float(m.group("rate"))
+    # 4) bare "*$27.50" / "*220" — unit inferred from the breakdown.
+    m = re.search(rf"[xX×*]\s*\$?\s*({_NUM})", t)
+    if m:
+        r = _to_float(m.group(1))
+        return r * WORKDAY_HOURS if hint == "hour" else r
+    return None
+
+
+def _percentage_amounts(
+    reason: str, details: str, project_tokens: Sequence[str], total: float
+) -> Optional[List[AmountSplit]]:
+    """④ 百分比拆分 — when every project has a "door# … N%" and the percentages
+    sum to ~100, allocate ``total × pct``.  Single stray "10% downpayment"
+    fragments never qualify (need ≥2 projects summing to 100)."""
+    if total <= 0:
+        return None
+    text = f"{details or ''}\n{reason or ''}"
+    keys = [_door_key(t) for t in project_tokens]
+    pcts: Dict[int, float] = {}
+    for i, key in enumerate(keys):
+        if not key:
+            continue
+        for m in re.finditer(rf"(?<!\d){re.escape(key)}(?!\d)", text):
+            pm = _RE_PCT.search(text[m.end():m.end() + 8])
+            if pm:
+                pcts[i] = _to_float(pm.group(1))
+                break
+    if len(pcts) >= 2 and len(pcts) == len(project_tokens):
+        if abs(sum(pcts.values()) - 100.0) <= 1.0:
+            return [
+                AmountSplit(
+                    project=project_tokens[i],
+                    amount=round(total * pcts[i] / 100.0, 2),
+                    basis=BASIS_CALC,
+                )
+                for i in range(len(project_tokens))
+            ]
+    return None
+
+
+def _keyed_amounts(
+    reason: str, details: str, project_tokens: Sequence[str], total: float
+) -> Optional[List[AmountSplit]]:
+    """①②③⑤ — distribute ``total`` to each project by its 工天/工时 weight,
+    matching detail segments to projects by door number.  Succeeds only when a
+    weight is found for EVERY project (partial coverage falls through to the
+    average fallback, which the owner reviews via the red cell)."""
+    keys = [_door_key(t) for t in project_tokens]
+    if len(keys) < 2 or any(k is None for k in keys) or total <= 0:
+        return None
+
+    for text in (details, reason):
+        weights = [0.0] * len(keys)
+        covered = [False] * len(keys)
+        for seg in _keying_segments(text, keys):
+            if _RE_SUMMARY_LINE.search(seg):
+                continue
+            idxs = [i for i, k in enumerate(keys) if k and _seg_references(seg, k)]
+            if not idxs:
+                continue
+            w = _combined_day_weight(seg)
+            if w is None:
+                continue
+            share = w / len(idxs)
+            for i in idxs:
+                weights[i] += share
+                covered[i] = True
+        if all(covered):
+            wsum = sum(weights)
+            if wsum <= 0:
+                return None
+            out = [
+                AmountSplit(
+                    project=project_tokens[i],
+                    amount=round(total * weights[i] / wsum, 2),
+                    basis=BASIS_RATIO,
+                )
+                for i in range(len(keys))
+            ]
+            # ② 明细工天 × 费率 与流程 Amount 不符 → 标红复核 (沿用 sum_mismatch)。
+            day_rate = _detect_day_rate(reason, _unit_hint(text))
+            if day_rate:
+                expected = day_rate * wsum
+                if abs(expected - total) / total > 0.005:
+                    for item in out:
+                        item.note = "sum_mismatch"
+            return out
+    return None
+
+
+def _positional_amounts(
+    reason: str, details: str, project_tokens: Sequence[str], total: float
+) -> Optional[List[AmountSplit]]:
+    """Legacy by-position parser, kept only for project tokens WITHOUT door
+    numbers (synthetic labels).  Requires one parseable segment per project so
+    it can no longer emit the "1 amount, rest blank" bug (which came from
+    accepting fewer segments than projects)."""
+    n = len(project_tokens)
+    fallback_rate = 0.0
+    m = re.search(rf"[\*x×]\s*(?P<r>{_NUM})\b", reason or "")
+    if m:
+        fallback_rate = _to_float(m.group("r"))
+    if not fallback_rate:
+        m = RE_CN_DAILY_RATE.search(details or "") or RE_CN_DAILY_RATE.search(reason or "")
+        if m:
+            fallback_rate = _to_float(m.group("rate"))
+
+    parseable = _parseable_segments(details, fallback_rate)
+    if len(parseable) != n:
+        alt = _parseable_segments(reason, fallback_rate)
+        if len(alt) == n:
+            parseable = alt
+    if len(parseable) != n:
+        return None
+
+    parsed = [p for _, p in parseable]
+    amounts = [p[0] for p in parsed]
+    weights = [p[1] for p in parsed]
+    if all(a is not None and a > 0 for a in amounts):
+        ssum = sum(amounts)  # type: ignore[arg-type]
+        if total <= 0 or abs(ssum - total) / max(total, 1.0) <= 0.005:
+            return [
+                AmountSplit(project=project_tokens[i], amount=float(amounts[i] or 0.0), basis=BASIS_CALC)
+                for i in range(n)
+            ]
+    if total > 0 and any(w for w in weights if w):
+        wsum = sum(w for w in weights if w)
+        return [
+            AmountSplit(
+                project=project_tokens[i],
+                amount=round(total * ((weights[i] or 0.0) / wsum), 2) if weights[i] else 0.0,
+                basis=BASIS_RATIO,
+            )
+            for i in range(n)
+        ]
+    return None
+
+
 def classify_and_split(
     reason: str,
     details: str,
@@ -304,7 +552,15 @@ def classify_and_split(
     project_tokens: Sequence[str],
     total_amount: float,
 ) -> List[AmountSplit]:
-    """Compute per-project amount splits.
+    """Compute per-project amount splits (Phase B v2).
+
+    Resolution order, highest-trust first:
+      0. explicit per-project ``$`` allocations in details (multi-person labour);
+      1. ``软件拆分Amount`` pipe numbers (one per project);
+      2. ④ percentage split;
+      3. ①②③⑤ door-number keyed 工天/工时 split;
+      4. legacy by-position split (only for door-less synthetic tokens);
+      5. ⑤/D fallback: equal split across all projects + 平均拆分 red flag.
 
     Args:
         reason: ``流程描述Reason for payment`` (header line, often "Salary $X").
@@ -316,9 +572,8 @@ def classify_and_split(
     n = max(1, len(project_tokens))
     total = float(total_amount or 0.0) or _parse_total(reason) or _parse_total(details)
 
-    # Details may already contain per-project dollar amounts repeated across
-    # several people.  Sum those explicit allocations before trying ratio or
-    # average fallback logic.
+    # 0) Details may already list per-project dollar amounts repeated across
+    #    several people.  Sum those explicit allocations first.
     explicit = _explicit_project_amounts(details, project_tokens)
     if explicit:
         explicit_sum = sum(x.amount for x in explicit)
@@ -327,7 +582,7 @@ def classify_and_split(
                 item.note = "sum_mismatch"
         return explicit
 
-    # 3) 按流程拆分 if sw_split_amount has pipe-separated numbers matching project count
+    # 1) 按流程拆分 — sw_split_amount pipe numbers, one per project.
     if sw_split_amount and "|" in sw_split_amount:
         nums = [_to_float(p) for p in sw_split_amount.split("|") if p.strip()]
         if len(nums) == n and all(x > 0 for x in nums):
@@ -336,63 +591,22 @@ def classify_and_split(
                 for i in range(n)
             ]
 
-    # Detect a fallback rate from the reason line (e.g. "*27.50" or "$350x13")
-    fallback_rate = 0.0
-    m = re.search(rf"[\*x×]\s*(?P<r>{_NUM})\b", reason or "")
-    if m:
-        fallback_rate = _to_float(m.group("r"))
-    if not fallback_rate:
-        m = RE_CN_DAILY_RATE.search(details or "")
-        if m:
-            fallback_rate = _to_float(m.group("rate"))
-    if not fallback_rate:
-        m = RE_CN_DAILY_RATE.search(reason or "")
-        if m:
-            fallback_rate = _to_float(m.group("rate"))
+    # 2) ④ percentage split.
+    pct = _percentage_amounts(reason, details, project_tokens, total)
+    if pct:
+        return pct
 
-    # 1)/2) try regex on detail segments. 每项目拆分有时在 Details 列、有时在 Reason
-    # 列(换行)，先试 Details，不足项目数时再试 Reason，取解析到更多的那个。
-    parseable = _parseable_segments(details, fallback_rate)
-    if len(parseable) < n:
-        alt = _parseable_segments(reason, fallback_rate)
-        if len(alt) > len(parseable):
-            parseable = alt
+    # 3) ①②③⑤ door-number keyed 工天/工时 split.
+    keyed = _keyed_amounts(reason, details, project_tokens, total)
+    if keyed:
+        return keyed
 
-    parsed = [p for _, p in parseable]
-    if parsed:
-        amounts = [p[0] for p in parsed]
-        weights = [p[1] for p in parsed]
+    # 4) legacy by-position split (door-less synthetic tokens only).
+    positional = _positional_amounts(reason, details, project_tokens, total)
+    if positional:
+        return positional
 
-        # Decide which label list to use:
-        #   * if parsed segments count == project count, prefer user-given projects
-        #   * else use the labels extracted from segments themselves
-        if n == len(parsed):
-            labels = list(project_tokens)
-        else:
-            labels = [p[2] for p in parsed]
-
-        # 1) 计算拆分 — every segment has an amount AND they sum to total ±0.5%.
-        if all(a is not None and a > 0 for a in amounts):
-            ssum = sum(amounts)  # type: ignore[arg-type]
-            if total <= 0 or abs(ssum - total) / max(total, 1.0) <= 0.005:
-                return [
-                    AmountSplit(project=labels[i], amount=float(amounts[i] or 0.0), basis=BASIS_CALC)
-                    for i in range(len(parsed))
-                ]
-
-        # 2) 比例拆分 — segment weights known, distribute total proportionally.
-        if total > 0 and any(w is not None and w > 0 for w in weights):
-            usable = [(i, w) for i, w in enumerate(weights) if w is not None and w > 0]
-            if usable:
-                wsum = sum(w for _, w in usable)
-                out: List[AmountSplit] = []
-                for i in range(len(parsed)):
-                    w = weights[i] or 0.0
-                    amt = round(total * (w / wsum), 2) if w else 0.0
-                    out.append(AmountSplit(project=labels[i], amount=amt, basis=BASIS_RATIO))
-                return out
-
-    # 4) 平均拆分
+    # 5) 平均拆分 — no per-project breakdown found; equal split + red flag.
     even = round(total / n, 2) if total else 0.0
     return [AmountSplit(project=project_tokens[i], amount=even, basis=BASIS_AVERAGE) for i in range(n)]
 
