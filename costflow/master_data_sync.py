@@ -115,6 +115,52 @@ def import_master_indexes(
     return MasterImportResult(p_up, p_del, v_up, v_del)
 
 
+def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, should_abort=None) -> int:
+    """One-time per-flow 收款单位(vendor) recognition for flows that have none yet
+    (item 1C-2 识别收款单位). FROZEN: only fills rows whose recognised vendor state
+    is empty, so it runs once then is a cheap no-op (guarded by a COUNT). Vendor is
+    per-flow (payee) → the same on every split row of that flow. Returns the number
+    of flows newly recognised."""
+    if db is None or vendor_index is None:
+        return 0
+    try:
+        row = db.fetchone(
+            "SELECT COUNT(*) AS n FROM flow_transactions "
+            "WHERE COALESCE(recognized_vendor_state, '') = ''"
+        )
+    except Exception:
+        return 0
+    if not row or not int(row["n"] or 0):
+        return 0
+
+    dao = FlowTransactionDAO(db)
+    resolver = VendorResolver(vendor_index)
+    pending = [
+        r for r in dao.all_rows() if not str(r.get("recognized_vendor_state") or "").strip()
+    ]
+    done = 0
+    for start in range(0, len(pending), max(1, batch_size)):
+        if should_abort is not None and should_abort():
+            break
+        with db.transaction():
+            for r in pending[start : start + batch_size]:
+                rk = str(r.get("record_key") or "").strip()
+                if not rk:
+                    continue
+                payee = str(r.get("payee") or r.get("flow_payee") or "").strip()
+                res = resolver.resolve(payee)
+                dao.update_vendor_recognition(
+                    rk,
+                    vendor_id=res.vendor_id,
+                    vendor_name=res.vendor_name,
+                    state=res.state,
+                    method=res.method,
+                    score=res.score,
+                )
+                done += 1
+    return done
+
+
 def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
     """Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**.
 

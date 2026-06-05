@@ -203,6 +203,34 @@ class MasterDataCrudTest(unittest.TestCase):
         p = next(x for x in idx.all if x.project_id == "S1000-01")
         self.assertEqual(p.parent_id, "S1000-00")
 
+    def test_recognize_vendors_if_missing_fills_then_noops(self):
+        from costflow.db import FlowTransactionDAO
+        from costflow.master_data_sync import recognize_vendors_if_missing
+        from costflow.project_map import Vendor, VendorIndex
+
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "v-1",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "payee": "Home Depot",
+                    "amount": 10,
+                }
+            ],
+        )
+        vidx = VendorIndex([Vendor("V-1", "Home Depot"), Vendor("V-2", "Lowes")])
+        n = recognize_vendors_if_missing(self.db, vidx)
+        self.assertEqual(n, 1)
+        row = self.db.fetchone(
+            "SELECT recognized_vendor_name, recognized_vendor_state FROM flow_transactions WHERE record_key='v-1'"
+        )
+        self.assertEqual(row["recognized_vendor_name"], "Home Depot")
+        self.assertTrue((row["recognized_vendor_state"] or "").strip())
+        # second call is a guarded no-op (already recognised)
+        self.assertEqual(recognize_vendors_if_missing(self.db, vidx), 0)
+
     def test_import_replace_soft_deletes_missing(self):
         from costflow.master_data_sync import import_master_indexes
         from costflow.project_map import ProjectIndex, VendorIndex

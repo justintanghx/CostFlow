@@ -9,7 +9,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from ..cost_code import load_cost_codes
 from ..db import FlowTransactionDAO
 from ..loader import load_flow_transactions, load_total_sheet
-from ..master_data_sync import resolve_master_indexes
+from ..master_data_sync import recognize_vendors_if_missing, resolve_master_indexes
 from ..paths import inputs_dir
 
 
@@ -41,6 +41,11 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
     # 主数据以 DB 为准（为空时一次性从 xlsx 播种）；不再每次加载用 xlsx 覆盖 DB。
     projects, vendors = resolve_master_indexes(db, lookup_path, idir)
     cost_codes = load_cost_codes(idir)
+    # 一次性补齐 per-flow 识别收款单位(item 1C-2)；已识别过则 COUNT 守卫直接跳过。
+    try:
+        recognize_vendors_if_missing(db, vendors)
+    except Exception as e:
+        print(f"vendor recognition warning: {e}")
     split_engine = None
     try:
         from costflow.split_engine import SplitEngine
