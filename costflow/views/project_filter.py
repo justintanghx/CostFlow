@@ -202,13 +202,16 @@ class ProjectFilterWidget(QWidget):
 
         # 候选勾选列表。
         self.list_widget = QListWidget(self)
-        self.list_widget.setMinimumHeight(180)
+        self.list_widget.setMinimumHeight(280)  # 加大滚动区, 便于在里面滚动筛选
         self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         self.list_widget.itemChanged.connect(self._on_item_changed)
         self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
+        # WPS/Excel 式右键: 仅筛选此项 / 反选 / 全选 / 全不选 (统一筛选设计语言)。
+        self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list_widget.customContextMenuRequested.connect(self._on_list_context_menu)
         layout.addWidget(self.list_widget, 1)
 
-        # 统计 + 全选/全不选 工具按钮。
+        # 统计 + 全选/反选/全不选 工具按钮。
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
         self.lbl_stats = QLabel("候选 0 / 已勾选 0")
@@ -217,9 +220,13 @@ class ProjectFilterWidget(QWidget):
         bottom.addStretch()
         self.btn_select_all = QPushButton("全选可见", self)
         self.btn_select_all.clicked.connect(self._select_all_visible)
+        self.btn_select_invert = QPushButton("反选", self)
+        self.btn_select_invert.setToolTip("可见项里勾选与未勾选互换")
+        self.btn_select_invert.clicked.connect(self._invert_visible)
         self.btn_select_none = QPushButton("全不选可见", self)
         self.btn_select_none.clicked.connect(self._select_none_visible)
         bottom.addWidget(self.btn_select_all)
+        bottom.addWidget(self.btn_select_invert)
         bottom.addWidget(self.btn_select_none)
         layout.addLayout(bottom)
 
@@ -596,6 +603,58 @@ class ProjectFilterWidget(QWidget):
             self.list_widget.blockSignals(False)
         self._update_stats()
         self._mark_pending()
+
+    def _select_only_visible(self, target: QListWidgetItem) -> None:
+        """WPS"仅筛选此项": 只勾选 target, 其余可见项全不勾 —— 例如一键只看"未识别"。"""
+        if target is None:
+            return
+        self.list_widget.blockSignals(True)
+        try:
+            for i in range(self.list_widget.count()):
+                it = self.list_widget.item(i)
+                name = it.data(Qt.ItemDataRole.UserRole)
+                if it is target:
+                    it.setCheckState(Qt.CheckState.Checked)
+                    if name:
+                        self._user_unchecked.discard(str(name).casefold())
+                else:
+                    it.setCheckState(Qt.CheckState.Unchecked)
+                    if name:
+                        self._user_unchecked.add(str(name).casefold())
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        self._mark_pending()
+
+    def _invert_visible(self) -> None:
+        """反选可见项的勾选状态。"""
+        self.list_widget.blockSignals(True)
+        try:
+            for i in range(self.list_widget.count()):
+                it = self.list_widget.item(i)
+                name = it.data(Qt.ItemDataRole.UserRole)
+                now_checked = it.checkState() == Qt.CheckState.Checked
+                it.setCheckState(Qt.CheckState.Unchecked if now_checked else Qt.CheckState.Checked)
+                if name:
+                    if now_checked:
+                        self._user_unchecked.add(str(name).casefold())
+                    else:
+                        self._user_unchecked.discard(str(name).casefold())
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        self._mark_pending()
+
+    def _on_list_context_menu(self, pos) -> None:
+        menu = QMenu(self)
+        item = self.list_widget.itemAt(pos)
+        if item is not None:
+            menu.addAction("仅筛选此项", lambda: self._select_only_visible(item))
+            menu.addSeparator()
+        menu.addAction("全选可见", self._select_all_visible)
+        menu.addAction("反选", self._invert_visible)
+        menu.addAction("全不选可见", self._select_none_visible)
+        menu.exec(self.list_widget.viewport().mapToGlobal(pos))
 
     def _add_term(self, term: str) -> None:
         clean = str(term or "").strip()
