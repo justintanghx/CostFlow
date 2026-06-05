@@ -124,8 +124,11 @@ class FilteringMixin:
                 if drilldown_key not in keys:
                     continue
             if proj_matcher is not None:
-                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
-                if not proj_matcher(addr):
+                # 按"识别项目"匹配(候选下拉即识别项目名)；预算文本缺失时退回原地址。
+                rec_text = getattr(self, "_v2_record_recognized_filter_text", {}).get(rec.record_id)
+                if rec_text is None:
+                    rec_text = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+                if not proj_matcher(rec_text):
                     continue
             if combo_conditions and not self._v2_record_matches_combo(
                 rec, combo_conditions, combo_logic
@@ -393,16 +396,12 @@ class FilteringMixin:
         return _match
 
     def _v2_compute_project_hide_ids(self, records):
-        """Return the set of SplitRow.row_id values that should be hidden from
-        the grid because they don't match the current project filter.
+        """项目筛选只决定"哪些流程显示"，命中流程**整条**显示——不再按项目隐藏
+        二级子行 (owner 不变量: 各界面/视角显示同一套拆分行, 金额对得上)。故恒返回
+        空集。流程级筛选已在 ``_v2_apply_filters`` 完成。"""
+        return set()
 
-        The visible record set has already passed the record-level project
-        filter in ``_v2_apply_filters``; this helper trims the per-record
-        sub-rows so the 项目名称 column only shows the matched projects.
-
-        新筛选语义：直接对 ``SplitRow.project_name`` 做字符串比对（与
-        ``_v2_project_filter_match`` 保持一致），不再走 ProjectIndex。
-        """
+    def _v2_compute_project_hide_ids_legacy(self, records):
         try:
             if self._v2_project_filter is None:
                 return set()

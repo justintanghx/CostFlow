@@ -66,5 +66,48 @@ class ProjectFilterMemoryTest(unittest.TestCase):
         self.assertNotIn("project", kinds)  # project filter not restored
 
 
+class ProjectFilterRecognizedCandidatesTest(unittest.TestCase):
+    """项目筛选候选改为"识别项目名 + (未识别/空)"，并预算每条记录的匹配文本。"""
+
+    def _stub(self, records):
+        from costflow.app.controllers.project_resolution import ProjectResolutionMixin
+        from costflow.project_map import Project, ProjectIndex
+
+        captured = {}
+
+        class _PF:
+            def set_project_names(self, names):
+                captured["names"] = list(names)
+
+        class _Stub(ProjectResolutionMixin):
+            pass
+
+        stub = _Stub()
+        stub._v2_project_filter = _PF()
+        stub._costflow_projects = ProjectIndex(
+            [Project("S1", "1049 Woodland Ave", door_number="1049", is_parent=True)]
+        )
+        stub._costflow_records = records
+        return stub, captured
+
+    def _rec(self, rid, addr):
+        from costflow.schema import Record
+
+        raw = {"sw_project_addr": addr}
+        return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw))
+
+    def test_candidates_are_recognized_names_plus_unmatched_bucket(self):
+        stub, captured = self._stub(
+            [self._rec(1, "1049 Woodland Ave"), self._rec(2, "99999 Nowhere Rd")]
+        )
+        stub._refresh_project_filter_candidates()
+        names = captured["names"]
+        self.assertIn("1049 Woodland Ave", names)  # recognised project name, not bare door#
+        self.assertIn("(未识别/空)", names)
+        # per-record match text precomputed
+        self.assertEqual(stub._v2_record_recognized_filter_text[1], "1049 Woodland Ave")
+        self.assertIn("(未识别/空)", stub._v2_record_recognized_filter_text[2])
+
+
 if __name__ == "__main__":
     unittest.main()

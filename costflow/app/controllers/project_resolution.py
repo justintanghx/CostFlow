@@ -19,29 +19,76 @@ from PyQt6.QtWidgets import QMessageBox
 class ProjectResolutionMixin:
     """Project/vendor candidate, alias, dropdown and resolver helpers."""
 
-    def _refresh_project_filter_candidates(self) -> None:
-        """收集所有 record 的 ``sw_project_addr``（按 ``|`` 拆分后去重）作为
-        ProjectFilterWidget 候选项。
+    # 项目筛选候选: 识别项目名 + "(未识别/空)" (item 项目筛选改造, owner 2026-06-06)。
+    UNRECOGNIZED_PROJECT_LABEL = "(未识别/空)"
 
-        本方法**不**走 ProjectIndex 也**不**改写 record 字段；候选完全来自
-        用户的项目名称列实际单元格内容。
+    def _refresh_project_filter_candidates(self) -> None:
+        """候选项 = **识别项目名称**(按主数据解析 sw_project_addr 得到的标准项目名)
+        + 合成项「(未识别/空)」，不再列裸门牌号/原始地址 (owner 需求)。
+
+        同时预算每条 record 的"识别项目筛选文本"(record_id → "名1 | 名2 | (未识别/空)")，
+        供 _v2_apply_filters 按识别项目匹配，避免每次筛选重复解析。
+
+        无主数据时退回原行为(按 sw_project_addr 原始 token 列候选)，保证旧测试/无
+        主数据场景仍可用。
         """
         if self._v2_project_filter is None:
             return
-        names = set()
+        index = getattr(self, "_costflow_projects", None)
+        if index is None or not getattr(index, "all", []):
+            # 无主数据 → 旧行为: 原始地址 token 作候选; 不预算识别文本(回退原地址匹配)。
+            self._v2_record_recognized_filter_text = {}
+            names = set()
+            for rec in self._costflow_records or []:
+                try:
+                    addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+                except Exception:
+                    addr = ""
+                for tok in str(addr or "").split("|"):
+                    tok = tok.strip()
+                    if tok:
+                        names.add(tok)
+            try:
+                self._v2_project_filter.set_project_names(sorted(names, key=str.casefold))
+            except Exception as e:
+                print(f"_refresh_project_filter_candidates warning: {e}")
+            return
+
+        try:
+            from costflow.project_map import ProjectResolver
+        except Exception as e:
+            print(f"_refresh_project_filter_candidates import warning: {e}")
+            return
+        resolver = ProjectResolver(index)
+        candidates: set = set()
+        rec_text: dict = {}
+        any_unmatched = False
         for rec in self._costflow_records or []:
             try:
-                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr") or ""
             except Exception:
                 addr = ""
-            if not addr:
-                continue
+            names: list = []
+            unmatched_here = False
             for tok in str(addr).split("|"):
                 tok = tok.strip()
-                if tok:
-                    names.add(tok)
+                if not tok:
+                    continue
+                res = resolver.resolve_token(tok)
+                if getattr(res, "project_id", "") and getattr(res, "project_name", ""):
+                    names.append(res.project_name)
+                    candidates.add(res.project_name)
+                else:
+                    unmatched_here = True
+            if unmatched_here:
+                any_unmatched = True
+                names.append(self.UNRECOGNIZED_PROJECT_LABEL)
+            rec_text[rec.record_id] = " | ".join(dict.fromkeys(names))
+        self._v2_record_recognized_filter_text = rec_text
+        if any_unmatched:
+            candidates.add(self.UNRECOGNIZED_PROJECT_LABEL)
         try:
-            self._v2_project_filter.set_project_names(sorted(names, key=str.casefold))
+            self._v2_project_filter.set_project_names(sorted(candidates, key=str.casefold))
         except Exception as e:
             print(f"_refresh_project_filter_candidates warning: {e}")
 
