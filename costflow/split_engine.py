@@ -287,6 +287,9 @@ class SplitEngine:
             flags = list(extra_flags)
             if note == "sum_mismatch":
                 flags.append("split_amount_total_mismatch")
+            if basis == ac.BASIS_AVERAGE:
+                # 源数据给不出每项目工天/工时 → 平均分配，标红让用户确认 (决策(b))。
+                flags.append("amount_assumed_average")
             row = SplitRow(
                 row_id=f"{record.record_id}-L2-{i}",
                 record_id=record.record_id,

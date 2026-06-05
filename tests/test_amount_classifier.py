@@ -57,6 +57,44 @@ class AmountClassifierTest(unittest.TestCase):
         self.assertEqual([x.basis for x in out], [BASIS_AVERAGE, BASIS_AVERAGE])
         self.assertEqual([x.amount for x in out], [50.5, 50.5])
 
+    def test_mixed_days_and_hours_converts_at_8h_per_day(self):
+        # 真实行 0038：流程详情含"天+小时混合"(3 days 1h)。8 小时=1 工天 →
+        # 3 days 1h = 3.125 天。费率 *220，工天对了即走计算拆分得精确值。
+        out = classify_and_split(
+            "Romeo Gomez labor   16-31 Oct  14 days 1h *220",
+            "6 days at 1585|3 days 1h at 374 s|4 days at 15851 Izorah way|1 day at 906",
+            "",
+            ["1585", "374 s", "15851 Izorah way", "906"],
+            3107.5,
+        )
+        self.assertEqual([x.basis for x in out], [BASIS_CALC] * 4)
+        self.assertEqual([x.amount for x in out], [1320.0, 687.5, 880.0, 220.0])
+
+    def test_breakdown_in_reason_with_workday_unit(self):
+        # 每项目拆分在 Reason 列(换行)、且用"个工作日"单位；Details 为空 → 回退解析
+        # Reason，费率"每天340"。
+        out = classify_and_split(
+            "小黄师傅\n1535 1个工作日\n469 2个工作日\n306 3个工作日\n每天340",
+            "",
+            "",
+            ["1535", "469", "306"],
+            2040.0,
+        )
+        self.assertEqual([x.amount for x in out], [340.0, 680.0, 1020.0])
+
+    def test_slash_separated_segments_with_half_day(self):
+        # 单行 "/" 分隔的"项目 工天"组，含 half Day=0.5；无费率 → 按工天比例分总额。
+        out = classify_and_split(
+            "Salary  809 1Day/1429  half Day/1500 1Day/10341  8 Days",
+            "",
+            "",
+            ["809", "1429", "1500", "10341"],
+            2100.0,
+        )
+        self.assertEqual([x.basis for x in out], [BASIS_RATIO] * 4)
+        # 权重 [1, 0.5, 1, 8] / 10.5 * 2100
+        self.assertEqual([x.amount for x in out], [200.0, 100.0, 200.0, 1600.0])
+
     def test_explicit_project_amounts_are_summed_and_flag_mismatch(self):
         out = classify_and_split(
             "",

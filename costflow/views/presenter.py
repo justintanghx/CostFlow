@@ -578,6 +578,9 @@ def _populate(
     if "split_amount_total_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
         grow.tooltips["split_amount"] = "明细项目金额合计与流程 Amount 不一致，请复核。"
+    if "amount_assumed_average" in (sr.warning_flags or []):
+        grow.cell_backgrounds["split_amount"] = COLOR_WARN
+        grow.tooltips["split_amount"] = "源数据未给出各项目工天/金额，已按项目数平均分配，请确认或手动修改。"
     if sr.level == 1:
         flow_amount = _to_float(rec.get("amount"))
         if abs(float(split_compare_total or 0.0) - flow_amount) > 0.01:

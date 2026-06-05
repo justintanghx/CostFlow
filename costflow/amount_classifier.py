@@ -86,6 +86,43 @@ RE_SEG_LABEL_VALUE = re.compile(
 # "1049 $1400+280 yerbua $1400 +1377 $525 + 2970 $175".
 _PROJECT_AMOUNT_LOOKAHEAD = 48
 
+# 工时换算 (owner-confirmed): 8 小时 = 1 工天。
+WORKDAY_HOURS = 8.0
+
+# 一段里"<数字><单位>"的工天/工时；只数紧跟单位的数字，裸项目门牌号(如 "1585")无单位不计。
+_RE_DAY_QTY = re.compile(r"(\d+(?:\.\d+)?)\s*(?:个工作日|工作日|days?|天)", re.IGNORECASE)
+_RE_HOUR_QTY = re.compile(r"(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|小时|h)\b", re.IGNORECASE)
+_RE_MIN_QTY = re.compile(r"(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|min|分钟)\b", re.IGNORECASE)
+_RE_HALF_DAY = re.compile(r"half\s+day|半天", re.IGNORECASE)
+# 汇总/费率行(合计/Total/每天…)，不是某个项目的工天，解析时跳过。
+_RE_SUMMARY_LINE = re.compile(
+    r"合计|总计|小计|共计|subtotal|\btotal\b|每天|每小时|per\s+(?:day|hour)", re.IGNORECASE
+)
+
+
+def _combined_day_weight(seg: str) -> Optional[float]:
+    """该段的工天合计 = 天 + 工时/8 + 分钟/(8*60)，half day/半天 计 0.5。
+
+    把"3 days 1h"正确合并为 3.125 天 (旧代码只抓到 "1h"→1，导致按 1 分配金额而出错)。
+    无任何工天/工时单位时返回 None，交给下游(显式金额/平均)处理。
+    """
+    body = _RE_HALF_DAY.sub(" ", seg)
+    days = 0.0
+    found = False
+    if _RE_HALF_DAY.search(seg):
+        days += 0.5
+        found = True
+    for m in _RE_DAY_QTY.finditer(body):
+        days += float(m.group(1))
+        found = True
+    for m in _RE_HOUR_QTY.finditer(body):
+        days += float(m.group(1)) / WORKDAY_HOURS
+        found = True
+    for m in _RE_MIN_QTY.finditer(body):
+        days += float(m.group(1)) / (WORKDAY_HOURS * 60.0)
+        found = True
+    return days if found else None
+
 
 def _to_float(s: str) -> float:
     if s is None:
@@ -204,62 +241,59 @@ def _split_segments(details: str) -> List[str]:
         candidates = [seg.strip() for seg in text.split("|") if seg.strip()]
         if len(candidates) >= 2:
             return candidates
-    return [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
+    lines = [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
+    if len(lines) >= 2:
+        return lines
+    # 单行、无 | 无换行：尝试 "/" 分隔的"项目 工天"组 (如 "809 1Day/1429 half Day/...")。
+    if "/" in text:
+        parts = [seg.strip() for seg in text.split("/") if seg.strip()]
+        if len(parts) >= 2:
+            return parts
+    return lines or [text]
 
 
 def _segment_amount(seg: str, fallback_rate: float = 0.0) -> Tuple[Optional[float], Optional[float], str]:
-    """Return ``(amount, hours_or_days, label)`` for one segment.
+    """Return ``(amount, weight_in_days, label)`` for one segment.
 
-    Logic:
-      * If "<days> at <rate>" → amount = days * rate.
-      * If "<rate> x <days> = <amount>" → use amount if explicit, else rate * days.
-      * If "<hours>" only and ``fallback_rate`` > 0 → amount = hours * fallback_rate.
-      * Otherwise just return (None, hours/days, label) for downstream ratio logic.
+    weight_in_days = 该段工天合计 (天 + 工时/8)，是按比例分配的权重；裸项目门牌号
+    (如 "6 days at 1585" 里的 1585) 不带单位、不计入。amount 的来源:
+      * 段内显式 ``$金额`` (如 "$1600/410/5days") → 直接用;
+      * 否则有 ``fallback_rate`` (来自 reason 的 *N / 每天N) → 工天 × 费率;
+      * 否则 None，交给下游"比例拆分"。
+    注意: 不再把 "days at <数字>" 里的数字当费率——那个数字其实是项目门牌号。
     """
     label = seg
+    weight = _combined_day_weight(seg)
+    m_dollar = re.search(rf"\$\s*(?P<a>{_NUM})", seg)
 
-    m = RE_DAYS_AT_RATE.search(seg)
-    if m:
-        days = _to_float(m.group("days"))
-        rate = _to_float(m.group("rate"))
-        return (days * rate, days, label)
+    if weight is not None:
+        if m_dollar:
+            return (_to_float(m_dollar.group("a")), weight, label)
+        amount = weight * fallback_rate if fallback_rate else None
+        return (amount, weight, label)
 
-    m = RE_RATE_X_DAYS_EQ.search(seg)
-    if m:
-        rate = _to_float(m.group("rate"))
-        days = _to_float(m.group("days"))
-        amt_s = m.group("amount")
-        amount = _to_float(amt_s) if amt_s else rate * days
-        return (amount, days, label)
-
-    # "10050 N Foothill Office - 13 Hours"
-    m = RE_SEG_LABEL_VALUE.match(seg)
-    if m:
-        num = _to_float(m.group("num"))
-        unit = (m.group("unit") or "").lower()
-        if unit.startswith("hour") or unit in {"hr", "hrs", "h"}:
-            return (num * fallback_rate if fallback_rate else None, num, m.group("label").strip())
-        if unit.startswith("day") or unit == "d":
-            return (num * fallback_rate if fallback_rate else None, num, m.group("label").strip())
-
-    # Chinese "214 11天"
-    m = RE_CN_KEY_DAYS.search(seg)
-    if m:
-        days = _to_float(m.group("days"))
-        return (days * fallback_rate if fallback_rate else None, days, m.group("key").strip())
-
-    # Plain hours number anywhere in the segment.
-    m = RE_HOURS_ONLY.search(seg)
-    if m:
-        hours = _to_float(m.group("hours"))
-        return (hours * fallback_rate if fallback_rate else None, hours, label)
-
+    # 该段无工天/工时单位：可能只有显式金额。
+    if m_dollar:
+        return (_to_float(m_dollar.group("a")), None, label)
     return (None, None, label)
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+def _parseable_segments(text: str, fallback_rate: float):
+    """Split ``text`` into segments and keep only those carrying an amount or a
+    工天/工时 weight (drop summary/rate lines and pure narrative)."""
+    out = []
+    for seg in _split_segments(text):
+        if _RE_SUMMARY_LINE.search(seg):
+            continue
+        p = _segment_amount(seg, fallback_rate)
+        if p[0] is not None or p[1] is not None:
+            out.append((seg, p))
+    return out
+
 
 def classify_and_split(
     reason: str,
@@ -314,15 +348,13 @@ def classify_and_split(
         if m:
             fallback_rate = _to_float(m.group("rate"))
 
-    # 1)/2) try regex on detail segments
-    segments = _split_segments(details)
-
-    # Parse each segment, dropping pure-narrative lines (no number/days/hours).
-    parsed_all = [(seg, _segment_amount(seg, fallback_rate)) for seg in segments]
-    parseable = [
-        (seg, p) for seg, p in parsed_all
-        if p[0] is not None or p[1] is not None
-    ]
+    # 1)/2) try regex on detail segments. 每项目拆分有时在 Details 列、有时在 Reason
+    # 列(换行)，先试 Details，不足项目数时再试 Reason，取解析到更多的那个。
+    parseable = _parseable_segments(details, fallback_rate)
+    if len(parseable) < n:
+        alt = _parseable_segments(reason, fallback_rate)
+        if len(alt) > len(parseable):
+            parseable = alt
 
     parsed = [p for _, p in parseable]
     if parsed:

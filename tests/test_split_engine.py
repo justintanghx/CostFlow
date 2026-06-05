@@ -191,6 +191,19 @@ class SplitEngineTest(unittest.TestCase):
             ["1585", "374 s", "15851 Izorah way", "906"],
         )
 
+    def test_multi_project_without_breakdown_flags_assumed_average(self):
+        # D类(决策b)：源数据无每项目工天/金额 → 平均分 + amount_assumed_average 标红。
+        record = make_record(
+            sw_project_addr="1024 | 6092",
+            sw_cost_code="01-00-0000",
+            amount="100",
+            desc_reason="Material purchase",
+            desc_details="",
+        )
+        rows = make_engine(["01-00-0000"]).auto_split(record)
+        self.assertEqual([r.split_amount for r in rows[1:]], [50.0, 50.0])
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in rows[1:]))
+
     def test_labor_detail_clean_name_follows_detail_order(self):
         # 流程详情顺序与 L1 顺序不同 → 名字仍是干净 L1，但按流程详情顺序排列，
         # 以保持与金额/成本码的配对 (决策Q2/Q3)。

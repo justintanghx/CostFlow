@@ -56,7 +56,9 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # split tree is re-keyed to the new ids.
 # v4: 二级行项目名改用 L1(sw_project_addr) 的干净名字，去掉 desc_details 的
 # "N days at <项目>" 措辞（"6 days at 1585" → "1585"），修复显示与项目筛选误隐藏。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v4"
+# v5: 二级行金额修复 (Phase B)——天+小时混合按 8h/天 合并、个工作日/half day、
+# 回退解析 Reason、"/"分隔；D 类(源无每项目拆分)平均分并标红 amount_assumed_average。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v5"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
