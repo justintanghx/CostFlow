@@ -262,6 +262,23 @@ class GridInteractionMixin:
             )
         )
 
+    def _v2_show_cell_history(self, record_id: int, col_key: str) -> None:
+        """打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import AdjustmentLogDAO
+            from costflow.views.cell_history_dialog import CellHistoryDialog
+            from costflow.views.grid_columns import COLUMN_BY_KEY
+
+            history = AdjustmentLogDAO(db).for_cell(record_id, col_key)
+            col = COLUMN_BY_KEY.get(col_key)
+            label = col.label if col is not None else col_key
+            CellHistoryDialog(history, column_label=label, parent=self).exec()
+        except Exception as e:
+            print(f"_v2_show_cell_history warning: {e}")
+
     def _v2_build_grid_context_extra_sections(self, row_id: str, col_key: str, *, grid=None):
         """View-specific entries that sit below the standard service/clipboard block."""
         sections: list[GridContextMenuSection] = []
@@ -310,6 +327,15 @@ class GridInteractionMixin:
             )
         if download_actions:
             sections.append(GridContextMenuSection(actions=download_actions, separator_before=True))
+
+        # 查看单元格历史 (adjustment_log 已记录每次 old→new+用户+时间)。
+        history_actions: list[tuple[str, Callable[[], None], bool]] = []
+        if rec_id >= 0 and col_key:
+            history_actions.append(
+                ("查看单元格历史", lambda: self._v2_show_cell_history(rec_id, col_key), True)
+            )
+        if history_actions:
+            sections.append(GridContextMenuSection(actions=history_actions, separator_before=True))
 
         split_actions: list[tuple[str, Callable[[], None], bool]] = []
         eng = getattr(self, "_costflow_split_engine", None)

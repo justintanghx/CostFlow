@@ -1304,6 +1304,15 @@ class AdjustmentLogDAO:
             by_row.setdefault(row_id, []).append(self._format_row(row))
         return {row_id: "；".join(parts) for row_id, parts in by_row.items()}
 
+    def for_cell(self, record_id: int, column_key: str) -> List[sqlite3.Row]:
+        """All edit-history rows for one cell (record_id + column), oldest first.
+        Backs the 单元格历史右键查看 feature."""
+        return self.db.fetchall(
+            "SELECT * FROM adjustment_log WHERE record_id=? AND column_key=? "
+            "ORDER BY adjusted_at ASC, id ASC",
+            (record_id, column_key),
+        )
+
     @staticmethod
     def _norm(value) -> str:
         return str(value or "").strip()

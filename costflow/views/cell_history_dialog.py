@@ -1,0 +1,89 @@
+"""单元格历史查看对话框 (右键 →「查看单元格历史」)。
+
+adjustment_log 表已在每次单元格编辑时记录 old→new + 用户 + 时间，本对话框只读地
+按 (record_id, column_key) 展示该单元格的全部修改时间线。
+"""
+
+from __future__ import annotations
+
+from typing import Sequence
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QDialog,
+    QHeaderView,
+    QLabel,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+_COLUMNS = ("时间", "用户", "原值", "新值")
+
+
+def _format_time(row) -> str:
+    # prefer the pre-formatted date; fall back to the raw epoch.
+    try:
+        date = row["adjusted_date"]
+    except (KeyError, IndexError, TypeError):
+        date = ""
+    if date:
+        return str(date)
+    try:
+        return str(row["adjusted_at"] or "")
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+class CellHistoryDialog(QDialog):
+    """Read-only timeline of one cell's edits (oldest → newest)."""
+
+    def __init__(
+        self,
+        history: Sequence,
+        *,
+        column_label: str = "",
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("cell_history_dialog")
+        self.setWindowTitle("单元格历史")
+        self.resize(640, 420)
+
+        layout = QVBoxLayout(self)
+        title = "该单元格的修改历史" + (f"（{column_label}）" if column_label else "")
+        layout.addWidget(QLabel(title))
+
+        table = QTableWidget(0, len(_COLUMNS), self)
+        table.setObjectName("cell_history_table")
+        table.setHorizontalHeaderLabels(list(_COLUMNS))
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table = table
+        self._fill(history)
+        layout.addWidget(table, 1)
+
+        if not history:
+            layout.addWidget(QLabel("（暂无修改记录）"))
+
+    def _fill(self, history: Sequence) -> None:
+        def _get(row, key):
+            try:
+                return row[key]
+            except (KeyError, IndexError, TypeError):
+                return ""
+
+        for r in history:
+            i = self.table.rowCount()
+            self.table.insertRow(i)
+            values = (
+                _format_time(r),
+                str(_get(r, "user_name") or "未知用户"),
+                str(_get(r, "original_value") or ""),
+                str(_get(r, "new_value") or ""),
+            )
+            for col, val in enumerate(values):
+                item = QTableWidgetItem(val)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(i, col, item)
