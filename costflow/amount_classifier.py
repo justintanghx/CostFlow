@@ -1,12 +1,13 @@
 """Classify a payment row's amount split (item 1.⑭).
 
-Five basis labels in priority order:
+拆分金额依据 column shows just THREE user-facing categories:
 
-    计算拆分  -- regex extracts amount per project (sums match total within 0.5 %)
-    比例拆分  -- regex extracts days/hours per project but no rate; distribute proportionally
-    按流程拆分 -- 流程拆分Amount column already pipe-separated → use directly
-    平均拆分  -- nothing parseable → divide total by project count
-    手工      -- user edited the cell (skipped here; written when override is taken)
+    分析计算拆分 -- 任何由代码分析/计算得到的拆分 (合并原 计算/比例/按流程 三种内部算法)
+    平均拆分    -- 源数据给不出每项目工天/金额 → 总额 ÷ 项目数 (标红待确认)
+    人工拆分    -- 用户手动修改了该单元格
+
+Internally we still distinguish the three "分析计算" sub-algorithms for clarity
+(calc/ratio/flow) but they all DISPLAY as "分析计算拆分".
 
 Example inputs (from item 1.⑭):
 
@@ -24,12 +25,13 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
-# Basis labels (Chinese, displayed verbatim in the 拆分金额依据 column).
-BASIS_CALC = "计算拆分"
-BASIS_RATIO = "比例拆分"
-BASIS_FLOW = "按流程拆分"
+# Basis labels (Chinese, displayed verbatim in the 拆分金额依据 column). 用户视角
+# 只分 3 类：CALC/RATIO/FLOW 都属"分析计算拆分"(代码算出来的)，故共用同一显示值。
+BASIS_CALC = "分析计算拆分"
+BASIS_RATIO = "分析计算拆分"
+BASIS_FLOW = "分析计算拆分"
 BASIS_AVERAGE = "平均拆分"
-BASIS_MANUAL = "手工"
+BASIS_MANUAL = "人工拆分"
 
 
 @dataclass

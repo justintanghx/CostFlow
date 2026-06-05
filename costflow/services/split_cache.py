@@ -58,7 +58,8 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # "N days at <项目>" 措辞（"6 days at 1585" → "1585"），修复显示与项目筛选误隐藏。
 # v5: 二级行金额修复 (Phase B)——天+小时混合按 8h/天 合并、个工作日/half day、
 # 回退解析 Reason、"/"分隔；D 类(源无每项目拆分)平均分并标红 amount_assumed_average。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v5"
+# v6: 拆分金额依据合并为 3 类显示(分析计算/平均/人工)，重算刷新已存的 basis 文案。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v6"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
