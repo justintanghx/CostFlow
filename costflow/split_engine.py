@@ -183,6 +183,30 @@ class SplitEngine:
         self.rows_by_record: Dict[int, List[SplitRow]] = {}
         self.all_rows: Dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
+        self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
+
+    # ---- recognition (item 1C-2) ------------------------------------------
+    def _ensure_project_resolver(self):
+        if self._project_resolver is None:
+            from .project_map import ProjectResolver
+
+            self._project_resolver = ProjectResolver(self.project_index)
+        return self._project_resolver
+
+    def _recognize_row(self, row: SplitRow) -> None:
+        """Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name
+        against the master Project list and stamp the FROZEN mapping (id/state)
+        + a snapshot name. L1 aggregate rows are not recognised. The displayed
+        识别项目名称 is looked up live by id in the presenter, so a master rename
+        follows automatically; the snapshot is the fallback when the id is gone."""
+        if row.level not in (0, 2):
+            return
+        from .project_map import recognize_split_project
+
+        rec = recognize_split_project(self._ensure_project_resolver(), row.project_name)
+        row.recognized_project_id = rec.project_id or ""
+        row.recognized_project_state = rec.state or ""
+        row.recognized_project_name = rec.project_name or (row.project_name or "")
 
     # ---- public API --------------------------------------------------------
     def auto_split(self, record: Record) -> List[SplitRow]:
@@ -251,6 +275,7 @@ class SplitEngine:
                     split_dim="none",
                 )
                 self._mark_unknown_cost_codes(row)
+            self._recognize_row(row)  # 无需拆分行(level 0) 也要识别项目 (item 1C-2)
             self._install(record.record_id, [row])
             return [row]
 
@@ -312,6 +337,7 @@ class SplitEngine:
                 warning_flags=flags,
             )
             self._mark_unknown_cost_codes(row)
+            self._recognize_row(row)  # 二级行识别项目 (item 1C-2)
             children.append(row)
 
         if multi_project:

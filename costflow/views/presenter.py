@@ -280,6 +280,20 @@ def build_cost_summary_rows(
     return rows
 
 
+# item 1C-2: project_id → current master name, refreshed per build_rows() call and
+# read by _populate() so 识别项目名称 reflects a live master rename without re-recognising.
+_RECOGNITION_NAME_BY_ID: Dict[str, str] = {}
+
+
+def _set_recognition_name_map(project_resolver) -> None:
+    global _RECOGNITION_NAME_BY_ID
+    idx = getattr(project_resolver, "index", None)
+    all_projects = getattr(idx, "all", None) or []
+    _RECOGNITION_NAME_BY_ID = {
+        str(p.project_id): str(p.name) for p in all_projects if getattr(p, "project_id", "")
+    }
+
+
 def build_rows(
     records: Sequence[Record],
     split_engine: SplitEngine,
@@ -310,6 +324,10 @@ def build_rows(
     external_costs = external_costs or {}
     download_status = download_status or {}
     hide_split_row_ids = hide_split_row_ids or set()
+    # item 1C-2: build-scoped map project_id → CURRENT master name so 识别项目名称
+    # follows a master rename live (the row stores only the frozen id). Single
+    # build_rows pass, single thread, so a module-level handoff to _populate is safe.
+    _set_recognition_name_map(project_resolver)
     user_modified_cells = user_modified_cells or set()
     adjustment_logs = adjustment_logs or {}
     analysis_overrides = analysis_overrides or {}
@@ -492,6 +510,19 @@ def _populate(
     cells["remark"] = rec.get("remark")
     cells["sw_cost_code"] = sr.cost_code
     cells["adjustment_log"] = adjustment_logs.get(sr.row_id, adjustment_logs.get(str(rec.record_id), ""))
+
+    # item 1C-2: 识别项目名称 / 识别收款单位 — 仅二级行(2)与无需拆分行(0)，不含一级汇总行。
+    if sr.level in (0, 2):
+        rid = sr.recognized_project_id or ""
+        live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
+        cells["recognized_project_name"] = live or (sr.recognized_project_name or "")
+        cells["recognized_vendor_name"] = rec.get("recognized_vendor_name") or ""
+        if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
+            grow.cell_backgrounds["recognized_project_name"] = "#FFF59D"
+            grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"
+    else:
+        cells["recognized_project_name"] = ""
+        cells["recognized_vendor_name"] = ""
 
     if not (rec.get("payee") or "").strip():
         grow.editable_override.add("payee")
