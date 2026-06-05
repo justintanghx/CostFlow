@@ -1,11 +1,15 @@
 """1C-2 Step 2: per-row project recognition stamped during auto_split, and the
 识别项目名称/识别收款单位 columns surfaced (live master name + yellow)."""
 
+import os
+import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeIndex
+from costflow.db import Database, FlowTransactionDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
+from costflow.services.split_cache import compute_source_revision
 from costflow.split_engine import SplitEngine
 from costflow.views.grid_columns import ViewMode
 from costflow.views.presenter import build_rows
@@ -80,6 +84,57 @@ class RecognitionColumnsTest(unittest.TestCase):
         # ambiguous row → yellow + shows its raw token snapshot
         amb = by_proj["9"]
         self.assertEqual(amb.cell_backgrounds.get("recognized_project_name"), "#FFF59D")
+
+
+class RecognitionFreezeTest(unittest.TestCase):
+    def test_edit_project_name_re_recognizes_only_that_row(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rows = eng.auto_split(_rec(5, "924 Magnolia Dr | 9", amount="200"))
+        l2 = {r.project_name: r for r in rows if r.level == 2}
+        target, sibling = l2["9"], l2["924 Magnolia Dr"]
+        self.assertEqual(target.recognized_project_state, "ambiguous")
+        # user fixes the ambiguous row's project name → only that row re-recognises
+        eng.on_cell_changed(target.row_id, "project_name", "9", "924 Magnolia Dr")
+        self.assertEqual(target.recognized_project_id, "S1")
+        self.assertEqual(target.recognized_project_state, "confirmed")
+        self.assertEqual(sibling.recognized_project_id, "S1")  # untouched
+
+
+class SplitRevisionFreezeTest(unittest.TestCase):
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def test_master_data_change_does_not_change_split_revision(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [{"record_key": "k1", "source_key": "speed_lark", "source_row": 1, "amount": 10}],
+        )
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
+            "VALUES('local','S1','Old Name','1','1')"
+        )
+        rev1 = compute_source_revision(self.db, "SQLite:flow_transactions")
+        # rename a master project (bumps its updated_at) → split revision must NOT change
+        self.db.execute(
+            "UPDATE cloud_project_master SET project_name='New Name', updated_at='999' WHERE project_id='S1'"
+        )
+        rev2 = compute_source_revision(self.db, "SQLite:flow_transactions")
+        self.assertEqual(rev1, rev2)
+        self.assertTrue(rev1)
 
 
 if __name__ == "__main__":

@@ -543,6 +543,8 @@ class SplitEngine:
         if column == "project_name":
             row.project_name = str(new_value or "")
             row.is_user_modified = True
+            # item 1C-2: 用户改了该行拆分项目名 → 只重算"该行"的识别(冻结其它)。
+            self._recognize_row(row)
             # Bullet ④: editing L3 propagates to L2 (same project name).
             if row.level == 3 and row.parent_row_id:
                 parent = self.all_rows.get(row.parent_row_id)

@@ -62,7 +62,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v7: 金额引擎 Phase B v2——按门牌号(door#)配对各项目金额而非按位置，修复 5 类 bug
 # (每小时费率/换行斜杠行、"A&B"/"A/B"一段多项目、百分比、明细总额≠流程额标红、
 # 重复项目与顺序错配)；无每项目数据时平均分+标红。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v7"
+# v8: 1C-2 每行项目识别——auto_split 对二级行/无需拆分行写入 recognized_project_id/
+# state/name；并去掉 master_rev 触发重拆(主数据变化不再重拆，识别冻结)。+1 让现有
+# 库重算一次把识别填上。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v8"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
@@ -204,7 +207,15 @@ def _master_data_revision(db: Database) -> str:
 
 
 def compute_source_revision(db: Database, source_path: str) -> str:
-    """Content revision for virtual SQLite sources (not file-backed)."""
+    """Content revision for virtual SQLite sources (not file-backed).
+
+    NOTE (item 1C-2, owner 稳定性原则): the master-data revision is intentionally
+    NOT part of the key. Editing the standard Project/Vendor tables must NOT
+    trigger a full re-split — already-split rows stay frozen and only change on
+    explicit user edits. (Per-row recognition is likewise frozen; the displayed
+    识别项目名称 follows a master rename live in the presenter, no re-split needed.)
+    ``_master_data_revision`` is kept for reference but no longer feeds the key.
+    """
     if not is_sqlite_source(source_path):
         return ""
     if not _table_exists(db, "flow_transactions"):
@@ -215,8 +226,7 @@ def compute_source_revision(db: Database, source_path: str) -> str:
     flow_count = int(row["n"] or 0) if row else 0
     imported_mx = row["imported_mx"] if row else 0
     fp_hash = _aggregate_fingerprint_hash(db)
-    master_rev = _master_data_revision(db)
-    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{master_rev}"
+    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}"
 
 
 def compute_cache_fingerprint(db: Database, source_path: str) -> str:
