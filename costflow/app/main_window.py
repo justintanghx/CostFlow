@@ -788,31 +788,7 @@ class MainWindow(
         grid_bar.addWidget(self._v2_clear_sorts_btn)
         grid_bar.addSpacing(8)
 
-        # 多项目矩阵状态徽章：三态指示 + 矩阵专属操作菜单。
-        self._v2_matrix_status = QLabel("矩阵：未启用")
-        self._v2_matrix_status.setStyleSheet("color:#5f6368;")
-        self._v2_matrix_status.setToolTip(
-            "多项目矩阵视角:在 ProjectFilter 选中 >=2 个 canonical 项目并切换到"
-            "供应商/指标/合约/科目视角时,自动按项目并列展示。"
-        )
-        grid_bar.addWidget(self._v2_matrix_status)
-        self._v2_matrix_btn = QToolButton(self)
-        self._v2_matrix_btn.setText("矩阵 ▾")
-        self._v2_matrix_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        matrix_menu = QMenu(self._v2_matrix_btn)
-        self._v2_matrix_toggle_action = matrix_menu.addAction(
-            "退出横向矩阵模式",
-            self._v2_toggle_matrix_disabled,
-        )
-        self._v2_matrix_toggle_action.setCheckable(True)
-        matrix_menu.addSeparator()
-        matrix_menu.addAction("全部项目展开明细", self._v2_matrix_expand_all)
-        matrix_menu.addAction("全部项目折叠明细", self._v2_matrix_collapse_all)
-        matrix_menu.addSeparator()
-        matrix_menu.addAction("自定义展开明细列…", self._v2_open_matrix_detail_dialog)
-        self._v2_matrix_btn.setMenu(matrix_menu)
-        grid_bar.addWidget(self._v2_matrix_btn)
-        grid_bar.addSpacing(8)
+        # 多项目矩阵功能已按 owner 要求移除 (2026-06-06)，工具栏不再有矩阵入口。
 
         # 缓存与冲突管理：刷新前生成快照，用户可随时查看/导出/查看保护单元格。
         self._v2_cache_btn = QToolButton(self)

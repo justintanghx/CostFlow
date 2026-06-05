@@ -685,15 +685,14 @@ class GridMixin:
         return set((getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).get(key, set()))
 
     def _v2_matrix_eligible_projects(self) -> list:
-        """当前视角是否进入多项目矩阵模式;返回列名列表 (即每列的显示标签),
-        不满足时返回 []。
+        """矩阵(多项目并列)功能已按 owner 要求移除 (2026-06-06)：永不进入矩阵模式。
 
-        新语义 (用户最新需求):
-        - 矩阵的"列"对应 ProjectFilterWidget 里用户分批次「添加筛选项目」生成
-          的每一个 FilterGroup; 每个 group 一列, 列名 = group.label。
-        - 当用户没有分批次 (只有 0 或 1 个 group) 时, 不进入矩阵。
-        - 成本汇总钻取 / 项目钻取 / 用户禁用矩阵时, 不进入矩阵。
-        """
+        这是矩阵激活的唯一闸口——恒返回 [] 即让 _v2_refresh_grid 始终走常规
+        build_rows 路径。其余 _v2_matrix_* 方法/build_matrix_* 已成死代码，留待
+        清理(见 plan)。"""
+        return []
+
+    def _v2_matrix_eligible_projects_legacy(self) -> list:
         try:
             from costflow.views.grid_columns import is_matrix_supported
         except Exception:
@@ -997,7 +996,10 @@ class GridMixin:
         return len(MATRIX_ANCHOR_KEYS.get(mode, []))
 
     def _v2_update_matrix_ui(self, *, matrix_active: bool, matrix_projects=None) -> None:
-        """刷新工具栏中矩阵相关 widget 的状态（按钮可见性 + 状态徽章文案）。"""
+        """矩阵功能已移除——工具栏不再有矩阵 widget，故此处为 no-op。"""
+        return
+
+    def _v2_update_matrix_ui_legacy(self, *, matrix_active: bool, matrix_projects=None) -> None:
         matrix_projects = matrix_projects or []
         try:
             from costflow.views.grid_columns import is_matrix_supported
