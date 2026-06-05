@@ -2636,25 +2636,25 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_budget_total_for_project `(private)`` | 1145 |  |
 | function | `_project_area_from_overrides `(private)`` | 1153 |  |
 | function | `_build_cost_summary_view `(private)`` | 1168 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1397 |  |
-| function | `_supplier_project_name `(private)`` | 1528 |  |
-| function | `_supplier_project_summary `(private)`` | 1535 |  |
-| function | `_supplier_profile `(private)`` | 1564 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1588 |  |
-| function | `_supplier_display_name `(private)`` | 1622 |  |
-| function | `_normalise_scope_code `(private)`` | 1637 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1642 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1662 |  |
-| function | `_build_fee_category_view `(private)`` | 1678 |  |
-| function | `_build_metrics_view `(private)`` | 1809 |  |
-| function | `_project_match_keys `(private)`` | 1913 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
-| function | `build_matrix_rows` | 1930 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
-| function | `_matrix_assign_to_projects `(private)`` | 2001 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
-| function | `_matrix_cell_amount `(private)`` | 2071 |  |
-| function | `_build_supplier_matrix `(private)`` | 2075 |  |
-| function | `_build_contract_matrix `(private)`` | 2190 |  |
-| function | `_build_cost_code_matrix `(private)`` | 2271 |  |
-| function | `_build_metrics_matrix `(private)`` | 2368 |  |
+| function | `_build_supplier_view `(private)`` | 1400 |  |
+| function | `_supplier_project_name `(private)`` | 1531 |  |
+| function | `_supplier_project_summary `(private)`` | 1538 |  |
+| function | `_supplier_profile `(private)`` | 1567 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1591 |  |
+| function | `_supplier_display_name `(private)`` | 1625 |  |
+| function | `_normalise_scope_code `(private)`` | 1640 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1645 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1665 |  |
+| function | `_build_fee_category_view `(private)`` | 1681 |  |
+| function | `_build_metrics_view `(private)`` | 1812 |  |
+| function | `_project_match_keys `(private)`` | 1916 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
+| function | `build_matrix_rows` | 1933 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
+| function | `_matrix_assign_to_projects `(private)`` | 2004 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
+| function | `_matrix_cell_amount `(private)`` | 2074 |  |
+| function | `_build_supplier_matrix `(private)`` | 2078 |  |
+| function | `_build_contract_matrix `(private)`` | 2193 |  |
+| function | `_build_cost_code_matrix `(private)`` | 2274 |  |
+| function | `_build_metrics_matrix `(private)`` | 2371 |  |
 
 ### `costflow/views/project_filter.py`
 

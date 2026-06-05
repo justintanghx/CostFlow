@@ -1308,6 +1308,9 @@ def _build_cost_summary_view(
     for key, bucket in sorted(buckets.items(), key=_summary_sort_key):
         project_id = bucket["project_id"]
         project_name = bucket["project_name"]
+        # #7: 隐藏没发生过流程的空标准项目(无任何叶子行映射进来) (owner 2026-06-06)。
+        if not bucket.get("record_ids"):
+            continue
         budget = _budget_total_for_project(project_id or bucket["project_key"], budgets)
         incurred = round(bucket["incurred"], 2)
         override = (analysis_overrides.get(f"summary-{bucket['project_key']}") or {})

@@ -100,7 +100,12 @@ class CostSummaryByRecognitionTest(unittest.TestCase):
         eng.auto_split(r1)
         eng.auto_split(r2)
         renamed = ProjectResolver(
-            ProjectIndex([Project("S1", "924 Magnolia RENAMED", door_number="924", is_parent=True)])
+            ProjectIndex(
+                [
+                    Project("S1", "924 Magnolia RENAMED", door_number="924", is_parent=True),
+                    Project("S9", "Empty Project No Flow", door_number="999", is_parent=True),
+                ]
+            )
         )
         rows = build_rows(
             [r1, r2],
@@ -116,6 +121,8 @@ class CostSummaryByRecognitionTest(unittest.TestCase):
         # unmatched rows roll into a single 未识别/空 bucket
         self.assertIn("未识别/空", by_name)
         self.assertIn("50", by_name["未识别/空"].cells.get("summary_incurred_cost", ""))
+        # #7: a standard project with no flow is hidden (0-amount empty)
+        self.assertNotIn("Empty Project No Flow", by_name)
 
 
 class RecognitionFreezeTest(unittest.TestCase):
