@@ -446,7 +446,10 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
                 seen_flow_records.add(row.record_id)
             if key == "split_amount":
                 split_key = str(row.row_id or "")
-                if view_mode == ViewMode.COST_CODE and split_key in parent_row_ids:
+                # 合计只数"叶子"行：无需拆分行 + 各项目最子级拆分行。排除一级/上级汇总
+                # 行(parent_row_ids)避免重复加 (owner #4, 各视角统一, 原先仅 COST_CODE
+                # 排除导致流程视角把一级行也加进去 → 翻倍)。
+                if split_key in parent_row_ids:
                     continue
                 if not split_key or split_key in seen_split_rows:
                     continue
@@ -516,7 +519,10 @@ def _populate(
         rid = sr.recognized_project_id or ""
         live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
         cells["recognized_project_name"] = live or (sr.recognized_project_name or "")
-        cells["recognized_vendor_name"] = rec.get("recognized_vendor_name") or ""
+        # 识别收款单位是 per-flow 识别结果，loader 存在 Record.derived(不在 effective)。
+        cells["recognized_vendor_name"] = str(
+            (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""
+        )
         if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
             grow.cell_backgrounds["recognized_project_name"] = "#FFF59D"
             grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"

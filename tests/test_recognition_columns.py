@@ -26,8 +26,11 @@ def _index():
 
 
 def _rec(rid, addr, amount="100", **extra):
-    raw = {"sw_project_addr": addr, "amount": amount, **extra}
-    return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw))
+    # recognized_* live in Record.derived (loader lifts them there), not effective.
+    derived = {k: v for k, v in extra.items() if k.startswith("recognized_")}
+    raw = {"sw_project_addr": addr, "amount": amount}
+    raw.update({k: v for k, v in extra.items() if not k.startswith("recognized_")})
+    return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw), derived=derived)
 
 
 class RecognitionStampTest(unittest.TestCase):

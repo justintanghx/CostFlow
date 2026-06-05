@@ -276,14 +276,15 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("payee",         "流程收款单位",       G_PAYMENT, editable=False, width=140,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
+    # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。
+    GridColumn("recognized_vendor_name",  "识别收款单位", G_PAYMENT, editable=False, width=160,
+               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("project_name",  "流程项目名称",       G_PAYMENT, editable=True, width=200,
                dropdown="projects",
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    # 识别项目名称 / 识别收款单位 (item 1C-2): 每行(二级行+无需拆分行)识别到标准项目/
-    # 供应商；后续成本汇总按这两列聚合。多义/识别不出标黄待确认。
-    GridColumn("recognized_project_name", "识别项目名称", G_PAYMENT, editable=False, width=180,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("recognized_vendor_name",  "识别收款单位", G_PAYMENT, editable=False, width=160,
+    # 识别项目名称紧跟流程项目名称；多义/识别不出标黄待确认 (可双击改 — 见 editing)。
+    GridColumn("recognized_project_name", "识别项目名称", G_PAYMENT, editable=True, width=180,
+               dropdown="projects",
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("flow_type",     "流程类型",       G_PAYMENT, editable=False, width=120,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),

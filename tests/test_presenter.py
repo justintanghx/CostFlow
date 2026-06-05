@@ -92,7 +92,8 @@ class PresenterSmokeTest(unittest.TestCase):
 
         self.assertIsNotNone(footer)
         self.assertEqual(footer.cells["flow_amount"], "300.00")
-        self.assertEqual(footer.cells["split_amount"], "600.00")
+        # 合计只数叶子行(L2-0 + L2-1)，不把一级汇总行 L1 也加进去 (owner #4)。
+        self.assertEqual(footer.cells["split_amount"], "300.00")
 
     def test_build_matrix_rows_generates_project_columns(self):
         rows = build_matrix_rows(

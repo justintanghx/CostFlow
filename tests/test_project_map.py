@@ -28,6 +28,36 @@ def make_index():
     )
 
 
+class ProjectFamilyCollapseTest(unittest.TestCase):
+    def test_parent_with_children_collapses_to_parent_not_ambiguous(self):
+        # 同门牌号的 父 + -00 + 子项目 → 视为一个项目家族，识别到父项目(不标多义)。
+        idx = ProjectIndex(
+            [
+                Project("S0069", "20860 McClellan Rd", door_number="20860", is_parent=True),
+                Project("S0069-00", "20860 McClellan Rd - H", door_number="20860", is_parent=True),
+                Project(
+                    "S0069-01", "20860 McClellan Rd - LOT01", door_number="20860", is_parent=False
+                ),
+                Project(
+                    "S0069-02", "20860 McClellan Rd - LOT02", door_number="20860", is_parent=False
+                ),
+            ]
+        )
+        m = idx.resolve_one("20860")
+        self.assertIsNotNone(m.matched)
+        self.assertEqual(m.matched.project_id, "S0069")
+        self.assertFalse(m.ambiguous)
+
+    def test_different_projects_same_door_stay_ambiguous(self):
+        idx = ProjectIndex(
+            [
+                Project("S0100", "1343 Poplar", door_number="1343", is_parent=True),
+                Project("S0200", "1343 Encina", door_number="1343", is_parent=True),
+            ]
+        )
+        self.assertTrue(idx.resolve_one("1343").ambiguous)
+
+
 class ProjectMapTest(unittest.TestCase):
     def test_normalize_address_core_compacts_to_door_street_suffix(self):
         self.assertEqual(normalize_address_core("2 Lowery Drive, Atherton CA 94027"), "2 lowery dr")

@@ -244,6 +244,33 @@ def _doors_compatible(a: str, b: str) -> bool:
     return True
 
 
+def _project_base_id(project_id: str) -> str:
+    """The family base of a project id: ``S0069-03`` / ``S0069-00`` / ``S0069`` all
+    → ``S0069`` (split on the first ``-``)."""
+    pid = str(project_id or "").strip()
+    return pid.split("-", 1)[0] if "-" in pid else pid
+
+
+def _collapse_family(projects):
+    """When several door#/name candidates belong to ONE project family (a parent
+    plus its ``-NN`` 子项目/分лот), return the canonical PARENT — 子项目不作为识别
+    范围，只识别父项目 (owner 2026-06-06)，避免把"一个有子项目的项目"误标多义。
+    Returns ``None`` when candidates span ≥2 families (genuinely 多义)."""
+    items = list(projects)
+    if not items:
+        return None
+    bases = {_project_base_id(getattr(p, "project_id", "")) for p in items}
+    if len(bases) != 1:
+        return None  # 真·多义：不同项目共号
+    base = next(iter(bases))
+    exact = [p for p in items if str(getattr(p, "project_id", "")).strip() == base]
+    if exact:
+        return exact[0]
+    parents = [p for p in items if getattr(p, "is_parent", False)]
+    pool = parents or items
+    return min(pool, key=lambda p: len(str(getattr(p, "project_id", ""))))
+
+
 class ProjectIndex:
     """Search structure over the Project sheet."""
 
@@ -319,6 +346,9 @@ class ProjectIndex:
         if len(substring_hits) == 1:
             return self._wrap(token, substring_hits[0], "exact_name", 0.95)
         if len(substring_hits) > 1:
+            fam = _collapse_family(substring_hits)
+            if fam is not None:
+                return self._wrap(token, fam, "exact_name", 0.9)
             # Prefer parents
             parents = [p for p in substring_hits if p.is_parent]
             if len(parents) == 1:
@@ -329,6 +359,9 @@ class ProjectIndex:
         if len(norm_hits) == 1:
             return self._wrap(token, norm_hits[0], "norm_core", 0.92)
         if len(norm_hits) > 1:
+            fam = _collapse_family(norm_hits)
+            if fam is not None:
+                return self._wrap(token, fam, "norm_core", 0.9)
             parents = [p for p in norm_hits if p.is_parent]
             if len(parents) == 1:
                 return self._wrap(token, parents[0], "norm_core", 0.88)
@@ -336,6 +369,9 @@ class ProjectIndex:
         if len(prefix_hits) == 1:
             return self._wrap(token, prefix_hits[0], "prefix_core", 0.86)
         if len(prefix_hits) > 1:
+            fam = _collapse_family(prefix_hits)
+            if fam is not None:
+                return self._wrap(token, fam, "prefix_core", 0.86)
             m = ProjectMatch(token=token, matched=None, method="prefix_core", score=0.86)
             m.ambiguous = prefix_hits
             return m
@@ -346,6 +382,9 @@ class ProjectIndex:
             if len(candidates) == 1:
                 return self._wrap(token, candidates[0], "door", 0.95)
             if len(candidates) > 1:
+                fam = _collapse_family(candidates)
+                if fam is not None:
+                    return self._wrap(token, fam, "door", 0.92)
                 m = ProjectMatch(token=token, matched=None, method="door")
                 m.ambiguous = candidates
                 return m
