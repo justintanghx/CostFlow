@@ -551,6 +551,45 @@ class ProjectResolver:
         return "suggested"
 
 
+# ---------------------------------------------------------------------------
+# 1C-2: per-二级行 project recognition
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SplitProjectRecognition:
+    """Recognition of ONE 二级行's project token (item 1C-2).
+
+    ``needs_confirm`` → the 识别项目名称 cell is highlighted yellow (待确认): the
+    token maps to MULTIPLE master projects (多义, e.g. two "1343" addresses) or to
+    none (识别不出). A unique match — even a door-number-only one — is shown as a
+    settled recognition (not yellow), per the owner's rule.
+    """
+
+    project_id: str = ""
+    project_name: str = ""
+    state: str = "unmatched"  # confirmed / suggested / ambiguous / unmatched / ignored
+    needs_confirm: bool = True
+
+
+def recognize_split_project(resolver: "ProjectResolver", project_name: str) -> SplitProjectRecognition:
+    """Recognize a 二级行's already-split project name against the master Project
+    list.
+
+    The 二级行 already carries the clean split project name, so we recognize that
+    string directly — no re-splitting the 一级 ``|`` address (that would redo work
+    and is unnecessary; item 1C-2, owner 2026-06-06). Yellow 待确认 only for 多义
+    (ambiguous) / 识别不出 (unmatched)."""
+    res = resolver.resolve_token(project_name)
+    needs_confirm = res.state in {"ambiguous", "unmatched"}
+    return SplitProjectRecognition(
+        project_id=res.project_id or "",
+        project_name=res.project_name or "",
+        state=res.state,
+        needs_confirm=needs_confirm,
+    )
+
+
 _VENDOR_STOP_WORDS = {
     "the", "inc", "incorporated", "llc", "ltd", "co", "corp", "corporation",
     "company", "limited", "services", "service", "group", "lot", "unit", "apt",
