@@ -689,16 +689,22 @@ class FilteringMixin:
             return
         values = []
         seen = set()
+        colors = []
+        seen_color = set()
         for row in self._v2_owner_base_rows(owner, target_grid):
             cell_values = getattr(row, "cells", row if isinstance(row, dict) else {})
             v = cell_values.get(col_key, "") if isinstance(cell_values, dict) else ""
-            if v is None:
-                continue
-            sv = str(v)
-            if sv in seen:
-                continue
-            seen.add(sv)
-            values.append(sv)
+            if v is not None:
+                sv = str(v)
+                if sv not in seen:
+                    seen.add(sv)
+                    values.append(sv)
+            # 收集该列出现过的背景色，供"颜色筛选"标签页 (Excel 式)。
+            bg = getattr(row, "cell_backgrounds", None)
+            cv = str((bg or {}).get(col_key, "") or "") if isinstance(bg, dict) else ""
+            if cv not in seen_color:
+                seen_color.add(cv)
+                colors.append(cv)
         header_sorts = self._v2_owner_header_sorts(owner)
         current_sort = header_sorts.get(col_key, SORT_NONE)
         dlg = ExcelHeaderMenu(
@@ -706,6 +712,7 @@ class FilteringMixin:
             col.label,
             values,
             current_sort=current_sort,
+            candidate_colors=colors,
             parent=self,
         )
         dlg.move(global_pos)

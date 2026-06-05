@@ -67,7 +67,10 @@ def apply_header_state_to_rows(
             row
             for row in row_list
             if all(
-                spec.matches(str(getattr(row, "cells", {}).get(k, "")))
+                spec.matches(
+                    str(getattr(row, "cells", {}).get(k, "")),
+                    str(getattr(row, "cell_backgrounds", {}).get(k, "")),
+                )
                 for k, spec in active_filters.items()
             )
         ]

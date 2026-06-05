@@ -35,6 +35,32 @@ TEXT_NOT_CONTAINS = "不包含"
 TEXT_EQUALS = "等于"
 TEXT_NOT_EQUALS = "不等于"
 
+# 单元格背景颜色 → 人类可读标签 (颜色筛选用)。值取自 split_engine / presenter 的色值。
+_COLOR_LABELS = {
+    "": "无填充",
+    "#FFF59D": "黄(待确认/识别)",
+    "#FFCDD2": "红(复核/异常)",
+    "#FFF8E1": "浅黄(建议)",
+    "#FCE8E6": "粉(未确认项目)",
+    "#E8F5E9": "绿(已补充)",
+    "#E3F2FD": "蓝(一级行)",
+    "#FFF9C4": "黄(二级行)",
+    "#F8BBD0": "粉(三级行)",
+}
+
+
+def _norm_color(color: str) -> str:
+    """规范化背景色：去空白、大写；白/空视为"无填充"("")，便于按颜色分组筛选。"""
+    c = str(color or "").strip().upper()
+    if c in ("", "#FFFFFF", "#FFF", "WHITE"):
+        return ""
+    return c
+
+
+def _color_label(color: str) -> str:
+    c = _norm_color(color)
+    return _COLOR_LABELS.get(c) or _COLOR_LABELS.get(c.title()) or (c or "无填充")
+
 
 @dataclass
 class HeaderFilterSpec:
@@ -42,6 +68,7 @@ class HeaderFilterSpec:
     column_key: str = ""
     sort: str = SORT_NONE
     selected_values: Optional[Set[str]] = None  # None = no checklist filter
+    selected_colors: Optional[Set[str]] = None  # None = no 颜色筛选; else allowed bg hex(含 "")
     text_mode: str = TEXT_CONTAINS
     text_query: str = ""
     num_min: Optional[float] = None
@@ -52,13 +79,17 @@ class HeaderFilterSpec:
         return (
             self.sort == SORT_NONE
             and self.selected_values is None
+            and self.selected_colors is None
             and not self.text_query
             and self.num_min is None
             and self.num_max is None
         )
 
-    def matches(self, value: str) -> bool:
-        """Apply the spec to a single cell value (string form)."""
+    def matches(self, value: str, color: str = "") -> bool:
+        """Apply the spec to a single cell value (and optional background color)."""
+        if self.selected_colors is not None:
+            if _norm_color(color) not in self.selected_colors:
+                return False
         if self.selected_values is not None:
             if value not in self.selected_values:
                 return False
@@ -94,6 +125,8 @@ class HeaderFilterSpec:
         }
         if self.selected_values is not None:
             payload["selected_values"] = sorted(self.selected_values)
+        if self.selected_colors is not None:
+            payload["selected_colors"] = sorted(self.selected_colors)
         if self.num_min is not None:
             payload["num_min"] = self.num_min
         if self.num_max is not None:
@@ -103,10 +136,12 @@ class HeaderFilterSpec:
     @classmethod
     def from_dict(cls, data: dict) -> HeaderFilterSpec:
         selected = data.get("selected_values")
+        colors = data.get("selected_colors")
         return cls(
             column_key=str(data.get("column_key") or ""),
             sort=str(data.get("sort") or SORT_NONE),
             selected_values=set(selected) if selected is not None else None,
+            selected_colors=set(colors) if colors is not None else None,
             text_mode=str(data.get("text_mode") or TEXT_CONTAINS),
             text_query=str(data.get("text_query") or ""),
             num_min=data.get("num_min"),
@@ -125,6 +160,7 @@ class ExcelHeaderMenu(QDialog):
         candidate_values: Sequence[str],
         *,
         current_sort: str = SORT_NONE,
+        candidate_colors: Sequence[str] = (),
         parent=None,
     ):
         super().__init__(parent)
@@ -133,9 +169,12 @@ class ExcelHeaderMenu(QDialog):
         self.setMinimumWidth(360)
         self._column_key = column_key
         self._column_label = column_label
-        self._build_ui(candidate_values, current_sort)
+        self.color_list = None  # set when ≥2 distinct colours exist
+        self._build_ui(candidate_values, current_sort, candidate_colors)
 
-    def _build_ui(self, candidate_values: Sequence[str], current_sort: str) -> None:
+    def _build_ui(
+        self, candidate_values: Sequence[str], current_sort: str, candidate_colors: Sequence[str] = ()
+    ) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(6)
@@ -218,6 +257,31 @@ class ExcelHeaderMenu(QDialog):
         nf.addRow("≥", self.num_min)
         nf.addRow("≤", self.num_max)
         tabs.addTab(num_tab, "数值范围")
+
+        # Tab 4: 按颜色筛选 (Excel 式) — 仅当该列出现 ≥2 种背景色时才有意义。
+        norm_colors = []
+        seen_c = set()
+        for c in candidate_colors:
+            nc = _norm_color(c)
+            if nc not in seen_c:
+                seen_c.add(nc)
+                norm_colors.append(nc)
+        if len(norm_colors) >= 2:
+            color_tab = QWidget(tabs)
+            cf = QVBoxLayout(color_tab)
+            cf.addWidget(QLabel("勾选要显示的单元格颜色："))
+            self.color_list = QListWidget(color_tab)
+            for nc in norm_colors:
+                it = QListWidgetItem(_color_label(nc), self.color_list)
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it.setCheckState(Qt.CheckState.Checked)
+                it.setData(Qt.ItemDataRole.UserRole, nc)
+                if nc:
+                    from PyQt6.QtGui import QColor
+
+                    it.setBackground(QColor(nc))
+            cf.addWidget(self.color_list, 1)
+            tabs.addTab(color_tab, "颜色筛选")
 
         # ---- bottom buttons ----
         from . import CONFIRM_FILTER_BTN_STYLE, CONFIRM_FILTER_BTN_LABEL
@@ -303,4 +367,14 @@ class ExcelHeaderMenu(QDialog):
             spec.num_min = nmin
         if nmax < self.num_max.maximum():
             spec.num_max = nmax
+        # 颜色筛选 (仅当存在颜色列表且并非全选时生效)
+        if self.color_list is not None:
+            ctotal = self.color_list.count()
+            cchecked = []
+            for i in range(ctotal):
+                it = self.color_list.item(i)
+                if it.checkState() == Qt.CheckState.Checked:
+                    cchecked.append(str(it.data(Qt.ItemDataRole.UserRole) or ""))
+            if 0 < len(cchecked) < ctotal:
+                spec.selected_colors = set(cchecked)
         return spec
