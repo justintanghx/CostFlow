@@ -53,6 +53,16 @@ FLOW_RECOGNITION_COLUMNS = {
     "recognized_vendor_score": "REAL",
 }
 
+# Per-split-row project recognition (item 1C-2). Stored on each 二级行/无需拆分行:
+# the FROZEN mapping is the project_id; the displayed 识别项目名称 is looked up
+# live from the master by that id (so a master rename auto-follows). The name here
+# is a snapshot fallback for when the id no longer resolves (project deleted).
+SPLIT_RECOGNITION_COLUMNS = {
+    "recognized_project_id": "TEXT",
+    "recognized_project_state": "TEXT",
+    "recognized_project_name": "TEXT",
+}
+
 
 # ---------------------------------------------------------------------------
 # Connection management
@@ -1090,6 +1100,20 @@ class Database:
         self._apply_v14()
         self._apply_v15()
         self._apply_v16()
+        self._ensure_split_recognition_columns()
+
+    def _ensure_split_recognition_columns(self) -> None:
+        """Idempotently add the per-split-row project-recognition columns (1C-2).
+
+        Runs every open like the other ``_ensure_*`` repairs so the columns exist
+        without a one-shot migration (split_rows is rebuilt by the split cache, so
+        the columns just need to be present)."""
+        cols = set(self._table_columns("split_rows"))
+        if not cols:
+            return
+        for name, sql_type in SPLIT_RECOGNITION_COLUMNS.items():
+            if name not in cols:
+                self._conn.execute(f"ALTER TABLE split_rows ADD COLUMN {name} {sql_type}")
 
     def _apply_v16(self) -> None:
         """Backfill ``split_rows.record_key`` for legacy rows.
@@ -1310,8 +1334,9 @@ class SplitRowDAO:
                     INSERT OR REPLACE INTO split_rows(
                         row_id, record_id, parent_row_id, level, sort_order,
                         project_name, cost_code, split_amount, split_basis,
-                        warning_flags, is_user_modified, updated_at
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                        warning_flags, is_user_modified, updated_at,
+                        recognized_project_id, recognized_project_state, recognized_project_name
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         r["row_id"], record_id, r.get("parent_row_id"), r["level"],
@@ -1320,6 +1345,9 @@ class SplitRowDAO:
                         json.dumps(r.get("warning_flags") or []),
                         1 if r.get("is_user_modified") else 0,
                         time.time(),
+                        r.get("recognized_project_id") or "",
+                        r.get("recognized_project_state") or "",
+                        r.get("recognized_project_name") or "",
                     ),
                 )
 
@@ -1329,8 +1357,9 @@ class SplitRowDAO:
             INSERT OR REPLACE INTO split_rows(
                 row_id, record_id, parent_row_id, level, sort_order,
                 project_name, cost_code, split_amount, split_basis,
-                warning_flags, is_user_modified, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                warning_flags, is_user_modified, updated_at,
+                recognized_project_id, recognized_project_state, recognized_project_name
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 row["row_id"], row["record_id"], row.get("parent_row_id"), row["level"],
@@ -1339,6 +1368,9 @@ class SplitRowDAO:
                 json.dumps(row.get("warning_flags") or []),
                 1 if row.get("is_user_modified") else 0,
                 time.time(),
+                row.get("recognized_project_id") or "",
+                row.get("recognized_project_state") or "",
+                row.get("recognized_project_name") or "",
             ),
         )
 

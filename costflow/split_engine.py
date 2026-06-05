@@ -105,6 +105,14 @@ class SplitRow:
     split_basis: str = ""
     warning_flags: List[str] = field(default_factory=list)
     is_user_modified: bool = False
+    # Per-row project recognition (item 1C-2). Frozen MAPPING = recognized_project_id;
+    # the 识别项目名称 column shows the master's CURRENT name for that id (live), so a
+    # master rename auto-follows. recognized_project_name is a snapshot fallback for a
+    # deleted id. State ∈ confirmed/suggested/ambiguous/unmatched ("" = not recognised /
+    # an aggregate L1 row). Only level 0 / level 2 rows carry recognition.
+    recognized_project_id: str = ""
+    recognized_project_state: str = ""
+    recognized_project_name: str = ""
     # Volatile metadata (not persisted):
     is_synthetic: bool = False  # True for the unsplit primary row
     split_dim: str = ""  # "project" | "cost_code" | "both" | "none"
@@ -746,12 +754,24 @@ class SplitEngine:
                     "split_basis": r.split_basis,
                     "warning_flags": list(r.warning_flags),
                     "is_user_modified": r.is_user_modified,
+                    "recognized_project_id": r.recognized_project_id,
+                    "recognized_project_state": r.recognized_project_state,
+                    "recognized_project_name": r.recognized_project_name,
                 }
             )
         return out
 
     def hydrate_from_db_rows(self, db_rows) -> None:
         """Restore previously persisted split rows."""
+
+        def _opt(r, key):
+            # sqlite Row lacks .get and raises for missing columns; tolerate rows
+            # persisted before the recognition columns existed.
+            try:
+                return r[key]
+            except (KeyError, IndexError):
+                return ""
+
         groups: Dict[int, List[SplitRow]] = {}
         for r in db_rows:
             row = SplitRow(
@@ -766,6 +786,9 @@ class SplitEngine:
                 split_basis=r["split_basis"] or "",
                 warning_flags=json.loads(r["warning_flags"] or "[]"),
                 is_user_modified=bool(r["is_user_modified"]),
+                recognized_project_id=_opt(r, "recognized_project_id") or "",
+                recognized_project_state=_opt(r, "recognized_project_state") or "",
+                recognized_project_name=_opt(r, "recognized_project_name") or "",
             )
             groups.setdefault(row.record_id, []).append(row)
         for rid, rows in groups.items():

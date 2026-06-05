@@ -472,8 +472,9 @@ class SplitCacheService:
             INSERT OR REPLACE INTO split_rows(
                 row_id, record_id, record_key, parent_row_id, level, sort_order,
                 project_name, cost_code, split_amount, split_basis,
-                warning_flags, is_user_modified, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                warning_flags, is_user_modified, updated_at,
+                recognized_project_id, recognized_project_state, recognized_project_name
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 r.row_id,
@@ -489,6 +490,9 @@ class SplitCacheService:
                 self._json_flags(r.warning_flags),
                 1 if r.is_user_modified else 0,
                 time.time(),
+                r.recognized_project_id or "",
+                r.recognized_project_state or "",
+                r.recognized_project_name or "",
             ),
         )
 
@@ -512,6 +516,9 @@ def split_row_to_persist_dict(row: SplitRow) -> dict:
         "split_basis": row.split_basis or "",
         "warning_flags": list(row.warning_flags or []),
         "is_user_modified": row.is_user_modified,
+        "recognized_project_id": row.recognized_project_id or "",
+        "recognized_project_state": row.recognized_project_state or "",
+        "recognized_project_name": row.recognized_project_name or "",
     }
 
 

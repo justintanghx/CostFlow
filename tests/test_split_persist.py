@@ -96,6 +96,42 @@ class SplitPersistTest(unittest.TestCase):
         ]
         self.assertEqual(child_amounts, [1500.0])
 
+    def test_recognition_fields_round_trip(self):
+        # 1C-2: per-split-row recognition columns survive persist → reload.
+        from costflow.cost_code import CostCodeIndex
+        from costflow.db import SplitRowDAO
+        from costflow.project_map import ProjectIndex
+        from costflow.split_engine import SplitEngine
+
+        rid = record_id_for_key("rec-rec")
+        engine = SimpleNamespace(
+            rows_by_record={
+                rid: [
+                    SplitRow(
+                        row_id="rec-L2-0",
+                        record_id=rid,
+                        parent_row_id="rec-L1",
+                        level=2,
+                        sort_order=1,
+                        project_name="924 Magnolia Dr",
+                        split_amount=100.0,
+                        recognized_project_id="S0138",
+                        recognized_project_state="confirmed",
+                        recognized_project_name="924 Magnolia Dr",
+                    )
+                ]
+            }
+        )
+        persist_engine_splits(self.db, engine, [rid])
+
+        rows = SplitRowDAO(self.db).all_rows()
+        eng2 = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        eng2.hydrate_from_db_rows(rows)
+        r = eng2.all_rows["rec-L2-0"]
+        self.assertEqual(r.recognized_project_id, "S0138")
+        self.assertEqual(r.recognized_project_state, "confirmed")
+        self.assertEqual(r.recognized_project_name, "924 Magnolia Dr")
+
     def test_record_ids_matching_scope_uses_record_key_hash(self):
         from costflow.app.main_window import MainWindow
         from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
