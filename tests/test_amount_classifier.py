@@ -218,17 +218,20 @@ class AmountClassifierV2RealCasesTest(unittest.TestCase):
         )
         self.assertEqual([x.amount for x in out], [520.0, 312.0, 104.0, 104.0])
 
-    def test_gas_details_word_only_equal_split_202402020012(self):
-        # 流程详情仅 "Gas"，无任何每项目数据 → 平均分配 + 标红 (非百分比行)。
+    def test_percentage_in_project_column_with_name_before_pct_202402020012(self):
+        # ④ 百分比在【归属】列(流程描述PROJECT)，且 "%" 跟在项目名后面而非门牌号后:
+        # "97：25%，8 fern Way：45%，355：30%"。原因/明细列没有百分比，引擎必须读第三列。
         out = classify_and_split(
-            "何师傅一月份汽油票",
-            "Gas",
+            "何师傅一月份汽油票",  # 原因
+            "Gas",  # 明细
             "",
             ["8 fern Way", "97", "355"],
             710.0,
+            "97：25%，8 fern Way：45%，355：30%",  # 归属 / desc_project
         )
-        self.assertEqual([x.basis for x in out], [BASIS_AVERAGE] * 3)
-        self.assertEqual(len({x.amount for x in out}), 1)
+        # sw 顺序 [8 fern Way(45%), 97(25%), 355(30%)] × 710
+        self.assertEqual([x.amount for x in out], [319.5, 177.5, 213.0])
+        self.assertEqual([x.basis for x in out], [BASIS_CALC] * 3)
 
     def test_duplicate_project_and_order_by_doornum_202505160024(self):
         # ⑤ 项目顺序(sw去重) ≠ 明细顺序；"924 Magnolia Dr" 出现两次 → 工时相加。

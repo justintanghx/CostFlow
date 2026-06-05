@@ -71,11 +71,11 @@ _Classify a payment row's amount split (item 1.⑭).._
 | function | `_keying_segments `(private)`` | 366 | Break ``text`` into per-project segments for door-number keying: by |
 | function | `_unit_hint `(private)`` | 384 | Whether a breakdown is dominated by 工时 or 工天 — used to read a bare |
 | function | `_detect_day_rate `(private)`` | 392 | A per-WORKDAY rate from the reason line, normalising 工时 rates ×8. |
-| function | `_percentage_amounts `(private)`` | 418 | ④ 百分比拆分 — when every project has a "door# … N%" and the percentages |
-| function | `_keyed_amounts `(private)`` | 450 | ①②③⑤ — distribute ``total`` to each project by its 工天/工时 weight, |
-| function | `_positional_amounts `(private)`` | 500 | Legacy by-position parser, kept only for project tokens WITHOUT door |
-| function | `classify_and_split` | 548 | Compute per-project amount splits (Phase B v2). |
-| function | `_selftest `(private)`` | 618 |  |
+| function | `_percentage_amounts `(private)`` | 418 | ④ 百分比拆分 — when every project has a "<project> … N%" and the |
+| function | `_keyed_amounts `(private)`` | 468 | ①②③⑤ — distribute ``total`` to each project by its 工天/工时 weight, |
+| function | `_positional_amounts `(private)`` | 518 | Legacy by-position parser, kept only for project tokens WITHOUT door |
+| function | `classify_and_split` | 566 | Compute per-project amount splits (Phase B v2). |
+| function | `_selftest `(private)`` | 639 |  |
 
 ### `costflow/constants.py`
 
@@ -464,25 +464,25 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | class | `SplitEngine` | 159 | Manages the hierarchical splits for all records. |
 | method | `SplitEngine.__init__ `(private)`` | 167 |  |
 | method | `SplitEngine.auto_split` | 180 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 377 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 398 |  |
-| method | `SplitEngine.delete_row` | 439 |  |
-| method | `SplitEngine.on_cell_changed` | 463 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 562 |  |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 584 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
-| method | `SplitEngine._install `(private)`` | 607 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 615 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 623 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 636 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 640 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 651 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 669 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 675 |  |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 695 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 702 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
-| method | `SplitEngine._propagate_l2_collapse `(private)`` | 718 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
-| method | `SplitEngine.to_dict_rows` | 732 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 752 | Restore previously persisted split rows. |
+| method | `SplitEngine.subtree_row_ids` | 378 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 399 |  |
+| method | `SplitEngine.delete_row` | 440 |  |
+| method | `SplitEngine.on_cell_changed` | 464 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 563 |  |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 585 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
+| method | `SplitEngine._install `(private)`` | 608 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 616 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 624 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 637 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 641 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 652 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 670 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 676 |  |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 696 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 703 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
+| method | `SplitEngine._propagate_l2_collapse `(private)`` | 719 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
+| method | `SplitEngine.to_dict_rows` | 733 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 753 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 

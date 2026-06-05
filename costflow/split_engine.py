@@ -273,6 +273,7 @@ class SplitEngine:
                 flow_split_amt,
                 tokens,
                 total,
+                record.get("desc_project"),
             )
             return [
                 (

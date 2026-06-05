@@ -416,24 +416,42 @@ def _detect_day_rate(reason: str, hint: str) -> Optional[float]:
 
 
 def _percentage_amounts(
-    reason: str, details: str, project_tokens: Sequence[str], total: float
+    reason: str,
+    details: str,
+    project_text: str,
+    project_tokens: Sequence[str],
+    total: float,
 ) -> Optional[List[AmountSplit]]:
-    """④ 百分比拆分 — when every project has a "door# … N%" and the percentages
-    sum to ~100, allocate ``total × pct``.  Single stray "10% downpayment"
-    fragments never qualify (need ≥2 projects summing to 100)."""
+    """④ 百分比拆分 — when every project has a "<project> … N%" and the
+    percentages sum to ~100, allocate ``total × pct``.  Single stray
+    "10% downpayment" fragments never qualify (need ≥2 projects summing to 100).
+
+    The percentage may sit in ANY of the three description columns; in practice
+    it most often lives in 流程描述PROJECT (``project_text`` / app【归属】列), e.g.
+    ``"97：25%，8 fern Way：45%，355：30%"`` — so the ``%`` can follow the project
+    NAME, not just its door number (see [[data-model-columns]])."""
     if total <= 0:
         return None
-    text = f"{details or ''}\n{reason or ''}"
-    keys = [_door_key(t) for t in project_tokens]
+    text = "，".join(p for p in (project_text, details, reason) if p)
     pcts: Dict[int, float] = {}
-    for i, key in enumerate(keys):
-        if not key:
-            continue
-        for m in re.finditer(rf"(?<!\d){re.escape(key)}(?!\d)", text):
-            pm = _RE_PCT.search(text[m.end():m.end() + 8])
-            if pm:
-                pcts[i] = _to_float(pm.group(1))
-                break
+    for i, token in enumerate(project_tokens):
+        key = _door_key(token)
+        tok = str(token or "").strip()
+        # Anchor on the project's door number AND its full name; the matching %
+        # is the first one after the anchor with no OTHER project in between.
+        positions = []
+        if key:
+            positions += [m.end() for m in re.finditer(rf"(?<!\d){re.escape(key)}(?!\d)", text)]
+        if tok and not tok.isdigit():
+            positions += [m.end() for m in re.finditer(re.escape(tok), text)]
+        for p in sorted(positions):
+            pm = _RE_PCT.search(text[p:p + 24])
+            if not pm:
+                continue
+            if _contains_other_project_alias(text[p:p + pm.start()], project_tokens, i):
+                continue
+            pcts[i] = _to_float(pm.group(1))
+            break
     if len(pcts) >= 2 and len(pcts) == len(project_tokens):
         if abs(sum(pcts.values()) - 100.0) <= 1.0:
             return [
@@ -551,6 +569,7 @@ def classify_and_split(
     sw_split_amount: str,
     project_tokens: Sequence[str],
     total_amount: float,
+    project_text: str = "",
 ) -> List[AmountSplit]:
     """Compute per-project amount splits (Phase B v2).
 
@@ -568,6 +587,8 @@ def classify_and_split(
         sw_split_amount: ``软件拆分Amount`` cell (pipe-separated explicit numbers).
         project_tokens: project tokens already split from the project address.
         total_amount: the row's Amount value.
+        project_text: ``流程描述PROJECT`` (app【归属】列) — often carries the
+            percentage breakdown; see [[data-model-columns]].
     """
     n = max(1, len(project_tokens))
     total = float(total_amount or 0.0) or _parse_total(reason) or _parse_total(details)
@@ -591,8 +612,8 @@ def classify_and_split(
                 for i in range(n)
             ]
 
-    # 2) ④ percentage split.
-    pct = _percentage_amounts(reason, details, project_tokens, total)
+    # 2) ④ percentage split (the % most often lives in 流程描述PROJECT/归属列).
+    pct = _percentage_amounts(reason, details, project_text, project_tokens, total)
     if pct:
         return pct
 
