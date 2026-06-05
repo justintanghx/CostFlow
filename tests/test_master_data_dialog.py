@@ -68,6 +68,47 @@ def test_dialog_lists_adds_and_deletes(qapp, tmp_path):
         db.close()
 
 
+def test_import_button_no_file_is_safe_noop(qapp, tmp_path):
+    # QFileDialog.getOpenFileName is stubbed to ("", "") by conftest → early return.
+    from costflow.db import Database, MasterDataMirrorDAO
+    from costflow.views.master_data_dialog import MasterDataDialog
+
+    db = Database(str(tmp_path / "md3.db"))
+    try:
+        dao = MasterDataMirrorDAO(db)
+        dao.upsert_project("local", "S1", "a")
+        dlg = MasterDataDialog(dao, org_id="local")
+        dlg._import_from_excel()  # must not raise; no file chosen → unchanged
+        assert len(dao.list_projects("local")) == 1
+    finally:
+        db.close()
+
+
+def test_dialog_parent_override_round_trips(qapp, tmp_path):
+    from costflow.db import Database, MasterDataMirrorDAO
+    from costflow.master_data_sync import load_projects_from_db
+    from costflow.views.master_data_dialog import MasterDataDialog
+
+    db = Database(str(tmp_path / "mdp.db"))
+    try:
+        dao = MasterDataMirrorDAO(db)
+        dao.upsert_project("local", "S0069-00", "Parent")
+        dao.upsert_project("local", "100", "Child")  # no override → top-level by id
+        dlg = MasterDataDialog(dao, org_id="local")
+        # set 100's 父项目 to S0069-00 in the table, then save
+        table = dlg.project_panel.table
+        for row in range(table.rowCount()):
+            if table.item(row, 0).text() == "100":
+                table.item(row, 2).setText("S0069-00")
+                break
+        assert dlg.project_panel.save() is True
+        idx = load_projects_from_db(db)
+        child = next(p for p in idx.all if p.project_id == "100")
+        assert child.parent_id == "S0069-00"
+    finally:
+        db.close()
+
+
 def test_dialog_blocks_save_on_duplicate_id(qapp, tmp_path):
     from costflow.db import Database, MasterDataMirrorDAO
     from costflow.views.master_data_dialog import MasterDataDialog

@@ -7,6 +7,7 @@ writes.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
@@ -38,7 +39,7 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
     match exactly what the xlsx loader produced. Soft-deleted rows are skipped.
     """
     rows = db.fetchall(
-        "SELECT project_id, project_name FROM cloud_project_master "
+        "SELECT project_id, project_name, raw_json FROM cloud_project_master "
         "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
         "ORDER BY project_id, project_name",
         (org_id,),
@@ -49,8 +50,69 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
         name = str(row["project_name"] or "").strip()
         if not pid and not name:
             continue
-        projects.append(make_project(pid, name))
+        # honour an explicit 父子项目 override stored in raw_json; else derive.
+        parent_override = None
+        raw = row["raw_json"]
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict) and "parent_id" in data:
+                    parent_override = data.get("parent_id")
+            except (ValueError, TypeError):
+                pass
+        projects.append(make_project(pid, name, parent_override))
     return ProjectIndex(projects)
+
+
+@dataclass(frozen=True)
+class MasterImportResult:
+    projects_upserted: int = 0
+    projects_deleted: int = 0
+    vendors_upserted: int = 0
+    vendors_deleted: int = 0
+
+
+def import_master_indexes(
+    dao,
+    org_id: str,
+    project_index,
+    vendor_index,
+    *,
+    mode: str = "merge",
+) -> MasterImportResult:
+    """Bulk-import an xlsx-loaded Project/Vendor index into the DB master tables.
+
+    ``mode="merge"`` upserts every incoming row (add new / update existing by id),
+    leaving in-app rows not in the file untouched. ``mode="replace"`` additionally
+    soft-deletes any existing id that the file does NOT contain (file becomes the
+    source of truth). Reuses the audited DAO writes (revision++ / updated_at /
+    soft-delete) so an import behaves like a batch of manual edits."""
+    p_up = 0
+    incoming_p = set()
+    for p in getattr(project_index, "all", []):
+        dao.upsert_project(org_id, p.project_id, p.name)
+        incoming_p.add(str(p.project_id).strip())
+        p_up += 1
+    p_del = 0
+    if mode == "replace":
+        for row in dao.list_projects(org_id):
+            if str(row["project_id"]).strip() not in incoming_p:
+                dao.soft_delete_project(org_id, row["project_id"])
+                p_del += 1
+
+    v_up = 0
+    incoming_v = set()
+    for v in getattr(vendor_index, "all", []):
+        dao.upsert_vendor(org_id, v.vendor_id, v.name)
+        incoming_v.add(str(v.vendor_id).strip())
+        v_up += 1
+    v_del = 0
+    if mode == "replace":
+        for row in dao.list_vendors(org_id):
+            if str(row["vendor_id"]).strip() not in incoming_v:
+                dao.soft_delete_vendor(org_id, row["vendor_id"])
+                v_del += 1
+    return MasterImportResult(p_up, p_del, v_up, v_del)
 
 
 def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):

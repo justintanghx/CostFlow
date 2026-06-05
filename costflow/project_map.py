@@ -733,28 +733,35 @@ def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) ->
     return excel_path
 
 
-def make_project(project_id: str, name: str) -> Project:
-    """Build a ``Project`` from a raw id + name, deriving door_number / street
-    tokens / parent-child (id ``Sxxxx-NN``, NN≠00 → child of ``Sxxxx-00``).
+def derive_parent_id(project_id: str) -> str:
+    """The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 →
+    ``Sxxxx-00``); empty string for a top-level / unrecognised id."""
+    m = ID_CHILD_PATTERN.match(str(project_id or "").strip())
+    if m and int(m.group(2)) != 0:
+        return f"{m.group(1)}-00"
+    return ""
 
-    Single source of truth for both the xlsx loader and the DB loader
-    (``master_data_sync.load_projects_from_db``) so an in-DB project and an
-    in-xlsx project produce identical match behaviour."""
+
+def make_project(project_id: str, name: str, parent_id: Optional[str] = None) -> Project:
+    """Build a ``Project`` from a raw id + name (deriving door_number / street
+    tokens / parent-child).
+
+    Single source of truth for the xlsx loader and the DB loader so an in-DB and
+    an in-xlsx project match identically. ``parent_id`` controls the parent:
+      * ``None`` → derive from the id convention (``Sxxxx-NN`` → ``Sxxxx-00``);
+      * ``""`` → explicit top-level (no parent);
+      * other → explicit parent id (the in-app 父子项目编辑 override, item 0b)."""
     pid = str(project_id or "").strip()
     nm = str(name or "").strip()
-    parent_id: Optional[str] = None
-    is_parent = True
-    m = ID_CHILD_PATTERN.match(pid)
-    if m and int(m.group(2)) != 0:
-        parent_id = f"{m.group(1)}-00"
-        is_parent = False
+    eff_parent = derive_parent_id(pid) if parent_id is None else str(parent_id or "").strip()
+    eff_parent = eff_parent or None
     return Project(
         project_id=pid,
         name=nm,
         door_number=_leading_number(nm),
         street_tokens=_tokenize_address(nm),
-        is_parent=is_parent,
-        parent_id=parent_id,
+        is_parent=eff_parent is None,
+        parent_id=eff_parent,
     )
 
 

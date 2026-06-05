@@ -1821,7 +1821,7 @@ class MasterDataMirrorDAO:
 
     def list_projects(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
-            "SELECT project_id, project_name, revision, updated_at, is_deleted "
+            "SELECT project_id, project_name, raw_json, revision, updated_at, is_deleted "
             "FROM cloud_project_master WHERE org_id=?"
         )
         if not include_deleted:
@@ -1829,13 +1829,18 @@ class MasterDataMirrorDAO:
         sql += " ORDER BY project_id, project_name"
         return self.db.fetchall(sql, (org_id,))
 
-    def upsert_project(self, org_id: str, project_id: str, project_name: str) -> None:
+    def upsert_project(
+        self, org_id: str, project_id: str, project_name: str, parent_id=None
+    ) -> None:
         now = str(time.time())
         pid = str(project_id or "").strip()
         name = str(project_name or "").strip()
-        raw = json.dumps(
-            {"project_id": pid, "project_name": name}, ensure_ascii=False, sort_keys=True
-        )
+        payload = {"project_id": pid, "project_name": name}
+        # parent_id: None → derive from id convention on read; a string (incl. "")
+        # → explicit 父子项目 override stored here (item 0b 父子项目完整编辑).
+        if parent_id is not None:
+            payload["parent_id"] = str(parent_id).strip()
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         with self.db.transaction() as conn:
             conn.execute(
                 """

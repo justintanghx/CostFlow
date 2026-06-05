@@ -167,6 +167,54 @@ class MasterDataCrudTest(unittest.TestCase):
         self.dao.soft_delete_vendor(LOCAL_ORG_ID, "V-1")
         self.assertEqual(self.dao.vendor_count(LOCAL_ORG_ID), 0)
 
+    def test_import_merge_adds_and_updates_keeps_others(self):
+        from costflow.master_data_sync import import_master_indexes
+        from costflow.project_map import ProjectIndex, VendorIndex
+
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "old name")
+        self.dao.upsert_project(LOCAL_ORG_ID, "KEEP", "in-app only")
+        pidx = ProjectIndex([Project("S1", "new name"), Project("S2", "924 Magnolia Dr")])
+        res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, VendorIndex([]), mode="merge")
+        self.assertEqual(res.projects_upserted, 2)
+        self.assertEqual(res.projects_deleted, 0)
+        by_id = {r["project_id"]: r["project_name"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
+        self.assertEqual(by_id["S1"], "new name")  # updated
+        self.assertEqual(by_id["S2"], "924 Magnolia Dr")  # added
+        self.assertIn("KEEP", by_id)  # merge does NOT remove in-app rows
+
+    def test_explicit_parent_override_persists_and_loads(self):
+        # 显式指定父项目(覆盖按编号自动推导) → 存 raw_json → 加载时生效。
+        self.dao.upsert_project(LOCAL_ORG_ID, "100", "Child House", parent_id="S0069-00")
+        idx = load_projects_from_db(self.db)
+        p = next(x for x in idx.all if x.project_id == "100")
+        self.assertEqual(p.parent_id, "S0069-00")
+        self.assertFalse(p.is_parent)
+        # 覆盖为顶层(空) → is_parent True
+        self.dao.upsert_project(LOCAL_ORG_ID, "100", "Child House", parent_id="")
+        idx = load_projects_from_db(self.db)
+        p = next(x for x in idx.all if x.project_id == "100")
+        self.assertIsNone(p.parent_id)
+        self.assertTrue(p.is_parent)
+
+    def test_no_override_falls_back_to_id_convention(self):
+        # 不传 parent_id → 按编号约定推导 (S1000-01 → 子, 父 S1000-00)。
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1000-01", "Unit B")
+        idx = load_projects_from_db(self.db)
+        p = next(x for x in idx.all if x.project_id == "S1000-01")
+        self.assertEqual(p.parent_id, "S1000-00")
+
+    def test_import_replace_soft_deletes_missing(self):
+        from costflow.master_data_sync import import_master_indexes
+        from costflow.project_map import ProjectIndex, VendorIndex
+
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "a")
+        self.dao.upsert_project(LOCAL_ORG_ID, "GONE", "not in file")
+        pidx = ProjectIndex([Project("S1", "a")])
+        res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, VendorIndex([]), mode="replace")
+        self.assertEqual(res.projects_deleted, 1)
+        ids = {r["project_id"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
+        self.assertEqual(ids, {"S1"})  # GONE soft-deleted
+
 
 if __name__ == "__main__":
     unittest.main()
