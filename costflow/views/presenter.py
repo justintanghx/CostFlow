@@ -1181,6 +1181,13 @@ def _build_cost_summary_view(
     }
     buckets: Dict[str, dict] = {}
     index = getattr(project_resolver, "index", None)
+    # item 1C-2/Step B: project_id → CURRENT master name, so a bucket's label
+    # follows a master rename and rows stay grouped by the frozen id.
+    name_by_id = (
+        {str(p.project_id): str(p.name) for p in getattr(index, "all", []) if getattr(p, "project_id", "")}
+        if index is not None
+        else {}
+    )
     if index is not None:
         for project in index.parent_projects():
             buckets.setdefault(project.project_id, {
@@ -1207,6 +1214,7 @@ def _build_cost_summary_view(
                 # 用户显式排除此 token, 不归入任何 bucket
                 continue
             resolution = project_resolver.resolve_token(source_token) if project_resolver is not None else None
+            rec_state = (sr.recognized_project_state or "").strip()
             if override_target:
                 # 用户强制重路由到指定 bucket; 使用其 project_id 作为 key
                 project_id = override_target
@@ -1217,6 +1225,21 @@ def _build_cost_summary_view(
                     project_name = override_target if not override_target.startswith("raw:") else override_target[4:]
                 match_state = "user_override"
                 match_method = "用户手动映射"
+            elif rec_state and len(source_tokens) == 1 and name_by_id:
+                # Step B: 行已带"冻结识别"且主数据已加载 → 按 recognized_project_id
+                # 聚合(与识别项目名称列同源)；标签用该 id 的当前主数据名(改名跟随)；
+                # 未识别/空 → 单一桶。(无主数据时退回按原始地址分桶。)
+                rid = (sr.recognized_project_id or "").strip()
+                if rid:
+                    project_id = rid
+                    project_name = name_by_id.get(rid) or (sr.recognized_project_name or source_token)
+                    match_state = rec_state
+                    match_method = "识别"
+                else:
+                    project_id = "raw:未识别/空"
+                    project_name = "未识别/空"
+                    match_state = rec_state
+                    match_method = ""
             elif resolution is not None and getattr(resolution, "project_id", ""):
                 project_id = resolution.project_id
                 project_name = resolution.project_name

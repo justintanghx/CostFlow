@@ -86,6 +86,35 @@ class RecognitionColumnsTest(unittest.TestCase):
         self.assertEqual(amb.cell_backgrounds.get("recognized_project_name"), "#FFF59D")
 
 
+class CostSummaryByRecognitionTest(unittest.TestCase):
+    def test_summary_aggregates_by_recognized_id_with_live_name_and_unmatched_bucket(self):
+        eng = SplitEngine(
+            ProjectIndex([Project("S1", "924 Magnolia Dr", door_number="924", is_parent=True)]),
+            CostCodeIndex([]),
+        )
+        r1 = _rec(10, "924 Magnolia Dr", amount="100")
+        r2 = _rec(11, "99999 Nowhere Rd", amount="50")  # unmatched
+        eng.auto_split(r1)
+        eng.auto_split(r2)
+        renamed = ProjectResolver(
+            ProjectIndex([Project("S1", "924 Magnolia RENAMED", door_number="924", is_parent=True)])
+        )
+        rows = build_rows(
+            [r1, r2],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.COST_SUMMARY,
+            project_resolver=renamed,
+        )
+        by_name = {r.cells.get("summary_project_name"): r for r in rows}
+        # bucket label follows the live master rename; amount aggregated under it
+        self.assertIn("924 Magnolia RENAMED", by_name)
+        self.assertIn("100", by_name["924 Magnolia RENAMED"].cells.get("summary_incurred_cost", ""))
+        # unmatched rows roll into a single 未识别/空 bucket
+        self.assertIn("未识别/空", by_name)
+        self.assertIn("50", by_name["未识别/空"].cells.get("summary_incurred_cost", ""))
+
+
 class RecognitionFreezeTest(unittest.TestCase):
     def test_edit_project_name_re_recognizes_only_that_row(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
