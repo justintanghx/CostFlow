@@ -264,17 +264,9 @@ class WorkbookMixin:
             self._costflow_cost_codes = cost_codes
             self._costflow_projects = projects
             self._costflow_vendors = vendors
-            try:
-                from costflow.master_data_sync import sync_master_indexes_to_local
-
-                if self._costflow_db is not None:
-                    sync_master_indexes_to_local(
-                        self._costflow_db,
-                        projects,
-                        vendors,
-                    )
-            except Exception as e:
-                print(f"master data mirror sync warning: {e}")
+            # 主数据镜像已移入 load_workbook_bundle → resolve_master_indexes，且改为
+            # 仅"DB 为空时播种一次"。不再在此每次加载用 xlsx 覆盖 DB，否则会抹掉用户
+            # 在界面里对标准项目/供应商表的编辑 (owner: DB 为准、界面编辑生效)。
             self._v2_summary_project_filter = None
             self._v2_rebuild_summary_project_menu()
             # Build split engine for the new grid (single source of truth for

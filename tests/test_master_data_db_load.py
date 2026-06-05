@@ -15,6 +15,7 @@ from costflow.master_data_sync import (
     LOCAL_ORG_ID,
     load_projects_from_db,
     load_vendors_from_db,
+    resolve_master_indexes,
 )
 from costflow.project_map import Project, Vendor
 
@@ -77,6 +78,21 @@ class MasterDataDbLoadTest(unittest.TestCase):
     def test_empty_db_yields_empty_index(self):
         self.assertEqual(len(load_projects_from_db(self.db).all), 0)
         self.assertEqual(len(load_vendors_from_db(self.db).all), 0)
+
+    def test_resolve_master_indexes_uses_db_when_populated(self):
+        # DB 有数据 → 直接从 DB 读，完全不碰 xlsx（给个不存在的路径也照常返回）。
+        self._seed()
+        projects, vendors = resolve_master_indexes(self.db, "/no/such/file.xlsx", "/no/such/dir")
+        self.assertEqual(len(projects.all), 5)
+        self.assertEqual(len(vendors.all), 2)
+        self.assertEqual(projects.resolve_one("2").matched.project_id, "S1000-00")
+
+    def test_resolve_master_indexes_empty_db_no_xlsx_is_safe(self):
+        # DB 空 + 找不到 xlsx → 返回空索引，不崩溃，也不写 DB。
+        projects, vendors = resolve_master_indexes(self.db, "", "/no/such/dir")
+        self.assertEqual(len(projects.all), 0)
+        self.assertEqual(len(vendors.all), 0)
+        self.assertEqual(MasterDataMirrorDAO(self.db).project_count(LOCAL_ORG_ID), 0)
 
     def test_soft_deleted_rows_are_skipped(self):
         self._seed()

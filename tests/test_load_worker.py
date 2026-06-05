@@ -23,12 +23,11 @@ class LoadWorkerTest(unittest.TestCase):
             patch(
                 "costflow.workers.load_worker.load_cost_codes", return_value=cost_codes
             ) as load_cost_codes,
+            # 主数据现在统一走 resolve_master_indexes (DB 为准, 空时播种 xlsx)。
             patch(
-                "costflow.workers.load_worker.load_projects", return_value=projects
-            ) as load_projects,
-            patch(
-                "costflow.workers.load_worker.load_vendors", return_value=vendors
-            ) as load_vendors,
+                "costflow.workers.load_worker.resolve_master_indexes",
+                return_value=(projects, vendors),
+            ) as resolve_master_indexes,
         ):
             load_total_sheet.return_value = LoadResult(records, ["warning"], "raw.xlsx")
             db = Mock()
@@ -38,8 +37,7 @@ class LoadWorkerTest(unittest.TestCase):
         load_total_sheet.assert_called_once_with("workbook.xlsx", db=db)
         inputs_dir.assert_called_once_with("script-dir")
         load_cost_codes.assert_called_once_with("script-dir/inputs")
-        load_projects.assert_called_once_with("workbook.xlsx", "script-dir/inputs")
-        load_vendors.assert_called_once_with("workbook.xlsx", "script-dir/inputs")
+        resolve_master_indexes.assert_called_once_with(db, "workbook.xlsx", "script-dir/inputs")
         self.assertEqual(bundle.path, "workbook.xlsx")
         self.assertIs(bundle.records, records)
         self.assertIs(bundle.cost_codes, cost_codes)

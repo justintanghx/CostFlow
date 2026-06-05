@@ -18,6 +18,8 @@ from .project_map import (
     VendorIndex,
     VendorResolution,
     VendorResolver,
+    load_projects,
+    load_vendors,
     make_project,
     make_vendor,
 )
@@ -49,6 +51,33 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
             continue
         projects.append(make_project(pid, name))
     return ProjectIndex(projects)
+
+
+def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
+    """Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**.
+
+    Step 0a-wire: recognition reads the local master tables when they hold data.
+    Only when the DB master is EMPTY do we seed it once from the xlsx (the
+    release exe ships a populated DB, so this is a dev/first-run convenience).
+    Crucially we do NOT re-mirror xlsx→DB on every load — that would DELETE+
+    reinsert and wipe any in-app edits to the master data (owner's "DB 为准、
+    界面编辑生效" rule)."""
+    if db is not None:
+        try:
+            dao = MasterDataMirrorDAO(db)
+            if dao.project_count(org_id) > 0 or dao.vendor_count(org_id) > 0:
+                return load_projects_from_db(db, org_id), load_vendors_from_db(db, org_id)
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"resolve_master_indexes db read warning: {e}")
+
+    projects = load_projects(lookup_path, idir)
+    vendors = load_vendors(lookup_path, idir)
+    if db is not None and (projects.all or vendors.all):
+        try:
+            sync_master_indexes_to_local(db, projects, vendors, org_id=org_id)
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"resolve_master_indexes seed warning: {e}")
+    return projects, vendors
 
 
 def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorIndex:

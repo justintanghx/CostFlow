@@ -9,8 +9,8 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from ..cost_code import load_cost_codes
 from ..db import FlowTransactionDAO
 from ..loader import load_flow_transactions, load_total_sheet
+from ..master_data_sync import resolve_master_indexes
 from ..paths import inputs_dir
-from ..project_map import load_projects, load_vendors
 
 
 @dataclass
@@ -38,9 +38,9 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
         result = load_total_sheet(path, db=db)
         lookup_path = path
     idir = inputs_dir(script_dir)
-    projects = load_projects(lookup_path, idir)
+    # 主数据以 DB 为准（为空时一次性从 xlsx 播种）；不再每次加载用 xlsx 覆盖 DB。
+    projects, vendors = resolve_master_indexes(db, lookup_path, idir)
     cost_codes = load_cost_codes(idir)
-    vendors = load_vendors(lookup_path, idir)
     split_engine = None
     try:
         from costflow.split_engine import SplitEngine
