@@ -59,6 +59,15 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 _SPLIT_ALGORITHM_VERSION = "split-rules-v4"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
+# 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
+# 编辑/插入/删除过，应作为整体保留：否则重导/版本升级时会删掉它们的同级自动兄弟
+# 行，而该记录因还剩用户行不算"missing"→不再重算→兄弟行永久丢失(拆分塌成只剩
+# 编辑过的那一行)。无任何用户行时子查询为空，等价于原来的全删，行为不变。
+_DELETE_AUTO_ROWS_SQL = (
+    "DELETE FROM split_rows WHERE is_user_modified=0 "
+    "AND record_id NOT IN (SELECT record_id FROM split_rows WHERE is_user_modified=1)"
+)
+
 
 def _revision_cache_for_db(db: Database) -> Dict[str, str]:
     cache = getattr(db, "_split_revision_cache", None)
@@ -382,7 +391,7 @@ class SplitCacheService:
         key_map = flow_record_key_map(self.db)
         with self.db.transaction() as conn:
             if clear_first:
-                conn.execute("DELETE FROM split_rows WHERE is_user_modified=0")
+                conn.execute(_DELETE_AUTO_ROWS_SQL)
             for record_id, rows in engine.rows_by_record.items():
                 record_count += 1
                 record_key = key_map.get(int(record_id), "")
@@ -448,7 +457,7 @@ class SplitCacheService:
         if not _table_exists(self.db, "split_rows"):
             return 0
         with self.db.transaction() as conn:
-            cur = conn.execute("DELETE FROM split_rows WHERE is_user_modified=0")
+            cur = conn.execute(_DELETE_AUTO_ROWS_SQL)
             return cur.rowcount or 0
 
     def _insert_split_row(self, conn, r: SplitRow, record_key: str = "") -> None:

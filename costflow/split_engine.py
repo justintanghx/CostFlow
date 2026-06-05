@@ -444,6 +444,11 @@ class SplitEngine:
         self.all_rows.pop(row_id, None)
         for d in descendants:
             self.all_rows.pop(d, None)
+        # 删除后把该记录的存活行标记为用户行，使整条记录"被用户编辑过"，从而在
+        # 重导/版本升级重建时受保护(见 split_cache._DELETE_AUTO_ROWS_SQL)——否则
+        # 纯删除的记录全是自动行，会被当作 missing 重算，删掉的行又被生成回来。
+        for r in survivors:
+            r.is_user_modified = True
         if row.level == 2:
             remaining = [r for r in survivors if r.level == 2]
             if 0 < len(remaining) < 2:

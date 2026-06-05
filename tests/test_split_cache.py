@@ -267,6 +267,84 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.assertEqual(seq_map.get(0), 42)
         self.assertNotIn(5, seq_map.values())
 
+    # ---- 安全阀地基: 用户编辑/删除跨"重导/版本升级重建"必须存活 ----
+    def _user_edit_flow_record(self):
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "speed_lark:request:UM1",
+                    "source_key": "speed_lark",
+                    "request_no": "UM1",
+                    "sw_project_addr": "P1 | P2 | P3",
+                    "sw_cost_code": "01-00-0000",
+                    "amount": "300",
+                    "flow_split_amount": "100|100|100",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        rid = record_id_for_key("speed_lark:request:UM1")
+        eff = {
+            "sw_project_addr": "P1 | P2 | P3",
+            "sw_cost_code": "01-00-0000",
+            "amount": "300",
+            "flow_split_amount": "100|100|100",
+            "record_key": "speed_lark:request:UM1",
+            "request_no": "UM1",
+        }
+        rec = Record(
+            record_id=rid,
+            excel_row=2,
+            raw=dict(eff),
+            effective=dict(eff),
+            record_key="speed_lark:request:UM1",
+        )
+        return rec, rid
+
+    def _simulate_reimport_rebuild(self, records):
+        """重导/版本升级 = 缓存 stale → clear_auto_rows + hydrate + 只重算 missing + store_all。"""
+        self.service.clear_auto_rows()
+        engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        self.service.try_hydrate(engine, records)
+        present = set(engine.rows_by_record.keys())
+        for r in records:
+            if r.record_id not in present:
+                engine.auto_split(r)
+        self.service.store_all(self.excel_path, "fp-rebuild", engine)
+
+    def _l2_rows(self, rid):
+        rows = self.db.fetchall(
+            "SELECT project_name, split_amount FROM split_rows "
+            "WHERE record_id=? AND level=2 ORDER BY sort_order",
+            (rid,),
+        )
+        return [(r["project_name"], r["split_amount"]) for r in rows]
+
+    def test_user_edit_survives_reimport_with_auto_siblings(self):
+        rec, rid = self._user_edit_flow_record()
+        engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        engine.auto_split(rec)
+        self.service.store_all(self.excel_path, "fp1", engine)
+        # 真实应用行为：只编辑 P2 金额（合法 50，合计 250<300），引擎只标记 P2 这一行。
+        engine.on_cell_changed(f"{rid}-L2-1", "split_amount", "100", "50")
+        self.service.update_for_records(self.excel_path, engine, [rid])
+        self._simulate_reimport_rebuild([rec])
+        # 兄弟 P1/P3 必须保留，且 P2 的编辑值保留（不塌成只剩 P2）。
+        self.assertEqual(self._l2_rows(rid), [("P1", 100.0), ("P2", 50.0), ("P3", 100.0)])
+
+    def test_user_delete_sticks_across_reimport(self):
+        rec, rid = self._user_edit_flow_record()
+        engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        engine.auto_split(rec)
+        self.service.store_all(self.excel_path, "fp1", engine)
+        engine.delete_row(f"{rid}-L2-2")  # 删除 P3
+        self.service.update_for_records(self.excel_path, engine, [rid])
+        self._simulate_reimport_rebuild([rec])
+        # P3 不复活。
+        self.assertEqual([n for n, _ in self._l2_rows(rid)], ["P1", "P2"])
+
 
 if __name__ == "__main__":
     unittest.main()
