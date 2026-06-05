@@ -2107,39 +2107,39 @@ _Persistent split-row cache (Phase 1.5).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_revision_cache_for_db `(private)`` | 81 |  |
-| function | `is_sqlite_source` | 89 |  |
-| function | `compute_fingerprint` | 93 | Cheap content fingerprint: mtime + size + sha1(first 1 MB). |
-| function | `_table_exists `(private)`` | 112 |  |
-| function | `_aggregate_fingerprint_hash `(private)`` | 120 |  |
-| function | `clear_revision_cache` | 136 | Drop cached source revisions (call after ingest or split invalidation). |
-| function | `_flow_row_is_visible `(private)`` | 145 |  |
-| function | `build_legacy_seq_to_source_row` | 157 | Map old 0-based load-order indices to ``source_row`` (matches loader.py). |
-| function | `flow_record_key_to_id` | 181 | Map business ``record_key`` → current ``record_id`` (hash of record_key). |
-| function | `_master_data_revision `(private)`` | 196 |  |
-| function | `compute_source_revision` | 209 | Content revision for virtual SQLite sources (not file-backed). |
-| function | `compute_cache_fingerprint` | 232 | Unified fingerprint for Excel files or SQLite flow_transactions. |
-| function | `flow_record_key_map` | 246 | Map stable ``record_id`` (hash of record_key) → business ``record_key``. |
-| function | `invalidate_source_split_cache` | 261 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
-| function | `invalidate_split_rows_for_record_keys` | 267 | Remove auto-generated split rows for changed source keys. |
-| class | `CacheStatus` | 293 |  |
-| class | `SplitCacheService` | 300 | Read/write the persistent split-row cache. |
-| method | `SplitCacheService.__init__ `(private)`` | 303 |  |
-| method | `SplitCacheService.status` | 309 |  |
-| method | `SplitCacheService.is_fresh` | 326 |  |
-| method | `SplitCacheService.persisted_row_count` | 329 |  |
-| method | `SplitCacheService.try_hydrate` | 333 | Load persisted rows into ``engine``; returns row count hydrated. |
-| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 342 | Align persisted ``record_id`` values with current in-memory ids. |
-| method | `SplitCacheService.load_all` | 386 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
-| method | `SplitCacheService.store_all` | 391 | Persist every SplitRow currently held by ``engine``. |
-| method | `SplitCacheService.finalize_incremental` | 421 | Refresh meta after incremental precompute without wiping existing rows. |
-| method | `SplitCacheService.update_for_records` | 434 | Re-persist only the supplied records (used after edits / refresh). |
-| method | `SplitCacheService.invalidate` | 459 | Force the next start to recompute splits (e.g. after a 自动更新). |
-| method | `SplitCacheService.clear_auto_rows` | 464 | Delete every non-user-modified split row. |
-| method | `SplitCacheService._insert_split_row `(private)`` | 479 |  |
-| method | `SplitCacheService._json_flags `(private)`` | 511 |  |
-| function | `split_row_to_persist_dict` | 517 |  |
-| function | `persist_engine_splits` | 535 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
+| function | `_revision_cache_for_db `(private)`` | 83 |  |
+| function | `is_sqlite_source` | 91 |  |
+| function | `compute_fingerprint` | 95 | Cheap content fingerprint: mtime + size + sha1(first 1 MB). |
+| function | `_table_exists `(private)`` | 114 |  |
+| function | `_aggregate_fingerprint_hash `(private)`` | 122 |  |
+| function | `clear_revision_cache` | 138 | Drop cached source revisions (call after ingest or split invalidation). |
+| function | `_flow_row_is_visible `(private)`` | 147 |  |
+| function | `build_legacy_seq_to_source_row` | 159 | Map old 0-based load-order indices to ``source_row`` (matches loader.py). |
+| function | `flow_record_key_to_id` | 183 | Map business ``record_key`` → current ``record_id`` (hash of record_key). |
+| function | `_master_data_revision `(private)`` | 198 |  |
+| function | `compute_source_revision` | 211 | Content revision for virtual SQLite sources (not file-backed). |
+| function | `compute_cache_fingerprint` | 234 | Unified fingerprint for Excel files or SQLite flow_transactions. |
+| function | `flow_record_key_map` | 248 | Map stable ``record_id`` (hash of record_key) → business ``record_key``. |
+| function | `invalidate_source_split_cache` | 263 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
+| function | `invalidate_split_rows_for_record_keys` | 269 | Remove auto-generated split rows for changed source keys. |
+| class | `CacheStatus` | 295 |  |
+| class | `SplitCacheService` | 302 | Read/write the persistent split-row cache. |
+| method | `SplitCacheService.__init__ `(private)`` | 305 |  |
+| method | `SplitCacheService.status` | 311 |  |
+| method | `SplitCacheService.is_fresh` | 328 |  |
+| method | `SplitCacheService.persisted_row_count` | 331 |  |
+| method | `SplitCacheService.try_hydrate` | 335 | Load persisted rows into ``engine``; returns row count hydrated. |
+| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 344 | Align persisted ``record_id`` values with current in-memory ids. |
+| method | `SplitCacheService.load_all` | 388 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
+| method | `SplitCacheService.store_all` | 393 | Persist every SplitRow currently held by ``engine``. |
+| method | `SplitCacheService.finalize_incremental` | 423 | Refresh meta after incremental precompute without wiping existing rows. |
+| method | `SplitCacheService.update_for_records` | 436 | Re-persist only the supplied records (used after edits / refresh). |
+| method | `SplitCacheService.invalidate` | 461 | Force the next start to recompute splits (e.g. after a 自动更新). |
+| method | `SplitCacheService.clear_auto_rows` | 466 | Delete every non-user-modified split row. |
+| method | `SplitCacheService._insert_split_row `(private)`` | 481 |  |
+| method | `SplitCacheService._json_flags `(private)`` | 513 |  |
+| function | `split_row_to_persist_dict` | 519 |  |
+| function | `persist_engine_splits` | 537 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
 
 ### `costflow/services/translate.py`
 

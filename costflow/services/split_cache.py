@@ -65,7 +65,9 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v8: 1C-2 每行项目识别——auto_split 对二级行/无需拆分行写入 recognized_project_id/
 # state/name；并去掉 master_rev 触发重拆(主数据变化不再重拆，识别冻结)。+1 让现有
 # 库重算一次把识别填上。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v8"
+# v9: 识别规则修正(#3)——有子项目的项目按家族折叠识别到父项目(不再误标多义)。识别
+# 已冻结，故 +1 让现有库重算一次把按新规则的识别重新写上。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v9"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
