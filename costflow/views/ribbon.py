@@ -139,12 +139,19 @@ class ExcelRibbon(QWidget):
         self._animate_body(self.body.maximumHeight(), self._expanded_height)
 
     def eventFilter(self, watched, event):  # type: ignore[override]
-        if event.type() == QEvent.Type.MouseButtonPress and not self._collapsed:
-            pos = event.globalPosition().toPoint()
-            local = self.mapFromGlobal(pos)
-            if not self.rect().contains(local):
-                self.collapse()
-        return super().eventFilter(watched, event)
+        # 本控件作为 app 级事件过滤器(见 __init__ 的 installEventFilter)。若控件的
+        # C++ 对象已被销毁(测试间拆窗、或父窗关闭后过滤器尚未移除)，访问 self 的任何
+        # Qt 成员会抛 RuntimeError("wrapped C/C++ object ... has been deleted")，导致
+        # 后续事件循环崩溃。捕获它并停止过滤(返回 False=不拦截，等价默认行为)。
+        try:
+            if event.type() == QEvent.Type.MouseButtonPress and not self._collapsed:
+                pos = event.globalPosition().toPoint()
+                local = self.mapFromGlobal(pos)
+                if not self.rect().contains(local):
+                    self.collapse()
+        except RuntimeError:
+            return False
+        return False
 
     def _on_tab_changed(self, index: int) -> None:
         if index < 0:

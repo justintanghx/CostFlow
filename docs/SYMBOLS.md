@@ -2672,10 +2672,10 @@ _Excel 365 style ribbon container used by the main workbench.._
 | method | `ExcelRibbon.collapse` | 128 |  |
 | method | `ExcelRibbon.expand` | 134 |  |
 | method | `ExcelRibbon.eventFilter` | 141 |  |
-| method | `ExcelRibbon._on_tab_changed `(private)`` | 149 |  |
-| method | `ExcelRibbon._on_tab_clicked `(private)`` | 155 |  |
-| method | `ExcelRibbon._recompute_body_height `(private)`` | 161 |  |
-| method | `ExcelRibbon._animate_body `(private)`` | 165 |  |
+| method | `ExcelRibbon._on_tab_changed `(private)`` | 156 |  |
+| method | `ExcelRibbon._on_tab_clicked `(private)`` | 162 |  |
+| method | `ExcelRibbon._recompute_body_height `(private)`` | 168 |  |
+| method | `ExcelRibbon._animate_body `(private)`` | 172 |  |
 
 ### `costflow/views/scoped_workbench_dialog.py`
 
