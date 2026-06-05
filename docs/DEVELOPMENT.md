@@ -338,15 +338,45 @@ flowchart LR
    `project_mapping` / `vendor_mapping` overrides can replace these automatic
    cache values.
 6. **Split & classify**: `split_engine.SplitEngine` + `amount_classifier`
-   decompose amounts into typed components; results are cached in SQLite so
-   restarts hydrate without recomputing (see `split_cache.compute_cache_fingerprint`
-   for `SQLite:flow_transactions`). Stable `record_id` for SQLite loads uses
-   `flow_transactions.source_row`; `split_rows.record_key` (schema v15+) supports
-   targeted invalidation after source ingest. Schema v16 remaps legacy sequential
-   `split_rows.record_id` values to `source_row`, and `SplitCacheService.try_hydrate`
-   re-aligns rows in memory via `record_key` so existing caches survive loader
-   id changes. Incremental precompute uses `update_for_records` (not full
-   `store_all`); hydrate runs on the load worker thread before the UI paints.
+   decompose each flow row into 一级/二级/三级 split rows; results cache in SQLite
+   so restarts hydrate without recomputing (see `split_cache.compute_cache_fingerprint`
+   for `SQLite:flow_transactions`; bump `_SPLIT_ALGORITHM_VERSION` whenever
+   `auto_split` output can change so caches rebuild — currently `split-rules-v6`).
+   - **Stable `record_id`**: a globally-unique 63-bit hash of the business
+     `record_key` via `schema.record_id_for_key` — **not** `source_row`, which
+     drifted on re-import and collided across sources (payment_lark and speed_lark
+     share `source_row` ranges, so a payment row and a speed row could map to the
+     same id). Every flow→record_id derivation routes through that one helper.
+     `split_rows.record_key` (schema v15+) anchors targeted invalidation and
+     `SplitCacheService.try_hydrate` re-alignment; **schema v16 now only backfills
+     `split_rows.record_key`** — its earlier `record_id`→`source_row` remap was
+     removed because `_ensure_current_schema` re-runs it on every open and it
+     clobbered the freshly-rebuilt hash ids.
+   - **二级行项目名 (1C)**: come from `sw_project_addr` (L1 — the frozen
+     transformer's authoritative clean project list), never re-parsed from
+     `desc_details`. `split_engine.project_name_from_detail` strips a
+     "N days/hours…at" labour prefix from each `desc_details` segment and maps the
+     remainder back to its matching L1 token (so a 二级行 shows "1585", not the raw
+     "6 days at 1585", which also broke the 项目筛选 exact-match and could hide a
+     whole flow from the main grid).
+   - **二级行金额**: `amount_classifier.classify_and_split` distributes the flow
+     amount by per-project 工天 (workdays; **8h = 1 workday**; days + hours/8
+     combined, incl. 个工作日/工作日/half day/半天). The per-project breakdown is read
+     from `desc_details` or, when insufficient, falls back to `desc_reason`
+     (breakdowns often live in the reason newlines); delimiters `|`/newline/`/`.
+     A rate from the reason (`*N` / `每天N`) yields exact "计算拆分"; otherwise the
+     total is split proportionally ("比例拆分"). When the source gives no
+     per-project quantity (~45% of multi-project rows: 材料采购/加油/客服补录 etc.)
+     it splits evenly, marks `amount_assumed_average`, and the presenter reds the
+     split_amount cell for confirmation. 拆分金额依据 surfaces 3 classes:
+     **分析计算拆分** (any code-derived split) / **平均拆分** / **人工拆分** (user edit).
+   - **User edits are protected per-record**: once any split row of a record is
+     `is_user_modified` (edit/insert/delete — `delete_row` marks the survivors),
+     `clear_auto_rows`/`store_all` skip that whole record (`_DELETE_AUTO_ROWS_SQL`)
+     and it is not re-split, so manual corrections survive re-import / version-bump
+     rebuilds (user-priority, matching `cell_state`).
+   Incremental precompute uses `update_for_records` (not full `store_all`);
+   hydrate runs on the load worker thread before the UI paints.
 7. **Roll up**: `cost_rollup`/`cost_logic` aggregate by cost code, supplier,
    contract, fee category and metrics.
 8. **Present**: `views.presenter.build_*` turns aggregates into row/matrix
@@ -380,9 +410,10 @@ current local data foundation for the UI redesign. Version 12 introduced
 `cloud_*` mirror tables for the Supabase business tables defined in
 `docs/ui_redesign/SUPABASE_SCHEMA.md`, plus `sync_queue`, `audit_log` and
 `conflict_log`. Later migrations added recognition cache columns, split-row
-`record_key` (v15+), legacy split `record_id` remap to `source_row` (v16), and
-idempotent repair indexes (v14–v15 release hardening). See [§7.5](#75-domain-model-reference)
-for table groups.
+`record_key` (v15+), a `split_rows.record_key` backfill (v16 — its earlier
+`record_id`→`source_row` remap was removed once `record_id` became a
+`record_key` hash), and idempotent repair indexes (v14–v15 release hardening).
+See [§7.5](#75-domain-model-reference) for table groups.
 
 `field_catalog.FIELD_CATALOG` is the shared field dictionary for the redesign.
 It registers the frozen `flow`, `source`, `recognized`, `project`, `vendor`,
@@ -893,6 +924,16 @@ modules refer to a **pre-redesign v2 plan**, not this phase list.
 | 15 | Release hardening | `db.py` idempotent schema repair | `test_redesign_phase_14_15.py` |
 
 Live UI completion status: toolbar **计划验收** → `PlanAcceptanceService` (see §5).
+
+**Item 1C — 拆分逻辑重做 (ongoing, outside the numbered phases above):** the
+financial-core split rewrite — globally-unique `record_id` hash, L1-authoritative
+二级行 project names, per-project 工天-based amounts (8h/workday, average+red-flag
+fallback), 3-class 拆分依据, and whole-record protection of manual edits — lives in
+`split_engine.py`, `amount_classifier.py`, `services/split_cache.py` and
+`views/presenter.py`. See §4 step 6 for the current logic. Tests:
+`test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`,
+`test_db.py`. **Pending:** 1C-2 per-split-row recognition (识别项目名称/识别收款单位
+columns + ambiguous highlight + admin-only edit).
 
 ## 8. Project structure (auto-generated)
 
