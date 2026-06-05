@@ -733,6 +733,36 @@ def _project_workbook_path(excel_path: str, script_dir: Optional[str] = None) ->
     return excel_path
 
 
+def make_project(project_id: str, name: str) -> Project:
+    """Build a ``Project`` from a raw id + name, deriving door_number / street
+    tokens / parent-child (id ``Sxxxx-NN``, NN≠00 → child of ``Sxxxx-00``).
+
+    Single source of truth for both the xlsx loader and the DB loader
+    (``master_data_sync.load_projects_from_db``) so an in-DB project and an
+    in-xlsx project produce identical match behaviour."""
+    pid = str(project_id or "").strip()
+    nm = str(name or "").strip()
+    parent_id: Optional[str] = None
+    is_parent = True
+    m = ID_CHILD_PATTERN.match(pid)
+    if m and int(m.group(2)) != 0:
+        parent_id = f"{m.group(1)}-00"
+        is_parent = False
+    return Project(
+        project_id=pid,
+        name=nm,
+        door_number=_leading_number(nm),
+        street_tokens=_tokenize_address(nm),
+        is_parent=is_parent,
+        parent_id=parent_id,
+    )
+
+
+def make_vendor(vendor_id: str, name: str) -> Vendor:
+    """Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders)."""
+    return Vendor(vendor_id=str(vendor_id or "").strip(), name=str(name or "").strip())
+
+
 def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
     """Read the Project sheet from Master Data, falling back to workbook sheet."""
     source_path = _project_workbook_path(excel_path, script_dir)
@@ -758,22 +788,7 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
         name = str(row.get(col_name, "") or "").strip()
         if not pid and not name:
             continue
-        parent_id: Optional[str] = None
-        is_parent = True
-        m = ID_CHILD_PATTERN.match(pid)
-        if m:
-            seq = int(m.group(2))
-            if seq != 0:
-                parent_id = f"{m.group(1)}-00"
-                is_parent = False
-        projects.append(Project(
-            project_id=pid,
-            name=name,
-            door_number=_leading_number(name),
-            street_tokens=_tokenize_address(name),
-            is_parent=is_parent,
-            parent_id=parent_id,
-        ))
+        projects.append(make_project(pid, name))
 
     return ProjectIndex(projects)
 

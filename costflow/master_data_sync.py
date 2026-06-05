@@ -18,11 +18,61 @@ from .project_map import (
     VendorIndex,
     VendorResolution,
     VendorResolver,
+    make_project,
+    make_vendor,
 )
 from .schema import Record
 
 
 LOCAL_ORG_ID = "local"
+
+
+def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIndex:
+    """Build a ``ProjectIndex`` from the local ``cloud_project_master`` table.
+
+    Step 0 (主数据内嵌): the DB is the source of truth for recognition — the
+    standard Project list ships in the exe and is edited in-app, not read from
+    xlsx. Rows are reconstructed via :func:`project_map.make_project` so they
+    match exactly what the xlsx loader produced. Soft-deleted rows are skipped.
+    """
+    rows = db.fetchall(
+        "SELECT project_id, project_name FROM cloud_project_master "
+        "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
+        "ORDER BY project_id, project_name",
+        (org_id,),
+    )
+    projects = []
+    for row in rows:
+        pid = str(row["project_id"] or "").strip()
+        name = str(row["project_name"] or "").strip()
+        if not pid and not name:
+            continue
+        projects.append(make_project(pid, name))
+    return ProjectIndex(projects)
+
+
+def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorIndex:
+    """Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table
+    (DB is the source of truth; see :func:`load_projects_from_db`)."""
+    rows = db.fetchall(
+        "SELECT vendor_id, vendor_name FROM cloud_vendor_master "
+        "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
+        "ORDER BY vendor_id, vendor_name",
+        (org_id,),
+    )
+    vendors = []
+    seen = set()
+    for row in rows:
+        vid = str(row["vendor_id"] or "").strip()
+        name = str(row["vendor_name"] or "").strip()
+        if not vid and not name:
+            continue
+        key = (vid.casefold(), name.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        vendors.append(make_vendor(vid, name))
+    return VendorIndex(vendors)
 
 
 @dataclass(frozen=True)
