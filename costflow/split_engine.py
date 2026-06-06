@@ -591,6 +591,96 @@ class SplitEngine:
         self.rebuild_record_structure(rid, branches)
         return RestructureResult(record_id=rid, changed=True)
 
+    @staticmethod
+    def _normalize_codes(codes) -> List[str]:
+        """规范化用户选择的成本码: 按 | 切、去空白、去重保序。"""
+        if isinstance(codes, str):
+            codes = [codes]
+        out: List[str] = []
+        for c in codes or ():
+            for tok in str(c).split("|"):
+                t = tok.strip()
+                if t and t not in out:
+                    out.append(t)
+        return out
+
+    def apply_cost_codes(self, row_id: str, codes, record=None) -> RestructureResult:
+        """方案甲: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。
+          - 拆分科目行(L3): 单选改本行成本码(走 on_cell_changed, 已向上传播)。
+          - 拆分项目行(L2): 单/多选 → (重)设本项目的拆分科目行集; 把本项目金额按新科目集
+            平均分 + 标红; 其它项目分支不变。空选 → 本项目变叶子(空码)。
+          - 无需拆分行(L0): 单选 → 原地改码; 多选 → 展开为 流程行→1拆分项目行→N拆分科目行
+            (流程金额平均分 + 标红)。
+        """
+        row = self.all_rows.get(row_id)
+        if row is None:
+            return RestructureResult(record_id=-1)
+        rid = row.record_id
+        code_list = self._normalize_codes(codes)
+        if row.level == 3:
+            if code_list:
+                self.on_cell_changed(row_id, "cost_code", row.cost_code, code_list[0])
+            return RestructureResult(record_id=rid, changed=bool(code_list))
+        if row.level == 0:
+            if len(code_list) <= 1:
+                self.on_cell_changed(
+                    row_id, "cost_code", row.cost_code, code_list[0] if code_list else ""
+                )
+                return RestructureResult(record_id=rid, changed=True)
+            total = (
+                ac._to_float(record.get("amount"))
+                if record is not None
+                else float(row.split_amount or 0.0)
+            )
+            pick = row.recognized_project_id or row.project_name
+            amts = self._equal_split(total, len(code_list))
+            branches = [
+                {
+                    "name": row.project_name,
+                    "pick": pick,
+                    "codes": [
+                        (code_list[j], amts[j], ac.BASIS_AVERAGE, ["amount_assumed_average"])
+                        for j in range(len(code_list))
+                    ],
+                }
+            ]
+            self.rebuild_record_structure(rid, branches)
+            return RestructureResult(record_id=rid, changed=True)
+        if row.level == 2:
+            l2s = [r for r in self.rows_by_record.get(rid, []) if r.level == 2]
+            branches = []
+            for l2 in l2s:
+                pick = l2.recognized_project_id or l2.project_name
+                if l2.row_id == row_id:
+                    if not code_list:
+                        branches.append(
+                            {
+                                "name": l2.project_name,
+                                "pick": pick,
+                                "codes": [],
+                                "amount": float(l2.split_amount or 0.0),
+                            }
+                        )
+                    else:
+                        cas = self._equal_split(float(l2.split_amount or 0.0), len(code_list))
+                        branches.append(
+                            {
+                                "name": l2.project_name,
+                                "pick": pick,
+                                "codes": [
+                                    (code_list[j], cas[j], ac.BASIS_AVERAGE, ["amount_assumed_average"])
+                                    for j in range(len(code_list))
+                                ],
+                            }
+                        )
+                else:
+                    branches.append(
+                        {"name": l2.project_name, "pick": pick, "codes": self._branch_codes(l2)}
+                    )
+            self.rebuild_record_structure(rid, branches)
+            return RestructureResult(record_id=rid, changed=True)
+        return RestructureResult(record_id=rid, changed=False)
+
     def reset_record_to_auto(self, record) -> List[SplitRow]:
         """返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。
         auto_split 内部 _install 会覆盖该 record 的现有行(含用户行)。"""
