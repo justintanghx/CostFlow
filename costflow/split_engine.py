@@ -919,10 +919,12 @@ class SplitEngine:
                 else row_projects
             )
 
-            if len(code_raw) <= 1:
-                # Case A: 多项目共享单一成本码 → 每项目1条拆分项目行, 各挂1条拆分科目行(共享码)。
+            if len(codes) <= 1:
+                # Case A: 多项目共享"单一(去重后)成本码" → 每项目1条拆分项目行, 各挂1条拆分
+                # 科目行(共享码)。注意: 看的是"去重后的科目数"(codes), 不是原始条目数(code_raw)
+                # ——源里把同一个码按金额段重复列(如 "08-10|08-10")仍是单科目, 不是 mismatch。
                 l1.split_dim = "project"
-                shared_code = code_raw[0] if code_raw else (codes[0] if codes else "")
+                shared_code = codes[0] if codes else ""
                 amts = _amounts_for(display_projects)
                 for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]

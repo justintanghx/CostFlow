@@ -73,7 +73,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # 不丢; 旧扁平形态的用户行(项目行带成本码、无科目行)在新模型里等价于"mismatch 叶子"(无
 # 子行的拆分项目行), 取数/合计/筛选/成本汇总均按无子行叶子正确处理 → 无需破坏性迁移、无
 # 数据丢失; 用户如想要嵌套形态可对该流程「返回初始」重拆。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v10"
+# v11: 修正 Case A 判定——多项目共享"单一(去重后)成本码"按去重科目数(codes)判断, 不再按
+# 原始条目数(code_raw); 源里同码按金额段重复列(如 "08-10|08-10")的多项目流程现正确拆成
+# 项目行+科目行(原误判为 mismatch 只拆到项目行)。+1 让现有库重拆。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v11"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户

@@ -141,6 +141,24 @@ class SplitEngineTest(unittest.TestCase):
         self.assertEqual([r.split_amount for r in l2s], [100.0, 200.0])  # 项目行=ΣL3
         self.assertEqual(rows[0].split_amount, 300.0)  # 流程行=ΣL2
 
+    def test_multi_project_repeated_single_code_is_case_a_nested(self):
+        # 真实 bug(流程 202602270128): 3 项目共用 1 个成本码, 但源里把同码按金额段重复列了
+        # 2 次(flow_split 只 2 段)。应按"去重后单科目"走 Case A → 3 项目行各挂 1 条该码科目行,
+        # 而非误判 mismatch 只拆到项目行(原 bug: 无科目行)。
+        record = make_record(
+            sw_project_addr="940 Altschul | 2 | 4",
+            sw_cost_code="08-10-0020|08-10-0020",
+            flow_split_amount="140.00|107.52",
+            amount="270.73",
+        )
+        rows = make_engine(["08-10-0020"]).auto_split(record)
+        self.assertEqual(rows[0].split_dim, "project")  # Case A(共享单码), 非 mismatch
+        self.assertEqual([r.level for r in rows], [1, 2, 3, 2, 3, 2, 3])
+        leaves = _leaves(rows)
+        self.assertEqual(len(leaves), 3)  # 3 条拆分科目行(修复前为 0)
+        self.assertTrue(all(r.cost_code == "08-10-0020" for r in leaves))
+        self.assertEqual(rows[0].split_amount, round(sum(r.split_amount for r in leaves), 2))
+
     def test_auto_split_warns_when_cost_code_counts_do_not_match_projects(self):
         record = make_record(
             sw_project_addr="Project A | Project B",
