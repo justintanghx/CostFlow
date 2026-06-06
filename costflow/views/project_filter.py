@@ -645,34 +645,88 @@ class ProjectFilterWidget(QWidget):
         self._refresh_chips()
         self._refresh_list()
 
+    def _chip_names(self) -> List[str]:
+        """⑦ 「已添加」要显示的项目名 = 当前(pending 优先, 否则已确认)分组成员 +
+        外部固化的 confirmed_selected_names 之并集, 去重后一名一 chip(不再合并成 "N项")。"""
+        groups = self._pending_groups if self._pending_groups else (
+            self._confirmed_groups if self._confirmed else []
+        )
+        seen: set = set()
+        out: List[str] = []
+        for g in groups:
+            for m in g.members:
+                k = str(m).casefold()
+                if k not in seen:
+                    seen.add(k)
+                    out.append(m)
+        if not self._pending_groups:
+            for n in self._confirmed_selected_names:
+                k = str(n).casefold()
+                if k not in seen:
+                    seen.add(k)
+                    out.append(n)
+        return sorted(out, key=str.casefold)
+
     def _refresh_chips(self) -> None:
         while self.chip_layout.count():
             item = self.chip_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        # 渲染未确认 (pending) 的 groups + 已确认 groups
-        groups_to_show: List[FilterGroup] = []
-        groups_to_show.extend(self._pending_groups)
-        if self._confirmed:
-            # 已确认状态下若没有 pending, 显示确认过的 groups
-            if not self._pending_groups:
-                groups_to_show.extend(self._confirmed_groups)
-        if not groups_to_show and self._filter_terms:
-            # 还没确认 + 没分组但有 chip term 时, 仍然展示 term chip(兼容旧 UI)
-            for term in self._filter_terms:
-                self.chip_layout.addWidget(self._make_term_chip(term))
-            self.chip_layout.addStretch()
-            return
-        if not groups_to_show:
+        # ⑦ 一名一 chip(关键字 chip 也各一个), 每个右侧 × 单击即删。
+        terms = list(self._filter_terms)
+        names = self._chip_names()
+        if not terms and not names:
             empty = QLabel("未添加")
             empty.setStyleSheet("color:#9aa0a6;")
             self.chip_layout.addWidget(empty)
             self.chip_layout.addStretch()
             return
-        for idx, group in enumerate(groups_to_show):
-            self.chip_layout.addWidget(self._make_group_chip(idx, group))
+        for term in terms:
+            self.chip_layout.addWidget(self._make_term_chip(term))
+        for name in names:
+            self.chip_layout.addWidget(self._make_name_chip(name))
         self.chip_layout.addStretch()
+
+    def _make_name_chip(self, name: str) -> QPushButton:
+        btn = QPushButton(f"{name}  ×", self)
+        btn.setToolTip("点击 × 取消这个项目名称的筛选")
+        btn.setStyleSheet(
+            "QPushButton { background:#E8F0FE; color:#174EA6; "
+            "border:1px solid #C6DAFC; border-radius:10px; padding:2px 10px; }"
+        )
+        btn.clicked.connect(lambda _c=False, n=name: self._remove_chip_name(n))
+        return btn
+
+    def _remove_chip_name(self, name: str) -> None:
+        """删除单个项目名称的筛选: 从所有分组成员/已确认集合里移除 + 列表取消勾选 + 刷新。"""
+        key = str(name or "").strip().casefold()
+        if not key:
+            return
+        for glist in (self._pending_groups, self._confirmed_groups):
+            for g in glist:
+                g.members = {m for m in g.members if str(m).casefold() != key}
+            glist[:] = [g for g in glist if g.members]
+        self._confirmed_selected_names = {
+            n for n in self._confirmed_selected_names if str(n).casefold() != key
+        }
+        # 同步取消候选列表里的勾选(所见即所得)。
+        self._user_unchecked.add(key)
+        self.list_widget.blockSignals(True)
+        try:
+            for i in range(self.list_widget.count()):
+                it = self.list_widget.item(i)
+                if str(it.data(Qt.ItemDataRole.UserRole) or "").casefold() == key:
+                    it.setCheckState(Qt.CheckState.Unchecked)
+        finally:
+            self.list_widget.blockSignals(False)
+        self._update_stats()
+        self._refresh_chips()
+        if self._confirmed:
+            # 已确认状态删一个名字 → 立即按剩余条件重新筛选。
+            self.filterChanged.emit()
+        else:
+            self._mark_pending()
 
     def _make_term_chip(self, term: str) -> QPushButton:
         btn = QPushButton(f"{term}  ×", self)
