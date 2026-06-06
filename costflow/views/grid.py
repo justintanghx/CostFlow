@@ -821,10 +821,14 @@ class GridDelegate(QStyledItemDelegate):
             options = self._provider(col.dropdown, row) or []
             current = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
             want_multi = getattr(col, "multi_select", False)
-            # 识别项目名称(item #4 S2): 无需拆分行/一级行 用多选下拉(可重构拆分)，
-            # 二级/三级行 仍单选(只确认识别)。编辑器选择按行层级。
+            # 方案甲: 按行层级选单/多选下拉。
+            #  识别项目名称: 无需拆分行(0)/流程行(1) 多选(可重构), 拆分项目行(2) 单选(改本分支)。
+            #  流程Cost Code: 无需拆分行(0)/拆分项目行(2) 多选(设科目集), 拆分科目行(3) 单选改码。
+            _lvl = getattr(row, "level", 0)
             if col.key == "recognized_project_name":
-                want_multi = getattr(row, "level", 0) in (0, 1)
+                want_multi = _lvl in (0, 1)
+            elif col.key == "sw_cost_code":
+                want_multi = _lvl in (0, 2)
             if want_multi:
                 return MultiFilterDropdownEditor(options, current, parent)
             ed = FilterDropdownEditor(options, current, parent)

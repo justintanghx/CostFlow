@@ -116,6 +116,51 @@ def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
     assert isinstance(ed_l2, FilterDropdownEditor)
 
 
+def test_cost_code_editor_multi_for_l0_l2_single_for_l3(qapp):
+    # C8: 流程Cost Code 编辑器按行层级 — 无需拆分/拆分项目行=多选，拆分科目行=单选。
+    from PyQt6.QtWidgets import QStyleOptionViewItem
+
+    from costflow.views.grid import (
+        FilterDropdownEditor,
+        GridDelegate,
+        GridModel,
+        GridRow,
+        MultiFilterDropdownEditor,
+    )
+    from costflow.views.grid_columns import ViewMode
+
+    model = GridModel()
+    model.set_state(
+        rows=[
+            GridRow(row_id="r-L2-0", record_id=1, level=2),
+            GridRow(row_id="r-L3-0-0", record_id=1, level=3),
+        ],
+        mode=ViewMode.FLOW,
+    )
+    delegate = GridDelegate(lambda key, row: ["A", "B"])
+    col_idx = next(i for i, c in enumerate(model._cols) if c.key == "sw_cost_code")
+    opt = QStyleOptionViewItem()
+    ed_l2 = delegate.createEditor(None, opt, model.index(0, col_idx))  # 拆分项目行→多选
+    ed_l3 = delegate.createEditor(None, opt, model.index(1, col_idx))  # 拆分科目行→单选
+    assert isinstance(ed_l2, MultiFilterDropdownEditor)
+    assert isinstance(ed_l3, FilterDropdownEditor)
+
+
+def test_cost_code_structural_edit_is_undoable(loaded_window):
+    # C8: 无需拆分行多选成本码 → 经撤销栈展开嵌套(1项目2科目); 撤销恢复。
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine, l0 = _req001_l0(window)
+    rid = l0.record_id
+    window._v2_on_cell_edited(l0.row_id, "sw_cost_code", "", "A-01 | A-02")
+    rows = engine.rows_by_record[rid]
+    assert len([r for r in rows if r.level == 3]) == 2
+    window._v2_undo_stack.undo()
+    rows = engine.rows_by_record[rid]
+    assert len(rows) == 1
+    assert rows[0].level == 0
+
+
 def test_restructure_is_undoable(loaded_window):
     # C6: 识别多选重构走可撤销命令 — 撤销恢复原结构、重做再次重构。
     window = loaded_window

@@ -515,21 +515,21 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | method | `SplitEngine.insert_child` | 992 |  |
 | method | `SplitEngine.delete_row` | 1033 |  |
 | method | `SplitEngine.on_cell_changed` | 1057 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 1158 |  |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1180 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
-| method | `SplitEngine._install `(private)`` | 1203 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1211 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1219 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1232 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1236 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1247 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1265 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1271 | 自底向上聚合: 先 拆分科目行(L3)→拆分项目行(L2), 再 拆分项目行→流程行(L1)。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1295 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1302 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
-| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1318 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
-| method | `SplitEngine.to_dict_rows` | 1332 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1355 | Restore previously persisted split rows. |
+| method | `SplitEngine.validate_for_save` | 1164 |  |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1186 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
+| method | `SplitEngine._install `(private)`` | 1209 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1217 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1225 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1238 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1242 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1253 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1271 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1277 | 自底向上聚合: 先 拆分科目行(L3)→拆分项目行(L2), 再 拆分项目行→流程行(L1)。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1301 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1308 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
+| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1324 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
+| method | `SplitEngine.to_dict_rows` | 1338 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1361 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 
@@ -878,41 +878,41 @@ _Cell-editing, split-row, contract and undo behavior for the main window.._
 | method | `CellEditCommand.undo` | 59 |  |
 | class | `SplitRestructureCommand` | 69 | 识别项目名称多选重构(item #4 S2/S3)的可撤销命令。 |
 | method | `SplitRestructureCommand.__init__ `(private)`` | 78 |  |
-| method | `SplitRestructureCommand.redo` | 87 |  |
-| method | `SplitRestructureCommand.undo` | 103 |  |
-| class | `ResetSplitCommand` | 107 | 返回初始(item #4 S3)：把一条流程的拆分重置为系统自动拆分(可撤销)。 |
-| method | `ResetSplitCommand.__init__ `(private)`` | 114 |  |
-| method | `ResetSplitCommand.redo` | 120 |  |
-| method | `ResetSplitCommand.undo` | 136 |  |
-| class | `EditingMixin` | 140 |  |
-| method | `EditingMixin._v2_restore_record_rows `(private)`` | 141 | 把某流程的拆分行深快照恢复回引擎 + 全量替换持久化 + 刷新所有视图。 |
-| method | `EditingMixin._v2_reset_record_split `(private)`` | 154 | 右键「返回初始」：确认后把该流程拆分重置为系统自动拆分(经撤销栈，可再撤销)。 |
-| method | `EditingMixin._v2_split_cell_value `(private)`` | 173 |  |
-| method | `EditingMixin._v2_ensure_splits_for_records `(private)`` | 187 | Compute and persist split rows only for the currently visible records. |
-| method | `EditingMixin._v2_auto_split_records `(private)`` | 201 |  |
-| method | `EditingMixin._v2_persist_lazy_split_changes `(private)`` | 211 |  |
-| method | `EditingMixin._v2_schedule_lazy_split_precompute `(private)`` | 229 | Background split for large visible sets — non-blocking UI. |
-| method | `EditingMixin._v2_on_cell_edited `(private)`` | 259 | Bridge from Grid.cellEdited to QUndoStack + CellStateDAO. |
-| method | `EditingMixin._v2_save_project_info_field `(private)`` | 310 |  |
-| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 386 |  |
-| method | `EditingMixin._v2_write_cell `(private)`` | 471 | Persist a single cell value and refresh the affected row. |
-| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 717 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
-| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 753 | Open a live editable window for split parent rows in current filters. |
-| method | `EditingMixin._v2_save_contract_name `(private)`` | 893 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
-| method | `EditingMixin._v2_save_contract_planned `(private)`` | 919 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
-| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 949 |  |
-| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 963 |  |
-| method | `EditingMixin._v2_save_contract_amount `(private)`` | 978 |  |
-| method | `EditingMixin._v2_save_contract_split `(private)`` | 993 |  |
-| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 1048 |  |
-| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 1110 |  |
-| method | `EditingMixin._v2_save_contract_flags `(private)`` | 1152 |  |
-| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 1165 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
-| method | `EditingMixin._record_by_id `(private)`` | 1179 |  |
-| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 1191 | After an in-memory edit, refresh the matching legacy dict in |
-| method | `EditingMixin._v2_insert_split_child `(private)`` | 1212 |  |
-| method | `EditingMixin._v2_delete_split_row `(private)`` | 1236 |  |
-| method | `EditingMixin._v2_open_batch_replace `(private)`` | 1268 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
+| method | `SplitRestructureCommand.redo` | 88 |  |
+| method | `SplitRestructureCommand.undo` | 104 |  |
+| class | `ResetSplitCommand` | 108 | 返回初始(item #4 S3)：把一条流程的拆分重置为系统自动拆分(可撤销)。 |
+| method | `ResetSplitCommand.__init__ `(private)`` | 115 |  |
+| method | `ResetSplitCommand.redo` | 121 |  |
+| method | `ResetSplitCommand.undo` | 137 |  |
+| class | `EditingMixin` | 141 |  |
+| method | `EditingMixin._v2_restore_record_rows `(private)`` | 142 | 把某流程的拆分行深快照恢复回引擎 + 全量替换持久化 + 刷新所有视图。 |
+| method | `EditingMixin._v2_reset_record_split `(private)`` | 155 | 右键「返回初始」：确认后把该流程拆分重置为系统自动拆分(经撤销栈，可再撤销)。 |
+| method | `EditingMixin._v2_split_cell_value `(private)`` | 174 |  |
+| method | `EditingMixin._v2_ensure_splits_for_records `(private)`` | 188 | Compute and persist split rows only for the currently visible records. |
+| method | `EditingMixin._v2_auto_split_records `(private)`` | 202 |  |
+| method | `EditingMixin._v2_persist_lazy_split_changes `(private)`` | 212 |  |
+| method | `EditingMixin._v2_schedule_lazy_split_precompute `(private)`` | 230 | Background split for large visible sets — non-blocking UI. |
+| method | `EditingMixin._v2_on_cell_edited `(private)`` | 260 | Bridge from Grid.cellEdited to QUndoStack + CellStateDAO. |
+| method | `EditingMixin._v2_save_project_info_field `(private)`` | 315 |  |
+| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 391 |  |
+| method | `EditingMixin._v2_write_cell `(private)`` | 476 | Persist a single cell value and refresh the affected row. |
+| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 734 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
+| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 770 | Open a live editable window for split parent rows in current filters. |
+| method | `EditingMixin._v2_save_contract_name `(private)`` | 910 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
+| method | `EditingMixin._v2_save_contract_planned `(private)`` | 936 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
+| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 966 |  |
+| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 980 |  |
+| method | `EditingMixin._v2_save_contract_amount `(private)`` | 995 |  |
+| method | `EditingMixin._v2_save_contract_split `(private)`` | 1010 |  |
+| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 1065 |  |
+| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 1127 |  |
+| method | `EditingMixin._v2_save_contract_flags `(private)`` | 1169 |  |
+| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 1182 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
+| method | `EditingMixin._record_by_id `(private)`` | 1196 |  |
+| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 1208 | After an in-memory edit, refresh the matching legacy dict in |
+| method | `EditingMixin._v2_insert_split_child `(private)`` | 1229 |  |
+| method | `EditingMixin._v2_delete_split_row `(private)`` | 1253 |  |
+| method | `EditingMixin._v2_open_batch_replace `(private)`` | 1285 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
 
 ### `costflow/app/controllers/filtering.py`
 
@@ -2542,41 +2542,41 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | class | `GridDelegate` | 811 |  |
 | method | `GridDelegate.__init__ `(private)`` | 812 |  |
 | method | `GridDelegate.createEditor` | 816 |  |
-| method | `GridDelegate.setEditorData` | 836 |  |
-| method | `GridDelegate.setModelData` | 851 |  |
-| method | `GridDelegate.updateEditorGeometry` | 863 |  |
-| class | `Grid` | 881 |  |
-| method | `Grid.__init__ `(private)`` | 889 |  |
-| method | `Grid.set_view_mode` | 1016 |  |
-| method | `Grid.set_matrix_columns` | 1037 | 切换到多项目矩阵列结构。 |
-| method | `Grid.clear_matrix_columns` | 1066 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
-| method | `Grid.set_rows` | 1079 |  |
-| method | `Grid.set_footer_row` | 1087 |  |
-| method | `Grid.apply_state` | 1102 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.set_marked_header_keys` | 1149 |  |
-| method | `Grid.set_collapsed_groups` | 1153 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 1159 |  |
-| method | `Grid.grid_model` | 1162 |  |
-| method | `Grid.set_admin_edit_all` | 1165 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 1170 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid.frozen_count` | 1179 |  |
-| method | `Grid.freeze_at_current` | 1182 | Freeze through the column currently under the cursor / selection. |
-| method | `Grid.copy_selection` | 1191 |  |
-| method | `Grid.paste_clipboard` | 1209 |  |
-| method | `Grid._apply_column_widths `(private)`` | 1224 |  |
-| method | `Grid._footer_total_height `(private)`` | 1232 |  |
-| method | `Grid._apply_spans `(private)`` | 1235 |  |
-| method | `Grid._sync_frozen_view `(private)`` | 1262 | Sync column visibility, geometry, and row heights between the main |
-| method | `Grid._update_frozen_geometry `(private)`` | 1291 |  |
-| method | `Grid._on_section_resized `(private)`` | 1306 |  |
-| method | `Grid._on_row_resized `(private)`` | 1313 |  |
-| method | `Grid.resizeEvent` | 1316 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 1321 |  |
-| method | `Grid.scrollTo` | 1333 |  |
-| method | `Grid._on_double_click `(private)`` | 1340 |  |
-| method | `Grid._on_click `(private)`` | 1347 |  |
-| method | `Grid._on_context `(private)`` | 1354 |  |
-| method | `Grid._on_header_clicked `(private)`` | 1362 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `GridDelegate.setEditorData` | 840 |  |
+| method | `GridDelegate.setModelData` | 855 |  |
+| method | `GridDelegate.updateEditorGeometry` | 867 |  |
+| class | `Grid` | 885 |  |
+| method | `Grid.__init__ `(private)`` | 893 |  |
+| method | `Grid.set_view_mode` | 1020 |  |
+| method | `Grid.set_matrix_columns` | 1041 | 切换到多项目矩阵列结构。 |
+| method | `Grid.clear_matrix_columns` | 1070 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
+| method | `Grid.set_rows` | 1083 |  |
+| method | `Grid.set_footer_row` | 1091 |  |
+| method | `Grid.apply_state` | 1106 | Batch a full grid refresh into the minimum number of model resets. |
+| method | `Grid.set_marked_header_keys` | 1153 |  |
+| method | `Grid.set_collapsed_groups` | 1157 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 1163 |  |
+| method | `Grid.grid_model` | 1166 |  |
+| method | `Grid.set_admin_edit_all` | 1169 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 1174 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid.frozen_count` | 1183 |  |
+| method | `Grid.freeze_at_current` | 1186 | Freeze through the column currently under the cursor / selection. |
+| method | `Grid.copy_selection` | 1195 |  |
+| method | `Grid.paste_clipboard` | 1213 |  |
+| method | `Grid._apply_column_widths `(private)`` | 1228 |  |
+| method | `Grid._footer_total_height `(private)`` | 1236 |  |
+| method | `Grid._apply_spans `(private)`` | 1239 |  |
+| method | `Grid._sync_frozen_view `(private)`` | 1266 | Sync column visibility, geometry, and row heights between the main |
+| method | `Grid._update_frozen_geometry `(private)`` | 1295 |  |
+| method | `Grid._on_section_resized `(private)`` | 1310 |  |
+| method | `Grid._on_row_resized `(private)`` | 1317 |  |
+| method | `Grid.resizeEvent` | 1320 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 1325 |  |
+| method | `Grid.scrollTo` | 1337 |  |
+| method | `Grid._on_double_click `(private)`` | 1344 |  |
+| method | `Grid._on_click `(private)`` | 1351 |  |
+| method | `Grid._on_context `(private)`` | 1358 |  |
+| method | `Grid._on_header_clicked `(private)`` | 1366 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 

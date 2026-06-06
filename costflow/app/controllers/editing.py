@@ -75,11 +75,12 @@ class SplitRestructureCommand(QUndoCommand):
     挂在现有 ``_v2_undo_stack`` 上，所以工具栏「撤销」/Ctrl+Z/右键「返回上一步」通用。
     """
 
-    def __init__(self, window, record_id, row_id, new_value, old_value, label="识别项目重构"):
+    def __init__(self, window, record_id, row_id, col_key, new_value, old_value, label="拆分重构"):
         super().__init__(label)
         self.window = window
         self.record_id = int(record_id)
         self.row_id = row_id
+        self.col_key = col_key
         self.new_value = "" if new_value is None else str(new_value)
         self.old_value = "" if old_value is None else str(old_value)
         self._before = None  # 深快照: List[SplitRow]
@@ -94,7 +95,7 @@ class SplitRestructureCommand(QUndoCommand):
             self._before = copy.deepcopy(eng.rows_by_record.get(self.record_id, []))
         self.window._v2_write_cell(
             self.record_id,
-            "recognized_project_name",
+            self.col_key,
             self.new_value,
             row_id=self.row_id,
             old_value=self.old_value,
@@ -286,18 +287,22 @@ class EditingMixin:
                 self._v2_refresh_grid()
             return
         eng = getattr(self, "_costflow_split_engine", None)
-        if (
-            col_key == "recognized_project_name"
-            and eng is not None
-            and row_id in getattr(eng, "all_rows", {})
-            and eng.all_rows[row_id].level in (0, 1)
-        ):
-            # item #4 S2 识别多选重构(结构变化)：走可撤销命令(深快照/恢复)，复用现有撤销栈。
+        lvl = (
+            eng.all_rows[row_id].level
+            if (eng is not None and row_id in getattr(eng, "all_rows", {}))
+            else None
+        )
+        # 方案甲: 结构性编辑(识别项目名称 L0/L1/L2; 流程Cost Code L0/L2)走可撤销命令(深快照/恢复)。
+        structural = lvl is not None and (
+            (col_key == "recognized_project_name" and lvl in (0, 1, 2))
+            or (col_key == "sw_cost_code" and lvl in (0, 2))
+        )
+        if structural:
             if self._v2_undo_stack is None:
                 self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
             else:
                 self._v2_undo_stack.push(
-                    SplitRestructureCommand(self, record_id, row_id, new, old)
+                    SplitRestructureCommand(self, record_id, row_id, col_key, new, old)
                 )
             return
         if self._v2_undo_stack is None:
@@ -488,7 +493,6 @@ class EditingMixin:
             return
         split_col_to_engine = {
             "project_name": "project_name",
-            "sw_cost_code": "cost_code",
             "split_amount": "split_amount",
         }
         # 项目 1.5: 把 grid 列名映射到 costflow Record schema 列名。
@@ -524,21 +528,13 @@ class EditingMixin:
                 and row_id in getattr(eng, "all_rows", {})
                 and col_key == "recognized_project_name"
             ):
-                # 识别项目名称写入：按行层级分派(item #4)。
-                #  L2/L3 → 单选人工确认(S1, set_recognized_project)。
-                #  L0/L1 → 多选重构(S2, apply_recognized_projects)，结构会变 → 全量替换持久化
-                #          (update_for_records 的安全阀只删自动行，删不掉已移除的旧用户行)。
+                # 方案甲: 识别项目名称编辑 → apply_recognized_projects 统一分派(L0/L1 多选重构,
+                # L2 单选改本分支项目, L3 no-op)。结构会变 → 全量替换持久化(绕开安全阀残留)。
                 try:
                     target = eng.all_rows.get(row_id)
                     original_value = getattr(target, "recognized_project_name", "") or ""
-                    if target is not None and target.level in (0, 1):
-                        eng.apply_recognized_projects(
-                            row_id, str(value).split("|"), record=rec
-                        )
-                        self._v2_replace_record_rows([record_id])
-                    else:
-                        eng.set_recognized_project(row_id, value)
-                        self._v2_persist_split_records([record_id])
+                    eng.apply_recognized_projects(row_id, str(value).split("|"), record=rec)
+                    self._v2_replace_record_rows([record_id])
                     self._v2_log_adjustment(
                         record_id=record_id,
                         row_id=row_id,
@@ -546,12 +542,33 @@ class EditingMixin:
                         original_value=original_value,
                         old_value=old_value,
                         new_value=value,
-                        action="recognized_restructure"
-                        if (target is not None and target.level in (0, 1))
-                        else "cell",
+                        action="recognized_restructure",
                     )
                 except Exception as e:
                     print(f"recognized project write failed for {row_id}/{col_key}: {e}")
+            elif (
+                eng is not None
+                and row_id in getattr(eng, "all_rows", {})
+                and col_key == "sw_cost_code"
+            ):
+                # 方案甲: 成本科目编辑 → apply_cost_codes 统一分派(L0/L2 重构科目集, L3 单选改码
+                # 走 on_cell_changed 向上聚合)。结构会变 → 全量替换持久化。
+                try:
+                    target = eng.all_rows.get(row_id)
+                    original_value = str(getattr(target, "cost_code", "") or "")
+                    eng.apply_cost_codes(row_id, str(value).split("|"), record=rec)
+                    self._v2_replace_record_rows([record_id])
+                    self._v2_log_adjustment(
+                        record_id=record_id,
+                        row_id=row_id,
+                        column_key=col_key,
+                        original_value=original_value,
+                        old_value=old_value,
+                        new_value=value,
+                        action="cost_code_restructure",
+                    )
+                except Exception as e:
+                    print(f"cost code write failed for {row_id}/{col_key}: {e}")
             elif (
                 eng is not None
                 and row_id in getattr(eng, "all_rows", {})

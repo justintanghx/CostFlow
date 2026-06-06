@@ -1069,6 +1069,12 @@ class SplitEngine:
 
         # 手工 split amount edit
         if column == "split_amount":
+            # 方案甲: 小计行(有子行的流程行/拆分项目行)金额=子行之和, 不可直接改。
+            if any(r.parent_row_id == row.row_id for r in self.rows_by_record.get(row.record_id, [])):
+                out.append(
+                    Propagation(op="warn", message="该行是小计行(金额=其子行之和), 请改其子行金额。")
+                )
+                return out
             try:
                 new_amount = float(str(new_value).replace(",", ""))
             except ValueError:
