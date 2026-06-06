@@ -103,10 +103,11 @@ class ProjectFilterRecognizedCandidatesTest(unittest.TestCase):
         stub._refresh_project_filter_candidates()
         names = captured["names"]
         self.assertIn("1049 Woodland Ave", names)  # recognised project name, not bare door#
-        self.assertIn("(未识别/空)", names)
+        # ① 拆两桶: "99999 Nowhere Rd" 有名但无法对应 → 无法对应桶。
+        self.assertIn("无法与标准项目名称对应", names)
         # per-record match text precomputed
         self.assertEqual(stub._v2_record_recognized_filter_text[1], "1049 Woodland Ave")
-        self.assertIn("(未识别/空)", stub._v2_record_recognized_filter_text[2])
+        self.assertIn("无法与标准项目名称对应", stub._v2_record_recognized_filter_text[2])
 
 
 if __name__ == "__main__":

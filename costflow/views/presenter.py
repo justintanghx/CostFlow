@@ -26,6 +26,7 @@ from ..cost_logic import (
 )
 from .. import cost_rollup
 from .. import ui_colors
+from ..constants import EMPTY_PROJECT_LABEL
 from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
 from ..split_engine import (
@@ -528,7 +529,9 @@ def _populate(
     if sr.level in (0, 2):
         rid = sr.recognized_project_id or ""
         live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
-        cells["recognized_project_name"] = live or (sr.recognized_project_name or "")
+        _disp = live or (sr.recognized_project_name or "")
+        # owner ①: 识别项目名称为空 → 统一显示「空项目名称」(仅叶子行; L1 汇总行见 else 分支)。
+        cells["recognized_project_name"] = _disp if _disp.strip() else EMPTY_PROJECT_LABEL
         # 识别收款单位是 per-flow 识别结果，loader 存在 Record.derived(不在 effective)。
         cells["recognized_vendor_name"] = str(
             (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""

@@ -26,6 +26,13 @@ SOURCE_LABELS = {
     "scope.dynamic_cost": "线上动态成本",
 }
 
+# 识别「无法对应主数据」与「空」两类合成桶标签 (项目/供应商筛选 + 识别列显示)。
+# owner 口径(2026-06-06): 无法对应 = 有名字但在标准表里找不到/多义; 空 = 名字本身为空。
+EMPTY_PROJECT_LABEL = "空项目名称"
+UNMATCHED_PROJECT_LABEL = "无法与标准项目名称对应"
+EMPTY_VENDOR_LABEL = "空收款单位"
+UNMATCHED_VENDOR_LABEL = "无法与标准供应商名称对应"
+
 # Maps raw category text (casefolded) to the canonical display type label.
 DISPLAY_TYPE_MAP = {
     "speed request1": "Speed Lark",

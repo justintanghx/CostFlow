@@ -113,10 +113,33 @@ def test_compute_project_hide_ids_by_recognition(loaded_window):
 
     rec = _Rec()
 
-    # 选「(未识别/空)」→ 只留未识别叶子; 已识别叶子 + 一级汇总隐藏。
-    window._v2_project_filter.set_confirmed_names(["(未识别/空)"], emit=False)
+    # 选「无法与标准项目名称对应」→ 只留该未匹配叶子(有名未匹配); 已识别叶子 + 一级汇总隐藏。
+    window._v2_project_filter.set_confirmed_names(["无法与标准项目名称对应"], emit=False)
     assert window._v2_compute_project_hide_ids([rec]) == {"999999-L2-0", "999999-L1"}
 
     # 选「Alpha」→ 只留已识别叶子; 未识别叶子 + 一级汇总隐藏。
     window._v2_project_filter.set_confirmed_names(["Alpha"], emit=False)
     assert window._v2_compute_project_hide_ids([rec]) == {"999999-L2-1", "999999-L1"}
+
+
+def test_project_bucket_empty_vs_unmatched_vs_recognized(loaded_window):
+    """① 归桶: 已识别→标准名; 名空→空项目名称; 有名未匹配→无法与标准项目名称对应。"""
+    from costflow.project_map import Project, ProjectIndex, ProjectResolver
+
+    window = loaded_window
+    window._costflow_projects = ProjectIndex([Project(project_id="P1", name="Alpha")])
+    resolver = window._v2_project_resolver() or ProjectResolver(window._costflow_projects)
+    nbid = window._v2_recognition_name_by_id()
+
+    def bucket(rid, raw):
+        return window._v2_project_bucket(
+            recognized_id=rid,
+            recognized_snapshot="",
+            raw_name=raw,
+            resolver=resolver,
+            name_by_id=nbid,
+        )
+
+    assert bucket("P1", "anything") == "Alpha"  # 已识别 → 主数据现名
+    assert bucket("", "   ") == "空项目名称"  # 名为空
+    assert bucket("", "Nowhere Rd") == "无法与标准项目名称对应"  # 有名但解析不到

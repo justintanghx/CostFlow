@@ -15,12 +15,15 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QMessageBox
 
+from costflow.constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
+
 
 class ProjectResolutionMixin:
     """Project/vendor candidate, alias, dropdown and resolver helpers."""
 
-    # 项目筛选候选: 识别项目名 + "(未识别/空)" (item 项目筛选改造, owner 2026-06-06)。
-    UNRECOGNIZED_PROJECT_LABEL = "(未识别/空)"
+    # 项目筛选两类合成桶 (owner ①, 2026-06-06): 无法对应 / 空。
+    EMPTY_PROJECT_LABEL = EMPTY_PROJECT_LABEL
+    UNMATCHED_PROJECT_LABEL = UNMATCHED_PROJECT_LABEL
 
     def _v2_recognition_name_by_id(self) -> dict:
         """主数据 project_id → 现名 映射(识别项目名称按 id 取现名,改名自动跟随)。"""
@@ -32,34 +35,50 @@ class ProjectResolutionMixin:
                 out[str(pid)] = str(getattr(p, "name", "") or "")
         return out
 
-    def _v2_leaf_recognized_name(self, sr, resolver, name_by_id) -> str:
-        """一个叶子行(无需拆分 level0 / 二级 level2)的「识别项目名称」展示值。
+    def _v2_project_bucket(
+        self, *, recognized_id, recognized_snapshot, raw_name, resolver, name_by_id
+    ) -> str:
+        """把一个(叶子/地址 token)归桶：主数据标准名 / 「无法与标准项目名称对应」/ 「空项目名称」。
 
-        与数据展示栏「识别项目名称」列同源: 优先冻结的 recognized_project_id(含人工确认)
-        → 主数据现名; 否则按叶子自身名字解析; 都没有 → 「(未识别/空)」。
+        - 有冻结的 recognized_project_id(含人工确认)→ 主数据现名(改名自动跟随)。
+        - 否则名字为空 → 「空项目名称」。
+        - 否则名字非空但在标准项目表里解析不到/多义 → 「无法与标准项目名称对应」。
         """
-        rid = getattr(sr, "recognized_project_id", "") or ""
-        if rid:
-            nm = name_by_id.get(str(rid)) or (getattr(sr, "recognized_project_name", "") or "")
+        if recognized_id:
+            nm = name_by_id.get(str(recognized_id)) or (recognized_snapshot or "")
             if nm:
                 return nm
+        raw = str(raw_name or "").strip()
+        if not raw:
+            return self.EMPTY_PROJECT_LABEL
         if resolver is not None:
             try:
-                res = resolver.resolve_token(getattr(sr, "project_name", "") or "")
+                res = resolver.resolve_token(raw)
                 if getattr(res, "project_id", "") and getattr(res, "project_name", ""):
                     return res.project_name
             except Exception:
                 pass
-        return self.UNRECOGNIZED_PROJECT_LABEL
+        return self.UNMATCHED_PROJECT_LABEL
+
+    def _v2_leaf_filter_key(self, sr, resolver, name_by_id) -> str:
+        """叶子行(无需拆分 level0 / 二级 level2)的项目筛选键(与数据展示栏识别列同源)。"""
+        return self._v2_project_bucket(
+            recognized_id=getattr(sr, "recognized_project_id", "") or "",
+            recognized_snapshot=getattr(sr, "recognized_project_name", "") or "",
+            raw_name=getattr(sr, "project_name", "") or "",
+            resolver=resolver,
+            name_by_id=name_by_id,
+        )
 
     def _refresh_project_filter_candidates(self) -> None:
-        """候选项 = 各叶子行的**识别项目名称**(去重) + 合成项「(未识别/空)」。
+        """候选项 = 各叶子行的**识别项目名称**(去重) + 两个合成桶「无法与标准项目名称对应」
+        「空项目名称」。
 
-        owner 口径(2026-06-06): 项目筛选取值来自「识别项目名称」列。候选与每条 record 的
-        "识别项目筛选文本"(record_id → "名1 | 名2 | (未识别/空)")都按叶子行识别名生成,
-        与 _v2_compute_project_hide_ids 的叶子级隐藏同源 → 记录入选与子行去留口径一致,
-        不会出现"入选却整条空"。某 record 尚无拆分行(懒加载)时退回按 sw_project_addr 解析;
-        无主数据时退回原始地址 token(保证旧测试/无主数据场景可用)。
+        owner 口径(2026-06-06): 项目筛选取值来自「识别项目名称」列;「未识别」拆成"有名但无法
+        对应标准表" 与 "名字为空" 两类。候选与每条 record 的"识别项目筛选文本"都按叶子行识别键
+        生成,与 _v2_compute_project_hide_ids 的叶子级隐藏同源 → 记录入选与子行去留口径一致,
+        不会"入选却整条空"。某 record 尚无拆分行(懒加载)时退回按 sw_project_addr 解析;无主数据
+        时退回原始地址 token(保证旧测试/无主数据场景可用)。
         """
         if self._v2_project_filter is None:
             return
@@ -95,7 +114,6 @@ class ProjectResolutionMixin:
         eng = getattr(self, "_costflow_split_engine", None)
         candidates: set = set()
         rec_text: dict = {}
-        any_unmatched = False
         for rec in self._costflow_records or []:
             leaves = (
                 [
@@ -109,40 +127,31 @@ class ProjectResolutionMixin:
             names: list = []
             if leaves:
                 for sr in leaves:
-                    nm = self._v2_leaf_recognized_name(sr, resolver, name_by_id)
-                    if nm == self.UNRECOGNIZED_PROJECT_LABEL:
-                        any_unmatched = True
-                    else:
-                        candidates.add(nm)
-                    names.append(nm)
+                    key = self._v2_leaf_filter_key(sr, resolver, name_by_id)
+                    candidates.add(key)
+                    names.append(key)
             else:
                 # 尚无拆分行 → 退回按 sw_project_addr token 解析。
                 try:
                     addr = rec.get("sw_project_addr") or rec.get("desc_project_addr") or ""
                 except Exception:
                     addr = ""
-                unmatched_here = False
-                for tok in str(addr).split("|"):
-                    tok = tok.strip()
-                    if not tok:
-                        continue
-                    res = resolver.resolve_token(tok) if resolver is not None else None
-                    if (
-                        res is not None
-                        and getattr(res, "project_id", "")
-                        and getattr(res, "project_name", "")
-                    ):
-                        names.append(res.project_name)
-                        candidates.add(res.project_name)
-                    else:
-                        unmatched_here = True
-                if unmatched_here:
-                    any_unmatched = True
-                    names.append(self.UNRECOGNIZED_PROJECT_LABEL)
+                toks = [t.strip() for t in str(addr).split("|") if t.strip()]
+                if not toks:
+                    names.append(self.EMPTY_PROJECT_LABEL)
+                    candidates.add(self.EMPTY_PROJECT_LABEL)
+                for tok in toks:
+                    key = self._v2_project_bucket(
+                        recognized_id="",
+                        recognized_snapshot="",
+                        raw_name=tok,
+                        resolver=resolver,
+                        name_by_id=name_by_id,
+                    )
+                    names.append(key)
+                    candidates.add(key)
             rec_text[rec.record_id] = " | ".join(dict.fromkeys(names))
         self._v2_record_recognized_filter_text = rec_text
-        if any_unmatched:
-            candidates.add(self.UNRECOGNIZED_PROJECT_LABEL)
         try:
             self._v2_project_filter.set_project_names(sorted(candidates, key=str.casefold))
         except Exception as e:

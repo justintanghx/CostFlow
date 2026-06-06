@@ -429,7 +429,7 @@ class FilteringMixin:
             name_by_id = self._v2_recognition_name_by_id()
 
             def keep_leaf(sr):
-                return matcher(self._v2_leaf_recognized_name(sr, resolver, name_by_id))
+                return matcher(self._v2_leaf_filter_key(sr, resolver, name_by_id))
 
             rows = []
             for rec in records:
