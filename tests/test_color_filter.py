@@ -31,6 +31,7 @@ def test_apply_filters_filters_by_color():
 
 
 def test_menu_color_tab(qapp):
+    """③ 修复后: 颜色筛选默认全不选; 勾选目标颜色 → 只显示该颜色行(不需要先反选其他)。"""
     from PyQt6.QtCore import Qt
 
     from costflow.views.excel_header_menu import ExcelHeaderMenu
@@ -38,10 +39,13 @@ def test_menu_color_tab(qapp):
     dlg = ExcelHeaderMenu("k", "L", ["a", "b"], candidate_colors=["#FFF59D", "", "#FFCDD2"])
     assert dlg.color_list is not None
     assert dlg.color_list.count() == 3
+    # 新默认：全不勾 = 不筛。直接检查空选时无颜色筛选。
+    assert dlg.result_spec().selected_colors is None
+    # 勾选想显示的颜色（WPS/Excel 式：勾哪个看哪个）
     for i in range(dlg.color_list.count()):
         it = dlg.color_list.item(i)
-        if it.data(Qt.ItemDataRole.UserRole) != "#FFF59D":
-            it.setCheckState(Qt.CheckState.Unchecked)
+        if it.data(Qt.ItemDataRole.UserRole) == "#FFF59D":
+            it.setCheckState(Qt.CheckState.Checked)
     spec = dlg.result_spec()
     assert spec.selected_colors == {"#FFF59D"}
 

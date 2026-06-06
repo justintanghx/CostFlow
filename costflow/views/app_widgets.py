@@ -13,6 +13,7 @@ from datetime import datetime
 from PyQt6.QtCore import (
     QAbstractTableModel,
     QDate,
+    QEvent,
     QModelIndex,
     Qt,
     pyqtSignal,
@@ -149,11 +150,71 @@ class CheckListWidget(QListWidget):
     - SelectionMode = NoSelection：去掉「多选高亮」这个独立状态，杜绝「高亮 ≠ 勾选」的
       口径错位（旧 bug：高亮 3 行被算成已选）。勾选(CheckState)是唯一筛选口径。
     - setCheckState 会照常发 itemChanged，下游统计/写回逻辑无需改动。
+    - show_only_btn=True：鼠标悬停在某行时，该行右侧出现「仅选此项」悬浮按钮
+      (WPS 式, 不需右键)；点击后只勾选该行, 其余全不选。
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, show_only_btn: bool = False, only_callback=None):
         super().__init__(parent)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self._hover_item = None
+        self._only_btn = None
+        self._only_callback = only_callback
+        if show_only_btn:
+            self.viewport().setMouseTracking(True)
+            self.viewport().installEventFilter(self)
+            self._only_btn = QPushButton("仅选此项", self.viewport())
+            self._only_btn.setFixedHeight(20)
+            self._only_btn.setStyleSheet(
+                "QPushButton{background:#1A73E8;color:white;border:none;"
+                "border-radius:3px;padding:0 6px;font-size:11px;}"
+                "QPushButton:hover{background:#1557B0;}"
+            )
+            self._only_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._only_btn.hide()
+            self._only_btn.clicked.connect(self._on_only_btn_clicked)
+
+    def _on_only_btn_clicked(self) -> None:
+        item = self._hover_item
+        if item is None:
+            return
+        if self._only_callback is not None:
+            self._only_callback(item)
+            return
+        # Default: 仅勾选该行, 其余全不选(结束时 emit itemChanged 一次)。
+        self.blockSignals(True)
+        try:
+            for i in range(self.count()):
+                it = self.item(i)
+                if it is not item:
+                    it.setCheckState(Qt.CheckState.Unchecked)
+        finally:
+            self.blockSignals(False)
+        item.setCheckState(Qt.CheckState.Checked)  # 最后这次 setCheckState 正常发信号
+
+    def eventFilter(self, obj, event):
+        if self._only_btn is not None and obj is self.viewport():
+            etype = event.type()
+            if etype == QEvent.Type.MouseMove:
+                item = self.itemAt(event.position().toPoint())
+                if item is not None:
+                    self._hover_item = item
+                    rect = self.visualItemRect(item)
+                    bw = 62
+                    bh = min(rect.height() - 2, 20)
+                    bx = self.viewport().width() - bw - 4
+                    by = rect.top() + (rect.height() - bh) // 2
+                    self._only_btn.setFixedSize(bw, bh)
+                    self._only_btn.move(bx, by)
+                    self._only_btn.show()
+                    self._only_btn.raise_()
+                else:
+                    self._hover_item = None
+                    self._only_btn.hide()
+            elif etype == QEvent.Type.Leave:
+                self._hover_item = None
+                self._only_btn.hide()
+        return super().eventFilter(obj, event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

@@ -1650,9 +1650,16 @@ class AnalysisMixin:
                             score=1.0,
                         )
 
-            # 4) 刷新主网格 + 所有子窗口,立即显示新识别结果/颜色。
-            if hasattr(self, "_v2_refresh_all_views"):
-                self._v2_refresh_all_views()
+            # 4) 更新项目筛选候选池 + 重算筛选状态，保持以下三者一致:
+            #    _v2_record_recognized_filter_text / _v2_filtered_ids / hide_split_ids
+            # 直接调 _v2_refresh_all_views 会导致 _v2_compute_project_hide_ids 用
+            # 最新识别状态隐藏行，但 _v2_filtered_ids 仍是旧快照 → record 在视图里
+            # 但叶子行全被 hide_split_ids 隐藏 → 行"消失"(② 根因)。
+            # 正确做法: 先更新候选池(含 rec_text 映射), 再重应用筛选让两个快照一致。
+            if hasattr(self, "_refresh_project_filter_candidates"):
+                self._refresh_project_filter_candidates()
+            if hasattr(self, "_v2_apply_filters"):
+                self._v2_apply_filters(immediate=True)
             print(
                 f"④ 自动重识别: 项目 {len(changed_pids)} 条记录, "
                 f"收款单位 {len(changed_recs)} 条流程"

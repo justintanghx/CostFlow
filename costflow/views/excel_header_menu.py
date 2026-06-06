@@ -224,7 +224,8 @@ class ExcelHeaderMenu(QDialog):
         actions.addStretch()
         cv.addLayout(actions)
         # ④ 列筛选：点行或点 checkbox 都切换勾选(单次)，勾选是唯一口径（Excel/WPS 式）。
-        self.list_widget = CheckListWidget(check_tab)
+        # show_only_btn=True: 鼠标悬停时右侧出现「仅选此项」悬浮按钮（WPS 式，不需右键）。
+        self.list_widget = CheckListWidget(check_tab, show_only_btn=True)
         cv.addWidget(self.list_widget, 1)
         for v in sorted(set(candidate_values)):
             it = QListWidgetItem(v, self.list_widget)
@@ -271,12 +272,14 @@ class ExcelHeaderMenu(QDialog):
         if len(norm_colors) >= 2:
             color_tab = QWidget(tabs)
             cf = QVBoxLayout(color_tab)
-            cf.addWidget(QLabel("勾选要显示的单元格颜色："))
-            self.color_list = CheckListWidget(color_tab)
+            # 颜色筛选 UX（③ 修复）: 默认全不勾选，勾选哪种颜色就只显示该颜色的行。
+            # 旧设计默认全勾，用户点某颜色反而是「取消」该颜色，方向相反导致看起来没效果。
+            cf.addWidget(QLabel("勾选要显示的颜色（不勾=不筛选）："))
+            self.color_list = CheckListWidget(color_tab, show_only_btn=True)
             for nc in norm_colors:
                 it = QListWidgetItem(_color_label(nc), self.color_list)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                it.setCheckState(Qt.CheckState.Checked)
+                it.setCheckState(Qt.CheckState.Unchecked)  # 默认不选: 勾了才筛
                 it.setData(Qt.ItemDataRole.UserRole, nc)
                 if nc:
                     from PyQt6.QtGui import QColor
@@ -360,14 +363,15 @@ class ExcelHeaderMenu(QDialog):
             spec.num_min = nmin
         if nmax < self.num_max.maximum():
             spec.num_max = nmax
-        # 颜色筛选 (仅当存在颜色列表且并非全选时生效)
+        # 颜色筛选（③ 修复后的语义）: 默认全不勾 = 不筛颜色; 勾了哪些颜色就只显示
+        # 那些颜色的行。`if cchecked` 替换旧的 `0 < len < total` 逻辑——新默认是
+        # 全不勾，所以「all checked」场景实际上不再出现，保持「有勾=筛」更直观。
         if self.color_list is not None:
-            ctotal = self.color_list.count()
             cchecked = []
-            for i in range(ctotal):
+            for i in range(self.color_list.count()):
                 it = self.color_list.item(i)
                 if it.checkState() == Qt.CheckState.Checked:
                     cchecked.append(str(it.data(Qt.ItemDataRole.UserRole) or ""))
-            if 0 < len(cchecked) < ctotal:
+            if cchecked:
                 spec.selected_colors = set(cchecked)
         return spec

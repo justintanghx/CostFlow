@@ -673,17 +673,16 @@ class ProjectFilterWidget(QWidget):
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
-        # ⑦ 一名一 chip(关键字 chip 也各一个), 每个右侧 × 单击即删。
-        terms = list(self._filter_terms)
+        # 只显示实际被筛选的项目名称 chip（一名一个 ×）。
+        # 搜索关键字是内部候选过滤器，不单独渲染成 chip，避免"1343"与
+        # "1343 Encina Dr…"同时出现造成混乱。
         names = self._chip_names()
-        if not terms and not names:
+        if not names:
             empty = QLabel("未添加")
             empty.setStyleSheet("color:#9aa0a6;")
             self.chip_layout.addWidget(empty)
             self.chip_layout.addStretch()
             return
-        for term in terms:
-            self.chip_layout.addWidget(self._make_term_chip(term))
         for name in names:
             self.chip_layout.addWidget(self._make_name_chip(name))
         self.chip_layout.addStretch()
