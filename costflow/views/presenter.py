@@ -720,7 +720,7 @@ def _populate(
         if abs(float(split_compare_total or 0.0) - flow_amount) > 0.01:
             grow.cell_backgrounds["split_amount"] = COLOR_WARN
             grow.tooltips["split_amount"] = (
-                f"一级行流程拆分金额合计 {split_compare_total:,.2f} "
+                f"流程行拆分金额合计 {split_compare_total:,.2f} "
                 f"与流程金额 {flow_amount:,.2f} 不一致，请复核。"
             )
 

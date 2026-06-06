@@ -477,52 +477,52 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_strip_labour_prefix `(private)`` | 60 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
-| function | `project_name_from_detail` | 70 | Map a 流程详情 segment back to the canonical project name from |
-| class | `SplitRow` | 97 |  |
-| method | `SplitRow.background` | 122 |  |
-| method | `SplitRow.level_label` | 132 |  |
-| class | `Propagation` | 143 | One side-effect produced by ``on_cell_changed``. |
-| class | `Issue` | 158 |  |
-| class | `RestructureResult` | 164 | 识别项目名称多选重构(S2)的结果摘要。 |
-| class | `SplitEngine` | 177 | Manages the hierarchical splits for all records. |
-| method | `SplitEngine.__init__ `(private)`` | 185 |  |
-| method | `SplitEngine._ensure_project_resolver `(private)`` | 199 |  |
-| method | `SplitEngine._recognize_row `(private)`` | 206 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
-| method | `SplitEngine.set_recognized_project` | 221 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
-| method | `SplitEngine._equal_split `(private)`` | 248 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
-| method | `SplitEngine._prior_basis_is_calc `(private)`` | 259 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
-| method | `SplitEngine._normalize_picks `(private)`` | 265 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
-| method | `SplitEngine._resolve_pick `(private)`` | 279 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
-| method | `SplitEngine._pick_clean_name `(private)`` | 300 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
-| method | `SplitEngine.apply_recognized_projects` | 310 | 按用户在「识别项目名称」列的多选结果重构该行所属流程的拆分(item #4 S2)。 |
-| method | `SplitEngine._split_l0_into_projects `(private)`` | 344 | 无需拆分行(L0) → 一级行(L1) + 每项目一条二级行；流程金额平均分 + 标红待确认。 |
-| method | `SplitEngine._kid_key `(private)`` | 384 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
-| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 388 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
-| method | `SplitEngine._apply_l1_projects `(private)`` | 399 | 一级行(L1)按用户多选重构(owner 金额矩阵)： |
-| method | `SplitEngine._rebuild_l1_children `(private)`` | 456 | 按 resolved 的新项目集重建一级行的二级子行。 |
-| method | `SplitEngine.reset_record_to_auto` | 514 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
-| method | `SplitEngine.rerecognize_unmatched` | 519 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
-| method | `SplitEngine.auto_split` | 567 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 767 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 788 |  |
-| method | `SplitEngine.delete_row` | 829 |  |
-| method | `SplitEngine.on_cell_changed` | 853 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 954 |  |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 976 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
-| method | `SplitEngine._install `(private)`` | 999 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1007 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1015 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1028 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1032 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1043 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1061 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1067 |  |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1087 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1094 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
-| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1110 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
-| method | `SplitEngine.to_dict_rows` | 1124 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1147 | Restore previously persisted split rows. |
+| function | `_strip_labour_prefix `(private)`` | 61 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
+| function | `project_name_from_detail` | 71 | Map a 流程详情 segment back to the canonical project name from |
+| class | `SplitRow` | 98 |  |
+| method | `SplitRow.background` | 123 |  |
+| method | `SplitRow.level_label` | 133 |  |
+| class | `Propagation` | 144 | One side-effect produced by ``on_cell_changed``. |
+| class | `Issue` | 159 |  |
+| class | `RestructureResult` | 165 | 识别项目名称多选重构(S2)的结果摘要。 |
+| class | `SplitEngine` | 178 | Manages the hierarchical splits for all records. |
+| method | `SplitEngine.__init__ `(private)`` | 186 |  |
+| method | `SplitEngine._ensure_project_resolver `(private)`` | 200 |  |
+| method | `SplitEngine._recognize_row `(private)`` | 207 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
+| method | `SplitEngine.set_recognized_project` | 222 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
+| method | `SplitEngine._equal_split `(private)`` | 249 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
+| method | `SplitEngine._prior_basis_is_calc `(private)`` | 260 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
+| method | `SplitEngine._normalize_picks `(private)`` | 266 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
+| method | `SplitEngine._resolve_pick `(private)`` | 280 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
+| method | `SplitEngine._pick_clean_name `(private)`` | 301 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
+| method | `SplitEngine.apply_recognized_projects` | 311 | 按用户在「识别项目名称」列的多选结果重构该行所属流程的拆分(item #4 S2)。 |
+| method | `SplitEngine._split_l0_into_projects `(private)`` | 345 | 无需拆分行(L0) → 一级行(L1) + 每项目一条二级行；流程金额平均分 + 标红待确认。 |
+| method | `SplitEngine._kid_key `(private)`` | 385 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
+| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 389 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
+| method | `SplitEngine._apply_l1_projects `(private)`` | 400 | 一级行(L1)按用户多选重构(owner 金额矩阵)： |
+| method | `SplitEngine._rebuild_l1_children `(private)`` | 457 | 按 resolved 的新项目集重建一级行的二级子行。 |
+| method | `SplitEngine.reset_record_to_auto` | 515 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
+| method | `SplitEngine.rerecognize_unmatched` | 520 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
+| method | `SplitEngine.auto_split` | 568 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.subtree_row_ids` | 768 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 789 |  |
+| method | `SplitEngine.delete_row` | 830 |  |
+| method | `SplitEngine.on_cell_changed` | 854 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 955 |  |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 977 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
+| method | `SplitEngine._install `(private)`` | 1000 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1008 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1016 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1029 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1033 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1044 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1062 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1068 |  |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1088 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1095 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
+| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1111 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
+| method | `SplitEngine.to_dict_rows` | 1125 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1148 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 

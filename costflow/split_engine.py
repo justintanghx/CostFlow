@@ -34,10 +34,11 @@ from .schema import Record, split_multi_token
 
 
 # Row-type labels written into 流程拆分行 column.
-LABEL_NONE = "无需拆分"
-LABEL_L1 = "一级行"
-LABEL_L2 = "二级行"
-LABEL_L3 = "三级行"
+# 方案甲(owner 2026-06-07): 一级行→流程行, 二级行→拆分项目行, 三级行→拆分科目行。
+LABEL_NONE = "无需拆分行"
+LABEL_L1 = "流程行"
+LABEL_L2 = "拆分项目行"
+LABEL_L3 = "拆分科目行"
 
 # Background hex colors per row level (Phase 4.2 / item 1.⑩).
 # 统一颜色设计语言：值集中在 costflow.ui_colors（这里保留 COLOR_* 名做向后兼容别名）。
