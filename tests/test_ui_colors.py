@@ -22,8 +22,9 @@ class UiColorsTest(unittest.TestCase):
         # 锁死现有语义色值，防止重构期间漂移。
         self.assertEqual(ui_colors.LEVEL_L0, "#FFFFFF")
         self.assertEqual(ui_colors.LEVEL_L1, "#E3F2FD")
-        self.assertEqual(ui_colors.LEVEL_L2, "#FFF9C4")
-        self.assertEqual(ui_colors.LEVEL_L3, "#F8BBD0")
+        # ③ L2/L3 改为冷色蓝渐变(原浅黄/粉与识别黄太近)。
+        self.assertEqual(ui_colors.LEVEL_L2, "#BBDEFB")
+        self.assertEqual(ui_colors.LEVEL_L3, "#90CAF9")
         self.assertEqual(ui_colors.WARN, "#FFCDD2")
         self.assertEqual(ui_colors.RECOGNITION_PENDING, "#FFF59D")
         self.assertEqual(ui_colors.USER_SUPPLEMENT, "#E8F5E9")

@@ -47,9 +47,9 @@ _COLOR_LABELS = {
     ui_colors.UNCONFIRMED_BG: "粉(未确认项目)",
     ui_colors.USER_SUPPLEMENT: "绿(已补充)",
     ui_colors.USER_EDITED: "紫(已编辑)",
-    ui_colors.LEVEL_L1: "蓝(一级行)",
-    ui_colors.LEVEL_L2: "黄(二级行)",
-    ui_colors.LEVEL_L3: "粉(三级行)",
+    ui_colors.LEVEL_L1: "浅蓝(一级行)",
+    ui_colors.LEVEL_L2: "中蓝(二级行)",
+    ui_colors.LEVEL_L3: "深蓝(三级行)",
 }
 
 

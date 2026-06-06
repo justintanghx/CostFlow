@@ -10,7 +10,8 @@ owner 要求（ROUND 4 ③）：把单元格颜色含义统一定义成一套设
   复核红(WARN) > 用户手动编辑(USER_EDITED) > 用户补充(USER_SUPPLEMENT) >
   识别待确认(RECOGNITION_PENDING) > 行层级底色(LEVEL_*)。
   （上色代码在 presenter，按此顺序后写覆盖先写。）
-* 行层级底色用不同色系，扫一眼即知层级（一级蓝 / 二级浅黄 / 三级粉 / 无需拆分白）。
+* 行层级底色用同一**冷色蓝**渐变（越深=越下级），刻意避开暖色告警family（黄/红/橙/绿/紫），
+  这样识别待确认黄 / 复核红 等单元格告警色能在层级底色上明显跳出（owner ③）。
 
 历史上这些色值散落在 split_engine / presenter / excel_header_menu / cost_code。
 本模块集中之，旧处改为引用本模块（值不变）。
@@ -23,8 +24,8 @@ from dataclasses import dataclass
 # ── 行层级底色（Phase 4.2 / item 1.⑩）────────────────────────────────────
 LEVEL_L0 = "#FFFFFF"  # 无需拆分行：白
 LEVEL_L1 = "#E3F2FD"  # 一级（多项目汇总行）：浅蓝
-LEVEL_L2 = "#FFF9C4"  # 二级（拆分子行）：浅黄
-LEVEL_L3 = "#F8BBD0"  # 三级（再拆分行）：浅粉
+LEVEL_L2 = "#BBDEFB"  # 二级（拆分子行）：中蓝（原浅黄，与识别黄太近，③ 改冷色）
+LEVEL_L3 = "#90CAF9"  # 三级（再拆分行）：深蓝（原粉，③ 改冷色，渐变越深=越下级）
 
 # ── 复核 / 异常（红）item 1.② ──────────────────────────────────────────
 WARN = "#FFCDD2"  # 数量/合计不一致、平均分配、未知 Cost Code 等需复核
@@ -69,7 +70,7 @@ LEGEND: tuple[LegendEntry, ...] = (
     LegendEntry(SUGGESTION, "浅黄·建议", "系统建议 / 合计行底色"),
     LegendEntry(UNCONFIRMED_BG, "粉·未确认", "未确认 / 未识别项目"),
     LegendEntry(OVERPAID_BG, "红底白字·超付", "累计已付超过合同金额"),
-    LegendEntry(LEVEL_L1, "蓝·一级行", "一级行（多项目汇总）"),
-    LegendEntry(LEVEL_L2, "黄·二级行", "二级行（拆分子行）"),
-    LegendEntry(LEVEL_L3, "粉·三级行", "三级行（再拆分行）"),
+    LegendEntry(LEVEL_L1, "浅蓝·一级行", "一级行（多项目汇总）"),
+    LegendEntry(LEVEL_L2, "中蓝·二级行", "二级行（拆分子行）"),
+    LegendEntry(LEVEL_L3, "深蓝·三级行", "三级行（再拆分行）"),
 )
