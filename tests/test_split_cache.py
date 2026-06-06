@@ -365,6 +365,48 @@ class SplitCacheServiceTest(unittest.TestCase):
         # P3 不复活。
         self.assertEqual([n for n, _ in self._l2_rows(rid)], ["P1", "P2"])
 
+    def test_v10_old_flat_user_rows_degrade_to_valid_leaves(self):
+        # C9: v10 重算只清自动行(安全阀保留用户行); 旧扁平形态用户行(流程行+项目叶子带成本码,
+        # 无科目行)在方案甲里 = 有效的"无子行叶子", 取数/识别均正确 → 无需破坏性迁移。
+        from costflow.cost_rollup import leaf_items, project_recognition_row
+        from costflow.split_engine import SplitRow
+
+        class _Eng:
+            all_rows = {}
+
+        l1 = SplitRow("9-L1", 9, None, 1, 0, project_name="A | B", split_amount=300.0)
+        a = SplitRow(
+            "9-L2-0",
+            9,
+            "9-L1",
+            2,
+            1,
+            project_name="A",
+            cost_code="C1",
+            split_amount=100.0,
+            is_user_modified=True,
+            recognized_project_id="P1",
+        )
+        b = SplitRow(
+            "9-L2-1",
+            9,
+            "9-L1",
+            2,
+            2,
+            project_name="B",
+            cost_code="C2",
+            split_amount=200.0,
+            is_user_modified=True,
+            recognized_project_id="P2",
+        )
+        eng = _Eng()
+        eng.all_rows = {r.row_id: r for r in (l1, a, b)}
+        bucket = [(None, l1), (None, a), (None, b)]
+        leaves = leaf_items(bucket)
+        self.assertEqual({sr.row_id for _r, sr in leaves}, {"9-L2-0", "9-L2-1"})  # 排除流程行
+        self.assertEqual(round(sum(sr.split_amount for _r, sr in leaves), 2), 300.0)
+        self.assertIs(project_recognition_row(a, eng), a)  # 项目识别取自身(项目行)
+
 
 if __name__ == "__main__":
     unittest.main()
