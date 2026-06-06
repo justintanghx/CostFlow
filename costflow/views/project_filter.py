@@ -203,9 +203,10 @@ class ProjectFilterWidget(QWidget):
         # 候选勾选列表。
         self.list_widget = QListWidget(self)
         self.list_widget.setMinimumHeight(280)  # 加大滚动区, 便于在里面滚动筛选
-        self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        # ④ 所见即所得：只认 checkbox 勾选，不要"高亮选中=勾选"。改 NoSelection 去掉
+        # 多选高亮这一独立状态，避免"高亮3行却被算成已选"的口径错位（Excel/WPS 式）。
+        self.list_widget.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.list_widget.itemChanged.connect(self._on_item_changed)
-        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
         # WPS/Excel 式右键: 仅筛选此项 / 反选 / 全选 / 全不选 (统一筛选设计语言)。
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self._on_list_context_menu)
@@ -368,8 +369,8 @@ class ProjectFilterWidget(QWidget):
     def add_current_term(self) -> None:
         """把当前搜索关键字 + 列表里勾选/选中的项目名冻结成一个 group。"""
         term = self.search.text().strip()
-        # 收集当前 group 的成员: 列表里已勾选/选中的可见项目名
-        members = set(self._checked_visible_names()) | set(self._selected_visible_names())
+        # ④ 只认勾选：当前 group 的成员 = 列表里「已勾选」的可见项目名（不含高亮选中）。
+        members = set(self._checked_visible_names())
         candidate_set = set(self._matched_names())
         if candidate_set:
             members &= candidate_set
@@ -411,9 +412,9 @@ class ProjectFilterWidget(QWidget):
                 self.search.clear()
             finally:
                 self.search.blockSignals(False)
-        # 兜底 group: 列表里勾选了但还没点"添加筛选项目"的项目名当作单批
+        # 兜底 group: 列表里勾选了但还没点"添加筛选项目"的项目名当作单批（只认勾选）
         candidate_names = self._matched_names()
-        checked_visible = set(self._checked_visible_names()) | set(self._selected_visible_names())
+        checked_visible = set(self._checked_visible_names())
         if candidate_names:
             candidate_set = set(candidate_names)
             stray = {n for n in checked_visible if n in candidate_set}
@@ -525,16 +526,6 @@ class ProjectFilterWidget(QWidget):
                 names.append(str(name))
         return names
 
-    def _selected_visible_names(self) -> List[str]:
-        names: List[str] = []
-        for item in self.list_widget.selectedItems():
-            if item.isHidden():
-                continue
-            name = item.data(Qt.ItemDataRole.UserRole)
-            if name:
-                names.append(str(name))
-        return names
-
     def _on_search(self, _text: str) -> None:
         # 主搜索变化时不重置已手动取消勾选的条目，保留用户偏好；
         # 用户主动点"清空"才会重置。
@@ -557,24 +548,6 @@ class ProjectFilterWidget(QWidget):
             self._user_unchecked.add(key)
         self._update_stats()
         self._mark_pending()
-
-    def _on_selection_changed(self) -> None:
-        changed = False
-        self.list_widget.blockSignals(True)
-        try:
-            for item in self.list_widget.selectedItems():
-                if item.checkState() == Qt.CheckState.Checked:
-                    continue
-                item.setCheckState(Qt.CheckState.Checked)
-                name = item.data(Qt.ItemDataRole.UserRole)
-                if name:
-                    self._user_unchecked.discard(str(name).casefold())
-                changed = True
-        finally:
-            self.list_widget.blockSignals(False)
-        if changed:
-            self._update_stats()
-            self._mark_pending()
 
     def _select_all_visible(self) -> None:
         self.list_widget.blockSignals(True)
