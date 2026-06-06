@@ -344,25 +344,25 @@ _Master-data mirror sync and flow recognition cache services.._
 | function | `load_projects_from_db` | 33 | Build a ``ProjectIndex`` from the local ``cloud_project_master`` table. |
 | class | `MasterImportResult` | 68 |  |
 | function | `import_master_indexes` | 75 | Bulk-import an xlsx-loaded Project/Vendor index into the DB master tables. |
-| function | `recognize_vendors_if_missing` | 118 | One-time per-flow 收款单位(vendor) recognition for flows that have none yet |
-| function | `rerecognize_unmatched_vendors` | 164 | 第二批 ④(供应商侧): 标准供应商库改/增后，重新识别"还没认出来"的流程收款单位。 |
-| function | `resolve_master_indexes` | 204 | Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**. |
-| function | `load_vendors_from_db` | 231 | Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table |
-| class | `MasterDataSyncResult` | 256 |  |
-| class | `FlowRecognitionResult` | 262 |  |
-| function | `sync_master_indexes_to_local` | 268 | Mirror already-loaded Project/Vendor master indexes into local SQLite. |
-| class | `FlowRecognitionService` | 293 | Recognize Project/Vendor for flow rows and persist cache columns. |
-| method | `FlowRecognitionService.__init__ `(private)`` | 296 |  |
-| method | `FlowRecognitionService.from_indexes` | 301 |  |
-| method | `FlowRecognitionService.recognize_row` | 315 |  |
-| method | `FlowRecognitionService.recognize_project` | 322 |  |
-| method | `FlowRecognitionService.recognize_vendor` | 376 |  |
-| method | `FlowRecognitionService.recognize_flow_transactions` | 382 |  |
-| method | `FlowRecognitionService.recognize_and_persist_all` | 408 | Recognize every flow row and persist the result, batching the writes. |
-| function | `_row_values `(private)`` | 465 |  |
-| function | `_project_tokens `(private)`` | 473 |  |
-| function | `_first_text `(private)`` | 494 |  |
-| function | `_clean `(private)`` | 502 |  |
+| function | `recognize_vendors_if_missing` | 143 | One-time per-flow 收款单位(vendor) recognition for flows that have none yet |
+| function | `rerecognize_unmatched_vendors` | 189 | 第二批 ④(供应商侧): 标准供应商库改/增后，重新识别"还没认出来"的流程收款单位。 |
+| function | `resolve_master_indexes` | 229 | Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**. |
+| function | `load_vendors_from_db` | 256 | Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table |
+| class | `MasterDataSyncResult` | 281 |  |
+| class | `FlowRecognitionResult` | 287 |  |
+| function | `sync_master_indexes_to_local` | 293 | Mirror already-loaded Project/Vendor master indexes into local SQLite. |
+| class | `FlowRecognitionService` | 318 | Recognize Project/Vendor for flow rows and persist cache columns. |
+| method | `FlowRecognitionService.__init__ `(private)`` | 321 |  |
+| method | `FlowRecognitionService.from_indexes` | 326 |  |
+| method | `FlowRecognitionService.recognize_row` | 340 |  |
+| method | `FlowRecognitionService.recognize_project` | 347 |  |
+| method | `FlowRecognitionService.recognize_vendor` | 401 |  |
+| method | `FlowRecognitionService.recognize_flow_transactions` | 407 |  |
+| method | `FlowRecognitionService.recognize_and_persist_all` | 433 | Recognize every flow row and persist the result, batching the writes. |
+| function | `_row_values `(private)`` | 490 |  |
+| function | `_project_tokens `(private)`` | 498 |  |
+| function | `_first_text `(private)`` | 519 |  |
+| function | `_clean `(private)`` | 527 |  |
 
 ### `costflow/paths.py`
 

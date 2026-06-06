@@ -86,32 +86,57 @@ def import_master_indexes(
     leaving in-app rows not in the file untouched. ``mode="replace"`` additionally
     soft-deletes any existing id that the file does NOT contain (file becomes the
     source of truth). Reuses the audited DAO writes (revision++ / updated_at /
-    soft-delete) so an import behaves like a batch of manual edits."""
+    soft-delete) so an import behaves like a batch of manual edits.
+
+    ⑤ 完全保护(owner 确认): 来源=``manual`` 的行(用户在管理界面手动新增/修改)既不被
+    导入覆盖、也不被 replace 软删。旧库里没有 source 标记的行(NULL) 视为 import,照常
+    更新/软删。"""
+
+    def _is_manual(row) -> bool:
+        try:
+            return (row["source"] or "") == "manual"
+        except (KeyError, IndexError, TypeError):
+            return False
+
+    existing_p = list(dao.list_projects(org_id))
+    manual_p = {str(r["project_id"]).strip() for r in existing_p if _is_manual(r)}
     p_up = 0
     incoming_p = set()
     for p in getattr(project_index, "all", []):
+        pid = str(p.project_id).strip()
+        incoming_p.add(pid)
+        if pid in manual_p:
+            continue  # 手动行 → 不覆盖
         dao.upsert_project(org_id, p.project_id, p.name, source="import")
-        incoming_p.add(str(p.project_id).strip())
         p_up += 1
     p_del = 0
     if mode == "replace":
-        for row in dao.list_projects(org_id):
-            if str(row["project_id"]).strip() not in incoming_p:
-                dao.soft_delete_project(org_id, row["project_id"])
-                p_del += 1
+        for row in existing_p:
+            pid = str(row["project_id"]).strip()
+            if pid in incoming_p or _is_manual(row):
+                continue  # 文件里有 或 手动行 → 不软删
+            dao.soft_delete_project(org_id, row["project_id"])
+            p_del += 1
 
+    existing_v = list(dao.list_vendors(org_id))
+    manual_v = {str(r["vendor_id"]).strip() for r in existing_v if _is_manual(r)}
     v_up = 0
     incoming_v = set()
     for v in getattr(vendor_index, "all", []):
+        vid = str(v.vendor_id).strip()
+        incoming_v.add(vid)
+        if vid in manual_v:
+            continue  # 手动行 → 不覆盖
         dao.upsert_vendor(org_id, v.vendor_id, v.name, source="import")
-        incoming_v.add(str(v.vendor_id).strip())
         v_up += 1
     v_del = 0
     if mode == "replace":
-        for row in dao.list_vendors(org_id):
-            if str(row["vendor_id"]).strip() not in incoming_v:
-                dao.soft_delete_vendor(org_id, row["vendor_id"])
-                v_del += 1
+        for row in existing_v:
+            vid = str(row["vendor_id"]).strip()
+            if vid in incoming_v or _is_manual(row):
+                continue  # 文件里有 或 手动行 → 不软删
+            dao.soft_delete_vendor(org_id, row["vendor_id"])
+            v_del += 1
     return MasterImportResult(p_up, p_del, v_up, v_del)
 
 

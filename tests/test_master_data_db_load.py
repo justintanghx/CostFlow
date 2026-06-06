@@ -167,20 +167,38 @@ class MasterDataCrudTest(unittest.TestCase):
         self.dao.soft_delete_vendor(LOCAL_ORG_ID, "V-1")
         self.assertEqual(self.dao.vendor_count(LOCAL_ORG_ID), 0)
 
-    def test_import_merge_adds_and_updates_keeps_others(self):
+    def test_import_merge_updates_import_rows_keeps_others(self):
+        # ⑤ S1 来自上次导入(import) → merge 会更新; KEEP 是手动新增 → merge 本就不删。
         from costflow.master_data_sync import import_master_indexes
         from costflow.project_map import ProjectIndex, VendorIndex
 
-        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "old name")
-        self.dao.upsert_project(LOCAL_ORG_ID, "KEEP", "in-app only")
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "old name", source="import")
+        self.dao.upsert_project(LOCAL_ORG_ID, "KEEP", "in-app only")  # manual
         pidx = ProjectIndex([Project("S1", "new name"), Project("S2", "924 Magnolia Dr")])
         res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, VendorIndex([]), mode="merge")
-        self.assertEqual(res.projects_upserted, 2)
+        self.assertEqual(res.projects_upserted, 2)  # S1 更新 + S2 新增
         self.assertEqual(res.projects_deleted, 0)
         by_id = {r["project_id"]: r["project_name"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
-        self.assertEqual(by_id["S1"], "new name")  # updated
+        self.assertEqual(by_id["S1"], "new name")  # import 行被更新
         self.assertEqual(by_id["S2"], "924 Magnolia Dr")  # added
         self.assertIn("KEEP", by_id)  # merge does NOT remove in-app rows
+
+    def test_import_does_not_overwrite_manual_row(self):
+        # ⑤ 完全保护: Excel 里有同编号的手动行 → 不覆盖名字、来源仍是 manual。
+        from costflow.master_data_sync import import_master_indexes
+        from costflow.project_map import ProjectIndex, Vendor, VendorIndex
+
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "我的手填名字")  # manual
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V1", "我的手填供应商")  # manual
+        pidx = ProjectIndex([Project("S1", "excel 名字")])
+        vidx = VendorIndex([Vendor("V1", "excel 供应商")])
+        import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, vidx, mode="replace")
+        prow = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        vrow = self.dao.list_vendors(LOCAL_ORG_ID)[0]
+        self.assertEqual(prow["project_name"], "我的手填名字")  # 未被覆盖
+        self.assertEqual(prow["source"], "manual")
+        self.assertEqual(vrow["vendor_name"], "我的手填供应商")
+        self.assertEqual(vrow["source"], "manual")
 
     def test_explicit_parent_override_persists_and_loads(self):
         # 显式指定父项目(覆盖按编号自动推导) → 存 raw_json → 加载时生效。
@@ -258,17 +276,25 @@ class MasterDataCrudTest(unittest.TestCase):
         self.assertEqual(self.dao.list_projects(LOCAL_ORG_ID)[0]["source"], "import")
         self.assertEqual(self.dao.list_vendors(LOCAL_ORG_ID)[0]["source"], "import")
 
-    def test_import_replace_soft_deletes_missing(self):
+    def test_import_replace_soft_deletes_only_import_rows(self):
+        # ⑤ 覆盖模式只软删"来源=import"且 Excel 里没有的行; 手动行(MINE)受保护不删。
         from costflow.master_data_sync import import_master_indexes
-        from costflow.project_map import ProjectIndex, VendorIndex
+        from costflow.project_map import ProjectIndex, Vendor, VendorIndex
 
-        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "a")
-        self.dao.upsert_project(LOCAL_ORG_ID, "GONE", "not in file")
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "a", source="import")
+        self.dao.upsert_project(LOCAL_ORG_ID, "GONE", "import, not in file", source="import")
+        self.dao.upsert_project(LOCAL_ORG_ID, "MINE", "manual, not in file")  # manual
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V-IMP", "Imported", source="import")
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V-MINE", "My Vendor")  # manual, not in file
         pidx = ProjectIndex([Project("S1", "a")])
-        res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, VendorIndex([]), mode="replace")
-        self.assertEqual(res.projects_deleted, 1)
-        ids = {r["project_id"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
-        self.assertEqual(ids, {"S1"})  # GONE soft-deleted
+        vidx = VendorIndex([Vendor("V-IMP", "Imported")])
+        res = import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, vidx, mode="replace")
+        self.assertEqual(res.projects_deleted, 1)  # only GONE
+        self.assertEqual(res.vendors_deleted, 0)  # V-MINE manual, V-IMP in file
+        pids = {r["project_id"] for r in self.dao.list_projects(LOCAL_ORG_ID)}
+        vids = {r["vendor_id"] for r in self.dao.list_vendors(LOCAL_ORG_ID)}
+        self.assertEqual(pids, {"S1", "MINE"})  # GONE deleted, MINE protected
+        self.assertEqual(vids, {"V-IMP", "V-MINE"})  # V-MINE protected
 
 
 if __name__ == "__main__":
