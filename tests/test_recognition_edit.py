@@ -116,6 +116,25 @@ def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
     assert isinstance(ed_l2, FilterDropdownEditor)
 
 
+def test_restructure_is_undoable(loaded_window):
+    # C6: 识别多选重构走可撤销命令 — 撤销恢复原结构、重做再次重构。
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine, l0 = _req001_l0(window)
+    rid = l0.record_id
+    assert l0.level == 0
+    window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    # 撤销 → 恢复成原来的单条无需拆分行
+    window._v2_undo_stack.undo()
+    rows = engine.rows_by_record[rid]
+    assert len(rows) == 1
+    assert rows[0].level == 0
+    # 重做 → 再次拆成两条
+    window._v2_undo_stack.redo()
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+
+
 def test_user_edited_amount_gets_edited_color(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

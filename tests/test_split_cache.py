@@ -67,6 +67,25 @@ class SplitCacheServiceTest(unittest.TestCase):
         engine.all_rows = {row.row_id: row for row in rows}
         return engine
 
+    def test_replace_record_rows_deletes_existing_user_rows(self):
+        # C6: 全量替换删该 record 的全部行(含用户行)，避免撤销/返回初始后旧用户行残留。
+        engine = self._engine_with_rows()
+        engine.all_rows["1-L2-0"].is_user_modified = True  # 一条用户行
+        self.service.replace_record_rows(engine, [1])
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM split_rows WHERE record_id=1").fetchone()[0],
+            3,
+        )
+        # 收缩为单行(模拟合并回无需拆分行) → 旧的用户行也应被删掉，不残留
+        only_l1 = engine.all_rows["1-L1"]
+        engine.rows_by_record[1] = [only_l1]
+        engine.all_rows = {"1-L1": only_l1}
+        self.service.replace_record_rows(engine, [1])
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM split_rows WHERE record_id=1").fetchone()[0],
+            1,
+        )
+
     def test_compute_fingerprint_is_stable_and_missing_file_is_empty(self):
         first = compute_fingerprint(self.excel_path)
         second = compute_fingerprint(self.excel_path)

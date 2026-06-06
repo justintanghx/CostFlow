@@ -66,7 +66,58 @@ class CellEditCommand(QUndoCommand):
         )
 
 
+class SplitRestructureCommand(QUndoCommand):
+    """识别项目名称多选重构(item #4 S2/S3)的可撤销命令。
+
+    结构会变(增/删拆分行)，无法靠写回旧值还原 → 用深快照：
+      redo: 首次先深快照该流程当前所有拆分行，再走 ``_v2_write_cell`` 应用重构。
+      undo: 把深快照恢复回引擎并全量替换持久化。
+    挂在现有 ``_v2_undo_stack`` 上，所以工具栏「撤销」/Ctrl+Z/右键「返回上一步」通用。
+    """
+
+    def __init__(self, window, record_id, row_id, new_value, old_value, label="识别项目重构"):
+        super().__init__(label)
+        self.window = window
+        self.record_id = int(record_id)
+        self.row_id = row_id
+        self.new_value = "" if new_value is None else str(new_value)
+        self.old_value = "" if old_value is None else str(old_value)
+        self._before = None  # 深快照: List[SplitRow]
+
+    def redo(self):
+        import copy
+
+        eng = getattr(self.window, "_costflow_split_engine", None)
+        if eng is None:
+            return
+        if self._before is None:
+            self._before = copy.deepcopy(eng.rows_by_record.get(self.record_id, []))
+        self.window._v2_write_cell(
+            self.record_id,
+            "recognized_project_name",
+            self.new_value,
+            row_id=self.row_id,
+            old_value=self.old_value,
+        )
+
+    def undo(self):
+        self.window._v2_restore_record_rows(self.record_id, self._before)
+
+
 class EditingMixin:
+    def _v2_restore_record_rows(self, record_id, rows) -> None:
+        """把某流程的拆分行深快照恢复回引擎 + 全量替换持久化 + 刷新所有视图。
+        识别重构撤销 / 返回初始 用。"""
+        import copy
+
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None:
+            return
+        eng._install(int(record_id), copy.deepcopy(rows or []))
+        self._v2_replace_record_rows([int(record_id)])
+        self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
+        self._v2_refresh_all_views()
+
     def _v2_split_cell_value(self, split_row, col_key: str) -> str:
         if split_row is None:
             return ""
@@ -189,8 +240,13 @@ class EditingMixin:
             and row_id in getattr(eng, "all_rows", {})
             and eng.all_rows[row_id].level in (0, 1)
         ):
-            # item #4 S2 识别多选重构(结构变化)：暂直接写入；撤销在 C6 接入撤销栈。
-            self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
+            # item #4 S2 识别多选重构(结构变化)：走可撤销命令(深快照/恢复)，复用现有撤销栈。
+            if self._v2_undo_stack is None:
+                self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
+            else:
+                self._v2_undo_stack.push(
+                    SplitRestructureCommand(self, record_id, row_id, new, old)
+                )
             return
         if self._v2_undo_stack is None:
             self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
