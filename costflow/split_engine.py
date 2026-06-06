@@ -673,28 +673,62 @@ class SplitEngine:
                 for i in range(n)
             ]
 
-        def _add_l2(i, project_name, cost_code, amt, basis, note="", *, extra_flags=()):
-            flags = list(extra_flags)
+        def _add_l3(parent_l2, i, j, code, amt, basis, note=""):
+            # 拆分科目行(L3): 取数叶子, 承载金额+成本码; 不做项目识别(项目在父L2)。
+            flags = []
             if note == "sum_mismatch":
                 flags.append("split_amount_total_mismatch")
             if basis == ac.BASIS_AVERAGE:
-                # 源数据给不出每项目工天/工时 → 平均分配，标红让用户确认 (决策(b))。
                 flags.append("amount_assumed_average")
-            row = SplitRow(
-                row_id=f"{record.record_id}-L2-{i}",
+            l3 = SplitRow(
+                row_id=f"{record.record_id}-L3-{i}-{j}",
                 record_id=record.record_id,
-                parent_row_id=l1.row_id,
-                level=2,
-                sort_order=i + 1,
-                project_name=project_name,
-                cost_code=cost_code,
+                parent_row_id=parent_l2.row_id,
+                level=3,
+                sort_order=len(children),
+                project_name=parent_l2.project_name,
+                cost_code=code,
                 split_amount=amt,
                 split_basis=basis,
                 warning_flags=flags,
             )
-            self._mark_unknown_cost_codes(row)
-            self._recognize_row(row)  # 二级行识别项目 (item 1C-2)
-            children.append(row)
+            self._mark_unknown_cost_codes(l3)
+            children.append(l3)
+
+        def _add_project_l2(i, project_name, codes_amounts, *, leaf_merged_code=None, extra_flags=()):
+            """方案甲: 项目=拆分项目行(L2), 其每个科目=拆分科目行(L3)。
+            codes_amounts = [(code, amt, basis, note), ...]。
+            leaf_merged_code 非空(mismatch/空码)→ L2 当叶子(无 L3, 合并码写行上, 标红)。"""
+            l2 = SplitRow(
+                row_id=f"{record.record_id}-L2-{i}",
+                record_id=record.record_id,
+                parent_row_id=l1.row_id,
+                level=2,
+                sort_order=len(children),
+                project_name=project_name,
+                cost_code="",
+                warning_flags=list(extra_flags),
+            )
+            children.append(l2)
+            self._recognize_row(l2)  # 项目识别在拆分项目行(L2)
+            if leaf_merged_code is not None:
+                _code, amt, basis, note = codes_amounts[0]
+                l2.cost_code = leaf_merged_code
+                l2.split_amount = amt
+                l2.split_basis = basis
+                if note == "sum_mismatch":
+                    l2.warning_flags.append("split_amount_total_mismatch")
+                if basis == ac.BASIS_AVERAGE:
+                    l2.warning_flags.append("amount_assumed_average")
+                self._mark_unknown_cost_codes(l2)
+            else:
+                for j, (code, amt, basis, note) in enumerate(codes_amounts):
+                    _add_l3(l2, i, j, code, amt, basis, note)
+                l2.cost_code = " | ".join(
+                    dict.fromkeys(c for c, _a, _b, _n in codes_amounts if c)
+                )
+                l2.split_amount = round(sum(a for _c, a, _b, _n in codes_amounts), 2)
+                l2.split_basis = codes_amounts[0][2] if codes_amounts else ""
 
         if multi_project:
             # 流程项目名称 的顺序对多项目行不可靠；流程详情(desc_details) 给出
@@ -717,51 +751,51 @@ class SplitEngine:
             )
 
             if len(code_raw) <= 1:
-                # Bullet ①: 多项目共享单一成本码。
+                # Case A: 多项目共享单一成本码 → 每项目1条拆分项目行, 各挂1条拆分科目行(共享码)。
                 l1.split_dim = "project"
                 shared_code = code_raw[0] if code_raw else (codes[0] if codes else "")
-                # 金额引擎 (Phase B v2) 按门牌号配对，需要干净项目 token；display_projects
-                # 已是 L1 干净名 (含门牌号)，不能传带 "X days at" 措辞的 row_projects。
                 amts = _amounts_for(display_projects)
                 for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]
-                    _add_l2(i, p, shared_code, amt, basis, note)
+                    _add_project_l2(i, p, [(shared_code, amt, basis, note)])
             elif len(code_raw) == len(row_projects):
-                # Bullet ②: 项目↔成本码↔金额按流程详情顺序一一配对。
+                # Case B: 项目↔成本码 一一配对 → 每项目1条拆分项目行, 各挂1条拆分科目行。
                 l1.split_dim = "both"
                 amts = _amounts_for(display_projects)
                 extra = () if order_source_ok else ("project_order_unconfirmed",)
                 for i, p in enumerate(display_projects):
                     amt, basis, note = amts[i]
-                    _add_l2(i, p, code_raw[i], amt, basis, note, extra_flags=extra)
+                    _add_project_l2(i, p, [(code_raw[i], amt, basis, note)], extra_flags=extra)
             else:
-                # Bullet ②.2 / 决策Q4: 数量对不上 → 按项目拆、成本码合并显示并标红。
+                # Case C / mismatch (决策: 方案甲): 数量对不上、说不清科目归属 → 只拆到
+                # 拆分项目行(L2 叶子), 成本码合并写行上 + 整条标红, 等用户手动给每项目选科目。
                 l1.split_dim = "both"
                 merged_code = " | ".join(codes)
                 amts = _amounts_for(projects)
                 for i, p in enumerate(projects):
                     amt, basis, note = amts[i]
-                    _add_l2(
+                    _add_project_l2(
                         i,
                         p,
-                        merged_code,
-                        amt,
-                        basis,
-                        note,
+                        [(merged_code, amt, basis, note)],
+                        leaf_merged_code=merged_code,
                         extra_flags=("cost_code_count_mismatch",),
                     )
         else:
-            # Bullet ③ / 案例①: 单项目、多成本码。有每项金额则保留全部条目(含重复)，
-            # 否则去重 (Fix 5)。
+            # Case D: 单项目、多成本码 → 1条拆分项目行, 每科目1条拆分科目行。有每项金额则
+            # 保留全部条目(含重复)，否则去重 (Fix 5)。
             l1.split_dim = "cost_code"
             effective_codes = code_raw if has_entry_amounts else codes
             shared_proj = proj_raw[0] if proj_raw else (projects[0] if projects else "")
             amts = _amounts_for(effective_codes)
-            for i, c in enumerate(effective_codes):
-                amt, basis, note = amts[i]
-                _add_l2(i, shared_proj, c, amt, basis, note)
+            codes_amounts = [
+                (c, amts[i][0], amts[i][1], amts[i][2]) for i, c in enumerate(effective_codes)
+            ]
+            _add_project_l2(0, shared_proj, codes_amounts)
 
-        l1.split_basis = children[1].split_basis if len(children) > 1 else ""
+        # 聚合: 拆分项目行(有子)=Σ其拆分科目行, 流程行=Σ拆分项目行 (叶子L2不动)。
+        l1.split_amount = round(sum(c.split_amount for c in children if c.level == 2), 2)
+        l1.split_basis = next((c.split_basis for c in children if c.level == 2), "")
         self._install(record.record_id, children)
         return children
 
@@ -1066,24 +1100,28 @@ class SplitEngine:
             return int(default or 0)
 
     def _recompute_aggregate(self, record_id: int) -> None:
+        """自底向上聚合: 先 拆分科目行(L3)→拆分项目行(L2), 再 拆分项目行→流程行(L1)。
+        顺序很重要(先 L3→L2 再 L2→L1, 否则 L1 会汇总到未更新的 L2)。无子的叶子(叶子L2/
+        无需拆分行)不动。"""
         rows = self.rows_by_record.get(record_id, [])
         l1 = next((r for r in rows if r.level == 1), None)
         if not l1:
             return
         l2s = [r for r in rows if r.level == 2]
-        if l2s:
-            l1.split_amount = round(sum(r.split_amount for r in l2s), 2)
-            l1.project_name = " | ".join(
-                dict.fromkeys(r.project_name for r in l2s if r.project_name)
-            )
-            l1.cost_code = " | ".join(dict.fromkeys(r.cost_code for r in l2s if r.cost_code))
-        # And L3 -> L2 aggregation
+        # 1) L3 → L2 (仅对有子行的拆分项目行; 叶子L2 保持自身金额/成本码)
         for parent in l2s:
             kids = [r for r in rows if r.parent_row_id == parent.row_id]
             if not kids:
                 continue
             parent.split_amount = round(sum(r.split_amount for r in kids), 2)
             parent.cost_code = " | ".join(dict.fromkeys(r.cost_code for r in kids if r.cost_code))
+        # 2) L2 → L1
+        if l2s:
+            l1.split_amount = round(sum(r.split_amount for r in l2s), 2)
+            l1.project_name = " | ".join(
+                dict.fromkeys(r.project_name for r in l2s if r.project_name)
+            )
+            l1.cost_code = " | ".join(dict.fromkeys(r.cost_code for r in l2s if r.cost_code))
 
     def _rebuild_parent_aggregate_str(self, parent: SplitRow, attr: str) -> None:
         rows = self.rows_by_record.get(parent.record_id, [])

@@ -346,8 +346,9 @@ class SplitCacheServiceTest(unittest.TestCase):
         engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
         engine.auto_split(rec)
         self.service.store_all(self.excel_path, "fp1", engine)
-        # 真实应用行为：只编辑 P2 金额（合法 50，合计 250<300），引擎只标记 P2 这一行。
-        engine.on_cell_changed(f"{rid}-L2-1", "split_amount", "100", "50")
+        # 真实应用行为：只编辑 P2 金额（合法 50，合计 250<300），引擎只标记这一行。
+        # 方案甲: 金额落在叶子(拆分科目行 L3); 改 P2 分支的科目行, 其父项目行L2 重算为 50。
+        engine.on_cell_changed(f"{rid}-L3-1-0", "split_amount", "100", "50")
         self.service.update_for_records(self.excel_path, engine, [rid])
         self._simulate_reimport_rebuild([rec])
         # 兄弟 P1/P3 必须保留，且 P2 的编辑值保留（不塌成只剩 P2）。

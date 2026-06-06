@@ -3,7 +3,7 @@ import unittest
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import ProjectIndex
 from costflow.schema import Record
-from costflow.split_engine import LABEL_L1, LABEL_L2, LABEL_NONE, SplitEngine
+from costflow.split_engine import LABEL_NONE, SplitEngine
 
 
 def make_record(record_id=1, **values):
@@ -14,6 +14,12 @@ def make_record(record_id=1, **values):
 def make_engine(valid_codes=None):
     entries = [CostCodeEntry(code=code, description=code) for code in (valid_codes or [])]
     return SplitEngine(ProjectIndex([]), CostCodeIndex(entries))
+
+
+def _leaves(rows):
+    """取数叶子 = 无子行的行(拆分科目行L3 / 叶子拆分项目行L2 / 无需拆分行L0)。"""
+    parents = {r.parent_row_id for r in rows if r.parent_row_id}
+    return [r for r in rows if r.row_id not in parents]
 
 
 class PureHelpersTest(unittest.TestCase):
@@ -105,15 +111,19 @@ class SplitEngineTest(unittest.TestCase):
 
         rows = make_engine(["01-00-0000"]).auto_split(record)
 
-        self.assertEqual([r.level_label for r in rows], [LABEL_L1, LABEL_L2, LABEL_L2])
+        # 方案甲: 流程行→每项目拆分项目行→每科目拆分科目行(共享单码各1条L3)。
+        self.assertEqual([r.level for r in rows], [1, 2, 3, 2, 3])
         self.assertEqual(rows[0].split_dim, "project")
         self.assertEqual(
-            [(r.project_name, r.cost_code, r.split_amount) for r in rows[1:]],
+            [(r.project_name, r.cost_code, r.split_amount) for r in _leaves(rows)],
             [
                 ("Project A", "01-00-0000", 100.0),
                 ("Project B", "01-00-0000", 200.0),
             ],
         )
+        l2s = [r for r in rows if r.level == 2]
+        self.assertEqual([r.split_amount for r in l2s], [100.0, 200.0])  # 项目行=ΣL3
+        self.assertEqual(rows[0].split_amount, 300.0)  # 流程行=ΣL2
 
     def test_auto_split_warns_when_cost_code_counts_do_not_match_projects(self):
         record = make_record(
@@ -125,8 +135,12 @@ class SplitEngineTest(unittest.TestCase):
 
         rows = make_engine(["01-00-0000", "02-00-0000", "03-00-0000"]).auto_split(record)
 
+        # mismatch(方案甲): 只拆到拆分项目行(L2 叶子, 无科目行), 合并码 + 整条标红。
         self.assertEqual(rows[0].split_dim, "both")
-        self.assertTrue(all("cost_code_count_mismatch" in r.warning_flags for r in rows[1:]))
+        self.assertEqual([r.level for r in rows], [1, 2, 2])
+        leaves = _leaves(rows)
+        self.assertTrue(all("cost_code_count_mismatch" in r.warning_flags for r in leaves))
+        self.assertTrue(all(r.cost_code == "01-00-0000 | 02-00-0000 | 03-00-0000" for r in leaves))
 
     def test_case1_single_project_keeps_duplicate_cost_codes_by_position(self):
         # 用户案例①：单项目，成本码含重复，流程拆分金额按位置对应 → 保留 3 行。
@@ -139,8 +153,9 @@ class SplitEngineTest(unittest.TestCase):
         rows = make_engine(["09-60-0030", "08-10-0030"]).auto_split(record)
 
         self.assertEqual(rows[0].split_dim, "cost_code")
+        self.assertEqual([r.level for r in rows], [1, 2, 3, 3, 3])
         self.assertEqual(
-            [(r.project_name, r.cost_code, r.split_amount) for r in rows[1:]],
+            [(r.project_name, r.cost_code, r.split_amount) for r in _leaves(rows)],
             [
                 ("16970 Cypress Way", "09-60-0030", 11970.0),
                 ("16970 Cypress Way", "09-60-0030", 15000.0),
@@ -161,14 +176,14 @@ class SplitEngineTest(unittest.TestCase):
 
         self.assertEqual(rows[0].split_dim, "both")
         self.assertEqual(
-            [(r.project_name, r.cost_code, r.split_amount) for r in rows[1:]],
+            [(r.project_name, r.cost_code, r.split_amount) for r in _leaves(rows)],
             [
                 ("8126 White Oak Ave", "08-10-0020", 15161.60),
                 ("1258 Doral", "08-10-0020", 9888.0),
                 ("8120 White Oak Ave", "09-90-0030", 41200.0),
             ],
         )
-        self.assertTrue(all("project_order_unconfirmed" not in r.warning_flags for r in rows[1:]))
+        self.assertTrue(all("project_order_unconfirmed" not in r.warning_flags for r in rows))
 
     def test_multi_project_without_flow_detail_flags_order_unconfirmed(self):
         # 流程详情给不出可靠顺序 → 按原顺序配对并整组标记待确认 (决策2)。
@@ -181,11 +196,12 @@ class SplitEngineTest(unittest.TestCase):
         )
         rows = make_engine().auto_split(record)
 
+        l2s = [r for r in rows if r.level == 2]
         self.assertEqual(
-            [r.project_name for r in rows[1:]],
+            [r.project_name for r in l2s],
             ["8120 White Oak Ave", "8126 White Oak Ave", "1258 Doral"],
         )
-        self.assertTrue(all("project_order_unconfirmed" in r.warning_flags for r in rows[1:]))
+        self.assertTrue(all("project_order_unconfirmed" in r.warning_flags for r in l2s))
 
     def test_subtree_row_ids_returns_l1_plus_children(self):
         # 项目⑤：打开上级完整行应连带二级/三级行。
@@ -199,12 +215,16 @@ class SplitEngineTest(unittest.TestCase):
         rows = engine.auto_split(record)
         l1 = rows[0]
         l2_first = rows[1]
+        l3_first = rows[2]
 
-        subtree = engine.subtree_row_ids(l1.row_id)
-        # L1 + its 3 L2 children.
-        self.assertEqual(subtree, {r.row_id for r in rows})
-        # From a leaf L2 the subtree is just itself (no descendants).
-        self.assertEqual(engine.subtree_row_ids(l2_first.row_id), {l2_first.row_id})
+        # 流程行的子树 = 全部行。
+        self.assertEqual(engine.subtree_row_ids(l1.row_id), {r.row_id for r in rows})
+        # 拆分项目行的子树 = 自己 + 其拆分科目行。
+        self.assertEqual(
+            engine.subtree_row_ids(l2_first.row_id), {l2_first.row_id, l3_first.row_id}
+        )
+        # 叶子拆分科目行的子树 = 自己。
+        self.assertEqual(engine.subtree_row_ids(l3_first.row_id), {l3_first.row_id})
         self.assertEqual(engine.subtree_row_ids("missing"), set())
 
     def test_zero_amount_entry_is_kept(self):
@@ -217,7 +237,7 @@ class SplitEngineTest(unittest.TestCase):
         )
         rows = make_engine(["06-11-0010", "06-11-0020"]).auto_split(record)
 
-        self.assertEqual([r.split_amount for r in rows[1:]], [41200.0, 0.0])
+        self.assertEqual([r.split_amount for r in _leaves(rows)], [41200.0, 0.0])
 
     def test_labor_detail_uses_clean_l1_name_not_days_at_prefix(self):
         # 真实行 0038：流程详情用 "N days at <项目>" 劳务措辞。二级行名字必须显示
@@ -232,8 +252,9 @@ class SplitEngineTest(unittest.TestCase):
         )
         rows = make_engine(["01-21-0016 Contractor Overhead"]).auto_split(record)
 
+        l2s = [r for r in rows if r.level == 2]
         self.assertEqual(
-            [r.project_name for r in rows[1:]],
+            [r.project_name for r in l2s],
             ["1585", "374 s", "15851 Izorah way", "906"],
         )
 
@@ -247,8 +268,9 @@ class SplitEngineTest(unittest.TestCase):
             desc_details="",
         )
         rows = make_engine(["01-00-0000"]).auto_split(record)
-        self.assertEqual([r.split_amount for r in rows[1:]], [50.0, 50.0])
-        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in rows[1:]))
+        leaves = _leaves(rows)
+        self.assertEqual([r.split_amount for r in leaves], [50.0, 50.0])
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in leaves))
 
     def test_labor_detail_clean_name_follows_detail_order(self):
         # 流程详情顺序与 L1 顺序不同 → 名字仍是干净 L1，但按流程详情顺序排列，
@@ -262,7 +284,8 @@ class SplitEngineTest(unittest.TestCase):
         )
         rows = make_engine(["01-21-0016"]).auto_split(record)
 
-        self.assertEqual([r.project_name for r in rows[1:]], ["906", "1585"])
+        l2s = [r for r in rows if r.level == 2]
+        self.assertEqual([r.project_name for r in l2s], ["906", "1585"])
 
 
 if __name__ == "__main__":
