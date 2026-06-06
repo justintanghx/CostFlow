@@ -40,6 +40,25 @@ def deserialize_header_sorts(entries: Sequence[Sequence[str]]) -> dict[str, str]
     return ordered
 
 
+def cascading_rows(
+    rows: Sequence[Any],
+    filters: Mapping[str, HeaderFilterSpec],
+    col_key: str,
+    *,
+    column_keys: Iterable[str] | None = None,
+) -> list[Any]:
+    """递进筛选 (Excel/WPS)：返回"应用了除 ``col_key`` 自己以外的所有列筛选"后的行。
+
+    打开某一列的筛选菜单时，用它来收集候选值/颜色——这样候选只会是"在当前其它筛选下
+    确实存在"的值，用户勾选后再 AND 起来就不会出现"全空"。忽略 col_key 自己的筛选是为了
+    让用户仍能看到/改动本列的全部候选（否则本列会被自己锁死）。
+    """
+    others = {k: v for k, v in (filters or {}).items() if k != col_key}
+    if not others:
+        return list(rows)
+    return apply_header_state_to_rows(rows, others, {}, column_keys=column_keys)
+
+
 def apply_header_state_to_rows(
     rows: Sequence[Any],
     filters: Mapping[str, HeaderFilterSpec],

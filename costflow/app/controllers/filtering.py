@@ -691,7 +691,20 @@ class FilteringMixin:
         seen = set()
         colors = []
         seen_color = set()
-        for row in self._v2_owner_base_rows(owner, target_grid):
+        # Bug①：列筛选要递进 (Excel/WPS)。候选值/颜色取自"已通过其它列筛选"的行，
+        # 否则用户会勾到当前视图里不存在的值，两个筛选一 AND 就全空了。
+        candidate_rows = self._v2_owner_base_rows(owner, target_grid)
+        try:
+            from costflow.services.grid_filter_sort import cascading_rows
+
+            existing_filters = self._v2_owner_header_filters(owner)
+            column_keys = {c.key for c in target_grid.grid_model().columns()}
+            candidate_rows = cascading_rows(
+                candidate_rows, existing_filters, col_key, column_keys=column_keys
+            )
+        except Exception as e:
+            print(f"_v2_show_grid_header_menu cascade warning: {e}")
+        for row in candidate_rows:
             cell_values = getattr(row, "cells", row if isinstance(row, dict) else {})
             v = cell_values.get(col_key, "") if isinstance(cell_values, dict) else ""
             if v is not None:

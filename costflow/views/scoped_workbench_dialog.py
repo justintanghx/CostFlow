@@ -255,9 +255,20 @@ class ScopedWorkbenchDialog(QDialog):
                     break
         if col is None:
             return
+        # Bug①：列筛选递进 (Excel/WPS)。候选值取自"已通过其它列筛选"的行。
+        candidate_rows = self._base_rows
+        try:
+            from costflow.services.grid_filter_sort import cascading_rows
+
+            column_keys = {c.key for c in self.grid.grid_model().columns()}
+            candidate_rows = cascading_rows(
+                self._base_rows, self._header_filters(), col_key, column_keys=column_keys
+            )
+        except Exception as e:
+            print(f"scoped header menu cascade warning: {e}")
         values = []
         seen = set()
-        for row in self._base_rows:
+        for row in candidate_rows:
             value = str(row.cells.get(col_key, "") or "")
             if value in seen:
                 continue
