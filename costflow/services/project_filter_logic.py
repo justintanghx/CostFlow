@@ -31,21 +31,33 @@ def compute_leaf_hide_ids(rows: Iterable[Any], keep_leaf: Callable[[Any], bool])
 
     hide: set[str] = set()
     for rrows in by_record.values():
-        l1 = next((r for r in rrows if getattr(r, "level", None) == 1), None)
-        l3_by_parent: dict[str, list[Any]] = {}
+        # 方案甲: 取数叶子 = 无子行的行(拆分科目行L3 / 叶子拆分项目行L2(mismatch) / 无需拆分行L0)。
+        parent_ids = {
+            getattr(r, "parent_row_id", None) for r in rrows if getattr(r, "parent_row_id", None)
+        }
+        kids: dict[str, list[Any]] = {}
         for r in rrows:
-            if getattr(r, "level", None) == 3 and getattr(r, "parent_row_id", None):
-                l3_by_parent.setdefault(r.parent_row_id, []).append(r)
-        any_hidden = False
-        for sr in rrows:
-            if getattr(sr, "level", None) not in (0, 2):
+            pid = getattr(r, "parent_row_id", None)
+            if pid:
+                kids.setdefault(pid, []).append(r)
+        hidden_leaf_ids: set[str] = set()
+        for leaf in rrows:
+            if leaf.row_id in parent_ids:
+                continue  # 非叶子(有子行)
+            if keep_leaf(leaf):
                 continue
-            if keep_leaf(sr):
-                continue
-            hide.add(sr.row_id)
-            any_hidden = True
-            for child in l3_by_parent.get(sr.row_id, []):
-                hide.add(child.row_id)
-        if l1 is not None and any_hidden:
+            hide.add(leaf.row_id)
+            hidden_leaf_ids.add(leaf.row_id)
+        if not hidden_leaf_ids:
+            continue
+        # 某拆分项目行(L2)的所有(科目行)子叶子都被隐藏 → 连该项目行一起隐藏。
+        for r in rrows:
+            if getattr(r, "level", None) == 2 and r.row_id in parent_ids:
+                child_ids = [c.row_id for c in kids.get(r.row_id, [])]
+                if child_ids and all(c in hidden_leaf_ids for c in child_ids):
+                    hide.add(r.row_id)
+        # 流程行(L1): 本流程有任一叶子被隐藏 → 隐藏(否则汇总额与所显示对不上)。
+        l1 = next((r for r in rrows if getattr(r, "level", None) == 1), None)
+        if l1 is not None:
             hide.add(l1.row_id)
     return hide

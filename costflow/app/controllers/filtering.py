@@ -427,55 +427,17 @@ class FilteringMixin:
 
                 resolver = ProjectResolver(index)
             name_by_id = self._v2_recognition_name_by_id()
+            from costflow.cost_rollup import project_recognition_row
 
             def keep_leaf(sr):
-                return matcher(self._v2_leaf_filter_key(sr, resolver, name_by_id))
+                # 方案甲: 取数叶子可能是拆分科目行(L3,无项目识别)→爬到父拆分项目行(L2)取识别。
+                prow = project_recognition_row(sr, eng)
+                return matcher(self._v2_leaf_filter_key(prow, resolver, name_by_id))
 
             rows = []
             for rec in records:
                 rows.extend(eng.rows_by_record.get(rec.record_id) or [])
             return compute_leaf_hide_ids(rows, keep_leaf)
-        except Exception as e:
-            print(f"_v2_compute_project_hide_ids error: {e}")
-            return set()
-
-    def _v2_compute_project_hide_ids_legacy(self, records):
-        try:
-            if self._v2_project_filter is None:
-                return set()
-            state = self._v2_project_filter.state()
-            if not state or not getattr(state, "selected_names", None):
-                return set()
-            split_engine = self._costflow_split_engine
-            if split_engine is None:
-                return set()
-            matcher = self._v2_make_project_matcher(state)
-            hide: set = set()
-            for rec in records:
-                rows = split_engine.rows_by_record.get(rec.record_id) or []
-                l2_rows = [r for r in rows if r.level == 2]
-                l1_row = next((r for r in rows if r.level == 1), None)
-                if not l2_rows:
-                    continue
-                children_by_parent = {}
-                for r in rows:
-                    if r.level == 3 and r.parent_row_id:
-                        children_by_parent.setdefault(r.parent_row_id, []).append(r)
-                kept_l2 = []
-                for sr in l2_rows:
-                    pname = sr.project_name or ""
-                    if matcher(pname):
-                        kept_l2.append(sr)
-                    else:
-                        hide.add(sr.row_id)
-                        # Also hide L3 grandchildren of an excluded L2.
-                        for r in children_by_parent.get(sr.row_id, []):
-                            hide.add(r.row_id)
-                # If only a single L2 survives, collapse: hide L1 too so the
-                # grid shows the single matched row only.
-                if l1_row is not None and len(kept_l2) <= 1:
-                    hide.add(l1_row.row_id)
-            return hide
         except Exception as e:
             print(f"_v2_compute_project_hide_ids error: {e}")
             return set()

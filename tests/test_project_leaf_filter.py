@@ -122,6 +122,49 @@ def test_compute_project_hide_ids_by_recognition(loaded_window):
     assert window._v2_compute_project_hide_ids([rec]) == {"999999-L2-1", "999999-L1"}
 
 
+def test_nested_l3_leaf_climbs_to_parent_l2_recognition(loaded_window):
+    """方案甲: 取数叶子=拆分科目行(L3, 无项目识别); 项目筛选爬到父拆分项目行(L2)取识别。"""
+    from costflow.project_map import Project, ProjectIndex
+    from costflow.split_engine import SplitRow
+
+    window = loaded_window
+    window._costflow_projects = ProjectIndex([Project(project_id="P1", name="Alpha")])
+    eng = window._costflow_split_engine
+    rid = 888888
+    rows = [
+        SplitRow("888888-L1", rid, None, 1, 0, project_name="Alpha | Zzz"),
+        SplitRow(
+            "888888-L2-0", rid, "888888-L1", 2, 1, project_name="Alpha", recognized_project_id="P1"
+        ),
+        SplitRow("888888-L3-0-0", rid, "888888-L2-0", 3, 2, project_name="Alpha", cost_code="01"),
+        SplitRow("888888-L2-1", rid, "888888-L1", 2, 3, project_name="Zzz Unknown Place"),
+        SplitRow(
+            "888888-L3-1-0",
+            rid,
+            "888888-L2-1",
+            3,
+            4,
+            project_name="Zzz Unknown Place",
+            cost_code="02",
+        ),
+    ]
+    eng.rows_by_record[rid] = rows
+    for r in rows:
+        eng.all_rows[r.row_id] = r
+
+    class _Rec:
+        record_id = rid
+
+    rec = _Rec()
+    # 选 Alpha → 只留 Alpha 分支(拆分项目行L2-0 + 其拆分科目行L3); Zzz 分支 + 流程行隐藏。
+    window._v2_project_filter.set_confirmed_names(["Alpha"], emit=False)
+    assert window._v2_compute_project_hide_ids([rec]) == {
+        "888888-L3-1-0",
+        "888888-L2-1",
+        "888888-L1",
+    }
+
+
 def test_project_bucket_empty_vs_unmatched_vs_recognized(loaded_window):
     """① 归桶: 已识别→标准名; 名空→空项目名称; 有名未匹配→无法与标准项目名称对应。"""
     from costflow.project_map import Project, ProjectIndex, ProjectResolver

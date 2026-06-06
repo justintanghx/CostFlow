@@ -36,6 +36,21 @@ def leaf_items(bucket: Sequence[Tuple[object, object]]) -> List[Tuple[object, ob
     return out
 
 
+def project_recognition_row(leaf, engine):
+    """方案甲: 项目识别落在 项目行(无需拆分行 L0 / 拆分项目行 L2)。取数叶子可能是
+    拆分科目行(L3, 只有金额+成本码, 无项目识别) → 爬到父拆分项目行(L2) 取项目识别;
+    L0 / 叶子L2 用自身。``engine`` 提供 all_rows 查父(无则原样返回)。"""
+    level = getattr(leaf, "level", None)
+    if level in (0, 2):
+        return leaf
+    parent_id = getattr(leaf, "parent_row_id", None)
+    if parent_id and engine is not None:
+        parent = getattr(engine, "all_rows", {}).get(parent_id)
+        if parent is not None:
+            return parent
+    return leaf
+
+
 def flow_amount(bucket: Sequence[Tuple[object, object]]) -> float:
     """Sum source flow Amount once per record."""
     seen: Set[int] = set()
