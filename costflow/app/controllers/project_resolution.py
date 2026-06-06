@@ -22,15 +22,44 @@ class ProjectResolutionMixin:
     # 项目筛选候选: 识别项目名 + "(未识别/空)" (item 项目筛选改造, owner 2026-06-06)。
     UNRECOGNIZED_PROJECT_LABEL = "(未识别/空)"
 
+    def _v2_recognition_name_by_id(self) -> dict:
+        """主数据 project_id → 现名 映射(识别项目名称按 id 取现名,改名自动跟随)。"""
+        idx = getattr(self, "_costflow_projects", None)
+        out: dict = {}
+        for p in getattr(idx, "all", []) or []:
+            pid = getattr(p, "project_id", "")
+            if pid:
+                out[str(pid)] = str(getattr(p, "name", "") or "")
+        return out
+
+    def _v2_leaf_recognized_name(self, sr, resolver, name_by_id) -> str:
+        """一个叶子行(无需拆分 level0 / 二级 level2)的「识别项目名称」展示值。
+
+        与数据展示栏「识别项目名称」列同源: 优先冻结的 recognized_project_id(含人工确认)
+        → 主数据现名; 否则按叶子自身名字解析; 都没有 → 「(未识别/空)」。
+        """
+        rid = getattr(sr, "recognized_project_id", "") or ""
+        if rid:
+            nm = name_by_id.get(str(rid)) or (getattr(sr, "recognized_project_name", "") or "")
+            if nm:
+                return nm
+        if resolver is not None:
+            try:
+                res = resolver.resolve_token(getattr(sr, "project_name", "") or "")
+                if getattr(res, "project_id", "") and getattr(res, "project_name", ""):
+                    return res.project_name
+            except Exception:
+                pass
+        return self.UNRECOGNIZED_PROJECT_LABEL
+
     def _refresh_project_filter_candidates(self) -> None:
-        """候选项 = **识别项目名称**(按主数据解析 sw_project_addr 得到的标准项目名)
-        + 合成项「(未识别/空)」，不再列裸门牌号/原始地址 (owner 需求)。
+        """候选项 = 各叶子行的**识别项目名称**(去重) + 合成项「(未识别/空)」。
 
-        同时预算每条 record 的"识别项目筛选文本"(record_id → "名1 | 名2 | (未识别/空)")，
-        供 _v2_apply_filters 按识别项目匹配，避免每次筛选重复解析。
-
-        无主数据时退回原行为(按 sw_project_addr 原始 token 列候选)，保证旧测试/无
-        主数据场景仍可用。
+        owner 口径(2026-06-06): 项目筛选取值来自「识别项目名称」列。候选与每条 record 的
+        "识别项目筛选文本"(record_id → "名1 | 名2 | (未识别/空)")都按叶子行识别名生成,
+        与 _v2_compute_project_hide_ids 的叶子级隐藏同源 → 记录入选与子行去留口径一致,
+        不会出现"入选却整条空"。某 record 尚无拆分行(懒加载)时退回按 sw_project_addr 解析;
+        无主数据时退回原始地址 token(保证旧测试/无主数据场景可用)。
         """
         if self._v2_project_filter is None:
             return
@@ -54,35 +83,62 @@ class ProjectResolutionMixin:
                 print(f"_refresh_project_filter_candidates warning: {e}")
             return
 
-        try:
-            from costflow.project_map import ProjectResolver
-        except Exception as e:
-            print(f"_refresh_project_filter_candidates import warning: {e}")
-            return
-        resolver = ProjectResolver(index)
+        resolver = self._v2_project_resolver()
+        if resolver is None:
+            try:
+                from costflow.project_map import ProjectResolver
+
+                resolver = ProjectResolver(index)
+            except Exception:
+                resolver = None
+        name_by_id = self._v2_recognition_name_by_id()
+        eng = getattr(self, "_costflow_split_engine", None)
         candidates: set = set()
         rec_text: dict = {}
         any_unmatched = False
         for rec in self._costflow_records or []:
-            try:
-                addr = rec.get("sw_project_addr") or rec.get("desc_project_addr") or ""
-            except Exception:
-                addr = ""
+            leaves = (
+                [
+                    r
+                    for r in (eng.rows_by_record.get(rec.record_id) or [])
+                    if getattr(r, "level", None) in (0, 2)
+                ]
+                if eng is not None
+                else []
+            )
             names: list = []
-            unmatched_here = False
-            for tok in str(addr).split("|"):
-                tok = tok.strip()
-                if not tok:
-                    continue
-                res = resolver.resolve_token(tok)
-                if getattr(res, "project_id", "") and getattr(res, "project_name", ""):
-                    names.append(res.project_name)
-                    candidates.add(res.project_name)
-                else:
-                    unmatched_here = True
-            if unmatched_here:
-                any_unmatched = True
-                names.append(self.UNRECOGNIZED_PROJECT_LABEL)
+            if leaves:
+                for sr in leaves:
+                    nm = self._v2_leaf_recognized_name(sr, resolver, name_by_id)
+                    if nm == self.UNRECOGNIZED_PROJECT_LABEL:
+                        any_unmatched = True
+                    else:
+                        candidates.add(nm)
+                    names.append(nm)
+            else:
+                # 尚无拆分行 → 退回按 sw_project_addr token 解析。
+                try:
+                    addr = rec.get("sw_project_addr") or rec.get("desc_project_addr") or ""
+                except Exception:
+                    addr = ""
+                unmatched_here = False
+                for tok in str(addr).split("|"):
+                    tok = tok.strip()
+                    if not tok:
+                        continue
+                    res = resolver.resolve_token(tok) if resolver is not None else None
+                    if (
+                        res is not None
+                        and getattr(res, "project_id", "")
+                        and getattr(res, "project_name", "")
+                    ):
+                        names.append(res.project_name)
+                        candidates.add(res.project_name)
+                    else:
+                        unmatched_here = True
+                if unmatched_here:
+                    any_unmatched = True
+                    names.append(self.UNRECOGNIZED_PROJECT_LABEL)
             rec_text[rec.record_id] = " | ".join(dict.fromkeys(names))
         self._v2_record_recognized_filter_text = rec_text
         if any_unmatched:

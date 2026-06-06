@@ -396,10 +396,48 @@ class FilteringMixin:
         return _match
 
     def _v2_compute_project_hide_ids(self, records):
-        """项目筛选只决定"哪些流程显示"，命中流程**整条**显示——不再按项目隐藏
-        二级子行 (owner 不变量: 各界面/视角显示同一套拆分行, 金额对得上)。故恒返回
-        空集。流程级筛选已在 ``_v2_apply_filters`` 完成。"""
-        return set()
+        """项目筛选 = 按「识别项目名称」**叶子级**过滤 (owner 口径 2026-06-06)。
+
+        选项目 X → 只显示识别项目名称=X 的叶子行(无需拆分 level0 / 二级 level2);
+        选「(未识别/空)」→ 只显示识别为空的叶子行。某流程被筛掉部分子行时,其一级汇总行
+        也隐藏(否则汇总额与所显示子行对不上)。这不违反"金额对得上": 每条显示叶子行金额
+        不变, 项目桶合计=其叶子行之和。匹配器与 _v2_apply_filters 的入选判定同源(同一
+        `_v2_make_project_matcher` + 同一 `_v2_leaf_recognized_name`), 故入选的流程必有
+        ≥1 叶子保留, 不会"入选却整条空"。"""
+        try:
+            if self._v2_project_filter is None:
+                return set()
+            state = self._v2_project_filter.state()
+            if not state or not getattr(state, "selected_names", None):
+                return set()
+            eng = self._costflow_split_engine
+            if eng is None:
+                return set()
+            # 仅在有主数据(识别项目名称可解析)时做叶子级隐藏; 无主数据时候选是原始地址
+            # token, 记录级筛选已在 _v2_apply_filters 完成, 这里整条显示(保持旧行为)。
+            index = getattr(self, "_costflow_projects", None)
+            if index is None or not getattr(index, "all", []):
+                return set()
+            from costflow.services.project_filter_logic import compute_leaf_hide_ids
+
+            matcher = self._v2_make_project_matcher(state)  # text -> 是否显示(已含 排除模式)
+            resolver = self._v2_project_resolver()
+            if resolver is None:
+                from costflow.project_map import ProjectResolver
+
+                resolver = ProjectResolver(index)
+            name_by_id = self._v2_recognition_name_by_id()
+
+            def keep_leaf(sr):
+                return matcher(self._v2_leaf_recognized_name(sr, resolver, name_by_id))
+
+            rows = []
+            for rec in records:
+                rows.extend(eng.rows_by_record.get(rec.record_id) or [])
+            return compute_leaf_hide_ids(rows, keep_leaf)
+        except Exception as e:
+            print(f"_v2_compute_project_hide_ids error: {e}")
+            return set()
 
     def _v2_compute_project_hide_ids_legacy(self, records):
         try:
