@@ -26,7 +26,7 @@ from ..cost_logic import (
 )
 from .. import cost_rollup
 from .. import ui_colors
-from ..constants import EMPTY_PROJECT_LABEL
+from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
 from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
 from ..split_engine import (
@@ -532,10 +532,22 @@ def _populate(
         _disp = live or (sr.recognized_project_name or "")
         # owner ①: 识别项目名称为空 → 统一显示「空项目名称」(仅叶子行; L1 汇总行见 else 分支)。
         cells["recognized_project_name"] = _disp if _disp.strip() else EMPTY_PROJECT_LABEL
-        # 识别收款单位是 per-flow 识别结果，loader 存在 Record.derived(不在 effective)。
-        cells["recognized_vendor_name"] = str(
-            (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""
-        )
+        # 识别收款单位 per-flow 识别结果(loader 存 Record.derived)。owner ②: 主库识别名 /
+        # 找不到→原收款单位名 / 空→「空收款单位」; 未匹配标黄、人工改过显已编辑色。
+        _vd = getattr(rec, "derived", None) or {}
+        _vname = str(_vd.get("recognized_vendor_name") or "").strip()
+        _vstate = str(_vd.get("recognized_vendor_state") or "")
+        if _vname:
+            cells["recognized_vendor_name"] = _vname
+        else:
+            _payee = str(rec.get("payee") or "").strip()
+            cells["recognized_vendor_name"] = _payee or EMPTY_VENDOR_LABEL
+        if _vstate == "user":
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.USER_EDITED
+            grow.tooltips["recognized_vendor_name"] = "收款单位由用户人工确认/修改。"
+        elif not (str(_vd.get("recognized_vendor_id") or "").strip() and _vname):
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_PENDING
+            grow.tooltips["recognized_vendor_name"] = "收款单位未匹配标准供应商，请确认。"
         if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_PENDING
             grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"

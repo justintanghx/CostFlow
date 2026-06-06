@@ -276,8 +276,9 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("payee",         "流程收款单位",       G_PAYMENT, editable=False, width=140,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。
-    GridColumn("recognized_vendor_name",  "识别收款单位", G_PAYMENT, editable=False, width=160,
+    # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。双击可人工确认/修改(②)。
+    GridColumn("recognized_vendor_name",  "识别收款单位", G_PAYMENT, editable=True, width=160,
+               dropdown="vendors",
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("project_name",  "流程项目名称",       G_PAYMENT, editable=True, width=200,
                dropdown="projects",

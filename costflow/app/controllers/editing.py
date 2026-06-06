@@ -387,7 +387,21 @@ class EditingMixin:
         self._v2_silent_undo = True
         try:
             eng = getattr(self, "_costflow_split_engine", None)
-            if (
+            if col_key == "recognized_vendor_name":
+                # ② 识别收款单位人工确认/修改(per-flow): 解析标准供应商→冻结+刷新所有窗口。
+                original_value = str(
+                    (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""
+                )
+                self._v2_set_recognized_vendor(rec, value)
+                self._v2_log_adjustment(
+                    record_id=record_id,
+                    row_id=row_id or str(record_id),
+                    column_key=col_key,
+                    original_value=original_value,
+                    old_value=old_value,
+                    new_value=value,
+                )
+            elif (
                 eng is not None
                 and row_id in getattr(eng, "all_rows", {})
                 and col_key == "recognized_project_name"
@@ -570,6 +584,42 @@ class EditingMixin:
             self._v2_refresh_all_views()
         finally:
             self._v2_silent_undo = False
+
+    def _v2_set_recognized_vendor(self, rec, value) -> None:
+        """② 人工确认/修改一条流程的识别收款单位(per-flow)。
+
+        解析到标准供应商 → 冻结 recognized_vendor_id/name (state=user); 解析不到 → 存字面名
+        (id 空, state=user); 写回 Record.derived + flow_transactions, 供所有视角(含供应商视角
+        统计)使用。供应商识别是 per-flow 的,改一处该流程所有叶子行随刷新统一显示。
+        """
+        name = clean_text(value)
+        vid, vname, state = "", name, "user"
+        if name:
+            resolver = self._v2_vendor_resolver()
+            if resolver is not None:
+                try:
+                    res = resolver.resolve(name)
+                    if getattr(res, "vendor_id", "") and getattr(res, "vendor_name", ""):
+                        vid, vname = res.vendor_id, res.vendor_name
+                except Exception as e:
+                    print(f"_v2_set_recognized_vendor resolve warning: {e}")
+        derived = getattr(rec, "derived", None)
+        if derived is None:
+            derived = {}
+            rec.derived = derived
+        derived["recognized_vendor_id"] = vid
+        derived["recognized_vendor_name"] = vname
+        derived["recognized_vendor_state"] = state
+        try:
+            from costflow.db import FlowTransactionDAO
+
+            rk = getattr(rec, "record_key", "") or ""
+            if rk and self._costflow_db is not None:
+                FlowTransactionDAO(self._costflow_db).update_vendor_recognition(
+                    rk, vendor_id=vid, vendor_name=vname, state=state, method="manual", score=1.0
+                )
+        except Exception as e:
+            print(f"_v2_set_recognized_vendor persist warning: {e}")
 
     def _v2_open_current_project_split_parents(self) -> None:
         """Open a live editable window for split parent rows in current filters."""

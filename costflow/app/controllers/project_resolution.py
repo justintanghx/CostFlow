@@ -258,6 +258,18 @@ class ProjectResolutionMixin:
                             base.append(name)
                             seen.add(name)
                 return base
+            if key == "vendors":
+                # 识别收款单位下拉(②): 标准供应商库名称 + 用户自建。
+                if self._costflow_vendors is not None:
+                    try:
+                        return [
+                            getattr(v, "display", None) or getattr(v, "name", "")
+                            for v in getattr(self._costflow_vendors, "all", []) or []
+                            if (getattr(v, "name", "") or getattr(v, "display", ""))
+                        ]
+                    except Exception:
+                        return []
+                return []
             if key == "contract_kind":
                 return ["主合同", "变更合同"]
             if key == "yes_no":
