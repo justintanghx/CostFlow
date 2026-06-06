@@ -37,6 +37,42 @@ TEXT_CONTAINS = "包含"
 TEXT_NOT_CONTAINS = "不包含"
 TEXT_EQUALS = "等于"
 TEXT_NOT_EQUALS = "不等于"
+TEXT_STARTS = "开头是"
+TEXT_ENDS = "结尾是"
+
+# 文本筛选下拉里展示的全部操作符顺序（列筛选 + 自定义筛选共用）。
+TEXT_MODES = (
+    TEXT_CONTAINS,
+    TEXT_NOT_CONTAINS,
+    TEXT_EQUALS,
+    TEXT_NOT_EQUALS,
+    TEXT_STARTS,
+    TEXT_ENDS,
+)
+
+
+def _text_cond_ok(mode: str, query: str, value: str) -> bool:
+    """单个文本条件是否命中（大小写不敏感）。供 matches() 的条件1/条件2 复用。
+
+    空 query 视为「不筛」→ 直接 True，调用方据此判断条件是否活跃。
+    """
+    if not query:
+        return True
+    q = query.lower()
+    v = (value or "").lower()
+    if mode == TEXT_CONTAINS:
+        return q in v
+    if mode == TEXT_NOT_CONTAINS:
+        return q not in v
+    if mode == TEXT_EQUALS:
+        return v == q
+    if mode == TEXT_NOT_EQUALS:
+        return v != q
+    if mode == TEXT_STARTS:
+        return v.startswith(q)
+    if mode == TEXT_ENDS:
+        return v.endswith(q)
+    return True
 
 # 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors(精简调色板)。
 _COLOR_LABELS = {
@@ -97,15 +133,7 @@ class HeaderFilterSpec:
             if value not in self.selected_values:
                 return False
         if self.text_query:
-            q = self.text_query.lower()
-            v = (value or "").lower()
-            if self.text_mode == TEXT_CONTAINS and q not in v:
-                return False
-            if self.text_mode == TEXT_NOT_CONTAINS and q in v:
-                return False
-            if self.text_mode == TEXT_EQUALS and v != q:
-                return False
-            if self.text_mode == TEXT_NOT_EQUALS and v == q:
+            if not _text_cond_ok(self.text_mode, self.text_query, value):
                 return False
         if self.num_min is not None or self.num_max is not None:
             try:
@@ -237,8 +265,7 @@ class ExcelHeaderMenu(QDialog):
         text_tab = QWidget(tabs)
         tf = QFormLayout(text_tab)
         self.text_mode = QComboBox(text_tab)
-        self.text_mode.addItems([TEXT_CONTAINS, TEXT_NOT_CONTAINS,
-                                 TEXT_EQUALS, TEXT_NOT_EQUALS])
+        self.text_mode.addItems(list(TEXT_MODES))
         self.text_input = QLineEdit(text_tab)
         tf.addRow("条件：", self.text_mode)
         tf.addRow("值：", self.text_input)
