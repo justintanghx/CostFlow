@@ -1629,9 +1629,15 @@ class AnalysisMixin:
                 if changed_pids:
                     self._v2_persist_split_records(changed_pids)
 
-            # 3) 供应商侧: 重识别未识别流程 → 更新内存 derived(presenter 读这里) + 落库。
+            # 3) 供应商侧: 重识别未识别/孤儿流程 → 更新内存 derived + 落库。
+            # 传入 valid_vendor_ids 以识别"指向已删供应商"的孤儿行(① 动态识别)。
+            valid_vids = {
+                str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id
+            }
             changed_recs = rerecognize_unmatched_vendors(
-                getattr(self, "_costflow_records", None), self._v2_vendor_resolver()
+                getattr(self, "_costflow_records", None),
+                self._v2_vendor_resolver(),
+                valid_vendor_ids=valid_vids,
             )
             if changed_recs:
                 dao = FlowTransactionDAO(db)

@@ -186,39 +186,57 @@ def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, sh
     return done
 
 
-def rerecognize_unmatched_vendors(records, vendor_resolver) -> list:
-    """第二批 ④(供应商侧): 标准供应商库改/增后，重新识别"还没认出来"的流程收款单位。
+def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=None) -> list:
+    """第二批 ④ + ① 动态识别(供应商侧): 重新识别"没认出来"或"指向已删供应商"的流程。
 
-    重识别范围(owner 确认): ``recognized_vendor_id`` 为空(=未匹配/空) 且 state≠"user"
-    (非人工确认) 的流程。已匹配到供应商(有 vendor_id)或人工确认过的一律**冻结**。
-    供应商识别是 per-flow 的，结果写在内存 ``Record.derived`` 上(presenter 读这里)；
-    本函数就地更新 derived 并返回**有变化的 record 列表**，由调用方持久化到
-    flow_transactions。只有在重识别**确实匹配上**(新 vendor_id 非空)时才更新——还是认不
-    出的保持原样、不产生无谓写入。
+    重识别范围:
+    - Case A (原 ④): ``recognized_vendor_id`` 为空(=未匹配) 且 state≠"user"
+    - Case B (新 ①): ``recognized_vendor_id`` 已设, 但该 ID 不在 valid_vendor_ids 中
+      (供应商被删除 → 孤儿 ID, 行仍显示旧供应商名)
+    state=user 的行一律冻结。
+
+    valid_vendor_ids: 当前活跃供应商 ID 集合(None=不检查孤儿, 向后兼容)。
+
+    Case B 结果:
+    - 能匹配到新供应商 → 更新
+    - 匹配不到 → 清空 vendor_id, state=unmatched (不再显示已删供应商旧名称)
     """
     changed: list = []
     if vendor_resolver is None:
         return changed
     for rec in records or []:
         derived = getattr(rec, "derived", None) or {}
-        if str(derived.get("recognized_vendor_id") or "").strip():
-            continue  # 已匹配 → 冻结
         if str(derived.get("recognized_vendor_state") or "") == "user":
             continue  # 人工确认 → 冻结
+        vid = str(derived.get("recognized_vendor_id") or "").strip()
+        if vid:
+            # 有 ID: 检查是否孤儿(仅当传入了 valid_vendor_ids)
+            if valid_vendor_ids is None or vid in valid_vendor_ids:
+                continue  # 有效 ID 或不检查孤儿 → 冻结
+            # Case B: 孤儿 ID → 往下走重识别
+        # Case A (vid 空) 或 Case B (vid 孤儿) → 尝试重识别
         payee = str((rec.get("payee") if hasattr(rec, "get") else "") or "").strip()
         if not payee:
-            continue  # 无收款单位可识别
+            continue
         try:
             res = vendor_resolver.resolve(payee)
         except Exception as e:  # pragma: no cover - defensive
             print(f"rerecognize_unmatched_vendors resolve warning: {e}")
             continue
-        if not getattr(res, "vendor_id", ""):
-            continue  # 还是认不出 → 保持原样
         d = getattr(rec, "derived", None)
         if d is None:
             d = {}
             rec.derived = d
+        if not getattr(res, "vendor_id", ""):
+            # 匹配不到:
+            # Case A: 还是认不出 → 原样不动(不产生无谓写入)
+            # Case B: 孤儿, 清空旧 ID, 标 unmatched(不再显示已删供应商名称)
+            if vid:
+                d["recognized_vendor_id"] = ""
+                d["recognized_vendor_name"] = ""
+                d["recognized_vendor_state"] = "unmatched"
+                changed.append(rec)
+            continue
         d["recognized_vendor_id"] = res.vendor_id
         d["recognized_vendor_name"] = res.vendor_name
         d["recognized_vendor_state"] = res.state

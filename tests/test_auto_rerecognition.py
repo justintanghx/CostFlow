@@ -151,5 +151,84 @@ class VendorRerecognitionTest(unittest.TestCase):
         self.assertEqual(changed, [])
 
 
+class OrphanedRerecognitionTest(unittest.TestCase):
+    """① 动态识别: 已识别项目/供应商被删除后, 指向已删项目的行应重识别(不再显示旧快照名)。"""
+
+    def _engine(self, projects):
+        return SplitEngine(ProjectIndex(projects), CostCodeIndex([]))
+
+    # ---- 项目侧 ----
+
+    def test_orphaned_project_rerecognizes_when_new_project_added(self):
+        # 先识别成 OLD_ID, 然后主数据把 OLD_ID 删掉并加了一个能匹配的新项目。
+        eng = self._engine(
+            [Project("OLD_ID", "924 Magnolia Dr", door_number="924", is_parent=True)]
+        )
+        rec = make_record(sw_project_addr="924 Magnolia Dr", amount="100")
+        rows = eng.auto_split(rec)
+        self.assertEqual(rows[0].recognized_project_id, "OLD_ID")
+        # 删掉 OLD_ID, 换成新 ID NEW_ID
+        _swap_master(eng, [Project("NEW_ID", "924 Magnolia Dr", door_number="924", is_parent=True)])
+        changed = eng.rerecognize_unmatched()
+        self.assertEqual(changed, [rec.record_id])
+        self.assertEqual(rows[0].recognized_project_id, "NEW_ID")
+
+    def test_orphaned_project_becomes_unmatched_when_no_replacement(self):
+        # 先识别成 OLD_ID, 然后整个删掉(主数据表清空), 重识别后变为空/unmatched。
+        eng = self._engine(
+            [Project("OLD_ID", "924 Magnolia Dr", door_number="924", is_parent=True)]
+        )
+        rec = make_record(sw_project_addr="924 Magnolia Dr", amount="100")
+        rows = eng.auto_split(rec)
+        self.assertEqual(rows[0].recognized_project_id, "OLD_ID")
+        _swap_master(eng, [])  # 删掉所有标准项目
+        changed = eng.rerecognize_unmatched()
+        self.assertEqual(changed, [rec.record_id])
+        self.assertEqual(rows[0].recognized_project_id, "")  # 不再指向已删的 OLD_ID
+
+    def test_user_confirmed_orphaned_row_still_frozen(self):
+        # state=user 的行即便指向已删项目也不重识别(用户手动确认优先级最高)。
+        eng = self._engine(
+            [Project("OLD_ID", "924 Magnolia Dr", door_number="924", is_parent=True)]
+        )
+        rec = make_record(sw_project_addr="924 Magnolia Dr", amount="100")
+        rows = eng.auto_split(rec)
+        eng.set_recognized_project(rows[0].row_id, "924 Magnolia Dr")  # state=user
+        _swap_master(eng, [])  # 删除所有标准项目
+        changed = eng.rerecognize_unmatched()
+        self.assertEqual(changed, [])  # 手动确认行不被重识别
+
+    # ---- 供应商侧 ----
+
+    def test_orphaned_vendor_rerecognizes_when_new_vendor_added(self):
+        rec = make_record(payee="Home Depot")
+        rec.derived = {
+            "recognized_vendor_id": "V-OLD",  # 已被删
+            "recognized_vendor_state": "confirmed",
+            "recognized_vendor_name": "Old Depot",
+        }
+        # 重新加了能匹配的供应商(新 ID)
+        resolver = VendorResolver(VendorIndex([Vendor("V-NEW", "Home Depot")]))
+        valid_vids = {"V-NEW"}
+        changed = rerecognize_unmatched_vendors([rec], resolver, valid_vendor_ids=valid_vids)
+        self.assertEqual(changed, [rec])
+        self.assertEqual(rec.derived["recognized_vendor_id"], "V-NEW")
+
+    def test_orphaned_vendor_cleared_when_no_replacement(self):
+        # 删除了供应商, 也没有替代 → 清空 vendor_id, state=unmatched。
+        rec = make_record(payee="Home Depot")
+        rec.derived = {
+            "recognized_vendor_id": "V-OLD",
+            "recognized_vendor_state": "confirmed",
+            "recognized_vendor_name": "Old Depot",
+        }
+        resolver = VendorResolver(VendorIndex([]))  # 空供应商表
+        valid_vids: set = set()
+        changed = rerecognize_unmatched_vendors([rec], resolver, valid_vendor_ids=valid_vids)
+        self.assertEqual(changed, [rec])
+        self.assertEqual(rec.derived["recognized_vendor_id"], "")
+        self.assertEqual(rec.derived["recognized_vendor_state"], "unmatched")
+
+
 if __name__ == "__main__":
     unittest.main()
