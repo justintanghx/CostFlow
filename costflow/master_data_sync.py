@@ -161,6 +161,46 @@ def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, sh
     return done
 
 
+def rerecognize_unmatched_vendors(records, vendor_resolver) -> list:
+    """第二批 ④(供应商侧): 标准供应商库改/增后，重新识别"还没认出来"的流程收款单位。
+
+    重识别范围(owner 确认): ``recognized_vendor_id`` 为空(=未匹配/空) 且 state≠"user"
+    (非人工确认) 的流程。已匹配到供应商(有 vendor_id)或人工确认过的一律**冻结**。
+    供应商识别是 per-flow 的，结果写在内存 ``Record.derived`` 上(presenter 读这里)；
+    本函数就地更新 derived 并返回**有变化的 record 列表**，由调用方持久化到
+    flow_transactions。只有在重识别**确实匹配上**(新 vendor_id 非空)时才更新——还是认不
+    出的保持原样、不产生无谓写入。
+    """
+    changed: list = []
+    if vendor_resolver is None:
+        return changed
+    for rec in records or []:
+        derived = getattr(rec, "derived", None) or {}
+        if str(derived.get("recognized_vendor_id") or "").strip():
+            continue  # 已匹配 → 冻结
+        if str(derived.get("recognized_vendor_state") or "") == "user":
+            continue  # 人工确认 → 冻结
+        payee = str((rec.get("payee") if hasattr(rec, "get") else "") or "").strip()
+        if not payee:
+            continue  # 无收款单位可识别
+        try:
+            res = vendor_resolver.resolve(payee)
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"rerecognize_unmatched_vendors resolve warning: {e}")
+            continue
+        if not getattr(res, "vendor_id", ""):
+            continue  # 还是认不出 → 保持原样
+        d = getattr(rec, "derived", None)
+        if d is None:
+            d = {}
+            rec.derived = d
+        d["recognized_vendor_id"] = res.vendor_id
+        d["recognized_vendor_name"] = res.vendor_name
+        d["recognized_vendor_state"] = res.state
+        changed.append(rec)
+    return changed
+
+
 def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
     """Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**.
 

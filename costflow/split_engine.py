@@ -233,6 +233,47 @@ class SplitEngine:
         row.is_user_modified = True
         return row
 
+    def rerecognize_unmatched(self) -> List[int]:
+        """第二批 ④: 主数据(标准项目表)改名/新增后，重新识别"还没认出来"的叶子行。
+
+        重识别的范围(owner 确认): ``recognized_project_id`` 为空(=识别为空/无法对应/
+        多义) 且 **未被用户碰过**(state≠"user" 且 not is_user_modified) 的 L0/L2 行。
+        已识别成功(有 project_id)或用户手动确认/编辑过的行一律**冻结**、不重算覆盖——
+        所以本操作只会让"没认出的"变好，绝不动已认对的行。
+
+        前置: 调用方需先把 ``self.project_index`` 换成最新主数据并清掉
+        ``self._project_resolver`` 缓存(见 _ensure_project_resolver)。
+
+        返回: 识别结果发生变化的 record_id 列表(供增量持久化)。
+        """
+        from .project_map import recognize_split_project
+
+        resolver = self._ensure_project_resolver()
+        changed: List[int] = []
+        for record_id, rows in self.rows_by_record.items():
+            touched = False
+            for row in rows:
+                if row.level not in (0, 2):
+                    continue
+                if (row.recognized_project_id or "").strip():
+                    continue  # 已识别成功 → 冻结
+                if row.recognized_project_state == "user" or row.is_user_modified:
+                    continue  # 用户人工确认/编辑过 → 冻结
+                rec = recognize_split_project(resolver, row.project_name)
+                new_id = rec.project_id or ""
+                new_state = rec.state or ""
+                if new_id == (row.recognized_project_id or "") and new_state == (
+                    row.recognized_project_state or ""
+                ):
+                    continue  # 结果没变(还是认不出) → 不动
+                row.recognized_project_id = new_id
+                row.recognized_project_state = new_state
+                row.recognized_project_name = rec.project_name or (row.project_name or "")
+                touched = True
+            if touched:
+                changed.append(record_id)
+        return changed
+
     # ---- public API --------------------------------------------------------
     def auto_split(self, record: Record) -> List[SplitRow]:
         """Build the initial tree for ``record`` (item 1, bullets ①–③).

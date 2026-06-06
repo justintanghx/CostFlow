@@ -1580,6 +1580,8 @@ class AnalysisMixin:
             # 主数据已变 → 标记需要刷新输入索引(下次刷新/加载用新主数据重建识别)。
             if hasattr(self, "_v2_mark_db_dirty"):
                 self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+            # 第二批 ④: 立刻用新主数据重识别"还没认出来"的叶子行(已识别/人工确认的冻结)。
+            self._v2_rerecognize_after_master_change()
 
         dlg = MasterDataDialog(
             MasterDataMirrorDAO(self._costflow_db),
@@ -1588,6 +1590,71 @@ class AnalysisMixin:
             parent=self,
         )
         dlg.exec()
+
+    def _v2_rerecognize_after_master_change(self) -> None:
+        """第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。
+
+        范围(owner 确认): 识别为空 / 无法对应 / 多义 的行重认; 已识别成功(有 id)或用户
+        人工确认(state=user)的冻结、不被覆盖。不做整体重拆(符合稳定性原则),只就地更新
+        识别结果并持久化 + 刷新所有视图。
+        """
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import FlowTransactionDAO
+            from costflow.master_data_sync import (
+                load_projects_from_db,
+                load_vendors_from_db,
+                rerecognize_unmatched_vendors,
+            )
+
+            # 1) 用最新主数据重建索引(resolver / presenter 名字映射都从这里取)。
+            new_projects = load_projects_from_db(db)
+            new_vendors = load_vendors_from_db(db)
+            self._costflow_projects = new_projects
+            self._costflow_vendors = new_vendors
+
+            # 2) 项目侧: 换引擎 index + 清 resolver 缓存 → 重识别未识别叶子 → 增量持久化。
+            engine = getattr(self, "_costflow_split_engine", None)
+            changed_pids = []
+            if engine is not None:
+                engine.project_index = new_projects
+                engine._project_resolver = None
+                changed_pids = engine.rerecognize_unmatched()
+                if changed_pids:
+                    self._v2_persist_split_records(changed_pids)
+
+            # 3) 供应商侧: 重识别未识别流程 → 更新内存 derived(presenter 读这里) + 落库。
+            changed_recs = rerecognize_unmatched_vendors(
+                getattr(self, "_costflow_records", None), self._v2_vendor_resolver()
+            )
+            if changed_recs:
+                dao = FlowTransactionDAO(db)
+                with db.transaction():
+                    for rec in changed_recs:
+                        rk = getattr(rec, "record_key", "") or ""
+                        d = getattr(rec, "derived", None) or {}
+                        if not rk:
+                            continue
+                        dao.update_vendor_recognition(
+                            rk,
+                            vendor_id=d.get("recognized_vendor_id", ""),
+                            vendor_name=d.get("recognized_vendor_name", ""),
+                            state=d.get("recognized_vendor_state", ""),
+                            method="auto",
+                            score=1.0,
+                        )
+
+            # 4) 刷新主网格 + 所有子窗口,立即显示新识别结果/颜色。
+            if hasattr(self, "_v2_refresh_all_views"):
+                self._v2_refresh_all_views()
+            print(
+                f"④ 自动重识别: 项目 {len(changed_pids)} 条记录, "
+                f"收款单位 {len(changed_recs)} 条流程"
+            )
+        except Exception as e:  # noqa: BLE001 — 重识别失败不应阻断保存
+            print(f"_v2_rerecognize_after_master_change warning: {e}")
 
     def _v2_build_supplier_maintenance_dialog(self):
         from costflow.services.special_modules import SupplierMappingService
