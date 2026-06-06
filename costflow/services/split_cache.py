@@ -458,6 +458,24 @@ class SplitCacheService:
                     rows_written += 1
         return rows_written
 
+    def replace_record_rows(self, engine: SplitEngine, changed_record_ids: Iterable[int]) -> int:
+        """全量替换若干 record 的所有 split_rows(删该 record 全部行再插当前引擎行)。
+
+        与 ``update_for_records`` 的区别：后者只删 ``is_user_modified=0`` 的自动行(安全阀)，
+        因此识别重构/撤销/返回初始 中**被移除的旧用户行**删不掉、会在库里残留。本方法删全部，
+        用于这些"必须以引擎当前状态为准"的写回。
+        """
+        rows_written = 0
+        key_map = flow_record_key_map(self.db)
+        with self.db.transaction() as conn:
+            for rid in changed_record_ids:
+                conn.execute("DELETE FROM split_rows WHERE record_id=?", (int(rid),))
+                record_key = key_map.get(int(rid), "")
+                for r in engine.rows_by_record.get(int(rid), []):
+                    self._insert_split_row(conn, r, record_key)
+                    rows_written += 1
+        return rows_written
+
     def invalidate(self, excel_path: str) -> None:
         """Force the next start to recompute splits (e.g. after a 自动更新)."""
         clear_revision_cache(self.db)

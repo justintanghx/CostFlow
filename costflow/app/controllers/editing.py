@@ -182,6 +182,16 @@ class EditingMixin:
                 self._v2_save_analysis_override(row_id, col_key, new)
                 self._v2_refresh_grid()
             return
+        eng = getattr(self, "_costflow_split_engine", None)
+        if (
+            col_key == "recognized_project_name"
+            and eng is not None
+            and row_id in getattr(eng, "all_rows", {})
+            and eng.all_rows[row_id].level in (0, 1)
+        ):
+            # item #4 S2 识别多选重构(结构变化)：暂直接写入；撤销在 C6 接入撤销栈。
+            self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
+            return
         if self._v2_undo_stack is None:
             self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
             return
@@ -406,13 +416,21 @@ class EditingMixin:
                 and row_id in getattr(eng, "all_rows", {})
                 and col_key == "recognized_project_name"
             ):
-                # ①c 识别项目名称简单写入(S1)：人工确认/修改一个 L0/L2 行的识别项目，
-                # 解析到主数据(命中冻结 id / 未命中存字面名)、记为 user、整行受保护。
+                # 识别项目名称写入：按行层级分派(item #4)。
+                #  L2/L3 → 单选人工确认(S1, set_recognized_project)。
+                #  L0/L1 → 多选重构(S2, apply_recognized_projects)，结构会变 → 全量替换持久化
+                #          (update_for_records 的安全阀只删自动行，删不掉已移除的旧用户行)。
                 try:
                     target = eng.all_rows.get(row_id)
                     original_value = getattr(target, "recognized_project_name", "") or ""
-                    eng.set_recognized_project(row_id, value)
-                    self._v2_persist_split_records([record_id])
+                    if target is not None and target.level in (0, 1):
+                        eng.apply_recognized_projects(
+                            row_id, str(value).split("|"), record=rec
+                        )
+                        self._v2_replace_record_rows([record_id])
+                    else:
+                        eng.set_recognized_project(row_id, value)
+                        self._v2_persist_split_records([record_id])
                     self._v2_log_adjustment(
                         record_id=record_id,
                         row_id=row_id,
@@ -420,6 +438,9 @@ class EditingMixin:
                         original_value=original_value,
                         old_value=old_value,
                         new_value=value,
+                        action="recognized_restructure"
+                        if (target is not None and target.level in (0, 1))
+                        else "cell",
                     )
                 except Exception as e:
                     print(f"recognized project write failed for {row_id}/{col_key}: {e}")

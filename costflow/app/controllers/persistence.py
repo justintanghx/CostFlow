@@ -416,3 +416,15 @@ class PersistenceMixin:
             cache.update_for_records(excel_path, engine, list(dict.fromkeys(record_ids or [])))
         except Exception as e:
             print(f"split cache update warning: {e}")
+
+    def _v2_replace_record_rows(self, record_ids) -> None:
+        """全量替换若干 record 的拆分行(删该 record 全部再插)。识别重构/撤销/返回初始 用——
+        update_for_records 的安全阀只删自动行，删不掉已不在引擎里的旧用户行。"""
+        cache = getattr(self, "_costflow_split_cache", None)
+        engine = getattr(self, "_costflow_split_engine", None)
+        if cache is None or engine is None:
+            return
+        try:
+            cache.replace_record_rows(engine, list(dict.fromkeys(record_ids or [])))
+        except Exception as e:
+            print(f"split cache replace warning: {e}")

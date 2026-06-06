@@ -69,6 +69,53 @@ def test_edit_recognized_cell_propagates_and_colors(loaded_window):
     assert main.cell_backgrounds.get("recognized_project_name") == ui_colors.USER_EDITED
 
 
+def test_l0_multi_select_restructures_via_write_path(loaded_window):
+    # C5: 双击无需拆分行识别项目名称、多选两个项目 → 写回链路把该行拆成一级+两条二级。
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])  # 让 REQ-001 可见并 auto_split
+    engine, l0 = _req001_l0(window)
+    assert l0.level == 0
+    rid = l0.record_id
+    window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
+    rows = engine.rows_by_record[rid]
+    l2 = [r for r in rows if r.level == 2]
+    assert len(l2) == 2
+    assert any(r.level == 1 for r in rows)
+    assert [r.split_amount for r in l2] == [500.0, 500.0]  # 1000 平均分
+    assert all(r.split_basis == "平均拆分" for r in l2)
+    assert all(r.is_user_modified for r in l2)
+
+
+def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
+    # C5: 识别项目名称编辑器按行层级 — 无需拆分/一级=多选下拉，二级=单选下拉。
+    from PyQt6.QtWidgets import QStyleOptionViewItem
+
+    from costflow.views.grid import (
+        FilterDropdownEditor,
+        GridDelegate,
+        GridModel,
+        GridRow,
+        MultiFilterDropdownEditor,
+    )
+    from costflow.views.grid_columns import ViewMode
+
+    model = GridModel()
+    model.set_state(
+        rows=[
+            GridRow(row_id="r-L1", record_id=1, level=1),
+            GridRow(row_id="r-L2-0", record_id=1, level=2),
+        ],
+        mode=ViewMode.FLOW,
+    )
+    delegate = GridDelegate(lambda key, row: ["S1  A", "S2  B"])
+    col_idx = next(i for i, c in enumerate(model._cols) if c.key == "recognized_project_name")
+    opt = QStyleOptionViewItem()
+    ed_l1 = delegate.createEditor(None, opt, model.index(0, col_idx))
+    ed_l2 = delegate.createEditor(None, opt, model.index(1, col_idx))
+    assert isinstance(ed_l1, MultiFilterDropdownEditor)
+    assert isinstance(ed_l2, FilterDropdownEditor)
+
+
 def test_user_edited_amount_gets_edited_color(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])
