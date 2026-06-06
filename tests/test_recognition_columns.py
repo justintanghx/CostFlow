@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 
+from costflow import ui_colors
 from costflow.cost_code import CostCodeIndex
 from costflow.db import Database, FlowTransactionDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
@@ -87,6 +88,46 @@ class RecognitionColumnsTest(unittest.TestCase):
         # ambiguous row → yellow + shows its raw token snapshot
         amb = by_proj["9"]
         self.assertEqual(amb.cell_backgrounds.get("recognized_project_name"), "#FFF59D")
+
+
+class L1RecognizedCellTest(unittest.TestCase):
+    """C1: 一级行(L1)识别项目名称格 = 各二级子行识别名的 | 合成(供显示 + 多选编辑器预勾)。"""
+
+    def test_level1_cell_joins_children_recognized_names(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(20, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
+        eng.auto_split(rec)
+        rows = build_rows(
+            [rec],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.FLOW,
+            project_resolver=ProjectResolver(_index()),
+        )
+        l1 = next(r for r in rows if r.level == 1)
+        # 两个子行唯一命中 → 一级行识别格显示二者的 | 合成(不再是空)
+        self.assertEqual(l1.cells["recognized_project_name"], "924 Magnolia Dr | 9 Oak Avenue")
+
+    def test_level1_cell_purple_when_all_children_user_confirmed(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(21, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
+        rows = eng.auto_split(rec)
+        for r in rows:
+            if r.level == 2:
+                eng.set_recognized_project(r.row_id, r.project_name)  # 人工确认 → state=user
+        out = build_rows(
+            [rec],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.FLOW,
+            project_resolver=ProjectResolver(_index()),
+        )
+        l1 = next(r for r in out if r.level == 1)
+        # 所有子行都被用户确认 → 一级行识别格上紫色
+        self.assertEqual(
+            l1.cell_backgrounds.get("recognized_project_name"),
+            ui_colors.USER_MODIFIED,
+        )
 
 
 class CostSummaryByRecognitionTest(unittest.TestCase):

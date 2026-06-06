@@ -305,6 +305,45 @@ def _set_recognition_name_map(project_resolver) -> None:
     }
 
 
+def _recognized_leaf_display(sr: SplitRow) -> str:
+    """叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。"""
+    rid = sr.recognized_project_id or ""
+    live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
+    return (live or (sr.recognized_project_name or "")).strip()
+
+
+# C1: 一级行(L1) row_id → (识别项目名称合成串, 背景色)。一级行本身不识别，其识别项目集
+# = 各二级子行识别名去重保序后 | 连接。供 _populate 显示一级行识别格 + 给多选编辑器预勾。
+# 与 _RECOGNITION_NAME_BY_ID 一样：单次 build_rows 内的模块级 handoff(单线程，安全)。
+_L1_RECOGNIZED_BY_ROW: Dict[str, Tuple[str, str]] = {}
+
+
+def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine) -> None:
+    global _L1_RECOGNIZED_BY_ROW
+    by_parent: Dict[str, List[SplitRow]] = defaultdict(list)
+    by_record = split_engine.rows_by_record
+    for rec in records:
+        for sr in by_record.get(rec.record_id) or ():
+            if sr.level == 2 and sr.parent_row_id:
+                by_parent[sr.parent_row_id].append(sr)
+    out: Dict[str, Tuple[str, str]] = {}
+    for pid, kids in by_parent.items():
+        names: List[str] = []
+        for k in kids:
+            disp = _recognized_leaf_display(k)
+            if disp and disp not in names:
+                names.append(disp)
+        text = " | ".join(names)
+        if not text:
+            bg = ui_colors.RECOGNITION_EMPTY
+        elif all((k.recognized_project_state or "") == "user" for k in kids):
+            bg = ui_colors.USER_MODIFIED
+        else:
+            bg = ""
+        out[pid] = (text, bg)
+    _L1_RECOGNIZED_BY_ROW = out
+
+
 def build_rows(
     records: Sequence[Record],
     split_engine: SplitEngine,
@@ -352,6 +391,8 @@ def build_rows(
             if sr.row_id in hide_split_row_ids:
                 continue
             flat.append((rec, sr))
+    # C1: 一级行识别格 = 子行识别名合成(用全部子行，不受筛选隐藏影响)。
+    _set_l1_recognized_map(records, split_engine)
 
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(flat, budgets, contracts_by_row, analysis_overrides,
@@ -564,6 +605,13 @@ def _populate(
         elif not _vid:
             grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
             grow.tooltips["recognized_vendor_name"] = "收款单位无法对应标准供应商，请确认。"
+    elif sr.level == 1:
+        # C1: 一级行识别格显示其二级子行识别名的 | 合成(也是多选编辑器的预勾来源)。
+        _l1text, _l1bg = _L1_RECOGNIZED_BY_ROW.get(sr.row_id, ("", ui_colors.RECOGNITION_EMPTY))
+        cells["recognized_project_name"] = _l1text or EMPTY_PROJECT_LABEL
+        if _l1bg:
+            grow.cell_backgrounds["recognized_project_name"] = _l1bg
+        cells["recognized_vendor_name"] = ""
     else:
         cells["recognized_project_name"] = ""
         cells["recognized_vendor_name"] = ""
