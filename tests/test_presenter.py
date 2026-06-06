@@ -93,7 +93,24 @@ class PresenterSmokeTest(unittest.TestCase):
         self.assertIsNotNone(footer)
         self.assertEqual(footer.cells["flow_amount"], "300.00")
         # 合计只数叶子行(L2-0 + L2-1)，不把一级汇总行 L1 也加进去 (owner #4)。
+        # (此为 mismatch 形态: 拆分项目行 L2 当叶子, 无 L3 → 计入)
         self.assertEqual(footer.cells["split_amount"], "300.00")
+
+    def test_build_footer_counts_l3_leaves_not_l2_subtotals(self):
+        # 方案甲: 流程行→拆分项目行→拆分科目行。合计只数最末级(L3), 排除 L1 与有子的 L2。
+        rows = [
+            GridRow("9-L1", 9, 1, cells={"split_amount": "300.00"}),
+            GridRow("9-L2-0", 9, 2, cells={"split_amount": "100.00"}),
+            GridRow("9-L3-0-0", 9, 3, cells={"split_amount": "100.00"}),
+            GridRow("9-L2-1", 9, 2, cells={"split_amount": "200.00"}),
+            GridRow("9-L3-1-0", 9, 3, cells={"split_amount": "200.00"}),
+        ]
+        columns = [
+            GridColumn("label", "Label", "g"),
+            GridColumn("split_amount", "Split", "g", is_amount=True),
+        ]
+        footer = build_footer_row(rows, columns, ViewMode.FLOW)
+        self.assertEqual(footer.cells["split_amount"], "300.00")  # 100+200 (仅 L3)
 
     def test_build_matrix_rows_generates_project_columns(self):
         rows = build_matrix_rows(
