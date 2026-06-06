@@ -130,6 +130,51 @@ class L1RecognizedCellTest(unittest.TestCase):
         )
 
 
+class ApplyRecognizedProjectsL0Test(unittest.TestCase):
+    """C3: 双击无需拆分行(L0)识别项目名称多选 → 变一级行 + 平均分 + 标红 + 各自识别。"""
+
+    def test_l0_single_pick_just_recognizes(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(30, "924 Magnolia Dr", amount="200")
+        rows = eng.auto_split(rec)
+        l0 = rows[0]
+        self.assertEqual(l0.level, 0)
+        eng.apply_recognized_projects(l0.row_id, ["9 Oak Avenue"], record=rec)
+        self.assertEqual(l0.level, 0)  # 仍是无需拆分行
+        self.assertEqual(l0.recognized_project_id, "S2")
+        self.assertEqual(l0.recognized_project_state, "user")
+
+    def test_l0_multi_pick_splits_equally_with_red_flag(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(31, "924 Magnolia Dr", amount="200", sw_cost_code="01-00")
+        eng.auto_split(rec)
+        eng.apply_recognized_projects("31-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
+        rows = eng.rows_by_record[31]
+        l1 = next(r for r in rows if r.level == 1)
+        l2 = [r for r in rows if r.level == 2]
+        self.assertEqual(len(l2), 2)
+        self.assertEqual([r.split_amount for r in l2], [100.0, 100.0])
+        self.assertEqual(l1.split_amount, 200.0)  # 聚合
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in l2))
+        self.assertEqual({r.recognized_project_id for r in l2}, {"S1", "S2"})
+        self.assertTrue(all(r.recognized_project_state == "user" for r in l2))
+        self.assertTrue(all(r.cost_code == "01-00" for r in l2))
+        self.assertTrue(all(r.is_user_modified for r in l2))
+
+    def test_l0_multi_pick_accepts_dropdown_id_name_format(self):
+        # 下拉选项是 "ID␠␠Name"，也要能解析到对应 id，且 project_name 显示干净名。
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(32, "924 Magnolia Dr", amount="100")
+        eng.auto_split(rec)
+        eng.apply_recognized_projects(
+            "32-L1", ["S1  924 Magnolia Dr", "S2  9 Oak Avenue"], record=rec
+        )
+        l2 = [r for r in eng.rows_by_record[32] if r.level == 2]
+        self.assertEqual({r.recognized_project_id for r in l2}, {"S1", "S2"})
+        self.assertEqual({r.project_name for r in l2}, {"924 Magnolia Dr", "9 Oak Avenue"})
+
+
 class CostSummaryByRecognitionTest(unittest.TestCase):
     def test_summary_aggregates_by_recognized_id_with_live_name_and_unmatched_bucket(self):
         eng = SplitEngine(

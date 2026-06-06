@@ -160,6 +160,15 @@ class Issue:
     message: str
 
 
+@dataclass
+class RestructureResult:
+    """识别项目名称多选重构(S2)的结果摘要。"""
+
+    record_id: int
+    changed: bool = False
+    warnings: List[str] = field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------
@@ -224,7 +233,7 @@ class SplitEngine:
         project_id = ""
         display = clean
         if clean:
-            res = self._ensure_project_resolver().resolve_token(clean)
+            res = self._resolve_pick(clean)
             if res and res.project_id:
                 project_id = res.project_id
                 display = res.project_name or clean
@@ -266,6 +275,114 @@ class SplitEngine:
                 if t and t not in drop and t not in out:
                     out.append(t)
         return out
+
+    def _resolve_pick(self, pick: str):
+        """解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串
+        (Project.display = f"{id}  {name}")：先按整串解析；不中且形如 "ID  Name" 时，
+        用 ID 段直接命中主数据，再退回按名字段解析。"""
+        resolver = self._ensure_project_resolver()
+        res = resolver.resolve_token(pick)
+        if res and res.project_id:
+            return res
+        head, sep, rest = str(pick or "").partition("  ")
+        if sep:
+            idx = getattr(resolver, "index", None)
+            by_id = getattr(idx, "by_id", {}) if idx is not None else {}
+            proj = by_id.get(head.strip().upper())
+            if proj is not None:
+                return resolver.resolve_token(proj.project_id)
+            if rest.strip():
+                alt = resolver.resolve_token(rest.strip())
+                if alt and alt.project_id:
+                    return alt
+        return res
+
+    def _pick_clean_name(self, pick: str) -> str:
+        """项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉
+        可能的 "ID  " 前缀后的字面名。"""
+        res = self._resolve_pick(pick)
+        if res and res.project_id and res.project_name:
+            return res.project_name
+        _head, sep, rest = str(pick or "").partition("  ")
+        return rest.strip() if (sep and rest.strip()) else str(pick or "").strip()
+
+    # ---- S2 识别多选重构：结构变更入口 ------------------------------------
+    def apply_recognized_projects(self, row_id: str, picks, record=None) -> RestructureResult:
+        """按用户在「识别项目名称」列的多选结果重构该行所属流程的拆分(item #4 S2)。
+
+        分派(行层级 × 选择数)：
+          - 二级/三级行(2/3)：只允许 1 个 → 等同 set_recognized_project(S1)。
+          - 无需拆分行(0)：选 1 → set_recognized_project；选 ≥2 → 变一级行 + 每项目一条
+            二级行，流程金额平均分、标红待确认。
+          - 一级行(1)：见 _apply_l1_projects(选 1 合并回无需拆分；选 ≥2 增/减项目)。
+        ``record`` 提供流程金额 record.get("amount")(= auto_split 单行所用同值)。
+        """
+        row = self.all_rows.get(row_id)
+        if row is None:
+            return RestructureResult(record_id=-1)
+        rid = row.record_id
+        names = self._normalize_picks(picks)
+        if row.level in (2, 3):
+            if names:
+                self.set_recognized_project(row_id, names[0])
+            return RestructureResult(record_id=rid, changed=bool(names))
+        if row.level == 0:
+            if len(names) <= 1:
+                self.set_recognized_project(row_id, names[0] if names else "")
+                return RestructureResult(record_id=rid, changed=True)
+            total = (
+                ac._to_float(record.get("amount"))
+                if record is not None
+                else float(row.split_amount or 0.0)
+            )
+            self._split_l0_into_projects(row, names, total)
+            return RestructureResult(record_id=rid, changed=True)
+        if row.level == 1:
+            return self._apply_l1_projects(row, names, record)
+        return RestructureResult(record_id=rid, changed=False)
+
+    def _split_l0_into_projects(self, l0: SplitRow, names: List[str], total) -> None:
+        """无需拆分行(L0) → 一级行(L1) + 每项目一条二级行；流程金额平均分 + 标红待确认。"""
+        rid = l0.record_id
+        shared_code = l0.cost_code
+        clean_names = [self._pick_clean_name(p) for p in names]
+        # L0 → L1：原行变成聚合一级行(不再识别项目)。
+        l0.level = 1
+        l0.is_synthetic = False
+        l0.is_user_modified = True
+        l0.split_dim = "project"
+        l0.split_basis = ac.BASIS_AVERAGE
+        l0.warning_flags = []
+        l0.recognized_project_id = ""
+        l0.recognized_project_state = ""
+        l0.recognized_project_name = ""
+        amts = self._equal_split(total, len(clean_names))
+        children = [l0]
+        for i, cname in enumerate(clean_names):
+            l2 = SplitRow(
+                row_id=f"{rid}-L2-{i}",
+                record_id=rid,
+                parent_row_id=l0.row_id,
+                level=2,
+                sort_order=i + 1,
+                project_name=cname,
+                cost_code=shared_code,
+                split_amount=amts[i],
+                split_basis=ac.BASIS_AVERAGE,
+                warning_flags=["amount_assumed_average"],
+                is_user_modified=True,
+            )
+            self._mark_unknown_cost_codes(l2)
+            children.append(l2)
+        self._install(rid, children)
+        # 识别(state=user)：需 all_rows 已装好。用原始 pick 串(容忍 "ID  Name")。
+        for i, pick in enumerate(names):
+            self.set_recognized_project(f"{rid}-L2-{i}", pick)
+        self._recompute_aggregate(rid)
+
+    def _apply_l1_projects(self, l1: SplitRow, names: List[str], record=None) -> RestructureResult:
+        """一级行重构(C4 实现)。"""
+        return RestructureResult(record_id=l1.record_id, changed=False)
 
     def rerecognize_unmatched(self) -> List[int]:
         """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。
