@@ -141,6 +141,33 @@ class CheckableComboBox(QComboBox):
         self.lineEdit().setText(display)
 
 
+class CheckListWidget(QListWidget):
+    """带 checkbox 的筛选列表，统一的「所见即所得」勾选机制 (owner ROUND4 ④, Excel/WPS 式)。
+
+    - 点行 **或** 点 checkbox 都切换勾选，且整行**只切换一次**：覆写 mouseReleaseEvent
+      自己切换并吞掉事件，绕开 Qt 默认委托在点 indicator 时再切一次导致的「双触发抵消」。
+    - SelectionMode = NoSelection：去掉「多选高亮」这个独立状态，杜绝「高亮 ≠ 勾选」的
+      口径错位（旧 bug：高亮 3 行被算成已选）。勾选(CheckState)是唯一筛选口径。
+    - setCheckState 会照常发 itemChanged，下游统计/写回逻辑无需改动。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            item = self.itemAt(event.position().toPoint())
+            if item is not None and (item.flags() & Qt.ItemFlag.ItemIsEnabled):
+                checked = item.checkState() == Qt.CheckState.Checked
+                item.setCheckState(
+                    Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked
+                )
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
+
+
 class RecordTableModel(QAbstractTableModel):
     COLUMNS = [
         ("display_type", "类型"),
@@ -575,7 +602,8 @@ class ColumnFilterDialog(QDialog):
         btns.addStretch()
         btns.addWidget(self.btn_ok)
         btns.addWidget(self.btn_cancel)
-        self.lst_values = QListWidget()
+        # ④ 点行或点 checkbox 都切换勾选(Excel/WPS 式)；勾选是唯一筛选口径。
+        self.lst_values = CheckListWidget()
         layout.addWidget(self.lst_values, 1)
         layout.addLayout(btns)
         allowed_values = self.current_filter.get("allowed")

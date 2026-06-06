@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow import ui_colors
+from costflow.views.app_widgets import CheckListWidget
 
 
 SORT_NONE = ""
@@ -223,9 +224,8 @@ class ExcelHeaderMenu(QDialog):
         actions.addWidget(btn_clear)
         actions.addStretch()
         cv.addLayout(actions)
-        self.list_widget = QListWidget(check_tab)
-        self.list_widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
-        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
+        # ④ 列筛选：点行或点 checkbox 都切换勾选(单次)，勾选是唯一口径（Excel/WPS 式）。
+        self.list_widget = CheckListWidget(check_tab)
         cv.addWidget(self.list_widget, 1)
         for v in sorted(set(candidate_values)):
             it = QListWidgetItem(v, self.list_widget)
@@ -273,7 +273,7 @@ class ExcelHeaderMenu(QDialog):
             color_tab = QWidget(tabs)
             cf = QVBoxLayout(color_tab)
             cf.addWidget(QLabel("勾选要显示的单元格颜色："))
-            self.color_list = QListWidget(color_tab)
+            self.color_list = CheckListWidget(color_tab)
             for nc in norm_colors:
                 it = QListWidgetItem(_color_label(nc), self.color_list)
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -323,15 +323,6 @@ class ExcelHeaderMenu(QDialog):
                 else Qt.CheckState.Checked
             )
 
-    def _on_selection_changed(self) -> None:
-        self.list_widget.blockSignals(True)
-        try:
-            for it in self.list_widget.selectedItems():
-                if not it.isHidden():
-                    it.setCheckState(Qt.CheckState.Checked)
-        finally:
-            self.list_widget.blockSignals(False)
-
     def _on_clear(self) -> None:
         self._cleared = True
         self.accept()
@@ -349,7 +340,7 @@ class ExcelHeaderMenu(QDialog):
         checked: List[str] = []
         for i in range(total):
             it = self.list_widget.item(i)
-            if it.checkState() == Qt.CheckState.Checked or it.isSelected():
+            if it.checkState() == Qt.CheckState.Checked:
                 checked.append(it.text())
         if 0 < len(checked) < total:
             spec.selected_values = set(checked)

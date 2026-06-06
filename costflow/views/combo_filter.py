@@ -68,7 +68,8 @@ class KeyedCheckCombo(QComboBox):
         self._model = QStandardItemModel(self)
         self.setModel(self._model)
         self.setView(QListView(self))
-        self.view().setSelectionMode(QListView.SelectionMode.ExtendedSelection)
+        # ④ 所见即所得：去掉多选高亮，点行(pressed)切换勾选；勾选是唯一口径。
+        self.view().setSelectionMode(QListView.SelectionMode.NoSelection)
         self.view().pressed.connect(self._on_pressed)
         self.set_items(items)
         self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -110,11 +111,11 @@ class KeyedCheckCombo(QComboBox):
             self.setCurrentText(", ".join(labels))
 
     def checked_keys(self) -> List[str]:
+        # ④ 只认勾选(CheckState)，不再把高亮选中的行算成已选。
         keys: List[str] = []
-        selected_rows = {ix.row() for ix in self.view().selectionModel().selectedRows()} if self.view().selectionModel() else set()
         for i in range(self._model.rowCount()):
             item = self._model.item(i)
-            if item.checkState() == Qt.CheckState.Checked or i in selected_rows:
+            if item.checkState() == Qt.CheckState.Checked:
                 key = item.data(Qt.ItemDataRole.UserRole + 1)
                 if key not in keys:
                     keys.append(key)

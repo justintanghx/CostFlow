@@ -72,3 +72,33 @@ def test_list_uses_no_selection_mode(qapp):
     w = _widget(qapp, ["A Project", "B Project"])
     # 取消多选高亮，避免"高亮 ≠ 勾选"的视觉误导（只剩 checkbox 一种状态）。
     assert w.list_widget.selectionMode() == QAbstractItemView.SelectionMode.NoSelection
+
+
+def test_click_row_toggles_checkbox(qapp):
+    """④ 点行(不只是点 checkbox)也能切换勾选 —— Excel/WPS 式，单次切换。"""
+    from PyQt6.QtCore import QEvent, QPointF
+    from PyQt6.QtGui import QMouseEvent
+
+    w = _widget(qapp, ["A Project", "B Project"])
+    w._select_none_visible()
+    w.list_widget.show()
+    qapp.processEvents()
+    item = _item_for(w, "A Project")
+    assert item.checkState() == Qt.CheckState.Unchecked
+
+    def _click(it):
+        rect = w.list_widget.visualItemRect(it)
+        ev = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(rect.center()),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        w.list_widget.mouseReleaseEvent(ev)
+
+    _click(item)
+    assert item.checkState() == Qt.CheckState.Checked  # 点行→勾上
+    assert "a project" not in w._user_unchecked  # 下游状态联动
+    _click(item)
+    assert item.checkState() == Qt.CheckState.Unchecked  # 再点→取消

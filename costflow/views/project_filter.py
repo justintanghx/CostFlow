@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..filter_terms import parse_filter_terms
+from .app_widgets import CheckListWidget
 
 
 # Two filter modes — keep the legacy aliases so other callers don't break.
@@ -201,11 +202,10 @@ class ProjectFilterWidget(QWidget):
         layout.addLayout(row2)
 
         # 候选勾选列表。
-        self.list_widget = QListWidget(self)
+        # ④ 所见即所得：CheckListWidget = 点行或点 checkbox 都切换勾选(单次)，
+        # NoSelection 去掉多选高亮，勾选(CheckState)是唯一筛选口径（Excel/WPS 式）。
+        self.list_widget = CheckListWidget(self)
         self.list_widget.setMinimumHeight(280)  # 加大滚动区, 便于在里面滚动筛选
-        # ④ 所见即所得：只认 checkbox 勾选，不要"高亮选中=勾选"。改 NoSelection 去掉
-        # 多选高亮这一独立状态，避免"高亮3行却被算成已选"的口径错位（Excel/WPS 式）。
-        self.list_widget.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.list_widget.itemChanged.connect(self._on_item_changed)
         # WPS/Excel 式右键: 仅筛选此项 / 反选 / 全选 / 全不选 (统一筛选设计语言)。
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
