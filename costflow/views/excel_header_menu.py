@@ -25,6 +25,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow import ui_colors
+
 
 SORT_NONE = ""
 SORT_ASC = "asc"
@@ -35,17 +37,18 @@ TEXT_NOT_CONTAINS = "不包含"
 TEXT_EQUALS = "等于"
 TEXT_NOT_EQUALS = "不等于"
 
-# 单元格背景颜色 → 人类可读标签 (颜色筛选用)。值取自 split_engine / presenter 的色值。
+# 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors。
 _COLOR_LABELS = {
     "": "无填充",
-    "#FFF59D": "黄(待确认/识别)",
-    "#FFCDD2": "红(复核/异常)",
-    "#FFF8E1": "浅黄(建议)",
-    "#FCE8E6": "粉(未确认项目)",
-    "#E8F5E9": "绿(已补充)",
-    "#E3F2FD": "蓝(一级行)",
-    "#FFF9C4": "黄(二级行)",
-    "#F8BBD0": "粉(三级行)",
+    ui_colors.RECOGNITION_PENDING: "黄(待确认/识别)",
+    ui_colors.WARN: "红(复核/异常)",
+    ui_colors.SUGGESTION: "浅黄(建议)",
+    ui_colors.UNCONFIRMED_BG: "粉(未确认项目)",
+    ui_colors.USER_SUPPLEMENT: "绿(已补充)",
+    ui_colors.USER_EDITED: "紫(已编辑)",
+    ui_colors.LEVEL_L1: "蓝(一级行)",
+    ui_colors.LEVEL_L2: "黄(二级行)",
+    ui_colors.LEVEL_L3: "粉(三级行)",
 }
 
 

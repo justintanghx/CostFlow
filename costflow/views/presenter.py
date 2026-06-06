@@ -25,6 +25,7 @@ from ..cost_logic import (
     compute_area_metric, compute_unit_price_metric, is_signed_contract_amount,
 )
 from .. import cost_rollup
+from .. import ui_colors
 from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
 from ..split_engine import (
@@ -209,7 +210,7 @@ def build_cost_summary_rows(
             record_id=-1,
             level=0,
             is_group=False,
-            background="#FCE8E6" if presented.section == "unconfirmed" else "#FFFFFF",
+            background=ui_colors.UNCONFIRMED_BG if presented.section == "unconfirmed" else ui_colors.LEVEL_L0,
         )
         for key, value in values.items():
             if key == "summary_paid_dynamic_ratio":
@@ -274,7 +275,7 @@ def build_cost_summary_rows(
             )
         row.cell_bold.update({"summary_project_id", "summary_project_name"})
         if presented.section == "unconfirmed":
-            row.cell_fg["summary_project_name"] = "#B3261E"
+            row.cell_fg["summary_project_name"] = ui_colors.UNCONFIRMED_FG
             row.tooltips["summary_project_name"] = "SQL 项目 token 未确认或未匹配 Project master。"
         rows.append(row)
     return rows
@@ -395,13 +396,13 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
         record_id=-1,
         level=0,
         is_group=True,
-        background="#FFF8E1",
+        background=ui_colors.FOOTER_BG,
     )
     first_key = getattr(columns[0], "key", "") if columns else ""
     if first_key:
         footer.cells[first_key] = "合计（当前筛选）"
         footer.cell_bold.add(first_key)
-        footer.cell_fg[first_key] = "#3C2A00"
+        footer.cell_fg[first_key] = ui_colors.FOOTER_FG
     parent_row_ids: Set[str] = set()
     row_ids = {str(r.row_id or "") for r in rows}
     for row in rows:
@@ -462,15 +463,15 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
         if has_value:
             footer.cells[key] = _fmt_amount(total)
             footer.cell_bold.add(key)
-            footer.cell_fg[key] = "#3C2A00"
+            footer.cell_fg[key] = ui_colors.FOOTER_FG
     if view_mode == ViewMode.COST_CODE and footer.cells.get("split_amount"):
         incurred = _to_float(footer.cells.get("split_amount"))
         unincurred = _to_float(footer.cells.get("subject_unincurred_dynamic_cost"))
         footer.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
         footer.cells["subject_dynamic_cost"] = _fmt_amount(incurred + unincurred)
         footer.cell_bold.update({"subject_incurred_dynamic_cost", "subject_dynamic_cost"})
-        footer.cell_fg["subject_incurred_dynamic_cost"] = "#3C2A00"
-        footer.cell_fg["subject_dynamic_cost"] = "#3C2A00"
+        footer.cell_fg["subject_incurred_dynamic_cost"] = ui_colors.FOOTER_FG
+        footer.cell_fg["subject_dynamic_cost"] = ui_colors.FOOTER_FG
     return footer
 
 
@@ -524,7 +525,7 @@ def _populate(
             (getattr(rec, "derived", None) or {}).get("recognized_vendor_name") or ""
         )
         if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
-            grow.cell_backgrounds["recognized_project_name"] = "#FFF59D"
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_PENDING
             grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"
     else:
         cells["recognized_project_name"] = ""
@@ -533,7 +534,7 @@ def _populate(
     if not (rec.get("payee") or "").strip():
         grow.editable_override.add("payee")
     if (rec.record_id, "payee") in user_modified_cells:
-        grow.cell_backgrounds["payee"] = "#E8F5E9"
+        grow.cell_backgrounds["payee"] = ui_colors.USER_SUPPLEMENT
         grow.tooltips["payee"] = "此付款单位由用户手动补充"
 
     # Contract band ----------------------------------------------------------
@@ -554,7 +555,7 @@ def _populate(
         # The right-click "确认正确" action toggles ``amount_confirmed`` in
         # the contract record.
         if not contract.get("amount_confirmed", False):
-            grow.cell_fg["contract_amount"] = "#B71C1C"
+            grow.cell_fg["contract_amount"] = ui_colors.DANGER_FG
             grow.cell_bold.add("contract_amount")
 
     # Payment ratio + remain -------------------------------------------------
@@ -573,8 +574,8 @@ def _populate(
             cells["remain_ratio"] = f"{max(0.0, (1 - ratio)) * 100:.2f}%"
             if contract.get("overpaid", paid > total):
                 cells["over_paid"] = "是"
-                grow.cell_backgrounds["over_paid"] = "#F44336"
-                grow.cell_fg["over_paid"] = "#FFFFFF"
+                grow.cell_backgrounds["over_paid"] = ui_colors.OVERPAID_BG
+                grow.cell_fg["over_paid"] = ui_colors.OVERPAID_FG
                 grow.cell_bold.add("over_paid")
             else:
                 cells["over_paid"] = "否"
@@ -1099,8 +1100,8 @@ def _build_contract_view(
             header.cells["remain_ratio"] = f"{(1 - ratio) * 100:.2f}%"
             if paid > total:
                 header.cells["over_paid"] = "是"
-                header.cell_backgrounds["over_paid"] = "#F44336"
-                header.cell_fg["over_paid"] = "#FFFFFF"
+                header.cell_backgrounds["over_paid"] = ui_colors.OVERPAID_BG
+                header.cell_fg["over_paid"] = ui_colors.OVERPAID_FG
                 header.cell_bold.add("over_paid")
             else:
                 header.cells["over_paid"] = "否"
@@ -1324,16 +1325,16 @@ def _build_cost_summary_view(
         states = set(bucket["states"])
         if not states:
             status = "Project清单"
-            bg = "#FFFFFF"
+            bg = ui_colors.LEVEL_L0
         elif "ambiguous" in states or "unmatched" in states:
             status = "未确认项目"
-            bg = "#FCE8E6"
+            bg = ui_colors.UNCONFIRMED_BG
         elif "suggested" in states:
             status = "自动建议，待确认"
-            bg = "#FFF8E1"
+            bg = ui_colors.SUGGESTION
         else:
             status = "已确认"
-            bg = "#FFFFFF"
+            bg = ui_colors.LEVEL_L0
         row = GridRow(
             row_id=f"summary-{bucket['project_key']}",
             record_id=-1,
@@ -1389,8 +1390,8 @@ def _build_cost_summary_view(
             )
             row.cell_bold.add("summary_mapping_status")
         if over_budget > 0:
-            row.cell_backgrounds["summary_budget_overrun"] = "#FCE8E6"
-            row.cell_fg["summary_budget_overrun"] = "#B71C1C"
+            row.cell_backgrounds["summary_budget_overrun"] = ui_colors.UNCONFIRMED_BG
+            row.cell_fg["summary_budget_overrun"] = ui_colors.DANGER_FG
             row.cell_bold.add("summary_budget_overrun")
         row.cell_bold.update({"summary_project_name", "summary_dynamic_cost"})
         out.append(row)
@@ -1495,10 +1496,10 @@ def _build_supplier_view(
             states = set(cluster.get("states") or set())
             if "suggested" in states:
                 state_note = "\n匹配状态：自动建议，待确认"
-                header.cell_backgrounds["vendor_id"] = "#FFF8E1"
+                header.cell_backgrounds["vendor_id"] = ui_colors.SUGGESTION
             elif "unmatched" in states or "ambiguous" in states:
                 state_note = "\n匹配状态：未确认供应商"
-                header.cell_backgrounds["vendor_id"] = "#FCE8E6"
+                header.cell_backgrounds["vendor_id"] = ui_colors.UNCONFIRMED_BG
             header.tooltips["supplier_name"] = "已合并识别名称：" + " / ".join([supplier] + variants) + state_note
         header.cells["supplier_flow_count"] = str(len(flow_ids))
         header.cells["flow_amount"] = _fmt_amount(sum(_to_float(rec.get("amount")) for rec in {rec.record_id: rec for rec, _ in bucket}.values()))

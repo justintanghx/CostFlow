@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import amount_classifier as ac
+from . import ui_colors
 from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
@@ -38,15 +39,14 @@ LABEL_L2 = "二级行"
 LABEL_L3 = "三级行"
 
 # Background hex colors per row level (Phase 4.2 / item 1.⑩).
-# Use distinct hue families so a glance at the grid tells you the level
-# regardless of saturation differences from theming.
-COLOR_NONE = "#FFFFFF"  # 无需拆分: white
-COLOR_L1 = "#E3F2FD"  # 一级: light blue
-COLOR_L2 = "#FFF9C4"  # 二级: light yellow
-COLOR_L3 = "#F8BBD0"  # 三级: light pink
+# 统一颜色设计语言：值集中在 costflow.ui_colors（这里保留 COLOR_* 名做向后兼容别名）。
+COLOR_NONE = ui_colors.LEVEL_L0  # 无需拆分: white
+COLOR_L1 = ui_colors.LEVEL_L1  # 一级: light blue
+COLOR_L2 = ui_colors.LEVEL_L2  # 二级: light yellow
+COLOR_L3 = ui_colors.LEVEL_L3  # 三级: light pink
 
 # Cell warning red (item 1.②).
-COLOR_WARN = "#FFCDD2"
+COLOR_WARN = ui_colors.WARN
 
 
 # 流程详情(desc_details) 里的劳务措辞前缀，如 "6 days at"、"3 days 1h at"、
