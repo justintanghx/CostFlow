@@ -538,8 +538,9 @@ class EditingMixin:
                     new_value=value,
                 )
             # Always refresh the grid so the displayed cell value matches.
+            # ① 编辑联动地基：刷新主网格 + 所有已打开子窗口（单一数据源、所见即所得）。
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
-            self._v2_refresh_grid()
+            self._v2_refresh_all_views()
         finally:
             self._v2_silent_undo = False
 
@@ -661,11 +662,10 @@ class EditingMixin:
             except Exception as e:
                 print(f"split parent dialog refresh warning: {e}")
 
-        def on_edited(row_id, col_key, old, new):
-            self._v2_on_cell_edited(row_id, col_key, old, new)
-            refresh_rows()
-
-        grid.cellEdited.connect(on_edited)
+        # ① 编辑联动地基：写回中枢 _v2_write_cell 会广播刷新所有窗口（含本弹窗），
+        # 故这里直接接 _v2_on_cell_edited，并注册本弹窗的刷新回调供广播调用。
+        dlg._v2_refresh = refresh_rows
+        grid.cellEdited.connect(self._v2_on_cell_edited)
         grid.contextRequest.connect(self._v2_grid_context_stub)
         grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
         grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)

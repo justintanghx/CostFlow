@@ -1,0 +1,75 @@
+"""① 编辑联动地基 —「打开上级完整行」弹窗编辑要写回单一数据源并刷新所有窗口。
+
+之前的 bug：该弹窗(_v2_show_parent_row_content)没接 grid.cellEdited，弹窗里改了
+单元格主界面毫无反应。修复 = 弹窗接线 + 一个统一的全窗口广播刷新
+(_v2_refresh_all_views)，写回中枢改用它。
+"""
+
+from __future__ import annotations
+
+
+def _select_projects(window, projects):
+    window._v2_project_filter.set_confirmed_names(projects, emit=False)
+    window._v2_apply_filters(immediate=True)
+
+
+def _grid_row(window, row_id):
+    for r in window._v2_dyn_grid.grid_model().rows():
+        if r.row_id == row_id:
+            return r
+    return None
+
+
+def test_refresh_all_views_broadcasts_to_open_dialogs(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+
+    calls = {"ok": 0}
+
+    class _OkDialog:
+        def _v2_refresh(self):
+            calls["ok"] += 1
+
+    class _DeletedDialog:
+        def _v2_refresh(self):
+            raise RuntimeError("wrapped C/C++ object deleted")
+
+    window._v2_parent_row_dialogs = [_OkDialog(), _DeletedDialog()]
+
+    # 不抛异常（已销毁窗口用 RuntimeError 兜底跳过），且正常窗口被刷新一次。
+    window._v2_refresh_all_views()
+
+    assert calls["ok"] == 1
+    # 主网格仍然渲染出记录行（广播包含主网格刷新）。
+    assert window._v2_dyn_grid.grid_model().rows()
+
+
+def test_parent_row_popup_edit_propagates_to_main_grid(loaded_window):
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+
+    engine = window._costflow_split_engine
+    record = next(r for r in window._costflow_records if r.get("request_no") == "REQ-001")
+    l0 = engine.rows_by_record[record.record_id][0]
+
+    # 造一个拆分：L0 → 升级为 L1 并加一个 L2 子行（带上级行）。
+    child = engine.insert_child(l0.row_id)
+    assert child is not None and child.parent_row_id == l0.row_id
+    window._v2_refresh_all_views()
+
+    # 打开「上级完整行」弹窗（针对 L2 子行）。
+    window._v2_show_parent_row_content(child.row_id)
+    dlg = window._v2_parent_row_dialogs[-1]
+    assert hasattr(dlg, "_v2_refresh"), "弹窗应注册刷新回调以便被广播刷新"
+
+    # 模拟用户在弹窗里改「备注」单元格（发 cellEdited 信号）。备注是流程级字段，
+    # 不涉及拆分金额护栏，能干净地验证"弹窗编辑 → 写回单一数据源 → 刷新所有窗口"。
+    old_remark = record.get("remark")
+    dlg.grid.cellEdited.emit(child.row_id, "remark", old_remark, "弹窗联动测试")
+
+    # ① 写回了单一数据源（流程记录）。
+    assert record.get("remark") == "弹窗联动测试"
+    # ② 主界面网格同步更新（所见即所得）。
+    main_row = _grid_row(window, child.row_id)
+    assert main_row is not None
+    assert main_row.cells.get("remark") == "弹窗联动测试"

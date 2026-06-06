@@ -32,6 +32,32 @@ from PyQt6.QtWidgets import (
 class GridMixin:
     """v2 grid refresh, view modes, matrix expansion, freeze and column state."""
 
+    def _v2_refresh_all_views(self, records=None):
+        """刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。
+
+        核心原则：任何地方改了单元格，都要让「所有界面/视角/窗口」同步、不失真。
+        主网格走 ``_v2_refresh_grid``；子窗口各自带一个 ``_v2_refresh`` 刷新回调
+        （打开上级完整行 / 当前项目被拆分行），独立作用域工作台回退用 ``reload_rows``。
+        已关闭/销毁的窗口（PyQt 包装的 C++ 对象失效）用 RuntimeError 兜底跳过
+        （参考 ribbon eventFilter 的兜底）。
+        """
+        self._v2_refresh_grid(records)
+        for attr in (
+            "_v2_parent_row_dialogs",
+            "_v2_split_parent_dialogs",
+            "_v2_scoped_dialogs",
+        ):
+            for dlg in list(getattr(self, attr, None) or []):
+                refresh = getattr(dlg, "_v2_refresh", None) or getattr(dlg, "reload_rows", None)
+                if refresh is None:
+                    continue
+                try:
+                    refresh()
+                except RuntimeError:
+                    pass  # 窗口已关闭/销毁，跳过
+                except Exception as e:  # noqa: BLE001 — 单个子窗口刷新失败不应中断其它
+                    print(f"_v2_refresh_all_views warning: {e}")
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:

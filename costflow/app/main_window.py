@@ -2723,8 +2723,16 @@ class MainWindow(
         layout.addWidget(grid, 1)
         render()
 
+        # ① 编辑联动地基：弹窗里改单元格必须写回单一数据源并刷新所有窗口。
+        # 之前这里漏接 cellEdited（只接了右键/双击），导致弹窗编辑无任何反应。
+        dlg._v2_refresh = render  # 供 _v2_refresh_all_views 广播刷新本弹窗
+        grid.cellEdited.connect(self._v2_on_cell_edited)
         try:
             grid.contextRequest.connect(self._v2_grid_context_stub)
+        except Exception:
+            pass
+        try:
+            grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
         except Exception:
             pass
         try:
