@@ -772,39 +772,39 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_open_supplier_maintenance `(private)`` | 1563 |  |
 | method | `AnalysisMixin._v2_open_master_data_dialog `(private)`` | 1570 | 标准项目·供应商 管理界面 (Step 0b)。DB 为准；保存后下次加载即用新数据。 |
 | method | `AnalysisMixin._v2_rerecognize_after_master_change `(private)`` | 1594 | 第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。 |
-| method | `AnalysisMixin._v2_build_supplier_maintenance_dialog `(private)`` | 1659 |  |
-| method | `AnalysisMixin._v2_generate_global_report `(private)`` | 1674 |  |
-| method | `AnalysisMixin._v2_generate_scoped_report `(private)`` | 1677 |  |
-| method | `AnalysisMixin._v2_open_report_browser `(private)`` | 1694 |  |
-| method | `AnalysisMixin._open_ai_settings `(private)`` | 1713 |  |
-| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 1754 | Start AI analysis for a single row or the current filtered set. |
-| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 1839 |  |
-| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 1898 |  |
-| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 1923 |  |
-| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 1935 |  |
-| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 1943 |  |
-| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 1978 |  |
-| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 1985 |  |
-| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 1993 |  |
-| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 2000 |  |
-| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 2043 |  |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 2077 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 2109 | Import the "Explanation of Scope 中英文.xlsx" file. |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 2161 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 2234 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 2268 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 2282 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 2323 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 2361 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 2376 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 2380 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 2384 |  |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 2398 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 2404 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 2415 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 2425 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 2430 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 2445 |  |
+| method | `AnalysisMixin._v2_build_supplier_maintenance_dialog `(private)`` | 1665 |  |
+| method | `AnalysisMixin._v2_generate_global_report `(private)`` | 1680 |  |
+| method | `AnalysisMixin._v2_generate_scoped_report `(private)`` | 1683 |  |
+| method | `AnalysisMixin._v2_open_report_browser `(private)`` | 1700 |  |
+| method | `AnalysisMixin._open_ai_settings `(private)`` | 1719 |  |
+| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 1760 | Start AI analysis for a single row or the current filtered set. |
+| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 1845 |  |
+| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 1904 |  |
+| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 1929 |  |
+| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 1941 |  |
+| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 1949 |  |
+| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 1984 |  |
+| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 1991 |  |
+| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 1999 |  |
+| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 2006 |  |
+| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 2049 |  |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 2083 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 2115 | Import the "Explanation of Scope 中英文.xlsx" file. |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 2167 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 2240 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 2274 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 2288 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 2329 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 2367 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 2382 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 2386 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 2390 |  |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 2404 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 2410 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 2421 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 2431 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 2436 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 2451 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 

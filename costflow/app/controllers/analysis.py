@@ -1601,6 +1601,10 @@ class AnalysisMixin:
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
+        from PyQt6.QtWidgets import QApplication
+
+        # 真实库上重识别未识别叶子可能要几秒(同步) → 等待光标, 避免看起来像卡死。
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             from costflow.db import FlowTransactionDAO
             from costflow.master_data_sync import (
@@ -1655,6 +1659,8 @@ class AnalysisMixin:
             )
         except Exception as e:  # noqa: BLE001 — 重识别失败不应阻断保存
             print(f"_v2_rerecognize_after_master_change warning: {e}")
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _v2_build_supplier_maintenance_dialog(self):
         from costflow.services.special_modules import SupplierMappingService
