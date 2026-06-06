@@ -50,6 +50,10 @@ TEXT_MODES = (
     TEXT_ENDS,
 )
 
+# 自定义筛选: 条件1 与 条件2 的组合方式。
+TEXT_JOIN_AND = "与"
+TEXT_JOIN_OR = "或"
+
 
 def _text_cond_ok(mode: str, query: str, value: str) -> bool:
     """单个文本条件是否命中（大小写不敏感）。供 matches() 的条件1/条件2 复用。
@@ -73,6 +77,7 @@ def _text_cond_ok(mode: str, query: str, value: str) -> bool:
     if mode == TEXT_ENDS:
         return v.endswith(q)
     return True
+
 
 # 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors(精简调色板)。
 _COLOR_LABELS = {
@@ -110,6 +115,9 @@ class HeaderFilterSpec:
     selected_colors: Optional[Set[str]] = None  # None = no 颜色筛选; else allowed bg hex(含 "")
     text_mode: str = TEXT_CONTAINS
     text_query: str = ""
+    text_mode2: str = TEXT_CONTAINS  # 自定义筛选的第二条件
+    text_query2: str = ""
+    text_join: str = TEXT_JOIN_AND  # 两条件组合: 与/或
     num_min: Optional[float] = None
     num_max: Optional[float] = None
     cleared: bool = False  # True if user clicked 清除筛选
@@ -120,6 +128,7 @@ class HeaderFilterSpec:
             and self.selected_values is None
             and self.selected_colors is None
             and not self.text_query
+            and not self.text_query2
             and self.num_min is None
             and self.num_max is None
         )
@@ -132,8 +141,17 @@ class HeaderFilterSpec:
         if self.selected_values is not None:
             if value not in self.selected_values:
                 return False
-        if self.text_query:
-            if not _text_cond_ok(self.text_mode, self.text_query, value):
+        if self.text_query or self.text_query2:
+            r1 = _text_cond_ok(self.text_mode, self.text_query, value)
+            r2 = _text_cond_ok(self.text_mode2, self.text_query2, value)
+            if self.text_query and self.text_query2:
+                # 自定义筛选: 两条件都活跃 → 按 与/或 组合
+                ok = (r1 or r2) if self.text_join == TEXT_JOIN_OR else (r1 and r2)
+            elif self.text_query:
+                ok = r1
+            else:
+                ok = r2
+            if not ok:
                 return False
         if self.num_min is not None or self.num_max is not None:
             try:
@@ -152,6 +170,9 @@ class HeaderFilterSpec:
             "sort": self.sort,
             "text_mode": self.text_mode,
             "text_query": self.text_query,
+            "text_mode2": self.text_mode2,
+            "text_query2": self.text_query2,
+            "text_join": self.text_join,
             "cleared": self.cleared,
         }
         if self.selected_values is not None:
@@ -175,6 +196,9 @@ class HeaderFilterSpec:
             selected_colors=set(colors) if colors is not None else None,
             text_mode=str(data.get("text_mode") or TEXT_CONTAINS),
             text_query=str(data.get("text_query") or ""),
+            text_mode2=str(data.get("text_mode2") or TEXT_CONTAINS),
+            text_query2=str(data.get("text_query2") or ""),
+            text_join=str(data.get("text_join") or TEXT_JOIN_AND),
             num_min=data.get("num_min"),
             num_max=data.get("num_max"),
             cleared=bool(data.get("cleared")),
@@ -261,14 +285,31 @@ class ExcelHeaderMenu(QDialog):
             it.setCheckState(Qt.CheckState.Checked)
         tabs.addTab(check_tab, "勾选筛选")
 
-        # Tab 2: text condition
+        # Tab 2: text condition —— 条件1 +（与/或）+ 条件2(自定义筛选)。
+        # 只填条件1 = 普通文本筛选；两条都填 = WPS「自定义筛选」(按 与/或 组合)。
         text_tab = QWidget(tabs)
         tf = QFormLayout(text_tab)
         self.text_mode = QComboBox(text_tab)
         self.text_mode.addItems(list(TEXT_MODES))
         self.text_input = QLineEdit(text_tab)
-        tf.addRow("条件：", self.text_mode)
-        tf.addRow("值：", self.text_input)
+        tf.addRow("条件1：", self.text_mode)
+        tf.addRow("值1：", self.text_input)
+        # 与/或 组合方式(默认「与」)
+        join_box = QWidget(text_tab)
+        join_row = QHBoxLayout(join_box)
+        join_row.setContentsMargins(0, 0, 0, 0)
+        self.rb_join_and = QRadioButton(TEXT_JOIN_AND, join_box)
+        self.rb_join_or = QRadioButton(TEXT_JOIN_OR, join_box)
+        self.rb_join_and.setChecked(True)
+        join_row.addWidget(self.rb_join_and)
+        join_row.addWidget(self.rb_join_or)
+        join_row.addStretch()
+        tf.addRow("组合：", join_box)
+        self.text_mode2 = QComboBox(text_tab)
+        self.text_mode2.addItems(list(TEXT_MODES))
+        self.text_input2 = QLineEdit(text_tab)
+        tf.addRow("条件2：", self.text_mode2)
+        tf.addRow("值2：", self.text_input2)
         tabs.addTab(text_tab, "文本条件")
 
         # Tab 3: number range
@@ -373,7 +414,7 @@ class ExcelHeaderMenu(QDialog):
                 checked.append(it.text())
         if 0 < len(checked) < total:
             spec.selected_values = set(checked)
-        # Text condition
+        # Text condition (条件1)
         if self.text_input.text():
             spec.text_mode = self.text_mode.currentText()
             spec.text_query = self.text_input.text().strip()
@@ -383,6 +424,11 @@ class ExcelHeaderMenu(QDialog):
             # boxes were changed, instead of silently doing nothing.
             spec.text_mode = TEXT_CONTAINS
             spec.text_query = self.search_box.text().strip()
+        # 条件2 + 与/或(自定义筛选): 条件2 有值才生效，与/或 决定两条件组合
+        if self.text_input2.text():
+            spec.text_mode2 = self.text_mode2.currentText()
+            spec.text_query2 = self.text_input2.text().strip()
+        spec.text_join = TEXT_JOIN_OR if self.rb_join_or.isChecked() else TEXT_JOIN_AND
         # Number range
         nmin = self.num_min.value()
         nmax = self.num_max.value()

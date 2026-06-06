@@ -2424,22 +2424,22 @@ _Excel-like header menu (Phase 8.2).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_text_cond_ok `(private)`` | 54 | 单个文本条件是否命中（大小写不敏感）。供 matches() 的条件1/条件2 复用。 |
-| function | `_norm_color `(private)`` | 91 | 规范化背景色：去空白、大写；白/空视为"无填充"("")，便于按颜色分组筛选。 |
-| function | `_color_label `(private)`` | 99 |  |
-| class | `HeaderFilterSpec` | 105 | Output of the Excel-like header menu. |
-| method | `HeaderFilterSpec.is_empty` | 117 |  |
-| method | `HeaderFilterSpec.matches` | 127 | Apply the spec to a single cell value (and optional background color). |
-| method | `HeaderFilterSpec.to_dict` | 149 |  |
-| method | `HeaderFilterSpec.from_dict` | 168 |  |
-| class | `ExcelHeaderMenu` | 184 | Modal popup positioned near the clicked header cell. |
-| method | `ExcelHeaderMenu.__init__ `(private)`` | 187 |  |
-| method | `ExcelHeaderMenu._build_ui `(private)`` | 206 |  |
-| method | `ExcelHeaderMenu._on_search `(private)`` | 331 |  |
-| method | `ExcelHeaderMenu._set_all `(private)`` | 337 |  |
-| method | `ExcelHeaderMenu._invert `(private)`` | 344 |  |
-| method | `ExcelHeaderMenu._on_clear `(private)`` | 355 |  |
-| method | `ExcelHeaderMenu.result_spec` | 359 |  |
+| function | `_text_cond_ok `(private)`` | 58 | 单个文本条件是否命中（大小写不敏感）。供 matches() 的条件1/条件2 复用。 |
+| function | `_norm_color `(private)`` | 96 | 规范化背景色：去空白、大写；白/空视为"无填充"("")，便于按颜色分组筛选。 |
+| function | `_color_label `(private)`` | 104 |  |
+| class | `HeaderFilterSpec` | 110 | Output of the Excel-like header menu. |
+| method | `HeaderFilterSpec.is_empty` | 125 |  |
+| method | `HeaderFilterSpec.matches` | 136 | Apply the spec to a single cell value (and optional background color). |
+| method | `HeaderFilterSpec.to_dict` | 167 |  |
+| method | `HeaderFilterSpec.from_dict` | 189 |  |
+| class | `ExcelHeaderMenu` | 208 | Modal popup positioned near the clicked header cell. |
+| method | `ExcelHeaderMenu.__init__ `(private)`` | 211 |  |
+| method | `ExcelHeaderMenu._build_ui `(private)`` | 230 |  |
+| method | `ExcelHeaderMenu._on_search `(private)`` | 372 |  |
+| method | `ExcelHeaderMenu._set_all `(private)`` | 378 |  |
+| method | `ExcelHeaderMenu._invert `(private)`` | 385 |  |
+| method | `ExcelHeaderMenu._on_clear `(private)`` | 396 |  |
+| method | `ExcelHeaderMenu.result_spec` | 400 |  |
 
 ### `costflow/views/grid.py`
 
