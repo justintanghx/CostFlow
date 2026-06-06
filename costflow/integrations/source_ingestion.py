@@ -344,6 +344,13 @@ def flow_rows_from_legacy_analysis(
 ) -> list[dict[str, object]]:
     rows = []
     imported_at = time.time()
+    # ⑤ Payment 细分：冻结的 transformer 丢掉了源表 Level 列，这里按 Request No.
+    # 把 4 个 Payment 细分类型补回去（仅 payment 源）。
+    level_map = (
+        load_payment_level_map(artifact_path)
+        if source_key == SOURCE_PAYMENT_LARK
+        else {}
+    )
     for source_row, raw in enumerate(raw_rows, start=2):
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
@@ -351,10 +358,78 @@ def flow_rows_from_legacy_analysis(
         row = flow_row_from_legacy_total(
             cleaned, source_key, artifact_path, source_row, imported_at
         )
-        if clean_cell(row.get("request_no")):
+        request_no = clean_cell(row.get("request_no"))
+        if request_no:
+            detailed = level_map.get(request_no)
+            if detailed:
+                row["flow_type"] = detailed
             rows.append(row)
     ensure_unique_record_keys(rows)
     return rows
+
+
+# Source-table「Level」原值 → 6 类显示用的 Payment 细分 flow_type（值必须落在
+# schema.DISPLAY_FLOW_TYPES 里，由 tests/test_payment_level.py 守护）。
+PAYMENT_LEVEL_TO_FLOW_TYPE = {
+    "entity expense": "Payment - Entity Expense",
+    "project expense": "Payment - Project Expense",
+    "project expense (hard cost)": "Payment - Project Expense (Hard Cost)",
+    "project expense (soft cost)": "Payment - Project Expense (Soft Cost)",
+}
+
+
+def load_payment_level_map(artifact_path: str) -> dict[str, str]:
+    """读 payment 源表的「Request No.」+「Level」两列，返回 {request_no: 细分flow_type}。
+
+    冻结的 transformer 只输出 16 个固定列、丢掉了源表的 Level 列，所以 4 个 Payment
+    细分（Entity Expense / Project Expense / Hard Cost / Soft Cost）在这里按 Request
+    No. 还原（非冻结）。未知/空 Level 跳过（调用方回退 "Payment Lark"）。
+    列按表头名定位（不写死列号），并对导出文件常见的错误 <dimension>（A1:A1）做兜底。
+    """
+    ext = os.path.splitext(artifact_path)[1].lower()
+    if ext not in {".xlsx", ".xlsm"}:
+        return {}
+    try:
+        wb = load_workbook(artifact_path, read_only=True, data_only=True)
+    except Exception:
+        return {}
+    try:
+        ws = None
+        for name in SOURCE_TO_EXPECTED_SHEETS.get(SOURCE_PAYMENT_LARK, ()):
+            if name in wb.sheetnames:
+                ws = wb[name]
+                break
+        if ws is None:
+            ws = wb.active
+        try:
+            ws.reset_dimensions()  # 导出文件的 <dimension> 常被写成 A1:A1，强制重算
+        except AttributeError:
+            pass
+        result: dict[str, str] = {}
+        req_idx = level_idx = None
+        row_iter = ws.iter_rows(values_only=True)
+        for header in row_iter:
+            for i, cell in enumerate(header):
+                text = clean_cell(cell).casefold()
+                if req_idx is None and text in {"request no.", "request no", "request number"}:
+                    req_idx = i
+                elif level_idx is None and text == "level":
+                    level_idx = i
+            break  # 仅表头行
+        if req_idx is None or level_idx is None:
+            return {}
+        for data in row_iter:
+            if req_idx >= len(data) or level_idx >= len(data):
+                continue
+            request_no = clean_cell(data[req_idx])
+            if not request_no:
+                continue
+            flow_type = PAYMENT_LEVEL_TO_FLOW_TYPE.get(clean_cell(data[level_idx]).casefold())
+            if flow_type:
+                result[request_no] = flow_type
+        return result
+    finally:
+        wb.close()
 
 
 _DOOR_RE = re.compile(r"^(\d+)\s*(.*)$")
