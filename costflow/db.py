@@ -63,6 +63,14 @@ SPLIT_RECOGNITION_COLUMNS = {
     "recognized_project_name": "TEXT",
 }
 
+# 来源标记(第二批 base): 标准项目/供应商每行记 'manual'(用户在管理界面手动新增/
+# 修改) 还是 'import'(从 Excel 导入)。供 ④自动重识别 与 ⑤导入不覆盖手动行 使用。
+# 旧库里没有此列的行(NULL) 视为 import(seed/历史导入)，只有显式 'manual' 才受保护。
+MASTER_SOURCE_COLUMNS = {
+    "cloud_project_master": {"source": "TEXT"},
+    "cloud_vendor_master": {"source": "TEXT"},
+}
+
 
 # ---------------------------------------------------------------------------
 # Connection management
@@ -557,6 +565,7 @@ class Database:
                 raw_json TEXT,
                 source_file_hash TEXT,
                 import_batch_id TEXT,
+                source TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 revision INTEGER NOT NULL DEFAULT 1,
@@ -572,6 +581,7 @@ class Database:
                 normalized_vendor_name TEXT,
                 raw_json TEXT,
                 source_file_hash TEXT,
+                source TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 revision INTEGER NOT NULL DEFAULT 1,
@@ -1101,6 +1111,7 @@ class Database:
         self._apply_v15()
         self._apply_v16()
         self._ensure_split_recognition_columns()
+        self._ensure_master_source_columns()
 
     def _ensure_split_recognition_columns(self) -> None:
         """Idempotently add the per-split-row project-recognition columns (1C-2).
@@ -1161,6 +1172,21 @@ class Database:
                 self._conn.execute(
                     f"ALTER TABLE flow_transactions ADD COLUMN {name} {sql_type}"
                 )
+
+    def _ensure_master_source_columns(self) -> None:
+        """Idempotently add the ``source`` 来源标记 column to the master tables
+        (第二批 base). Runs every open like the other ``_ensure_*`` repairs so
+        existing DBs gain the column without a one-shot migration. Legacy rows
+        stay NULL (treated as 'import')."""
+        for table, columns in MASTER_SOURCE_COLUMNS.items():
+            existing = set(self._table_columns(table))
+            if not existing:
+                continue
+            for name, sql_type in columns.items():
+                if name not in existing:
+                    self._conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"
+                    )
 
     def _table_columns(self, table_name: str) -> List[str]:
         try:
@@ -1862,7 +1888,7 @@ class MasterDataMirrorDAO:
 
     def list_projects(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
-            "SELECT project_id, project_name, raw_json, revision, updated_at, is_deleted "
+            "SELECT project_id, project_name, raw_json, source, revision, updated_at, is_deleted "
             "FROM cloud_project_master WHERE org_id=?"
         )
         if not include_deleted:
@@ -1871,8 +1897,11 @@ class MasterDataMirrorDAO:
         return self.db.fetchall(sql, (org_id,))
 
     def upsert_project(
-        self, org_id: str, project_id: str, project_name: str, parent_id=None
+        self, org_id: str, project_id: str, project_name: str, parent_id=None,
+        *, source: str = "manual",
     ) -> None:
+        # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
+        # 来源标记供 ④自动重识别 与 ⑤导入不覆盖手动行 使用 (第二批 base)。
         now = str(time.time())
         pid = str(project_id or "").strip()
         name = str(project_name or "").strip()
@@ -1886,18 +1915,19 @@ class MasterDataMirrorDAO:
             conn.execute(
                 """
                 INSERT INTO cloud_project_master(
-                    org_id, project_id, project_name, raw_json,
+                    org_id, project_id, project_name, raw_json, source,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(org_id, project_id) DO UPDATE SET
                     project_name=excluded.project_name,
                     raw_json=excluded.raw_json,
+                    source=excluded.source,
                     updated_at=excluded.updated_at,
                     revision=cloud_project_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
                 """,
-                (org_id, pid, name, raw, now, now),
+                (org_id, pid, name, raw, source, now, now),
             )
 
     def soft_delete_project(self, org_id: str, project_id: str) -> None:
@@ -1911,7 +1941,8 @@ class MasterDataMirrorDAO:
 
     def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
-            "SELECT vendor_id, vendor_name, normalized_vendor_name, revision, updated_at, is_deleted "
+            "SELECT vendor_id, vendor_name, normalized_vendor_name, source, "
+            "revision, updated_at, is_deleted "
             "FROM cloud_vendor_master WHERE org_id=?"
         )
         if not include_deleted:
@@ -1919,7 +1950,10 @@ class MasterDataMirrorDAO:
         sql += " ORDER BY vendor_id, vendor_name"
         return self.db.fetchall(sql, (org_id,))
 
-    def upsert_vendor(self, org_id: str, vendor_id: str, vendor_name: str) -> None:
+    def upsert_vendor(
+        self, org_id: str, vendor_id: str, vendor_name: str, *, source: str = "manual"
+    ) -> None:
+        # source: 'manual'(默认) 或 'import'。来源标记见 upsert_project (第二批 base)。
         now = str(time.time())
         vid = str(vendor_id or "").strip()
         name = str(vendor_name or "").strip()
@@ -1934,19 +1968,20 @@ class MasterDataMirrorDAO:
             conn.execute(
                 """
                 INSERT INTO cloud_vendor_master(
-                    org_id, vendor_id, vendor_name, normalized_vendor_name, raw_json,
+                    org_id, vendor_id, vendor_name, normalized_vendor_name, raw_json, source,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(org_id, vendor_id) DO UPDATE SET
                     vendor_name=excluded.vendor_name,
                     normalized_vendor_name=excluded.normalized_vendor_name,
                     raw_json=excluded.raw_json,
+                    source=excluded.source,
                     updated_at=excluded.updated_at,
                     revision=cloud_vendor_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
                 """,
-                (org_id, vid, name, normalized, raw, now, now),
+                (org_id, vid, name, normalized, raw, source, now, now),
             )
 
     def soft_delete_vendor(self, org_id: str, vendor_id: str) -> None:

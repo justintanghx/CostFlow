@@ -90,7 +90,7 @@ def import_master_indexes(
     p_up = 0
     incoming_p = set()
     for p in getattr(project_index, "all", []):
-        dao.upsert_project(org_id, p.project_id, p.name)
+        dao.upsert_project(org_id, p.project_id, p.name, source="import")
         incoming_p.add(str(p.project_id).strip())
         p_up += 1
     p_del = 0
@@ -103,7 +103,7 @@ def import_master_indexes(
     v_up = 0
     incoming_v = set()
     for v in getattr(vendor_index, "all", []):
-        dao.upsert_vendor(org_id, v.vendor_id, v.name)
+        dao.upsert_vendor(org_id, v.vendor_id, v.name, source="import")
         incoming_v.add(str(v.vendor_id).strip())
         v_up += 1
     v_del = 0

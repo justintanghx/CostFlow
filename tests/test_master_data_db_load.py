@@ -231,6 +231,33 @@ class MasterDataCrudTest(unittest.TestCase):
         # second call is a guarded no-op (already recognised)
         self.assertEqual(recognize_vendors_if_missing(self.db, vidx), 0)
 
+    def test_upsert_default_source_is_manual(self):
+        # 基础(来源标记): 管理界面手动新增/修改 → source='manual'(默认)。
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "1 Larch Dr")
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V-1", "Home Depot")
+        prow = self.dao.list_projects(LOCAL_ORG_ID)[0]
+        vrow = self.dao.list_vendors(LOCAL_ORG_ID)[0]
+        self.assertEqual(prow["source"], "manual")
+        self.assertEqual(vrow["source"], "manual")
+
+    def test_upsert_import_source_tag(self):
+        # 来源标记: 导入路径显式标 'import'，可与手动行区分(供 ④⑤ 用)。
+        self.dao.upsert_project(LOCAL_ORG_ID, "S1", "a", source="import")
+        self.dao.upsert_vendor(LOCAL_ORG_ID, "V-1", "Home Depot", source="import")
+        self.assertEqual(self.dao.list_projects(LOCAL_ORG_ID)[0]["source"], "import")
+        self.assertEqual(self.dao.list_vendors(LOCAL_ORG_ID)[0]["source"], "import")
+
+    def test_import_master_indexes_tags_rows_import(self):
+        # import_master_indexes 走的是导入,新增/更新的行来源应记为 'import'。
+        from costflow.master_data_sync import import_master_indexes
+        from costflow.project_map import ProjectIndex, Vendor, VendorIndex
+
+        pidx = ProjectIndex([Project("S1", "a")])
+        vidx = VendorIndex([Vendor("V-1", "Home Depot")])
+        import_master_indexes(self.dao, LOCAL_ORG_ID, pidx, vidx, mode="merge")
+        self.assertEqual(self.dao.list_projects(LOCAL_ORG_ID)[0]["source"], "import")
+        self.assertEqual(self.dao.list_vendors(LOCAL_ORG_ID)[0]["source"], "import")
+
     def test_import_replace_soft_deletes_missing(self):
         from costflow.master_data_sync import import_master_indexes
         from costflow.project_map import ProjectIndex, VendorIndex
