@@ -971,16 +971,16 @@ class EditingMixin:
             return -1
 
     def _record_by_id(self, record_id):
-        if record_id < 0 or record_id >= len(self._costflow_records):
-            return None
-        rec = self._costflow_records[record_id]
-        if rec.record_id != record_id:
-            # records are kept in record_id order, but fall back to a scan
-            for r in self._costflow_records:
-                if r.record_id == record_id:
-                    return r
-            return None
-        return rec
+        # record_id is a globally-unique 63-bit HASH (schema.record_id_for_key)
+        # since the Q1 fix — NOT a 0..N list index. The old index lookup
+        # (`record_id >= len(records)`) therefore always failed, breaking the
+        # parent-row popup (⑥) and the summary bar's Lark/Ramp/流程金额 (⑦).
+        records = self._costflow_records or []
+        cache = getattr(self, "_v2_record_by_id_cache", None)
+        if cache is None or cache[0] is not records:
+            cache = (records, {r.record_id: r for r in records})
+            self._v2_record_by_id_cache = cache
+        return cache[1].get(record_id)
 
     def _mirror_record_to_legacy(self, rec):
         """After an in-memory edit, refresh the matching legacy dict in

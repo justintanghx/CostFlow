@@ -526,11 +526,13 @@ class MainWindow(
         self.source_box = QGroupBox()
         source_layout = QGridLayout(self.source_box)
         source_layout.setHorizontalSpacing(8)
-        source_layout.setContentsMargins(8, 4, 8, 4)
-        # 压缩数据源筛选栏(owner ①): 组合框不再撑满整行, 末列吸收多余宽度左对齐。
-        source_layout.setColumnStretch(1, 0)
-        source_layout.setColumnStretch(3, 0)
-        source_layout.setColumnStretch(5, 1)
+        # owner ①: 横向宽度保持原样(组合框撑满对齐), 只压缩纵向高度(去掉多余上下留白)。
+        source_layout.setVerticalSpacing(2)
+        source_layout.setContentsMargins(8, 2, 8, 2)
+        source_layout.setColumnStretch(1, 1)
+        source_layout.setColumnStretch(3, 1)
+        self.source_box.setFlat(True)
+        self.source_box.setMaximumHeight(72)
         # 项目2: 数据源 → 6 类 DISPLAY_FLOW_TYPES。映射 record["display_type"]。
         from costflow.schema import (
             DEFAULT_FLOW_TYPE_FILTER as _LP_DEFAULT_FLOW_TYPE_FILTER,
@@ -550,8 +552,6 @@ class MainWindow(
             self.cmb_status_filter.add_check_item(
                 status, status, status in _LP_DEFAULT_STATUS_FILTER
             )
-        self.cmb_source_filter.setMaximumWidth(420)
-        self.cmb_status_filter.setMaximumWidth(320)
         # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
         # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
         from costflow.views import CONFIRM_FILTER_BTN_LABEL, CONFIRM_FILTER_BTN_STYLE
