@@ -135,6 +135,26 @@ def test_restructure_is_undoable(loaded_window):
     assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
 
 
+def test_reset_record_split_is_undoable(loaded_window):
+    # C7: 返回初始把本流程重置为自动拆分，且可再撤销回手动重构。
+    from costflow.app.controllers.editing import ResetSplitCommand
+
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine, l0 = _req001_l0(window)
+    rid = l0.record_id
+    window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    # 返回初始 → 回到单条无需拆分行(REQ-001 源为单项目)
+    window._v2_undo_stack.push(ResetSplitCommand(window, rid))
+    rows = engine.rows_by_record[rid]
+    assert len(rows) == 1
+    assert rows[0].level == 0
+    # 撤销「返回初始」→ 恢复手动重构的两条
+    window._v2_undo_stack.undo()
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+
+
 def test_user_edited_amount_gets_edited_color(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

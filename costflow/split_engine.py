@@ -511,6 +511,11 @@ class SplitEngine:
             self.set_recognized_project(f"{rid}-L2-{i}", pick)
         self._recompute_aggregate(rid)
 
+    def reset_record_to_auto(self, record) -> List[SplitRow]:
+        """返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。
+        auto_split 内部 _install 会覆盖该 record 的现有行(含用户行)。"""
+        return self.auto_split(record)
+
     def rerecognize_unmatched(self) -> List[int]:
         """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。
 

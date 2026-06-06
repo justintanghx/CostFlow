@@ -104,6 +104,39 @@ class SplitRestructureCommand(QUndoCommand):
         self.window._v2_restore_record_rows(self.record_id, self._before)
 
 
+class ResetSplitCommand(QUndoCommand):
+    """返回初始(item #4 S3)：把一条流程的拆分重置为系统自动拆分(可撤销)。
+
+    redo: 深快照该流程当前拆分行 → reset_record_to_auto → 全量替换持久化 + 刷新。
+    undo: 恢复快照。同样挂在 ``_v2_undo_stack`` 上。
+    """
+
+    def __init__(self, window, record_id, label="返回初始"):
+        super().__init__(label)
+        self.window = window
+        self.record_id = int(record_id)
+        self._before = None
+
+    def redo(self):
+        import copy
+
+        eng = getattr(self.window, "_costflow_split_engine", None)
+        if eng is None:
+            return
+        if self._before is None:
+            self._before = copy.deepcopy(eng.rows_by_record.get(self.record_id, []))
+        rec = self.window._record_by_id(self.record_id)
+        if rec is None:
+            return
+        eng.reset_record_to_auto(rec)
+        self.window._v2_replace_record_rows([self.record_id])
+        self.window._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
+        self.window._v2_refresh_all_views()
+
+    def undo(self):
+        self.window._v2_restore_record_rows(self.record_id, self._before)
+
+
 class EditingMixin:
     def _v2_restore_record_rows(self, record_id, rows) -> None:
         """把某流程的拆分行深快照恢复回引擎 + 全量替换持久化 + 刷新所有视图。
@@ -117,6 +150,25 @@ class EditingMixin:
         self._v2_replace_record_rows([int(record_id)])
         self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
         self._v2_refresh_all_views()
+
+    def _v2_reset_record_split(self, row_id) -> None:
+        """右键「返回初始」：确认后把该流程拆分重置为系统自动拆分(经撤销栈，可再撤销)。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        record_id = self._v2_row_id_to_record_id(row_id)
+        if record_id < 0:
+            return
+        ans = QMessageBox.question(
+            self,
+            "返回初始",
+            "返回初始会丢弃本流程的人工拆分/识别，恢复系统自动拆分。是否继续？",
+        )
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        if self._v2_undo_stack is None:
+            ResetSplitCommand(self, record_id).redo()
+        else:
+            self._v2_undo_stack.push(ResetSplitCommand(self, record_id))
 
     def _v2_split_cell_value(self, split_row, col_key: str) -> str:
         if split_row is None:

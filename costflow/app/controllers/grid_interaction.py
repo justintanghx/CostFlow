@@ -366,6 +366,23 @@ class GridInteractionMixin:
         if split_actions:
             sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
 
+        # 识别项目名称列(item #4 S3)：返回上一步(现有撤销栈) / 返回初始(本流程重置为自动拆分)。
+        recog_actions: list[tuple[str, Callable[[], None], bool]] = []
+        if col_key == "recognized_project_name" and rec_id >= 0:
+            stack = getattr(self, "_v2_undo_stack", None)
+            recog_actions.append(
+                (
+                    "返回上一步",
+                    lambda: stack.undo() if stack is not None else None,
+                    bool(stack is not None and stack.canUndo()),
+                )
+            )
+            recog_actions.append(
+                ("返回初始", lambda: self._v2_reset_record_split(row_id), True)
+            )
+        if recog_actions:
+            sections.append(GridContextMenuSection(actions=recog_actions, separator_before=True))
+
         batch_actions = [
             ("批量替换…", lambda: self._v2_open_batch_replace(col_key), True),
         ]

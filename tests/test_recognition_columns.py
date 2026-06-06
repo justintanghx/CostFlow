@@ -243,6 +243,22 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
         self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
 
 
+class ResetRecordTest(unittest.TestCase):
+    """C7: 返回初始 — 把一条流程的拆分重置为系统自动拆分。"""
+
+    def test_reset_record_to_auto_after_manual_restructure(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(50, "924 Magnolia Dr", amount="200")
+        eng.auto_split(rec)
+        eng.apply_recognized_projects("50-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
+        self.assertEqual(len([r for r in eng.rows_by_record[50] if r.level == 2]), 2)
+        eng.reset_record_to_auto(rec)
+        rows = eng.rows_by_record[50]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].level, 0)  # 回到无需拆分行
+        self.assertFalse(rows[0].is_user_modified)  # 自动行，非用户行
+
+
 class CostSummaryByRecognitionTest(unittest.TestCase):
     def test_summary_aggregates_by_recognized_id_with_live_name_and_unmatched_bucket(self):
         eng = SplitEngine(
