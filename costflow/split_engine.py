@@ -380,9 +380,136 @@ class SplitEngine:
             self.set_recognized_project(f"{rid}-L2-{i}", pick)
         self._recompute_aggregate(rid)
 
+    @staticmethod
+    def _kid_key(kid: SplitRow) -> str:
+        """二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。"""
+        return kid.recognized_project_id or (kid.project_name or "").strip().casefold()
+
+    def _resolve_picks_for_l1(self, names: List[str]):
+        """[(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。"""
+        out = []
+        for pick in names:
+            res = self._resolve_pick(pick)
+            pid = res.project_id if (res and res.project_id) else ""
+            cname = res.project_name if pid else self._pick_clean_name(pick)
+            key = pid or cname.strip().casefold()
+            out.append((cname, pid, key, pick))
+        return out
+
     def _apply_l1_projects(self, l1: SplitRow, names: List[str], record=None) -> RestructureResult:
-        """一级行重构(C4 实现)。"""
-        return RestructureResult(record_id=l1.record_id, changed=False)
+        """一级行(L1)按用户多选重构(owner 金额矩阵)：
+          选 1 → 删所有子行、变回无需拆分行(L0)、拆分金额=流程金额、识别该项目、不标红。
+          选 ≥2 → 与当前子行项目集对账：
+            有移除 → 流程总额在新集上重新平均分 + 标红(不论原依据)。
+            仅新增 → 原子行全是分析计算 → 保留原金额、新增行=0 + 标红待填；
+                     否则(任一平均) → 全部重新平均分 + 标红。
+        含三级行的流程暂不支持在识别列直接增减(避免丢三级行)，返回警告。
+        """
+        rid = l1.record_id
+        resolved = self._resolve_picks_for_l1(names)
+        if not resolved:
+            return RestructureResult(record_id=rid, changed=False)
+        kids = [r for r in self.rows_by_record.get(rid, []) if r.level == 2]
+
+        # 选 1 → 合并回无需拆分行
+        if len(resolved) == 1:
+            cname, pid, key, pick = resolved[0]
+            total = (
+                ac._to_float(record.get("amount"))
+                if record is not None
+                else round(sum(float(k.split_amount or 0.0) for k in kids), 2)
+            )
+            for k in list(kids):
+                self.delete_row(k.row_id)
+            l1.level = 0
+            l1.is_synthetic = True
+            l1.is_user_modified = True
+            l1.split_dim = "none"
+            l1.project_name = cname
+            l1.split_amount = total
+            l1.split_basis = ""
+            l1.warning_flags = []
+            self._install(rid, [l1])
+            self.set_recognized_project(l1.row_id, pick)
+            return RestructureResult(record_id=rid, changed=True)
+
+        # 选 ≥2 → 增/减对账
+        if any(r.level == 3 for r in self.rows_by_record.get(rid, [])):
+            return RestructureResult(
+                record_id=rid,
+                changed=False,
+                warnings=["该流程含三级行，暂不支持在识别列直接增减项目，请手动调整。"],
+            )
+        pick_keys = {r[2] for r in resolved}
+        cur_keys = {self._kid_key(k) for k in kids}
+        removed = cur_keys - pick_keys
+        added = pick_keys - cur_keys
+        if not removed and not added:
+            return RestructureResult(record_id=rid, changed=False)
+        total = round(sum(float(k.split_amount or 0.0) for k in kids), 2)
+        if removed or not self._prior_basis_is_calc(kids):
+            self._rebuild_l1_children(l1, resolved, total, mode="equal")
+        else:
+            self._rebuild_l1_children(l1, resolved, total, mode="keep_calc")
+        return RestructureResult(record_id=rid, changed=True)
+
+    def _rebuild_l1_children(self, l1: SplitRow, resolved, total, *, mode: str) -> None:
+        """按 resolved 的新项目集重建一级行的二级子行。
+        mode="equal": 流程总额平均分、依据=平均、标红。
+        mode="keep_calc": 保留同项目原金额/依据；新增项目行=0、标红待填。
+        保留同 key 子行的成本码；新增行继承共享成本码。"""
+        rid = l1.record_id
+        kids = [r for r in self.rows_by_record.get(rid, []) if r.level == 2]
+        by_key: Dict[str, SplitRow] = {}
+        for k in kids:
+            by_key.setdefault(self._kid_key(k), k)
+        shared_code = next((k.cost_code for k in kids if k.cost_code), "")
+        if not shared_code:
+            toks = split_multi_token(l1.cost_code)
+            shared_code = toks[0] if toks else ""
+        amts = self._equal_split(total, len(resolved)) if mode == "equal" else None
+        for k in list(kids):
+            self.delete_row(k.row_id)
+        l1.level = 1
+        l1.is_synthetic = False
+        l1.is_user_modified = True
+        l1.split_dim = "project"
+        l1.warning_flags = []
+        new_children = [l1]
+        for i, (cname, pid, key, pick) in enumerate(resolved):
+            existing = by_key.get(key)
+            code = existing.cost_code if (existing is not None and existing.cost_code) else shared_code
+            if mode == "equal":
+                amt, basis, flags = amts[i], ac.BASIS_AVERAGE, ["amount_assumed_average"]
+            elif existing is not None:  # keep_calc: 原项目保留金额/依据
+                amt = float(existing.split_amount or 0.0)
+                basis = existing.split_basis or ac.BASIS_CALC
+                flags = [
+                    f
+                    for f in (existing.warning_flags or [])
+                    if f not in ("amount_assumed_average", "amount_needs_user")
+                ]
+            else:  # keep_calc: 新增项目 → 0 + 标红待填(保持计算语义不破坏后续增项)
+                amt, basis, flags = 0.0, ac.BASIS_CALC, ["amount_needs_user"]
+            l2 = SplitRow(
+                row_id=f"{rid}-L2-{i}",
+                record_id=rid,
+                parent_row_id=l1.row_id,
+                level=2,
+                sort_order=i + 1,
+                project_name=cname,
+                cost_code=code,
+                split_amount=amt,
+                split_basis=basis,
+                warning_flags=list(flags),
+                is_user_modified=True,
+            )
+            self._mark_unknown_cost_codes(l2)
+            new_children.append(l2)
+        self._install(rid, new_children)
+        for i, (cname, pid, key, pick) in enumerate(resolved):
+            self.set_recognized_project(f"{rid}-L2-{i}", pick)
+        self._recompute_aggregate(rid)
 
     def rerecognize_unmatched(self) -> List[int]:
         """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。

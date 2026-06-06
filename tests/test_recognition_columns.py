@@ -175,6 +175,74 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         self.assertEqual({r.project_name for r in l2}, {"924 Magnolia Dr", "9 Oak Avenue"})
 
 
+class ApplyRecognizedProjectsL1Test(unittest.TestCase):
+    """C4: 一级行(L1)多选重构 — owner 金额矩阵四类。"""
+
+    def test_l1_single_pick_collapses_to_l0(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(40, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
+        eng.auto_split(rec)
+        eng.apply_recognized_projects("40-L1", ["924 Magnolia Dr"], record=rec)
+        rows = eng.rows_by_record[40]
+        self.assertEqual(len(rows), 1)
+        l0 = rows[0]
+        self.assertEqual(l0.level, 0)
+        self.assertEqual(l0.split_amount, 200.0)  # = 流程金额
+        self.assertEqual(l0.split_basis, "")  # 无需拆分行不标依据
+        self.assertEqual(l0.recognized_project_id, "S1")
+        self.assertEqual(l0.recognized_project_state, "user")
+
+    def test_l1_remove_project_reequal_splits_with_red(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(
+            41,
+            "924 Magnolia Dr | 9 Oak Avenue | 9 Oak Street",
+            amount="600",
+            flow_split_amount="100|200|300",
+        )
+        eng.auto_split(rec)
+        # 原为分析计算(按流程拆分金额)
+        self.assertTrue(
+            all(r.split_basis == "分析计算拆分" for r in eng.rows_by_record[41] if r.level == 2)
+        )
+        eng.apply_recognized_projects("41-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
+        l2 = [r for r in eng.rows_by_record[41] if r.level == 2]
+        self.assertEqual(len(l2), 2)
+        self.assertEqual([r.split_amount for r in l2], [300.0, 300.0])  # 600 重新平均
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in l2))
+
+    def test_l1_add_project_was_calc_keeps_and_zeros_new(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(42, "924 Magnolia Dr | 9 Oak Avenue", amount="300", flow_split_amount="100|200")
+        eng.auto_split(rec)
+        eng.apply_recognized_projects(
+            "42-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
+        )
+        l2 = {r.recognized_project_id: r for r in eng.rows_by_record[42] if r.level == 2}
+        self.assertEqual(l2["S1"].split_amount, 100.0)  # 保留
+        self.assertEqual(l2["S2"].split_amount, 200.0)  # 保留
+        self.assertEqual(l2["S3"].split_amount, 0.0)  # 新增=0
+        self.assertIn("amount_needs_user", l2["S3"].warning_flags)
+        l1 = next(r for r in eng.rows_by_record[42] if r.level == 1)
+        self.assertEqual(l1.split_amount, 300.0)  # 100+200+0
+
+    def test_l1_add_project_was_average_reequal_splits_all(self):
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(43, "924 Magnolia Dr | 9 Oak Avenue", amount="200")  # 无流程拆分→平均
+        eng.auto_split(rec)
+        self.assertTrue(
+            all(r.split_basis == "平均拆分" for r in eng.rows_by_record[43] if r.level == 2)
+        )
+        eng.apply_recognized_projects(
+            "43-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
+        )
+        l2 = [r for r in eng.rows_by_record[43] if r.level == 2]
+        self.assertEqual(len(l2), 3)
+        self.assertEqual(sorted(r.split_amount for r in l2), [66.66, 66.67, 66.67])  # 200/3
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
+
+
 class CostSummaryByRecognitionTest(unittest.TestCase):
     def test_summary_aggregates_by_recognized_id_with_live_name_and_unmatched_bucket(self):
         eng = SplitEngine(

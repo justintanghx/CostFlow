@@ -712,6 +712,9 @@ def _populate(
     if "amount_assumed_average" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
         grow.tooltips["split_amount"] = "源数据未给出各项目工天/金额，已按项目数平均分配，请确认或手动修改。"
+    if "amount_needs_user" in (sr.warning_flags or []):
+        grow.cell_backgrounds["split_amount"] = COLOR_WARN
+        grow.tooltips["split_amount"] = "新增项目行，请填写金额。"
     if sr.level == 1:
         flow_amount = _to_float(rec.get("amount"))
         if abs(float(split_compare_total or 0.0) - flow_amount) > 0.01:
