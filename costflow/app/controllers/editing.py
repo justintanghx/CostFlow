@@ -360,6 +360,11 @@ class EditingMixin:
         """
         from costflow.schema import EDITABLE_KEYS
 
+        # ② 管理员放开的额外数据列（schema 名）。走与 EDITABLE_KEYS 相同的持久化分支
+        # （CellStateDAO override + 标记 user-modified；amount 还会触发该行重算拆分）。
+        # 不直接改 schema.EDITABLE_KEYS，避免波及 local_save 等其它消费方。
+        admin_data_schema_keys = {"amount", "payer"}
+
         rec = self._record_by_id(record_id)
         if rec is None:
             return
@@ -370,10 +375,12 @@ class EditingMixin:
         }
         # 项目 1.5: 把 grid 列名映射到 costflow Record schema 列名。
         # 数据展示栏的「项目名称」列 key=project_name → schema sw_project_addr。
+        # ② 管理员放开：「流程金额」列 key=flow_amount → schema amount。
         col_key_to_schema = {
             "project_name": "sw_project_addr",
             "sw_cost_code": "sw_cost_code",
             "split_amount": "sw_split_amount",
+            "flow_amount": "amount",
         }
         schema_key = col_key_to_schema.get(col_key, col_key)
         self._v2_cost_summary_cache = None
@@ -408,7 +415,7 @@ class EditingMixin:
                             QMessageBox.warning(self, "拆分行调整", p.message)
                 except Exception as e:
                     print(f"split row write failed for {row_id}/{col_key}: {e}")
-            elif schema_key in EDITABLE_KEYS:
+            elif schema_key in EDITABLE_KEYS or schema_key in admin_data_schema_keys:
                 original_value = (
                     rec.raw_get(schema_key) if hasattr(rec, "raw_get") else rec.get(schema_key)
                 )
@@ -460,12 +467,10 @@ class EditingMixin:
                 "desc_project_addr",
                 "desc_reason",
                 "desc_details",
-                "amount",
                 "flow_split_amount",
                 "flow_type",
                 "request_no",
                 "status",
-                "payer",
                 "payee",
                 "has_attachment",
                 "url",

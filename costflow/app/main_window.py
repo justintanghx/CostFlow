@@ -848,6 +848,9 @@ class MainWindow(
 
             self._v2_view_mode = ViewMode.FLOW
             self._v2_dyn_grid = Grid(dropdown_provider=self._dropdown_options, parent=self)
+            # ② 管理员放开数据列编辑：local 用户为 admin/super_admin 时开启
+            # （完整权限模块以后单独做；现阶段管理员可改所有数据列，计算列仍只读）。
+            self._v2_dyn_grid.set_admin_edit_all(self._v2_is_admin_user())
             self._v2_dyn_grid.cellEdited.connect(self._v2_on_cell_edited)
             self._v2_dyn_grid.rowClicked.connect(self._v2_on_row_clicked)
             self._v2_dyn_grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
@@ -2615,6 +2618,27 @@ class MainWindow(
                     return
         except Exception as e:
             print(f"_v2_show_cost_code_explanation error: {e}")
+
+    def _v2_is_admin_user(self) -> bool:
+        """local 用户是否 admin/super_admin（② 放开数据列编辑用）。
+
+        无 db / 异常时回退 True：local 用户默认即 super_admin（见 permissions.user_context）。
+        完整的按用户×视图×列×单元格权限系统是后续单独章节，这里只做管理员放开。
+        """
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return True
+        try:
+            from costflow.services.permissions import (
+                ROLE_ADMIN,
+                ROLE_SUPER_ADMIN,
+                PermissionService,
+            )
+
+            roles = PermissionService(db).user_context("local").roles
+            return bool(roles & {ROLE_ADMIN, ROLE_SUPER_ADMIN})
+        except Exception:
+            return True
 
     def _v2_show_parent_row_content(self, row_id: str) -> None:
         """打开独立窗口，用 Grid 展示上级行的完整一行内容。

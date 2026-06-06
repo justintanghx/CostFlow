@@ -39,8 +39,8 @@ from PyQt6.QtWidgets import (
 )
 
 from .grid_columns import (
-    COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn, GridGroup,
-    ViewMode, visible_columns, visible_groups,
+    ADMIN_EDITABLE_KEYS, COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn,
+    GridGroup, ViewMode, visible_columns, visible_groups,
 )
 
 
@@ -358,6 +358,24 @@ class GridModel(QAbstractTableModel):
         self._retry_rows: Set[str] = set()  # yellow highlight (item 16)
         # 多项目矩阵模式开关:为真时 columns() 来自外部注入而非 visible_columns()。
         self._matrix_mode: bool = False
+        # ② 管理员放开数据列编辑：为真时 ADMIN_EDITABLE_KEYS 里的数据列在真实数据行
+        # （record_id>=0、非分组行）上也可编辑。计算/派生/合成列不在白名单内，保持只读。
+        self._admin_edit_all: bool = False
+
+    def set_admin_edit_all(self, enabled: bool) -> None:
+        self._admin_edit_all = bool(enabled)
+
+    def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
+        if col.editable or col.key in row.editable_override:
+            return True
+        if (
+            self._admin_edit_all
+            and col.key in ADMIN_EDITABLE_KEYS
+            and getattr(row, "record_id", -1) >= 0
+            and not getattr(row, "is_group", False)
+        ):
+            return True
+        return False
 
     # ---- row + column updates --------------------------------------------
     def set_view_mode(self, mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> None:
@@ -435,7 +453,7 @@ class GridModel(QAbstractTableModel):
         base = super().flags(index)
         col = self._cols[index.column()]
         row = self._rows[index.row()]
-        if col.editable or col.key in row.editable_override:
+        if self._cell_editable(col, row):
             base |= Qt.ItemFlag.ItemIsEditable
         return base
 
@@ -492,7 +510,7 @@ class GridModel(QAbstractTableModel):
             return False
         r = self._rows[index.row()]
         c = self._cols[index.column()]
-        if not (c.editable or c.key in r.editable_override):
+        if not self._cell_editable(c, r):
             return False
         old = r.cells.get(c.key, "")
         new = str(value if value is not None else "")
@@ -928,6 +946,10 @@ class Grid(QTableView):
 
     def grid_model(self) -> GridModel:
         return self._model
+
+    def set_admin_edit_all(self, enabled: bool) -> None:
+        """② 管理员放开数据列编辑（转发给内部 model）。"""
+        self._model.set_admin_edit_all(enabled)
 
     # ---- freeze API -------------------------------------------------------
     def set_frozen_count(self, n: int) -> None:

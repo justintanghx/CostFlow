@@ -496,6 +496,17 @@ COLUMNS: List[GridColumn] = [
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
 GROUP_BY_ID = {g.group_id: g for g in GROUPS}
 
+# ② 管理员放开的「数据列」白名单：默认 editable=False、但属于可手改的原始流程数据、
+# 且 _v2_write_cell 有对应写回逻辑的列。管理员模式下这些列变可编辑（其它默认可编辑列
+# 不受影响）。采用白名单（而非"除计算列外全开"）以确保只放开有写回链路的数据列，
+# 不会把流程详情/附件/状态等合成或派生列变成"假可编辑"。
+# 识别项目名称(recognized_project_name) 的写回在 1C-2 提交5 接好后再加入本集合。
+ADMIN_EDITABLE_KEYS = {
+    "flow_amount",  # 流程金额 → schema amount（owner 要改源数据脏值，如 23万亿→26500）
+    "payer",        # 流程付款单位
+    "payee",        # 流程收款单位（原本仅在为空时可补充，管理员可随时改）
+}
+
 
 def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:
     hidden = set(hidden_keys or ())
