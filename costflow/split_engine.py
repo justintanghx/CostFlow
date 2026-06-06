@@ -309,23 +309,24 @@ class SplitEngine:
 
     # ---- S2 识别多选重构：结构变更入口 ------------------------------------
     def apply_recognized_projects(self, row_id: str, picks, record=None) -> RestructureResult:
-        """按用户在「识别项目名称」列的多选结果重构该行所属流程的拆分(item #4 S2)。
-
-        分派(行层级 × 选择数)：
-          - 二级/三级行(2/3)：只允许 1 个 → 等同 set_recognized_project(S1)。
-          - 无需拆分行(0)：选 1 → set_recognized_project；选 ≥2 → 变一级行 + 每项目一条
-            二级行，流程金额平均分、标红待确认。
-          - 一级行(1)：见 _apply_l1_projects(选 1 合并回无需拆分；选 ≥2 增/减项目)。
-        ``record`` 提供流程金额 record.get("amount")(= auto_split 单行所用同值)。
+        """方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。
+          - 拆分科目行(L3): 项目识别在父拆分项目行 → 本行不接(no-op)。
+          - 拆分项目行(L2): 单选 → 改本分支项目(re-attach, 子科目行项目名跟随)。
+          - 无需拆分行(L0): 选1 → set_recognized_project(原地); 选≥2 → 展开为嵌套(每项目1条
+            拆分项目行, 各挂1条共享码拆分科目行, 流程金额平均分 + 标红)。
+          - 流程行(L1): 选1 → 合并回无需拆分行; 选≥2 → 增/减项目(owner 金额矩阵)。
+        ``record`` 提供流程金额 record.get("amount")。
         """
         row = self.all_rows.get(row_id)
         if row is None:
             return RestructureResult(record_id=-1)
         rid = row.record_id
         names = self._normalize_picks(picks)
-        if row.level in (2, 3):
+        if row.level == 3:
+            return RestructureResult(record_id=rid, changed=False)
+        if row.level == 2:
             if names:
-                self.set_recognized_project(row_id, names[0])
+                self._reattach_l2_project(row, names[0])
             return RestructureResult(record_id=rid, changed=bool(names))
         if row.level == 0:
             if len(names) <= 1:
@@ -336,50 +337,126 @@ class SplitEngine:
                 if record is not None
                 else float(row.split_amount or 0.0)
             )
-            self._split_l0_into_projects(row, names, total)
+            branches = self._equal_project_branches(names, total, row.cost_code)
+            self.rebuild_record_structure(rid, branches)
             return RestructureResult(record_id=rid, changed=True)
         if row.level == 1:
             return self._apply_l1_projects(row, names, record)
         return RestructureResult(record_id=rid, changed=False)
 
-    def _split_l0_into_projects(self, l0: SplitRow, names: List[str], total) -> None:
-        """无需拆分行(L0) → 一级行(L1) + 每项目一条二级行；流程金额平均分 + 标红待确认。"""
-        rid = l0.record_id
-        shared_code = l0.cost_code
-        clean_names = [self._pick_clean_name(p) for p in names]
-        # L0 → L1：原行变成聚合一级行(不再识别项目)。
-        l0.level = 1
-        l0.is_synthetic = False
-        l0.is_user_modified = True
-        l0.split_dim = "project"
-        l0.split_basis = ac.BASIS_AVERAGE
-        l0.warning_flags = []
-        l0.recognized_project_id = ""
-        l0.recognized_project_state = ""
-        l0.recognized_project_name = ""
-        amts = self._equal_split(total, len(clean_names))
-        children = [l0]
-        for i, cname in enumerate(clean_names):
+    def _reattach_l2_project(self, l2: SplitRow, pick: str) -> None:
+        """拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。"""
+        clean = self._pick_clean_name(pick)
+        l2.project_name = clean
+        l2.is_user_modified = True
+        for r in self.rows_by_record.get(l2.record_id, []):
+            if r.parent_row_id == l2.row_id:
+                r.project_name = clean
+                r.is_user_modified = True
+        self.set_recognized_project(l2.row_id, pick)
+        self._recompute_aggregate(l2.record_id)
+
+    def _equal_project_branches(self, names: List[str], total, shared_code: str):
+        """构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。"""
+        clean = [self._pick_clean_name(p) for p in names]
+        shares = self._equal_split(total, len(names))
+        return [
+            {
+                "name": clean[i],
+                "pick": pick,
+                "codes": [(shared_code, shares[i], ac.BASIS_AVERAGE, ["amount_assumed_average"])],
+            }
+            for i, pick in enumerate(names)
+        ]
+
+    def rebuild_record_structure(self, record_id: int, branches) -> None:
+        """方案甲中枢: 按 branches 重建一条流程的规范嵌套结构(编辑路径与 auto_split 同构)。
+        branches: [{"name":项目显示名, "pick":识别串, "codes":[(code,amount,basis,flags)]}]。
+        1项目且≤1科目 → 无需拆分行(L0); 否则 流程行→拆分项目行→拆分科目行。全部 is_user_modified。"""
+        rid = record_id
+        branches = [b for b in (branches or []) if b]
+        if not branches:
+            return
+        # 收敛: 单项目且≤1科目 → 无需拆分行(L0)。
+        if len(branches) == 1 and len(branches[0].get("codes") or []) <= 1:
+            b = branches[0]
+            codes = b.get("codes") or []
+            code, amt, basis, flags = codes[0] if codes else ("", 0.0, "", [])
+            l0 = SplitRow(
+                row_id=f"{rid}-L1",
+                record_id=rid,
+                parent_row_id=None,
+                level=0,
+                sort_order=0,
+                project_name=b["name"],
+                cost_code=code,
+                split_amount=amt,
+                split_basis=basis,
+                warning_flags=list(flags),
+                is_synthetic=True,
+                split_dim="none",
+                is_user_modified=True,
+            )
+            self._mark_unknown_cost_codes(l0)
+            self._install(rid, [l0])
+            self.set_recognized_project(l0.row_id, b["pick"])
+            return
+        # 嵌套: 流程行 → 拆分项目行(每branch) → 拆分科目行(每code)。
+        l1 = SplitRow(
+            row_id=f"{rid}-L1",
+            record_id=rid,
+            parent_row_id=None,
+            level=1,
+            sort_order=0,
+            split_dim="project",
+            is_user_modified=True,
+        )
+        children = [l1]
+        for i, b in enumerate(branches):
             l2 = SplitRow(
                 row_id=f"{rid}-L2-{i}",
                 record_id=rid,
-                parent_row_id=l0.row_id,
+                parent_row_id=l1.row_id,
                 level=2,
-                sort_order=i + 1,
-                project_name=cname,
-                cost_code=shared_code,
-                split_amount=amts[i],
-                split_basis=ac.BASIS_AVERAGE,
-                warning_flags=["amount_assumed_average"],
+                sort_order=len(children),
+                project_name=b["name"],
                 is_user_modified=True,
             )
-            self._mark_unknown_cost_codes(l2)
             children.append(l2)
+            codes = b.get("codes") or []
+            if not codes:
+                l2.cost_code = ""
+                l2.split_amount = float(b.get("amount") or 0.0)
+            else:
+                for j, (code, amt, basis, flags) in enumerate(codes):
+                    l3 = SplitRow(
+                        row_id=f"{rid}-L3-{i}-{j}",
+                        record_id=rid,
+                        parent_row_id=l2.row_id,
+                        level=3,
+                        sort_order=len(children),
+                        project_name=b["name"],
+                        cost_code=code,
+                        split_amount=amt,
+                        split_basis=basis,
+                        warning_flags=list(flags),
+                        is_user_modified=True,
+                    )
+                    self._mark_unknown_cost_codes(l3)
+                    children.append(l3)
+                l2.cost_code = " | ".join(dict.fromkeys(c for c, _a, _b, _f in codes if c))
+                l2.split_amount = round(sum(a for _c, a, _b, _f in codes), 2)
+                l2.split_basis = codes[0][2]
+        l1.split_amount = round(sum(c.split_amount for c in children if c.level == 2), 2)
+        l1.project_name = " | ".join(
+            dict.fromkeys(c.project_name for c in children if c.level == 2 and c.project_name)
+        )
+        l1.cost_code = " | ".join(
+            dict.fromkeys(c.cost_code for c in children if c.level == 2 and c.cost_code)
+        )
         self._install(rid, children)
-        # 识别(state=user)：需 all_rows 已装好。用原始 pick 串(容忍 "ID  Name")。
-        for i, pick in enumerate(names):
-            self.set_recognized_project(f"{rid}-L2-{i}", pick)
-        self._recompute_aggregate(rid)
+        for i, b in enumerate(branches):
+            self.set_recognized_project(f"{rid}-L2-{i}", b["pick"])
 
     @staticmethod
     def _kid_key(kid: SplitRow) -> str:
@@ -397,14 +474,49 @@ class SplitEngine:
             out.append((cname, pid, key, pick))
         return out
 
+    def _record_leaf_rows(self, rid: int) -> List[SplitRow]:
+        """某流程的取数叶子(无子行的行)。"""
+        rows = self.rows_by_record.get(rid, [])
+        parent_ids = {r.parent_row_id for r in rows if r.parent_row_id}
+        return [r for r in rows if r.row_id not in parent_ids]
+
+    @staticmethod
+    def _l1_shared_code(l1: SplitRow) -> str:
+        toks = split_multi_token(l1.cost_code)
+        return toks[0] if toks else ""
+
+    def _branch_codes(self, l2: SplitRow):
+        """某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3);
+        叶子L2(无科目行) 用自身。"""
+        kids = [
+            r for r in self.rows_by_record.get(l2.record_id, []) if r.parent_row_id == l2.row_id
+        ]
+        if kids:
+            return [
+                (
+                    k.cost_code,
+                    float(k.split_amount or 0.0),
+                    k.split_basis or "",
+                    list(k.warning_flags or []),
+                )
+                for k in kids
+            ]
+        return [
+            (
+                l2.cost_code,
+                float(l2.split_amount or 0.0),
+                l2.split_basis or "",
+                list(l2.warning_flags or []),
+            )
+        ]
+
     def _apply_l1_projects(self, l1: SplitRow, names: List[str], record=None) -> RestructureResult:
-        """一级行(L1)按用户多选重构(owner 金额矩阵)：
-          选 1 → 删所有子行、变回无需拆分行(L0)、拆分金额=流程金额、识别该项目、不标红。
-          选 ≥2 → 与当前子行项目集对账：
-            有移除 → 流程总额在新集上重新平均分 + 标红(不论原依据)。
-            仅新增 → 原子行全是分析计算 → 保留原金额、新增行=0 + 标红待填；
-                     否则(任一平均) → 全部重新平均分 + 标红。
-        含三级行的流程暂不支持在识别列直接增减(避免丢三级行)，返回警告。
+        """流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)：
+          选 1 → 合并回无需拆分行(L0)、拆分金额=流程金额。
+          选 ≥2 → 与当前拆分项目行集对账(经 rebuild_record_structure 落地)：
+            有移除 → 流程总额在新项目集上重新平均分(项目内按现有科目集等分) + 标红。
+            仅新增且原全为"分析计算" → 保留原科目明细金额、新增项目=0 元 + 标红待填。
+            否则(任一平均) → 全部重新平均分 + 标红。
         """
         rid = l1.record_id
         resolved = self._resolve_picks_for_l1(names)
@@ -412,105 +524,72 @@ class SplitEngine:
             return RestructureResult(record_id=rid, changed=False)
         kids = [r for r in self.rows_by_record.get(rid, []) if r.level == 2]
 
-        # 选 1 → 合并回无需拆分行
+        # 选 1 → 合并回无需拆分行(流程金额)。
         if len(resolved) == 1:
             cname, pid, key, pick = resolved[0]
             total = (
                 ac._to_float(record.get("amount"))
                 if record is not None
-                else round(sum(float(k.split_amount or 0.0) for k in kids), 2)
+                else round(sum(c.split_amount for c in self._record_leaf_rows(rid)), 2)
             )
-            for k in list(kids):
-                self.delete_row(k.row_id)
-            l1.level = 0
-            l1.is_synthetic = True
-            l1.is_user_modified = True
-            l1.split_dim = "none"
-            l1.project_name = cname
-            l1.split_amount = total
-            l1.split_basis = ""
-            l1.warning_flags = []
-            self._install(rid, [l1])
-            self.set_recognized_project(l1.row_id, pick)
+            self.rebuild_record_structure(
+                rid, [{"name": cname, "pick": pick, "codes": [(self._l1_shared_code(l1), total, "", [])]}]
+            )
             return RestructureResult(record_id=rid, changed=True)
 
-        # 选 ≥2 → 增/减对账
-        if any(r.level == 3 for r in self.rows_by_record.get(rid, [])):
-            return RestructureResult(
-                record_id=rid,
-                changed=False,
-                warnings=["该流程含三级行，暂不支持在识别列直接增减项目，请手动调整。"],
-            )
+        # 选 ≥2 → 增/减对账。
+        cur_by_key: Dict[str, SplitRow] = {}
+        for k in kids:
+            cur_by_key.setdefault(self._kid_key(k), k)
         pick_keys = {r[2] for r in resolved}
-        cur_keys = {self._kid_key(k) for k in kids}
-        removed = cur_keys - pick_keys
-        added = pick_keys - cur_keys
+        removed = set(cur_by_key) - pick_keys
+        added = pick_keys - set(cur_by_key)
         if not removed and not added:
             return RestructureResult(record_id=rid, changed=False)
-        total = round(sum(float(k.split_amount or 0.0) for k in kids), 2)
-        if removed or not self._prior_basis_is_calc(kids):
-            self._rebuild_l1_children(l1, resolved, total, mode="equal")
+        leaves = self._record_leaf_rows(rid)
+        total = round(sum(c.split_amount for c in leaves), 2)
+        prior_calc = self._prior_basis_is_calc(leaves)
+        branches = []
+        if removed or not prior_calc:
+            # 重新平均分: 每项目 total/N; 项目内按现有科目集等分, 标红。
+            shares = self._equal_split(total, len(resolved))
+            for idx, (cname, pid, key, pick) in enumerate(resolved):
+                existing = cur_by_key.get(key)
+                codes = (
+                    [c for (c, *_rest) in self._branch_codes(existing)]
+                    if existing is not None
+                    else [self._l1_shared_code(l1)]
+                )
+                codes = codes or [self._l1_shared_code(l1)]
+                code_amts = self._equal_split(shares[idx], len(codes))
+                branches.append(
+                    {
+                        "name": cname,
+                        "pick": pick,
+                        "codes": [
+                            (codes[j], code_amts[j], ac.BASIS_AVERAGE, ["amount_assumed_average"])
+                            for j in range(len(codes))
+                        ],
+                    }
+                )
         else:
-            self._rebuild_l1_children(l1, resolved, total, mode="keep_calc")
+            # 仅新增且原全为分析计算: 保留原科目明细; 新增项目 → 1条共享码 0 元 + 标红待填。
+            for cname, pid, key, pick in resolved:
+                existing = cur_by_key.get(key)
+                if existing is not None:
+                    branches.append(
+                        {"name": cname, "pick": pick, "codes": self._branch_codes(existing)}
+                    )
+                else:
+                    branches.append(
+                        {
+                            "name": cname,
+                            "pick": pick,
+                            "codes": [(self._l1_shared_code(l1), 0.0, ac.BASIS_CALC, ["amount_needs_user"])],
+                        }
+                    )
+        self.rebuild_record_structure(rid, branches)
         return RestructureResult(record_id=rid, changed=True)
-
-    def _rebuild_l1_children(self, l1: SplitRow, resolved, total, *, mode: str) -> None:
-        """按 resolved 的新项目集重建一级行的二级子行。
-        mode="equal": 流程总额平均分、依据=平均、标红。
-        mode="keep_calc": 保留同项目原金额/依据；新增项目行=0、标红待填。
-        保留同 key 子行的成本码；新增行继承共享成本码。"""
-        rid = l1.record_id
-        kids = [r for r in self.rows_by_record.get(rid, []) if r.level == 2]
-        by_key: Dict[str, SplitRow] = {}
-        for k in kids:
-            by_key.setdefault(self._kid_key(k), k)
-        shared_code = next((k.cost_code for k in kids if k.cost_code), "")
-        if not shared_code:
-            toks = split_multi_token(l1.cost_code)
-            shared_code = toks[0] if toks else ""
-        amts = self._equal_split(total, len(resolved)) if mode == "equal" else None
-        for k in list(kids):
-            self.delete_row(k.row_id)
-        l1.level = 1
-        l1.is_synthetic = False
-        l1.is_user_modified = True
-        l1.split_dim = "project"
-        l1.warning_flags = []
-        new_children = [l1]
-        for i, (cname, pid, key, pick) in enumerate(resolved):
-            existing = by_key.get(key)
-            code = existing.cost_code if (existing is not None and existing.cost_code) else shared_code
-            if mode == "equal":
-                amt, basis, flags = amts[i], ac.BASIS_AVERAGE, ["amount_assumed_average"]
-            elif existing is not None:  # keep_calc: 原项目保留金额/依据
-                amt = float(existing.split_amount or 0.0)
-                basis = existing.split_basis or ac.BASIS_CALC
-                flags = [
-                    f
-                    for f in (existing.warning_flags or [])
-                    if f not in ("amount_assumed_average", "amount_needs_user")
-                ]
-            else:  # keep_calc: 新增项目 → 0 + 标红待填(保持计算语义不破坏后续增项)
-                amt, basis, flags = 0.0, ac.BASIS_CALC, ["amount_needs_user"]
-            l2 = SplitRow(
-                row_id=f"{rid}-L2-{i}",
-                record_id=rid,
-                parent_row_id=l1.row_id,
-                level=2,
-                sort_order=i + 1,
-                project_name=cname,
-                cost_code=code,
-                split_amount=amt,
-                split_basis=basis,
-                warning_flags=list(flags),
-                is_user_modified=True,
-            )
-            self._mark_unknown_cost_codes(l2)
-            new_children.append(l2)
-        self._install(rid, new_children)
-        for i, (cname, pid, key, pick) in enumerate(resolved):
-            self.set_recognized_project(f"{rid}-L2-{i}", pick)
-        self._recompute_aggregate(rid)
 
     def reset_record_to_auto(self, record) -> List[SplitRow]:
         """返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。

@@ -130,8 +130,14 @@ class L1RecognizedCellTest(unittest.TestCase):
         )
 
 
+def _leaves(rows):
+    """取数叶子 = 无子行的行(拆分科目行L3 / 叶子拆分项目行L2 / 无需拆分行L0)。"""
+    parents = {r.parent_row_id for r in rows if r.parent_row_id}
+    return [r for r in rows if r.row_id not in parents]
+
+
 class ApplyRecognizedProjectsL0Test(unittest.TestCase):
-    """C3: 双击无需拆分行(L0)识别项目名称多选 → 变一级行 + 平均分 + 标红 + 各自识别。"""
+    """C6: 双击无需拆分行(L0)识别项目名称多选 → 嵌套(流程行→拆分项目行→拆分科目行)。"""
 
     def test_l0_single_pick_just_recognizes(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
@@ -144,7 +150,7 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         self.assertEqual(l0.recognized_project_id, "S2")
         self.assertEqual(l0.recognized_project_state, "user")
 
-    def test_l0_multi_pick_splits_equally_with_red_flag(self):
+    def test_l0_multi_pick_splits_into_nested_with_red(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rec = _rec(31, "924 Magnolia Dr", amount="200", sw_cost_code="01-00")
         eng.auto_split(rec)
@@ -152,15 +158,17 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         rows = eng.rows_by_record[31]
         l1 = next(r for r in rows if r.level == 1)
         l2 = [r for r in rows if r.level == 2]
+        leaves = _leaves(rows)  # 拆分科目行(L3) = 取数叶子
         self.assertEqual(len(l2), 2)
-        self.assertEqual([r.split_amount for r in l2], [100.0, 100.0])
-        self.assertEqual(l1.split_amount, 200.0)  # 聚合
-        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
-        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in l2))
+        self.assertEqual(len(leaves), 2)
+        self.assertEqual([r.split_amount for r in l2], [100.0, 100.0])  # 项目行=Σ科目行
+        self.assertEqual(l1.split_amount, 200.0)
+        self.assertTrue(all(r.split_amount == 100.0 for r in leaves))
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in leaves))
+        self.assertTrue(all(r.cost_code == "01-00" for r in leaves))  # 共享码下放到科目行
         self.assertEqual({r.recognized_project_id for r in l2}, {"S1", "S2"})
         self.assertTrue(all(r.recognized_project_state == "user" for r in l2))
-        self.assertTrue(all(r.cost_code == "01-00" for r in l2))
-        self.assertTrue(all(r.is_user_modified for r in l2))
 
     def test_l0_multi_pick_accepts_dropdown_id_name_format(self):
         # 下拉选项是 "ID␠␠Name"，也要能解析到对应 id，且 project_name 显示干净名。
@@ -175,9 +183,8 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         self.assertEqual({r.project_name for r in l2}, {"924 Magnolia Dr", "9 Oak Avenue"})
 
 
-@unittest.skip("方案甲: 编辑路径在 C6 重写为嵌套(L2→L3)后恢复并重写这些断言")
 class ApplyRecognizedProjectsL1Test(unittest.TestCase):
-    """C4: 一级行(L1)多选重构 — owner 金额矩阵四类。"""
+    """C6: 流程行(L1)多选重构 — owner 金额矩阵(方案甲嵌套, 叶子=拆分科目行)。"""
 
     def test_l1_single_pick_collapses_to_l0(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
@@ -202,16 +209,18 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
             flow_split_amount="100|200|300",
         )
         eng.auto_split(rec)
-        # 原为分析计算(按流程拆分金额)
+        # 原为分析计算(按流程拆分金额) — 叶子=拆分科目行。
         self.assertTrue(
-            all(r.split_basis == "分析计算拆分" for r in eng.rows_by_record[41] if r.level == 2)
+            all(r.split_basis == "分析计算拆分" for r in _leaves(eng.rows_by_record[41]))
         )
         eng.apply_recognized_projects("41-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
-        l2 = [r for r in eng.rows_by_record[41] if r.level == 2]
+        rows = eng.rows_by_record[41]
+        l2 = [r for r in rows if r.level == 2]
+        leaves = _leaves(rows)
         self.assertEqual(len(l2), 2)
-        self.assertEqual([r.split_amount for r in l2], [300.0, 300.0])  # 600 重新平均
-        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
-        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in l2))
+        self.assertEqual(sorted(r.split_amount for r in leaves), [300.0, 300.0])  # 600 重新平均
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
+        self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in leaves))
 
     def test_l1_add_project_was_calc_keeps_and_zeros_new(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
@@ -220,28 +229,31 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
         eng.apply_recognized_projects(
             "42-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
         )
-        l2 = {r.recognized_project_id: r for r in eng.rows_by_record[42] if r.level == 2}
+        rows = eng.rows_by_record[42]
+        l2 = {r.recognized_project_id: r for r in rows if r.level == 2}
         self.assertEqual(l2["S1"].split_amount, 100.0)  # 保留
         self.assertEqual(l2["S2"].split_amount, 200.0)  # 保留
         self.assertEqual(l2["S3"].split_amount, 0.0)  # 新增=0
-        self.assertIn("amount_needs_user", l2["S3"].warning_flags)
-        l1 = next(r for r in eng.rows_by_record[42] if r.level == 1)
+        l1 = next(r for r in rows if r.level == 1)
         self.assertEqual(l1.split_amount, 300.0)  # 100+200+0
+        # 新增项目的科目行标红待填。
+        s3_leaf = next(r for r in _leaves(rows) if r.parent_row_id == l2["S3"].row_id)
+        self.assertIn("amount_needs_user", s3_leaf.warning_flags)
 
     def test_l1_add_project_was_average_reequal_splits_all(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rec = _rec(43, "924 Magnolia Dr | 9 Oak Avenue", amount="200")  # 无流程拆分→平均
         eng.auto_split(rec)
-        self.assertTrue(
-            all(r.split_basis == "平均拆分" for r in eng.rows_by_record[43] if r.level == 2)
-        )
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in _leaves(eng.rows_by_record[43])))
         eng.apply_recognized_projects(
             "43-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
         )
-        l2 = [r for r in eng.rows_by_record[43] if r.level == 2]
+        rows = eng.rows_by_record[43]
+        l2 = [r for r in rows if r.level == 2]
+        leaves = _leaves(rows)
         self.assertEqual(len(l2), 3)
-        self.assertEqual(sorted(r.split_amount for r in l2), [66.66, 66.67, 66.67])  # 200/3
-        self.assertTrue(all(r.split_basis == "平均拆分" for r in l2))
+        self.assertEqual(sorted(r.split_amount for r in leaves), [66.66, 66.67, 66.67])  # 200/3
+        self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
 
 
 class ResetRecordTest(unittest.TestCase):
