@@ -531,30 +531,39 @@ def _populate(
         live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
         _disp = live or (sr.recognized_project_name or "")
         # owner ①: 识别项目名称为空 → 统一显示「空项目名称」(仅叶子行; L1 汇总行见 else 分支)。
-        cells["recognized_project_name"] = _disp if _disp.strip() else EMPTY_PROJECT_LABEL
-        # 识别收款单位 per-flow 识别结果(loader 存 Record.derived)。owner ②: 主库识别名 /
-        # 找不到→原收款单位名 / 空→「空收款单位」; 未匹配标黄、人工改过显已编辑色。
+        _proj_empty = not _disp.strip()
+        cells["recognized_project_name"] = _disp if not _proj_empty else EMPTY_PROJECT_LABEL
+        # 统一色规则(owner): 用户改过→紫; 为空→灰; 有误(无法对应/多义)→黄。
+        _pstate = sr.recognized_project_state or ""
+        if _pstate == "user":
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_MODIFIED
+            grow.tooltips["recognized_project_name"] = "识别项目由用户人工确认/修改。"
+        elif _proj_empty:
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
+            grow.tooltips["recognized_project_name"] = "识别项目名称为空。"
+        elif _pstate in ("ambiguous", "unmatched"):
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_project_name"] = "项目无法对应标准库(多义/识别不出)，请确认。"
+        # 识别收款单位 per-flow(loader 存 Record.derived)。同一套色规则。
         _vd = getattr(rec, "derived", None) or {}
         _vname = str(_vd.get("recognized_vendor_name") or "").strip()
         _vstate = str(_vd.get("recognized_vendor_state") or "")
+        _vid = str(_vd.get("recognized_vendor_id") or "").strip()
         if _vname:
             cells["recognized_vendor_name"] = _vname
         else:
             _payee = str(rec.get("payee") or "").strip()
             cells["recognized_vendor_name"] = _payee or EMPTY_VENDOR_LABEL
+        _vendor_empty = cells["recognized_vendor_name"] == EMPTY_VENDOR_LABEL
         if _vstate == "user":
-            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.USER_EDITED
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.USER_MODIFIED
             grow.tooltips["recognized_vendor_name"] = "收款单位由用户人工确认/修改。"
-        elif not (str(_vd.get("recognized_vendor_id") or "").strip() and _vname):
-            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_PENDING
-            grow.tooltips["recognized_vendor_name"] = "收款单位未匹配标准供应商，请确认。"
-        if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
-            grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_PENDING
-            grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"
-        elif (sr.recognized_project_state or "") == "user":
-            # ③b 人工确认/修改过的识别项目 → 专属"已编辑"色（不再标黄）。
-            grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_EDITED
-            grow.tooltips["recognized_project_name"] = "识别项目由用户人工确认/修改。"
+        elif _vendor_empty:
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_EMPTY
+            grow.tooltips["recognized_vendor_name"] = "识别收款单位为空。"
+        elif not _vid:
+            grow.cell_backgrounds["recognized_vendor_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_vendor_name"] = "收款单位无法对应标准供应商，请确认。"
     else:
         cells["recognized_project_name"] = ""
         cells["recognized_vendor_name"] = ""

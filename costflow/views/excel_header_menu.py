@@ -38,18 +38,17 @@ TEXT_NOT_CONTAINS = "不包含"
 TEXT_EQUALS = "等于"
 TEXT_NOT_EQUALS = "不等于"
 
-# 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors。
+# 单元格背景颜色 → 人类可读标签 (颜色筛选用)。色值统一取自 costflow.ui_colors(精简调色板)。
 _COLOR_LABELS = {
     "": "无填充",
-    ui_colors.RECOGNITION_PENDING: "黄(待确认/识别)",
-    ui_colors.WARN: "红(复核/异常)",
-    ui_colors.SUGGESTION: "浅黄(建议)",
+    ui_colors.RECOGNITION_UNMATCHED: "黄(识别有误)",
+    ui_colors.RECOGNITION_EMPTY: "灰(识别为空)",
+    ui_colors.USER_MODIFIED: "紫(已修改)",
+    ui_colors.WARN: "红(复核)",
     ui_colors.UNCONFIRMED_BG: "粉(未确认项目)",
-    ui_colors.USER_SUPPLEMENT: "绿(已补充)",
-    ui_colors.USER_EDITED: "紫(已编辑)",
+    ui_colors.SUGGESTION: "浅黄(建议)",
     ui_colors.LEVEL_L1: "浅蓝(一级行)",
-    ui_colors.LEVEL_L2: "中蓝(二级行)",
-    ui_colors.LEVEL_L3: "深蓝(三级行)",
+    ui_colors.LEVEL_SUB: "蓝(二三级行)",
 }
 
 
