@@ -88,8 +88,8 @@ _COLOR_LABELS = {
     ui_colors.WARN: "红(复核)",
     ui_colors.UNCONFIRMED_BG: "粉(未确认项目)",
     ui_colors.SUGGESTION: "浅黄(建议)",
-    ui_colors.LEVEL_L1: "浅蓝(一级行)",
-    ui_colors.LEVEL_SUB: "蓝(二三级行)",
+    ui_colors.LEVEL_L1: "浅蓝(流程行)",
+    ui_colors.LEVEL_SUB: "绿(拆分行)",
 }
 
 

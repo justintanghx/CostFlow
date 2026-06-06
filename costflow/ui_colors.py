@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 # ═══════════════════════════════════════════════════════════════════════
 # owner 精简色规则 (2026-06-06): 不要五颜六色, 一个含义一种色, 共 6 种主色。
-#   1) 二级+三级行   → 一种色  LEVEL_SUB
+#   1) 拆分项目行+拆分科目行 → 一种色  LEVEL_SUB
 #   2) 用户改任一单元格 → 一种色  USER_MODIFIED
 #   3) 识别项目/收款单位「有误(无法对应)」→ 一种色  RECOGNITION_UNMATCHED
 #   4) 识别项目/收款单位「为空」          → 一种色  RECOGNITION_EMPTY
@@ -76,6 +76,6 @@ LEGEND: tuple[LegendEntry, ...] = (
     LegendEntry(RECOGNITION_EMPTY, "灰·识别为空", "识别项目/收款单位为空"),
     LegendEntry(USER_MODIFIED, "紫·已修改", "用户手动修改/补充过的单元格"),
     LegendEntry(WARN, "红·复核", "金额/数量/合计不一致，需复核"),
-    LegendEntry(LEVEL_L1, "浅蓝·一级行", "一级汇总行"),
-    LegendEntry(LEVEL_SUB, "绿·二三级行", "二级/三级拆分子行"),
+    LegendEntry(LEVEL_L1, "浅蓝·流程行", "流程行(原一级汇总行)"),
+    LegendEntry(LEVEL_SUB, "绿·拆分行", "拆分项目行/拆分科目行"),
 )

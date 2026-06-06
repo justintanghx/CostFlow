@@ -1048,10 +1048,7 @@ class SplitEngine:
         # 纯删除的记录全是自动行，会被当作 missing 重算，删掉的行又被生成回来。
         for r in survivors:
             r.is_user_modified = True
-        if row.level == 2:
-            remaining = [r for r in survivors if r.level == 2]
-            if 0 < len(remaining) < 2:
-                warnings.append(f"流程编号 {rid} 的二级行数量少于 2，请补齐或删除所有二级行。")
+        # 方案甲: 不再因"拆分行数量少于 2"告警(单项目/单科目合法)。
         return warnings
 
     def on_cell_changed(
@@ -1162,47 +1159,20 @@ class SplitEngine:
         return out
 
     def validate_for_save(self) -> List[Issue]:
-        issues: List[Issue] = []
-        # Bullet ⑧: each L1 with children must have ≥ 2; each L2 with grandchildren must have ≥ 2.
-        for rid, rows in self.rows_by_record.items():
-            l1 = next((r for r in rows if r.level == 1), None)
-            if not l1:
-                continue
-            l2 = [r for r in rows if r.level == 2]
-            if l2 and len(l2) < 2:
-                issues.append(Issue(row_id=l1.row_id, message=f"流程 {rid} 的二级行少于 2 个"))
-            for parent in l2:
-                kids = [r for r in rows if r.parent_row_id == parent.row_id]
-                if kids and len(kids) < 2:
-                    issues.append(
-                        Issue(
-                            row_id=parent.row_id,
-                            message=f"流程 {rid} 的二级行 {parent.row_id} 的三级行少于 2 个",
-                        )
-                    )
-        return issues
+        """方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目=
+        1 拆分科目行 都是合法结构(零特例)。当前无强制校验项。"""
+        return []
 
     # ---- "hide split rows" helper (bullet ⑪) ------------------------------
     def rows_to_hide_when_split_hidden(self) -> List[str]:
-        """Return row_ids that should be hidden when the toolbar "隐藏被拆分行"
-        toggle is on. Logic per spec:
-          * If a 一级 row has 三级 grandchildren (via any child), hide
-            the 一级 itself and any 二级 that has 三级 grandchildren.
-          * If a 一级 has only 二级 children (no 三级), hide just the 一级.
-        """
+        """工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分
+        项目行), 只留最末级叶子(拆分科目行 / 叶子拆分项目行 / 无需拆分行)。"""
         out: List[str] = []
         for rows in self.rows_by_record.values():
-            l1 = next((r for r in rows if r.level == 1), None)
-            l2s = [r for r in rows if r.level == 2]
-            l3s = [r for r in rows if r.level == 3]
-            if not l1 or not l2s:
-                continue
-            out.append(l1.row_id)
-            if l3s:
-                parents_of_l3 = {r.parent_row_id for r in l3s if r.parent_row_id}
-                for p in l2s:
-                    if p.row_id in parents_of_l3:
-                        out.append(p.row_id)
+            parent_ids = {r.parent_row_id for r in rows if r.parent_row_id}
+            for r in rows:
+                if r.row_id in parent_ids:  # 有子行 = 非叶子(小计行)
+                    out.append(r.row_id)
         return out
 
     # ---- internals --------------------------------------------------------

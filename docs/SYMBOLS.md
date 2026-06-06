@@ -514,22 +514,22 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | method | `SplitEngine.subtree_row_ids` | 971 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
 | method | `SplitEngine.insert_child` | 992 |  |
 | method | `SplitEngine.delete_row` | 1033 |  |
-| method | `SplitEngine.on_cell_changed` | 1057 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 1164 |  |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1186 | Return row_ids that should be hidden when the toolbar "隐藏被拆分行" |
-| method | `SplitEngine._install `(private)`` | 1209 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1217 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1225 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1238 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1242 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1253 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1271 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1277 | 自底向上聚合: 先 拆分科目行(L3)→拆分项目行(L2), 再 拆分项目行→流程行(L1)。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1301 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1308 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
-| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1324 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
-| method | `SplitEngine.to_dict_rows` | 1338 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1361 | Restore previously persisted split rows. |
+| method | `SplitEngine.on_cell_changed` | 1054 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 1161 | 方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目= |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1167 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 1179 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1187 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1195 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1208 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1212 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1223 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1241 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1247 | 自底向上聚合: 先 拆分科目行(L3)→拆分项目行(L2), 再 拆分项目行→流程行(L1)。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1271 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1278 | Bullets ⑤ ⑥: if L1's multi value collapsed to single, drop split rows. |
+| method | `SplitEngine._propagate_l2_collapse `(private)`` | 1294 | Bullet ⑦: L2's multi cost code collapsed to single -> drop its L3 children. |
+| method | `SplitEngine.to_dict_rows` | 1308 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1331 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 
