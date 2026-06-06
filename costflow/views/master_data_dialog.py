@@ -130,7 +130,9 @@ class _MasterTablePanel(QWidget):
         self._on_saved = on_saved
         self._original_ids: List[str] = []
 
-        cols = [id_label, name_label] + (["父项目（可改，留空=顶层）"] if show_parent else [])
+        # ① 第三列改为"子行标记": 显示「子行」表示该项目不参与识别(只是子条目)；
+        #   空=顶层项目(参与识别)。用户填「子行」或清空即可操作，无需填写父项目编号。
+        cols = [id_label, name_label] + (["子行（填「子行」=不参与识别，空=参与）"] if show_parent else [])
         self._id_key = "project_id" if show_parent else "vendor_id"
         self._name_key = "project_name" if show_parent else "vendor_name"
 
@@ -181,8 +183,9 @@ class _MasterTablePanel(QWidget):
         self.table.setItem(row, 0, QTableWidgetItem(rid))
         self.table.setItem(row, 1, QTableWidgetItem(name))
         if self._show_parent:
-            # 父项目可编辑：留空=顶层；填一个项目编号=指定父项目（覆盖按编号自动推导）。
-            self.table.setItem(row, 2, QTableWidgetItem(parent or derive_parent_id(rid)))
+            # ① 子行标记: parent 有值 或 按编号能推导出父项目 → 显示「子行」; 否则空。
+            is_child = bool(parent) or bool(derive_parent_id(rid))
+            self.table.setItem(row, 2, QTableWidgetItem("子行" if is_child else ""))
 
     def current_rows(self) -> List[Tuple[str, str, str]]:
         out: List[Tuple[str, str, str]] = []
@@ -232,9 +235,15 @@ class _MasterTablePanel(QWidget):
                 continue
             name = str(r[1]).strip()
             if self._show_parent:
-                parent_text = str(r[2]).strip() if len(r) > 2 else ""
-                # 只在与"按编号自动推导"不同的情况下存显式覆盖；相同则交给自动推导。
-                override = None if parent_text == derive_parent_id(rid) else parent_text
+                child_text = str(r[2]).strip() if len(r) > 2 else ""
+                if child_text == "子行":
+                    # ① 子行: 先按编号约定推导父项目; 无法推导(非标准命名)则用哨兵
+                    #   "__child__" 作为 parent_id → make_project 会设 is_parent=False
+                    #   → 该行不参与识别, 但展示在管理界面里供参考。
+                    override = derive_parent_id(rid) or "__child__"
+                else:
+                    # 空 → 显式顶层(即使编号看起来像子行也以用户意图为准)
+                    override = ""
                 self._upsert_fn(rid, name, override)
             else:
                 self._upsert_fn(rid, name)

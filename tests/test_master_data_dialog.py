@@ -93,18 +93,19 @@ def test_dialog_parent_override_round_trips(qapp, tmp_path):
     try:
         dao = MasterDataMirrorDAO(db)
         dao.upsert_project("local", "S0069-00", "Parent")
-        dao.upsert_project("local", "100", "Child")  # no override → top-level by id
+        dao.upsert_project("local", "100", "Child")  # no convention → top-level by default
         dlg = MasterDataDialog(dao, org_id="local")
-        # set 100's 父项目 to S0069-00 in the table, then save
+        # ① 新 UX: 在第三列填「子行」使其不参与识别(不再填父项目编号)。
         table = dlg.project_panel.table
         for row in range(table.rowCount()):
             if table.item(row, 0).text() == "100":
-                table.item(row, 2).setText("S0069-00")
+                table.item(row, 2).setText("子行")
                 break
         assert dlg.project_panel.save() is True
         idx = load_projects_from_db(db)
         child = next(p for p in idx.all if p.project_id == "100")
-        assert child.parent_id == "S0069-00"
+        # ID "100" 没有约定格式的父项目 → parent_id="__child__" 哨兵, is_parent=False
+        assert child.is_parent is False
     finally:
         db.close()
 

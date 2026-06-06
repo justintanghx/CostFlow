@@ -597,8 +597,8 @@ class FilterDropdownEditor(QFrame):
 
         self._search.textChanged.connect(self._filter)
         self._list.itemClicked.connect(self._on_item_click)
-        # Enter in search → select first visible
         self._search.returnPressed.connect(self._accept_first_visible)
+        self._search.setFocus()  # 打开即聚焦搜索框, 可直接输入过滤
 
     # ---- public API (delegate 调用) ----------------------------------------
     def set_value(self, value: str) -> None:
@@ -650,6 +650,88 @@ class FilterDropdownEditor(QFrame):
                 self._list.setCurrentItem(it)
                 self.list_item_clicked.emit()
                 return
+
+
+class MultiFilterDropdownEditor(QFrame):
+    """WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。
+
+    与 FilterDropdownEditor 对称: 顶部搜索行 + 宽列表 + 横向滚动条。
+    列表里的每一行都有 checkbox——勾选多项后提交时 " | ".join(checked items)。
+    """
+
+    def __init__(self, options: Sequence[str], current_value: str = "", parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.Shape.Box)
+        self.setFrameShadow(QFrame.Shadow.Raised)
+        self.setLineWidth(1)
+        self.setStyleSheet(
+            "MultiFilterDropdownEditor{background:#FFFFFF;border:1px solid #BDBDBD;"
+            "border-radius:2px;}"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+
+        self._search = QLineEdit(self)
+        self._search.setPlaceholderText("输入关键字筛选选项…")
+        self._search.setStyleSheet(
+            "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:2px 4px;}"
+        )
+        layout.addWidget(self._search)
+
+        self._list = QListWidget(self)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        fm = self._list.fontMetrics()
+        max_text_w = max((fm.horizontalAdvance(o) for o in options), default=_POPUP_LIST_MIN_W)
+        popup_w = min(max(max_text_w + 50, _POPUP_LIST_MIN_W), _POPUP_LIST_MAX_W)
+        self._list.setMinimumWidth(popup_w)
+        row_h = max(fm.height() + 8, 22)
+        self._list.setFixedHeight(min(len(options), _POPUP_LIST_ROWS) * row_h + 6)
+        for opt in options:
+            it = QListWidgetItem(opt)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+            it.setCheckState(Qt.CheckState.Unchecked)
+            self._list.addItem(it)
+        layout.addWidget(self._list)
+
+        self.set_value(current_value)
+        self._search.textChanged.connect(self._filter)
+        # 点击行切换 checkbox (like CheckListWidget)
+        self._list.pressed.connect(self._on_item_pressed)
+        self._search.setFocus()
+
+    # ---- public API --------------------------------------------------------
+    def set_value(self, value: str) -> None:
+        wanted = {tok.strip() for tok in str(value or "").split("|") if tok.strip()}
+        for i in range(self._list.count()):
+            it = self._list.item(i)
+            text = it.text()
+            checked = text in wanted or text.split(" ", 1)[0].strip() in wanted
+            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+
+    def currentText(self) -> str:
+        items = [
+            self._list.item(i).text()
+            for i in range(self._list.count())
+            if self._list.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        return " | ".join(items)
+
+    # ---- internal ----------------------------------------------------------
+    def _filter(self, text: str) -> None:
+        low = (text or "").strip().casefold()
+        for i in range(self._list.count()):
+            it = self._list.item(i)
+            it.setHidden(bool(low) and low not in it.text().casefold())
+
+    def _on_item_pressed(self, index) -> None:
+        it = self._list.itemFromIndex(index)
+        if it is None:
+            return
+        now = it.checkState() == Qt.CheckState.Checked
+        it.setCheckState(Qt.CheckState.Unchecked if now else Qt.CheckState.Checked)
 
 
 class MultiSelectComboBox(QComboBox):
@@ -736,13 +818,12 @@ class GridDelegate(QStyledItemDelegate):
         col = model._cols[index.column()]
         row = model._rows[index.row()]
         if col.dropdown:
-            if getattr(col, "multi_select", False):
-                options = self._provider(col.dropdown, row) or []
-                return MultiSelectComboBox(options, parent)
             options = self._provider(col.dropdown, row) or []
             current = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
+            if getattr(col, "multi_select", False):
+                return MultiFilterDropdownEditor(options, current, parent)
             ed = FilterDropdownEditor(options, current, parent)
-            # 点击列表项 → 立即提交(WPS 式: 选中即完成, 不用再按 Enter/回车)
+            # 点击列表项 → 立即提交(WPS 式: 选中即完成)
             ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
             return ed
         return super().createEditor(parent, option, index)
@@ -752,7 +833,7 @@ class GridDelegate(QStyledItemDelegate):
             value = index.model().data(index, Qt.ItemDataRole.EditRole) or ""
             editor.set_value(str(value))
             return
-        if isinstance(editor, FilterDropdownEditor):
+        if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             value = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
             editor.set_value(value)
             return
@@ -766,7 +847,7 @@ class GridDelegate(QStyledItemDelegate):
         if isinstance(editor, MultiSelectComboBox):
             model.setData(index, editor.selected_text(), Qt.ItemDataRole.EditRole)
             return
-        if isinstance(editor, FilterDropdownEditor):
+        if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
             return
         if isinstance(editor, QComboBox):
@@ -777,11 +858,9 @@ class GridDelegate(QStyledItemDelegate):
     def updateEditorGeometry(
         self, editor, option: QStyleOptionViewItem, index: QModelIndex
     ) -> None:
-        if isinstance(editor, FilterDropdownEditor):
+        if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             r = option.rect
-            # 宽度: 取列表 minWidth(已按内容自适应) vs 列宽 的较大值
             w = max(editor._list.minimumWidth() + 8, r.width())
-            # 高度: 搜索输入 + 列表 + 边距
             h = editor.sizeHint().height()
             if not h:
                 h = 36 + editor._list.height() + 10
