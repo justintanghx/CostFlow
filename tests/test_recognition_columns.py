@@ -295,6 +295,25 @@ class CostSummaryByRecognitionTest(unittest.TestCase):
         # #7: a standard project with no flow is hidden (0-amount empty)
         self.assertNotIn("Empty Project No Flow", by_name)
 
+    def test_summary_climbs_l3_leaf_to_parent_project(self):
+        # 方案甲(C5): 取数叶子=拆分科目行(L3,无项目识别)→爬到父拆分项目行(L2)按其识别归桶。
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(60, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
+        eng.auto_split(rec)  # → L1 → L2(924)→L3, L2(9 Oak Ave)→L3; 平均分 100/100
+        rows = build_rows(
+            [rec],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.COST_SUMMARY,
+            project_resolver=ProjectResolver(_index()),
+        )
+        by_name = {r.cells.get("summary_project_name"): r for r in rows}
+        # 若没爬升, L3 识别为空 → 全进「未识别/空」; 爬升后应按 S1/S2 分桶。
+        self.assertIn("924 Magnolia Dr", by_name)
+        self.assertIn("9 Oak Avenue", by_name)
+        self.assertIn("100", by_name["924 Magnolia Dr"].cells.get("summary_incurred_cost", ""))
+        self.assertIn("100", by_name["9 Oak Avenue"].cells.get("summary_incurred_cost", ""))
+
 
 class RecognitionFreezeTest(unittest.TestCase):
     def test_edit_project_name_re_recognizes_only_that_row(self):

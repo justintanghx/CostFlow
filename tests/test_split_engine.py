@@ -67,6 +67,22 @@ class PureHelpersTest(unittest.TestCase):
         )
         self.assertEqual(SplitEngine._normalize_picks("X | Y"), ["X", "Y"])
 
+    def test_project_recognition_row_climbs_l3_to_parent_l2(self):
+        from costflow.cost_rollup import project_recognition_row
+        from costflow.split_engine import SplitRow
+
+        class _Eng:
+            all_rows = {}
+
+        eng = _Eng()
+        l2 = SplitRow("r-L2-0", 1, "r-L1", 2, 1, project_name="P", recognized_project_id="X")
+        l3 = SplitRow("r-L3-0-0", 1, "r-L2-0", 3, 2, project_name="P", cost_code="01")
+        l0 = SplitRow("r2-L1", 2, None, 0, 0, project_name="Q", recognized_project_id="Y")
+        eng.all_rows = {l2.row_id: l2, l3.row_id: l3, l0.row_id: l0}
+        self.assertIs(project_recognition_row(l3, eng), l2)  # 科目行→父项目行
+        self.assertIs(project_recognition_row(l2, eng), l2)  # 项目行→自身
+        self.assertIs(project_recognition_row(l0, eng), l0)  # 无需拆分行→自身
+
 
 class SplitEngineTest(unittest.TestCase):
     def test_auto_split_returns_unsplit_row_for_single_project_and_code(self):

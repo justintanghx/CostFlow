@@ -397,7 +397,8 @@ def build_rows(
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(flat, budgets, contracts_by_row, analysis_overrides,
                                         external_costs, project_resolver,
-                                        token_overrides=cost_summary_token_overrides)
+                                        token_overrides=cost_summary_token_overrides,
+                                        split_engine=split_engine)
     elif view_mode == ViewMode.COST_CODE:
         rows = _build_cost_code_view(flat, cost_codes, budgets, contracts_by_row, download_status,
                                      user_modified_cells, adjustment_logs, analysis_overrides,
@@ -1270,6 +1271,7 @@ def _build_cost_summary_view(
     external_costs: Optional[Dict[str, dict]] = None,
     project_resolver=None,
     token_overrides: Optional[Dict[str, str]] = None,
+    split_engine=None,
 ) -> List[GridRow]:
     """Build cost-summary rows.
 
@@ -1307,7 +1309,9 @@ def _build_cost_summary_view(
                 "seen_contracts": set(),
             })
     for rec, sr in _leaf_items(flat):
-        raw_project = (sr.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "").strip()
+        # 方案甲: 叶子可能是拆分科目行(L3,无项目识别)→爬到父拆分项目行(L2)取项目识别+名。
+        prow = cost_rollup.project_recognition_row(sr, split_engine)
+        raw_project = (prow.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "").strip()
         source_tokens = split_multi_token(raw_project) or ([raw_project] if raw_project else ["(未填写项目)"])
         token_share = 1.0 / max(1, len(source_tokens))
         for source_token in source_tokens:
@@ -1317,7 +1321,7 @@ def _build_cost_summary_view(
                 # 用户显式排除此 token, 不归入任何 bucket
                 continue
             resolution = project_resolver.resolve_token(source_token) if project_resolver is not None else None
-            rec_state = (sr.recognized_project_state or "").strip()
+            rec_state = (prow.recognized_project_state or "").strip()
             if override_target:
                 # 用户强制重路由到指定 bucket; 使用其 project_id 作为 key
                 project_id = override_target
@@ -1332,10 +1336,10 @@ def _build_cost_summary_view(
                 # Step B: 行已带"冻结识别"且主数据已加载 → 按 recognized_project_id
                 # 聚合(与识别项目名称列同源)；标签用该 id 的当前主数据名(改名跟随)；
                 # 未识别/空 → 单一桶。(无主数据时退回按原始地址分桶。)
-                rid = (sr.recognized_project_id or "").strip()
+                rid = (prow.recognized_project_id or "").strip()
                 if rid:
                     project_id = rid
-                    project_name = name_by_id.get(rid) or (sr.recognized_project_name or source_token)
+                    project_name = name_by_id.get(rid) or (prow.recognized_project_name or source_token)
                     match_state = rec_state
                     match_method = "识别"
                 else:
