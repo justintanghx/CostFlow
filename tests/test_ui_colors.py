@@ -20,8 +20,8 @@ class UiColorsTest(unittest.TestCase):
     def test_semantic_constants(self):
         self.assertEqual(ui_colors.LEVEL_L0, "#FFFFFF")
         self.assertEqual(ui_colors.LEVEL_L1, "#E3F2FD")
-        # owner: 二级 + 三级 同一种色。
-        self.assertEqual(ui_colors.LEVEL_SUB, "#BBDEFB")
+        # owner: 二级 + 三级 同一种色（淡绿，与蓝系视图明显区隔）。
+        self.assertEqual(ui_colors.LEVEL_SUB, "#C8E6C9")
         self.assertEqual(ui_colors.LEVEL_L2, ui_colors.LEVEL_SUB)
         self.assertEqual(ui_colors.LEVEL_L3, ui_colors.LEVEL_SUB)
         self.assertEqual(ui_colors.WARN, "#FFCDD2")

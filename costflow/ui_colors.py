@@ -33,7 +33,9 @@ from dataclasses import dataclass
 # ── 行层级底色 ───────────────────────────────────────────────────────────
 LEVEL_L0 = "#FFFFFF"  # 无需拆分行：白
 LEVEL_L1 = "#E3F2FD"  # 一级（多项目汇总行）：浅蓝
-LEVEL_SUB = "#BBDEFB"  # 二级 + 三级（拆分子行）：同一种中蓝（owner: 二三级一种色）
+LEVEL_SUB = "#C8E6C9"  # 二级 + 三级（拆分子行）：淡绿。
+# 旧值 #BBDEFB 与科目视角 LEVEL_BG[1]、供应商/指标视角底色同为蓝系 → 难以分辨；
+# 改用淡绿（完全未被其他视角/告警色占用）后与所有蓝系视图明显区隔。
 LEVEL_L2 = LEVEL_SUB  # 兼容别名
 LEVEL_L3 = LEVEL_SUB  # 兼容别名
 
@@ -75,5 +77,5 @@ LEGEND: tuple[LegendEntry, ...] = (
     LegendEntry(USER_MODIFIED, "紫·已修改", "用户手动修改/补充过的单元格"),
     LegendEntry(WARN, "红·复核", "金额/数量/合计不一致，需复核"),
     LegendEntry(LEVEL_L1, "浅蓝·一级行", "一级汇总行"),
-    LegendEntry(LEVEL_SUB, "蓝·二三级行", "二级/三级拆分子行"),
+    LegendEntry(LEVEL_SUB, "绿·二三级行", "二级/三级拆分子行"),
 )
