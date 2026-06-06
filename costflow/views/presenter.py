@@ -43,6 +43,15 @@ from .grid_columns import (
 _DEFAULT_DOWNLOAD_TEXT = "0 / —"
 _NO_CONTRACT_LABEL = "(无合同)"
 _NO_COST_CODE_LABEL = "(未分类)"
+
+# ③b 用户手动编辑色：经 CellStateDAO 持久化的流程级数据列(schema key → grid 列 key)。
+# 命中 user_modified_cells 即上 USER_EDITED 色。payee 另用补充绿；项目名/科目/拆分金额走
+# 拆分引擎(不经 CellStateDAO)，由「拆分金额依据=人工拆分」体现，不在此表。
+_USER_EDITED_SCHEMA_TO_COL = {
+    "amount": "flow_amount",
+    "payer": "payer",
+    "remark": "remark",
+}
 _PROJECT_INFO_FIELD_MAP = {
     "project_id": "project_info_project_id",
     "project_name": "project_info_project_name",
@@ -527,6 +536,10 @@ def _populate(
         if (sr.recognized_project_state or "") in ("ambiguous", "unmatched"):
             grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_PENDING
             grow.tooltips["recognized_project_name"] = "项目识别为多义或未识别，请确认。"
+        elif (sr.recognized_project_state or "") == "user":
+            # ③b 人工确认/修改过的识别项目 → 专属"已编辑"色（不再标黄）。
+            grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_EDITED
+            grow.tooltips["recognized_project_name"] = "识别项目由用户人工确认/修改。"
     else:
         cells["recognized_project_name"] = ""
         cells["recognized_vendor_name"] = ""
@@ -536,6 +549,14 @@ def _populate(
     if (rec.record_id, "payee") in user_modified_cells:
         grow.cell_backgrounds["payee"] = ui_colors.USER_SUPPLEMENT
         grow.tooltips["payee"] = "此付款单位由用户手动补充"
+
+    # ③b 用户手动修改过的数据单元格 → 专属"已编辑"色（区别于补充绿/识别黄/复核红）。
+    # 这些都是经 CellStateDAO 持久化的流程级编辑（payee 仍用补充绿；拆分行金额/科目走
+    # 拆分引擎、由「拆分金额依据=人工拆分」体现）。复核红警告在后面设置，优先级更高。
+    for _schema_key, _col in _USER_EDITED_SCHEMA_TO_COL.items():
+        if (rec.record_id, _schema_key) in user_modified_cells:
+            grow.cell_backgrounds[_col] = ui_colors.USER_EDITED
+            grow.tooltips.setdefault(_col, "此单元格由用户手动修改。")
 
     # Contract band ----------------------------------------------------------
     if contract:

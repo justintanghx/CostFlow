@@ -390,6 +390,28 @@ class EditingMixin:
             if (
                 eng is not None
                 and row_id in getattr(eng, "all_rows", {})
+                and col_key == "recognized_project_name"
+            ):
+                # ①c 识别项目名称简单写入(S1)：人工确认/修改一个 L0/L2 行的识别项目，
+                # 解析到主数据(命中冻结 id / 未命中存字面名)、记为 user、整行受保护。
+                try:
+                    target = eng.all_rows.get(row_id)
+                    original_value = getattr(target, "recognized_project_name", "") or ""
+                    eng.set_recognized_project(row_id, value)
+                    self._v2_persist_split_records([record_id])
+                    self._v2_log_adjustment(
+                        record_id=record_id,
+                        row_id=row_id,
+                        column_key=col_key,
+                        original_value=original_value,
+                        old_value=old_value,
+                        new_value=value,
+                    )
+                except Exception as e:
+                    print(f"recognized project write failed for {row_id}/{col_key}: {e}")
+            elif (
+                eng is not None
+                and row_id in getattr(eng, "all_rows", {})
                 and col_key in split_col_to_engine
             ):
                 try:

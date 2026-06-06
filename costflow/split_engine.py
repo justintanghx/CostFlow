@@ -208,6 +208,31 @@ class SplitEngine:
         row.recognized_project_state = rec.state or ""
         row.recognized_project_name = rec.project_name or (row.project_name or "")
 
+    def set_recognized_project(self, row_id: str, name: str) -> Optional["SplitRow"]:
+        """人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。
+
+        把用户输入/选择的名字解析到主数据项目：命中则记录冻结的 ``recognized_project_id``
+        （展示名随主数据改名自动跟随）；未命中则存字面名。无论解析置信度如何，state 记为
+        ``"user"``（人工确认、冻结、不再标黄）。并标记整行 ``is_user_modified``——沿用手动
+        编辑安全阀：用户碰过的行整体受保护、不被自动重拆/重识别覆盖。L1 汇总行不识别。
+        """
+        row = self.all_rows.get(row_id)
+        if row is None or row.level not in (0, 2):
+            return None
+        clean = str(name or "").strip()
+        project_id = ""
+        display = clean
+        if clean:
+            res = self._ensure_project_resolver().resolve_token(clean)
+            if res and res.project_id:
+                project_id = res.project_id
+                display = res.project_name or clean
+        row.recognized_project_id = project_id
+        row.recognized_project_name = display
+        row.recognized_project_state = "user"
+        row.is_user_modified = True
+        return row
+
     # ---- public API --------------------------------------------------------
     def auto_split(self, record: Record) -> List[SplitRow]:
         """Build the initial tree for ``record`` (item 1, bullets ①–③).
