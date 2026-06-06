@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import amount_classifier as ac
 from . import ui_colors
+from .constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
 from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
@@ -232,6 +233,39 @@ class SplitEngine:
         row.recognized_project_state = "user"
         row.is_user_modified = True
         return row
+
+    # ---- S2 识别多选重构：纯函数(无 Qt/DB，易测) ---------------------------
+    @staticmethod
+    def _equal_split(total, n: int) -> List[float]:
+        """把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。"""
+        if n <= 0:
+            return []
+        total = round(float(total or 0.0), 2)
+        each = round(total / n, 2)
+        out = [each] * n
+        out[-1] = round(total - each * (n - 1), 2)
+        return out
+
+    @staticmethod
+    def _prior_basis_is_calc(children) -> bool:
+        """L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。"""
+        kids = list(children or [])
+        return bool(kids) and all((c.split_basis or "") == ac.BASIS_CALC for c in kids)
+
+    @staticmethod
+    def _normalize_picks(picks) -> List[str]:
+        """规范化用户多选项目：按 | 切、去空白、去重保序、丢弃合成标签(空/无法对应)。
+        每个 pick 仍保留下拉原串(可能是 "ID␠␠Name")，由调用方 resolve_token 解析。"""
+        if isinstance(picks, str):
+            picks = [picks]
+        drop = {EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL}
+        out: List[str] = []
+        for p in picks or ():
+            for tok in str(p).split("|"):
+                t = tok.strip()
+                if t and t not in drop and t not in out:
+                    out.append(t)
+        return out
 
     def rerecognize_unmatched(self) -> List[int]:
         """第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。

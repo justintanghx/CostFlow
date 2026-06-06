@@ -16,6 +16,52 @@ def make_engine(valid_codes=None):
     return SplitEngine(ProjectIndex([]), CostCodeIndex(entries))
 
 
+class PureHelpersTest(unittest.TestCase):
+    """C2: 识别重构用的纯函数(无 Qt/DB)。"""
+
+    def test_equal_split_last_absorbs_remainder(self):
+        from costflow.split_engine import SplitEngine
+
+        self.assertEqual(SplitEngine._equal_split(200, 2), [100.0, 100.0])
+        self.assertEqual(SplitEngine._equal_split(100, 3), [33.33, 33.33, 33.34])
+        self.assertEqual(SplitEngine._equal_split(0, 3), [0.0, 0.0, 0.0])
+        self.assertEqual(SplitEngine._equal_split(50, 0), [])
+        # 和恒等于 round(total,2)
+        self.assertEqual(round(sum(SplitEngine._equal_split(100, 3)), 2), 100.0)
+        self.assertEqual(round(sum(SplitEngine._equal_split(99.99, 4)), 2), 99.99)
+
+    def test_prior_basis_is_calc(self):
+        from costflow import amount_classifier as ac
+        from costflow.split_engine import SplitEngine, SplitRow
+
+        def row(basis):
+            return SplitRow(
+                row_id="x",
+                record_id=1,
+                parent_row_id="p",
+                level=2,
+                sort_order=0,
+                split_basis=basis,
+            )
+
+        self.assertTrue(SplitEngine._prior_basis_is_calc([row(ac.BASIS_CALC), row(ac.BASIS_CALC)]))
+        self.assertFalse(
+            SplitEngine._prior_basis_is_calc([row(ac.BASIS_CALC), row(ac.BASIS_AVERAGE)])
+        )
+        self.assertFalse(SplitEngine._prior_basis_is_calc([]))
+
+    def test_normalize_picks(self):
+        from costflow.constants import EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL
+        from costflow.split_engine import SplitEngine
+
+        self.assertEqual(SplitEngine._normalize_picks(["A | B", "B", "  C  "]), ["A", "B", "C"])
+        self.assertEqual(
+            SplitEngine._normalize_picks([EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL, "A"]),
+            ["A"],
+        )
+        self.assertEqual(SplitEngine._normalize_picks("X | Y"), ["X", "Y"])
+
+
 class SplitEngineTest(unittest.TestCase):
     def test_auto_split_returns_unsplit_row_for_single_project_and_code(self):
         record = make_record(
