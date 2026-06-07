@@ -1403,6 +1403,14 @@ def _include_in_dynamic_overrides(db: Database) -> dict[int, str]:
     return out
 
 
+def _row_str(row: Mapping[str, Any], key: str) -> str:
+    """读 sqlite Row / dict 的列, 列缺失或空 → 空串。"""
+    try:
+        return str(row[key] or "").strip()
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
 def _assign_leaf_split(
     split_row: Mapping[str, Any],
     flow: Mapping[str, Any],
@@ -1415,6 +1423,31 @@ def _assign_leaf_split(
     source_tokens = [token for token in dict.fromkeys(source_tokens) if token]
     record_key = str(flow.get("record_key") or split_row["record_id"])
     amount = _to_float(split_row["split_amount"])
+
+    # owner 2026-06-08: 成本汇总优先用「叶子自身」存的识别(与流程视角/项目筛选同源),
+    # 多项目流程的每条叶子各自归到正确项目(否则按 flow 级单一识别会把整条流程分错桶 → 某项目=0)。
+    # 叶子无识别(旧数据/测试 fixture)才回退到下面的 mapping/flow 级逻辑。
+    leaf_rid = _row_str(split_row, "recognized_project_id")
+    leaf_state = _row_str(split_row, "recognized_project_state")
+    leaf_name = _row_str(split_row, "recognized_project_name")
+    leaf_method = _row_str(split_row, "recognized_project_method") or "leaf"
+    if leaf_rid:
+        if leaf_state in CONFIRMED_PROJECT_STATES and leaf_rid in project_ids:
+            return LeafSplitAssignment(
+                str(split_row["row_id"]), int(split_row["record_id"] or 0), record_key,
+                amount, leaf_rid, leaf_name or split_token, leaf_state, leaf_method,
+            )
+        # 有 id 但未确认 / 不在主数据 → 未确认桶, 按叶子识别名字面去重。
+        return _unconfirmed_assignment(
+            split_row, record_key, amount, [leaf_name or split_token],
+            leaf_state or "unmatched", leaf_method,
+        )
+    if leaf_name:
+        # 无 id 但有识别名(无法对应类) → 按该识别名字面值各成桶。
+        return _unconfirmed_assignment(
+            split_row, record_key, amount, [leaf_name], leaf_state or "unmatched", leaf_method,
+        )
+
     for token in source_tokens:
         mapped = mappings.get(token.casefold())
         if not mapped:

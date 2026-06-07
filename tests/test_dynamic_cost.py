@@ -97,3 +97,54 @@ def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):
         assert p1b.values["summary_incurred_cost"] == 300.0
     finally:
         db.close()
+
+
+def test_cost_summary_buckets_each_leaf_by_its_own_recognition(tmp_path):
+    """多项目流程: 成本汇总按「叶子自身」识别分桶(与流程视角同源), 不被 flow 级单一识别带偏。
+
+    owner 2026-06-08 (S0010=0 根因): 流程的 flow 级识别只一个值, 多项目流程每条叶子各自识别不同项目;
+    汇总必须用叶子级识别, 否则整条流程被分到一个桶 / 某项目=0。
+    """
+    from costflow.db import Database, FlowTransactionDAO
+    from costflow.schema import record_id_for_key
+    from costflow.services.project_views import CostSummaryPresenter
+
+    db = Database(str(tmp_path / "leaf_recog.db"))
+    try:
+        for pid in ("P1", "P2"):
+            db.execute(
+                "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
+                "VALUES('local', ?, ?, '1','1')",
+                (pid, pid + " name"),
+            )
+        FlowTransactionDAO(db).replace_source(
+            "speed_lark",
+            [{  # flow 级识别故意只给 P1(单值), 验证不被它带偏
+                "record_key": "M", "source_key": "speed_lark", "source_row": 1,
+                "flow_type": "Speed Lark", "status": "Approved",
+                "recognized_project_id": "P1", "recognized_project_state": "confirmed",
+            }],
+        )
+        rid = record_id_for_key("M")
+        cols = ("row_id, record_id, record_key, parent_row_id, level, sort_order, project_name, "
+                "split_amount, recognized_project_id, recognized_project_name, recognized_project_state, updated_at")
+        db.execute(
+            f"INSERT INTO split_rows({cols}) VALUES('M-L1',?,'M',NULL,1,0,'P1 name | P2 name',300,'','','',1)",
+            (rid,),
+        )
+        db.execute(
+            f"INSERT INTO split_rows({cols}) VALUES('M-L3-0',?,'M','M-L1',3,1,'P1 name',100,'P1','P1 name','confirmed',1)",
+            (rid,),
+        )
+        db.execute(
+            f"INSERT INTO split_rows({cols}) VALUES('M-L3-1',?,'M','M-L1',3,2,'P2 name',200,'P2','P2 name','confirmed',1)",
+            (rid,),
+        )
+        by = {
+            r.row_key: r.values["summary_incurred_cost"]
+            for r in CostSummaryPresenter(db).build_view().confirmed_rows
+        }
+        assert by.get("P1") == 100.0  # 叶子级: P1 只拿它那条 100(非把整条 300 给 P1)
+        assert by.get("P2") == 200.0  # 旧 flow 级会让 P2=0
+    finally:
+        db.close()
