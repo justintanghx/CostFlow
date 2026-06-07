@@ -373,6 +373,32 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(row.values["summary_dynamic_unit_metric"], 12.5)
         self.assertIsNone(self.cost_summary_row("P3").values["summary_dynamic_unit_metric"])
 
+    def test_project_info_excludes_sub_row_projects(self):
+        # 子行项目(编号约定 S0100-01→父 S0100-00, 或显式 raw_json.parent_id) 不出现在项目信息视图。
+        import json
+
+        now = "1"
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
+            "VALUES('local', 'S0100-00', '顶层项目', ?, ?)",
+            (now, now),
+        )
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
+            "VALUES('local', 'S0100-01', '编号派生子行', ?, ?)",
+            (now, now),
+        )
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name, raw_json, "
+            "created_at, updated_at) VALUES('local', 'CHILD-X', '显式parent子行', ?, ?, ?)",
+            (json.dumps({"parent_id": "P1"}), now, now),
+        )
+        ids = {r.row_key for r in ProjectInfoPresenter(self.db).build_view().confirmed_rows}
+        self.assertIn("S0100-00", ids)  # 非子行(NN=00) → 列出
+        self.assertIn("P1", ids)  # 原有顶层
+        self.assertNotIn("S0100-01", ids)  # 编号派生子行 → 排除
+        self.assertNotIn("CHILD-X", ids)  # 显式 parent → 排除
+
 
 if __name__ == "__main__":
     unittest.main()

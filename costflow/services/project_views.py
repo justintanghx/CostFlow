@@ -186,7 +186,7 @@ class ProjectInfoPresenter:
 
     def build_view(self) -> PresentedView:
         rows = []
-        for project in _project_master_rows(self.db, self.org_id):
+        for project in _project_master_rows(self.db, self.org_id, non_sub_row_only=True):
             profile = _profile_by_project(self.db, self.org_id).get(project["project_id"], {})
             values = project_info_values(project, profile)
             lineage = _project_info_lineage(values)
@@ -1160,8 +1160,28 @@ def _area_type_label(value: Any) -> str:
     return "建筑面积"
 
 
-def _project_master_rows(db: Database, org_id: str) -> list[Mapping[str, Any]]:
-    return [
+def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
+    """项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定
+    (Sxxxx-NN, NN≠00) 可派生出父项目。与 master_data_dialog 的子行标记同口径。"""
+    import json
+
+    from costflow.project_map import derive_parent_id
+
+    try:
+        raw = json.loads(row.get("raw_json") or "{}")
+    except (TypeError, ValueError):
+        raw = {}
+    if isinstance(raw, dict) and "parent_id" in raw:
+        return bool(str(raw.get("parent_id") or "").strip())
+    return bool(derive_parent_id(str(row.get("project_id") or "")))
+
+
+def _project_master_rows(
+    db: Database, org_id: str, *, non_sub_row_only: bool = False
+) -> list[Mapping[str, Any]]:
+    """标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目
+    (owner 2026-06-07: 项目信息 / 成本汇总按标准项目表非子行排列)。"""
+    rows = [
         {key: row[key] for key in row.keys()}
         for row in db.fetchall(
             """
@@ -1172,6 +1192,9 @@ def _project_master_rows(db: Database, org_id: str) -> list[Mapping[str, Any]]:
             (org_id,),
         )
     ]
+    if non_sub_row_only:
+        rows = [r for r in rows if not _project_is_sub_row(r)]
+    return rows
 
 
 def _profile_by_project(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
