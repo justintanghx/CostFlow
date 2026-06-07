@@ -77,12 +77,40 @@ SOURCE_TO_EXPECTED_SHEETS = {
 }
 
 
+# owner 2026-06-08: 单笔流程金额超此阈值视为"疑似异常"(如门牌号/邮编被误拼进金额, 例
+# 23169402526500 = 2316+94025+26500)。冻结转换器不能改 → 在此非冻结适配层只**告警复核**,
+# 绝不自动改值。真实库 29386 行里仅 2 行超 1000 万, 故阈值取得很保守也无误报。
+SUSPICIOUS_AMOUNT_THRESHOLD = 50_000_000.0
+
+
+def find_suspicious_amounts(rows) -> list[dict]:
+    """扫描转换后的流程行, 找出「流程金额」异常巨大(疑似拼接)的行。只标记复核, 不改值。
+    返回 ``[{request_no, amount, reason}]``。"""
+    out: list[dict] = []
+    for row in rows or []:
+        raw = str(row.get("amount") or "").strip()
+        if not raw:
+            continue
+        try:
+            val = float(raw.replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        if abs(val) > SUSPICIOUS_AMOUNT_THRESHOLD:
+            out.append({
+                "request_no": str(row.get("request_no") or ""),
+                "amount": raw,
+                "reason": str(row.get("desc_reason") or "").strip()[:60],
+            })
+    return out
+
+
 @dataclass
 class SourceIngestionReport:
     source_key: str
     artifact_path: str
     rows_imported: int = 0
     errors: list[str] = field(default_factory=list)
+    suspicious_amounts: list = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -97,6 +125,7 @@ def ingest_source_artifact(
     report = SourceIngestionReport(source_key=source_key, artifact_path=artifact_path)
     try:
         rows = transform_artifact_to_flow_rows(source_key, artifact_path)
+        report.suspicious_amounts = find_suspicious_amounts(rows)  # 仅告警, 不改值
         FlowTransactionDAO(db).replace_source(source_key, rows)
         try:
             from costflow.services.split_cache import invalidate_source_split_cache

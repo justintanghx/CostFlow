@@ -185,11 +185,20 @@ class RefreshMixin:
             )
             return False
         self._manual_import_done = True
-        QMessageBox.information(
-            self,
-            "导入成功",
-            f"{label}：已导入 {report.rows_imported} 行。\n关闭本窗口后将自动刷新展示。",
-        )
+        msg = f"{label}：已导入 {report.rows_imported} 行。\n关闭本窗口后将自动刷新展示。"
+        suspicious = getattr(report, "suspicious_amounts", None) or []
+        if suspicious:
+            # owner 2026-06-08: 金额防呆 —— 疑似异常(门牌/邮编误拼进金额)只告警复核, 不自动改值。
+            lines = "\n".join(
+                f"  · 流程 {s.get('request_no', '')}: 金额 {s.get('amount', '')}（{s.get('reason', '')}）"
+                for s in suspicious[:10]
+            )
+            extra = "" if len(suspicious) <= 10 else f"\n  …另有 {len(suspicious) - 10} 条"
+            msg += (
+                f"\n\n⚠ 检测到 {len(suspicious)} 条「流程金额」异常巨大(疑似门牌号/邮编误拼进金额),"
+                f"请在流程视角核对并手动修正:\n{lines}{extra}"
+            )
+        QMessageBox.information(self, "导入成功", msg)
         return True
 
     def refresh_active(self):

@@ -63,6 +63,21 @@ def test_manual_import_ingests_local_file(loaded_window, tmp_path, monkeypatch):
     assert window._manual_import_done is True
 
 
+def test_find_suspicious_amounts_flags_concatenated_huge():
+    # owner 2026-06-08: 金额防呆 —— 门牌/邮编误拼进金额(如 2316+94025+26500)→ 告警复核, 不改值。
+    from costflow.integrations.source_ingestion import find_suspicious_amounts
+
+    rows = [
+        {"request_no": "202405100032", "amount": "23169402526500", "desc_reason": "2316 Loma Prieta Ln $26,500"},
+        {"request_no": "202406040054", "amount": "231694025", "desc_reason": "2316 Loma Prieta Ln Sewer Permit"},
+        {"request_no": "R-ok", "amount": "2600", "desc_reason": "normal"},
+        {"request_no": "R-blank", "amount": "", "desc_reason": "blank"},
+        {"request_no": "R-legit-big", "amount": "320000", "desc_reason": "big but legit"},
+    ]
+    flagged = {s["request_no"] for s in find_suspicious_amounts(rows)}
+    assert flagged == {"202405100032", "202406040054"}
+
+
 def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QFileDialog
 
