@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
@@ -205,7 +205,10 @@ class ProjectFilterWidget(QWidget):
         # ④ 所见即所得：CheckListWidget = 点行或点 checkbox 都切换勾选(单次)，
         # NoSelection 去掉多选高亮，勾选(CheckState)是唯一筛选口径（Excel/WPS 式）。
         self.list_widget = CheckListWidget(self)
-        self.list_widget.setMinimumHeight(280)  # 加大滚动区, 便于在里面滚动筛选
+        # owner 2026-06-08: 候选太多滚动条不好用 → 点输入框/列表时自动放大候选区, 失焦后缩回。
+        self._list_default_h = 280
+        self._list_expanded_h = 560
+        self.list_widget.setMinimumHeight(self._list_default_h)
         self.list_widget.itemChanged.connect(self._on_item_changed)
         # WPS/Excel 式右键: 仅筛选此项 / 反选 / 全选 / 全不选 (统一筛选设计语言)。
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -240,6 +243,45 @@ class ProjectFilterWidget(QWidget):
         self.hint.setStyleSheet("color:#5f6368; font-size: 11px;")
         layout.addWidget(self.hint)
         self._refresh_chips()
+
+        # 点输入框/列表 → 放大候选区; 失焦(短延时, 焦点仍在筛选区内则不缩)→ 缩回。
+        self._collapse_timer = QTimer(self)
+        self._collapse_timer.setSingleShot(True)
+        self._collapse_timer.setInterval(180)
+        self._collapse_timer.timeout.connect(self._maybe_collapse_list)
+        self._expand_triggers = (
+            self.search, self.include_input, self.exclude_input, self.list_widget,
+        )
+        for w in self._expand_triggers:
+            w.installEventFilter(self)
+
+    # ---- 候选区自动放大/缩回 (owner 2026-06-08) --------------------------
+    def eventFilter(self, obj, event):  # noqa: N802 (Qt override)
+        et = event.type()
+        if obj in self._expand_triggers:
+            if et == QEvent.Type.FocusIn:
+                self._collapse_timer.stop()
+                self._expand_list()
+            elif et == QEvent.Type.FocusOut:
+                self._collapse_timer.start()
+        return super().eventFilter(obj, event)
+
+    def _expand_list(self) -> None:
+        if self.list_widget.minimumHeight() != self._list_expanded_h:
+            self.list_widget.setMinimumHeight(self._list_expanded_h)
+
+    def _collapse_list(self) -> None:
+        if self.list_widget.minimumHeight() != self._list_default_h:
+            self.list_widget.setMinimumHeight(self._list_default_h)
+
+    def _maybe_collapse_list(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        fw = QApplication.focusWidget()
+        # 焦点仍在筛选输入/候选列表(或其子控件)里 → 保持放大。
+        if fw is not None and (fw in self._expand_triggers or self.isAncestorOf(fw)):
+            return
+        self._collapse_list()
 
     # ---- public API ------------------------------------------------------
     def set_project_names(self, names: Iterable[str]) -> None:
