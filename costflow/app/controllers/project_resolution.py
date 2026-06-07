@@ -38,30 +38,24 @@ class ProjectResolutionMixin:
     def _v2_project_bucket(
         self, *, recognized_id, recognized_snapshot, raw_name, resolver, name_by_id
     ) -> str:
-        """把一个(叶子/地址 token)归桶：主数据标准名 / 「无法与标准项目名称对应」/ 「空项目名称」。
+        """两层(owner 2026-06-07): 项目筛选/汇总按「识别项目名称」列**字面值**去重归类。
 
         - 有冻结的 recognized_project_id(含人工确认)→ 主数据现名(改名自动跟随)。
-        - 否则名字为空 → 「空项目名称」。
-        - 否则名字非空但在标准项目表里解析不到/多义 → 「无法与标准项目名称对应」。
+        - 否则用识别快照名(recognized_project_name); 再否则用行项目名(raw_name)。
+        - 都为空 → 「空项目名称」(空值自成一组)。
+
+        **非标准名(如 8172)按字面保留, 不再归并到「无法对应」桶** —— 与数据展示栏「识别项目
+        名称」列显示完全一致(每个不同名各成一行)。``resolver`` 不再用于归并(保留入参兼容)。
         """
         if recognized_id:
             nm = name_by_id.get(str(recognized_id)) or (recognized_snapshot or "")
             if nm:
                 return nm
-        raw = str(raw_name or "").strip()
-        if not raw:
-            return self.EMPTY_PROJECT_LABEL
-        if resolver is not None:
-            try:
-                res = resolver.resolve_token(raw)
-                if getattr(res, "project_id", "") and getattr(res, "project_name", ""):
-                    return res.project_name
-            except Exception:
-                pass
-        return self.UNMATCHED_PROJECT_LABEL
+        disp = str(recognized_snapshot or "").strip() or str(raw_name or "").strip()
+        return disp or self.EMPTY_PROJECT_LABEL
 
     def _v2_leaf_filter_key(self, sr, resolver, name_by_id) -> str:
-        """叶子行(无需拆分 level0 / 二级 level2)的项目筛选键(与数据展示栏识别列同源)。"""
+        """取数叶子行(无需拆分 level0 / 拆分科目行 level3)的项目筛选键(与展示栏识别列同源)。"""
         return self._v2_project_bucket(
             recognized_id=getattr(sr, "recognized_project_id", "") or "",
             recognized_snapshot=getattr(sr, "recognized_project_name", "") or "",
@@ -71,14 +65,14 @@ class ProjectResolutionMixin:
         )
 
     def _refresh_project_filter_candidates(self) -> None:
-        """候选项 = 各叶子行的**识别项目名称**(去重) + 两个合成桶「无法与标准项目名称对应」
-        「空项目名称」。
+        """候选项 = 各**取数叶子行**(无需拆分 level0 / 拆分科目行 level3)的「识别项目名称」
+        **字面值去重**。
 
-        owner 口径(2026-06-06): 项目筛选取值来自「识别项目名称」列;「未识别」拆成"有名但无法
-        对应标准表" 与 "名字为空" 两类。候选与每条 record 的"识别项目筛选文本"都按叶子行识别键
-        生成,与 _v2_compute_project_hide_ids 的叶子级隐藏同源 → 记录入选与子行去留口径一致,
-        不会"入选却整条空"。某 record 尚无拆分行(懒加载)时退回按 sw_project_addr 解析;无主数据
-        时退回原始地址 token(保证旧测试/无主数据场景可用)。
+        owner 口径(2026-06-07, 两层): 项目筛选取值=「识别项目名称」列字面值; 非标准名(如 8172)
+        各自成一行, 不归并到「无法对应」桶; 空值自成一组。候选与每条 record 的"识别项目筛选文本"
+        都按叶子行字面识别键生成, 与 _v2_compute_project_hide_ids 的叶子级隐藏同源 → 记录入选与
+        子行去留口径一致。某 record 尚无拆分行(懒加载)时退回按 sw_project_addr 解析; 无主数据时
+        退回原始地址 token(保证旧测试/无主数据场景可用)。
         """
         if self._v2_project_filter is None:
             return
@@ -119,7 +113,7 @@ class ProjectResolutionMixin:
                 [
                     r
                     for r in (eng.rows_by_record.get(rec.record_id) or [])
-                    if getattr(r, "level", None) in (0, 2)
+                    if getattr(r, "level", None) in (0, 3)
                 ]
                 if eng is not None
                 else []

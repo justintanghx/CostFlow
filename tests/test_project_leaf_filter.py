@@ -1,9 +1,9 @@
-"""#2 项目筛选改为「识别项目名称」叶子级过滤。
+"""#2 项目筛选 = 「识别项目名称」叶子级字面值过滤(两层)。
 
-owner 口径：项目筛选取值来自「识别项目名称」列；选项目 X → 只显示识别项目名称=X 的
-叶子行(无需拆分行 level0 / 二级行 level2)；选「(未识别/空)」→ 只显示识别为空的叶子行。
-一级汇总行(level1)在"部分子行被筛掉"时也隐藏(否则汇总额与所显示子行对不上)。
-不违反"金额对得上": 每条显示的叶子行金额不变, 项目桶合计=其叶子行之和。
+owner 口径(2026-06-07): 项目筛选取值=「识别项目名称」列字面值; 选项目 X → 只显示识别项目
+名称=X 的叶子行(无需拆分行 level0 / 拆分科目行 level3); 非标准名(如 8172/Nowhere Rd)各自
+成一项, 不归并到「无法对应」桶。一级汇总行(level1)在"部分子行被筛掉"时也隐藏(否则汇总额与
+所显示子行对不上)。不违反"金额对得上": 每条显示的叶子行金额不变, 项目桶合计=其叶子行之和。
 """
 
 from collections import namedtuple
@@ -86,22 +86,25 @@ def test_compute_project_hide_ids_by_recognition(loaded_window):
             project_name="Alpha | Zzz",
         ),
         SplitRow(
-            row_id="999999-L2-0",
+            row_id="999999-L3-0",
             record_id=rid,
             parent_row_id="999999-L1",
-            level=2,
+            level=3,
             sort_order=1,
             project_name="Alpha",
             recognized_project_id="P1",
+            recognized_project_state="confirmed",
         ),
         SplitRow(
-            row_id="999999-L2-1",
+            row_id="999999-L3-1",
             record_id=rid,
             parent_row_id="999999-L1",
-            level=2,
+            level=3,
             sort_order=2,
             project_name="Zzz Unknown Place",
             recognized_project_id="",
+            recognized_project_state="unmatched",
+            recognized_project_name="Zzz Unknown Place",
         ),
     ]
     eng.rows_by_record[rid] = rows
@@ -113,13 +116,13 @@ def test_compute_project_hide_ids_by_recognition(loaded_window):
 
     rec = _Rec()
 
-    # 选「无法与标准项目名称对应」→ 只留该未匹配叶子(有名未匹配); 已识别叶子 + 一级汇总隐藏。
-    window._v2_project_filter.set_confirmed_names(["无法与标准项目名称对应"], emit=False)
-    assert window._v2_compute_project_hide_ids([rec]) == {"999999-L2-0", "999999-L1"}
+    # 选未匹配名「Zzz Unknown Place」(字面, 非合成桶) → 只留该叶子; 已识别叶子 + 流程行隐藏。
+    window._v2_project_filter.set_confirmed_names(["Zzz Unknown Place"], emit=False)
+    assert window._v2_compute_project_hide_ids([rec]) == {"999999-L3-0", "999999-L1"}
 
-    # 选「Alpha」→ 只留已识别叶子; 未识别叶子 + 一级汇总隐藏。
+    # 选「Alpha」→ 只留已识别叶子; 未匹配叶子 + 流程行隐藏。
     window._v2_project_filter.set_confirmed_names(["Alpha"], emit=False)
-    assert window._v2_compute_project_hide_ids([rec]) == {"999999-L2-1", "999999-L1"}
+    assert window._v2_compute_project_hide_ids([rec]) == {"999999-L3-1", "999999-L1"}
 
 
 def test_nested_l3_leaf_climbs_to_parent_l2_recognition(loaded_window):
@@ -165,8 +168,8 @@ def test_nested_l3_leaf_climbs_to_parent_l2_recognition(loaded_window):
     }
 
 
-def test_project_bucket_empty_vs_unmatched_vs_recognized(loaded_window):
-    """① 归桶: 已识别→标准名; 名空→空项目名称; 有名未匹配→无法与标准项目名称对应。"""
+def test_project_bucket_empty_vs_literal_vs_recognized(loaded_window):
+    """两层归桶(字面去重): 已识别→主数据现名; 名空→空项目名称; 有名未匹配→**字面名**(不归并)。"""
     from costflow.project_map import Project, ProjectIndex, ProjectResolver
 
     window = loaded_window
@@ -184,5 +187,8 @@ def test_project_bucket_empty_vs_unmatched_vs_recognized(loaded_window):
         )
 
     assert bucket("P1", "anything") == "Alpha"  # 已识别 → 主数据现名
-    assert bucket("", "   ") == "空项目名称"  # 名为空
-    assert bucket("", "Nowhere Rd") == "无法与标准项目名称对应"  # 有名但解析不到
+    assert bucket("", "   ") == "空项目名称"  # 名为空 → 空值自成一组
+    assert bucket("", "Nowhere Rd") == "Nowhere Rd"  # 有名未匹配 → 字面名(不归并到桶)
+    # owner: 非标准名(如 8172)按字面保留; 两个不同未匹配名各成一项(不合并)。
+    assert bucket("", "8172") == "8172"
+    assert bucket("", "8172") != bucket("", "Nowhere Rd")

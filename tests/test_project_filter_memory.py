@@ -67,7 +67,7 @@ class ProjectFilterMemoryTest(unittest.TestCase):
 
 
 class ProjectFilterRecognizedCandidatesTest(unittest.TestCase):
-    """项目筛选候选改为"识别项目名 + (未识别/空)"，并预算每条记录的匹配文本。"""
+    """项目筛选候选 = 「识别项目名称」字面值去重(非标准名各自成项, 无合成桶), 并预算每条记录匹配文本。"""
 
     def _stub(self, records):
         from costflow.app.controllers.project_resolution import ProjectResolutionMixin
@@ -96,18 +96,19 @@ class ProjectFilterRecognizedCandidatesTest(unittest.TestCase):
         raw = {"sw_project_addr": addr}
         return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw))
 
-    def test_candidates_are_recognized_names_plus_unmatched_bucket(self):
+    def test_candidates_are_recognized_names_literal_no_bucket(self):
         stub, captured = self._stub(
             [self._rec(1, "1049 Woodland Ave"), self._rec(2, "99999 Nowhere Rd")]
         )
         stub._refresh_project_filter_candidates()
         names = captured["names"]
-        self.assertIn("1049 Woodland Ave", names)  # recognised project name, not bare door#
-        # ① 拆两桶: "99999 Nowhere Rd" 有名但无法对应 → 无法对应桶。
-        self.assertIn("无法与标准项目名称对应", names)
+        self.assertIn("1049 Woodland Ave", names)  # 识别项目名(命中标准)
+        # 两层(owner 2026-06-07): 未匹配名按字面保留, 不归并到「无法对应」桶。
+        self.assertIn("99999 Nowhere Rd", names)
+        self.assertNotIn("无法与标准项目名称对应", names)
         # per-record match text precomputed
         self.assertEqual(stub._v2_record_recognized_filter_text[1], "1049 Woodland Ave")
-        self.assertIn("无法与标准项目名称对应", stub._v2_record_recognized_filter_text[2])
+        self.assertIn("99999 Nowhere Rd", stub._v2_record_recognized_filter_text[2])
 
 
 if __name__ == "__main__":

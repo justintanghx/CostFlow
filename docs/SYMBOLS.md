@@ -916,35 +916,35 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 | method | `FilteringMixin._v2_project_filter_match `(private)`` | 319 | Match project filter terms against each ``\|``-separated token. |
 | method | `FilteringMixin._v2_make_project_matcher `(private)`` | 342 | Memoized, per-pass equivalent of :meth:`_v2_project_filter_match`. |
 | method | `FilteringMixin._v2_compute_project_hide_ids `(private)`` | 398 | 项目筛选 = 按「识别项目名称」**叶子级**过滤 (owner 口径 2026-06-06)。 |
-| method | `FilteringMixin._v2_persist_active_filters `(private)`` | 445 | 保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。 |
-| method | `FilteringMixin._v2_flush_active_filters `(private)`` | 467 |  |
-| method | `FilteringMixin._v2_collect_project_filter_payload `(private)`` | 478 |  |
-| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 486 |  |
-| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 513 |  |
-| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 524 | 收集表头筛选 + 多级排序（按视角独立）。 |
-| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 548 | 启动后调用，按持久化的设置还原 4 类筛选。 |
-| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 569 |  |
-| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 593 |  |
-| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 624 |  |
-| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 627 |  |
-| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 636 |  |
-| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 645 |  |
-| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 653 |  |
-| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 663 | Open the Excel-style sort + filter menu under the clicked header. |
-| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 747 |  |
-| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 788 |  |
-| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 799 | Apply column-header sort + filter specs to the grid in-place. |
-| method | `FilteringMixin._v2_update_header_markers `(private)`` | 821 |  |
-| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 833 |  |
-| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 856 | 清空当前视角的全部多级排序条件并立即刷新。 |
-| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 867 | Clear only column-header filters for the active view (keep sorts). |
-| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 878 | Refresh the grid-bar label summarising active view filters. |
-| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 922 | Clear combo/header/summary-display filters for the active view. |
-| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 943 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
-| method | `FilteringMixin.apply_filters` | 965 |  |
-| method | `FilteringMixin.jump_to_cell` | 1017 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1029 |  |
-| method | `FilteringMixin.show_search_dialog` | 1046 |  |
+| method | `FilteringMixin._v2_persist_active_filters `(private)`` | 446 | 保存当前的项目/组合/数据源/表头筛选到 user_prefs，按用户隔离。 |
+| method | `FilteringMixin._v2_flush_active_filters `(private)`` | 468 |  |
+| method | `FilteringMixin._v2_collect_project_filter_payload `(private)`` | 479 |  |
+| method | `FilteringMixin._v2_collect_combo_filter_payload `(private)`` | 487 |  |
+| method | `FilteringMixin._v2_collect_source_filter_payload `(private)`` | 514 |  |
+| method | `FilteringMixin._v2_collect_header_filter_payload `(private)`` | 525 | 收集表头筛选 + 多级排序（按视角独立）。 |
+| method | `FilteringMixin._v2_restore_active_filters `(private)`` | 549 | 启动后调用，按持久化的设置还原 4 类筛选。 |
+| method | `FilteringMixin._v2_restore_source_filter `(private)`` | 570 |  |
+| method | `FilteringMixin._v2_restore_header_filter `(private)`` | 594 |  |
+| method | `FilteringMixin._v2_resolve_header_owner `(private)`` | 625 |  |
+| method | `FilteringMixin._v2_owner_header_filters `(private)`` | 628 |  |
+| method | `FilteringMixin._v2_owner_header_sorts `(private)`` | 637 |  |
+| method | `FilteringMixin._v2_owner_base_rows `(private)`` | 646 |  |
+| method | `FilteringMixin._v2_owner_on_header_changed `(private)`` | 654 |  |
+| method | `FilteringMixin._v2_show_grid_header_menu `(private)`` | 664 | Open the Excel-style sort + filter menu under the clicked header. |
+| method | `FilteringMixin._v2_restore_combo_filter `(private)`` | 748 |  |
+| method | `FilteringMixin._v2_restore_project_filter `(private)`` | 789 |  |
+| method | `FilteringMixin._v2_apply_header_filters `(private)`` | 800 | Apply column-header sort + filter specs to the grid in-place. |
+| method | `FilteringMixin._v2_update_header_markers `(private)`` | 822 |  |
+| method | `FilteringMixin._v2_update_sort_status_label `(private)`` | 834 |  |
+| method | `FilteringMixin._v2_clear_all_header_sorts `(private)`` | 857 | 清空当前视角的全部多级排序条件并立即刷新。 |
+| method | `FilteringMixin._v2_clear_all_header_filters `(private)`` | 868 | Clear only column-header filters for the active view (keep sorts). |
+| method | `FilteringMixin._v2_update_filter_status_label `(private)`` | 879 | Refresh the grid-bar label summarising active view filters. |
+| method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 923 | Clear combo/header/summary-display filters for the active view. |
+| method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 944 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
+| method | `FilteringMixin.apply_filters` | 966 |  |
+| method | `FilteringMixin.jump_to_cell` | 1018 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1030 |  |
+| method | `FilteringMixin.show_search_dialog` | 1047 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 
@@ -1064,20 +1064,20 @@ _Project- and vendor-resolution behavior for the CostFlow main window.._
 | --- | --- | --- | --- |
 | class | `ProjectResolutionMixin` | 21 | Project/vendor candidate, alias, dropdown and resolver helpers. |
 | method | `ProjectResolutionMixin._v2_recognition_name_by_id `(private)`` | 28 | 主数据 project_id → 现名 映射(识别项目名称按 id 取现名,改名自动跟随)。 |
-| method | `ProjectResolutionMixin._v2_project_bucket `(private)`` | 38 | 把一个(叶子/地址 token)归桶：主数据标准名 / 「无法与标准项目名称对应」/ 「空项目名称」。 |
-| method | `ProjectResolutionMixin._v2_leaf_filter_key `(private)`` | 63 | 叶子行(无需拆分 level0 / 二级 level2)的项目筛选键(与数据展示栏识别列同源)。 |
-| method | `ProjectResolutionMixin._refresh_project_filter_candidates `(private)`` | 73 | 候选项 = 各叶子行的**识别项目名称**(去重) + 两个合成桶「无法与标准项目名称对应」 |
-| method | `ProjectResolutionMixin._auto_resolve_project_addresses `(private)`` | 160 | 项目 1.3 — 把每条 record 的 sw_project_addr 通过 ProjectIndex 解析。 |
-| method | `ProjectResolutionMixin._dropdown_options `(private)`` | 239 | Provider for Grid combo-box editors (Batch A2 + Phase 6.4). |
-| method | `ProjectResolutionMixin._load_custom_projects `(private)`` | 305 |  |
-| method | `ProjectResolutionMixin._save_custom_projects `(private)`` | 328 |  |
-| method | `ProjectResolutionMixin._register_custom_project_value `(private)`` | 343 | Tease apart a sw_project_addr value (possibly "A \| B \| C") and add |
-| method | `ProjectResolutionMixin._v2_project_aliases `(private)`` | 379 |  |
-| method | `ProjectResolutionMixin._v2_project_alias_ignores `(private)`` | 394 |  |
-| method | `ProjectResolutionMixin._v2_vendor_aliases `(private)`` | 409 |  |
-| method | `ProjectResolutionMixin._v2_save_project_alias `(private)`` | 424 |  |
-| method | `ProjectResolutionMixin._v2_project_resolver `(private)`` | 441 |  |
-| method | `ProjectResolutionMixin._v2_vendor_resolver `(private)`` | 454 |  |
+| method | `ProjectResolutionMixin._v2_project_bucket `(private)`` | 38 | 两层(owner 2026-06-07): 项目筛选/汇总按「识别项目名称」列**字面值**去重归类。 |
+| method | `ProjectResolutionMixin._v2_leaf_filter_key `(private)`` | 57 | 取数叶子行(无需拆分 level0 / 拆分科目行 level3)的项目筛选键(与展示栏识别列同源)。 |
+| method | `ProjectResolutionMixin._refresh_project_filter_candidates `(private)`` | 67 | 候选项 = 各**取数叶子行**(无需拆分 level0 / 拆分科目行 level3)的「识别项目名称」 |
+| method | `ProjectResolutionMixin._auto_resolve_project_addresses `(private)`` | 154 | 项目 1.3 — 把每条 record 的 sw_project_addr 通过 ProjectIndex 解析。 |
+| method | `ProjectResolutionMixin._dropdown_options `(private)`` | 233 | Provider for Grid combo-box editors (Batch A2 + Phase 6.4). |
+| method | `ProjectResolutionMixin._load_custom_projects `(private)`` | 299 |  |
+| method | `ProjectResolutionMixin._save_custom_projects `(private)`` | 322 |  |
+| method | `ProjectResolutionMixin._register_custom_project_value `(private)`` | 337 | Tease apart a sw_project_addr value (possibly "A \| B \| C") and add |
+| method | `ProjectResolutionMixin._v2_project_aliases `(private)`` | 373 |  |
+| method | `ProjectResolutionMixin._v2_project_alias_ignores `(private)`` | 388 |  |
+| method | `ProjectResolutionMixin._v2_vendor_aliases `(private)`` | 403 |  |
+| method | `ProjectResolutionMixin._v2_save_project_alias `(private)`` | 418 |  |
+| method | `ProjectResolutionMixin._v2_project_resolver `(private)`` | 435 |  |
+| method | `ProjectResolutionMixin._v2_vendor_resolver `(private)`` | 448 |  |
 
 ### `costflow/app/controllers/refresh.py`
 

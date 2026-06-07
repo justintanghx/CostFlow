@@ -398,7 +398,7 @@ class FilteringMixin:
     def _v2_compute_project_hide_ids(self, records):
         """项目筛选 = 按「识别项目名称」**叶子级**过滤 (owner 口径 2026-06-06)。
 
-        选项目 X → 只显示识别项目名称=X 的叶子行(无需拆分 level0 / 二级 level2);
+        选项目 X → 只显示识别项目名称=X 的叶子行(无需拆分 level0 / 拆分科目行 level3);
         选「(未识别/空)」→ 只显示识别为空的叶子行。某流程被筛掉部分子行时,其一级汇总行
         也隐藏(否则汇总额与所显示子行对不上)。这不违反"金额对得上": 每条显示叶子行金额
         不变, 项目桶合计=其叶子行之和。匹配器与 _v2_apply_filters 的入选判定同源(同一
@@ -430,7 +430,8 @@ class FilteringMixin:
             from costflow.cost_rollup import project_recognition_row
 
             def keep_leaf(sr):
-                # 方案甲: 取数叶子可能是拆分科目行(L3,无项目识别)→爬到父拆分项目行(L2)取识别。
+                # 两层: 取数叶子(拆分科目行L3/无需拆分行L0)自带识别 → project_recognition_row
+                # 返回叶子自身(兼容遗留三层则爬到父拆分项目行)。
                 prow = project_recognition_row(sr, eng)
                 return matcher(self._v2_leaf_filter_key(prow, resolver, name_by_id))
 
