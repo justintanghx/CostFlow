@@ -168,10 +168,6 @@ class TopToolbar(QWidget):
 
         self.btn_special_modules = self._mk_menu_button("业务模块 ▾", [
             ("modules.master_data", "标准项目·供应商"),
-            ("modules.contract_ledger", "合同台账"),
-            ("modules.labor_analysis", "工时分析"),
-            ("modules.worker_maintenance", "工人维护"),
-            ("modules.supplier_maintenance", "供应商维护"),
         ])
         layout.addWidget(self.btn_special_modules)
 

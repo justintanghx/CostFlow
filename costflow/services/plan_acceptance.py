@@ -156,19 +156,6 @@ def _probe_report_browser(window: Any) -> ProbeResult:
     return AcceptanceStatus.MISSING, "报表浏览器 UI 未接入"
 
 
-def _probe_special_modules(window: Any) -> ProbeResult:
-    toolbar_ok = _toolbar_button_exists(window, "btn_special_modules")
-    methods = (
-        "_v2_open_contract_ledger_browser",
-        "_v2_open_labor_analysis",
-        "_v2_open_worker_maintenance",
-        "_v2_open_supplier_maintenance",
-    )
-    if toolbar_ok and all(_has(window, name) for name in methods):
-        return AcceptanceStatus.UI_READY, "业务模块菜单与四个模块 opener 齐全"
-    return AcceptanceStatus.MISSING, "业务模块菜单或 opener 不完整"
-
-
 def _probe_right_click(window: Any) -> ProbeResult:
     if _has(window, "_v2_grid_context_stub"):
         menu_ok = _module_class("costflow.views.grid_context_menu", "build_standard_context_menu")
@@ -515,57 +502,6 @@ PLAN_ACCEPTANCE_SPECS: tuple[AcceptanceSpec, ...] = (
         "源版本浏览/回退 UI",
         "查看 source_key 版本、差异与回退操作。",
         _probe_source_version_ui,
-    ),
-    AcceptanceSpec(
-        "special.modules_menu",
-        "特殊模块",
-        "plan §18-19 / Phase 12",
-        "业务模块四入口",
-        "合同台账、工时分析、工人维护、供应商维护。",
-        _probe_special_modules,
-        "modules.contract_ledger",
-    ),
-    AcceptanceSpec(
-        "special.contract_ledger",
-        "特殊模块",
-        "plan §19",
-        "合同台账完整界面",
-        "手动录入、台账列表、导入列匹配与权限控制。",
-        lambda _w: _ui_if(
-            _module_class("costflow.views.contract_ledger_dialog", "ContractLedgerDialog"),
-            "ContractLedgerDialog 可实例化",
-            "合同台账对话框缺失",
-        ),
-        "modules.contract_ledger",
-    ),
-    AcceptanceSpec(
-        "special.labor_analysis",
-        "特殊模块",
-        "plan §18",
-        "工时分析确认界面",
-        "待确认筛选、批量确认、已确认记录浏览。",
-        lambda _w: _ui_if(
-            _module_class("costflow.views.labor_analysis_dialog", "LaborAnalysisDialog"),
-            "LaborAnalysisDialog 可实例化",
-            "工时分析对话框缺失",
-        ),
-        "modules.labor_analysis",
-    ),
-    AcceptanceSpec(
-        "special.supplier_maintenance",
-        "特殊模块",
-        "plan §19",
-        "供应商维护工作台",
-        "Vendor 主数据、映射 raw payee、保存刷新识别缓存。",
-        lambda _w: _ui_if(
-            _module_class(
-                "costflow.views.supplier_maintenance_dialog",
-                "SupplierMaintenanceDialog",
-            ),
-            "SupplierMaintenanceDialog 可实例化",
-            "供应商维护对话框缺失",
-        ),
-        "modules.supplier_maintenance",
     ),
     AcceptanceSpec(
         "scoped.workbench",

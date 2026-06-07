@@ -49,3 +49,6 @@ Thumbs.db
 
 # Stale audit report (regenerate via scripts/audit_code.py)
 code_audit_report.txt
+
+# Claude Code runtime locks
+.claude/scheduled_tasks.lock
