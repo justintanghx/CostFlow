@@ -66,7 +66,7 @@ def _resolve_group(group_id: str) -> Optional[GridGroup]:
 class GridRow:
     row_id: str
     record_id: int
-    level: int                        # 0 = no split, 1/2/3 = 一/二/三级
+    level: int                        # 0=无需拆分行, 1=流程行, 3=拆分科目行(叶子); 2=遗留拆分项目行
     is_group: bool = False            # cost-code or contract grouping row
     background: Optional[str] = None  # cell background override
     cells: Dict[str, str] = field(default_factory=dict)         # rendered text
@@ -367,11 +367,9 @@ class GridModel(QAbstractTableModel):
         self._admin_edit_all = bool(enabled)
 
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
-        # 方案甲: 识别项目名称在「拆分项目行」编辑, 拆分科目行(L3)只读回显父项目;
-        # 成本码在「拆分项目行/拆分科目行」编辑, 流程行(L1)是聚合、只读。
+        # 两层: 识别项目名称在 无需拆分行/流程行/拆分科目行(叶子各带识别) 均可编辑;
+        # 成本码在 无需拆分行/拆分科目行 编辑, 流程行(L1)是聚合、只读。
         _lvl = getattr(row, "level", None)
-        if col.key == "recognized_project_name" and _lvl == 3:
-            return False
         if col.key == "sw_cost_code" and _lvl == 1:
             return False
         if col.editable or col.key in row.editable_override:
@@ -828,14 +826,15 @@ class GridDelegate(QStyledItemDelegate):
             options = self._provider(col.dropdown, row) or []
             current = str(index.model().data(index, Qt.ItemDataRole.EditRole) or "")
             want_multi = getattr(col, "multi_select", False)
-            # 方案甲: 按行层级选单/多选下拉。
-            #  识别项目名称: 无需拆分行(0)/流程行(1) 多选(可重构), 拆分项目行(2) 单选(改本分支)。
-            #  流程Cost Code: 无需拆分行(0)/拆分项目行(2) 多选(设科目集), 拆分科目行(3) 单选改码。
+            # 两层: 按行层级选单/多选下拉。
+            #  识别项目名称: 无需拆分行(0)/流程行(1) 多选(可重构), 拆分科目行(3叶子) 单选(改本行项目)。
+            #  流程Cost Code: 无需拆分行(0)/拆分科目行(3叶子) 多选(单选改码/多选拆该项目), 流程行(1)只读。
+            #  (level 2 兼容遗留拆分项目行。)
             _lvl = getattr(row, "level", 0)
             if col.key == "recognized_project_name":
                 want_multi = _lvl in (0, 1)
             elif col.key == "sw_cost_code":
-                want_multi = _lvl in (0, 2)
+                want_multi = _lvl in (0, 2, 3)
             if want_multi:
                 return MultiFilterDropdownEditor(options, current, parent)
             ed = FilterDropdownEditor(options, current, parent)

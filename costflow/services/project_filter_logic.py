@@ -16,14 +16,14 @@ from typing import Any
 def compute_leaf_hide_ids(rows: Iterable[Any], keep_leaf: Callable[[Any], bool]) -> set[str]:
     """返回需隐藏的 split row_id 集合，使「项目筛选」只保留命中的叶子行。
 
-    - ``rows``：某些 record 的全部 split 行（含 L1/L2/L3、L0）。每行需有
-      ``row_id`` / ``record_id`` / ``level`` / ``parent_row_id``。
-    - ``keep_leaf(row)``：对**叶子行**(level 0/2) 返回是否保留（True=显示）。
-      通常 = 主程序的项目匹配器作用在该行「识别项目名称」上。
+    - ``rows``：某些 record 的全部 split 行（两层: 流程行L1/拆分科目行L3/无需拆分行L0; 遗留L2）。
+      每行需有 ``row_id`` / ``record_id`` / ``level`` / ``parent_row_id``。
+    - ``keep_leaf(row)``：对**取数叶子行**(无子行的行: 无需拆分行0 / 拆分科目行3; 遗留L2)
+      返回是否保留（True=显示）。通常 = 主程序的项目匹配器作用在该行「识别项目名称」上。
 
     规则（按 record 分组处理）：
-    * 叶子行(0/2) 未命中 → 隐藏它，并连带隐藏它的 L3 孙行。
-    * 一级汇总行(L1) 在"本流程有任一叶子被隐藏"时隐藏（避免汇总额与所显示子行对不上）。
+    * 叶子行未命中 → 隐藏它（连带其子孙）。
+    * 流程行(L1) 在"本流程有任一叶子被隐藏"时隐藏（避免汇总额与所显示子行对不上）。
     """
     by_record: dict[Any, list[Any]] = {}
     for r in rows:

@@ -333,10 +333,11 @@ class SplitCacheServiceTest(unittest.TestCase):
                 engine.auto_split(r)
         self.service.store_all(self.excel_path, "fp-rebuild", engine)
 
-    def _l2_rows(self, rid):
+    def _leaf_rows(self, rid):
+        # 两层: 项目落在拆分科目行(level 3 叶子)。
         rows = self.db.fetchall(
             "SELECT project_name, split_amount FROM split_rows "
-            "WHERE record_id=? AND level=2 ORDER BY sort_order",
+            "WHERE record_id=? AND level=3 ORDER BY sort_order",
             (rid,),
         )
         return [(r["project_name"], r["split_amount"]) for r in rows]
@@ -347,23 +348,23 @@ class SplitCacheServiceTest(unittest.TestCase):
         engine.auto_split(rec)
         self.service.store_all(self.excel_path, "fp1", engine)
         # 真实应用行为：只编辑 P2 金额（合法 50，合计 250<300），引擎只标记这一行。
-        # 方案甲: 金额落在叶子(拆分科目行 L3); 改 P2 分支的科目行, 其父项目行L2 重算为 50。
-        engine.on_cell_changed(f"{rid}-L3-1-0", "split_amount", "100", "50")
+        # 两层: 金额落在叶子(拆分科目行 L3); 改 P2 叶子, 流程行重算总额。
+        engine.on_cell_changed(f"{rid}-L3-1", "split_amount", "100", "50")
         self.service.update_for_records(self.excel_path, engine, [rid])
         self._simulate_reimport_rebuild([rec])
         # 兄弟 P1/P3 必须保留，且 P2 的编辑值保留（不塌成只剩 P2）。
-        self.assertEqual(self._l2_rows(rid), [("P1", 100.0), ("P2", 50.0), ("P3", 100.0)])
+        self.assertEqual(self._leaf_rows(rid), [("P1", 100.0), ("P2", 50.0), ("P3", 100.0)])
 
     def test_user_delete_sticks_across_reimport(self):
         rec, rid = self._user_edit_flow_record()
         engine = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
         engine.auto_split(rec)
         self.service.store_all(self.excel_path, "fp1", engine)
-        engine.delete_row(f"{rid}-L2-2")  # 删除 P3
+        engine.delete_row(f"{rid}-L3-2")  # 删除 P3 叶子
         self.service.update_for_records(self.excel_path, engine, [rid])
         self._simulate_reimport_rebuild([rec])
         # P3 不复活。
-        self.assertEqual([n for n, _ in self._l2_rows(rid)], ["P1", "P2"])
+        self.assertEqual([n for n, _ in self._leaf_rows(rid)], ["P1", "P2"])
 
     def test_v10_old_flat_user_rows_degrade_to_valid_leaves(self):
         # C9: v10 重算只清自动行(安全阀保留用户行); 旧扁平形态用户行(流程行+项目叶子带成本码,

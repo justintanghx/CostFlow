@@ -42,13 +42,14 @@ class RecognitionStampTest(unittest.TestCase):
         self.assertEqual(rows[0].recognized_project_id, "S1")
         self.assertEqual(rows[0].recognized_project_state, "confirmed")
 
-    def test_level2_rows_recognized_with_ambiguous_flagged(self):
+    def test_split_subject_rows_recognized_with_ambiguous_flagged(self):
+        # 两层: 拆分科目行(L3叶子)各带自身项目识别。
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rows = eng.auto_split(_rec(2, "924 Magnolia Dr | 9", amount="200"))
-        l2 = {r.project_name: r for r in rows if r.level == 2}
-        self.assertEqual(l2["924 Magnolia Dr"].recognized_project_id, "S1")
-        self.assertEqual(l2["9"].recognized_project_state, "ambiguous")
-        self.assertEqual(l2["9"].recognized_project_id, "")  # no single match
+        leaves = {r.project_name: r for r in rows if r.level == 3}
+        self.assertEqual(leaves["924 Magnolia Dr"].recognized_project_id, "S1")
+        self.assertEqual(leaves["9"].recognized_project_state, "ambiguous")
+        self.assertEqual(leaves["9"].recognized_project_id, "")  # no single match
 
     def test_level1_aggregate_not_recognized(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
@@ -78,7 +79,7 @@ class RecognitionColumnsTest(unittest.TestCase):
             view_mode=ViewMode.FLOW,
             project_resolver=ProjectResolver(renamed),  # CURRENT master
         )
-        by_proj = {r.cells.get("project_name"): r for r in rows if r.level == 2}
+        by_proj = {r.cells.get("project_name"): r for r in rows if r.level == 3}
         # rename followed via stored id S1
         self.assertEqual(
             by_proj["924 Magnolia Dr"].cells["recognized_project_name"],
@@ -113,7 +114,7 @@ class L1RecognizedCellTest(unittest.TestCase):
         rec = _rec(21, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
         rows = eng.auto_split(rec)
         for r in rows:
-            if r.level == 2:
+            if r.level == 3:
                 eng.set_recognized_project(r.row_id, r.project_name)  # 人工确认 → state=user
         out = build_rows(
             [rec],
@@ -169,25 +170,22 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         self.assertEqual(l0.recognized_project_id, "S2")
         self.assertEqual(l0.recognized_project_state, "user")
 
-    def test_l0_multi_pick_splits_into_nested_with_red(self):
+    def test_l0_multi_pick_splits_into_flat_with_red(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rec = _rec(31, "924 Magnolia Dr", amount="200", sw_cost_code="01-00")
         eng.auto_split(rec)
         eng.apply_recognized_projects("31-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
         rows = eng.rows_by_record[31]
         l1 = next(r for r in rows if r.level == 1)
-        l2 = [r for r in rows if r.level == 2]
-        leaves = _leaves(rows)  # 拆分科目行(L3) = 取数叶子
-        self.assertEqual(len(l2), 2)
+        leaves = _leaves(rows)  # 两层: 流程行 + 平铺拆分科目行(L3)
         self.assertEqual(len(leaves), 2)
-        self.assertEqual([r.split_amount for r in l2], [100.0, 100.0])  # 项目行=Σ科目行
         self.assertEqual(l1.split_amount, 200.0)
-        self.assertTrue(all(r.split_amount == 100.0 for r in leaves))
+        self.assertTrue(all(r.split_amount == 100.0 for r in leaves))  # 200 平均分
         self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
         self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in leaves))
-        self.assertTrue(all(r.cost_code == "01-00" for r in leaves))  # 共享码下放到科目行
-        self.assertEqual({r.recognized_project_id for r in l2}, {"S1", "S2"})
-        self.assertTrue(all(r.recognized_project_state == "user" for r in l2))
+        self.assertTrue(all(r.cost_code == "01-00" for r in leaves))  # 共享码在科目行
+        self.assertEqual({r.recognized_project_id for r in leaves}, {"S1", "S2"})
+        self.assertTrue(all(r.recognized_project_state == "user" for r in leaves))
 
     def test_l0_multi_pick_accepts_dropdown_id_name_format(self):
         # 下拉选项是 "ID␠␠Name"，也要能解析到对应 id，且 project_name 显示干净名。
@@ -197,9 +195,9 @@ class ApplyRecognizedProjectsL0Test(unittest.TestCase):
         eng.apply_recognized_projects(
             "32-L1", ["S1  924 Magnolia Dr", "S2  9 Oak Avenue"], record=rec
         )
-        l2 = [r for r in eng.rows_by_record[32] if r.level == 2]
-        self.assertEqual({r.recognized_project_id for r in l2}, {"S1", "S2"})
-        self.assertEqual({r.project_name for r in l2}, {"924 Magnolia Dr", "9 Oak Avenue"})
+        leaves = [r for r in eng.rows_by_record[32] if r.level == 3]
+        self.assertEqual({r.recognized_project_id for r in leaves}, {"S1", "S2"})
+        self.assertEqual({r.project_name for r in leaves}, {"924 Magnolia Dr", "9 Oak Avenue"})
 
 
 class ApplyRecognizedProjectsL1Test(unittest.TestCase):
@@ -234,9 +232,8 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
         )
         eng.apply_recognized_projects("41-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
         rows = eng.rows_by_record[41]
-        l2 = [r for r in rows if r.level == 2]
         leaves = _leaves(rows)
-        self.assertEqual(len(l2), 2)
+        self.assertEqual(len(leaves), 2)
         self.assertEqual(sorted(r.split_amount for r in leaves), [300.0, 300.0])  # 600 重新平均
         self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
         self.assertTrue(all("amount_assumed_average" in r.warning_flags for r in leaves))
@@ -249,15 +246,14 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
             "42-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
         )
         rows = eng.rows_by_record[42]
-        l2 = {r.recognized_project_id: r for r in rows if r.level == 2}
-        self.assertEqual(l2["S1"].split_amount, 100.0)  # 保留
-        self.assertEqual(l2["S2"].split_amount, 200.0)  # 保留
-        self.assertEqual(l2["S3"].split_amount, 0.0)  # 新增=0
+        by_pid = {r.recognized_project_id: r for r in _leaves(rows)}
+        self.assertEqual(by_pid["S1"].split_amount, 100.0)  # 保留
+        self.assertEqual(by_pid["S2"].split_amount, 200.0)  # 保留
+        self.assertEqual(by_pid["S3"].split_amount, 0.0)  # 新增=0
         l1 = next(r for r in rows if r.level == 1)
         self.assertEqual(l1.split_amount, 300.0)  # 100+200+0
-        # 新增项目的科目行标红待填。
-        s3_leaf = next(r for r in _leaves(rows) if r.parent_row_id == l2["S3"].row_id)
-        self.assertIn("amount_needs_user", s3_leaf.warning_flags)
+        # 新增项目的拆分科目行标红待填。
+        self.assertIn("amount_needs_user", by_pid["S3"].warning_flags)
 
     def test_l1_add_project_was_average_reequal_splits_all(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
@@ -268,9 +264,8 @@ class ApplyRecognizedProjectsL1Test(unittest.TestCase):
             "43-L1", ["924 Magnolia Dr", "9 Oak Avenue", "9 Oak Street"], record=rec
         )
         rows = eng.rows_by_record[43]
-        l2 = [r for r in rows if r.level == 2]
         leaves = _leaves(rows)
-        self.assertEqual(len(l2), 3)
+        self.assertEqual(len(leaves), 3)
         self.assertEqual(sorted(r.split_amount for r in leaves), [66.66, 66.67, 66.67])  # 200/3
         self.assertTrue(all(r.split_basis == "平均拆分" for r in leaves))
 
@@ -283,7 +278,7 @@ class ResetRecordTest(unittest.TestCase):
         rec = _rec(50, "924 Magnolia Dr", amount="200")
         eng.auto_split(rec)
         eng.apply_recognized_projects("50-L1", ["924 Magnolia Dr", "9 Oak Avenue"], record=rec)
-        self.assertEqual(len([r for r in eng.rows_by_record[50] if r.level == 2]), 2)
+        self.assertEqual(len([r for r in eng.rows_by_record[50] if r.level == 3]), 2)
         eng.reset_record_to_auto(rec)
         rows = eng.rows_by_record[50]
         self.assertEqual(len(rows), 1)
@@ -350,8 +345,8 @@ class RecognitionFreezeTest(unittest.TestCase):
     def test_edit_project_name_re_recognizes_only_that_row(self):
         eng = SplitEngine(_index(), CostCodeIndex([]))
         rows = eng.auto_split(_rec(5, "924 Magnolia Dr | 9", amount="200"))
-        l2 = {r.project_name: r for r in rows if r.level == 2}
-        target, sibling = l2["9"], l2["924 Magnolia Dr"]
+        leaves = {r.project_name: r for r in rows if r.level == 3}
+        target, sibling = leaves["9"], leaves["924 Magnolia Dr"]
         self.assertEqual(target.recognized_project_state, "ambiguous")
         # user fixes the ambiguous row's project name → only that row re-recognises
         eng.on_cell_changed(target.row_id, "project_name", "9", "924 Magnolia Dr")

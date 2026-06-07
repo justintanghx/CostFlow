@@ -1,8 +1,8 @@
-"""方案甲 C7: 成本科目维度编辑 apply_cost_codes。
+"""两层 C7: 成本科目维度编辑 apply_cost_codes。
 
-- 无需拆分行(L0): 单选改码原地; 多选 → 展开 流程行→1拆分项目行→N拆分科目行(平均分+标红)。
-- 拆分项目行(L2): 单/多选 → 设本项目的拆分科目行集(本项目金额平均分+标红), 其它项目不变。
-- 拆分科目行(L3): 单选改码 + 向父项目行聚合。
+- 无需拆分行(L0): 单选改码原地; 多选 → 展开 流程行 + N 拆分科目行(同项目, 平均分+标红)。
+- 拆分科目行(L3叶子): 单选改本行码; 多选 → 本叶子所属项目按新科目集平均分成多条科目行
+  (标红), 其它项目不变。
 """
 
 from costflow.cost_code import CostCodeIndex
@@ -31,16 +31,15 @@ def _leaves(rows):
     return [r for r in rows if r.row_id not in parents]
 
 
-def test_l0_multi_code_expands_to_nested():
+def test_l0_multi_code_expands_to_flat():
     eng = SplitEngine(_index(), CostCodeIndex([]))
     rec = _rec(70, "924 Magnolia Dr", amount="200")
     eng.auto_split(rec)  # 1项目1(0)码 → 无需拆分行
     eng.apply_cost_codes("70-L1", ["A-01", "A-02"], record=rec)
     rows = eng.rows_by_record[70]
-    assert [r.level for r in rows] == [1, 2, 3, 3]  # 流程行→1拆分项目行→2拆分科目行
-    l2 = next(r for r in rows if r.level == 2)
-    assert l2.recognized_project_id == "S1"  # 项目识别保留在拆分项目行
+    assert [r.level for r in rows] == [1, 3, 3]  # 流程行 + 2 拆分科目行(同项目)
     leaves = _leaves(rows)
+    assert all(r.recognized_project_id == "S1" for r in leaves)  # 项目识别在叶子自身
     assert {r.cost_code for r in leaves} == {"A-01", "A-02"}
     assert [r.split_amount for r in leaves] == [100.0, 100.0]  # 200 平均
     assert all(r.split_basis == "平均拆分" for r in leaves)
@@ -58,23 +57,21 @@ def test_l0_single_code_stays_l0():
     assert rows[0].cost_code == "B-02"
 
 
-def test_l2_multi_code_splits_that_project_only():
+def test_l3_multi_code_splits_that_project_only():
     eng = SplitEngine(_index(), CostCodeIndex([]))
     rec = _rec(71, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
-    eng.auto_split(rec)  # L1→L2(S1,100)→L3, L2(S2,100)→L3
-    l2_s1 = next(
-        r for r in eng.rows_by_record[71] if r.level == 2 and r.recognized_project_id == "S1"
+    eng.auto_split(rec)  # 流程行 + 2 拆分科目行(S1=100, S2=100)
+    s1_leaf = next(
+        r for r in eng.rows_by_record[71] if r.level == 3 and r.recognized_project_id == "S1"
     )
-    eng.apply_cost_codes(l2_s1.row_id, ["A-01", "A-02"], record=rec)
+    eng.apply_cost_codes(s1_leaf.row_id, ["A-01", "A-02"], record=rec)
     rows = eng.rows_by_record[71]
-    s1 = next(r for r in rows if r.level == 2 and r.recognized_project_id == "S1")
-    s2 = next(r for r in rows if r.level == 2 and r.recognized_project_id == "S2")
-    s1_leaves = [r for r in rows if r.parent_row_id == s1.row_id]
-    s2_leaves = [r for r in rows if r.parent_row_id == s2.row_id]
-    # S1 项目下 2 条科目行(100 平均成 50/50), 标红; S2 分支不变(1 条 100)。
+    leaves = _leaves(rows)
+    s1_leaves = [r for r in leaves if r.recognized_project_id == "S1"]
+    s2_leaves = [r for r in leaves if r.recognized_project_id == "S2"]
+    # S1 项目变 2 条科目行(100 平均成 50/50, 标红); S2 不变(1 条 100)。
     assert {r.cost_code for r in s1_leaves} == {"A-01", "A-02"}
     assert sorted(r.split_amount for r in s1_leaves) == [50.0, 50.0]
-    assert s1.split_amount == 100.0  # 项目行=Σ科目行(不变)
     assert all("amount_assumed_average" in r.warning_flags for r in s1_leaves)
     assert len(s2_leaves) == 1 and s2_leaves[0].split_amount == 100.0
     # 流程行总额不变。

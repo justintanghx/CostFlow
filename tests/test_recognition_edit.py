@@ -78,16 +78,16 @@ def test_l0_multi_select_restructures_via_write_path(loaded_window):
     rid = l0.record_id
     window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
     rows = engine.rows_by_record[rid]
-    l2 = [r for r in rows if r.level == 2]
-    assert len(l2) == 2
+    leaves = [r for r in rows if r.level == 3]
+    assert len(leaves) == 2
     assert any(r.level == 1 for r in rows)
-    assert [r.split_amount for r in l2] == [500.0, 500.0]  # 1000 平均分
-    assert all(r.split_basis == "平均拆分" for r in l2)
-    assert all(r.is_user_modified for r in l2)
+    assert [r.split_amount for r in leaves] == [500.0, 500.0]  # 1000 平均分
+    assert all(r.split_basis == "平均拆分" for r in leaves)
+    assert all(r.is_user_modified for r in leaves)
 
 
-def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
-    # C5: 识别项目名称编辑器按行层级 — 无需拆分/一级=多选下拉，二级=单选下拉。
+def test_recognized_editor_multi_for_l0_l1_single_for_l3(qapp):
+    # 两层: 识别项目名称编辑器按行层级 — 无需拆分/流程行=多选下拉，拆分科目行(叶子)=单选下拉。
     from PyQt6.QtWidgets import QStyleOptionViewItem
 
     from costflow.views.grid import (
@@ -103,7 +103,7 @@ def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
     model.set_state(
         rows=[
             GridRow(row_id="r-L1", record_id=1, level=1),
-            GridRow(row_id="r-L2-0", record_id=1, level=2),
+            GridRow(row_id="r-L3-0", record_id=1, level=3),
         ],
         mode=ViewMode.FLOW,
     )
@@ -111,17 +111,16 @@ def test_recognized_editor_multi_for_l0_l1_single_for_l2(qapp):
     col_idx = next(i for i, c in enumerate(model._cols) if c.key == "recognized_project_name")
     opt = QStyleOptionViewItem()
     ed_l1 = delegate.createEditor(None, opt, model.index(0, col_idx))
-    ed_l2 = delegate.createEditor(None, opt, model.index(1, col_idx))
+    ed_l3 = delegate.createEditor(None, opt, model.index(1, col_idx))
     assert isinstance(ed_l1, MultiFilterDropdownEditor)
-    assert isinstance(ed_l2, FilterDropdownEditor)
+    assert isinstance(ed_l3, FilterDropdownEditor)
 
 
-def test_cost_code_editor_multi_for_l0_l2_single_for_l3(qapp):
-    # C8: 流程Cost Code 编辑器按行层级 — 无需拆分/拆分项目行=多选，拆分科目行=单选。
+def test_cost_code_editor_multi_for_l0_and_l3_leaf(qapp):
+    # 两层: 流程Cost Code 编辑器 — 无需拆分行/拆分科目行(叶子)=多选(单选改码/多选拆项目)。
     from PyQt6.QtWidgets import QStyleOptionViewItem
 
     from costflow.views.grid import (
-        FilterDropdownEditor,
         GridDelegate,
         GridModel,
         GridRow,
@@ -132,18 +131,18 @@ def test_cost_code_editor_multi_for_l0_l2_single_for_l3(qapp):
     model = GridModel()
     model.set_state(
         rows=[
-            GridRow(row_id="r-L2-0", record_id=1, level=2),
-            GridRow(row_id="r-L3-0-0", record_id=1, level=3),
+            GridRow(row_id="r-L1", record_id=1, level=0),
+            GridRow(row_id="r-L3-0", record_id=1, level=3),
         ],
         mode=ViewMode.FLOW,
     )
     delegate = GridDelegate(lambda key, row: ["A", "B"])
     col_idx = next(i for i, c in enumerate(model._cols) if c.key == "sw_cost_code")
     opt = QStyleOptionViewItem()
-    ed_l2 = delegate.createEditor(None, opt, model.index(0, col_idx))  # 拆分项目行→多选
-    ed_l3 = delegate.createEditor(None, opt, model.index(1, col_idx))  # 拆分科目行→单选
-    assert isinstance(ed_l2, MultiFilterDropdownEditor)
-    assert isinstance(ed_l3, FilterDropdownEditor)
+    ed_l0 = delegate.createEditor(None, opt, model.index(0, col_idx))  # 无需拆分行→多选
+    ed_l3 = delegate.createEditor(None, opt, model.index(1, col_idx))  # 拆分科目行→多选
+    assert isinstance(ed_l0, MultiFilterDropdownEditor)
+    assert isinstance(ed_l3, MultiFilterDropdownEditor)
 
 
 def test_cost_code_structural_edit_is_undoable(loaded_window):
@@ -169,7 +168,7 @@ def test_restructure_is_undoable(loaded_window):
     rid = l0.record_id
     assert l0.level == 0
     window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
-    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 3]) == 2
     # 撤销 → 恢复成原来的单条无需拆分行
     window._v2_undo_stack.undo()
     rows = engine.rows_by_record[rid]
@@ -177,7 +176,7 @@ def test_restructure_is_undoable(loaded_window):
     assert rows[0].level == 0
     # 重做 → 再次拆成两条
     window._v2_undo_stack.redo()
-    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 3]) == 2
 
 
 def test_reset_record_split_is_undoable(loaded_window):
@@ -189,7 +188,7 @@ def test_reset_record_split_is_undoable(loaded_window):
     engine, l0 = _req001_l0(window)
     rid = l0.record_id
     window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "项目甲 | 项目乙")
-    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 3]) == 2
     # 返回初始 → 回到单条无需拆分行(REQ-001 源为单项目)
     window._v2_undo_stack.push(ResetSplitCommand(window, rid))
     rows = engine.rows_by_record[rid]
@@ -197,7 +196,7 @@ def test_reset_record_split_is_undoable(loaded_window):
     assert rows[0].level == 0
     # 撤销「返回初始」→ 恢复手动重构的两条
     window._v2_undo_stack.undo()
-    assert len([r for r in engine.rows_by_record[rid] if r.level == 2]) == 2
+    assert len([r for r in engine.rows_by_record[rid] if r.level == 3]) == 2
 
 
 def test_user_edited_amount_gets_edited_color(loaded_window):

@@ -292,10 +292,11 @@ class EditingMixin:
             if (eng is not None and row_id in getattr(eng, "all_rows", {}))
             else None
         )
-        # 方案甲: 结构性编辑(识别项目名称 L0/L1/L2; 流程Cost Code L0/L2)走可撤销命令(深快照/恢复)。
+        # 两层: 结构性编辑(识别项目名称 L0/L1/L3; 流程Cost Code L0/L3)走可撤销命令(深快照/恢复)。
+        # (含 level 2 兼容遗留三层用户行。)
         structural = lvl is not None and (
-            (col_key == "recognized_project_name" and lvl in (0, 1, 2))
-            or (col_key == "sw_cost_code" and lvl in (0, 2))
+            (col_key == "recognized_project_name" and lvl in (0, 1, 2, 3))
+            or (col_key == "sw_cost_code" and lvl in (0, 2, 3))
         )
         if structural:
             if self._v2_undo_stack is None:
