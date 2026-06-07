@@ -76,7 +76,9 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v12: 两层拆分模型——彻底去掉"拆分项目行(L2)", 拆分=流程行 + 平铺拆分科目行(L3叶子,
 # 自带项目+识别)。auto_split/编辑/聚合全部扁平化。+1 触发现有库全量重拆为两层结构
 # (安全阀保留用户行; 旧三层/扁平用户行作有效叶子兼容, 不做破坏性迁移)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v12"
+# v13(owner 2026-06-08): 拆分行项目名一律取自 sw_project_addr 干净 token(去后缀 "9 hrs"),
+# project_name_from_detail 修正。**必须 +1** 否则旧库 hydrate 缓存仍是旧脏名/旧识别, 视图看不到修复。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v13"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
