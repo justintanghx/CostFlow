@@ -208,12 +208,7 @@ def build_cost_summary_rows(
         values = dict(presented.values)
         project_id = str(values.get("summary_project_id") or "")
         project_name = str(values.get("summary_project_name") or "")
-        source_tokens = [
-            token.strip()
-            for token in str(values.get("summary_source_project_tokens") or "").split("|")
-            if token.strip()
-        ]
-        filter_names = list(dict.fromkeys([*source_tokens, project_name] if project_name else source_tokens))
+        filter_names = [project_name] if project_name else []
         row_key = str(presented.row_key or project_id or project_name)
         row = GridRow(
             row_id=f"summary-{row_key}",
@@ -267,7 +262,6 @@ def build_cost_summary_rows(
                 "project_name": project_name,
                 "row_key": row_key,
                 "filter_names": filter_names,
-                "raw_tokens": source_tokens,
                 "view_key": "cost_summary",
                 "section": presented.section,
                 "lineage": presented.lineage,
@@ -275,13 +269,6 @@ def build_cost_summary_rows(
                 "custom_columns": custom_columns,
             }
         )
-        mapping_status = row.cells.get("summary_mapping_status", "")
-        if mapping_status:
-            row.tooltips["summary_mapping_status"] = " | ".join(
-                str(part).strip()
-                for part in mapping_status.split("|")
-                if str(part).strip()
-            )
         row.cell_bold.update({"summary_project_id", "summary_project_name"})
         if presented.section == "unconfirmed":
             row.cell_fg["summary_project_name"] = ui_colors.UNCONFIRMED_FG
@@ -1312,91 +1299,50 @@ def _build_cost_summary_view(
                 "seen_contracts": set(),
             })
     for rec, sr in _leaf_items(flat):
-        # 方案甲: 叶子可能是拆分科目行(L3,无项目识别)→爬到父拆分项目行(L2)取项目识别+名。
+        # 两层(owner 2026-06-07): 取数叶子(拆分科目行L3 / 无需拆分行L0)自带项目识别(遗留三层
+        # 则爬到父拆分项目行)。按「识别项目名称」**字面值**归桶 —— 有 id 用主数据现名(改名跟随);
+        # 否则用字面识别名各自成一桶(无合成桶/无映射, 非标准名如 8172 各成一行, 与项目筛选同源)。
         prow = cost_rollup.project_recognition_row(sr, split_engine)
-        raw_project = (prow.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "").strip()
-        source_tokens = split_multi_token(raw_project) or ([raw_project] if raw_project else ["(未填写项目)"])
-        token_share = 1.0 / max(1, len(source_tokens))
-        for source_token in source_tokens:
-            token_key = source_token.strip().casefold()
-            override_target = token_overrides.get(token_key) if token_overrides else None
-            if override_target == "":
-                # 用户显式排除此 token, 不归入任何 bucket
-                continue
-            resolution = project_resolver.resolve_token(source_token) if project_resolver is not None else None
-            rec_state = (prow.recognized_project_state or "").strip()
-            if override_target:
-                # 用户强制重路由到指定 bucket; 使用其 project_id 作为 key
-                project_id = override_target
-                # 名称仍用 resolver 推断, 找不到就用 override key 兜底
-                if resolution is not None and getattr(resolution, "project_name", ""):
-                    project_name = resolution.project_name
-                else:
-                    project_name = override_target if not override_target.startswith("raw:") else override_target[4:]
-                match_state = "user_override"
-                match_method = "用户手动映射"
-            elif rec_state and len(source_tokens) == 1 and name_by_id:
-                # Step B: 行已带"冻结识别"且主数据已加载 → 按 recognized_project_id
-                # 聚合(与识别项目名称列同源)；标签用该 id 的当前主数据名(改名跟随)；
-                # 未识别/空 → 单一桶。(无主数据时退回按原始地址分桶。)
-                rid = (prow.recognized_project_id or "").strip()
-                if rid:
-                    project_id = rid
-                    project_name = name_by_id.get(rid) or (prow.recognized_project_name or source_token)
-                    match_state = rec_state
-                    match_method = "识别"
-                else:
-                    project_id = "raw:未识别/空"
-                    project_name = "未识别/空"
-                    match_state = rec_state
-                    match_method = ""
-            elif resolution is not None and getattr(resolution, "project_id", ""):
-                project_id = resolution.project_id
-                project_name = resolution.project_name
-                match_state = resolution.state
-                match_method = resolution.method
-            else:
-                raw_core = normalize_address_core(source_token)
-                raw_key = raw_core or source_token or "(未填写项目)"
-                project_id = f"raw:{raw_key}"
-                project_name = raw_key if raw_core else (source_token or "(未填写项目)")
-                match_state = getattr(resolution, "state", "unmatched") if resolution is not None else "unmatched"
-                match_method = getattr(resolution, "method", "") if resolution is not None else ""
-            bucket = buckets.setdefault(project_id, {
-                "project_id": project_id if not project_id.startswith("raw:") else "",
-                "project_key": project_id,
-                "project_name": project_name,
-                "raw_tokens": set(),
-                "mapped_tokens": set(),
-                "record_ids": set(),
-                "states": set(),
-                "methods": set(),
-                "incurred": 0.0,
-                "paid": 0.0,
-                "contract_total": 0.0,
-                "seen_contracts": set(),
-            })
-            bucket.setdefault("mapped_tokens", set()).add(source_token)
-            bucket.setdefault("record_ids", set()).add(rec.record_id)
-            bucket["raw_tokens"].add(source_token)
-            bucket["states"].add(match_state)
-            if match_method:
-                bucket["methods"].add(match_method)
-            contract = contracts_by_row.get(sr.row_id)
-            if contract:
-                cid = str(contract.get("contract_id") or "")
-                contract_seen_key = f"{cid}:{project_id}"
-                if cid and contract_seen_key not in bucket["seen_contracts"]:
-                    bucket["seen_contracts"].add(contract_seen_key)
-                    amount = _to_float(contract.get("amount")) * token_share
-                    paid = _to_float(contract.get("paid")) * token_share
-                    bucket["contract_total"] += amount
-                    bucket["incurred"] += amount
-                    bucket["paid"] += paid
-            else:
-                amount = _to_float(sr.split_amount) * token_share
+        rid = (prow.recognized_project_id or "").strip()
+        if rid:
+            project_id = rid
+            project_name = name_by_id.get(rid) or (prow.recognized_project_name or prow.project_name or "")
+            bucket_key = rid
+            match_state = (prow.recognized_project_state or "").strip() or "confirmed"
+        else:
+            disp = (prow.recognized_project_name or prow.project_name or "").strip() or "(未填写项目)"
+            project_id = ""
+            project_name = disp
+            bucket_key = f"raw:{disp.casefold()}"
+            match_state = (prow.recognized_project_state or "").strip() or "unmatched"
+        bucket = buckets.setdefault(bucket_key, {
+            "project_id": project_id,
+            "project_key": bucket_key,
+            "project_name": project_name,
+            "record_ids": set(),
+            "states": set(),
+            "incurred": 0.0,
+            "paid": 0.0,
+            "contract_total": 0.0,
+            "seen_contracts": set(),
+        })
+        bucket.setdefault("record_ids", set()).add(rec.record_id)
+        bucket["states"].add(match_state)
+        contract = contracts_by_row.get(sr.row_id)
+        if contract:
+            cid = str(contract.get("contract_id") or "")
+            contract_seen_key = f"{cid}:{bucket_key}"
+            if cid and contract_seen_key not in bucket["seen_contracts"]:
+                bucket["seen_contracts"].add(contract_seen_key)
+                amount = _to_float(contract.get("amount"))
+                paid = _to_float(contract.get("paid"))
+                bucket["contract_total"] += amount
                 bucket["incurred"] += amount
-                bucket["paid"] += amount
+                bucket["paid"] += paid
+        else:
+            amount = _to_float(sr.split_amount)
+            bucket["incurred"] += amount
+            bucket["paid"] += amount
 
     def _summary_sort_key(item) -> tuple:
         key, bucket = item
@@ -1463,9 +1409,6 @@ def _build_cost_summary_view(
         row.cells["summary_paid_amount"] = _fmt_amount(paid)
         row.cells["summary_paid_dynamic_ratio"] = f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
         row.cells["summary_remaining_payment"] = _fmt_amount(remain)
-        mapped_tokens = sorted(bucket.get("mapped_tokens") or bucket["raw_tokens"], key=str.casefold)
-        row.cells["summary_source_project_tokens"] = " | ".join(mapped_tokens)
-        row.cells["summary_mapping_status"] = status
         # Backward-compatible aliases kept for filters/drilldowns that may still
         # read older keys while the UI displays the redesign field names.
         row.cells["summary_budget"] = row.cells["summary_budget_amount"]
@@ -1475,22 +1418,14 @@ def _build_cost_summary_view(
         row.cells["summary_remain"] = row.cells["summary_remaining_payment"]
         row.cells["summary_payment_ratio"] = row.cells["summary_paid_dynamic_ratio"]
         row.cells["summary_over_budget"] = row.cells["summary_budget_overrun"]
-        row.cells["summary_mapped_projects"] = row.cells["summary_source_project_tokens"]
         row.raw_cells.update({
             "project_id": project_id,
             "project_key": bucket["project_key"],
             "project_name": project_name,
             "match_state": status,
-            "raw_tokens": sorted(bucket["raw_tokens"]),
-            "filter_names": mapped_tokens,
+            "filter_names": [project_name],
             "record_ids": sorted(bucket.get("record_ids") or []),
         })
-        if status != "已确认":
-            row.tooltips["summary_mapping_status"] = (
-                f"原始项目名：{' | '.join(sorted(bucket['raw_tokens']))}\n"
-                f"匹配方式：{' / '.join(sorted(bucket['methods'])) or '未匹配'}"
-            )
-            row.cell_bold.add("summary_mapping_status")
         if over_budget > 0:
             row.cell_backgrounds["summary_budget_overrun"] = ui_colors.UNCONFIRMED_BG
             row.cell_fg["summary_budget_overrun"] = ui_colors.DANGER_FG

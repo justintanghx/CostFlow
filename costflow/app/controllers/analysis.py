@@ -939,8 +939,6 @@ class AnalysisMixin:
         for row in rows:
             values = [
                 row.cells.get("summary_project_name", ""),
-                row.cells.get("summary_source_project_tokens", ""),
-                row.cells.get("summary_mapped_projects", ""),
             ]
             values.extend(row.raw_cells.get("filter_names") or [])
             row_keys = set()

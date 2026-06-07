@@ -218,8 +218,9 @@ class ProjectViewsTest(unittest.TestCase):
             [row.values["summary_project_id"] for row in view.confirmed_rows],
             ["P1", "P2", "P3"],
         )
-        tokens = {row.values["summary_source_project_tokens"] for row in view.unconfirmed_rows}
-        self.assertEqual(tokens, {"", "Ambig", "Ghost", "No Such"})
+        # 两层: 未确认行按其「识别项目名称」字面值标注(各成一行)。
+        names = {row.values["summary_project_name"] for row in view.unconfirmed_rows}
+        self.assertEqual(names, {"(未填写项目)", "Ambig", "Ghost", "No Such"})
 
     def test_cost_summary_uses_leaf_split_amounts_and_formulas(self):
         self.seed_cost_summary_data()

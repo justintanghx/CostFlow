@@ -105,13 +105,11 @@ def test_cost_summary_uses_redesign_fixed_columns(loaded_window, sample_projects
         "summary_paid_amount",
         "summary_paid_dynamic_ratio",
         "summary_remaining_payment",
-        "summary_source_project_tokens",
     ):
         assert key in column_keys
 
     rows = _grid_rows(window)
     assert rows, "cost summary should render project summary rows"
-    assert any(row.cells.get("summary_source_project_tokens") for row in rows)
 
 
 def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_window):
@@ -169,7 +167,6 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
     row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "UI-P1")
     assert row.cells["summary_cost_owner"] == "Owner A"
-    assert row.cells["summary_mapping_status"] == "confirmed"
     assert "summary_pending_cost" in row.editable_override
 
     window._v2_on_cell_edited(row.row_id, "summary_pending_cost", "", "1234")

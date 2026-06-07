@@ -295,12 +295,12 @@ _Shared field catalog for the CostFlow UI/data redesign.._
 | --- | --- | --- | --- |
 | class | `FieldPrefix` | 16 |  |
 | class | `FieldDefinition` | 22 |  |
-| function | `get_field` | 438 |  |
-| function | `maybe_field` | 442 |  |
-| function | `fields_by_prefix` | 446 |  |
-| function | `physical_columns_for` | 450 |  |
-| function | `standard_field_key_for_grid_key` | 454 |  |
-| function | `validate_field_catalog` | 458 |  |
+| function | `get_field` | 437 |  |
+| function | `maybe_field` | 441 |  |
+| function | `fields_by_prefix` | 445 |  |
+| function | `physical_columns_for` | 449 |  |
+| function | `standard_field_key_for_grid_key` | 453 |  |
+| function | `validate_field_catalog` | 457 |  |
 
 ### `costflow/filter_terms.py`
 
@@ -636,88 +636,88 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._v2_build_contracts_by_row `(private)`` | 1369 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
 | method | `MainWindow._v2_on_row_clicked `(private)`` | 1450 |  |
 | method | `MainWindow._v2_on_row_double_clicked `(private)`` | 1453 | Placeholder double-click handler (Batch B will wire this up |
-| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1476 |  |
-| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1485 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
-| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1533 | 读取 token → 目标 bucket project_key 的映射 override。 |
-| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1555 |  |
-| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1569 | Persist mapping-editor changes through the redesign service layer. |
-| method | `MainWindow._v2_project_mapping_service `(private)`` | 1611 | Build the project mapping service with live auto-recognition support. |
-| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1636 |  |
-| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1655 |  |
-| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1678 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
-| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1929 |  |
-| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1950 |  |
-| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 1965 |  |
-| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 1975 |  |
-| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2031 |  |
-| method | `MainWindow._v2_show_right_click_details `(private)`` | 2054 |  |
-| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2092 |  |
-| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2147 |  |
-| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2175 |  |
-| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2190 |  |
-| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2227 |  |
-| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2276 |  |
-| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2304 |  |
-| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2321 |  |
-| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2369 |  |
-| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2411 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
-| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2460 |  |
-| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2513 |  |
-| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2534 | Popup the English + Chinese explanation for the cell's cost code. |
-| method | `MainWindow._v2_is_admin_user `(private)`` | 2563 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
-| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2584 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
-| method | `MainWindow.refresh_door_filter_options` | 2721 |  |
-| method | `MainWindow.selected_sources` | 2724 |  |
-| method | `MainWindow.selected_statuses` | 2727 |  |
-| method | `MainWindow.selected_combo_fields` | 2730 |  |
-| method | `MainWindow.clear_combo_filter` | 2734 |  |
-| method | `MainWindow.on_project_filter_changed` | 2744 |  |
-| method | `MainWindow.reset_dependent_filters` | 2750 |  |
-| method | `MainWindow.apply_filters_from_user` | 2762 |  |
-| method | `MainWindow._on_source_filter_pending `(private)`` | 2772 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
-| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2780 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
-| method | `MainWindow.records_with_cost_subtotals` | 2787 |  |
-| method | `MainWindow.cost_subtotal_record` | 2810 |  |
-| method | `MainWindow.sort_value_for_record` | 2840 |  |
-| method | `MainWindow.apply_sort_columns` | 2850 |  |
-| method | `MainWindow.current_filter_context` | 2858 |  |
-| method | `MainWindow.accepts_primary_filters` | 2864 |  |
-| method | `MainWindow.record_matches_combo_condition` | 2885 |  |
-| method | `MainWindow.record_matches_date_condition` | 2905 |  |
-| method | `MainWindow.accepts_column_filters` | 2924 |  |
-| method | `MainWindow.header_filter_source_records` | 2953 |  |
-| method | `MainWindow.update_selected_doors_label` | 2963 |  |
-| method | `MainWindow.refresh_header_filter_styles` | 2966 |  |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 2971 |  |
-| method | `MainWindow.update_data_stats` | 3065 |  |
-| method | `MainWindow.update_selection_stats` | 3130 |  |
-| method | `MainWindow.selection_stats_text` | 3135 |  |
-| method | `MainWindow.show_column_menu` | 3155 |  |
-| method | `MainWindow.toggle_cost_grouping` | 3166 |  |
-| method | `MainWindow.record_at_model_row` | 3173 |  |
-| method | `MainWindow.open_scope_excel` | 3181 |  |
-| method | `MainWindow.show_header_menu` | 3188 |  |
-| method | `MainWindow.sort_table_by_column` | 3225 |  |
-| method | `MainWindow.clear_sort_for_column` | 3233 |  |
-| method | `MainWindow.clear_all_sorts` | 3239 |  |
-| method | `MainWindow.refresh_sort_indicators` | 3244 |  |
-| method | `MainWindow.show_header_filter_dialog` | 3261 |  |
-| method | `MainWindow.column_filter_is_active` | 3286 |  |
-| method | `MainWindow.handle_table_double_click` | 3295 |  |
-| method | `MainWindow.show_table_context_menu` | 3304 |  |
-| method | `MainWindow.copy_selection` | 3336 |  |
-| method | `MainWindow.copy_selection_from_table` | 3339 |  |
-| method | `MainWindow.export_data` | 3360 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 3419 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 3469 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 3493 |  |
-| method | `MainWindow.translate_cell_text` | 3513 |  |
-| method | `MainWindow.translate_cell_texts` | 3516 |  |
-| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3537 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 3589 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 3602 |  |
-| method | `MainWindow.show_about` | 3616 |  |
-| function | `main` | 3649 |  |
+| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1474 |  |
+| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1483 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
+| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1531 | 读取 token → 目标 bucket project_key 的映射 override。 |
+| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1553 |  |
+| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1567 | Persist mapping-editor changes through the redesign service layer. |
+| method | `MainWindow._v2_project_mapping_service `(private)`` | 1609 | Build the project mapping service with live auto-recognition support. |
+| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1634 |  |
+| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1653 |  |
+| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1676 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
+| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1927 |  |
+| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1948 |  |
+| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 1963 |  |
+| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 1973 |  |
+| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2029 |  |
+| method | `MainWindow._v2_show_right_click_details `(private)`` | 2052 |  |
+| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2090 |  |
+| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2145 |  |
+| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2173 |  |
+| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2188 |  |
+| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2225 |  |
+| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2274 |  |
+| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2302 |  |
+| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2319 |  |
+| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2367 |  |
+| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2409 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
+| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2458 |  |
+| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2511 |  |
+| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2532 | Popup the English + Chinese explanation for the cell's cost code. |
+| method | `MainWindow._v2_is_admin_user `(private)`` | 2561 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
+| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2582 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
+| method | `MainWindow.refresh_door_filter_options` | 2719 |  |
+| method | `MainWindow.selected_sources` | 2722 |  |
+| method | `MainWindow.selected_statuses` | 2725 |  |
+| method | `MainWindow.selected_combo_fields` | 2728 |  |
+| method | `MainWindow.clear_combo_filter` | 2732 |  |
+| method | `MainWindow.on_project_filter_changed` | 2742 |  |
+| method | `MainWindow.reset_dependent_filters` | 2748 |  |
+| method | `MainWindow.apply_filters_from_user` | 2760 |  |
+| method | `MainWindow._on_source_filter_pending `(private)`` | 2770 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
+| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2778 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
+| method | `MainWindow.records_with_cost_subtotals` | 2785 |  |
+| method | `MainWindow.cost_subtotal_record` | 2808 |  |
+| method | `MainWindow.sort_value_for_record` | 2838 |  |
+| method | `MainWindow.apply_sort_columns` | 2848 |  |
+| method | `MainWindow.current_filter_context` | 2856 |  |
+| method | `MainWindow.accepts_primary_filters` | 2862 |  |
+| method | `MainWindow.record_matches_combo_condition` | 2883 |  |
+| method | `MainWindow.record_matches_date_condition` | 2903 |  |
+| method | `MainWindow.accepts_column_filters` | 2922 |  |
+| method | `MainWindow.header_filter_source_records` | 2951 |  |
+| method | `MainWindow.update_selected_doors_label` | 2961 |  |
+| method | `MainWindow.refresh_header_filter_styles` | 2964 |  |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 2969 |  |
+| method | `MainWindow.update_data_stats` | 3063 |  |
+| method | `MainWindow.update_selection_stats` | 3128 |  |
+| method | `MainWindow.selection_stats_text` | 3133 |  |
+| method | `MainWindow.show_column_menu` | 3153 |  |
+| method | `MainWindow.toggle_cost_grouping` | 3164 |  |
+| method | `MainWindow.record_at_model_row` | 3171 |  |
+| method | `MainWindow.open_scope_excel` | 3179 |  |
+| method | `MainWindow.show_header_menu` | 3186 |  |
+| method | `MainWindow.sort_table_by_column` | 3223 |  |
+| method | `MainWindow.clear_sort_for_column` | 3231 |  |
+| method | `MainWindow.clear_all_sorts` | 3237 |  |
+| method | `MainWindow.refresh_sort_indicators` | 3242 |  |
+| method | `MainWindow.show_header_filter_dialog` | 3259 |  |
+| method | `MainWindow.column_filter_is_active` | 3284 |  |
+| method | `MainWindow.handle_table_double_click` | 3293 |  |
+| method | `MainWindow.show_table_context_menu` | 3302 |  |
+| method | `MainWindow.copy_selection` | 3334 |  |
+| method | `MainWindow.copy_selection_from_table` | 3337 |  |
+| method | `MainWindow.export_data` | 3358 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 3417 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 3467 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 3491 |  |
+| method | `MainWindow.translate_cell_text` | 3511 |  |
+| method | `MainWindow.translate_cell_texts` | 3514 |  |
+| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3535 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 3587 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 3600 |  |
+| method | `MainWindow.show_about` | 3614 |  |
+| function | `main` | 3647 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
@@ -774,40 +774,40 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_toggle_summary_project `(private)`` | 882 |  |
 | method | `AnalysisMixin._v2_project_filter_key `(private)`` | 893 |  |
 | method | `AnalysisMixin._v2_filter_cost_summary_rows `(private)`` | 909 | 成本汇总视角的项目筛选门槛 (修复: 优先尊重侧栏 ProjectFilterWidget)。 |
-| method | `AnalysisMixin._v2_build_summary_display_filter_dialog `(private)`` | 953 |  |
-| method | `AnalysisMixin._v2_open_summary_display_filter_dialog `(private)`` | 1066 |  |
-| method | `AnalysisMixin._v2_on_toolbar_action `(private)`` | 1074 | Single fan-out for every TopToolbar emit. Keeps the main window |
-| method | `AnalysisMixin._v2_open_master_data_dialog `(private)`` | 1239 | 标准项目·供应商 管理界面 (Step 0b)。DB 为准；保存后下次加载即用新数据。 |
-| method | `AnalysisMixin._v2_rerecognize_after_master_change `(private)`` | 1263 | 第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。 |
-| method | `AnalysisMixin._open_ai_settings `(private)`` | 1347 |  |
-| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 1388 | Start AI analysis for a single row or the current filtered set. |
-| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 1473 |  |
-| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 1532 |  |
-| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 1557 |  |
-| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 1569 |  |
-| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 1577 |  |
-| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 1612 |  |
-| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 1619 |  |
-| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 1627 |  |
-| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 1634 |  |
-| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 1677 |  |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 1711 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 1743 | Import the "Explanation of Scope 中英文.xlsx" file. |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 1795 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 1868 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 1902 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 1916 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 1957 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 1995 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 2010 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 2014 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 2018 |  |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 2032 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 2038 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 2049 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 2059 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 2064 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 2079 |  |
+| method | `AnalysisMixin._v2_build_summary_display_filter_dialog `(private)`` | 951 |  |
+| method | `AnalysisMixin._v2_open_summary_display_filter_dialog `(private)`` | 1064 |  |
+| method | `AnalysisMixin._v2_on_toolbar_action `(private)`` | 1072 | Single fan-out for every TopToolbar emit. Keeps the main window |
+| method | `AnalysisMixin._v2_open_master_data_dialog `(private)`` | 1237 | 标准项目·供应商 管理界面 (Step 0b)。DB 为准；保存后下次加载即用新数据。 |
+| method | `AnalysisMixin._v2_rerecognize_after_master_change `(private)`` | 1261 | 第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。 |
+| method | `AnalysisMixin._open_ai_settings `(private)`` | 1345 |  |
+| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 1386 | Start AI analysis for a single row or the current filtered set. |
+| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 1471 |  |
+| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 1530 |  |
+| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 1555 |  |
+| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 1567 |  |
+| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 1575 |  |
+| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 1610 |  |
+| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 1617 |  |
+| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 1625 |  |
+| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 1632 |  |
+| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 1675 |  |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 1709 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 1741 | Import the "Explanation of Scope 中英文.xlsx" file. |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 1793 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 1866 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 1900 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 1914 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 1955 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 1993 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 2008 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 2012 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 2016 |  |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 2030 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 2036 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 2047 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 2057 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 2062 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 2077 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 
@@ -1838,85 +1838,85 @@ _Project-level presenters and edit services for the UI redesign.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `FormulaLineage` | 104 |  |
-| class | `PresentedRow` | 120 |  |
-| class | `PresentedView` | 128 |  |
-| method | `PresentedView.confirmed_rows` | 135 |  |
-| method | `PresentedView.unconfirmed_rows` | 139 |  |
-| class | `CostSummaryFilter` | 144 |  |
-| method | `CostSummaryFilter.empty` | 150 |  |
-| method | `CostSummaryFilter.matches` | 153 |  |
-| class | `LeafSplitAssignment` | 164 |  |
-| method | `LeafSplitAssignment.is_confirmed` | 176 |  |
-| class | `ProjectInfoPresenter` | 180 | Build the Project Info view from project master and project profile. |
-| method | `ProjectInfoPresenter.__init__ `(private)`` | 183 |  |
-| method | `ProjectInfoPresenter.build_view` | 187 |  |
-| class | `CostSummaryPresenter` | 211 | Read-only project cost summary presenter for Phase 4. |
-| method | `CostSummaryPresenter.__init__ `(private)`` | 214 |  |
-| method | `CostSummaryPresenter.build_view` | 218 |  |
-| method | `CostSummaryPresenter._build_view_uncached `(private)`` | 246 |  |
-| method | `CostSummaryPresenter._summary_row `(private)`` | 319 |  |
-| method | `CostSummaryPresenter._unconfirmed_row `(private)`` | 481 |  |
-| class | `ProjectProfileService` | 518 | Writable project profile API for Phase 5/6 editable fields. |
-| method | `ProjectProfileService.__init__ `(private)`` | 521 |  |
-| method | `ProjectProfileService.update_field` | 527 |  |
-| method | `ProjectProfileService.set_pending_cost_override` | 576 |  |
-| method | `ProjectProfileService.set_pending_cost_note` | 603 |  |
-| method | `ProjectProfileService._upsert_override `(private)`` | 613 |  |
-| class | `ColumnPreferenceService` | 674 | Persist show/hide preferences per user and view. |
-| method | `ColumnPreferenceService.__init__ `(private)`` | 677 |  |
-| method | `ColumnPreferenceService.set_hidden_columns` | 681 |  |
-| method | `ColumnPreferenceService.hidden_columns` | 686 |  |
-| method | `ColumnPreferenceService.view_preferences` | 689 |  |
-| method | `ColumnPreferenceService.set_view_preferences` | 709 |  |
-| method | `ColumnPreferenceService.header_channel` | 730 |  |
-| method | `ColumnPreferenceService.set_header_channel` | 741 |  |
-| method | `ColumnPreferenceService.clear_filters` | 761 |  |
-| class | `CustomColumnService` | 765 | View-scoped custom column definitions. |
-| method | `CustomColumnService.__init__ `(private)`` | 768 |  |
-| method | `CustomColumnService.add_column` | 773 |  |
-| method | `CustomColumnService.soft_delete_column` | 824 |  |
-| method | `CustomColumnService.list_columns` | 858 |  |
-| class | `ProjectMappingService` | 871 | Data-layer API for the source project token mapping editor. |
-| method | `ProjectMappingService.__init__ `(private)`` | 874 |  |
-| method | `ProjectMappingService.add_token_to_project` | 887 |  |
-| method | `ProjectMappingService.remove_token_from_project` | 934 |  |
-| method | `ProjectMappingService.restore_automatic_recognition` | 971 |  |
-| method | `ProjectMappingService._upsert_mapping `(private)`` | 1031 |  |
-| method | `ProjectMappingService._affected_flow_rows `(private)`` | 1091 |  |
-| function | `fixed_columns_for_view` | 1100 |  |
-| function | `project_info_values` | 1108 |  |
-| function | `_normalize_area_type `(private)`` | 1147 |  |
-| function | `_area_type_label `(private)`` | 1156 |  |
-| function | `_project_is_sub_row `(private)`` | 1163 | 项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定 |
-| function | `_project_master_rows `(private)`` | 1179 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
-| function | `_profile_by_project `(private)`` | 1200 |  |
-| function | `_budget_totals `(private)`` | 1213 |  |
-| function | `_budget_ids `(private)`` | 1228 |  |
-| function | `_signed_contract_totals `(private)`` | 1242 |  |
-| function | `_signed_contract_ids `(private)`` | 1257 |  |
-| function | `ui_analysis_overrides_by_project` | 1271 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
-| function | `_cost_overrides `(private)`` | 1301 |  |
-| function | `_legacy_contract_row_ids `(private)`` | 1316 |  |
-| function | `_cost_summary_cache_key `(private)`` | 1320 |  |
-| function | `_record_ids_for_projects `(private)`` | 1334 |  |
-| function | `_leaf_split_assignments `(private)`` | 1353 |  |
-| function | `_assign_leaf_split `(private)`` | 1388 |  |
-| function | `_unconfirmed_assignment `(private)`` | 1494 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 1516 |  |
-| function | `_project_mappings `(private)`` | 1525 |  |
-| function | `_projects_by_name `(private)`` | 1538 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1552 |  |
-| function | `_source_tokens_from_flow `(private)`` | 1583 |  |
-| function | `_token_flow_stats `(private)`` | 1600 |  |
-| function | `_project_info_lineage `(private)`` | 1613 |  |
-| function | `_metric_or_none `(private)`` | 1636 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 1641 |  |
-| function | `_to_float `(private)`` | 1651 |  |
-| function | `_number_or_none `(private)`` | 1658 |  |
-| function | `_to_int `(private)`` | 1664 |  |
-| function | `_clean_token `(private)`` | 1671 |  |
-| function | `_stringify `(private)`` | 1675 |  |
+| class | `FormulaLineage` | 103 |  |
+| class | `PresentedRow` | 119 |  |
+| class | `PresentedView` | 127 |  |
+| method | `PresentedView.confirmed_rows` | 134 |  |
+| method | `PresentedView.unconfirmed_rows` | 138 |  |
+| class | `CostSummaryFilter` | 143 |  |
+| method | `CostSummaryFilter.empty` | 149 |  |
+| method | `CostSummaryFilter.matches` | 152 |  |
+| class | `LeafSplitAssignment` | 163 |  |
+| method | `LeafSplitAssignment.is_confirmed` | 175 |  |
+| class | `ProjectInfoPresenter` | 179 | Build the Project Info view from project master and project profile. |
+| method | `ProjectInfoPresenter.__init__ `(private)`` | 182 |  |
+| method | `ProjectInfoPresenter.build_view` | 186 |  |
+| class | `CostSummaryPresenter` | 210 | Read-only project cost summary presenter for Phase 4. |
+| method | `CostSummaryPresenter.__init__ `(private)`` | 213 |  |
+| method | `CostSummaryPresenter.build_view` | 217 |  |
+| method | `CostSummaryPresenter._build_view_uncached `(private)`` | 245 |  |
+| method | `CostSummaryPresenter._summary_row `(private)`` | 318 |  |
+| method | `CostSummaryPresenter._unconfirmed_row `(private)`` | 468 |  |
+| class | `ProjectProfileService` | 503 | Writable project profile API for Phase 5/6 editable fields. |
+| method | `ProjectProfileService.__init__ `(private)`` | 506 |  |
+| method | `ProjectProfileService.update_field` | 512 |  |
+| method | `ProjectProfileService.set_pending_cost_override` | 561 |  |
+| method | `ProjectProfileService.set_pending_cost_note` | 588 |  |
+| method | `ProjectProfileService._upsert_override `(private)`` | 598 |  |
+| class | `ColumnPreferenceService` | 659 | Persist show/hide preferences per user and view. |
+| method | `ColumnPreferenceService.__init__ `(private)`` | 662 |  |
+| method | `ColumnPreferenceService.set_hidden_columns` | 666 |  |
+| method | `ColumnPreferenceService.hidden_columns` | 671 |  |
+| method | `ColumnPreferenceService.view_preferences` | 674 |  |
+| method | `ColumnPreferenceService.set_view_preferences` | 694 |  |
+| method | `ColumnPreferenceService.header_channel` | 715 |  |
+| method | `ColumnPreferenceService.set_header_channel` | 726 |  |
+| method | `ColumnPreferenceService.clear_filters` | 746 |  |
+| class | `CustomColumnService` | 750 | View-scoped custom column definitions. |
+| method | `CustomColumnService.__init__ `(private)`` | 753 |  |
+| method | `CustomColumnService.add_column` | 758 |  |
+| method | `CustomColumnService.soft_delete_column` | 809 |  |
+| method | `CustomColumnService.list_columns` | 843 |  |
+| class | `ProjectMappingService` | 856 | Data-layer API for the source project token mapping editor. |
+| method | `ProjectMappingService.__init__ `(private)`` | 859 |  |
+| method | `ProjectMappingService.add_token_to_project` | 872 |  |
+| method | `ProjectMappingService.remove_token_from_project` | 919 |  |
+| method | `ProjectMappingService.restore_automatic_recognition` | 956 |  |
+| method | `ProjectMappingService._upsert_mapping `(private)`` | 1016 |  |
+| method | `ProjectMappingService._affected_flow_rows `(private)`` | 1076 |  |
+| function | `fixed_columns_for_view` | 1085 |  |
+| function | `project_info_values` | 1093 |  |
+| function | `_normalize_area_type `(private)`` | 1132 |  |
+| function | `_area_type_label `(private)`` | 1141 |  |
+| function | `_project_is_sub_row `(private)`` | 1148 | 项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定 |
+| function | `_project_master_rows `(private)`` | 1164 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
+| function | `_profile_by_project `(private)`` | 1185 |  |
+| function | `_budget_totals `(private)`` | 1198 |  |
+| function | `_budget_ids `(private)`` | 1213 |  |
+| function | `_signed_contract_totals `(private)`` | 1227 |  |
+| function | `_signed_contract_ids `(private)`` | 1242 |  |
+| function | `ui_analysis_overrides_by_project` | 1256 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
+| function | `_cost_overrides `(private)`` | 1286 |  |
+| function | `_legacy_contract_row_ids `(private)`` | 1301 |  |
+| function | `_cost_summary_cache_key `(private)`` | 1305 |  |
+| function | `_record_ids_for_projects `(private)`` | 1319 |  |
+| function | `_leaf_split_assignments `(private)`` | 1338 |  |
+| function | `_assign_leaf_split `(private)`` | 1373 |  |
+| function | `_unconfirmed_assignment `(private)`` | 1479 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 1501 |  |
+| function | `_project_mappings `(private)`` | 1510 |  |
+| function | `_projects_by_name `(private)`` | 1523 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1537 |  |
+| function | `_source_tokens_from_flow `(private)`` | 1568 |  |
+| function | `_token_flow_stats `(private)`` | 1585 |  |
+| function | `_project_info_lineage `(private)`` | 1598 |  |
+| function | `_metric_or_none `(private)`` | 1621 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 1626 |  |
+| function | `_to_float `(private)`` | 1636 |  |
+| function | `_number_or_none `(private)`` | 1643 |  |
+| function | `_to_int `(private)`` | 1649 |  |
+| function | `_clean_token `(private)`` | 1656 |  |
+| function | `_stringify `(private)`` | 1660 |  |
 
 ### `costflow/services/right_click_actions.py`
 
@@ -2434,16 +2434,16 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | class | `GridColumn` | 81 |  |
 | method | `GridColumn.visible_in` | 96 |  |
 | method | `GridColumn.__post_init__ `(private)`` | 99 |  |
-| function | `visible_columns` | 510 |  |
-| function | `visible_groups` | 515 |  |
-| function | `column_span_for_group` | 521 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
-| function | `is_matrix_supported` | 637 |  |
-| function | `matrix_project_column_key` | 641 |  |
-| function | `matrix_project_group_id` | 645 |  |
-| function | `_clone_for_matrix `(private)`` | 649 | 复制一个静态 GridColumn 到矩阵列,改写 key / group_id / visible_modes。 |
-| function | `build_matrix_columns` | 668 | 构造多项目矩阵的运行时列 + 组。 |
-| function | `is_matrix_group_id` | 757 |  |
-| function | `parse_matrix_project_group_id` | 765 | 对 matrix_proj_<N> 返回 N;其它返回 None。 |
+| function | `visible_columns` | 506 |  |
+| function | `visible_groups` | 511 |  |
+| function | `column_span_for_group` | 517 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| function | `is_matrix_supported` | 633 |  |
+| function | `matrix_project_column_key` | 637 |  |
+| function | `matrix_project_group_id` | 641 |  |
+| function | `_clone_for_matrix `(private)`` | 645 | 复制一个静态 GridColumn 到矩阵列,改写 key / group_id / visible_modes。 |
+| function | `build_matrix_columns` | 664 | 构造多项目矩阵的运行时列 + 组。 |
+| function | `is_matrix_group_id` | 753 |  |
+| function | `parse_matrix_project_group_id` | 761 | 对 matrix_proj_<N> 返回 N;其它返回 None。 |
 
 ### `costflow/views/grid_context_menu.py`
 
@@ -2517,53 +2517,53 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | --- | --- | --- | --- |
 | function | `build_project_info_rows` | 113 | Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid. |
 | function | `build_cost_summary_rows` | 170 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
-| function | `_set_recognition_name_map `(private)`` | 298 |  |
-| function | `_recognized_leaf_display `(private)`` | 307 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
-| function | `_set_l1_recognized_map `(private)`` | 320 |  |
-| function | `build_rows` | 349 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 437 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 536 |  |
-| function | `_compose_detail `(private)`` | 738 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 757 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 775 |  |
-| function | `_to_float `(private)`` | 785 |  |
-| function | `_split_amount_tokens `(private)`` | 792 |  |
-| function | `_display_split_amount `(private)`` | 800 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 814 | Return direct + descendant cost-code keys for a group header. |
-| function | `_sum_leaf_split_amount `(private)`` | 833 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 838 |  |
-| function | `_leaf_items `(private)`` | 842 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 847 |  |
-| function | `_subject_matches_codes `(private)`` | 862 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 868 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 885 | 科目视角已发生成本. |
-| function | `_group_flat_by_cost_code `(private)`` | 917 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 938 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 955 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 995 |  |
-| function | `_build_contract_view `(private)`` | 1119 |  |
-| function | `_budget_total_for_project `(private)`` | 1246 |  |
-| function | `_project_area_from_overrides `(private)`` | 1254 |  |
-| function | `_build_cost_summary_view `(private)`` | 1269 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1503 |  |
-| function | `_supplier_project_name `(private)`` | 1634 |  |
-| function | `_supplier_project_summary `(private)`` | 1641 |  |
-| function | `_supplier_profile `(private)`` | 1670 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1694 |  |
-| function | `_supplier_display_name `(private)`` | 1728 |  |
-| function | `_normalise_scope_code `(private)`` | 1743 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1748 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1768 |  |
-| function | `_build_fee_category_view `(private)`` | 1784 |  |
-| function | `_build_metrics_view `(private)`` | 1915 |  |
-| function | `_project_match_keys `(private)`` | 2019 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
-| function | `build_matrix_rows` | 2036 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
-| function | `_matrix_assign_to_projects `(private)`` | 2107 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
-| function | `_matrix_cell_amount `(private)`` | 2177 |  |
-| function | `_build_supplier_matrix `(private)`` | 2181 |  |
-| function | `_build_contract_matrix `(private)`` | 2296 |  |
-| function | `_build_cost_code_matrix `(private)`` | 2377 |  |
-| function | `_build_metrics_matrix `(private)`` | 2474 |  |
+| function | `_set_recognition_name_map `(private)`` | 285 |  |
+| function | `_recognized_leaf_display `(private)`` | 294 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
+| function | `_set_l1_recognized_map `(private)`` | 307 |  |
+| function | `build_rows` | 336 | Produce a flat ordered list of ``GridRow`` for the grid. |
+| function | `build_footer_row` | 424 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 523 |  |
+| function | `_compose_detail `(private)`` | 725 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 744 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 762 |  |
+| function | `_to_float `(private)`` | 772 |  |
+| function | `_split_amount_tokens `(private)`` | 779 |  |
+| function | `_display_split_amount `(private)`` | 787 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 801 | Return direct + descendant cost-code keys for a group header. |
+| function | `_sum_leaf_split_amount `(private)`` | 820 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 825 |  |
+| function | `_leaf_items `(private)`` | 829 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 834 |  |
+| function | `_subject_matches_codes `(private)`` | 849 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 855 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 872 | 科目视角已发生成本. |
+| function | `_group_flat_by_cost_code `(private)`` | 904 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 925 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 942 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 982 |  |
+| function | `_build_contract_view `(private)`` | 1106 |  |
+| function | `_budget_total_for_project `(private)`` | 1233 |  |
+| function | `_project_area_from_overrides `(private)`` | 1241 |  |
+| function | `_build_cost_summary_view `(private)`` | 1256 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1438 |  |
+| function | `_supplier_project_name `(private)`` | 1569 |  |
+| function | `_supplier_project_summary `(private)`` | 1576 |  |
+| function | `_supplier_profile `(private)`` | 1605 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1629 |  |
+| function | `_supplier_display_name `(private)`` | 1663 |  |
+| function | `_normalise_scope_code `(private)`` | 1678 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1683 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1703 |  |
+| function | `_build_fee_category_view `(private)`` | 1719 |  |
+| function | `_build_metrics_view `(private)`` | 1850 |  |
+| function | `_project_match_keys `(private)`` | 1954 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
+| function | `build_matrix_rows` | 1971 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
+| function | `_matrix_assign_to_projects `(private)`` | 2042 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
+| function | `_matrix_cell_amount `(private)`` | 2112 |  |
+| function | `_build_supplier_matrix `(private)`` | 2116 |  |
+| function | `_build_contract_matrix `(private)`` | 2231 |  |
+| function | `_build_cost_code_matrix `(private)`` | 2312 |  |
+| function | `_build_metrics_matrix `(private)`` | 2409 |  |
 
 ### `costflow/views/project_filter.py`
 

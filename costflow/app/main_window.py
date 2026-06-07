@@ -1456,8 +1456,6 @@ class MainWindow(
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
                 self._v2_open_scoped_project_window(row_id)
-            elif col_key == "summary_source_project_tokens":
-                self._v2_open_mapping_editor(row_id)
             return
         rec_id = self._v2_row_id_to_record_id(row_id)
         if rec_id < 0:

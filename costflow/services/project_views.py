@@ -65,7 +65,6 @@ COST_SUMMARY_FIXED_FIELDS = (
     "summary_paid_amount",
     "summary_paid_dynamic_ratio",
     "summary_remaining_payment",
-    "summary_source_project_tokens",
 )
 
 PROJECT_INFO_FIXED_FIELDS = (
@@ -250,7 +249,7 @@ class CostSummaryPresenter:
         user_id: str = "local",
         include_unconfirmed: bool = True,
     ) -> PresentedView:
-        projects = _project_master_rows(self.db, self.org_id)
+        projects = _project_master_rows(self.db, self.org_id, non_sub_row_only=True)
         profiles = _profile_by_project(self.db, self.org_id)
         project_ids = {str(row["project_id"]) for row in projects}
         budgets = _budget_totals(self.db, self.org_id)
@@ -356,16 +355,6 @@ class CostSummaryPresenter:
         budget_overrun = round(max(dynamic_cost - budget_amount, 0.0), 2)
         paid_dynamic_ratio = None if dynamic_cost == 0 else paid_amount / dynamic_cost
         remaining_payment = round(dynamic_cost - paid_amount, 2)
-        source_tokens = " | ".join(
-            dict.fromkeys(item.source_token for item in assignments if item.source_token)
-        )
-        mapping_status = " | ".join(
-            dict.fromkeys(
-                item.state or item.warning or "mapped"
-                for item in assignments
-                if item.source_token or item.state or item.warning
-            )
-        )
         values = {
             "summary_project_id": project_id,
             "summary_project_name": project.get("project_name") or "",
@@ -395,8 +384,6 @@ class CostSummaryPresenter:
             "summary_paid_amount": paid_amount,
             "summary_paid_dynamic_ratio": paid_dynamic_ratio,
             "summary_remaining_payment": remaining_payment,
-            "summary_mapping_status": mapping_status,
-            "summary_source_project_tokens": source_tokens,
             "signed_contract_amount": round(signed_contract_amount, 2),
             "uncontracted_direct_payment_amount": uncontracted,
             "default_pending_cost": default_pending_cost,
@@ -482,12 +469,10 @@ class CostSummaryPresenter:
         self, token: str, assignments: list[LeafSplitAssignment]
     ) -> PresentedRow:
         paid_amount = round(sum(item.amount for item in assignments), 2)
-        states = " | ".join(dict.fromkeys(item.state or item.warning or "unmatched" for item in assignments))
         values = {
             "summary_project_id": "",
-            "summary_project_name": "(Unconfirmed)",
-            "summary_source_project_tokens": "" if token == "(blank)" else token,
-            "summary_mapping_status": states,
+            # 两层: 未确认行按其「识别项目名称」字面值标注(各成一行, 无合成桶)。
+            "summary_project_name": "(未填写项目)" if token == "(blank)" else token,
             "summary_paid_amount": paid_amount,
             "summary_paid": paid_amount,
             "uncontracted_direct_payment_amount": paid_amount,

@@ -315,9 +315,9 @@ class CostSummaryByRecognitionTest(unittest.TestCase):
         # bucket label follows the live master rename; amount aggregated under it
         self.assertIn("924 Magnolia RENAMED", by_name)
         self.assertIn("100", by_name["924 Magnolia RENAMED"].cells.get("summary_incurred_cost", ""))
-        # unmatched rows roll into a single 未识别/空 bucket
-        self.assertIn("未识别/空", by_name)
-        self.assertIn("50", by_name["未识别/空"].cells.get("summary_incurred_cost", ""))
+        # 两层: 未匹配行按字面识别名各成一行(无"未识别/空"合并桶)。
+        self.assertIn("99999 Nowhere Rd", by_name)
+        self.assertIn("50", by_name["99999 Nowhere Rd"].cells.get("summary_incurred_cost", ""))
         # #7: a standard project with no flow is hidden (0-amount empty)
         self.assertNotIn("Empty Project No Flow", by_name)
 

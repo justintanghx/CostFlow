@@ -288,7 +288,6 @@ FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
     FieldDefinition("summary_paid_amount", "Paid Amount", "flow", "split_rows", ("split_amount",)),
     FieldDefinition("summary_paid_dynamic_ratio", "Paid / Dynamic Ratio", "flow", "formula", (), False, "Lineage"),
     FieldDefinition("summary_remaining_payment", "Remaining Payment", "flow", "formula", (), False, "Lineage"),
-    FieldDefinition("summary_source_project_tokens", "Source Project Tokens", "source", "project_mapping", ("source_project_token",), True, "Audit"),
     FieldDefinition("vendor_id", "Vendor ID", "vendor", "vendor_master", ("vendor_id",)),
     FieldDefinition("vendor_name", "Vendor Name", "vendor", "vendor_master", ("vendor_name",)),
     FieldDefinition(
