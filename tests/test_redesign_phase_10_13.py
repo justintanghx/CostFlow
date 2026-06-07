@@ -253,6 +253,8 @@ class RedesignPhase1013Test(unittest.TestCase):
             ) VALUES('99-L1', 99, 1, 99, 'Unknown Token', '', 50, 1)
             """
         )
+        # 让流程「计入动态」, 使成本汇总照常统计(本用例测作用域/未确认行排除, 非动态过滤)。
+        self.db.execute("UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'")
         from costflow.services.project_views import CostSummaryFilter, CostSummaryPresenter
         from costflow.views.presenter import build_cost_summary_rows
 

@@ -27,6 +27,8 @@ from ..cost_logic import (
 from .. import cost_rollup
 from .. import ui_colors
 from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
+from ..dynamic_cost import display_flag as _dynamic_display_flag
+from ..dynamic_cost import record_in_dynamic as _record_in_dynamic
 from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
 from ..split_engine import (
@@ -79,9 +81,13 @@ _PROJECT_INFO_FIELD_MAP = {
     "porch_balcony_deck_area": "project_info_porch_balcony_deck_area",
     "exterior_wall_area": "project_info_exterior_wall_area",
     "roof_area": "project_info_roof_area",
+    "is_sub_row": "project_info_is_sub_row",
 }
 
 _PROJECT_INFO_EDITABLE_GRID_KEYS = {
+    "project_info_project_id",
+    "project_info_project_name",
+    "project_info_is_sub_row",
     "project_info_project_type",
     "project_info_cost_owner",
     "project_info_latest_progress",
@@ -479,7 +485,9 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
             elif view_mode == ViewMode.CONTRACT:
                 if not row.is_group and key in {"contract_planned", "contract_amount", "incurred_dynamic_cost", "paid_total", "remain_amount"}:
                     continue
-            if key == "flow_amount":
+            if key == "flow_amount" and view_mode != ViewMode.SUPPLIER:
+                # 供应商视角每行已是「按收款单位去重」的聚合行(record_id=-1), 直接相加即可;
+                # 其它视角按 record_id 去重避免一条流程的多个叶子重复计流程金额。
                 if row.record_id < 0 or row.record_id in seen_flow_records:
                     continue
                 seen_flow_records.add(row.record_id)
@@ -551,6 +559,8 @@ def _populate(
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
     cells["sw_cost_code"] = sr.cost_code
+    # 是否计入动态(per-flow): 同一流程每行一致; 成本汇总/供应商求和据此过滤。
+    cells["include_in_dynamic"] = _dynamic_display_flag(_record_in_dynamic(rec))
     cells["adjustment_log"] = adjustment_logs.get(sr.row_id, adjustment_logs.get(str(rec.record_id), ""))
 
     # 两层: 识别项目名称 / 识别收款单位 — 取数叶子(无需拆分行0 / 拆分科目行3, 各自带识别)
@@ -1296,6 +1306,8 @@ def _build_cost_summary_view(
                 "seen_contracts": set(),
             })
     for rec, sr in _leaf_items(flat):
+        if not _record_in_dynamic(rec):
+            continue  # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子。
         # 两层(owner 2026-06-07): 取数叶子(拆分科目行L3 / 无需拆分行L0)自带项目识别(遗留三层
         # 则爬到父拆分项目行)。按「识别项目名称」**字面值**归桶 —— 有 id 用主数据现名(改名跟随);
         # 否则用字面识别名各自成一桶(无合成桶/无映射, 非标准名如 8172 各成一行, 与项目筛选同源)。
@@ -1440,123 +1452,110 @@ def _build_supplier_view(
     adjustment_logs: Optional[Dict[str, str]] = None,
     vendor_resolver=None,
 ) -> List[GridRow]:
-    clusters_by_key: Dict[str, dict] = {}
+    """供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。
+
+    每个收款单位只出 1 行(无明细行), 仅 4 列(Vendor ID / 收款单位 / 流程金额 / 流程拆分金额)。
+    分组按**冻结的识别结果**(``rec.derived`` 的 recognized_vendor_*), 不再 live 重解析 payee。
+    行分三类:
+      ① 正常识别: 流程 recognized_vendor_id 命中标准供应商 → 归该标准供应商行。
+         全部标准供应商都出行(没有流程的金额=0/0), 编号/名称可编辑(主数据)。
+      ② 空收款单位: 流程 payee 为空 → 「(空收款单位)」一行, 只读。
+      ③ 无法对应: payee 有值但未命中标准库 → 按原始 payee 字面值各成一行, 只读, 不写主数据。
+    流程金额 = 同一收款单位下**去重流程**金额(按 record_id); 流程拆分金额 = 取数叶子拆分额之和。
+    """
+    EMPTY_KEY = "__empty__"
+    clusters: Dict[str, dict] = {}
+    order: List[str] = []
+
+    def _cluster(key, *, vendor_id="", name="", is_master=False, is_unmatched=False):
+        c = clusters.get(key)
+        if c is None:
+            c = {
+                "vendor_id": vendor_id,
+                "name": name,
+                "bucket": [],
+                "is_master": is_master,
+                "is_unmatched": is_unmatched,
+            }
+            clusters[key] = c
+            order.append(key)
+        return c
+
+    # 1) 标准供应商库做种子(含 0 流程的供应商也要出行)。
     vendor_index = getattr(vendor_resolver, "index", None)
+    master_key_by_vid: Dict[str, str] = {}
     if vendor_index is not None:
         for vendor in vendor_index.all:
-            key = vendor.vendor_id or f"vendor:{vendor.name.casefold()}"
-            clusters_by_key.setdefault(key, {
-                "vendor_id": vendor.vendor_id,
-                "supplier": vendor.name,
-                "profiles": [_supplier_profile(vendor.name)],
-                "bucket": [],
-                "variants": set(),
-                "mapped_names": set(),
-                "counts": defaultdict(int),
-                "states": set(),
-                "methods": set(),
-            })
-    clusters: List[dict] = list(clusters_by_key.values())
+            vid = str(getattr(vendor, "vendor_id", "") or "").strip()
+            name = str(getattr(vendor, "name", "") or "")
+            key = f"master:{vid}" if vid else f"mastername:{name.casefold()}"
+            _cluster(key, vendor_id=vid, name=name, is_master=True)
+            if vid:
+                master_key_by_vid[vid] = key
+
+    # 2) 把每条流程(按冻结识别)落到对应行。仅统计「是否计入动态=是」的取数叶子(owner 2026-06-07)。
     for rec, sr in flat:
-        raw_supplier = (rec.get("payee") or "").strip() or "(未填写收款单位)"
-        resolution = vendor_resolver.resolve(raw_supplier) if vendor_resolver is not None else None
-        target = None
-        if resolution is not None and getattr(resolution, "vendor_id", ""):
-            key = resolution.vendor_id
-            target = clusters_by_key.setdefault(key, {
-                "vendor_id": resolution.vendor_id,
-                "supplier": resolution.vendor_name,
-                "profiles": [_supplier_profile(resolution.vendor_name)],
-                "bucket": [],
-                "variants": set(),
-                "mapped_names": set(),
-                "counts": defaultdict(int),
-                "states": set(),
-                "methods": set(),
-            })
-            target["states"].add(resolution.state)
-            if resolution.method:
-                target["methods"].add(resolution.method)
-        else:
-            profile = _supplier_profile(raw_supplier)
-            for cluster in clusters:
-                if cluster.get("vendor_id"):
-                    continue
-                if any(_supplier_profiles_match(profile, existing) for existing in cluster["profiles"]):
-                    target = cluster
-                    break
-        if target is None:
-            target = {
-                "vendor_id": "",
-                "supplier": raw_supplier,
-                "profiles": [],
-                "bucket": [],
-                "variants": set(),
-                "mapped_names": set(),
-                "counts": defaultdict(int),
-                "states": {"unmatched"},
-                "methods": set(),
-            }
-            clusters.append(target)
-        target["profiles"].append(_supplier_profile(raw_supplier))
-        target["bucket"].append((rec, sr))
-        target["variants"].add(raw_supplier)
-        target.setdefault("mapped_names", set()).add(raw_supplier)
-        target["counts"][raw_supplier] += 1
-    out: List[GridRow] = []
-    for idx, cluster in enumerate(sorted(clusters, key=lambda c: (str(c.get("supplier") or _supplier_display_name(c)).casefold(), str(c.get("vendor_id") or ""))), start=1):
-        supplier = cluster.get("supplier") or _supplier_display_name(cluster)
-        supplier_key = cluster.get("vendor_id") or _supplier_profile(supplier)["key"] or f"supplier-{idx}"
-        bucket = cluster["bucket"]
-        if not bucket and not _to_float(cluster.get("amount", 0.0)):
+        if not _record_in_dynamic(rec):
             continue
-        flow_ids = {rec.record_id for rec, _ in bucket}
-        header = GridRow(
-            row_id=f"supplier-{supplier_key}-{idx}",
+        vd = getattr(rec, "derived", None) or {}
+        vid = str(vd.get("recognized_vendor_id") or "").strip()
+        payee = str(rec.get("payee") or "").strip()
+        if vid and vid in master_key_by_vid:
+            target = clusters[master_key_by_vid[vid]]  # ① 正常识别
+        elif not payee:
+            target = _cluster(EMPTY_KEY, name=EMPTY_VENDOR_LABEL, is_unmatched=True)  # ② 空
+        else:
+            target = _cluster(f"na:{payee}", name=payee, is_unmatched=True)  # ③ 无法对应(原始 payee)
+        target["bucket"].append((rec, sr))
+
+    # 3) 每行汇总 → 一个 GridRow(无明细行)。
+    def _sort_key(key: str):
+        c = clusters[key]
+        return (
+            c["is_unmatched"],          # 标准供应商在前
+            key == EMPTY_KEY,           # 空收款单位最后
+            str(c["name"] or "").casefold(),
+            str(c["vendor_id"] or ""),
+        )
+
+    out: List[GridRow] = []
+    for key in sorted(order, key=_sort_key):
+        c = clusters[key]
+        bucket = c["bucket"]
+        if c["is_master"]:
+            row_id = f"supplier-{c['vendor_id']}" if c["vendor_id"] else f"supplier-mn-{c['name']}"
+        elif key == EMPTY_KEY:
+            row_id = "supplier-empty"
+        else:
+            row_id = f"supplier-na-{c['name']}"
+        row = GridRow(
+            row_id=row_id,
             record_id=-1,
             level=0,
             is_group=True,
-            background="#E8F0FE",
+            background="#E8F0FE" if c["is_master"] else "#FFFFFF",
         )
-        header.cells["vendor_id"] = cluster.get("vendor_id", "")
-        header.cells["supplier_name"] = supplier
-        project_summary = _supplier_project_summary(bucket)
-        header.cells.update(project_summary)
-        variants = sorted(v for v in cluster["variants"] if v and v != supplier)
-        if variants:
-            state_note = ""
-            states = set(cluster.get("states") or set())
-            if "suggested" in states:
-                state_note = "\n匹配状态：自动建议，待确认"
-                header.cell_backgrounds["vendor_id"] = ui_colors.SUGGESTION
-            elif "unmatched" in states or "ambiguous" in states:
-                state_note = "\n匹配状态：未确认供应商"
-                header.cell_backgrounds["vendor_id"] = ui_colors.UNCONFIRMED_BG
-            header.tooltips["supplier_name"] = "已合并识别名称：" + " / ".join([supplier] + variants) + state_note
-        header.cells["supplier_flow_count"] = str(len(flow_ids))
-        header.cells["flow_amount"] = _fmt_amount(sum(_to_float(rec.get("amount")) for rec in {rec.record_id: rec for rec, _ in bucket}.values()))
-        split_total = _sum_leaf_split_amount(bucket)
-        if not split_total and not header.cells.get("flow_amount"):
-            continue
-        header.cells["split_amount"] = _fmt_amount(split_total)
-        statuses = sorted({rec.status_text for rec, _ in bucket if rec.status_text})
-        header.cells["flow_status"] = " / ".join(statuses[:4])
-        header.cell_bold.update({
-            "vendor_id", "supplier_name", "supplier_flow_count", "flow_amount", "split_amount",
-            "supplier_projects", "supplier_project_amounts", "supplier_project_split_amounts",
+        row.cells["vendor_id"] = c["vendor_id"]
+        row.cells["supplier_name"] = c["name"]
+        row.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(bucket))
+        row.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
+        row.cell_bold.update({"vendor_id", "supplier_name", "flow_amount", "split_amount"})
+        row.raw_cells.update({
+            "vendor_id": c["vendor_id"],
+            "supplier_name": c["name"],
+            "is_master": c["is_master"],
+            "is_unmatched": c["is_unmatched"],
         })
-        out.append(header)
-        for rec, sr in bucket:
-            grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
-                             download_status.get(rec.record_id),
-                             user_modified_cells, adjustment_logs)
-            grow.cells["vendor_id"] = cluster.get("vendor_id", "")
-            grow.cells["supplier_name"] = supplier
-            grow.cells["supplier_projects"] = _supplier_project_name(rec, sr)
-            grow.cells["supplier_project_flow_counts"] = "1"
-            grow.cells["supplier_project_amounts"] = _fmt_amount(rec.get("amount"))
-            grow.cells["supplier_project_split_amounts"] = _fmt_amount(sr.split_amount)
-            out.append(grow)
+        if c["is_master"]:
+            # 标准供应商行: 编号/名称可编辑(主数据)。
+            row.editable_override.update({"vendor_id", "supplier_name"})
+        elif key == EMPTY_KEY:
+            row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_EMPTY
+            row.tooltips["supplier_name"] = "识别收款单位为空。"
+        else:
+            row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_UNMATCHED
+            row.tooltips["supplier_name"] = "收款单位无法对应标准供应商(展示流程原始收款单位)。"
+        out.append(row)
     return out
 
 

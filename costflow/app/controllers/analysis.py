@@ -1166,11 +1166,14 @@ class AnalysisMixin:
         if action_id == "view.fee_category" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FEE_CATEGORY)
             return
-        if action_id == "acceptance.open":
-            self._v2_open_plan_acceptance()
+        if action_id == "master.add_row":
+            self._v2_master_add_row()
             return
-        if action_id == "modules.master_data":
-            self._v2_open_master_data_dialog()
+        if action_id == "master.del_row":
+            self._v2_master_delete_selected()
+            return
+        if action_id == "master.import":
+            self._v2_master_import_excel()
             return
 
         # --- 撤销 / 重做 ---
@@ -1233,30 +1236,6 @@ class AnalysisMixin:
             return
 
         print(f"unknown toolbar action: {action_id} payload={payload}")
-
-    def _v2_open_master_data_dialog(self) -> None:
-        """标准项目·供应商 管理界面 (Step 0b)。DB 为准；保存后下次加载即用新数据。"""
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "标准项目·供应商", "数据库未初始化。")
-            return
-        from costflow.db import MasterDataMirrorDAO
-        from costflow.master_data_sync import LOCAL_ORG_ID
-        from costflow.views.master_data_dialog import MasterDataDialog
-
-        def refresh_after_save() -> None:
-            # 主数据已变 → 标记需要刷新输入索引(下次刷新/加载用新主数据重建识别)。
-            if hasattr(self, "_v2_mark_db_dirty"):
-                self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
-            # 第二批 ④: 立刻用新主数据重识别"还没认出来"的叶子行(已识别/人工确认的冻结)。
-            self._v2_rerecognize_after_master_change()
-
-        dlg = MasterDataDialog(
-            MasterDataMirrorDAO(self._costflow_db),
-            org_id=LOCAL_ORG_ID,
-            on_saved=refresh_after_save,
-            parent=self,
-        )
-        dlg.exec()
 
     def _v2_rerecognize_after_master_change(self) -> None:
         """第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。
@@ -1341,6 +1320,176 @@ class AnalysisMixin:
             print(f"_v2_rerecognize_after_master_change warning: {e}")
         finally:
             QApplication.restoreOverrideCursor()
+
+    def _v2_after_master_data_changed(self) -> None:
+        """主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾:
+        标记 DB 脏 → 用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""
+        if hasattr(self, "_v2_mark_db_dirty"):
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+        self._v2_rerecognize_after_master_change()
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+
+    def _v2_master_view_kind(self):
+        """当前视角是否可编辑主数据表: 项目信息→'project', 供应商→'vendor', 否则 None。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode == ViewMode.PROJECT_INFO:
+                return "project"
+            if self._v2_view_mode == ViewMode.SUPPLIER:
+                return "vendor"
+        except Exception:
+            pass
+        return None
+
+    def _v2_master_add_row(self) -> None:
+        """新增一行标准项目 / 标准供应商(编号+名称, 名称强唯一)。"""
+        kind = self._v2_master_view_kind()
+        if kind is None or self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+        from costflow.services.master_data_edit import name_conflict
+
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        if kind == "project":
+            id_label, name_label, title = "项目编号", "项目名称", "新增标准项目"
+            rows = list(dao.list_projects(LOCAL_ORG_ID))
+            existing_ids = {str(r["project_id"]) for r in rows}
+            existing_names = [str(r["project_name"] or "") for r in rows]
+        else:
+            id_label, name_label, title = "Vendor ID", "收款单位名称", "新增标准供应商"
+            rows = list(dao.list_vendors(LOCAL_ORG_ID))
+            existing_ids = {str(r["vendor_id"]) for r in rows}
+            existing_names = [str(r["vendor_name"] or "") for r in rows]
+
+        new_id, ok = QInputDialog.getText(self, title, f"{id_label}：")
+        if not ok:
+            return
+        new_id = str(new_id or "").strip()
+        if not new_id:
+            QMessageBox.warning(self, title, f"{id_label}不能为空。")
+            return
+        if new_id in existing_ids:
+            QMessageBox.warning(self, title, f"{id_label}「{new_id}」已存在。")
+            return
+        new_name, ok = QInputDialog.getText(self, title, f"{name_label}：")
+        if not ok:
+            return
+        new_name = str(new_name or "").strip()
+        if name_conflict(new_name, existing_names):
+            QMessageBox.warning(self, title, f"已存在同名「{new_name}」，名称必须唯一。")
+            return
+        try:
+            if kind == "project":
+                dao.upsert_project(LOCAL_ORG_ID, new_id, new_name, "")  # 默认顶层(非子行)
+            else:
+                dao.upsert_vendor(LOCAL_ORG_ID, new_id, new_name)
+        except Exception as e:
+            QMessageBox.warning(self, title, f"新增失败：\n{e}")
+            return
+        self._v2_after_master_data_changed()
+
+    def _v2_master_delete_selected(self) -> None:
+        """删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。"""
+        kind = self._v2_master_view_kind()
+        if kind is None or self._costflow_db is None or self._v2_dyn_grid is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+
+        model = self._v2_dyn_grid.grid_model()
+        all_rows = model.rows() if model is not None else []
+        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        selected = [all_rows[i] for i in sel if 0 <= i < len(all_rows)]
+        ids: list[str] = []
+        for r in selected:
+            if kind == "project":
+                pid = str(r.raw_cells.get("project_id") or "")
+                if pid:
+                    ids.append(pid)
+            elif r.raw_cells.get("is_master"):
+                vid = str(r.raw_cells.get("vendor_id") or "")
+                if vid:
+                    ids.append(vid)
+        ids = [i for i in dict.fromkeys(ids) if i]
+        if not ids:
+            QMessageBox.information(
+                self,
+                "删除选中行",
+                "请先选中要删除的标准项目 / 标准供应商行(「无法对应」/「空收款单位」行不可删)。",
+            )
+            return
+        label = "标准项目" if kind == "project" else "标准供应商"
+        if (
+            QMessageBox.question(self, "删除选中行", f"确认删除 {len(ids)} 个{label}？")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        try:
+            for i in ids:
+                if kind == "project":
+                    dao.soft_delete_project(LOCAL_ORG_ID, i)
+                else:
+                    dao.soft_delete_vendor(LOCAL_ORG_ID, i)
+        except Exception as e:
+            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            return
+        self._v2_after_master_data_changed()
+
+    def _v2_master_import_excel(self) -> None:
+        """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+        from costflow.services.master_data_edit import import_master_from_excel
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择主数据 Excel", "", "Excel (*.xlsx *.xlsm);;所有文件 (*.*)"
+        )
+        if not path:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("导入方式")
+        box.setText(
+            "如何导入？\n\n合并：更新已有 + 新增（不删除已有的行）\n"
+            "覆盖：以 Excel 为准（Excel 中没有的将被软删除）"
+        )
+        merge_btn = box.addButton("合并", QMessageBox.ButtonRole.AcceptRole)
+        replace_btn = box.addButton("覆盖", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (merge_btn, replace_btn):
+            return
+        mode = "replace" if clicked is replace_btn else "merge"
+        try:
+            dao = MasterDataMirrorDAO(self._costflow_db)
+            _projects, _vendors, res = import_master_from_excel(dao, LOCAL_ORG_ID, path, mode)
+        except Exception as e:  # pragma: no cover - defensive
+            QMessageBox.warning(self, "导入失败", f"导入出错：{e}")
+            return
+        if res is None:
+            QMessageBox.warning(
+                self, "导入失败", "未读到任何项目/供应商。请确认 Excel 含 Project / Vendor 工作表。"
+            )
+            return
+        self._v2_after_master_data_changed()
+        QMessageBox.information(
+            self,
+            "导入完成",
+            f"项目：更新/新增 {res.projects_upserted}，软删 {res.projects_deleted}\n"
+            f"供应商：更新/新增 {res.vendors_upserted}，软删 {res.vendors_deleted}",
+        )
 
     def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
         try:

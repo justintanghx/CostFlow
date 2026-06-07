@@ -8,6 +8,7 @@ writes.
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
@@ -242,16 +243,70 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
     return changed
 
 
-def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
-    """Return ``(ProjectIndex, VendorIndex)`` from the **DB only**.
+# owner 2026-06-07: 主数据「为空时」从 inputs/ 下的默认主数据 Excel 一次性播种
+# (Project/Vendor 工作表 → 项目信息/供应商视角的初始项目名/供应商名)。只在 DB 为空时播种,
+# 已有数据则以 DB 为准、不覆盖(用户在视角里的编辑生效)。文件放 inputs/(.gitignore: 不入库)。
+MASTER_DATA_SEED_FILES = (
+    "master_data_seed.xlsx",
+    "Master Data in Speed Sage.xlsx",
+    "Master Data.xlsx",
+)
 
-    0.4: the xlsx startup-seed fallback was removed — the release exe ships a
-    populated DB and master data is edited in-app, so we never re-seed from
-    xlsx. Returns empty indexes when the DB is unavailable/empty. The master-data
-    management dialog's「从 Excel 导入」is the sole remaining xlsx entry point.
-    ``lookup_path``/``idir`` are kept only for call-site compatibility."""
+
+def _find_master_seed_file(idir: str) -> str:
+    if not idir:
+        return ""
+    for name in MASTER_DATA_SEED_FILES:
+        path = os.path.join(idir, name)
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def seed_master_data_if_empty(db, idir: str, org_id: str = LOCAL_ORG_ID) -> bool:
+    """DB 主数据为空时, 从 inputs/ 的默认主数据 Excel 播种 Project/Vendor。返回是否播种。
+
+    只在 ``cloud_project_master`` 与 ``cloud_vendor_master`` 都为空时触发(避免覆盖用户编辑);
+    导入走与「从 Excel 导入」相同的 :func:`import_master_indexes`(merge, source='import')。"""
+    if db is None:
+        return False
+    try:
+        dao = MasterDataMirrorDAO(db)
+        if dao.project_count(org_id) > 0 or dao.vendor_count(org_id) > 0:
+            return False  # 已有主数据 → DB 为准, 不再播种
+    except Exception as e:  # pragma: no cover - defensive
+        print(f"seed_master_data_if_empty count warning: {e}")
+        return False
+    seed_path = _find_master_seed_file(idir)
+    if not seed_path:
+        return False
+    try:
+        from costflow.project_map import load_projects, load_vendors
+
+        projects = load_projects(seed_path, "")
+        vendors = load_vendors(seed_path, "")
+        if not projects.all and not vendors.all:
+            return False
+        import_master_indexes(dao, org_id, projects, vendors, mode="merge")
+        print(
+            f"主数据默认播种: 从 {os.path.basename(seed_path)} 导入 "
+            f"项目 {len(projects.all)} / 供应商 {len(vendors.all)}。"
+        )
+        return True
+    except Exception as e:  # pragma: no cover - defensive
+        print(f"seed_master_data_if_empty warning: {e}")
+        return False
+
+
+def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
+    """Return ``(ProjectIndex, VendorIndex)`` from the DB.
+
+    主数据以 **DB 为准**; 仅在 DB 为空时从 ``inputs/`` 的默认主数据 Excel 一次性播种
+    (:func:`seed_master_data_if_empty`, owner 2026-06-07)。已有数据不再用 xlsx 覆盖,
+    用户在项目信息/供应商视角的编辑生效。「从 Excel 导入」按钮是另一条随时可用的入口。"""
     if db is not None:
         try:
+            seed_master_data_if_empty(db, idir, org_id)
             dao = MasterDataMirrorDAO(db)
             if dao.project_count(org_id) > 0 or dao.vendor_count(org_id) > 0:
                 return load_projects_from_db(db, org_id), load_vendors_from_db(db, org_id)

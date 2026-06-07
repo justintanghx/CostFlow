@@ -1,0 +1,58 @@
+"""「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。
+
+owner 2026-06-07:
+- 默认: 流程类型 ∈ {Speed Lark, Ramp, Payment - Project Expense (Hard Cost)} 且
+  流程状态 ∈ {Approved, Under Review, Ramp} → "是"; 否则空。
+- 默认值**按当前流程类型+状态实时计算**(状态变 → 自动跟随; 例如 Under Review→Recalled 自动变空),
+  不存储、无过期问题。
+- 用户可逐行覆盖(存 cell_state 的 ``include_in_dynamic`` 列, 受 is_user_modified 保护); 覆盖优先于默认。
+- 成本汇总视角 / 供应商视角的金额求和 = 仅统计 in-dynamic 为真的取数叶子(无需拆分行/拆分科目行),
+  按识别项目名称 / 识别收款单位去重。这样界面如何筛选都不影响合计, 只有数据源变 / 用户改单元格 / 增删行才变。
+"""
+
+from __future__ import annotations
+
+from costflow.schema import display_flow_type_of, status_text_of
+
+# cell_state / grid 列 key。
+INCLUDE_IN_DYNAMIC_COL = "include_in_dynamic"
+
+DYNAMIC_FLOW_TYPES = {
+    "Speed Lark",
+    "Ramp",
+    "Payment - Project Expense (Hard Cost)",
+}
+DYNAMIC_STATUSES = {"Approved", "Under Review", "Ramp"}
+
+
+def default_in_dynamic(raw_flow_type, raw_status) -> bool:
+    """按流程类型+状态算默认是否计入动态(与成本汇总筛选同规则)。"""
+    return (
+        display_flow_type_of(raw_flow_type) in DYNAMIC_FLOW_TYPES
+        and status_text_of(raw_flow_type, raw_status) in DYNAMIC_STATUSES
+    )
+
+
+def effective_in_dynamic(raw_flow_type, raw_status, override=None) -> bool:
+    """有效值: 用户覆盖("是"/"否")优先, 否则按类型+状态算默认。空/None 覆盖视为无覆盖。"""
+    ov = str(override or "").strip()
+    if ov == "是":
+        return True
+    if ov == "否":
+        return False
+    return default_in_dynamic(raw_flow_type, raw_status)
+
+
+def record_in_dynamic(rec) -> bool:
+    """一条流程(Record)是否计入动态。覆盖值由 loader 在加载时存进 ``rec.derived[INCLUDE_IN_DYNAMIC_COL]``。"""
+    derived = getattr(rec, "derived", None) or {}
+    override = derived.get(INCLUDE_IN_DYNAMIC_COL)
+    getter = getattr(rec, "get", None)
+    ft = getter("flow_type") if getter else ""
+    st = getter("status") if getter else ""
+    return effective_in_dynamic(ft, st, override)
+
+
+def display_flag(in_dynamic: bool) -> str:
+    """展示文本: 计入=「是」, 否则空(owner: 其他为空)。"""
+    return "是" if in_dynamic else ""

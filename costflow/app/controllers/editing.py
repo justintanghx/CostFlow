@@ -262,6 +262,14 @@ class EditingMixin:
         if self._v2_silent_undo:
             return
         if str(row_id or "").startswith("project-info-"):
+            # 标准项目主数据列(编号/名称/是否为子行)走主数据写回 + 重识别; 其余(面积/profile)走 profile 服务。
+            if col_key in {
+                "project_info_project_id",
+                "project_info_project_name",
+                "project_info_is_sub_row",
+            }:
+                self._v2_save_project_master_field(row_id, col_key, old, new)
+                return
             self._v2_save_project_info_field(row_id, col_key, new)
             self._v2_refresh_grid()
             return
@@ -273,7 +281,13 @@ class EditingMixin:
             self._v2_save_contract_split_row(row_id, col_key, old, new)
             self._v2_refresh_grid()
             return
+        if str(row_id or "").startswith("supplier-"):
+            self._v2_save_vendor_master_field(row_id, col_key, old, new)
+            return
         record_id = self._v2_row_id_to_record_id(row_id)
+        if str(col_key) == "include_in_dynamic" and record_id >= 0:
+            self._v2_set_include_in_dynamic(record_id, new)
+            return
         if record_id < 0:
             if col_key in {
                 "metric_qty",
@@ -388,6 +402,224 @@ class EditingMixin:
             )
         except Exception as e:
             QMessageBox.warning(self, "项目信息表", f"保存项目字段失败：\n{e}")
+
+    def _v2_save_project_master_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑项目信息视角里的标准项目主数据列(编号 / 名称 / 是否为子行)。
+
+        owner 数据模型: 名称是识别关联的核心键(名称唯一、强阻同名); 项目编号只是附庸标签。
+        写回 ``cloud_project_master`` 后触发重识别 + 刷新。编号改名 = 新编号 upsert + 软删旧编号,
+        并迁移按 project_id 物理存储的面积资料 / 自定义单元格, 避免脱钩。失败/被拒则刷新还原显示。
+        """
+        import json
+
+        project_id = str(row_id or "").removeprefix("project-info-")
+        if not project_id or self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                "local", ACTION_EDIT_BUSINESS, scope={"project_id": project_id}
+            )
+            if not decision.allowed:
+                QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
+                self._v2_refresh_grid()
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息表", f"权限检查失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+        from costflow.services.master_data_edit import derive_parent_id, name_conflict
+
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        rows = list(dao.list_projects(LOCAL_ORG_ID))
+        current = next((r for r in rows if str(r["project_id"]) == project_id), None)
+        if current is None:
+            self._v2_refresh_grid()
+            return
+        cur_name = str(current["project_name"] or "")
+        explicit_parent = None
+        try:
+            raw = json.loads(current["raw_json"] or "{}")
+            if isinstance(raw, dict) and "parent_id" in raw:
+                explicit_parent = str(raw.get("parent_id") or "")
+        except (TypeError, ValueError, KeyError):
+            explicit_parent = None
+
+        try:
+            if col_key == "project_info_project_name":
+                new_name = str(new or "").strip()
+                others = [
+                    str(r["project_name"] or "")
+                    for r in rows
+                    if str(r["project_id"]) != project_id
+                ]
+                if name_conflict(new_name, others):
+                    QMessageBox.warning(
+                        self, "项目信息表", f"已存在同名标准项目「{new_name}」，名称必须唯一。"
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_project(LOCAL_ORG_ID, project_id, new_name, explicit_parent)
+            elif col_key == "project_info_is_sub_row":
+                is_child = str(new or "").strip() == "子行"
+                parent = (derive_parent_id(project_id) or "__child__") if is_child else ""
+                dao.upsert_project(LOCAL_ORG_ID, project_id, cur_name, parent)
+            elif col_key == "project_info_project_id":
+                new_id = str(new or "").strip()
+                if not new_id or new_id == project_id:
+                    self._v2_refresh_grid()
+                    return
+                if any(str(r["project_id"]) == new_id for r in rows):
+                    QMessageBox.warning(
+                        self, "项目信息表", f"项目编号「{new_id}」已存在，编号必须唯一。"
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_project(LOCAL_ORG_ID, new_id, cur_name, explicit_parent)
+                dao.soft_delete_project(LOCAL_ORG_ID, project_id)
+                # 编号只是标签, 但面积资料/自定义单元格物理按 project_id 存 → 一并迁移避免脱钩。
+                self._costflow_db.execute(
+                    "UPDATE cloud_project_profile SET project_id=? "
+                    "WHERE org_id='local' AND project_id=?",
+                    (new_id, project_id),
+                )
+                self._costflow_db.execute(
+                    "UPDATE cloud_custom_cell_values SET row_key=? "
+                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
+                    (new_id, project_id),
+                )
+            else:
+                self._v2_refresh_grid()
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息表", f"保存标准项目失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+        self._v2_after_master_data_changed()
+
+    def _v2_save_vendor_master_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑供应商视角里的标准供应商主数据列(Vendor ID / 收款单位)。
+
+        owner: 名称是关联核心(名称唯一、强阻同名); Vendor ID 只是附庸标签。
+        「无法对应」/「空收款单位」行只展示流程原始收款单位, 只读、不可改成主数据
+        (如要成为标准供应商请用「新增行」)。编号改名 = 新编号 upsert + 软删旧编号。
+        """
+        if self._costflow_db is None:
+            return
+        row = self._v2_grid_row_by_id(row_id) if hasattr(self, "_v2_grid_row_by_id") else None
+        if row is None:
+            self._v2_refresh_grid()
+            return
+        if row.raw_cells.get("is_unmatched") or not row.raw_cells.get("is_master"):
+            QMessageBox.information(
+                self,
+                "供应商视角",
+                "「无法对应」/「空收款单位」行只展示流程原始收款单位，不可编辑；"
+                "如需成为标准供应商，请用「新增行」添加。",
+            )
+            self._v2_refresh_grid()
+            return
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check("local", ACTION_EDIT_BUSINESS)
+            if not decision.allowed:
+                QMessageBox.warning(self, "供应商视角", f"当前用户无编辑权限：\n{decision.reason}")
+                self._v2_refresh_grid()
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "供应商视角", f"权限检查失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.master_data_sync import LOCAL_ORG_ID
+        from costflow.services.master_data_edit import name_conflict
+
+        vendor_id = str(row.raw_cells.get("vendor_id") or "")
+        cur_name = str(row.raw_cells.get("supplier_name") or "")
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        rows = list(dao.list_vendors(LOCAL_ORG_ID))
+        try:
+            if col_key == "supplier_name":
+                new_name = str(new or "").strip()
+                others = [
+                    str(r["vendor_name"] or "")
+                    for r in rows
+                    if str(r["vendor_id"]) != vendor_id
+                ]
+                if name_conflict(new_name, others):
+                    QMessageBox.warning(
+                        self, "供应商视角", f"已存在同名标准供应商「{new_name}」，名称必须唯一。"
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_vendor(LOCAL_ORG_ID, vendor_id, new_name)
+            elif col_key == "vendor_id":
+                new_id = str(new or "").strip()
+                if not new_id or new_id == vendor_id:
+                    self._v2_refresh_grid()
+                    return
+                if any(str(r["vendor_id"]) == new_id for r in rows):
+                    QMessageBox.warning(
+                        self, "供应商视角", f"Vendor ID「{new_id}」已存在，编号必须唯一。"
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_vendor(LOCAL_ORG_ID, new_id, cur_name)
+                if vendor_id:
+                    dao.soft_delete_vendor(LOCAL_ORG_ID, vendor_id)
+            else:
+                self._v2_refresh_grid()
+                return
+        except Exception as e:
+            QMessageBox.warning(self, "供应商视角", f"保存标准供应商失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+        self._v2_after_master_data_changed()
+
+    def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:
+        """用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。
+
+        owner 2026-06-07: 三个流程级视角(流程/科目/合约)联动, 成本汇总/供应商视角合计同步重算。
+        """
+        if self._costflow_db is None or record_id < 0:
+            return
+        flag = "是" if str(value or "").strip() == "是" else "否"
+        try:
+            from costflow.db import CellStateDAO
+            from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
+
+            CellStateDAO(self._costflow_db).upsert(
+                record_id, INCLUDE_IN_DYNAMIC_COL, flag, source="user"
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "是否计入动态", f"保存失败：\n{e}")
+            return
+        # 内存记录同步, 让流程/科目/合约三视角立即一致。
+        rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
+        if rec is not None:
+            from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
+
+            d = getattr(rec, "derived", None)
+            if not isinstance(d, dict):
+                d = {}
+                rec.derived = d
+            d[INCLUDE_IN_DYNAMIC_COL] = flag
+        # cell_state 不在成本汇总缓存指纹里 → 显式失效, 否则合计金额不更新。
+        self._v2_cost_summary_cache = None
+        try:
+            from costflow.services.cache_coordinator import CacheCoordinator
+
+            CacheCoordinator(self._costflow_db).invalidate("cost_summary")
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"include_in_dynamic cache invalidate warning: {e}")
+        self._v2_refresh_all_views()
 
     def _v2_save_cost_summary_field(self, row_id: str, col_key: str, value) -> None:
         if self._costflow_db is None:

@@ -457,6 +457,7 @@ class GridMixin:
             self._v2_update_flow_group_cost_button()
             self._v2_update_metric_mode_button()
             self._v2_update_subject_group_buttons()
+            self._v2_update_master_edit_buttons()
             self._v2_refresh_grid()
             # Keep TopToolbar toggle in sync (avoid recursion via blockSignals).
             if self._v2_top_toolbar is not None:
@@ -483,6 +484,22 @@ class GridMixin:
     def _v2_on_flow_group_cost_toggled(self, checked: bool) -> None:
         self._v2_flow_group_by_cost_code = bool(checked)
         self._v2_refresh_grid()
+
+    def _v2_update_master_edit_buttons(self) -> None:
+        """主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。"""
+        tb = getattr(self, "_v2_top_toolbar", None)
+        if tb is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            show = self._v2_view_mode in (ViewMode.PROJECT_INFO, ViewMode.SUPPLIER)
+        except Exception:
+            show = False
+        for name in ("btn_master_add_row", "btn_master_del_row", "btn_master_import"):
+            btn = getattr(tb, name, None)
+            if btn is not None:
+                btn.setVisible(show)
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)
@@ -767,6 +784,9 @@ class GridMixin:
 
             service = PermissionService(self._costflow_db)
             editable_keys = {
+                "project_info_project_id",
+                "project_info_project_name",
+                "project_info_is_sub_row",
                 "project_info_project_type",
                 "project_info_cost_owner",
                 "project_info_latest_progress",

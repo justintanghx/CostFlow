@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from ..cost_logic import compute_area_metric
-from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from ..db import AuditLogDAO, CellStateDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from ..dynamic_cost import INCLUDE_IN_DYNAMIC_COL, effective_in_dynamic
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
 from ..schema import record_id_for_key, split_multi_token
 
@@ -96,6 +97,7 @@ PROJECT_INFO_FIXED_FIELDS = (
     "porch_balcony_deck_area",
     "exterior_wall_area",
     "roof_area",
+    "is_sub_row",
 )
 
 
@@ -185,7 +187,7 @@ class ProjectInfoPresenter:
 
     def build_view(self) -> PresentedView:
         rows = []
-        for project in _project_master_rows(self.db, self.org_id, non_sub_row_only=True):
+        for project in _project_master_rows(self.db, self.org_id, non_sub_row_only=False):
             profile = _profile_by_project(self.db, self.org_id).get(project["project_id"], {})
             values = project_info_values(project, profile)
             lineage = _project_info_lineage(values)
@@ -268,9 +270,25 @@ class CostSummaryPresenter:
             project_ids,
             record_ids=scoped_record_ids,
         )
+        # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子(按流程类型+状态算默认,
+        # 用户可逐行覆盖)。仅在此处(成本汇总)过滤, 不影响共用的 _leaf_split_assignments(科目/合约等)。
+        # 按 record_key 关联流程(record_id 可能是哈希; record_key 与流程稳定对应)。
+        dyn_overrides = _include_in_dynamic_overrides(self.db)
+        flow_by_record_key = {
+            str(flow.get("record_key") or ""): flow
+            for flow in _flow_rows_by_record_id(self.db).values()
+        }
         assignments_by_project: dict[str, list[LeafSplitAssignment]] = {}
         unconfirmed: dict[str, list[LeafSplitAssignment]] = {}
         for assignment in assignments:
+            flow = flow_by_record_key.get(str(assignment.record_key or ""))
+            # 只在能定位到流程、且该流程「不计入动态」时排除; 找不到对应流程则保留(不静默丢钱)。
+            if flow is not None and not effective_in_dynamic(
+                flow.get("flow_type"),
+                flow.get("status"),
+                dyn_overrides.get(int(assignment.record_id or 0)),
+            ):
+                continue
             if assignment.is_confirmed:
                 assignments_by_project.setdefault(assignment.project_id, []).append(assignment)
             else:
@@ -1126,6 +1144,9 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
     )
     values["exterior_wall_area"] = values["main_exterior_wall_area"]
     values["roof_area"] = values["main_roof_area"]
+    # owner 2026-06-07: 项目信息视角 = 可编辑的标准项目主数据表, 显示全部行(含子行),
+    # 末列「是否为子行」标记该项目是否为子行(子行不参与识别/排列)。
+    values["is_sub_row"] = "子行" if _project_is_sub_row(project) else ""
     return values
 
 
@@ -1367,6 +1388,18 @@ def _leaf_split_assignments(
         assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
         out.append(assignment)
     out.extend(_flow_unconfirmed_without_split_rows(db, split_rows, project_ids))
+    return out
+
+
+def _include_in_dynamic_overrides(db: Database) -> dict[int, str]:
+    """record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。"""
+    out: dict[int, str] = {}
+    try:
+        for (rid, col), ov in CellStateDAO(db).all_overrides().items():
+            if col == INCLUDE_IN_DYNAMIC_COL:
+                out[int(rid)] = str(getattr(ov, "value", ov) or "")
+    except Exception as e:  # pragma: no cover - defensive
+        print(f"_include_in_dynamic_overrides warning: {e}")
     return out
 
 

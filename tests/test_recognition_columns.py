@@ -29,7 +29,8 @@ def _index():
 def _rec(rid, addr, amount="100", **extra):
     # recognized_* live in Record.derived (loader lifts them there), not effective.
     derived = {k: v for k, v in extra.items() if k.startswith("recognized_")}
-    raw = {"sw_project_addr": addr, "amount": amount}
+    # 默认「计入动态」(Speed Lark + Approved), 这些用例测聚合而非动态过滤; 需要时可经 extra 覆盖。
+    raw = {"sw_project_addr": addr, "amount": amount, "flow_type": "Speed Lark", "status": "Approved"}
     raw.update({k: v for k, v in extra.items() if not k.startswith("recognized_")})
     return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw), derived=derived)
 

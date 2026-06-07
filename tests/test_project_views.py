@@ -153,6 +153,11 @@ class ProjectViewsTest(unittest.TestCase):
                 },
             ],
         )
+        # 让所有流程「计入动态」(默认按流程类型+状态算)。这些用例测的是聚合/识别逻辑, 不测动态过滤,
+        # 故把流程类型/状态设为合格组合, 使成本汇总照常统计全部叶子 (owner 2026-06-07)。
+        self.db.execute(
+            "UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'"
+        )
         # record_id mirrors the loader: a stable hash of the flow row's
         # record_key (here the keys are "1".."6"), not the source_row.
         rows = [
@@ -374,8 +379,9 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(row.values["summary_dynamic_unit_metric"], 12.5)
         self.assertIsNone(self.cost_summary_row("P3").values["summary_dynamic_unit_metric"])
 
-    def test_project_info_excludes_sub_row_projects(self):
-        # 子行项目(编号约定 S0100-01→父 S0100-00, 或显式 raw_json.parent_id) 不出现在项目信息视图。
+    def test_project_info_includes_all_rows_with_sub_row_flag(self):
+        # owner 2026-06-07: 项目信息视角 = 可编辑标准项目主数据表, 显示全部行(含子行),
+        # 末列「是否为子行」对子行标「子行」、顶层留空。
         import json
 
         now = "1"
@@ -394,11 +400,16 @@ class ProjectViewsTest(unittest.TestCase):
             "created_at, updated_at) VALUES('local', 'CHILD-X', '显式parent子行', ?, ?, ?)",
             (json.dumps({"parent_id": "P1"}), now, now),
         )
-        ids = {r.row_key for r in ProjectInfoPresenter(self.db).build_view().confirmed_rows}
-        self.assertIn("S0100-00", ids)  # 非子行(NN=00) → 列出
-        self.assertIn("P1", ids)  # 原有顶层
-        self.assertNotIn("S0100-01", ids)  # 编号派生子行 → 排除
-        self.assertNotIn("CHILD-X", ids)  # 显式 parent → 排除
+        rows = {r.row_key: r for r in ProjectInfoPresenter(self.db).build_view().confirmed_rows}
+        # 全部行(含子行)都列出。
+        self.assertIn("S0100-00", rows)
+        self.assertIn("S0100-01", rows)
+        self.assertIn("CHILD-X", rows)
+        self.assertIn("P1", rows)
+        # 「是否为子行」: 顶层留空, 子行标「子行」。
+        self.assertEqual(rows["S0100-00"].values["is_sub_row"], "")  # NN=00 → 顶层
+        self.assertEqual(rows["S0100-01"].values["is_sub_row"], "子行")  # 编号派生子行
+        self.assertEqual(rows["CHILD-X"].values["is_sub_row"], "子行")  # 显式 parent
 
 
 if __name__ == "__main__":

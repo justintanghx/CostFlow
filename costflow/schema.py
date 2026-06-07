@@ -130,6 +130,31 @@ SPEED_LARK_LABEL = "Speed Lark"
 RAMP_LABEL = "Ramp"
 PAYMENT_LARK_LABEL = "Payment Lark"
 
+
+def display_flow_type_of(raw_flow_type) -> str:
+    """Raw 流程类型 → 6 个展示类别(与 Record.display_flow_type 同口径, 供非 Record 路径复用)。"""
+    ft = str(raw_flow_type or "").strip()
+    low = ft.casefold()
+    if "speed request" in low:
+        return SPEED_LARK_LABEL
+    if low == "ramp":
+        return RAMP_LABEL
+    if low.startswith("payment"):
+        return ft  # 已是 "Payment - Entity Expense" 等规范形
+    return ft or "(未分类)"
+
+
+def flow_type_group_of(raw_flow_type) -> str:
+    """粗分组: Speed Lark / Ramp / Payment Lark。"""
+    d = display_flow_type_of(raw_flow_type)
+    return PAYMENT_LARK_LABEL if d.startswith("Payment") else d
+
+
+def status_text_of(raw_flow_type, raw_status) -> str:
+    """流程状态文本(Ramp 流程默认 "Ramp")。与 Record.status_text 同口径。"""
+    st = str(raw_status or "").strip()
+    return st or ("Ramp" if flow_type_group_of(raw_flow_type) == RAMP_LABEL else "")
+
 # Detailed display sub-types (6 user-facing categories).
 DISPLAY_FLOW_TYPES = [
     "Speed Lark",
@@ -179,29 +204,16 @@ class Record:
     @property
     def display_flow_type(self) -> str:
         """One of the 6 display categories."""
-        ft = (self.get("flow_type") or "").strip()
-        low = ft.casefold()
-        if "speed request" in low:
-            return SPEED_LARK_LABEL
-        if low == "ramp":
-            return RAMP_LABEL
-        if low.startswith("payment"):
-            # Already in canonical form: "Payment - Entity Expense", etc.
-            return ft
-        return ft or "(未分类)"
+        return display_flow_type_of(self.get("flow_type"))
 
     @property
     def flow_type_group(self) -> str:
         """Coarse grouping: Speed Lark / Ramp / Payment Lark."""
-        d = self.display_flow_type
-        if d.startswith("Payment"):
-            return PAYMENT_LARK_LABEL
-        return d
+        return flow_type_group_of(self.get("flow_type"))
 
     @property
     def status_text(self) -> str:
-        st = (self.get("status") or "").strip()
-        return st or ("Ramp" if self.flow_type_group == RAMP_LABEL else "")
+        return status_text_of(self.get("flow_type"), self.get("status"))
 
     @property
     def link(self) -> str:

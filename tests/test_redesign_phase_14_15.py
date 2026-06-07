@@ -402,6 +402,8 @@ class RedesignPhase1415Test(unittest.TestCase):
                 """,
                 row,
             )
+        # 让流程「计入动态」, 成本汇总照常统计该叶子(本用例测大额叶子 rollup, 非动态过滤)。
+        self.db.execute("UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'")
 
 
 class MockDownloader:

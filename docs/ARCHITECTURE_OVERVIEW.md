@@ -76,7 +76,12 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
   **以 DB 为准**（不再从 xlsx 启动播种）。
 - **「子行」概念**：`raw_json.parent_id` 非空，或编号形如 `Sxxxx-NN`（NN≠00，
   `project_map.derive_parent_id` / `ID_CHILD_PATTERN`）可派生父项目 → 子行（不参与识别 / 视图排列）。
-- 在 `views/master_data_dialog.py` 编辑（含「从 Excel 导入」按钮——保留的主数据更新入口）。
+- **主数据编辑（2026-06-07 改）**：原 `views/master_data_dialog.py` 弹窗已删；标准项目改在**项目信息视角**、
+  标准供应商改在**供应商视角**内联编辑（工具栏「新增行 / 删除选中行 / 从 Excel 导入」+ 双击改名 / 标记子行）。
+  纯逻辑在 `services/master_data_edit.py`（**名称强唯一**）；改后经 `analysis._v2_after_master_data_changed`
+  标脏 + 重识别 + 刷新。
+- **名称是关联核心、编号只是标签（owner 2026-06-07）**：识别 / 汇总一律按「名称」字面值；项目编号 / Vendor ID
+  不承担任何关联、可自由编辑。主数据里没有的名称 = 「无法对应」类（展示流程原始名，不自动写入主数据）。
 
 ---
 
@@ -113,8 +118,14 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 - **成本汇总有两条代码路径**：主 = `services/project_views.py` 的 `CostSummaryPresenter`（DB，经
   `grid_controller → build_cost_summary_rows`）；兜底 = `presenter._build_cost_summary_view`
   （split-engine）。两条都按「识别项目名字面值」归桶。
-- **供应商视角**：`services/analysis_views.py` 的 `_build_supplier_view_uncached`，按「识别收款单位
-  字面值」归桶。
+- **项目信息视角（2026-06-07 改）**：= 可编辑的标准项目主数据表，**显示全部行（含子行）**，末列「是否为子行」；
+  编号 / 名称 / 子行可编辑（`editing._v2_save_project_master_field` → `cloud_project_master`）。
+- **供应商视角（2026-06-07 改）**：主网格走 `presenter._build_supplier_view` —— 仅 4 列（Vendor ID / 收款单位 /
+  流程金额 / 流程拆分金额）、**每收款单位一行（无明细）**、可编辑标准供应商主数据。行分三类：① 正常识别（标准供应商，
+  含 0 流程也显示）、② 空收款单位、③ 无法对应（展示原始 payee，只读）。按**冻结识别**
+  （`Record.derived.recognized_vendor_*`）归桶。流程金额 = 去重流程额、流程拆分金额 = 叶子拆分额。
+  `services/analysis_views._build_supplier_view_uncached`（旧式 header+明细）仅供「独立作用域工作台」弹窗 ——
+  本应与主视角同一逻辑（历史重复代码，待统一）。
 - **合约视角**：`contract_engine.py` + `contracts` / `contract_rows` 表（与已删的「合同台账」
   `cloud_contract_ledger` 是两套独立系统）。
 
@@ -141,7 +152,7 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 | 领域 | 文件 |
 |---|---|
 | 拆分核心 | `costflow/split_engine.py`、`costflow/cost_rollup.py`、`costflow/services/split_cache.py`（缓存版本 `_SPLIT_ALGORITHM_VERSION`）|
-| 识别 / 主数据 | `costflow/project_map.py`、`costflow/master_data_sync.py`、`costflow/views/master_data_dialog.py` |
+| 识别 / 主数据 | `costflow/project_map.py`、`costflow/master_data_sync.py`、`costflow/services/master_data_edit.py`（主数据编辑纯逻辑） |
 | 视图渲染 | `costflow/views/presenter.py`、`costflow/views/grid.py` / `grid_columns.py`、`costflow/services/project_views.py` / `analysis_views.py` |
 | 主窗 / 控制器 | `costflow/app/main_window.py` + `costflow/app/controllers/`（grid_controller / analysis / editing / filtering / workbook / project_resolution / persistence / refresh）|
 | 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py` |

@@ -1,0 +1,76 @@
+"""数据源弹窗的「导入 Excel/CSV」按钮(在线下载失败时的替代入口, owner 2026-06-07)。
+
+- StartupDialog 给 Speed Lark / Ramp / Payment Lark 各加导入按钮(Project 不加);
+- 控制器 `_import_source_artifact_manual` 走与下载相同的 `ingest_source_artifact` 流程导入本地文件。
+"""
+
+from __future__ import annotations
+
+
+def test_startup_dialog_per_source_import_buttons(qapp):
+    from PyQt6.QtWidgets import QPushButton
+
+    from costflow.views.startup_dialog import StartupDialog
+
+    calls = []
+    dlg = StartupDialog(on_import=lambda key: (calls.append(key), True)[1])
+    import_btns = [b for b in dlg.findChildren(QPushButton) if "导入" in b.text()]
+    # Speed Lark / Ramp / Payment Lark 各一个; Project 不加。
+    assert len(import_btns) == 3
+    import_btns[0].click()  # REFRESH_KEYS 顺序第一个可导入源 = speed_lark
+    assert calls == ["speed_lark"]
+    # 导入成功 → 状态行更新, 并取消该源的下载勾选。
+    assert "导入成功" in dlg._status_labels["speed_lark"].text()
+    assert dlg.checks["speed_lark"].isChecked() is False
+
+
+def test_startup_dialog_no_import_buttons_without_callback(qapp):
+    from PyQt6.QtWidgets import QPushButton
+
+    from costflow.views.startup_dialog import StartupDialog
+
+    dlg = StartupDialog()  # 无 on_import → 保持旧行为, 无导入按钮
+    assert [b for b in dlg.findChildren(QPushButton) if "导入" in b.text()] == []
+
+
+def test_manual_import_ingests_local_file(loaded_window, tmp_path, monkeypatch):
+    from openpyxl import Workbook
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    # 合法 Speed Lark 工作簿(3 个 Construction Cost Request 表 + 一行数据)。
+    path = tmp_path / "speed.xlsx"
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name in [
+        "Construction Cost Request",
+        "Construction Cost Request（1）",
+        "Construction Cost Request（1）（2）",
+    ]:
+        ws = wb.create_sheet(name)
+        ws.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+        ws.append(["REQ-IMPORT", "Approved"] + [""] * 127)
+    wb.save(str(path))
+
+    window = loaded_window
+    window._manual_import_done = False
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
+    )
+    ok = window._import_source_artifact_manual(SOURCE_SPEED_LARK)
+    assert ok is True
+    assert window._manual_import_done is True
+
+
+def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_RAMP
+
+    window = loaded_window
+    window._manual_import_done = False
+    # 用户取消选择文件 → 返回 False, 不标记导入。
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
+    assert window._import_source_artifact_manual(SOURCE_RAMP) is False
+    assert window._manual_import_done is False

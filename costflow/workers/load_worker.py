@@ -8,7 +8,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from ..cost_code import load_cost_codes
 from ..db import FlowTransactionDAO
-from ..loader import load_flow_transactions, load_total_sheet
+from ..loader import hydrate_recognition_from_db, load_flow_transactions, load_total_sheet
 from ..master_data_sync import recognize_vendors_if_missing, resolve_master_indexes
 from ..paths import inputs_dir
 
@@ -42,8 +42,12 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
     projects, vendors = resolve_master_indexes(db, lookup_path, idir)
     cost_codes = load_cost_codes(idir)
     # 一次性补齐 per-flow 识别收款单位(item 1C-2)；已识别过则 COUNT 守卫直接跳过。
+    # 识别写库后, 刷新内存 records 的 derived —— 否则首加载(records 在识别写库前已构建)
+    # 供应商视角读旧 derived 会"全部无法对应"(owner 2026-06-07 复现的根因)。
     try:
-        recognize_vendors_if_missing(db, vendors)
+        done = recognize_vendors_if_missing(db, vendors)
+        if done:
+            hydrate_recognition_from_db(db, result.records)
     except Exception as e:
         print(f"vendor recognition warning: {e}")
     split_engine = None

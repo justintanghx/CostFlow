@@ -62,7 +62,6 @@ from costflow.app.controllers import (
     GridInteractionMixin,
     GridMixin,
     PersistenceMixin,
-    PlanAcceptanceMixin,
     ProjectResolutionMixin,
     RefreshMixin,
     WorkbookMixin,
@@ -112,7 +111,6 @@ from costflow.workers import (
 class MainWindow(
     ProjectResolutionMixin,
     PersistenceMixin,
-    PlanAcceptanceMixin,
     EditingMixin,
     FilteringMixin,
     GridInteractionMixin,

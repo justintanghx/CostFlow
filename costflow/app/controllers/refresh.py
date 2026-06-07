@@ -39,7 +39,13 @@ class RefreshMixin:
         try:
             from costflow.views.startup_dialog import StartupDialog
 
-            dlg = StartupDialog(self, cloud_enabled=False, source_meta=self._load_source_meta())
+            self._manual_import_done = False
+            dlg = StartupDialog(
+                self,
+                cloud_enabled=False,
+                source_meta=self._load_source_meta(),
+                on_import=self._import_source_artifact_manual,
+            )
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 sel = set(dlg.selected())
                 selected_sources = sel & {
@@ -86,18 +92,29 @@ class RefreshMixin:
         try:
             from costflow.views.startup_dialog import StartupDialog
 
-            dlg = StartupDialog(self, cloud_enabled=False, source_meta=self._load_source_meta())
+            self._manual_import_done = False
+            dlg = StartupDialog(
+                self,
+                cloud_enabled=False,
+                source_meta=self._load_source_meta(),
+                on_import=self._import_source_artifact_manual,
+            )
             dlg.setWindowTitle("更新 Lark/Ramp 数据源")
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                sel = set(dlg.selected())
-                selected_sources = sel & {
+            accepted = dlg.exec() == QDialog.DialogCode.Accepted
+            selected_sources = set()
+            if accepted:
+                selected_sources = set(dlg.selected()) & {
                     SOURCE_SPEED_LARK,
                     SOURCE_PAYMENT_LARK,
                     SOURCE_RAMP,
                     SOURCE_PROJECT,
                 }
-                if selected_sources:
-                    self.start_lark_data_refresh(sources=selected_sources)
+            if selected_sources:
+                # 勾选了在线下载 → 下载完成后自动重载。
+                self.start_lark_data_refresh(sources=selected_sources)
+            elif getattr(self, "_manual_import_done", False):
+                # 只手动导入了本地文件(没勾下载) → 直接重载展示新数据。
+                self.load_default_excel(startup=False)
             return
         except Exception as e:
             import traceback
@@ -122,6 +139,58 @@ class RefreshMixin:
             self.start_lark_data_refresh(update_lark=False, update_ramp=True)
         elif clicked == btn_both:
             self.start_lark_data_refresh(update_lark=True, update_ramp=True)
+
+    def _import_source_artifact_manual(self, source_key: str) -> bool:
+        """手动导入本地 Excel/CSV 到指定数据源(在线下载失败时的替代入口, owner 2026-06-07)。
+
+        走与在线下载**完全相同**的处理流程(`ingest_source_artifact` → transform + 入库 +
+        失效拆分缓存 + 写源元数据), 仅跳过浏览器自动化。成功返回 True; 真正的展示刷新由
+        ``ask_manual_data_refresh`` / ``ask_initial_lark_refresh`` 在弹窗关闭后统一触发。
+        """
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+        if getattr(self, "_costflow_db", None) is None:
+            QMessageBox.warning(self, "导入数据源", "数据库未初始化。")
+            return False
+        if self.refresh_active() or getattr(self, "download_active", False):
+            QMessageBox.information(self, "导入数据源", "当前有下载/刷新任务在进行，请稍后再导入。")
+            return False
+        label = SOURCE_LABELS.get(source_key, source_key)
+        if source_key == SOURCE_RAMP:
+            file_filter = "数据文件 (*.xlsx *.xlsm *.csv *.zip);;所有文件 (*.*)"
+        else:
+            file_filter = "Excel (*.xlsx *.xlsm);;CSV (*.csv);;所有文件 (*.*)"
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"选择 {label} 数据文件", self.script_dir(), file_filter
+        )
+        if not path:
+            return False
+        from costflow.integrations.source_ingestion import ingest_source_artifact
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            report = ingest_source_artifact(source_key, path, self._costflow_db)
+        except Exception as e:  # pragma: no cover - defensive
+            report = None
+            err = str(e)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if report is None:
+            QMessageBox.warning(self, "导入失败", f"{label} 导入出错：\n{err}")
+            return False
+        if not report.ok:
+            QMessageBox.warning(
+                self, "导入失败", f"{label} 导入失败：\n" + "\n".join(report.errors)
+            )
+            return False
+        self._manual_import_done = True
+        QMessageBox.information(
+            self,
+            "导入成功",
+            f"{label}：已导入 {report.rows_imported} 行。\n关闭本窗口后将自动刷新展示。",
+        )
+        return True
 
     def refresh_active(self):
         return (

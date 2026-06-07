@@ -61,6 +61,7 @@ G_PROJECT_INFO_BASE = "project_info_base_band"
 G_PROJECT_INFO_MAIN = "project_info_main_band"
 G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
+G_PROJECT_INFO_FLAG = "project_info_flag_band"
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -177,6 +178,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_PROJECT_INFO_FORMULA, "面积公式",
               visible_modes={ViewMode.PROJECT_INFO},
               bg="#FFF4E0", fg="#7C5E2C"),
+    GridGroup(G_PROJECT_INFO_FLAG, "子行标记",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#F1ECE3", fg="#5D4037"),
 ]
 
 
@@ -272,6 +276,11 @@ COLUMNS: List[GridColumn] = [
     GridColumn("split_amount",  "识别拆分金额",       G_PAYMENT, editable=True, align="right",
                width=110, is_amount=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
+    # owner 2026-06-07: 每条流程「是否计入动态」(默认按类型+状态算, 可逐行改, 状态变自动跟随)。
+    # 成本汇总/供应商视角的金额求和只统计「是」的取数叶子。三个流程级视角联动。
+    GridColumn("include_in_dynamic", "是否计入动态", G_PAYMENT, editable=True, align="center",
+               width=110, dropdown="yes_no",
+               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
     GridColumn("payer",         "流程付款单位",       G_PAYMENT, editable=False, width=140,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
     GridColumn("payee",         "流程收款单位",       G_PAYMENT, editable=False, width=140,
@@ -445,6 +454,9 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.PROJECT_INFO}, field_key="exterior_wall_area"),
     GridColumn("project_info_roof_area", "Roof Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="roof_area"),
+    # owner 2026-06-07: 末列「是否为子行」——填「子行」=该项目不参与识别/排列, 清空=顶层项目。
+    GridColumn("project_info_is_sub_row", "是否为子行", G_PROJECT_INFO_FLAG, editable=False, width=120,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="is_sub_row"),
 
     # ----- 跨项目成本汇总视角 -----
     GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,
@@ -501,8 +513,26 @@ ADMIN_EDITABLE_KEYS = {
 }
 
 
+# owner 2026-06-07: 供应商视角 = 可编辑标准供应商主数据表, 每收款单位只一行, 仅 4 列。
+SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "flow_amount", "split_amount")
+
+
 def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:
+    import dataclasses
+
     hidden = set(hidden_keys or ())
+    if mode == ViewMode.SUPPLIER:
+        by_key = {c.key: c for c in COLUMNS}
+        cols: List[GridColumn] = []
+        for key in SUPPLIER_VISIBLE_KEYS:
+            if key in hidden or key not in by_key:
+                continue
+            col = by_key[key]
+            if key == "split_amount":
+                # 复用 split_amount 单元格值, 但供应商视角下标题=「流程拆分金额」且只读(聚合值)。
+                col = dataclasses.replace(col, label="流程拆分金额", editable=False)
+            cols.append(col)
+        return cols
     return [c for c in COLUMNS if c.visible_in(mode) and c.key not in hidden]
 
 

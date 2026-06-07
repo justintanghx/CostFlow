@@ -12,7 +12,6 @@ from costflow.app.controllers.grid_controller import GridMixin
 from costflow.app.controllers.grid_interaction import GridInteractionMixin
 from costflow.app.controllers.download_controller import DownloadMixin
 from costflow.app.controllers.persistence import PersistenceMixin
-from costflow.app.controllers.plan_acceptance import PlanAcceptanceMixin
 from costflow.app.controllers.project_resolution import ProjectResolutionMixin
 from costflow.app.controllers.refresh import RefreshMixin
 from costflow.app.controllers.workbook import WorkbookMixin
@@ -26,7 +25,6 @@ __all__ = [
     "GridInteractionMixin",
     "GridMixin",
     "PersistenceMixin",
-    "PlanAcceptanceMixin",
     "ProjectResolutionMixin",
     "RefreshMixin",
     "WorkbookMixin",

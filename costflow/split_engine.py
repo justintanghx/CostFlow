@@ -58,6 +58,13 @@ _LABOUR_AT_PREFIX = re.compile(
 )
 
 
+# 后缀式劳务措辞，如 "<项目> 9 hrs"、"<项目> 18 hours"、"<项目> 2 days"。去掉它即得项目 token。
+_LABOUR_SUFFIX = re.compile(
+    r"(?i)\s+\d+(?:\.\d+)?\s*"
+    r"(?:days?|hours?|hrs?|h|mins?|minutes?|wks?|weeks?|months?|mons?)\s*$"
+)
+
+
 def _strip_labour_prefix(segment: str) -> str:
     """Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情
     segment, leaving just the project token (``"6 days at 1585"`` → ``"1585"``,
@@ -68,6 +75,19 @@ def _strip_labour_prefix(segment: str) -> str:
     return s[m.end():].strip() if m else s
 
 
+def _strip_labour_phrases(segment: str) -> str:
+    """Strip BOTH the leading ``"N hrs at "`` prefix AND the trailing ``" 9 hrs"``
+    suffix labour wording, leaving just the project token. ``desc_details`` uses
+    either spelling (``"6 days at 1585"`` 前缀 / ``"1049 Woodland Ave 9 hrs"`` 后缀);
+    both must reduce to the clean address so it matches an ``sw_project_addr`` token."""
+    s = _strip_labour_prefix(segment)
+    prev = None
+    while prev != s:  # 可能 "<addr> 2 days 3 hrs" 连续后缀
+        prev = s
+        s = _LABOUR_SUFFIX.sub("", s).strip()
+    return s
+
+
 def project_name_from_detail(segment: str, l1_tokens: Sequence[str]) -> str:
     """Map a 流程详情 segment back to the canonical project name from
     ``sw_project_addr`` (the L1 row, item 1C).
@@ -75,13 +95,13 @@ def project_name_from_detail(segment: str, l1_tokens: Sequence[str]) -> str:
     The frozen transformer already extracted clean project names into
     ``sw_project_addr`` (combining the Reason / Details / PROJECT columns), so
     that is the authoritative spelling. ``desc_details`` sometimes carries the
-    same project wrapped in a ``"N days at <project>"`` labour phrase; showing
-    that raw text as the 二级行 project name both reads badly and breaks the
-    项目筛选 exact-match (which silently hides the whole flow). We strip the
-    labour prefix and match the remainder to an L1 token (case-insensitive
-    exact). Falls back to the stripped text when nothing matches — rare, messy
-    源数据 we'd rather surface verbatim than mis-map."""
-    stripped = _strip_labour_prefix(segment)
+    same project wrapped in labour wording — either ``"N days at <project>"``
+    (前缀) or ``"<project> N hrs"`` (后缀). Showing that raw text as the 拆分科目行
+    project name both reads badly and breaks 项目筛选 exact-match (silently hiding
+    the whole flow). We strip BOTH forms and match the remainder to an L1 token
+    (case-insensitive exact). owner 铁律(2026-06-08): 拆分行项目名只能来自
+    ``sw_project_addr`` —— 命中则返回该 L1 token; 实在匹配不上才回退到去措辞后的文本。"""
+    stripped = _strip_labour_phrases(segment)
     sc = stripped.casefold()
     for tok in l1_tokens:
         if str(tok).strip().casefold() == sc:

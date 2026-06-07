@@ -21,6 +21,7 @@ from typing import Dict, List, Mapping, Optional, Tuple
 import pandas as pd
 
 from .db import CellStateDAO, Database, FlowTransactionDAO
+from .dynamic_cost import INCLUDE_IN_DYNAMIC_COL
 from .schema import (
     COLUMN_INDEX,
     COLUMN_KEYS,
@@ -311,6 +312,12 @@ def load_flow_transactions(
                 if (rid, key) in overrides:
                     effective[key] = overrides[(rid, key)]
 
+        derived = _recognition_derived(row)
+        # 是否计入动态: 把用户对该流程的覆盖(cell_state)带进 derived; 没覆盖则不放, 求和时按默认实时算。
+        flag_override = overrides.get((rid, INCLUDE_IN_DYNAMIC_COL))
+        if flag_override is not None:
+            derived[INCLUDE_IN_DYNAMIC_COL] = flag_override
+
         records.append(
             Record(
                 record_id=rid,
@@ -319,7 +326,7 @@ def load_flow_transactions(
                 effective=effective,
                 record_key=record_key,
                 payment_date=_parse_payment_date(effective.get("request_no", "")),
-                derived=_recognition_derived(row),
+                derived=derived,
             )
         )
 
@@ -327,6 +334,38 @@ def load_flow_transactions(
     if not records:
         warnings.append("SQLite flow_transactions 当前没有可展示的线上源数据。")
     return LoadResult(records=records, header_warnings=warnings, raw_path=raw_path)
+
+
+def hydrate_recognition_from_db(db: Database, records) -> int:
+    """用 DB 里持久化的识别列(recognized_project_*/recognized_vendor_*)刷新内存 Record.derived。
+
+    解决首加载顺序问题: ``load_flow_transactions`` 先构建 records, 之后 ``recognize_vendors_if_missing``
+    才把识别结果写进 DB —— 此时内存 records 的 derived 还是旧的(空), 导致供应商视角(读 Record.derived)
+    显示"全部无法对应"。识别写库后调用本函数, 让 records 立刻反映识别结果。返回刷新的行数。"""
+    if db is None or not records:
+        return 0
+    try:
+        by_key = {}
+        for row in FlowTransactionDAO(db).all_rows():
+            rk = str(row.get("record_key") or "").strip()
+            if rk:
+                by_key[rk] = _recognition_derived(row)
+    except Exception as e:  # pragma: no cover - defensive
+        print(f"hydrate_recognition_from_db read warning: {e}")
+        return 0
+    updated = 0
+    for rec in records:
+        rk = str(getattr(rec, "record_key", "") or "").strip()
+        derived = by_key.get(rk)
+        if not rk or derived is None:
+            continue
+        d = getattr(rec, "derived", None)
+        if not isinstance(d, dict):
+            d = {}
+            rec.derived = d
+        d.update(derived)
+        updated += 1
+    return updated
 
 
 def record_search_blob(rec: Record) -> str:

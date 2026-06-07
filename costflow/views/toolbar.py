@@ -161,20 +161,25 @@ class TopToolbar(QWidget):
         layout.addWidget(self.btn_view_fee_category)
 
 
-        self.btn_special_modules = self._mk_menu_button("业务模块 ▾", [
-            ("modules.master_data", "标准项目·供应商"),
-        ])
-        layout.addWidget(self.btn_special_modules)
-
-        self.btn_plan_acceptance = QToolButton(self)
-        self.btn_plan_acceptance.setText("计划验收")
-        self.btn_plan_acceptance.setToolTip(
-            "打开 UI 重构计划一致性验收工作台（仅 PyQt 可见可操作算完成）"
-        )
-        self.btn_plan_acceptance.clicked.connect(
-            lambda: self.triggered.emit("acceptance.open", {})
-        )
-        layout.addWidget(self.btn_plan_acceptance)
+        # owner 2026-06-07: 项目信息/供应商视角 = 可编辑主数据表, 这 3 个按钮只在这两视角显示。
+        self.btn_master_add_row = QToolButton(self)
+        self.btn_master_add_row.setText("新增行")
+        self.btn_master_add_row.setToolTip("在当前主数据表(项目信息/供应商视角)新增一行")
+        self.btn_master_add_row.clicked.connect(lambda: self.triggered.emit("master.add_row", {}))
+        self.btn_master_add_row.setVisible(False)
+        layout.addWidget(self.btn_master_add_row)
+        self.btn_master_del_row = QToolButton(self)
+        self.btn_master_del_row.setText("删除选中行")
+        self.btn_master_del_row.setToolTip("删除当前选中的标准项目/标准供应商行(软删除)")
+        self.btn_master_del_row.clicked.connect(lambda: self.triggered.emit("master.del_row", {}))
+        self.btn_master_del_row.setVisible(False)
+        layout.addWidget(self.btn_master_del_row)
+        self.btn_master_import = QToolButton(self)
+        self.btn_master_import.setText("从 Excel 导入…")
+        self.btn_master_import.setToolTip("从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商")
+        self.btn_master_import.clicked.connect(lambda: self.triggered.emit("master.import", {}))
+        self.btn_master_import.setVisible(False)
+        layout.addWidget(self.btn_master_import)
 
         layout.addWidget(self._vline())
         for btn in (
@@ -188,10 +193,6 @@ class TopToolbar(QWidget):
             self.btn_view_fee_category,
         ):
             btn.setVisible(show_view_buttons)
-        # Business modules are operational dialogs, not view toggles. Keep this
-        # menu visible in the compact main workbench so users can open them.
-        self.btn_special_modules.setVisible(True)
-        self.btn_plan_acceptance.setVisible(True)
 
         # ---- Undo / Redo (item 9) ----
         self.btn_undo = QToolButton(self)

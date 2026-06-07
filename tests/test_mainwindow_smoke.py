@@ -11,7 +11,7 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QLineEdit, QPushButton, QTableWidget
+from PyQt6.QtWidgets import QLabel, QLineEdit, QPushButton
 
 from costflow.views.grid_columns import ViewMode
 
@@ -328,6 +328,8 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
                 "recognized_project_state": "confirmed",
                 "recognized_project_method": "exact_id",
                 "amount": 75,
+                "flow_type": "Speed Lark",
+                "status": "Approved",
             }
         ],
     )
@@ -931,6 +933,8 @@ def test_scoped_window_resolves_project_count_from_ui_overrides(loaded_window, s
                 "recognized_project_name": "Scoped Override Project",
                 "recognized_project_state": "confirmed",
                 "amount": 880,
+                "flow_type": "Speed Lark",
+                "status": "Approved",
             }
         ],
     )
@@ -1069,40 +1073,3 @@ def test_cell_edit_and_undo(loaded_window, sample_projects):
 
     window._v2_undo_stack.undo()
     assert record.get("remark") == original
-
-
-def test_plan_acceptance_dialog_opens_and_lists_items(loaded_window):
-
-    from costflow.services.plan_acceptance import AcceptanceStatus, PlanAcceptanceService
-    from costflow.views.plan_acceptance_dialog import PlanAcceptanceDialog
-
-    window = loaded_window
-    toolbar = window._v2_top_toolbar
-    assert toolbar is not None
-    assert getattr(toolbar, "btn_plan_acceptance", None) is not None
-
-    window._v2_on_toolbar_action("acceptance.open", {})
-    dialog = getattr(window, "_plan_acceptance_dialog", None)
-    assert dialog is not None
-    assert dialog.isVisible()
-
-    table = dialog.findChild(QTableWidget)
-    assert table is not None
-    assert table.rowCount() >= 28
-
-    items = PlanAcceptanceService().evaluate(window)
-    statuses = {item.status for item in items}
-    assert AcceptanceStatus.UI_READY in statuses
-    assert AcceptanceStatus.SERVICE_ONLY in statuses
-    assert AcceptanceStatus.MISSING in statuses
-
-    dialog.refresh()
-    assert dialog._summary_label.text().startswith("共 ")
-
-    standalone = PlanAcceptanceDialog(
-        evaluate_fn=lambda: PlanAcceptanceService().evaluate(window),
-        open_action_fn=window._v2_on_toolbar_action,
-        parent=window,
-    )
-    standalone.refresh()
-    assert standalone._table.rowCount() >= 28
