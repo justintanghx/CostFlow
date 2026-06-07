@@ -291,10 +291,6 @@ class WorkbookMixin:
                     self._v2_restore_active_filters()
                 except Exception as e:
                     print(f"restore active filters warning: {e}")
-                try:
-                    self._v2_restore_matrix_expanded()
-                except Exception as e:
-                    print(f"restore matrix expanded warning: {e}")
                 self._v2_active_filters_restored = True
             # 组合筛选栏不再预填数据源默认值；数据源筛选仅由「数据源筛选栏」负责。
             # Build legacy dict list from Record objects so downloads, the

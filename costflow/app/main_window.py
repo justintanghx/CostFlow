@@ -199,12 +199,6 @@ class MainWindow(
         self._v2_header_filters_by_mode = {}
         self._v2_header_sorts_by_mode = {}
         self._v2_collapsed_groups_by_mode = {}
-        # 多项目矩阵视角:每个视角(value)记录已展开的项目名称集合。
-        self._v2_matrix_expanded_by_mode = {}
-        # 用户对每个视角是否手动关闭矩阵(True=不进入矩阵,即使条件满足)。
-        self._v2_matrix_disabled_by_mode = {}
-        # 用户为每个视角自定义的"展开态明细列"key 列表;空 / 未设 → 走默认值。
-        self._v2_matrix_detail_keys_by_mode = {}
         self._v2_grid_header_filters = {}
         self._v2_grid_header_sorts = {}
         self._v2_project_alias_version = 0
