@@ -259,7 +259,6 @@ def build_cost_summary_rows(
                     "summary_pending_cost_note",
                 }
             )
-            row.cells.setdefault("summary_weekly_report", "打开周报")
         row.raw_cells.update(values)
         row.raw_cells.update(
             {
@@ -1488,7 +1487,6 @@ def _build_cost_summary_view(
         row.cells["summary_paid_amount"] = _fmt_amount(paid)
         row.cells["summary_paid_dynamic_ratio"] = f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
         row.cells["summary_remaining_payment"] = _fmt_amount(remain)
-        row.cells["summary_weekly_report"] = "双击查看" if project_id else ""
         mapped_tokens = sorted(bucket.get("mapped_tokens") or bucket["raw_tokens"], key=str.casefold)
         row.cells["summary_source_project_tokens"] = " | ".join(mapped_tokens)
         row.cells["summary_mapping_status"] = status

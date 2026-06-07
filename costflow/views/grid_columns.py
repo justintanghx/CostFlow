@@ -485,8 +485,6 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.COST_SUMMARY}, is_percent=True),
     GridColumn("summary_remaining_payment", "剩余未付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
                visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_weekly_report", "成本周报", G_SUMMARY_STATUS, editable=False, width=110,
-               visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_mapping_status", "映射状态", G_SUMMARY_STATUS, editable=False, width=170,
                visible_modes={ViewMode.COST_SUMMARY}),
     GridColumn("summary_source_project_tokens", "Source Project Tokens", G_SUMMARY_STATUS, editable=False, width=240,

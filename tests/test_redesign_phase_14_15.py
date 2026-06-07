@@ -14,7 +14,6 @@ from costflow.services.permissions import (
     ProjectPermission,
 )
 from costflow.services.project_views import CostSummaryPresenter, FormulaLineage
-from costflow.services.reports import ReportService
 from costflow.services.right_click_actions import (
     ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
@@ -338,7 +337,6 @@ class RedesignPhase1415Test(unittest.TestCase):
 
     def test_phase15_local_services_without_supabase_and_large_leaf_rollup(self):
         SourceVersionService(self.db).latest_fingerprints("speed_lark")
-        ReportService(self.db).list_project_weekly_reports("P1")
         service = RightClickActionService(self.db, translator=lambda text: text)
         context = SelectionResolver().resolve(
             view_key="flow",

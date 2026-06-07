@@ -32,9 +32,6 @@ class _StubWindow:
     def _v2_open_scoped_cost_summary_window(self, field_key, value, scope_keys=None):
         return None
 
-    def _v2_open_report_browser(self):
-        return None
-
     def _v2_open_contract_ledger_browser(self):
         return None
 
@@ -102,14 +99,13 @@ class PlanAcceptanceServiceTest(unittest.TestCase):
         self.assertIn("成本汇总", categories)
         self.assertIn("预算导入", categories)
         self.assertIn("源版本", categories)
-        self.assertGreaterEqual(len(PLAN_ACCEPTANCE_SPECS), 30)
+        self.assertGreaterEqual(len(PLAN_ACCEPTANCE_SPECS), 28)
 
     def test_evaluate_stub_window_marks_acceptance_ui_ready(self):
         items = PlanAcceptanceService().evaluate(_StubWindow())
         by_id = {item.id: item for item in items}
         self.assertEqual(by_id["acceptance.workbench"].status, AcceptanceStatus.UI_READY)
         self.assertEqual(by_id["cost_summary.view"].status, AcceptanceStatus.UI_READY)
-        self.assertEqual(by_id["reports.browser"].status, AcceptanceStatus.UI_READY)
 
     def test_evaluate_marks_redesign_budget_and_source_version_service_only(self):
         items = PlanAcceptanceService().evaluate(_StubWindow())

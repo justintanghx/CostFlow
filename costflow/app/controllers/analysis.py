@@ -1171,9 +1171,6 @@ class AnalysisMixin:
         if action_id == "acceptance.open":
             self._v2_open_plan_acceptance()
             return
-        if action_id == "reports.browser":
-            self._v2_open_report_browser()
-            return
         if action_id == "modules.master_data":
             self._v2_open_master_data_dialog()
             return
@@ -1346,45 +1343,6 @@ class AnalysisMixin:
             print(f"_v2_rerecognize_after_master_change warning: {e}")
         finally:
             QApplication.restoreOverrideCursor()
-
-    def _v2_generate_global_report(self, report_type: str):
-        return self._v2_generate_scoped_report(report_type)
-
-    def _v2_generate_scoped_report(self, report_type: str, scope_type: str = "global", scope_key: str = ""):
-        from costflow.services.reports import ReportScope, ReportService
-
-        now = datetime.now()
-        if report_type == "weekly":
-            year, week, _ = now.isocalendar()
-            period_key = f"{year}-W{week:02d}"
-        else:
-            period_key = now.strftime("%Y-%m")
-        scope = ReportScope(scope_type, scope_key)
-        return ReportService(self._costflow_db).generate_report(
-            report_type=report_type,
-            period_key=period_key,
-            scope=scope,
-            generated_by="local",
-        )
-
-    def _v2_open_report_browser(self, scope_type: str = "", scope_key: str = ""):
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "报表浏览", "数据库未初始化，无法打开报表。")
-            return None
-        scope_type = scope_type or "global"
-        scope_key = scope_key or ""
-        from costflow.services.reports import ReportScope, ReportService
-        from costflow.views.report_browser import ReportBrowserDialog
-
-        dlg = ReportBrowserDialog(
-            ReportService(self._costflow_db),
-            scope=ReportScope(scope_type, scope_key),
-            generated_by="local",
-            parent=self,
-        )
-        self._v2_last_report_browser = dlg
-        dlg.exec()
-        return dlg
 
     def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
         try:

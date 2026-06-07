@@ -160,11 +160,6 @@ class TopToolbar(QWidget):
         self.btn_view_fee_category.clicked.connect(lambda: self.triggered.emit("view.fee_category", {}))
         layout.addWidget(self.btn_view_fee_category)
 
-        self.btn_reports = QToolButton(self)
-        self.btn_reports.setText("报表")
-        self.btn_reports.setToolTip("打开周报/月报浏览器")
-        self.btn_reports.clicked.connect(lambda: self.triggered.emit("reports.browser", {}))
-        layout.addWidget(self.btn_reports)
 
         self.btn_special_modules = self._mk_menu_button("业务模块 ▾", [
             ("modules.master_data", "标准项目·供应商"),
@@ -191,7 +186,6 @@ class TopToolbar(QWidget):
             self.btn_view_supplier,
             self.btn_view_metrics,
             self.btn_view_fee_category,
-            self.btn_reports,
         ):
             btn.setVisible(show_view_buttons)
         # Business modules are operational dialogs, not view toggles. Keep this

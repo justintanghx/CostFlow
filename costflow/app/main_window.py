@@ -1481,8 +1481,6 @@ class MainWindow(
                 self._v2_open_scoped_project_window(row_id)
             elif col_key == "summary_source_project_tokens":
                 self._v2_open_mapping_editor(row_id)
-            elif col_key == "summary_weekly_report":
-                self._v2_open_project_weekly_report(row_id)
             return
         rec_id = self._v2_row_id_to_record_id(row_id)
         if rec_id < 0:
@@ -1506,37 +1504,6 @@ class MainWindow(
             return next((r for r in model.rows() if r.row_id == row_id), None)
         except Exception:
             return None
-
-    def _v2_open_project_weekly_report(self, row_id: str) -> None:
-        row = self._v2_grid_row_by_id(row_id)
-        if row is None:
-            return
-        project_id = str(
-            row.raw_cells.get("project_id") or row.cells.get("summary_project_id") or ""
-        )
-        project_name = str(
-            row.raw_cells.get("project_name") or row.cells.get("summary_project_name") or project_id
-        )
-        if not project_id:
-            QMessageBox.information(self, "成本周报", "未确认项目暂不能打开项目周报。")
-            return
-        if hasattr(self, "_v2_open_report_browser"):
-            self._v2_open_report_browser("project_id", project_id)
-            return
-        try:
-            from costflow.services.reports import ReportService
-
-            reports = ReportService(self._costflow_db).list_project_weekly_reports(project_id)
-        except Exception as e:
-            QMessageBox.warning(self, "成本周报", f"读取项目周报失败：\n{e}")
-            return
-        if not reports:
-            QMessageBox.information(self, "成本周报", f"{project_name} 暂无已生成的周报版本。")
-            return
-        preview = "\n".join(
-            f"{r.get('period_key', '')} / {r.get('revision_label', '')}" for r in reports[:20]
-        )
-        QMessageBox.information(self, f"成本周报 — {project_name}", preview)
 
     def _v2_open_cost_summary_project(self, row_id: str) -> None:
         """双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。
@@ -2530,9 +2497,6 @@ class MainWindow(
         self._v2_prepare_scoped_workbench_data(scope)
 
         def module_action(action_id: str) -> None:
-            if action_id == "reports.browser":
-                self._v2_open_report_browser(scope.scope_type, scope.scope_key)
-                return
             self._v2_on_toolbar_action(action_id, {})
 
         dlg = ScopedWorkbenchDialog(

@@ -148,14 +148,6 @@ def _probe_scoped_windows(window: Any) -> ProbeResult:
     return AcceptanceStatus.MISSING, "作用域子窗口 opener 不完整"
 
 
-def _probe_report_browser(window: Any) -> ProbeResult:
-    if _has(window, "_v2_open_report_browser") and _module_class(
-        "costflow.views.report_browser", "ReportBrowserDialog"
-    ):
-        return AcceptanceStatus.UI_READY, "报表浏览器对话框与打开方法存在"
-    return AcceptanceStatus.MISSING, "报表浏览器 UI 未接入"
-
-
 def _probe_right_click(window: Any) -> ProbeResult:
     if _has(window, "_v2_grid_context_stub"):
         menu_ok = _module_class("costflow.views.grid_context_menu", "build_standard_context_menu")
@@ -267,15 +259,6 @@ def _probe_modify_details_popup(window: Any) -> ProbeResult:
     if _module_class("costflow.services.right_click_actions", "RightClickActionService"):
         return AcceptanceStatus.UI_READY, "RightClickActionService.modify_details 经右键菜单调用"
     return AcceptanceStatus.MISSING, "修改详情弹窗未接入"
-
-
-def _probe_report_scheduler(window: Any) -> ProbeResult:
-    if _module_class("costflow.views.report_browser", "ReportBrowserDialog"):
-        return (
-            AcceptanceStatus.SERVICE_ONLY,
-            "报表浏览器含自动规则设置 UI，无真实后台 scheduler 执行",
-        )
-    return AcceptanceStatus.MISSING, "报表模块缺失"
 
 
 def _probe_query_layer_permission_hide(window: Any) -> ProbeResult:
@@ -442,23 +425,6 @@ PLAN_ACCEPTANCE_SPECS: tuple[AcceptanceSpec, ...] = (
         lambda _w: _service_only(
             "costflow.services.analysis_views", "UnifiedAnalysisPresenter"
         ),
-    ),
-    AcceptanceSpec(
-        "reports.browser",
-        "报表",
-        "plan §10",
-        "周报/月报浏览器",
-        "时间版本、修改版本、快照区、可编辑终稿与导出。",
-        _probe_report_browser,
-        "reports.browser",
-    ),
-    AcceptanceSpec(
-        "reports.scheduler",
-        "报表",
-        "plan §10",
-        "报表后台自动调度",
-        "按规则定时真正生成报表（非仅设置 UI）。",
-        _probe_report_scheduler,
     ),
     AcceptanceSpec(
         "permissions.cloud_login",

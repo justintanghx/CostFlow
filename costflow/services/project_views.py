@@ -65,7 +65,6 @@ COST_SUMMARY_FIXED_FIELDS = (
     "summary_paid_amount",
     "summary_paid_dynamic_ratio",
     "summary_remaining_payment",
-    "summary_weekly_report",
     "summary_source_project_tokens",
 )
 
@@ -396,7 +395,6 @@ class CostSummaryPresenter:
             "summary_paid_amount": paid_amount,
             "summary_paid_dynamic_ratio": paid_dynamic_ratio,
             "summary_remaining_payment": remaining_payment,
-            "summary_weekly_report": "",
             "summary_mapping_status": mapping_status,
             "summary_source_project_tokens": source_tokens,
             "signed_contract_amount": round(signed_contract_amount, 2),

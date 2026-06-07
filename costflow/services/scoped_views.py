@@ -15,7 +15,6 @@ from .project_views import (
     PresentedView,
     ui_analysis_overrides_by_project,
 )
-from .reports import ReportScope, SCOPE_COST_OWNER, SCOPE_PROJECT_ID, SCOPE_PROJECT_TYPE
 
 SCOPE_COST_OWNER_KEY = "cost_owner"
 SCOPE_PROJECT_TYPE_KEY = "project_type"
@@ -31,9 +30,6 @@ class Scope:
     def keys(self) -> tuple[str, ...]:
         values = self.scope_keys or (self.scope_key,)
         return tuple(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
-
-    def as_report_scope(self) -> ReportScope:
-        return ReportScope(self.scope_type, self.scope_key)
 
 
 def scoped_column_view_key(scope: Scope, mode) -> str:
@@ -134,15 +130,6 @@ class ScopedViewService:
     def analysis_view(self, scope: Scope, presenter: UnifiedAnalysisPresenter, build_method: str) -> AnalysisView:
         view = getattr(presenter, build_method)()
         return self.filter_analysis_view(view, scope)
-
-    def report_scope(self, scope: Scope) -> ReportScope:
-        if scope.scope_type == SCOPE_COST_OWNER_KEY:
-            return ReportScope(SCOPE_COST_OWNER, scope.scope_key)
-        if scope.scope_type == SCOPE_PROJECT_TYPE_KEY:
-            return ReportScope(SCOPE_PROJECT_TYPE, scope.scope_key)
-        if scope.scope_type == SCOPE_PROJECT_ID_KEY:
-            return ReportScope(SCOPE_PROJECT_ID, scope.scope_key)
-        raise ValueError(f"Unsupported scope type: {scope.scope_type}")
 
     def labor_entries(self, scope: Scope) -> tuple[Mapping[str, Any], ...]:
         project_ids = self.project_ids_for_scope(scope)

@@ -11,7 +11,7 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QCheckBox, QLabel, QLineEdit, QPushButton, QTableWidget
+from PyQt6.QtWidgets import QLabel, QLineEdit, QPushButton, QTableWidget
 
 from costflow.views.grid_columns import ViewMode
 
@@ -105,7 +105,6 @@ def test_cost_summary_uses_redesign_fixed_columns(loaded_window, sample_projects
         "summary_paid_amount",
         "summary_paid_dynamic_ratio",
         "summary_remaining_payment",
-        "summary_weekly_report",
         "summary_source_project_tokens",
     ):
         assert key in column_keys
@@ -113,7 +112,6 @@ def test_cost_summary_uses_redesign_fixed_columns(loaded_window, sample_projects
     rows = _grid_rows(window)
     assert rows, "cost summary should render project summary rows"
     assert any(row.cells.get("summary_source_project_tokens") for row in rows)
-    window._v2_on_row_double_clicked(rows[0].row_id, "summary_weekly_report")
 
 
 def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_window):
@@ -712,97 +710,6 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
     assert opened == [summary_row.row_id]
 
 
-def test_report_browser_entry_generates_global_report(loaded_window, tmp_path):
-    from PyQt6.QtWidgets import (
-        QLineEdit,
-        QPushButton,
-        QTabWidget,
-        QTextEdit,
-    )
-
-    from costflow.views.grid_columns import ViewMode
-
-    window = loaded_window
-    window._costflow_db.execute(
-        """
-        INSERT OR IGNORE INTO cloud_project_master(
-            org_id, project_id, project_name, created_at, updated_at
-        ) VALUES('local', 'PREP-1', 'Report Smoke', '1', '1')
-        """
-    )
-
-    generated = window._v2_generate_global_report("weekly")
-    dlg = window._v2_open_report_browser()
-
-    row = window._costflow_db.fetchone(
-        """
-        SELECT id FROM cloud_report_snapshots
-        WHERE org_id='local' AND id=?
-        """,
-        (generated.snapshot_id,),
-    )
-    assert row["id"] == generated.snapshot_id
-
-    snapshot = window._v2_generate_scoped_report("weekly", "project_id", "PREP-1")
-    assert snapshot.snapshot_id
-    project_dlg = window._v2_open_report_browser("project_id", "PREP-1")
-
-    assert dlg is not None
-    version_table = dlg.findChild(QTableWidget, "report_browser_version_table")
-    revision_table = dlg.findChild(QTableWidget, "report_browser_revision_table")
-    tabs = dlg.findChild(QTabWidget, "report_browser_snapshot_tabs")
-    period_edit = dlg.findChild(QLineEdit, "report_browser_period_edit")
-    schedule_enabled = dlg.findChild(QCheckBox, "report_browser_schedule_enabled")
-    save_schedule = dlg.findChild(QPushButton, "report_browser_save_schedule_btn")
-    final_editor = dlg.findChild(QTextEdit, "report_browser_final_editor")
-    assert version_table is not None and version_table.rowCount() >= 1
-    assert revision_table is not None and revision_table.rowCount() >= 1
-    assert tabs is not None and tabs.count() >= 7
-    assert period_edit is not None
-    assert schedule_enabled is not None and save_schedule is not None
-    assert final_editor is not None
-    assert "CostFlow 成本周报" in final_editor.toPlainText()
-
-    period_edit.setText("2099-W01")
-    weekly_btn = dlg.findChild(QPushButton, "report_browser_generate_weekly_btn")
-    assert weekly_btn is not None
-    weekly_btn.click()
-    generated_row = window._costflow_db.fetchone(
-        """
-        SELECT period_key FROM cloud_report_versions
-        WHERE org_id='local' AND report_type='weekly' AND period_key='2099-W01'
-        """
-    )
-    assert generated_row["period_key"] == "2099-W01"
-
-    assert project_dlg is not None
-    project_version_table = project_dlg.findChild(QTableWidget, "report_browser_version_table")
-    assert project_version_table is not None and project_version_table.rowCount() == 1
-    assert project_version_table.item(0, 1).text() == "project_id"
-    assert project_version_table.item(0, 2).text() == "PREP-1"
-
-    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
-    summary_row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PREP-1")
-    opened = []
-    original_open = window._v2_open_report_browser
-    window._v2_open_report_browser = lambda scope_type="", scope_key="": opened.append(
-        (scope_type, scope_key)
-    )
-    try:
-        window._v2_open_project_weekly_report(summary_row.row_id)
-    finally:
-        window._v2_open_report_browser = original_open
-    assert opened == [("project_id", "PREP-1")]
-
-    final_editor.setHtml("<h1>Edited Report</h1><p>Manual note from UI</p>")
-    word_path = str(tmp_path / "edited_report.doc")
-    pdf_path = str(tmp_path / "edited_report.pdf")
-    assert dlg.export_word(word_path) == word_path
-    assert dlg.export_pdf(pdf_path) == pdf_path
-    assert "Manual note from UI" in (tmp_path / "edited_report.doc").read_text(encoding="utf-8")
-    assert (tmp_path / "edited_report.pdf").stat().st_size > 0
-
-
 def test_scoped_window_and_right_click_service_integration(loaded_window, sample_projects):
     window = loaded_window
     _select_projects(window, sample_projects)
@@ -1184,7 +1091,7 @@ def test_plan_acceptance_dialog_opens_and_lists_items(loaded_window):
 
     table = dialog.findChild(QTableWidget)
     assert table is not None
-    assert table.rowCount() >= 30
+    assert table.rowCount() >= 28
 
     items = PlanAcceptanceService().evaluate(window)
     statuses = {item.status for item in items}
@@ -1201,4 +1108,4 @@ def test_plan_acceptance_dialog_opens_and_lists_items(loaded_window):
         parent=window,
     )
     standalone.refresh()
-    assert standalone._table.rowCount() >= 30
+    assert standalone._table.rowCount() >= 28

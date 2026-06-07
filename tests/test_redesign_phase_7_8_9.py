@@ -17,14 +17,6 @@ from costflow.services.analysis_views import (
     UnifiedAnalysisPresenter,
 )
 from costflow.services.project_budget_import import ProjectBudgetImportService
-from costflow.services.reports import (
-    REPORT_TYPE_MONTHLY,
-    REPORT_TYPE_WEEKLY,
-    SCOPE_PROJECT_ID,
-    GeneratedReport,
-    ReportScope,
-    ReportService,
-)
 
 
 class RedesignPhase789Test(unittest.TestCase):
@@ -347,62 +339,6 @@ class RedesignPhase789Test(unittest.TestCase):
         self.assertIn("分包商费用", [row.values["fee_category"] for row in fee_view.rows])
         p2_metrics = next(row for row in metrics_view.rows if row.values["project_id"] == "P2")
         self.assertIsNone(p2_metrics.values["dynamic_unit_metric"])
-
-    def generate_weekly_report(self) -> GeneratedReport:
-        return ReportService(self.db).generate_report(
-            report_type=REPORT_TYPE_WEEKLY,
-            period_key="2026-W23",
-            scope=ReportScope(SCOPE_PROJECT_ID, "P1"),
-            generated_by="tester",
-            source_version_info={"speed_lark": "v1"},
-        )
-
-    def test_reports_weekly_monthly_revisions_snapshot_and_project_listing(self):
-        self.seed_flow_data()
-        report_service = ReportService(self.db)
-
-        weekly_v1 = self.generate_weekly_report()
-        original_snapshot = report_service.get_snapshot(weekly_v1.snapshot_id)
-        self.db.execute(
-            """
-            INSERT INTO cloud_budget_rows(
-                id, org_id, project_id, scope_cost_code, budget_amount, created_at, updated_at
-            ) VALUES('B2', 'local', 'P1', '01-00-0020', 9999, '2', '2')
-            """
-        )
-        weekly_v2 = self.generate_weekly_report()
-        monthly = report_service.generate_report(
-            report_type=REPORT_TYPE_MONTHLY,
-            period_key="2026-06",
-            scope=ReportScope(),
-            generated_by="tester",
-        )
-        stable_snapshot = report_service.get_snapshot(weekly_v1.snapshot_id)
-        weekly_reports = report_service.list_project_weekly_reports("P1")
-        versions = report_service.list_report_versions(
-            report_type=REPORT_TYPE_WEEKLY,
-            scope=ReportScope(SCOPE_PROJECT_ID, "P1"),
-        )
-        revisions = report_service.list_report_revisions(weekly_v1.report_version_id)
-        sections = report_service.snapshot_sections(weekly_v2.snapshot_id)
-
-        self.assertEqual(weekly_v1.revision_label, "v1")
-        self.assertEqual(weekly_v2.revision_label, "v2")
-        self.assertNotEqual(weekly_v1.revision_id, weekly_v2.revision_id)
-        self.assertEqual(monthly.snapshot["metadata"]["report_type"], REPORT_TYPE_MONTHLY)
-        self.assertEqual(original_snapshot, stable_snapshot)
-        self.assertEqual([row["revision_label"] for row in weekly_reports], ["v1", "v2"])
-        self.assertEqual(weekly_reports[0]["period_key"], "2026-W23")
-        self.assertEqual(len(versions), 1)
-        self.assertEqual(versions[0].revision_count, 2)
-        self.assertEqual([revision.revision_label for revision in revisions], ["v1", "v2"])
-        self.assertTrue(sections["summary"])
-        self.assertTrue(sections["project_details"])
-        self.assertIsInstance(sections["risk_exceptions"], list)
-        self.assertTrue(
-            any(change["field"] == "summary_budget_amount" for change in sections["period_changes"])
-        )
-        self.assertTrue(any(row["source"] == "period_key" for row in sections["data_sources"]))
 
 
 if __name__ == "__main__":

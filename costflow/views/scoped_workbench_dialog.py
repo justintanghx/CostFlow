@@ -170,7 +170,6 @@ class ScopedWorkbenchDialog(QDialog):
 
         module_tools = QHBoxLayout()
         for action_id, label in (
-            ("reports.browser", "报表"),
             ("modules.contract_ledger", "合同台账"),
             ("modules.labor_analysis", "工时分析"),
             ("modules.worker_maintenance", "工人维护"),
