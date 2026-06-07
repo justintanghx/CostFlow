@@ -129,6 +129,25 @@ class L1RecognizedCellTest(unittest.TestCase):
             ui_colors.USER_MODIFIED,
         )
 
+    def test_level3_cell_echoes_parent_project_recognition(self):
+        # 拆分科目行(L3)识别格回显父拆分项目行的识别名(否则用户看到一片空白)。
+        eng = SplitEngine(_index(), CostCodeIndex([]))
+        rec = _rec(22, "924 Magnolia Dr | 9 Oak Avenue", amount="200")
+        eng.auto_split(rec)  # → 流程行→拆分项目行(S1/S2)→各1条拆分科目行
+        rows = build_rows(
+            [rec],
+            eng,
+            CostCodeIndex([]),
+            view_mode=ViewMode.FLOW,
+            project_resolver=ProjectResolver(_index()),
+        )
+        l3s = [r for r in rows if r.level == 3]
+        self.assertEqual(len(l3s), 2)
+        self.assertEqual(
+            {r.cells.get("recognized_project_name") for r in l3s},
+            {"924 Magnolia Dr", "9 Oak Avenue"},  # 回显父项目识别名, 非空
+        )
+
 
 def _leaves(rows):
     """取数叶子 = 无子行的行(拆分科目行L3 / 叶子拆分项目行L2 / 无需拆分行L0)。"""

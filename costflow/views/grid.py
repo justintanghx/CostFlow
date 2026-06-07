@@ -367,6 +367,13 @@ class GridModel(QAbstractTableModel):
         self._admin_edit_all = bool(enabled)
 
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
+        # 方案甲: 识别项目名称在「拆分项目行」编辑, 拆分科目行(L3)只读回显父项目;
+        # 成本码在「拆分项目行/拆分科目行」编辑, 流程行(L1)是聚合、只读。
+        _lvl = getattr(row, "level", None)
+        if col.key == "recognized_project_name" and _lvl == 3:
+            return False
+        if col.key == "sw_cost_code" and _lvl == 1:
+            return False
         if col.editable or col.key in row.editable_override:
             return True
         if (

@@ -2502,81 +2502,81 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | method | `GridModel.__init__ `(private)`` | 353 |  |
 | method | `GridModel.set_admin_edit_all` | 366 |  |
 | method | `GridModel._cell_editable `(private)`` | 369 |  |
-| method | `GridModel.set_view_mode` | 382 |  |
-| method | `GridModel.set_hidden` | 390 |  |
-| method | `GridModel.set_runtime_columns` | 397 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
-| method | `GridModel.matrix_mode` | 404 |  |
-| method | `GridModel.set_state` | 407 | Apply columns and rows in one reset to avoid Qt relayout storms. |
-| method | `GridModel.set_rows` | 428 |  |
-| method | `GridModel.rows` | 433 |  |
-| method | `GridModel.columns` | 436 |  |
-| method | `GridModel.mark_retry` | 439 |  |
-| method | `GridModel.rowCount` | 445 |  |
-| method | `GridModel.columnCount` | 448 |  |
-| method | `GridModel.flags` | 451 |  |
-| method | `GridModel.headerData` | 461 |  |
-| method | `GridModel.data` | 471 |  |
-| method | `GridModel.setData` | 509 |  |
-| method | `GridModel.row_for_id` | 530 |  |
-| class | `FilterDropdownEditor` | 553 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
-| method | `FilterDropdownEditor.__init__ `(private)`` | 558 |  |
-| method | `FilterDropdownEditor.set_value` | 604 |  |
-| method | `FilterDropdownEditor.currentText` | 608 |  |
-| method | `FilterDropdownEditor._select_value `(private)`` | 621 |  |
-| method | `FilterDropdownEditor._filter `(private)`` | 628 |  |
-| method | `FilterDropdownEditor._on_item_click `(private)`` | 641 |  |
-| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 645 |  |
-| class | `MultiFilterDropdownEditor` | 655 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
-| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 662 |  |
-| method | `MultiFilterDropdownEditor.set_value` | 706 |  |
-| method | `MultiFilterDropdownEditor.currentText` | 714 |  |
-| method | `MultiFilterDropdownEditor._filter `(private)`` | 723 |  |
-| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 729 |  |
-| class | `MultiSelectComboBox` | 737 | Editable checkable combo used for Cost Code multi-selection. |
-| method | `MultiSelectComboBox.__init__ `(private)`` | 740 |  |
-| method | `MultiSelectComboBox.hidePopup` | 761 |  |
-| method | `MultiSelectComboBox.set_value` | 768 |  |
-| method | `MultiSelectComboBox.selected_text` | 784 |  |
-| method | `MultiSelectComboBox._toggle_index `(private)`` | 795 |  |
-| method | `MultiSelectComboBox._sync_text `(private)`` | 807 |  |
-| class | `GridDelegate` | 811 |  |
-| method | `GridDelegate.__init__ `(private)`` | 812 |  |
-| method | `GridDelegate.createEditor` | 816 |  |
-| method | `GridDelegate.setEditorData` | 840 |  |
-| method | `GridDelegate.setModelData` | 855 |  |
-| method | `GridDelegate.updateEditorGeometry` | 867 |  |
-| class | `Grid` | 885 |  |
-| method | `Grid.__init__ `(private)`` | 893 |  |
-| method | `Grid.set_view_mode` | 1020 |  |
-| method | `Grid.set_matrix_columns` | 1041 | 切换到多项目矩阵列结构。 |
-| method | `Grid.clear_matrix_columns` | 1070 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
-| method | `Grid.set_rows` | 1083 |  |
-| method | `Grid.set_footer_row` | 1091 |  |
-| method | `Grid.apply_state` | 1106 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.set_marked_header_keys` | 1153 |  |
-| method | `Grid.set_collapsed_groups` | 1157 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 1163 |  |
-| method | `Grid.grid_model` | 1166 |  |
-| method | `Grid.set_admin_edit_all` | 1169 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 1174 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid.frozen_count` | 1183 |  |
-| method | `Grid.freeze_at_current` | 1186 | Freeze through the column currently under the cursor / selection. |
-| method | `Grid.copy_selection` | 1195 |  |
-| method | `Grid.paste_clipboard` | 1213 |  |
-| method | `Grid._apply_column_widths `(private)`` | 1228 |  |
-| method | `Grid._footer_total_height `(private)`` | 1236 |  |
-| method | `Grid._apply_spans `(private)`` | 1239 |  |
-| method | `Grid._sync_frozen_view `(private)`` | 1266 | Sync column visibility, geometry, and row heights between the main |
-| method | `Grid._update_frozen_geometry `(private)`` | 1295 |  |
-| method | `Grid._on_section_resized `(private)`` | 1310 |  |
-| method | `Grid._on_row_resized `(private)`` | 1317 |  |
-| method | `Grid.resizeEvent` | 1320 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 1325 |  |
-| method | `Grid.scrollTo` | 1337 |  |
-| method | `Grid._on_double_click `(private)`` | 1344 |  |
-| method | `Grid._on_click `(private)`` | 1351 |  |
-| method | `Grid._on_context `(private)`` | 1358 |  |
-| method | `Grid._on_header_clicked `(private)`` | 1366 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `GridModel.set_view_mode` | 389 |  |
+| method | `GridModel.set_hidden` | 397 |  |
+| method | `GridModel.set_runtime_columns` | 404 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
+| method | `GridModel.matrix_mode` | 411 |  |
+| method | `GridModel.set_state` | 414 | Apply columns and rows in one reset to avoid Qt relayout storms. |
+| method | `GridModel.set_rows` | 435 |  |
+| method | `GridModel.rows` | 440 |  |
+| method | `GridModel.columns` | 443 |  |
+| method | `GridModel.mark_retry` | 446 |  |
+| method | `GridModel.rowCount` | 452 |  |
+| method | `GridModel.columnCount` | 455 |  |
+| method | `GridModel.flags` | 458 |  |
+| method | `GridModel.headerData` | 468 |  |
+| method | `GridModel.data` | 478 |  |
+| method | `GridModel.setData` | 516 |  |
+| method | `GridModel.row_for_id` | 537 |  |
+| class | `FilterDropdownEditor` | 560 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
+| method | `FilterDropdownEditor.__init__ `(private)`` | 565 |  |
+| method | `FilterDropdownEditor.set_value` | 611 |  |
+| method | `FilterDropdownEditor.currentText` | 615 |  |
+| method | `FilterDropdownEditor._select_value `(private)`` | 628 |  |
+| method | `FilterDropdownEditor._filter `(private)`` | 635 |  |
+| method | `FilterDropdownEditor._on_item_click `(private)`` | 648 |  |
+| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 652 |  |
+| class | `MultiFilterDropdownEditor` | 662 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
+| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 669 |  |
+| method | `MultiFilterDropdownEditor.set_value` | 713 |  |
+| method | `MultiFilterDropdownEditor.currentText` | 721 |  |
+| method | `MultiFilterDropdownEditor._filter `(private)`` | 730 |  |
+| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 736 |  |
+| class | `MultiSelectComboBox` | 744 | Editable checkable combo used for Cost Code multi-selection. |
+| method | `MultiSelectComboBox.__init__ `(private)`` | 747 |  |
+| method | `MultiSelectComboBox.hidePopup` | 768 |  |
+| method | `MultiSelectComboBox.set_value` | 775 |  |
+| method | `MultiSelectComboBox.selected_text` | 791 |  |
+| method | `MultiSelectComboBox._toggle_index `(private)`` | 802 |  |
+| method | `MultiSelectComboBox._sync_text `(private)`` | 814 |  |
+| class | `GridDelegate` | 818 |  |
+| method | `GridDelegate.__init__ `(private)`` | 819 |  |
+| method | `GridDelegate.createEditor` | 823 |  |
+| method | `GridDelegate.setEditorData` | 847 |  |
+| method | `GridDelegate.setModelData` | 862 |  |
+| method | `GridDelegate.updateEditorGeometry` | 874 |  |
+| class | `Grid` | 892 |  |
+| method | `Grid.__init__ `(private)`` | 900 |  |
+| method | `Grid.set_view_mode` | 1027 |  |
+| method | `Grid.set_matrix_columns` | 1048 | 切换到多项目矩阵列结构。 |
+| method | `Grid.clear_matrix_columns` | 1077 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
+| method | `Grid.set_rows` | 1090 |  |
+| method | `Grid.set_footer_row` | 1098 |  |
+| method | `Grid.apply_state` | 1113 | Batch a full grid refresh into the minimum number of model resets. |
+| method | `Grid.set_marked_header_keys` | 1160 |  |
+| method | `Grid.set_collapsed_groups` | 1164 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 1170 |  |
+| method | `Grid.grid_model` | 1173 |  |
+| method | `Grid.set_admin_edit_all` | 1176 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 1181 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid.frozen_count` | 1190 |  |
+| method | `Grid.freeze_at_current` | 1193 | Freeze through the column currently under the cursor / selection. |
+| method | `Grid.copy_selection` | 1202 |  |
+| method | `Grid.paste_clipboard` | 1220 |  |
+| method | `Grid._apply_column_widths `(private)`` | 1235 |  |
+| method | `Grid._footer_total_height `(private)`` | 1243 |  |
+| method | `Grid._apply_spans `(private)`` | 1246 |  |
+| method | `Grid._sync_frozen_view `(private)`` | 1273 | Sync column visibility, geometry, and row heights between the main |
+| method | `Grid._update_frozen_geometry `(private)`` | 1302 |  |
+| method | `Grid._on_section_resized `(private)`` | 1317 |  |
+| method | `Grid._on_row_resized `(private)`` | 1324 |  |
+| method | `Grid.resizeEvent` | 1327 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 1332 |  |
+| method | `Grid.scrollTo` | 1344 |  |
+| method | `Grid._on_double_click `(private)`` | 1351 |  |
+| method | `Grid._on_click `(private)`` | 1358 |  |
+| method | `Grid._on_context `(private)`` | 1365 |  |
+| method | `Grid._on_header_clicked `(private)`` | 1373 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 
@@ -2697,51 +2697,51 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `build_cost_summary_rows` | 170 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
 | function | `_set_recognition_name_map `(private)`` | 299 |  |
 | function | `_recognized_leaf_display `(private)`` | 308 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
-| function | `_set_l1_recognized_map `(private)`` | 321 |  |
-| function | `build_rows` | 347 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 435 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 534 |  |
-| function | `_compose_detail `(private)`` | 735 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 754 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 772 |  |
-| function | `_to_float `(private)`` | 782 |  |
-| function | `_split_amount_tokens `(private)`` | 789 |  |
-| function | `_display_split_amount `(private)`` | 797 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 811 | Return direct + descendant cost-code keys for a group header. |
-| function | `_sum_leaf_split_amount `(private)`` | 830 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 835 |  |
-| function | `_leaf_items `(private)`` | 839 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 844 |  |
-| function | `_subject_matches_codes `(private)`` | 859 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 865 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 882 | 科目视角已发生成本. |
-| function | `_group_flat_by_cost_code `(private)`` | 914 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 935 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 952 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 992 |  |
-| function | `_build_contract_view `(private)`` | 1116 |  |
-| function | `_budget_total_for_project `(private)`` | 1243 |  |
-| function | `_project_area_from_overrides `(private)`` | 1251 |  |
-| function | `_build_cost_summary_view `(private)`` | 1266 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1501 |  |
-| function | `_supplier_project_name `(private)`` | 1632 |  |
-| function | `_supplier_project_summary `(private)`` | 1639 |  |
-| function | `_supplier_profile `(private)`` | 1668 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1692 |  |
-| function | `_supplier_display_name `(private)`` | 1726 |  |
-| function | `_normalise_scope_code `(private)`` | 1741 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1746 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1766 |  |
-| function | `_build_fee_category_view `(private)`` | 1782 |  |
-| function | `_build_metrics_view `(private)`` | 1913 |  |
-| function | `_project_match_keys `(private)`` | 2017 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
-| function | `build_matrix_rows` | 2034 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
-| function | `_matrix_assign_to_projects `(private)`` | 2105 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
-| function | `_matrix_cell_amount `(private)`` | 2175 |  |
-| function | `_build_supplier_matrix `(private)`` | 2179 |  |
-| function | `_build_contract_matrix `(private)`` | 2294 |  |
-| function | `_build_cost_code_matrix `(private)`` | 2375 |  |
-| function | `_build_metrics_matrix `(private)`` | 2472 |  |
+| function | `_set_l1_recognized_map `(private)`` | 324 |  |
+| function | `build_rows` | 356 | Produce a flat ordered list of ``GridRow`` for the grid. |
+| function | `build_footer_row` | 444 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 543 |  |
+| function | `_compose_detail `(private)`` | 763 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 782 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 800 |  |
+| function | `_to_float `(private)`` | 810 |  |
+| function | `_split_amount_tokens `(private)`` | 817 |  |
+| function | `_display_split_amount `(private)`` | 825 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 839 | Return direct + descendant cost-code keys for a group header. |
+| function | `_sum_leaf_split_amount `(private)`` | 858 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 863 |  |
+| function | `_leaf_items `(private)`` | 867 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 872 |  |
+| function | `_subject_matches_codes `(private)`` | 887 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 893 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 910 | 科目视角已发生成本. |
+| function | `_group_flat_by_cost_code `(private)`` | 942 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 963 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 980 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 1020 |  |
+| function | `_build_contract_view `(private)`` | 1144 |  |
+| function | `_budget_total_for_project `(private)`` | 1271 |  |
+| function | `_project_area_from_overrides `(private)`` | 1279 |  |
+| function | `_build_cost_summary_view `(private)`` | 1294 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1529 |  |
+| function | `_supplier_project_name `(private)`` | 1660 |  |
+| function | `_supplier_project_summary `(private)`` | 1667 |  |
+| function | `_supplier_profile `(private)`` | 1696 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1720 |  |
+| function | `_supplier_display_name `(private)`` | 1754 |  |
+| function | `_normalise_scope_code `(private)`` | 1769 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1774 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1794 |  |
+| function | `_build_fee_category_view `(private)`` | 1810 |  |
+| function | `_build_metrics_view `(private)`` | 1941 |  |
+| function | `_project_match_keys `(private)`` | 2045 | 返回这条 (rec, sr) 隶属的项目名称集合(已 casefold)。 |
+| function | `build_matrix_rows` | 2062 | 构造多项目矩阵行(行=主实体,列=每个项目分组+合计)。 |
+| function | `_matrix_assign_to_projects `(private)`` | 2133 | 按项目把 flat 分桶,一条记录可分到多个列(命中即归入)。 |
+| function | `_matrix_cell_amount `(private)`` | 2203 |  |
+| function | `_build_supplier_matrix `(private)`` | 2207 |  |
+| function | `_build_contract_matrix `(private)`` | 2322 |  |
+| function | `_build_cost_code_matrix `(private)`` | 2403 |  |
+| function | `_build_metrics_matrix `(private)`` | 2500 |  |
 
 ### `costflow/views/project_filter.py`
 

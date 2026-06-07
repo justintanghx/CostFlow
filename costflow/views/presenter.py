@@ -316,16 +316,24 @@ def _recognized_leaf_display(sr: SplitRow) -> str:
 # = 各二级子行识别名去重保序后 | 连接。供 _populate 显示一级行识别格 + 给多选编辑器预勾。
 # 与 _RECOGNITION_NAME_BY_ID 一样：单次 build_rows 内的模块级 handoff(单线程，安全)。
 _L1_RECOGNIZED_BY_ROW: Dict[str, Tuple[str, str]] = {}
+# 方案甲: 拆分科目行(L3) row_id → 其父拆分项目行(L2)。项目识别在 L2; L3 的识别项目名称格
+# 回显父项目行的识别(只读), 否则用户会看到一堆空白(项目其实已识别在父行)。
+_L3_PARENT_BY_ROW: Dict[str, SplitRow] = {}
 
 
 def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine) -> None:
-    global _L1_RECOGNIZED_BY_ROW
+    global _L1_RECOGNIZED_BY_ROW, _L3_PARENT_BY_ROW
     by_parent: Dict[str, List[SplitRow]] = defaultdict(list)
+    l3_parent: Dict[str, SplitRow] = {}
     by_record = split_engine.rows_by_record
     for rec in records:
-        for sr in by_record.get(rec.record_id) or ():
+        rows = by_record.get(rec.record_id) or ()
+        by_id = {r.row_id: r for r in rows}
+        for sr in rows:
             if sr.level == 2 and sr.parent_row_id:
                 by_parent[sr.parent_row_id].append(sr)
+            elif sr.level == 3 and sr.parent_row_id in by_id:
+                l3_parent[sr.row_id] = by_id[sr.parent_row_id]
     out: Dict[str, Tuple[str, str]] = {}
     for pid, kids in by_parent.items():
         names: List[str] = []
@@ -342,6 +350,7 @@ def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine)
             bg = ""
         out[pid] = (text, bg)
     _L1_RECOGNIZED_BY_ROW = out
+    _L3_PARENT_BY_ROW = l3_parent
 
 
 def build_rows(
@@ -612,6 +621,25 @@ def _populate(
         cells["recognized_project_name"] = _l1text or EMPTY_PROJECT_LABEL
         if _l1bg:
             grow.cell_backgrounds["recognized_project_name"] = _l1bg
+        cells["recognized_vendor_name"] = ""
+    elif sr.level == 3:
+        # 方案甲: 拆分科目行(L3)项目识别在父拆分项目行(L2) → 回显父行的识别项目名(只读),
+        # 否则用户看到一片空白(其实项目已在父行识别)。色同父(user→紫/空→灰/有误→黄)。
+        _parent = _L3_PARENT_BY_ROW.get(sr.row_id)
+        if _parent is not None:
+            _pdisp = _recognized_leaf_display(_parent)
+            _pempty = not _pdisp.strip()
+            cells["recognized_project_name"] = _pdisp if not _pempty else EMPTY_PROJECT_LABEL
+            _ps = _parent.recognized_project_state or ""
+            if _ps == "user":
+                grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_MODIFIED
+            elif _pempty:
+                grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
+            elif _ps in ("ambiguous", "unmatched"):
+                grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["recognized_project_name"] = "项目识别在父「拆分项目行」, 此处回显(只读)。"
+        else:
+            cells["recognized_project_name"] = ""
         cells["recognized_vendor_name"] = ""
     else:
         cells["recognized_project_name"] = ""
