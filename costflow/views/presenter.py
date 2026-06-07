@@ -1523,8 +1523,6 @@ def _build_supplier_view(
         )
         header.cells["vendor_id"] = cluster.get("vendor_id", "")
         header.cells["supplier_name"] = supplier
-        mapped_names = sorted(cluster.get("mapped_names") or cluster["variants"], key=str.casefold)
-        header.cells["supplier_mapped_names"] = " | ".join(mapped_names)
         project_summary = _supplier_project_summary(bucket)
         header.cells.update(project_summary)
         variants = sorted(v for v in cluster["variants"] if v and v != supplier)
@@ -1557,7 +1555,6 @@ def _build_supplier_view(
                              user_modified_cells, adjustment_logs)
             grow.cells["vendor_id"] = cluster.get("vendor_id", "")
             grow.cells["supplier_name"] = supplier
-            grow.cells["supplier_mapped_names"] = " | ".join(mapped_names)
             grow.cells["supplier_projects"] = _supplier_project_name(rec, sr)
             grow.cells["supplier_project_flow_counts"] = "1"
             grow.cells["supplier_project_amounts"] = _fmt_amount(rec.get("amount"))

@@ -325,8 +325,6 @@ COLUMNS: List[GridColumn] = [
     # ----- 下载信息栏 (also FLOW) -----
     GridColumn("download_info", "流程下载信息",   G_DOWNLOAD, editable=False, width=160,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("supplier_mapped_names", "映射供应商", G_DOWNLOAD, editable=False, width=220,
-               visible_modes={ViewMode.SUPPLIER}),
     GridColumn("supplier_projects", "项目横向", G_SUPPLIER, editable=False, width=260,
                visible_modes={ViewMode.SUPPLIER}),
     GridColumn("supplier_project_flow_counts", "各项目流程数", G_SUPPLIER, editable=False, align="right", width=130,

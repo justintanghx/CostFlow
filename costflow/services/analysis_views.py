@@ -244,20 +244,20 @@ class UnifiedAnalysisPresenter:
     def _build_supplier_view_uncached(self) -> AnalysisView:
         grouped: dict[str, list[AnalysisRow]] = {}
         for row in self._detail_rows():
-            key = str(
-                row.values.get("vendor_id") or row.values.get("vendor_name") or "__unconfirmed__"
-            )
+            # 两层(owner 2026-06-07): 供应商视角按「识别收款单位」字面值去重统计(各成一行,
+            # 无合成桶/无映射); 只对取数叶子求和(detail rows 即叶子)。
+            key = str(row.values.get("vendor_name") or "").strip() or "(空收款单位)"
             grouped.setdefault(key, []).append(row)
         rows = []
         for key, children in grouped.items():
             rows.append(
                 AnalysisRow(
                     row_key=f"supplier:{key}",
-                    section="unconfirmed" if key == "__unconfirmed__" else "confirmed",
+                    section="unconfirmed" if key == "(空收款单位)" else "confirmed",
                     group_key=key,
                     values={
-                        "vendor_id": "" if key == "__unconfirmed__" else key,
-                        "vendor_name": children[0].values.get("vendor_name") or "",
+                        "vendor_id": children[0].values.get("vendor_id") or "",
+                        "vendor_name": "" if key == "(空收款单位)" else key,
                         "flow_count": len(children),
                         "split_amount": round(
                             sum(_to_float(child.values.get("split_amount")) for child in children),
@@ -340,7 +340,6 @@ class UnifiedAnalysisPresenter:
         project_ids = _project_ids(self.db, self.org_id)
         assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
         profiles = _profiles(self.db, self.org_id)
-        vendor_mappings = _vendor_mappings(self.db, self.org_id)
         rows = []
         for assignment in assignments:
             if not assignment.is_confirmed:
@@ -349,7 +348,7 @@ class UnifiedAnalysisPresenter:
             profile = profiles.get(assignment.project_id, {})
             flow_cost_code = _flow_cost_code_for_split(self.db, assignment.row_id, flow)
             scope_entry = self._scope_entry(flow_cost_code)
-            vendor_id, vendor_name = _vendor_for_flow(flow, vendor_mappings)
+            vendor_id, vendor_name = _vendor_for_flow(flow)
             values = {
                 "split_row_id": assignment.row_id,
                 "record_key": assignment.record_key,
@@ -421,30 +420,9 @@ def _profiles(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:
     }
 
 
-def _vendor_mappings(db: Database, org_id: str) -> dict[str, tuple[str, str]]:
-    return {
-        str(row["raw_vendor_name"] or "").casefold(): (
-            str(row["vendor_id"] or ""),
-            str(row["vendor_name"] or ""),
-        )
-        for row in db.fetchall(
-            """
-            SELECT raw_vendor_name, vendor_id, vendor_name FROM cloud_vendor_mapping
-            WHERE org_id=? AND is_deleted=0
-            """,
-            (org_id,),
-        )
-    }
-
-
-def _vendor_for_flow(
-    flow: Mapping[str, Any],
-    vendor_mappings: Mapping[str, tuple[str, str]],
-) -> tuple[str, str]:
-    payee = str(flow.get("payee") or "")
-    mapped = vendor_mappings.get(payee.casefold())
-    if mapped:
-        return mapped
+def _vendor_for_flow(flow: Mapping[str, Any]) -> tuple[str, str]:
+    # 两层(owner 2026-06-07): 收款单位取「识别收款单位」(per-flow recognized), 不再读
+    # cloud_vendor_mapping(映射逻辑已去除)。
     return str(flow.get("recognized_vendor_id") or ""), str(
         flow.get("recognized_vendor_name") or ""
     )
