@@ -737,30 +737,6 @@ class ProjectFilterWidget(QWidget):
         btn.clicked.connect(lambda _c=False, t=term: self._remove_term(t))
         return btn
 
-    def _make_group_chip(self, idx: int, group: FilterGroup) -> QPushButton:
-        text = f"{group.label or '(未命名)'} · {len(group.members)} 项  ×"
-        btn = QPushButton(text, self)
-        btn.setToolTip(
-            "矩阵项目分组 (双击可重命名,右键可删除/查看成员)。\n"
-            "在矩阵视角下,每个分组会变成一列,列名即此处的名字。\n"
-            f"包含 {len(group.members)} 个项目名: "
-            + ", ".join(sorted(group.members, key=str.casefold)[:5])
-            + ("…" if len(group.members) > 5 else "")
-        )
-        btn.setStyleSheet(
-            "QPushButton { background:#E8F0FE; color:#174EA6; "
-            "border:1px solid #C6DAFC; border-radius:10px; padding:2px 10px; "
-            "font-weight: bold; }"
-        )
-        btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        btn.customContextMenuRequested.connect(
-            lambda _pt, i=idx: self._show_group_menu(i)
-        )
-        btn.clicked.connect(lambda _c=False, i=idx: self._remove_group(i))
-        # 双击重命名: QPushButton 没有 doubleClicked 信号; 用 eventFilter 简化为
-        # 右键菜单的"重命名"项, 避免重写事件循环。
-        return btn
-
     def _all_visible_groups(self) -> List[FilterGroup]:
         """返回 _refresh_chips 实际正在展示的 groups 列表的引用,以便编辑。"""
         if self._pending_groups:

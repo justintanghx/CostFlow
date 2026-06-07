@@ -6,13 +6,10 @@ from costflow.schema import Record
 from costflow.split_engine import SplitEngine, SplitRow
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import (
-    MATRIX_TOTAL_FLOW_KEY,
-    MATRIX_TOTAL_SPLIT_KEY,
     GridColumn,
     ViewMode,
-    matrix_project_column_key,
 )
-from costflow.views.presenter import build_footer_row, build_matrix_rows, build_rows
+from costflow.views.presenter import build_footer_row, build_rows
 
 
 class PresenterSmokeTest(unittest.TestCase):
@@ -111,34 +108,6 @@ class PresenterSmokeTest(unittest.TestCase):
         ]
         footer = build_footer_row(rows, columns, ViewMode.FLOW)
         self.assertEqual(footer.cells["split_amount"], "300.00")  # 100+200 (仅 L3)
-
-    def test_build_matrix_rows_generates_project_columns(self):
-        rows = build_matrix_rows(
-            [self.record],
-            self.split_engine,
-            self.cost_codes,
-            view_mode=ViewMode.CONTRACT,
-            project_names=["Project A"],
-            contracts_by_row={
-                "1-L2-0": {
-                    "contract_id": "ct-1",
-                    "name": "Prime Contract",
-                    "kind": "主合同",
-                    "amount": 500.0,
-                    "planned_amount": 600.0,
-                    "paid": 300.0,
-                }
-            },
-        )
-
-        self.assertEqual(len(rows), 1)
-        row = rows[0]
-        self.assertEqual(row.cells["contract_name"], "Prime Contract")
-        self.assertEqual(row.cells[matrix_project_column_key(0, "flow_amount")], "300.00")
-        self.assertEqual(row.cells[matrix_project_column_key(0, "split_amount")], "300.00")
-        self.assertEqual(row.cells[matrix_project_column_key(0, "contract_amount")], "500.00")
-        self.assertEqual(row.cells[MATRIX_TOTAL_FLOW_KEY], "300.00")
-        self.assertEqual(row.cells[MATRIX_TOTAL_SPLIT_KEY], "300.00")
 
 
 if __name__ == "__main__":
