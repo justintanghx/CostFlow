@@ -342,28 +342,28 @@ _Master-data mirror sync and flow recognition cache services.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `load_projects_from_db` | 33 | Build a ``ProjectIndex`` from the local ``cloud_project_master`` table. |
-| class | `MasterImportResult` | 68 |  |
-| function | `import_master_indexes` | 75 | Bulk-import an xlsx-loaded Project/Vendor index into the DB master tables. |
-| function | `recognize_vendors_if_missing` | 143 | One-time per-flow 收款单位(vendor) recognition for flows that have none yet |
-| function | `rerecognize_unmatched_vendors` | 189 | 第二批 ④ + ① 动态识别(供应商侧): 重新识别"没认出来"或"指向已删供应商"的流程。 |
-| function | `resolve_master_indexes` | 247 | Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**. |
-| function | `load_vendors_from_db` | 274 | Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table |
-| class | `MasterDataSyncResult` | 299 |  |
-| class | `FlowRecognitionResult` | 305 |  |
-| function | `sync_master_indexes_to_local` | 311 | Mirror already-loaded Project/Vendor master indexes into local SQLite. |
-| class | `FlowRecognitionService` | 336 | Recognize Project/Vendor for flow rows and persist cache columns. |
-| method | `FlowRecognitionService.__init__ `(private)`` | 339 |  |
-| method | `FlowRecognitionService.from_indexes` | 344 |  |
-| method | `FlowRecognitionService.recognize_row` | 358 |  |
-| method | `FlowRecognitionService.recognize_project` | 365 |  |
-| method | `FlowRecognitionService.recognize_vendor` | 419 |  |
-| method | `FlowRecognitionService.recognize_flow_transactions` | 425 |  |
-| method | `FlowRecognitionService.recognize_and_persist_all` | 451 | Recognize every flow row and persist the result, batching the writes. |
-| function | `_row_values `(private)`` | 508 |  |
-| function | `_project_tokens `(private)`` | 516 |  |
-| function | `_first_text `(private)`` | 537 |  |
-| function | `_clean `(private)`` | 545 |  |
+| function | `load_projects_from_db` | 31 | Build a ``ProjectIndex`` from the local ``cloud_project_master`` table. |
+| class | `MasterImportResult` | 66 |  |
+| function | `import_master_indexes` | 73 | Bulk-import an xlsx-loaded Project/Vendor index into the DB master tables. |
+| function | `recognize_vendors_if_missing` | 141 | One-time per-flow 收款单位(vendor) recognition for flows that have none yet |
+| function | `rerecognize_unmatched_vendors` | 187 | 第二批 ④ + ① 动态识别(供应商侧): 重新识别"没认出来"或"指向已删供应商"的流程。 |
+| function | `resolve_master_indexes` | 245 | Return ``(ProjectIndex, VendorIndex)`` from the **DB only**. |
+| function | `load_vendors_from_db` | 263 | Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table |
+| class | `MasterDataSyncResult` | 288 |  |
+| class | `FlowRecognitionResult` | 294 |  |
+| function | `sync_master_indexes_to_local` | 300 | Mirror already-loaded Project/Vendor master indexes into local SQLite. |
+| class | `FlowRecognitionService` | 325 | Recognize Project/Vendor for flow rows and persist cache columns. |
+| method | `FlowRecognitionService.__init__ `(private)`` | 328 |  |
+| method | `FlowRecognitionService.from_indexes` | 333 |  |
+| method | `FlowRecognitionService.recognize_row` | 347 |  |
+| method | `FlowRecognitionService.recognize_project` | 354 |  |
+| method | `FlowRecognitionService.recognize_vendor` | 408 |  |
+| method | `FlowRecognitionService.recognize_flow_transactions` | 414 |  |
+| method | `FlowRecognitionService.recognize_and_persist_all` | 440 | Recognize every flow row and persist the result, batching the writes. |
+| function | `_row_values `(private)`` | 497 |  |
+| function | `_project_tokens `(private)`` | 505 |  |
+| function | `_first_text `(private)`` | 526 |  |
+| function | `_clean `(private)`` | 534 |  |
 
 ### `costflow/paths.py`
 
@@ -607,117 +607,117 @@ _CostFlow desktop application window and entry point.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `MainWindow` | 113 |  |
-| method | `MainWindow.__init__ `(private)`` | 129 |  |
-| method | `MainWindow._v2_perf `(private)`` | 260 |  |
-| method | `MainWindow._load_source_meta `(private)`` | 267 |  |
-| method | `MainWindow._set_source_meta `(private)`` | 281 |  |
-| method | `MainWindow._format_source_meta_text `(private)`` | 297 |  |
-| method | `MainWindow._update_source_meta_label `(private)`` | 310 |  |
-| method | `MainWindow.closeEvent` | 324 |  |
-| method | `MainWindow.script_dir` | 334 |  |
-| method | `MainWindow.initUI` | 337 |  |
-| method | `MainWindow.apply_branding` | 1045 |  |
-| method | `MainWindow.excel_requirements_text` | 1050 |  |
-| method | `MainWindow.show_excel_requirements` | 1066 |  |
-| method | `MainWindow.add_combo_condition_row` | 1071 |  |
-| method | `MainWindow.remove_combo_condition_row` | 1074 |  |
-| method | `MainWindow.combo_conditions` | 1077 |  |
-| method | `MainWindow.adjust_controls_splitter_height` | 1080 |  |
-| method | `MainWindow.show_detached_table` | 1096 |  |
-| method | `MainWindow.apply_auto_row_height` | 1125 |  |
-| method | `MainWindow.reset_row_height` | 1140 |  |
-| method | `MainWindow.set_table_sorting_enabled` | 1157 |  |
-| method | `MainWindow.refresh_table_row_heights` | 1162 |  |
-| method | `MainWindow._v2_update_selection_stats `(private)`` | 1213 | Recompute and display selection-amount statistics for the v2 grid. |
-| method | `MainWindow._apply_default_combo_conditions `(private)`` | 1267 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
-| method | `MainWindow._scope_bar_action `(private)`` | 1306 | Open the Excel file backing the clicked scope-bar button. |
-| method | `MainWindow._show_scope_file_menu `(private)`` | 1378 |  |
-| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 1392 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
-| method | `MainWindow._v2_on_row_clicked `(private)`` | 1473 |  |
-| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 1476 | Placeholder double-click handler (Batch B will wire this up |
-| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1499 |  |
-| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1508 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
-| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1556 | 读取 token → 目标 bucket project_key 的映射 override。 |
-| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1578 |  |
-| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1592 | Persist mapping-editor changes through the redesign service layer. |
-| method | `MainWindow._v2_project_mapping_service `(private)`` | 1634 | Build the project mapping service with live auto-recognition support. |
-| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1659 |  |
-| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1678 |  |
-| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1701 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
-| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1952 |  |
-| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1973 |  |
-| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 1988 |  |
-| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 1998 |  |
-| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2054 |  |
-| method | `MainWindow._v2_show_right_click_details `(private)`` | 2077 |  |
-| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2115 |  |
-| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2170 |  |
-| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2198 |  |
-| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2213 |  |
-| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2250 |  |
-| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2299 |  |
-| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2327 |  |
-| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2344 |  |
-| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2392 |  |
-| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2434 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
-| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2483 |  |
-| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2536 |  |
-| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2557 | Popup the English + Chinese explanation for the cell's cost code. |
-| method | `MainWindow._v2_is_admin_user `(private)`` | 2586 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
-| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2607 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
-| method | `MainWindow.refresh_door_filter_options` | 2744 |  |
-| method | `MainWindow.selected_sources` | 2747 |  |
-| method | `MainWindow.selected_statuses` | 2750 |  |
-| method | `MainWindow.selected_combo_fields` | 2753 |  |
-| method | `MainWindow.clear_combo_filter` | 2757 |  |
-| method | `MainWindow.on_project_filter_changed` | 2767 |  |
-| method | `MainWindow.reset_dependent_filters` | 2773 |  |
-| method | `MainWindow.apply_filters_from_user` | 2785 |  |
-| method | `MainWindow._on_source_filter_pending `(private)`` | 2795 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
-| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2803 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
-| method | `MainWindow.records_with_cost_subtotals` | 2810 |  |
-| method | `MainWindow.cost_subtotal_record` | 2833 |  |
-| method | `MainWindow.sort_value_for_record` | 2863 |  |
-| method | `MainWindow.apply_sort_columns` | 2873 |  |
-| method | `MainWindow.current_filter_context` | 2881 |  |
-| method | `MainWindow.accepts_primary_filters` | 2887 |  |
-| method | `MainWindow.record_matches_combo_condition` | 2908 |  |
-| method | `MainWindow.record_matches_date_condition` | 2928 |  |
-| method | `MainWindow.accepts_column_filters` | 2947 |  |
-| method | `MainWindow.header_filter_source_records` | 2976 |  |
-| method | `MainWindow.update_selected_doors_label` | 2986 |  |
-| method | `MainWindow.refresh_header_filter_styles` | 2989 |  |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 2994 |  |
-| method | `MainWindow.update_data_stats` | 3088 |  |
-| method | `MainWindow.update_selection_stats` | 3153 |  |
-| method | `MainWindow.selection_stats_text` | 3158 |  |
-| method | `MainWindow.show_column_menu` | 3178 |  |
-| method | `MainWindow.toggle_cost_grouping` | 3189 |  |
-| method | `MainWindow.record_at_model_row` | 3196 |  |
-| method | `MainWindow.open_scope_excel` | 3204 |  |
-| method | `MainWindow.show_header_menu` | 3211 |  |
-| method | `MainWindow.sort_table_by_column` | 3248 |  |
-| method | `MainWindow.clear_sort_for_column` | 3256 |  |
-| method | `MainWindow.clear_all_sorts` | 3262 |  |
-| method | `MainWindow.refresh_sort_indicators` | 3267 |  |
-| method | `MainWindow.show_header_filter_dialog` | 3284 |  |
-| method | `MainWindow.column_filter_is_active` | 3309 |  |
-| method | `MainWindow.handle_table_double_click` | 3318 |  |
-| method | `MainWindow.show_table_context_menu` | 3327 |  |
-| method | `MainWindow.copy_selection` | 3359 |  |
-| method | `MainWindow.copy_selection_from_table` | 3362 |  |
-| method | `MainWindow.export_data` | 3383 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 3442 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 3492 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 3516 |  |
-| method | `MainWindow.translate_cell_text` | 3536 |  |
-| method | `MainWindow.translate_cell_texts` | 3539 |  |
-| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3560 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 3612 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 3625 |  |
-| method | `MainWindow.show_about` | 3639 |  |
-| function | `main` | 3675 |  |
+| class | `MainWindow` | 112 |  |
+| method | `MainWindow.__init__ `(private)`` | 128 |  |
+| method | `MainWindow._v2_perf `(private)`` | 259 |  |
+| method | `MainWindow._load_source_meta `(private)`` | 266 |  |
+| method | `MainWindow._set_source_meta `(private)`` | 280 |  |
+| method | `MainWindow._format_source_meta_text `(private)`` | 296 |  |
+| method | `MainWindow._update_source_meta_label `(private)`` | 309 |  |
+| method | `MainWindow.closeEvent` | 323 |  |
+| method | `MainWindow.script_dir` | 333 |  |
+| method | `MainWindow.initUI` | 336 |  |
+| method | `MainWindow.apply_branding` | 1041 |  |
+| method | `MainWindow.excel_requirements_text` | 1046 |  |
+| method | `MainWindow.show_excel_requirements` | 1062 |  |
+| method | `MainWindow.add_combo_condition_row` | 1067 |  |
+| method | `MainWindow.remove_combo_condition_row` | 1070 |  |
+| method | `MainWindow.combo_conditions` | 1073 |  |
+| method | `MainWindow.adjust_controls_splitter_height` | 1076 |  |
+| method | `MainWindow.show_detached_table` | 1092 |  |
+| method | `MainWindow.apply_auto_row_height` | 1121 |  |
+| method | `MainWindow.reset_row_height` | 1136 |  |
+| method | `MainWindow.set_table_sorting_enabled` | 1153 |  |
+| method | `MainWindow.refresh_table_row_heights` | 1158 |  |
+| method | `MainWindow._v2_update_selection_stats `(private)`` | 1209 | Recompute and display selection-amount statistics for the v2 grid. |
+| method | `MainWindow._apply_default_combo_conditions `(private)`` | 1263 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
+| method | `MainWindow._scope_bar_action `(private)`` | 1302 | Open the Excel file backing the clicked scope-bar button. |
+| method | `MainWindow._show_scope_file_menu `(private)`` | 1355 |  |
+| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 1369 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
+| method | `MainWindow._v2_on_row_clicked `(private)`` | 1450 |  |
+| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 1453 | Placeholder double-click handler (Batch B will wire this up |
+| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1476 |  |
+| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1485 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
+| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1533 | 读取 token → 目标 bucket project_key 的映射 override。 |
+| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1555 |  |
+| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1569 | Persist mapping-editor changes through the redesign service layer. |
+| method | `MainWindow._v2_project_mapping_service `(private)`` | 1611 | Build the project mapping service with live auto-recognition support. |
+| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1636 |  |
+| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1655 |  |
+| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1678 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
+| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1929 |  |
+| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1950 |  |
+| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 1965 |  |
+| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 1975 |  |
+| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2031 |  |
+| method | `MainWindow._v2_show_right_click_details `(private)`` | 2054 |  |
+| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2092 |  |
+| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2147 |  |
+| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2175 |  |
+| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2190 |  |
+| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2227 |  |
+| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2276 |  |
+| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2304 |  |
+| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2321 |  |
+| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2369 |  |
+| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2411 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
+| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2460 |  |
+| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2513 |  |
+| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2534 | Popup the English + Chinese explanation for the cell's cost code. |
+| method | `MainWindow._v2_is_admin_user `(private)`` | 2563 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
+| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2584 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
+| method | `MainWindow.refresh_door_filter_options` | 2721 |  |
+| method | `MainWindow.selected_sources` | 2724 |  |
+| method | `MainWindow.selected_statuses` | 2727 |  |
+| method | `MainWindow.selected_combo_fields` | 2730 |  |
+| method | `MainWindow.clear_combo_filter` | 2734 |  |
+| method | `MainWindow.on_project_filter_changed` | 2744 |  |
+| method | `MainWindow.reset_dependent_filters` | 2750 |  |
+| method | `MainWindow.apply_filters_from_user` | 2762 |  |
+| method | `MainWindow._on_source_filter_pending `(private)`` | 2772 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
+| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2780 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
+| method | `MainWindow.records_with_cost_subtotals` | 2787 |  |
+| method | `MainWindow.cost_subtotal_record` | 2810 |  |
+| method | `MainWindow.sort_value_for_record` | 2840 |  |
+| method | `MainWindow.apply_sort_columns` | 2850 |  |
+| method | `MainWindow.current_filter_context` | 2858 |  |
+| method | `MainWindow.accepts_primary_filters` | 2864 |  |
+| method | `MainWindow.record_matches_combo_condition` | 2885 |  |
+| method | `MainWindow.record_matches_date_condition` | 2905 |  |
+| method | `MainWindow.accepts_column_filters` | 2924 |  |
+| method | `MainWindow.header_filter_source_records` | 2953 |  |
+| method | `MainWindow.update_selected_doors_label` | 2963 |  |
+| method | `MainWindow.refresh_header_filter_styles` | 2966 |  |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 2971 |  |
+| method | `MainWindow.update_data_stats` | 3065 |  |
+| method | `MainWindow.update_selection_stats` | 3130 |  |
+| method | `MainWindow.selection_stats_text` | 3135 |  |
+| method | `MainWindow.show_column_menu` | 3155 |  |
+| method | `MainWindow.toggle_cost_grouping` | 3166 |  |
+| method | `MainWindow.record_at_model_row` | 3173 |  |
+| method | `MainWindow.open_scope_excel` | 3181 |  |
+| method | `MainWindow.show_header_menu` | 3188 |  |
+| method | `MainWindow.sort_table_by_column` | 3225 |  |
+| method | `MainWindow.clear_sort_for_column` | 3233 |  |
+| method | `MainWindow.clear_all_sorts` | 3239 |  |
+| method | `MainWindow.refresh_sort_indicators` | 3244 |  |
+| method | `MainWindow.show_header_filter_dialog` | 3261 |  |
+| method | `MainWindow.column_filter_is_active` | 3286 |  |
+| method | `MainWindow.handle_table_double_click` | 3295 |  |
+| method | `MainWindow.show_table_context_menu` | 3304 |  |
+| method | `MainWindow.copy_selection` | 3336 |  |
+| method | `MainWindow.copy_selection_from_table` | 3339 |  |
+| method | `MainWindow.export_data` | 3360 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 3419 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 3469 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 3493 |  |
+| method | `MainWindow.translate_cell_text` | 3513 |  |
+| method | `MainWindow.translate_cell_texts` | 3516 |  |
+| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3537 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 3589 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 3602 |  |
+| method | `MainWindow.show_about` | 3616 |  |
+| function | `main` | 3649 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 

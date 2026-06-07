@@ -19,8 +19,6 @@ from .project_map import (
     VendorIndex,
     VendorResolution,
     VendorResolver,
-    load_projects,
-    load_vendors,
     make_project,
     make_vendor,
 )
@@ -245,14 +243,13 @@ def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=
 
 
 def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_ORG_ID):
-    """Return ``(ProjectIndex, VendorIndex)`` with the **DB as source of truth**.
+    """Return ``(ProjectIndex, VendorIndex)`` from the **DB only**.
 
-    Step 0a-wire: recognition reads the local master tables when they hold data.
-    Only when the DB master is EMPTY do we seed it once from the xlsx (the
-    release exe ships a populated DB, so this is a dev/first-run convenience).
-    Crucially we do NOT re-mirror xlsx→DB on every load — that would DELETE+
-    reinsert and wipe any in-app edits to the master data (owner's "DB 为准、
-    界面编辑生效" rule)."""
+    0.4: the xlsx startup-seed fallback was removed — the release exe ships a
+    populated DB and master data is edited in-app, so we never re-seed from
+    xlsx. Returns empty indexes when the DB is unavailable/empty. The master-data
+    management dialog's「从 Excel 导入」is the sole remaining xlsx entry point.
+    ``lookup_path``/``idir`` are kept only for call-site compatibility."""
     if db is not None:
         try:
             dao = MasterDataMirrorDAO(db)
@@ -260,15 +257,7 @@ def resolve_master_indexes(db, lookup_path: str, idir: str, org_id: str = LOCAL_
                 return load_projects_from_db(db, org_id), load_vendors_from_db(db, org_id)
         except Exception as e:  # pragma: no cover - defensive
             print(f"resolve_master_indexes db read warning: {e}")
-
-    projects = load_projects(lookup_path, idir)
-    vendors = load_vendors(lookup_path, idir)
-    if db is not None and (projects.all or vendors.all):
-        try:
-            sync_master_indexes_to_local(db, projects, vendors, org_id=org_id)
-        except Exception as e:  # pragma: no cover - defensive
-            print(f"resolve_master_indexes seed warning: {e}")
-    return projects, vendors
+    return ProjectIndex([]), VendorIndex([])
 
 
 def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorIndex:

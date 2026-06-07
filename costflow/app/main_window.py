@@ -81,7 +81,6 @@ from costflow.paths import (
     asset_path,
     input_path,
     logs_dir,
-    master_data_path,
     resolve_script_dir,
     scope_path,
 )
@@ -685,9 +684,6 @@ class MainWindow(
             ("科目释义 Excel", "scope.explanation"),
             ("AL Homes Budget", "scope.budget_alhomes"),
             ("Alera Home Budget", "scope.budget_alera"),
-            # 项目筛选改造：Project 工作表不再参与筛选勾稽，仅作为
-            # 参考资料供用户随时点击查看（来自 Master Data 或手动源文件）。
-            ("Project 工作表", "scope.project"),
             ("线上动态成本", "scope.dynamic_cost"),
         ):
             btn = QPushButton(label)
@@ -1329,25 +1325,6 @@ class MainWindow(
         targets = {
             "scope.explanation": "Explanation of Scope 中英文.xlsx",
         }
-        if action_id == "scope.project":
-            # Project 工作表改到 Master Data in Speed Sage.xlsx。
-            path = master_data_path(self.script_dir())
-            if not path or not os.path.isfile(path):
-                QMessageBox.information(
-                    self,
-                    "未找到文件",
-                    "未找到「Master Data in Speed Sage.xlsx」。\n"
-                    "请确认该文件位于软件同目录后再查看 Project 工作表。",
-                )
-                return
-            try:
-                if os.name == "nt":
-                    os.startfile(path)
-                else:
-                    subprocess.Popen(["xdg-open", path])
-            except Exception as e:
-                QMessageBox.warning(self, "打开失败", f"无法打开文件:\n{e}")
-            return
         fname = targets.get(action_id)
         if not fname:
             return
@@ -3657,16 +3634,13 @@ class MainWindow(
         info.setWordWrap(True)
         layout.addWidget(info)
         actions = QHBoxLayout()
-        btn_select_excel = QPushButton("选择 Excel 文件")
         btn_format_help = QPushButton("格式说明")
         btn_close = QPushButton("关闭")
-        actions.addWidget(btn_select_excel)
         actions.addWidget(btn_format_help)
         actions.addStretch()
         actions.addWidget(btn_close)
         layout.addLayout(actions)
 
-        btn_select_excel.clicked.connect(lambda: (dialog.accept(), self.select_excel_file()))
         btn_format_help.clicked.connect(self.show_excel_requirements)
         btn_close.clicked.connect(dialog.accept)
         dialog.exec()
