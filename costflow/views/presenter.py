@@ -630,10 +630,10 @@ def _populate(
             _pdisp = _recognized_leaf_display(_parent)
             _pempty = not _pdisp.strip()
             cells["recognized_project_name"] = _pdisp if not _pempty else EMPTY_PROJECT_LABEL
+            # 铁律: 紫(USER_MODIFIED)只代表"用户改过本单元格"。拆分科目行是只读回显, 永不上紫;
+            # 仅按项目识别质量给信息色(空→灰 / 有误→黄)。
             _ps = _parent.recognized_project_state or ""
-            if _ps == "user":
-                grow.cell_backgrounds["recognized_project_name"] = ui_colors.USER_MODIFIED
-            elif _pempty:
+            if _pempty:
                 grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_EMPTY
             elif _ps in ("ambiguous", "unmatched"):
                 grow.cell_backgrounds["recognized_project_name"] = ui_colors.RECOGNITION_UNMATCHED

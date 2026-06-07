@@ -559,7 +559,7 @@ _CostFlow 单元格「颜色设计语言」——全应用唯一颜色来源 + �
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `LegendEntry` | 67 |  |
+| class | `LegendEntry` | 74 |  |
 
 ### `costflow/unit_loader.py`
 
