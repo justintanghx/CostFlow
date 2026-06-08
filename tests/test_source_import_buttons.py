@@ -68,8 +68,16 @@ def test_find_suspicious_amounts_flags_concatenated_huge():
     from costflow.integrations.source_ingestion import find_suspicious_amounts
 
     rows = [
-        {"request_no": "202405100032", "amount": "23169402526500", "desc_reason": "2316 Loma Prieta Ln $26,500"},
-        {"request_no": "202406040054", "amount": "231694025", "desc_reason": "2316 Loma Prieta Ln Sewer Permit"},
+        {
+            "request_no": "202405100032",
+            "amount": "23169402526500",
+            "desc_reason": "2316 Loma Prieta Ln $26,500",
+        },
+        {
+            "request_no": "202406040054",
+            "amount": "231694025",
+            "desc_reason": "2316 Loma Prieta Ln Sewer Permit",
+        },
         {"request_no": "R-ok", "amount": "2600", "desc_reason": "normal"},
         {"request_no": "R-blank", "amount": "", "desc_reason": "blank"},
         {"request_no": "R-legit-big", "amount": "320000", "desc_reason": "big but legit"},

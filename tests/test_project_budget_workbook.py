@@ -16,10 +16,24 @@ def db(tmp_path):
 
 
 def _index():
-    return CostCodeIndex([
-        CostCodeEntry(code="04-42-0010", description="Concrete Labor", desc_zh="混凝土人工", level=3, sort_index=0),
-        CostCodeEntry(code="06-11-0000", description="Wood Framing", desc_zh="木结构框架", level=2, sort_index=1),
-    ])
+    return CostCodeIndex(
+        [
+            CostCodeEntry(
+                code="04-42-0010",
+                description="Concrete Labor",
+                desc_zh="混凝土人工",
+                level=3,
+                sort_index=0,
+            ),
+            CostCodeEntry(
+                code="06-11-0000",
+                description="Wood Framing",
+                desc_zh="木结构框架",
+                level=2,
+                sort_index=1,
+            ),
+        ]
+    )
 
 
 def _sample_grid():
@@ -34,16 +48,23 @@ def _sample_grid():
         "styles": {"0,0": {"b": 1}},
         "merges": [],
         "col_widths": [12.0, 20.0, 8.0, 12.0],
-        "freeze_row": 1, "freeze_col": 0,
+        "freeze_row": 1,
+        "freeze_col": 0,
         "outline": [0, 0, 0, 0],
-        "n_rows": 4, "n_cols": 4,
+        "n_rows": 4,
+        "n_cols": 4,
     }
 
 
 def _sample_version(vid="v1", amount=3000.0, summary_idx=3):
     return {
-        "version_id": vid, "imported_at": "100", "imported_by": "t", "budget_amount": amount,
-        "source_file_name": "b.xlsx", "source_sheet_name": "A", "header_row_number": 1,
+        "version_id": vid,
+        "imported_at": "100",
+        "imported_by": "t",
+        "budget_amount": amount,
+        "source_file_name": "b.xlsx",
+        "source_sheet_name": "A",
+        "header_row_number": 1,
         "summary_row_index": summary_idx,
         "original_columns": ["Cost Code", "Item", "Qty", "Amount"],
         "snapshot": _sample_grid(),
@@ -61,7 +82,10 @@ def test_recognition_code_first_fuzzy_blank():
     # ① exact / normalised code
     assert recognize_budget_row("04-42-0010", "", "", idx) == ("04-42-0010", "混凝土人工")
     # ① "<code> <desc>" combined form
-    assert recognize_budget_row("06-11-0000 Wood Framing", "", "", idx) == ("06-11-0000", "木结构框架")
+    assert recognize_budget_row("06-11-0000 Wood Framing", "", "", idx) == (
+        "06-11-0000",
+        "木结构框架",
+    )
     # ② fuzzy on name/description
     assert recognize_budget_row("", "wood framing", "rough carpentry", idx)[0] == "06-11-0000"
     # ③ blank: unknown code and unmatchable text
@@ -143,15 +167,20 @@ def test_freeze_panes_splits_frozen_rows(qapp):
     from costflow.views.budget_sheet import BudgetSheetWidget
 
     grid = _sample_grid()  # freeze_row = 1, 4 rows
-    parsed = {"snapshot": grid, "column_label_map": {"3": "budget"},
-              "header_row_number": 1, "summary_row_index": 3, "budget_amount": 3000.0,
-              "recognized": {}}
+    parsed = {
+        "snapshot": grid,
+        "column_label_map": {"3": "budget"},
+        "header_row_number": 1,
+        "summary_row_index": 3,
+        "budget_amount": 3000.0,
+        "recognized": {},
+    }
     w = BudgetSheetWidget(parsed)
     try:
         assert w._frozen_top is not None  # freeze_row>0 → frozen top view
         assert not w._frozen_top.isRowHidden(0)  # frozen view shows row 0
-        assert w._frozen_top.isRowHidden(1)       # ...hides the rest
-        assert w.table.isRowHidden(0)             # main view hides the frozen row
+        assert w._frozen_top.isRowHidden(1)  # ...hides the rest
+        assert w.table.isRowHidden(0)  # main view hides the frozen row
         assert not w.table.isRowHidden(1)
     finally:
         w.deleteLater()
@@ -162,8 +191,14 @@ def test_no_freeze_when_no_header(qapp):
 
     grid = _sample_grid()
     # header_row_number = 0 → no header detected → nothing to freeze → single view
-    parsed = {"snapshot": grid, "column_label_map": {}, "header_row_number": 0,
-              "summary_row_index": -1, "budget_amount": None, "recognized": {}}
+    parsed = {
+        "snapshot": grid,
+        "column_label_map": {},
+        "header_row_number": 0,
+        "summary_row_index": -1,
+        "budget_amount": None,
+        "recognized": {},
+    }
     w = BudgetSheetWidget(parsed)
     try:
         assert w._frozen_top is None
@@ -177,25 +212,35 @@ def test_outline_grouping_toggle(qapp):
     grid = {
         "values": [
             ["Cost Codes", "Description", "Budget"],  # 0 header
-            ["01-00-0000", "Section", "100"],          # 1 — toggle for rows 2-4
-            ["01-21-0010", "a", "10"],                 # 2 (deeper)
-            ["01-21-0011", "b", "20"],                 # 3
-            ["01-21-0012", "c", "70"],                 # 4
-            ["02-00-0000", "Section2", "5"],           # 5
+            ["01-00-0000", "Section", "100"],  # 1 — toggle for rows 2-4
+            ["01-21-0010", "a", "10"],  # 2 (deeper)
+            ["01-21-0011", "b", "20"],  # 3
+            ["01-21-0012", "c", "70"],  # 4
+            ["02-00-0000", "Section2", "5"],  # 5
         ],
         "outline": [0, 0, 1, 1, 1, 0],
-        "freeze_row": 0, "n_rows": 6, "n_cols": 3,
-        "merges": [], "col_widths": [], "recog_merges": [],
+        "freeze_row": 0,
+        "n_rows": 6,
+        "n_cols": 3,
+        "merges": [],
+        "col_widths": [],
+        "recog_merges": [],
     }
-    parsed = {"snapshot": grid, "column_label_map": {"2": "budget"},
-              "header_row_number": 1, "summary_row_index": -1, "recognized": {}, "budget_amount": None}
+    parsed = {
+        "snapshot": grid,
+        "column_label_map": {"2": "budget"},
+        "header_row_number": 1,
+        "summary_row_index": -1,
+        "recognized": {},
+        "budget_amount": None,
+    }
     assert BudgetSheetModel(parsed)._groups == {1: (2, 4)}
     w = BudgetSheetWidget(parsed)
     try:
         assert not w.table.isRowHidden(2)  # expanded initially
-        w._toggle_group(1)                 # collapse
+        w._toggle_group(1)  # collapse
         assert w.table.isRowHidden(2) and w.table.isRowHidden(4)
-        w._toggle_group(1)                 # expand
+        w._toggle_group(1)  # expand
         assert not w.table.isRowHidden(2)
     finally:
         w.deleteLater()
@@ -207,16 +252,27 @@ def test_cost_code_based_grouping(qapp):
     grid = {
         "values": [
             ["Cost Codes", "Description", "Budget"],  # 0 header
-            ["01-00-0000", "Sec", "100"],              # 1 L1 → has deeper below
-            ["01-21-0000", "Sub", "30"],               # 2 L2 → has deeper below
-            ["01-21-0016", "leaf", "30"],              # 3 L3
-            ["02-00-0000", "Sec2", "5"],               # 4 L1
+            ["01-00-0000", "Sec", "100"],  # 1 L1 → has deeper below
+            ["01-21-0000", "Sub", "30"],  # 2 L2 → has deeper below
+            ["01-21-0016", "leaf", "30"],  # 3 L3
+            ["02-00-0000", "Sec2", "5"],  # 4 L1
         ],
-        "outline": [], "freeze_row": 0, "n_rows": 5, "n_cols": 3,
-        "merges": [], "col_widths": [], "recog_merges": [],
+        "outline": [],
+        "freeze_row": 0,
+        "n_rows": 5,
+        "n_cols": 3,
+        "merges": [],
+        "col_widths": [],
+        "recog_merges": [],
     }
-    parsed = {"snapshot": grid, "column_label_map": {"0": "cost_code", "2": "budget"},
-              "header_row_number": 1, "summary_row_index": -1, "recognized": {}, "budget_amount": None}
+    parsed = {
+        "snapshot": grid,
+        "column_label_map": {"0": "cost_code", "2": "budget"},
+        "header_row_number": 1,
+        "summary_row_index": -1,
+        "recognized": {},
+        "budget_amount": None,
+    }
     m = BudgetSheetModel(parsed)
     # every section with children is collapsible (not just Excel's outline groups)
     assert m._groups[1] == (2, 3)  # 01-00-0000 collapses its whole section
@@ -226,14 +282,21 @@ def test_cost_code_based_grouping(qapp):
 def test_frozen_and_main_headers_aligned(qapp):
     from costflow.views.budget_sheet import BudgetSheetWidget
 
-    parsed = {"snapshot": _sample_grid(), "column_label_map": {"3": "budget"},
-              "header_row_number": 1, "summary_row_index": 3, "recognized": {}, "budget_amount": 3000.0}
+    parsed = {
+        "snapshot": _sample_grid(),
+        "column_label_map": {"3": "budget"},
+        "header_row_number": 1,
+        "summary_row_index": 3,
+        "recognized": {},
+        "budget_amount": 3000.0,
+    }
     w = BudgetSheetWidget(parsed)
     try:
         assert w._frozen_top is not None
         # both row-number gutters forced to the same fixed width → columns line up
-        assert (w._frozen_top.verticalHeader().minimumWidth()
-                == w.table.verticalHeader().minimumWidth())
+        assert (
+            w._frozen_top.verticalHeader().minimumWidth() == w.table.verticalHeader().minimumWidth()
+        )
     finally:
         w.deleteLater()
 
@@ -250,7 +313,9 @@ def _write_budget_xlsx(folder) -> str:
     ws.title = "100 Main St"
     for _ in range(6):  # 6 junk rows before the header (header is NOT on row 1)
         ws.append(["项目预算表", "", "", "", "", "", "", ""])
-    ws.append(["Cost Code", "Name", "Description", "Quantity", "UoM", "Unit Price", "Amount", "Remark"])
+    ws.append(
+        ["Cost Code", "Name", "Description", "Quantity", "UoM", "Unit Price", "Amount", "Remark"]
+    )
     ws.append(["04-42-0010", "Concrete labor", "conc", "10", "ea", "100", "1000", "n1"])
     ws.append(["06-11-0000", "Wood framing", "framing", "5", "ea", "400", "2000", "n2"])
     ws.append(["", "TOTAL", "", "", "", "", "3000", ""])
@@ -271,7 +336,15 @@ def test_scan_and_build_version_payload(db, tmp_path):
     assert scan["header_row_number"] == 7  # header detected on row 7, not row 1
     # owner-style headers auto-mapped via the extended aliases
     fields = set(scan["column_label_map"].values())
-    assert {"cost_code", "item", "description", "quantity", "unit", "unit_price", "budget"} <= fields
+    assert {
+        "cost_code",
+        "item",
+        "description",
+        "quantity",
+        "unit",
+        "unit_price",
+        "budget",
+    } <= fields
     assert scan["suggested_project_id"] == "P1"  # sheet name == project name (exact match)
     # rich grid captured: full sheet (6 junk + header + 2 details + total = 10 rows)
     assert scan["grid"]["n_rows"] == 10
@@ -336,11 +409,11 @@ def test_match_dialog_search_filters_rows(qapp, db, tmp_path):
     try:
         assert isinstance(dlg._pickers[0], ProjectPickerButton)
         assert dlg._pickers[0].current_pid() == "P1"  # suggested, preselected
-        dlg._filter_rows("zzz-nope")          # matches nothing → row hidden
+        dlg._filter_rows("zzz-nope")  # matches nothing → row hidden
         assert dlg.table.isRowHidden(0) is True
-        dlg._filter_rows("100 main")          # matches the sheet name "100 Main St"
+        dlg._filter_rows("100 main")  # matches the sheet name "100 Main St"
         assert dlg.table.isRowHidden(0) is False
-        dlg._filter_rows("")                  # cleared → all shown
+        dlg._filter_rows("")  # cleared → all shown
         assert dlg.table.isRowHidden(0) is False
         # hidden rows still count toward import (search is locate-only)
         dlg._filter_rows("zzz-nope")
@@ -358,10 +431,10 @@ def test_project_picker_single_select_maps_to_pid(qapp):
     fired = []
     picker.picked.connect(lambda: fired.append(1))
     ed = FilterDropdownEditor(picker._options, "", picker)  # 同款单选下拉
-    ed.set_value("Beta  (P2)")                              # 用户选了 Beta
+    ed.set_value("Beta  (P2)")  # 用户选了 Beta
     picker._on_pick(ed)
     assert picker.current_pid() == "P2"  # 文本→pid 映射正确
-    assert fired == [1]                  # 选中即发 picked(宿主据此取消「不导入」)
+    assert fired == [1]  # 选中即发 picked(宿主据此取消「不导入」)
 
 
 def _write_formula_xlsx(folder) -> str:
@@ -374,7 +447,9 @@ def _write_formula_xlsx(folder) -> str:
     wb = Workbook()
     ws = wb.active
     ws.title = "Sheet1"
-    ws.append(["Cost Code", "Name", "Description", "Quantity", "UoM", "Unit Price", "Amount", "Remark"])
+    ws.append(
+        ["Cost Code", "Name", "Description", "Quantity", "UoM", "Unit Price", "Amount", "Remark"]
+    )
     ws["A2"], ws["B2"], ws["D2"], ws["F2"], ws["G2"] = "04-42-0010", "conc", 10, 100, "=D2*F2"
     ws["A3"], ws["B3"], ws["D3"], ws["F3"], ws["G3"] = "06-11-0000", "wood", 5, 400, "=D3*F3"
     ws["B4"], ws["G4"] = "TOTAL", "=SUM(G2:G3)"
@@ -412,8 +487,8 @@ def _write_inherit_xlsx(folder) -> str:
     ws.title = "100 Main St"
     ws.append(["Cost Code", "Name", "Description"])
     ws.append(["11-31-0020", "Appliances Materials", ""])
-    ws.append(["", "Range", ""])   # omitted code → inherit
-    ws.append(["", "Hood", ""])    # omitted code → inherit
+    ws.append(["", "Range", ""])  # omitted code → inherit
+    ws.append(["", "Hood", ""])  # omitted code → inherit
     ws.append(["12-30-0000", "Cabinet", ""])  # new code
     path = os.path.join(str(folder), "inherit.xlsx")
     wb.save(path)
@@ -424,10 +499,20 @@ def test_cost_code_inheritance_and_merge(db, tmp_path):
     from costflow.cost_code import CostCodeEntry, CostCodeIndex
     from costflow.services.project_budget_workbook import build_version_payload, scan_budget_files
 
-    idx = CostCodeIndex([
-        CostCodeEntry(code="11-31-0020", description="Appliances Materials", desc_zh="家用电器材料", level=3, sort_index=0),
-        CostCodeEntry(code="12-30-0000", description="Cabinet", desc_zh="橱柜", level=2, sort_index=1),
-    ])
+    idx = CostCodeIndex(
+        [
+            CostCodeEntry(
+                code="11-31-0020",
+                description="Appliances Materials",
+                desc_zh="家用电器材料",
+                level=3,
+                sort_index=0,
+            ),
+            CostCodeEntry(
+                code="12-30-0000", description="Cabinet", desc_zh="橱柜", level=2, sort_index=1
+            ),
+        ]
+    )
     MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
     scans = scan_budget_files(db, [_write_inherit_xlsx(tmp_path)], None)
     payload = build_version_payload(scans[0], "P1", "100 Main St", idx)
@@ -444,14 +529,16 @@ def test_cost_code_inheritance_and_merge(db, tmp_path):
 def test_leaf_detail_sum_excludes_subtotals():
     from costflow.services.project_budget_workbook import leaf_detail_sum
 
-    grid = {"values": [
-        ["Cost Codes", "Description", "Budget"],          # header (idx 0)
-        ["01-00-0000", "General Requirement", "3000"],    # L1 rollup (= grand total)
-        ["01-51-0000", "Temp Utilities", "1000"],         # L2 rollup
-        ["01-51-0013", "Temp Power", "1000"],             # L3 leaf
-        ["01-54-0000", "Construction Aids", "2000"],      # L2 leaf (no L3 amounts)
-        ["01-54-0031", "OSHA item", ""],                  # empty child
-    ]}
+    grid = {
+        "values": [
+            ["Cost Codes", "Description", "Budget"],  # header (idx 0)
+            ["01-00-0000", "General Requirement", "3000"],  # L1 rollup (= grand total)
+            ["01-51-0000", "Temp Utilities", "1000"],  # L2 rollup
+            ["01-51-0013", "Temp Power", "1000"],  # L3 leaf
+            ["01-54-0000", "Construction Aids", "2000"],  # L2 leaf (no L3 amounts)
+            ["01-54-0031", "OSHA item", ""],  # empty child
+        ]
+    }
     lm = {"0": "cost_code", "1": "description", "2": "budget"}
     # sections roll up → cross-check = sum of L1 sections (3000), NOT 3000+1000+1000+2000
     assert leaf_detail_sum(grid, lm, 1, -1) == 3000.0
@@ -460,11 +547,13 @@ def test_leaf_detail_sum_excludes_subtotals():
 def test_leaf_detail_sum_flat_budget():
     from costflow.services.project_budget_workbook import leaf_detail_sum
 
-    grid = {"values": [
-        ["Cost Codes", "Description", "Budget"],
-        ["04-42-0010", "A", "1000"],   # L3 leaf
-        ["06-11-0000", "B", "2000"],   # L2 leaf (no children) → counted
-    ]}
+    grid = {
+        "values": [
+            ["Cost Codes", "Description", "Budget"],
+            ["04-42-0010", "A", "1000"],  # L3 leaf
+            ["06-11-0000", "B", "2000"],  # L2 leaf (no children) → counted
+        ]
+    }
     lm = {"0": "cost_code", "1": "description", "2": "budget"}
     assert leaf_detail_sum(grid, lm, 1, -1) == 3000.0  # no L1 → leaf-tree sum
 
@@ -501,7 +590,8 @@ def _parsed_from_grid(idx, grid=None):
         "grid": grid or _sample_grid(),
         "header_row_number": 1,
         "column_label_map": {"0": "cost_code", "1": "item", "2": "quantity", "3": "budget"},
-        "file_name": "b.xlsx", "sheet_name": "A",
+        "file_name": "b.xlsx",
+        "sheet_name": "A",
         "original_columns": ["Cost Code", "Item", "Qty", "Amount"],
     }
     parsed = build_version_payload(scan, "P1", "P", idx)
@@ -515,8 +605,11 @@ def test_recompute_recognition_matches_build_payload(db):
     idx = _index()
     parsed = _parsed_from_grid(idx)
     rec, merges = recompute_recognition(
-        parsed["snapshot"], parsed["column_label_map"],
-        parsed["header_row_number"], parsed["summary_row_index"], idx,
+        parsed["snapshot"],
+        parsed["column_label_map"],
+        parsed["header_row_number"],
+        parsed["summary_row_index"],
+        idx,
     )
     assert rec == parsed["recognized"]
     assert merges == parsed["snapshot"]["recog_merges"]
@@ -562,7 +655,7 @@ def test_model_summary_row_toggle_updates_amount(qapp):
     m = BudgetSheetModel(_parsed_from_grid(idx), index=idx, editable=True)
     assert m.summary_row_index() == 3  # auto-picked the TOTAL row (3000)
     assert abs(m.summary_budget_amount() - 3000.0) < 1e-6
-    assert m.set_summary_row(1) == 1   # move to row 1 (amount 1000)
+    assert m.set_summary_row(1) == 1  # move to row 1 (amount 1000)
     assert abs(m.summary_budget_amount() - 1000.0) < 1e-6
     assert m.set_summary_row(1) == -1  # click same row again → clear
     assert m.summary_budget_amount() is None
@@ -736,7 +829,10 @@ def _build_summary_model(rows):
         items[7] = QStandardItem(budget)
         items[7].setData(_summary_num(budget, -1.0), _SORT_ROLE)
         for it in items:
-            it.setData(it.data(_SORT_ROLE) if it.data(_SORT_ROLE) is not None else it.text().casefold(), _SORT_ROLE)
+            it.setData(
+                it.data(_SORT_ROLE) if it.data(_SORT_ROLE) is not None else it.text().casefold(),
+                _SORT_ROLE,
+            )
         m.appendRow(items)
     return m
 
@@ -744,11 +840,13 @@ def _build_summary_model(rows):
 def test_summary_filter_proxy_combines(qapp):
     from costflow.views.budget_workbook import _SummaryFilterProxy
 
-    m = _build_summary_model([
-        ("P1", "Alpha", "住宅", "张三", "1,000.00"),
-        ("P2", "Beta", "商业", "李四", ""),
-        ("P3", "Gamma", "住宅", "王五", "2,000.00"),
-    ])
+    m = _build_summary_model(
+        [
+            ("P1", "Alpha", "住宅", "张三", "1,000.00"),
+            ("P2", "Beta", "商业", "李四", ""),
+            ("P3", "Gamma", "住宅", "王五", "2,000.00"),
+        ]
+    )
     proxy = _SummaryFilterProxy()
     proxy.setSourceModel(m)
     assert proxy.rowCount() == 3
@@ -769,11 +867,13 @@ def test_summary_proxy_numeric_sort(qapp):
 
     from costflow.views.budget_workbook import _SummaryFilterProxy
 
-    m = _build_summary_model([
-        ("P1", "A", "", "", "100.00"),
-        ("P2", "B", "", "", "2,000.00"),
-        ("P3", "C", "", "", "30.00"),
-    ])
+    m = _build_summary_model(
+        [
+            ("P1", "A", "", "", "100.00"),
+            ("P2", "B", "", "", "2,000.00"),
+            ("P3", "C", "", "", "30.00"),
+        ]
+    )
     proxy = _SummaryFilterProxy()
     proxy.setSourceModel(m)
     proxy.sort(7, _Qt.SortOrder.DescendingOrder)  # 预算金额 desc

@@ -155,9 +155,7 @@ class ProjectViewsTest(unittest.TestCase):
         )
         # 让所有流程「计入动态」(默认按流程类型+状态算)。这些用例测的是聚合/识别逻辑, 不测动态过滤,
         # 故把流程类型/状态设为合格组合, 使成本汇总照常统计全部叶子 (owner 2026-06-07)。
-        self.db.execute(
-            "UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'"
-        )
+        self.db.execute("UPDATE flow_transactions SET flow_type='Speed Lark', status='Approved'")
         # record_id mirrors the loader: a stable hash of the flow row's
         # record_key (here the keys are "1".."6"), not the source_row.
         rows = [

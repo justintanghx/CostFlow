@@ -112,9 +112,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
 
     # 改名 → 写回 cloud_project_master。
-    window._v2_on_cell_edited(
-        "project-info-S0500", "project_info_project_name", "原始名", "新名字"
-    )
+    window._v2_on_cell_edited("project-info-S0500", "project_info_project_name", "原始名", "新名字")
     names = {r["project_name"] for r in dao.list_projects(LOCAL_ORG_ID)}
     assert "新名字" in names
 

@@ -57,8 +57,12 @@ class CostCodeDictTest(unittest.TestCase):
     def test_db_backed_index_roundtrip(self):
         dao = CostCodeDictDAO(self.db)
         dao.upsert(
-            "local", "04-42-0010", description="Labor", desc_zh="人工",
-            scope_en="labour", scope_zh="范围B",
+            "local",
+            "04-42-0010",
+            description="Labor",
+            desc_zh="人工",
+            scope_en="labour",
+            scope_zh="范围B",
         )
         idx = load_cost_codes_from_db(self.db)
         entry = idx.get("04-42-0010")
@@ -72,8 +76,12 @@ class CostCodeDictTest(unittest.TestCase):
         dao = CostCodeDictDAO(self.db)
         dao.upsert("local", "04-42-0010", description="Mine", desc_zh="我改的", source="manual")
         entries = [
-            CostCodeEntry(code="04-42-0010", description="FromFile", desc_zh="文件", level=3, sort_index=0),
-            CostCodeEntry(code="05-00-0000", description="New", desc_zh="新", level=1, sort_index=1),
+            CostCodeEntry(
+                code="04-42-0010", description="FromFile", desc_zh="文件", level=3, sort_index=0
+            ),
+            CostCodeEntry(
+                code="05-00-0000", description="New", desc_zh="新", level=1, sort_index=1
+            ),
         ]
         upserted, skipped = dao.merge_import("local", entries, protect_manual=True)
         self.assertEqual((upserted, skipped), (1, 1))

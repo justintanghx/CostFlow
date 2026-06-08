@@ -70,13 +70,15 @@ def test_hydrate_recognition_refreshes_stale_records(tmp_path):
         dao = FlowTransactionDAO(db)
         dao.replace_source(
             "speed_lark",
-            [{
-                "source_key": "speed_lark",
-                "record_key": "speed_lark:request:R1",
-                "request_no": "R1",
-                "payee": "Home Depot",
-                "amount": 100.0,
-            }],
+            [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed_lark:request:R1",
+                    "request_no": "R1",
+                    "payee": "Home Depot",
+                    "amount": 100.0,
+                }
+            ],
         )
         dao.update_vendor_recognition(
             "speed_lark:request:R1",

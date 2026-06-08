@@ -62,16 +62,26 @@ def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):
             "speed_lark",
             [
                 {  # A: Approved → 计入
-                    "record_key": "A", "source_key": "speed_lark", "source_row": 1,
-                    "flow_type": "Speed Lark", "status": "Approved",
-                    "recognized_project_id": "P1", "recognized_project_name": "Proj One",
-                    "recognized_project_state": "confirmed", "amount": 100,
+                    "record_key": "A",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Proj One",
+                    "recognized_project_state": "confirmed",
+                    "amount": 100,
                 },
                 {  # B: Recalled → 默认不计入
-                    "record_key": "B", "source_key": "speed_lark", "source_row": 2,
-                    "flow_type": "Speed Lark", "status": "Recalled",
-                    "recognized_project_id": "P1", "recognized_project_name": "Proj One",
-                    "recognized_project_state": "confirmed", "amount": 200,
+                    "record_key": "B",
+                    "source_key": "speed_lark",
+                    "source_row": 2,
+                    "flow_type": "Speed Lark",
+                    "status": "Recalled",
+                    "recognized_project_id": "P1",
+                    "recognized_project_name": "Proj One",
+                    "recognized_project_state": "confirmed",
+                    "amount": 200,
                 },
             ],
         )
@@ -119,15 +129,23 @@ def test_cost_summary_buckets_each_leaf_by_its_own_recognition(tmp_path):
             )
         FlowTransactionDAO(db).replace_source(
             "speed_lark",
-            [{  # flow 级识别故意只给 P1(单值), 验证不被它带偏
-                "record_key": "M", "source_key": "speed_lark", "source_row": 1,
-                "flow_type": "Speed Lark", "status": "Approved",
-                "recognized_project_id": "P1", "recognized_project_state": "confirmed",
-            }],
+            [
+                {  # flow 级识别故意只给 P1(单值), 验证不被它带偏
+                    "record_key": "M",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "recognized_project_id": "P1",
+                    "recognized_project_state": "confirmed",
+                }
+            ],
         )
         rid = record_id_for_key("M")
-        cols = ("row_id, record_id, record_key, parent_row_id, level, sort_order, project_name, "
-                "split_amount, recognized_project_id, recognized_project_name, recognized_project_state, updated_at")
+        cols = (
+            "row_id, record_id, record_key, parent_row_id, level, sort_order, project_name, "
+            "split_amount, recognized_project_id, recognized_project_name, recognized_project_state, updated_at"
+        )
         db.execute(
             f"INSERT INTO split_rows({cols}) VALUES('M-L1',?,'M',NULL,1,0,'P1 name | P2 name',300,'','','',1)",
             (rid,),
