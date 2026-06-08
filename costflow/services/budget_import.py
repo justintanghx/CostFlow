@@ -21,16 +21,20 @@ from costflow.db import Database
 from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
 
 
-# Header aliases per target field — first match wins.
+# Header aliases per target field — first match wins (existing aliases kept first
+# so the tested importer's behaviour is unchanged; common real-world synonyms
+# 如 Name/UoM/Amount/Price 追加在后, 以提升项目预算导入的自动识别命中率)。
 ALIASES: Dict[str, Tuple[str, ...]] = {
-    "cost_code":  ("cost code", "cost_code", "科目代码", "code", "科目"),
-    "item":       ("item", "budget item", "清单项", "预算清单项"),
-    "description": ("description", "desc", "清单说明", "说明"),
+    "cost_code":  ("cost code", "cost codes", "cost_code", "costcode", "costcodes",
+                   "科目代码", "科目编码", "科目码", "成本科目", "code", "codes", "科目"),
+    "item":       ("item", "budget item", "清单项", "预算清单项", "name", "项目名称", "名称"),
+    "description": ("description", "desc", "清单说明", "说明", "描述"),
     "quantity":   ("quantity", "qty", "数量", "工程量"),
-    "unit":       ("unit", "单位"),
-    "unit_price": ("unit price", "unit_price", "rate", "单价"),
-    "budget":     ("budget", "budget amount", "总价", "预算", "预算金额"),
-    "remark":     ("remark", "note", "备注", "预算备注"),
+    "unit":       ("unit", "单位", "uom", "u/m", "计量单位"),
+    "unit_price": ("unit price", "unit_price", "rate", "单价", "price"),
+    "budget":     ("budget", "budget amount", "总价", "预算", "预算金额",
+                   "amount", "金额", "total", "total amount", "合计"),
+    "remark":     ("remark", "note", "备注", "预算备注", "notes", "comment"),
 }
 
 

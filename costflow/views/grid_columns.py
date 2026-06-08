@@ -34,6 +34,8 @@ class ViewMode(str, Enum):
     SUPPLIER = "supplier"     # 供应商视角
     METRICS = "metrics"       # 指标分析视角
     FEE_CATEGORY = "fee_category"  # 人工/材料/分包商/其他费用视角
+    COST_CODE_DICT = "cost_code_dict"  # 科目释义可编辑字典视角
+    PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
 
 
 # Group ids
@@ -62,6 +64,7 @@ G_PROJECT_INFO_MAIN = "project_info_main_band"
 G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
+G_COST_CODE_DICT = "cost_code_dict_band"   # 科目释义字典栏
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -181,6 +184,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_PROJECT_INFO_FLAG, "子行标记",
               visible_modes={ViewMode.PROJECT_INFO},
               bg="#F1ECE3", fg="#5D4037"),
+    GridGroup(G_COST_CODE_DICT, "科目释义",
+              visible_modes={ViewMode.COST_CODE_DICT},
+              bg="#E8ECEF", fg="#263238"),
 ]
 
 
@@ -457,6 +463,18 @@ COLUMNS: List[GridColumn] = [
     # owner 2026-06-07: 末列「是否为子行」——填「子行」=该项目不参与识别/排列, 清空=顶层项目。
     GridColumn("project_info_is_sub_row", "是否为子行", G_PROJECT_INFO_FLAG, editable=False, width=120,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="is_sub_row"),
+
+    # ----- 科目释义可编辑字典视角 (科目释义 = cost code dictionary) -----
+    GridColumn("ccd_code", "Cost Code", G_COST_CODE_DICT, editable=True, width=120,
+               visible_modes={ViewMode.COST_CODE_DICT}),
+    GridColumn("ccd_desc", "Description", G_COST_CODE_DICT, editable=True, width=240,
+               visible_modes={ViewMode.COST_CODE_DICT}),
+    GridColumn("ccd_desc_zh", "中文描述", G_COST_CODE_DICT, editable=True, width=200,
+               visible_modes={ViewMode.COST_CODE_DICT}),
+    GridColumn("ccd_scope_en", "Explanation of Scope", G_COST_CODE_DICT, editable=True, width=320,
+               visible_modes={ViewMode.COST_CODE_DICT}),
+    GridColumn("ccd_scope_zh", "范围", G_COST_CODE_DICT, editable=True, width=320,
+               visible_modes={ViewMode.COST_CODE_DICT}),
 
     # ----- 跨项目成本汇总视角 -----
     GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,

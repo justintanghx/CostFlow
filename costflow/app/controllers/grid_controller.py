@@ -62,9 +62,31 @@ class GridMixin:
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
             return
+        # 项目预算视角用独立工作簿 widget(QStackedWidget 切页), 不走单 Grid。
+        stack = getattr(self, "_v2_center_stack", None)
+        if stack is not None:
+            try:
+                from costflow.views.grid_columns import ViewMode as _VMBudget
+
+                is_budget = self._v2_view_mode == _VMBudget.PROJECT_BUDGET
+            except Exception:
+                is_budget = False
+            wb = getattr(self, "_v2_budget_workbook", None)
+            if is_budget and wb is not None:
+                stack.setCurrentWidget(wb)
+                try:
+                    wb.reload()
+                except Exception as e:
+                    print(f"budget workbook reload warning: {e}")
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText("项目预算工作簿")
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            stack.setCurrentWidget(self._v2_dyn_grid)
         refresh_start = time.perf_counter()
         try:
             from costflow.views.presenter import (
+                build_cost_code_dict_rows,
                 build_cost_summary_rows,
                 build_footer_row,
                 build_project_info_rows,
@@ -166,6 +188,33 @@ class GridMixin:
                     self.lbl_table_hint.setText(
                         f"项目信息表：共 {len(rows):,} 个 Project master 项目。"
                     )
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            if getattr(self._v2_view_mode, "value", "") == "cost_code_dict":
+                rows = (
+                    build_cost_code_dict_rows(self._costflow_db)
+                    if self._costflow_db is not None
+                    else []
+                )
+                self._v2_base_grid_rows = list(rows)
+                rows = self._v2_apply_header_filters_to_rows(rows)
+                mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+                frozen_count = int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+                )
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=None,
+                    mode=self._v2_view_mode,
+                    hidden_keys=self._v2_hidden_keys,
+                    frozen_count=frozen_count,
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
+                )
+                self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+                self._v2_update_header_markers()
+                self._v2_update_grid_summary_bar(records, rows)
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText(f"科目释义：共 {len(rows):,} 条科目。")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if is_cost_summary:
@@ -493,7 +542,9 @@ class GridMixin:
         try:
             from costflow.views.grid_columns import ViewMode
 
-            show = self._v2_view_mode in (ViewMode.PROJECT_INFO, ViewMode.SUPPLIER)
+            show = self._v2_view_mode in (
+                ViewMode.PROJECT_INFO, ViewMode.SUPPLIER, ViewMode.COST_CODE_DICT
+            )
         except Exception:
             show = False
         for name in ("btn_master_add_row", "btn_master_del_row", "btn_master_import"):

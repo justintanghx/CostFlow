@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1110,6 +1110,7 @@ class Database:
         self._apply_v14()
         self._apply_v15()
         self._apply_v16()
+        self._apply_v17()
         self._ensure_split_recognition_columns()
         self._ensure_master_source_columns()
 
@@ -1164,6 +1165,79 @@ class Database:
             )
         except Exception:
             pass
+
+    def _apply_v17(self) -> None:
+        """v17 — 科目释义可编辑字典 + 项目预算工作簿存储 (本批新增).
+
+        ``cloud_cost_code_dict``: DB 持久化的成本科目字典(科目释义)，取代只读
+        xlsx 载入，成为 费用类别识别 + 项目预算科目识别 的唯一来源。沿用主数据列
+        规范(source/revision/is_deleted)。``code`` 为唯一键(识别查表的 key)。
+        其余项目预算表(版本快照/标签)在后续里程碑追加进同一方法。
+        """
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_cost_code_dict (
+                org_id      TEXT NOT NULL,
+                code        TEXT NOT NULL,
+                description TEXT,
+                desc_zh     TEXT,
+                scope_en    TEXT,
+                scope_zh    TEXT,
+                level       INTEGER NOT NULL DEFAULT 3,
+                sort_index  INTEGER NOT NULL DEFAULT 0,
+                source      TEXT,
+                created_at  TEXT,
+                updated_at  TEXT,
+                revision    INTEGER NOT NULL DEFAULT 1,
+                is_deleted  INTEGER NOT NULL DEFAULT 0,
+                deleted_at  TEXT,
+                raw_json    TEXT,
+                PRIMARY KEY (org_id, code)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_code_dict_sort
+                ON cloud_cost_code_dict(org_id, sort_index, code);
+
+            CREATE TABLE IF NOT EXISTS cloud_project_budget_versions (
+                org_id                TEXT NOT NULL,
+                project_id            TEXT NOT NULL,
+                version_id            TEXT NOT NULL,
+                imported_at           TEXT,
+                imported_by           TEXT,
+                budget_amount         REAL,
+                source_file_name      TEXT,
+                source_sheet_name     TEXT,
+                header_row_number     INTEGER,
+                summary_row_index     INTEGER NOT NULL DEFAULT -1,
+                original_columns_json TEXT,
+                snapshot_json         TEXT,
+                column_label_map_json TEXT,
+                recognized_json       TEXT,
+                is_current            INTEGER NOT NULL DEFAULT 1,
+                created_at            TEXT,
+                updated_at            TEXT,
+                revision              INTEGER NOT NULL DEFAULT 1,
+                is_deleted            INTEGER NOT NULL DEFAULT 0,
+                deleted_at            TEXT,
+                raw_json              TEXT,
+                PRIMARY KEY (org_id, project_id, version_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_pbudget_versions_current
+                ON cloud_project_budget_versions(org_id, project_id, is_current, is_deleted);
+
+            CREATE TABLE IF NOT EXISTS cloud_project_budget_tabs (
+                org_id      TEXT NOT NULL,
+                project_id  TEXT NOT NULL,
+                tab_alias   TEXT,
+                tab_order   INTEGER NOT NULL DEFAULT 0,
+                is_deleted  INTEGER NOT NULL DEFAULT 0,
+                deleted_at  TEXT,
+                created_at  TEXT,
+                updated_at  TEXT,
+                revision    INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (org_id, project_id)
+            );
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -1996,6 +2070,455 @@ class MasterDataMirrorDAO:
 
 def _normalize_master_name(value: str) -> str:
     return " ".join(str(value or "").casefold().split())
+
+
+class CostCodeDictDAO:
+    """Editable local mirror for the 科目释义 Cost Code dictionary.
+
+    DB-backed replacement for the read-only xlsx load (``cost_code.load_cost_codes``):
+    the management 视图 edits these rows; 费用类别识别 与 项目预算科目识别 都读它。
+    ``source`` ∈ {'seed'(首次从 xlsx 播种), 'import'(Excel 合并导入), 'manual'(界面
+    手动新增/修改)}。合并导入时保护 'manual' 行(⑤导入不覆盖手动行, 与主数据一致)。
+    Deletes are SOFT。``code`` 是唯一键(识别查表的 key)。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def count(self, org_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_cost_code_dict "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            (org_id,),
+        )
+        return int(row["n"] if row else 0)
+
+    def list(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+        sql = (
+            "SELECT code, description, desc_zh, scope_en, scope_zh, level, sort_index, "
+            "source, revision, updated_at, is_deleted FROM cloud_cost_code_dict WHERE org_id=?"
+        )
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY sort_index, code"
+        return self.db.fetchall(sql, (org_id,))
+
+    def get(self, org_id: str, code: str) -> Optional[sqlite3.Row]:
+        return self.db.fetchone(
+            "SELECT * FROM cloud_cost_code_dict WHERE org_id=? AND code=?",
+            (org_id, str(code or "").strip()),
+        )
+
+    def _next_sort_index(self, org_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT COALESCE(MAX(sort_index),-1)+1 AS nxt FROM cloud_cost_code_dict WHERE org_id=?",
+            (org_id,),
+        )
+        return int(row["nxt"] if row else 0)
+
+    def upsert(
+        self,
+        org_id: str,
+        code: str,
+        *,
+        description: str = "",
+        desc_zh: str = "",
+        scope_en: str = "",
+        scope_zh: str = "",
+        level: Optional[int] = None,
+        sort_index: Optional[int] = None,
+        source: str = "manual",
+    ) -> None:
+        from .cost_code import classify_level
+
+        now = str(time.time())
+        c = str(code or "").strip()
+        if level is None:
+            level = classify_level(c)
+        if sort_index is None:
+            existing = self.db.fetchone(
+                "SELECT sort_index FROM cloud_cost_code_dict WHERE org_id=? AND code=?",
+                (org_id, c),
+            )
+            sort_index = (
+                int(existing["sort_index"] or 0)
+                if existing is not None
+                else self._next_sort_index(org_id)
+            )
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_cost_code_dict(
+                    org_id, code, description, desc_zh, scope_en, scope_zh, level, sort_index,
+                    source, created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(org_id, code) DO UPDATE SET
+                    description=excluded.description,
+                    desc_zh=excluded.desc_zh,
+                    scope_en=excluded.scope_en,
+                    scope_zh=excluded.scope_zh,
+                    level=excluded.level,
+                    sort_index=excluded.sort_index,
+                    source=excluded.source,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_cost_code_dict.revision+1,
+                    is_deleted=0,
+                    deleted_at=NULL
+                """,
+                (org_id, c, description, desc_zh, scope_en, scope_zh,
+                 int(level), int(sort_index), source, now, now),
+            )
+
+    def soft_delete(self, org_id: str, code: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_cost_code_dict SET is_deleted=1, deleted_at=?, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND code=?",
+                (now, now, org_id, str(code or "").strip()),
+            )
+
+    def seed_from_index(self, org_id: str, index: object) -> int:
+        """One-time bulk seed from a parsed ``CostCodeIndex`` (call only when empty)."""
+        now = str(time.time())
+        count = 0
+        with self.db.transaction() as conn:
+            for e in getattr(index, "ordered", []) or []:
+                code = str(getattr(e, "code", "") or "").strip()
+                if not code:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO cloud_cost_code_dict(
+                        org_id, code, description, desc_zh, scope_en, scope_zh, level, sort_index,
+                        source, created_at, updated_at, revision, is_deleted, deleted_at
+                    ) VALUES(?,?,?,?,?,?,?,?,'seed',?,?,1,0,NULL)
+                    ON CONFLICT(org_id, code) DO NOTHING
+                    """,
+                    (
+                        org_id, code,
+                        str(getattr(e, "description", "") or ""),
+                        str(getattr(e, "desc_zh", "") or ""),
+                        str(getattr(e, "scope_en", "") or ""),
+                        str(getattr(e, "scope_zh", "") or ""),
+                        int(getattr(e, "level", 3) or 3),
+                        int(getattr(e, "sort_index", count) or count),
+                        now, now,
+                    ),
+                )
+                count += 1
+        return count
+
+    def merge_import(
+        self, org_id: str, entries: Iterable[object], *, protect_manual: bool = True
+    ) -> Tuple[int, int]:
+        """Merge parsed entries by ``code``; skip rows the user manually edited.
+
+        Mirrors 主数据 merge import (⑤导入不覆盖手动行). Returns
+        ``(upserted, skipped_manual)``."""
+        now = str(time.time())
+        manual: set = set()
+        if protect_manual:
+            for r in self.db.fetchall(
+                "SELECT code FROM cloud_cost_code_dict WHERE org_id=? AND source='manual' "
+                "AND COALESCE(is_deleted,0)=0",
+                (org_id,),
+            ):
+                manual.add(str(r["code"]))
+        next_sort = self._next_sort_index(org_id)
+        upserted = 0
+        skipped = 0
+        with self.db.transaction() as conn:
+            for e in entries:
+                code = str(getattr(e, "code", "") or "").strip()
+                if not code:
+                    continue
+                if code in manual:
+                    skipped += 1
+                    continue
+                existing = conn.execute(
+                    "SELECT sort_index FROM cloud_cost_code_dict WHERE org_id=? AND code=?",
+                    (org_id, code),
+                ).fetchone()
+                if existing is not None:
+                    si = int(existing["sort_index"] or 0)
+                else:
+                    si = next_sort
+                    next_sort += 1
+                conn.execute(
+                    """
+                    INSERT INTO cloud_cost_code_dict(
+                        org_id, code, description, desc_zh, scope_en, scope_zh, level, sort_index,
+                        source, created_at, updated_at, revision, is_deleted, deleted_at
+                    ) VALUES(?,?,?,?,?,?,?,?,'import',?,?,1,0,NULL)
+                    ON CONFLICT(org_id, code) DO UPDATE SET
+                        description=excluded.description,
+                        desc_zh=excluded.desc_zh,
+                        scope_en=excluded.scope_en,
+                        scope_zh=excluded.scope_zh,
+                        level=excluded.level,
+                        sort_index=excluded.sort_index,
+                        source='import',
+                        updated_at=excluded.updated_at,
+                        revision=cloud_cost_code_dict.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL
+                    """,
+                    (
+                        org_id, code,
+                        str(getattr(e, "description", "") or ""),
+                        str(getattr(e, "desc_zh", "") or ""),
+                        str(getattr(e, "scope_en", "") or ""),
+                        str(getattr(e, "scope_zh", "") or ""),
+                        int(getattr(e, "level", 3) or 3),
+                        si, now, now,
+                    ),
+                )
+                upserted += 1
+        return upserted, skipped
+
+
+# Sentinel for ``update_current`` so callers can distinguish "leave unchanged"
+# (param omitted) from "set to NULL" (param passed as None) — clearing the
+# 汇总行 must be able to wipe ``budget_amount`` back to empty.
+_UNSET = object()
+
+
+class ProjectBudgetVersionDAO:
+    """Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2).
+
+    Each row is one imported version of a project's budget, holding a JSON
+    snapshot of the ORIGINAL sheet (rows × original columns) plus metadata
+    (column-label map, header row, summary row index, per-row recognition) — rich
+    enough to fully re-render any historical version. ``is_current=1`` marks the
+    version shown on the tab; re-import flips the old one to history. Tabs live in
+    ``cloud_project_budget_tabs`` (soft-deletable, ordered). The tested Phase-7
+    ``cloud_budget_*`` tables are left untouched.
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def list_tabs(self, org_id: str) -> List[sqlite3.Row]:
+        return self.db.fetchall(
+            "SELECT project_id, tab_alias, tab_order FROM cloud_project_budget_tabs "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0 ORDER BY tab_order, project_id",
+            (org_id,),
+        )
+
+    def current_for_project(self, org_id: str, project_id: str) -> Optional[sqlite3.Row]:
+        return self.db.fetchone(
+            "SELECT * FROM cloud_project_budget_versions WHERE org_id=? AND project_id=? "
+            "AND is_current=1 AND COALESCE(is_deleted,0)=0",
+            (org_id, project_id),
+        )
+
+    def history_for_project(self, org_id: str, project_id: str) -> List[sqlite3.Row]:
+        return self.db.fetchall(
+            "SELECT * FROM cloud_project_budget_versions WHERE org_id=? AND project_id=? "
+            "AND COALESCE(is_deleted,0)=0 ORDER BY imported_at DESC, version_id DESC",
+            (org_id, project_id),
+        )
+
+    def get_version(self, org_id: str, project_id: str, version_id: str) -> Optional[sqlite3.Row]:
+        return self.db.fetchone(
+            "SELECT * FROM cloud_project_budget_versions "
+            "WHERE org_id=? AND project_id=? AND version_id=?",
+            (org_id, project_id, version_id),
+        )
+
+    def add_version(self, org_id: str, project_id: str, version: dict) -> str:
+        """Insert a new version as current (old → history) and ensure the tab.
+
+        ``version`` keys: version_id, imported_at, imported_by, budget_amount,
+        source_file_name, source_sheet_name, header_row_number, summary_row_index,
+        original_columns(list), snapshot(list[list]), column_label_map(dict),
+        recognized(dict), tab_alias(optional)."""
+        import hashlib
+
+        now = str(time.time())
+        v = version
+        # 内容指纹 = 原表快照 + 列标签 + 汇总行 (与字典识别无关, 只看导入的预算本身)。
+        snap_json = json.dumps(v.get("snapshot") or {}, ensure_ascii=False, sort_keys=True)
+        clm_json = json.dumps(v.get("column_label_map") or {}, ensure_ascii=False, sort_keys=True)
+        content_hash = hashlib.sha256(
+            f"{snap_json}|{clm_json}|{v.get('summary_row_index')}".encode()
+        ).hexdigest()
+        # 同一项目重复导入: 预算内容与当前版本完全相同 → 不另存历史版本(owner 要求)。
+        current = self.current_for_project(org_id, project_id)
+        if current is not None:
+            try:
+                cur_meta = json.loads(current["raw_json"] or "{}")
+            except (TypeError, ValueError):
+                cur_meta = {}
+            if isinstance(cur_meta, dict) and cur_meta.get("content_hash") == content_hash:
+                return str(current["version_id"])
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_project_budget_versions SET is_current=0, updated_at=? "
+                "WHERE org_id=? AND project_id=? AND is_current=1",
+                (now, org_id, project_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO cloud_project_budget_versions(
+                    org_id, project_id, version_id, imported_at, imported_by, budget_amount,
+                    source_file_name, source_sheet_name, header_row_number, summary_row_index,
+                    original_columns_json, snapshot_json, column_label_map_json, recognized_json,
+                    is_current, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1,0,NULL,?)
+                """,
+                (
+                    org_id, project_id, str(v["version_id"]),
+                    str(v.get("imported_at") or now), str(v.get("imported_by") or ""),
+                    v.get("budget_amount"),
+                    str(v.get("source_file_name") or ""), str(v.get("source_sheet_name") or ""),
+                    int(v.get("header_row_number") or 0), int(v.get("summary_row_index", -1)),
+                    json.dumps(v.get("original_columns") or [], ensure_ascii=False),
+                    json.dumps(v.get("snapshot") or [], ensure_ascii=False),
+                    json.dumps(v.get("column_label_map") or {}, ensure_ascii=False),
+                    json.dumps(v.get("recognized") or {}, ensure_ascii=False),
+                    now, now, json.dumps({"content_hash": content_hash}, ensure_ascii=False),
+                ),
+            )
+            existing = conn.execute(
+                "SELECT project_id FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ).fetchone()
+            alias = v.get("tab_alias")
+            if existing is None:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(tab_order),-1)+1 AS nxt "
+                    "FROM cloud_project_budget_tabs WHERE org_id=?",
+                    (org_id,),
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO cloud_project_budget_tabs(org_id, project_id, tab_alias, "
+                    "tab_order, is_deleted, created_at, updated_at, revision) VALUES(?,?,?,?,0,?,?,1)",
+                    (org_id, project_id, str(alias or ""), int(row["nxt"] if row else 0), now, now),
+                )
+            else:
+                conn.execute(
+                    "UPDATE cloud_project_budget_tabs SET is_deleted=0, deleted_at=NULL, "
+                    "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
+                    (now, org_id, project_id),
+                )
+                if alias is not None:
+                    conn.execute(
+                        "UPDATE cloud_project_budget_tabs SET tab_alias=? "
+                        "WHERE org_id=? AND project_id=?",
+                        (str(alias), org_id, project_id),
+                    )
+        return str(v["version_id"])
+
+    def update_current(
+        self, org_id: str, project_id: str, *, snapshot=None, recognized=None,
+        column_label_map=None, summary_row_index=None, budget_amount=_UNSET,
+        header_row_number=None,
+    ) -> bool:
+        """In-place edit of the CURRENT version (cell edits / label / summary-row changes).
+
+        Editing does NOT create a new version (re-import does)."""
+        cur = self.current_for_project(org_id, project_id)
+        if cur is None:
+            return False
+        now = str(time.time())
+        sets = ["updated_at=?", "revision=revision+1"]
+        params: list = [now]
+        if snapshot is not None:
+            sets.append("snapshot_json=?")
+            params.append(json.dumps(snapshot, ensure_ascii=False))
+        if recognized is not None:
+            sets.append("recognized_json=?")
+            params.append(json.dumps(recognized, ensure_ascii=False))
+        if column_label_map is not None:
+            sets.append("column_label_map_json=?")
+            params.append(json.dumps(column_label_map, ensure_ascii=False))
+        if summary_row_index is not None:
+            sets.append("summary_row_index=?")
+            params.append(int(summary_row_index))
+        if budget_amount is not _UNSET:
+            sets.append("budget_amount=?")
+            params.append(budget_amount)
+        if header_row_number is not None:
+            sets.append("header_row_number=?")
+            params.append(int(header_row_number))
+        params += [org_id, project_id, str(cur["version_id"])]
+        with self.db.transaction() as conn:
+            conn.execute(
+                f"UPDATE cloud_project_budget_versions SET {', '.join(sets)} "
+                "WHERE org_id=? AND project_id=? AND version_id=?",
+                params,
+            )
+        return True
+
+    def soft_delete_tab(self, org_id: str, project_id: str) -> None:
+        """Hide a project's tab (history kept; recoverable via :meth:`restore_tab`)."""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_project_budget_tabs SET is_deleted=1, deleted_at=?, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
+                (now, now, org_id, project_id),
+            )
+
+    def restore_tab(self, org_id: str, project_id: str) -> None:
+        """Un-hide a previously soft-deleted tab (all its versions are intact)."""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_project_budget_tabs SET is_deleted=0, deleted_at=NULL, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
+                (now, org_id, project_id),
+            )
+
+    def deleted_tabs(self, org_id: str) -> List[sqlite3.Row]:
+        """Soft-deleted tabs (for the「恢复已删标签」picker)."""
+        return self.db.fetchall(
+            "SELECT project_id, tab_alias, tab_order FROM cloud_project_budget_tabs "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=1 ORDER BY tab_order, project_id",
+            (org_id,),
+        )
+
+    def rename_tab(
+        self, org_id: str, project_id: str, new_project_id: str, new_alias=None
+    ) -> bool:
+        """Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目).
+
+        Moves every version + the tab from ``project_id`` to ``new_project_id``. To stay
+        non-destructive this is only allowed when the target has **no budget data at all**
+        (you mis-matched and want to move it to the right, still-empty project); if the
+        target already owns budget versions this refuses (returns ``False``) and the caller
+        explains. UUID version_ids make the move collision-free.
+        """
+        if not new_project_id or new_project_id == project_id:
+            return False
+        exists = self.db.fetchone(
+            "SELECT 1 FROM cloud_project_budget_versions "
+            "WHERE org_id=? AND project_id=? LIMIT 1",
+            (org_id, new_project_id),
+        )
+        if exists is not None:
+            return False  # target already has budget — caller shows a message
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            # free any leftover (e.g. soft-deleted) tab row occupying the target PK
+            conn.execute(
+                "DELETE FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
+                (org_id, new_project_id),
+            )
+            conn.execute(
+                "UPDATE cloud_project_budget_versions SET project_id=?, updated_at=? "
+                "WHERE org_id=? AND project_id=?",
+                (new_project_id, now, org_id, project_id),
+            )
+            conn.execute(
+                "UPDATE cloud_project_budget_tabs SET project_id=?, tab_alias=?, "
+                "is_deleted=0, deleted_at=NULL, updated_at=?, revision=revision+1 "
+                "WHERE org_id=? AND project_id=?",
+                (new_project_id, str(new_alias or ""), now, org_id, project_id),
+            )
+        return True
 
 
 class SyncQueueDAO:

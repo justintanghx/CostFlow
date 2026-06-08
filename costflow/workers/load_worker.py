@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from ..cost_code import load_cost_codes
+from ..cost_code import seed_dict_if_empty
 from ..db import FlowTransactionDAO
 from ..loader import hydrate_recognition_from_db, load_flow_transactions, load_total_sheet
 from ..master_data_sync import recognize_vendors_if_missing, resolve_master_indexes
@@ -40,7 +40,8 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
     idir = inputs_dir(script_dir)
     # 主数据以 DB 为准（为空时一次性从 xlsx 播种）；不再每次加载用 xlsx 覆盖 DB。
     projects, vendors = resolve_master_indexes(db, lookup_path, idir)
-    cost_codes = load_cost_codes(idir)
+    # 科目释义字典以 DB 为准（为空时一次性从 xlsx 播种）；与主数据同款 DB-first 策略。
+    cost_codes = seed_dict_if_empty(db, idir)
     # 一次性补齐 per-flow 识别收款单位(item 1C-2)；已识别过则 COUNT 守卫直接跳过。
     # 识别写库后, 刷新内存 records 的 derived —— 否则首加载(records 在识别写库前已构建)
     # 供应商视角读旧 derived 会"全部无法对应"(owner 2026-06-07 复现的根因)。

@@ -170,6 +170,45 @@ def build_project_info_rows(db) -> List[GridRow]:
     return rows
 
 
+_COST_CODE_DICT_GRID_KEYS = ("ccd_code", "ccd_desc", "ccd_desc_zh", "ccd_scope_en", "ccd_scope_zh")
+
+
+def build_cost_code_dict_rows(db) -> List[GridRow]:
+    """Rows for the editable 科目释义 dictionary view (``cloud_cost_code_dict``).
+
+    One GridRow per dictionary entry; all five columns are editable. Rows are
+    tinted by Cost Code level (一级/二级/三级) via the shared LEVEL_BG palette so the
+    view reads like the 科目代码栏."""
+    from costflow.db import CostCodeDictDAO
+
+    rows: List[GridRow] = []
+    if db is None:
+        return rows
+    for r in CostCodeDictDAO(db).list("local"):
+        code = str(r["code"] or "")
+        try:
+            level = int(r["level"])
+        except (TypeError, ValueError):
+            level = 3
+        row = GridRow(
+            row_id=f"cost-code-dict-{code}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background=LEVEL_BG.get(level, "#FFFFFF"),
+        )
+        row.cells["ccd_code"] = code
+        row.cells["ccd_desc"] = str(r["description"] or "")
+        row.cells["ccd_desc_zh"] = str(r["desc_zh"] or "")
+        row.cells["ccd_scope_en"] = str(r["scope_en"] or "")
+        row.cells["ccd_scope_zh"] = str(r["scope_zh"] or "")
+        row.editable_override.update(_COST_CODE_DICT_GRID_KEYS)
+        row.raw_cells.update({"code": code, "view_key": "cost_code_dict"})
+        row.cell_bold.add("ccd_code")
+        rows.append(row)
+    return rows
+
+
 def build_cost_summary_rows(
     db,
     *,

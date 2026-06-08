@@ -71,12 +71,14 @@ class AnalysisMixin:
         for mode_value, label, action_id in (
             ("cost_summary", "成本汇总", "view.cost_summary"),
             ("project_info", "项目信息", "view.project_info"),
+            ("project_budget", "项目预算", "view.project_budget"),
             ("flow", "流程视角", "view.flow"),
             ("contract", "合约视角", "view.contract"),
             ("cost_code", "科目视角", "view.cost_code"),
             ("supplier", "供应商视角", "view.supplier"),
             ("metrics", "指标分析", "view.metrics"),
             ("fee_category", "费用类别视角", "view.fee_category"),
+            ("cost_code_dict", "科目释义", "view.cost_code_dict"),
         ):
             btn = QToolButton(bar)
             btn.setText(label)
@@ -1148,6 +1150,9 @@ class AnalysisMixin:
         if action_id == "view.project_info" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
             return
+        if action_id == "view.project_budget" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
+            return
         if action_id == "view.cost_code" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.COST_CODE)
             return
@@ -1165,6 +1170,9 @@ class AnalysisMixin:
             return
         if action_id == "view.fee_category" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FEE_CATEGORY)
+            return
+        if action_id == "view.cost_code_dict" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.COST_CODE_DICT)
             return
         if action_id == "master.add_row":
             self._v2_master_add_row()
@@ -1339,6 +1347,8 @@ class AnalysisMixin:
                 return "project"
             if self._v2_view_mode == ViewMode.SUPPLIER:
                 return "vendor"
+            if self._v2_view_mode == ViewMode.COST_CODE_DICT:
+                return "cost_code_dict"
         except Exception:
             pass
         return None
@@ -1346,6 +1356,9 @@ class AnalysisMixin:
     def _v2_master_add_row(self) -> None:
         """新增一行标准项目 / 标准供应商(编号+名称, 名称强唯一)。"""
         kind = self._v2_master_view_kind()
+        if kind == "cost_code_dict":
+            self._v2_dict_add_row()
+            return
         if kind is None or self._costflow_db is None:
             return
         from PyQt6.QtWidgets import QInputDialog, QMessageBox
@@ -1396,6 +1409,9 @@ class AnalysisMixin:
     def _v2_master_delete_selected(self) -> None:
         """删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。"""
         kind = self._v2_master_view_kind()
+        if kind == "cost_code_dict":
+            self._v2_dict_delete_selected()
+            return
         if kind is None or self._costflow_db is None or self._v2_dyn_grid is None:
             return
         from PyQt6.QtWidgets import QMessageBox
@@ -1446,6 +1462,9 @@ class AnalysisMixin:
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
         if self._costflow_db is None:
+            return
+        if self._v2_master_view_kind() == "cost_code_dict":
+            self._v2_import_scope_file()
             return
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
@@ -1888,14 +1907,16 @@ class AnalysisMixin:
             QMessageBox.warning(self, "翻译失败", f"读取选区失败：\n{e}")
 
     def _v2_import_scope_file(self) -> None:
-        """Import the "Explanation of Scope 中英文.xlsx" file.
+        """导入「科目释义」Excel。
 
-        Copies the user-selected file to the script directory under the
-        canonical name expected by ``CostCodeIndex.load``; subsequent
-        loads pick it up automatically.
+        解析后按 Cost Code **合并**进 DB 字典(cloud_cost_code_dict), 并**保护**用户手动改过
+        的行(⑤导入不覆盖手动行)。DB 是唯一来源; 同时把文件复制到 inputs/ 规范名作备份。
+        合并后重建内存 CostCodeIndex/SplitEngine 并刷新, 让识别与下拉立即跟随。
         """
         import shutil
 
+        if self._costflow_db is None:
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择科目释义文件",
@@ -1904,40 +1925,220 @@ class AnalysisMixin:
         )
         if not path:
             return
+        try:
+            from costflow.cost_code import load_cost_codes
+            from costflow.db import CostCodeDictDAO
+
+            parsed = load_cost_codes(path)
+            if not parsed.ordered:
+                QMessageBox.warning(
+                    self, "导入科目释义", "未从文件解析到任何科目(请检查表头与列名)。"
+                )
+                return
+            upserted, skipped = CostCodeDictDAO(self._costflow_db).merge_import(
+                "local", parsed.ordered, protect_manual=True
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "导入科目释义", f"解析/合并失败:\n{e}")
+            return
+        # 备份一份到 inputs/ 规范名(仅备份, DB 才是来源)。
         target = os.path.join(inputs_dir(self.script_dir()), "Explanation of Scope 中英文.xlsx")
         try:
             if os.path.abspath(path) != os.path.abspath(target):
                 shutil.copy2(path, target)
         except Exception as e:
-            QMessageBox.warning(self, "导入科目释义", f"复制文件失败:\n{e}")
-            return
-        try:
-            from costflow.cost_code import load_cost_codes
-
-            self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
-        except Exception as e:
-            QMessageBox.warning(self, "导入科目释义", f"加载新文件失败:\n{e}")
-            return
+            print(f"scope file backup copy warning: {e}")
+        # 重建 index/SplitEngine + 失效缓存 + 刷新所有视图。
+        self._v2_reload_cost_code_index()
         QMessageBox.information(
             self,
             "导入成功",
-            f"已导入科目释义并加载，共 {len(self._costflow_cost_codes.ordered):,} 条。",
+            f"已合并导入科目释义：更新/新增 {upserted:,} 条，"
+            f"跳过(保护手动修改) {skipped:,} 条。",
         )
         try:
             from costflow.db import SettingsDAO
 
-            if self._costflow_db is not None:
-                SettingsDAO(self._costflow_db).set("scope.explanation.path", target)
-                SettingsDAO(self._costflow_db).set(
-                    "scope.explanation.updated_at", datetime.now().isoformat()
-                )
+            SettingsDAO(self._costflow_db).set("scope.explanation.path", target)
+            SettingsDAO(self._costflow_db).set(
+                "scope.explanation.updated_at", datetime.now().isoformat()
+            )
         except Exception as e:
             print(f"scope settings warning: {e}")
         try:
             self._cloud_sync_action(direction="sync.upload")
         except Exception as e:
             print(f"scope cloud upload warning: {e}")
-        self._v2_refresh_grid()
+
+    def _v2_reload_cost_code_index(self) -> None:
+        """字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex,
+        用新 index 重建 SplitEngine(projects 不变), 失效成本汇总缓存, 刷新所有视图——
+        让费用类别识别 + cost_code 下拉 + 项目预算科目识别立即跟随 (与主数据 after_change 同口径)。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.cost_code import load_cost_codes_from_db
+
+            self._costflow_cost_codes = load_cost_codes_from_db(self._costflow_db)
+        except Exception as e:
+            print(f"_v2_reload_cost_code_index load warning: {e}")
+            return
+        # SplitEngine 持有 cost_codes 引用 → 用新 index 重建(projects 不变)。
+        projects = getattr(self, "_costflow_projects", None)
+        if projects is not None:
+            try:
+                from costflow.split_engine import SplitEngine
+
+                self._costflow_split_engine = SplitEngine(projects, self._costflow_cost_codes)
+            except Exception as e:
+                print(f"_v2_reload_cost_code_index split engine warning: {e}")
+        # 成本汇总/费用类别等聚合缓存失效。
+        try:
+            from costflow.services.cache_coordinator import CacheCoordinator
+
+            CacheCoordinator(self._costflow_db).invalidate("cost_summary")
+        except Exception as e:
+            print(f"_v2_reload_cost_code_index cache warning: {e}")
+        self._v2_cost_summary_cache = None
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+        if hasattr(self, "_v2_refresh_all_views"):
+            self._v2_refresh_all_views()
+
+    def _v2_dict_add_row(self) -> None:
+        """新增一行科目释义(输入 Cost Code, 其余字段在表格里直接编辑)。code 唯一。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        from costflow.db import CostCodeDictDAO
+
+        dao = CostCodeDictDAO(self._costflow_db)
+        code, ok = QInputDialog.getText(self, "新增科目释义", "Cost Code：")
+        if not ok:
+            return
+        code = str(code or "").strip()
+        if not code:
+            QMessageBox.warning(self, "新增科目释义", "Cost Code 不能为空。")
+            return
+        if dao.get("local", code) is not None:
+            QMessageBox.warning(self, "新增科目释义", f"Cost Code「{code}」已存在。")
+            return
+        desc, ok = QInputDialog.getText(
+            self, "新增科目释义", "Description（可留空，稍后在表格里补全）："
+        )
+        if not ok:
+            return
+        try:
+            dao.upsert("local", code, description=str(desc or "").strip(), source="manual")
+        except Exception as e:
+            QMessageBox.warning(self, "新增科目释义", f"新增失败：\n{e}")
+            return
+        self._v2_reload_cost_code_index()
+
+    def _v2_dict_delete_selected(self) -> None:
+        """软删除当前选中的科目释义行。"""
+        if self._costflow_db is None or self._v2_dyn_grid is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import CostCodeDictDAO
+
+        model = self._v2_dyn_grid.grid_model()
+        all_rows = model.rows() if model is not None else []
+        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        codes: list[str] = []
+        for i in sel:
+            if 0 <= i < len(all_rows):
+                c = str(all_rows[i].raw_cells.get("code") or "")
+                if c:
+                    codes.append(c)
+        codes = [c for c in dict.fromkeys(codes) if c]
+        if not codes:
+            QMessageBox.information(self, "删除选中行", "请先选中要删除的科目释义行。")
+            return
+        if (
+            QMessageBox.question(self, "删除选中行", f"确认删除 {len(codes)} 条科目释义？")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dao = CostCodeDictDAO(self._costflow_db)
+        try:
+            for c in codes:
+                dao.soft_delete("local", c)
+        except Exception as e:
+            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            return
+        self._v2_reload_cost_code_index()
+
+    def _v2_import_project_budget(self) -> None:
+        """项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配)
+        → 弹窗确认匹配(可改/可不导入) → 逐个建版本(识别 Cost Code + 取汇总行金额) → 刷新工作簿。"""
+        if self._costflow_db is None:
+            return
+        import uuid
+
+        from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
+        from costflow.services.project_budget_workbook import (
+            build_version_payload,
+            scan_budget_files,
+        )
+        from costflow.views.budget_workbook import BudgetProjectMatchDialog
+
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择预算文件(可多选)", self.script_dir(),
+            "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
+        )
+        if not paths:
+            return
+        resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+        try:
+            scans = scan_budget_files(self._costflow_db, paths, resolver)
+        except Exception as e:
+            QMessageBox.warning(self, "导入预算", f"读取预算文件失败：\n{e}")
+            return
+        if not scans:
+            QMessageBox.information(self, "导入预算", "未在所选文件里找到工作表。")
+            return
+        projects = [
+            (str(r["project_id"]), str(r["project_name"] or ""))
+            for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local")
+        ]
+        dlg = BudgetProjectMatchDialog(scans, projects, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        selections = dlg.selections()
+        if not selections:
+            QMessageBox.information(
+                self, "导入预算", "没有可导入的工作表(未选择项目或全部勾选了不导入)。"
+            )
+            return
+        user = self._v2_current_user_name() if hasattr(self, "_v2_current_user_name") else "local"
+        dao = ProjectBudgetVersionDAO(self._costflow_db)
+        imported = 0
+        for scan, pid, pname in selections:
+            try:
+                payload = build_version_payload(
+                    scan, pid, pname, self._costflow_cost_codes, imported_by=user
+                )
+                payload["version_id"] = str(uuid.uuid4())
+                payload["tab_alias"] = pname or pid
+                dao.add_version("local", pid, payload)
+                imported += 1
+            except Exception as e:  # noqa: BLE001 — 单个 sheet 失败不应中断其它
+                print(f"budget import warning ({scan.get('sheet_name')}): {e}")
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
+        except Exception as e:
+            print(f"budget view switch warning: {e}")
+        wb = getattr(self, "_v2_budget_workbook", None)
+        if wb is not None:
+            wb.reload()
+        QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
 
     def _v2_import_budget_file(self) -> None:
         """Top-toolbar "手动导入 → Budget 文件" entry point.
@@ -2196,9 +2397,14 @@ class AnalysisMixin:
     def _v2_valid_cost_codes(self) -> set:
         try:
             if self._costflow_cost_codes is None:
-                from costflow.cost_code import load_cost_codes
+                from costflow.cost_code import load_cost_codes, seed_dict_if_empty
 
-                self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
+                if self._costflow_db is not None:
+                    self._costflow_cost_codes = seed_dict_if_empty(
+                        self._costflow_db, inputs_dir(self.script_dir())
+                    )
+                else:
+                    self._costflow_cost_codes = load_cost_codes(inputs_dir(self.script_dir()))
             return {entry.code for entry in self._costflow_cost_codes.ordered if entry.code}
         except Exception:
             return set()

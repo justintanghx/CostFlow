@@ -284,6 +284,9 @@ class EditingMixin:
         if str(row_id or "").startswith("supplier-"):
             self._v2_save_vendor_master_field(row_id, col_key, old, new)
             return
+        if str(row_id or "").startswith("cost-code-dict-"):
+            self._v2_save_cost_code_dict_field(row_id, col_key, old, new)
+            return
         record_id = self._v2_row_id_to_record_id(row_id)
         if str(col_key) == "include_in_dynamic" and record_id >= 0:
             self._v2_set_include_in_dynamic(record_id, new)
@@ -582,6 +585,77 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         self._v2_after_master_data_changed()
+
+    def _v2_save_cost_code_dict_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑科目释义字典(cloud_cost_code_dict)的单元格。
+
+        ``code`` 是唯一键(识别查表的 key): 改 code = 用新 code upsert(沿用其余字段) + 软删旧 code。
+        其余四列直接写回。保存后调 _v2_reload_cost_code_index 重建 CostCodeIndex/SplitEngine
+        并失效缓存 + 刷新, 让费用类别识别 + cost_code 下拉 + 项目预算科目识别立即跟随。
+        """
+        from costflow.db import CostCodeDictDAO
+
+        if self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        code = str(row_id or "").removeprefix("cost-code-dict-")
+        if not code:
+            self._v2_refresh_grid()
+            return
+        dao = CostCodeDictDAO(self._costflow_db)
+        cur = dao.get("local", code)
+        if cur is None:
+            self._v2_refresh_grid()
+            return
+        field_by_col = {
+            "ccd_desc": "description",
+            "ccd_desc_zh": "desc_zh",
+            "ccd_scope_en": "scope_en",
+            "ccd_scope_zh": "scope_zh",
+        }
+        try:
+            if col_key == "ccd_code":
+                new_code = str(new or "").strip()
+                if not new_code or new_code == code:
+                    self._v2_refresh_grid()
+                    return
+                if dao.get("local", new_code) is not None:
+                    QMessageBox.warning(
+                        self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。"
+                    )
+                    self._v2_refresh_grid()
+                    return
+                from costflow.cost_code import classify_level
+
+                dao.upsert(
+                    "local", new_code,
+                    description=str(cur["description"] or ""),
+                    desc_zh=str(cur["desc_zh"] or ""),
+                    scope_en=str(cur["scope_en"] or ""),
+                    scope_zh=str(cur["scope_zh"] or ""),
+                    level=classify_level(new_code),
+                    sort_index=int(cur["sort_index"] or 0),
+                    source="manual",
+                )
+                dao.soft_delete("local", code)
+            else:
+                field = field_by_col.get(str(col_key or ""))
+                if not field:
+                    self._v2_refresh_grid()
+                    return
+                kwargs = {
+                    "description": str(cur["description"] or ""),
+                    "desc_zh": str(cur["desc_zh"] or ""),
+                    "scope_en": str(cur["scope_en"] or ""),
+                    "scope_zh": str(cur["scope_zh"] or ""),
+                }
+                kwargs[field] = str(new if new is not None else "")
+                dao.upsert("local", code, source="manual", **kwargs)
+        except Exception as e:
+            QMessageBox.warning(self, "科目释义", f"保存科目释义失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+        self._v2_reload_cost_code_index()
 
     def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:
         """用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。

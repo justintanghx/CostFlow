@@ -20,9 +20,10 @@ class LoadWorkerTest(unittest.TestCase):
             patch(
                 "costflow.workers.load_worker.inputs_dir", return_value="script-dir/inputs"
             ) as inputs_dir,
+            # 科目释义字典现在走 DB(空时从 xlsx 播种)；stub 掉 DB-backed 载入。
             patch(
-                "costflow.workers.load_worker.load_cost_codes", return_value=cost_codes
-            ) as load_cost_codes,
+                "costflow.workers.load_worker.seed_dict_if_empty", return_value=cost_codes
+            ) as seed_dict_if_empty,
             # 主数据现在统一走 resolve_master_indexes (DB 为准, 空时播种 xlsx)。
             patch(
                 "costflow.workers.load_worker.resolve_master_indexes",
@@ -36,7 +37,7 @@ class LoadWorkerTest(unittest.TestCase):
 
         load_total_sheet.assert_called_once_with("workbook.xlsx", db=db)
         inputs_dir.assert_called_once_with("script-dir")
-        load_cost_codes.assert_called_once_with("script-dir/inputs")
+        seed_dict_if_empty.assert_called_once_with(db, "script-dir/inputs")
         resolve_master_indexes.assert_called_once_with(db, "workbook.xlsx", "script-dir/inputs")
         self.assertEqual(bundle.path, "workbook.xlsx")
         self.assertIs(bundle.records, records)

@@ -83,6 +83,17 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 - **名称是关联核心、编号只是标签（owner 2026-06-07）**：识别 / 汇总一律按「名称」字面值；项目编号 / Vendor ID
   不承担任何关联、可自由编辑。主数据里没有的名称 = 「无法对应」类（展示流程原始名，不自动写入主数据）。
 
+### 科目释义字典 + 项目预算工作簿（2026-06-08 新增；M1–M6 + 汇总表排序筛选 已完成）
+- `cloud_cost_code_dict` —— **可编辑的成本科目字典（科目释义）**，5 列 code/description/desc_zh/scope_en/scope_zh。
+  取代以前只读 xlsx 载入：首次从《Explanation of Scope 中英文.xlsx》播种（`cost_code.seed_dict_if_empty`），
+  之后 **DB 为唯一来源**（`cost_code.load_cost_codes_from_db` → `CostCodeIndex`，形状不变所以下游无感）。
+  `CostCodeDictDAO`（list/upsert/soft_delete/seed_from_index/merge_import，导入保护 `source='manual'` 行）。
+- `cloud_project_budget_versions` / `cloud_project_budget_tabs` —— **按项目的预算版本快照 + 标签**
+  （`ProjectBudgetVersionDAO`）。一个项目一个标签，每次导入产生一个版本（`is_current` 标当前、旧版进历史，
+  软删可恢复）；`snapshot_json` 存**整张原表富快照**（值 + 单元格底色/加粗/对齐/数字格式 + 合并 + 列宽 + 冻结 +
+  大纲），足以 1:1 重渲染历史版本。**内容指纹去重**：同项目重导内容相同→不另存版本（`raw_json.content_hash`）。
+  已测的 Phase-7 `cloud_budget_*`（规范化行，未接 UI）保持不动。
+
 ---
 
 ## 4. 拆分引擎（split_engine.py）
@@ -128,6 +139,35 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
   本应与主视角同一逻辑（历史重复代码，待统一）。
 - **合约视角**：`contract_engine.py` + `contracts` / `contract_rows` 表（与已删的「合同台账」
   `cloud_contract_ledger` 是两套独立系统）。
+- **科目释义视角（2026-06-08 新增）**：= `cloud_cost_code_dict` 的可编辑表（5 列），放「费用类别」右侧、走单 Grid。
+  行内改 / 新增行 / 删除行 / Excel 合并导入（`editing._v2_save_cost_code_dict_field`、
+  `analysis._v2_dict_add_row` / `_v2_dict_delete_selected` / `_v2_import_scope_file`）。**全局唯一**科目字典。
+- **项目预算视角（2026-06-08 新增；M3–M6 + 汇总表排序筛选 已完成）**：= Excel 式多标签**工作簿**，放「项目信息」
+  右侧、用 `QStackedWidget` 承载（page0=普通 Grid，page1=`ProjectBudgetWorkbookWidget`，**不走单 Grid**）。第一个
+  标签 = 预算汇总表，其余每项目一标签 = 该项目当前版本预算（`views/budget_sheet.py`，**尽量 1:1 还原原 Excel**：
+  全部行 + 颜色/加粗/对齐/数字格式/合并/列宽 + 最左两列 = 识别的「科目释义Cost Code 空格 Description」+ 中文描述）。
+  导入流程：多文件 → `services/project_budget_workbook.scan_budget_files`（openpyxl 读全表 + 无依赖**公式计算器**算
+  无缓存公式 + `detect_budget_header` 找表头[可第7/9行] + 按 sheet 名 / 文件名匹配项目）→ `BudgetProjectMatchDialog`
+  （顶部**搜索栏**按文件/工作表/项目定位行[仅显示过滤、不改导入范围]；每行「匹配项目」= `ProjectPickerButton`，点击弹
+  「识别项目名称」单元格**同款 `FilterDropdownEditor`**[搜索框+单选宽列表]，选中即定并自动勾选该行「导入」（勾=导入、
+  不勾=不导入；有匹配建议默认勾上）；重复项目自动只留最后、全部导入/全部不导入）→ `build_version_payload`（按字典识别 Cost Code、省略码继承上一行
+  并合并识别列、汇总行金额）→ `ProjectBudgetVersionDAO.add_version`（内容指纹去重 + 当前/历史翻转）。footer
+  「分项合计核对」= 按一级科目（aa-00-0000）汇总，避开小计重复。**冻结表头**（冻结到检测表头行，封顶 12 行；不照搬
+  文件 freeze_panes 的过大值；双视图同步列宽 / 横向滚动）+ **大纲折叠 +/-**（点行号 `_toggle_group`）已实现。
+  - **单表编辑（M5）**：所有数据单元格可改 → 即时 `update_current` 存当前版本（不新建版本）；col0 Cost Code 下拉
+    （`CostCodeComboDelegate`，字典搜索）手动改/清识别并置 `override`（不被重算覆盖）；改 Cost Code/名称/描述 列或
+    列标签 → `recompute_recognition` 重跑识别（保留继承/合并）；**汇总行手选** = 行号右键「设为/取消 汇总行」（整行
+    金色高亮、权威金额随之更新；左键仍是折叠分组，互不冲突）；**列标签确认行** = 表上方一行下拉（每原始列选业务含义，
+    字段唯一），与数据列宽 / 横向滚动同步。
+  - **版本历史 + 标签管理（M6）**：汇总表「查看版本」/ 标签右键「查看版本历史」→ `BudgetVersionHistoryDialog`
+    （列出各版本时间/用户/金额/来源/当前，双击只读渲染那一版）；标签右键 软删除（`soft_delete_tab`，可经工具栏
+    「已删标签…」`restore_tab` 恢复）/ 重挂到其它项目（`rename_tab`，owner #9 重命名=重匹配；**安全策略**：仅允许
+    重挂到「尚无预算」的项目，目标已有预算则拒绝+提示，避免破坏性合并）。
+  - **预算汇总表（M6 + #4 排序筛选）**：`QTableView + QStandardItemModel + _SummaryFilterProxy`，9 列（项目信息
+    7 列 + 预算金额 + 版本入口），列出全部项目；点表头排序（层数/面积/预算金额按**数值**排序）；上方筛选条 = 搜索 +
+    项目类型 + 成本经办人 + 预算有无；点项目名跳转该标签、点「查看版本」开历史。
+  - **注**：排序/筛选只加在**预算汇总表**；项目预算*单表*是「完全还原原 Excel 布局」的保真视图（含小计/分节），
+    对它行排序会打乱层级，故不加（与「完全一模一样」要求一致）。
 
 ---
 
@@ -157,6 +197,7 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 | 主窗 / 控制器 | `costflow/app/main_window.py` + `costflow/app/controllers/`（grid_controller / analysis / editing / filtering / workbook / project_resolution / persistence / refresh）|
 | 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py`（候选区=**浮层下拉**：点输入框/列表把 `_candidate_panel` 从内联 `_panel_slot` 移入独立顶层 Tool 窗，高度按屏幕算、不受 ribbon 限制；确认筛选/失焦即收起。ribbon 用 `set_autocollapse_suppressed` 防误收。）|
 | 冻结 | `costflow/integrations/legacy_lark_ramp_transformer.py`（VBA 移植，勿改）|
+| 科目释义 / 项目预算 | `costflow/cost_code.py`（DB 字典载入 / 播种）、`costflow/services/budget_recognition.py`（识别）、`costflow/services/project_budget_workbook.py`（读表 + 公式计算器 + 扫描 + 版本载荷 + 分项合计）、`costflow/views/budget_workbook.py` + `budget_sheet.py`（工作簿 / Excel 保真渲染）；DAO 在 `db.py`（`CostCodeDictDAO` / `ProjectBudgetVersionDAO`，schema v17）|
 
 ---
 
@@ -169,3 +210,20 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 
 > 接手提示：先听 owner 具体指哪个识别错 / 哪个展示错，用真实库（只读）复现定位再改，别盲改；主数据
 > 逻辑变动要先问清 owner 的新规则；识别 / 主数据是财务相关，改前用真实案例 TDD。
+
+### 进展（2026-06-09）：科目释义 + 项目预算 大改造（M1–M6 + 汇总表排序筛选 全部完成）
+
+owner 的「下一阶段」已落地（见 §3 / §6）：
+- **科目释义字典**：完成 —— DB 化 + 可编辑视角 + Excel 合并导入（保护手动行）+ 改后重建 index/引擎/缓存。
+- **项目预算工作簿**：完成 —— 多文件导入 + 项目匹配确认（可搜索下拉 / 重复自动只留最后 / 全选）+ Excel 保真
+  展示（颜色/加粗/合并/列宽/全行 + 识别两列）+ 公式计算器（补无缓存公式）+ 内容指纹版本去重 + 分项合计核对 +
+  冻结表头 + 大纲折叠 +/-。
+- **单表编辑（M5）**：完成 —— 全单元格可改即存当前版本、Cost Code 下拉手动改写(override 粘性)、改源列/列标签
+  即时重识别、汇总行行号右键手选、列标签确认行（字段唯一、与列宽/横滚同步）。
+- **版本历史 + 标签管理（M6）**：完成 —— `BudgetVersionHistoryDialog`（双击只读看某版本）、标签软删/恢复、
+  重挂到其它项目（仅限尚无预算的目标，安全无破坏）。
+- **预算汇总表排序/筛选（#4）**：完成 —— `QTableView+QSortFilterProxyModel`，表头数值排序 + 搜索/类型/经办人/
+  预算有无 筛选。（项目预算*单表*保持 Excel 保真、不加行排序，见 §6 注。）
+- 计划文件 `~/.claude/plans/1-cost-code-description-...-bubbly-gem.md`；分支 `claude/objective-heisenberg-bd01d5`，
+  470 测试全绿、ruff 新文件零告警（db.py 新增 DAO 沿用该文件既有旧式类型注解风格）、**未提交**（owner 按阶段
+  验收后再提交）。铁律不变：冻结转换器不改、叶子级求和、字面去重、紫色铁律。

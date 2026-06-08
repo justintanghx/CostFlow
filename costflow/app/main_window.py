@@ -833,6 +833,8 @@ class MainWindow(
         data_layout.addWidget(self.table)
 
         # Batch A2: the new costflow Grid widget.
+        self._v2_center_stack = None
+        self._v2_budget_workbook = None
         try:
             from costflow.views.grid import Grid
             from costflow.views.grid_columns import ViewMode
@@ -859,7 +861,21 @@ class MainWindow(
                     sm.selectionChanged.connect(lambda *_: self._v2_update_selection_stats())
             except Exception as e:
                 print(f"v2 selection signal wire warning: {e}")
-            data_layout.addWidget(self._v2_dyn_grid, 1)
+            # 项目预算视角是 Excel 式多标签工作簿(非单 Grid), 用 QStackedWidget 承载:
+            # page0 = 普通单 Grid(含科目释义等所有常规视角); page1 = 项目预算工作簿。
+            from PyQt6.QtWidgets import QStackedWidget
+
+            from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+            self._v2_center_stack = QStackedWidget(self)
+            self._v2_center_stack.addWidget(self._v2_dyn_grid)
+            try:
+                self._v2_budget_workbook = ProjectBudgetWorkbookWidget(window=self)
+                self._v2_center_stack.addWidget(self._v2_budget_workbook)
+            except Exception as e:
+                print(f"budget workbook init warning: {e}")
+                self._v2_budget_workbook = None
+            data_layout.addWidget(self._v2_center_stack, 1)
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
             self._v2_set_home_view_mode(ViewMode.FLOW.value)

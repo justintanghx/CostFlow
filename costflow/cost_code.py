@@ -210,3 +210,70 @@ def load_cost_codes(folder_or_path: str) -> CostCodeIndex:
             sort_index=i,
         ))
     return CostCodeIndex(entries)
+
+
+# ---------------------------------------------------------------------------
+# DB-backed loading (科目释义 可编辑字典 → cloud_cost_code_dict)
+# ---------------------------------------------------------------------------
+# The xlsx ``load_cost_codes`` above is now only the PARSER (seed/import). At
+# runtime the editable DB table is the single source of truth, so recognition +
+# the cost-code dropdown follow user edits. ``load_cost_codes_from_db`` returns
+# the same ``CostCodeIndex`` shape so every consumer is unchanged.
+
+
+def load_cost_codes_from_db(db, org_id: str = "local") -> CostCodeIndex:
+    """Build a :class:`CostCodeIndex` from ``cloud_cost_code_dict`` (DB).
+
+    Rows are ordered by ``sort_index`` then ``code`` to preserve workbook order.
+    Falls back to an empty index on any error (e.g. table missing / db None)."""
+    try:
+        rows = db.fetchall(
+            "SELECT code, description, desc_zh, scope_en, scope_zh, level, sort_index "
+            "FROM cloud_cost_code_dict WHERE org_id=? AND COALESCE(is_deleted,0)=0 "
+            "ORDER BY sort_index, code",
+            (org_id,),
+        )
+    except Exception:
+        return CostCodeIndex([])
+    entries: List[CostCodeEntry] = []
+    for i, r in enumerate(rows):
+        code = str(r["code"] or "").strip()
+        if not code:
+            continue
+        try:
+            level = int(r["level"])
+        except (TypeError, ValueError):
+            level = classify_level(code)
+        try:
+            sort_index = int(r["sort_index"])
+        except (TypeError, ValueError):
+            sort_index = i
+        entries.append(CostCodeEntry(
+            code=code,
+            description=str(r["description"] or ""),
+            desc_zh=str(r["desc_zh"] or ""),
+            scope_en=str(r["scope_en"] or ""),
+            scope_zh=str(r["scope_zh"] or ""),
+            level=level,
+            sort_index=sort_index,
+        ))
+    return CostCodeIndex(entries)
+
+
+def seed_dict_if_empty(db, folder_or_path: str, org_id: str = "local") -> CostCodeIndex:
+    """Return the DB-backed dictionary, seeding once from the xlsx if empty.
+
+    Mirrors the project/vendor master "DB-first, seed-from-xlsx-if-empty" pattern
+    (``master_data_sync.resolve_master_indexes``). After the one-time seed, the
+    editable ``cloud_cost_code_dict`` table is the single source of truth."""
+    from .db import CostCodeDictDAO
+
+    dao = CostCodeDictDAO(db)
+    try:
+        if dao.count(org_id) == 0:
+            seed_index = load_cost_codes(folder_or_path)
+            if seed_index.ordered:
+                dao.seed_from_index(org_id, seed_index)
+    except Exception as e:  # pragma: no cover - seeding is best-effort
+        print(f"cost-code dict seed warning: {e}")
+    return load_cost_codes_from_db(db, org_id)

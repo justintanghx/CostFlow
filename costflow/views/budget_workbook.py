@@ -1,0 +1,729 @@
+"""项目预算 工作簿视角 (Feature 2).
+
+Excel 式多标签容器: 第一个标签 = 预算汇总表; 其后每个已导入项目一个标签
+(标签名 = 项目名, 过长则截断 + 悬停看全名)。承载在 MainWindow 的 QStackedWidget
+里, 切到 PROJECT_BUDGET 视角时显示本控件(取代普通单 Grid)。
+
+M3 = 只读骨架: 汇总表列出全部项目信息项目(第 8/9 列在有导入后才有值); 项目标签
+渲染当前版本的预算 sheet。导入向导(M4) / 编辑(M5) / 版本历史(M6) 后续接入。
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+
+from PyQt6.QtCore import QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QFontMetrics, QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QTableView,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .budget_sheet import BudgetSheetWidget, parse_version_row
+from .grid import FilterDropdownEditor
+
+LOCAL_ORG = "local"
+
+
+def _fmt_ts(value) -> str:
+    """epoch(秒)字符串 → 'YYYY-MM-DD HH:MM'; 解析失败原样返回。"""
+    try:
+        return _dt.datetime.fromtimestamp(float(value)).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
+        return str(value or "")
+
+
+class ProjectBudgetWorkbookWidget(QWidget):
+    """Tabbed workbook: 预算汇总表 + one tab per imported project."""
+
+    def __init__(self, window=None, parent=None):
+        super().__init__(parent)
+        self._window = window
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(2)
+
+        bar = QHBoxLayout()
+        self.btn_import = QPushButton("导入预算…", self)
+        self.btn_import.setToolTip("批量导入一个或多个预算 Excel 文件")
+        self.btn_import.clicked.connect(self._on_import_clicked)
+        bar.addWidget(self.btn_import)
+        self.btn_summary = QPushButton("↩ 预算汇总表", self)
+        self.btn_summary.setToolTip("快速回到预算汇总表(始终是第一个标签)")
+        self.btn_summary.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
+        bar.addWidget(self.btn_summary)
+        self.btn_restore = QPushButton("已删标签…", self)
+        self.btn_restore.setToolTip("恢复之前软删除的项目预算标签")
+        self.btn_restore.clicked.connect(self._on_restore_clicked)
+        bar.addWidget(self.btn_restore)
+        bar.addStretch()
+        self._status = QLabel("", self)
+        self._status.setStyleSheet("color:#6b7280;")
+        bar.addWidget(self._status)
+        layout.addLayout(bar)
+
+        self.tabs = QTabWidget(self)
+        self.tabs.setTabPosition(QTabWidget.TabPosition.North)
+        self.tabs.setDocumentMode(True)
+        # 右键项目标签 → 版本历史 / 重挂 / 软删除 (汇总表标签 idx 0 不弹菜单)
+        self.tabs.tabBar().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabs.tabBar().customContextMenuRequested.connect(self._on_tab_menu)
+        layout.addWidget(self.tabs, 1)
+
+        self.reload()
+
+    # ---- data access ----
+    def _db(self):
+        return getattr(self._window, "_costflow_db", None) if self._window is not None else None
+
+    def _index(self):
+        """Live CostCodeIndex from the app (for in-sheet Cost Code re-recognition + dropdown)."""
+        return getattr(self._window, "_costflow_cost_codes", None) if self._window is not None else None
+
+    def _project_name(self, project_id: str) -> str:
+        db = self._db()
+        if db is not None:
+            try:
+                row = db.fetchone(
+                    "SELECT project_name FROM cloud_project_master "
+                    "WHERE org_id=? AND project_id=?",
+                    (LOCAL_ORG, project_id),
+                )
+                if row and row["project_name"]:
+                    return str(row["project_name"])
+            except Exception:
+                pass
+        return str(project_id)
+
+    def _tab_label(self, project_id: str, alias) -> str:
+        alias = str(alias or "").strip()
+        return alias or self._project_name(project_id)
+
+    # ---- rebuild ----
+    def reload(self) -> None:
+        self.tabs.clear()
+        self.tabs.addTab(BudgetSummaryWidget(window=self._window, workbook=self, parent=self), "预算汇总表")
+        db = self._db()
+        count = 0
+        if db is not None:
+            try:
+                from costflow.db import ProjectBudgetVersionDAO
+
+                dao = ProjectBudgetVersionDAO(db)
+                index = self._index()
+                fm = QFontMetrics(self.tabs.font())
+                for tab in dao.list_tabs(LOCAL_ORG):
+                    pid = str(tab["project_id"])
+                    cur = dao.current_for_project(LOCAL_ORG, pid)
+                    sheet = BudgetSheetWidget(
+                        parse_version_row(cur), parent=self,
+                        dao=dao, index=index, org_id=LOCAL_ORG, editable=True,
+                    )
+                    sheet.setProperty("project_id", pid)
+                    full = self._tab_label(pid, tab["tab_alias"])
+                    idx = self.tabs.addTab(sheet, fm.elidedText(full, Qt.TextElideMode.ElideRight, 160))
+                    self.tabs.setTabToolTip(idx, full)
+                    count += 1
+            except Exception as e:  # noqa: BLE001
+                print(f"budget workbook reload warning: {e}")
+        self._status.setText(
+            f"共 {count} 个项目预算" if count else "暂无项目预算，点「导入预算…」开始"
+        )
+
+    def select_project_tab(self, project_id) -> bool:
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if w is not None and str(w.property("project_id") or "") == str(project_id):
+                self.tabs.setCurrentIndex(i)
+                return True
+        return False
+
+    # ---- tab management (M6) ----
+    def _on_tab_menu(self, pos) -> None:
+        bar = self.tabs.tabBar()
+        idx = bar.tabAt(pos)
+        if idx <= 0:  # idx 0 = 预算汇总表, no menu
+            return
+        w = self.tabs.widget(idx)
+        pid = str(w.property("project_id") or "") if w is not None else ""
+        if not pid:
+            return
+        menu = QMenu(self)
+        act_hist = menu.addAction("查看版本历史…")
+        act_rename = menu.addAction("重挂到其它项目…")
+        menu.addSeparator()
+        act_del = menu.addAction("软删除此标签（可恢复）")
+        chosen = menu.exec(bar.mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is act_hist:
+            self.open_version_history(pid)
+        elif chosen is act_rename:
+            self._rename_tab(pid)
+        elif chosen is act_del:
+            self._soft_delete_tab(pid)
+
+    def open_version_history(self, project_id) -> None:
+        db = self._db()
+        if db is None:
+            return
+        from costflow.db import ProjectBudgetVersionDAO
+
+        dao = ProjectBudgetVersionDAO(db)
+        parsed = [parse_version_row(r) for r in dao.history_for_project(LOCAL_ORG, project_id)]
+        if not parsed:
+            QMessageBox.information(self, "版本历史", "该项目暂无预算版本。")
+            return
+        BudgetVersionHistoryDialog(parsed, self._project_name(project_id), parent=self).exec()
+
+    def _rename_tab(self, project_id) -> None:
+        db = self._db()
+        if db is None:
+            return
+        from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
+
+        mapping: dict[str, tuple[str, str]] = {}
+        for r in MasterDataMirrorDAO(db).list_projects(LOCAL_ORG):
+            pid = str(r["project_id"])
+            if pid == str(project_id):
+                continue
+            pname = str(r["project_name"] or "")
+            mapping[(f"{pname}  ({pid})" if pname else pid)] = (pid, pname)
+        if not mapping:
+            QMessageBox.information(self, "重挂项目", "没有其它项目可重挂。")
+            return
+        choice, ok = QInputDialog.getItem(
+            self, "重挂到其它项目", "选择要重挂到的项目（必须尚无预算）：",
+            list(mapping.keys()), 0, True,
+        )
+        if not ok or choice not in mapping:
+            return
+        new_pid, new_name = mapping[choice]
+        if not ProjectBudgetVersionDAO(db).rename_tab(
+            LOCAL_ORG, str(project_id), new_pid, new_alias=new_name
+        ):
+            QMessageBox.warning(
+                self, "重挂项目",
+                "目标项目已有预算数据，无法重挂。\n请先删除其预算，或选一个尚无预算的项目。",
+            )
+            return
+        self.reload()
+        self.select_project_tab(new_pid)
+
+    def _soft_delete_tab(self, project_id) -> None:
+        if QMessageBox.question(
+            self, "软删除标签",
+            "软删除此项目预算标签？\n（数据保留，可点工具栏「已删标签…」恢复）",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        db = self._db()
+        if db is None:
+            return
+        from costflow.db import ProjectBudgetVersionDAO
+
+        ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG, str(project_id))
+        self.reload()
+
+    def _on_restore_clicked(self) -> None:
+        db = self._db()
+        if db is None:
+            return
+        from costflow.db import ProjectBudgetVersionDAO
+
+        dao = ProjectBudgetVersionDAO(db)
+        mapping: dict[str, str] = {}
+        for t in dao.deleted_tabs(LOCAL_ORG):
+            pid = str(t["project_id"])
+            mapping[self._tab_label(pid, t["tab_alias"])] = pid
+        if not mapping:
+            QMessageBox.information(self, "恢复已删标签", "没有已删除的标签。")
+            return
+        choice, ok = QInputDialog.getItem(
+            self, "恢复已删标签", "选择要恢复的标签：", list(mapping.keys()), 0, False,
+        )
+        if not ok or choice not in mapping:
+            return
+        dao.restore_tab(LOCAL_ORG, mapping[choice])
+        self.reload()
+        self.select_project_tab(mapping[choice])
+
+    def _on_import_clicked(self) -> None:
+        win = self._window
+        if win is not None and hasattr(win, "_v2_import_project_budget"):
+            win._v2_import_project_budget()
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.information(self, "导入预算", "导入向导将在下一步接入。")
+
+
+_SORT_ROLE = Qt.ItemDataRole.UserRole + 1  # 数值/文本排序键
+_PID_ROLE = Qt.ItemDataRole.UserRole + 2   # 行所属 project_id (跳转/历史用)
+
+
+def _summary_num(text, default: float = 0.0) -> float:
+    s = str(text or "").strip().replace(",", "").replace("$", "")
+    if not s:
+        return default
+    try:
+        return float(s)
+    except ValueError:
+        return default
+
+
+class _SummaryFilterProxy(QSortFilterProxyModel):
+    """预算汇总表筛选: 搜索(任意列含) + 项目类型 + 成本经办人 + 预算有无; 排序按 _SORT_ROLE
+    (数值列存浮点 → 数值排序, 不是字符串排序)。"""
+
+    COL_TYPE = 2
+    COL_OWNER = 3
+    COL_BUDGET = 7
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._search = ""
+        self._type = ""
+        self._owner = ""
+        self._budget = ""  # "", "has", "none"
+        self.setSortRole(_SORT_ROLE)
+
+    def set_filters(self, *, search=None, type_=None, owner=None, budget=None) -> None:
+        if search is not None:
+            self._search = str(search).strip().casefold()
+        if type_ is not None:
+            self._type = str(type_)
+        if owner is not None:
+            self._owner = str(owner)
+        if budget is not None:
+            self._budget = str(budget)
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, row, parent):  # Qt override (camelCase required)
+        m = self.sourceModel()
+        if m is None:
+            return True
+
+        def txt(c):
+            return str(m.data(m.index(row, c, parent)) or "")
+
+        if self._search and not any(
+            self._search in txt(c).casefold() for c in range(m.columnCount())
+        ):
+            return False
+        if self._type and txt(self.COL_TYPE) != self._type:
+            return False
+        if self._owner and txt(self.COL_OWNER) != self._owner:
+            return False
+        if self._budget == "has" and not txt(self.COL_BUDGET):
+            return False
+        if self._budget == "none" and txt(self.COL_BUDGET):
+            return False
+        return True
+
+
+class BudgetSummaryWidget(QWidget):
+    """预算汇总表: 全部项目信息项目 + 当前版本预算金额 + 版本入口, 带排序/筛选(owner #4)。
+
+    第 1-7 列取自项目信息(复用 ProjectInfoPresenter 计算的面积等); 第 8 列预算金额取自
+    当前版本(无导入则空)。点表头排序(数值列按数值)、上方筛选条按 类型/经办人/预算有无/搜索 过滤;
+    点项目名称跳到该项目标签, 点预算版本打开历史。
+    """
+
+    HEADERS = (
+        "项目编号", "项目名称", "项目类型", "成本经办人", "户型", "层数", "面积",
+        "预算金额", "预算版本",
+    )
+    _CELL_KEYS = (
+        "project_info_project_id",
+        "project_info_project_name",
+        "project_info_project_type",
+        "project_info_cost_owner",
+        "project_info_house_type",
+        "project_info_floor_count",
+        "project_info_building_area",
+    )
+    _NUMERIC_COLS = (5, 6)  # 层数, 面积 (预算金额 col 7 单独处理)
+
+    def __init__(self, window=None, workbook=None, parent=None):
+        super().__init__(parent)
+        self._window = window
+        self._workbook = workbook
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        # model → proxy → view
+        self.src = QStandardItemModel(0, len(self.HEADERS), self)
+        self.src.setHorizontalHeaderLabels(list(self.HEADERS))
+        self.proxy = _SummaryFilterProxy(self)
+        self.proxy.setSourceModel(self.src)
+        self.table = QTableView(self)
+        self.table.setModel(self.proxy)
+        self.table.setSortingEnabled(True)
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.clicked.connect(self._on_clicked)
+
+        # filter bar (search + 类型 + 经办人 + 预算有无)
+        bar = QHBoxLayout()
+        self._search = QLineEdit(self)
+        self._search.setPlaceholderText("搜索 项目编号/名称/经办人…")
+        self._search.setClearButtonEnabled(True)
+        bar.addWidget(self._search, 2)
+        bar.addWidget(QLabel("类型：", self))
+        self._type_cb = QComboBox(self)
+        bar.addWidget(self._type_cb, 1)
+        bar.addWidget(QLabel("经办人：", self))
+        self._owner_cb = QComboBox(self)
+        bar.addWidget(self._owner_cb, 1)
+        bar.addWidget(QLabel("预算：", self))
+        self._budget_cb = QComboBox(self)
+        self._budget_cb.addItem("全部", "")
+        self._budget_cb.addItem("有预算", "has")
+        self._budget_cb.addItem("无预算", "none")
+        bar.addWidget(self._budget_cb, 1)
+        layout.addLayout(bar)
+        layout.addWidget(self.table, 1)
+
+        self._search.textChanged.connect(self._apply_filters)
+        self._type_cb.currentIndexChanged.connect(self._apply_filters)
+        self._owner_cb.currentIndexChanged.connect(self._apply_filters)
+        self._budget_cb.currentIndexChanged.connect(self._apply_filters)
+        self.reload()
+
+    def _db(self):
+        return getattr(self._window, "_costflow_db", None) if self._window is not None else None
+
+    def reload(self) -> None:
+        self.src.removeRows(0, self.src.rowCount())
+        db = self._db()
+        if db is None:
+            return
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+            from costflow.views.presenter import build_project_info_rows
+
+            rows = build_project_info_rows(db)
+            dao = ProjectBudgetVersionDAO(db)
+        except Exception as e:  # noqa: BLE001
+            print(f"budget summary reload warning: {e}")
+            return
+        types_seen: set[str] = set()
+        owners_seen: set[str] = set()
+        for grow in rows:
+            cells = grow.cells
+            pid = str(cells.get("project_info_project_id") or "")
+            row_items = []
+            for c, key in enumerate(self._CELL_KEYS):
+                text = str(cells.get(key) or "")
+                it = QStandardItem(text)
+                it.setEditable(False)
+                it.setData(_summary_num(text) if c in self._NUMERIC_COLS else text.casefold(), _SORT_ROLE)
+                if c == 1:  # 项目名称 → 可点跳转
+                    it.setData(pid, _PID_ROLE)
+                    it.setForeground(QBrush(Qt.GlobalColor.blue))
+                row_items.append(it)
+                if c == 2 and text:  # 项目类型 → 筛选下拉选项
+                    types_seen.add(text)
+                if c == 3 and text:  # 成本经办人 → 筛选下拉选项
+                    owners_seen.add(text)
+            cur = dao.current_for_project("local", pid) if pid else None
+            has_amt = cur is not None and cur["budget_amount"] is not None
+            amt_text = f"{float(cur['budget_amount']):,.2f}" if has_amt else ""
+            amt_it = QStandardItem(amt_text)
+            amt_it.setEditable(False)
+            amt_it.setData(float(cur["budget_amount"]) if has_amt else -1.0, _SORT_ROLE)
+            amt_it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            ver_text = "查看版本" if cur is not None else ""
+            ver_it = QStandardItem(ver_text)
+            ver_it.setEditable(False)
+            ver_it.setData(pid, _PID_ROLE)
+            ver_it.setData(ver_text, _SORT_ROLE)
+            if ver_text:
+                ver_it.setForeground(QBrush(Qt.GlobalColor.blue))
+            self.src.appendRow(row_items + [amt_it, ver_it])
+        self._repopulate_options(sorted(types_seen), sorted(owners_seen))
+
+    def _repopulate_options(self, types, owners) -> None:
+        for cb, vals in ((self._type_cb, types), (self._owner_cb, owners)):
+            prev = cb.currentData()
+            cb.blockSignals(True)
+            cb.clear()
+            cb.addItem("（全部）", "")
+            for v in vals:
+                cb.addItem(v, v)
+            ix = cb.findData(prev)
+            cb.setCurrentIndex(ix if ix >= 0 else 0)
+            cb.blockSignals(False)
+        self._apply_filters()
+
+    def _apply_filters(self, *_args) -> None:
+        self.proxy.set_filters(
+            search=self._search.text(),
+            type_=self._type_cb.currentData() or "",
+            owner=self._owner_cb.currentData() or "",
+            budget=self._budget_cb.currentData() or "",
+        )
+
+    def _on_clicked(self, index) -> None:
+        if not index.isValid() or self._workbook is None:
+            return
+        col = index.column()
+        row = self.proxy.mapToSource(index).row()
+        if col == 1:
+            it = self.src.item(row, 1)
+            pid = it.data(_PID_ROLE) if it is not None else None
+            if pid:
+                self._workbook.select_project_tab(pid)
+        elif col == 8:
+            it = self.src.item(row, 8)
+            if it is not None and it.text():
+                pid = it.data(_PID_ROLE)
+                if pid:
+                    self._workbook.open_version_history(pid)
+
+
+class ProjectPickerButton(QPushButton):
+    """匹配项目单元格: 点击弹出「识别项目名称」单元格同款 `FilterDropdownEditor`
+    (顶部搜索框 + 单选宽列表 + 横向滚动, 点选即定), 替代原可编辑 QComboBox。"""
+
+    picked = pyqtSignal()  # 选中某项目后发出(宿主据此自动取消「不导入」)
+    PLACEHOLDER = "（点此搜索并选择项目）"
+
+    def __init__(self, projects, current_pid="", parent=None):
+        super().__init__(parent)
+        self._options: list[str] = []
+        self._disp_to_pid: dict[str, str] = {}
+        self._pid_to_disp: dict[str, str] = {}
+        for pid, pname in projects:
+            disp = f"{pname}  ({pid})" if pname else str(pid)
+            self._options.append(disp)
+            self._disp_to_pid[disp] = str(pid)
+            self._pid_to_disp[str(pid)] = disp
+        self._pid = ""
+        self.setStyleSheet("QPushButton{text-align:left; padding:2px 8px;}")
+        self.setToolTip("点击搜索并选择项目（单选）")
+        self.clicked.connect(self._open_popup)
+        self.set_pid(current_pid)
+
+    def set_pid(self, pid) -> None:
+        self._pid = str(pid or "")
+        self.setText(self._pid_to_disp.get(self._pid, self.PLACEHOLDER))
+
+    def current_pid(self) -> str:
+        return self._pid
+
+    def _open_popup(self) -> None:
+        popup = FilterDropdownEditor(self._options, self._pid_to_disp.get(self._pid, ""), self)
+        popup.setWindowFlags(Qt.WindowType.Popup)
+        popup.setMinimumWidth(max(self.width(), 320))
+        popup.list_item_clicked.connect(lambda p=popup: self._on_pick(p))
+        popup.move(self.mapToGlobal(self.rect().bottomLeft()))
+        popup.show()
+        line = popup.findChild(QLineEdit)
+        if line is not None:
+            line.setFocus()
+
+    def _on_pick(self, popup) -> None:
+        pid = self._disp_to_pid.get(popup.currentText(), "")
+        popup.close()
+        popup.deleteLater()
+        if pid:
+            self.set_pid(pid)
+            self.picked.emit()
+
+
+class BudgetProjectMatchDialog(QDialog):
+    """导入向导第 2 步: 逐个确认工作表 → 项目的匹配。每行「匹配项目」= `ProjectPickerButton`
+    (识别项目名称单元格同款搜索+单选浮层); 顶部搜索栏可快速定位行; 不需要导入的勾「不导入」。
+
+    ``scans`` = scan_budget_files() 的输出; ``projects`` = [(project_id, name)]。
+    """
+
+    def __init__(self, scans, projects, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("确认项目预算匹配")
+        self.resize(820, 500)
+        self._scans = list(scans)
+        self._projects = list(projects)
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            QLabel("请逐个确认工作表对应的项目（点「匹配项目」搜索单选）；需要导入的请勾「导入」。")
+        )
+        # 顶部搜索栏: 按 文件/工作表/项目 过滤显示行, 便于在多工作表里快速定位(仅定位, 不影响导入范围)。
+        self._row_search = QLineEdit(self)
+        self._row_search.setPlaceholderText("🔍 搜索 文件 / 工作表 / 项目，快速定位想导入的那一行…")
+        self._row_search.setClearButtonEnabled(True)
+        self._row_search.textChanged.connect(self._filter_rows)
+        layout.addWidget(self._row_search)
+
+        self.table = QTableWidget(len(self._scans), 4, self)
+        self.table.setHorizontalHeaderLabels(["文件", "工作表", "匹配项目", "导入"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setColumnWidth(0, 190)
+        self.table.setColumnWidth(1, 150)
+        self.table.setColumnWidth(2, 360)
+        self.table.setColumnWidth(3, 60)
+        self._pickers: list[ProjectPickerButton] = []
+        self._checks: list[QCheckBox] = []
+        for r, scan in enumerate(self._scans):
+            f_item = QTableWidgetItem(str(scan.get("file_name", "")))
+            f_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.table.setItem(r, 0, f_item)
+            s_item = QTableWidgetItem(str(scan.get("sheet_name", "")))
+            s_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            if scan.get("error"):
+                s_item.setToolTip(str(scan["error"]))
+            self.table.setItem(r, 1, s_item)
+            sug = str(scan.get("suggested_project_id") or "")
+            picker = ProjectPickerButton(self._projects, sug, self)
+            picker.picked.connect(lambda _=None, row=r: self._checks[row].setChecked(True))
+            self.table.setCellWidget(r, 2, picker)
+            self._pickers.append(picker)
+            chk = QCheckBox(self)
+            chk.setChecked(bool(sug))  # 有匹配建议 → 默认勾「导入」; 无建议 → 不勾, 待用户处理
+            holder = QWidget(self)
+            h = QHBoxLayout(holder)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.addStretch()
+            h.addWidget(chk)
+            h.addStretch()
+            self.table.setCellWidget(r, 3, holder)
+            self._checks.append(chk)
+        # #2: 同一次导入里多个工作表匹配到"同一项目"→默认只保留最后一个, 其余勾「不导入」。
+        from collections import Counter
+
+        sug_ids = [str(s.get("suggested_project_id") or "") for s in self._scans]
+        counts = Counter(p for p in sug_ids if p)
+        last_index = {p: i for i, p in enumerate(sug_ids) if p}
+        for i, p in enumerate(sug_ids):
+            if p and counts[p] > 1 and i != last_index[p]:
+                self._checks[i].setChecked(False)  # 重复 → 默认不勾「导入」(不导入)
+                item = self.table.item(i, 1)
+                if item is not None:
+                    item.setToolTip("重复项目: 默认只保留最后一个工作表, 其余不导入(可手动改)")
+        layout.addWidget(self.table, 1)
+        sel_bar = QHBoxLayout()
+        btn_all = QPushButton("全部导入", self)
+        btn_all.clicked.connect(lambda: self._set_all_imported(True))
+        btn_none = QPushButton("全部不导入", self)
+        btn_none.clicked.connect(lambda: self._set_all_imported(False))
+        sel_bar.addWidget(btn_all)
+        sel_bar.addWidget(btn_none)
+        sel_bar.addStretch()
+        layout.addLayout(sel_bar)
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
+        )
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+    def _filter_rows(self, text) -> None:
+        """按关键字隐藏不匹配的行(文件/工作表/已选项目)。仅影响显示, 不改变导入范围。"""
+        low = str(text or "").strip().casefold()
+        for r in range(self.table.rowCount()):
+            if not low:
+                self.table.setRowHidden(r, False)
+                continue
+            hay = []
+            for c in (0, 1):
+                it = self.table.item(r, c)
+                if it is not None:
+                    hay.append(it.text())
+            if r < len(self._pickers):
+                hay.append(self._pickers[r].text())
+            self.table.setRowHidden(r, low not in " ".join(hay).casefold())
+
+    def _set_all_imported(self, imported: bool) -> None:
+        for chk in self._checks:
+            chk.setChecked(imported)
+
+    def selections(self) -> list:
+        """[(scan, project_id, project_name)] for rows ticked 「导入」 that picked a project
+        (隐藏的行也照常计入——搜索仅用于定位, 不改变导入范围)。"""
+        out = []
+        name_by_id = {pid: pname for pid, pname in self._projects}
+        for scan, picker, chk in zip(self._scans, self._pickers, self._checks, strict=True):
+            if not chk.isChecked():  # 勾=导入; 没勾=不导入
+                continue
+            pid = picker.current_pid()
+            if not pid:
+                continue
+            out.append((scan, pid, name_by_id.get(pid, "")))
+        return out
+
+
+class BudgetVersionHistoryDialog(QDialog):
+    """项目预算的版本历史 (M6): 列出各版本(导入时间/用户/金额/来源/是否当前),
+    双击某行 → 只读渲染该版本的预算 sheet。``versions`` = parse_version_row() 列表
+    (按导入时间倒序, 来自 history_for_project)。"""
+
+    HEADERS = ("导入时间", "导入用户", "预算金额", "来源文件", "状态")
+
+    def __init__(self, versions, project_name, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"预算版本历史 — {project_name}")
+        self.resize(700, 430)
+        self._versions = list(versions)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(f"共 {len(self._versions)} 个版本，双击某行查看该版本（只读）。"))
+        self.table = QTableWidget(len(self._versions), len(self.HEADERS), self)
+        self.table.setHorizontalHeaderLabels(list(self.HEADERS))
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        for r, v in enumerate(self._versions):
+            amt = v.get("budget_amount")
+            amt_txt = "" if amt is None else f"{float(amt):,.2f}"
+            cells = (
+                _fmt_ts(v.get("imported_at")), str(v.get("imported_by") or ""), amt_txt,
+                str(v.get("source_file_name") or ""), "当前" if v.get("is_current") else "历史",
+            )
+            for c, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                if c == 2:
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if v.get("is_current"):
+                    it.setForeground(Qt.GlobalColor.darkGreen)
+                self.table.setItem(r, c, it)
+        self.table.cellDoubleClicked.connect(self._open_version)
+        layout.addWidget(self.table, 1)
+        hint = QLabel("提示：重新导入会顶替当前版本，旧版自动进入历史；此处只读查看，不改动数据。")
+        hint.setStyleSheet("color:#6b7280;")
+        layout.addWidget(hint)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        btns.rejected.connect(self.reject)
+        btns.accepted.connect(self.accept)
+        layout.addWidget(btns)
+
+    def _open_version(self, row: int, _col: int) -> None:
+        if not (0 <= row < len(self._versions)):
+            return
+        v = self._versions[row]
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"预算版本（只读）— {_fmt_ts(v.get('imported_at'))}")
+        dlg.resize(940, 620)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.addWidget(BudgetSheetWidget(v, editable=False, parent=dlg))
+        dlg.exec()
