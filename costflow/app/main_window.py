@@ -568,6 +568,9 @@ class MainWindow(
             self._v2_project_filter = ProjectFilterWidget(self)
             self._v2_project_filter.setMinimumHeight(300)
             self._v2_project_filter.filterChanged.connect(self._v2_apply_filters)
+            self._v2_project_filter.listExpandChanged.connect(
+                self._v2_on_project_filter_expand
+            )
             self.filter_tab_layout.addWidget(QLabel("项目筛选"))
             self.filter_tab_layout.addWidget(self._v2_project_filter, 1)
         except Exception as e:
@@ -1064,6 +1067,17 @@ class MainWindow(
 
     def combo_conditions(self):
         return []
+
+    def _v2_on_project_filter_expand(self, expanded: bool):
+        """项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。
+
+        候选区已改为独立顶层浮层窗(高度按屏幕算, 不受 ribbon/控件区高度限制)。
+        浮层在网格上方, 点它属于"ribbon 外部"会触发 ribbon 自动收起、连带隐藏内联
+        搜索框 → 打开浮层期间抑制该自动收起; 关闭后恢复。
+        """
+        ribbon = getattr(self, "_v2_ribbon", None)
+        if ribbon is not None and hasattr(ribbon, "set_autocollapse_suppressed"):
+            ribbon.set_autocollapse_suppressed(expanded)
 
     def adjust_controls_splitter_height(self):
         if not hasattr(self, "controls_container"):

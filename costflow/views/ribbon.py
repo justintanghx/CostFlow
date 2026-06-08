@@ -31,6 +31,11 @@ class ExcelRibbon(QWidget):
         self._expanded_height = 180
         self._collapsed = True
         self._animation: Optional[QPropertyAnimation] = None
+        # body 高度上限: 让 ribbon 保持窄带(项目筛选候选区改用独立浮层下拉, 不再撑 ribbon)。
+        self._compact_cap = 360
+        # 项目筛选浮层打开时置真: 抑制"点 ribbon 外部自动收起", 否则点浮层会收起 ribbon、
+        # 连带隐藏内联搜索框。由主窗口在浮层开/关时切换。
+        self._autocollapse_suppressed = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -144,7 +149,11 @@ class ExcelRibbon(QWidget):
         # Qt 成员会抛 RuntimeError("wrapped C/C++ object ... has been deleted")，导致
         # 后续事件循环崩溃。捕获它并停止过滤(返回 False=不拦截，等价默认行为)。
         try:
-            if event.type() == QEvent.Type.MouseButtonPress and not self._collapsed:
+            if (
+                event.type() == QEvent.Type.MouseButtonPress
+                and not self._collapsed
+                and not self._autocollapse_suppressed
+            ):
                 pos = event.globalPosition().toPoint()
                 local = self.mapFromGlobal(pos)
                 if not self.rect().contains(local):
@@ -152,6 +161,10 @@ class ExcelRibbon(QWidget):
         except RuntimeError:
             return False
         return False
+
+    def set_autocollapse_suppressed(self, suppressed: bool) -> None:
+        """开关"点 ribbon 外部自动收起"。项目筛选浮层打开期间应抑制。"""
+        self._autocollapse_suppressed = bool(suppressed)
 
     def _on_tab_changed(self, index: int) -> None:
         if index < 0:
@@ -166,8 +179,9 @@ class ExcelRibbon(QWidget):
         self.expand()
 
     def _recompute_body_height(self) -> None:
-        hint = self.pages.currentWidget().sizeHint().height() if self.pages.currentWidget() else 160
-        self._expanded_height = max(110, min(320, hint + 18))
+        cur = self.pages.currentWidget()
+        hint = cur.sizeHint().height() if cur is not None else 160
+        self._expanded_height = max(110, min(self._compact_cap, hint + 18))
 
     def _animate_body(self, start: int, end: int) -> None:
         if self._animation is not None:

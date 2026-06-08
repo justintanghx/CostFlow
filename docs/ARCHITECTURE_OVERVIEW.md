@@ -155,7 +155,7 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 | 识别 / 主数据 | `costflow/project_map.py`、`costflow/master_data_sync.py`、`costflow/services/master_data_edit.py`（主数据编辑纯逻辑） |
 | 视图渲染 | `costflow/views/presenter.py`、`costflow/views/grid.py` / `grid_columns.py`、`costflow/services/project_views.py` / `analysis_views.py` |
 | 主窗 / 控制器 | `costflow/app/main_window.py` + `costflow/app/controllers/`（grid_controller / analysis / editing / filtering / workbook / project_resolution / persistence / refresh）|
-| 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py` |
+| 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py`（候选区=**浮层下拉**：点输入框/列表把 `_candidate_panel` 从内联 `_panel_slot` 移入独立顶层 Tool 窗，高度按屏幕算、不受 ribbon 限制；确认筛选/失焦即收起。ribbon 用 `set_autocollapse_suppressed` 防误收。）|
 | 冻结 | `costflow/integrations/legacy_lark_ramp_transformer.py`（VBA 移植，勿改）|
 
 ---

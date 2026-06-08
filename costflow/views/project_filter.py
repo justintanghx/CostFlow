@@ -29,7 +29,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set
 
-from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
@@ -111,6 +111,8 @@ class ProjectFilterState:
 
 class ProjectFilterWidget(QWidget):
     filterChanged = pyqtSignal()
+    # 点输入框/列表时请求把候选区放大(True)/失焦缩回(False); 宿主(ribbon)据此放高。
+    listExpandChanged = pyqtSignal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -201,19 +203,26 @@ class ProjectFilterWidget(QWidget):
         row2.addWidget(self.exclude_input, 1)
         layout.addLayout(row2)
 
-        # 候选勾选列表。
+        # 候选区(列表 + 工具按钮 + 提示) 打包进一个面板 self._candidate_panel。
+        # owner 2026-06-08: 候选太多、固定在 ribbon 里高度永远被夹住、滚动条显示不全 →
+        # 改成「点输入框就像单元格下拉筛选那样弹出**浮层下拉**」。浮层是独立顶层窗口,
+        # 高度按屏幕算, 不受 ribbon/控件区高度限制, 列表滚动条永远完整可用。
+        # 平时(失焦)面板嵌在 self._panel_slot 里随筛选页显示; 聚焦输入/列表时整块移进浮层。
+        self._candidate_panel = QWidget(self)
+        cp = QVBoxLayout(self._candidate_panel)
+        cp.setContentsMargins(0, 0, 0, 0)
+        cp.setSpacing(4)
+
         # ④ 所见即所得：CheckListWidget = 点行或点 checkbox 都切换勾选(单次)，
         # NoSelection 去掉多选高亮，勾选(CheckState)是唯一筛选口径（Excel/WPS 式）。
         self.list_widget = CheckListWidget(self)
-        # owner 2026-06-08: 候选太多滚动条不好用 → 点输入框/列表时自动放大候选区, 失焦后缩回。
-        self._list_default_h = 280
-        self._list_expanded_h = 560
+        self._list_default_h = 150
         self.list_widget.setMinimumHeight(self._list_default_h)
         self.list_widget.itemChanged.connect(self._on_item_changed)
         # WPS/Excel 式右键: 仅筛选此项 / 反选 / 全选 / 全不选 (统一筛选设计语言)。
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self._on_list_context_menu)
-        layout.addWidget(self.list_widget, 1)
+        cp.addWidget(self.list_widget, 1)
 
         # 统计 + 全选/反选/全不选 工具按钮。
         bottom = QHBoxLayout()
@@ -232,19 +241,35 @@ class ProjectFilterWidget(QWidget):
         bottom.addWidget(self.btn_select_all)
         bottom.addWidget(self.btn_select_invert)
         bottom.addWidget(self.btn_select_none)
-        layout.addLayout(bottom)
+        cp.addLayout(bottom)
 
-        layout.addWidget(self._hline())
+        cp.addWidget(self._hline())
         self.hint = QLabel(
             "提示：点击列表行、Shift/Ctrl 多选或框选都会加入筛选范围；点击『确认筛选』后才正式刷新数据展示栏。"
             "多个输入条件请用换行或 || 分隔，逗号会作为项目名称的一部分。"
         )
         self.hint.setWordWrap(True)
         self.hint.setStyleSheet("color:#5f6368; font-size: 11px;")
-        layout.addWidget(self.hint)
+        cp.addWidget(self.hint)
+
+        # slot 永远留在主布局占位; 浮层打开时把 panel 移进浮层, 关闭时移回 slot
+        # (只搬这一个 widget, 不动主布局, 避免重排出错)。
+        self._panel_slot = QWidget(self)
+        ps = QVBoxLayout(self._panel_slot)
+        ps.setContentsMargins(0, 0, 0, 0)
+        ps.setSpacing(0)
+        ps.addWidget(self._candidate_panel, 1)
+        layout.addWidget(self._panel_slot, 1)
+
         self._refresh_chips()
 
-        # 点输入框/列表 → 放大候选区; 失焦(短延时, 焦点仍在筛选区内则不缩)→ 缩回。
+        # ---- 浮层下拉状态 -------------------------------------------------
+        self._popup = None  # 顶层浮层窗(懒建)
+        self._popup_layout = None
+        self._popup_open = False
+        self._list_is_expanded = False  # 兼容旧字段: 等同 _popup_open
+
+        # 点输入框/列表 → 弹出浮层; 失焦(短延时, 焦点仍在筛选区/浮层内则不收)→ 收起。
         self._collapse_timer = QTimer(self)
         self._collapse_timer.setSingleShot(True)
         self._collapse_timer.setInterval(180)
@@ -255,7 +280,7 @@ class ProjectFilterWidget(QWidget):
         for w in self._expand_triggers:
             w.installEventFilter(self)
 
-    # ---- 候选区自动放大/缩回 (owner 2026-06-08) --------------------------
+    # ---- 候选区浮层下拉 (owner 2026-06-08, Excel 单元格筛选式) -------------
     def eventFilter(self, obj, event):  # noqa: N802 (Qt override)
         et = event.type()
         if obj in self._expand_triggers:
@@ -266,21 +291,82 @@ class ProjectFilterWidget(QWidget):
                 self._collapse_timer.start()
         return super().eventFilter(obj, event)
 
+    def _ensure_popup(self) -> None:
+        if self._popup is not None:
+            return
+        # 顶层无边框工具窗: 浮在主窗之上, 不进任务栏, 不抢焦点(WA_ShowWithoutActivating
+        # → 弹出时输入框仍保持焦点, 可继续打字过滤)。高度按屏幕算, 不受 ribbon 限制。
+        host = self.window() or self
+        popup = QWidget(
+            host,
+            Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint,
+        )
+        popup.setObjectName("projFilterPopup")
+        popup.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        popup.setStyleSheet(
+            "#projFilterPopup { background:#ffffff; border:1px solid #9aa0a6; }"
+        )
+        pl = QVBoxLayout(popup)
+        pl.setContentsMargins(6, 6, 6, 6)
+        pl.setSpacing(4)
+        self._popup = popup
+        self._popup_layout = pl
+
     def _expand_list(self) -> None:
-        if self.list_widget.minimumHeight() != self._list_expanded_h:
-            self.list_widget.setMinimumHeight(self._list_expanded_h)
+        """弹出浮层下拉, 把候选面板整块移进去(独立顶层窗, 不受高度上限)。"""
+        if self._popup_open:
+            return
+        # 先在面板还嵌在 slot 里时取锚点(slot 左上角的全局坐标)。
+        anchor_tl = self._panel_slot.mapToGlobal(QPoint(0, 0))
+        anchor_w = max(self.width(), self._panel_slot.width(), 480)
+        self._ensure_popup()
+        self._popup_layout.addWidget(self._candidate_panel, 1)  # 从 slot 移入浮层
+        self._popup_open = True
+        self._list_is_expanded = True
+        self._position_popup(anchor_tl, anchor_w)
+        self._popup.show()
+        self._popup.raise_()
+        self.listExpandChanged.emit(True)
+
+    def _position_popup(self, anchor_tl: QPoint, anchor_w: int) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        x, y = anchor_tl.x(), anchor_tl.y()
+        screen = QApplication.screenAt(anchor_tl) or QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            # 从锚点往下铺到屏幕底部留 16px; 宽度不超出屏幕右缘。
+            height = max(220, avail.bottom() - y - 16)
+            width = min(anchor_w, avail.right() - x - 4)
+        else:
+            height, width = 480, anchor_w
+        self._popup.setGeometry(x, y, max(320, width), height)
 
     def _collapse_list(self) -> None:
-        if self.list_widget.minimumHeight() != self._list_default_h:
-            self.list_widget.setMinimumHeight(self._list_default_h)
+        """收起浮层, 把候选面板移回 slot(嵌回筛选页)。"""
+        if not self._popup_open:
+            return
+        self._popup_open = False
+        self._list_is_expanded = False
+        if self._popup is not None:
+            self._popup.hide()
+        # 移回 slot(布局自动从浮层摘出再嵌回)。
+        self._panel_slot.layout().addWidget(self._candidate_panel, 1)
+        self.listExpandChanged.emit(False)
 
     def _maybe_collapse_list(self) -> None:
         from PyQt6.QtWidgets import QApplication
 
         fw = QApplication.focusWidget()
-        # 焦点仍在筛选输入/候选列表(或其子控件)里 → 保持放大。
-        if fw is not None and (fw in self._expand_triggers or self.isAncestorOf(fw)):
-            return
+        if fw is not None:
+            # 焦点仍在筛选输入/候选列表 → 保持。
+            if fw in self._expand_triggers or self.isAncestorOf(fw):
+                return
+            # 焦点落在浮层内的控件(列表/全选按钮等) → 保持。
+            if self._popup is not None and (
+                fw is self._popup or self._popup.isAncestorOf(fw)
+            ):
+                return
         self._collapse_list()
 
     # ---- public API ------------------------------------------------------
@@ -495,6 +581,8 @@ class ProjectFilterWidget(QWidget):
         self._confirmed = True
         self._refresh_chips()
         self._refresh_list(mark_pending=False)
+        # 「确认筛选」是终点动作 → 收起浮层下拉, 别再挡着下方数据展示栏。
+        self._collapse_list()
         self.filterChanged.emit()
 
     # ---- helpers ---------------------------------------------------------
