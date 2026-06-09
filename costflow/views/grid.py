@@ -79,6 +79,10 @@ class GridRow:
     # for cell merging: rows that should be considered "same" for these keys.
     merge_group: Optional[str] = None  # rows with same merge_group merge in shared columns
     shared_columns: Set[str] = field(default_factory=set)  # which columns are inherited
+    # 动态成本大改造 M6/D9: 块内"按子组"竖向合并。col_key → 子合并组 id; 同 merge_group 块内
+    # 连续且同 id 的行, 在该列各自合并(用于科目嵌套块: Cost Code/动态列跨整块=shared_columns,
+    # 合同名列按合同各自合并=span_overrides, 预算明细列逐行不合并=两者皆无)。
+    span_overrides: Dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -1250,24 +1254,48 @@ class Grid(QTableView):
         rows = self._model.rows()
         if not rows or not cols:
             return
-        # Vertical merges based on shared_columns: scan downward for consecutive
-        # rows with same merge_group whose `shared_columns` include the column key.
+        # 竖向合并: 同 merge_group 的连续行为一"块"。
+        #  * shared_columns 里的列 → 跨整块合并(原行为);
+        #  * 动态成本大改造 M6/D9: 不在 shared_columns、但出现在块内某行 span_overrides 的列 →
+        #    按 span_overrides[key] 的子组 id 把块内"连续同 id"行各自合并。
         i = 0
         while i < len(rows):
             base = rows[i]
-            if not base.merge_group or not base.shared_columns:
+            mg = base.merge_group
+            if not mg:
                 i += 1
                 continue
-            # find run
             j = i + 1
-            while j < len(rows) and rows[j].merge_group == base.merge_group:
+            while j < len(rows) and rows[j].merge_group == mg:
                 j += 1
             if j - i > 1:
+                shared = base.shared_columns or set()
+                override_keys: Set[str] = set()
+                for r in rows[i:j]:
+                    override_keys.update(getattr(r, "span_overrides", None) or {})
                 for col_idx, c in enumerate(cols):
-                    if c.key in base.shared_columns:
+                    if c.key in shared:
                         self.setSpan(i, col_idx, j - i, 1)
                         self._frozen_view.setSpan(i, col_idx, j - i, 1)
+                    elif c.key in override_keys:
+                        self._apply_sub_spans(rows, i, j, col_idx, c.key)
             i = j
+
+    def _apply_sub_spans(self, rows, lo: int, hi: int, col_idx: int, key: str) -> None:
+        """块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。"""
+        k = lo
+        while k < hi:
+            sub = (getattr(rows[k], "span_overrides", None) or {}).get(key)
+            if not sub:
+                k += 1
+                continue
+            m = k + 1
+            while m < hi and (getattr(rows[m], "span_overrides", None) or {}).get(key) == sub:
+                m += 1
+            if m - k > 1:
+                self.setSpan(k, col_idx, m - k, 1)
+                self._frozen_view.setSpan(k, col_idx, m - k, 1)
+            k = m
 
     def _sync_frozen_view(self) -> None:
         """Sync column visibility, geometry, and row heights between the main
