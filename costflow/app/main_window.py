@@ -729,6 +729,14 @@ class MainWindow(
         self._v2_flow_group_cost_btn.toggled.connect(self._v2_on_flow_group_cost_toggled)
         self._v2_flow_group_cost_btn.setVisible(False)
         grid_bar.addWidget(self._v2_flow_group_cost_btn)
+        # 动态成本大改造 M8/需求11: 流程/科目视角「一键隐藏非关键列」(Win11 式勾选菜单)。
+        self._v2_hide_columns_btn = QPushButton("隐藏非关键列…")
+        self._v2_hide_columns_btn.setToolTip(
+            "流程 / 科目视角: 弹出勾选菜单选择要隐藏的列(勾选=隐藏); 顶部可一键隐藏 / 显示全部列。"
+        )
+        self._v2_hide_columns_btn.clicked.connect(lambda: self._v2_open_column_hide_menu())
+        self._v2_hide_columns_btn.setVisible(False)
+        grid_bar.addWidget(self._v2_hide_columns_btn)
         self._v2_metric_mode_btn = QPushButton("指标：单价")
         self._v2_metric_mode_btn.setCheckable(True)
         self._v2_metric_mode_btn.setToolTip("指标分析专属：切换单价指标 / 单方指标")

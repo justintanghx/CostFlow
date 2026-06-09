@@ -548,6 +548,7 @@ class GridMixin:
             self._v2_hidden_keys = self._v2_hidden_keys_for_mode(mode)
             self._v2_load_header_state_for_mode(mode)
             self._v2_update_flow_group_cost_button()
+            self._v2_update_hide_columns_button()
             self._v2_update_metric_mode_button()
             self._v2_update_subject_group_buttons()
             self._v2_update_master_edit_buttons()
@@ -577,6 +578,19 @@ class GridMixin:
     def _v2_on_flow_group_cost_toggled(self, checked: bool) -> None:
         self._v2_flow_group_by_cost_code = bool(checked)
         self._v2_refresh_grid()
+
+    def _v2_update_hide_columns_button(self) -> None:
+        """「一键隐藏非关键列」按钮只在 流程 / 科目视角显示(动态成本 M8/需求11)。"""
+        btn = getattr(self, "_v2_hide_columns_btn", None)
+        if btn is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            show = self._v2_view_mode in (ViewMode.FLOW, ViewMode.COST_CODE)
+        except Exception:
+            show = False
+        btn.setVisible(show)
 
     def _v2_update_master_edit_buttons(self) -> None:
         """主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。"""

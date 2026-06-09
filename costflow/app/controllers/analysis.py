@@ -470,6 +470,78 @@ class AnalysisMixin:
             self._v2_persist_hidden_keys()
         self._v2_refresh_grid()
 
+    # ----- 一键隐藏非关键列 (动态成本大改造 M8 / 需求11) -----------------------
+    def _v2_set_grid_column_hidden(self, column_key: str, hidden: bool) -> None:
+        """通用: 设/清某列在当前视角的隐藏态(改 _v2_hidden_keys + 记忆 + 持久 + 刷新)。"""
+        column_key = str(column_key or "").strip()
+        if not column_key:
+            return
+        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        if hidden:
+            hidden_keys.add(column_key)
+        else:
+            hidden_keys.discard(column_key)
+        self._v2_hidden_keys = hidden_keys
+        if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
+            self._v2_remember_hidden_keys_for_mode()
+        if hasattr(self, "_v2_persist_hidden_keys"):
+            self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_toggle_all_columns_hidden(self, mode) -> None:
+        """顶行「隐藏/显示全部列」: 还有列可见→隐藏全部(保留首列防整表空); 否则全部显示。"""
+        from costflow.views.grid_columns import visible_columns
+
+        all_keys = [c.key for c in visible_columns(mode, hidden_keys=set())]
+        hideable = all_keys[1:]  # 保留第一列, 避免一键隐藏后整表空白
+        if not hideable:
+            return
+        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        if all(k in hidden_keys for k in hideable):
+            hidden_keys.difference_update(hideable)  # 当前全隐 → 全部显示
+        else:
+            hidden_keys.update(hideable)  # 否则 → 隐藏全部(除首列)
+        self._v2_hidden_keys = hidden_keys
+        if hasattr(self, "_v2_remember_hidden_keys_for_mode"):
+            self._v2_remember_hidden_keys_for_mode()
+        if hasattr(self, "_v2_persist_hidden_keys"):
+            self._v2_persist_hidden_keys()
+        self._v2_refresh_grid()
+
+    def _v2_open_column_hide_menu(self, mode=None) -> None:
+        """一键隐藏非关键列(需求11): Win11 式勾选菜单——顶行隐藏/显示全部列, 其下每列一项,
+        勾选=隐藏。流程/科目视角专用。"""
+        from PyQt6.QtGui import QAction
+        from PyQt6.QtWidgets import QMenu
+
+        from costflow.views.grid_columns import visible_columns
+
+        mode = mode or self._v2_view_mode
+        hidden_keys = set(getattr(self, "_v2_hidden_keys", set()) or set())
+        all_cols = list(visible_columns(mode, hidden_keys=set()))
+        if not all_cols:
+            return
+        hideable = [c.key for c in all_cols[1:]]
+        all_hidden = bool(hideable) and all(k in hidden_keys for k in hideable)
+        menu = QMenu(self)
+        top = QAction("显示全部列" if all_hidden else "隐藏全部列(除首列)", self, checkable=True)
+        top.setChecked(all_hidden)
+        top.triggered.connect(lambda _c=False, m=mode: self._v2_toggle_all_columns_hidden(m))
+        menu.addAction(top)
+        menu.addSeparator()
+        for col in all_cols:
+            act = QAction(str(getattr(col, "label", "") or col.key), self, checkable=True)
+            act.setChecked(col.key in hidden_keys)  # 勾选=隐藏
+            act.triggered.connect(
+                lambda checked, k=col.key: self._v2_set_grid_column_hidden(k, checked)
+            )
+            menu.addAction(act)
+        btn = getattr(self, "_v2_hide_columns_btn", None)
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        else:
+            menu.exec()
+
     def _v2_soft_delete_cost_summary_custom_column(self, column_key: str) -> None:
         from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
 

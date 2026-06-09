@@ -175,6 +175,7 @@ class FilteringMixin:
             self._v2_load_header_state_for_mode(ViewMode.FLOW)
             self._v2_flow_group_by_cost_code = True
             self._v2_update_flow_group_cost_button()
+            self._v2_update_hide_columns_button()
             self._v2_update_subject_group_buttons()
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
