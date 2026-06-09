@@ -104,5 +104,89 @@ class FlowMatchTest(unittest.TestCase):
         self.assertEqual(res.contracts_by_row["rB"]["contract_id"], "c2")
 
 
+class ContractColumnsRenderTest(unittest.TestCase):
+    """M5: 归属合同列(流程视角) + 合同名列(科目视角) 渲染 + 歧义标黄。"""
+
+    def _eng_rec(self):
+        from costflow.cost_code import CostCodeEntry, CostCodeIndex
+        from costflow.project_map import Project, ProjectIndex
+        from costflow.schema import Record
+        from costflow.split_engine import SplitEngine
+
+        cc = CostCodeIndex([CostCodeEntry("04-42-0010", "Framing", desc_zh="框架")])
+        pi = ProjectIndex([Project("S1", "P1", door_number="1", is_parent=True)])
+        eng = SplitEngine(pi, cc)
+        raw = {
+            "sw_project_addr": "P1",
+            "sw_cost_code": "04-42-0010",
+            "amount": "120000",
+            "flow_type": "Speed Lark",
+            "status": "Approved",
+        }
+        rec = Record(record_id=1, excel_row=1, raw=raw, effective=dict(raw), derived={})
+        eng.auto_split(rec)
+        return cc, pi, eng, rec
+
+    def test_attributed_contract_and_subject_names_render(self):
+        from costflow import ui_colors
+        from costflow.project_map import ProjectResolver
+        from costflow.views.grid_columns import ViewMode
+        from costflow.views.presenter import build_rows, set_contract_match_context
+
+        cc, pi, eng, rec = self._eng_rec()
+        row_id = "1-L1"  # 无需拆分行(L0)
+        contracts_by_row = {row_id: {"contract_id": "c1", "name": "基础合同", "amount": 200000}}
+        set_contract_match_context({"04-42-0010": ["基础合同", "变更合同"]}, set())
+        flow_rows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.FLOW,
+            contracts_by_row=contracts_by_row,
+            project_resolver=ProjectResolver(pi),
+        )
+        by_id = {r.row_id: r for r in flow_rows}
+        self.assertEqual(by_id[row_id].cells.get("attributed_contract"), "基础合同")
+
+        cc_rows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.COST_CODE,
+            contracts_by_row=contracts_by_row,
+            project_resolver=ProjectResolver(pi),
+        )
+        headers = {r.cells.get("cc_code"): r for r in cc_rows if r.is_group}
+        self.assertEqual(
+            headers["04-42-0010"].cells.get("subject_contract_names"), "基础合同 | 变更合同"
+        )
+        # 兜底: 上面 set_contract_match_context 留下的全局态对其它用例无害(它们不断言新列)。
+        _ = ui_colors  # imported for the next test
+
+    def test_ambiguous_row_is_blank_and_yellow(self):
+        from costflow import ui_colors
+        from costflow.project_map import ProjectResolver
+        from costflow.views.grid_columns import ViewMode
+        from costflow.views.presenter import build_rows, set_contract_match_context
+
+        cc, pi, eng, rec = self._eng_rec()
+        row_id = "1-L1"
+        set_contract_match_context({"04-42-0010": ["甲", "乙"]}, {row_id})
+        rows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.FLOW,
+            contracts_by_row={},
+            project_resolver=ProjectResolver(pi),
+        )
+        by_id = {r.row_id: r for r in rows}
+        self.assertEqual(by_id[row_id].cells.get("attributed_contract"), "")
+        self.assertEqual(
+            by_id[row_id].cell_backgrounds.get("attributed_contract"),
+            ui_colors.RECOGNITION_UNMATCHED,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

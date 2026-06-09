@@ -1397,6 +1397,9 @@ class MainWindow(
         ``overpaid``, ``amount_confirmed``.
         """
         out: dict = {}
+        from costflow.views import presenter as _presenter
+
+        _presenter.set_contract_match_context()  # 默认空; 命中后覆盖(M5 合同名/归属歧义 handoff)
         if self._costflow_db is None or split_engine is None:
             self._v2_contract_match_result = None
             return out
@@ -1458,6 +1461,9 @@ class MainWindow(
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
             result = match_contracts(leaves, contracts, overrides)
             self._v2_contract_match_result = result
+            _presenter.set_contract_match_context(
+                result.contract_names_by_code, result.ambiguous_row_ids
+            )
             all_out = result.contracts_by_row
             if records is not None:
                 visible_ids = set()

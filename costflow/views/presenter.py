@@ -401,6 +401,18 @@ def _set_cost_code_combined_map(cost_codes) -> None:
     }
 
 
+# 动态成本大改造 M5: 合同匹配上下文(由控制层 _v2_build_contracts_by_row 在调 build_rows 前注入)。
+# 用模块级 handoff(同 _COST_CODE_COMBINED_BY_CODE), 避免改 build_rows 的全部调用点。
+_CONTRACT_NAMES_BY_CODE: Dict[str, List[str]] = {}
+_CONTRACT_AMBIGUOUS_ROWS: Set[str] = set()
+
+
+def set_contract_match_context(names_by_code=None, ambiguous_rows=None) -> None:
+    global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS
+    _CONTRACT_NAMES_BY_CODE = dict(names_by_code or {})
+    _CONTRACT_AMBIGUOUS_ROWS = set(ambiguous_rows or set())
+
+
 def _recognized_leaf_display(sr: SplitRow) -> str:
     """叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。"""
     rid = sr.recognized_project_id or ""
@@ -689,6 +701,16 @@ def _populate(
                 )
     else:
         cells["recognized_cost_code"] = sr.cost_code or ""
+    # 归属合同 (动态成本大改造 M5): 取数叶子匹配到的合同名; 多候选未定(歧义)→空+黄待人工指定。
+    if sr.level in (0, 3):
+        if sr.row_id in _CONTRACT_AMBIGUOUS_ROWS:
+            cells["attributed_contract"] = ""
+            grow.cell_backgrounds["attributed_contract"] = ui_colors.RECOGNITION_UNMATCHED
+            grow.tooltips["attributed_contract"] = (
+                "多个合同含此科目，软件无法唯一判定，请手动指定归属合同。"
+            )
+        elif contract:
+            cells["attributed_contract"] = str(contract.get("name") or "")
     # 是否计入动态(per-flow): 同一流程每行一致; 成本汇总/供应商求和据此过滤。
     cells["include_in_dynamic"] = _dynamic_display_flag(_record_in_dynamic(rec))
     cells["adjustment_log"] = adjustment_logs.get(sr.row_id, adjustment_logs.get(str(rec.record_id), ""))
@@ -1211,6 +1233,8 @@ def _build_cost_code_view(
         )
         dynamic_total = incurred + (unincurred if unincurred is not None else 0.0)
         header.cells["subject_dynamic_cost"] = _fmt_amount(dynamic_total)
+        # 合同名称 (动态成本大改造 M5/需求5): 该 Cost Code 涉及的合同名按序排列。
+        header.cells["subject_contract_names"] = " | ".join(_CONTRACT_NAMES_BY_CODE.get(code, []))
         header.cell_bold.add("split_amount")
         out.append(header)
         # Children — inherit the cost-code subject columns so they don't read
@@ -1228,12 +1252,14 @@ def _build_cost_code_view(
                 "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost",
                 "subject_unincurred_remark",
+                "subject_contract_names",
             ):
                 grow.cells[dyn_key] = header.cells.get(dyn_key, "")
             grow.shared_columns.update({
                 "cc_code", "cc_desc", "cc_desc_zh",
                 "subject_dynamic_cost", "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
+                "subject_contract_names",
             })
             # Keep any existing per-record merge group (e.g. rec-<id>) but also
             # attach to the cost-code group so the subject columns vertical-

@@ -264,6 +264,20 @@ class ProjectResolutionMixin:
                     except Exception:
                         return []
                 return []
+            if key == "contracts":
+                # 归属合同下拉(动态成本 M5): 合同台账里的合同名(人工指定归属用)。
+                if self._costflow_db is not None:
+                    try:
+                        from costflow.db import ContractLedgerDAO
+
+                        return [
+                            str(c["contract_name"] or "")
+                            for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
+                            if str(c["contract_name"] or "").strip()
+                        ]
+                    except Exception:
+                        return []
+                return []
             if key == "contract_kind":
                 return ["主合同", "变更合同"]
             if key == "yes_no":

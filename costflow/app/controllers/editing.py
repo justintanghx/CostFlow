@@ -292,6 +292,9 @@ class EditingMixin:
         if str(row_id or "").startswith("ledger-"):
             self._v2_save_contract_ledger_field(row_id, col_key, old, new)
             return
+        if str(col_key) == "attributed_contract":
+            self._v2_save_attributed_contract(row_id, new)
+            return
         record_id = self._v2_row_id_to_record_id(row_id)
         if str(col_key) == "include_in_dynamic" and record_id >= 0:
             self._v2_set_include_in_dynamic(record_id, new)
@@ -745,6 +748,38 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
+        self._v2_refresh_grid()
+
+    def _v2_save_attributed_contract(self, row_id, value) -> None:
+        """人工指定某条流程的「归属合同」（动态成本大改造 M5）。
+
+        把所选合同名解析回合同 id, 写 ``cloud_contract_row_overrides``(覆盖优先、抗重算);
+        选空=清除人工覆盖, 恢复自动匹配。下次刷新时匹配引擎读覆盖即生效。"""
+        if self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
+
+        name = str(value or "").strip()
+        ov = ContractRowOverrideDAO(self._costflow_db)
+        try:
+            if not name:
+                ov.clear("local", str(row_id))
+            else:
+                cid = next(
+                    (
+                        str(c["id"])
+                        for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
+                        if str(c["contract_name"] or "").strip() == name
+                    ),
+                    "",
+                )
+                if cid:
+                    ov.set("local", str(row_id), [cid])
+                else:
+                    ov.clear("local", str(row_id))
+        except Exception as e:
+            print(f"_v2_save_attributed_contract warning: {e}")
         self._v2_refresh_grid()
 
     def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:

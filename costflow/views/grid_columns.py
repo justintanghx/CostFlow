@@ -230,6 +230,9 @@ COLUMNS: List[GridColumn] = [
                align="right", width=140, visible_modes={ViewMode.COST_CODE}, is_amount=True),
     GridColumn("subject_unincurred_remark", "待发生成本备注", G_SUBJECT_DYNAMIC, editable=True,
                width=180, visible_modes={ViewMode.COST_CODE}),
+    # 合同名称 (动态成本大改造 M5/需求5): 动态成本右侧, 该 Cost Code 涉及的合同名(按序 | 拼接)。
+    GridColumn("subject_contract_names", "合同名称", G_SUBJECT_DYNAMIC, editable=False,
+               width=220, visible_modes={ViewMode.COST_CODE}),
 
     # ----- 合约规划栏 (项目 8 — 新增) -----
     # 动态成本大改造 D1: 「合约规划」整套 owner 明确不要了 → visible_modes 清空, 任何视角不再出现
@@ -272,6 +275,11 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.SUPPLIER}),
 
     # ----- 动态成本Cost Code (项目 8 — 单列组，所有视角都显示) -----
+    # 归属合同 (动态成本大改造 M5/需求6): 流程Cost Code 左边, 软件按 项目+供应商+识别码 自动匹配的
+    # 归属合同名; 多候选无法唯一判定→空+黄, 可手动从下拉选(写回 cloud_contract_row_overrides)。
+    GridColumn("attributed_contract", "归属合同", G_DYN_CODE, editable=True, width=180,
+               dropdown="contracts",
+               visible_modes={ViewMode.FLOW, ViewMode.COST_CODE}),
     GridColumn("sw_cost_code",   "流程Cost Code", G_DYN_CODE, editable=True, width=220,
                dropdown="cost_codes", multi_select=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),

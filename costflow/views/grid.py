@@ -370,7 +370,7 @@ class GridModel(QAbstractTableModel):
         # 两层: 识别项目名称在 无需拆分行/流程行/拆分科目行(叶子各带识别) 均可编辑;
         # 成本码在 无需拆分行/拆分科目行 编辑, 流程行(L1)是聚合、只读。
         _lvl = getattr(row, "level", None)
-        if col.key in ("sw_cost_code", "recognized_cost_code") and _lvl == 1:
+        if col.key in ("sw_cost_code", "recognized_cost_code", "attributed_contract") and _lvl == 1:
             return False
         if col.editable or col.key in row.editable_override:
             return True
