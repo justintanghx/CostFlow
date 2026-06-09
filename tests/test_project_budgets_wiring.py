@@ -1,0 +1,80 @@
+"""动态成本大改造复核: 科目视角(cost_code)预算工作簿接线回归(需求4)。
+
+复核发现主刷新路径(grid_controller._v2_refresh_grid 的通用 build_rows)漏传
+project_budgets_by_code —— 原计算块被误放进 is_cost_summary 分支且门控成
+`view==cost_code`(永假, 死代码), 致科目视角预算列在实际 app 里恒空。修复=抽出
+_v2_project_budgets_for_records 共享助手, 主路径与 cost_summary 回退路径都接它。
+本测试守住该助手的视角门控、项目集合去重/跳空、loader 接线, 防回归。
+"""
+
+from types import SimpleNamespace
+
+from costflow.views.grid_columns import ViewMode
+
+
+class _Eng:
+    def __init__(self, mapping):
+        self.rows_by_record = mapping
+
+
+def _win(view_mode, engine, loader):
+    from costflow.app.main_window import MainWindow
+
+    w = MainWindow.__new__(MainWindow)
+    w._v2_view_mode = view_mode
+    w._costflow_split_engine = engine
+    w._v2_load_project_budgets_by_code = loader
+    return w
+
+
+def test_non_cost_code_view_returns_empty_and_skips_loader():
+    called = []
+    eng = _Eng({1: [SimpleNamespace(recognized_project_id="P1")]})
+    w = _win(ViewMode.FLOW, eng, lambda pids: called.append(pids) or {"x": 1})
+    assert w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)]) == {}
+    assert called == []  # 非科目视角根本不取工作簿预算
+
+
+def test_cost_code_view_collects_pids_and_loads():
+    seen = {}
+
+    def loader(pids):
+        seen["pids"] = set(pids)
+        return {"04-02-0010": [{"amount": 100}]}
+
+    eng = _Eng(
+        {
+            1: [
+                SimpleNamespace(recognized_project_id="P1"),
+                SimpleNamespace(recognized_project_id="P2"),
+            ],
+            2: [
+                SimpleNamespace(recognized_project_id="P1"),  # 去重
+                SimpleNamespace(recognized_project_id=""),  # 跳过空
+            ],
+        }
+    )
+    w = _win(ViewMode.COST_CODE, eng, loader)
+    out = w._v2_project_budgets_for_records(
+        [SimpleNamespace(record_id=1), SimpleNamespace(record_id=2)]
+    )
+    assert seen["pids"] == {"P1", "P2"}
+    assert out == {"04-02-0010": [{"amount": 100}]}
+
+
+def test_cost_code_view_no_pids_returns_empty():
+    called = []
+    eng = _Eng({1: [SimpleNamespace(recognized_project_id="")]})
+    w = _win(ViewMode.COST_CODE, eng, lambda pids: called.append(pids) or {"x": 1})
+    assert w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)]) == {}
+    assert called == []  # 无项目 → 不调用 loader
+
+
+def test_cost_code_view_loader_failure_is_swallowed():
+    def boom(pids):
+        raise RuntimeError("workbook missing")
+
+    eng = _Eng({1: [SimpleNamespace(recognized_project_id="P1")]})
+    w = _win(ViewMode.COST_CODE, eng, boom)
+    # loader 抛错不应中断渲染, 返回 {} 兜底。
+    assert w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)]) == {}
