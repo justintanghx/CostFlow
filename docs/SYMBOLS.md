@@ -1046,32 +1046,32 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 575 |  |
 | method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 590 |  |
 | method | `GridMixin._v2_update_hide_columns_button `(private)`` | 594 | 「一键隐藏非关键列」按钮只在 流程 / 科目视角显示(动态成本 M8/需求11)。 |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 607 | 主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 626 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 643 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 649 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 653 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 662 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 676 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 715 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 750 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 758 |  |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 770 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 778 |  |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 786 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 796 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 804 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 810 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 821 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 830 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 839 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 861 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 900 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 954 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 995 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1047 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1053 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1088 |  |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 607 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 642 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 659 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 665 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 669 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 678 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 692 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 731 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 766 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 774 |  |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 786 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 794 |  |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 802 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 812 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 820 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 826 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 837 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 846 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 855 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 877 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 916 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 970 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 1011 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1063 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1069 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1104 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 

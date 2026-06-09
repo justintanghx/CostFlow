@@ -605,23 +605,39 @@ class GridMixin:
         btn.setVisible(show)
 
     def _v2_update_master_edit_buttons(self) -> None:
-        """主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。"""
+        """主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出
+        上下文化文案(让 owner 一眼看懂——如合同台账显示「＋新增合同」而非通用「新增行」)。
+        导入按钮只对项目信息/供应商有意义(批量导入 Project/Vendor)。"""
         tb = getattr(self, "_v2_top_toolbar", None)
         if tb is None:
             return
+        # (新增文案, 删除文案, 是否显示导入)
+        cfg = None
         try:
             from costflow.views.grid_columns import ViewMode
 
-            show = self._v2_view_mode in (
-                ViewMode.PROJECT_INFO, ViewMode.SUPPLIER, ViewMode.COST_CODE_DICT,
-                ViewMode.CONTRACT_LEDGER,
-            )
+            cfg = {
+                ViewMode.PROJECT_INFO: ("＋新增项目", "－删除选中项目", True),
+                ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
+                ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", False),
+                ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", False),
+            }.get(self._v2_view_mode)
         except Exception:
-            show = False
-        for name in ("btn_master_add_row", "btn_master_del_row", "btn_master_import"):
-            btn = getattr(tb, name, None)
-            if btn is not None:
-                btn.setVisible(show)
+            cfg = None
+        show = cfg is not None
+        add_btn = getattr(tb, "btn_master_add_row", None)
+        del_btn = getattr(tb, "btn_master_del_row", None)
+        imp_btn = getattr(tb, "btn_master_import", None)
+        if add_btn is not None:
+            add_btn.setVisible(show)
+            if cfg:
+                add_btn.setText(cfg[0])
+        if del_btn is not None:
+            del_btn.setVisible(show)
+            if cfg:
+                del_btn.setText(cfg[1])
+        if imp_btn is not None:
+            imp_btn.setVisible(show and bool(cfg[2]))
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)
