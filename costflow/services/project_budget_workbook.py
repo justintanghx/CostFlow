@@ -157,8 +157,18 @@ class _SheetFormulaCalc:
             pos = m.end()
             kind = m.lastgroup
             toks.append((kind, m.group(kind)))
+        # 解析器状态(_toks/_i)放在实例上, 而 _atom 解析单元格引用时会递归回调
+        # value()→_eval() 求被引用格的公式, 那会冲掉**外层**正在解析的 _toks/_i,
+        # 使外层公式只算到第一个引用就提前结束 —— 于是 =G8+G40+... 这类合计塌成
+        # 只剩第一项(B1 那种只引用字面值的公式因不触发递归而侥幸正确)。这是 owner
+        # 报障"公式单元格被清空 / 预算合计严重偏小"的真正根因。存档+恢复让 _eval
+        # 可重入, 递归求值返回后外层继续读自己的 token 流。
+        saved = (getattr(self, "_toks", None), getattr(self, "_i", 0))
         self._toks, self._i = toks, 0
-        return self._expr()
+        try:
+            return self._expr()
+        finally:
+            self._toks, self._i = saved
 
     def _peek(self):
         return self._toks[self._i] if self._i < len(self._toks) else (None, None)
@@ -175,7 +185,17 @@ class _SheetFormulaCalc:
             if k == "op" and val in "+-":
                 self._adv()
                 rhs = self._term()
-                v = None if (v is None or rhs is None) else (v + rhs if val == "+" else v - rhs)
+                # Excel 把空单元格/空操作数当 0 参与加减(=A1+A2, A2 空 → =A1)。原实现
+                # 只要任一操作数为 None 就整体变 None→显示 0, 导致"一个空格毁掉整笔求和":
+                # 无缓存的合计公式(=G8+G40+...)里只要有一个空/不可解项, 总额就塌成 0
+                # (owner 报障"公式单元格数据被清空"的真因)。这里两边皆 None 才保留 None
+                # (整格为空→留空), 否则空操作数按 0 计。
+                if v is None and rhs is None:
+                    v = None
+                else:
+                    lv = v if v is not None else 0.0
+                    rv = rhs if rhs is not None else 0.0
+                    v = lv + rv if val == "+" else lv - rv
             else:
                 return v
 
@@ -186,12 +206,15 @@ class _SheetFormulaCalc:
             if k == "op" and val in "*/":
                 self._adv()
                 rhs = self._factor()
-                if v is None or rhs is None:
-                    v = None
+                if v is None and rhs is None:
+                    v = None  # 整格为空 → 留空
                 elif val == "*":
-                    v = v * rhs
+                    # Excel: 5 * 空 = 0
+                    v = (v if v is not None else 0.0) * (rhs if rhs is not None else 0.0)
                 else:
-                    v = (v / rhs) if rhs else None
+                    # 除法: 分子空当 0; 分母空/0 → 错误(留 None)
+                    denom = rhs if rhs is not None else 0.0
+                    v = ((v if v is not None else 0.0) / denom) if denom else None
             else:
                 return v
 

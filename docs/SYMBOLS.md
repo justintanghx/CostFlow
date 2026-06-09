@@ -1893,31 +1893,31 @@ _Thin service for the 项目预算 工作簿 import wizard + Excel-faithful rend
 | method | `_SheetFormulaCalc.__init__ `(private)`` | 116 |  |
 | method | `_SheetFormulaCalc.value` | 122 |  |
 | method | `_SheetFormulaCalc._eval `(private)`` | 146 |  |
-| method | `_SheetFormulaCalc._peek `(private)`` | 163 |  |
-| method | `_SheetFormulaCalc._adv `(private)`` | 166 |  |
-| method | `_SheetFormulaCalc._expr `(private)`` | 171 |  |
-| method | `_SheetFormulaCalc._term `(private)`` | 182 |  |
-| method | `_SheetFormulaCalc._factor `(private)`` | 198 |  |
-| method | `_SheetFormulaCalc._atom `(private)`` | 215 |  |
-| method | `_SheetFormulaCalc._func `(private)`` | 233 |  |
-| method | `_SheetFormulaCalc._arg `(private)`` | 261 |  |
-| function | `_argb_hex `(private)`` | 281 |  |
-| function | `_fill_hex `(private)`` | 287 |  |
-| function | `_font_hex `(private)`` | 296 |  |
-| function | `_cell_style `(private)`` | 306 |  |
-| function | `_parse_freeze `(private)`` | 323 |  |
-| function | `_plain_grid `(private)`` | 334 |  |
-| function | `_grid_from_worksheet `(private)`` | 345 |  |
-| function | `read_styled_sheets` | 379 | Return ([(sheet_name, grid)], errors). xlsx → openpyxl (full styles + computed |
-| function | `_is_default_sheet_name `(private)`` | 415 |  |
-| function | `scan_budget_files` | 419 | One scan dict per sheet across ``paths`` (rich grid + header detection + |
-| function | `_suggest_project `(private)`` | 464 | Match by sheet name; fall back to the file name when the sheet name is a |
-| function | `auto_summary_row` | 487 | Among data rows (>= ``data_start_row``) pick the 汇总行: a row whose amount ≈ |
-| function | `leaf_detail_sum` | 515 | Cross-check total without double-counting subtotals. |
-| function | `field_index_map` | 587 | ``{"0":"cost_code", ...}`` → ``{"cost_code": 0, ...}`` (last wins, bad keys skipped). |
-| function | `recompute_recognition` | 598 | Re-run Cost Code recognition over a grid → ``(recognized, recog_merges)``. |
-| function | `summary_amount` | 677 | 权威预算金额 = 汇总行在「预算金额」列的值; 没有汇总行/金额列 → None。 |
-| function | `build_version_payload` | 688 | Assemble a version payload (sans version_id/tab_alias) from a confirmed scan. |
+| method | `_SheetFormulaCalc._peek `(private)`` | 173 |  |
+| method | `_SheetFormulaCalc._adv `(private)`` | 176 |  |
+| method | `_SheetFormulaCalc._expr `(private)`` | 181 |  |
+| method | `_SheetFormulaCalc._term `(private)`` | 202 |  |
+| method | `_SheetFormulaCalc._factor `(private)`` | 221 |  |
+| method | `_SheetFormulaCalc._atom `(private)`` | 238 |  |
+| method | `_SheetFormulaCalc._func `(private)`` | 256 |  |
+| method | `_SheetFormulaCalc._arg `(private)`` | 284 |  |
+| function | `_argb_hex `(private)`` | 304 |  |
+| function | `_fill_hex `(private)`` | 310 |  |
+| function | `_font_hex `(private)`` | 319 |  |
+| function | `_cell_style `(private)`` | 329 |  |
+| function | `_parse_freeze `(private)`` | 346 |  |
+| function | `_plain_grid `(private)`` | 357 |  |
+| function | `_grid_from_worksheet `(private)`` | 368 |  |
+| function | `read_styled_sheets` | 402 | Return ([(sheet_name, grid)], errors). xlsx → openpyxl (full styles + computed |
+| function | `_is_default_sheet_name `(private)`` | 438 |  |
+| function | `scan_budget_files` | 442 | One scan dict per sheet across ``paths`` (rich grid + header detection + |
+| function | `_suggest_project `(private)`` | 487 | Match by sheet name; fall back to the file name when the sheet name is a |
+| function | `auto_summary_row` | 510 | Among data rows (>= ``data_start_row``) pick the 汇总行: a row whose amount ≈ |
+| function | `leaf_detail_sum` | 538 | Cross-check total without double-counting subtotals. |
+| function | `field_index_map` | 610 | ``{"0":"cost_code", ...}`` → ``{"cost_code": 0, ...}`` (last wins, bad keys skipped). |
+| function | `recompute_recognition` | 621 | Re-run Cost Code recognition over a grid → ``(recognized, recog_merges)``. |
+| function | `summary_amount` | 700 | 权威预算金额 = 汇总行在「预算金额」列的值; 没有汇总行/金额列 → None。 |
+| function | `build_version_payload` | 711 | Assemble a version payload (sans version_id/tab_alias) from a confirmed scan. |
 
 ### `costflow/services/project_filter_logic.py`
 
