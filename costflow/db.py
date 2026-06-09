@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1125,6 +1125,7 @@ class Database:
         self._apply_v16()
         self._apply_v17()
         self._apply_v18()
+        self._apply_v19()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1288,6 +1289,51 @@ class Database:
                 revision    INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY (org_id, project_id)
             );
+            """
+        )
+
+    def _apply_v19(self) -> None:
+        """v19 — 动态成本大改造 II 地基 (16 需求, M0)。
+
+        纯增量、守卫式 ALTER（列已存在则跳过），随每次开库幂等重跑：
+          * ``cloud_contract_ledger_lines.project_id`` — 合同明细的项目维度。R1 两层
+            嵌套(合同→拆分项目→Cost Code)需要它；旧明细为 NULL，M1 回填合同头项目。
+          * ``cloud_contract_ledger.contracting_method`` — 承包方式(R1，自由文本，不参与计算)。
+          * ``cloud_vendor_master.scope_of_work`` — 供应商承包范围(R3，可手改/可单独导入)。
+          * ``cloud_project_profile.plot_area`` — 地块面积(R12)。
+          * 新表 ``cloud_filter_synonyms`` — 组合筛选中文搜的「中文→英文」同义词(R14)，
+            与代码内置种子词典合并；用户可经 ``FilterSynonymDAO`` 增量维护。
+        这些表均在 ``_apply_v12`` 创建，故此处它们必已存在。"""
+        guarded = (
+            ("cloud_contract_ledger_lines", "project_id", "TEXT"),
+            ("cloud_contract_ledger", "contracting_method", "TEXT"),
+            ("cloud_vendor_master", "scope_of_work", "TEXT"),
+            ("cloud_project_profile", "plot_area", "REAL"),
+        )
+        for table, col, sql_type in guarded:
+            if col not in set(self._table_columns(table)):
+                try:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+                except Exception:
+                    pass
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_filter_synonyms (
+                id          TEXT PRIMARY KEY,
+                org_id      TEXT NOT NULL,
+                zh          TEXT NOT NULL,
+                en          TEXT NOT NULL,
+                weight      REAL NOT NULL DEFAULT 1.0,
+                source      TEXT,
+                created_at  TEXT,
+                updated_at  TEXT,
+                revision    INTEGER NOT NULL DEFAULT 1,
+                is_deleted  INTEGER NOT NULL DEFAULT 0,
+                deleted_at  TEXT,
+                raw_json    TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_filter_synonyms_zh
+                ON cloud_filter_synonyms(org_id, zh, is_deleted);
             """
         )
 
@@ -2391,20 +2437,26 @@ class ContractLedgerDAO:
         contract_no: str = "",
         remark: str = "",
         contract_kind: str = "",
+        contracting_method: str = "",
+        raw_json: Optional[str] = None,
     ) -> str:
         import uuid
 
         now = str(time.time())
         cid = str(contract_id or "").strip() or uuid.uuid4().hex
         amount = None if contract_amount is None else float(contract_amount)
+        # raw_json 留给 M1 存合同头多选项目清单(project_ids)等扩展; None=不改既有值。
+        keep_raw = raw_json is None
+        raw = "" if raw_json is None else str(raw_json)
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_contract_ledger(
                     id, org_id, contract_no, contract_name, vendor_id, vendor_name,
                     contract_amount, signed_date, remark, project_id, contract_kind,
+                    contracting_method, raw_json,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(id) DO UPDATE SET
                     contract_no=excluded.contract_no,
                     contract_name=excluded.contract_name,
@@ -2415,12 +2467,15 @@ class ContractLedgerDAO:
                     remark=excluded.remark,
                     project_id=excluded.project_id,
                     contract_kind=excluded.contract_kind,
+                    contracting_method=excluded.contracting_method,
+                    raw_json=CASE WHEN ? THEN cloud_contract_ledger.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger.revision+1,
                     is_deleted=0, deleted_at=NULL
                 """,
                 (cid, org_id, contract_no, contract_name, vendor_id, vendor_name,
-                 amount, signed_date, remark, project_id, contract_kind, now, now),
+                 amount, signed_date, remark, project_id, contract_kind,
+                 contracting_method, raw, now, now, 1 if keep_raw else 0),
             )
         return cid
 
@@ -2432,27 +2487,34 @@ class ContractLedgerDAO:
         line_id: Optional[str] = None,
         scope_cost_code: str = "",
         split_amount: Optional[float] = None,
+        project_id: str = "",
+        raw_json: Optional[str] = None,
     ) -> str:
         import uuid
 
         now = str(time.time())
         lid = str(line_id or "").strip() or uuid.uuid4().hex
         amount = None if split_amount is None else float(split_amount)
+        keep_raw = raw_json is None
+        raw = "" if raw_json is None else str(raw_json)
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_contract_ledger_lines(
-                    id, org_id, contract_id, scope_cost_code, split_amount,
+                    id, org_id, contract_id, scope_cost_code, split_amount, project_id, raw_json,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(id) DO UPDATE SET
                     scope_cost_code=excluded.scope_cost_code,
                     split_amount=excluded.split_amount,
+                    project_id=excluded.project_id,
+                    raw_json=CASE WHEN ? THEN cloud_contract_ledger_lines.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger_lines.revision+1,
                     is_deleted=0, deleted_at=NULL
                 """,
-                (lid, org_id, str(contract_id), scope_cost_code, amount, now, now),
+                (lid, org_id, str(contract_id), scope_cost_code, amount, project_id, raw,
+                 now, now, 1 if keep_raw else 0),
             )
         return lid
 
@@ -2530,6 +2592,157 @@ class ContractRowOverrideDAO:
                 "UPDATE cloud_contract_row_overrides SET is_deleted=1, deleted_at=?, updated_at=?, "
                 "revision=revision+1 WHERE org_id=? AND row_id=?",
                 (now, now, org_id, str(row_id)),
+            )
+
+
+class WorkerRosterDAO:
+    """工人名单（动态成本大改造 II, R2）：可编辑主数据，操作既有 ``cloud_worker_master``。
+
+    一名工人可能涉及多个工种 → 多行(同 ``worker_name`` 不同 ``labor_trade``)，
+    每行有自己的 ``scope_cost_code``(据工种自动识别、可手改)。``已申请支付金额`` 由
+    流程视角实时计算、不落库。沿用主数据规范(revision/is_deleted/软删)，``id`` 为 UUID 主键。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def count(self, org_id: str) -> int:
+        row = self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_worker_master "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            (org_id,),
+        )
+        return int(row["n"] if row else 0)
+
+    def list(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+        sql = "SELECT * FROM cloud_worker_master WHERE org_id=?"
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY worker_name, labor_trade, id"
+        return self.db.fetchall(sql, (org_id,))
+
+    def get(self, org_id: str, worker_id: str) -> Optional[sqlite3.Row]:
+        return self.db.fetchone(
+            "SELECT * FROM cloud_worker_master WHERE org_id=? AND id=?",
+            (org_id, str(worker_id)),
+        )
+
+    def upsert(
+        self,
+        org_id: str,
+        worker_id: Optional[str] = None,
+        *,
+        worker_name: str = "",
+        labor_trade: str = "",
+        scope_cost_code: str = "",
+        day_rate: Optional[float] = None,
+        hour_rate: Optional[float] = None,
+    ) -> str:
+        import uuid
+
+        now = str(time.time())
+        wid = str(worker_id or "").strip() or uuid.uuid4().hex
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_worker_master(
+                    id, org_id, worker_name, labor_trade, day_rate, hour_rate, scope_cost_code,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    worker_name=excluded.worker_name,
+                    labor_trade=excluded.labor_trade,
+                    day_rate=excluded.day_rate,
+                    hour_rate=excluded.hour_rate,
+                    scope_cost_code=excluded.scope_cost_code,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_worker_master.revision+1,
+                    is_deleted=0, deleted_at=NULL
+                """,
+                (
+                    wid, org_id, str(worker_name or ""), str(labor_trade or ""),
+                    (None if day_rate is None else float(day_rate)),
+                    (None if hour_rate is None else float(hour_rate)),
+                    str(scope_cost_code or ""), now, now,
+                ),
+            )
+        return wid
+
+    def soft_delete(self, org_id: str, worker_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_worker_master SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND id=?",
+                (now, now, org_id, str(worker_id)),
+            )
+
+
+class FilterSynonymDAO:
+    """组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。
+
+    与代码内置种子词典(``services.filter_synonyms.SEED_SYNONYMS``)合并使用：种子随
+    版本发布、稳定；本表是用户逐步丰富的增量层。一个中文词可对多个英文词(多行)。
+    软删；``(org_id, zh, en)`` 逻辑唯一(经查找去重，物理主键为 UUID ``id``)。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def all_synonyms(self, org_id: str) -> "Dict[str, List[str]]":
+        out: Dict[str, List[str]] = {}
+        for r in self.db.fetchall(
+            "SELECT zh, en FROM cloud_filter_synonyms "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0 ORDER BY zh, en",
+            (org_id,),
+        ):
+            zh = str(r["zh"] or "").strip()
+            en = str(r["en"] or "").strip()
+            if not zh or not en:
+                continue
+            out.setdefault(zh, [])
+            if en not in out[zh]:
+                out[zh].append(en)
+        return out
+
+    def upsert(
+        self, org_id: str, zh: str, en: str, *, weight: float = 1.0, source: str = "manual"
+    ) -> str:
+        import uuid
+
+        now = str(time.time())
+        z = str(zh or "").strip()
+        e = str(en or "").strip()
+        existing = self.db.fetchone(
+            "SELECT id FROM cloud_filter_synonyms WHERE org_id=? AND zh=? AND en=?",
+            (org_id, z, e),
+        )
+        sid = str(existing["id"]) if existing is not None else uuid.uuid4().hex
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_filter_synonyms(
+                    id, org_id, zh, en, weight, source,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    weight=excluded.weight,
+                    source=excluded.source,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_filter_synonyms.revision+1,
+                    is_deleted=0, deleted_at=NULL
+                """,
+                (sid, org_id, z, e, float(weight), source, now, now),
+            )
+        return sid
+
+    def soft_delete(self, org_id: str, zh: str, en: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_filter_synonyms SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND zh=? AND en=?",
+                (now, now, org_id, str(zh or "").strip(), str(en or "").strip()),
             )
 
 
