@@ -183,6 +183,8 @@ class EditingMixin:
             return str(getattr(split_row, "project_name", "") or "")
         if col_key == "sw_cost_code":
             return str(getattr(split_row, "cost_code", "") or "")
+        if col_key == "recognized_cost_code":
+            return str(getattr(split_row, "recognized_cost_code", "") or "")
         return ""
 
     def _v2_ensure_splits_for_records(self, records) -> None:
@@ -314,6 +316,7 @@ class EditingMixin:
         structural = lvl is not None and (
             (col_key == "recognized_project_name" and lvl in (0, 1, 2, 3))
             or (col_key == "sw_cost_code" and lvl in (0, 2, 3))
+            or (col_key == "recognized_cost_code" and lvl in (0, 2, 3))
         )
         if structural:
             if self._v2_undo_stack is None:
@@ -876,6 +879,29 @@ class EditingMixin:
                     )
                 except Exception as e:
                     print(f"cost code write failed for {row_id}/{col_key}: {e}")
+            elif (
+                eng is not None
+                and row_id in getattr(eng, "all_rows", {})
+                and col_key == "recognized_cost_code"
+            ):
+                # 动态成本大改造 M1b: 识别Cost Code 编辑 → apply_recognized_cost_codes
+                # (单选只重贴识别码不动 raw; 多选按码拆行+盖章 user)。结构可能变 → 全量替换。
+                try:
+                    target = eng.all_rows.get(row_id)
+                    original_value = str(getattr(target, "recognized_cost_code", "") or "")
+                    eng.apply_recognized_cost_codes(row_id, str(value).split("|"), record=rec)
+                    self._v2_replace_record_rows([record_id])
+                    self._v2_log_adjustment(
+                        record_id=record_id,
+                        row_id=row_id,
+                        column_key=col_key,
+                        original_value=original_value,
+                        old_value=old_value,
+                        new_value=value,
+                        action="recognized_cost_code_restructure",
+                    )
+                except Exception as e:
+                    print(f"recognized cost code write failed for {row_id}/{col_key}: {e}")
             elif (
                 eng is not None
                 and row_id in getattr(eng, "all_rows", {})

@@ -296,6 +296,76 @@ class SplitEngine:
         row.is_user_modified = True
         return row
 
+    # ---- 识别Cost Code 编辑（动态成本大改造 M1b）-------------------------
+    def set_recognized_cost_code(self, row_id: str, picked) -> Optional["SplitRow"]:
+        """人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。
+
+        把下拉选项("code␠Description" 或裸码)解析到「科目释义」字典裸码：命中记
+        ``recognized_cost_code`` + 中文描述快照，``state="user"``，并标 ``is_user_modified``
+        (安全阀, 整行受保护)。**不改 raw ``cost_code``**——保留原始来源以供核对。L1 不识别。"""
+        row = self.all_rows.get(row_id)
+        if row is None or row.level not in (0, 3):
+            return None
+        clean = str(picked or "").strip()
+        code = ""
+        desc = ""
+        if clean:
+            entry = self.cost_code_index.get(clean)
+            if entry is not None:
+                code, desc = entry.code, entry.desc_zh
+            else:
+                code = clean
+        row.recognized_cost_code = code
+        row.recognized_cost_code_desc = desc
+        row.recognized_cost_code_state = "user"
+        row.is_user_modified = True
+        return row
+
+    def _resolve_cost_code_picks(self, picks) -> List[str]:
+        """下拉值(str 'a|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。"""
+        items = picks.split("|") if isinstance(picks, str) else list(picks or [])
+        out: List[str] = []
+        for it in items:
+            s = str(it or "").strip()
+            if not s:
+                continue
+            entry = self.cost_code_index.get(s)
+            out.append(entry.code if entry is not None else s)
+        return list(dict.fromkeys(out))
+
+    def _restamp_recognized_after_restructure(self, record_id: int, user_codes, record) -> None:
+        """重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)，
+        其余按 cost_code 自动识别(confirmed)。重构会生成全新 SplitRow(识别字段清空)，故须重填。"""
+        user_set = {str(c).strip() for c in (user_codes or []) if str(c).strip()}
+        for r in self.rows_by_record.get(record_id, []):
+            if r.level not in (0, 3):
+                continue
+            self._recognize_cost_code_row(r, record)  # 按 cost_code 码优先自动识别
+            # 用裸识别码与用户点选集比对(raw cost_code 可能是 combined 形式), 命中即标 user。
+            if str(r.recognized_cost_code or "").strip() in user_set:
+                r.recognized_cost_code_state = "user"
+
+    def apply_recognized_cost_codes(self, row_id: str, picks, record=None) -> "RestructureResult":
+        """识别Cost Code 编辑统一分派（动态成本大改造 M1b）。
+
+        D5: 多选行为与「流程Cost Code」完全一致。
+          * 单选 → ``set_recognized_cost_code`` 只重贴识别码(不动 raw cost_code)；
+          * 多选 → 复用 ``apply_cost_codes`` 的按码拆行重构，再给取数叶子重填识别码
+            (用户点选的标 user)。
+        """
+        row = self.all_rows.get(row_id)
+        if row is None:
+            return RestructureResult(record_id=-1)
+        rid = row.record_id
+        raw_items = picks.split("|") if isinstance(picks, str) else list(picks or [])
+        codes = self._resolve_cost_code_picks(raw_items)
+        if len(codes) <= 1:
+            self.set_recognized_cost_code(row_id, raw_items[0] if raw_items else "")
+            return RestructureResult(record_id=rid, changed=True)
+        result = self.apply_cost_codes(row_id, raw_items, record)
+        self._restamp_recognized_after_restructure(rid, codes, record)
+        return result
+
     # ---- S2 识别多选重构：纯函数(无 Qt/DB，易测) ---------------------------
     @staticmethod
     def _equal_split(total, n: int) -> List[float]:

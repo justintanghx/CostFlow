@@ -119,5 +119,44 @@ class RecognizedCostCodeColumnTest(unittest.TestCase):
         )
 
 
+class ApplyRecognizedCostCodeEditTest(unittest.TestCase):
+    """M1b: 识别Cost Code 可编辑 — 单选重贴(不动 raw)，多选按码拆行+盖章 user。"""
+
+    def test_single_relabel_keeps_raw_cost_code(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rows = eng.auto_split(_rec(20, sw_cost_code="04-42-0010"))
+        l0 = rows[0]
+        self.assertEqual(l0.recognized_cost_code, "04-42-0010")
+        # 单选改识别码到另一个字典码 → 只重贴, raw cost_code 不变
+        eng.apply_recognized_cost_codes(l0.row_id, ["26-05-0010 Electrical Wiring"], record=None)
+        self.assertEqual(l0.recognized_cost_code, "26-05-0010")
+        self.assertEqual(l0.recognized_cost_code_state, "user")
+        self.assertTrue(l0.is_user_modified)
+        self.assertEqual(l0.cost_code, "04-42-0010")  # raw 保留来源
+
+    def test_multi_splits_and_stamps_user_amount_conserved(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rec = _rec(21, sw_cost_code="04-42-0010", amount="200")
+        eng.auto_split(rec)
+        eng.apply_recognized_cost_codes(
+            "21-L1", ["04-42-0010 Framing", "26-05-0010 Electrical Wiring"], record=rec
+        )
+        leaves = [r for r in eng.rows_by_record[21] if r.level == 3]
+        self.assertEqual(len(leaves), 2)
+        self.assertEqual({r.recognized_cost_code for r in leaves}, {"04-42-0010", "26-05-0010"})
+        self.assertTrue(all(r.recognized_cost_code_state == "user" for r in leaves))
+        self.assertEqual(round(sum(r.split_amount for r in leaves), 2), 200.0)
+
+    def test_set_recognized_cost_code_on_leaf_keeps_raw(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rows = eng.auto_split(_rec(22, sw_cost_code="04-42-0010 | 26-05-0010", amount="200"))
+        leaf = next(r for r in rows if r.level == 3 and r.cost_code == "04-42-0010")
+        eng.set_recognized_cost_code(leaf.row_id, "26-05-0010 Electrical Wiring")
+        self.assertEqual(leaf.recognized_cost_code, "26-05-0010")
+        self.assertEqual(leaf.recognized_cost_code_state, "user")
+        self.assertTrue(leaf.is_user_modified)
+        self.assertEqual(leaf.cost_code, "04-42-0010")  # raw 保留
+
+
 if __name__ == "__main__":
     unittest.main()
