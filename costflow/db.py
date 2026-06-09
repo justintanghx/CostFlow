@@ -2338,6 +2338,148 @@ class CostCodeDictDAO:
         return upserted, skipped
 
 
+class ContractLedgerDAO:
+    """合同台账（动态成本大改造 M3）：可编辑主数据。
+
+    操作既有两表 ``cloud_contract_ledger``(合同头) + ``cloud_contract_ledger_lines``
+    (对应 Cost Code 拆分明细)。一份合同 → 一个供应商 → 一笔金额 → N 条
+    ``(scope_cost_code, split_amount)`` 明细。沿用主数据规范(revision/is_deleted/软删)，
+    仿 ``MasterDataMirrorDAO`` / ``CostCodeDictDAO``。``id`` 为内部 UUID 主键。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def list_contracts(
+        self, org_id: str, *, project_id: Optional[str] = None, include_deleted: bool = False
+    ) -> List[sqlite3.Row]:
+        sql = "SELECT * FROM cloud_contract_ledger WHERE org_id=?"
+        params: List[object] = [org_id]
+        if project_id is not None:
+            sql += " AND COALESCE(project_id,'')=?"
+            params.append(str(project_id))
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY created_at, id"
+        return self.db.fetchall(sql, tuple(params))
+
+    def lines_for(self, contract_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
+        sql = "SELECT * FROM cloud_contract_ledger_lines WHERE contract_id=?"
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY created_at, id"
+        return self.db.fetchall(sql, (str(contract_id),))
+
+    def list_with_lines(
+        self, org_id: str, *, project_id: Optional[str] = None
+    ) -> List[Tuple[sqlite3.Row, List[sqlite3.Row]]]:
+        return [
+            (c, self.lines_for(c["id"])) for c in self.list_contracts(org_id, project_id=project_id)
+        ]
+
+    def upsert_contract(
+        self,
+        org_id: str,
+        contract_id: Optional[str] = None,
+        *,
+        contract_name: str = "",
+        vendor_id: str = "",
+        vendor_name: str = "",
+        contract_amount: Optional[float] = None,
+        signed_date: str = "",
+        project_id: str = "",
+        contract_no: str = "",
+        remark: str = "",
+        contract_kind: str = "",
+    ) -> str:
+        import uuid
+
+        now = str(time.time())
+        cid = str(contract_id or "").strip() or uuid.uuid4().hex
+        amount = None if contract_amount is None else float(contract_amount)
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_contract_ledger(
+                    id, org_id, contract_no, contract_name, vendor_id, vendor_name,
+                    contract_amount, signed_date, remark, project_id, contract_kind,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    contract_no=excluded.contract_no,
+                    contract_name=excluded.contract_name,
+                    vendor_id=excluded.vendor_id,
+                    vendor_name=excluded.vendor_name,
+                    contract_amount=excluded.contract_amount,
+                    signed_date=excluded.signed_date,
+                    remark=excluded.remark,
+                    project_id=excluded.project_id,
+                    contract_kind=excluded.contract_kind,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_contract_ledger.revision+1,
+                    is_deleted=0, deleted_at=NULL
+                """,
+                (cid, org_id, contract_no, contract_name, vendor_id, vendor_name,
+                 amount, signed_date, remark, project_id, contract_kind, now, now),
+            )
+        return cid
+
+    def upsert_line(
+        self,
+        org_id: str,
+        contract_id: str,
+        *,
+        line_id: Optional[str] = None,
+        scope_cost_code: str = "",
+        split_amount: Optional[float] = None,
+    ) -> str:
+        import uuid
+
+        now = str(time.time())
+        lid = str(line_id or "").strip() or uuid.uuid4().hex
+        amount = None if split_amount is None else float(split_amount)
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_contract_ledger_lines(
+                    id, org_id, contract_id, scope_cost_code, split_amount,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    scope_cost_code=excluded.scope_cost_code,
+                    split_amount=excluded.split_amount,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_contract_ledger_lines.revision+1,
+                    is_deleted=0, deleted_at=NULL
+                """,
+                (lid, org_id, str(contract_id), scope_cost_code, amount, now, now),
+            )
+        return lid
+
+    def soft_delete_contract(self, org_id: str, contract_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_contract_ledger SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND id=?",
+                (now, now, org_id, str(contract_id)),
+            )
+            conn.execute(
+                "UPDATE cloud_contract_ledger_lines SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND contract_id=?",
+                (now, now, org_id, str(contract_id)),
+            )
+
+    def soft_delete_line(self, org_id: str, line_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_contract_ledger_lines SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND id=?",
+                (now, now, org_id, str(line_id)),
+            )
+
+
 # Sentinel for ``update_current`` so callers can distinguish "leave unchanged"
 # (param omitted) from "set to NULL" (param passed as None) — clearing the
 # 汇总行 must be able to wipe ``budget_amount`` back to empty.
