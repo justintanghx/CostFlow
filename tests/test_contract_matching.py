@@ -156,7 +156,7 @@ class ContractColumnsRenderTest(unittest.TestCase):
             contracts_by_row=contracts_by_row,
             project_resolver=ProjectResolver(pi),
         )
-        headers = {r.cells.get("cc_code"): r for r in cc_rows if r.is_group}
+        headers = {r.raw_cells.get("cc_code"): r for r in cc_rows if r.is_group}
         self.assertEqual(
             headers["04-42-0010"].cells.get("subject_contract_names"), "基础合同 | 变更合同"
         )

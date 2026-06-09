@@ -173,7 +173,7 @@ class CostCodeGroupingFlipTest(unittest.TestCase):
             view_mode=ViewMode.COST_CODE,
             project_resolver=ProjectResolver(_proj_index()),
         )
-        return {r.cells.get("cc_code"): r for r in rows if r.is_group}
+        return {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
 
     def test_golden_buckets_sum_by_recognized_code(self):
         eng = SplitEngine(_proj_index(), _cc_index())

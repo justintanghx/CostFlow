@@ -197,10 +197,12 @@ GROUPS: List[GridGroup] = [
 
 COLUMNS: List[GridColumn] = [
     # ----- 科目代码栏 (cost_code view only) -----
-    GridColumn("cc_code",        "Cost Code",       G_COST_CODE, editable=False, width=110,
+    # 动态成本大改造 M6/需求3: Cost Code 与 Code Description 合并成一列——cc_code 单元格直接显示
+    # "科目释义Cost Code␠Description"(加宽), cc_desc 列隐藏(visible_modes 清空)。中文描述列保留。
+    GridColumn("cc_code",        "Cost Code",       G_COST_CODE, editable=False, width=260,
                visible_modes={ViewMode.COST_CODE}),
     GridColumn("cc_desc",        "Code Description", G_COST_CODE, editable=False, width=180,
-               visible_modes={ViewMode.COST_CODE}),
+               visible_modes=set()),
     GridColumn("cc_desc_zh",     "科目中文描述",     G_COST_CODE, editable=False, width=150,
                visible_modes={ViewMode.COST_CODE}),
 

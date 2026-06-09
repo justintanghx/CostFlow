@@ -1173,6 +1173,8 @@ def _build_cost_code_view(
         ent = cost_codes.get(code)
         cc_desc = ent.description if ent else ""
         cc_desc_zh = ent.desc_zh if ent else ""
+        # 动态成本大改造 M6/需求3: Cost Code 列显示 "码␠描述"(合并); 裸码存 raw_cells 供分组/键用。
+        cc_combined = ent.combined if ent else code
         # Group header row
         header = GridRow(
             row_id=f"cc-{code}",
@@ -1181,9 +1183,10 @@ def _build_cost_code_view(
             is_group=True,
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
         )
-        header.cells["cc_code"] = code
+        header.cells["cc_code"] = cc_combined
         header.cells["cc_desc"] = cc_desc
         header.cells["cc_desc_zh"] = cc_desc_zh
+        header.raw_cells["cc_code"] = code
         # Budget cells (Phase 6.3 — auto-evaluate ``=qty*price`` when budget blank)
         if ent:
             b = budgets.get(("*", code)) or {}
@@ -1244,9 +1247,10 @@ def _build_cost_code_view(
             grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
                              download_status.get(rec.record_id),
                              user_modified_cells, adjustment_logs)
-            grow.cells["cc_code"] = code
+            grow.cells["cc_code"] = cc_combined
             grow.cells["cc_desc"] = cc_desc
             grow.cells["cc_desc_zh"] = cc_desc_zh
+            grow.raw_cells["cc_code"] = code
             for dyn_key in (
                 "subject_dynamic_cost",
                 "subject_incurred_dynamic_cost",

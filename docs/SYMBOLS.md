@@ -2635,9 +2635,9 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | class | `GridColumn` | 87 |  |
 | method | `GridColumn.visible_in` | 102 |  |
 | method | `GridColumn.__post_init__ `(private)`` | 105 |  |
-| function | `visible_columns` | 574 |  |
-| function | `visible_groups` | 593 |  |
-| function | `column_span_for_group` | 599 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| function | `visible_columns` | 576 |  |
+| function | `visible_groups` | 595 |  |
+| function | `column_span_for_group` | 601 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
@@ -2699,21 +2699,21 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_snapshot_for_rollup `(private)`` | 1092 | Return one imported snapshot, summing children when needed. |
 | function | `_build_flow_cost_code_view `(private)`` | 1109 | FLOW-mode-only grouping by dynamic Cost Code order. |
 | function | `_build_cost_code_view `(private)`` | 1149 |  |
-| function | `_build_contract_view `(private)`` | 1277 |  |
-| function | `_budget_total_for_project `(private)`` | 1404 |  |
-| function | `_project_area_from_overrides `(private)`` | 1412 |  |
-| function | `_build_cost_summary_view `(private)`` | 1427 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1611 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_supplier_project_name `(private)`` | 1726 |  |
-| function | `_supplier_project_summary `(private)`` | 1733 |  |
-| function | `_supplier_profile `(private)`` | 1762 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1786 |  |
-| function | `_supplier_display_name `(private)`` | 1820 |  |
-| function | `_normalise_scope_code `(private)`` | 1835 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1840 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1860 |  |
-| function | `_build_fee_category_view `(private)`` | 1876 |  |
-| function | `_build_metrics_view `(private)`` | 2007 |  |
+| function | `_build_contract_view `(private)`` | 1281 |  |
+| function | `_budget_total_for_project `(private)`` | 1408 |  |
+| function | `_project_area_from_overrides `(private)`` | 1416 |  |
+| function | `_build_cost_summary_view `(private)`` | 1431 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1615 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_supplier_project_name `(private)`` | 1730 |  |
+| function | `_supplier_project_summary `(private)`` | 1737 |  |
+| function | `_supplier_profile `(private)`` | 1766 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1790 |  |
+| function | `_supplier_display_name `(private)`` | 1824 |  |
+| function | `_normalise_scope_code `(private)`` | 1839 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1844 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1864 |  |
+| function | `_build_fee_category_view `(private)`` | 1880 |  |
+| function | `_build_metrics_view `(private)`` | 2011 |  |
 
 ### `costflow/views/project_filter.py`
 
