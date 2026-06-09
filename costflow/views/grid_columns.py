@@ -226,7 +226,8 @@ COLUMNS: List[GridColumn] = [
     # 4 列从原 G_BUDGET 中迁出：这几列在语义上属于动态成本，不再随预算栏一起折叠/隐藏。
     GridColumn("subject_dynamic_cost", "动态成本", G_SUBJECT_DYNAMIC, editable=False,
                align="right", width=120, visible_modes={ViewMode.COST_CODE}, is_amount=True),
-    GridColumn("subject_incurred_dynamic_cost", "已发生成本", G_SUBJECT_DYNAMIC, editable=False,
+    # 已发生成本 (R16): 默认=每(合同,码)取大求和+无合同付款; 可手改(锁定优先, 重算不覆盖, 可清空恢复)。
+    GridColumn("subject_incurred_dynamic_cost", "已发生成本", G_SUBJECT_DYNAMIC, editable=True,
                align="right", width=140, visible_modes={ViewMode.COST_CODE}, is_amount=True),
     GridColumn("subject_unincurred_dynamic_cost", "待发生成本", G_SUBJECT_DYNAMIC, editable=True,
                align="right", width=140, visible_modes={ViewMode.COST_CODE}, is_amount=True),

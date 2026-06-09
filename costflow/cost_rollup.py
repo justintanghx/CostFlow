@@ -79,24 +79,32 @@ def contract_incurred_amount(
     bucket: Sequence[Tuple[object, object]],
     contracts_by_row: Dict[str, dict],
 ) -> float:
-    """已发生成本 = signed contract amount + uncontracted leaf split amount.
+    """已发生成本（动态成本大改造 II, R16）。
 
-    Contract amounts are counted once per contract. Leaf rows without a
-    contract contribute their split amount.
-    """
-    total = 0.0
-    seen_contracts: Set[str] = set()
+    口径在「每个合同 × Cost Code」粒度上**取大**:
+    每 ``(contract_id, code)`` 已发生 = ``max(该合同该码的台账拆分额, 归属该合同该码的
+    流程拆分额之和)``——合同金额(台账承诺额)< 实际归属流程额时以流程为准(实际已超付),
+    反之以合同金额为准。各 (合同,码) 取大后求和, 再加无合同付款(没归属任何合同的叶子拆分)。
+
+    ``bucket`` 为(单一或父码 rollup 的)取数叶子; ``contracts_by_row`` 把叶子映射到其归属
+    合同(其中 ``amount`` = 该合同在该叶子码的台账拆分额, ``cost_code`` = 叶子码)。"""
+    ledger_by_key: Dict[Tuple[str, str], float] = {}
+    flow_by_key: Dict[Tuple[str, str], float] = {}
+    uncontracted = 0.0
     for _rec, sr in leaf_items(bucket):
+        split = to_float(getattr(sr, "split_amount", 0.0))
         contract = contracts_by_row.get(getattr(sr, "row_id", ""))
-        if contract:
-            cid = str(contract.get("contract_id") or "")
-            if cid and cid in seen_contracts:
-                continue
-            if cid:
-                seen_contracts.add(cid)
-            total += to_float(contract.get("amount"))
+        cid = str(contract.get("contract_id") or "") if contract else ""
+        if contract and cid:
+            key = (cid, str(contract.get("cost_code") or ""))
+            # 台账拆分额对同一 (合同,码) 恒定; 流程额按叶子累加。
+            ledger_by_key[key] = to_float(contract.get("amount"))
+            flow_by_key[key] = flow_by_key.get(key, 0.0) + split
         else:
-            total += to_float(getattr(sr, "split_amount", 0.0))
+            uncontracted += split
+    total = uncontracted
+    for key, ledger in ledger_by_key.items():
+        total += max(ledger, flow_by_key.get(key, 0.0))
     return round(total, 2)
 
 

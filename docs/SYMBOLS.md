@@ -157,10 +157,10 @@ _Shared cost rollup helpers for all v2 grid views.._
 | function | `project_recognition_row` | 39 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
 | function | `flow_amount` | 59 | Sum source flow Amount once per record. |
 | function | `split_amount` | 73 | Sum leaf split amounts once. |
-| function | `contract_incurred_amount` | 78 | 已发生成本 = signed contract amount + uncontracted leaf split amount. |
-| function | `paid_amount` | 103 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 109 |  |
-| function | `dynamic_cost` | 115 |  |
+| function | `contract_incurred_amount` | 78 | 已发生成本（动态成本大改造 II, R16）。 |
+| function | `paid_amount` | 111 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 117 |  |
+| function | `dynamic_cost` | 123 |  |
 
 ### `costflow/db.py`
 
@@ -969,33 +969,33 @@ _Cell-editing, split-row, contract and undo behavior for the main window.._
 | method | `EditingMixin._v2_persist_lazy_split_changes `(private)`` | 214 |  |
 | method | `EditingMixin._v2_schedule_lazy_split_precompute `(private)`` | 232 | Background split for large visible sets — non-blocking UI. |
 | method | `EditingMixin._v2_on_cell_edited `(private)`` | 262 | Bridge from Grid.cellEdited to QUndoStack + CellStateDAO. |
-| method | `EditingMixin._v2_save_project_info_field `(private)`` | 342 |  |
-| method | `EditingMixin._v2_save_project_master_field `(private)`` | 418 | 编辑项目信息视角里的标准项目主数据列(编号 / 名称 / 是否为子行)。 |
-| method | `EditingMixin._v2_save_vendor_master_field `(private)`` | 517 | 编辑供应商视角里的标准供应商主数据列(Vendor ID / 收款单位)。 |
-| method | `EditingMixin._v2_save_cost_code_dict_field `(private)`` | 598 | 编辑科目释义字典(cloud_cost_code_dict)的单元格。 |
-| method | `EditingMixin._v2_save_contract_ledger_field `(private)`` | 669 | 编辑合同台账单元格（动态成本大改造 II, R1: 两层嵌套）。 |
-| method | `EditingMixin._v2_regenerate_contract_lines `(private)`` | 781 | 按 项目×合同范围识别码 重建一份合同的明细(R1)。 |
-| method | `EditingMixin._v2_save_attributed_contract `(private)`` | 835 | 人工指定某条流程的「归属合同」（动态成本大改造 M5）。 |
-| method | `EditingMixin._v2_set_include_in_dynamic `(private)`` | 867 | 用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。 |
-| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 905 |  |
-| method | `EditingMixin._v2_write_cell `(private)`` | 990 | Persist a single cell value and refresh the affected row. |
-| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 1271 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
-| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 1307 | Open a live editable window for split parent rows in current filters. |
-| method | `EditingMixin._v2_save_contract_name `(private)`` | 1447 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
-| method | `EditingMixin._v2_save_contract_planned `(private)`` | 1473 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
-| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 1503 |  |
-| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 1517 |  |
-| method | `EditingMixin._v2_save_contract_amount `(private)`` | 1532 |  |
-| method | `EditingMixin._v2_save_contract_split `(private)`` | 1547 |  |
-| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 1602 |  |
-| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 1664 |  |
-| method | `EditingMixin._v2_save_contract_flags `(private)`` | 1706 |  |
-| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 1719 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
-| method | `EditingMixin._record_by_id `(private)`` | 1733 |  |
-| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 1745 | After an in-memory edit, refresh the matching legacy dict in |
-| method | `EditingMixin._v2_insert_split_child `(private)`` | 1766 |  |
-| method | `EditingMixin._v2_delete_split_row `(private)`` | 1790 |  |
-| method | `EditingMixin._v2_open_batch_replace `(private)`` | 1822 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
+| method | `EditingMixin._v2_save_project_info_field `(private)`` | 343 |  |
+| method | `EditingMixin._v2_save_project_master_field `(private)`` | 419 | 编辑项目信息视角里的标准项目主数据列(编号 / 名称 / 是否为子行)。 |
+| method | `EditingMixin._v2_save_vendor_master_field `(private)`` | 518 | 编辑供应商视角里的标准供应商主数据列(Vendor ID / 收款单位)。 |
+| method | `EditingMixin._v2_save_cost_code_dict_field `(private)`` | 599 | 编辑科目释义字典(cloud_cost_code_dict)的单元格。 |
+| method | `EditingMixin._v2_save_contract_ledger_field `(private)`` | 670 | 编辑合同台账单元格（动态成本大改造 II, R1: 两层嵌套）。 |
+| method | `EditingMixin._v2_regenerate_contract_lines `(private)`` | 782 | 按 项目×合同范围识别码 重建一份合同的明细(R1)。 |
+| method | `EditingMixin._v2_save_attributed_contract `(private)`` | 836 | 人工指定某条流程的「归属合同」（动态成本大改造 M5）。 |
+| method | `EditingMixin._v2_set_include_in_dynamic `(private)`` | 868 | 用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。 |
+| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 906 |  |
+| method | `EditingMixin._v2_write_cell `(private)`` | 991 | Persist a single cell value and refresh the affected row. |
+| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 1272 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
+| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 1308 | Open a live editable window for split parent rows in current filters. |
+| method | `EditingMixin._v2_save_contract_name `(private)`` | 1448 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
+| method | `EditingMixin._v2_save_contract_planned `(private)`` | 1474 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
+| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 1504 |  |
+| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 1518 |  |
+| method | `EditingMixin._v2_save_contract_amount `(private)`` | 1533 |  |
+| method | `EditingMixin._v2_save_contract_split `(private)`` | 1548 |  |
+| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 1603 |  |
+| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 1665 |  |
+| method | `EditingMixin._v2_save_contract_flags `(private)`` | 1707 |  |
+| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 1720 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
+| method | `EditingMixin._record_by_id `(private)`` | 1734 |  |
+| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 1746 | After an in-memory edit, refresh the matching legacy dict in |
+| method | `EditingMixin._v2_insert_split_child `(private)`` | 1767 |  |
+| method | `EditingMixin._v2_delete_split_row `(private)`` | 1791 |  |
+| method | `EditingMixin._v2_open_batch_replace `(private)`` | 1823 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
 
 ### `costflow/app/controllers/filtering.py`
 
@@ -2687,9 +2687,9 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | class | `GridColumn` | 87 |  |
 | method | `GridColumn.visible_in` | 102 |  |
 | method | `GridColumn.__post_init__ `(private)`` | 105 |  |
-| function | `visible_columns` | 590 |  |
-| function | `visible_groups` | 609 |  |
-| function | `column_span_for_group` | 615 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| function | `visible_columns` | 591 |  |
+| function | `visible_groups` | 610 |  |
+| function | `column_span_for_group` | 616 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
@@ -2752,21 +2752,21 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_snapshot_for_rollup `(private)`` | 1179 | Return one imported snapshot, summing children when needed. |
 | function | `_build_flow_cost_code_view `(private)`` | 1196 | FLOW-mode-only grouping by dynamic Cost Code order. |
 | function | `_build_cost_code_view `(private)`` | 1236 |  |
-| function | `_build_contract_view `(private)`` | 1414 |  |
-| function | `_budget_total_for_project `(private)`` | 1541 |  |
-| function | `_project_area_from_overrides `(private)`` | 1549 |  |
-| function | `_build_cost_summary_view `(private)`` | 1564 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1748 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_supplier_project_name `(private)`` | 1863 |  |
-| function | `_supplier_project_summary `(private)`` | 1870 |  |
-| function | `_supplier_profile `(private)`` | 1899 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1923 |  |
-| function | `_supplier_display_name `(private)`` | 1957 |  |
-| function | `_normalise_scope_code `(private)`` | 1972 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1977 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1997 |  |
-| function | `_build_fee_category_view `(private)`` | 2013 |  |
-| function | `_build_metrics_view `(private)`` | 2144 |  |
+| function | `_build_contract_view `(private)`` | 1422 |  |
+| function | `_budget_total_for_project `(private)`` | 1549 |  |
+| function | `_project_area_from_overrides `(private)`` | 1557 |  |
+| function | `_build_cost_summary_view `(private)`` | 1572 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1756 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_supplier_project_name `(private)`` | 1871 |  |
+| function | `_supplier_project_summary `(private)`` | 1878 |  |
+| function | `_supplier_profile `(private)`` | 1907 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1931 |  |
+| function | `_supplier_display_name `(private)`` | 1965 |  |
+| function | `_normalise_scope_code `(private)`` | 1980 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1985 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2005 |  |
+| function | `_build_fee_category_view `(private)`` | 2021 |  |
+| function | `_build_metrics_view `(private)`` | 2152 |  |
 
 ### `costflow/views/project_filter.py`
 

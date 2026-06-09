@@ -305,6 +305,7 @@ class EditingMixin:
                 "metric_unit",
                 "metric_area_type",
                 "metric_area",
+                "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost",
                 "subject_unincurred_remark",
             }:

@@ -328,5 +328,42 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(float(footer.cells["subject_dynamic_cost"].replace(",", "")), 1500.0)
 
 
+class SubjectIncurredOverrideTest(unittest.TestCase):
+    """R16: 已发生成本可手改(锁定优先, 参与动态, 清空恢复计算值)。"""
+
+    def _rows(self, overrides=None):
+        from costflow.views.presenter import set_contract_match_context
+
+        set_contract_match_context({}, set())
+        eng = SplitEngine(_proj_index(), _cc_index())
+        r1 = _rec(90, sw_cost_code="04-42-0010", amount="100")
+        eng.auto_split(r1)
+        return build_rows(
+            [r1],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+            analysis_overrides=overrides,
+        )
+
+    def _header(self, rows):
+        return next(r for r in rows if r.row_id == "cc-04-42-0010")
+
+    def test_default_incurred_is_computed(self):
+        h = self._header(self._rows())
+        self.assertEqual(float(h.cells["subject_incurred_dynamic_cost"].replace(",", "")), 100.0)
+
+    def test_override_replaces_incurred_and_feeds_dynamic(self):
+        h = self._header(self._rows({"cc-04-42-0010": {"subject_incurred_dynamic_cost": "777"}}))
+        self.assertEqual(h.cells["subject_incurred_dynamic_cost"], "777")
+        # 无预算 → 待发生=0 → 动态=已发生(手改值)=777
+        self.assertEqual(float(h.cells["subject_dynamic_cost"].replace(",", "")), 777.0)
+
+    def test_empty_override_restores_computed(self):
+        h = self._header(self._rows({"cc-04-42-0010": {"subject_incurred_dynamic_cost": ""}}))
+        self.assertEqual(float(h.cells["subject_incurred_dynamic_cost"].replace(",", "")), 100.0)
+
+
 if __name__ == "__main__":
     unittest.main()

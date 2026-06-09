@@ -1324,10 +1324,18 @@ def _build_cost_code_view(
         header.cells["split_amount"] = _fmt_amount(total_amt)
         snapshot = _snapshot_for_rollup(rollup_keys, external_costs or {})
         incurred = cost_rollup.contract_incurred_amount(total_bucket, contracts_by_row)
+        # 已发生成本可手改(R16, 锁定优先, 重算不覆盖, 同待发生机制); 覆盖值参与待发生默认与动态。
+        incurred_override = (
+            (analysis_overrides or {}).get(header.row_id, {}).get("subject_incurred_dynamic_cost")
+        )
+        if incurred_override not in (None, ""):  # 空=清空恢复默认计算值
+            incurred = _to_float(incurred_override)
+            header.cells["subject_incurred_dynamic_cost"] = incurred_override
+        else:
+            header.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
         unincurred = max(0.0, budget_amount - incurred) if has_budget else 0.0
-        header.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
         override = (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         if override is not None:
             header.cells["subject_unincurred_dynamic_cost"] = override
