@@ -73,7 +73,7 @@ class AnalysisMixin:
             ("project_info", "项目信息", "view.project_info"),
             ("project_budget", "项目预算", "view.project_budget"),
             ("flow", "流程视角", "view.flow"),
-            ("contract", "合约视角", "view.contract"),
+            ("contract_ledger", "合同台账", "view.contract_ledger"),
             ("cost_code", "科目视角", "view.cost_code"),
             ("supplier", "供应商视角", "view.supplier"),
             ("metrics", "指标分析", "view.metrics"),
@@ -1156,8 +1156,8 @@ class AnalysisMixin:
         if action_id == "view.cost_code" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.COST_CODE)
             return
-        if action_id == "view.contract" and ViewMode is not None:
-            self._v2_on_view_mode_changed(ViewMode.CONTRACT)
+        if action_id == "view.contract_ledger" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
             return
         if action_id == "view.flow" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FLOW)

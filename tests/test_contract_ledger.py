@@ -76,6 +76,43 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(len(p1), 1)
         self.assertEqual(p1[0]["contract_name"], "P1合同")
 
+    def test_build_rows_header_merged_with_line_subrows(self):
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="基础合同",
+            vendor_name="ABC",
+            contract_amount=300000,
+            signed_date="2026-01-15",
+            project_id="S0014",
+        )
+        self.dao.upsert_line("local", cid, scope_cost_code="04-42-0010", split_amount=200000)
+        self.dao.upsert_line("local", cid, scope_cost_code="26-05-0010", split_amount=100000)
+        rows = build_contract_ledger_rows(self.db)
+        self.assertEqual(len(rows), 2)  # 两条明细 → 两行
+        first, second = rows
+        # 头列只在首行填值, 且都在 shared_columns(跨块竖向合并)
+        self.assertEqual(first.cells.get("led_seq"), "1")
+        self.assertEqual(first.cells.get("led_contract_name"), "基础合同")
+        self.assertEqual(float(first.cells["led_contract_amount"].replace(",", "")), 300000.0)
+        self.assertIn("led_contract_name", first.shared_columns)
+        self.assertEqual(first.merge_group, second.merge_group)
+        self.assertEqual(second.cells.get("led_contract_name", ""), "")  # 非首行头列空(靠合并显示)
+        # 明细列每行各自
+        self.assertEqual(first.cells.get("led_scope_code"), "04-42-0010")
+        self.assertEqual(second.cells.get("led_scope_code"), "26-05-0010")
+        self.assertEqual(float(second.cells["led_scope_split_amount"].replace(",", "")), 100000.0)
+
+    def test_build_rows_contract_with_no_lines_renders_one_row(self):
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        self.dao.upsert_contract("local", contract_name="空合同")
+        rows = build_contract_ledger_rows(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].cells.get("led_contract_name"), "空合同")
+        self.assertEqual(rows[0].cells.get("led_scope_code", ""), "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,7 @@ class ViewMode(str, Enum):
     FEE_CATEGORY = "fee_category"  # 人工/材料/分包商/其他费用视角
     COST_CODE_DICT = "cost_code_dict"  # 科目释义可编辑字典视角
     PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
+    CONTRACT_LEDGER = "contract_ledger"  # 合同台账 (动态成本大改造 M3, 替换旧 CONTRACT)
 
 
 # Group ids
@@ -65,6 +66,7 @@ G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"   # 科目释义字典栏
+G_LEDGER = "ledger_band"                   # 合同台账栏 (动态成本大改造 M3)
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -187,6 +189,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_COST_CODE_DICT, "科目释义",
               visible_modes={ViewMode.COST_CODE_DICT},
               bg="#E8ECEF", fg="#263238"),
+    GridGroup(G_LEDGER, "合同台账",
+              visible_modes={ViewMode.CONTRACT_LEDGER},
+              bg="#DCE7F7", fg="#1A3A6C"),
 ]
 
 
@@ -481,6 +486,25 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.COST_CODE_DICT}),
     GridColumn("ccd_scope_zh", "范围", G_COST_CODE_DICT, editable=True, width=320,
                visible_modes={ViewMode.COST_CODE_DICT}),
+
+    # ----- 合同台账视角 (动态成本大改造 M3) -----
+    # M3b 先只读展示(每合同头列跨明细行合并); 编辑(可新建/改/删 + 供应商/项目/科目下拉) M3c 接。
+    GridColumn("led_seq", "序号", G_LEDGER, editable=False, width=60, align="center",
+               visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_contract_name", "合同名称", G_LEDGER, editable=False, width=200,
+               visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_vendor_name", "供应商名称", G_LEDGER, editable=False, width=180,
+               dropdown="vendors", visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_contract_amount", "合同金额", G_LEDGER, editable=False, align="right",
+               width=130, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_signed_date", "合同签订日期", G_LEDGER, editable=False, width=130,
+               visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_project", "项目", G_LEDGER, editable=False, width=180,
+               dropdown="projects", visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_scope_code", "合同对应Cost Code", G_LEDGER, editable=False, width=220,
+               dropdown="cost_codes", visible_modes={ViewMode.CONTRACT_LEDGER}),
+    GridColumn("led_scope_split_amount", "对应Cost Code拆分合同金额", G_LEDGER, editable=False,
+               align="right", width=200, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
 
     # ----- 跨项目成本汇总视角 -----
     GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,

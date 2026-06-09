@@ -209,6 +209,60 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     return rows
 
 
+def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
+    """合同台账视角行（动态成本大改造 M3）。
+
+    每份合同一块：合同头列(序号/合同名称/供应商/金额/签订日期/项目)跨该合同的全部明细行
+    竖向合并(merge_group + shared_columns)；每条明细行显示 对应Cost Code + 拆分合同金额。
+    无明细的合同也渲染一行(头列齐全, 科目/拆分列空)。M3b 只读展示, 编辑在 M3c 接。"""
+    from costflow.db import ContractLedgerDAO
+
+    rows: List[GridRow] = []
+    if db is None:
+        return rows
+    header_keys = {
+        "led_seq",
+        "led_contract_name",
+        "led_vendor_name",
+        "led_contract_amount",
+        "led_signed_date",
+        "led_project",
+    }
+    for seq, (contract, lines) in enumerate(ContractLedgerDAO(db).list_with_lines(org_id), start=1):
+        cid = str(contract["id"])
+        merge = f"ledger-ct-{cid}"
+        line_list = list(lines) or [None]  # 无明细也渲染一行
+        for i, line in enumerate(line_list):
+            line_id = str(line["id"]) if line is not None else ""
+            row = GridRow(
+                row_id=f"ledger-{cid}::{line_id}",
+                record_id=-1,
+                level=0,
+                is_group=False,
+                background="#FFFFFF",
+                merge_group=merge,
+            )
+            if i == 0:
+                amount = contract["contract_amount"]
+                row.cells["led_seq"] = str(seq)
+                row.cells["led_contract_name"] = str(contract["contract_name"] or "")
+                row.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
+                row.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
+                row.cells["led_signed_date"] = str(contract["signed_date"] or "")
+                row.cells["led_project"] = str(contract["project_id"] or "")
+                row.cell_bold.add("led_contract_name")
+            if line is not None:
+                split = line["split_amount"]
+                row.cells["led_scope_code"] = str(line["scope_cost_code"] or "")
+                row.cells["led_scope_split_amount"] = _fmt_amount(split) if split is not None else ""
+            row.shared_columns.update(header_keys)
+            row.raw_cells.update(
+                {"contract_id": cid, "line_id": line_id, "view_key": "contract_ledger"}
+            )
+            rows.append(row)
+    return rows
+
+
 def build_cost_summary_rows(
     db,
     *,
