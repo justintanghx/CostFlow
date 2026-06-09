@@ -78,7 +78,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # (安全阀保留用户行; 旧三层/扁平用户行作有效叶子兼容, 不做破坏性迁移)。
 # v13(owner 2026-06-08): 拆分行项目名一律取自 sw_project_addr 干净 token(去后缀 "9 hrs"),
 # project_name_from_detail 修正。**必须 +1** 否则旧库 hydrate 缓存仍是旧脏名/旧识别, 视图看不到修复。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v14"
+# v15(owner 2026-06-10): 识别Cost Code 改用单元格内嵌描述做模糊匹配(流程原码格式如
+# "006-1110" 与字典 "06-11-0010" 不一致, 但描述 "Framing Labor" 一致)。**必须 +1** 否则旧库
+# hydrate 的旧识别结果仍是 unmatched, 流程视角看不到识别修复(owner 须重开 app 全量重拆)。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v15"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户

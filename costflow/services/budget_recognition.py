@@ -97,10 +97,15 @@ def recognize_split_cost_code(
             entry = index.get(raw)  # also peels "<code> <desc>" combined form
         if entry is not None:
             return (entry.code, entry.desc_zh, "confirmed")
-    text = _normalise_text(detail_text)
+    # ② 描述匹配。流程Cost Code 单元格常是 "<原码> <英文描述>"(如 "006-1110 Framing Labor"),
+    #    其原码格式可能与科目释义字典不一致(字典里是 06-11-0010), 致 ① 码匹配失败; 但英文
+    #    描述往往与字典完全一致。故把**单元格文本(含描述)**与流程详情一起做模糊匹配 ——
+    #    字典描述作为子串命中即得 0.9; 同分时偏好更长(更具体)的描述, 避免 "Framing" 抢过
+    #    "Framing Labor"。这修复 owner 报障"流程视角很多明显能识别的 Cost Code 没识别出来"。
+    text = _normalise_text(f"{cost_code_cell or ''} {detail_text or ''}")
     if text:
         best = None
-        best_score = 0.0
+        best_key = (0.0, 0)
         for entry in index.ordered:
             if not entry.code:
                 continue
@@ -111,9 +116,10 @@ def recognize_split_cost_code(
                 score = SequenceMatcher(None, text, cand).ratio()
                 if cand in text or text in cand:
                     score = max(score, 0.9)
-                if score > best_score:
-                    best_score = score
+                key = (score, len(cand))
+                if key > best_key:
+                    best_key = key
                     best = entry
-        if best is not None and best_score >= FUZZY_THRESHOLD:
+        if best is not None and best_key[0] >= FUZZY_THRESHOLD:
             return (best.code, best.desc_zh, "suggested")
     return ("", "", "unmatched")
