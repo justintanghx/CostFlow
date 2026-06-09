@@ -248,27 +248,31 @@ COLUMNS: List[GridColumn] = [
     GridColumn("incurred_dynamic_cost", "已发生成本", G_PLAN,
                editable=False, align="right", width=140, is_amount=True, visible_modes=set()),
 
-    # ----- 合同栏 -----
+    # ----- 合同栏 (旧 CONTRACT 合约视角, 已被「合同台账」CONTRACT_LEDGER 替代) -----
+    # 动态成本大改造 D1/owner 清理: 旧合约视角整套退役。这些列原 visible_modes 含 COST_CODE,
+    # 会在科目视角的列菜单里残留并与新「合同名称」(subject_contract_names) 重复 ——
+    # 全部 visible_modes=set() 彻底摘除(列定义保留仅兼容旧引用, 任何视角不再渲染), 与上面
+    # 「合约规划」G_PLAN 的退役一致。新合同数据走「合同台账」led_* 列。
     GridColumn("contract_name",     "合同名称",         G_CONTRACT, editable=True, width=160,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               visible_modes=set()),
     GridColumn("contract_total",    "合同金额合计",     G_CONTRACT, editable=False, align="right",
                width=130, is_amount=True,
                visible_modes=set()),
     GridColumn("contract_amount",   "主合同/变更合同金额", G_CONTRACT, editable=True, align="right",
                width=170, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               visible_modes=set()),
     GridColumn("contract_split_subject", "合同拆分科目", G_CONTRACT, editable=True, width=180,
                dropdown="cost_codes",
-               visible_modes={ViewMode.CONTRACT}),
+               visible_modes=set()),
     GridColumn("contract_split_amount", "合同金额拆分", G_CONTRACT, editable=True, align="right",
                width=130, is_amount=True,
-               visible_modes={ViewMode.CONTRACT}),
+               visible_modes=set()),
     GridColumn("contract_kind",     "主合同/变更合同",     G_CONTRACT, editable=True, width=130,
                dropdown="contract_kind",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               visible_modes=set()),
     GridColumn("contract_standalone", "变更单独执行",    G_CONTRACT, editable=True, width=110,
                dropdown="yes_no",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               visible_modes=set()),
 
     # ----- 供应商视角首列 -----
     GridColumn("vendor_id", "Vendor ID", G_PAYMENT, editable=False, width=110,

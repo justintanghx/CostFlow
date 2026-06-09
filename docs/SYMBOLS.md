@@ -2651,9 +2651,9 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | class | `GridColumn` | 87 |  |
 | method | `GridColumn.visible_in` | 102 |  |
 | method | `GridColumn.__post_init__ `(private)`` | 105 |  |
-| function | `visible_columns` | 576 |  |
-| function | `visible_groups` | 595 |  |
-| function | `column_span_for_group` | 601 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| function | `visible_columns` | 580 |  |
+| function | `visible_groups` | 599 |  |
+| function | `column_span_for_group` | 605 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
