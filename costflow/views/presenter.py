@@ -983,6 +983,14 @@ def _incurred_dynamic_for_code(
 # Cost-code view
 # ---------------------------------------------------------------------------
 
+def _grouping_code(sr) -> str:
+    """动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。
+
+    未识别(空)时兜底原始 ``cost_code``——保证 D3 未识别行不从科目视角消失，且 L1 汇总行
+    (不带识别)沿用其合成原码、行为不变。"""
+    return (getattr(sr, "recognized_cost_code", "") or "") or (getattr(sr, "cost_code", "") or "")
+
+
 def _group_flat_by_cost_code(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -990,7 +998,7 @@ def _group_flat_by_cost_code(
     """Group split rows by dynamic Cost Code and return display order."""
     grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in flat:
-        code_tokens = split_multi_token(sr.cost_code) or [_NO_COST_CODE_LABEL]
+        code_tokens = split_multi_token(_grouping_code(sr)) or [_NO_COST_CODE_LABEL]
         for t in code_tokens:
             ent = cost_codes.get(t)
             key = ent.code if ent else t
@@ -1777,7 +1785,7 @@ def _uncontracted_split_amounts_by_code(
     for _rec, sr in _leaf_items(flat):
         if contracts_by_row.get(sr.row_id):
             continue
-        for token in split_multi_token(sr.cost_code):
+        for token in split_multi_token(_grouping_code(sr)):
             code = _normalise_scope_code(token, cost_codes)
             if code:
                 totals[code] += _to_float(sr.split_amount)

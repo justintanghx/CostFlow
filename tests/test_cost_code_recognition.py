@@ -158,5 +158,51 @@ class ApplyRecognizedCostCodeEditTest(unittest.TestCase):
         self.assertEqual(leaf.cost_code, "04-42-0010")  # raw 保留
 
 
+class CostCodeGroupingFlipTest(unittest.TestCase):
+    """M2: 科目视角按「识别Cost Code」(裸码)分桶。
+
+    金标快照: 码优先识别(recognized==归一化 cost_code)时各码金额不变(回归红线);
+    用户单选重贴(recognized≠raw, raw 不变)后该行改归识别码桶。
+    """
+
+    def _headers(self, recs, eng):
+        rows = build_rows(
+            recs,
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+        )
+        return {r.cells.get("cc_code"): r for r in rows if r.is_group}
+
+    def test_golden_buckets_sum_by_recognized_code(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        recs = [
+            _rec(30, sw_cost_code="04-42-0010", amount="100"),
+            _rec(31, sw_cost_code="04-42-0010", amount="50"),
+            _rec(32, sw_cost_code="26-05-0010", amount="200"),
+        ]
+        for r in recs:
+            eng.auto_split(r)
+        headers = self._headers(recs, eng)
+        self.assertEqual(headers["04-42-0010"].cells.get("split_amount"), "150.00")
+        self.assertEqual(headers["26-05-0010"].cells.get("split_amount"), "200.00")
+
+    def test_user_relabel_regroups_by_recognized(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        recs = [
+            _rec(40, sw_cost_code="04-42-0010", amount="100"),
+            _rec(41, sw_cost_code="04-42-0010", amount="50"),
+        ]
+        for r in recs:
+            eng.auto_split(r)
+        # 用户把 41 的识别码单选改成 26-05-0010(raw cost_code 仍是 04-42-0010)
+        eng.set_recognized_cost_code("41-L1", "26-05-0010 Electrical Wiring")
+        headers = self._headers(recs, eng)
+        # 翻转后: 40→04-42-0010(100), 41→按识别码 26-05-0010(50)
+        self.assertEqual(headers["04-42-0010"].cells.get("split_amount"), "100.00")
+        self.assertEqual(headers["26-05-0010"].cells.get("split_amount"), "50.00")
+
+
 if __name__ == "__main__":
     unittest.main()
