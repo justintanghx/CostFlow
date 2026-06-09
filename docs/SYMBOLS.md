@@ -1037,35 +1037,35 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | class | `GridMixin` | 32 | v2 grid refresh, view modes, matrix expansion, freeze and column state. |
 | method | `GridMixin._v2_refresh_all_views `(private)`` | 35 | 刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。 |
 | method | `GridMixin._v2_refresh_grid `(private)`` | 61 | Rebuild GridRow payloads via presenter and push to the new Grid. |
-| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 497 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
-| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 546 |  |
-| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 561 |  |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 565 | 主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 584 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 601 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 607 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 611 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 620 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 634 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 673 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 708 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 716 |  |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 728 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 736 |  |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 744 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 754 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 762 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 768 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 779 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 788 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 797 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 819 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 858 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 912 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 953 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1005 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1011 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1046 |  |
+| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 513 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
+| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 562 |  |
+| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 577 |  |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 581 | 主数据编辑按钮(新增行/删除选中行/从Excel导入)只在项目信息/供应商视角显示。 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 600 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 617 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 623 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 627 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 636 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 650 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 689 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 724 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 732 |  |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 744 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 752 |  |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 760 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 770 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 778 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 784 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 795 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 804 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 813 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 835 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 874 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 928 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 969 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1021 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1027 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1062 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 
@@ -2678,42 +2678,42 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_recognized_leaf_display `(private)`` | 416 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
 | function | `_set_l1_recognized_map `(private)`` | 429 |  |
 | function | `build_rows` | 458 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 547 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 648 |  |
-| function | `_compose_detail `(private)`` | 884 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 903 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 921 |  |
-| function | `_to_float `(private)`` | 931 |  |
-| function | `_split_amount_tokens `(private)`` | 938 |  |
-| function | `_display_split_amount `(private)`` | 946 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 960 | Return direct + descendant cost-code keys for a group header. |
-| function | `_sum_leaf_split_amount `(private)`` | 979 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 984 |  |
-| function | `_leaf_items `(private)`` | 988 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 993 |  |
-| function | `_subject_matches_codes `(private)`` | 1008 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 1014 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 1031 | 科目视角已发生成本. |
-| function | `_grouping_code `(private)`` | 1063 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
-| function | `_group_flat_by_cost_code `(private)`` | 1071 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 1092 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 1109 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 1149 |  |
-| function | `_build_contract_view `(private)`` | 1281 |  |
-| function | `_budget_total_for_project `(private)`` | 1408 |  |
-| function | `_project_area_from_overrides `(private)`` | 1416 |  |
-| function | `_build_cost_summary_view `(private)`` | 1431 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1615 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_supplier_project_name `(private)`` | 1730 |  |
-| function | `_supplier_project_summary `(private)`` | 1737 |  |
-| function | `_supplier_profile `(private)`` | 1766 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1790 |  |
-| function | `_supplier_display_name `(private)`` | 1824 |  |
-| function | `_normalise_scope_code `(private)`` | 1839 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1844 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1864 |  |
-| function | `_build_fee_category_view `(private)`` | 1880 |  |
-| function | `_build_metrics_view `(private)`` | 2011 |  |
+| function | `build_footer_row` | 548 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 649 |  |
+| function | `_compose_detail `(private)`` | 885 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 904 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 922 |  |
+| function | `_to_float `(private)`` | 932 |  |
+| function | `_split_amount_tokens `(private)`` | 939 |  |
+| function | `_display_split_amount `(private)`` | 947 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 961 | Return direct + descendant cost-code keys for a group header. |
+| function | `_sum_leaf_split_amount `(private)`` | 980 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 985 |  |
+| function | `_leaf_items `(private)`` | 989 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 994 |  |
+| function | `_subject_matches_codes `(private)`` | 1009 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 1015 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 1032 | 科目视角已发生成本. |
+| function | `_grouping_code `(private)`` | 1064 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
+| function | `_group_flat_by_cost_code `(private)`` | 1072 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 1093 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 1110 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 1150 |  |
+| function | `_build_contract_view `(private)`` | 1298 |  |
+| function | `_budget_total_for_project `(private)`` | 1425 |  |
+| function | `_project_area_from_overrides `(private)`` | 1433 |  |
+| function | `_build_cost_summary_view `(private)`` | 1448 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1632 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_supplier_project_name `(private)`` | 1747 |  |
+| function | `_supplier_project_summary `(private)`` | 1754 |  |
+| function | `_supplier_profile `(private)`` | 1783 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1807 |  |
+| function | `_supplier_display_name `(private)`` | 1841 |  |
+| function | `_normalise_scope_code `(private)`` | 1856 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1861 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1881 |  |
+| function | `_build_fee_category_view `(private)`` | 1897 |  |
+| function | `_build_metrics_view `(private)`` | 2028 |  |
 
 ### `costflow/views/project_filter.py`
 

@@ -256,6 +256,21 @@ class GridMixin:
                 )
                 if not rows and self._costflow_split_engine is not None and self._costflow_cost_codes is not None:
                     self._v2_ensure_splits_for_records(records)
+                    # 动态成本大改造 M6c-2: 科目视角接项目预算工作簿。从筛选 records 的取数叶子
+                    # recognized_project_id 推出当前涉及的项目, 按码取工作簿预算(多项目 D7 合并)。
+                    project_budgets_by_code = {}
+                    if getattr(self._v2_view_mode, "value", "") == "cost_code":
+                        pids = set()
+                        for rec in records:
+                            for sr in (
+                                self._costflow_split_engine.rows_by_record.get(rec.record_id, [])
+                                or []
+                            ):
+                                pid = str(getattr(sr, "recognized_project_id", "") or "")
+                                if pid:
+                                    pids.add(pid)
+                        if pids:
+                            project_budgets_by_code = self._v2_load_project_budgets_by_code(pids)
                     rows = build_rows(
                         records,
                         self._costflow_split_engine,
@@ -270,6 +285,7 @@ class GridMixin:
                         project_resolver=self._v2_project_resolver(),
                         vendor_resolver=self._v2_vendor_resolver(),
                         cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
+                        project_budgets_by_code=project_budgets_by_code,
                     )
                 self._v2_apply_cost_summary_ui_permissions(rows)
                 self._v2_base_grid_rows = list(rows)

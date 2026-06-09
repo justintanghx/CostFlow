@@ -204,5 +204,60 @@ class CostCodeGroupingFlipTest(unittest.TestCase):
         self.assertEqual(headers["26-05-0010"].cells.get("split_amount"), "50.00")
 
 
+class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
+    """M6c-2: 科目视角小计行预算优先取项目预算工作簿(多行求和, D8)。"""
+
+    def test_header_budget_sums_workbook_rows(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rec = _rec(60, sw_cost_code="04-42-0010", amount="100")
+        eng.auto_split(rec)
+        pbc = {
+            "04-42-0010": [
+                {
+                    "item": "A",
+                    "quantity": "10",
+                    "unit": "m3",
+                    "unit_price": "100",
+                    "budget": "1000",
+                },
+                {"item": "B", "quantity": "5", "unit": "m3", "unit_price": "100", "budget": "500"},
+            ]
+        }
+        rows = build_rows(
+            [rec],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+            project_budgets_by_code=pbc,
+        )
+        headers = {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
+        h = headers["04-42-0010"]
+        self.assertEqual(float(h.cells["bg_amount"].replace(",", "")), 1500.0)  # 多行求和
+        self.assertEqual(h.cells.get("bg_item"), "2 项预算")
+        self.assertEqual(h.cells.get("bg_qty"), "15.0")
+        # 待发生 = 预算1500 − 已发生(无合同→split 100) = 1400
+        self.assertEqual(float(h.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0)
+
+    def test_single_workbook_row_passes_through(self):
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rec = _rec(61, sw_cost_code="04-42-0010", amount="100")
+        eng.auto_split(rec)
+        pbc = {"04-42-0010": [{"item": "唯一项", "budget": "888", "remark": "备注X"}]}
+        rows = build_rows(
+            [rec],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+            project_budgets_by_code=pbc,
+        )
+        headers = {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
+        h = headers["04-42-0010"]
+        self.assertEqual(h.cells.get("bg_item"), "唯一项")  # 单行透传
+        self.assertEqual(h.cells.get("bg_remark"), "备注X")
+        self.assertEqual(float(h.cells["bg_amount"].replace(",", "")), 888.0)
+
+
 if __name__ == "__main__":
     unittest.main()

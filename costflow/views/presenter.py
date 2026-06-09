@@ -474,6 +474,7 @@ def build_rows(
     project_resolver=None,
     vendor_resolver=None,
     cost_summary_token_overrides: Optional[Dict[str, str]] = None,
+    project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
@@ -514,7 +515,7 @@ def build_rows(
     elif view_mode == ViewMode.COST_CODE:
         rows = _build_cost_code_view(flat, cost_codes, budgets, contracts_by_row, download_status,
                                      user_modified_cells, adjustment_logs, analysis_overrides,
-                                     external_costs)
+                                     external_costs, project_budgets_by_code)
     elif view_mode == ViewMode.FLOW:
         if flow_group_by_cost_code:
             rows = _build_flow_cost_code_view(flat, cost_codes, contracts_by_row, download_status,
@@ -1156,6 +1157,7 @@ def _build_cost_code_view(
     adjustment_logs: Optional[Dict[str, str]] = None,
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     external_costs: Optional[Dict[str, dict]] = None,
+    project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
     # Group rows by their leaf cost code (taking the first token if multi-coded).
     grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
@@ -1187,8 +1189,23 @@ def _build_cost_code_view(
         header.cells["cc_desc"] = cc_desc
         header.cells["cc_desc_zh"] = cc_desc_zh
         header.raw_cells["cc_code"] = code
-        # Budget cells (Phase 6.3 — auto-evaluate ``=qty*price`` when budget blank)
-        if ent:
+        # Budget cells. 动态成本大改造 M6c-2/需求4: 预算优先取项目预算工作簿(按码多行→D8 求和),
+        # 小计行金额/工程量求和、单行时透传明细; 无工作簿预算时回退旧 ``budgets`` 表(qty*price 兜底)。
+        wb_rows = (project_budgets_by_code or {}).get(code) or []
+        if wb_rows:
+            qty_sum = round(sum(_to_float(r.get("quantity")) for r in wb_rows), 4)
+            amt_sum = round(sum(_to_float(r.get("budget")) for r in wb_rows), 2)
+            single = wb_rows[0] if len(wb_rows) == 1 else None
+            header.cells["bg_item"] = (
+                str(single.get("item") or "") if single else f"{len(wb_rows)} 项预算"
+            )
+            header.cells["bg_desc"] = str(single.get("description") or "") if single else ""
+            header.cells["bg_qty"] = str(qty_sum) if qty_sum else ""
+            header.cells["bg_unit"] = str(single.get("unit") or "") if single else ""
+            header.cells["bg_price"] = _fmt_amount(single.get("unit_price")) if single else ""
+            header.cells["bg_amount"] = _fmt_amount(amt_sum) if amt_sum else ""
+            header.cells["bg_remark"] = str(single.get("remark") or "") if single else ""
+        elif ent:
             b = budgets.get(("*", code)) or {}
             qty = b.get("quantity")
             unit_price = b.get("unit_price")
