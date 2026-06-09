@@ -1256,11 +1256,46 @@ def _build_cost_code_view(
         # 合同名称 (动态成本大改造 M5/需求5): 该 Cost Code 涉及的合同名按序排列。
         header.cells["subject_contract_names"] = " | ".join(_CONTRACT_NAMES_BY_CODE.get(code, []))
         header.cell_bold.add("split_amount")
-        out.append(header)
-        # Children — inherit the cost-code subject columns so they don't read
-        # as blank under the group header.
+        # 动态成本大改造 M6c-3/D9: 科目嵌套合并块——小计行(header) + 预算明细行 + 按合同分组的流程行
+        # 同属 merge_group=cc-{code}; Cost Code/中文/动态汇总列经 shared_columns 跨整块合并为一格
+        # (小计行的值跨整块显示); 合同名列在流程行按合同(span_overrides)各自合并; 预算明细列(bg_*)
+        # 与流程明细列逐行不合并(D8)。
         merge_group = f"cc-{code}"
-        for rec, sr in bucket:
+        block_shared = {
+            "cc_code", "cc_desc", "cc_desc_zh",
+            "subject_dynamic_cost", "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
+        }
+        header.merge_group = merge_group
+        header.shared_columns.update(block_shared)
+        out.append(header)
+        # 预算明细行(逐行 bg_*); Cost Code/动态列由小计行的 span 覆盖, 本行留空。
+        for bi, br in enumerate(wb_rows):
+            brow = GridRow(
+                row_id=f"cc-{code}-bg-{bi}",
+                record_id=-1,
+                level=0,
+                background="#FBFAF5",
+                merge_group=merge_group,
+            )
+            _bq, _bp, _ba = br.get("quantity"), br.get("unit_price"), br.get("budget")
+            brow.cells["bg_item"] = str(br.get("item") or "")
+            brow.cells["bg_desc"] = str(br.get("description") or "")
+            brow.cells["bg_qty"] = str(_bq) if str(_bq or "").strip() else ""
+            brow.cells["bg_unit"] = str(br.get("unit") or "")
+            brow.cells["bg_price"] = _fmt_amount(_to_float(_bp)) if str(_bp or "").strip() else ""
+            brow.cells["bg_amount"] = _fmt_amount(_to_float(_ba)) if str(_ba or "").strip() else ""
+            brow.cells["bg_remark"] = str(br.get("remark") or "")
+            brow.shared_columns.update(block_shared)
+            out.append(brow)
+        # 流程明细行: 按合同分组(同合同连续)→ 合同名列按合同合并(span_overrides), 无合同行排最后。
+        for rec, sr in sorted(
+            bucket,
+            key=lambda item: (
+                not contracts_by_row.get(item[1].row_id),
+                str((contracts_by_row.get(item[1].row_id) or {}).get("contract_id") or ""),
+            ),
+        ):
             grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
                              download_status.get(rec.record_id),
                              user_modified_cells, adjustment_logs)
@@ -1273,20 +1308,15 @@ def _build_cost_code_view(
                 "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost",
                 "subject_unincurred_remark",
-                "subject_contract_names",
             ):
                 grow.cells[dyn_key] = header.cells.get(dyn_key, "")
-            grow.shared_columns.update({
-                "cc_code", "cc_desc", "cc_desc_zh",
-                "subject_dynamic_cost", "subject_incurred_dynamic_cost",
-                "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
-                "subject_contract_names",
-            })
-            # Keep any existing per-record merge group (e.g. rec-<id>) but also
-            # attach to the cost-code group so the subject columns vertical-
-            # merge across all child rows in the bucket.
-            if not grow.merge_group:
-                grow.merge_group = merge_group
+            grow.shared_columns.update(block_shared)
+            # 合同名列按合同各自合并(D9): 同合同流程行合并成一格, 无合同行各自一行。
+            _c = contracts_by_row.get(sr.row_id)
+            _cid = str(_c.get("contract_id") or "") if _c else ""
+            grow.cells["subject_contract_names"] = str(_c.get("name") or "") if _c else ""
+            grow.span_overrides["subject_contract_names"] = f"ct-{_cid or 'none'}"
+            grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             out.append(grow)
     return out
 

@@ -2699,21 +2699,21 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_snapshot_for_rollup `(private)`` | 1093 | Return one imported snapshot, summing children when needed. |
 | function | `_build_flow_cost_code_view `(private)`` | 1110 | FLOW-mode-only grouping by dynamic Cost Code order. |
 | function | `_build_cost_code_view `(private)`` | 1150 |  |
-| function | `_build_contract_view `(private)`` | 1298 |  |
-| function | `_budget_total_for_project `(private)`` | 1425 |  |
-| function | `_project_area_from_overrides `(private)`` | 1433 |  |
-| function | `_build_cost_summary_view `(private)`` | 1448 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1632 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_supplier_project_name `(private)`` | 1747 |  |
-| function | `_supplier_project_summary `(private)`` | 1754 |  |
-| function | `_supplier_profile `(private)`` | 1783 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1807 |  |
-| function | `_supplier_display_name `(private)`` | 1841 |  |
-| function | `_normalise_scope_code `(private)`` | 1856 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1861 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1881 |  |
-| function | `_build_fee_category_view `(private)`` | 1897 |  |
-| function | `_build_metrics_view `(private)`` | 2028 |  |
+| function | `_build_contract_view `(private)`` | 1328 |  |
+| function | `_budget_total_for_project `(private)`` | 1455 |  |
+| function | `_project_area_from_overrides `(private)`` | 1463 |  |
+| function | `_build_cost_summary_view `(private)`` | 1478 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1662 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_supplier_project_name `(private)`` | 1777 |  |
+| function | `_supplier_project_summary `(private)`` | 1784 |  |
+| function | `_supplier_profile `(private)`` | 1813 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1837 |  |
+| function | `_supplier_display_name `(private)`` | 1871 |  |
+| function | `_normalise_scope_code `(private)`` | 1886 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1891 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1911 |  |
+| function | `_build_fee_category_view `(private)`` | 1927 |  |
+| function | `_build_metrics_view `(private)`` | 2058 |  |
 
 ### `costflow/views/project_filter.py`
 

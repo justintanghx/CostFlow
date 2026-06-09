@@ -258,6 +258,42 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(h.cells.get("bg_remark"), "备注X")
         self.assertEqual(float(h.cells["bg_amount"].replace(",", "")), 888.0)
 
+    def test_budget_detail_rows_and_flow_contract_grouping(self):
+        from costflow.views.presenter import set_contract_match_context
+
+        eng = SplitEngine(_proj_index(), _cc_index())
+        r1 = _rec(70, sw_cost_code="04-42-0010", amount="100")
+        r2 = _rec(71, sw_cost_code="04-42-0010", amount="50")
+        eng.auto_split(r1)
+        eng.auto_split(r2)
+        contracts_by_row = {"70-L1": {"contract_id": "c1", "name": "合同甲", "amount": 200}}
+        set_contract_match_context({"04-42-0010": ["合同甲"]}, set())
+        pbc = {"04-42-0010": [{"item": "预A", "budget": "1000"}, {"item": "预B", "budget": "500"}]}
+        rows = build_rows(
+            [r1, r2],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            contracts_by_row=contracts_by_row,
+            project_resolver=ProjectResolver(_proj_index()),
+            project_budgets_by_code=pbc,
+        )
+        # D9: 预算明细行(逐行)
+        bg_rows = [r for r in rows if r.row_id.startswith("cc-04-42-0010-bg-")]
+        self.assertEqual(len(bg_rows), 2)
+        self.assertEqual(bg_rows[0].cells.get("bg_item"), "预A")
+        self.assertEqual(float(bg_rows[1].cells["bg_amount"].replace(",", "")), 500.0)
+        # D9: 小计行并入科目块(整块合并)
+        header = next(r for r in rows if r.is_group and r.raw_cells.get("cc_code") == "04-42-0010")
+        self.assertEqual(header.merge_group, "cc-04-42-0010")
+        self.assertIn("cc_code", header.shared_columns)
+        # D9: 流程行合同名列按合同合并(span_overrides), 无合同行 ct-none
+        flow70 = next(r for r in rows if r.row_id == "70-L1")
+        self.assertEqual(flow70.cells.get("subject_contract_names"), "合同甲")
+        self.assertEqual(flow70.span_overrides.get("subject_contract_names"), "ct-c1")
+        flow71 = next(r for r in rows if r.row_id == "71-L1")
+        self.assertEqual(flow71.span_overrides.get("subject_contract_names"), "ct-none")
+
 
 if __name__ == "__main__":
     unittest.main()
