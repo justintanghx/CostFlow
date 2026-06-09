@@ -36,6 +36,30 @@ class DatabaseLightTest(unittest.TestCase):
                 except FileNotFoundError:
                     pass
 
+    def test_v18_cost_code_recognition_columns_and_contract_overrides(self):
+        # 动态成本大改造 M0: schema v18 adds the per-split-row 识别Cost Code columns
+        # and the cloud_contract_row_overrides table; re-open stays idempotent.
+        self.db = open_db(self.db_path)
+        split_cols = {r["name"] for r in self.db.fetchall("PRAGMA table_info(split_rows)")}
+        for col in (
+            "recognized_cost_code",
+            "recognized_cost_code_state",
+            "recognized_cost_code_desc",
+        ):
+            self.assertIn(col, split_cols)
+        tables = {
+            r["name"] for r in self.db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        self.assertIn("cloud_contract_row_overrides", tables)
+        # ledger tables are reused (already in schema), not recreated
+        self.assertIn("cloud_contract_ledger", tables)
+        self.assertIn("cloud_contract_ledger_lines", tables)
+        # idempotent: re-running the schema ensure (what every open does) must not
+        # error and must keep the columns
+        self.db._ensure_current_schema()
+        split_cols2 = {r["name"] for r in self.db.fetchall("PRAGMA table_info(split_rows)")}
+        self.assertIn("recognized_cost_code", split_cols2)
+
     def test_open_db_creates_current_schema_and_settings_roundtrip(self):
         self.db = open_db(self.db_path)
 

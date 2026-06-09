@@ -272,6 +272,11 @@ COLUMNS: List[GridColumn] = [
     GridColumn("sw_cost_code",   "流程Cost Code", G_DYN_CODE, editable=True, width=220,
                dropdown="cost_codes", multi_select=True,
                visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
+    # 动态成本大改造 M1 — 识别Cost Code: 按「科目释义」字典识别每条流程的真实科目,
+    # 显示 "code␠Description"。后续(M2)所有汇总/索引改用本列。M1 先只读展示, 编辑在 M1b 接。
+    GridColumn("recognized_cost_code", "识别Cost Code", G_DYN_CODE, editable=False, width=220,
+               dropdown="cost_codes", multi_select=True,
+               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
 
     # ----- 付款信息栏 (Phase 2.1 — all visible in FLOW mode too) -----
     GridColumn("flow_detail",   "流程详情",       G_PAYMENT, editable=False, width=260,

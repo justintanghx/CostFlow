@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -61,6 +61,19 @@ SPLIT_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
     "recognized_project_state": "TEXT",
     "recognized_project_name": "TEXT",
+}
+
+# Per-split-row cost-code recognition (动态成本大改造 M0). Mirrors the project
+# recognition above: the FROZEN value is the bare ``recognized_cost_code`` (the
+# canonical 科目释义 code, used as the join key for all rollups); the cell shows
+# "code␠Description" looked up live from the dict. ``recognized_cost_code_desc``
+# is a snapshot fallback for when the code no longer resolves. State mirrors the
+# project-recognition states (confirmed/suggested/ambiguous/unmatched/user; "" =
+# aggregate L1 row / not recognised).
+SPLIT_COST_CODE_RECOGNITION_COLUMNS = {
+    "recognized_cost_code": "TEXT",
+    "recognized_cost_code_state": "TEXT",
+    "recognized_cost_code_desc": "TEXT",
 }
 
 # 来源标记(第二批 base): 标准项目/供应商每行记 'manual'(用户在管理界面手动新增/
@@ -1111,7 +1124,9 @@ class Database:
         self._apply_v15()
         self._apply_v16()
         self._apply_v17()
+        self._apply_v18()
         self._ensure_split_recognition_columns()
+        self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
 
     def _ensure_split_recognition_columns(self) -> None:
@@ -1126,6 +1141,43 @@ class Database:
         for name, sql_type in SPLIT_RECOGNITION_COLUMNS.items():
             if name not in cols:
                 self._conn.execute(f"ALTER TABLE split_rows ADD COLUMN {name} {sql_type}")
+
+    def _ensure_split_cost_code_recognition_columns(self) -> None:
+        """Idempotently add the per-split-row cost-code-recognition columns
+        (动态成本大改造 M0). Same rationale as ``_ensure_split_recognition_columns``
+        — split_rows is rebuilt by the split cache, so the columns just need to
+        be present."""
+        cols = set(self._table_columns("split_rows"))
+        if not cols:
+            return
+        for name, sql_type in SPLIT_COST_CODE_RECOGNITION_COLUMNS.items():
+            if name not in cols:
+                self._conn.execute(f"ALTER TABLE split_rows ADD COLUMN {name} {sql_type}")
+
+    def _apply_v18(self) -> None:
+        """v18 — 动态成本大改造地基.
+
+        ``cloud_contract_row_overrides``: 人工指定某条流程(叶子 split row)归属哪个
+        合同的覆盖表。合同匹配引擎(M4)优先读它、跳过自动打分；重导入/字典变都不覆盖
+        (同 ``is_user_modified`` 哲学)。合同台账主表 ``cloud_contract_ledger`` /
+        ``cloud_contract_ledger_lines`` 已在既有迁移中创建，此处不重复。识别Cost Code
+        列由 ``_ensure_split_cost_code_recognition_columns`` 随每次开库幂等补列。"""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_contract_row_overrides (
+                org_id            TEXT NOT NULL,
+                row_id            TEXT NOT NULL,
+                contract_ids_json TEXT,
+                created_at        TEXT,
+                updated_at        TEXT,
+                revision          INTEGER NOT NULL DEFAULT 1,
+                is_deleted        INTEGER NOT NULL DEFAULT 0,
+                deleted_at        TEXT,
+                raw_json          TEXT,
+                PRIMARY KEY (org_id, row_id)
+            );
+            """
+        )
 
     def _apply_v16(self) -> None:
         """Backfill ``split_rows.record_key`` for legacy rows.
@@ -1444,8 +1496,9 @@ class SplitRowDAO:
                         row_id, record_id, parent_row_id, level, sort_order,
                         project_name, cost_code, split_amount, split_basis,
                         warning_flags, is_user_modified, updated_at,
-                        recognized_project_id, recognized_project_state, recognized_project_name
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        recognized_project_id, recognized_project_state, recognized_project_name,
+                        recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         r["row_id"], record_id, r.get("parent_row_id"), r["level"],
@@ -1457,6 +1510,9 @@ class SplitRowDAO:
                         r.get("recognized_project_id") or "",
                         r.get("recognized_project_state") or "",
                         r.get("recognized_project_name") or "",
+                        r.get("recognized_cost_code") or "",
+                        r.get("recognized_cost_code_state") or "",
+                        r.get("recognized_cost_code_desc") or "",
                     ),
                 )
 
@@ -1467,8 +1523,9 @@ class SplitRowDAO:
                 row_id, record_id, parent_row_id, level, sort_order,
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
-                recognized_project_id, recognized_project_state, recognized_project_name
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                recognized_project_id, recognized_project_state, recognized_project_name,
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 row["row_id"], row["record_id"], row.get("parent_row_id"), row["level"],
@@ -1480,6 +1537,9 @@ class SplitRowDAO:
                 row.get("recognized_project_id") or "",
                 row.get("recognized_project_state") or "",
                 row.get("recognized_project_name") or "",
+                row.get("recognized_cost_code") or "",
+                row.get("recognized_cost_code_state") or "",
+                row.get("recognized_cost_code_desc") or "",
             ),
         )
 

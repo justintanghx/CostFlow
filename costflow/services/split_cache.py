@@ -78,7 +78,7 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # (安全阀保留用户行; 旧三层/扁平用户行作有效叶子兼容, 不做破坏性迁移)。
 # v13(owner 2026-06-08): 拆分行项目名一律取自 sw_project_addr 干净 token(去后缀 "9 hrs"),
 # project_name_from_detail 修正。**必须 +1** 否则旧库 hydrate 缓存仍是旧脏名/旧识别, 视图看不到修复。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v13"
+_SPLIT_ALGORITHM_VERSION = "split-rules-v14"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
@@ -514,8 +514,9 @@ class SplitCacheService:
                 row_id, record_id, record_key, parent_row_id, level, sort_order,
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
-                recognized_project_id, recognized_project_state, recognized_project_name
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                recognized_project_id, recognized_project_state, recognized_project_name,
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 r.row_id,
@@ -534,6 +535,9 @@ class SplitCacheService:
                 r.recognized_project_id or "",
                 r.recognized_project_state or "",
                 r.recognized_project_name or "",
+                r.recognized_cost_code or "",
+                r.recognized_cost_code_state or "",
+                r.recognized_cost_code_desc or "",
             ),
         )
 
@@ -560,6 +564,9 @@ def split_row_to_persist_dict(row: SplitRow) -> dict:
         "recognized_project_id": row.recognized_project_id or "",
         "recognized_project_state": row.recognized_project_state or "",
         "recognized_project_name": row.recognized_project_name or "",
+        "recognized_cost_code": row.recognized_cost_code or "",
+        "recognized_cost_code_state": row.recognized_cost_code_state or "",
+        "recognized_cost_code_desc": row.recognized_cost_code_desc or "",
     }
 
 

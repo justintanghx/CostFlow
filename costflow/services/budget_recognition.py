@@ -70,3 +70,50 @@ def recognize_budget_row(
         if best is not None and best_score >= FUZZY_THRESHOLD:
             return (best.code, best.desc_zh)
     return ("", "")
+
+
+def recognize_split_cost_code(
+    cost_code_cell, detail_text, index: CostCodeIndex
+) -> tuple[str, str, str]:
+    """Recognize a flow split row's Cost Code (动态成本大改造 M1).
+
+    Returns ``(code, desc_zh, state)`` where ``code`` is the bare canonical
+    科目释义 code (the join key) and ``state`` mirrors the project-recognition
+    states:
+      * code-first — ``cost_code_cell`` normalises to a dict code → ``"confirmed"``;
+      * else fuzzy text-match on ``detail_text`` (流程详情) → ``"suggested"``;
+      * else → ``("", "", "unmatched")`` (the caller keeps the original code and
+        marks the cell yellow, D3).
+    """
+    if index is None:
+        return ("", "", "")
+    raw = str(cost_code_cell or "").strip()
+    if raw:
+        entry = None
+        norm = normalise_cost_code(raw)
+        if looks_like_cost_code(norm):
+            entry = index.get(norm)
+        if entry is None:
+            entry = index.get(raw)  # also peels "<code> <desc>" combined form
+        if entry is not None:
+            return (entry.code, entry.desc_zh, "confirmed")
+    text = _normalise_text(detail_text)
+    if text:
+        best = None
+        best_score = 0.0
+        for entry in index.ordered:
+            if not entry.code:
+                continue
+            for candidate in (entry.description, entry.desc_zh):
+                cand = _normalise_text(candidate)
+                if not cand:
+                    continue
+                score = SequenceMatcher(None, text, cand).ratio()
+                if cand in text or text in cand:
+                    score = max(score, 0.9)
+                if score > best_score:
+                    best_score = score
+                    best = entry
+        if best is not None and best_score >= FUZZY_THRESHOLD:
+            return (best.code, best.desc_zh, "suggested")
+    return ("", "", "unmatched")

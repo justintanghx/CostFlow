@@ -132,6 +132,43 @@ class SplitPersistTest(unittest.TestCase):
         self.assertEqual(r.recognized_project_state, "confirmed")
         self.assertEqual(r.recognized_project_name, "924 Magnolia Dr")
 
+    def test_cost_code_recognition_fields_round_trip(self):
+        # 动态成本大改造 M0: per-split-row 识别Cost Code columns survive persist → reload.
+        from costflow.cost_code import CostCodeIndex
+        from costflow.db import SplitRowDAO
+        from costflow.project_map import ProjectIndex
+        from costflow.split_engine import SplitEngine
+
+        rid = record_id_for_key("rec-cc")
+        engine = SimpleNamespace(
+            rows_by_record={
+                rid: [
+                    SplitRow(
+                        row_id="rec-cc-L3-0",
+                        record_id=rid,
+                        parent_row_id="rec-cc-L1",
+                        level=3,
+                        sort_order=1,
+                        project_name="924 Magnolia Dr",
+                        cost_code="04-42-0010",
+                        split_amount=100.0,
+                        recognized_cost_code="04-42-0010",
+                        recognized_cost_code_state="suggested",
+                        recognized_cost_code_desc="Framing",
+                    )
+                ]
+            }
+        )
+        persist_engine_splits(self.db, engine, [rid])
+
+        rows = SplitRowDAO(self.db).all_rows()
+        eng2 = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        eng2.hydrate_from_db_rows(rows)
+        r = eng2.all_rows["rec-cc-L3-0"]
+        self.assertEqual(r.recognized_cost_code, "04-42-0010")
+        self.assertEqual(r.recognized_cost_code_state, "suggested")
+        self.assertEqual(r.recognized_cost_code_desc, "Framing")
+
     def test_record_ids_matching_scope_uses_record_key_hash(self):
         from costflow.app.main_window import MainWindow
         from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope

@@ -135,6 +135,14 @@ class SplitRow:
     recognized_project_id: str = ""
     recognized_project_state: str = ""
     recognized_project_name: str = ""
+    # Per-row cost-code recognition (动态成本大改造 M0). Frozen value = the bare
+    # recognized_cost_code (canonical 科目释义 code, the join key for all rollups);
+    # the 识别Cost Code column shows "code␠Description" looked up live from the
+    # dict. recognized_cost_code_desc is a snapshot fallback. State mirrors the
+    # project-recognition states (confirmed/suggested/ambiguous/unmatched/user).
+    recognized_cost_code: str = ""
+    recognized_cost_code_state: str = ""
+    recognized_cost_code_desc: str = ""
     # Volatile metadata (not persisted):
     is_synthetic: bool = False  # True for the unsplit primary row
     split_dim: str = ""  # "project" | "cost_code" | "both" | "none"
@@ -238,6 +246,30 @@ class SplitEngine:
         row.recognized_project_id = rec.project_id or ""
         row.recognized_project_state = rec.state or ""
         row.recognized_project_name = rec.project_name or (row.project_name or "")
+
+    def _recognize_cost_code_row(self, row: SplitRow, record=None) -> None:
+        """识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。
+
+        码优先(row.cost_code 命中「科目释义」字典) → 否则按流程详情(desc_*)模糊 →
+        否则 unmatched。冻结裸码到 ``recognized_cost_code``(后续所有汇总/匹配的 join 键);
+        展示由 presenter 取 "code␠Description"，D3 未识别时 presenter 保留原码并标黄。
+        L1 汇总行不识别。"""
+        if row.level not in (0, 3):
+            return
+        from .services.budget_recognition import recognize_split_cost_code
+
+        detail = ""
+        if record is not None:
+            detail = " ".join(
+                str(record.get(k) or "")
+                for k in ("desc_details", "desc_reason", "desc_project")
+            )
+        code, desc_zh, state = recognize_split_cost_code(
+            row.cost_code, detail, self.cost_code_index
+        )
+        row.recognized_cost_code = code
+        row.recognized_cost_code_desc = desc_zh
+        row.recognized_cost_code_state = state
 
     def set_recognized_project(self, row_id: str, name: str) -> Optional["SplitRow"]:
         """人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。
@@ -856,6 +888,7 @@ class SplitEngine:
                 )
                 self._mark_unknown_cost_codes(row)
             self._recognize_row(row)  # 无需拆分行(level 0) 也要识别项目 (item 1C-2)
+            self._recognize_cost_code_row(row, record)  # 动态成本大改造 M1: 识别Cost Code
             self._install(record.record_id, [row])
             return [row]
 
@@ -919,6 +952,7 @@ class SplitEngine:
             )
             self._mark_unknown_cost_codes(leaf)
             self._recognize_row(leaf)  # 两层: 项目识别落在拆分科目行(叶子)自身
+            self._recognize_cost_code_row(leaf, record)  # 动态成本大改造 M1: 识别Cost Code
             children.append(leaf)
             return leaf
 
@@ -1325,6 +1359,9 @@ class SplitEngine:
                     "recognized_project_id": r.recognized_project_id,
                     "recognized_project_state": r.recognized_project_state,
                     "recognized_project_name": r.recognized_project_name,
+                    "recognized_cost_code": r.recognized_cost_code,
+                    "recognized_cost_code_state": r.recognized_cost_code_state,
+                    "recognized_cost_code_desc": r.recognized_cost_code_desc,
                 }
             )
         return out
@@ -1357,6 +1394,9 @@ class SplitEngine:
                 recognized_project_id=_opt(r, "recognized_project_id") or "",
                 recognized_project_state=_opt(r, "recognized_project_state") or "",
                 recognized_project_name=_opt(r, "recognized_project_name") or "",
+                recognized_cost_code=_opt(r, "recognized_cost_code") or "",
+                recognized_cost_code_state=_opt(r, "recognized_cost_code_state") or "",
+                recognized_cost_code_desc=_opt(r, "recognized_cost_code_desc") or "",
             )
             groups.setdefault(row.record_id, []).append(row)
         for rid, rows in groups.items():

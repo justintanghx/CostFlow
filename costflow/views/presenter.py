@@ -333,6 +333,19 @@ def _set_recognition_name_map(project_resolver) -> None:
     }
 
 
+# 动态成本大改造 M1: bare cost code → "code␠Description"，每次 build_rows 刷新，供
+# _populate 把 识别Cost Code 单元格显示成 combined 形式(随字典改名实时跟随)。
+_COST_CODE_COMBINED_BY_CODE: Dict[str, str] = {}
+
+
+def _set_cost_code_combined_map(cost_codes) -> None:
+    global _COST_CODE_COMBINED_BY_CODE
+    ordered = getattr(cost_codes, "ordered", None) or []
+    _COST_CODE_COMBINED_BY_CODE = {
+        str(e.code): str(e.combined) for e in ordered if getattr(e, "code", "")
+    }
+
+
 def _recognized_leaf_display(sr: SplitRow) -> str:
     """叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。"""
     rid = sr.recognized_project_id or ""
@@ -409,6 +422,7 @@ def build_rows(
     # follows a master rename live (the row stores only the frozen id). Single
     # build_rows pass, single thread, so a module-level handoff to _populate is safe.
     _set_recognition_name_map(project_resolver)
+    _set_cost_code_combined_map(cost_codes)  # 动态成本大改造 M1: 识别Cost Code 显示映射
     user_modified_cells = user_modified_cells or set()
     adjustment_logs = adjustment_logs or {}
     analysis_overrides = analysis_overrides or {}
@@ -598,6 +612,28 @@ def _populate(
     cells["split_basis"] = sr.split_basis
     cells["remark"] = rec.get("remark")
     cells["sw_cost_code"] = sr.cost_code
+    # 识别Cost Code (动态成本大改造 M1): 取数叶子(L0/L3)自身识别。显示 "code␠Description"
+    # (随字典改名实时跟随, 快照兜底)。D3 未识别 → 保留原流程Cost Code 文本 + 黄底提示。
+    # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
+    if sr.level in (0, 3):
+        _rcc = sr.recognized_cost_code or ""
+        if _rcc:
+            _combined = _COST_CODE_COMBINED_BY_CODE.get(_rcc, "")
+            cells["recognized_cost_code"] = _combined or (
+                f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
+            )
+            if (sr.recognized_cost_code_state or "") == "user":
+                grow.cell_backgrounds["recognized_cost_code"] = ui_colors.USER_MODIFIED
+                grow.tooltips["recognized_cost_code"] = "识别Cost Code 由用户人工确认/修改。"
+        else:
+            cells["recognized_cost_code"] = sr.cost_code or ""
+            if (sr.cost_code or "").strip():
+                grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                grow.tooltips["recognized_cost_code"] = (
+                    "未在「科目释义」匹配到对应科目，已保留原 Cost Code，请确认。"
+                )
+    else:
+        cells["recognized_cost_code"] = sr.cost_code or ""
     # 是否计入动态(per-flow): 同一流程每行一致; 成本汇总/供应商求和据此过滤。
     cells["include_in_dynamic"] = _dynamic_display_flag(_record_in_dynamic(rec))
     cells["adjustment_log"] = adjustment_logs.get(sr.row_id, adjustment_logs.get(str(rec.record_id), ""))
