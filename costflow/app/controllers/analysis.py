@@ -2436,6 +2436,74 @@ class AnalysisMixin:
             print(f"_v2_load_budgets warning: {e}")
             return {}
 
+    def _v2_load_project_budgets_by_code(self, project_ids) -> dict:
+        """从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。
+
+        返回 ``{裸码: [行dict,...]}``；每行 = item/description/quantity/unit/unit_price/budget/
+        remark/project_id。逐选中项目取当前版本(``ProjectBudgetVersionDAO.current_for_project``)→
+        ``recognized_json``(行→combined码)命中码的行 → 用 ``column_label_map`` 的
+        ``field_index_map`` 从 ``snapshot_json["values"]`` 取 7 字段；多项目(D7)合并；combined 码经
+        字典 peel 成裸码(与识别码分组键一致)。"""
+        import json
+        from collections import defaultdict
+
+        out: dict = defaultdict(list)
+        if self._costflow_db is None:
+            return dict(out)
+
+        def _cell(values, f2i, r, field):
+            i = f2i.get(field)
+            if i is None or not (0 <= r < len(values)):
+                return ""
+            row = values[r]
+            return row[i] if 0 <= i < len(row) else ""
+
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+            from costflow.services.project_budget_workbook import field_index_map
+
+            idx = getattr(self, "_costflow_cost_codes", None)
+            dao = ProjectBudgetVersionDAO(self._costflow_db)
+            for pid in project_ids or []:
+                ver = dao.current_for_project("local", str(pid))
+                if ver is None:
+                    continue
+                try:
+                    grid = json.loads(ver["snapshot_json"] or "{}")
+                    recognized = json.loads(ver["recognized_json"] or "{}")
+                    label_map = json.loads(ver["column_label_map_json"] or "{}")
+                except (ValueError, TypeError):
+                    continue
+                values = (grid or {}).get("values") or []
+                f2i = field_index_map(label_map)
+                for r_str, rec in (recognized or {}).items():
+                    try:
+                        r = int(r_str)
+                    except (ValueError, TypeError):
+                        continue
+                    combined = str((rec or {}).get("cost_code") or "")
+                    if not combined:
+                        continue
+                    bare = combined
+                    if idx is not None:
+                        ent = idx.get(combined)
+                        bare = ent.code if ent is not None else combined
+                    out[bare].append(
+                        {
+                            "item": str(_cell(values, f2i, r, "item") or ""),
+                            "description": str(_cell(values, f2i, r, "description") or ""),
+                            "quantity": _cell(values, f2i, r, "quantity"),
+                            "unit": str(_cell(values, f2i, r, "unit") or ""),
+                            "unit_price": _cell(values, f2i, r, "unit_price"),
+                            "budget": _cell(values, f2i, r, "budget"),
+                            "remark": str(_cell(values, f2i, r, "remark") or ""),
+                            "project_id": str(pid),
+                        }
+                    )
+        except Exception as e:
+            print(f"_v2_load_project_budgets_by_code warning: {e}")
+        return dict(out)
+
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""
         return self._v2_cached_refresh_input(
