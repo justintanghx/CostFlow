@@ -232,18 +232,16 @@ COLUMNS: List[GridColumn] = [
                width=180, visible_modes={ViewMode.COST_CODE}),
 
     # ----- 合约规划栏 (项目 8 — 新增) -----
+    # 动态成本大改造 D1: 「合约规划」整套 owner 明确不要了 → visible_modes 清空, 任何视角不再出现
+    # (旧 CONTRACT 合约视角已退役)。列定义保留仅为兼容引用, 不再渲染。
     GridColumn("contract_planned_no", "合约规划编号", G_PLAN,
-               editable=True, width=130,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               editable=True, width=130, visible_modes=set()),
     GridColumn("contract_planned_name", "合约规划名称", G_PLAN,
-               editable=True, width=160,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               editable=True, width=160, visible_modes=set()),
     GridColumn("contract_planned", "合约规划金额", G_PLAN,
-               editable=True, align="right", width=130, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
+               editable=True, align="right", width=130, is_amount=True, visible_modes=set()),
     GridColumn("incurred_dynamic_cost", "已发生成本", G_PLAN,
-               editable=False, align="right", width=140, is_amount=True,
-               visible_modes={ViewMode.CONTRACT}),
+               editable=False, align="right", width=140, is_amount=True, visible_modes=set()),
 
     # ----- 合同栏 -----
     GridColumn("contract_name",     "合同名称",         G_CONTRACT, editable=True, width=160,
@@ -491,19 +489,19 @@ COLUMNS: List[GridColumn] = [
     # M3b 先只读展示(每合同头列跨明细行合并); 编辑(可新建/改/删 + 供应商/项目/科目下拉) M3c 接。
     GridColumn("led_seq", "序号", G_LEDGER, editable=False, width=60, align="center",
                visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_contract_name", "合同名称", G_LEDGER, editable=False, width=200,
+    GridColumn("led_contract_name", "合同名称", G_LEDGER, editable=True, width=200,
                visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_vendor_name", "供应商名称", G_LEDGER, editable=False, width=180,
+    GridColumn("led_vendor_name", "供应商名称", G_LEDGER, editable=True, width=180,
                dropdown="vendors", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_contract_amount", "合同金额", G_LEDGER, editable=False, align="right",
+    GridColumn("led_contract_amount", "合同金额", G_LEDGER, editable=True, align="right",
                width=130, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_signed_date", "合同签订日期", G_LEDGER, editable=False, width=130,
+    GridColumn("led_signed_date", "合同签订日期", G_LEDGER, editable=True, width=130,
                visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_project", "项目", G_LEDGER, editable=False, width=180,
+    GridColumn("led_project", "项目", G_LEDGER, editable=True, width=180,
                dropdown="projects", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_scope_code", "合同对应Cost Code", G_LEDGER, editable=False, width=220,
+    GridColumn("led_scope_code", "合同对应Cost Code", G_LEDGER, editable=True, width=220,
                dropdown="cost_codes", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_scope_split_amount", "对应Cost Code拆分合同金额", G_LEDGER, editable=False,
+    GridColumn("led_scope_split_amount", "对应Cost Code拆分合同金额", G_LEDGER, editable=True,
                align="right", width=200, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
 
     # ----- 跨项目成本汇总视角 -----

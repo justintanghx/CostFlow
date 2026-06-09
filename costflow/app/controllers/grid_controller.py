@@ -571,7 +571,8 @@ class GridMixin:
             from costflow.views.grid_columns import ViewMode
 
             show = self._v2_view_mode in (
-                ViewMode.PROJECT_INFO, ViewMode.SUPPLIER, ViewMode.COST_CODE_DICT
+                ViewMode.PROJECT_INFO, ViewMode.SUPPLIER, ViewMode.COST_CODE_DICT,
+                ViewMode.CONTRACT_LEDGER,
             )
         except Exception:
             show = False

@@ -289,6 +289,9 @@ class EditingMixin:
         if str(row_id or "").startswith("cost-code-dict-"):
             self._v2_save_cost_code_dict_field(row_id, col_key, old, new)
             return
+        if str(row_id or "").startswith("ledger-"):
+            self._v2_save_contract_ledger_field(row_id, col_key, old, new)
+            return
         record_id = self._v2_row_id_to_record_id(row_id)
         if str(col_key) == "include_in_dynamic" and record_id >= 0:
             self._v2_set_include_in_dynamic(record_id, new)
@@ -659,6 +662,90 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         self._v2_reload_cost_code_index()
+
+    def _v2_save_contract_ledger_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑合同台账(cloud_contract_ledger[_lines])单元格（动态成本大改造 M3c）。
+
+        ``row_id`` = ``ledger-{contract_id}::{line_id}``。合同头列(名称/供应商/金额/日期/项目)
+        改写合同(``upsert_contract`` 保留其余字段)；明细列(对应Cost Code / 拆分金额)改写明细行
+        (``upsert_line``；``line_id`` 为空=尾部"新增明细"行→新建一条)。Cost Code 选项是
+        "code␠desc" → 存裸码；供应商/项目存所选文本(按名匹配，M4 解析)。"""
+        from costflow.db import ContractLedgerDAO
+
+        if self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        body = str(row_id or "").removeprefix("ledger-")
+        cid, _, lid = body.partition("::")
+        cid, lid = cid.strip(), lid.strip()
+        if not cid:
+            self._v2_refresh_grid()
+            return
+
+        def _amt(v):
+            s = str(v or "").replace(",", "").strip()
+            try:
+                return float(s) if s else None
+            except ValueError:
+                return None
+
+        def _peel(v):
+            idx = getattr(self, "_costflow_cost_codes", None)
+            ent = idx.get(str(v or "")) if idx is not None else None
+            return ent.code if ent is not None else str(v or "").strip()
+
+        dao = ContractLedgerDAO(self._costflow_db)
+        val = "" if new is None else str(new)
+        header_fields = {
+            "led_contract_name": "contract_name",
+            "led_vendor_name": "vendor_name",
+            "led_contract_amount": "contract_amount",
+            "led_signed_date": "signed_date",
+            "led_project": "project_id",
+        }
+        try:
+            if col_key in header_fields:
+                cur = next(
+                    (
+                        c
+                        for c in dao.list_contracts("local", include_deleted=False)
+                        if str(c["id"]) == cid
+                    ),
+                    None,
+                )
+                if cur is None:
+                    self._v2_refresh_grid()
+                    return
+                kwargs = {
+                    "contract_name": str(cur["contract_name"] or ""),
+                    "vendor_name": str(cur["vendor_name"] or ""),
+                    "contract_amount": cur["contract_amount"],
+                    "signed_date": str(cur["signed_date"] or ""),
+                    "project_id": str(cur["project_id"] or ""),
+                }
+                field = header_fields[col_key]
+                kwargs[field] = _amt(val) if field == "contract_amount" else val
+                dao.upsert_contract("local", cid, **kwargs)
+            elif col_key in ("led_scope_code", "led_scope_split_amount"):
+                cur_line = (
+                    next((ln for ln in dao.lines_for(cid) if str(ln["id"]) == lid), None)
+                    if lid
+                    else None
+                )
+                scope = str(cur_line["scope_cost_code"] or "") if cur_line is not None else ""
+                split = cur_line["split_amount"] if cur_line is not None else None
+                if col_key == "led_scope_code":
+                    scope = _peel(val)
+                else:
+                    split = _amt(val)
+                dao.upsert_line(
+                    "local", cid, line_id=(lid or None), scope_cost_code=scope, split_amount=split
+                )
+        except Exception as e:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
+        self._v2_refresh_grid()
 
     def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:
         """用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。

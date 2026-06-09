@@ -231,7 +231,8 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
     for seq, (contract, lines) in enumerate(ContractLedgerDAO(db).list_with_lines(org_id), start=1):
         cid = str(contract["id"])
         merge = f"ledger-ct-{cid}"
-        line_list = list(lines) or [None]  # 无明细也渲染一行
+        # 末尾恒附一条空白明细行(line_id=""): 编辑其 Cost Code/拆分金额即新建明细(M3c "加明细" UX)。
+        line_list = list(lines) + [None]
         for i, line in enumerate(line_list):
             line_id = str(line["id"]) if line is not None else ""
             row = GridRow(

@@ -1349,6 +1349,8 @@ class AnalysisMixin:
                 return "vendor"
             if self._v2_view_mode == ViewMode.COST_CODE_DICT:
                 return "cost_code_dict"
+            if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
+                return "contract_ledger"
         except Exception:
             pass
         return None
@@ -1358,6 +1360,9 @@ class AnalysisMixin:
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":
             self._v2_dict_add_row()
+            return
+        if kind == "contract_ledger":
+            self._v2_ledger_add_contract()
             return
         if kind is None or self._costflow_db is None:
             return
@@ -1412,6 +1417,9 @@ class AnalysisMixin:
         if kind == "cost_code_dict":
             self._v2_dict_delete_selected()
             return
+        if kind == "contract_ledger":
+            self._v2_ledger_delete_selected()
+            return
         if kind is None or self._costflow_db is None or self._v2_dyn_grid is None:
             return
         from PyQt6.QtWidgets import QMessageBox
@@ -1458,6 +1466,57 @@ class AnalysisMixin:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
         self._v2_after_master_data_changed()
+
+    def _v2_ledger_add_contract(self) -> None:
+        """合同台账新增一份合同(只需合同名称, 其余字段在台账里逐格填/选)。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QInputDialog
+
+        from costflow.db import ContractLedgerDAO
+
+        name, ok = QInputDialog.getText(self, "新增合同", "合同名称：")
+        if not ok:
+            return
+        ContractLedgerDAO(self._costflow_db).upsert_contract(
+            "local", contract_name=str(name or "").strip()
+        )
+        self._v2_refresh_grid()
+
+    def _v2_ledger_delete_selected(self) -> None:
+        """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
+        if self._costflow_db is None or self._v2_dyn_grid is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import ContractLedgerDAO
+
+        model = self._v2_dyn_grid.grid_model()
+        all_rows = model.rows() if model is not None else []
+        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        cids: list[str] = []
+        for i in sel:
+            if 0 <= i < len(all_rows):
+                cid = str(all_rows[i].raw_cells.get("contract_id") or "")
+                if cid:
+                    cids.append(cid)
+        cids = [c for c in dict.fromkeys(cids) if c]
+        if not cids:
+            QMessageBox.information(self, "删除选中行", "请先选中要删除的合同行。")
+            return
+        if (
+            QMessageBox.question(self, "删除选中行", f"确认删除 {len(cids)} 份合同(含其明细)？")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dao = ContractLedgerDAO(self._costflow_db)
+        try:
+            for c in cids:
+                dao.soft_delete_contract("local", c)
+        except Exception as e:
+            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            return
+        self._v2_refresh_grid()
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
