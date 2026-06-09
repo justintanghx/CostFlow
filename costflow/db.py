@@ -2666,6 +2666,34 @@ class ProjectBudgetVersionDAO:
                     )
         return str(v["version_id"])
 
+    def set_current(self, org_id: str, project_id: str, version_id: str) -> bool:
+        """把某个历史版本提升为当前执行版(owner 需求5)。
+
+        将该项目所有版本 is_current 置 0, 再把目标 version_id 置 1。下游视图
+        (current_for_project / _v2_load_project_budgets_by_code 等动态成本视图)都按
+        is_current=1 取数, 故设当前后其它界面自动引用这一版。目标不存在/已软删 → 返回
+        False(不改动)。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            target = conn.execute(
+                "SELECT version_id FROM cloud_project_budget_versions "
+                "WHERE org_id=? AND project_id=? AND version_id=? AND COALESCE(is_deleted,0)=0",
+                (org_id, project_id, version_id),
+            ).fetchone()
+            if target is None:
+                return False
+            conn.execute(
+                "UPDATE cloud_project_budget_versions SET is_current=0, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND project_id=? AND is_current=1",
+                (now, org_id, project_id),
+            )
+            conn.execute(
+                "UPDATE cloud_project_budget_versions SET is_current=1, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND project_id=? AND version_id=?",
+                (now, org_id, project_id, version_id),
+            )
+        return True
+
     def update_current(
         self, org_id: str, project_id: str, *, snapshot=None, recognized=None,
         column_label_map=None, summary_row_index=None, budget_amount=_UNSET,

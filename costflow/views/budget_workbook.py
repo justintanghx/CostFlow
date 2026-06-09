@@ -190,7 +190,17 @@ class ProjectBudgetWorkbookWidget(QWidget):
         if not parsed:
             QMessageBox.information(self, "版本历史", "该项目暂无预算版本。")
             return
-        BudgetVersionHistoryDialog(parsed, self._project_name(project_id), parent=self).exec()
+
+        def _on_set_current(version_id):
+            # 需求5: 把选中历史版设为当前执行版; 成功后刷新工作簿视图并回传最新版本列表。
+            if not dao.set_current(LOCAL_ORG, str(project_id), str(version_id)):
+                return None
+            self.reload()
+            return [parse_version_row(r) for r in dao.history_for_project(LOCAL_ORG, project_id)]
+
+        BudgetVersionHistoryDialog(
+            parsed, self._project_name(project_id), parent=self, on_set_current=_on_set_current
+        ).exec()
 
     def _rename_tab(self, project_id) -> None:
         db = self._db()
@@ -677,44 +687,91 @@ class BudgetVersionHistoryDialog(QDialog):
     双击某行 → 只读渲染该版本的预算 sheet。``versions`` = parse_version_row() 列表
     (按导入时间倒序, 来自 history_for_project)。"""
 
-    HEADERS = ("导入时间", "导入用户", "预算金额", "来源文件", "状态")
+    HEADERS = ("导入时间", "导入用户", "预算金额", "来源文件", "状态", "操作")
 
-    def __init__(self, versions, project_name, parent=None):
+    def __init__(self, versions, project_name, parent=None, on_set_current=None):
         super().__init__(parent)
         self.setWindowTitle(f"预算版本历史 — {project_name}")
-        self.resize(700, 430)
+        self.resize(800, 430)
         self._versions = list(versions)
+        # on_set_current(version_id) -> 刷新后的版本列表(或 None 表示失败/无变化)。需求5。
+        self._on_set_current = on_set_current
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"共 {len(self._versions)} 个版本，双击某行查看该版本（只读）。"))
-        self.table = QTableWidget(len(self._versions), len(self.HEADERS), self)
+        layout.addWidget(
+            QLabel(
+                f"共 {len(self._versions)} 个版本，双击某行查看该版本（只读）；"
+                "点「设为当前」把某历史版设为执行版。"
+            )
+        )
+        self.table = QTableWidget(0, len(self.HEADERS), self)
         self.table.setHorizontalHeaderLabels(list(self.HEADERS))
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setStretchLastSection(True)
-        for r, v in enumerate(self._versions):
-            amt = v.get("budget_amount")
-            amt_txt = "" if amt is None else f"{float(amt):,.2f}"
-            cells = (
-                _fmt_ts(v.get("imported_at")), str(v.get("imported_by") or ""), amt_txt,
-                str(v.get("source_file_name") or ""), "当前" if v.get("is_current") else "历史",
-            )
-            for c, text in enumerate(cells):
-                it = QTableWidgetItem(text)
-                if c == 2:
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if v.get("is_current"):
-                    it.setForeground(Qt.GlobalColor.darkGreen)
-                self.table.setItem(r, c, it)
         self.table.cellDoubleClicked.connect(self._open_version)
         layout.addWidget(self.table, 1)
-        hint = QLabel("提示：重新导入会顶替当前版本，旧版自动进入历史；此处只读查看，不改动数据。")
+        self._populate()
+        hint = QLabel(
+            "提示：重新导入会顶替当前版本，旧版自动进入历史。"
+            "设为当前后，动态成本等其它视图都引用该版数据。"
+        )
         hint.setStyleSheet("color:#6b7280;")
         layout.addWidget(hint)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         btns.rejected.connect(self.reject)
         btns.accepted.connect(self.accept)
         layout.addWidget(btns)
+
+    def _populate(self) -> None:
+        self.table.setRowCount(len(self._versions))
+        for r, v in enumerate(self._versions):
+            amt = v.get("budget_amount")
+            amt_txt = "" if amt is None else f"{float(amt):,.2f}"
+            is_cur = bool(v.get("is_current"))
+            cells = (
+                _fmt_ts(v.get("imported_at")), str(v.get("imported_by") or ""), amt_txt,
+                str(v.get("source_file_name") or ""), "当前" if is_cur else "历史",
+            )
+            for c, text in enumerate(cells):
+                it = QTableWidgetItem(text)
+                if c == 2:
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if is_cur:
+                    it.setForeground(Qt.GlobalColor.darkGreen)
+                self.table.setItem(r, c, it)
+            self.table.setCellWidget(r, 5, self._action_widget(v, is_cur))
+
+    def _action_widget(self, v, is_cur: bool) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(4, 1, 4, 1)
+        if is_cur:
+            lbl = QLabel("✓ 当前版本")
+            lbl.setStyleSheet("color:#107c41; font-weight:bold;")
+            lay.addWidget(lbl)
+        else:
+            btn = QPushButton("设为当前")
+            btn.setEnabled(self._on_set_current is not None)
+            vid = str(v.get("version_id") or "")
+            btn.clicked.connect(lambda _=False, vid=vid: self._set_current(vid))
+            lay.addWidget(btn)
+        lay.addStretch(1)
+        return w
+
+    def _set_current(self, version_id: str) -> None:
+        if not version_id or self._on_set_current is None:
+            return
+        new_versions = self._on_set_current(version_id)
+        if new_versions is None:
+            QMessageBox.warning(self, "设为当前版本", "设置失败：该版本可能已被删除。")
+            return
+        self._versions = list(new_versions)
+        self._populate()
+        QMessageBox.information(
+            self, "设为当前版本",
+            "已将该版本设为当前执行版。\n动态成本等视图将引用这一版数据。",
+        )
 
     def _open_version(self, row: int, _col: int) -> None:
         if not (0 <= row < len(self._versions)):
