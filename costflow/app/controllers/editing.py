@@ -667,13 +667,19 @@ class EditingMixin:
         self._v2_reload_cost_code_index()
 
     def _v2_save_contract_ledger_field(self, row_id: str, col_key: str, old, new) -> None:
-        """编辑合同台账(cloud_contract_ledger[_lines])单元格（动态成本大改造 M3c）。
+        """编辑合同台账单元格（动态成本大改造 II, R1: 两层嵌套）。
 
-        ``row_id`` = ``ledger-{contract_id}::{line_id}``。合同头列(名称/供应商/金额/日期/项目)
-        改写合同(``upsert_contract`` 保留其余字段)；明细列(对应Cost Code / 拆分金额)改写明细行
-        (``upsert_line``；``line_id`` 为空=尾部"新增明细"行→新建一条)。Cost Code 选项是
-        "code␠desc" → 存裸码；供应商/项目存所选文本(按名匹配，M4 解析)。"""
+        ``row_id`` = ``ledger-{contract_id}::{line_id}``。
+        - **头列**(项目名称/合同范围/供应商/承包方式/金额/日期/备注)改写合同; 其中
+          项目名称(多选)/合同范围/合同金额 改完触发明细重新生成(项目×识别码, 平均预填,
+          保留用户改过的行)——见 ``_v2_regenerate_contract_lines``。
+        - **明细列**(拆分项目/Cost Code/拆分金额)改写明细行并标记 ``user_edited``(抗重算);
+          ``line_id`` 为空=尾部「插入行」→ 新建一条(归属项目取所填拆分项目, 缺省=合同首项目)。
+        Cost Code 选项是 "code␠desc" → 存裸码; 项目/供应商存所选显示文本。"""
+        import json
+
         from costflow.db import ContractLedgerDAO
+        from costflow.views.presenter import contract_project_ids
 
         if self._costflow_db is None:
             self._v2_refresh_grid()
@@ -699,56 +705,132 @@ class EditingMixin:
 
         dao = ContractLedgerDAO(self._costflow_db)
         val = "" if new is None else str(new)
-        header_fields = {
-            "led_contract_name": "contract_name",
+        # 头列(改完不重算): 供应商/承包方式/日期/备注。
+        header_simple = {
             "led_vendor_name": "vendor_name",
-            "led_contract_amount": "contract_amount",
+            "led_contracting_method": "contracting_method",
             "led_signed_date": "signed_date",
-            "led_project": "project_id",
+            "led_remark": "remark",
         }
+        regen_fields = {"led_projects", "led_scope", "led_contract_amount"}
+        line_fields = {"led_split_project", "led_scope_code", "led_scope_split_amount"}
+        cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
+        if cur is None:
+            self._v2_refresh_grid()
+            return
         try:
-            if col_key in header_fields:
-                cur = next(
-                    (
-                        c
-                        for c in dao.list_contracts("local", include_deleted=False)
-                        if str(c["id"]) == cid
-                    ),
-                    None,
+            if col_key in header_simple or col_key in regen_fields:
+                pids = contract_project_ids(cur)
+                kwargs = dict(
+                    contract_no=str(cur["contract_no"] or ""),
+                    contract_name=str(cur["contract_name"] or ""),
+                    vendor_name=str(cur["vendor_name"] or ""),
+                    contract_amount=cur["contract_amount"],
+                    signed_date=str(cur["signed_date"] or ""),
+                    project_id=str(cur["project_id"] or ""),
+                    remark=str(cur["remark"] or ""),
+                    contract_kind=str(cur["contract_kind"] or ""),
+                    contracting_method=str(cur["contracting_method"] or ""),
                 )
-                if cur is None:
-                    self._v2_refresh_grid()
-                    return
-                kwargs = {
-                    "contract_name": str(cur["contract_name"] or ""),
-                    "vendor_name": str(cur["vendor_name"] or ""),
-                    "contract_amount": cur["contract_amount"],
-                    "signed_date": str(cur["signed_date"] or ""),
-                    "project_id": str(cur["project_id"] or ""),
-                }
-                field = header_fields[col_key]
-                kwargs[field] = _amt(val) if field == "contract_amount" else val
+                if col_key == "led_projects":
+                    pids = [t.strip() for t in val.split("|") if t.strip()]
+                    kwargs["project_id"] = pids[0] if pids else ""
+                elif col_key == "led_scope":
+                    kwargs["contract_name"] = val
+                elif col_key == "led_contract_amount":
+                    kwargs["contract_amount"] = _amt(val)
+                elif col_key in header_simple:
+                    kwargs[header_simple[col_key]] = val
+                kwargs["raw_json"] = json.dumps({"project_ids": pids})
                 dao.upsert_contract("local", cid, **kwargs)
-            elif col_key in ("led_scope_code", "led_scope_split_amount"):
+                if col_key in regen_fields:
+                    self._v2_regenerate_contract_lines(cid)
+            elif col_key in line_fields:
                 cur_line = (
                     next((ln for ln in dao.lines_for(cid) if str(ln["id"]) == lid), None)
                     if lid
                     else None
                 )
+                project = str(cur_line["project_id"] or "") if cur_line is not None else ""
                 scope = str(cur_line["scope_cost_code"] or "") if cur_line is not None else ""
                 split = cur_line["split_amount"] if cur_line is not None else None
-                if col_key == "led_scope_code":
+                if not project:
+                    pids = contract_project_ids(cur)
+                    project = pids[0] if pids else ""
+                if col_key == "led_split_project":
+                    project = val.strip()
+                elif col_key == "led_scope_code":
                     scope = _peel(val)
                 else:
                     split = _amt(val)
                 dao.upsert_line(
-                    "local", cid, line_id=(lid or None), scope_cost_code=scope, split_amount=split
+                    "local",
+                    cid,
+                    line_id=(lid or None),
+                    scope_cost_code=scope,
+                    split_amount=split,
+                    project_id=project,
+                    raw_json=json.dumps({"user_edited": True}),
                 )
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
         self._v2_refresh_grid()
+
+    def _v2_regenerate_contract_lines(self, cid: str) -> None:
+        """按 项目×合同范围识别码 重建一份合同的明细(R1)。
+
+        平均预填、复用既有自动行 id、保留 ``user_edited`` 行(其项目仍被选中时); 取消项目则
+        连带其行一起删除。与 DB 现有明细做差异: 结果未覆盖的旧行软删, 其余 upsert。"""
+        import json
+
+        from costflow.db import ContractLedgerDAO
+        from costflow.services.budget_recognition import recognize_contract_scope
+        from costflow.services.contract_ledger_split import rebuild_contract_lines
+        from costflow.views.presenter import contract_project_ids
+
+        dao = ContractLedgerDAO(self._costflow_db)
+        cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
+        if cur is None:
+            return
+        pids = contract_project_ids(cur)
+        scope = str(cur["contract_name"] or "")
+        amount = cur["contract_amount"]
+        index = getattr(self, "_costflow_cost_codes", None)
+        recognized = recognize_contract_scope(scope, index) if index is not None else []
+        codes = [c for c, _ in recognized]
+        fallback = pids[0] if pids else ""
+        existing = []
+        for ln in dao.lines_for(cid):
+            try:
+                ue = bool(json.loads(ln["raw_json"] or "{}").get("user_edited"))
+            except (ValueError, TypeError, AttributeError):
+                ue = False
+            existing.append(
+                {
+                    "id": str(ln["id"]),
+                    "project_id": str(ln["project_id"] or "") or fallback,
+                    "scope_cost_code": str(ln["scope_cost_code"] or ""),
+                    "split_amount": ln["split_amount"],
+                    "user_edited": ue,
+                }
+            )
+        specs = rebuild_contract_lines(pids, codes, amount, existing)
+        keep_ids = {s.line_id for s in specs if s.line_id}
+        for ln in dao.lines_for(cid):
+            if str(ln["id"]) not in keep_ids:
+                dao.soft_delete_line("local", str(ln["id"]))
+        for s in specs:
+            dao.upsert_line(
+                "local",
+                cid,
+                line_id=(s.line_id or None),
+                scope_cost_code=s.scope_cost_code,
+                split_amount=s.split_amount,
+                project_id=s.project_id,
+                raw_json=json.dumps({"user_edited": s.user_edited}),
+            )
 
     def _v2_save_attributed_contract(self, row_id, value) -> None:
         """人工指定某条流程的「归属合同」（动态成本大改造 M5）。

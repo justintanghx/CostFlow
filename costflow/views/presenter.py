@@ -209,12 +209,40 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     return rows
 
 
-def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
-    """合同台账视角行（动态成本大改造 M3）。
+def contract_project_ids(contract) -> List[str]:
+    """合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。"""
+    import json
 
-    每份合同一块：合同头列(序号/合同名称/供应商/金额/签订日期/项目)跨该合同的全部明细行
-    竖向合并(merge_group + shared_columns)；每条明细行显示 对应Cost Code + 拆分合同金额。
-    无明细的合同也渲染一行(头列齐全, 科目/拆分列空)。M3b 只读展示, 编辑在 M3c 接。"""
+    out: List[str] = []
+    raw = None
+    try:
+        raw = contract["raw_json"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    if raw:
+        try:
+            data = json.loads(raw)
+            for p in data.get("project_ids") or []:
+                p = str(p or "").strip()
+                if p and p not in out:
+                    out.append(p)
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if not out:
+        single = str(contract["project_id"] or "").strip()
+        if single:
+            out.append(single)
+    return out
+
+
+def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
+    """合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。
+
+    每份合同一块(merge_group)：头列(序号/项目名称/合同范围/供应商/承包方式/金额/日期/备注)
+    跨整块竖向合并; 「合同拆分项目」跨其项目的码行合并(span_overrides); 码/拆分金额每行各自。
+    明细由编辑时按 项目×合同范围识别码 自动生成(见 services.contract_ledger_split); 此处只读渲染。
+    每份合同末尾附一条空白行(line_id="")供「插入行」: 编辑其 拆分项目/Cost Code/金额 即新建一条。
+    合同各明细拆分金额合计 ≠ 合同金额时, 合同金额单元格标红提示。"""
     from costflow.db import ContractLedgerDAO
 
     rows: List[GridRow] = []
@@ -222,18 +250,39 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
         return rows
     header_keys = {
         "led_seq",
-        "led_contract_name",
+        "led_projects",
+        "led_scope",
         "led_vendor_name",
+        "led_contracting_method",
         "led_contract_amount",
         "led_signed_date",
-        "led_project",
+        "led_remark",
     }
     for seq, (contract, lines) in enumerate(ContractLedgerDAO(db).list_with_lines(org_id), start=1):
         cid = str(contract["id"])
         merge = f"ledger-ct-{cid}"
-        # 末尾恒附一条空白明细行(line_id=""): 编辑其 Cost Code/拆分金额即新建明细(M3c "加明细" UX)。
-        line_list = list(lines) + [None]
-        for i, line in enumerate(line_list):
+        projects = contract_project_ids(contract)
+        # 明细按项目分组; 行内 project_id 为空(历史单项目合同)时回退到合同首项目。
+        fallback_pid = projects[0] if projects else ""
+        by_project: dict = {}
+        total_split = 0.0
+        for ln in lines:
+            pid = str(ln["project_id"] or "").strip() or fallback_pid
+            by_project.setdefault(pid, []).append(ln)
+            if ln["split_amount"] is not None:
+                total_split += float(ln["split_amount"])
+        # 项目组顺序 = 合同选中项目 + 明细里出现但未在选中项目中的(兜底)。
+        ordered_projects = list(projects)
+        for pid in by_project:
+            if pid and pid not in ordered_projects:
+                ordered_projects.append(pid)
+
+        amount = contract["contract_amount"]
+        mismatch = amount is not None and abs(total_split - float(amount)) > 0.01
+
+        block_rows: List[GridRow] = []
+
+        def _new_line_row(line, pid: str, pidx: int) -> GridRow:
             line_id = str(line["id"]) if line is not None else ""
             row = GridRow(
                 row_id=f"ledger-{cid}::{line_id}",
@@ -243,24 +292,54 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
                 background="#FFFFFF",
                 merge_group=merge,
             )
-            if i == 0:
-                amount = contract["contract_amount"]
-                row.cells["led_seq"] = str(seq)
-                row.cells["led_contract_name"] = str(contract["contract_name"] or "")
-                row.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
-                row.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
-                row.cells["led_signed_date"] = str(contract["signed_date"] or "")
-                row.cells["led_project"] = str(contract["project_id"] or "")
-                row.cell_bold.add("led_contract_name")
+            row.cells["led_split_project"] = pid
+            # 拆分项目 仅在同项目码行间合并。
+            row.span_overrides["led_split_project"] = f"ledproj-{cid}-{pidx}"
             if line is not None:
                 split = line["split_amount"]
                 row.cells["led_scope_code"] = str(line["scope_cost_code"] or "")
-                row.cells["led_scope_split_amount"] = _fmt_amount(split) if split is not None else ""
+                row.cells["led_scope_split_amount"] = (
+                    _fmt_amount(split) if split is not None else ""
+                )
             row.shared_columns.update(header_keys)
             row.raw_cells.update(
                 {"contract_id": cid, "line_id": line_id, "view_key": "contract_ledger"}
             )
-            rows.append(row)
+            return row
+
+        for pidx, pid in enumerate(ordered_projects):
+            plines = by_project.get(pid, [])
+            if not plines:
+                # 项目暂无明细(刚选项目还没识别出码) → 占位空码行, 供手填。
+                block_rows.append(_new_line_row(None, pid, pidx))
+                continue
+            for ln in plines:
+                block_rows.append(_new_line_row(ln, pid, pidx))
+        if not block_rows:
+            # 全新合同(没项目没明细): 渲染一行(既是头行又是加行)。
+            block_rows.append(_new_line_row(None, "", 0))
+        # 末尾「插入行」: 空 line_id, 拆分项目可编辑(单选)以指定新明细归属项目。
+        add_row = _new_line_row(None, "", len(ordered_projects))
+        add_row.editable_override.add("led_split_project")
+        block_rows.append(add_row)
+
+        # 头列只填首行(其余靠合并显示)。
+        first = block_rows[0]
+        first.cells["led_seq"] = str(seq)
+        first.cells["led_projects"] = " | ".join(projects)
+        first.cells["led_scope"] = str(contract["contract_name"] or "")
+        first.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
+        try:
+            first.cells["led_contracting_method"] = str(contract["contracting_method"] or "")
+        except (KeyError, IndexError):
+            first.cells["led_contracting_method"] = ""
+        first.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
+        first.cells["led_signed_date"] = str(contract["signed_date"] or "")
+        first.cells["led_remark"] = str(contract["remark"] or "")
+        first.cell_bold.add("led_scope")
+        if mismatch:
+            first.cell_fg["led_contract_amount"] = "#C62828"  # 拆分合计≠合同金额, 标红提示
+        rows.extend(block_rows)
     return rows
 
 

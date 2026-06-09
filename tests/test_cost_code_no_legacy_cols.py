@@ -33,7 +33,9 @@ def test_cost_code_view_drops_legacy_contract_columns():
 
 def test_no_duplicate_contract_name_label_in_cost_code():
     labels = [c.label for c in visible_columns(ViewMode.COST_CODE, hidden_keys=set())]
-    assert labels.count("合同名称") == 1  # 只剩 subject_contract_names
+    # 动态成本大改造 II R1: subject_contract_names 改名「合同名称」→「合同范围」; 旧重复列已退役。
+    assert labels.count("合同名称") == 0
+    assert labels.count("合同范围") == 1  # 只剩 subject_contract_names
 
 
 def test_legacy_columns_retired_from_all_views():

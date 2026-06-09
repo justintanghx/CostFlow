@@ -1540,18 +1540,23 @@ class AnalysisMixin:
         self._v2_after_master_data_changed()
 
     def _v2_ledger_add_contract(self) -> None:
-        """合同台账新增一份合同(只需合同名称, 其余字段在台账里逐格填/选)。"""
+        """合同台账新增一份合同(先填合同范围, 其余字段[项目名称/供应商/金额/拆分]在台账里逐格填/选)。
+
+        合同范围存于合同的 ``contract_name`` 字段(标签已改名为「合同范围」)。新增后在台账里选
+        项目名称(多选)+填金额, 软件即按 项目×合同范围识别码 自动拆分明细。"""
         if self._costflow_db is None:
             return
         from PyQt6.QtWidgets import QInputDialog
 
         from costflow.db import ContractLedgerDAO
 
-        name, ok = QInputDialog.getText(self, "新增合同", "合同名称：")
+        scope, ok = QInputDialog.getText(
+            self, "新增合同", "合同范围（如 板式基础 分包商）："
+        )
         if not ok:
             return
         ContractLedgerDAO(self._costflow_db).upsert_contract(
-            "local", contract_name=str(name or "").strip()
+            "local", contract_name=str(scope or "").strip()
         )
         self._v2_refresh_grid()
 

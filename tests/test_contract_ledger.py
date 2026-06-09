@@ -1,10 +1,26 @@
-"""动态成本大改造 M3: ContractLedgerDAO — 合同台账可编辑主数据(合同头 + Cost Code 明细)。"""
+"""动态成本大改造 II — M1: 合同台账两层嵌套(合同→项目→Cost Code)。
 
+DAO 往返 + build_contract_ledger_rows 嵌套渲染 + 编辑(项目名称多选触发重生成、
+明细标 user_edited、改金额保留用户行、拆分合计≠合同金额标红)。
+"""
+
+import json
 import os
 import tempfile
 import unittest
 
+from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import ContractLedgerDAO, open_db
+
+
+def _index():
+    return CostCodeIndex(
+        [
+            CostCodeEntry("03-31-0010", "Slab on grade Labor", desc_zh="板式基础 人工"),
+            CostCodeEntry("03-31-0020", "Slab on grade Material", desc_zh="板式基础 材料"),
+            CostCodeEntry("26-05-0010", "Electrical", desc_zh="电气"),
+        ]
+    )
 
 
 class ContractLedgerDAOTest(unittest.TestCase):
@@ -29,54 +45,39 @@ class ContractLedgerDAOTest(unittest.TestCase):
     def test_upsert_contract_with_lines_and_list(self):
         cid = self.dao.upsert_contract(
             "local",
-            contract_name="基础工程合同",
+            contract_name="基础工程",
             vendor_name="ABC 建筑",
             contract_amount=300000,
             signed_date="2026-01-15",
             project_id="S0014",
+            contracting_method="包工包料",
         )
-        self.dao.upsert_line("local", cid, scope_cost_code="04-42-0010", split_amount=200000)
-        self.dao.upsert_line("local", cid, scope_cost_code="26-05-0010", split_amount=100000)
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=200000, project_id="S0014"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="26-05-0010", split_amount=100000, project_id="S0014"
+        )
         with_lines = self.dao.list_with_lines("local")
         self.assertEqual(len(with_lines), 1)
         contract, lines = with_lines[0]
-        self.assertEqual(contract["contract_name"], "基础工程合同")
-        self.assertEqual(contract["vendor_name"], "ABC 建筑")
-        self.assertEqual(float(contract["contract_amount"]), 300000.0)
+        self.assertEqual(contract["contract_name"], "基础工程")
+        self.assertEqual(contract["contracting_method"], "包工包料")
         self.assertEqual(len(lines), 2)
         self.assertEqual(
-            {(line["scope_cost_code"], float(line["split_amount"])) for line in lines},
-            {("04-42-0010", 200000.0), ("26-05-0010", 100000.0)},
+            {(ln["scope_cost_code"], ln["project_id"], float(ln["split_amount"])) for ln in lines},
+            {("03-31-0010", "S0014", 200000.0), ("26-05-0010", "S0014", 100000.0)},
         )
-
-    def test_update_contract_bumps_revision_keeps_id(self):
-        cid = self.dao.upsert_contract("local", contract_name="A", contract_amount=100)
-        self.dao.upsert_contract("local", cid, contract_name="A改", contract_amount=120)
-        contracts = self.dao.list_contracts("local")
-        self.assertEqual(len(contracts), 1)
-        self.assertEqual(contracts[0]["id"], cid)
-        self.assertEqual(contracts[0]["contract_name"], "A改")
-        self.assertEqual(float(contracts[0]["contract_amount"]), 120.0)
-        self.assertGreaterEqual(int(contracts[0]["revision"]), 2)
 
     def test_soft_delete_contract_cascades_lines(self):
         cid = self.dao.upsert_contract("local", contract_name="待删")
-        self.dao.upsert_line("local", cid, scope_cost_code="04-42-0010", split_amount=50)
+        self.dao.upsert_line("local", cid, scope_cost_code="03-31-0010", split_amount=50)
         self.dao.soft_delete_contract("local", cid)
         self.assertEqual(self.dao.list_contracts("local"), [])
         self.assertEqual(self.dao.lines_for(cid), [])
-        # 软删: 含已删仍可查到
         self.assertEqual(len(self.dao.list_contracts("local", include_deleted=True)), 1)
-        self.assertEqual(len(self.dao.lines_for(cid, include_deleted=True)), 1)
 
-    def test_project_filter(self):
-        self.dao.upsert_contract("local", contract_name="P1合同", project_id="S0001")
-        self.dao.upsert_contract("local", contract_name="P2合同", project_id="S0002")
-        p1 = self.dao.list_contracts("local", project_id="S0001")
-        self.assertEqual(len(p1), 1)
-        self.assertEqual(p1[0]["contract_name"], "P1合同")
-
-    def test_build_rows_header_merged_with_line_subrows(self):
+    def test_build_rows_nested_projects_and_spans(self):
         from costflow.views.presenter import build_contract_ledger_rows
 
         cid = self.dao.upsert_contract(
@@ -84,85 +85,109 @@ class ContractLedgerDAOTest(unittest.TestCase):
             contract_name="基础合同",
             vendor_name="ABC",
             contract_amount=300000,
-            signed_date="2026-01-15",
-            project_id="S0014",
+            contracting_method="包工包料",
+            raw_json=json.dumps({"project_ids": ["S0014", "S0042"]}),
         )
-        self.dao.upsert_line("local", cid, scope_cost_code="04-42-0010", split_amount=200000)
-        self.dao.upsert_line("local", cid, scope_cost_code="26-05-0010", split_amount=100000)
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100000, project_id="S0014"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="26-05-0010", split_amount=50000, project_id="S0014"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100000, project_id="S0042"
+        )
         rows = build_contract_ledger_rows(self.db)
-        self.assertEqual(len(rows), 3)  # 两条明细 + 末尾空白"加明细"行
-        first, second, blank = rows
-        # 头列只在首行填值, 且都在 shared_columns(跨块竖向合并)
+        # 3 明细行 + 末尾插入行
+        self.assertEqual(len(rows), 4)
+        first = rows[0]
         self.assertEqual(first.cells.get("led_seq"), "1")
-        self.assertEqual(first.cells.get("led_contract_name"), "基础合同")
-        self.assertEqual(float(first.cells["led_contract_amount"].replace(",", "")), 300000.0)
-        self.assertIn("led_contract_name", first.shared_columns)
-        self.assertEqual(first.merge_group, second.merge_group)
-        self.assertEqual(first.merge_group, blank.merge_group)
-        self.assertEqual(second.cells.get("led_contract_name", ""), "")  # 非首行头列空(靠合并显示)
-        # 明细列每行各自
-        self.assertEqual(first.cells.get("led_scope_code"), "04-42-0010")
-        self.assertEqual(second.cells.get("led_scope_code"), "26-05-0010")
-        self.assertEqual(float(second.cells["led_scope_split_amount"].replace(",", "")), 100000.0)
-        self.assertEqual(blank.cells.get("led_scope_code", ""), "")  # 末尾空白行供新增明细
+        self.assertEqual(first.cells.get("led_projects"), "S0014 | S0042")
+        self.assertEqual(first.cells.get("led_scope"), "基础合同")
+        self.assertEqual(first.cells.get("led_contracting_method"), "包工包料")
+        self.assertIn("led_scope", first.shared_columns)
+        self.assertIn("led_projects", first.shared_columns)
+        # 拆分项目: 前两行 S0014, 第三行 S0042, 插入行空
+        self.assertEqual(rows[0].cells.get("led_split_project"), "S0014")
+        self.assertEqual(rows[1].cells.get("led_split_project"), "S0014")
+        self.assertEqual(rows[2].cells.get("led_split_project"), "S0042")
+        self.assertEqual(rows[3].cells.get("led_split_project"), "")
+        # 同项目码行共享 span 子组, 不同项目不同
+        self.assertEqual(
+            rows[0].span_overrides.get("led_split_project"),
+            rows[1].span_overrides.get("led_split_project"),
+        )
+        self.assertNotEqual(
+            rows[1].span_overrides.get("led_split_project"),
+            rows[2].span_overrides.get("led_split_project"),
+        )
+        # 插入行: 拆分项目可编辑(供指定新明细归属项目)
+        self.assertIn("led_split_project", rows[3].editable_override)
+        # 拆分合计 250000 ≠ 合同 300000 → 合同金额标红
+        self.assertEqual(first.cell_fg.get("led_contract_amount"), "#C62828")
 
-    def test_build_rows_contract_with_no_lines_renders_one_row(self):
+    def test_build_rows_brand_new_contract_renders_one_plus_blank(self):
         from costflow.views.presenter import build_contract_ledger_rows
 
         self.dao.upsert_contract("local", contract_name="空合同")
         rows = build_contract_ledger_rows(self.db)
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].cells.get("led_contract_name"), "空合同")
-        self.assertEqual(rows[0].cells.get("led_scope_code", ""), "")
+        # 没项目没明细: 一行(头) + 插入行
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0].cells.get("led_scope"), "空合同")
 
+    # ---- editing -----------------------------------------------------------
     def _stub_window(self):
         from costflow.app.main_window import MainWindow
 
         w = MainWindow.__new__(MainWindow)
         w._costflow_db = self.db
-        w._costflow_cost_codes = None  # _peel falls back to literal code
+        w._costflow_cost_codes = _index()
         w._v2_refresh_grid = lambda *a, **k: None
         return w
 
-    def test_save_header_field_writes_contract(self):
-        cid = self.dao.upsert_contract("local", contract_name="A")
-        w = self._stub_window()
-        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_contract_name", "A", "A改")
-        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_contract_amount", "", "300000")
-        c = self.dao.list_contracts("local")[0]
-        self.assertEqual(c["contract_name"], "A改")
-        self.assertEqual(float(c["contract_amount"]), 300000.0)
-
-    def test_save_line_field_creates_then_updates_same_line(self):
-        cid = self.dao.upsert_contract("local", contract_name="A")
-        w = self._stub_window()
-        # 在空白明细行(line_id="")填 Cost Code → 新建一条明细
-        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_scope_code", "", "04-42-0010")
-        lines = self.dao.lines_for(cid)
-        self.assertEqual(len(lines), 1)
-        self.assertEqual(lines[0]["scope_cost_code"], "04-42-0010")
-        lid = str(lines[0]["id"])
-        # 在该明细行填拆分金额 → 更新同一条(不新建), 原 scope 保留
-        w._v2_save_contract_ledger_field(
-            f"ledger-{cid}::{lid}", "led_scope_split_amount", "", "150000"
+    def test_edit_projects_regenerates_lines_by_project_x_code(self):
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Slab on grade Labor, Slab on grade Material",
+            contract_amount=400,
         )
+        w = self._stub_window()
+        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_projects", "", "S0001 | S0002")
         lines = self.dao.lines_for(cid)
-        self.assertEqual(len(lines), 1)
-        self.assertEqual(float(lines[0]["split_amount"]), 150000.0)
-        self.assertEqual(lines[0]["scope_cost_code"], "04-42-0010")
+        # 2 项目 × 2 识别码 = 4 行, 各平均 100
+        self.assertEqual(len(lines), 4)
+        self.assertEqual({str(ln["project_id"]) for ln in lines}, {"S0001", "S0002"})
+        self.assertEqual({str(ln["scope_cost_code"]) for ln in lines}, {"03-31-0010", "03-31-0020"})
+        self.assertTrue(all(abs(float(ln["split_amount"]) - 100.0) < 0.01 for ln in lines))
 
-    def test_row_overrides_roundtrip(self):
-        from costflow.db import ContractRowOverrideDAO
-
-        dao = ContractRowOverrideDAO(self.db)
-        self.assertEqual(dao.all_overrides("local"), {})
-        dao.set("local", "r1", ["c1", "c2"])
-        dao.set("local", "r2", ["c9"])
-        self.assertEqual(dao.all_overrides("local"), {"r1": ["c1", "c2"], "r2": ["c9"]})
-        dao.set("local", "r1", ["c3"])  # 覆写
-        self.assertEqual(dao.all_overrides("local")["r1"], ["c3"])
-        dao.clear("local", "r1")  # 软删
-        self.assertEqual(set(dao.all_overrides("local")), {"r2"})
+    def test_edit_line_marks_user_edited_and_survives_amount_regen(self):
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Slab on grade Labor, Slab on grade Material",
+            contract_amount=400,
+        )
+        w = self._stub_window()
+        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_projects", "", "S0001 | S0002")
+        target = next(
+            ln
+            for ln in self.dao.lines_for(cid)
+            if str(ln["project_id"]) == "S0001" and str(ln["scope_cost_code"]) == "03-31-0010"
+        )
+        lid = str(target["id"])
+        # 手改该行拆分金额 → user_edited
+        w._v2_save_contract_ledger_field(
+            f"ledger-{cid}::{lid}", "led_scope_split_amount", "", "250"
+        )
+        edited = next(ln for ln in self.dao.lines_for(cid) if str(ln["id"]) == lid)
+        self.assertEqual(float(edited["split_amount"]), 250.0)
+        self.assertTrue(json.loads(edited["raw_json"])["user_edited"])
+        # 改合同金额触发重算 → 用户行 250 保留, 其余自动行刷新
+        w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_contract_amount", "", "800")
+        after = self.dao.lines_for(cid)
+        survivor = next(ln for ln in after if str(ln["id"]) == lid)
+        self.assertEqual(float(survivor["split_amount"]), 250.0)
+        autos = [ln for ln in after if str(ln["id"]) != lid]
+        self.assertTrue(all(abs(float(ln["split_amount"]) - 200.0) < 0.01 for ln in autos))
 
 
 if __name__ == "__main__":

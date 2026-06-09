@@ -60,12 +60,17 @@ def test_contract_ledger_view_renders(loaded_window, sample_projects):
 
     model = window._v2_dyn_grid.grid_model()
     keys = [c.key for c in model.columns()]
-    # 需求2: 合同台账列就位。
+    # 动态成本大改造 II R1: 合同台账两层嵌套列就位(项目名称多选/合同范围/拆分项目/拆分Cost Code)。
     for k in (
-        "led_contract_name",
+        "led_projects",
+        "led_scope",
         "led_vendor_name",
+        "led_contracting_method",
         "led_contract_amount",
+        "led_split_project",
         "led_scope_code",
+        "led_scope_split_amount",
+        "led_remark",
     ):
         assert k in keys, f"缺合同台账列 {k}"
     # 空台账也应安全渲染(不崩, 行列表可取)。

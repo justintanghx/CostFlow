@@ -17,12 +17,16 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
+from typing import List, Tuple
 
 from ..cost_code import CostCodeIndex
 from .cost_code_utils import looks_like_cost_code, normalise_cost_code
 
 # Minimum fuzzy ratio for a text match to be accepted (below this → blank).
 FUZZY_THRESHOLD = 0.62
+
+# 合同范围(R1)按这些分隔符切成多个子范围, 每段各识别一个 Cost Code。
+_SCOPE_SPLIT_RE = re.compile(r"[,，、;；/\\\n\r\t|]+|\s{2,}|\+")
 
 
 def _normalise_text(value) -> str:
@@ -123,3 +127,33 @@ def recognize_split_cost_code(
         if best is not None and best_key[0] >= FUZZY_THRESHOLD:
             return (best.code, best.desc_zh, "suggested")
     return ("", "", "unmatched")
+
+
+def recognize_contract_scope(
+    scope_text, index: CostCodeIndex
+) -> List[Tuple[str, str]]:
+    """识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。
+
+    一份合同的「合同范围」常列多个子范围(如 "板式基础 人工, 板式基础 材料" 或
+    "Framing Labor + Concrete")。按 :data:`_SCOPE_SPLIT_RE` 切成子段, 每段复用
+    :func:`recognize_split_cost_code` 的 code-first→描述模糊 逻辑取一个码; 收集去重。
+    整串切不出有效码时, 兜底对整串再识别一次。无任何命中 → 返回 ``[]``(此时合同台账仍
+    按项目渲染空码行供用户手填)。"""
+    if index is None:
+        return []
+    text = str(scope_text or "").strip()
+    if not text:
+        return []
+    segments = [s.strip() for s in _SCOPE_SPLIT_RE.split(text) if s.strip()]
+    out: List[Tuple[str, str]] = []
+    seen: set = set()
+    for seg in segments:
+        code, desc, state = recognize_split_cost_code(seg, "", index)
+        if code and state != "unmatched" and code not in seen:
+            seen.add(code)
+            out.append((code, desc))
+    if not out:
+        code, desc, state = recognize_split_cost_code(text, "", index)
+        if code and state != "unmatched":
+            out.append((code, desc))
+    return out
