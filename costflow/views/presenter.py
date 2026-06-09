@@ -593,9 +593,11 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
                 if key in {"split_amount", "flow_amount"}:
                     if row.is_group:
                         continue
-                elif key in {"subject_incurred_dynamic_cost", "subject_dynamic_cost"}:
-                    continue
+                elif key == "subject_dynamic_cost":
+                    continue  # 动态成本=已发生+待发生, 由下方合成(避免按行重复)
                 elif key.startswith("subject_") or key.startswith("bg_"):
+                    # 动态成本大改造 M7: 预算/已发生/待发生等按码列只合计小计行(is_group),
+                    # 不计预算明细行/流程行; 已发生合计=各码已发生(合同口径)之和。
                     if not row.is_group:
                         continue
                 elif row.is_group:
@@ -631,10 +633,15 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
             footer.cells[key] = _fmt_amount(total)
             footer.cell_bold.add(key)
             footer.cell_fg[key] = ui_colors.FOOTER_FG
-    if view_mode == ViewMode.COST_CODE and footer.cells.get("split_amount"):
-        incurred = _to_float(footer.cells.get("split_amount"))
+    if view_mode == ViewMode.COST_CODE and (
+        footer.cells.get("subject_incurred_dynamic_cost")
+        or footer.cells.get("subject_unincurred_dynamic_cost")
+    ):
+        # 动态成本大改造 M7: 合计行 已发生=各码已发生(合同口径, 上方按小计行合计)之和、
+        # 待发生=各码待发生之和、动态成本=两者和。空台账时各码已发生=该码无合同叶子拆分,
+        # 与旧"split 合计"一致(零回归); 有合同时按合同口径汇总, 与各码口径自洽。
+        incurred = _to_float(footer.cells.get("subject_incurred_dynamic_cost"))
         unincurred = _to_float(footer.cells.get("subject_unincurred_dynamic_cost"))
-        footer.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
         footer.cells["subject_dynamic_cost"] = _fmt_amount(incurred + unincurred)
         footer.cell_bold.update({"subject_incurred_dynamic_cost", "subject_dynamic_cost"})
         footer.cell_fg["subject_incurred_dynamic_cost"] = ui_colors.FOOTER_FG

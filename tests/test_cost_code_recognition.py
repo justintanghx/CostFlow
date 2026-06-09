@@ -294,6 +294,39 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         flow71 = next(r for r in rows if r.row_id == "71-L1")
         self.assertEqual(flow71.span_overrides.get("subject_contract_names"), "ct-none")
 
+    def test_footer_no_double_count_with_budget_detail_rows(self):
+        from costflow.views.grid_columns import visible_columns
+        from costflow.views.presenter import build_footer_row, set_contract_match_context
+
+        set_contract_match_context({}, set())  # 无合同 → 已发生=无合同叶子拆分
+        eng = SplitEngine(_proj_index(), _cc_index())
+        r1 = _rec(80, sw_cost_code="04-42-0010", amount="100")
+        r2 = _rec(81, sw_cost_code="04-42-0010", amount="50")
+        eng.auto_split(r1)
+        eng.auto_split(r2)
+        pbc = {"04-42-0010": [{"item": "A", "budget": "1000"}, {"item": "B", "budget": "500"}]}
+        rows = build_rows(
+            [r1, r2],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+            project_budgets_by_code=pbc,
+        )
+        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
+        # split 合计=流程叶子 150(不含预算明细行/小计行)
+        self.assertEqual(float(footer.cells["split_amount"].replace(",", "")), 150.0)
+        # 预算合计=小计行 1500(不与预算明细行 1000/500 重复计)
+        self.assertEqual(float(footer.cells["bg_amount"].replace(",", "")), 1500.0)
+        # 已发生(无合同)=150; 待发生=1500−150=1350; 动态=1500
+        self.assertEqual(
+            float(footer.cells["subject_incurred_dynamic_cost"].replace(",", "")), 150.0
+        )
+        self.assertEqual(
+            float(footer.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1350.0
+        )
+        self.assertEqual(float(footer.cells["subject_dynamic_cost"].replace(",", "")), 1500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2679,41 +2679,41 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_set_l1_recognized_map `(private)`` | 429 |  |
 | function | `build_rows` | 458 | Produce a flat ordered list of ``GridRow`` for the grid. |
 | function | `build_footer_row` | 548 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 649 |  |
-| function | `_compose_detail `(private)`` | 885 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 904 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 922 |  |
-| function | `_to_float `(private)`` | 932 |  |
-| function | `_split_amount_tokens `(private)`` | 939 |  |
-| function | `_display_split_amount `(private)`` | 947 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 961 | Return direct + descendant cost-code keys for a group header. |
-| function | `_sum_leaf_split_amount `(private)`` | 980 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 985 |  |
-| function | `_leaf_items `(private)`` | 989 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 994 |  |
-| function | `_subject_matches_codes `(private)`` | 1009 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 1015 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 1032 | 科目视角已发生成本. |
-| function | `_grouping_code `(private)`` | 1064 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
-| function | `_group_flat_by_cost_code `(private)`` | 1072 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 1093 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 1110 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 1150 |  |
-| function | `_build_contract_view `(private)`` | 1328 |  |
-| function | `_budget_total_for_project `(private)`` | 1455 |  |
-| function | `_project_area_from_overrides `(private)`` | 1463 |  |
-| function | `_build_cost_summary_view `(private)`` | 1478 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1662 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_supplier_project_name `(private)`` | 1777 |  |
-| function | `_supplier_project_summary `(private)`` | 1784 |  |
-| function | `_supplier_profile `(private)`` | 1813 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 1837 |  |
-| function | `_supplier_display_name `(private)`` | 1871 |  |
-| function | `_normalise_scope_code `(private)`` | 1886 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 1891 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 1911 |  |
-| function | `_build_fee_category_view `(private)`` | 1927 |  |
-| function | `_build_metrics_view `(private)`` | 2058 |  |
+| function | `_populate `(private)`` | 656 |  |
+| function | `_compose_detail `(private)`` | 892 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 911 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 929 |  |
+| function | `_to_float `(private)`` | 939 |  |
+| function | `_split_amount_tokens `(private)`` | 946 |  |
+| function | `_display_split_amount `(private)`` | 954 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 968 | Return direct + descendant cost-code keys for a group header. |
+| function | `_sum_leaf_split_amount `(private)`` | 987 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 992 |  |
+| function | `_leaf_items `(private)`` | 996 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 1001 |  |
+| function | `_subject_matches_codes `(private)`` | 1016 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 1022 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 1039 | 科目视角已发生成本. |
+| function | `_grouping_code `(private)`` | 1071 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
+| function | `_group_flat_by_cost_code `(private)`` | 1079 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 1100 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 1117 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 1157 |  |
+| function | `_build_contract_view `(private)`` | 1335 |  |
+| function | `_budget_total_for_project `(private)`` | 1462 |  |
+| function | `_project_area_from_overrides `(private)`` | 1470 |  |
+| function | `_build_cost_summary_view `(private)`` | 1485 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 1669 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_supplier_project_name `(private)`` | 1784 |  |
+| function | `_supplier_project_summary `(private)`` | 1791 |  |
+| function | `_supplier_profile `(private)`` | 1820 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 1844 |  |
+| function | `_supplier_display_name `(private)`` | 1878 |  |
+| function | `_normalise_scope_code `(private)`` | 1893 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 1898 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 1918 |  |
+| function | `_build_fee_category_view `(private)`` | 1934 |  |
+| function | `_build_metrics_view `(private)`` | 2065 |  |
 
 ### `costflow/views/project_filter.py`
 
