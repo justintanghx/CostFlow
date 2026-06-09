@@ -21,7 +21,7 @@ import re
 from typing import Any
 
 from openpyxl.utils import get_column_letter
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRect, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -243,11 +243,10 @@ class BudgetSheetModel(QAbstractTableModel):
                 return _RECOG_HEADERS[section]
             return get_column_letter(section - 1)  # original col 0 → 'A'
         if role == Qt.ItemDataRole.DisplayRole:
-            if section in self._groups:  # 可折叠组的开关行
-                return f"{section + 1} {'⊞' if section in self._collapsed else '⊟'}"
+            # 行号(折叠/展开状态改由 _OutlineHeader 在左侧画 Excel 式 +/- 方框, 见 bug4)。
             return str(section + 1)
         if role == Qt.ItemDataRole.ToolTipRole and section in self._groups:
-            return "点击行号折叠 / 展开该分组"
+            return "点击 +/- 方框或行号，折叠 / 展开该分组"
         if role == Qt.ItemDataRole.FontRole and section == self._summary_row:
             f = QFont()
             f.setBold(True)
@@ -460,6 +459,65 @@ class CostCodeComboDelegate(QStyledItemDelegate):
         model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
 
 
+class _OutlineHeader(QHeaderView):
+    """预算大纲的纵向表头: 在行号左侧画 Excel/WPS 式的 +/- 方框与竖向连线(bug4)。
+
+    旧版把折叠开关画成行号后面一个很小的 ⊟/⊞, owner "看半天没发现、不好用"。这里
+    像 Excel 那样: 每个可折叠组的开关行画一个带边框的 [+]/[−] 方框([+]=已折叠可展开,
+    [−]=已展开可折叠), 组内各行在左侧画一条竖向连线连成"括号", 行号右对齐在方框右边。
+    点击仍沿用既有 sectionClicked→_toggle_group(点方框或整列行号都可), 右键菜单不变。
+    """
+
+    STRIP_W = 20  # 左侧大纲区宽度(放方框/连线)
+    _BOX = 11  # +/- 方框边长
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Vertical, parent)
+        self.setSectionsClickable(True)
+        self.setHighlightSections(False)
+
+    def _groups_collapsed(self):
+        m = self.model()
+        return (getattr(m, "_groups", {}) or {}, getattr(m, "_collapsed", set()) or set())
+
+    def paintSection(self, painter, rect, idx):  # type: ignore[override]
+        groups, collapsed = self._groups_collapsed()
+        m = self.model()
+        painter.save()
+        painter.fillRect(rect, QColor("#f3f4f6"))
+        painter.setPen(QColor("#d9dde3"))
+        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+        painter.drawLine(rect.topRight(), rect.bottomRight())
+        is_toggle = idx in groups
+        in_group = is_toggle or any(s <= idx <= e for (s, e) in groups.values())
+        line_x = rect.left() + self.STRIP_W // 2
+        if in_group:  # 竖向连线(把组连成括号)
+            painter.setPen(QColor("#9aa3af"))
+            painter.drawLine(line_x, rect.top(), line_x, rect.bottom())
+        if is_toggle:  # [+]/[−] 方框
+            cy = rect.center().y()
+            box = QRect(line_x - self._BOX // 2, cy - self._BOX // 2, self._BOX, self._BOX)
+            painter.fillRect(box, QColor("#ffffff"))
+            painter.setPen(QColor("#6b7280"))
+            painter.drawRect(box)
+            painter.drawLine(box.left() + 2, box.center().y(), box.right() - 2, box.center().y())
+            if idx in collapsed:  # 折叠态 → 竖杠组成 +
+                painter.drawLine(box.center().x(), box.top() + 2, box.center().x(), box.bottom() - 2)
+        # 行号(汇总行加粗), 右对齐在大纲区右侧
+        painter.setPen(QColor("#374151"))
+        f = painter.font()
+        f.setBold(idx == getattr(m, "_summary_row", -1))
+        painter.setFont(f)
+        num_rect = QRect(
+            rect.left() + self.STRIP_W, rect.top(),
+            rect.width() - self.STRIP_W - 4, rect.height(),
+        )
+        painter.drawText(
+            num_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(idx + 1)
+        )
+        painter.restore()
+
+
 class BudgetSheetWidget(QWidget):
     """A single project's budget sheet, rendered ~1:1 with the source Excel.
 
@@ -523,6 +581,7 @@ class BudgetSheetWidget(QWidget):
 
     def _init_view(self, view: QTableView, *, frozen: bool) -> None:
         view.setModel(self.model)
+        view.setVerticalHeader(_OutlineHeader(view))  # bug4: Excel/WPS 式 +/- 大纲表头
         view.setAlternatingRowColors(False)
         view.setShowGrid(True)
         view.setWordWrap(False)
@@ -567,7 +626,12 @@ class BudgetSheetWidget(QWidget):
                     continue
         # equalise the row-number (vertical header) width across both views so the frozen
         # band and the scrolling body keep their columns aligned (fixes column drift).
-        vh_w = self.fontMetrics().horizontalAdvance(f"{max(self.model.rowCount(), 1)} ⊟") + 18
+        # 行号宽度 = 大纲区(放 +/- 方框/连线) + 最大行号文字 + 余量(bug4)。
+        vh_w = (
+            _OutlineHeader.STRIP_W
+            + self.fontMetrics().horizontalAdvance(str(max(self.model.rowCount(), 1)))
+            + 10
+        )
         for view in views:
             view.verticalHeader().setFixedWidth(vh_w)
         if self._frozen_top is not None:
