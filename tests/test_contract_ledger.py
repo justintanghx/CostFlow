@@ -151,6 +151,19 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(float(lines[0]["split_amount"]), 150000.0)
         self.assertEqual(lines[0]["scope_cost_code"], "04-42-0010")
 
+    def test_row_overrides_roundtrip(self):
+        from costflow.db import ContractRowOverrideDAO
+
+        dao = ContractRowOverrideDAO(self.db)
+        self.assertEqual(dao.all_overrides("local"), {})
+        dao.set("local", "r1", ["c1", "c2"])
+        dao.set("local", "r2", ["c9"])
+        self.assertEqual(dao.all_overrides("local"), {"r1": ["c1", "c2"], "r2": ["c9"]})
+        dao.set("local", "r1", ["c3"])  # 覆写
+        self.assertEqual(dao.all_overrides("local")["r1"], ["c3"])
+        dao.clear("local", "r1")  # 软删
+        self.assertEqual(set(dao.all_overrides("local")), {"r2"})
+
 
 if __name__ == "__main__":
     unittest.main()

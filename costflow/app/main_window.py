@@ -1397,59 +1397,68 @@ class MainWindow(
         ``overpaid``, ``amount_confirmed``.
         """
         out: dict = {}
-        if self._costflow_db is None:
+        if self._costflow_db is None or split_engine is None:
+            self._v2_contract_match_result = None
             return out
         try:
-            from costflow.contract_engine import ContractEngine
+            from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
+            from costflow.services.contract_matching import (
+                LeafKey,
+                LedgerContract,
+                match_contracts,
+            )
 
-            if (
-                not hasattr(self, "_costflow_contract_engine")
-                or self._costflow_contract_engine is None
-            ):
-                self._costflow_contract_engine = ContractEngine(self._costflow_db)
-                self._costflow_contract_engine.reload()
-            eng = self._costflow_contract_engine
-            gen = int(getattr(self, "_v2_db_generation", 0))
-            split_count = len(getattr(split_engine, "all_rows", {}) or {})
-            cache_key = (gen, split_count, len(getattr(eng, "contract_for_row", {}) or {}))
-            cached = getattr(self, "_v2_contracts_by_row_cache", None)
-            if cached and cached.get("key") == cache_key:
-                all_out = cached.get("rows") or {}
-            else:
-                start = time.perf_counter()
-                aggs = eng.aggregate(split_engine.all_rows)
-                all_out: dict = {}
-                for agg in aggs:
-                    cell = {
-                        "contract_id": agg.contract_id,
-                        "name": agg.name,
-                        "total_amount": agg.total_amount,
-                        "amount": agg.primary_change_amount,
-                        "cost_code": agg.cost_code,
-                        "kind": agg.kind,
-                        "standalone_change": agg.standalone_change,
-                        "paid": agg.cum_paid,
-                        "cum_ratio": agg.cum_ratio,
-                        "remaining": agg.remaining,
-                        "overpaid": agg.overpaid,
-                        "amount_confirmed": agg.amount_confirmed,
-                        # 项目 8.4 — 把 ContractAggregate.planned_amount 透传给
-                        # presenter，让 contract_planned 单元格显示该值。
-                        "planned_no": getattr(agg, "planned_no", ""),
-                        "planned_name": getattr(agg, "planned_name", ""),
-                        "planned_amount": agg.planned_amount,
-                        "split_subject": agg.split_subject,
-                        "split_amount": agg.split_amount,
-                        "splits": list(
-                            getattr(eng, "splits_by_contract", {}).get(agg.contract_id, []) or []
-                        ),
-                    }
-                    for rid in agg.row_ids:
-                        all_out[rid] = cell
-                self._v2_contracts_by_row_cache = {"key": cache_key, "rows": all_out}
-                self._v2_perf(
-                    "v2_refresh.contract_aggregate", start, rows=len(all_out), splits=split_count
+            rec_by_id = {r.record_id: r for r in (self._costflow_records or [])}
+            leaves = []
+            for sr in (getattr(split_engine, "all_rows", {}) or {}).values():
+                if getattr(sr, "level", None) not in (0, 3):
+                    continue
+                rec = rec_by_id.get(getattr(sr, "record_id", None))
+                derived = (getattr(rec, "derived", None) or {}) if rec is not None else {}
+                vendor = str(
+                    derived.get("recognized_vendor_name")
+                    or (rec.get("payee") if rec is not None else "")
+                    or ""
                 )
+                detail = (
+                    " ".join(str(rec.get(k) or "") for k in ("desc_details", "desc_reason"))
+                    if rec is not None
+                    else ""
+                )
+                leaves.append(
+                    LeafKey(
+                        row_id=sr.row_id,
+                        code=(
+                            getattr(sr, "recognized_cost_code", "")
+                            or getattr(sr, "cost_code", "")
+                            or ""
+                        ),
+                        project=str(getattr(sr, "recognized_project_name", "") or ""),
+                        vendor=vendor,
+                        amount=float(getattr(sr, "split_amount", 0.0) or 0.0),
+                        detail=detail,
+                    )
+                )
+            contracts = []
+            for c, lines in ContractLedgerDAO(self._costflow_db).list_with_lines("local"):
+                contracts.append(
+                    LedgerContract(
+                        contract_id=str(c["id"]),
+                        name=str(c["contract_name"] or ""),
+                        vendor=str(c["vendor_name"] or ""),
+                        project=str(c["project_id"] or ""),
+                        amount=float(c["contract_amount"] or 0.0),
+                        signed_date=str(c["signed_date"] or ""),
+                        lines=[
+                            (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
+                            for ln in lines
+                        ],
+                    )
+                )
+            overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
+            result = match_contracts(leaves, contracts, overrides)
+            self._v2_contract_match_result = result
+            all_out = result.contracts_by_row
             if records is not None:
                 visible_ids = set()
                 for rec in records:
@@ -1459,6 +1468,7 @@ class MainWindow(
             return dict(all_out)
         except Exception as e:
             print(f"_v2_build_contracts_by_row warning: {e}")
+            self._v2_contract_match_result = None
         return out
 
     # ------------------------------------------------------------------

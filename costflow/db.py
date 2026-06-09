@@ -2480,6 +2480,59 @@ class ContractLedgerDAO:
             )
 
 
+class ContractRowOverrideDAO:
+    """人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。
+
+    合同匹配引擎优先读它、跳过自动打分；重导入/字典变都不动它，仅 owner 重选时覆写
+    (同 ``is_user_modified`` 哲学)。``contract_ids_json`` 存合同 id 列表(支持一行归多合同)。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def all_overrides(self, org_id: str) -> "Dict[str, List[str]]":
+        out: Dict[str, List[str]] = {}
+        for r in self.db.fetchall(
+            "SELECT row_id, contract_ids_json FROM cloud_contract_row_overrides "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            (org_id,),
+        ):
+            try:
+                ids = json.loads(r["contract_ids_json"] or "[]")
+            except (ValueError, TypeError):
+                ids = []
+            out[str(r["row_id"])] = [str(i) for i in ids if str(i).strip()]
+        return out
+
+    def set(self, org_id: str, row_id: str, contract_ids: "Sequence[str]") -> None:
+        now = str(time.time())
+        payload = json.dumps([str(i) for i in (contract_ids or []) if str(i).strip()])
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO cloud_contract_row_overrides(
+                    org_id, row_id, contract_ids_json,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(org_id, row_id) DO UPDATE SET
+                    contract_ids_json=excluded.contract_ids_json,
+                    updated_at=excluded.updated_at,
+                    revision=cloud_contract_row_overrides.revision+1,
+                    is_deleted=0, deleted_at=NULL
+                """,
+                (org_id, str(row_id), payload, now, now),
+            )
+
+    def clear(self, org_id: str, row_id: str) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_contract_row_overrides SET is_deleted=1, deleted_at=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND row_id=?",
+                (now, now, org_id, str(row_id)),
+            )
+
+
 # Sentinel for ``update_current`` so callers can distinguish "leave unchanged"
 # (param omitted) from "set to NULL" (param passed as None) — clearing the
 # 汇总行 must be able to wipe ``budget_amount`` back to empty.

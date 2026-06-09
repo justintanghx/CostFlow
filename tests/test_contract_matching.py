@@ -1,0 +1,108 @@
+"""动态成本大改造 M4: 合同匹配引擎(纯函数)。"""
+
+import unittest
+
+from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+
+
+def _c(cid, name, vendor, project, amount, lines):
+    return LedgerContract(
+        contract_id=cid, name=name, vendor=vendor, project=project, amount=amount, lines=lines
+    )
+
+
+class IncurredAggregationTest(unittest.TestCase):
+    def test_incurred_by_code_sums_contract_lines_independent_of_flows(self):
+        contracts = [
+            _c(
+                "c1", "合同A", "ABC", "P1", 300000, [("04-42-0010", 200000), ("26-05-0010", 100000)]
+            ),
+            _c("c2", "合同B", "XYZ", "P1", 50000, [("04-42-0010", 50000)]),
+        ]
+        res = match_contracts([], contracts)  # 无流程也算已签订(承诺额)
+        self.assertEqual(res.incurred_by_code["04-42-0010"], 250000.0)  # 200000 + 50000
+        self.assertEqual(res.incurred_by_code["26-05-0010"], 100000.0)
+        self.assertEqual(res.contract_names_by_code["04-42-0010"], ["合同A", "合同B"])  # 有序去重
+        self.assertEqual(res.contract_names_by_code["26-05-0010"], ["合同A"])
+
+
+class FlowMatchTest(unittest.TestCase):
+    def _contracts(self):
+        return [_c("c1", "合同A", "ABC", "P1", 300000, [("04-42-0010", 200000)])]
+
+    def test_unique_match_sets_contracts_by_row(self):
+        leaf = LeafKey("r1", code="04-42-0010", project="P1", vendor="ABC", amount=120000)
+        res = match_contracts([leaf], self._contracts())
+        self.assertIn("r1", res.contracts_by_row)
+        self.assertEqual(res.contracts_by_row["r1"]["name"], "合同A")
+        self.assertEqual(res.contracts_by_row["r1"]["amount"], 200000)  # 该码合同拆分
+        self.assertNotIn("04-42-0010", res.uncontracted_by_code)  # 已覆盖
+
+    def test_no_candidate_vendor_mismatch_is_uncontracted(self):
+        leaf = LeafKey("r1", code="04-42-0010", project="P1", vendor="别的供应商", amount=120000)
+        res = match_contracts([leaf], self._contracts())
+        self.assertNotIn("r1", res.contracts_by_row)
+        self.assertEqual(res.uncontracted_by_code["04-42-0010"], 120000.0)
+
+    def test_no_candidate_code_mismatch_is_uncontracted(self):
+        leaf = LeafKey("r1", code="99-99-9999", project="P1", vendor="ABC", amount=5000)
+        res = match_contracts([leaf], self._contracts())
+        self.assertEqual(res.uncontracted_by_code["99-99-9999"], 5000.0)
+
+    def test_multi_candidate_resolved_by_detail_contains_name(self):
+        contracts = [
+            _c("c1", "甲合同", "ABC", "P1", 100000, [("04-42-0010", 100000)]),
+            _c("c2", "乙合同", "ABC", "P1", 80000, [("04-42-0010", 80000)]),
+        ]
+        leaf = LeafKey(
+            "r1",
+            code="04-42-0010",
+            project="P1",
+            vendor="ABC",
+            amount=30000,
+            detail="支付乙合同进度款",
+        )
+        res = match_contracts([leaf], contracts)
+        self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "c2")
+        self.assertNotIn("r1", res.ambiguous_row_ids)
+
+    def test_multi_candidate_ambiguous_without_hint(self):
+        contracts = [
+            _c("c1", "甲合同", "ABC", "P1", 100000, [("04-42-0010", 100000)]),
+            _c("c2", "乙合同", "ABC", "P1", 80000, [("04-42-0010", 80000)]),
+        ]
+        leaf = LeafKey(
+            "r1", code="04-42-0010", project="P1", vendor="ABC", amount=30000, detail="进度款"
+        )
+        res = match_contracts([leaf], contracts)
+        self.assertIn("r1", res.ambiguous_row_ids)
+        self.assertNotIn("r1", res.contracts_by_row)
+        # 歧义 ≠ 无合同(确在某合同下, 只是归属未定)
+        self.assertNotIn("04-42-0010", res.uncontracted_by_code)
+
+    def test_override_takes_precedence_over_ambiguity(self):
+        contracts = [
+            _c("c1", "甲合同", "ABC", "P1", 100000, [("04-42-0010", 100000)]),
+            _c("c2", "乙合同", "ABC", "P1", 80000, [("04-42-0010", 80000)]),
+        ]
+        leaf = LeafKey(
+            "r1", code="04-42-0010", project="P1", vendor="ABC", amount=30000, detail="进度款"
+        )
+        res = match_contracts([leaf], contracts, overrides={"r1": ["c2"]})
+        self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "c2")
+        self.assertNotIn("r1", res.ambiguous_row_ids)
+
+    def test_same_code_two_suppliers_matches_by_supplier(self):
+        contracts = [
+            _c("c1", "合同A", "ABC", "P1", 100000, [("04-42-0010", 100000)]),
+            _c("c2", "合同B", "XYZ", "P1", 80000, [("04-42-0010", 80000)]),
+        ]
+        leaf_a = LeafKey("rA", code="04-42-0010", project="P1", vendor="ABC", amount=10000)
+        leaf_b = LeafKey("rB", code="04-42-0010", project="P1", vendor="XYZ", amount=20000)
+        res = match_contracts([leaf_a, leaf_b], contracts)
+        self.assertEqual(res.contracts_by_row["rA"]["contract_id"], "c1")
+        self.assertEqual(res.contracts_by_row["rB"]["contract_id"], "c2")
+
+
+if __name__ == "__main__":
+    unittest.main()
