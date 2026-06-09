@@ -1005,6 +1005,14 @@ class Grid(QTableView):
         # Fixed one-row footer. It uses its own model so the totals stay pinned
         # while the main table scrolls vertically.
         self._footer_height = 26
+        # M9/D10: 合计行启用时, 数据区底部要长期保留一条 footer_total_height 高的
+        # 专属空白带(setViewportMargins bottom)。麻烦在于 QTableView.updateGeometries()
+        # 每次重排都会把 bottom 边距重置回 0(它只用边距摆自己的行/列头), 把我们留的
+        # 带子吃掉, 于是数据区铺满全高、合计行盖住最后一行(owner 报障根因)。下面用
+        # _footer_active 记录“是否需要保留带子”, 并在 updateGeometries 里重新补上;
+        # _in_update_geometries 防止补边距时再次触发 updateGeometries 造成递归。
+        self._footer_active = False
+        self._in_update_geometries = False
         self._footer_model = GridModel(self)
         self._footer_model.set_view_mode(self._model._mode, self._model._hidden_keys)
         self._footer_view = QTableView(self)
@@ -1100,18 +1108,75 @@ class Grid(QTableView):
 
     def set_footer_row(self, row: Optional[GridRow]) -> None:
         if row is None:
+            self._footer_active = False
             self._footer_model.set_rows([])
             self._footer_view.hide()
-            self.setViewportMargins(0, 0, 0, 0)
+            self._reserve_footer_band()
             self._update_frozen_geometry()
             return
+        self._footer_active = True
         self._footer_model.set_rows([row])
-        self.setViewportMargins(0, 0, 0, self._footer_total_height())
+        self._reserve_footer_band()
         self._footer_view.show()
         self._footer_view.raise_()
         self._apply_column_widths()
         self._update_footer_geometry()
         self._update_frozen_geometry()
+
+    def _reserve_footer_band(self) -> None:
+        """重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带,
+        否则归零。只动 bottom, 保留 QTableView 为左/上行列头设置的 left/top 边距,
+        避免把行号列/列头挤掉。"""
+        m = self.viewportMargins()
+        bottom = self._footer_total_height() if self._footer_active else 0
+        if m.bottom() == bottom:
+            return
+        self.setViewportMargins(m.left(), m.top(), m.right(), bottom)
+
+    def updateGeometries(self):  # type: ignore[override]
+        # QTableView.updateGeometries() 会用 setViewportMargins 摆放自己的行/列头,
+        # 并把 bottom 边距重置为 0 —— 这会吃掉我们为合计行预留的底部带。super() 之后
+        # 立刻把带子补回, 再校正合计行几何。_in_update_geometries 防止 _reserve_footer_band
+        # 内部的 setViewportMargins 再次回调本函数导致无限递归。
+        if getattr(self, "_in_update_geometries", False):
+            # 再入: 我们在外层补底边距时, setViewportMargins 会同步重排并回调本函数。
+            # 此处什么都不做(尤其不能再调 super, 否则它又把 bottom 清零, 把刚补上的
+            # 预留带吃掉)。外层已经把 super 的版面算好了, 这里直接返回即可。
+            return
+        # 构造期 QTableView.__init__ 会调本函数, 此时自定义 overlay(_footer_view/
+        # _frozen_view)尚未建好, 直接走原生逻辑即可。
+        if getattr(self, "_footer_view", None) is None:
+            super().updateGeometries()
+            return
+        self._in_update_geometries = True
+        try:
+            super().updateGeometries()
+            if self._footer_active:
+                self._reserve_footer_band()
+                # super 用“满高 viewport”(bottom=0)算了纵向滚动范围, 补上底边距后
+                # viewport 矮了 footer_total_height, 范围会少一截、最后一行被裁在
+                # 预留带边缘。改用按像素滚动并把范围补足这段高度, 保证最后一行能
+                # 完整滚到合计行之上(D10 不遮挡最后一行)。
+                self._compensate_vertical_range()
+        finally:
+            self._in_update_geometries = False
+        self._update_footer_geometry()
+        self._update_frozen_geometry()
+
+    def _compensate_vertical_range(self) -> None:
+        """补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。
+
+        QTableView.updateGeometries 以满高 viewport 计算纵向范围, 而我们随后用
+        setViewportMargins 在底部留出 footer_total_height。按像素滚动模式下, 范围
+        = 内容总高 − viewport 高; 这里把范围下限按预留带高度补足, 使滚到底时最后
+        一行完整落在合计行之上, 而非被裁在预留带边缘。"""
+        if self.verticalScrollMode() != QAbstractItemView.ScrollMode.ScrollPerPixel:
+            return
+        vbar = self.verticalScrollBar()
+        extra = self._footer_total_height()
+        # rangeChanged 会回调 _update_footer_geometry, 但我们已在再入保护内, 安全。
+        if extra > 0 and vbar.maximum() > 0:
+            vbar.setMaximum(vbar.maximum() + extra)
 
     def apply_state(
         self,
@@ -1359,11 +1424,23 @@ class Grid(QTableView):
     def _update_footer_geometry(self) -> None:
         if not getattr(self, "_footer_view", None) or not self._footer_model.rowCount():
             return
+        # 动态成本大改造 M9 / D10 (需求9): 合计行不再遮挡数据与横向滚动条。
+        # set_footer_row 通过 setViewportMargins(0,0,0,footer_total) 在数据区底部
+        # 预留一条专属空白带; Qt 的布局顺序是“数据区 → 预留带 → 横向滚动条”。
+        # 这里直接取 Qt 已算好的 viewport 实际几何(它已正确扣除列头、左侧行号列
+        # 以及横向/纵向滚动条),把 footer 紧贴 viewport 底边放进预留带:
+        #   * footer 顶 = viewport 底 → 永远在最后一行数据“之下”,不盖数据;
+        #   * footer 底 = viewport 底 + footer_total ≤ 横向滚动条顶 → 不盖滚动条;
+        #   * x/宽 跟随 viewport → 与数据列对齐、不伸进纵向滚动条。
+        # 旧实现用 self.height() 手工减 frameWidth/滚动条高,并靠
+        # horizontalScrollBar().isVisible() 猜测滚动条是否存在——该猜测在刷新
+        # 期常读到 False,使 footer 下移 hscroll_h 而盖住滚动条/最后一行
+        # (owner 报障的根因)。改用 viewport 几何后不再需要任何猜测。
+        geo = self.viewport().geometry()
         h = self._footer_total_height()
-        x = self.verticalHeader().width() + self.frameWidth()
-        hscroll_h = self.horizontalScrollBar().sizeHint().height() if self.horizontalScrollBar().isVisible() else 0
-        y = max(self.horizontalHeader().height(), self.height() - hscroll_h - h - self.frameWidth())
-        w = max(0, self.width() - x - self.frameWidth())
+        x = geo.x()
+        w = geo.width()
+        y = geo.y() + geo.height()
         self._footer_view.setGeometry(x, y, w, h)
         self._footer_view.horizontalScrollBar().setValue(self.horizontalScrollBar().value())
         self._footer_view.raise_()
