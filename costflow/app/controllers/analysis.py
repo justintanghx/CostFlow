@@ -2340,8 +2340,28 @@ class AnalysisMixin:
             return
         user = self._v2_current_user_name() if hasattr(self, "_v2_current_user_name") else "local"
         dao = ProjectBudgetVersionDAO(self._costflow_db)
+        from costflow.services.project_budget_workbook import read_styled_sheets
+
         imported = 0
+        # #1 加速: 扫描只读值; 这里只对「选中的 sheet」按文件重读完整带样式网格(每文件一次、
+        # only_sheets 限定), 没选的 sheet 不做昂贵的带样式解析。富快照仅用于选中导入的 sheet。
+        styled_by_file: dict = {}
         for scan, pid, pname in selections:
+            path = scan.get("path")
+            if scan.get("values_only") and path:
+                cache = styled_by_file.get(path)
+                if cache is None:
+                    wanted = {s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path}
+                    try:
+                        sheets, _err = read_styled_sheets(path, with_styles=True, only_sheets=wanted)
+                        cache = {str(n): g for n, g in sheets}
+                    except Exception as e:  # noqa: BLE001
+                        print(f"budget styled re-read warning: {e}")
+                        cache = {}
+                    styled_by_file[path] = cache
+                full = cache.get(str(scan.get("sheet_name")))
+                if full is not None:
+                    scan = {**scan, "grid": full, "values_only": False}
             try:
                 payload = build_version_payload(
                     scan, pid, pname, self._costflow_cost_codes, imported_by=user
@@ -2352,15 +2372,21 @@ class AnalysisMixin:
                 imported += 1
             except Exception as e:  # noqa: BLE001 — 单个 sheet 失败不应中断其它
                 print(f"budget import warning ({scan.get('sheet_name')}): {e}")
+        # ★只 reload 一次: 从非预算视角导入时, 切换视角的刷新链已 reload 工作簿; 若再 explicit
+        # reload 一次 → 主线程把每个项目预算重解析两遍 → owner 报障「导入后重算卡死」。
+        # 故: 不在预算视角 → 靠切换链 reload; 已在预算视角(切换会短路不刷新) → 手动 reload 一次。
+        wb = getattr(self, "_v2_budget_workbook", None)
         try:
             from costflow.views.grid_columns import ViewMode
 
-            self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
+            if getattr(self, "_v2_view_mode", None) != ViewMode.PROJECT_BUDGET:
+                self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
+            elif wb is not None:
+                wb.reload()
         except Exception as e:
             print(f"budget view switch warning: {e}")
-        wb = getattr(self, "_v2_budget_workbook", None)
-        if wb is not None:
-            wb.reload()
+            if wb is not None:
+                wb.reload()
         QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
 
     def _v2_import_budget_file(self) -> None:

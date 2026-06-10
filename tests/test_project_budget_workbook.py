@@ -123,6 +123,18 @@ def test_version_dao_add_reimport_history(db):
     assert len(dao.history_for_project(LOCAL_ORG_ID, "P1")) == 2
 
 
+def test_version_dao_hard_delete_removes_everything(db):
+    """owner 需求#4: 真删除 = 标签 + 全部版本物理移除, 不可恢复(不进 deleted_tabs)。"""
+    dao = ProjectBudgetVersionDAO(db)
+    dao.add_version(LOCAL_ORG_ID, "P1", _sample_version("v1", 3000.0))
+    assert len(dao.list_tabs(LOCAL_ORG_ID)) == 1
+    dao.hard_delete_tab(LOCAL_ORG_ID, "P1")
+    assert dao.list_tabs(LOCAL_ORG_ID) == []
+    assert dao.history_for_project(LOCAL_ORG_ID, "P1") == []
+    assert dao.current_for_project(LOCAL_ORG_ID, "P1") is None
+    assert dao.deleted_tabs(LOCAL_ORG_ID) == []  # 区别软删除: 不可恢复
+
+
 def test_budget_sheet_model_render(qapp, db):
     from costflow.views.budget_sheet import BudgetSheetModel, BudgetSheetWidget, parse_version_row
 
@@ -466,12 +478,13 @@ def test_formula_cells_are_computed_not_blank(db, tmp_path):
     )
 
     scans = scan_budget_files(db, [_write_formula_xlsx(tmp_path)], None)
-    grid = scans[0]["grid"]
-    # formula Amount cells computed (D*F), not blank
+    # 修复#1: 扫描只读值(openpyxl 生成的公式无缓存→预览空, 加速); 导入时 build 重读完整样式
+    # 并用 _SheetFormulaCalc 计算公式 → 富快照里公式值正确(D*F / SUM)。
+    payload = build_version_payload(scans[0], "P1", "P", _index())
+    grid = payload["snapshot"]
     assert _to_float(grid["values"][1][6]) == 1000.0  # 10 * 100
     assert _to_float(grid["values"][2][6]) == 2000.0  # 5 * 400
     assert _to_float(grid["values"][3][6]) == 3000.0  # SUM(G2:G3)
-    payload = build_version_payload(scans[0], "P1", "P", _index())
     assert abs(payload["budget_amount"] - 3000.0) < 0.01  # summary (TOTAL) row
 
 

@@ -399,11 +399,40 @@ def _grid_from_worksheet(ws_form, calc: _SheetFormulaCalc) -> dict:
     }
 
 
-def read_styled_sheets(path) -> tuple[list[tuple[str, dict]], list[str]]:
-    """Return ([(sheet_name, grid)], errors). xlsx → openpyxl (full styles + computed
-    formula values); csv → values only."""
+def _values_only_grid(ws) -> dict:
+    """单 sheet「只读值」网格(扫描预览加速): 不抽逐格样式、不算公式(``cell.value`` 取 Excel
+    缓存值), 仅保留值 + 合并区。供 ``read_styled_sheets(with_styles=False)`` 用。"""
+    n_rows = ws.max_row or 0
+    n_cols = ws.max_column or 0
+    values = [["" for _ in range(n_cols)] for _ in range(n_rows)]
+    for row in ws.iter_rows(min_row=1, max_row=n_rows, max_col=n_cols):
+        for cell in row:
+            r, c = cell.row - 1, cell.column - 1
+            if r < 0 or c < 0:
+                continue
+            values[r][c] = _fmt_cell_value(cell.value, cell.number_format)
+    merges = [
+        [rng.min_row - 1, rng.min_col - 1, rng.max_row - 1, rng.max_col - 1]
+        for rng in ws.merged_cells.ranges
+    ]
+    return {
+        "values": values, "styles": {}, "merges": merges, "col_widths": [0.0] * n_cols,
+        "freeze_row": 0, "freeze_col": 0, "outline": [0] * n_rows, "recog_merges": [],
+        "n_rows": n_rows, "n_cols": n_cols,
+    }
+
+
+def read_styled_sheets(path, *, with_styles: bool = True, only_sheets=None) -> tuple[list[tuple[str, dict]], list[str]]:
+    """Return ([(sheet_name, grid)], errors). xlsx → openpyxl; csv → values only.
+
+    加速选项(owner 报障「sheet 多时很慢」):
+      * ``with_styles=False``: 只 load 一次(data_only), 逐 sheet 走 :func:`_values_only_grid`
+        (跳过逐格样式抽取 + 公式计算) —— 扫描预览阶段用, 比双 load+逐格样式快数倍。
+      * ``only_sheets``: 仅解析这些 sheet 名(其余跳过) —— 导入选中 sheet 时用, 避免为没选的
+        sheet 做昂贵的带样式解析。"""
     if not path or not os.path.isfile(str(path)):
         return [], ["文件不存在。"]
+    want = None if only_sheets is None else {str(s) for s in only_sheets}
     ext = os.path.splitext(str(path))[1].casefold()
     if ext == ".csv":
         frames, errors = _read_workbook_frames(path)
@@ -411,6 +440,8 @@ def read_styled_sheets(path) -> tuple[list[tuple[str, dict]], list[str]]:
             return [], errors
         out = []
         for name, df in frames.items():
+            if want is not None and str(name) not in want:
+                continue
             values = [[_as_text(v) for v in row] for row in df.itertuples(index=False, name=None)]
             out.append((str(name), _plain_grid(values)))
         return out, []
@@ -418,13 +449,21 @@ def read_styled_sheets(path) -> tuple[list[tuple[str, dict]], list[str]]:
         from openpyxl import load_workbook
 
         wb_data = load_workbook(path, data_only=True)
-        wb_form = load_workbook(path, data_only=False)
+        wb_form = load_workbook(path, data_only=False) if with_styles else None
     except Exception as exc:
         return [], [f"无法打开 Excel: {exc}"]
     out = []
-    for ws_form in wb_form.worksheets:
-        ws_data = wb_data[ws_form.title] if ws_form.title in wb_data.sheetnames else ws_form
-        out.append((ws_form.title, _grid_from_worksheet(ws_form, _SheetFormulaCalc(ws_data, ws_form))))
+    if with_styles:
+        for ws_form in wb_form.worksheets:
+            if want is not None and ws_form.title not in want:
+                continue
+            ws_data = wb_data[ws_form.title] if ws_form.title in wb_data.sheetnames else ws_form
+            out.append((ws_form.title, _grid_from_worksheet(ws_form, _SheetFormulaCalc(ws_data, ws_form))))
+    else:
+        for ws in wb_data.worksheets:
+            if want is not None and ws.title not in want:
+                continue
+            out.append((ws.title, _values_only_grid(ws)))
     return out, []
 
 
@@ -450,10 +489,12 @@ def scan_budget_files(db, paths, resolver=None, org_id: str = "local") -> list[d
     for path in paths:
         file_name = os.path.basename(str(path))
         file_stem = os.path.splitext(file_name)[0]
-        sheets, errors = read_styled_sheets(path)
+        # 扫描预览只读值(快); 导入选中 sheet 时再重读完整样式(见 _v2_import_project_budget)。
+        sheets, errors = read_styled_sheets(path, with_styles=False)
         if errors:
             scans.append({
-                "file_name": file_name, "sheet_name": "(整个文件)", "grid": _plain_grid([]),
+                "file_name": file_name, "path": str(path), "sheet_name": "(整个文件)",
+                "grid": _plain_grid([]), "values_only": True,
                 "header_row_number": 0, "original_columns": [], "column_label_map": {},
                 "suggested_project_id": "", "suggested_project_name": "",
                 "match_state": "unmatched", "error": "; ".join(errors),
@@ -474,7 +515,8 @@ def scan_budget_files(db, paths, resolver=None, org_id: str = "local") -> list[d
                 service, sheet_name, file_stem
             )
             scans.append({
-                "file_name": file_name, "sheet_name": sheet_name, "grid": grid,
+                "file_name": file_name, "path": str(path), "sheet_name": sheet_name,
+                "grid": grid, "values_only": True,
                 "header_row_number": header_row, "original_columns": original_columns,
                 "column_label_map": column_label_map,
                 "suggested_project_id": sug_id, "suggested_project_name": sug_name,
@@ -720,6 +762,18 @@ def build_version_payload(
     group (#5) — stored in ``snapshot.recog_merges``. Budget amount = the summary row's
     预算金额.
     """
+    # 修复#1: 扫描预览只读值(快); 若该 scan 仍是「只读值」版(未被控制层按文件分组重读),
+    # 这里按该 sheet 重读一次完整带样式网格 —— 取得计算后的公式值 + 富样式, 保证富快照/金额正确。
+    if scan.get("values_only") and scan.get("path"):
+        try:
+            sheets, _err = read_styled_sheets(
+                scan["path"], with_styles=True, only_sheets={scan.get("sheet_name")}
+            )
+            full = dict(sheets).get(str(scan.get("sheet_name")))
+            if full is not None:
+                scan = {**scan, "grid": full, "values_only": False}
+        except Exception:
+            pass
     grid = scan.get("grid") or _plain_grid([])
     values = grid.get("values") or []
     header_row = int(scan.get("header_row_number") or 1)

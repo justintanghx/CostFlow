@@ -2999,6 +2999,22 @@ class ProjectBudgetVersionDAO:
             (org_id,),
         )
 
+    def hard_delete_tab(self, org_id: str, project_id: str) -> None:
+        """真删除一个项目的全部预算(标签 + 所有版本快照), **不可恢复**(owner 需求: 增加真删除)。
+
+        与 :meth:`soft_delete_tab`(只置 is_deleted=1, 可 restore) 区别: 此处对
+        ``cloud_project_budget_versions`` 与 ``cloud_project_budget_tabs`` 物理
+        ``DELETE FROM``——行从库里彻底移除, 无法恢复。本地真删除, 不入 sync_queue。"""
+        with self.db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM cloud_project_budget_versions WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            )
+            conn.execute(
+                "DELETE FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            )
+
     def rename_tab(
         self, org_id: str, project_id: str, new_project_id: str, new_alias=None
     ) -> bool:

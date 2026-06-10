@@ -20,6 +20,15 @@ class FilterMatchesTest(unittest.TestCase):
         self.assertTrue(matches("钢筋工程", "钢筋"))
         self.assertFalse(matches("Plumbing Rough-in", "钢筋"))
 
+    def test_expanded_construction_vocab(self):
+        # owner 报障#3 的词现在都能搜到(SEED 已大幅扩充)。
+        self.assertTrue(matches("Plastering Labor", "抹灰"))
+        self.assertTrue(matches("Stucco Finish", "灰泥"))
+        self.assertTrue(matches("Interior Door", "门"))
+        self.assertTrue(matches("Window Installation", "窗"))
+        self.assertTrue(matches("Tile Setting", "贴砖"))
+        self.assertTrue(matches("Fire Sprinkler", "消防"))
+
     def test_english_input_matches_english_only(self):
         self.assertTrue(matches("Rebar Detailing", "rebar"))
         # 中文「电」→ electrical…, 不在 Rebar 选项

@@ -169,6 +169,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         act_rename = menu.addAction("重挂到其它项目…")
         menu.addSeparator()
         act_del = menu.addAction("软删除此标签（可恢复）")
+        act_hard = menu.addAction("真删除此标签（不可恢复）")
         chosen = menu.exec(bar.mapToGlobal(pos))
         if chosen is None:
             return
@@ -178,6 +179,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             self._rename_tab(pid)
         elif chosen is act_del:
             self._soft_delete_tab(pid)
+        elif chosen is act_hard:
+            self._hard_delete_tab(pid)
 
     def open_version_history(self, project_id) -> None:
         db = self._db()
@@ -256,6 +259,29 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
         ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG, str(project_id))
         self.reload()
+
+    def _hard_delete_tab(self, project_id) -> None:
+        """真删除此项目预算(标签 + 全部版本快照), 不可恢复(owner 需求#4)。"""
+        if QMessageBox.question(
+            self, "真删除标签",
+            "永久删除此项目预算及其全部历史版本？\n"
+            "⚠ 不可恢复（不同于软删除，无法在「已删标签…」里找回）。",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        db = self._db()
+        if db is None:
+            return
+        from costflow.db import ProjectBudgetVersionDAO
+
+        ProjectBudgetVersionDAO(db).hard_delete_tab(LOCAL_ORG, str(project_id))
+        self.reload()
+        # 真删除预算 → 联动重算动态成本视图(R10)。
+        win = self._window
+        if win is not None and hasattr(win, "_v2_recalc_and_refresh"):
+            try:
+                win._v2_recalc_and_refresh()
+            except Exception as e:  # noqa: BLE001
+                print(f"hard delete recalc warning: {e}")
 
     def _on_restore_clicked(self) -> None:
         db = self._db()
