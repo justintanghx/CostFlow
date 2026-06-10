@@ -101,7 +101,8 @@ class TopToolbar(QWidget):
         self.btn_recalc = QToolButton(self)
         self.btn_recalc.setText("↻ 重算")
         self.btn_recalc.setToolTip(
-            "怀疑数据不对时点这里：清缓存并按当前数据重新计算所有视角（不重新拆分 Excel）"
+            "怀疑数据不对时点这里：可选「快速重算（秒级）」或「完整重新识别（重拆，约1-3分钟，"
+            "不用重开软件）」"
         )
         self.btn_recalc.clicked.connect(lambda: self.triggered.emit("edit.recalc", {}))
         layout.addWidget(self.btn_recalc)

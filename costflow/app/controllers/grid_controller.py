@@ -48,25 +48,75 @@ class GridMixin:
         self._v2_refresh_all_views(records)
 
     def _v2_force_recalc(self) -> None:
-        """owner: 工具栏「↻ 重算」按钮——怀疑数据不对时一键强制全部现算。
+        """owner: 工具栏「↻ 重算」按钮——弹窗让用户选「快速重算」或「完整重新识别(重拆)」。
 
-        清掉所有派生缓存(刷新输入 / 按码合同 / 成本汇总)并按当前数据重算刷新所有视角。**不**重新
-        拆分 Excel(识别结果是拆分时烘焙的, 要重新识别需重开 app 全量重拆)。"""
+        * 快速重算(秒级): 清派生缓存 + 按当前已识别数据重算刷新所有视角(不重拆)。
+        * 完整重新识别(约1-3分钟): 在软件内后台重拆 + 重新识别所有流程(保留你手改的识别),
+          不用重开软件。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        box = QMessageBox(self)
+        box.setWindowTitle("重算")
+        box.setText(
+            "选择重算方式：\n\n"
+            "• 快速重算（秒级）：按当前已识别的数据重新加总、匹配合同、刷新所有视角。\n"
+            "• 完整重新识别（约 1–3 分钟）：在软件内重新拆分 + 重新识别 Cost Code/项目/收款单位"
+            "（保留你手改过的识别），不用重开软件。"
+        )
+        quick_btn = box.addButton("快速重算", QMessageBox.ButtonRole.AcceptRole)
+        full_btn = box.addButton("完整重新识别", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is full_btn:
+            self._v2_force_resplit()
+            return
+        if clicked is not quick_btn:
+            return
+        # 快速重算
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
         else:
             self._v2_cost_summary_cache = None
         self._v2_refresh_all_views()
-        try:
-            from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.information(self, "重算", "已按当前数据重新计算并刷新所有视角。")
 
-            QMessageBox.information(
-                self, "重算",
-                "已按当前数据重新计算并刷新所有视角。\n"
-                "（如需重新识别 Cost Code，请重开软件触发全量重拆。）",
+    def _v2_force_resplit(self) -> None:
+        """owner: 在软件内「完整重新识别(重拆)」——不用重开软件。
+
+        复用启动时同一套安全机制: ``clear_auto_rows`` 只删自动行(``_DELETE_AUTO_ROWS_SQL`` 安全阀
+        保留你手改过的识别行)→ 重建空引擎 → 失效拆分指纹 → 后台 SplitPrecomputeWorker 重拆+重新
+        识别"纯自动"记录(带进度条), 完成回调自动刷新。手改过的记录保持冻结、不被覆盖。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        db = self._costflow_db
+        cache = getattr(self, "_costflow_split_cache", None)
+        path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", None)
+        records = list(getattr(self, "_costflow_records", None) or [])
+        if db is None or cache is None or not path or not records:
+            QMessageBox.warning(self, "重新识别", "当前没有可重拆的数据。")
+            return
+        if getattr(self, "_split_precompute_worker", None) is not None:
+            QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
+            return
+        try:
+            cache.clear_auto_rows()  # 删自动行, 保留用户手改行(安全阀)
+            from costflow.services.split_cache import invalidate_source_split_cache
+            from costflow.split_engine import SplitEngine
+
+            self._costflow_split_engine = SplitEngine(
+                self._costflow_projects, self._costflow_cost_codes
             )
-        except Exception:
-            pass
+            invalidate_source_split_cache(db)
+            # already_hydrated=False → 先 hydrate 回用户手改行, 再后台重拆缺失的"纯自动"记录。
+            started = self._maybe_start_split_precompute(path, records, already_hydrated=False)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "重新识别", f"启动重拆失败：\n{e}")
+            return
+        if not started:
+            # 没有需要重拆的记录(全是用户手改) → 直接刷新。
+            self._v2_refresh_all_views()
+            QMessageBox.information(self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。")
 
     def _v2_refresh_all_views(self, records=None):
         """刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。
