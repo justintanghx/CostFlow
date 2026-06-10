@@ -33,6 +33,7 @@ PROFILE_EDITABLE_FIELDS = {
     "area_type",
     "house_type",
     "floor_count",
+    "plot_area",
     "main_living_area",
     "main_floor_1_area",
     "main_floor_2_area",

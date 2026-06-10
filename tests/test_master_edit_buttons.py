@@ -20,7 +20,7 @@ def test_contract_ledger_shows_contract_labels(main_window):
     assert not add.isHidden() and not dele.isHidden()
     assert "合同" in add.text()
     assert "合同" in dele.text()
-    assert imp.isHidden()  # 导入只对项目/供应商
+    assert not imp.isHidden()  # owner #1: 合同台账也有导入按钮
 
 
 def test_cost_code_dict_shows_subject_labels(main_window):

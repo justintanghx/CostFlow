@@ -688,7 +688,7 @@ class GridMixin:
                 ViewMode.PROJECT_INFO: ("＋新增项目", "－删除选中项目", True),
                 ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
                 ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", False),
-                ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", False),
+                ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", True),
                 ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", False),
             }.get(self._v2_view_mode)
         except Exception:

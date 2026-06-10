@@ -1569,6 +1569,226 @@ class AnalysisMixin:
             except Exception:
                 pass
 
+    def _v2_import_contract_ledger(self) -> None:
+        """合同台账导入(owner #1): 识别 sheet+列(识别不到让用户选/匹配)→ 追加/覆盖 → upsert
+        合同头 → M1 识别管线自动按 项目×合同范围 拆分码。导入文件只含合同头。"""
+        if self._costflow_db is None:
+            return
+        import json
+
+        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+        from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
+        from costflow.services.contract_ledger_import import (
+            REQUIRED_FIELDS,
+            detect_contract_columns,
+            detect_header_row,
+            parse_amount,
+            parse_contract_rows,
+        )
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择合同台账 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(path, data_only=True)
+        except Exception as e:
+            QMessageBox.warning(self, "合同台账导入", f"无法打开 Excel:\n{e}")
+            return
+        names = wb.sheetnames
+        if not names:
+            QMessageBox.information(self, "合同台账导入", "工作簿没有工作表。")
+            return
+        if len(names) == 1:
+            sheet_name = names[0]
+        else:
+            sheet_name, ok = QInputDialog.getItem(
+                self, "选择工作表", "该工作簿有多个工作表, 请选择合同台账所在表:", names, 0, False
+            )
+            if not ok:
+                return
+        ws = wb[sheet_name]
+        values = [[c.value for c in row] for row in ws.iter_rows()]
+        if not values:
+            QMessageBox.information(self, "合同台账导入", "该工作表是空的。")
+            return
+        header_idx = detect_header_row(values)
+        colmap = detect_contract_columns(values[header_idx])
+        if not all(f in colmap for f in REQUIRED_FIELDS):
+            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
+
+            src_cols = [str(v).strip() for v in values[header_idx] if str(v or "").strip()]
+            targets = [
+                TargetSpec("project", "项目名称"),
+                TargetSpec("scope", "合同范围", required=True),
+                TargetSpec("vendor", "供应商名称", required=True),
+                TargetSpec("method", "承包方式"),
+                TargetSpec("amount", "合同金额"),
+                TargetSpec("signed_date", "报价/签订日期"),
+                TargetSpec("remark", "备注"),
+            ]
+            dlg = ColumnMappingDialog(src_cols, targets, title="合同台账列匹配", parent=self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            name_to_idx = {str(v).strip(): i for i, v in enumerate(values[header_idx])}
+            colmap = {k: name_to_idx[v] for k, v in dlg.selection().items() if v in name_to_idx}
+        rows = parse_contract_rows(values, header_idx, colmap)
+        if not rows:
+            QMessageBox.information(self, "合同台账导入", "未在该表里解析到任何合同行。")
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("导入方式")
+        box.setText("如何导入合同台账?\n\n追加: 在现有合同后新增\n覆盖: 先软删现有全部合同再导入")
+        append_btn = box.addButton("追加", QMessageBox.ButtonRole.AcceptRole)
+        replace_btn = box.addButton("覆盖", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (append_btn, replace_btn):
+            return
+        dao = ContractLedgerDAO(self._costflow_db)
+        proj_by_name = {}
+        for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local"):
+            nm = str(r["project_name"] or "").strip()
+            if nm:
+                proj_by_name[nm.casefold()] = str(r["project_id"])
+        if clicked is replace_btn:
+            for c, _lines in dao.list_with_lines("local"):
+                dao.soft_delete_contract("local", str(c["id"]))
+        n = 0
+        affected: set[str] = set()
+        for rec in rows:
+            pname = rec.get("project") or ""
+            pid = proj_by_name.get(pname.casefold(), pname)  # 匹配不到则原样存名
+            if pname:
+                affected.add(pname)
+            dao.upsert_contract(
+                "local",
+                contract_name=rec.get("scope") or "",
+                vendor_name=rec.get("vendor") or "",
+                contract_amount=parse_amount(rec.get("amount")),
+                signed_date=rec.get("signed_date") or "",
+                contracting_method=rec.get("method") or "",
+                remark=rec.get("remark") or "",
+                project_id=pid,
+                raw_json=json.dumps({"project_ids": [pid] if pid else []}, ensure_ascii=False),
+            )
+            n += 1
+        self._v2_recalc_and_refresh()  # 自动识别拆分码 + 联动刷新(R10)
+        verb = "覆盖导入" if clicked is replace_btn else "追加"
+        msg = f"{verb}完成: 合同 {n} 份。"
+        if clicked is append_btn and affected:
+            preview = "、".join(sorted(affected)[:5])
+            more = f" 等 {len(affected)} 个项目" if len(affected) > 5 else ""
+            msg += f"\n涉及项目: {preview}{more}。"
+        QMessageBox.information(self, "合同台账导入", msg)
+
+    def _v2_import_project_areas(self) -> None:
+        """项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写
+        ProjectProfile 面积字段(地块/主屋/一层/二层/车库/ADU 面积)。识别不到列让用户匹配。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO
+        from costflow.services.project_area_import import detect_area_columns, parse_area_rows
+        from costflow.services.project_views import ProjectProfileService
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择面积表 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(path, data_only=True)
+        except Exception as e:
+            QMessageBox.warning(self, "面积导入", f"无法打开 Excel:\n{e}")
+            return
+        names = wb.sheetnames
+        if not names:
+            QMessageBox.information(self, "面积导入", "工作簿没有工作表。")
+            return
+        if len(names) == 1:
+            sheet_name = names[0]
+        else:
+            sheet_name, ok = QInputDialog.getItem(
+                self, "选择工作表", "请选择面积表所在工作表:", names, 0, False
+            )
+            if not ok:
+                return
+        ws = wb[sheet_name]
+        values = [[c.value for c in row] for row in ws.iter_rows()]
+        if not values:
+            QMessageBox.information(self, "面积导入", "该工作表是空的。")
+            return
+        header = values[0]
+        cols = detect_area_columns(header)
+        if not all(k in cols for k in ("name", "value", "parent")):
+            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
+
+            src = [str(v).strip() for v in header if str(v or "").strip()]
+            targets = [
+                TargetSpec("name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"),
+                TargetSpec("value", "数值列", required=True, hint="面积数值, 如 Notes"),
+                TargetSpec("parent", "所属地块名列", required=True, hint="如 Parent items"),
+            ]
+            dlg = ColumnMappingDialog(src, targets, title="面积表列匹配", parent=self)
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            n2i = {str(v).strip(): i for i, v in enumerate(header)}
+            cols = {k: n2i[v] for k, v in dlg.selection().items() if v in n2i}
+            if not all(k in cols for k in ("name", "value", "parent")):
+                return
+        by_lot = parse_area_rows(values, cols["name"], cols["value"], cols["parent"])
+        if not by_lot:
+            QMessageBox.information(
+                self, "面积导入",
+                "未解析到面积数据。请确认属性名如 Lot Size / Main House Living Area / ADU / "
+                "First Floor / Second Floor / Garage。",
+            )
+            return
+        projects = [
+            (str(r["project_id"]), str(r["project_name"] or "").strip())
+            for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local")
+        ]
+        by_name = {nm.casefold(): pid for pid, nm in projects if nm}
+        svc = ProjectProfileService(self._costflow_db)
+        matched, unmatched = 0, []
+        for lot, fields in by_lot.items():
+            key = lot.casefold().strip()
+            pid = by_name.get(key)
+            if pid is None:  # 退而求其次: 包含匹配
+                for nm_cf, p in by_name.items():
+                    if key and (key in nm_cf or nm_cf in key):
+                        pid = p
+                        break
+            if pid is None:
+                unmatched.append(lot)
+                continue
+            for fk, val in fields.items():
+                try:
+                    svc.update_field(pid, fk, val, source_window="project_info")
+                except Exception as e:  # noqa: BLE001
+                    print(f"area import field warning ({fk}): {e}")
+            matched += 1
+        if hasattr(self, "_v2_refresh_all_views"):
+            try:
+                self._v2_refresh_all_views()
+            except Exception:
+                pass
+        msg = f"面积导入完成: 匹配并更新 {matched} 个地块/项目。"
+        if unmatched:
+            preview = "、".join(unmatched[:5])
+            more = f" 等 {len(unmatched)} 个" if len(unmatched) > 5 else ""
+            msg += f"\n未匹配到系统项目: {preview}{more}。"
+        QMessageBox.information(self, "面积导入", msg)
+
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
         if self._costflow_db is None or self._v2_dyn_grid is None:
@@ -1678,6 +1898,31 @@ class AnalysisMixin:
         if self._v2_master_view_kind() == "cost_code_dict":
             self._v2_import_scope_file()
             return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
+                self._v2_import_contract_ledger()
+                return
+            if self._v2_view_mode == ViewMode.PROJECT_INFO:
+                from PyQt6.QtWidgets import QMessageBox as _QMB
+
+                box = _QMB(self)
+                box.setWindowTitle("导入")
+                box.setText("导入什么？")
+                m_btn = box.addButton("项目/供应商主数据", _QMB.ButtonRole.AcceptRole)
+                a_btn = box.addButton("面积表", _QMB.ButtonRole.ActionRole)
+                box.addButton("取消", _QMB.ButtonRole.RejectRole)
+                box.exec()
+                cb = box.clickedButton()
+                if cb is a_btn:
+                    self._v2_import_project_areas()
+                    return
+                if cb is not m_btn:
+                    return
+                # 选「主数据」→ 落到下面的项目/供应商导入流程
+        except Exception:
+            pass
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         from costflow.db import MasterDataMirrorDAO
