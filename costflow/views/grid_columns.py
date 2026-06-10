@@ -420,16 +420,18 @@ COLUMNS: List[GridColumn] = [
     # ----- 人工 / 材料 / 分包商 / 其他费用视角 -----
     GridColumn("fee_category", "人工/材料/分包类别", G_FEE, editable=False, width=170,
                visible_modes={ViewMode.FEE_CATEGORY}),
-    GridColumn("fee_cc_code", "Cost Code", G_FEE, editable=False, width=110,
+    # R8: Cost Code + Code Description 合并成一列(显示 "code␠desc", 同科目 cc_code); fee_cc_desc 退役。
+    GridColumn("fee_cc_code", "Cost Code", G_FEE, editable=False, width=240,
                visible_modes={ViewMode.FEE_CATEGORY}),
     GridColumn("fee_cc_desc", "Code Description", G_FEE, editable=False, width=190,
-               visible_modes={ViewMode.FEE_CATEGORY}),
+               visible_modes=set()),
     GridColumn("fee_cc_desc_zh", "科目中文描述", G_FEE, editable=False, width=160,
                visible_modes={ViewMode.FEE_CATEGORY}),
     GridColumn("fee_budget_amount", "预算金额", G_FEE_BUDGET, editable=False, align="right",
                width=130, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
+    # R8: 合同金额列删除(留预算金额/已发生成本/待发生成本/动态成本, 金额对齐科目视角)。
     GridColumn("fee_contract_amount", "合同金额", G_FEE_CONTRACT, editable=False, align="right",
-               width=130, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
+               width=130, visible_modes=set(), is_amount=True),
     GridColumn("fee_incurred_dynamic_cost", "已发生成本", G_FEE_DYNAMIC, editable=False,
                align="right", width=140, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
     GridColumn("fee_unincurred_dynamic_cost", "待发生成本", G_FEE_DYNAMIC, editable=False,

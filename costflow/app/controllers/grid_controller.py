@@ -65,7 +65,7 @@ class GridMixin:
         从筛选 records 的取数叶子 recognized_project_id 推出当前涉及的项目集合, 再交给
         analysis._v2_load_project_budgets_by_code。集中在此, 让科目视角的每条刷新路径
         (主路径 + cost_summary 回退)都拿到预算, 避免编辑后预算列被清空。"""
-        if getattr(self._v2_view_mode, "value", "") != "cost_code":
+        if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
             return {}
         engine = self._costflow_split_engine
         if engine is None:

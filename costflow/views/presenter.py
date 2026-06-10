@@ -640,7 +640,8 @@ def build_rows(
                                    external_costs, metric_mode)
     elif view_mode == ViewMode.FEE_CATEGORY:
         rows = _build_fee_category_view(flat, cost_codes, budgets, contracts_by_row,
-                                        analysis_overrides, external_costs)
+                                        analysis_overrides, external_costs,
+                                        project_budgets_by_code)
     else:
         rows = _build_contract_view(flat, contracts_by_row, download_status,
                                     user_modified_cells, adjustment_logs)
@@ -2143,6 +2144,74 @@ def _uncontracted_split_amounts_by_code(
     return {code: round(amount, 2) for code, amount in totals.items()}
 
 
+def _parent_codes(cost_codes: CostCodeIndex) -> Set[str]:
+    """有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 →
+    父; 二级码若有三级子 → 父。叶子 = 不在本集合(隐藏一级/有子二级, 留无子二级+全部三级)。"""
+    code_set = {str(e.code) for e in cost_codes.ordered if e.code}
+    parents: Set[str] = set()
+    for c in code_set:
+        parts = str(c).split("-")
+        if len(parts) != 3:
+            continue
+        aa, bb, _tail = parts
+        for parent in (f"{aa}-00-0000", f"{aa}-{bb}-0000"):
+            if parent != c and parent in code_set:
+                parents.add(parent)
+    return parents
+
+
+def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:
+    """该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则
+    旧 ``budgets`` 表(无金额时 qty*price 兜底)。返回 ``(amount, has_budget)``。"""
+    wb_rows = (project_budgets_by_code or {}).get(code) or []
+    if wb_rows:
+        return round(sum(_to_float(r.get("budget")) for r in wb_rows), 2), True
+    if ent:
+        b = budgets.get(("*", code)) or {}
+        bv = b.get("budget")
+        if bv is None and b.get("quantity") is not None and b.get("unit_price") is not None:
+            try:
+                from costflow.services.formula_engine import safe_eval
+
+                bv = safe_eval(
+                    "=quantity*unit_price",
+                    {"quantity": b.get("quantity"), "unit_price": b.get("unit_price")},
+                )
+            except Exception:
+                bv = None
+        return _to_float(bv), bool(b)
+    return 0.0, False
+
+
+def subject_amounts_for_code(
+    code,
+    ent,
+    bucket,
+    contracts_by_row,
+    project_budgets_by_code,
+    budgets,
+    analysis_overrides,
+) -> Tuple[float, float, float, float, bool]:
+    """单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。
+
+    已发生 = 每(合同,码)取大求和+无合同付款(可手改锁定); 待发生 = max(0, 预算-已发生)(可手改);
+    动态 = 已发生+待发生。费用类别视角复用本函数, 保证逐码金额与科目视角完全一致。"""
+    budget_amount, has_budget = _budget_amount_for_code(
+        code, ent, project_budgets_by_code, budgets
+    )
+    incurred = cost_rollup.contract_incurred_amount(bucket or [], contracts_by_row)
+    ov = (analysis_overrides or {}).get(f"cc-{code}", {})
+    inc_override = ov.get("subject_incurred_dynamic_cost")
+    if inc_override not in (None, ""):
+        incurred = _to_float(inc_override)
+    unincurred = max(0.0, budget_amount - incurred) if has_budget else 0.0
+    un_override = ov.get("subject_unincurred_dynamic_cost")
+    if un_override is not None:
+        unincurred = _to_float(un_override)
+    dynamic = round(incurred + unincurred, 2)
+    return round(budget_amount, 2), round(incurred, 2), round(unincurred, 2), dynamic, has_budget
+
+
 def _build_fee_category_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -2150,85 +2219,54 @@ def _build_fee_category_view(
     contracts_by_row: Dict[str, dict],
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     external_costs: Optional[Dict[str, dict]] = None,
+    project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
+    """费用类别视角（动态成本大改造 II, R8）。
+
+    Cost Code+描述合并一列; 删合同金额列; 留预算/已发生/待发生/动态(逐码金额经
+    ``subject_amounts_for_code`` 与科目视角完全一致); **只统计叶子码**(隐藏一级/有子二级,
+    防求和重复); 四项金额全为 0 的行不渲染(金额为空默认隐藏)。"""
+    grouped, _order = _group_flat_by_cost_code(flat, cost_codes)
+    parents = _parent_codes(cost_codes)
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
-    uncontracted_by_code = _uncontracted_split_amounts_by_code(flat, contracts_by_row, cost_codes)
-    selected_projects = sorted({
-        (sr.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "").strip()
-        for rec, sr in flat
-        if (sr.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "").strip()
-    })
     buckets = {
-        category: {
-            "budget": 0.0,
-            "contract": 0.0,
-            "incurred": 0.0,
-            "unincurred": 0.0,
-            "dynamic": 0.0,
-            "codes": 0,
-            "snapshot_codes": 0,
-            "rows": [],
-        }
+        category: {"budget": 0.0, "incurred": 0.0, "unincurred": 0.0, "dynamic": 0.0,
+                   "codes": 0, "rows": []}
         for category in FEE_CATEGORIES
     }
 
     for ent in cost_codes.ordered:
         code = ent.code
-        project_budgets = [
-            budgets[(project, code)]
-            for project in selected_projects
-            if (project, code) in budgets
-        ]
-        if project_budgets:
-            budget_amount = sum(_to_float(b.get("budget")) for b in project_budgets)
-            has_budget = True
-        else:
-            budget = budgets.get(("*", code)) or {}
-            budget_amount = _to_float(budget.get("budget"))
-            has_budget = bool(budget)
-        contract_amount = contract_by_code.get(code, 0.0)
-        uncontracted_amount = uncontracted_by_code.get(code, 0.0)
-        incurred = round(contract_amount + uncontracted_amount, 2)
-        snapshot = _snapshot_for_rollup([code], external_costs or {})
-        override = (analysis_overrides or {}).get(f"cc-{code}", {}).get("subject_unincurred_dynamic_cost")
-        if snapshot is not None and snapshot.get("pending_cost") is not None:
-            unincurred = _to_float(snapshot.get("pending_cost"))
-        elif override is not None:
-            unincurred = _to_float(override)
-        elif snapshot is not None and snapshot.get("dynamic_cost") is not None:
-            unincurred = _to_float(snapshot.get("dynamic_cost")) - incurred
-        else:
-            unincurred = budget_amount - incurred if has_budget else 0.0
-        dynamic = (
-            _to_float(snapshot.get("dynamic_cost"))
-            if snapshot is not None and snapshot.get("dynamic_cost") is not None
-            else incurred + unincurred
+        if code in parents:
+            continue  # R8 叶子去重: 跳过有下级的码(一级/有子二级)
+        budget_amount, incurred, unincurred, dynamic, _has = subject_amounts_for_code(
+            code, ent, grouped.get(code), contracts_by_row,
+            project_budgets_by_code, budgets, analysis_overrides,
         )
-        category = classify_fee_category(code, ent.description, contract_amount)
+        if not (budget_amount or incurred or unincurred or dynamic):
+            continue  # R8: 金额全空的行默认隐藏
+        category = classify_fee_category(code, ent.description, contract_by_code.get(code, 0.0))
         bucket = buckets[category]
         bucket["budget"] += budget_amount
-        bucket["contract"] += contract_amount
         bucket["incurred"] += incurred
         bucket["unincurred"] += unincurred
         bucket["dynamic"] += dynamic
         bucket["codes"] += 1
-        if snapshot is not None:
-            bucket["snapshot_codes"] += 1
         bucket["rows"].append({
             "code": code,
-            "desc": ent.description,
+            "combined": ent.combined if ent else code,
             "desc_zh": ent.desc_zh,
             "budget": budget_amount,
-            "contract": contract_amount,
             "incurred": incurred,
             "unincurred": unincurred,
             "dynamic": dynamic,
-            "snapshot": snapshot is not None,
         })
 
     out: List[GridRow] = []
     for category in FEE_CATEGORIES:
         bucket = buckets[category]
+        if not bucket["rows"]:
+            continue  # 整类无叶子 → 不出空类
         row = GridRow(
             row_id=f"fee-{category}",
             record_id=-1,
@@ -2238,18 +2276,13 @@ def _build_fee_category_view(
         )
         row.cells["fee_category"] = category
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
-        row.cells["fee_contract_amount"] = _fmt_amount(round(bucket["contract"], 2))
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
         row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(bucket["unincurred"], 2))
         row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
-        row.cells["fee_notes"] = (
-            f"科目释义 Cost Code {int(bucket['codes'])} 项；"
-            f"线上动态成本 {int(bucket['snapshot_codes'])} 项。"
-        )
+        row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
         row.cell_bold.update({
-            "fee_category", "fee_budget_amount", "fee_contract_amount",
-            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost",
-            "fee_dynamic_cost",
+            "fee_category", "fee_budget_amount",
+            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost", "fee_dynamic_cost",
         })
         out.append(row)
         for item in bucket["rows"]:
@@ -2261,15 +2294,13 @@ def _build_fee_category_view(
                 background="#FFFFFF",
             )
             detail.cells["fee_category"] = category
-            detail.cells["fee_cc_code"] = item["code"]
-            detail.cells["fee_cc_desc"] = item["desc"]
+            detail.cells["fee_cc_code"] = item["combined"]  # R8: code␠desc 合并一列
             detail.cells["fee_cc_desc_zh"] = item["desc_zh"]
             detail.cells["fee_budget_amount"] = _fmt_amount(round(item["budget"], 2))
-            detail.cells["fee_contract_amount"] = _fmt_amount(round(item["contract"], 2))
             detail.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(item["incurred"], 2))
             detail.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(item["unincurred"], 2))
             detail.cells["fee_dynamic_cost"] = _fmt_amount(round(item["dynamic"], 2))
-            detail.cells["fee_notes"] = "线上动态成本" if item["snapshot"] else "本地预算/合同/付款拆分"
+            detail.raw_cells["fee_cc_code"] = item["code"]
             out.append(detail)
     return out
 
