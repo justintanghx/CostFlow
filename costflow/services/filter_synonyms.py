@@ -158,6 +158,76 @@ SEED_SYNONYMS: Dict[str, List[str]] = {
     "拆除": ["demolition", "demo"],
     "清理": ["cleanup", "clean up"],
     "清洁": ["cleaning", "clean up", "janitorial"],
+    # —— 结构构件 ——
+    "梁": ["beam", "girder"],
+    "柱": ["column", "post"],
+    "板": ["slab", "plate"],
+    "楼板": ["floor slab", "slab"],
+    "墙": ["wall"],
+    "剪力墙": ["shear wall"],
+    "过梁": ["lintel"],
+    "雨棚": ["canopy"],
+    "女儿墙": ["parapet"],
+    "踏步": ["tread", "step"],
+    "钢楼梯": ["steel stair", "steel staircase"],
+    "预制": ["precast", "prefab", "prefabricated"],
+    "现浇": ["cast in place", "cip"],
+    "支架": ["bracket", "support", "hanger"],
+    "吊架": ["hanger"],
+    # —— MEP 设备 / 部件 ——
+    "水泵": ["pump"],
+    "阀门": ["valve"],
+    "法兰": ["flange"],
+    "风机": ["fan"],
+    "散热器": ["radiator"],
+    "锅炉": ["boiler"],
+    "冷却塔": ["cooling tower"],
+    "水箱": ["water tank"],
+    "热水器": ["water heater"],
+    "变压器": ["transformer"],
+    "配电箱": ["panel", "distribution board", "panelboard"],
+    "开关": ["switch"],
+    "插座": ["outlet", "receptacle", "socket"],
+    "接地": ["grounding", "earthing"],
+    "避雷": ["lightning protection"],
+    "电表": ["meter", "electric meter"],
+    "排烟": ["smoke exhaust", "smoke control"],
+    "新风": ["fresh air", "ventilation"],
+    # —— 饰面 / 收口 ——
+    "踢脚线": ["baseboard", "skirting"],
+    "美缝": ["caulking", "grout"],
+    "填缝": ["grout", "joint filling"],
+    "勾缝": ["pointing", "joint"],
+    "阴角": ["internal corner"],
+    "阳角": ["external corner", "corner bead"],
+    "密封": ["sealant", "seal", "caulk"],
+    "胶": ["adhesive", "glue", "sealant"],
+    # —— 材料(金属/塑料) ——
+    "不锈钢": ["stainless steel", "ss"],
+    "镀锌": ["galvanized", "galvanised"],
+    "铸铁": ["cast iron"],
+    "铜": ["copper"],
+    "塑料": ["plastic", "pvc"],
+    "橡胶": ["rubber"],
+    "玻璃钢": ["frp", "fiberglass"],
+    # —— 室外 / 市政 ——
+    "挡土墙": ["retaining wall"],
+    "边坡": ["slope", "embankment"],
+    "排水沟": ["ditch", "drainage channel", "trench drain"],
+    "检查井": ["manhole"],
+    "化粪池": ["septic tank"],
+    "管沟": ["trench"],
+    "井盖": ["manhole cover"],
+    # —— 动作 / 工序 ——
+    "安装": ["install", "installation"],
+    "拆卸": ["dismantle", "removal"],
+    "维修": ["repair", "maintenance"],
+    "更换": ["replace", "replacement"],
+    "调试": ["commissioning", "testing"],
+    "试压": ["pressure test"],
+    "打磨": ["grinding", "sanding"],
+    "切割": ["cutting", "cut"],
+    "钻孔": ["drilling", "boring"],
     # —— 通用 / 费用 / 状态 ——
     "材料": ["material", "materials"],
     "人工": ["labor", "labour"],
@@ -190,28 +260,67 @@ SEED_SYNONYMS: Dict[str, List[str]] = {
 }
 
 
-# 用户增量同义词(来自 FilterSynonymDAO), 由 app 在加载/字典变更时经 set_user_synonyms 注入;
-# 与 SEED 合并后缓存, 供单元格下拉/组合筛选直接调用(无 DB 依赖)。
+# 用户增量同义词(FilterSynonymDAO)与 科目释义字典派生同义词(owner 建议: 借鉴科目释义),
+# 由 app 在加载/字典变更时经 set_user_synonyms / set_dict_synonyms 注入; 与 SEED 合并后缓存。
 _USER_SYNONYMS: Dict[str, List[str]] = {}
+_DICT_SYNONYMS: Dict[str, List[str]] = {}
 _ACTIVE_CACHE: Optional[Dict[str, List[str]]] = None
+_ACTIVE_SORTED: Optional[List[str]] = None  # 合并表的中文键按长度降序, 缓存(避免逐键查时重排)
+
+
+def _invalidate_active() -> None:
+    global _ACTIVE_CACHE, _ACTIVE_SORTED
+    _ACTIVE_CACHE = None
+    _ACTIVE_SORTED = None
 
 
 def set_user_synonyms(extra: Optional[Dict[str, Sequence[str]]] = None) -> None:
     """注入用户增量同义词(通常 ``FilterSynonymDAO.all_synonyms(org)``)并清缓存。"""
-    global _USER_SYNONYMS, _ACTIVE_CACHE
+    global _USER_SYNONYMS
     _USER_SYNONYMS = {
         str(k).strip(): [str(x).strip() for x in (v or []) if str(x).strip()]
         for k, v in (extra or {}).items()
         if str(k or "").strip()
     }
-    _ACTIVE_CACHE = None
+    _invalidate_active()
+
+
+def set_dict_synonyms(pairs) -> None:
+    """从「科目释义」字典注入中→英同义词(owner 建议借鉴科目释义)。
+
+    ``pairs`` = ``[(desc_zh, description), …]``(科目的中文描述 / 英文描述)。把每条当作一个
+    中→英同义词对, 让用户输入中文(如「钢楼梯」)能命中含其英文描述的选项(如 Cost Code 下拉的
+    "XX-XX-XXXX Steel Stairs")。覆盖范围随字典自动增长, 无需手工堆词。"""
+    global _DICT_SYNONYMS
+    out: Dict[str, List[str]] = {}
+    for pair in pairs or ():
+        try:
+            zh, en = pair
+        except (ValueError, TypeError):
+            continue
+        zh = str(zh or "").strip()
+        en = str(en or "").strip().casefold()
+        if not zh or not en or not _has_cjk(zh):
+            continue
+        bucket = out.setdefault(zh, [])
+        if en not in bucket:
+            bucket.append(en)
+    _DICT_SYNONYMS = out
+    _invalidate_active()
 
 
 def _active_synonyms() -> Dict[str, List[str]]:
-    """当前生效的合并同义词(SEED + 用户增量), 缓存。"""
-    global _ACTIVE_CACHE
+    """当前生效的合并同义词(SEED + 用户增量 + 科目释义字典派生), 缓存。"""
+    global _ACTIVE_CACHE, _ACTIVE_SORTED
     if _ACTIVE_CACHE is None:
-        _ACTIVE_CACHE = merged_synonyms(_USER_SYNONYMS)
+        merged = merged_synonyms(_USER_SYNONYMS)
+        for zh, ens in _DICT_SYNONYMS.items():
+            bucket = merged.setdefault(zh, [])
+            for e in ens:
+                if e and e not in bucket:
+                    bucket.append(e)
+        _ACTIVE_CACHE = merged
+        _ACTIVE_SORTED = sorted(merged.keys(), key=len, reverse=True)
     return _ACTIVE_CACHE
 
 
@@ -267,10 +376,20 @@ def expand_query(
     low = raw.casefold()
     if not _has_cjk(raw):
         return [low]
-    table = synonyms if synonyms is not None else _active_synonyms()
+    if synonyms is not None:
+        table = synonyms
+        keys = sorted(table.keys(), key=len, reverse=True)
+    else:
+        table = _active_synonyms()
+        keys = _ACTIVE_SORTED or sorted(table.keys(), key=len, reverse=True)
     terms: List[str] = [low]
-    for zh in sorted(table.keys(), key=len, reverse=True):
-        if zh and zh in raw:
+    # 双向匹配: 词条是输入的子串(如输「钢楼梯安装」含「钢楼梯」), 或(输入≥2字时)输入是词条
+    # 子串(如输「楼梯」命中字典「钢楼梯」)。后者让短词也能找到更具体的科目, 避免搜索为空。
+    bidi = len(raw) >= 2
+    for zh in keys:
+        if not zh:
+            continue
+        if zh in raw or (bidi and raw in zh):
             for en in table[zh]:
                 e = str(en or "").strip().casefold()
                 if e and e not in terms:

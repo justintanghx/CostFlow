@@ -5,14 +5,16 @@ import unittest
 from costflow.services.filter_synonyms import (
     expand_query,
     matches,
+    set_dict_synonyms,
     set_user_synonyms,
 )
 
 
 class FilterMatchesTest(unittest.TestCase):
     def setUp(self):
-        set_user_synonyms({})  # 重置用户同义词(模块级)
-        self.addCleanup(lambda: set_user_synonyms({}))
+        set_user_synonyms({})  # 重置用户/字典同义词(模块级)
+        set_dict_synonyms([])
+        self.addCleanup(lambda: (set_user_synonyms({}), set_dict_synonyms([])))
 
     def test_chinese_input_matches_english_option(self):
         # 输中文「钢筋」→ 命中英文选项(经 SEED rebar/reinforcement…)
@@ -28,6 +30,17 @@ class FilterMatchesTest(unittest.TestCase):
         self.assertTrue(matches("Window Installation", "窗"))
         self.assertTrue(matches("Tile Setting", "贴砖"))
         self.assertTrue(matches("Fire Sprinkler", "消防"))
+
+    def test_dict_synonyms_from_cost_code_dictionary(self):
+        # owner 建议借鉴科目释义: 字典中文描述→英文描述 → 输中文命中含英文描述的选项。
+        set_dict_synonyms([("钢楼梯", "Steel Stairs"), ("防火门", "Fire Rated Door")])
+        self.assertTrue(matches("11-13-0010 Steel Stairs", "钢楼梯"))
+        self.assertTrue(matches("Fire Rated Door Assembly", "防火门"))
+
+    def test_bidirectional_substring_match(self):
+        # 双向: 输短词「楼梯」(字典词「钢楼梯」的子串)也能找到 Steel Stairs(避免搜索为空)。
+        set_dict_synonyms([("钢楼梯", "Steel Stairs")])
+        self.assertTrue(matches("Steel Stairs", "楼梯"))
 
     def test_english_input_matches_english_only(self):
         self.assertTrue(matches("Rebar Detailing", "rebar"))

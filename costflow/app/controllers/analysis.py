@@ -2214,12 +2214,23 @@ class AnalysisMixin:
             CacheCoordinator(self._costflow_db).invalidate("cost_summary")
         except Exception as e:
             print(f"_v2_reload_cost_code_index cache warning: {e}")
-        # R14: 顺带刷新用户中→英筛选同义词(SEED 内置始终生效, 这里叠加用户增量)。
+        # R14: 刷新中→英筛选同义词。SEED 内置始终生效, 这里叠加 (a)用户增量同义词;
+        # (b)科目释义字典派生(owner 建议借鉴科目释义: 中文描述→英文描述, 覆盖随字典自动增长)。
         try:
             from costflow.db import FilterSynonymDAO
-            from costflow.services.filter_synonyms import set_user_synonyms
+            from costflow.services.filter_synonyms import (
+                set_dict_synonyms,
+                set_user_synonyms,
+            )
 
             set_user_synonyms(FilterSynonymDAO(self._costflow_db).all_synonyms("local"))
+            idx = self._costflow_cost_codes
+            pairs = [
+                (getattr(e, "desc_zh", ""), getattr(e, "description", ""))
+                for e in (getattr(idx, "ordered", None) or [])
+                if getattr(e, "desc_zh", "") and getattr(e, "description", "")
+            ]
+            set_dict_synonyms(pairs)
         except Exception as e:
             print(f"_v2_reload_cost_code_index synonyms warning: {e}")
         self._v2_cost_summary_cache = None
