@@ -689,116 +689,116 @@ _CostFlow desktop application window and entry point.._
 | --- | --- | --- | --- |
 | class | `MainWindow` | 111 |  |
 | method | `MainWindow.__init__ `(private)`` | 126 |  |
-| method | `MainWindow._v2_perf `(private)`` | 251 |  |
-| method | `MainWindow._load_source_meta `(private)`` | 258 |  |
-| method | `MainWindow._set_source_meta `(private)`` | 272 |  |
-| method | `MainWindow._format_source_meta_text `(private)`` | 288 |  |
-| method | `MainWindow._update_source_meta_label `(private)`` | 301 |  |
-| method | `MainWindow.closeEvent` | 315 |  |
-| method | `MainWindow.script_dir` | 325 |  |
-| method | `MainWindow.initUI` | 328 |  |
-| method | `MainWindow.apply_branding` | 1060 |  |
-| method | `MainWindow.excel_requirements_text` | 1065 |  |
-| method | `MainWindow.show_excel_requirements` | 1081 |  |
-| method | `MainWindow.add_combo_condition_row` | 1086 |  |
-| method | `MainWindow.remove_combo_condition_row` | 1089 |  |
-| method | `MainWindow.combo_conditions` | 1092 |  |
-| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 1095 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
-| method | `MainWindow.adjust_controls_splitter_height` | 1106 |  |
-| method | `MainWindow.show_detached_table` | 1122 |  |
-| method | `MainWindow.apply_auto_row_height` | 1151 |  |
-| method | `MainWindow.reset_row_height` | 1166 |  |
-| method | `MainWindow.set_table_sorting_enabled` | 1183 |  |
-| method | `MainWindow.refresh_table_row_heights` | 1188 |  |
-| method | `MainWindow._v2_update_selection_stats `(private)`` | 1239 | Recompute and display selection-amount statistics for the v2 grid. |
-| method | `MainWindow._apply_default_combo_conditions `(private)`` | 1293 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
-| method | `MainWindow._scope_bar_action `(private)`` | 1332 | Open the Excel file backing the clicked scope-bar button. |
-| method | `MainWindow._show_scope_file_menu `(private)`` | 1385 |  |
-| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 1399 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
-| method | `MainWindow._v2_on_row_clicked `(private)`` | 1498 |  |
-| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 1501 | Placeholder double-click handler (Batch B will wire this up |
-| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1522 |  |
-| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1531 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
-| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1579 | 读取 token → 目标 bucket project_key 的映射 override。 |
-| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1601 |  |
-| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1615 | Persist mapping-editor changes through the redesign service layer. |
-| method | `MainWindow._v2_project_mapping_service `(private)`` | 1657 | Build the project mapping service with live auto-recognition support. |
-| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1682 |  |
-| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1701 |  |
-| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1724 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
-| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1975 |  |
-| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1996 |  |
-| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 2011 |  |
-| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 2021 |  |
-| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2077 |  |
-| method | `MainWindow._v2_show_right_click_details `(private)`` | 2100 |  |
-| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2138 |  |
-| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2193 |  |
-| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2221 |  |
-| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2236 |  |
-| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2273 |  |
-| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2322 |  |
-| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2350 |  |
-| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2367 |  |
-| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2415 |  |
-| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2457 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
-| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2506 |  |
-| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2559 |  |
-| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2580 | Popup the English + Chinese explanation for the cell's cost code. |
-| method | `MainWindow._v2_is_admin_user `(private)`` | 2609 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
-| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2630 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
-| method | `MainWindow.refresh_door_filter_options` | 2767 |  |
-| method | `MainWindow.selected_sources` | 2770 |  |
-| method | `MainWindow.selected_statuses` | 2773 |  |
-| method | `MainWindow.selected_combo_fields` | 2776 |  |
-| method | `MainWindow.clear_combo_filter` | 2780 |  |
-| method | `MainWindow.on_project_filter_changed` | 2790 |  |
-| method | `MainWindow.reset_dependent_filters` | 2796 |  |
-| method | `MainWindow.apply_filters_from_user` | 2808 |  |
-| method | `MainWindow._on_source_filter_pending `(private)`` | 2818 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
-| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2826 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
-| method | `MainWindow.records_with_cost_subtotals` | 2833 |  |
-| method | `MainWindow.cost_subtotal_record` | 2856 |  |
-| method | `MainWindow.sort_value_for_record` | 2886 |  |
-| method | `MainWindow.apply_sort_columns` | 2896 |  |
-| method | `MainWindow.current_filter_context` | 2904 |  |
-| method | `MainWindow.accepts_primary_filters` | 2910 |  |
-| method | `MainWindow.record_matches_combo_condition` | 2931 |  |
-| method | `MainWindow.record_matches_date_condition` | 2951 |  |
-| method | `MainWindow.accepts_column_filters` | 2970 |  |
-| method | `MainWindow.header_filter_source_records` | 2999 |  |
-| method | `MainWindow.update_selected_doors_label` | 3009 |  |
-| method | `MainWindow.refresh_header_filter_styles` | 3012 |  |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 3017 |  |
-| method | `MainWindow.update_data_stats` | 3111 |  |
-| method | `MainWindow.update_selection_stats` | 3176 |  |
-| method | `MainWindow.selection_stats_text` | 3181 |  |
-| method | `MainWindow.show_column_menu` | 3201 |  |
-| method | `MainWindow.toggle_cost_grouping` | 3212 |  |
-| method | `MainWindow.record_at_model_row` | 3219 |  |
-| method | `MainWindow.open_scope_excel` | 3227 |  |
-| method | `MainWindow.show_header_menu` | 3234 |  |
-| method | `MainWindow.sort_table_by_column` | 3271 |  |
-| method | `MainWindow.clear_sort_for_column` | 3279 |  |
-| method | `MainWindow.clear_all_sorts` | 3285 |  |
-| method | `MainWindow.refresh_sort_indicators` | 3290 |  |
-| method | `MainWindow.show_header_filter_dialog` | 3307 |  |
-| method | `MainWindow.column_filter_is_active` | 3332 |  |
-| method | `MainWindow.handle_table_double_click` | 3341 |  |
-| method | `MainWindow.show_table_context_menu` | 3350 |  |
-| method | `MainWindow.copy_selection` | 3382 |  |
-| method | `MainWindow.copy_selection_from_table` | 3385 |  |
-| method | `MainWindow.export_data` | 3406 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 3465 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 3515 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 3539 |  |
-| method | `MainWindow.translate_cell_text` | 3559 |  |
-| method | `MainWindow.translate_cell_texts` | 3562 |  |
-| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3583 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 3635 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 3648 |  |
-| method | `MainWindow.show_about` | 3662 |  |
-| function | `main` | 3695 |  |
+| method | `MainWindow._v2_perf `(private)`` | 252 |  |
+| method | `MainWindow._load_source_meta `(private)`` | 259 |  |
+| method | `MainWindow._set_source_meta `(private)`` | 273 |  |
+| method | `MainWindow._format_source_meta_text `(private)`` | 289 |  |
+| method | `MainWindow._update_source_meta_label `(private)`` | 302 |  |
+| method | `MainWindow.closeEvent` | 316 |  |
+| method | `MainWindow.script_dir` | 326 |  |
+| method | `MainWindow.initUI` | 329 |  |
+| method | `MainWindow.apply_branding` | 1061 |  |
+| method | `MainWindow.excel_requirements_text` | 1066 |  |
+| method | `MainWindow.show_excel_requirements` | 1082 |  |
+| method | `MainWindow.add_combo_condition_row` | 1087 |  |
+| method | `MainWindow.remove_combo_condition_row` | 1090 |  |
+| method | `MainWindow.combo_conditions` | 1093 |  |
+| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 1096 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
+| method | `MainWindow.adjust_controls_splitter_height` | 1107 |  |
+| method | `MainWindow.show_detached_table` | 1123 |  |
+| method | `MainWindow.apply_auto_row_height` | 1152 |  |
+| method | `MainWindow.reset_row_height` | 1167 |  |
+| method | `MainWindow.set_table_sorting_enabled` | 1184 |  |
+| method | `MainWindow.refresh_table_row_heights` | 1189 |  |
+| method | `MainWindow._v2_update_selection_stats `(private)`` | 1240 | Recompute and display selection-amount statistics for the v2 grid. |
+| method | `MainWindow._apply_default_combo_conditions `(private)`` | 1294 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
+| method | `MainWindow._scope_bar_action `(private)`` | 1333 | Open the Excel file backing the clicked scope-bar button. |
+| method | `MainWindow._show_scope_file_menu `(private)`` | 1386 |  |
+| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 1400 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
+| method | `MainWindow._v2_on_row_clicked `(private)`` | 1499 |  |
+| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 1502 | Placeholder double-click handler (Batch B will wire this up |
+| method | `MainWindow._v2_grid_row_by_id `(private)`` | 1523 |  |
+| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 1532 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
+| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 1580 | 读取 token → 目标 bucket project_key 的映射 override。 |
+| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 1602 |  |
+| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 1616 | Persist mapping-editor changes through the redesign service layer. |
+| method | `MainWindow._v2_project_mapping_service `(private)`` | 1658 | Build the project mapping service with live auto-recognition support. |
+| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 1683 |  |
+| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 1702 |  |
+| method | `MainWindow._v2_open_mapping_editor `(private)`` | 1725 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
+| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 1976 |  |
+| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 1997 |  |
+| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 2012 |  |
+| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 2022 |  |
+| method | `MainWindow._v2_right_click_service_actions `(private)`` | 2078 |  |
+| method | `MainWindow._v2_show_right_click_details `(private)`` | 2101 |  |
+| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 2139 |  |
+| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 2194 |  |
+| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 2222 |  |
+| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 2237 |  |
+| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 2274 |  |
+| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 2323 |  |
+| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 2351 |  |
+| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 2368 |  |
+| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 2416 |  |
+| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 2458 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
+| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 2507 |  |
+| method | `MainWindow._v2_hide_selected_columns `(private)`` | 2560 |  |
+| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 2581 | Popup the English + Chinese explanation for the cell's cost code. |
+| method | `MainWindow._v2_is_admin_user `(private)`` | 2610 | local 用户是否 admin/super_admin（② 放开数据列编辑用）。 |
+| method | `MainWindow._v2_show_parent_row_content `(private)`` | 2631 | 打开独立窗口，用 Grid 展示上级行的完整一行内容。 |
+| method | `MainWindow.refresh_door_filter_options` | 2768 |  |
+| method | `MainWindow.selected_sources` | 2771 |  |
+| method | `MainWindow.selected_statuses` | 2774 |  |
+| method | `MainWindow.selected_combo_fields` | 2777 |  |
+| method | `MainWindow.clear_combo_filter` | 2781 |  |
+| method | `MainWindow.on_project_filter_changed` | 2791 |  |
+| method | `MainWindow.reset_dependent_filters` | 2797 |  |
+| method | `MainWindow.apply_filters_from_user` | 2809 |  |
+| method | `MainWindow._on_source_filter_pending `(private)`` | 2819 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
+| method | `MainWindow._on_source_filter_confirmed `(private)`` | 2827 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
+| method | `MainWindow.records_with_cost_subtotals` | 2834 |  |
+| method | `MainWindow.cost_subtotal_record` | 2857 |  |
+| method | `MainWindow.sort_value_for_record` | 2887 |  |
+| method | `MainWindow.apply_sort_columns` | 2897 |  |
+| method | `MainWindow.current_filter_context` | 2905 |  |
+| method | `MainWindow.accepts_primary_filters` | 2911 |  |
+| method | `MainWindow.record_matches_combo_condition` | 2932 |  |
+| method | `MainWindow.record_matches_date_condition` | 2952 |  |
+| method | `MainWindow.accepts_column_filters` | 2971 |  |
+| method | `MainWindow.header_filter_source_records` | 3000 |  |
+| method | `MainWindow.update_selected_doors_label` | 3010 |  |
+| method | `MainWindow.refresh_header_filter_styles` | 3013 |  |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 3018 |  |
+| method | `MainWindow.update_data_stats` | 3112 |  |
+| method | `MainWindow.update_selection_stats` | 3177 |  |
+| method | `MainWindow.selection_stats_text` | 3182 |  |
+| method | `MainWindow.show_column_menu` | 3202 |  |
+| method | `MainWindow.toggle_cost_grouping` | 3213 |  |
+| method | `MainWindow.record_at_model_row` | 3220 |  |
+| method | `MainWindow.open_scope_excel` | 3228 |  |
+| method | `MainWindow.show_header_menu` | 3235 |  |
+| method | `MainWindow.sort_table_by_column` | 3272 |  |
+| method | `MainWindow.clear_sort_for_column` | 3280 |  |
+| method | `MainWindow.clear_all_sorts` | 3286 |  |
+| method | `MainWindow.refresh_sort_indicators` | 3291 |  |
+| method | `MainWindow.show_header_filter_dialog` | 3308 |  |
+| method | `MainWindow.column_filter_is_active` | 3333 |  |
+| method | `MainWindow.handle_table_double_click` | 3342 |  |
+| method | `MainWindow.show_table_context_menu` | 3351 |  |
+| method | `MainWindow.copy_selection` | 3383 |  |
+| method | `MainWindow.copy_selection_from_table` | 3386 |  |
+| method | `MainWindow.export_data` | 3407 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 3466 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 3516 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 3540 |  |
+| method | `MainWindow.translate_cell_text` | 3560 |  |
+| method | `MainWindow.translate_cell_texts` | 3563 |  |
+| method | `MainWindow._ensure_deepseek_translation_config `(private)`` | 3584 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 3636 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 3649 |  |
+| method | `MainWindow.show_about` | 3663 |  |
+| function | `main` | 3696 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
@@ -1078,22 +1078,22 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 794 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
 | method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 829 |  |
 | method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 837 |  |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 849 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 857 |  |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 865 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 875 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 883 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 889 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 900 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 909 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 918 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 940 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 979 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 1033 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 1074 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1126 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1132 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1167 |  |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 855 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 863 |  |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 871 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 881 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 889 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 895 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 906 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 915 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 924 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 946 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 985 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 1039 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 1080 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 1132 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 1138 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 1173 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 
@@ -1201,23 +1201,23 @@ _Workbook loading and v2-state initialization for the main window.._
 | --- | --- | --- | --- |
 | class | `WorkbookMixin` | 28 | Default/selected workbook load, v2 pipeline wiring and split precompute. |
 | method | `WorkbookMixin.ensure_costflow` | 31 | Initialise the costflow package state on first use (item 10 + 14). |
-| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 118 |  |
-| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 125 |  |
-| method | `WorkbookMixin.load_default_excel` | 145 |  |
-| method | `WorkbookMixin.select_excel_file` | 168 |  |
-| method | `WorkbookMixin.load_excel` | 178 |  |
-| method | `WorkbookMixin.set_loading_state` | 193 |  |
-| method | `WorkbookMixin.on_excel_loaded` | 207 |  |
-| method | `WorkbookMixin.on_excel_failed` | 235 |  |
-| method | `WorkbookMixin._v2_load_workbook `(private)`` | 246 | Kick off the new costflow pipeline on a QThread (Batch A1). |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 258 | Receiver for ``LarkProLoadWorker.loaded``. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 353 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 364 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 428 |  |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 437 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 444 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 470 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 486 |  |
+| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 128 |  |
+| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 135 |  |
+| method | `WorkbookMixin.load_default_excel` | 155 |  |
+| method | `WorkbookMixin.select_excel_file` | 178 |  |
+| method | `WorkbookMixin.load_excel` | 188 |  |
+| method | `WorkbookMixin.set_loading_state` | 203 |  |
+| method | `WorkbookMixin.on_excel_loaded` | 217 |  |
+| method | `WorkbookMixin.on_excel_failed` | 245 |  |
+| method | `WorkbookMixin._v2_load_workbook `(private)`` | 256 | Kick off the new costflow pipeline on a QThread (Batch A1). |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 268 | Receiver for ``LarkProLoadWorker.loaded``. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 363 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 374 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 438 |  |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 447 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 454 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 480 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 496 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 

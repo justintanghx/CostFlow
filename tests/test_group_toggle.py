@@ -38,6 +38,16 @@ class GroupToggleTest(unittest.TestCase):
         self.assertEqual(h, {"x"})
         self.assertEqual(c, set())
 
+    def test_persisted_collapse_hidden_roundtrip_then_expand(self):
+        # R15: 折叠 → 持久化(set→list) → 重启恢复(list→set) → 展开仍精确恢复(不动手动隐藏)。
+        manual = {"b"}
+        h, c, m = apply_group_toggle("G", ["a", "b", "c"], manual, set(), {})
+        persisted = {g: sorted(s) for g, s in m.items()}  # 写盘形态
+        restored = {g: set(s) for g, s in persisted.items()}  # 重启恢复
+        h2, c2, _m2 = apply_group_toggle("G", ["a", "b", "c"], h, c, restored)
+        self.assertEqual(h2, {"b"})  # 只恢复折叠隐藏的 c, 手动隐藏的 b 保留
+        self.assertEqual(c2, set())
+
     def test_does_not_mutate_inputs(self):
         hidden, collapsed, cmap = set(), set(), {}
         apply_group_toggle("G", ["a", "b"], hidden, collapsed, cmap)

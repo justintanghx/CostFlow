@@ -95,6 +95,16 @@ class WorkbookMixin:
                     }
             except Exception as e:
                 print(f"restore collapsed_groups_by_mode failed: {e}")
+            try:
+                # R5/R15: 恢复「折叠隐藏了哪些列」, 重开后展开能精确恢复(配合 _v2_on_group_toggle)。
+                chid_by_mode = self._costflow_cache.get_user_pref("collapse_hidden_by_mode", None)
+                if isinstance(chid_by_mode, dict):
+                    self._v2_collapse_hidden_by_mode = {
+                        str(k): {str(g): set(s or []) for g, s in (v or {}).items()}
+                        for k, v in chid_by_mode.items()
+                    }
+            except Exception as e:
+                print(f"restore collapse_hidden_by_mode failed: {e}")
             self._load_source_meta()
         except Exception as e:
             print(f"costflow init warning: {e}")

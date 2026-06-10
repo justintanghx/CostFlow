@@ -843,6 +843,12 @@ class GridMixin:
                 for k, v in (getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).items()
             }
             self._costflow_cache.set_user_pref("collapsed_groups_by_mode", payload)
+            # R5/R15: 同时持久化「折叠隐藏了哪些列」, 重开后展开才能精确恢复(不动手动隐藏列)。
+            chid = {
+                k: {g: sorted(list(s or set())) for g, s in (v or {}).items()}
+                for k, v in (getattr(self, "_v2_collapse_hidden_by_mode", {}) or {}).items()
+            }
+            self._costflow_cache.set_user_pref("collapse_hidden_by_mode", chid)
         except Exception as e:
             print(f"_v2_persist_collapsed_groups warning: {e}")
 

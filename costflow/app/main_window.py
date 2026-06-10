@@ -197,6 +197,7 @@ class MainWindow(
         self._v2_header_filters_by_mode = {}
         self._v2_header_sorts_by_mode = {}
         self._v2_collapsed_groups_by_mode = {}
+        self._v2_collapse_hidden_by_mode = {}  # R5/R15: 按视角记录「折叠隐藏了哪些列」(展开时精确恢复)
         self._v2_grid_header_filters = {}
         self._v2_grid_header_sorts = {}
         self._v2_project_alias_version = 0
