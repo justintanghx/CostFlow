@@ -456,6 +456,7 @@ class GridMixin:
                     cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
                     project_budgets_by_code=self._v2_project_budgets_for_records(records),
                     worker_roster=self._v2_load_worker_roster(),
+                    worker_codes_by_name=self._v2_worker_codes_by_name(),
                 )
                 self._v2_perf(
                     "v2_refresh.build_rows",
@@ -618,6 +619,31 @@ class GridMixin:
         except Exception as e:
             print(f"_v2_load_worker_roster warning: {e}")
             return []
+
+    def _v2_worker_codes_by_name(self) -> dict:
+        """{工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if (
+                self._v2_view_mode not in (ViewMode.COST_CODE, ViewMode.FEE_CATEGORY)
+                or self._costflow_db is None
+            ):
+                return {}
+            from costflow.db import WorkerRosterDAO
+
+            out: dict = {}
+            for r in WorkerRosterDAO(self._costflow_db).list("local"):
+                name = str(r["worker_name"] or "").strip()
+                code = str(r["scope_cost_code"] or "").strip()
+                if name and code:
+                    out.setdefault(name, [])
+                    if code not in out[name]:
+                        out[name].append(code)
+            return out
+        except Exception as e:
+            print(f"_v2_worker_codes_by_name warning: {e}")
+            return {}
 
     def _v2_update_master_edit_buttons(self) -> None:
         """主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出

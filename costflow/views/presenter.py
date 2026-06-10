@@ -484,12 +484,29 @@ def _set_cost_code_combined_map(cost_codes) -> None:
 # 用模块级 handoff(同 _COST_CODE_COMBINED_BY_CODE), 避免改 build_rows 的全部调用点。
 _CONTRACT_NAMES_BY_CODE: Dict[str, List[str]] = {}
 _CONTRACT_AMBIGUOUS_ROWS: Set[str] = set()
+# R6: 各 Cost Code 的合同金额(=台账拆分承诺额 incurred_by_code), 供科目视角「合同金额」列。
+_CONTRACT_AMOUNT_BY_CODE: Dict[str, float] = {}
 
 
-def set_contract_match_context(names_by_code=None, ambiguous_rows=None) -> None:
-    global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS
+def set_contract_match_context(names_by_code=None, ambiguous_rows=None, amount_by_code=None) -> None:
+    global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS, _CONTRACT_AMOUNT_BY_CODE
     _CONTRACT_NAMES_BY_CODE = dict(names_by_code or {})
     _CONTRACT_AMBIGUOUS_ROWS = set(ambiguous_rows or set())
+    _CONTRACT_AMOUNT_BY_CODE = dict(amount_by_code or {})
+
+
+# R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且收款单位
+# 是工人时按工人补码(与工人名单视角同源, 单次 build_rows 内的模块级 handoff)。
+_WORKER_CODES_BY_NAME: Dict[str, List[str]] = {}
+
+
+def _set_worker_codes_map(worker_codes_by_name) -> None:
+    global _WORKER_CODES_BY_NAME
+    _WORKER_CODES_BY_NAME = {
+        _norm_name(k): [str(c).strip() for c in (v or []) if str(c).strip()]
+        for k, v in (worker_codes_by_name or {}).items()
+        if str(k or "").strip()
+    }
 
 
 def _recognized_leaf_display(sr: SplitRow) -> str:
@@ -555,6 +572,7 @@ def build_rows(
     cost_summary_token_overrides: Optional[Dict[str, str]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
     worker_roster: Optional[List[dict]] = None,
+    worker_codes_by_name: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
@@ -571,6 +589,7 @@ def build_rows(
     # build_rows pass, single thread, so a module-level handoff to _populate is safe.
     _set_recognition_name_map(project_resolver)
     _set_cost_code_combined_map(cost_codes)  # 动态成本大改造 M1: 识别Cost Code 显示映射
+    _set_worker_codes_map(worker_codes_by_name)  # R4: 工人收款单位 → Cost Code 归位
     user_modified_cells = user_modified_cells or set()
     adjustment_logs = adjustment_logs or {}
     analysis_overrides = analysis_overrides or {}
@@ -1158,6 +1177,23 @@ def _grouping_code(sr) -> str:
     return (getattr(sr, "recognized_cost_code", "") or "") or (getattr(sr, "cost_code", "") or "")
 
 
+def _grouping_code_with_worker(rec, sr) -> str:
+    """分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code
+    (流程行自身码优先[此处为空] → 工人单码用 / 多码歧义则不补)。其余同 ``_grouping_code``。"""
+    recognized = getattr(sr, "recognized_cost_code", "") or ""
+    if recognized:
+        return recognized
+    if _WORKER_CODES_BY_NAME and rec is not None:
+        from costflow.services.worker_attribution import attribute_code
+
+        wcodes = _WORKER_CODES_BY_NAME.get(_norm_name(_recognized_payee_name(rec)))
+        if wcodes:
+            code, _ambiguous = attribute_code("", wcodes)
+            if code:
+                return code
+    return getattr(sr, "cost_code", "") or ""
+
+
 def _group_flat_by_cost_code(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -1165,7 +1201,7 @@ def _group_flat_by_cost_code(
     """Group split rows by dynamic Cost Code and return display order."""
     grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in flat:
-        code_tokens = split_multi_token(_grouping_code(sr)) or [_NO_COST_CODE_LABEL]
+        code_tokens = split_multi_token(_grouping_code_with_worker(rec, sr)) or [_NO_COST_CODE_LABEL]
         for t in code_tokens:
             ent = cost_codes.get(t)
             key = ent.code if ent else t
@@ -1317,7 +1353,8 @@ def _build_cost_code_view(
             header.cells["bg_remark"] = b.get("remark", "")
         # Aggregate row total = sum of descendant leaf split_amounts. Parent
         # split rows are excluded so L1/L2 rows do not double-count children.
-        header.cells["sw_cost_code"] = code
+        # R9: 小计行无流程信息 → 「流程Cost Code」列留空(不再误取本组码), 与流程视角一致。
+        header.cells["sw_cost_code"] = ""
         total_bucket: List[Tuple[Record, SplitRow]] = []
         rollup_keys = _rollup_cost_code_keys(code, cost_codes)
         for rollup_key in rollup_keys:
@@ -1350,8 +1387,11 @@ def _build_cost_code_view(
         )
         dynamic_total = incurred + (unincurred if unincurred is not None else 0.0)
         header.cells["subject_dynamic_cost"] = _fmt_amount(dynamic_total)
-        # 合同名称 (动态成本大改造 M5/需求5): 该 Cost Code 涉及的合同名按序排列。
+        # 合同范围 (动态成本大改造 M5/需求5): 该 Cost Code 涉及的合同范围按序排列。
         header.cells["subject_contract_names"] = " | ".join(_CONTRACT_NAMES_BY_CODE.get(code, []))
+        # 合同金额 (R6): 取合同台账该码(含 rollup 子码)拆分承诺额合计。
+        _contract_amt = sum(_CONTRACT_AMOUNT_BY_CODE.get(k, 0.0) for k in rollup_keys)
+        header.cells["subject_contract_amount"] = _fmt_amount(_contract_amt) if _contract_amt else ""
         header.cell_bold.add("split_amount")
         # 动态成本大改造 M6c-3/D9: 科目嵌套合并块——小计行(header) + 预算明细行 + 按合同分组的流程行
         # 同属 merge_group=cc-{code}; Cost Code/中文/动态汇总列经 shared_columns 跨整块合并为一格
@@ -1362,6 +1402,7 @@ def _build_cost_code_view(
             "cc_code", "cc_desc", "cc_desc_zh",
             "subject_dynamic_cost", "subject_incurred_dynamic_cost",
             "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
+            "subject_contract_amount",  # R6: 合同金额按码合计, 跨整块显示一格
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)

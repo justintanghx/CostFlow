@@ -1470,7 +1470,9 @@ class MainWindow(
             result = match_contracts(leaves, contracts, overrides)
             self._v2_contract_match_result = result
             _presenter.set_contract_match_context(
-                result.contract_names_by_code, result.ambiguous_row_ids
+                result.contract_names_by_code,
+                result.ambiguous_row_ids,
+                result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
             )
             all_out = result.contracts_by_row
             if records is not None:
