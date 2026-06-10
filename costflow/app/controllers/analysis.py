@@ -1729,28 +1729,28 @@ class AnalysisMixin:
             return
         header = values[0]
         cols = detect_area_columns(header)
-        if not all(k in cols for k in ("name", "value", "parent")):
+        if not all(k in cols for k in ("name", "value", "project")):
             from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
 
             src = [str(v).strip() for v in header if str(v or "").strip()]
             targets = [
                 TargetSpec("name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"),
                 TargetSpec("value", "数值列", required=True, hint="面积数值, 如 Notes"),
-                TargetSpec("parent", "所属地块名列", required=True, hint="如 Parent items"),
+                TargetSpec("project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"),
             ]
             dlg = ColumnMappingDialog(src, targets, title="面积表列匹配", parent=self)
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
             n2i = {str(v).strip(): i for i, v in enumerate(header)}
             cols = {k: n2i[v] for k, v in dlg.selection().items() if v in n2i}
-            if not all(k in cols for k in ("name", "value", "parent")):
+            if not all(k in cols for k in ("name", "value", "project")):
                 return
-        by_lot = parse_area_rows(values, cols["name"], cols["value"], cols["parent"])
-        if not by_lot:
+        by_project = parse_area_rows(values, cols["name"], cols["value"], cols["project"])
+        if not by_project:
             QMessageBox.information(
                 self, "面积导入",
                 "未解析到面积数据。请确认属性名如 Lot Size / Main House Living Area / ADU / "
-                "First Floor / Second Floor / Garage。",
+                "First Floor / Second Floor / Garage / Construction Type / Zone。",
             )
             return
         projects = [
@@ -1760,7 +1760,7 @@ class AnalysisMixin:
         by_name = {nm.casefold(): pid for pid, nm in projects if nm}
         svc = ProjectProfileService(self._costflow_db)
         matched, unmatched = 0, []
-        for lot, fields in by_lot.items():
+        for lot, fields in by_project.items():
             key = lot.casefold().strip()
             pid = by_name.get(key)
             if pid is None:  # 退而求其次: 包含匹配

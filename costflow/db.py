@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1126,6 +1126,7 @@ class Database:
         self._apply_v17()
         self._apply_v18()
         self._apply_v19()
+        self._apply_v20()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1336,6 +1337,27 @@ class Database:
                 ON cloud_filter_synonyms(org_id, zh, is_deleted);
             """
         )
+
+    def _apply_v20(self) -> None:
+        """v20 — owner 第3批: 面积表扩列 + 合同投标状态(守卫式 ALTER, 幂等)。
+          * ``cloud_project_profile.construction_type`` — 建造类型(如 V-B), 面积表 Property Summary。
+          * ``cloud_project_profile.zone`` — 分区(如 R1-7500)。
+          * ``cloud_project_profile.occupancy_group`` — 占用组别(如 R3/U)。
+          * ``cloud_project_profile.main_floor_3_area`` — 主屋三层面积(部分项目有三层)。
+          * ``cloud_contract_ledger.award_status`` — 投标状态(中标/在投标中), 合同台账导入回填+可手改。"""
+        guarded = (
+            ("cloud_project_profile", "construction_type", "TEXT"),
+            ("cloud_project_profile", "zone", "TEXT"),
+            ("cloud_project_profile", "occupancy_group", "TEXT"),
+            ("cloud_project_profile", "main_floor_3_area", "REAL"),
+            ("cloud_contract_ledger", "award_status", "TEXT"),
+        )
+        for table, col, sql_type in guarded:
+            if col not in set(self._table_columns(table)):
+                try:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+                except Exception:
+                    pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
