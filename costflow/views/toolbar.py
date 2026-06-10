@@ -61,20 +61,16 @@ class TopToolbar(QWidget):
         layout.addWidget(self.btn_auto_update)
         self.btn_auto_update.setVisible(False)
 
-        # ---- 手动导入数据库 ----
-        self.btn_manual_import = self._mk_menu_button("⤓ 手动导入 ▾", [
-            ("manual_import.speed_lark",   "Speed Lark"),
-            ("manual_import.ramp",         "Ramp"),
-            ("manual_import.payment_lark", "Payment Lark"),
-            ("manual_import.project",      "Project"),
-            ("manual_import.budget",       "Budget 文件"),
-            ("manual_import.dynamic_cost", "线上动态成本文件"),
-            ("manual_import.feishu_dynamic_cost", "飞书线上动态成本链接"),
-            ("manual_import.scope",        "科目释义文件"),
-            None,
-            ("manual_import.format_help",  "导入文件的格式说明…"),
-        ])
-        layout.addWidget(self.btn_manual_import)
+        # ---- 导入格式说明(M9/R11 导入菜单去重): 各表导入已移至对应视角(项目信息/供应商/合同台账/
+        #      工人名单/项目预算/科目释义/面积/承包范围); Lark&Ramp 用启动弹窗与顶部「更新数据源」按钮;
+        #      线上动态成本文件/飞书链接 已取消。原「手动导入」整组菜单移除, 仅留一个格式说明参考。 ----
+        self.btn_import_help = QToolButton(self)
+        self.btn_import_help.setText("⤓ 导入格式")
+        self.btn_import_help.setToolTip("各表导入已在对应视角内的导入按钮；这里仅查看导入文件的格式说明")
+        self.btn_import_help.clicked.connect(
+            lambda: self.triggered.emit("manual_import.format_help", {})
+        )
+        layout.addWidget(self.btn_import_help)
 
         # ---- 导出数据库 ----
         self.btn_export = self._mk_menu_button("⤒ 导出 ▾", [

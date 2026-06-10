@@ -1168,33 +1168,15 @@ class AnalysisMixin:
             )
             return
 
-        # --- 手动导入数据库 ---
-        if action_id.startswith("manual_import."):
-            if action_id == "manual_import.format_help":
-                try:
-                    from costflow.views.import_help_dialog import ImportHelpDialog
+        # --- 导入格式说明(M9/R11: 「手动导入」整组菜单去重移除, 各表导入已在对应视角; 此处仅留格式说明) ---
+        if action_id == "manual_import.format_help":
+            try:
+                from costflow.views.import_help_dialog import ImportHelpDialog
 
-                    ImportHelpDialog(self).exec()
-                except Exception as e:
-                    print(f"ImportHelpDialog failed: {e}")
-                    # Fall back to the legacy summary if the new dialog fails.
-                    self.show_excel_requirements()
-            elif action_id == "manual_import.budget":
-                self._v2_import_budget_file()
-            elif action_id == "manual_import.dynamic_cost":
-                self._v2_import_external_cost_file()
-            elif action_id == "manual_import.feishu_dynamic_cost":
-                self._v2_import_external_cost_feishu()
-            elif action_id == "manual_import.scope":
-                self._v2_import_scope_file()
-            elif action_id == "manual_import.speed_lark":
-                self._v2_import_online_source_file(SOURCE_SPEED_LARK)
-            elif action_id == "manual_import.payment_lark":
-                self._v2_import_online_source_file(SOURCE_PAYMENT_LARK)
-            elif action_id == "manual_import.ramp":
-                self._v2_import_online_source_file(SOURCE_RAMP)
-            else:
-                self.select_excel_file()
+                ImportHelpDialog(self).exec()
+            except Exception as e:
+                print(f"ImportHelpDialog failed: {e}")
+                self.show_excel_requirements()  # 兜底
             return
 
         # --- 导出数据库 ---

@@ -865,53 +865,53 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_build_summary_display_filter_dialog `(private)`` | 1026 |  |
 | method | `AnalysisMixin._v2_open_summary_display_filter_dialog `(private)`` | 1139 |  |
 | method | `AnalysisMixin._v2_on_toolbar_action `(private)`` | 1147 | Single fan-out for every TopToolbar emit. Keeps the main window |
-| method | `AnalysisMixin._v2_rerecognize_after_master_change `(private)`` | 1329 | 第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。 |
-| method | `AnalysisMixin._v2_after_master_data_changed `(private)`` | 1413 | 主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾: |
-| method | `AnalysisMixin._v2_master_view_kind `(private)`` | 1422 | 当前视角是否可编辑主数据表: 项目信息→'project', 供应商→'vendor', 否则 None。 |
-| method | `AnalysisMixin._v2_master_add_row `(private)`` | 1441 | 新增一行标准项目 / 标准供应商(编号+名称, 名称强唯一)。 |
-| method | `AnalysisMixin._v2_master_delete_selected `(private)`` | 1500 | 删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。 |
-| method | `AnalysisMixin._v2_ledger_add_contract `(private)`` | 1559 | 合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格 |
-| method | `AnalysisMixin._v2_import_contract_ledger `(private)`` | 1577 | 合同台账导入(owner #1): 识别 sheet+列(识别不到让用户选/匹配)→ 追加/覆盖 → upsert |
-| method | `AnalysisMixin._v2_import_project_areas `(private)`` | 1760 | 项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写 |
-| method | `AnalysisMixin._v2_import_vendor_scope `(private)`` | 1862 | 供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配 |
-| method | `AnalysisMixin._v2_ledger_delete_selected `(private)`` | 1967 | 删除当前选中的合同(含其全部 Cost Code 明细, 软删)。 |
-| method | `AnalysisMixin._v2_worker_add_row `(private)`` | 2002 | 工人名单新增一名工人(姓名 + 工种; Cost Code 据工种自动识别, 可在台账里改)。 |
-| method | `AnalysisMixin._v2_worker_delete_selected `(private)`` | 2034 | 删除当前选中的工人行(软删)。 |
-| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2069 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
-| method | `AnalysisMixin._open_ai_settings `(private)`` | 2161 |  |
-| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 2202 | Start AI analysis for a single row or the current filtered set. |
-| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 2287 |  |
-| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 2346 |  |
-| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 2371 |  |
-| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 2383 |  |
-| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 2391 |  |
-| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 2426 |  |
-| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 2433 |  |
-| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 2441 |  |
-| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 2448 |  |
-| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 2491 |  |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 2525 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 2557 | 导入「科目释义」Excel。 |
-| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 2621 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
-| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 2675 | 新增一行科目释义(输入 Cost Code, 其余字段在表格里直接编辑)。code 唯一。 |
-| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 2706 | 软删除当前选中的科目释义行。 |
-| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 2741 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 2836 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 2909 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 2943 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 2957 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 2998 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 3036 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 3051 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 3055 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 3059 |  |
-| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 3073 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 3141 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 3147 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 3158 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 3173 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 3178 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 3193 |  |
+| method | `AnalysisMixin._v2_rerecognize_after_master_change `(private)`` | 1311 | 第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。 |
+| method | `AnalysisMixin._v2_after_master_data_changed `(private)`` | 1395 | 主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾: |
+| method | `AnalysisMixin._v2_master_view_kind `(private)`` | 1404 | 当前视角是否可编辑主数据表: 项目信息→'project', 供应商→'vendor', 否则 None。 |
+| method | `AnalysisMixin._v2_master_add_row `(private)`` | 1423 | 新增一行标准项目 / 标准供应商(编号+名称, 名称强唯一)。 |
+| method | `AnalysisMixin._v2_master_delete_selected `(private)`` | 1482 | 删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。 |
+| method | `AnalysisMixin._v2_ledger_add_contract `(private)`` | 1541 | 合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格 |
+| method | `AnalysisMixin._v2_import_contract_ledger `(private)`` | 1559 | 合同台账导入(owner #1): 识别 sheet+列(识别不到让用户选/匹配)→ 追加/覆盖 → upsert |
+| method | `AnalysisMixin._v2_import_project_areas `(private)`` | 1742 | 项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写 |
+| method | `AnalysisMixin._v2_import_vendor_scope `(private)`` | 1844 | 供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配 |
+| method | `AnalysisMixin._v2_ledger_delete_selected `(private)`` | 1949 | 删除当前选中的合同(含其全部 Cost Code 明细, 软删)。 |
+| method | `AnalysisMixin._v2_worker_add_row `(private)`` | 1984 | 工人名单新增一名工人(姓名 + 工种; Cost Code 据工种自动识别, 可在台账里改)。 |
+| method | `AnalysisMixin._v2_worker_delete_selected `(private)`` | 2016 | 删除当前选中的工人行(软删)。 |
+| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2051 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
+| method | `AnalysisMixin._open_ai_settings `(private)`` | 2143 |  |
+| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 2184 | Start AI analysis for a single row or the current filtered set. |
+| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 2269 |  |
+| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 2328 |  |
+| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 2353 |  |
+| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 2365 |  |
+| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 2373 |  |
+| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 2408 |  |
+| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 2415 |  |
+| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 2423 |  |
+| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 2430 |  |
+| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 2473 |  |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 2507 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 2539 | 导入「科目释义」Excel。 |
+| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 2603 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
+| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 2657 | 新增一行科目释义(输入 Cost Code, 其余字段在表格里直接编辑)。code 唯一。 |
+| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 2688 | 软删除当前选中的科目释义行。 |
+| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 2723 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 2818 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 2891 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 2925 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 2939 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 2980 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 3018 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 3033 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 3037 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 3041 |  |
+| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 3055 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 3123 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 3129 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 3140 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 3155 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 3160 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 3175 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 
@@ -2987,10 +2987,10 @@ _Top toolbar with the 4 dropdown buttons + UX shortcuts (item 6).._
 | --- | --- | --- | --- |
 | class | `TopToolbar` | 37 |  |
 | method | `TopToolbar.__init__ `(private)`` | 40 |  |
-| method | `TopToolbar._mk_menu_button `(private)`` | 272 |  |
-| method | `TopToolbar._vline `(private)`` | 288 |  |
-| method | `TopToolbar.set_view_mode` | 295 |  |
-| method | `TopToolbar.set_counter` | 305 |  |
-| method | `TopToolbar.set_split_rows_hidden` | 310 | Mirror the split-row visibility toggle without re-emitting. |
+| method | `TopToolbar._mk_menu_button `(private)`` | 268 |  |
+| method | `TopToolbar._vline `(private)`` | 284 |  |
+| method | `TopToolbar.set_view_mode` | 291 |  |
+| method | `TopToolbar.set_counter` | 301 |  |
+| method | `TopToolbar.set_split_rows_hidden` | 306 | Mirror the split-row visibility toggle without re-emitting. |
 
 <!-- END AUTOGEN: symbols -->
