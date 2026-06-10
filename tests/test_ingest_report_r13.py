@@ -1,0 +1,57 @@
+"""M9 / R13: 数据源导入「追加报告」——新增条数 + 涉及项目 + 摘要文案。"""
+
+import unittest
+
+from costflow.app.controllers.refresh import format_ingest_summary
+from costflow.db import Database, FlowTransactionDAO
+
+
+class FormatIngestSummaryTest(unittest.TestCase):
+    def test_no_new(self):
+        self.assertEqual(
+            format_ingest_summary("Speed Lark", 100, 0, []), "Speed Lark：本次共 100 行"
+        )
+
+    def test_new_with_projects(self):
+        s = format_ingest_summary("Ramp", 120, 3, ["A 项目", "B 项目"])
+        self.assertIn("本次共 120 行", s)
+        self.assertIn("新增 3 条", s)
+        self.assertIn("涉及项目：A 项目、B 项目", s)
+
+    def test_many_projects_truncated(self):
+        s = format_ingest_summary("L", 50, 9, [f"P{i}" for i in range(9)])
+        self.assertIn("新增 9 条", s)
+        self.assertIn("等 9 个项目", s)
+
+
+class RecordKeysForSourceTest(unittest.TestCase):
+    def test_keys_for_source_diff(self):
+        db = Database(":memory:")
+        dao = FlowTransactionDAO(db)
+        dao.replace_source(
+            "speed_lark",
+            [
+                {"record_key": "speed_lark:a", "source_key": "speed_lark"},
+                {"record_key": "speed_lark:b", "source_key": "speed_lark"},
+            ],
+        )
+        dao.replace_source("ramp", [{"record_key": "ramp:x", "source_key": "ramp"}])
+        self.assertEqual(dao.record_keys_for_source("speed_lark"), {"speed_lark:a", "speed_lark:b"})
+        self.assertEqual(dao.record_keys_for_source("ramp"), {"ramp:x"})
+        self.assertEqual(dao.record_keys_for_source("nope"), set())
+        # 再次 replace 加一条 → diff 出"新增"。
+        before = dao.record_keys_for_source("speed_lark")
+        dao.replace_source(
+            "speed_lark",
+            [
+                {"record_key": "speed_lark:a", "source_key": "speed_lark"},
+                {"record_key": "speed_lark:b", "source_key": "speed_lark"},
+                {"record_key": "speed_lark:c", "source_key": "speed_lark"},
+            ],
+        )
+        after = dao.record_keys_for_source("speed_lark")
+        self.assertEqual(after - before, {"speed_lark:c"})
+
+
+if __name__ == "__main__":
+    unittest.main()

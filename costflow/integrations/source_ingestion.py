@@ -109,6 +109,8 @@ class SourceIngestionReport:
     source_key: str
     artifact_path: str
     rows_imported: int = 0
+    new_count: int = 0  # R13: 相比导入前该源新增的条数(record_key 差集)
+    affected_projects: list = field(default_factory=list)  # R13: 新增条目涉及的项目(大概内容)
     errors: list[str] = field(default_factory=list)
     suspicious_amounts: list = field(default_factory=list)
 
@@ -126,7 +128,18 @@ def ingest_source_artifact(
     try:
         rows = transform_artifact_to_flow_rows(source_key, artifact_path)
         report.suspicious_amounts = find_suspicious_amounts(rows)  # 仅告警, 不改值
-        FlowTransactionDAO(db).replace_source(source_key, rows)
+        # R13: replace 前取该源现有 record_key, 与导入行 diff 出"新增"条数 + 涉及项目(大概内容)。
+        dao = FlowTransactionDAO(db)
+        prev_keys = dao.record_keys_for_source(source_key)
+        new_rows = [r for r in rows if str(r.get("record_key") or "") not in prev_keys]
+        report.new_count = len(new_rows)
+        projs: list[str] = []
+        for r in new_rows:
+            p = str(r.get("desc_project_addr") or r.get("desc_project") or "").strip()
+            if p and p not in projs:
+                projs.append(p)
+        report.affected_projects = projs
+        dao.replace_source(source_key, rows)
         try:
             from costflow.services.split_cache import invalidate_source_split_cache
 

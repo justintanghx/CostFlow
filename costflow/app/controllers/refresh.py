@@ -31,6 +31,20 @@ from costflow.integrations import (
 )
 
 
+def format_ingest_summary(label, rows_imported, new_count, affected_projects) -> str:
+    """R13: 数据源导入/更新摘要——本次行数 + 新增条数 + 涉及项目(大概内容)。manual 与 online 共用。"""
+    parts = [f"{label}：本次共 {int(rows_imported or 0)} 行"]
+    if new_count:
+        seg = f"其中新增 {int(new_count)} 条"
+        projs = list(affected_projects or [])
+        if projs:
+            preview = "、".join(projs[:5])
+            more = f" 等 {len(projs)} 个项目" if len(projs) > 5 else ""
+            seg += f"，涉及项目：{preview}{more}"
+        parts.append(seg)
+    return "，".join(parts)
+
+
 class RefreshMixin:
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
 
@@ -185,7 +199,12 @@ class RefreshMixin:
             )
             return False
         self._manual_import_done = True
-        msg = f"{label}：已导入 {report.rows_imported} 行。\n关闭本窗口后将自动刷新展示。"
+        msg = (
+            format_ingest_summary(
+                label, report.rows_imported, report.new_count, report.affected_projects
+            )
+            + "。\n关闭本窗口后将自动刷新展示。"
+        )
         suspicious = getattr(report, "suspicious_amounts", None) or []
         if suspicious:
             # owner 2026-06-08: 金额防呆 —— 疑似异常(门牌/邮编误拼进金额)只告警复核, 不自动改值。
@@ -207,6 +226,40 @@ class RefreshMixin:
             or self.lark_refresh_active
             or self.ramp_refresh_active
         )
+
+    def _r13_all_flow_keys(self) -> "set[str]":
+        """全部流程 record_key(R13 online: 刷新前后 diff 出新增)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return set()
+        try:
+            return {
+                str(r["record_key"])
+                for r in db.fetchall("SELECT record_key FROM flow_transactions")
+            }
+        except Exception:
+            return set()
+
+    def _r13_projects_for_keys(self, keys) -> list:
+        """这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。"""
+        db = getattr(self, "_costflow_db", None)
+        keys = list(keys or [])[:800]
+        if db is None or not keys:
+            return []
+        out: list = []
+        try:
+            ph = ",".join("?" for _ in keys)
+            rows = db.fetchall(
+                f"SELECT DISTINCT desc_project_addr FROM flow_transactions WHERE record_key IN ({ph})",
+                tuple(keys),
+            )
+            for r in rows:
+                p = str(r["desc_project_addr"] or "").strip()
+                if p and p not in out:
+                    out.append(p)
+        except Exception:
+            pass
+        return out
 
     def start_lark_data_refresh(self, update_lark=True, update_ramp=True, sources=None):
         if self.download_active:
@@ -244,6 +297,8 @@ class RefreshMixin:
         self.refresh_pending = set(selected_sources)
         self.refresh_results = {}
         self.source_refresh_workers = {}
+        # R13: 刷新前记录流程 record_key 快照, 完成后 diff 出"新增几条/涉及项目"告知用户。
+        self._r13_keys_before = self._r13_all_flow_keys()
         self.defer_excel_calculation_for_batch = len(selected_sources) > 1
         self.pending_lark_sources = [
             key for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK) if key in selected_sources
@@ -540,7 +595,20 @@ class RefreshMixin:
                 self.lbl_excel_status.setToolTip("\n\n".join(self.refresh_failures))
         else:
             updated = " 和 ".join(self.refresh_successes) if self.refresh_successes else "所选"
-            self.lbl_excel_status.setText(f"{updated} 数据源已更新，正在自动刷新")
+            label_text = f"{updated} 数据源已更新，正在自动刷新"
+            tip = ""
+            # R13: diff 刷新前后 record_key → 告知"新增几条 / 涉及哪些项目"。
+            try:
+                before = getattr(self, "_r13_keys_before", None)
+                if before is not None:
+                    new_keys = self._r13_all_flow_keys() - before
+                    if new_keys:
+                        projs = self._r13_projects_for_keys(new_keys)
+                        label_text = f"{updated} 数据源已更新：新增 {len(new_keys)} 条，正在自动刷新"
+                        tip = format_ingest_summary("本次更新", len(new_keys), len(new_keys), projs)
+            except Exception as e:
+                print(f"R13 online diff warning: {e}")
+            self.lbl_excel_status.setText(label_text)
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
-            self.lbl_excel_status.setToolTip("")
+            self.lbl_excel_status.setToolTip(tip)
 

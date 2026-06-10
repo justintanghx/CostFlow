@@ -1882,6 +1882,15 @@ class FlowTransactionDAO:
                 values = [self._coerce_value(name, row.get(name)) for name in self.COLUMNS]
                 conn.execute(sql, values)
 
+    def record_keys_for_source(self, source_key: str) -> "set[str]":
+        """该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。"""
+        return {
+            str(r["record_key"])
+            for r in self.db.fetchall(
+                "SELECT record_key FROM flow_transactions WHERE source_key=?", (source_key,)
+            )
+        }
+
     def all_rows(self) -> List[Dict[str, object]]:
         return [
             {key: row[key] for key in row.keys()}
