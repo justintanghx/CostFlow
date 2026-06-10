@@ -2741,14 +2741,14 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | class | `ViewMode` | 28 |  |
-| class | `GridGroup` | 78 |  |
-| class | `GridColumn` | 89 |  |
-| method | `GridColumn.visible_in` | 104 |  |
-| method | `GridColumn.__post_init__ `(private)`` | 107 |  |
-| function | `apply_group_toggle` | 629 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5）。 |
-| function | `visible_columns` | 663 |  |
-| function | `visible_groups` | 682 |  |
-| function | `column_span_for_group` | 688 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| class | `GridGroup` | 79 |  |
+| class | `GridColumn` | 90 |  |
+| method | `GridColumn.visible_in` | 105 |  |
+| method | `GridColumn.__post_init__ `(private)`` | 108 |  |
+| function | `apply_group_toggle` | 635 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5）。 |
+| function | `visible_columns` | 669 |  |
+| function | `visible_groups` | 688 |  |
+| function | `column_span_for_group` | 694 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 

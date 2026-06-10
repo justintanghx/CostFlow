@@ -65,6 +65,7 @@ G_PROJECT_INFO_BASE = "project_info_base_band"
 G_PROJECT_INFO_MAIN = "project_info_main_band"
 G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
+G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(主屋+ADU/主屋/ADU), 置于明细前
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"   # 科目释义字典栏
 G_LEDGER = "ledger_band"                   # 合同台账栏 (动态成本大改造 M3)
@@ -182,6 +183,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_PROJECT_INFO_ADU, "ADU 面积录入",
               visible_modes={ViewMode.PROJECT_INFO},
               bg="#E2F2EF", fg="#0F4C46"),
+    GridGroup(G_PROJECT_INFO_SUMMARY, "面积求和",
+              visible_modes={ViewMode.PROJECT_INFO},
+              bg="#FDEBD0", fg="#7C4A12"),
     GridGroup(G_PROJECT_INFO_FORMULA, "面积公式",
               visible_modes={ViewMode.PROJECT_INFO},
               bg="#FFF4E0", fg="#7C5E2C"),
@@ -466,6 +470,13 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.PROJECT_INFO}, field_key="occupancy_group"),
     GridColumn("project_info_plot_area", "地块面积(Lot Size)", G_PROJECT_INFO_BASE, editable=False, align="right", width=140,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="plot_area"),
+    # owner R12: 面积求和(主屋+ADU / 主屋 / ADU)移到明细前。
+    GridColumn("project_info_building_area", "主屋+ADU面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=150,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="building_area"),
+    GridColumn("project_info_main_building_area", "主屋面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=130,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_building_area"),
+    GridColumn("project_info_adu_building_area", "ADU面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=130,
+               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_building_area"),
     GridColumn("project_info_main_living_area", "主屋 Living", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="main_living_area"),
     GridColumn("project_info_main_floor_1_area", "主屋 1F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
@@ -492,12 +503,7 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_porch_area"),
     GridColumn("project_info_adu_balcony_deck_area", "ADU Balcony/Deck", G_PROJECT_INFO_ADU, editable=False, align="right", width=150,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_balcony_deck_area"),
-    GridColumn("project_info_main_building_area", "主屋建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_building_area"),
-    GridColumn("project_info_adu_building_area", "ADU 建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_building_area"),
-    GridColumn("project_info_building_area", "总建筑面积", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="building_area"),
+    # 主屋+ADU/主屋/ADU 面积求和列已移到 地块面积 之后(G_PROJECT_INFO_SUMMARY), 不在公式带重复。
     GridColumn("project_info_living_area", "Living Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
                visible_modes={ViewMode.PROJECT_INFO}, field_key="living_area"),
     GridColumn("project_info_garage_area", "Garage Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
