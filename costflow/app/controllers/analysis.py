@@ -1578,7 +1578,7 @@ class AnalysisMixin:
 
         from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
-        from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
+        from costflow.db import ContractLedgerDAO
         from costflow.services.contract_ledger_import import (
             REQUIRED_FIELDS,
             award_label,
@@ -1675,11 +1675,31 @@ class AnalysisMixin:
         if clicked not in (append_btn, replace_btn):
             return
         dao = ContractLedgerDAO(self._costflow_db)
-        proj_by_name = {}
-        for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local"):
-            nm = str(r["project_name"] or "").strip()
-            if nm:
-                proj_by_name[nm.casefold()] = str(r["project_id"])
+        # owner #8: 用与流程识别同一套 ProjectResolver 把原始项目名解析成「标准项目名」, 才能与流程
+        # 的 recognized_project_name 对上(流程归属/科目挂接都按标准名)。按原名缓存避免重复解析。
+        resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+        index = getattr(self, "_costflow_cost_codes", None)
+        from costflow.services.budget_recognition import recognize_contract_scope
+        from costflow.services.contract_ledger_split import rebuild_contract_lines
+
+        std_cache: dict = {}
+
+        def _std_project(raw: str) -> str:
+            raw = str(raw or "").strip()
+            if not raw:
+                return ""
+            if raw in std_cache:
+                return std_cache[raw]
+            std = raw
+            if resolver is not None:
+                try:
+                    resn = resolver.resolve_token(raw)
+                    std = getattr(resn, "project_name", "") or raw
+                except Exception:
+                    std = raw
+            std_cache[raw] = std
+            return std
+
         if clicked is replace_btn:
             for c, _lines in dao.list_with_lines("local"):
                 dao.soft_delete_contract("local", str(c["id"]))
@@ -1695,23 +1715,35 @@ class AnalysisMixin:
                 if not only_won and cat not in ("won", "reviewing"):
                     continue
             pname = rec.get("project") or ""
-            pid = proj_by_name.get(pname.casefold(), pname)  # owner #8: 匹配标准项目, 匹配不到留原名
+            std = _std_project(pname)  # owner #8: 标准项目名
             if pname:
                 affected.add(pname)
-            dao.upsert_contract(
+            scope = rec.get("scope") or ""
+            amount = resolve_amount(rec)  # owner #7 Final Price 优先
+            cid = dao.upsert_contract(
                 "local",
-                contract_name=rec.get("scope") or "",
+                contract_name=scope,
                 vendor_name=resolve_vendor(rec),  # owner #9 父供应商优先
-                contract_amount=resolve_amount(rec),  # owner #7 Final Price 优先
+                contract_amount=amount,
                 signed_date=rec.get("signed_date") or "",
                 contracting_method=rec.get("method") or "",
                 remark=rec.get("remark") or "",
-                project_id=pid,
+                project_id=std,
                 award_status=award_label(cat) if has_award else "",
-                raw_json=json.dumps({"project_ids": [pid] if pid else []}, ensure_ascii=False),
+                raw_json=json.dumps({"project_ids": [std] if std else []}, ensure_ascii=False),
             )
+            # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。
+            codes = [c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])]
+            for s in rebuild_contract_lines([std] if std else [], codes, amount, []):
+                dao.upsert_line(
+                    "local", cid,
+                    scope_cost_code=s.scope_cost_code,
+                    split_amount=s.split_amount,
+                    project_id=s.project_id,
+                    raw_json=json.dumps({"user_edited": False}),
+                )
             n += 1
-        self._v2_recalc_and_refresh()  # 自动识别拆分码 + 联动刷新(R10)
+        self._v2_recalc_and_refresh()  # 联动刷新(R10); 合同匹配缓存已在此置空, 下次 build 重匹配
         verb = "覆盖导入" if clicked is replace_btn else "追加"
         msg = f"{verb}完成: 合同 {n} 份。"
         if clicked is append_btn and affected:
@@ -1821,6 +1853,111 @@ class AnalysisMixin:
             more = f" 等 {len(unmatched)} 个" if len(unmatched) > 5 else ""
             msg += f"\n未匹配到系统项目: {preview}{more}。"
         QMessageBox.information(self, "面积导入", msg)
+
+    def _v2_import_vendor_scope(self) -> None:
+        """供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配
+        写 vendor scope_of_work。识别不到列让用户匹配。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择承包范围 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(path, data_only=True)
+        except Exception as e:
+            QMessageBox.warning(self, "承包范围导入", f"无法打开 Excel:\n{e}")
+            return
+        names = wb.sheetnames
+        if not names:
+            QMessageBox.information(self, "承包范围导入", "工作簿没有工作表。")
+            return
+        if len(names) == 1:
+            sheet_name = names[0]
+        else:
+            sheet_name, ok = QInputDialog.getItem(
+                self, "选择工作表", "请选择承包范围所在工作表:", names, 0, False
+            )
+            if not ok:
+                return
+        ws = wb[sheet_name]
+        values = [[c.value for c in row] for row in ws.iter_rows()]
+        if not values:
+            QMessageBox.information(self, "承包范围导入", "该工作表是空的。")
+            return
+        header = [str(v or "").strip() for v in values[0]]
+
+        def _find(aliases):
+            for i, h in enumerate(header):
+                hl = h.casefold()
+                if hl and any(a in hl for a in aliases):
+                    return i
+            return None
+
+        vcol = _find(["供应商", "收款单位", "vendor", "contractor", "company", "供方"])
+        scol = _find(["承包范围", "scope of work", "scope", "范围", "工种"])
+        if vcol is None or scol is None:
+            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
+
+            src = [h for h in header if h]
+            dlg = ColumnMappingDialog(
+                src,
+                [
+                    TargetSpec("vendor", "供应商名称列", required=True),
+                    TargetSpec("scope", "承包范围列", required=True),
+                ],
+                title="承包范围列匹配",
+                parent=self,
+            )
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            n2i = {h: i for i, h in enumerate(header)}
+            sel = dlg.selection()
+            vcol = n2i.get(sel.get("vendor", ""))
+            scol = n2i.get(sel.get("scope", ""))
+            if vcol is None or scol is None:
+                return
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        by_name = {
+            str(v["vendor_name"] or "").strip().casefold(): str(v["vendor_id"])
+            for v in dao.list_vendors("local")
+            if str(v["vendor_name"] or "").strip()
+        }
+        matched, unmatched = 0, []
+        for r in range(1, len(values)):
+            row = values[r]
+            vname = str(row[vcol]).strip() if vcol < len(row) and row[vcol] is not None else ""
+            scope = str(row[scol]).strip() if scol < len(row) and row[scol] is not None else ""
+            if not vname or not scope:
+                continue
+            vid = by_name.get(vname.casefold())
+            if vid is None:
+                unmatched.append(vname)
+                continue
+            try:
+                dao.set_vendor_scope("local", vid, scope)
+                matched += 1
+            except Exception as e:  # noqa: BLE001
+                print(f"vendor scope import warning: {e}")
+        if hasattr(self, "_v2_refresh_all_views"):
+            try:
+                self._v2_refresh_all_views()
+            except Exception:
+                pass
+        msg = f"承包范围导入完成: 匹配并更新 {matched} 个供应商。"
+        if unmatched:
+            uniq = list(dict.fromkeys(unmatched))
+            preview = "、".join(uniq[:5])
+            more = f" 等 {len(uniq)} 个" if len(uniq) > 5 else ""
+            msg += f"\n未匹配到系统供应商: {preview}{more}。"
+        QMessageBox.information(self, "承包范围导入", msg)
 
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
@@ -1954,6 +2091,22 @@ class AnalysisMixin:
                 if cb is not m_btn:
                     return
                 # 选「主数据」→ 落到下面的项目/供应商导入流程
+            if self._v2_view_mode == ViewMode.SUPPLIER:
+                from PyQt6.QtWidgets import QMessageBox as _QMB
+
+                box = _QMB(self)
+                box.setWindowTitle("导入")
+                box.setText("导入什么？")
+                m_btn = box.addButton("项目/供应商主数据", _QMB.ButtonRole.AcceptRole)
+                s_btn = box.addButton("承包范围表", _QMB.ButtonRole.ActionRole)
+                box.addButton("取消", _QMB.ButtonRole.RejectRole)
+                box.exec()
+                cb = box.clickedButton()
+                if cb is s_btn:
+                    self._v2_import_vendor_scope()
+                    return
+                if cb is not m_btn:
+                    return
         except Exception:
             pass
         from PyQt6.QtWidgets import QFileDialog, QMessageBox

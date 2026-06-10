@@ -1408,10 +1408,38 @@ class MainWindow(
         out: dict = {}
         from costflow.views import presenter as _presenter
 
-        _presenter.set_contract_match_context()  # 默认空; 命中后覆盖(M5 合同名/归属歧义 handoff)
         if self._costflow_db is None or split_engine is None:
+            _presenter.set_contract_match_context()
             self._v2_contract_match_result = None
             return out
+        # ★性能(owner 报障切换视角卡 73 秒): 合同匹配是重活(数万叶子×数千合同), 结果缓存在
+        # _v2_contract_match_result, **仅在 _v2_recalc_and_refresh(增删改/导入/预算)时置空重算**;
+        # 单纯切换视角复用缓存, 不再重匹配。
+        result = getattr(self, "_v2_contract_match_result", None)
+        if result is None:
+            result = self._v2_compute_contract_match(split_engine)
+            self._v2_contract_match_result = result
+        if result is None:
+            _presenter.set_contract_match_context()
+            return out
+        _presenter.set_contract_match_context(
+            result.contract_names_by_code,
+            result.ambiguous_row_ids,
+            result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
+        )
+        all_out = result.contracts_by_row
+        if records is not None:
+            visible_ids = set()
+            for rec in records:
+                for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
+                    visible_ids.add(sr.row_id)
+            return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
+        return dict(all_out)
+
+    def _v2_compute_contract_match(self, split_engine):
+        """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。"""
+        from costflow.views import presenter as _presenter  # noqa: F401 (上层已设上下文)
+
         try:
             from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
             from costflow.services.contract_matching import (
@@ -1468,25 +1496,10 @@ class MainWindow(
                     )
                 )
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
-            result = match_contracts(leaves, contracts, overrides)
-            self._v2_contract_match_result = result
-            _presenter.set_contract_match_context(
-                result.contract_names_by_code,
-                result.ambiguous_row_ids,
-                result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
-            )
-            all_out = result.contracts_by_row
-            if records is not None:
-                visible_ids = set()
-                for rec in records:
-                    for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
-                        visible_ids.add(sr.row_id)
-                return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
-            return dict(all_out)
+            return match_contracts(leaves, contracts, overrides)
         except Exception as e:
-            print(f"_v2_build_contracts_by_row warning: {e}")
-            self._v2_contract_match_result = None
-        return out
+            print(f"_v2_compute_contract_match warning: {e}")
+            return None
 
     # ------------------------------------------------------------------
     # Phase 14.1 — Legacy save-back helper

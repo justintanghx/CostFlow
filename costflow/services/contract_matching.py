@@ -85,6 +85,13 @@ def match_contracts(
 ) -> ContractMatchResult:
     overrides = overrides or {}
     by_id = {c.contract_id: c for c in contracts}
+    # 预计算: 每合同的码集 + 按(归一化项目,归一化供应商)建索引。避免对每条叶子线性扫描全部
+    # 合同(O(叶子×合同)) —— 大台账(数千合同)× 数万叶子下那正是 owner 报障「切换/刷新卡 73 秒」
+    # 的根因(每条叶子都重算 _norm 两次 + 重建 c.codes() 集)。索引后每条叶子≈O(候选数)。
+    codes_by_id: Dict[str, Set[str]] = {c.contract_id: c.codes() for c in contracts}
+    by_pv: Dict[Tuple[str, str], List[LedgerContract]] = defaultdict(list)
+    for c in contracts:
+        by_pv[(_norm(c.project), _norm(c.vendor))].append(c)
 
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
     incurred_by_code: Dict[str, float] = defaultdict(float)
@@ -112,13 +119,11 @@ def match_contracts(
             if cid:
                 contracts_by_row[rid] = _contract_dict(by_id[cid], code)
                 continue
-        # ② 三键候选: 项目 + 供应商 + 识别码。
+        # ② 三键候选: 项目 + 供应商(O(1) 索引取候选) + 识别码(预算码集判定)。
         cands = [
             c
-            for c in contracts
-            if _norm(c.project) == _norm(leaf.project)
-            and _norm(c.vendor) == _norm(leaf.vendor)
-            and code in c.codes()
+            for c in by_pv.get((_norm(leaf.project), _norm(leaf.vendor)), ())
+            if code in codes_by_id[c.contract_id]
         ]
         if len(cands) == 1:
             contracts_by_row[rid] = _contract_dict(cands[0], code)
