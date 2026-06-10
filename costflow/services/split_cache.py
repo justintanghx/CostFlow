@@ -343,6 +343,10 @@ class CacheStatus:
 class SplitCacheService:
     """Read/write the persistent split-row cache."""
 
+    # 卡顿根治 P2: 批量写库的分批参数——每批记录数 + 批间让锁时长。
+    _WRITE_BATCH_RECORDS = 500
+    _WRITE_BATCH_SLEEP_S = 0.005
+
     def __init__(self, db: Database):
         self.db = db
         self._meta = SplitCacheMetaDAO(db)
@@ -444,22 +448,47 @@ class SplitCacheService:
         Returns the number of rows persisted. We DELETE non-user-modified rows
         first so a refresh that yields fewer rows for a record doesn't leave
         stragglers behind, then INSERT OR REPLACE the engine state.
+
+        卡顿根治 P2: 写库**分批事务**(每批 ``_WRITE_BATCH_RECORDS`` 条记录) + 批间 sleep 让锁。
+        原先 ~35k 行在一个事务里写, 持全库锁 10-60 秒, 主线程(UI)一切查库排队卡死。分批后单次
+        持锁 < ~1 秒。meta 指纹仍在**全部写完后**才落(中途崩溃=stale=下次重拆, 无半成品风险)。
         """
         rows_written = 0
         record_count = 0
         key_map = flow_record_key_map(self.db)
-        with self.db.transaction() as conn:
-            if clear_first:
-                conn.execute(_DELETE_AUTO_ROWS_SQL)
-            for record_id, rows in engine.rows_by_record.items():
-                record_count += 1
-                record_key = key_map.get(int(record_id), "")
-                for r in rows:
-                    self._insert_split_row(conn, r, record_key)
-                    rows_written += 1
+        items = list(engine.rows_by_record.items())
+        batch = self._WRITE_BATCH_RECORDS
+        for start in range(0, max(len(items), 1), batch):
+            chunk = items[start : start + batch]
+            with self.db.transaction() as conn:
+                if clear_first and start == 0:
+                    conn.execute(_DELETE_AUTO_ROWS_SQL)
+                for record_id, rows in chunk:
+                    record_count += 1
+                    record_key = key_map.get(int(record_id), "")
+                    for r in rows:
+                        self._insert_split_row(conn, r, record_key)
+                        rows_written += 1
+            if start + batch < len(items):
+                time.sleep(self._WRITE_BATCH_SLEEP_S)  # 让主线程拿锁
         self._meta.set(excel_path, fingerprint, rows_written, record_count)
         clear_revision_cache(self.db)
         return rows_written
+
+    def user_modified_record_ids(self) -> set:
+        """含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆
+        (与 ``_DELETE_AUTO_ROWS_SQL``/``clear_auto_rows`` 同一安全阀规则)。"""
+        if not _table_exists(self.db, "split_rows"):
+            return set()
+        out = set()
+        for r in self.db.fetchall(
+            "SELECT DISTINCT record_id FROM split_rows WHERE is_user_modified=1"
+        ):
+            try:
+                out.add(int(r["record_id"]))
+            except (TypeError, ValueError):
+                continue
+        return out
 
     def finalize_incremental(
         self,
@@ -468,6 +497,17 @@ class SplitCacheService:
         engine: SplitEngine,
     ) -> None:
         """Refresh meta after incremental precompute without wiping existing rows."""
+        # P1(SWR 收尾): stale 启动不再预清空旧行(先显示), 改在重拆完成时收口——清掉「源头
+        # flow_transactions 已不存在」的孤儿自动行(按非空 record_key 对照, 单条 SQL;
+        # 不动用户手改行; 留空 record_key 的远古行交全量 store_all 清理)。
+        try:
+            if _table_exists(self.db, "flow_transactions"):
+                self.db.execute(
+                    "DELETE FROM split_rows WHERE is_user_modified=0 AND record_key != '' "
+                    "AND record_key NOT IN (SELECT record_key FROM flow_transactions)"
+                )
+        except Exception as e:  # noqa: BLE001 — 收尾清理失败不应中断指纹落盘
+            print(f"finalize orphan prune warning: {e}")
         row_count = self.persisted_row_count()
         record_count = len(getattr(engine, "rows_by_record", {}) or {})
         self._meta.set(excel_path, fingerprint, row_count, record_count)
@@ -484,19 +524,28 @@ class SplitCacheService:
 
         Does NOT update the fingerprint; the caller decides whether the cache
         as a whole remains fresh.
+
+        P2: 同 ``store_all``——分批事务 + 批间让锁(增量全量重拆 24k 记录也走本方法, 原先一个
+        事务持锁数十秒锁死 UI)。
         """
         rows_written = 0
         key_map = flow_record_key_map(self.db)
-        with self.db.transaction() as conn:
-            for rid in changed_record_ids:
-                conn.execute(
-                    "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0",
-                    (rid,),
-                )
-                record_key = key_map.get(int(rid), "")
-                for r in engine.rows_by_record.get(rid, []):
-                    self._insert_split_row(conn, r, record_key)
-                    rows_written += 1
+        ids = list(changed_record_ids)
+        batch = self._WRITE_BATCH_RECORDS
+        for start in range(0, len(ids), batch):
+            chunk = ids[start : start + batch]
+            with self.db.transaction() as conn:
+                for rid in chunk:
+                    conn.execute(
+                        "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0",
+                        (rid,),
+                    )
+                    record_key = key_map.get(int(rid), "")
+                    for r in engine.rows_by_record.get(rid, []):
+                        self._insert_split_row(conn, r, record_key)
+                        rows_written += 1
+            if start + batch < len(ids):
+                time.sleep(self._WRITE_BATCH_SLEEP_S)  # 让主线程拿锁
         return rows_written
 
     def replace_record_rows(self, engine: SplitEngine, changed_record_ids: Iterable[int]) -> int:

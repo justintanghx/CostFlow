@@ -64,14 +64,12 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
 
             cache = SplitCacheService(db)
             if cache.persisted_row_count() > 0:
-                # Only hydrate when the persisted tree matches the current
-                # algorithm + data revision. A stale cache may hold rows keyed to
-                # an older import's record_ids that mis-attach to the wrong flow
-                # rows; drop them so the precompute rebuilds a correct tree.
-                if cache.is_fresh(path):
-                    cache.try_hydrate(split_engine, result.records)
-                else:
-                    cache.clear_auto_rows()
+                # 卡顿根治 P1(SWR): 不论指纹新旧都回灌旧行——stale(识别规则升级/数据变化)时
+                # 界面**先显示旧识别结果**(秒级可用), 由启动后的后台重拆逐记录替换并自动刷新,
+                # 不再白屏几分钟(owner 反馈 4~5 次的"打开软件很长时间没反应"根因)。
+                # 旧行 record_id 错位由 try_hydrate 的 _remap_hydrate_rows 兜底; 源头已删的
+                # 孤儿自动行由增量重拆收尾 finalize_incremental 统一清理。
+                cache.try_hydrate(split_engine, result.records)
         except Exception as e:
             print(f"split cache hydrate warning: {e}")
     return LoadBundle(

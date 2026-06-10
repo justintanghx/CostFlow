@@ -138,6 +138,11 @@ class WorkbookMixin:
 
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return
+        # 卡顿根治 P3(错峰): 后台重拆运行中不再同时预热(三线程抢同一把库锁会饿死主线程);
+        # 改挂到重拆 finished_ok 之后再 warm(见 _on_split_precompute_finished)。
+        if getattr(self, "_split_precompute_worker", None) is not None:
+            self._presenter_warm_deferred = True
+            return
         db = self._costflow_db
         if db is None:
             return
@@ -409,7 +414,16 @@ class WorkbookMixin:
         if status.fresh and hydrated > 0:
             return False
 
-        missing = [r for r in records if r.record_id not in engine.rows_by_record]
+        if status.fresh:
+            missing = [r for r in records if r.record_id not in engine.rows_by_record]
+        else:
+            # 卡顿根治 P1(SWR): 指纹过期=识别规则/数据已变 → **全量后台重拆**(旧行已 hydrate
+            # 先显示)。跳过含用户手改行的记录(与 clear_auto_rows/_v2_force_resplit 同一冻结
+            # 规则——手改行整记录保留, 不被自动重拆覆盖)。
+            frozen = cache.user_modified_record_ids()
+            missing = [
+                r for r in records if int(getattr(r, "record_id", 0) or 0) not in frozen
+            ]
         if not missing:
             return False
 
@@ -438,7 +452,8 @@ class WorkbookMixin:
     def _show_split_precompute_status(self, missing_count: int, total_count: int) -> None:
         try:
             self.lbl_excel_status.setText(
-                f"已加载缓存，后台补齐拆分 {missing_count:,} / {total_count:,} 条…"
+                f"界面已先显示现有结果；后台重新识别 {missing_count:,} / {total_count:,} 条，"
+                "完成后自动更新…"
             )
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         except Exception:
@@ -476,6 +491,13 @@ class WorkbookMixin:
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
         except Exception:
             pass
+        # P3(错峰): 重拆期间被推迟的 presenter 预热, 此刻补跑。
+        if getattr(self, "_presenter_warm_deferred", False):
+            self._presenter_warm_deferred = False
+            try:
+                self._warm_presenter_caches_async()
+            except Exception as e:
+                print(f"deferred presenter warm warning: {e}")
 
     def _on_split_precompute_failed(self, error: str):
         dlg = self._split_progress_dialog

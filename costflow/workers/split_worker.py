@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PyQt6.QtCore import QThread, pyqtSignal
 
 
@@ -61,6 +63,7 @@ class SplitPrecomputeWorker(QThread):
                 return
 
             # First pass — auto_split with progress emission every batch_size
+            t_split = time.perf_counter()
             for i, rec in enumerate(self._records, 1):
                 if self._abort:
                     self.failed.emit("用户取消")
@@ -74,9 +77,16 @@ class SplitPrecomputeWorker(QThread):
                     print(f"auto_split failed for record_id={rec.record_id}: {inner}")
                 if i % self._batch_size == 0 or i == total:
                     self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
+                    # P2: 纯 Python 紧循环会饿死主线程(GIL); 每批让出一次时间片。
+                    time.sleep(0)
+            print(
+                f"[perf] split_worker.split {(time.perf_counter() - t_split) * 1000:.0f}ms "
+                f"records={total}"
+            )
 
-            # Second pass — persist
+            # Second pass — persist (split_cache 内部分批事务+让锁, 不再长时间锁死 UI)
             self.progress.emit(total, total, "正在写入缓存数据库…")
+            t_persist = time.perf_counter()
             if self._incremental:
                 changed_ids = [rec.record_id for rec in self._records]
                 row_count = self._cache.update_for_records(
@@ -89,6 +99,10 @@ class SplitPrecomputeWorker(QThread):
                 row_count = self._cache.store_all(
                     self._excel_path, self._fingerprint, self._engine
                 )
+            print(
+                f"[perf] split_worker.persist {(time.perf_counter() - t_persist) * 1000:.0f}ms "
+                f"rows={row_count}"
+            )
             self.finished_ok.emit(len(self._engine.rows_by_record), row_count)
         except Exception as e:
             import traceback

@@ -209,7 +209,8 @@ class GridMixin:
             if hasattr(self, "lbl_table_hint"):
                 self.lbl_table_hint.setText("正在应用筛选...")
                 self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
-                QApplication.processEvents()
+                # 卡顿根治 P3: 不再 processEvents()——它会把队列里的后台事件放进本次刷新中途
+                # 执行(重入风险 + 计时污染, owner 101 秒黑洞的一部分)。label 靠正常事件循环绘制。
             # is_cost_summary 必须在 records is None 与否两条分支前定义；
             # _v2_apply_filters 会显式传入 survivors（非 None），此时仍要根据
             # 当前视角决定是否再做一次 summary 兜底过滤。早期版本把定义放在
@@ -473,7 +474,7 @@ class GridMixin:
             if hasattr(self, "lbl_table_hint"):
                 self.lbl_table_hint.setText("正在渲染数据展示栏...")
                 self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
-                QApplication.processEvents()
+                # P3: 同上, 不再 processEvents()。
             warn_too_many = len(records) > self.V2_GRID_WARN_RECORD_COUNT
             # Fix 4: when the user has actively narrowed by project, only show
             # the L2 / L3 sub-rows whose project matches. If a record only has
@@ -494,7 +495,9 @@ class GridMixin:
             # the presenter can fill contract-band cells. Falls back to {}
             # when no contracts have been assigned yet (legacy / first-run).
             self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
+            t0 = time.perf_counter()
             contracts_by_row = self._v2_build_contracts_by_row(split_engine, records)
+            self._v2_perf("v2_refresh.contracts", t0, n=len(contracts_by_row))
             budgets = self._v2_load_budgets()
             user_modified_cells = self._v2_user_modified_cells()
             adjustment_logs = self._v2_adjustment_logs()
@@ -588,8 +591,10 @@ class GridMixin:
                 QApplication.restoreOverrideCursor()
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
             self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
+            t0 = time.perf_counter()
             self._v2_update_header_markers()
             self._v2_update_grid_summary_bar(records, rows)
+            self._v2_perf("v2_refresh.post_apply", t0)
             # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
             print(
                 f"[v2_grid] 渲染 {len(rows)} 行 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}"

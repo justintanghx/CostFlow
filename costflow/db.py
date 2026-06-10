@@ -112,9 +112,26 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._migrate()
 
+    # 锁等待阈值(ms): 超过即打印 [perf] db.lock_wait——卡顿根治 P0 仪表, 把"主线程被后台写库
+    # 事务卡住"从黑洞变成一行可见日志。快路径 acquire(blocking=False) 命中时零开销。
+    _LOCK_WAIT_WARN_MS = 100.0
+
+    def _acquire_lock_timed(self, tag) -> None:
+        if self._lock.acquire(blocking=False):
+            return
+        start = time.perf_counter()
+        self._lock.acquire()
+        waited_ms = (time.perf_counter() - start) * 1000.0
+        if waited_ms >= self._LOCK_WAIT_WARN_MS:
+            try:
+                print(f"[perf] db.lock_wait {waited_ms:.0f}ms tag={str(tag)[:90]}")
+            except Exception:
+                pass
+
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        with self._lock:
+        self._acquire_lock_timed("transaction")
+        try:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 yield self._conn
@@ -122,14 +139,22 @@ class Database:
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
+        finally:
+            self._lock.release()
 
     def execute(self, sql: str, params: Iterable = ()) -> sqlite3.Cursor:
-        with self._lock:
+        self._acquire_lock_timed(sql)
+        try:
             return self._conn.execute(sql, tuple(params))
+        finally:
+            self._lock.release()
 
     def executemany(self, sql: str, rows: Iterable[Iterable]) -> sqlite3.Cursor:
-        with self._lock:
+        self._acquire_lock_timed(sql)
+        try:
             return self._conn.executemany(sql, [tuple(r) for r in rows])
+        finally:
+            self._lock.release()
 
     def fetchall(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
         return list(self.execute(sql, params).fetchall())
