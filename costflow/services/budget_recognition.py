@@ -77,6 +77,28 @@ def recognize_budget_row(
     return ("", "")
 
 
+def _fuzzy_candidates(index: CostCodeIndex):
+    """预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher),
+    …]``。SequenceMatcher 以候选为 seq2 建一次(b2j 缓存), 每行只 set_seq1(流程文本) ——
+    省掉「每行 × 每候选」重复归一化 + 重复建 b2j。字典重建(编辑/导入)→ index 换新对象 → 缓存自动
+    失效。性能根治: recognize_split_cost_code 原本 554 次 SequenceMatcher/行 × 24k 行 = 88 分钟。"""
+    cache = getattr(index, "_fuzzy_cands", None)
+    if cache is None:
+        cache = []
+        for entry in (index.ordered if index is not None else []):
+            if not entry.code:
+                continue
+            for raw in (entry.description, entry.desc_zh):
+                cand = _normalise_text(raw)
+                if cand:
+                    cache.append((entry, cand, SequenceMatcher(None, "", cand)))
+        try:
+            index._fuzzy_cands = cache  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    return cache
+
+
 def recognize_split_cost_code(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
@@ -89,9 +111,31 @@ def recognize_split_cost_code(
       * else fuzzy text-match on ``detail_text`` (流程详情) → ``"suggested"``;
       * else → ``("", "", "unmatched")`` (the caller keeps the original code and
         marks the cell yellow, D3).
+
+    性能根治: **记忆化**——一次重拆里同一 (原码, 详情) 文本大量重复(实测 ~2.3x), 结果缓存在
+    index 上(字典重建即失效); 重活在 :func:`_recognize_split_impl`。
     """
     if index is None:
         return ("", "", "")
+    memo = getattr(index, "_recog_split_memo", None)
+    if memo is None:
+        memo = {}
+        try:
+            index._recog_split_memo = memo  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    mkey = (str(cost_code_cell or ""), str(detail_text or ""))
+    cached = memo.get(mkey)
+    if cached is not None:
+        return cached
+    result = _recognize_split_impl(cost_code_cell, detail_text, index)
+    memo[mkey] = result
+    return result
+
+
+def _recognize_split_impl(
+    cost_code_cell, detail_text, index: CostCodeIndex
+) -> tuple[str, str, str]:
     raw = str(cost_code_cell or "").strip()
     if raw:
         entry = None
@@ -111,20 +155,27 @@ def recognize_split_cost_code(
     if text:
         best = None
         best_key = (0.0, 0)
-        for entry in index.ordered:
-            if not entry.code:
-                continue
-            for candidate in (entry.description, entry.desc_zh):
-                cand = _normalise_text(candidate)
-                if not cand:
+        # 性能根治: 用 SequenceMatcher 的廉价上界 quick_ratio/real_quick_ratio 先过滤——达不到
+        # 接受阈值(0.62)的候选直接跳过昂贵的 ratio()(O(n²) find_longest_match)。**结果零变化**:
+        # 被跳过的候选其 ratio ≤ quick_ratio < 0.62, 本就不可能被接受/成为最优。子串命中(score 取
+        # max(ratio,0.9))仍照算 ratio 以保持原排序。候选/SM 由 _fuzzy_candidates 预计算复用。
+        for entry, cand, sm in _fuzzy_candidates(index):
+            sm.set_seq1(text)
+            if cand in text or text in cand:
+                score = sm.ratio()
+                if score < 0.9:
+                    score = 0.9
+            else:
+                if (
+                    sm.real_quick_ratio() < FUZZY_THRESHOLD
+                    or sm.quick_ratio() < FUZZY_THRESHOLD
+                ):
                     continue
-                score = SequenceMatcher(None, text, cand).ratio()
-                if cand in text or text in cand:
-                    score = max(score, 0.9)
-                key = (score, len(cand))
-                if key > best_key:
-                    best_key = key
-                    best = entry
+                score = sm.ratio()
+            key = (score, len(cand))
+            if key > best_key:
+                best_key = key
+                best = entry
         if best is not None and best_key[0] >= FUZZY_THRESHOLD:
             return (best.code, best.desc_zh, "suggested")
     # ③ 释义兜底(owner: 根据科目释义中英文释义理解流程描述再匹配)。仅在 ①②都识别不出时, 用关键词

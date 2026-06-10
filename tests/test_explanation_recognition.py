@@ -84,6 +84,71 @@ def _idx() -> CostCodeIndex:
     )
 
 
+class FuzzyPrefilterEquivalenceTest(unittest.TestCase):
+    """性能根治: quick_ratio 预过滤 + 候选预计算 + 记忆化 必须与原始 O(n²) 暴力模糊匹配
+    **逐条等价**(零结果变化)。这里用参考实现(暴力)对照优化实现。"""
+
+    def _brute(self, cell, detail, index):
+        from difflib import SequenceMatcher
+
+        from costflow.services import budget_recognition as BR
+        from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
+
+        raw = str(cell or "").strip()
+        if raw:
+            n = normalise_cost_code(raw)
+            e = index.get(n) if looks_like_cost_code(n) else None
+            if e is None:
+                e = index.get(raw)
+            if e is not None:
+                return (e.code, e.desc_zh, "confirmed")
+        text = BR._normalise_text(f"{cell or ''} {detail or ''}")
+        if text:
+            best, bk = None, (0.0, 0)
+            for entry in index.ordered:
+                if not entry.code:
+                    continue
+                for c in (entry.description, entry.desc_zh):
+                    cn = BR._normalise_text(c)
+                    if not cn:
+                        continue
+                    s = SequenceMatcher(None, text, cn).ratio()
+                    if cn in text or text in cn:
+                        s = max(s, 0.9)
+                    k = (s, len(cn))
+                    if k > bk:
+                        bk, best = k, entry
+            if best is not None and bk[0] >= BR.FUZZY_THRESHOLD:
+                return (best.code, best.desc_zh, "suggested")
+        ent = BR._explanation_matcher(index).match(f"{cell or ''} {detail or ''}")
+        if ent is not None:
+            return (ent.code, ent.desc_zh, "suggested")
+        return ("", "", "unmatched")
+
+    def test_optimized_equals_brute_force(self):
+        inputs = [
+            ("006-1110 Framing Labor", ""),
+            ("", "interior painting two coats finish"),
+            ("01-21-0017 General Requirement Allowances", "Caillong Li labor"),
+            ("", "temporary electrical service wiring"),
+            ("", "Vanscope Construction 1500 Sunnyslope Ave"),
+            ("", "wall tile floor tile payment"),
+            ("03-30-0000", "rebar foundation pour"),
+            ("", "stripping trees stumps grinding"),
+            ("zzz-qqq", "nothing matches here at all"),
+        ]
+        for cell, det in inputs:
+            opt = recognize_split_cost_code(cell, det, _idx())  # fresh index → no memo carryover
+            brute = self._brute(cell, det, _idx())
+            self.assertEqual(opt, brute, f"mismatch for {(cell, det)!r}: {opt} != {brute}")
+
+    def test_memoization_repeats_return_same(self):
+        idx = _idx()
+        a = recognize_split_cost_code("", "interior painting two coats", idx)
+        b = recognize_split_cost_code("", "interior painting two coats", idx)  # memo hit
+        self.assertEqual(a, b)
+
+
 class ExplanationRecognitionTest(unittest.TestCase):
     def test_temp_power_via_explanation(self):
         code, _, state = recognize_split_cost_code(

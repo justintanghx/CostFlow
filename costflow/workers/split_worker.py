@@ -75,10 +75,13 @@ class SplitPrecomputeWorker(QThread):
                     # log and continue. The row will be missing from the
                     # cache so the next launch will retry it.
                     print(f"auto_split failed for record_id={rec.record_id}: {inner}")
+                # P2/性能根治: auto_split 是 CPU-bound Python, 持 GIL 会让 UI"未响应"。每 ~40 条
+                # 让出一小段真实时间片(非 sleep(0)——那不保证主线程拿到 GIL), 使界面在重拆期间保持
+                # 响应(可点/可滚/进度更新)。识别已 27x 提速, 全量重拆约 ~2 分钟, 让步开销可忽略。
+                if i % 40 == 0:
+                    time.sleep(0.001)
                 if i % self._batch_size == 0 or i == total:
                     self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
-                    # P2: 纯 Python 紧循环会饿死主线程(GIL); 每批让出一次时间片。
-                    time.sleep(0)
             print(
                 f"[perf] split_worker.split {(time.perf_counter() - t_split) * 1000:.0f}ms "
                 f"records={total}"
