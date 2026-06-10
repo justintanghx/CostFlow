@@ -606,6 +606,8 @@ class RefreshMixin:
                         projs = self._r13_projects_for_keys(new_keys)
                         label_text = f"{updated} 数据源已更新：新增 {len(new_keys)} 条，正在自动刷新"
                         tip = format_ingest_summary("本次更新", len(new_keys), len(new_keys), projs)
+                        if hasattr(self, "_v2_set_import_flash"):
+                            self._v2_set_import_flash(new_keys)  # R13: 流程视角短暂标色新增行
             except Exception as e:
                 print(f"R13 online diff warning: {e}")
             self.lbl_excel_status.setText(label_text)

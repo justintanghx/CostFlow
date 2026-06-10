@@ -948,6 +948,9 @@ class FilteringMixin:
 
     def _v2_apply_header_filters_to_rows(self, rows):
         """Apply persisted v2 header filters/sorts to freshly built GridRows."""
+        # R13: 本次导入/更新新增的流程行短暂标色(就地改 background, 须在下方提前 return 之前)。
+        if hasattr(self, "_v2_apply_import_flash"):
+            self._v2_apply_import_flash(rows)
         from costflow.services.grid_filter_sort import apply_header_state_to_rows
 
         filters = getattr(self, "_v2_grid_header_filters", {}) or {}

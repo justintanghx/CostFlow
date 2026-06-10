@@ -118,6 +118,45 @@ class GridMixin:
             self._v2_refresh_all_views()
             QMessageBox.information(self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。")
 
+    def _v2_apply_import_flash(self, rows) -> None:
+        """R13: 把本次导入/更新「新增」的流程行就地标成浅黄(仅流程视角), 方便用户一眼看到新行。"""
+        flash = getattr(self, "_v2_flash_record_ids", None)
+        if not flash:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode != ViewMode.FLOW:
+                return
+            for r in rows or []:
+                if not getattr(r, "is_group", False) and getattr(r, "record_id", None) in flash:
+                    r.background = "#FFF6C8"  # 浅黄: 本次新增
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_apply_import_flash warning: {e}")
+
+    def _v2_set_import_flash(self, record_keys) -> None:
+        """R13: 标记新增流程行(record_key→record_id), 流程视角短暂(~6秒)标色后自动清除。"""
+        keys = [str(k) for k in (record_keys or []) if str(k or "").strip()]
+        if not keys:
+            return
+        try:
+            from PyQt6.QtCore import QTimer
+
+            from costflow.schema import record_id_for_key
+
+            self._v2_flash_record_ids = {record_id_for_key(k) for k in keys}
+            QTimer.singleShot(6000, self._v2_clear_import_flash)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_set_import_flash warning: {e}")
+
+    def _v2_clear_import_flash(self) -> None:
+        if getattr(self, "_v2_flash_record_ids", None):
+            self._v2_flash_record_ids = None
+            try:
+                self._v2_refresh_grid()
+            except Exception:
+                pass
+
     def _v2_refresh_all_views(self, records=None):
         """刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。
 
