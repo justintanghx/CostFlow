@@ -146,6 +146,18 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.assertTrue(status.fingerprint)
         self.assertFalse(status.fresh)
 
+    def test_sqlite_revision_changes_when_cost_code_dict_changes(self):
+        """科目释义字典是 Cost Code 识别的输入 → 变更必须使拆分指纹变化(v16 根因修复:
+        否则字典在拆分后导入时, 旧库 hydrate 旧 unmatched, 科目视角预算挂不上)。"""
+        from costflow.db import CostCodeDictDAO
+        from costflow.services.split_cache import clear_revision_cache
+
+        first = compute_source_revision(self.db, SQLITE_FLOW_SOURCE)
+        CostCodeDictDAO(self.db).upsert("local", "99-99-9999", description="ZZZ Dict Test")
+        clear_revision_cache(self.db)  # 字典变更不自动清拆分修订缓存, 手动清以重算
+        second = compute_source_revision(self.db, SQLITE_FLOW_SOURCE)
+        self.assertNotEqual(first, second)
+
     def test_status_uses_sqlite_revision_not_file_stat(self):
         fp = compute_cache_fingerprint(self.db, SQLITE_FLOW_SOURCE)
         self.assertTrue(fp)

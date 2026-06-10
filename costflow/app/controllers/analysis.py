@@ -1552,25 +1552,22 @@ class AnalysisMixin:
         self._v2_after_master_data_changed()
 
     def _v2_ledger_add_contract(self) -> None:
-        """合同台账新增一份合同(先填合同范围, 其余字段[项目名称/供应商/金额/拆分]在台账里逐格填/选)。
-
-        合同范围存于合同的 ``contract_name`` 字段(标签已改名为「合同范围」)。新增后在台账里选
-        项目名称(多选)+填金额, 软件即按 项目×合同范围识别码 自动拆分明细。"""
+        """合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格
+        填/选 合同范围/项目名称(多选)/供应商/金额)。填好合同范围+项目名称后软件自动按
+        项目×合同范围识别码 拆分明细。"""
         if self._costflow_db is None:
             return
-        from PyQt6.QtWidgets import QInputDialog
-
         from costflow.db import ContractLedgerDAO
 
-        scope, ok = QInputDialog.getText(
-            self, "新增合同", "合同范围（如 板式基础 分包商）："
-        )
-        if not ok:
-            return
-        ContractLedgerDAO(self._costflow_db).upsert_contract(
-            "local", contract_name=str(scope or "").strip()
-        )
-        self._v2_recalc_and_refresh()  # R10
+        ContractLedgerDAO(self._costflow_db).upsert_contract("local", contract_name="")
+        self._v2_recalc_and_refresh()  # R10 → 刷新台账, 末尾出现空白行供编辑
+        # 滚动到末尾让新空行可见。
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is not None:
+            try:
+                grid.scrollToBottom()
+            except Exception:
+                pass
 
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""

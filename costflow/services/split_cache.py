@@ -81,7 +81,12 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v15(owner 2026-06-10): 识别Cost Code 改用单元格内嵌描述做模糊匹配(流程原码格式如
 # "006-1110" 与字典 "06-11-0010" 不一致, 但描述 "Framing Labor" 一致)。**必须 +1** 否则旧库
 # hydrate 的旧识别结果仍是 unmatched, 流程视角看不到识别修复(owner 须重开 app 全量重拆)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v15"
+# v16(owner 2026-06-10): 修「导入预算后科目视角预算为空」根因——Cost Code 识别以科目释义字典
+# 为输入并烘焙进 split_rows, 但拆分指纹原先不含字典状态: 字典在拆分之后才导入/变更时, 指纹不变
+# →不重拆→识别恒为旧的 unmatched(实测真实库 278 个项目流程识别全为空)→预算按码挂不上→科目
+# 视角预算列空。本版 +1 强制一次重拆, 并把字典指纹并入 compute_source_revision(见下), 之后字典
+# 任何导入/增删改都会自动失效重拆。owner 须重开 app 全量重拆(~1-3min)。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v16"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
@@ -147,6 +152,23 @@ def _aggregate_fingerprint_hash(db: Database) -> str:
     if not row or int(row["n"] or 0) == 0:
         return "0"
     return f"{int(row['n'])}|{row['mx']}"
+
+
+def _cost_code_dict_fingerprint(db: Database) -> str:
+    """科目释义字典(cloud_cost_code_dict)的廉价指纹: count + max(updated_at)。
+
+    Cost Code 识别以该字典为输入并烘焙进 split_rows; 字典导入/增删改后必须让流程识别失效重算,
+    否则旧库 hydrate 的旧 unmatched 结果保留, 科目/费用类别视角看不到识别、预算按码挂不上
+    (owner 报障: 导入预算后科目视角预算为空)。纳入拆分指纹即可在字典变更后下次开 app 自动重拆。"""
+    if not _table_exists(db, "cloud_cost_code_dict"):
+        return "0"
+    row = db.fetchone(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
+        "FROM cloud_cost_code_dict WHERE COALESCE(is_deleted, 0) = 0"
+    )
+    if not row or int(row["n"] or 0) == 0:
+        return "0"
+    return f"{int(row['n'])}:{row['mx']}"
 
 
 def clear_revision_cache(db: Database | None = None) -> None:
@@ -242,7 +264,9 @@ def compute_source_revision(db: Database, source_path: str) -> str:
     flow_count = int(row["n"] or 0) if row else 0
     imported_mx = row["imported_mx"] if row else 0
     fp_hash = _aggregate_fingerprint_hash(db)
-    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}"
+    # 科目释义字典是 Cost Code 识别的输入 → 并入指纹, 字典变更后自动失效重拆(v16 根因修复)。
+    dict_fp = _cost_code_dict_fingerprint(db)
+    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{dict_fp}"
 
 
 def compute_cache_fingerprint(db: Database, source_path: str) -> str:
