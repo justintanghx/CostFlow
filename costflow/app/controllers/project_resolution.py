@@ -280,6 +280,8 @@ class ProjectResolutionMixin:
                 return []
             if key == "contract_kind":
                 return ["主合同", "变更合同"]
+            if key == "award_status":
+                return ["中标", "在投标中"]
             if key == "yes_no":
                 return ["是", "否"]
             if key == "area_types":

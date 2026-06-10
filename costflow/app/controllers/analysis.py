@@ -1581,10 +1581,14 @@ class AnalysisMixin:
         from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO
         from costflow.services.contract_ledger_import import (
             REQUIRED_FIELDS,
+            award_label,
+            classify_award_status,
             detect_contract_columns,
             detect_header_row,
-            parse_amount,
+            detect_parent_items_columns,
             parse_contract_rows,
+            resolve_amount,
+            resolve_vendor,
         )
 
         path, _ = QFileDialog.getOpenFileName(
@@ -1627,7 +1631,9 @@ class AnalysisMixin:
                 TargetSpec("scope", "合同范围", required=True),
                 TargetSpec("vendor", "供应商名称", required=True),
                 TargetSpec("method", "承包方式"),
-                TargetSpec("amount", "合同金额"),
+                TargetSpec("final_price", "Final Contract Price", hint="非空时以它为准"),
+                TargetSpec("proposal_amount", "Proposal Amount", hint="Final 为空时用它"),
+                TargetSpec("award_status", "投标状态 Award Status"),
                 TargetSpec("signed_date", "报价/签订日期"),
                 TargetSpec("remark", "备注"),
             ]
@@ -1636,10 +1642,28 @@ class AnalysisMixin:
                 return
             name_to_idx = {str(v).strip(): i for i, v in enumerate(values[header_idx])}
             colmap = {k: name_to_idx[v] for k, v in dlg.selection().items() if v in name_to_idx}
-        rows = parse_contract_rows(values, header_idx, colmap)
+        parent_cols = detect_parent_items_columns(values[header_idx])  # owner #9 父供应商列
+        rows = parse_contract_rows(values, header_idx, colmap, parent_cols)
         if not rows:
             QMessageBox.information(self, "合同台账导入", "未在该表里解析到任何合同行。")
             return
+        # owner #6: 有投标状态列 → 让用户选导入范围(未中标 Awarded to Other Bidder 一律不导入)。
+        has_award = "award_status" in colmap
+        only_won = False
+        if has_award:
+            abox = QMessageBox(self)
+            abox.setWindowTitle("投标状态")
+            abox.setText(
+                "导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）"
+            )
+            won_btn = abox.addButton("只导入中标", QMessageBox.ButtonRole.AcceptRole)
+            both_btn = abox.addButton("中标 + 在投标中", QMessageBox.ButtonRole.AcceptRole)
+            abox.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            abox.exec()
+            ac = abox.clickedButton()
+            if ac not in (won_btn, both_btn):
+                return
+            only_won = ac is won_btn
         box = QMessageBox(self)
         box.setWindowTitle("导入方式")
         box.setText("如何导入合同台账?\n\n追加: 在现有合同后新增\n覆盖: 先软删现有全部合同再导入")
@@ -1662,19 +1686,28 @@ class AnalysisMixin:
         n = 0
         affected: set[str] = set()
         for rec in rows:
+            cat = classify_award_status(rec.get("award_status")) if has_award else "unknown"
+            if has_award:
+                if cat == "lost":
+                    continue  # 未中标永不导入
+                if only_won and cat != "won":
+                    continue
+                if not only_won and cat not in ("won", "reviewing"):
+                    continue
             pname = rec.get("project") or ""
-            pid = proj_by_name.get(pname.casefold(), pname)  # 匹配不到则原样存名
+            pid = proj_by_name.get(pname.casefold(), pname)  # owner #8: 匹配标准项目, 匹配不到留原名
             if pname:
                 affected.add(pname)
             dao.upsert_contract(
                 "local",
                 contract_name=rec.get("scope") or "",
-                vendor_name=rec.get("vendor") or "",
-                contract_amount=parse_amount(rec.get("amount")),
+                vendor_name=resolve_vendor(rec),  # owner #9 父供应商优先
+                contract_amount=resolve_amount(rec),  # owner #7 Final Price 优先
                 signed_date=rec.get("signed_date") or "",
                 contracting_method=rec.get("method") or "",
                 remark=rec.get("remark") or "",
                 project_id=pid,
+                award_status=award_label(cat) if has_award else "",
                 raw_json=json.dumps({"project_ids": [pid] if pid else []}, ensure_ascii=False),
             )
             n += 1

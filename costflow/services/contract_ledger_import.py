@@ -7,27 +7,84 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List
 
 # 目标字段 → 表头别名(子串匹配, 大小写/空白无关)。顺序即列匹配对话框的展示顺序。
 CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
-    "project": ["项目名称", "项目", "project", "项目名"],
+    "project": ["项目名称", "项目名", "项目", "project"],
     "scope": ["合同范围", "合同名称", "承包范围", "范围", "scope of work", "scope"],
-    "vendor": ["供应商名称", "供应商", "收款单位", "vendor", "供方", "供货商", "payee"],
-    "method": ["承包方式", "方式", "contracting method", "contract type"],
-    "amount": ["合同金额", "金额", "amount", "总价", "合同价", "contract amount"],
-    "signed_date": [
-        "报价/签订日期", "报价签订日期", "签订日期", "报价日期", "日期",
-        "signed date", "date", "quote",
+    "vendor": [
+        "供应商名称", "供应商", "收款单位", "vendor", "供方", "供货商", "payee",
+        "contractor/company", "contractor", "company",
     ],
-    "remark": ["备注", "说明", "remark", "note", "notes"],
+    "method": ["承包方式", "方式", "contracting method", "contract type", "labor and/or material", "labor and"],
+    # owner #7: Final Contract Price 非空时以它为准, 否则用 Proposal Amount。amount 为旧式兜底。
+    "final_price": ["final contract price", "final price", "签约金额", "最终合同价", "成交价"],
+    "proposal_amount": ["proposal amount", "报价金额", "报价", "投标金额"],
+    "amount": ["合同金额", "金额", "amount", "总价", "合同价", "contract amount"],
+    # owner #6: 投标状态(Award Status)。
+    "award_status": ["award status", "投标状态", "中标状态", "状态"],
+    "signed_date": [
+        "报价/签订日期", "报价签订日期", "签订日期", "报价日期",
+        "date proposed", "date requested", "signed date", "日期",
+    ],
+    "remark": ["备注", "说明", "remark", "notes", "note", "quotation remarks"],
 }
 
 REQUIRED_FIELDS = ("scope", "vendor")  # 合同范围 / 供应商 任一识别不到 → 走列匹配对话框
 
+# owner #9: 「Parent items 5/6…」列填父供应商; 非空时供应商以(最后一个非空的)Parent items 为准。
+_PARENT_ITEMS_RE = re.compile(r"parent\s*items?\s*\d*", re.IGNORECASE)
+# Award Status 分类标签。
+_AWARD_LABEL = {"won": "中标", "reviewing": "在投标中"}
+
 
 def _norm(value) -> str:
     return str(value or "").strip().casefold()
+
+
+def detect_parent_items_columns(header: List) -> List[int]:
+    """返回所有「Parent items[ N]」列号(父供应商列), 升序。"""
+    return [i for i, h in enumerate(header) if _PARENT_ITEMS_RE.fullmatch(str(h or "").strip())]
+
+
+def classify_award_status(text) -> str:
+    """Award Status 原值 → 'won'(中标) / 'reviewing'(在投标中) / 'lost'(未中标) / 'unknown'(空/未知)。
+
+    注意 "Awarded to Other Bidder" 含 awarded 但属未中标, 故先判 other bidder。"""
+    t = _norm(text)
+    if not t:
+        return "unknown"
+    if "other bidder" in t:
+        return "lost"
+    if "awarded" in t or t == "award":
+        return "won"
+    if "review" in t:
+        return "reviewing"
+    return "unknown"
+
+
+def award_label(category: str) -> str:
+    """'won'/'reviewing' → 中文标签; 其它 → 空。"""
+    return _AWARD_LABEL.get(category, "")
+
+
+def resolve_amount(rec: dict):
+    """owner #7: Final Contract Price 非空→以它为准; 否则 Proposal Amount; 再否则旧式 amount。"""
+    for key in ("final_price", "proposal_amount", "amount"):
+        v = parse_amount(rec.get(key))
+        if v is not None:
+            return v
+    return None
+
+
+def resolve_vendor(rec: dict) -> str:
+    """owner #9: 父供应商(最后一个非空 Parent items)优先, 否则用供应商列。"""
+    parents = rec.get("_parents") or []
+    if parents:
+        return parents[-1]
+    return rec.get("vendor") or ""
 
 
 def detect_contract_columns(header: List) -> Dict[str, int]:
@@ -53,8 +110,12 @@ def detect_header_row(values: List[List], max_scan: int = 12) -> int:
     return best_i
 
 
-def parse_contract_rows(values: List[List], header_idx: int, colmap: Dict[str, int]) -> List[dict]:
-    """表头下每数据行 → 合同头 dict(7 字段)。合同范围+供应商+金额全空的行跳过。"""
+def parse_contract_rows(
+    values: List[List], header_idx: int, colmap: Dict[str, int], parent_cols=None
+) -> List[dict]:
+    """表头下每数据行 → 合同头 dict。``_parents`` = 该行各「Parent items」非空值(父供应商,
+    owner #9)。合同范围+供应商+各金额+父供应商全空的行跳过。"""
+    parent_cols = list(parent_cols or [])
     out: List[dict] = []
     for r in range(header_idx + 1, len(values or [])):
         row = values[r]
@@ -66,7 +127,21 @@ def parse_contract_rows(values: List[List], header_idx: int, colmap: Dict[str, i
             return str(_row[i]).strip()
 
         rec = {f: g(f) for f in CONTRACT_FIELD_ALIASES}
-        if not (rec["scope"] or rec["vendor"] or rec["amount"]):
+        parents = []
+        for i in parent_cols:
+            if 0 <= i < len(row) and row[i] is not None:
+                v = str(row[i]).strip()
+                if v:
+                    parents.append(v)
+        rec["_parents"] = parents
+        if not (
+            rec["scope"]
+            or rec["vendor"]
+            or rec["final_price"]
+            or rec["proposal_amount"]
+            or rec["amount"]
+            or parents
+        ):
             continue
         out.append(rec)
     return out

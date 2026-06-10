@@ -255,6 +255,7 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
         "led_vendor_name",
         "led_contracting_method",
         "led_contract_amount",
+        "led_award_status",
         "led_signed_date",
         "led_remark",
     }
@@ -334,6 +335,10 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
         except (KeyError, IndexError):
             first.cells["led_contracting_method"] = ""
         first.cells["led_contract_amount"] = _fmt_amount(amount) if amount is not None else ""
+        try:
+            first.cells["led_award_status"] = str(contract["award_status"] or "")
+        except (KeyError, IndexError):
+            first.cells["led_award_status"] = ""
         first.cells["led_signed_date"] = str(contract["signed_date"] or "")
         first.cells["led_remark"] = str(contract["remark"] or "")
         first.cell_bold.add("led_scope")

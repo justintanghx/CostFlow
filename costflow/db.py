@@ -2483,6 +2483,7 @@ class ContractLedgerDAO:
         remark: str = "",
         contract_kind: str = "",
         contracting_method: str = "",
+        award_status: str = "",
         raw_json: Optional[str] = None,
     ) -> str:
         import uuid
@@ -2499,9 +2500,9 @@ class ContractLedgerDAO:
                 INSERT INTO cloud_contract_ledger(
                     id, org_id, contract_no, contract_name, vendor_id, vendor_name,
                     contract_amount, signed_date, remark, project_id, contract_kind,
-                    contracting_method, raw_json,
+                    contracting_method, award_status, raw_json,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(id) DO UPDATE SET
                     contract_no=excluded.contract_no,
                     contract_name=excluded.contract_name,
@@ -2513,6 +2514,7 @@ class ContractLedgerDAO:
                     project_id=excluded.project_id,
                     contract_kind=excluded.contract_kind,
                     contracting_method=excluded.contracting_method,
+                    award_status=excluded.award_status,
                     raw_json=CASE WHEN ? THEN cloud_contract_ledger.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger.revision+1,
@@ -2520,7 +2522,7 @@ class ContractLedgerDAO:
                 """,
                 (cid, org_id, contract_no, contract_name, vendor_id, vendor_name,
                  amount, signed_date, remark, project_id, contract_kind,
-                 contracting_method, raw, now, now, 1 if keep_raw else 0),
+                 contracting_method, award_status, raw, now, now, 1 if keep_raw else 0),
             )
         return cid
 

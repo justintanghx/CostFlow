@@ -60,6 +60,49 @@ class ContractLedgerImportTest(unittest.TestCase):
         self.assertIsNone(parse_amount(""))
         self.assertIsNone(parse_amount("abc"))
 
+    def test_classify_award_status(self):
+        from costflow.services.contract_ledger_import import award_label, classify_award_status
+
+        self.assertEqual(classify_award_status("Awarded"), "won")
+        self.assertEqual(
+            classify_award_status("Awarded to Other Bidder"), "lost"
+        )  # 含 awarded 但未中标
+        self.assertEqual(classify_award_status("Under Review"), "reviewing")
+        self.assertEqual(classify_award_status(""), "unknown")
+        self.assertEqual(award_label("won"), "中标")
+        self.assertEqual(award_label("reviewing"), "在投标中")
+        self.assertEqual(award_label("lost"), "")
+
+    def test_resolve_amount_final_price_priority(self):
+        # owner #7: Final Contract Price 非空→以它为准, 否则 Proposal Amount。
+        from costflow.services.contract_ledger_import import resolve_amount
+
+        self.assertEqual(
+            resolve_amount({"final_price": "50000", "proposal_amount": "875000"}), 50000.0
+        )
+        self.assertEqual(resolve_amount({"final_price": "", "proposal_amount": "875000"}), 875000.0)
+        self.assertIsNone(resolve_amount({}))
+
+    def test_resolve_vendor_parent_priority(self):
+        # owner #9: 父供应商(最后一个非空 Parent items)优先。
+        from costflow.services.contract_ledger_import import resolve_vendor
+
+        self.assertEqual(resolve_vendor({"vendor": "老王", "_parents": ["父甲", "父乙"]}), "父乙")
+        self.assertEqual(resolve_vendor({"vendor": "老王", "_parents": []}), "老王")
+
+    def test_detect_parent_items_columns(self):
+        from costflow.services.contract_ledger_import import detect_parent_items_columns
+
+        header = [
+            "Contractor/Company",
+            "Scope",
+            "Parent items 5",
+            "X",
+            "Parent items 6",
+            "Parent items",
+        ]
+        self.assertEqual(detect_parent_items_columns(header), [2, 4, 5])
+
 
 if __name__ == "__main__":
     unittest.main()

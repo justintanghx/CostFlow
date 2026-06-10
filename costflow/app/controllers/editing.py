@@ -717,6 +717,7 @@ class EditingMixin:
         header_simple = {
             "led_vendor_name": "vendor_name",
             "led_contracting_method": "contracting_method",
+            "led_award_status": "award_status",  # owner #6 投标状态(可手改)
             "led_signed_date": "signed_date",
             "led_remark": "remark",
         }
@@ -726,6 +727,13 @@ class EditingMixin:
         if cur is None:
             self._v2_refresh_grid()
             return
+
+        def _cur_get(key, default=""):
+            try:
+                return cur[key]
+            except (KeyError, IndexError):
+                return default
+
         try:
             if col_key in header_simple or col_key in regen_fields:
                 pids = contract_project_ids(cur)
@@ -739,6 +747,7 @@ class EditingMixin:
                     remark=str(cur["remark"] or ""),
                     contract_kind=str(cur["contract_kind"] or ""),
                     contracting_method=str(cur["contracting_method"] or ""),
+                    award_status=str(_cur_get("award_status") or ""),  # 保留, 改其它头列不丢
                 )
                 if col_key == "led_projects":
                     pids = [t.strip() for t in val.split("|") if t.strip()]
