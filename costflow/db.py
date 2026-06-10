@@ -2173,6 +2173,29 @@ class MasterDataMirrorDAO:
                 (now, now, org_id, str(vendor_id or "").strip()),
             )
 
+    def vendor_scope_map(self, org_id: str) -> "Dict[str, str]":
+        """{vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。"""
+        out: Dict[str, str] = {}
+        for r in self.db.fetchall(
+            "SELECT vendor_id, scope_of_work FROM cloud_vendor_master "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            (org_id,),
+        ):
+            scope = str(r["scope_of_work"] or "").strip()
+            if scope:
+                out[str(r["vendor_id"])] = scope
+        return out
+
+    def set_vendor_scope(self, org_id: str, vendor_id: str, scope: str) -> None:
+        """只改某供应商的承包范围, 不动名称/编号(R3, 可手改/可导入)。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_vendor_master SET scope_of_work=?, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND vendor_id=?",
+                (str(scope or "").strip(), now, org_id, str(vendor_id or "").strip()),
+            )
+
 
 def _normalize_master_name(value: str) -> str:
     return " ".join(str(value or "").casefold().split())

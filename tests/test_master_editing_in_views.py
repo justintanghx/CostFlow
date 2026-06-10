@@ -40,9 +40,14 @@ def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
     _select(window, sample_projects)
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
 
-    # 仅 4 列, 且拆分金额列标题=「流程拆分金额」。
+    # 动态成本大改造 II R3: 删「流程金额」列, 加「承包范围」列; 拆分金额列标题=「流程拆分金额」。
     cols = visible_columns(ViewMode.SUPPLIER)
-    assert [c.key for c in cols] == ["vendor_id", "supplier_name", "flow_amount", "split_amount"]
+    assert [c.key for c in cols] == [
+        "vendor_id",
+        "supplier_name",
+        "vendor_scope_of_work",
+        "split_amount",
+    ]
     assert next(c for c in cols if c.key == "split_amount").label == "流程拆分金额"
 
     rows = list(window._v2_dyn_grid.grid_model().rows())
@@ -53,9 +58,9 @@ def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
     assert "Acme Co" in by_name and "Zeta LLC" in by_name
     acme = by_name["Acme Co"]
     assert acme.raw_cells.get("is_master") is True
-    assert {"vendor_id", "supplier_name"} <= acme.editable_override
+    assert {"vendor_id", "supplier_name", "vendor_scope_of_work"} <= acme.editable_override
     assert acme.cells.get("vendor_id") == "V1"
-    assert acme.cells.get("flow_amount")  # 有流程 → 金额非空字符串
+    assert acme.cells.get("split_amount")  # 有流程 → 流程拆分金额非空字符串
     assert by_name["Zeta LLC"].raw_cells.get("is_master") is True
 
     # 「无法对应」行: 展示原始 payee, 只读, 非主数据。
@@ -66,12 +71,11 @@ def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
     assert "supplier_name" not in na.editable_override
     assert "vendor_id" not in na.editable_override
 
-    # 合计行: 流程金额 / 流程拆分金额 都要有总计(聚合行 record_id=-1 也要相加, 不能为空)。
+    # 合计行: 流程拆分金额要有总计(聚合行 record_id=-1 也要相加, 不能为空)。
     from costflow.views.presenter import build_footer_row
 
     footer = build_footer_row(rows, cols, ViewMode.SUPPLIER)
     assert footer is not None
-    assert footer.cells.get("flow_amount")  # 流程金额合计非空
     assert footer.cells.get("split_amount")  # 流程拆分金额合计非空
 
 

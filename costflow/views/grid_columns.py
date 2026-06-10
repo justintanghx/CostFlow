@@ -289,6 +289,9 @@ COLUMNS: List[GridColumn] = [
                visible_modes={ViewMode.SUPPLIER}),
     GridColumn("supplier_name", "收款单位", G_PAYMENT, editable=False, width=180,
                visible_modes={ViewMode.SUPPLIER}),
+    # 承包范围 (R3): 收款单位右侧, 存供应商主数据(cloud_vendor_master.scope_of_work), 可手改/可导入。
+    GridColumn("vendor_scope_of_work", "承包范围", G_PAYMENT, editable=True, width=220,
+               visible_modes={ViewMode.SUPPLIER}),
 
     # ----- 动态成本Cost Code (项目 8 — 单列组，所有视角都显示) -----
     # 归属合同 (动态成本大改造 M5/需求6): 流程Cost Code 左边, 软件按 项目+供应商+识别码 自动匹配的
@@ -604,8 +607,9 @@ ADMIN_EDITABLE_KEYS = {
 }
 
 
-# owner 2026-06-07: 供应商视角 = 可编辑标准供应商主数据表, 每收款单位只一行, 仅 4 列。
-SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "flow_amount", "split_amount")
+# owner 2026-06-07: 供应商视角 = 可编辑标准供应商主数据表, 每收款单位只一行。
+# 动态成本大改造 II R3: 删「流程金额」列, 收款单位右侧加「承包范围」, 留「流程拆分金额」。
+SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
 
 
 def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:

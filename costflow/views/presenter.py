@@ -573,6 +573,7 @@ def build_rows(
     project_budgets_by_code: Optional[Dict[str, list]] = None,
     worker_roster: Optional[List[dict]] = None,
     worker_codes_by_name: Optional[Dict[str, list]] = None,
+    vendor_scope_by_id: Optional[Dict[str, str]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
@@ -629,7 +630,8 @@ def build_rows(
                     for rec, sr in flat]
     elif view_mode == ViewMode.SUPPLIER:
         rows = _build_supplier_view(flat, contracts_by_row, download_status,
-                                    user_modified_cells, adjustment_logs, vendor_resolver)
+                                    user_modified_cells, adjustment_logs, vendor_resolver,
+                                    vendor_scope_by_id)
     elif view_mode == ViewMode.WORKER_ROSTER:
         rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
@@ -1804,6 +1806,7 @@ def _build_supplier_view(
     user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
     adjustment_logs: Optional[Dict[str, str]] = None,
     vendor_resolver=None,
+    vendor_scope_by_id: Optional[Dict[str, str]] = None,
 ) -> List[GridRow]:
     """供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。
 
@@ -1890,9 +1893,10 @@ def _build_supplier_view(
         )
         row.cells["vendor_id"] = c["vendor_id"]
         row.cells["supplier_name"] = c["name"]
-        row.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(bucket))
+        # R3: 承包范围(供应商主数据); 流程金额列已删, 仅留流程拆分金额。
+        row.cells["vendor_scope_of_work"] = str((vendor_scope_by_id or {}).get(c["vendor_id"], "")) if c["vendor_id"] else ""
         row.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
-        row.cell_bold.update({"vendor_id", "supplier_name", "flow_amount", "split_amount"})
+        row.cell_bold.update({"vendor_id", "supplier_name", "split_amount"})
         row.raw_cells.update({
             "vendor_id": c["vendor_id"],
             "supplier_name": c["name"],
@@ -1900,8 +1904,8 @@ def _build_supplier_view(
             "is_unmatched": c["is_unmatched"],
         })
         if c["is_master"]:
-            # 标准供应商行: 编号/名称可编辑(主数据)。
-            row.editable_override.update({"vendor_id", "supplier_name"})
+            # 标准供应商行: 编号/名称/承包范围可编辑(主数据)。
+            row.editable_override.update({"vendor_id", "supplier_name", "vendor_scope_of_work"})
         elif key == EMPTY_KEY:
             row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_EMPTY
             row.tooltips["supplier_name"] = "识别收款单位为空。"

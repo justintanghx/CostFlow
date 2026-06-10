@@ -590,6 +590,10 @@ class EditingMixin:
                 dao.upsert_vendor(LOCAL_ORG_ID, new_id, cur_name)
                 if vendor_id:
                     dao.soft_delete_vendor(LOCAL_ORG_ID, vendor_id)
+            elif col_key == "vendor_scope_of_work":
+                # R3: 承包范围只改该供应商的 scope_of_work, 不动名称/编号。
+                if vendor_id:
+                    dao.set_vendor_scope(LOCAL_ORG_ID, vendor_id, str(new or "").strip())
             else:
                 self._v2_refresh_grid()
                 return

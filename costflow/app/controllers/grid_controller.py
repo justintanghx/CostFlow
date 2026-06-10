@@ -457,6 +457,7 @@ class GridMixin:
                     project_budgets_by_code=self._v2_project_budgets_for_records(records),
                     worker_roster=self._v2_load_worker_roster(),
                     worker_codes_by_name=self._v2_worker_codes_by_name(),
+                    vendor_scope_by_id=self._v2_vendor_scope_by_id(),
                 )
                 self._v2_perf(
                     "v2_refresh.build_rows",
@@ -619,6 +620,21 @@ class GridMixin:
         except Exception as e:
             print(f"_v2_load_worker_roster warning: {e}")
             return []
+
+    def _v2_vendor_scope_by_id(self) -> dict:
+        """{vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode != ViewMode.SUPPLIER or self._costflow_db is None:
+                return {}
+            from costflow.db import MasterDataMirrorDAO
+            from costflow.master_data_sync import LOCAL_ORG_ID
+
+            return MasterDataMirrorDAO(self._costflow_db).vendor_scope_map(LOCAL_ORG_ID)
+        except Exception as e:
+            print(f"_v2_vendor_scope_by_id warning: {e}")
+            return {}
 
     def _v2_worker_codes_by_name(self) -> dict:
         """{工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。"""
