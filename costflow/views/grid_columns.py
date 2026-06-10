@@ -37,6 +37,7 @@ class ViewMode(str, Enum):
     COST_CODE_DICT = "cost_code_dict"  # 科目释义可编辑字典视角
     PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
     CONTRACT_LEDGER = "contract_ledger"  # 合同台账 (动态成本大改造 M3, 替换旧 CONTRACT)
+    WORKER_ROSTER = "worker_roster"  # 工人名单 (动态成本大改造 II, R2)
 
 
 # Group ids
@@ -67,6 +68,7 @@ G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"   # 科目释义字典栏
 G_LEDGER = "ledger_band"                   # 合同台账栏 (动态成本大改造 M3)
+G_WORKER = "worker_band"                   # 工人名单栏 (动态成本大改造 II, R2)
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -192,6 +194,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_LEDGER, "合同台账",
               visible_modes={ViewMode.CONTRACT_LEDGER},
               bg="#DCE7F7", fg="#1A3A6C"),
+    GridGroup(G_WORKER, "工人名单",
+              visible_modes={ViewMode.WORKER_ROSTER},
+              bg="#E2F2EF", fg="#0F4C46"),
 ]
 
 
@@ -528,6 +533,18 @@ COLUMNS: List[GridColumn] = [
                align="right", width=210, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
     GridColumn("led_remark", "备注", G_LEDGER, editable=True, width=180,
                visible_modes={ViewMode.CONTRACT_LEDGER}),
+
+    # ----- 工人名单视角 (动态成本大改造 II, R2) -----
+    # 一名工人多工种 = 多行 Cost Code(姓名/已申请金额跨其多行竖向合并); 工人对应Cost Code
+    # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别收款单位=工人姓名 的拆分额合计。
+    GridColumn("wk_name", "工人姓名", G_WORKER, editable=True, width=140,
+               visible_modes={ViewMode.WORKER_ROSTER}),
+    GridColumn("wk_trade", "工种", G_WORKER, editable=True, width=140,
+               visible_modes={ViewMode.WORKER_ROSTER}),
+    GridColumn("wk_cost_code", "工人对应Cost Code", G_WORKER, editable=True, width=220,
+               dropdown="cost_codes", visible_modes={ViewMode.WORKER_ROSTER}),
+    GridColumn("wk_applied_amount", "已申请支付金额", G_WORKER, editable=False, align="right",
+               width=150, is_amount=True, visible_modes={ViewMode.WORKER_ROSTER}),
 
     # ----- 跨项目成本汇总视角 -----
     GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,

@@ -77,13 +77,28 @@ def test_contract_ledger_view_renders(loaded_window, sample_projects):
     assert model.rows() == [] or model.rows()
 
 
+def test_worker_roster_view_renders(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
+    assert window._v2_view_mode == ViewMode.WORKER_ROSTER
+    keys = [c.key for c in window._v2_dyn_grid.grid_model().columns()]
+    # R2: 工人名单列就位。
+    for k in ("wk_name", "wk_trade", "wk_cost_code", "wk_applied_amount"):
+        assert k in keys, f"缺工人名单列 {k}"
+    # 空名单也安全渲染(至少末尾新增工人行), 不崩。
+    rows = window._v2_dyn_grid.grid_model().rows()
+    assert rows == [] or rows
+
+
 def test_view_round_trip_through_all_dynamic_views(loaded_window, sample_projects):
-    """连续切换 流程↔科目↔合同台账↔流程, 每步刷新链都不崩, 末态列与视角自洽。"""
+    """连续切换 流程↔科目↔合同台账↔工人名单↔流程, 每步刷新链都不崩, 末态列与视角自洽。"""
     window = loaded_window
     _select_projects(window, sample_projects)
     for mode in (
         ViewMode.COST_CODE,
         ViewMode.CONTRACT_LEDGER,
+        ViewMode.WORKER_ROSTER,
         ViewMode.FLOW,
         ViewMode.COST_CODE,
         ViewMode.FLOW,

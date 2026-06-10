@@ -74,6 +74,7 @@ class AnalysisMixin:
             ("project_budget", "项目预算", "view.project_budget"),
             ("flow", "流程视角", "view.flow"),
             ("contract_ledger", "合同台账", "view.contract_ledger"),
+            ("worker_roster", "工人名单", "view.worker_roster"),
             ("cost_code", "科目视角", "view.cost_code"),
             ("supplier", "供应商视角", "view.supplier"),
             ("metrics", "指标分析", "view.metrics"),
@@ -1231,6 +1232,9 @@ class AnalysisMixin:
         if action_id == "view.contract_ledger" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
             return
+        if action_id == "view.worker_roster" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
+            return
         if action_id == "view.flow" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FLOW)
             return
@@ -1423,6 +1427,8 @@ class AnalysisMixin:
                 return "cost_code_dict"
             if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
                 return "contract_ledger"
+            if self._v2_view_mode == ViewMode.WORKER_ROSTER:
+                return "worker"
         except Exception:
             pass
         return None
@@ -1435,6 +1441,9 @@ class AnalysisMixin:
             return
         if kind == "contract_ledger":
             self._v2_ledger_add_contract()
+            return
+        if kind == "worker":
+            self._v2_worker_add_row()
             return
         if kind is None or self._costflow_db is None:
             return
@@ -1491,6 +1500,9 @@ class AnalysisMixin:
             return
         if kind == "contract_ledger":
             self._v2_ledger_delete_selected()
+            return
+        if kind == "worker":
+            self._v2_worker_delete_selected()
             return
         if kind is None or self._costflow_db is None or self._v2_dyn_grid is None:
             return
@@ -1590,6 +1602,73 @@ class AnalysisMixin:
         try:
             for c in cids:
                 dao.soft_delete_contract("local", c)
+        except Exception as e:
+            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            return
+        self._v2_refresh_grid()
+
+    def _v2_worker_add_row(self) -> None:
+        """工人名单新增一名工人(姓名 + 工种; Cost Code 据工种自动识别, 可在台账里改)。
+
+        一名工人多工种 = 多行(再点新增、姓名相同、换工种)。已申请支付金额由流程视角实时算。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QInputDialog
+
+        from costflow.db import WorkerRosterDAO
+        from costflow.services.budget_recognition import recognize_split_cost_code
+
+        name, ok = QInputDialog.getText(self, "新增工人", "工人姓名：")
+        if not ok or not str(name or "").strip():
+            return
+        trade, ok = QInputDialog.getText(self, "新增工人", "工种（如 木工 / 水电）：")
+        if not ok:
+            return
+        trade = str(trade or "").strip()
+        code = ""
+        index = getattr(self, "_costflow_cost_codes", None)
+        if trade and index is not None:
+            c, _desc, state = recognize_split_cost_code(trade, "", index)
+            if c and state != "unmatched":
+                code = c
+        WorkerRosterDAO(self._costflow_db).upsert(
+            "local",
+            worker_name=str(name).strip(),
+            labor_trade=trade,
+            scope_cost_code=code,
+        )
+        self._v2_refresh_grid()
+
+    def _v2_worker_delete_selected(self) -> None:
+        """删除当前选中的工人行(软删)。"""
+        if self._costflow_db is None or self._v2_dyn_grid is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import WorkerRosterDAO
+
+        model = self._v2_dyn_grid.grid_model()
+        all_rows = model.rows() if model is not None else []
+        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        wids: list[str] = []
+        for i in sel:
+            if 0 <= i < len(all_rows):
+                wid = str(all_rows[i].raw_cells.get("worker_id") or "")
+                if wid:
+                    wids.append(wid)
+        wids = [w for w in dict.fromkeys(wids) if w]
+        if not wids:
+            QMessageBox.information(self, "删除选中行", "请先选中要删除的工人行。")
+            return
+        if (
+            QMessageBox.question(self, "删除选中行", f"确认删除 {len(wids)} 名工人？")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dao = WorkerRosterDAO(self._costflow_db)
+        try:
+            for w in wids:
+                dao.soft_delete("local", w)
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return

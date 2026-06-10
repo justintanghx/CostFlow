@@ -455,6 +455,7 @@ class GridMixin:
                     vendor_resolver=self._v2_vendor_resolver(),
                     cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
                     project_budgets_by_code=self._v2_project_budgets_for_records(records),
+                    worker_roster=self._v2_load_worker_roster(),
                 )
                 self._v2_perf(
                     "v2_refresh.build_rows",
@@ -604,6 +605,20 @@ class GridMixin:
             show = False
         btn.setVisible(show)
 
+    def _v2_load_worker_roster(self) -> list:
+        """工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode != ViewMode.WORKER_ROSTER or self._costflow_db is None:
+                return []
+            from costflow.db import WorkerRosterDAO
+
+            return [dict(r) for r in WorkerRosterDAO(self._costflow_db).list("local")]
+        except Exception as e:
+            print(f"_v2_load_worker_roster warning: {e}")
+            return []
+
     def _v2_update_master_edit_buttons(self) -> None:
         """主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出
         上下文化文案(让 owner 一眼看懂——如合同台账显示「＋新增合同」而非通用「新增行」)。
@@ -621,6 +636,7 @@ class GridMixin:
                 ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
                 ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", False),
                 ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", False),
+                ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", False),
             }.get(self._v2_view_mode)
         except Exception:
             cfg = None

@@ -554,6 +554,7 @@ def build_rows(
     vendor_resolver=None,
     cost_summary_token_overrides: Optional[Dict[str, str]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
+    worker_roster: Optional[List[dict]] = None,
 ) -> List[GridRow]:
     """Produce a flat ordered list of ``GridRow`` for the grid.
 
@@ -610,6 +611,8 @@ def build_rows(
     elif view_mode == ViewMode.SUPPLIER:
         rows = _build_supplier_view(flat, contracts_by_row, download_status,
                                     user_modified_cells, adjustment_logs, vendor_resolver)
+    elif view_mode == ViewMode.WORKER_ROSTER:
+        rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
         rows = _build_metrics_view(flat, cost_codes, budgets, contracts_by_row, download_status,
                                    user_modified_cells, adjustment_logs, analysis_overrides,
@@ -1865,6 +1868,83 @@ def _build_supplier_view(
             row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_UNMATCHED
             row.tooltips["supplier_name"] = "收款单位无法对应标准供应商(展示流程原始收款单位)。"
         out.append(row)
+    return out
+
+
+def _recognized_payee_name(rec: Record) -> str:
+    """一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。"""
+    vd = getattr(rec, "derived", None) or {}
+    name = str(vd.get("recognized_vendor_name") or "").strip()
+    if name:
+        return name
+    return str(rec.get("payee") or "").strip()
+
+
+def _norm_name(value) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _build_worker_roster_view(
+    flat: Sequence[Tuple[Record, SplitRow]], worker_rows: Sequence[dict]
+) -> List[GridRow]:
+    """工人名单视角（动态成本大改造 II, R2）。
+
+    ``worker_rows`` = WorkerRosterDAO 行 dict(id/worker_name/labor_trade/scope_cost_code)。
+    一名工人(按姓名)多工种 → 多行 Cost Code; 「工人姓名」与「已申请支付金额」跨其多行竖向
+    合并。已申请支付金额 = 流程取数叶子中「识别收款单位精确=工人姓名」的拆分额合计(每位工人
+    一个总数)。末尾附空白「新增工人」行(worker_id="")供逐格新建。"""
+    # 1) 每位工人(按姓名)的已申请支付金额。
+    name_keys = {_norm_name(w.get("worker_name")) for w in worker_rows if w.get("worker_name")}
+    applied_by_name: Dict[str, float] = {}
+    for rec, sr in cost_rollup.leaf_items(flat):
+        payee = _norm_name(_recognized_payee_name(rec))
+        if payee and payee in name_keys:
+            applied_by_name[payee] = applied_by_name.get(payee, 0.0) + _to_float(
+                getattr(sr, "split_amount", 0.0)
+            )
+
+    # 2) 按姓名分组(保序), 同名多行 = 多工种。
+    by_name_order: List[str] = []
+    by_name: Dict[str, List[dict]] = {}
+    for w in worker_rows:
+        nk = _norm_name(w.get("worker_name"))
+        if nk not in by_name:
+            by_name[nk] = []
+            by_name_order.append(nk)
+        by_name[nk].append(w)
+
+    out: List[GridRow] = []
+    shared = {"wk_name", "wk_applied_amount"}
+    for nk in by_name_order:
+        group_rows = by_name[nk]
+        merge = f"worker-person-{nk}"
+        applied = applied_by_name.get(nk, 0.0)
+        for i, w in enumerate(group_rows):
+            wid = str(w.get("id") or "")
+            row = GridRow(
+                row_id=f"worker-{wid}",
+                record_id=-1,
+                level=0,
+                is_group=False,
+                background="#FFFFFF",
+                merge_group=merge,
+            )
+            if i == 0:
+                row.cells["wk_name"] = str(w.get("worker_name") or "")
+                row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
+                row.cell_bold.add("wk_name")
+            row.cells["wk_trade"] = str(w.get("labor_trade") or "")
+            code = str(w.get("scope_cost_code") or "")
+            row.cells["wk_cost_code"] = _COST_CODE_COMBINED_BY_CODE.get(code, code)
+            row.shared_columns.update(shared)
+            row.raw_cells.update({"worker_id": wid, "view_key": "worker_roster"})
+            out.append(row)
+    # 末尾空白新增工人行。
+    add = GridRow(
+        row_id="worker-", record_id=-1, level=0, is_group=False, background="#FFFFFF"
+    )
+    add.raw_cells.update({"worker_id": "", "view_key": "worker_roster"})
+    out.append(add)
     return out
 
 

@@ -292,6 +292,9 @@ class EditingMixin:
         if str(row_id or "").startswith("ledger-"):
             self._v2_save_contract_ledger_field(row_id, col_key, old, new)
             return
+        if str(row_id or "").startswith("worker-"):
+            self._v2_save_worker_roster_field(row_id, col_key, old, new)
+            return
         if str(col_key) == "attributed_contract":
             self._v2_save_attributed_contract(row_id, new)
             return
@@ -832,6 +835,62 @@ class EditingMixin:
                 project_id=s.project_id,
                 raw_json=json.dumps({"user_edited": s.user_edited}),
             )
+
+    def _v2_save_worker_roster_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑工人名单单元格（动态成本大改造 II, R2）。
+
+        ``row_id`` = ``worker-{id}``(id 空=尾部「新增工人」行→新建)。改「工种」自动据其重识别
+        「工人对应Cost Code」(识别得到才覆盖); 「工人对应Cost Code」手改是单选, 存裸码。
+        「已申请支付金额」只读(流程实时算)。"""
+        from costflow.db import WorkerRosterDAO
+        from costflow.services.budget_recognition import recognize_split_cost_code
+
+        if self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        wid = str(row_id or "").removeprefix("worker-").strip()
+        val = "" if new is None else str(new)
+        dao = WorkerRosterDAO(self._costflow_db)
+        cur = dao.get("local", wid) if wid else None
+        name = str(cur["worker_name"] or "") if cur is not None else ""
+        trade = str(cur["labor_trade"] or "") if cur is not None else ""
+        code = str(cur["scope_cost_code"] or "") if cur is not None else ""
+
+        def _peel(v):
+            idx = getattr(self, "_costflow_cost_codes", None)
+            ent = idx.get(str(v or "")) if idx is not None else None
+            return ent.code if ent is not None else str(v or "").strip()
+
+        try:
+            if col_key == "wk_name":
+                name = val
+            elif col_key == "wk_trade":
+                trade = val
+                index = getattr(self, "_costflow_cost_codes", None)
+                if trade and index is not None:
+                    c, _d, state = recognize_split_cost_code(trade, "", index)
+                    if c and state != "unmatched":
+                        code = c
+            elif col_key == "wk_cost_code":
+                code = _peel(val)
+            else:
+                self._v2_refresh_grid()
+                return
+            if not (name or trade or code):
+                self._v2_refresh_grid()
+                return
+            dao.upsert(
+                "local",
+                (wid or None),
+                worker_name=name,
+                labor_trade=trade,
+                scope_cost_code=code,
+            )
+        except Exception as e:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "工人名单", f"保存工人名单失败：\n{e}")
+        self._v2_refresh_grid()
 
     def _v2_save_attributed_contract(self, row_id, value) -> None:
         """人工指定某条流程的「归属合同」（动态成本大改造 M5）。
