@@ -614,6 +614,40 @@ ADMIN_EDITABLE_KEYS = {
 SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
 
 
+def apply_group_toggle(
+    group_id: str,
+    group_keys: Sequence[str],
+    hidden_keys: Set[str],
+    collapsed_groups: Set[str],
+    collapse_hidden_by_group: dict,
+) -> Tuple[Set[str], Set[str], dict]:
+    """Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5）。
+
+    - **折叠**: 隐藏该组「除首列外、且当前未被用户手动隐藏」的列, 并记录本次折叠隐藏了哪些键;
+      首列保留以便表头 +/- 仍可点。
+    - **展开**: 只恢复「本次折叠隐藏」的键, **不动用户手动隐藏的列**(修原 difference_update 会
+      把手动隐藏列一并展开的问题)。
+
+    返回 ``(new_hidden, new_collapsed, new_collapse_hidden_map)`` 全为新对象, 不改入参。"""
+    keys = [str(k) for k in (group_keys or [])]
+    hidden = set(hidden_keys or set())
+    collapsed = set(collapsed_groups or set())
+    cmap = {g: set(v) for g, v in (collapse_hidden_by_group or {}).items()}
+    if not keys:
+        return hidden, collapsed, cmap
+    if group_id in collapsed:
+        for k in cmap.get(group_id, set()):
+            hidden.discard(k)
+        collapsed.discard(group_id)
+        cmap.pop(group_id, None)
+    else:
+        newly = {k for k in keys[1:] if k not in hidden}
+        hidden |= newly
+        collapsed.add(group_id)
+        cmap[group_id] = newly
+    return hidden, collapsed, cmap
+
+
 def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:
     import dataclasses
 

@@ -759,6 +759,8 @@ class GridMixin:
         if not group_id or self._v2_dyn_grid is None or self._v2_view_mode is None:
             return
         try:
+            from costflow.views.grid_columns import apply_group_toggle
+
             keys = self._v2_column_keys_for_group(group_id)
             if not keys:
                 return
@@ -767,18 +769,21 @@ class GridMixin:
             if collapsed_map is None:
                 collapsed_map = {}
                 self._v2_collapsed_groups_by_mode = collapsed_map
-            collapsed_set = set(collapsed_map.get(mode_key, set()))
-            hidden = set(self._v2_hidden_keys or set())
-            if group_id in collapsed_set:
-                hidden.difference_update(keys)
-                collapsed_set.discard(group_id)
-            else:
-                # 至少保留首列以便表头 +/- 仍然可点击。
-                hidden.update(k for k in keys[1:])
-                collapsed_set.add(group_id)
-            self._v2_hidden_keys = hidden
-            collapsed_map[mode_key] = collapsed_set
-            self._v2_collapsed_groups_by_mode = collapsed_map
+            chid_map = getattr(self, "_v2_collapse_hidden_by_mode", None)
+            if chid_map is None:
+                chid_map = {}
+                self._v2_collapse_hidden_by_mode = chid_map
+            # 纯逻辑算新状态: 折叠隐除首列外未手动隐藏的列; 展开只恢复本次折叠隐藏的列(R5)。
+            new_hidden, new_collapsed, new_chid = apply_group_toggle(
+                group_id,
+                keys,
+                set(self._v2_hidden_keys or set()),
+                set(collapsed_map.get(mode_key, set())),
+                {g: set(v) for g, v in (chid_map.get(mode_key, {}) or {}).items()},
+            )
+            self._v2_hidden_keys = new_hidden
+            collapsed_map[mode_key] = new_collapsed
+            chid_map[mode_key] = new_chid
             if not self._v2_apply_grid_column_state_only():
                 self._v2_refresh_grid()
             self._v2_persist_hidden_keys()

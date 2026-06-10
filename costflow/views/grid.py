@@ -106,8 +106,8 @@ class GroupedHeader(QHeaderView):
     # 中切换该 group_id 的折叠/展开状态，再回写给所有 GroupedHeader。
     groupToggleRequested = pyqtSignal(str)
 
-    # +/- 图标边长（含内边距）。
-    GROUP_ICON_SIZE = 14
+    # +/- 图标边长（含内边距）。R5: 调大更易发现/点击(Excel 式列组折叠)。
+    GROUP_ICON_SIZE = 18
 
     def __init__(self, columns: Sequence[GridColumn], orientation=Qt.Orientation.Horizontal, parent=None):
         super().__init__(orientation, parent)
@@ -177,7 +177,8 @@ class GroupedHeader(QHeaderView):
             run_rect = self._merged_rect_for_group(logical_index, top.group_id, top_rect)
             painter.fillRect(run_rect, top_bg)
             painter.setPen(top_fg)
-            painter.setFont(_bold_font(painter.font(), 10))
+            # R5: 类别名加大加粗、整条合并格内显示, 让 owner 一眼看清第一行类别(Excel 式)。
+            painter.setFont(_bold_font(painter.font(), 11))
             icon_rect = self._group_icon_rect(run_rect)
             label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
             self._draw_label(painter, label_rect, top.label)
