@@ -143,6 +143,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
         w._costflow_db = self.db
         w._costflow_cost_codes = _index()
         w._v2_refresh_grid = lambda *a, **k: None
+        w._v2_recalc_and_refresh = lambda *a, **k: None  # R10: 单测 mock 刷新链
         return w
 
     def test_edit_projects_regenerates_lines_by_project_x_code(self):

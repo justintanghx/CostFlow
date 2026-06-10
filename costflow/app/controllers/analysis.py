@@ -1570,7 +1570,7 @@ class AnalysisMixin:
         ContractLedgerDAO(self._costflow_db).upsert_contract(
             "local", contract_name=str(scope or "").strip()
         )
-        self._v2_refresh_grid()
+        self._v2_recalc_and_refresh()  # R10
 
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
@@ -1605,7 +1605,7 @@ class AnalysisMixin:
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
-        self._v2_refresh_grid()
+        self._v2_recalc_and_refresh()  # R10
 
     def _v2_worker_add_row(self) -> None:
         """工人名单新增一名工人(姓名 + 工种; Cost Code 据工种自动识别, 可在台账里改)。
@@ -1637,7 +1637,7 @@ class AnalysisMixin:
             labor_trade=trade,
             scope_cost_code=code,
         )
-        self._v2_refresh_grid()
+        self._v2_recalc_and_refresh()  # R10
 
     def _v2_worker_delete_selected(self) -> None:
         """删除当前选中的工人行(软删)。"""
@@ -1672,7 +1672,7 @@ class AnalysisMixin:
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
-        self._v2_refresh_grid()
+        self._v2_recalc_and_refresh()  # R10
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""

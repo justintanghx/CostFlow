@@ -784,7 +784,8 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
-        self._v2_refresh_grid()
+        # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
+        self._v2_recalc_and_refresh()
 
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
@@ -894,7 +895,8 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "工人名单", f"保存工人名单失败：\n{e}")
-        self._v2_refresh_grid()
+        # R10: 工人 Cost Code 改动影响科目视角 R4 归位 → 重算刷新所有视角。
+        self._v2_recalc_and_refresh()
 
     def _v2_save_attributed_contract(self, row_id, value) -> None:
         """人工指定某条流程的「归属合同」（动态成本大改造 M5）。

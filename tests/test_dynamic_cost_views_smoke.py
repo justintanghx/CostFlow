@@ -77,6 +77,17 @@ def test_contract_ledger_view_renders(loaded_window, sample_projects):
     assert model.rows() == [] or model.rows()
 
 
+def test_recalc_and_refresh_rebuilds_all_views(loaded_window, sample_projects):
+    window = loaded_window
+    _select_projects(window, sample_projects)
+    window._v2_on_view_mode_changed(ViewMode.COST_CODE)
+    # R10: 统一重算钩子跑通完整刷新链不崩, 主网格列/行仍在(派生上下文重算)。
+    window._v2_recalc_and_refresh()
+    assert window._v2_view_mode == ViewMode.COST_CODE
+    assert window._v2_dyn_grid.grid_model().columns()
+    assert window._v2_dyn_grid.grid_model().rows()
+
+
 def test_worker_roster_view_renders(loaded_window, sample_projects):
     window = loaded_window
     _select_projects(window, sample_projects)

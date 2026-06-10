@@ -196,6 +196,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
             if not dao.set_current(LOCAL_ORG, str(project_id), str(version_id)):
                 return None
             self.reload()
+            # R10: 预算调整(切换当前版)→ 通知主窗口重算所有视角(科目/费用类别等动态成本视图)。
+            win = self._window
+            if win is not None and hasattr(win, "_v2_recalc_and_refresh"):
+                try:
+                    win._v2_recalc_and_refresh()
+                except Exception as e:  # noqa: BLE001 — 联动刷新失败不应中断设当前版
+                    print(f"budget set_current recalc warning: {e}")
             return [parse_version_row(r) for r in dao.history_for_project(LOCAL_ORG, project_id)]
 
         BudgetVersionHistoryDialog(

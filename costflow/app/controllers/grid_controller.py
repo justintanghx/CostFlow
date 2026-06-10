@@ -32,6 +32,17 @@ from PyQt6.QtWidgets import (
 class GridMixin:
     """v2 grid refresh, view modes, matrix expansion, freeze and column state."""
 
+    def _v2_recalc_and_refresh(self, records=None):
+        """统一重算 + 刷新钩子（动态成本大改造 II, R10）。
+
+        任一视角/项目「增/删/改」或「预算调整」后调用: 失效跨视角聚合缓存, 再刷新主网格 +
+        所有已打开子窗口。各视角的派生上下文(合同匹配 / 工人归位 / 按码预算 / 聚合)都在各自
+        ``build_rows`` 时**现算**, 故无需在此逐项重建——刷新即重算, 让全部界面同步、不失真。
+        纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
+        self._v2_cost_summary_cache = None
+        self._v2_contract_match_result = None  # 下次 build_rows 重新匹配合同
+        self._v2_refresh_all_views(records)
+
     def _v2_refresh_all_views(self, records=None):
         """刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。
 
