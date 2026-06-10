@@ -97,6 +97,15 @@ class TopToolbar(QWidget):
         ])
         layout.addWidget(self.btn_save)
 
+        # ---- 重算(owner): 怀疑数据不对时, 一键清缓存按当前数据重算所有视角 ----
+        self.btn_recalc = QToolButton(self)
+        self.btn_recalc.setText("↻ 重算")
+        self.btn_recalc.setToolTip(
+            "怀疑数据不对时点这里：清缓存并按当前数据重新计算所有视角（不重新拆分 Excel）"
+        )
+        self.btn_recalc.clicked.connect(lambda: self.triggered.emit("edit.recalc", {}))
+        layout.addWidget(self.btn_recalc)
+
         layout.addWidget(self._vline())
 
         # ---- View mode toggle (Phase 2.1 — adds 流程视角 as a third option) ----

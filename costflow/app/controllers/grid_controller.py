@@ -37,11 +37,36 @@ class GridMixin:
 
         任一视角/项目「增/删/改」或「预算调整」后调用: 失效跨视角聚合缓存, 再刷新主网格 +
         所有已打开子窗口。各视角的派生上下文(合同匹配 / 工人归位 / 按码预算 / 聚合)都在各自
-        ``build_rows`` 时**现算**, 故无需在此逐项重建——刷新即重算, 让全部界面同步、不失真。
-        纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
-        self._v2_cost_summary_cache = None
-        self._v2_contract_match_result = None  # 下次 build_rows 重新匹配合同
+        ``build_rows`` 时**现算**(合同匹配已不缓存), 故无需在此逐项重建——刷新即重算, 让全部界面
+        同步、不失真。纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
+        # 清掉所有派生缓存(刷新输入 budgets/external_costs、按码合同、成本汇总)+ 提升代次, 确保
+        # 「改了识别/台账/主数据/预算…」后下次刷新全部现算、不出旧数据(owner 关切)。
+        if hasattr(self, "_v2_mark_db_dirty"):
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
+        else:
+            self._v2_cost_summary_cache = None
         self._v2_refresh_all_views(records)
+
+    def _v2_force_recalc(self) -> None:
+        """owner: 工具栏「↻ 重算」按钮——怀疑数据不对时一键强制全部现算。
+
+        清掉所有派生缓存(刷新输入 / 按码合同 / 成本汇总)并按当前数据重算刷新所有视角。**不**重新
+        拆分 Excel(识别结果是拆分时烘焙的, 要重新识别需重开 app 全量重拆)。"""
+        if hasattr(self, "_v2_mark_db_dirty"):
+            self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
+        else:
+            self._v2_cost_summary_cache = None
+        self._v2_refresh_all_views()
+        try:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.information(
+                self, "重算",
+                "已按当前数据重新计算并刷新所有视角。\n"
+                "（如需重新识别 Cost Code，请重开软件触发全量重拆。）",
+            )
+        except Exception:
+            pass
 
     def _v2_refresh_all_views(self, records=None):
         """刷新主网格 + 所有已打开的子窗口（owner ROUND4 ① 编辑联动地基）。

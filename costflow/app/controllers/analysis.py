@@ -1260,6 +1260,11 @@ class AnalysisMixin:
             self._v2_master_import_excel()
             return
 
+        # --- 重算(owner: 手动强制按当前数据重算所有视角) ---
+        if action_id == "edit.recalc":
+            self._v2_force_recalc()
+            return
+
         # --- 撤销 / 重做 ---
         if action_id == "edit.undo":
             if self._v2_undo_stack is not None:

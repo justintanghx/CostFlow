@@ -1410,15 +1410,12 @@ class MainWindow(
 
         if self._costflow_db is None or split_engine is None:
             _presenter.set_contract_match_context()
-            self._v2_contract_match_result = None
             return out
-        # ★性能(owner 报障切换视角卡 73 秒): 合同匹配是重活(数万叶子×数千合同), 结果缓存在
-        # _v2_contract_match_result, **仅在 _v2_recalc_and_refresh(增删改/导入/预算)时置空重算**;
-        # 单纯切换视角复用缓存, 不再重匹配。
-        result = getattr(self, "_v2_contract_match_result", None)
-        if result is None:
-            result = self._v2_compute_contract_match(split_engine)
-            self._v2_contract_match_result = result
+        # ★owner 关切「改了识别/台账/导入/预算… 是否都会重算」: 这里**不缓存**, 每次刷新都按当前
+        # 台账 + 当前识别结果**现算**合同匹配 —— 任何改动(识别下拉换码/换项目/换收款单位、合同台账
+        # 增删改导、主数据变化…)下次刷新立刻反映, 绝不出现旧数据。match_contracts 已索引化, 整段
+        # ~265ms 可接受(此前卡 73 秒是 O(叶子×合同) 的旧匹配, 已修)。如需更快再加按输入指纹的缓存。
+        result = self._v2_compute_contract_match(split_engine)
         if result is None:
             _presenter.set_contract_match_context()
             return out
