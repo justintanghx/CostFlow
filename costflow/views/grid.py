@@ -636,12 +636,15 @@ class FilterDropdownEditor(QFrame):
                 return
 
     def _filter(self, text: str) -> None:
-        low = (text or "").strip().casefold()
+        # R14: 中文输入同时按中文+英文同义词匹配; 英文按英文。
+        from costflow.services.filter_synonyms import matches as _syn_matches
+
+        raw = (text or "").strip()
         for i in range(self._list.count()):
             it = self._list.item(i)
-            it.setHidden(bool(low) and low not in it.text().casefold())
+            it.setHidden(bool(raw) and not _syn_matches(it.text(), raw))
         # 滚到第一个可见项
-        if low:
+        if raw:
             for i in range(self._list.count()):
                 it = self._list.item(i)
                 if not it.isHidden():
@@ -731,10 +734,13 @@ class MultiFilterDropdownEditor(QFrame):
 
     # ---- internal ----------------------------------------------------------
     def _filter(self, text: str) -> None:
-        low = (text or "").strip().casefold()
+        # R14: 中文输入同时按中文+英文同义词匹配; 英文按英文。
+        from costflow.services.filter_synonyms import matches as _syn_matches
+
+        raw = (text or "").strip()
         for i in range(self._list.count()):
             it = self._list.item(i)
-            it.setHidden(bool(low) and low not in it.text().casefold())
+            it.setHidden(bool(raw) and not _syn_matches(it.text(), raw))
 
     def _on_item_pressed(self, index) -> None:
         it = self._list.itemFromIndex(index)

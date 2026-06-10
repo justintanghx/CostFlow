@@ -718,8 +718,11 @@ class ColumnFilterDialog(QDialog):
     def item_matches_terms(self, item, terms):
         if not terms:
             return True
+        from costflow.services.filter_synonyms import expand_query
+
         value = item.text().casefold()
-        return any(term in value for term in terms)
+        # R14: 中文输入按中文+英文同义词一起匹配。
+        return any(t in value for term in terms for t in expand_query(term))
 
     def filter_values(self, text):
         terms = self.search_terms()

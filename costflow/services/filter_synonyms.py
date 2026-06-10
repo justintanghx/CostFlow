@@ -73,6 +73,43 @@ SEED_SYNONYMS: Dict[str, List[str]] = {
 }
 
 
+# 用户增量同义词(来自 FilterSynonymDAO), 由 app 在加载/字典变更时经 set_user_synonyms 注入;
+# 与 SEED 合并后缓存, 供单元格下拉/组合筛选直接调用(无 DB 依赖)。
+_USER_SYNONYMS: Dict[str, List[str]] = {}
+_ACTIVE_CACHE: Optional[Dict[str, List[str]]] = None
+
+
+def set_user_synonyms(extra: Optional[Dict[str, Sequence[str]]] = None) -> None:
+    """注入用户增量同义词(通常 ``FilterSynonymDAO.all_synonyms(org)``)并清缓存。"""
+    global _USER_SYNONYMS, _ACTIVE_CACHE
+    _USER_SYNONYMS = {
+        str(k).strip(): [str(x).strip() for x in (v or []) if str(x).strip()]
+        for k, v in (extra or {}).items()
+        if str(k or "").strip()
+    }
+    _ACTIVE_CACHE = None
+
+
+def _active_synonyms() -> Dict[str, List[str]]:
+    """当前生效的合并同义词(SEED + 用户增量), 缓存。"""
+    global _ACTIVE_CACHE
+    if _ACTIVE_CACHE is None:
+        _ACTIVE_CACHE = merged_synonyms(_USER_SYNONYMS)
+    return _ACTIVE_CACHE
+
+
+def matches(haystack, query) -> bool:
+    """选项/单元格文本 ``haystack`` 是否命中用户输入 ``query``。
+
+    输中文 → 同时按中文原词 + 其英文同义词匹配; 输英文 → 按英文匹配; 空输入 → 全部命中。
+    供 ``FilterDropdownEditor`` / ``MultiFilterDropdownEditor`` / 组合筛选统一调用(R14)。"""
+    terms = expand_query(query)
+    if not terms:
+        return True
+    low = str(haystack or "").casefold()
+    return any(t in low for t in terms)
+
+
 def _has_cjk(text: str) -> bool:
     return any("一" <= ch <= "鿿" for ch in (text or ""))
 
@@ -113,7 +150,7 @@ def expand_query(
     low = raw.casefold()
     if not _has_cjk(raw):
         return [low]
-    table = synonyms if synonyms is not None else SEED_SYNONYMS
+    table = synonyms if synonyms is not None else _active_synonyms()
     terms: List[str] = [low]
     for zh in sorted(table.keys(), key=len, reverse=True):
         if zh and zh in raw:

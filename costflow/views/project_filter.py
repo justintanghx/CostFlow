@@ -953,6 +953,12 @@ def project_name_matches(name: str, term: str, match_mode: str = MATCH_EXACT) ->
     hay = str(name or "").strip().casefold()
     if not needle:
         return True
+    # R14: 中文输入扩展英文同义词一起匹配(命中任一即可, 含 contains 口径)。英文/无扩展 → 原逻辑。
+    from costflow.services.filter_synonyms import expand_query
+
+    expanded = expand_query(term)
+    if len(expanded) > 1:
+        return any(t in hay for t in expanded)
     if match_mode == MATCH_FUZZY:
         return needle in hay
     if hay == needle:

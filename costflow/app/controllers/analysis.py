@@ -2214,6 +2214,14 @@ class AnalysisMixin:
             CacheCoordinator(self._costflow_db).invalidate("cost_summary")
         except Exception as e:
             print(f"_v2_reload_cost_code_index cache warning: {e}")
+        # R14: 顺带刷新用户中→英筛选同义词(SEED 内置始终生效, 这里叠加用户增量)。
+        try:
+            from costflow.db import FilterSynonymDAO
+            from costflow.services.filter_synonyms import set_user_synonyms
+
+            set_user_synonyms(FilterSynonymDAO(self._costflow_db).all_synonyms("local"))
+        except Exception as e:
+            print(f"_v2_reload_cost_code_index synonyms warning: {e}")
         self._v2_cost_summary_cache = None
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()

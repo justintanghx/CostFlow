@@ -290,14 +290,18 @@ class FilteringMixin:
             if not values:
                 # No column chosen -> treat as searching the whole record.
                 values = [str(v or "") for v in rec.effective.values()]
-            # Keyword matching.
+            # Keyword matching. R14: 中文输入按中文+英文同义词一起匹配(命中任一即可)。
             if cond.terms:
+                from costflow.services.filter_synonyms import expand_query
+
+                def _hit(term, _vals=values):
+                    exp = expand_query(term)
+                    return any(t in val.lower() for val in _vals for t in exp)
+
                 if cond.all_fields:
-                    ok = all(
-                        any(term.lower() in val.lower() for val in values) for term in cond.terms
-                    )
+                    ok = all(_hit(term) for term in cond.terms)
                 else:
-                    ok = any(term.lower() in val.lower() for term in cond.terms for val in values)
+                    ok = any(_hit(term) for term in cond.terms)
                 if cond.exclude:
                     ok = not ok
                 if not ok:
