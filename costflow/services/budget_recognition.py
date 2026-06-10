@@ -15,6 +15,7 @@ The summary (汇总) row is excluded from recognition by the caller.
 
 from __future__ import annotations
 
+import math
 import re
 from difflib import SequenceMatcher
 from typing import List, Tuple
@@ -126,6 +127,12 @@ def recognize_split_cost_code(
                     best = entry
         if best is not None and best_key[0] >= FUZZY_THRESHOLD:
             return (best.code, best.desc_zh, "suggested")
+    # ③ 释义兜底(owner: 根据科目释义中英文释义理解流程描述再匹配)。仅在 ①②都识别不出时, 用关键词
+    #    /词组加权重叠保守补一个码 —— 短名权重高于释义、词组高于单词、必须明显甩开第二名, 避免错配
+    #    污染财务(准确优先, 宁缺毋滥; 漏的交 AI 兜底/用户手填)。状态仍是 suggested(黄底待复核)。
+    ent = _explanation_matcher(index).match(f"{cost_code_cell or ''} {detail_text or ''}")
+    if ent is not None:
+        return (ent.code, ent.desc_zh, "suggested")
     return ("", "", "unmatched")
 
 
@@ -157,3 +164,100 @@ def recognize_contract_scope(
         if code and state != "unmatched":
             out.append((code, desc))
     return out
+
+
+# ---------------------------------------------------------------------------
+# ③ 释义匹配器(owner: 用科目释义中英文释义理解流程描述 → Cost Code, 保守高精度)
+# ---------------------------------------------------------------------------
+# 停用词: 通用英文 + 高频建筑/记账词(work/material/total/payment…)+ 地址/月份/公司后缀, 避免它们
+# 主导匹配。短名(description/desc_zh)权重 > 释义(scope_en/scope_zh); 词组(bigram)权重 > 单词。
+_EXPLAIN_STOP = frozenset(
+    "the for and of to a an in on at with within into onto including include includes "
+    "associated related cost costs labor labour material materials work works working fee "
+    "fees other misc miscellaneous installation install installed installing removal remove "
+    "removing etc per by from as or is are was were be been this that these those any all "
+    "such use used using provide provides will only payment invoice total project construction "
+    "service services new various general site offsite onsite ave avenue road street drive lane "
+    "court way blvd inc llc company builders group purchase add adding get getting".split()
+)
+_EXPLAIN_MIN_SCORE = 4.0      # 最低加权重叠分(低于→不匹配)
+_EXPLAIN_MARGIN = 1.4         # 最高分须 ≥ 次高分 × 此值(甩开第二名, 避免歧义错配)
+_EXPLAIN_MIN_SHARED = 2       # 最少共享特征(单词/词组)数
+_EXPLAIN_DESC_W = 1.6         # 短名特征权重
+_EXPLAIN_SCOPE_W = 0.5        # 释义特征权重
+_EXPLAIN_BIGRAM_W = 2.5       # 词组(bigram)特征权重倍数
+
+
+def _explain_feats(text) -> set:
+    """文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。"""
+    ws = [
+        w
+        for w in re.findall(r"[a-z]+", str(text or "").casefold())
+        if len(w) >= 3 and w not in _EXPLAIN_STOP
+    ]
+    feats = set(ws)
+    for a, b in zip(ws, ws[1:]):
+        feats.add(f"{a} {b}")
+    return feats
+
+
+class _ExplanationMatcher:
+    """从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。"""
+
+    def __init__(self, index: CostCodeIndex):
+        ents = [e for e in (index.ordered if index is not None else []) if e.code]
+        self.entries = ents
+        self.dfeat = [_explain_feats(f"{e.description} {e.desc_zh}") for e in ents]
+        sfeat = [_explain_feats(f"{e.scope_en} {e.scope_zh}") for e in ents]
+        self.allf = [self.dfeat[i] | sfeat[i] for i in range(len(ents))]
+        df: dict = {}
+        for fs in self.allf:
+            for f in fs:
+                df[f] = df.get(f, 0) + 1
+        n = max(1, len(ents))
+        self.idf = {f: math.log(1 + n / c) for f, c in df.items()}
+        self.inv: dict = {}
+        for i, fs in enumerate(self.allf):
+            for f in fs:
+                self.inv.setdefault(f, []).append(i)
+
+    def match(self, text):
+        """返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。"""
+        feats = _explain_feats(text)
+        if not feats:
+            return None
+        scores: dict = {}
+        for f in feats:
+            w = self.idf.get(f)
+            if w is None:
+                continue
+            bg = _EXPLAIN_BIGRAM_W if " " in f else 1.0
+            for i in self.inv.get(f, ()):
+                src = _EXPLAIN_DESC_W if f in self.dfeat[i] else _EXPLAIN_SCOPE_W
+                scores[i] = scores.get(i, 0.0) + w * bg * src
+        if not scores:
+            return None
+        ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+        bi, bs = ranked[0]
+        ss = ranked[1][1] if len(ranked) > 1 else 0.0
+        if (
+            bs >= _EXPLAIN_MIN_SCORE
+            and bs >= _EXPLAIN_MARGIN * ss
+            and len(feats & self.allf[bi]) >= _EXPLAIN_MIN_SHARED
+        ):
+            return self.entries[bi]
+        return None
+
+
+def _explanation_matcher(index: CostCodeIndex) -> "_ExplanationMatcher":
+    """惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。"""
+    if index is None:
+        return _ExplanationMatcher(None)  # type: ignore[arg-type]
+    m = getattr(index, "_explain_matcher", None)
+    if m is None:
+        m = _ExplanationMatcher(index)
+        try:
+            index._explain_matcher = m  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    return m

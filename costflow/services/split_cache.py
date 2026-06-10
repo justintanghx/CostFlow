@@ -86,7 +86,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # →不重拆→识别恒为旧的 unmatched(实测真实库 278 个项目流程识别全为空)→预算按码挂不上→科目
 # 视角预算列空。本版 +1 强制一次重拆, 并把字典指纹并入 compute_source_revision(见下), 之后字典
 # 任何导入/增删改都会自动失效重拆。owner 须重开 app 全量重拆(~1-3min)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v16"
+# v17(owner 2026-06-10): 识别Cost Code 增加「释义兜底」第③步——前两步(码优先/短描述模糊)识别
+# 不出时, 用科目释义中英文释义(scope_en/scope_zh)+短名的关键词/词组加权重叠保守补一个码(高精度,
+# 宁缺毋滥)。**必须 +1** 否则旧库 hydrate 旧 unmatched, 看不到新增识别(owner 须重开 app 全量重拆)。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v17"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
