@@ -31,11 +31,17 @@ BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "一层建筑面积", "外�
 
 
 class _AreaTypeDelegate(QStyledItemDelegate):
-    """基准指标/指标名称列编辑为面积类型下拉(避免自由文本拼错→单方算不出)。复核修。"""
+    """基准指标/指标名称列编辑为面积类型下拉(避免自由文本拼错→单方算不出)。复核修。
+
+    选项可由控制器按当前项目信息表面积列动态更新(``set_options``, req#13)。
+    """
 
     def __init__(self, options, parent=None):
         super().__init__(parent)
         self._options = list(options)
+
+    def set_options(self, options) -> None:
+        self._options = list(options) or list(BENCHMARK_OPTIONS)
 
     def createEditor(self, parent, option, index):
         cb = QComboBox(parent)
@@ -77,6 +83,10 @@ class MetricsViewWidget(QWidget):
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
+
+    def set_benchmark_options(self, options) -> None:
+        """更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。"""
+        self._area_delegate.set_options(options)
 
     def load(
         self,

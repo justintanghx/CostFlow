@@ -2,7 +2,12 @@
 
 import unittest
 
-from costflow.cost_logic import area_value, compute_area_metric
+from costflow.cost_logic import (
+    BENCHMARK_AREA_TYPES,
+    area_value,
+    available_area_types,
+    compute_area_metric,
+)
 
 
 class AreaValueTest(unittest.TestCase):
@@ -36,6 +41,30 @@ class AreaValueTest(unittest.TestCase):
         self.assertEqual(compute_area_metric(400000, area_value(v, "建筑面积")).value, 200.0)
         # 面积为 0 → 不可算
         self.assertIsNone(compute_area_metric(400000, area_value({}, "建筑面积")).value)
+
+
+class AvailableAreaTypesTest(unittest.TestCase):
+    """req#13: 基准指标下拉随项目信息表面积列动态裁剪。"""
+
+    def test_only_present_fields_in_canonical_order(self):
+        # 仅 building_area / plot_area 有值 → 下拉只列「建筑面积/地块面积」(按候选顺序)。
+        opts = available_area_types([{"building_area": 2000, "plot_area": 5000}])
+        self.assertEqual(opts, ["建筑面积", "地块面积"])
+
+    def test_zero_or_blank_fields_excluded(self):
+        # 0/空/"-" 不算「有值」→ 不进下拉(避免列出项目没填的面积类型)。
+        opts = available_area_types([{"building_area": 2000, "living_area": "0", "plot_area": ""}])
+        self.assertEqual(opts, ["建筑面积"])
+
+    def test_union_across_projects(self):
+        # 多项目取并集: A 有建筑面积, B 有外墙面积 → 两者都列。
+        opts = available_area_types([{"building_area": 1000}, {"exterior_wall_area": 800}])
+        self.assertEqual(opts, ["建筑面积", "外墙面积"])
+
+    def test_empty_falls_back_to_all(self):
+        # 完全无可用 → 退回全部候选(下拉不至于空)。
+        self.assertEqual(available_area_types([]), list(BENCHMARK_AREA_TYPES))
+        self.assertEqual(available_area_types([{}]), list(BENCHMARK_AREA_TYPES))
 
 
 if __name__ == "__main__":

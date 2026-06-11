@@ -427,6 +427,13 @@ class GridMixin:
             else:
                 recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
         areas_by_project, names_by_project = self._v2_metrics_areas_and_names()
+        # req#13: 基准指标下拉随项目信息表面积列动态裁剪(只列真有值的面积类型)。
+        try:
+            from costflow.cost_logic import available_area_types
+
+            mw.set_benchmark_options(available_area_types(areas_by_project.values()))
+        except Exception as e:  # noqa: BLE001 — 下拉裁剪失败退回默认全集, 不阻断渲染
+            print(f"_v2_load_metrics_view benchmark options warning: {e}")
         desc_by_code = {}
         for e in getattr(cost_codes, "ordered", []) or []:
             if getattr(e, "code", ""):

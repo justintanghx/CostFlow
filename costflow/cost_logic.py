@@ -8,7 +8,7 @@ into one opaque calculation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 
 FEE_LABOR = "人工费"
@@ -126,3 +126,42 @@ def area_value(info_values, area_type) -> Optional[float]:
         return float(str(info_values.get(field) or "0").replace(",", "").strip() or 0.0)
     except (TypeError, ValueError):
         return None
+
+
+# 基准单方「基准指标」下拉的候选展示顺序(owner 截图常用法在前)。实际可选项由
+# ``available_area_types`` 按当前项目信息真有该面积字段动态裁剪 —— 见 req#13。
+BENCHMARK_AREA_TYPES: Tuple[str, ...] = (
+    "建筑面积",
+    "生活面积",
+    "一层建筑面积",
+    "外墙面积",
+    "地块面积",
+    "车库面积",
+    "屋面面积",
+    "内墙面积",
+)
+
+
+def available_area_types(info_values_iter: Iterable) -> List[str]:
+    """据当前各项目的 ``project_info_values`` 算「基准指标」下拉可选面积类型(req#13)。
+
+    owner 要基准指标下拉**来源于项目信息表的面积/技术指标列, 且随其增减动态变化**(非写死
+    五项)。``AREA_TYPE_FIELD`` 把中文面积类型映到 project_info_values 字段; 这里只保留**至少
+    一个项目真有该字段值**(非空/非缺)的面积类型, 按 ``BENCHMARK_AREA_TYPES`` 顺序输出。项目
+    信息表加/减面积列 → 输出字段集随之变 → 下拉项随之增减。无任何可用时退回全部候选(不至于空)。
+    """
+    present_fields = set()
+    for info_values in info_values_iter or ():
+        if not info_values:
+            continue
+        for field in AREA_TYPE_FIELD.values():
+            if field in present_fields:
+                continue
+            raw = info_values.get(field)
+            if raw is None:
+                continue
+            text = str(raw).strip()
+            if text and text not in {"0", "0.0", "-"}:
+                present_fields.add(field)
+    options = [t for t in BENCHMARK_AREA_TYPES if AREA_TYPE_FIELD.get(t) in present_fields]
+    return options or list(BENCHMARK_AREA_TYPES)
