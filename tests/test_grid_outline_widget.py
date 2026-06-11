@@ -56,6 +56,31 @@ class GridOutlineWidgetTest(unittest.TestCase):
         self.assertFalse(g.isRowHidden(1))
         self.assertTrue(g.isRowHidden(2))  # L2 仍折叠 → 行2 仍隐藏
 
+    def test_collapse_to_level(self):
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        g.set_rows([_row("a", 1), _row("b", 2), _row("c", 3), _row("d", 1)])
+        g.collapse_to_level(2)  # 显示 L1/L2, 隐藏 L3
+        self.assertFalse(g.isRowHidden(0))
+        self.assertFalse(g.isRowHidden(1))
+        self.assertTrue(g.isRowHidden(2))
+        self.assertFalse(g.isRowHidden(3))
+        g.collapse_to_level(1)  # 仅 L1
+        self.assertTrue(g.isRowHidden(1))
+        self.assertTrue(g.isRowHidden(2))
+        self.assertFalse(g.isRowHidden(0))
+        g.collapse_to_level(3)  # 全展开
+        for r in range(4):
+            self.assertFalse(g.isRowHidden(r))
+
+    def test_collapse_to_level_noop_without_levels(self):
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        g.set_rows([_row("a", 0), _row("b", 0)])
+        g.collapse_to_level(1)  # 无层级 → 安全空操作
+        self.assertFalse(g.isRowHidden(0))
+        self.assertFalse(g.isRowHidden(1))
+
     def test_no_levels_no_folding_no_crash(self):
         g = Grid()
         self.addCleanup(g.deleteLater)

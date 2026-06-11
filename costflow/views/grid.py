@@ -1194,6 +1194,36 @@ class Grid(QTableView):
         self._update_footer_geometry()
         self._update_frozen_geometry()
 
+    def collapse_to_level(self, n: int) -> None:
+        """折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。
+
+        这是"科目层级"折叠级别按钮的底层逻辑(按钮 UI 随首个层级化视图落地)。无任何层级行时
+        为安全空操作。大改造III B1b。"""
+        model = self._model
+        levels = getattr(model, "_levels", []) or []
+        if not any(levels):
+            return
+        groups = model.outline_groups()
+        total = model.rowCount()
+        n = int(n)
+        # 折叠态(供 +/- 盒渲染): 层级 ≥ n 的开关行视为已折叠(其更深子行被隐藏)。
+        model._collapsed = {
+            t for t in groups if n >= 1 and (levels[t] if t < len(levels) else 0) >= n
+        }
+        for r in range(total):
+            lvl = levels[r] if r < len(levels) else 0
+            h = n >= 1 and lvl > n
+            self.setRowHidden(r, h)
+            self._frozen_view.setRowHidden(r, h)
+        model.headerDataChanged.emit(Qt.Orientation.Vertical, 0, max(0, total - 1))
+        vh = self.verticalHeader()
+        strip = vh.strip_width() if hasattr(vh, "strip_width") else 0
+        num_w = self.fontMetrics().horizontalAdvance(str(max(total, 1)))
+        vh.setFixedWidth(strip + num_w + 16)
+        self._outline_was_active = bool(groups)
+        self._update_footer_geometry()
+        self._update_frozen_geometry()
+
     def set_footer_row(self, row: Optional[GridRow]) -> None:
         if row is None:
             self._footer_active = False
