@@ -138,6 +138,35 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(rows[0].cells.get("led_split_project"), "S0014")
         self.assertEqual(rows[0].cells.get("led_scope_split_amount"), "100,000.00")
 
+    def test_build_rows_scope_code_shows_combined_and_project_recognized(self):
+        # 第二验收批 本批2: 合同拆分 Cost Code 显示 "码␠描述"; 本批3: 项目名按主数据识别,
+        # 不再"有的带 S0042 编码前缀有的不带"。
+        from costflow.project_map import ProjectIndex, ProjectResolver, make_project
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="基础合同",
+            contract_amount=100000,
+            project_id="S0042  560 Madrone Ave",
+        )
+        self.dao.upsert_line(
+            "local",
+            cid,
+            scope_cost_code="03-31-0010",
+            split_amount=100000,
+            project_id="S0042  560 Madrone Ave",
+        )
+        projects = ProjectIndex([make_project("S0042", "560 Madrone Ave")])
+        rows = build_contract_ledger_rows(
+            self.db, cost_codes=_index(), project_resolver=ProjectResolver(projects)
+        )
+        self.assertEqual(rows[0].cells.get("led_scope_code"), "03-31-0010 Slab on grade Labor")
+        self.assertEqual(rows[0].raw_cells.get("scope_cost_code"), "03-31-0010")
+        # 项目识别成主数据规范名(去掉 S0042 编码前缀)。
+        self.assertEqual(rows[0].cells.get("led_split_project"), "560 Madrone Ave")
+        self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042  560 Madrone Ave")
+
     def test_build_rows_brand_new_contract_renders_single_editable_row(self):
         from costflow.views.presenter import build_contract_ledger_rows
 
@@ -179,12 +208,12 @@ class ContractLedgerDAOTest(unittest.TestCase):
         cid = self.dao.upsert_contract(
             "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
         )
-        self.dao.upsert_line("local", cid, scope_cost_code="", split_amount=None, project_id="S0001")
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="", split_amount=None, project_id="S0001"
+        )
         w = self._stub_window()
         # 重识别前: 拆分 Cost Code 空。
-        self.assertEqual(
-            [str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)], [""]
-        )
+        self.assertEqual([str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)], [""])
         n = w._v2_recognize_all_contract_scopes()
         self.assertGreaterEqual(n, 1)
         codes = [str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)]

@@ -1114,39 +1114,39 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_on_cost_report_export `(private)`` | 896 | 导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。 |
 | method | `GridMixin._v2_on_cost_report_history `(private)`` | 922 | 点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。 |
 | method | `GridMixin._v2_refresh_grid `(private)`` | 987 | Rebuild GridRow payloads via presenter and push to the new Grid. |
-| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1487 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
-| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1537 |  |
-| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1552 |  |
-| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1556 | 「一键隐藏非关键列」按钮只在 流程 / 科目视角显示(动态成本 M8/需求11)。 |
-| method | `GridMixin._v2_load_worker_roster `(private)`` | 1569 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
-| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1583 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
-| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1598 | {工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。 |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1623 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 1679 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 1696 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 1702 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 1706 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 1715 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 1729 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 1773 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 1808 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 1816 |  |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 1834 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 1842 |  |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 1850 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 1860 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 1868 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 1874 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 1885 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 1894 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 1903 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 1925 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 1964 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2018 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2059 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2111 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2117 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2152 |  |
+| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1491 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
+| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1541 |  |
+| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1556 |  |
+| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1560 | 「一键隐藏非关键列」按钮只在 流程 / 科目视角显示(动态成本 M8/需求11)。 |
+| method | `GridMixin._v2_load_worker_roster `(private)`` | 1573 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
+| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1587 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
+| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1602 | {工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。 |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1627 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 1683 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 1700 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 1706 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 1710 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 1719 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 1733 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 1777 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 1812 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 1820 |  |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 1838 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 1846 |  |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 1854 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 1864 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 1872 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 1878 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 1889 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 1898 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 1907 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 1929 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 1968 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2022 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2063 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2115 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2121 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2156 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 
@@ -3091,58 +3091,58 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `build_cost_code_dict_rows` | 189 | Rows for the editable 科目释义 dictionary view (``cloud_cost_code_dict``). |
 | function | `contract_project_ids` | 225 | 合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。 |
 | function | `build_contract_ledger_rows` | 251 | 合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。 |
-| function | `build_cost_summary_rows` | 371 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
-| function | `_set_recognition_name_map `(private)`` | 488 |  |
-| function | `_set_cost_code_combined_map `(private)`` | 502 |  |
-| function | `set_contract_match_context` | 518 |  |
-| function | `_set_worker_codes_map `(private)`` | 532 |  |
-| function | `_recognized_leaf_display `(private)`` | 541 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
-| function | `_set_l1_recognized_map `(private)`` | 554 |  |
-| function | `build_rows` | 583 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 731 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 848 |  |
-| function | `_compose_detail `(private)`` | 1102 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 1121 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 1139 |  |
-| function | `_to_float `(private)`` | 1149 |  |
-| function | `_split_amount_tokens `(private)`` | 1165 |  |
-| function | `_display_split_amount `(private)`` | 1173 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 1187 | Return direct + descendant cost-code keys for a group header. |
-| function | `_sum_leaf_split_amount `(private)`` | 1206 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 1211 |  |
-| function | `_leaf_items `(private)`` | 1215 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 1220 |  |
-| function | `_subject_matches_codes `(private)`` | 1238 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 1247 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 1264 | 科目视角已发生成本. |
-| function | `_grouping_code `(private)`` | 1297 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
-| function | `_grouping_code_with_worker `(private)`` | 1305 | 分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code |
-| function | `_group_flat_by_cost_code `(private)`` | 1322 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 1345 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 1368 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 1415 |  |
-| function | `_build_contract_view `(private)`` | 1621 |  |
-| function | `_budget_total_for_project `(private)`` | 1763 |  |
-| function | `_project_area_from_overrides `(private)`` | 1771 |  |
-| function | `_build_cost_summary_view `(private)`` | 1788 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 1991 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_recognized_payee_name `(private)`` | 2114 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
-| function | `_norm_name `(private)`` | 2123 |  |
-| function | `_build_worker_roster_view `(private)`` | 2127 | 工人名单视角（动态成本大改造 II, R2）。 |
-| function | `_supplier_project_name `(private)`` | 2189 |  |
-| function | `_supplier_project_summary `(private)`` | 2196 |  |
-| function | `_supplier_profile `(private)`` | 2237 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 2258 |  |
-| function | `_supplier_display_name `(private)`` | 2292 |  |
-| function | `_normalise_scope_code `(private)`` | 2312 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 2317 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 2337 |  |
-| function | `_parent_codes `(private)`` | 2353 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_amount_for_code `(private)`` | 2369 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 2392 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 2419 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2466 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 2577 |  |
+| function | `build_cost_summary_rows` | 403 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
+| function | `_set_recognition_name_map `(private)`` | 520 |  |
+| function | `_set_cost_code_combined_map `(private)`` | 534 |  |
+| function | `set_contract_match_context` | 550 |  |
+| function | `_set_worker_codes_map `(private)`` | 564 |  |
+| function | `_recognized_leaf_display `(private)`` | 573 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
+| function | `_set_l1_recognized_map `(private)`` | 586 |  |
+| function | `build_rows` | 615 | Produce a flat ordered list of ``GridRow`` for the grid. |
+| function | `build_footer_row` | 763 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 880 |  |
+| function | `_compose_detail `(private)`` | 1134 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 1153 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 1171 |  |
+| function | `_to_float `(private)`` | 1181 |  |
+| function | `_split_amount_tokens `(private)`` | 1197 |  |
+| function | `_display_split_amount `(private)`` | 1205 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 1219 | Return direct + descendant cost-code keys for a group header. |
+| function | `_sum_leaf_split_amount `(private)`` | 1238 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 1243 |  |
+| function | `_leaf_items `(private)`` | 1247 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 1252 |  |
+| function | `_subject_matches_codes `(private)`` | 1270 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 1279 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 1296 | 科目视角已发生成本. |
+| function | `_grouping_code `(private)`` | 1329 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
+| function | `_grouping_code_with_worker `(private)`` | 1337 | 分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code |
+| function | `_group_flat_by_cost_code `(private)`` | 1354 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 1377 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 1400 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 1447 |  |
+| function | `_build_contract_view `(private)`` | 1653 |  |
+| function | `_budget_total_for_project `(private)`` | 1795 |  |
+| function | `_project_area_from_overrides `(private)`` | 1803 |  |
+| function | `_build_cost_summary_view `(private)`` | 1820 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 2023 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_recognized_payee_name `(private)`` | 2146 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
+| function | `_norm_name `(private)`` | 2155 |  |
+| function | `_build_worker_roster_view `(private)`` | 2159 | 工人名单视角（动态成本大改造 II, R2）。 |
+| function | `_supplier_project_name `(private)`` | 2221 |  |
+| function | `_supplier_project_summary `(private)`` | 2228 |  |
+| function | `_supplier_profile `(private)`` | 2269 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 2290 |  |
+| function | `_supplier_display_name `(private)`` | 2324 |  |
+| function | `_normalise_scope_code `(private)`` | 2344 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 2349 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2369 |  |
+| function | `_parent_codes `(private)`` | 2385 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_amount_for_code `(private)`` | 2401 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 2424 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_by_code` | 2451 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 2498 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 2609 |  |
 
 ### `costflow/views/project_filter.py`
 

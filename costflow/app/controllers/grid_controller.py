@@ -1201,7 +1201,11 @@ class GridMixin:
                 return
             if getattr(self._v2_view_mode, "value", "") == "contract_ledger":
                 rows = (
-                    build_contract_ledger_rows(self._costflow_db)
+                    build_contract_ledger_rows(
+                        self._costflow_db,
+                        cost_codes=self._costflow_cost_codes,
+                        project_resolver=self._v2_project_resolver(),
+                    )
                     if self._costflow_db is not None
                     else []
                 )

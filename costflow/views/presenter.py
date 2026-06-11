@@ -248,7 +248,9 @@ def contract_project_ids(contract) -> List[str]:
     return out
 
 
-def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
+def build_contract_ledger_rows(
+    db, org_id: str = "local", cost_codes=None, project_resolver=None
+) -> List[GridRow]:
     """合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。
 
     每份合同一块(merge_group)：头列(序号/项目名称/合同范围/供应商/承包方式/金额/日期/备注)
@@ -261,6 +263,33 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
     rows: List[GridRow] = []
     if db is None:
         return rows
+
+    def _scope_code_display(raw: str) -> str:
+        # 第二验收批·本批2: 合同拆分 Cost Code 显示 "码␠描述"(同流程/科目视角), 不只裸码。
+        code = str(raw or "").strip()
+        if not code:
+            return ""
+        if cost_codes is not None:
+            ent = cost_codes.get(code)
+            if ent is not None and getattr(ent, "combined", ""):
+                return str(ent.combined)
+        return _COST_CODE_COMBINED_BY_CODE.get(code, code)
+
+    def _project_display(token: str) -> str:
+        # 第二验收批·本批3: 合同项目像流程视角一样识别 → 统一显示主数据规范项目名,
+        # 不再"有的带 S0042 编码前缀有的不带"。识别不出则原样显示。
+        raw = str(token or "").strip()
+        if not raw:
+            return ""
+        if project_resolver is not None:
+            try:
+                res = project_resolver.resolve_token(raw)
+                if getattr(res, "project_name", ""):
+                    return str(res.project_name)
+            except Exception:
+                pass
+        return raw
+
     header_keys = {
         "led_seq",
         "led_projects",
@@ -306,12 +335,14 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
                 background="#FFFFFF",
                 merge_group=merge,
             )
-            row.cells["led_split_project"] = pid
+            row.cells["led_split_project"] = _project_display(pid)
+            row.raw_cells["split_project_raw"] = pid
             # 拆分项目 仅在同项目码行间合并。
             row.span_overrides["led_split_project"] = f"ledproj-{cid}-{pidx}"
             if line is not None:
                 split = line["split_amount"]
-                row.cells["led_scope_code"] = str(line["scope_cost_code"] or "")
+                row.cells["led_scope_code"] = _scope_code_display(line["scope_cost_code"])
+                row.raw_cells["scope_cost_code"] = str(line["scope_cost_code"] or "")
                 row.cells["led_scope_split_amount"] = (
                     _fmt_amount(split) if split is not None else ""
                 )
@@ -347,7 +378,8 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
         # 头列只填首行(其余靠合并显示)。
         first = block_rows[0]
         first.cells["led_seq"] = str(seq)
-        first.cells["led_projects"] = " | ".join(projects)
+        first.cells["led_projects"] = " | ".join(_project_display(p) for p in projects)
+        first.raw_cells["projects_raw"] = " | ".join(projects)
         first.cells["led_scope"] = str(contract["contract_name"] or "")
         first.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
         try:
