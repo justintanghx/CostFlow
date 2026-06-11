@@ -48,6 +48,14 @@ class CostReportWidgetTest(unittest.TestCase):
         w._btn_capture.click()
         self.assertEqual(fired, [True])
 
+    def test_report_button_emits(self):
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        fired = []
+        w.report_requested.connect(lambda: fired.append(True))
+        w._btn_report.click()
+        self.assertEqual(fired, [True])
+
     def test_select_snapshot_emits_id(self):
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)

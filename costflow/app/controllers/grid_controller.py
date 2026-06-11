@@ -702,6 +702,72 @@ class GridMixin:
         }
         rw.set_report_html(dynamic_html=render_dynamic_report_html(report))
 
+    def _v2_on_cost_report_generate(self):
+        """点「生成报告」: 弹多项目勾选窗(决策29) → 各取最新快照合并一份 → 渲染。大改造III D-M2e。"""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import (
+            QDialog,
+            QDialogButtonBox,
+            QLabel,
+            QListWidget,
+            QListWidgetItem,
+            QMessageBox,
+            QVBoxLayout,
+        )
+
+        from costflow.db import CostSnapshotDAO
+        from costflow.services.cost_report_html import render_dynamic_report_html
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None:
+            return
+        # 有快照的项目(去重, 保持最新在前)。
+        pids: list = []
+        seen: set = set()
+        for r in CostSnapshotDAO(db).list_snapshots("local"):
+            pid = str(r["project_id"] or "")
+            if pid and pid not in seen:
+                seen.add(pid)
+                pids.append(pid)
+        if not pids:
+            QMessageBox.information(self, "生成报告", "还没有任何拍照，请先「拍照」生成快照。")
+            return
+        _areas, names = self._v2_metrics_areas_and_names()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("生成报告 — 选择项目（可多选合并为一份）")
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel("勾选要并入这份报告的项目（每个项目取其最新拍照）："))
+        lst = QListWidget(dlg)
+        for pid in pids:
+            it = QListWidgetItem(names.get(pid, pid))
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked)  # 默认全选
+            it.setData(Qt.ItemDataRole.UserRole, pid)
+            lst.addItem(it)
+        v.addWidget(lst)
+        bb = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dlg
+        )
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = [
+            lst.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(lst.count())
+            if lst.item(i).checkState() == Qt.CheckState.Checked
+        ]
+        if not chosen:
+            return
+        try:
+            report = self._v2_build_cost_report(chosen)
+            rw.set_report_html(dynamic_html=render_dynamic_report_html(report))
+        except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
+            print(f"_v2_on_cost_report_generate warning: {e}")
+            QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:

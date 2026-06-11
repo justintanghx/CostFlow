@@ -62,3 +62,46 @@ def test_current_author_nonempty(loaded_window):
     """拍照人解析: 未登录云端 → 兜底系统用户名(非空)。"""
     win = loaded_window
     assert win._v2_current_author()  # 非空(getpass 兜底)
+
+
+def test_build_cost_report_multi_project_merge(loaded_window):
+    """D-M2e: _v2_build_cost_report 合并多项目, 每项目取最新快照=本次/次新=上次。"""
+    import json
+    import time
+
+    from costflow.db import CostSnapshotDAO
+    from costflow.services.cost_snapshot import build_cost_snapshot
+
+    win = loaded_window
+    dao = CostSnapshotDAO(win._costflow_db)
+
+    def _cap(pid, name, dyn, ts):
+        snap = build_cost_snapshot(
+            pid,
+            name,
+            {"01-11-0010": {"budget": 100.0, "dynamic": dyn, "has_budget": True, "desc": "x"}},
+        )
+        return dao.create_snapshot(
+            "local",
+            project_id=pid,
+            snapshot_json=json.dumps(snap, ensure_ascii=False),
+            total_budget=100.0,
+            total_dynamic=dyn,
+            created_at=str(ts),
+        )
+
+    base = time.time()
+    _cap("PA", "项目甲", 80.0, base)  # 甲 上次
+    _cap("PA", "项目甲", 120.0, base + 10)  # 甲 本次(更晚=最新)
+    _cap("PB", "项目乙", 90.0, base + 5)  # 乙 仅一次
+
+    report = win._v2_build_cost_report(["PA", "PB"])
+    assert len(report["projects"]) == 2
+    by_name = {p["snapshot"]["project_name"]: p for p in report["projects"]}
+    # 甲: 本次=120(最新), 上次=80
+    self_a = by_name["项目甲"]
+    assert self_a["snapshot"]["totals"]["dynamic"] == 120.0
+    assert self_a["previous"]["totals"]["dynamic"] == 80.0
+    # 乙: 仅一次 → 无上次
+    assert by_name["项目乙"]["previous"] is None
+    assert report["generated_by"]  # 编制人非空

@@ -49,6 +49,7 @@ class CostReportWidget(QWidget):
 
     snapshot_requested = pyqtSignal()  # 点「拍照」(控制器弹项目选窗 + 装料 + 存库)
     snapshot_selected = pyqtSignal(str)  # 选中某历史快照(id) → 控制器渲染其报告
+    report_requested = pyqtSignal()  # 点「生成报告」(控制器弹多项目选窗 + 合并渲染, 决策29)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -60,6 +61,9 @@ class CostReportWidget(QWidget):
         self._btn_capture = QPushButton("📷 拍照（生成成本快照）", self)
         self._btn_capture.clicked.connect(lambda: self.snapshot_requested.emit())
         bar.addWidget(self._btn_capture)
+        self._btn_report = QPushButton("📑 生成报告（可多项目合并）", self)
+        self._btn_report.clicked.connect(lambda: self.report_requested.emit())
+        bar.addWidget(self._btn_report)
         bar.addStretch(1)
         self._hint = QLabel("", self)
         self._hint.setStyleSheet("color:#5f6368;")

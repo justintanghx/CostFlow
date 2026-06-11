@@ -2916,11 +2916,13 @@ class CostSnapshotDAO:
         author: str = "",
         total_budget: Optional[float] = None,
         total_dynamic: Optional[float] = None,
+        created_at: Optional[str] = None,
     ) -> str:
-        """新建一条不可变成本拍照, 返回其 id。"""
+        """新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳,
+        供历次趋势排序/测试用)。"""
         import uuid
 
-        now = str(time.time())
+        now = str(created_at) if created_at else str(time.time())
         sid = uuid.uuid4().hex
         self.db.execute(
             """
