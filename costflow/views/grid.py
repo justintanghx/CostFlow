@@ -39,6 +39,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.outline import compute_outline_groups
+
 from .grid_columns import (
     ADMIN_EDITABLE_KEYS, COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn,
     GridGroup, ViewMode, visible_columns, visible_groups,
@@ -83,6 +85,8 @@ class GridRow:
     # 连续且同 id 的行, 在该列各自合并(用于科目嵌套块: Cost Code/动态列跨整块=shared_columns,
     # 合同名列按合同各自合并=span_overrides, 预算明细列逐行不合并=两者皆无)。
     span_overrides: Dict[str, str] = field(default_factory=dict)
+    # 大改造III B1b: 该行科目层级(1/2/3, 0=非科目层级行), 供主网格 Excel 式 +/− 行折叠。
+    cost_code_level: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +371,13 @@ class GridModel(QAbstractTableModel):
         # ② 管理员放开数据列编辑：为真时 ADMIN_EDITABLE_KEYS 里的数据列在真实数据行
         # （record_id>=0、非分组行）上也可编辑。计算/派生/合成列不在白名单内，保持只读。
         self._admin_edit_all: bool = False
+        # 大改造III B1b: Excel 式行折叠(按科目层级)。_levels/_groups 由 _recompute_outline 据
+        # 各行 cost_code_level 维护; OutlineHeader 经 getattr 读 _groups/_collapsed/_summary_row。
+        # 无任何层级行时 _groups 为空 → 不折叠, 纵向表头退化为纯行号(对旧视图零影响)。
+        self._levels: list = []
+        self._groups: dict = {}
+        self._collapsed: set = set()
+        self._summary_row: int = -1  # 主网格合计走 footer 浮层, 无单一汇总体行
 
     def set_admin_edit_all(self, enabled: bool) -> None:
         self._admin_edit_all = bool(enabled)
@@ -433,12 +444,39 @@ class GridModel(QAbstractTableModel):
             self._cols = visible_columns(mode, self._hidden_keys)
             self._matrix_mode = False
         self._rows = list(rows)
+        self._recompute_outline()
         self.endResetModel()
 
     def set_rows(self, rows: Sequence[GridRow]) -> None:
         self.beginResetModel()
         self._rows = list(rows)
+        self._recompute_outline()
         self.endResetModel()
+
+    def _recompute_outline(self) -> None:
+        """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
+        无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
+        行集变化时折叠态复位(持久化由 Grid 控件层按视角负责)。"""
+        self._levels = [int(getattr(r, "cost_code_level", 0) or 0) for r in self._rows]
+        self._groups = compute_outline_groups(self._levels) if any(self._levels) else {}
+        self._collapsed = set()
+
+    def toggle_group(self, row: int) -> bool:
+        """切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。"""
+        if row not in self._groups:
+            return False
+        if row in self._collapsed:
+            self._collapsed.discard(row)
+            collapsed = False
+        else:
+            self._collapsed.add(row)
+            collapsed = True
+        self.headerDataChanged.emit(Qt.Orientation.Vertical, row, row)
+        return collapsed
+
+    def outline_groups(self) -> dict:
+        """{开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。"""
+        return dict(self._groups)
 
     def rows(self) -> List[GridRow]:
         return list(self._rows)
