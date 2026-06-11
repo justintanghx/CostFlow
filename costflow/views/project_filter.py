@@ -25,7 +25,9 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional, Set
 
@@ -38,6 +40,14 @@ from PyQt6.QtWidgets import (
 
 from ..filter_terms import parse_filter_terms
 from .app_widgets import CheckListWidget
+
+log = logging.getLogger(__name__)
+
+# A3(大改造III): 候选列表为空时, 用一个不可勾选的占位行说明原因, 取代令人困惑的纯空白。
+_PLACEHOLDER_NOT_READY = "（项目名称尚未加载——请稍候，或先导入/刷新数据后再筛选）"
+_PLACEHOLDER_NO_MATCH = "（无匹配项目——请调整关键词或点「清空」）"
+# 刷新耗时超过该阈值(毫秒)则记一条诊断日志, 便于事后定位偶发卡顿。
+_SLOW_REFRESH_MS = 150
 
 
 # Two filter modes — keep the legacy aliases so other callers don't break.
@@ -610,6 +620,7 @@ class ProjectFilterWidget(QWidget):
         return matched
 
     def _refresh_list(self, *, mark_pending: bool = True) -> None:
+        t0 = time.perf_counter()
         self.list_widget.blockSignals(True)
         try:
             self.list_widget.clear()
@@ -629,21 +640,56 @@ class ProjectFilterWidget(QWidget):
                 )
                 it.setData(Qt.ItemDataRole.UserRole, name)
                 self.list_widget.addItem(it)
+            # A3: 没有候选时给一条说明占位行(不可勾选/不可选/灰色), 区分「数据未就绪」与「无匹配」,
+            # 取代纯空白带来的困惑。占位行无 UserRole, 故不进统计/不进勾选范围。
+            if not names:
+                self.list_widget.addItem(self._make_placeholder_item())
         finally:
             self.list_widget.blockSignals(False)
         self._update_stats()
         if mark_pending:
             self._mark_pending()
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if not self._all_names:
+            log.warning(
+                "项目筛选候选为空: _all_names 未填充(数据可能尚未加载完成)。"
+            )
+        elif elapsed_ms >= _SLOW_REFRESH_MS:
+            log.warning(
+                "项目筛选刷新较慢: %.0fms, 候选池=%d, 命中=%d。",
+                elapsed_ms, len(self._all_names), len(names),
+            )
+        else:
+            log.debug(
+                "项目筛选刷新 %.1fms, 候选池=%d, 命中=%d。",
+                elapsed_ms, len(self._all_names), len(names),
+            )
+
+    def _make_placeholder_item(self) -> QListWidgetItem:
+        text = _PLACEHOLDER_NOT_READY if not self._all_names else _PLACEHOLDER_NO_MATCH
+        it = QListWidgetItem(text)
+        # 不可勾选/不可选中/禁用样式; 不设 UserRole → 统计与勾选逻辑都会跳过它。
+        it.setFlags(Qt.ItemFlag.NoItemFlags)
+        it.setForeground(Qt.GlobalColor.gray)
+        return it
 
     def _update_stats(self) -> None:
-        total = self.list_widget.count()
-        checked = sum(
-            1 for i in range(total)
-            if self.list_widget.item(i).checkState() == Qt.CheckState.Checked
-        )
-        self.lbl_stats.setText(
-            f"候选 {total} / 已勾选 {checked} （总项目名称 {len(self._all_names)}）"
-        )
+        # 只统计真实候选项(带 UserRole 的), 跳过占位说明行。
+        real = 0
+        checked = 0
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) is None:
+                continue
+            real += 1
+            if item.checkState() == Qt.CheckState.Checked:
+                checked += 1
+        if not self._all_names:
+            self.lbl_stats.setText("项目名称尚未加载（请稍候或先导入/刷新数据）")
+        else:
+            self.lbl_stats.setText(
+                f"候选 {real} / 已勾选 {checked} （总项目名称 {len(self._all_names)}）"
+            )
 
     def _checked_visible_names(self) -> List[str]:
         names: List[str] = []

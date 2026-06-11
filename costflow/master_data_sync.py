@@ -65,10 +65,16 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
 
 @dataclass(frozen=True)
 class MasterImportResult:
-    projects_upserted: int = 0
+    projects_upserted: int = 0   # = projects_added + projects_updated (兼容旧字段)
     projects_deleted: int = 0
-    vendors_upserted: int = 0
+    vendors_upserted: int = 0    # = vendors_added + vendors_updated (兼容旧字段)
     vendors_deleted: int = 0
+    # ★大改造III A1(第11项): 区分"新增"(库里原本没有的 id)与"更新"(已存在的 id)。
+    # 重导同一文件 → added=0、updated=全部, 不再把全部行误报为"新增"。
+    projects_added: int = 0
+    projects_updated: int = 0
+    vendors_added: int = 0
+    vendors_updated: int = 0
 
 
 def import_master_indexes(
@@ -99,15 +105,22 @@ def import_master_indexes(
 
     existing_p = list(dao.list_projects(org_id))
     manual_p = {str(r["project_id"]).strip() for r in existing_p if _is_manual(r)}
-    p_up = 0
+    known_p = {str(r["project_id"]).strip() for r in existing_p}  # 库里已存在的 id → 判新增/更新
+    p_added = 0
+    p_updated = 0
     incoming_p = set()
     for p in getattr(project_index, "all", []):
         pid = str(p.project_id).strip()
         incoming_p.add(pid)
         if pid in manual_p:
             continue  # 手动行 → 不覆盖
+        if pid in known_p:
+            p_updated += 1
+        else:
+            p_added += 1
+            known_p.add(pid)  # 同一文件内重复 id, 后续算更新, 不重复计新增
         dao.upsert_project(org_id, p.project_id, p.name, source="import")
-        p_up += 1
+    p_up = p_added + p_updated
     p_del = 0
     if mode == "replace":
         for row in existing_p:
@@ -119,15 +132,22 @@ def import_master_indexes(
 
     existing_v = list(dao.list_vendors(org_id))
     manual_v = {str(r["vendor_id"]).strip() for r in existing_v if _is_manual(r)}
-    v_up = 0
+    known_v = {str(r["vendor_id"]).strip() for r in existing_v}  # 库里已存在的 id → 判新增/更新
+    v_added = 0
+    v_updated = 0
     incoming_v = set()
     for v in getattr(vendor_index, "all", []):
         vid = str(v.vendor_id).strip()
         incoming_v.add(vid)
         if vid in manual_v:
             continue  # 手动行 → 不覆盖
+        if vid in known_v:
+            v_updated += 1
+        else:
+            v_added += 1
+            known_v.add(vid)  # 同一文件内重复 id, 后续算更新, 不重复计新增
         dao.upsert_vendor(org_id, v.vendor_id, v.name, source="import")
-        v_up += 1
+    v_up = v_added + v_updated
     v_del = 0
     if mode == "replace":
         for row in existing_v:
@@ -136,7 +156,16 @@ def import_master_indexes(
                 continue  # 文件里有 或 手动行 → 不软删
             dao.soft_delete_vendor(org_id, row["vendor_id"])
             v_del += 1
-    return MasterImportResult(p_up, p_del, v_up, v_del)
+    return MasterImportResult(
+        projects_upserted=p_up,
+        projects_deleted=p_del,
+        vendors_upserted=v_up,
+        vendors_deleted=v_del,
+        projects_added=p_added,
+        projects_updated=p_updated,
+        vendors_added=v_added,
+        vendors_updated=v_updated,
+    )
 
 
 def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, should_abort=None) -> int:

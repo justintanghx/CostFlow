@@ -2136,8 +2136,9 @@ class AnalysisMixin:
         QMessageBox.information(
             self,
             "导入完成",
-            f"项目：更新/新增 {res.projects_upserted}，软删 {res.projects_deleted}\n"
-            f"供应商：更新/新增 {res.vendors_upserted}，软删 {res.vendors_deleted}",
+            f"项目：新增 {res.projects_added}，更新 {res.projects_updated}，软删 {res.projects_deleted}\n"
+            f"供应商：新增 {res.vendors_added}，更新 {res.vendors_updated}，软删 {res.vendors_deleted}\n"
+            "（重导同一文件时「新增」应为 0，仅「更新」）",
         )
 
     def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
