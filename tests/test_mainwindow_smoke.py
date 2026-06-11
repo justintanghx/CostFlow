@@ -49,6 +49,29 @@ def test_construct_main_window(main_window):
     assert main_window._costflow_db is not None
 
 
+def test_language_toggle_retranslates_view_bar(main_window):
+    # 大改造III E-M0b(req#4): 点中/EN 按钮 → 常用视角栏文字中英互切 + 存 SettingsDAO。
+    from costflow.db import SettingsDAO
+    from costflow.services.i18n import set_language
+
+    set_language("zh")
+    win = main_window
+    win._v2_retranslate_ui()
+    flow_btn = win._v2_home_view_buttons["flow"]
+    assert flow_btn.text() == "流程视角"
+    assert win._v2_lang_btn.text() == "EN"  # 中文界面显示 EN(点切英文)
+
+    win._v2_toggle_language()  # → 英文
+    assert flow_btn.text() == "Workflow"
+    assert win._v2_home_view_buttons["cost_report"].text() == "Cost Report"
+    assert win._v2_lang_btn.text() == "中"
+    assert SettingsDAO(win._costflow_db).get("ui_language") == "en"
+
+    win._v2_toggle_language()  # → 中文(复原, 不影响其它用例)
+    assert flow_btn.text() == "流程视角"
+    set_language("zh")
+
+
 def test_load_populates_records_and_legacy_bridge(loaded_window):
     window = loaded_window
     # Five synthetic rows, all with a non-empty Request No., should load.

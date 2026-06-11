@@ -66,7 +66,14 @@ class AnalysisMixin:
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(6)
-        layout.addWidget(QLabel("常用视角："))
+        # i18n(req#4): 词条表导入即注册进全局单例; 先应用已保存语言再建文字。
+        import costflow.i18n_strings  # noqa: F401 — 导入触发 install()
+
+        from costflow.services.i18n import t
+
+        self._v2_apply_saved_language()
+        self._v2_views_label = QLabel(t("common.views_label", "常用视角："))
+        layout.addWidget(self._v2_views_label)
         self._v2_home_view_buttons = {}
         for mode_value, label, action_id in (
             ("cost_summary", "成本汇总", "view.cost_summary"),
@@ -84,7 +91,7 @@ class AnalysisMixin:
             ("cost_code_dict", "科目释义", "view.cost_code_dict"),
         ):
             btn = QToolButton(bar)
-            btn.setText(label)
+            btn.setText(t(f"view.{mode_value}", label))
             btn.setCheckable(True)
             btn.setAutoExclusive(True)
             btn.clicked.connect(
@@ -93,7 +100,61 @@ class AnalysisMixin:
             layout.addWidget(btn)
             self._v2_home_view_buttons[mode_value] = btn
         layout.addStretch()
+        # 中/EN 语言切换按钮(req#4): 点一下整界面中英互切。
+        self._v2_lang_btn = QToolButton(bar)
+        self._v2_lang_btn.clicked.connect(self._v2_toggle_language)
+        layout.addWidget(self._v2_lang_btn)
+        self._v2_update_lang_button()
         return bar
+
+    def _v2_apply_saved_language(self) -> None:
+        """启动时按 SettingsDAO 存的 ui_language 设界面语言(req#4); 缺省中文。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import SettingsDAO
+            from costflow.services.i18n import set_language
+
+            set_language(SettingsDAO(db).get("ui_language", "zh") or "zh")
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_apply_saved_language warning: {e}")
+
+    def _v2_toggle_language(self) -> None:
+        """中⇄英 互切 → 存 SettingsDAO → 重译界面(req#4)。"""
+        from costflow.services.i18n import translator
+
+        lang = translator().toggle()
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.db import SettingsDAO
+
+                SettingsDAO(db).set("ui_language", lang)
+            except Exception as e:  # noqa: BLE001
+                print(f"_v2_toggle_language warning: {e}")
+        self._v2_retranslate_ui()
+
+    def _v2_update_lang_button(self) -> None:
+        btn = getattr(self, "_v2_lang_btn", None)
+        if btn is None:
+            return
+        from costflow.services.i18n import is_english, t
+
+        # 中文界面显示「EN」(提示点了切英文), 英文界面显示「中」。
+        btn.setText("中" if is_english() else "EN")
+        btn.setToolTip(t("common.lang_toggle_tip"))
+
+    def _v2_retranslate_ui(self) -> None:
+        """语言切换后重译界面文字(req#4)。E-M0b 先重译常用视角栏 + 语言按钮; 后续里程碑
+        在此追加 顶部工具栏 / 列名 / 右键菜单 / 对话框 等模块的 retranslate。"""
+        from costflow.services.i18n import t
+
+        if getattr(self, "_v2_views_label", None) is not None:
+            self._v2_views_label.setText(t("common.views_label", "常用视角："))
+        for mode_value, btn in (getattr(self, "_v2_home_view_buttons", {}) or {}).items():
+            btn.setText(t(f"view.{mode_value}", btn.text()))
+        self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):
         btn = QToolButton(parent or self)
