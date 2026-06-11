@@ -1,8 +1,12 @@
-"""大改造III D-M1a: 成本快照装配(完整定格) + 成本预警(动态>预算)。"""
+"""大改造III D-M1a/D-M2a: 成本快照装配(完整定格) + 成本预警(动态>预算) + 上期对比。"""
 
 import unittest
 
-from costflow.services.cost_snapshot import build_cost_snapshot, snapshot_overrun_rows
+from costflow.services.cost_snapshot import (
+    build_cost_snapshot,
+    compare_snapshots,
+    snapshot_overrun_rows,
+)
 
 
 def _amounts():
@@ -83,6 +87,46 @@ class SnapshotOverrunTest(unittest.TestCase):
         self.assertEqual([r["code"] for r in over], ["B", "A"])  # 超支额降序
         self.assertEqual(over[0]["overrun"], 150.0)
         self.assertEqual(over[1]["overrun"], 30.0)
+
+
+class CompareSnapshotsTest(unittest.TestCase):
+    def _snap(self, dyn_map):
+        amounts = {
+            c: {"budget": 0.0, "dynamic": v, "has_budget": True, "desc": c}
+            for c, v in dyn_map.items()
+        }
+        return build_cost_snapshot("P1", "x", amounts)
+
+    def test_delta_and_totals(self):
+        cur = self._snap({"A": 120.0, "B": 50.0})
+        prev = self._snap({"A": 100.0, "B": 80.0})
+        cmp = compare_snapshots(cur, prev)
+        self.assertTrue(cmp["has_previous"])
+        by = {r["code"]: r for r in cmp["by_code"]}
+        self.assertEqual(by["A"]["delta"], 20.0)  # 120-100
+        self.assertEqual(by["B"]["delta"], -30.0)  # 50-80
+        self.assertEqual(cmp["totals"]["dynamic_now"], 170.0)
+        self.assertEqual(cmp["totals"]["dynamic_prev"], 180.0)
+        self.assertEqual(cmp["totals"]["delta"], -10.0)
+
+    def test_new_and_gone_codes(self):
+        cur = self._snap({"A": 100.0, "C": 40.0})  # C 新增
+        prev = self._snap({"A": 100.0, "B": 70.0})  # B 消失
+        cmp = compare_snapshots(cur, prev)
+        by = {r["code"]: r for r in cmp["by_code"]}
+        self.assertEqual(sorted(by), ["A", "B", "C"])  # 两侧并集
+        self.assertEqual(by["C"]["dynamic_prev"], 0.0)  # 新增码上次为0
+        self.assertEqual(by["C"]["delta"], 40.0)
+        self.assertEqual(by["B"]["dynamic_now"], 0.0)  # 消失码本次为0
+        self.assertEqual(by["B"]["delta"], -70.0)
+
+    def test_no_previous(self):
+        cur = self._snap({"A": 100.0})
+        cmp = compare_snapshots(cur, None)
+        self.assertFalse(cmp["has_previous"])
+        self.assertEqual(cmp["by_code"][0]["dynamic_prev"], 0.0)
+        self.assertEqual(cmp["by_code"][0]["delta"], 100.0)
+        self.assertEqual(cmp["totals"]["delta"], 100.0)
 
 
 if __name__ == "__main__":

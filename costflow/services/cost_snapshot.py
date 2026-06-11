@@ -95,3 +95,43 @@ def snapshot_overrun_rows(snapshot: dict) -> list:
             )
     rows.sort(key=lambda r: r["overrun"], reverse=True)
     return rows
+
+
+def compare_snapshots(current: dict, previous: dict | None) -> dict:
+    """对比 本次 vs 上次拍照(同项目)的动态成本 —— 报告「上期对比」节数据层(大改造III D-M2a)。
+
+    返回 ``{by_code:[{code, desc, dynamic_now, dynamic_prev, delta}], totals:{dynamic_now,
+    dynamic_prev, delta}, has_previous}``。``by_code`` 含两侧出现过的全部码(升序); 新增码
+    prev=0、消失码 now=0; delta = now - prev(正=增, 负=减)。无上次拍照时 has_previous=False
+    且各 prev=0(delta=now)。纯函数、可单测。"""
+    cur_codes = {c.get("code"): c for c in (current or {}).get("codes", []) or []}
+    prev_codes = (
+        {c.get("code"): c for c in (previous or {}).get("codes", []) or []} if previous else {}
+    )
+    by_code: list = []
+    tot_now = tot_prev = 0.0
+    for code in sorted(set(cur_codes) | set(prev_codes)):
+        cur = cur_codes.get(code) or {}
+        prev = prev_codes.get(code) or {}
+        dyn_now = _f(cur.get("dynamic"))
+        dyn_prev = _f(prev.get("dynamic"))
+        by_code.append(
+            {
+                "code": code,
+                "desc": str(cur.get("desc") or prev.get("desc") or ""),
+                "dynamic_now": dyn_now,
+                "dynamic_prev": dyn_prev,
+                "delta": round(dyn_now - dyn_prev, 2),
+            }
+        )
+        tot_now += dyn_now
+        tot_prev += dyn_prev
+    return {
+        "by_code": by_code,
+        "totals": {
+            "dynamic_now": round(tot_now, 2),
+            "dynamic_prev": round(tot_prev, 2),
+            "delta": round(tot_now - tot_prev, 2),
+        },
+        "has_previous": bool(previous),
+    }
