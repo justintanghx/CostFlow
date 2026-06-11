@@ -24,8 +24,17 @@ from dataclasses import dataclass, field
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PACKAGE = "costflow"
-DOC_PATH = os.path.join(REPO_ROOT, "docs", "DEVELOPMENT.md")
-SYMBOLS_PATH = os.path.join(REPO_ROOT, "docs", "SYMBOLS.md")
+# Output / --check targets. Default to the committed docs; overridable via
+# environment so a test can run --check against a throwaway copy instead of
+# mutating the committed files in place (keeps the suite hermetic under random
+# / parallel test ordering). The package analysed (costflow/) is always the
+# real one. Unset in normal use, so default behaviour is byte-for-byte unchanged.
+DOC_PATH = os.environ.get("GEN_DOCS_DEVELOPMENT_PATH") or os.path.join(
+    REPO_ROOT, "docs", "DEVELOPMENT.md"
+)
+SYMBOLS_PATH = os.environ.get("GEN_DOCS_SYMBOLS_PATH") or os.path.join(
+    REPO_ROOT, "docs", "SYMBOLS.md"
+)
 
 STRUCTURE_BEGIN = "<!-- BEGIN AUTOGEN: structure -->"
 STRUCTURE_END = "<!-- END AUTOGEN: structure -->"

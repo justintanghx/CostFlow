@@ -280,7 +280,11 @@ class GridMixin:
             print(f"payment summary bar warning: {e}")
 
     def _v2_metrics_areas_and_names(self):
-        """全项目的面积口径(project_info_values) + 中文名, 供指标矩阵列 + 合同行取面积。大改造III C2g。"""
+        """全项目的面积口径(project_info_values) + 中文名 —— **每个项目一条**(铁律: 项目名称是
+        唯一索引, 不建「编码键 + 名称键」两套身份, 否则拍照选项目等处每个项目列两遍)。
+
+        内部仍以 project_id 做技术键(它与名称 1:1, 仅作 DAO 查询/分桶句柄, 不代表第二身份); 需要
+        「按名匹配」的地方(合同单方)用 ``_v2_metrics_name_to_pid`` 把项目名解析到这唯一身份。"""
         areas: dict = {}
         names: dict = {}
         db = getattr(self, "_costflow_db", None)
@@ -289,33 +293,35 @@ class GridMixin:
         try:
             from costflow.services.project_views import ProjectInfoPresenter
 
-            from costflow.services.indicator_views import _norm_name
-
             view = ProjectInfoPresenter(db).build_view()
             for presented in view.rows:
                 vals = dict(getattr(presented, "values", {}) or {})
                 pid = str(vals.get("project_id") or getattr(presented, "row_key", "") or "")
                 if not pid:
                     continue
-                pname = str(vals.get("project_name") or pid)
                 areas[pid] = vals
-                names[pid] = pname
-                # owner #22: 同时按「规范化项目名」建别名键, 让合同单方可直接按项目名匹配面积/中文名
-                # (合同台账项目文本常是地址/项目名而非编码), 避开「地址→编码」桥及其边角。
-                nkey = _norm_name(pname)
-                if nkey and nkey not in areas:
-                    areas[nkey] = vals
-                    names[nkey] = pname
+                names[pid] = str(vals.get("project_name") or pid)
         except Exception as e:  # noqa: BLE001 — 面积取数失败不应中断渲染
             print(f"_v2_metrics_areas_and_names warning: {e}")
         return areas, names
 
+    def _v2_metrics_name_to_pid(self, names_by_pid):
+        """{规范化项目名 → 项目身份(pid)}。合同台账项目文本是项目名/地址 → 按名解析到唯一身份
+        (铁律: 项目名称是唯一索引)。pid 仅内部技术键, 与名称 1:1。"""
+        from costflow.services.indicator_views import _norm_name
+
+        out: dict = {}
+        for pid, nm in (names_by_pid or {}).items():
+            nk = _norm_name(nm)
+            if nk:
+                out.setdefault(nk, pid)
+        return out
+
     def _v2_metrics_contract_inputs(self):
         """合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。
 
-        owner #22: 合同 line/head 的 project_id 存的是项目地址/项目名, 直接原样传出, 由
-        ``contract_unit_rates`` 按项目名匹配面积/中文名(控制器已为 areas/names 同时建编码键与
-        规范化名键)。不再走「地址→编码」桥, 避开其边角(如 "S560 Main St" 误剥前缀)。
+        合同 line/head 的 project_id 存的是项目名/地址 → **按项目名解析到唯一项目身份**(铁律:
+        项目名称是唯一索引), 这样合同单方能取到该项目的面积/中文名, 且不产生第二身份。
         """
         out: list = []
         db = getattr(self, "_costflow_db", None)
@@ -323,6 +329,7 @@ class GridMixin:
             return out
         try:
             from costflow.db import ContractLedgerDAO
+            from costflow.services.indicator_views import _norm_name
             from costflow.views.presenter import contract_project_ids
 
             def _g(row, key, default=""):
@@ -331,12 +338,28 @@ class GridMixin:
                 except (KeyError, IndexError):
                     return default
 
+            _areas, names_by_pid = self._v2_metrics_areas_and_names()
+            name_to_pid = self._v2_metrics_name_to_pid(names_by_pid)
+
+            def _resolve(text):
+                t = str(text or "").strip()
+                if not t or t in names_by_pid:  # 已是唯一身份(pid) → 原样
+                    return t
+                nk = _norm_name(t)
+                if nk in name_to_pid:  # 纯项目名 → 唯一身份
+                    return name_to_pid[nk]
+                # 「编码 + 名称」混排(如 "S0042  560 Madrone…"): 前导 token 是已知编码 → 即该身份。
+                head = t.split(None, 1)[0]
+                if head in names_by_pid:
+                    return head
+                return t
+
             for contract, lines in ContractLedgerDAO(db).list_with_lines("local"):
-                projects = list(contract_project_ids(contract))
+                projects = [_resolve(p) for p in contract_project_ids(contract)]
                 fallback = projects[0] if projects else ""
                 ln_adj = []
                 for ln in lines:
-                    raw_pid = str(_g(ln, "project_id") or "").strip()
+                    raw_pid = _resolve(_g(ln, "project_id") or "")
                     ln_adj.append(
                         {
                             "code": str(_g(ln, "scope_cost_code") or ""),
