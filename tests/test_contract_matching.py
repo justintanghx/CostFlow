@@ -57,11 +57,23 @@ class FlowMatchTest(unittest.TestCase):
         self.assertEqual(res.contracts_by_row["r1"]["amount"], 200000)  # 该码合同拆分
         self.assertNotIn("04-42-0010", res.uncontracted_by_code)  # 已覆盖
 
-    def test_no_candidate_vendor_mismatch_is_uncontracted(self):
+    def test_single_contract_for_code_attributes_regardless_of_vendor(self):
+        # 第二验收批·本批6(owner): 归属合同「据合同台账拆分 cost code 自动填」——同项目同码
+        # 只有一份合同时, 即使供应商识别不上也归属(供应商只在同码多合同时做区分)。
         leaf = LeafKey("r1", code="04-42-0010", project="P1", vendor="别的供应商", amount=120000)
         res = match_contracts([leaf], self._contracts())
-        self.assertNotIn("r1", res.contracts_by_row)
-        self.assertEqual(res.uncontracted_by_code["04-42-0010"], 120000.0)
+        self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "c1")
+        self.assertNotIn("04-42-0010", res.uncontracted_by_code)
+
+    def test_leaf_code_attributes_to_section_contract_without_inflating_incurred(self):
+        # 本批6: 叶子码 06-11-0010 归到 section 级合同码 06-11-0000(层级匹配); 但归属是
+        # 纯展示, section 承诺额不在叶子级强加 → amount=0(已发生仍按实际流程算)。
+        contracts = [_c("c1", "Framing", "Inhouse", "P1", 100000, [("06-11-0000", 40000)])]
+        leaf = LeafKey("r1", code="06-11-0010", project="P1", vendor="", amount=12000)
+        res = match_contracts([leaf], contracts)
+        self.assertEqual(res.contracts_by_row["r1"]["name"], "Framing")
+        self.assertEqual(res.contracts_by_row["r1"]["cost_code"], "06-11-0000")
+        self.assertEqual(res.contracts_by_row["r1"]["amount"], 0.0)
 
     def test_no_candidate_code_mismatch_is_uncontracted(self):
         leaf = LeafKey("r1", code="99-99-9999", project="P1", vendor="ABC", amount=5000)

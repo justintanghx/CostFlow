@@ -65,22 +65,53 @@ class ContractMatchResult:
     names_by_project_code: Dict[Tuple[str, str], List[str]] = field(default_factory=dict)
 
 
-def _contract_dict(c: LedgerContract, code: str = "") -> dict:
+def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> dict:
     """presenter / cost_rollup 兼容形状。``amount`` 取该 Cost Code 在本合同的明细拆分(按码口径);
-    无 code 命中时退回合同总额。"""
-    split = None
-    for ln_code, ln_amt in c.lines:
-        if code and str(ln_code).strip() == code:
-            split = ln_amt
-            break
+    无 code 命中时退回合同总额。
+
+    ``amount_override`` 用于**层级(section)归属**(本批6): 叶子码(如 06-11-0010)归到合同的
+    上级 section 码(06-11-0000)时, 该合同的承诺额是 section 整体、不是该叶子的, 故传 0.0 让
+    ``cost_rollup.contract_incurred_amount`` 不在叶子级强加"合同义务"(已发生仍按实际流程算, 与
+    归属前一致), 只把"归属合同名"显示出来——纯展示, 不动财务口径(承诺额另见科目视角合同金额列)。"""
+    if amount_override is not None:
+        amount = amount_override
+    else:
+        split = None
+        for ln_code, ln_amt in c.lines:
+            if code and str(ln_code).strip() == code:
+                split = ln_amt
+                break
+        amount = split if split is not None else c.amount
     return {
         "contract_id": c.contract_id,
         "name": c.name,
-        "amount": (split if split is not None else c.amount),
+        "amount": amount,
         "total_amount": c.amount,
         "splits": list(c.lines),
         "cost_code": code,
     }
+
+
+def _hier_match(contract_codes: Set[str], leaf_code: str):
+    """本批6: 叶子码 → 覆盖它的最具体合同码。返回 (level, matched_code) 或 None。
+
+    合同台账常把范围记在 section 级码(06-11-0000), 而流程叶子识别到叶子码(06-11-0010);
+    旧引擎要求码完全相等→几乎不命中(真实库 32864 叶子仅 70 命中), 归属合同列恒空(owner 本批6)。
+    现按层级匹配: 叶子码本身命中=最具体(3), 否则其 section(aa-bb-0000)=2, division(aa-00-0000)=1。"""
+    code = str(leaf_code or "").strip()
+    if not code:
+        return None
+    if code in contract_codes:
+        return (3, code)
+    parts = code.split("-")
+    if len(parts) == 3:
+        section = f"{parts[0]}-{parts[1]}-0000"
+        if section in contract_codes:
+            return (2, section)
+        division = f"{parts[0]}-00-0000"
+        if division in contract_codes:
+            return (1, division)
+    return None
 
 
 def match_contracts(
@@ -94,9 +125,12 @@ def match_contracts(
     # 合同(O(叶子×合同)) —— 大台账(数千合同)× 数万叶子下那正是 owner 报障「切换/刷新卡 73 秒」
     # 的根因(每条叶子都重算 _norm 两次 + 重建 c.codes() 集)。索引后每条叶子≈O(候选数)。
     codes_by_id: Dict[str, Set[str]] = {c.contract_id: c.codes() for c in contracts}
-    by_pv: Dict[Tuple[str, str], List[LedgerContract]] = defaultdict(list)
+    # 本批6: 改为按「项目」索引(供应商不再是命中前提, 只在同项目同码多合同时做区分)。owner:
+    # 归属合同应「据合同台账拆分 cost code 自动填」——台账某项目某码有合同, 该项目该码(含其叶子)
+    # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
+    by_project: Dict[str, List[LedgerContract]] = defaultdict(list)
     for c in contracts:
-        by_pv[(_norm(c.project), _norm(c.vendor))].append(c)
+        by_project[_norm(c.project)].append(c)
 
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
     incurred_by_code: Dict[str, float] = defaultdict(float)
@@ -122,35 +156,54 @@ def match_contracts(
     uncontracted_by_code: Dict[str, float] = defaultdict(float)
     ambiguous: Set[str] = set()
 
+    def _attribute(c: LedgerContract, code: str, matched_code: str) -> dict:
+        # 叶子码本身命中合同码 → 按码取承诺额; 归到上级 section 码 → 0(纯展示, 不动已发生口径)。
+        if matched_code == code:
+            return _contract_dict(c, code)
+        return _contract_dict(c, matched_code, amount_override=0.0)
+
     for leaf in leaves:
         code = str(leaf.code or "").strip()
         rid = leaf.row_id
         # ① 人工覆盖优先, 跳过自动打分。
         ov = overrides.get(rid)
         if ov:
-            cid = next((c for c in ov if c in by_id), "")
+            cid = next((cc for cc in ov if cc in by_id), "")
             if cid:
-                contracts_by_row[rid] = _contract_dict(by_id[cid], code)
+                m = _hier_match(codes_by_id[cid], code)
+                matched_code = m[1] if m is not None else code
+                contracts_by_row[rid] = _attribute(by_id[cid], code, matched_code)
                 continue
-        # ② 三键候选: 项目 + 供应商(O(1) 索引取候选) + 识别码(预算码集判定)。
-        cands = [
-            c
-            for c in by_pv.get((_norm(leaf.project), _norm(leaf.vendor)), ())
-            if code in codes_by_id[c.contract_id]
-        ]
-        if len(cands) == 1:
-            contracts_by_row[rid] = _contract_dict(cands[0], code)
-        elif len(cands) >= 2:
-            # ③ 兜底: 流程详情含合同名 → 唯一则取之, 否则歧义(交用户; 不计无合同)。
-            detail = _norm(leaf.detail)
-            named = [c for c in cands if c.name and _norm(c.name) in detail]
-            if len(named) == 1:
-                contracts_by_row[rid] = _contract_dict(named[0], code)
-            else:
-                ambiguous.add(rid)
-        else:
+        # ② 候选 = 同项目、且其台账码层级覆盖叶子码的合同(最具体优先)。
+        cands = []  # (level, matched_code, contract)
+        for c in by_project.get(_norm(leaf.project), ()):
+            m = _hier_match(codes_by_id[c.contract_id], code)
+            if m is not None:
+                cands.append((m[0], m[1], c))
+        if not cands:
             # ④ 无候选 → 无合同付款。
             uncontracted_by_code[code] += float(leaf.amount or 0.0)
+            continue
+        best_level = max(lvl for lvl, _, _ in cands)
+        best = [(mc, c) for lvl, mc, c in cands if lvl == best_level]
+        if len(best) == 1:
+            mc, c = best[0]
+            contracts_by_row[rid] = _attribute(c, code, mc)
+            continue
+        # ③ 同层级多合同 → 先按供应商区分, 再按流程详情含合同名, 仍不唯一→歧义(交用户)。
+        vend = _norm(leaf.vendor)
+        vmatch = [(mc, c) for mc, c in best if vend and _norm(c.vendor) == vend]
+        if len(vmatch) == 1:
+            mc, c = vmatch[0]
+            contracts_by_row[rid] = _attribute(c, code, mc)
+            continue
+        detail = _norm(leaf.detail)
+        named = [(mc, c) for mc, c in best if c.name and _norm(c.name) in detail]
+        if len(named) == 1:
+            mc, c = named[0]
+            contracts_by_row[rid] = _attribute(c, code, mc)
+        else:
+            ambiguous.add(rid)
 
     return ContractMatchResult(
         contracts_by_row=contracts_by_row,
