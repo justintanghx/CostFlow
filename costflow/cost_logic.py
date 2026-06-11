@@ -8,7 +8,7 @@ into one opaque calculation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 FEE_LABOR = "人工费"
@@ -96,3 +96,33 @@ def compute_area_metric(amount, area) -> MetricResult:
     if denominator is None:
         return MetricResult(None, reason)
     return MetricResult(float(amount or 0.0) / denominator)
+
+
+# 面积类型(中文)→ project_info_values 里的字段键(owner 2026-06-11 拍板)。
+# 指标分析「建面/基准单方」+ 付款视角面积单方 据此取面积值, 与项目信息视角口径一致。
+AREA_TYPE_FIELD: Dict[str, str] = {
+    "建筑面积": "building_area",  # 主屋+ADU 面积求和
+    "总建筑面积": "building_area",
+    "生活面积": "living_area",  # 主屋+ADU Living 求和
+    "一层建筑面积": "main_floor_1_area",
+    "屋面覆盖单层建筑面积": "main_floor_1_area",
+    "外墙面积": "exterior_wall_area",
+    "内墙面积": "interior_wall_area",
+    "地块面积": "plot_area",
+    "车库面积": "garage_area",
+    "屋面面积": "main_roof_area",
+}
+
+
+def area_value(info_values, area_type) -> Optional[float]:
+    """从 ``project_info_values`` 输出里按面积类型(中文)取面积数值; 未知类型/无值返回 None。
+
+    返回 0 表示该面积为 0(``compute_area_metric`` 会据此判定单方不可算)。供指标分析各「单方」复用。
+    """
+    field = AREA_TYPE_FIELD.get(str(area_type or "").strip())
+    if not field or info_values is None:
+        return None
+    try:
+        return float(str(info_values.get(field) or "0").replace(",", "").strip() or 0.0)
+    except (TypeError, ValueError):
+        return None
