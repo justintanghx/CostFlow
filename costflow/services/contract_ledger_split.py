@@ -6,7 +6,9 @@ Cost Code 各一行。金额自动分摊: 单叶子=全额, 多叶子=先平均�
 核心规则(owner 锁定)：
   * **结构**: 拆分叶子 = 选中项目 × 识别码。无识别码时, 每个项目仍出一行(空码),
     满足「项目名称3个就拆3行」。
-  * **平均预填**: 把合同金额按叶子总数平均(末叶吸收四舍五入余数, 全新合同时合计==合同金额)。
+  * **金额预填**: 默认按叶子总数平均(末叶吸收四舍五入余数, 全新合同时合计==合同金额)。
+    传入 ``area_by_project``(owner 反馈4 决策①)则改为「先按各项目建筑面积占比分到项目, 再项目内
+    按码均分」; 面积缺失/全 0 退回平均。
   * **保留用户编辑**: ``user_edited`` 行(用户改过金额/码, 或手动插入)原样保留——只要其项目
     仍在选中项目里; 取消某项目则连带其全部行(自动+手动)一起移除(=「项目少了行就少」)。
   * **自动行**: 覆盖 desired 里未被用户行占用的叶子; 复用既有自动明细 id(按 (项目,码) 配对)。
@@ -46,6 +48,39 @@ def equal_split(amount: Optional[float], n: int) -> List[Optional[float]]:
     return out
 
 
+def area_weighted_amounts(
+    amount: Optional[float],
+    projects: Sequence[str],
+    area_by_project: Optional[Dict[str, float]],
+) -> Dict[str, Optional[float]]:
+    """按建筑面积占比把合同金额分到各项目(owner 反馈4 决策①)。
+
+    面积全 0/缺失 → 退回平均; ``amount`` 为 None → 各项目 None(无金额可分)。末项吸收四舍五入余数,
+    使各项目分摊额合计精确等于 ``amount``。返回 ``{project_id: 该项目分摊额}``。
+    """
+    plist = list(projects or [])
+    n = len(plist)
+    if n == 0:
+        return {}
+    if amount is None:
+        return {p: None for p in plist}
+    areas = [max(0.0, float((area_by_project or {}).get(p) or 0.0)) for p in plist]
+    total = sum(areas)
+    if total <= 0:  # 面积缺失/全 0 → 平均
+        shares = equal_split(amount, n)
+        return {p: shares[i] for i, p in enumerate(plist)}
+    out: Dict[str, Optional[float]] = {}
+    acc = 0.0
+    for i, p in enumerate(plist):
+        if i < n - 1:
+            v = round(float(amount) * areas[i] / total, 2)
+            out[p] = v
+            acc += v
+        else:
+            out[p] = round(float(amount) - acc, 2)  # 末项吸收余数
+    return out
+
+
 def _norm(value) -> str:
     return str(value or "").strip()
 
@@ -55,6 +90,7 @@ def rebuild_contract_lines(
     codes: Sequence[str],
     contract_amount: Optional[float],
     existing: Sequence[Dict],
+    area_by_project: Optional[Dict[str, float]] = None,
 ) -> List[LedgerLineSpec]:
     """重建一份合同的目标明细行集合。见模块 docstring 的规则。
 
@@ -112,9 +148,21 @@ def rebuild_contract_lines(
         desired = [(p, "") for p in projects]
         covered = {(p, "") for p in projects if p in kept_projects}
 
-    # 平均预填: 份额按全部 desired 叶子(含已占用)对齐, 使全新合同合计==合同金额。
-    shares = equal_split(contract_amount, len(desired))
-    share_by_leaf = {leaf: shares[i] for i, leaf in enumerate(desired)}
+    # 份额预填: 默认按全部 desired 叶子平均(全新合同合计==合同金额)。
+    # 提供 area_by_project(反馈4 决策①)时: 先按建筑面积占比把金额分到各项目, 再在项目内按码均分。
+    if area_by_project is not None:
+        proj_amt = area_weighted_amounts(contract_amount, projects, area_by_project)
+        leaves_by_proj: Dict[str, List[Tuple[str, str]]] = {}
+        for leaf in desired:
+            leaves_by_proj.setdefault(leaf[0], []).append(leaf)
+        share_by_leaf = {}
+        for p, leaves in leaves_by_proj.items():
+            sub = equal_split(proj_amt.get(p), len(leaves))
+            for leaf, s in zip(leaves, sub):
+                share_by_leaf[leaf] = s
+    else:
+        shares = equal_split(contract_amount, len(desired))
+        share_by_leaf = {leaf: shares[i] for i, leaf in enumerate(desired)}
 
     for leaf in desired:
         if leaf in covered:

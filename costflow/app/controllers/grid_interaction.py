@@ -366,6 +366,15 @@ class GridInteractionMixin:
         if split_actions:
             sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
 
+        # 合同台账(反馈4a): 去掉了每份合同的幽灵空白行 → 用右键「新增明细行」手动补一条明细。
+        if str(row_id or "").startswith("ledger-"):
+            sections.append(
+                GridContextMenuSection(
+                    actions=[("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True)],
+                    separator_before=True,
+                )
+            )
+
         # 识别项目名称列(item #4 S3)：返回上一步(现有撤销栈) / 返回初始(本流程重置为自动拆分)。
         recog_actions: list[tuple[str, Callable[[], None], bool]] = []
         if col_key == "recognized_project_name" and rec_id >= 0:

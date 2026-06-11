@@ -796,6 +796,70 @@ class EditingMixin:
         # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
 
+    def _v2_ledger_add_line(self, row_id: str) -> None:
+        """合同台账右键「新增明细行」(反馈4a): 给该合同插入一条空明细(归属合同首项目), 供手填码/金额。
+
+        标 ``user_edited`` 使其不被项目/范围改动触发的自动重建清掉。"""
+        import json
+
+        from costflow.db import ContractLedgerDAO
+        from costflow.views.presenter import contract_project_ids
+
+        if self._costflow_db is None:
+            return
+        cid = str(row_id or "").removeprefix("ledger-").partition("::")[0].strip()
+        if not cid:
+            return
+        dao = ContractLedgerDAO(self._costflow_db)
+        cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
+        if cur is None:
+            return
+        pids = contract_project_ids(cur)
+        try:
+            dao.upsert_line(
+                "local",
+                cid,
+                line_id=None,
+                scope_cost_code="",
+                split_amount=None,
+                project_id=(pids[0] if pids else ""),
+                raw_json=json.dumps({"user_edited": True}),
+            )
+        except Exception as e:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "合同台账", f"新增明细行失败：\n{e}")
+            return
+        self._v2_recalc_and_refresh()
+
+    def _v2_contract_area_by_project(self, pids) -> dict:
+        """合同各项目(地址名)→ 建筑面积; 供按面积比例拆分合同金额(反馈4 决策①)。
+
+        合同 project_id 存的是地址名 → 经 resolve_project_key 解析成主数据编码 → 取 project_info
+        建筑面积。缺失/解析不出 → 0(area_weighted_amounts 会退回平均)。"""
+        out: dict = {}
+        try:
+            from costflow.cost_logic import area_value
+            from costflow.services.indicator_views import build_name_to_code, resolve_project_key
+
+            db = self._costflow_db
+            if db is None:
+                return out
+            pm_rows = db.fetchall(
+                "SELECT project_id, project_name FROM cloud_project_master "
+                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+            )
+            n2c = build_name_to_code(pm_rows)
+            known = {str(r["project_id"]).strip() for r in pm_rows}
+            areas_by_code, _names = self._v2_metrics_areas_and_names()
+            for p in pids or []:
+                code = resolve_project_key(p, n2c, known)
+                info = areas_by_code.get(code) or {}
+                out[str(p)] = float(area_value(info, "建筑面积") or 0.0)
+        except Exception as e:  # noqa: BLE001 — 取面积失败 → 空 dict, 退回平均拆分
+            print(f"_v2_contract_area_by_project warning: {e}")
+        return out
+
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
 
@@ -834,7 +898,9 @@ class EditingMixin:
                     "user_edited": ue,
                 }
             )
-        specs = rebuild_contract_lines(pids, codes, amount, existing)
+        # 各项目建筑面积(按地址→编码→project_info), 供按面积比例拆分(反馈4 决策①)。
+        area_by_project = self._v2_contract_area_by_project(pids)
+        specs = rebuild_contract_lines(pids, codes, amount, existing, area_by_project=area_by_project)
         keep_ids = {s.line_id for s in specs if s.line_id}
         for ln in dao.lines_for(cid):
             if str(ln["id"]) not in keep_ids:

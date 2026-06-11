@@ -321,6 +321,7 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
             )
             return row
 
+        real_line_count = 0
         for pidx, pid in enumerate(ordered_projects):
             plines = by_project.get(pid, [])
             if not plines:
@@ -329,13 +330,19 @@ def build_contract_ledger_rows(db, org_id: str = "local") -> List[GridRow]:
                 continue
             for ln in plines:
                 block_rows.append(_new_line_row(ln, pid, pidx))
+                real_line_count += 1
+        # owner 反馈4a: 不再给每份合同恒附幽灵空白行(单项目单明细应只显示 1 行)。
+        # 仅当整份合同尚无任何「真实明细」时, 留一条可编辑空行供起步(新增明细改走右键「新增明细行」)。
         if not block_rows:
-            # 全新合同(没项目没明细): 渲染一行(既是头行又是加行)。
-            block_rows.append(_new_line_row(None, "", 0))
-        # 末尾「插入行」: 空 line_id, 拆分项目可编辑(单选)以指定新明细归属项目。
-        add_row = _new_line_row(None, "", len(ordered_projects))
-        add_row.editable_override.add("led_split_project")
-        block_rows.append(add_row)
+            # 全新合同(没项目没明细): 一行既是头行又是可编辑插入行。
+            starter = _new_line_row(None, "", 0)
+            starter.editable_override.add("led_split_project")
+            block_rows.append(starter)
+        elif real_line_count == 0:
+            # 选了项目但还没识别出明细(全是占位行): 末尾留一条可编辑插入行。
+            add_row = _new_line_row(None, "", len(ordered_projects))
+            add_row.editable_override.add("led_split_project")
+            block_rows.append(add_row)
 
         # 头列只填首行(其余靠合并显示)。
         first = block_rows[0]

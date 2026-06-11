@@ -9,6 +9,7 @@ import unittest
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.services.budget_recognition import recognize_contract_scope
 from costflow.services.contract_ledger_split import (
+    area_weighted_amounts,
     equal_split,
     rebuild_contract_lines,
 )
@@ -157,6 +158,58 @@ class RebuildContractLinesTest(unittest.TestCase):
         self.assertEqual(len(specs), 1)
         self.assertEqual(specs[0].line_id, "A1")  # 复用既有自动行 id
         self.assertEqual(specs[0].split_amount, 100.0)  # 但金额按新平均刷新
+
+
+class AreaWeightedAmountsTest(unittest.TestCase):
+    """owner 反馈4 决策①: 多项目合同金额按建筑面积比例分摊。"""
+
+    def test_split_by_area_proportion(self):
+        out = area_weighted_amounts(1000.0, ["A", "B"], {"A": 3000, "B": 1000})
+        self.assertEqual(out["A"], 750.0)  # 3000/4000
+        self.assertEqual(out["B"], 250.0)  # 末项吸收余数
+        self.assertAlmostEqual(out["A"] + out["B"], 1000.0, places=2)
+
+    def test_missing_area_falls_back_to_equal(self):
+        out = area_weighted_amounts(100.0, ["A", "B"], {})  # 面积全缺 → 平均
+        self.assertEqual(out["A"], 50.0)
+        self.assertEqual(out["B"], 50.0)
+
+    def test_none_amount_gives_none(self):
+        out = area_weighted_amounts(None, ["A", "B"], {"A": 1, "B": 1})
+        self.assertEqual(out, {"A": None, "B": None})
+
+
+class RebuildWithAreaWeightTest(unittest.TestCase):
+    def test_area_weighted_two_projects_one_code(self):
+        # 1 码, 2 项目, 面积 3:1 → 金额按 3:1 分到各项目(组内单码=全额)。
+        specs = rebuild_contract_lines(
+            ["P1", "P2"],
+            ["06-11-0010"],
+            800.0,
+            [],
+            area_by_project={"P1": 3000, "P2": 1000},
+        )
+        by_p = {s.project_id: s.split_amount for s in specs}
+        self.assertEqual(by_p["P1"], 600.0)  # 800*3/4
+        self.assertEqual(by_p["P2"], 200.0)
+
+    def test_area_weighted_within_project_equal_across_codes(self):
+        # 2 码 × 2 项目, 面积 1:1 → 各项目 400, 项目内两码各 200。
+        specs = rebuild_contract_lines(
+            ["P1", "P2"],
+            ["03-31-0010", "03-31-0020"],
+            800.0,
+            [],
+            area_by_project={"P1": 1000, "P2": 1000},
+        )
+        self.assertAlmostEqual(sum(s.split_amount for s in specs), 800.0, places=2)
+        p1 = [s.split_amount for s in specs if s.project_id == "P1"]
+        self.assertEqual(sorted(p1), [200.0, 200.0])
+
+    def test_none_area_param_keeps_equal_behaviour(self):
+        # 不传 area_by_project → 旧平均行为(回归保护)。
+        specs = rebuild_contract_lines(["P1", "P2"], ["06-11-0010"], 800.0, [])
+        self.assertEqual(sorted(s.split_amount for s in specs), [400.0, 400.0])
 
 
 if __name__ == "__main__":
