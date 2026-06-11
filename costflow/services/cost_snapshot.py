@@ -1,0 +1,97 @@
+"""成本拍照(snapshot)装配 —— 大改造III D-M1a。
+
+把某项目某时点的成本汇总(逐码 预算/已发生/动态)+ 项目信息 + 预算版本 装成**完整定格**的快照
+dict(owner 决策 24: 改主数据不影响已生成的旧快照)。纯函数、可单测; 控制器在「拍照」时收集
+``code_amounts``(= ``subject_amounts_by_code`` 该项目输出)、``project_info``(project_info_values)、
+当前预算版本号、拍照人、时间戳后调用本函数, 把结果 JSON 序列化交 ``CostSnapshotDAO.create_snapshot``。
+"""
+
+from __future__ import annotations
+
+SNAPSHOT_SCHEMA = 1
+
+
+def _f(x) -> float:
+    try:
+        return round(float(x or 0.0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def build_cost_snapshot(
+    project_id: str,
+    project_name: str,
+    code_amounts: dict,
+    project_info: dict | None = None,
+    budget_version_id: str = "",
+    author: str = "",
+    captured_at: str = "",
+) -> dict:
+    """组装一条完整定格的成本快照 dict。
+
+    ``code_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc}}``
+    (``presenter.subject_amounts_by_code`` 该项目输出)。返回:
+    ``{schema, project_id, project_name, captured_at, author, budget_version_id, project_info,
+    codes:[{code, desc, budget, incurred, dynamic, has_budget}], totals:{budget, incurred, dynamic}}``。
+    codes 按 Cost Code 升序稳定; totals 为各码合计(叶子码口径, 与科目视角一致)。
+    """
+    codes: list = []
+    tot_budget = tot_incurred = tot_dynamic = 0.0
+    for code in sorted((code_amounts or {}).keys()):
+        a = code_amounts[code] or {}
+        budget = _f(a.get("budget"))
+        incurred = _f(a.get("incurred"))
+        dynamic = _f(a.get("dynamic"))
+        codes.append(
+            {
+                "code": code,
+                "desc": str(a.get("desc") or ""),
+                "budget": budget,
+                "incurred": incurred,
+                "dynamic": dynamic,
+                "has_budget": bool(a.get("has_budget")),
+            }
+        )
+        tot_budget += budget
+        tot_incurred += incurred
+        tot_dynamic += dynamic
+    return {
+        "schema": SNAPSHOT_SCHEMA,
+        "project_id": str(project_id or ""),
+        "project_name": str(project_name or ""),
+        "captured_at": str(captured_at or ""),
+        "author": str(author or ""),
+        "budget_version_id": str(budget_version_id or ""),
+        "project_info": dict(project_info or {}),
+        "codes": codes,
+        "totals": {
+            "budget": round(tot_budget, 2),
+            "incurred": round(tot_incurred, 2),
+            "dynamic": round(tot_dynamic, 2),
+        },
+    }
+
+
+def snapshot_overrun_rows(snapshot: dict) -> list:
+    """成本预警(决策 21): 返回快照里 动态成本 > 预算 的码行(超支), 按超支额降序。
+
+    每行 ``{code, desc, budget, dynamic, overrun}``(overrun = dynamic - budget > 0)。报告「成本预警」节
+    据此标红。无预算(has_budget=False)的码不预警(无对比基准)。"""
+    rows: list = []
+    for c in (snapshot or {}).get("codes", []) or []:
+        if not c.get("has_budget"):
+            continue
+        budget = _f(c.get("budget"))
+        dynamic = _f(c.get("dynamic"))
+        if dynamic > budget:
+            rows.append(
+                {
+                    "code": c.get("code", ""),
+                    "desc": c.get("desc", ""),
+                    "budget": budget,
+                    "dynamic": dynamic,
+                    "overrun": round(dynamic - budget, 2),
+                }
+            )
+    rows.sort(key=lambda r: r["overrun"], reverse=True)
+    return rows
