@@ -562,8 +562,82 @@ class GridMixin:
             print(f"_v2_on_cost_report_capture warning: {e}")
             QMessageBox.warning(self, "拍照失败", f"生成快照时出错：{e}")
 
+    def _v2_cost_code_l1_names(self) -> dict:
+        """一级科目码(aa-00-0000)→ 中文名(当前字典, 仅报告标签非金额, 不破坏快照定格)。"""
+        from costflow.services.cost_report_data import l1_of
+
+        out: dict = {}
+        idx = getattr(self, "_costflow_cost_codes", None)
+        for e in getattr(idx, "ordered", []) or []:
+            code = getattr(e, "code", "")
+            if code and l1_of(code) == code:  # 本身就是 L1
+                out[code] = getattr(e, "description", "") or ""
+        return out
+
+    def _v2_build_cost_report(self, project_ids):
+        """为给定项目装配完整动态成本报告 dict(每项目: 选中/最新快照 + 上一次 + 历次序列)。
+
+        ``project_ids`` = 要并入一份报告的项目(决策 29 多项目合并); 每项目取其最新快照为本次、
+        次新为上次、全部为历次趋势。返回 ``render_dynamic_report_html`` 的入参。"""
+        import json
+        import time as _time
+
+        from costflow.db import CostSnapshotDAO
+        from costflow.services.cost_report_data import _fmt_ts
+
+        dao = CostSnapshotDAO(self._costflow_db)
+        desc_by_l1 = self._v2_cost_code_l1_names()
+
+        def _ts(r):
+            try:
+                return float(r["created_at"] or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        projects = []
+        for pid in project_ids or []:
+            rows = dao.list_snapshots("local", project_id=str(pid))
+            if not rows:
+                continue
+            cur_row = max(rows, key=_ts)  # 最新快照=本次
+            prev_row = None
+            for r in rows:
+                if str(r["id"]) == str(cur_row["id"]):
+                    continue
+                if _ts(r) < _ts(cur_row) and (prev_row is None or _ts(r) > _ts(prev_row)):
+                    prev_row = r
+
+            def _load(r):
+                try:
+                    return json.loads(r["snapshot_json"] or "{}")
+                except (ValueError, TypeError):
+                    return {}
+
+            history = [
+                {
+                    "captured_at": r["created_at"],
+                    "total_dynamic": r["total_dynamic"],
+                    "total_budget": r["total_budget"],
+                }
+                for r in rows
+            ]
+            projects.append(
+                {
+                    "snapshot": _load(cur_row),
+                    "previous": _load(prev_row) if prev_row is not None else None,
+                    "history": history,
+                    "desc_by_l1": desc_by_l1,
+                }
+            )
+        return {
+            "title": "动态成本报告",
+            "generated_by": self._v2_current_author(),
+            "generated_at": _fmt_ts(str(_time.time())),
+            "projects": projects,
+        }
+
     def _v2_on_cost_report_snapshot_selected(self, snapshot_id):
-        """选中某历史快照 → 渲染其成本报告(D-M1c 基础版; D-M2 升级为完整企业版式)。"""
+        """选中某历史快照 → 渲染该项目完整动态成本报告(D-M2d: 五节+嵌图+上期对比+历次趋势)。"""
         import json
 
         rw = getattr(self, "_v2_cost_report_widget", None)
@@ -571,16 +645,62 @@ class GridMixin:
         if rw is None or db is None or not snapshot_id:
             return
         from costflow.db import CostSnapshotDAO
-        from costflow.services.cost_report_html import render_snapshot_summary_html
+        from costflow.services.cost_report_data import _fmt_ts
+        from costflow.services.cost_report_html import render_dynamic_report_html
 
-        row = CostSnapshotDAO(db).get_snapshot(str(snapshot_id))
+        dao = CostSnapshotDAO(db)
+        row = dao.get_snapshot(str(snapshot_id))
         if row is None:
             return
         try:
             snap = json.loads(row["snapshot_json"] or "{}")
         except (ValueError, TypeError):
             snap = {}
-        rw.set_report_html(dynamic_html=render_snapshot_summary_html(snap))
+        pid = str(row["project_id"] or "")
+        # 该项目历次快照 → 上期对比 + 历次趋势; 本次 = 选中的这条(非最新)。
+        rows = dao.list_snapshots("local", project_id=pid)
+
+        def _ts(r):
+            try:
+                return float(r["created_at"] or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        cur_ts = _ts(row)
+        prev_row = None
+        for r in rows:
+            if str(r["id"]) == str(snapshot_id):
+                continue
+            if _ts(r) < cur_ts and (prev_row is None or _ts(r) > _ts(prev_row)):
+                prev_row = r
+        previous = None
+        if prev_row is not None:
+            try:
+                previous = json.loads(prev_row["snapshot_json"] or "{}")
+            except (ValueError, TypeError):
+                previous = None
+        history = [
+            {
+                "captured_at": r["created_at"],
+                "total_dynamic": r["total_dynamic"],
+                "total_budget": r["total_budget"],
+            }
+            for r in rows
+        ]
+        report = {
+            "title": "动态成本报告",
+            "generated_by": self._v2_current_author(),
+            "generated_at": _fmt_ts(str(time.time())),
+            "projects": [
+                {
+                    "snapshot": snap,
+                    "previous": previous,
+                    "history": history,
+                    "desc_by_l1": self._v2_cost_code_l1_names(),
+                }
+            ],
+        }
+        rw.set_report_html(dynamic_html=render_dynamic_report_html(report))
 
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""

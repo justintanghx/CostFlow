@@ -48,11 +48,14 @@ def test_capture_snapshot_persists_and_renders(loaded_window):
     # 列表刷新应至少含这条。
     win._v2_load_cost_report_view()
     assert win._v2_cost_report_widget._snap_list.count() >= 1
-    # 选中渲染: 超支(动态120>预算100)报告含预警。
+    # 选中渲染: 完整企业版式报告(D-M2d) —— 含五节 + 预警(动态120>预算100)。
     win._v2_on_cost_report_snapshot_selected(sid)
     html = win._v2_cost_report_widget._report_dynamic.toHtml()
     assert "测试项目" in html
+    assert "项目信息" in html  # 完整版式各节
+    assert "动态成本 vs 预算" in html
     assert "成本预警" in html
+    assert "历次拍照趋势" in html
 
 
 def test_current_author_nonempty(loaded_window):
