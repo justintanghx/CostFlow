@@ -1805,8 +1805,8 @@ _合同台账两层嵌套拆分（动态成本大改造 II, R1）— 纯函数, 
 | class | `LedgerLineSpec` | 27 | 一条目标明细行。``line_id`` 空=新建; 非空=复用既有明细 id(更新)。 |
 | function | `equal_split` | 37 | 把 ``amount`` 平均成 ``n`` 份(各两位小数, 末份吸收余数使合计精确等于 amount)。 |
 | function | `area_weighted_amounts` | 51 | 按建筑面积占比把合同金额分到各项目(owner 反馈4 决策①)。 |
-| function | `_norm `(private)`` | 84 |  |
-| function | `rebuild_contract_lines` | 88 | 重建一份合同的目标明细行集合。见模块 docstring 的规则。 |
+| function | `_norm `(private)`` | 88 |  |
+| function | `rebuild_contract_lines` | 92 | 重建一份合同的目标明细行集合。见模块 docstring 的规则。 |
 
 ### `costflow/services/contract_matching.py`
 
@@ -1882,20 +1882,20 @@ _成本报告 HTML 渲染 —— 大改造III D。._
 | function | `_area `(private)`` | 150 |  |
 | function | `_info_section `(private)`` | 154 | §一 项目信息: 项目名称/建筑面积/生活面积/层数/施工进展 + 拍照人/时间/预算版本(表格)。 |
 | function | `_fee_category_table `(private)`` | 183 | 费用类别占比表(人工/材料/分包商/其他 各金额 + 占比)。``title_amount`` = 金额列表头。 |
-| function | `_budget_section `(private)`` | 203 | §二 预算: 预算金额 + 建面单方 + 生活面积单方 + 人工/材料/其他占比(表+饼图)。 |
-| function | `_l1_detail_table `(private)`` | 228 | 逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。 |
-| function | `_dynamic_compare_section `(private)`` | 252 | §三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐L1明细(含建面单方+差异原因)。 |
-| function | `_prev_compare_section `(private)`` | 281 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
-| function | `_warn_section `(private)`` | 336 |  |
-| function | `_detail_section `(private)`` | 355 |  |
-| function | `_project_block `(private)`` | 377 |  |
-| function | `_multi_summary `(private)`` | 406 |  |
-| function | `render_dynamic_report_html` | 435 | 完整动态成本报告 HTML（决策 26–29）。 |
-| function | `_auto_comment `(private)`` | 468 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
-| function | `_hierarchy_table `(private)`` | 499 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
-| function | `_post_compare_section `(private)`` | 531 | 后评估§三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐一二三级明细表。 |
-| function | `_post_project_block `(private)`` | 558 |  |
-| function | `render_post_eval_html` | 581 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
+| function | `_budget_section `(private)`` | 204 | §二 预算: 预算金额 + 建面单方 + 生活面积单方 + 人工/材料/其他占比(表+饼图)。 |
+| function | `_l1_detail_table `(private)`` | 229 | 逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。 |
+| function | `_dynamic_compare_section `(private)`` | 253 | §三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐L1明细(含建面单方+差异原因)。 |
+| function | `_prev_compare_section `(private)`` | 282 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
+| function | `_warn_section `(private)`` | 337 |  |
+| function | `_detail_section `(private)`` | 356 |  |
+| function | `_project_block `(private)`` | 378 |  |
+| function | `_multi_summary `(private)`` | 407 |  |
+| function | `render_dynamic_report_html` | 436 | 完整动态成本报告 HTML（决策 26–29）。 |
+| function | `_auto_comment `(private)`` | 469 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
+| function | `_hierarchy_table `(private)`` | 500 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
+| function | `_post_compare_section `(private)`` | 532 | 后评估§三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐一二三级明细表。 |
+| function | `_post_project_block `(private)`` | 559 |  |
+| function | `render_post_eval_html` | 582 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
 
 ### `costflow/services/cost_snapshot.py`
 
@@ -2032,9 +2032,9 @@ _指标分析(需求3)数据层 —— 大改造III C2。._
 | function | `_norm_name `(private)`` | 17 | 项目名规范化(合并连续空白 + 小写)用于跨表松匹配。 |
 | function | `build_name_to_code` | 22 | 从项目主数据行 ``[{project_id, project_name}]`` 建「规范化项目名(地址) → 项目编码」映射。 |
 | function | `resolve_project_key` | 41 | 把合同台账里的项目标识(常是地址名, 偶带编码前缀)解析成项目主数据编码。 |
-| function | `area_unit_rates_for_project` | 65 | 单个项目「建面单方」逐码值: 预算/动态 + 建面单方(÷建筑面积) + 生活面积单方(÷生活面积)。 |
-| function | `benchmark_unit_rates_for_project` | 91 | 单个项目「基准单方」逐码值(基准指标 = 用户选的面积类型, 基准工程量 = 该面积值)。 |
-| function | `contract_unit_rates` | 112 | 「合同单方」逐行 —— 一行 = 一个(合同 × 项目)(owner 拍板, 非每 Cost Code 一行)。 |
+| function | `area_unit_rates_for_project` | 66 | 单个项目「建面单方」逐码值: 预算/动态 + 建面单方(÷建筑面积) + 生活面积单方(÷生活面积)。 |
+| function | `benchmark_unit_rates_for_project` | 92 | 单个项目「基准单方」逐码值(基准指标 = 用户选的面积类型, 基准工程量 = 该面积值)。 |
+| function | `contract_unit_rates` | 113 | 「合同单方」逐行 —— 一行 = 一个(合同 × 项目)(owner 拍板, 非每 Cost Code 一行)。 |
 
 ### `costflow/services/local_save.py`
 

@@ -204,5 +204,24 @@ class RenderPostEvalTest(unittest.TestCase):
         self.assertIn("没有可评估的项目", html)
 
 
+class FeeCategoryTableTest(unittest.TestCase):
+    def test_zero_total_shows_dash_not_fake_100pct(self):
+        # 复核修: 全 0 金额时, 合计占比应「—」与各行一致, 不再硬编码 100%(自相矛盾)。
+        from costflow.services.cost_report_html import _fee_category_table
+
+        html = _fee_category_table(
+            {"人工费": 0.0, "材料费": 0.0, "分包商费用": 0.0, "其他费用": 0.0}, "预算金额"
+        )
+        self.assertNotIn("100.0%", html)
+        self.assertIn("—", html)
+
+    def test_nonzero_total_shows_100pct(self):
+        from costflow.services.cost_report_html import _fee_category_table
+
+        html = _fee_category_table({"人工费": 60.0, "材料费": 40.0}, "动态成本")
+        self.assertIn("100.0%", html)  # total>0 → 合计 100%
+        self.assertIn("60.0%", html)  # 人工 60/100
+
+
 if __name__ == "__main__":
     unittest.main()

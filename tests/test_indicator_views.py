@@ -185,6 +185,15 @@ class ProjectKeyResolveTest(unittest.TestCase):
         n2c, known = self._maps()
         self.assertEqual(resolve_project_key("S0239", n2c, known), "S0239")
 
+    def test_code_like_address_not_misresolved(self):
+        # 复核修: "S560 Main St" 以 S+数字 开头但 S560 非已知编码 → 不该被剥前缀错配到别的项目。
+        n2c = build_name_to_code([{"project_id": "S0042", "project_name": "Main St"}])
+        known = {"S0042"}
+        self.assertEqual(resolve_project_key("S560 Main St", n2c, known), "S560 Main St")
+        # 而真实编码前缀(S0042 已知)仍正常剥前缀解析。
+        n2c2 = build_name_to_code([{"project_id": "S0042", "project_name": "560 Madrone Ave"}])
+        self.assertEqual(resolve_project_key("S0042  560 Madrone Ave", n2c2, {"S0042"}), "S0042")
+
     def test_unresolved_returns_raw(self):
         n2c, known = self._maps()
         self.assertEqual(resolve_project_key("某未知地址", n2c, known), "某未知地址")

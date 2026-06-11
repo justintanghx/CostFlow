@@ -52,13 +52,14 @@ def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> st
     n = _norm_name(s)
     if n in name_to_code:
         return name_to_code[n]
+    # 仅当前导 token 本身是「已知编码」才剥前缀("S0042  560 Madrone")——否则像 "S560 Main St"
+    # 这种以 S+数字 开头的真实地址会被误剥成 "Main St" 再错配到别的项目(复核修, 防误解析)。
     m = _CODE_PREFIX_RE.match(s)
-    if m:
+    if m and m.group(0) in known_codes:
         rest = _norm_name(s[m.end() :])
         if rest in name_to_code:
             return name_to_code[rest]
-        if m.group(0) in known_codes:
-            return m.group(0)
+        return m.group(0)
     return s
 
 

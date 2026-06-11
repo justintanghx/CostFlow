@@ -196,7 +196,8 @@ def _fee_category_table(amounts: dict, title_amount: str) -> str:
         f"<th align='left'>费用类别</th><th align='right'>{_esc(title_amount)}</th>"
         f"<th align='right'>占比</th></tr>{body}"
         f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
-        f"<td align='right'>{_money(total)}</td><td align='right'>100.0%</td></tr></table>"
+        # 合计占比: total>0 → 100.0%; total=0 → 「—」(与各行一致, 不再硬编码 100% 自相矛盾)。复核修。
+        f"<td align='right'>{_money(total)}</td><td align='right'>{_pct(total, total)}</td></tr></table>"
     )
 
 
