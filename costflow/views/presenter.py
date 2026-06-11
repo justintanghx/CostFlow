@@ -2217,6 +2217,47 @@ def subject_amounts_for_code(
     return round(budget_amount, 2), round(incurred, 2), round(unincurred, 2), dynamic, has_budget
 
 
+def subject_amounts_by_code(
+    flat,
+    cost_codes,
+    contracts_by_row,
+    project_budgets_by_code,
+    budgets,
+    analysis_overrides=None,
+) -> Dict[str, dict]:
+    """每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。
+
+    供付款视角「预算金额/动态成本」列、指标分析「建面/基准单方」等复用同一口径, 保证全软件逐码金额
+    与科目视角完全一致(单一数据源)。只含叶子码(隐藏一级/有子二级, 与科目/费用类别视角同口径)。
+    返回 ``{code: {"budget","incurred","unincurred","dynamic","has_budget","desc"}}``。大改造III C2 地基。
+    """
+    grouped, _ = _group_flat_by_cost_code(flat, cost_codes)
+    parents = _parent_codes(cost_codes)
+    out: Dict[str, dict] = {}
+    for ent in cost_codes.ordered:
+        code = ent.code
+        if not code or code in parents:
+            continue
+        budget, incurred, unincurred, dynamic, has_budget = subject_amounts_for_code(
+            code,
+            ent,
+            grouped.get(code),
+            contracts_by_row,
+            project_budgets_by_code,
+            budgets,
+            analysis_overrides,
+        )
+        out[code] = {
+            "budget": budget,
+            "incurred": incurred,
+            "unincurred": unincurred,
+            "dynamic": dynamic,
+            "has_budget": has_budget,
+            "desc": ent.description,
+        }
+    return out
+
+
 def _build_fee_category_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
