@@ -2622,6 +2622,19 @@ class ContractLedgerDAO:
                 (now, now, org_id, str(line_id)),
             )
 
+    def set_remark(self, org_id: str, contract_id: str, remark: str) -> None:
+        """只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。
+
+        定点 UPDATE 仅动 remark/updated_at/revision, 不碰 vendor/金额/范围等其它字段
+        (有别于 ``upsert_contract`` 的整行替换), 防止单改备注时误清其它数据。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_contract_ledger SET remark=?, updated_at=?, revision=revision+1 "
+                "WHERE org_id=? AND id=?",
+                (str(remark or ""), now, org_id, str(contract_id)),
+            )
+
 
 class ContractRowOverrideDAO:
     """人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。

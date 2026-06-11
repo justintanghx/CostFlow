@@ -246,6 +246,184 @@ class GridMixin:
             print(f"payment view project names warning: {e}")
         pv.load(timelines, desc_by_code=desc_by_code, project_names=project_names)
 
+    def _v2_metrics_areas_and_names(self):
+        """全项目的面积口径(project_info_values) + 中文名, 供指标矩阵列 + 合同行取面积。大改造III C2g。"""
+        areas: dict = {}
+        names: dict = {}
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return areas, names
+        try:
+            from costflow.services.project_views import ProjectInfoPresenter
+
+            view = ProjectInfoPresenter(db).build_view()
+            for presented in view.rows:
+                vals = dict(getattr(presented, "values", {}) or {})
+                pid = str(vals.get("project_id") or getattr(presented, "row_key", "") or "")
+                if not pid:
+                    continue
+                areas[pid] = vals
+                names[pid] = str(vals.get("project_name") or pid)
+        except Exception as e:  # noqa: BLE001 — 面积取数失败不应中断渲染
+            print(f"_v2_metrics_areas_and_names warning: {e}")
+        return areas, names
+
+    def _v2_metrics_contract_inputs(self):
+        """合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。"""
+        out: list = []
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return out
+        try:
+            from costflow.db import ContractLedgerDAO
+            from costflow.views.presenter import contract_project_ids
+
+            def _g(row, key, default=""):
+                try:
+                    return row[key]
+                except (KeyError, IndexError):
+                    return default
+
+            for contract, lines in ContractLedgerDAO(db).list_with_lines("local"):
+                projects = contract_project_ids(contract)
+                fallback = projects[0] if projects else ""
+                ln_adj = []
+                for ln in lines:
+                    ln_adj.append(
+                        {
+                            "code": str(_g(ln, "scope_cost_code") or ""),
+                            "amount": _g(ln, "split_amount", None),
+                            "project_id": str(_g(ln, "project_id") or "").strip() or fallback,
+                        }
+                    )
+                out.append(
+                    {
+                        "id": str(contract["id"]),
+                        "name": str(_g(contract, "contract_name") or ""),
+                        "vendor_name": str(_g(contract, "vendor_name") or ""),
+                        "signed_date": str(_g(contract, "signed_date") or ""),
+                        "remark": str(_g(contract, "remark") or ""),
+                        "amount": _g(contract, "contract_amount", None),
+                        "fallback_project_id": fallback,
+                        "lines": ln_adj,
+                    }
+                )
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_metrics_contract_inputs warning: {e}")
+        return out
+
+    def _v2_load_metrics_view(self, records=None):
+        """指标分析: 建面/基准/合同三子标签, 按项目 scoped 走科目口径金额 ÷ 面积。大改造III C2g。
+
+        金额逐码 = ``subject_amounts_by_code``(科目视角口径, 单一来源); 按 split 的
+        ``recognized_project_id`` 把 flat 分到各项目, 各自取该项目预算 → 该项目逐码预算/动态;
+        面积走 ``project_info_values``。合同单方一行 = 合同×项目(独立于流程筛选, 取全台账)。"""
+        from costflow.services.indicator_views import (
+            area_unit_rates_for_project,
+            contract_unit_rates,
+        )
+        from costflow.views.metrics_view import (
+            build_benchmark_matrix,
+            build_building_matrix,
+            build_contract_table,
+        )
+        from costflow.views.presenter import subject_amounts_by_code
+
+        mw = getattr(self, "_v2_metrics_widget", None)
+        if mw is None:
+            return
+        engine = self._costflow_split_engine
+        cost_codes = self._costflow_cost_codes
+        if engine is None or cost_codes is None or getattr(self, "_costflow_db", None) is None:
+            mw.load(None, None, None)
+            return
+        recs = records
+        if recs is None:
+            all_recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is None:
+                recs = all_recs
+            else:
+                recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
+        areas_by_project, names_by_project = self._v2_metrics_areas_and_names()
+        desc_by_code = {}
+        for e in getattr(cost_codes, "ordered", []) or []:
+            if getattr(e, "code", ""):
+                desc_by_code[e.code] = getattr(e, "description", "") or ""
+        self._v2_ensure_splits_for_records(recs)
+        contracts_by_row = self._v2_build_contracts_by_row(engine, recs)
+        budgets = self._v2_load_budgets()
+        overrides = self._v2_analysis_overrides()
+        # 按项目 scoped flat(取数叶子的 recognized_project_id)。
+        flat_by_pid: dict = {}
+        for rec in recs:
+            for sr in engine.rows_by_record.get(rec.record_id, []) or engine.auto_split(rec):
+                pid = str(getattr(sr, "recognized_project_id", "") or "")
+                if pid:
+                    flat_by_pid.setdefault(pid, []).append((rec, sr))
+        project_order = sorted(flat_by_pid, key=lambda p: names_by_project.get(p, p))
+        per_project_building: dict = {}
+        per_project_amounts: dict = {}
+        for pid in project_order:
+            budgets_p = self._v2_load_project_budgets_by_code({pid})
+            amounts_p = subject_amounts_by_code(
+                flat_by_pid[pid], cost_codes, contracts_by_row, budgets_p, budgets, overrides
+            )
+            per_project_amounts[pid] = amounts_p
+            per_project_building[pid] = area_unit_rates_for_project(
+                amounts_p, areas_by_project.get(pid) or {}
+            )
+        bench_by_code = getattr(self, "_v2_metrics_benchmark_by_code", {}) or {}
+        bench_by_contract = getattr(self, "_v2_metrics_benchmark_by_contract", {}) or {}
+        building = build_building_matrix(
+            per_project_building, project_order, names_by_project, desc_by_code
+        )
+        benchmark = build_benchmark_matrix(
+            per_project_amounts,
+            areas_by_project,
+            project_order,
+            benchmark_by_code=bench_by_code,
+            names_by_project=names_by_project,
+            desc_by_code=desc_by_code,
+        )
+        contract = build_contract_table(
+            contract_unit_rates(
+                self._v2_metrics_contract_inputs(),
+                areas_by_project,
+                names_by_project,
+                desc_by_code,
+                bench_by_contract,
+            )
+        )
+        mw.load(building, benchmark, contract)
+
+    def _v2_on_metrics_edited(self, kind, ident, col_key, new_value):
+        """指标分析可编辑列回写(大改造III C2h): 合同备注↔合同台账双向同步; 基准指标改选→持久化重算。"""
+        ident = ident or {}
+        try:
+            if col_key == "mc_remark" and kind == "contract":
+                cid = str(ident.get("contract_id") or "")
+                if cid and getattr(self, "_costflow_db", None) is not None:
+                    from costflow.db import ContractLedgerDAO
+
+                    # 定点改备注(不碰其它字段); 合同台账视角 reload 即见 = 双向同步。
+                    ContractLedgerDAO(self._costflow_db).set_remark(
+                        "local", cid, str(new_value or "")
+                    )
+            elif col_key == "mc_benchmark" and kind == "contract":
+                cid = str(ident.get("contract_id") or "")
+                store = getattr(self, "_v2_metrics_benchmark_by_contract", None)
+                if store is not None and cid:
+                    store[cid] = str(new_value or "")
+                    self._v2_load_metrics_view()
+            elif col_key == "mx_benchmark" and kind == "benchmark":
+                code = str(ident.get("cost_code") or "")
+                store = getattr(self, "_v2_metrics_benchmark_by_code", None)
+                if store is not None and code:
+                    store[code] = str(new_value or "")
+                    self._v2_load_metrics_view()
+        except Exception as e:  # noqa: BLE001 — 回写失败不应崩界面
+            print(f"_v2_on_metrics_edited warning: {e}")
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -286,6 +464,24 @@ class GridMixin:
                     print(f"payment view load warning: {e}")
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("付款视角")
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            # 指标分析(大改造III C2): 建面/基准/合同三子标签复合控件, 走栈页。
+            try:
+                from costflow.views.grid_columns import ViewMode as _VMMetrics
+
+                is_metrics = self._v2_view_mode == _VMMetrics.METRICS
+            except Exception:
+                is_metrics = False
+            mw = getattr(self, "_v2_metrics_widget", None)
+            if is_metrics and mw is not None:
+                stack.setCurrentWidget(mw)
+                try:
+                    self._v2_load_metrics_view(records)
+                except Exception as e:
+                    print(f"metrics view load warning: {e}")
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText("指标分析")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             stack.setCurrentWidget(self._v2_dyn_grid)
