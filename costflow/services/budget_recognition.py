@@ -40,48 +40,48 @@ def _normalise_text(value) -> str:
 def recognize_budget_row(
     cost_code_cell, name_cell, description_cell, index: CostCodeIndex
 ) -> tuple[str, str]:
-    """Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match."""
+    """Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match.
+
+    ① code-first: 单元格码经规范化命中字典(或 "<code> <desc>" 组合形)。② 否则**借鉴流程视角的强
+    识别** ``recognize_split_cost_code``(owner: 数字码不同但**描述相同/意思相同**也该匹配——如预算
+    "Temp Fencing Materials"[01-56-0020] 应配字典 01-56-0011[Temp Fencing Materials])。强识别 =
+    描述子串0.9 / 最长描述优先 / 释义兜底, 阈值足够高: 弱重叠(Administrative Requirements vs
+    General Requirement)不会误配 → 留空。比旧的本地弱模糊更准, 且与流程识别口径一致。
+    """
     if index is None:
         return ("", "")
-    # ① code-first
+    # ① code-first(单元格码命中字典)。
     raw = str(cost_code_cell or "").strip()
     if raw:
-        entry = None
         norm = normalise_cost_code(raw)
-        is_code = looks_like_cost_code(norm)
-        if is_code:
+        if looks_like_cost_code(norm):
             entry = index.get(norm)
-        if entry is None:
-            entry = index.get(raw)  # also peels "<code> <desc>" combined form
+            if entry is not None:
+                return (entry.code, entry.desc_zh)
+        entry = index.get(raw)  # also peels "<code> <desc>" combined form
         if entry is not None:
             return (entry.code, entry.desc_zh)
-        # owner item4/5: 单元格本身是「明确的 Cost Code」但字典里没有(如预算用 01-30-0000 而科目释义
-        # 无此码)→ **留空**, 绝不用描述模糊把它乱配到别的码(原 bug: 01-30-0000→01-00-0000 /
-        # 01-30-0030→07-21-0030 Insulation)。字典里没有的科目应空着; 下次重导含该码的科目释义即
-        # code-first 命中(item5)。仅当**没有**明确码时才走描述模糊(③)。
-        if is_code:
+    # ② 借鉴流程视角强识别(描述/释义); 数字码不同但描述/意思相同 → 匹配, 弱重叠 → 留空。
+    budget_text = f"{name_cell or ''} {description_cell or ''}"
+    code, desc_zh, _state = recognize_split_cost_code(cost_code_cell, budget_text, index)
+    # 防「释义兜底」把毫无词汇重叠的行也配上(如 Regulatory Requirements→Fire Suppression /
+    # Project Management→General Requirement): 要求匹配到的字典英文描述与预算描述至少共享一个
+    # ≥4 字母实词, 否则判不可靠 → 留空(准确优先, owner 反复强调宁缺毋滥别乱配)。
+    if code:
+        ent = index.get(code)
+        cand_desc = getattr(ent, "description", "") if ent is not None else ""
+        if not _share_significant_word(budget_text, cand_desc):
             return ("", "")
-    # ② fuzzy text on name + description(仅当无明确 Cost Code 单元格时, 给描述行兜底识别)
-    text = _normalise_text(f"{name_cell or ''} {description_cell or ''}")
-    if text:
-        best = None
-        best_score = 0.0
-        for entry in index.ordered:
-            if not entry.code:
-                continue
-            for candidate in (entry.description, entry.desc_zh):
-                cand = _normalise_text(candidate)
-                if not cand:
-                    continue
-                score = SequenceMatcher(None, text, cand).ratio()
-                if cand in text or text in cand:
-                    score = max(score, 0.9)
-                if score > best_score:
-                    best_score = score
-                    best = entry
-        if best is not None and best_score >= FUZZY_THRESHOLD:
-            return (best.code, best.desc_zh)
-    return ("", "")
+    return (code, desc_zh)
+
+
+def _sig_words(s) -> set:
+    """提取 ≥4 字母的英文实词(小写), 用于判断两段描述是否真有词汇重叠。"""
+    return set(re.findall(r"[a-z]{4,}", str(s or "").lower()))
+
+
+def _share_significant_word(a, b) -> bool:
+    return bool(_sig_words(a) & _sig_words(b))
 
 
 def _fuzzy_candidates(index: CostCodeIndex):

@@ -88,12 +88,14 @@ def test_recognition_code_first_fuzzy_blank():
     )
     # ② fuzzy on name/description
     assert recognize_budget_row("", "wood framing", "rough carpentry", idx)[0] == "06-11-0000"
-    # ③ blank: unknown code and unmatchable text
+    # ③ blank: unknown code and unmatchable text → 留空(无词汇重叠不乱配)。
     assert recognize_budget_row("99-99-9999", "zzz qqq nothing", "", idx) == ("", "")
-    # item4 复核修: 单元格有「明确 Cost Code」但字典没有 → 留空, 绝不用描述模糊乱配到别的码
-    # ("01-30-0000" 不在字典; 描述 "Wood Framing" 本会模糊命中 06-11-0000, 但有明确码 → 应空)。
-    assert recognize_budget_row("01-30-0000", "Wood Framing", "", idx) == ("", "")
-    # 反例: 同描述、**无**明确码 → 仍模糊命中(不破坏纯描述行识别)。
+    # item4(复核2/owner): 数字码不在字典但**描述相同/意思相同** → 按描述匹配(借鉴流程识别)。
+    # "01-30-0000"(不在字典) + "Wood Framing"(字典 06-11-0000 描述) → 06-11-0000。
+    assert recognize_budget_row("01-30-0000", "Wood Framing", "", idx)[0] == "06-11-0000"
+    # 但描述毫无词汇重叠 → 留空(防 Regulatory Requirements→Fire Suppression 那类乱配)。
+    assert recognize_budget_row("01-41-0000", "Regulatory Requirements", "", idx) == ("", "")
+    # 无明确码、描述匹配 → 仍命中。
     assert recognize_budget_row("", "Wood Framing", "", idx)[0] == "06-11-0000"
 
 
@@ -108,23 +110,23 @@ def test_v2_recognize_all_budgets_reapplies_dict(db):
     dao = ProjectBudgetVersionDAO(db)
     v = _sample_version("v1", 1100.0, summary_idx=3)
     v["snapshot"] = copy.deepcopy(v["snapshot"])
-    # 第1行: 明确码 01-30-0000(字典没有), 描述本会模糊命中 06-11-0000 Wood Framing。
-    v["snapshot"]["values"][1] = ["01-30-0000", "wood framing stuff", "", "100"]
-    # prior 存了「错码」(模拟旧 bug: 01-30 被误配成 06-11-0000)。
+    # 第1行: 明确码 01-30-0000(字典没有), 但描述 "wood framing" 与字典 06-11-0000 相同 → 应按描述配。
+    v["snapshot"]["values"][1] = ["01-30-0000", "wood framing", "", "100"]
+    # prior 存了「错码」(模拟旧 bug); 重识别应纠正成描述匹配的 06-11-0000。
     v["recognized"] = {
-        "1": {"cost_code": "06-11-0000 Wood", "desc_zh": "误配"},
+        "1": {"cost_code": "99-99-9999 Wrong", "desc_zh": "旧错码"},
         "2": {"cost_code": "06-11-0000 Wood", "desc_zh": "木结构框架"},
     }
     dao.add_version(LOCAL_ORG_ID, "P1", v)
 
     w = MainWindow.__new__(MainWindow)
     w._costflow_db = db
-    w._costflow_cost_codes = _index()  # 无 01-30-0000
+    w._costflow_cost_codes = _index()  # 无 01-30-0000; 有 06-11-0000 Wood Framing
     n = w._v2_recognize_all_budgets()
     assert n >= 1
     rec = json.loads(dao.current_for_project(LOCAL_ORG_ID, "P1")["recognized_json"])
-    # row1 (明确码但字典没有) → 不再误配, 留空。
-    assert not (rec.get("1") or {}).get("cost_code")
+    # row1: 旧错码 99-99-9999 → 重识别按描述纠正为 06-11-0000(数字码不同但描述相同)。
+    assert (rec.get("1") or {}).get("cost_code", "").startswith("06-11-0000")
     # row2 (06-11-0000 在字典) → 仍正确识别。
     assert (rec.get("2") or {}).get("cost_code", "").startswith("06-11-0000")
 
