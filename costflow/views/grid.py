@@ -1224,6 +1224,77 @@ class Grid(QTableView):
         self._update_footer_geometry()
         self._update_frozen_geometry()
 
+    def export_snapshot(self, sheet_name: str = ""):
+        """把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 +
+        合并(读视图实际 span) + 折叠层级(cost_code_level)/折叠隐藏(isRowHidden) + http 单元格超链接
+        (流程视角原始网址)。供 services.excel_workbook_export.export_views 写出带样式 xlsx。大改造III B2b。"""
+        from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+
+        def _brush_hex(v):
+            if v is None:
+                return None
+            try:
+                return v.color().name()  # QBrush → QColor → #rrggbb
+            except AttributeError:
+                try:
+                    return v.name()  # 已是 QColor
+                except AttributeError:
+                    return None
+
+        model = self._model
+        cols = model.columns()
+        ncols = len(cols)
+        nrows = model.rowCount()
+        grows = model.rows()
+        out_cols = [
+            ExportColumn(
+                key=col.key,
+                label=col.label,
+                width_chars=max(4.0, round((self.columnWidth(c) or col.width or 90) / 7.0, 1)),
+                align=getattr(col, "align", "left"),
+            )
+            for c, col in enumerate(cols)
+        ]
+        rows_out, outline_levels, collapsed_rows, merges = [], [], [], []
+        for r in range(nrows):
+            grow = grows[r] if r < len(grows) else None
+            cells = []
+            for c in range(ncols):
+                idx = model.index(r, c)
+                val = model.data(idx, Qt.ItemDataRole.DisplayRole)
+                val = "" if val is None else val
+                font = model.data(idx, GridModel.FONT_ROLE)
+                bold = bool(font.bold()) if font is not None else False
+                link = (
+                    val
+                    if isinstance(val, str) and val.startswith(("http://", "https://"))
+                    else None
+                )
+                cells.append(
+                    ExportCell(
+                        value=val,
+                        bg=_brush_hex(model.data(idx, GridModel.BG_ROLE)),
+                        fg=_brush_hex(model.data(idx, GridModel.FG_ROLE)),
+                        bold=bold,
+                        hyperlink=link,
+                    )
+                )
+                rs, cs = self.rowSpan(r, c), self.columnSpan(r, c)
+                if rs > 1 or cs > 1:  # 仅在 span 左上角触发(被覆盖单元格 span=1)
+                    merges.append((r, c, r + rs - 1, c + cs - 1))
+            rows_out.append(cells)
+            outline_levels.append(int(getattr(grow, "cost_code_level", 0) or 0) if grow else 0)
+            collapsed_rows.append(bool(self.isRowHidden(r)))
+        return ExportSheet(
+            name=sheet_name or "Sheet",
+            columns=out_cols,
+            rows=rows_out,
+            freeze_header_rows=1,
+            merges=merges,
+            outline_levels=outline_levels,
+            collapsed_rows=collapsed_rows,
+        )
+
     def set_footer_row(self, row: Optional[GridRow]) -> None:
         if row is None:
             self._footer_active = False
