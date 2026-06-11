@@ -1,0 +1,141 @@
+"""指标分析复合控件 —— 大改造III C2f。
+
+一个 QTabWidget: 建面单方 / 基准单方 / 合同单方 三子标签。前两者是横向列组矩阵(每项目一组列,
+两行表头=项目名 + 列名), 合同单方是竖表。表用轻量 QTableView + QStandardItemModel; 可编辑列
+(基准指标/合同备注)改动经 ``edited`` 信号上抛, 控制器接线步骤做持久化与双向同步(C2g/C2h)。
+
+纯展示+发信号控件, 可 offscreen 冒烟测试。数据装配(按项目 scoped 的科目口径金额 + 面积)在控制器。
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QLabel, QTableView, QTabWidget, QVBoxLayout, QWidget
+
+from .metrics_view import G_FIXED, MetricTable
+
+_EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class MetricsViewWidget(QWidget):
+    """指标分析: 建面单方 / 基准单方 / 合同单方 三子标签。
+
+    ``edited(kind, ident, col_key, new_value)``: kind ∈ {"building","benchmark","contract"};
+    ident = 该行身份 dict(合同单方含 contract_id/project_id; 基准矩阵含 cost_code)。
+    """
+
+    edited = pyqtSignal(str, dict, str, str)
+
+    TAB_BUILDING = "建面单方"
+    TAB_BENCHMARK = "基准单方"
+    TAB_CONTRACT = "合同单方"
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._tabs = QTabWidget(self)
+        self._tabs.setDocumentMode(True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._tabs)
+        self._loaded: dict[str, MetricTable | None] = {}
+        self._suppress = False  # 填充模型时压制 itemChanged, 不误判为用户编辑
+
+    def tab_labels(self) -> list[str]:
+        return [self._tabs.tabText(i) for i in range(self._tabs.count())]
+
+    def load(
+        self,
+        building: MetricTable | None,
+        benchmark: MetricTable | None,
+        contract: MetricTable | None,
+    ) -> None:
+        """用三张 MetricTable 重建三子标签。None/空表 → 占位提示。"""
+        self._loaded = {"building": building, "benchmark": benchmark, "contract": contract}
+        self._tabs.clear()
+        self._tabs.addTab(self._make_tab("building", building, two_line=True), self.TAB_BUILDING)
+        self._tabs.addTab(self._make_tab("benchmark", benchmark, two_line=True), self.TAB_BENCHMARK)
+        self._tabs.addTab(self._make_tab("contract", contract, two_line=False), self.TAB_CONTRACT)
+
+    def _make_tab(self, kind: str, table: MetricTable | None, two_line: bool) -> QWidget:
+        if table is None or not table.rows:
+            ph = QLabel("当前没有可显示的数据（请先筛选项目并导入预算/合同台账）。", self)
+            ph.setStyleSheet("color:#9aa0a6; padding:16px;")
+            ph.setWordWrap(True)
+            return ph
+        model = QStandardItemModel(len(table.rows), len(table.columns), self)
+        headers = []
+        for c in table.columns:
+            grp = table.group_labels.get(c.group_id, "")
+            two = two_line and grp and c.group_id != G_FIXED
+            headers.append(f"{grp}\n{c.label}" if two else c.label)
+        model.setHorizontalHeaderLabels(headers)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        self._suppress = True
+        for r, row in enumerate(table.rows):
+            for ci, col in enumerate(table.columns):
+                item = QStandardItem(str(row.cells.get(col.key, "")))
+                editable = bool(col.editable or (col.key in row.editable_override))
+                item.setEditable(editable)
+                if col.align == "right":
+                    item.setTextAlignment(right)
+                if editable:
+                    ident = dict(row.raw_cells)
+                    ident.setdefault("cost_code", row.cells.get("mx_code", ""))
+                    item.setData({"kind": kind, "key": col.key, "ident": ident}, _EDIT_ROLE)
+                model.setItem(r, ci, item)
+        self._suppress = False
+        model.itemChanged.connect(self._on_item_changed)
+        view = QTableView(self)
+        view.setModel(model)
+        view.setAlternatingRowColors(True)
+        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        view.verticalHeader().setDefaultSectionSize(22)
+        view.verticalHeader().setVisible(False)
+        for ci, col in enumerate(table.columns):
+            view.setColumnWidth(ci, int(getattr(col, "width", 100) or 100))
+        return view
+
+    def _on_item_changed(self, item: QStandardItem) -> None:
+        if self._suppress:
+            return
+        payload = item.data(_EDIT_ROLE)
+        if not payload:
+            return
+        self.edited.emit(payload["kind"], payload["ident"], payload["key"], item.text())
+
+    def export_sheets(self) -> list:
+        """三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。"""
+        from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+
+        def _sheet(name: str, table: MetricTable | None) -> ExportSheet | None:
+            if table is None or not table.rows:
+                return None
+            ecols = []
+            for c in table.columns:
+                grp = table.group_labels.get(c.group_id, "")
+                label = f"{grp} {c.label}".strip() if (grp and c.group_id != G_FIXED) else c.label
+                ecols.append(
+                    ExportColumn(
+                        c.key,
+                        label,
+                        width_chars=max(4.0, round((getattr(c, "width", 100) or 100) / 7.0, 1)),
+                        align=getattr(c, "align", "left"),
+                    )
+                )
+            erows = [
+                [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
+                for row in table.rows
+            ]
+            return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+
+        sheets = []
+        for name, kind in (
+            (self.TAB_BUILDING, "building"),
+            (self.TAB_BENCHMARK, "benchmark"),
+            (self.TAB_CONTRACT, "contract"),
+        ):
+            s = _sheet(name, self._loaded.get(kind))
+            if s is not None:
+                sheets.append(s)
+        return sheets
