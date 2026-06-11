@@ -2664,6 +2664,13 @@ class AnalysisMixin:
                 self._v2_recognize_all_contract_scopes()
             except Exception as e:
                 print(f"_v2_reload_cost_code_index contract rerecognize warning: {e}")
+        # item5/item4 落地: 用新字典重识别所有 current 预算版本(否则 item4 的"字典没有的码留空"修复
+        # 不会作用到 existing 预算——预算识别冻结在导入时, 完整重算不动它)。保留用户 override 行。
+        if hasattr(self, "_v2_recognize_all_budgets"):
+            try:
+                self._v2_recognize_all_budgets()
+            except Exception as e:
+                print(f"_v2_reload_cost_code_index budget rerecognize warning: {e}")
         self._v2_cost_summary_cache = None
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()

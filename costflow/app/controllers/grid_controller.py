@@ -78,8 +78,15 @@ class GridMixin:
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
         else:
             self._v2_cost_summary_cache = None
+        # item4/5: 快速重算也用当前字典重识别预算(让"字典没有的码留空"等修复落到 existing 预算;
+        # 否则预算识别冻结在导入时, 重算不动它)。仅 2-3 个预算版本, 秒级。
+        if hasattr(self, "_v2_recognize_all_budgets"):
+            try:
+                self._v2_recognize_all_budgets()
+            except Exception as e:  # noqa: BLE001
+                print(f"_v2_force_recalc budget rerecognize warning: {e}")
         self._v2_refresh_all_views()
-        QMessageBox.information(self, "重算", "已按当前数据重新计算并刷新所有视角。")
+        QMessageBox.information(self, "重算", "已按当前数据重新计算并刷新所有视角（含预算重识别）。")
 
     def _v2_force_resplit(self) -> None:
         """owner: 在软件内「完整重新识别(重拆)」——不用重开软件。
@@ -99,6 +106,13 @@ class GridMixin:
         if getattr(self, "_split_precompute_worker", None) is not None:
             QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
             return
+        # item4/5/10: 完整重新识别也用当前字典重识别预算 + 合同(预算/合同识别不在流程重拆里)。
+        for fn in ("_v2_recognize_all_budgets", "_v2_recognize_all_contract_scopes"):
+            if hasattr(self, fn):
+                try:
+                    getattr(self, fn)()
+                except Exception as e:  # noqa: BLE001
+                    print(f"_v2_force_resplit {fn} warning: {e}")
         try:
             cache.clear_auto_rows()  # 删自动行, 保留用户手改行(安全阀)
             from costflow.services.split_cache import invalidate_source_split_cache

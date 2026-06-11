@@ -97,6 +97,38 @@ def test_recognition_code_first_fuzzy_blank():
     assert recognize_budget_row("", "Wood Framing", "", idx)[0] == "06-11-0000"
 
 
+def test_v2_recognize_all_budgets_reapplies_dict(db):
+    # item5c: _v2_recognize_all_budgets 用当前字典重识别所有 current 预算, 让 item4 修复
+    # (字典没有的明确码留空)落到 existing 预算(否则识别冻结在导入时, 重算不动它)。
+    import copy
+    import json
+
+    from costflow.app.main_window import MainWindow
+
+    dao = ProjectBudgetVersionDAO(db)
+    v = _sample_version("v1", 1100.0, summary_idx=3)
+    v["snapshot"] = copy.deepcopy(v["snapshot"])
+    # 第1行: 明确码 01-30-0000(字典没有), 描述本会模糊命中 06-11-0000 Wood Framing。
+    v["snapshot"]["values"][1] = ["01-30-0000", "wood framing stuff", "", "100"]
+    # prior 存了「错码」(模拟旧 bug: 01-30 被误配成 06-11-0000)。
+    v["recognized"] = {
+        "1": {"cost_code": "06-11-0000 Wood", "desc_zh": "误配"},
+        "2": {"cost_code": "06-11-0000 Wood", "desc_zh": "木结构框架"},
+    }
+    dao.add_version(LOCAL_ORG_ID, "P1", v)
+
+    w = MainWindow.__new__(MainWindow)
+    w._costflow_db = db
+    w._costflow_cost_codes = _index()  # 无 01-30-0000
+    n = w._v2_recognize_all_budgets()
+    assert n >= 1
+    rec = json.loads(dao.current_for_project(LOCAL_ORG_ID, "P1")["recognized_json"])
+    # row1 (明确码但字典没有) → 不再误配, 留空。
+    assert not (rec.get("1") or {}).get("cost_code")
+    # row2 (06-11-0000 在字典) → 仍正确识别。
+    assert (rec.get("2") or {}).get("cost_code", "").startswith("06-11-0000")
+
+
 def test_version_dao_add_reimport_history(db):
     import copy
 

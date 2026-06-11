@@ -905,6 +905,56 @@ class EditingMixin:
             self._v2_bulk_area_ctx = None
         return n
 
+    def _v2_recognize_all_budgets(self) -> int:
+        """用当前字典重识别**所有 current 预算版本**的 Cost Code(item5/owner: 导入科目释义/完整重算后
+        预算自动重新匹配 → item4 修复[字典没有的码留空]才会落到 existing 预算)。
+
+        ``recompute_recognition`` 只重算非 override 行、保留用户手选(override=True)行。返回处理版本数。"""
+        import json
+
+        db = self._costflow_db
+        idx = getattr(self, "_costflow_cost_codes", None)
+        if db is None or idx is None:
+            return 0
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+            from costflow.services.project_budget_workbook import recompute_recognition
+
+            dao = ProjectBudgetVersionDAO(db)
+            pids = [
+                str(r["project_id"])
+                for r in db.fetchall(
+                    "SELECT DISTINCT project_id FROM cloud_project_budget_versions "
+                    "WHERE org_id='local' AND is_current=1 AND COALESCE(is_deleted,0)=0"
+                )
+            ]
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_recognize_all_budgets list warning: {e}")
+            return 0
+        n = 0
+        for pid in pids:
+            try:
+                ver = dao.current_for_project("local", pid)
+                if ver is None:
+                    continue
+                grid = json.loads(ver["snapshot_json"] or "{}")
+                label_map = json.loads(ver["column_label_map_json"] or "{}")
+                prior = json.loads(ver["recognized_json"] or "{}")
+                recognized, merges = recompute_recognition(
+                    grid,
+                    label_map,
+                    ver["header_row_number"],
+                    ver["summary_row_index"],
+                    idx,
+                    prior=prior,
+                )
+                grid["recog_merges"] = merges
+                dao.update_current("local", pid, recognized=recognized, snapshot=grid)
+                n += 1
+            except Exception as e:  # noqa: BLE001 — 单项目失败不影响其余
+                print(f"  budget rerecognize {pid} warning: {e}")
+        return n
+
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
 
