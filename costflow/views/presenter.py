@@ -1147,10 +1147,19 @@ def _fmt_amount(v) -> str:
 
 
 def _to_float(v) -> float:
+    # owner 预算 Excel 金额带 $(如 "$40,141.50") → 原版只去 ","、不去 "$" → 解析成 0 →
+    # 科目视角预算列恒空(item8 提3次根因)。这里去 $/, + 会计负数括号, 与 project_budget_workbook
+    # ._to_float 同口径。
+    s = str(v if v is not None else "").strip().replace(",", "").replace("$", "")
+    if not s:
+        return 0.0
+    neg = s.startswith("(") and s.endswith(")")
+    s = s.strip("()")
     try:
-        return float(str(v or "0").replace(",", "").strip() or 0.0)
+        f = float(s)
     except (TypeError, ValueError):
         return 0.0
+    return -f if neg else f
 
 
 def _split_amount_tokens(text: str) -> List[float]:

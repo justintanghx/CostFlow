@@ -1710,10 +1710,17 @@ def _summary_field_with_ui_override(
 
 
 def _to_float(value: Any) -> float:
+    # 去 $/, + 会计负数括号(owner 金额带 $, 原版只去 "," 致解析成 0; item8 同源)。
+    s = str(value if value is not None else "").strip().replace(",", "").replace("$", "")
+    if not s:
+        return 0.0
+    neg = s.startswith("(") and s.endswith(")")
+    s = s.strip("()")
     try:
-        return float(str(value or "0").replace(",", "").strip() or 0.0)
+        f = float(s)
     except (TypeError, ValueError):
         return 0.0
+    return -f if neg else f
 
 
 def _number_or_none(value: Any) -> float | None:
