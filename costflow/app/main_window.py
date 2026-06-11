@@ -3414,6 +3414,27 @@ class MainWindow(
             lines.append("\t".join(values))
         QApplication.clipboard().setText("\n".join(lines))
 
+    def _v2_current_view_label(self) -> str:
+        """当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。"""
+        labels = {
+            "cost_summary": "成本汇总",
+            "project_info": "项目信息",
+            "flow": "流程视角",
+            "contract": "合约视角",
+            "contract_ledger": "合同台账",
+            "worker_roster": "工人名单",
+            "cost_code": "科目视角",
+            "supplier": "供应商视角",
+            "metrics": "指标分析",
+            "fee_category": "费用类别",
+            "cost_code_dict": "科目释义",
+        }
+        try:
+            mode = self._v2_dyn_grid._model._mode.value
+        except AttributeError:
+            mode = ""
+        return labels.get(mode, "数据")
+
     def export_data(self, mode):
         # Phase 15 — prefer the v2 grid as the export source when it's active.
         # That way the user gets exactly the columns/rows/formatted text shown
@@ -3431,7 +3452,11 @@ class MainWindow(
                     )
                     if not path:
                         return
-                    pd.DataFrame(v2_rows).to_excel(path, index=False)
+                    # 大改造III B2b: 走带样式导出(背景/粗体/合并/折叠层级/超链接), 不再是零样式 pandas。
+                    from costflow.services.excel_workbook_export import export_views
+
+                    sheet = self._v2_dyn_grid.export_snapshot(self._v2_current_view_label())
+                    export_views([sheet], path)
                 else:
                     path, _ = QFileDialog.getSaveFileName(
                         self,
