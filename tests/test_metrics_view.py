@@ -1,0 +1,121 @@
+"""大改造III C2e: 指标分析三视角的列/行构建(建面矩阵 + 基准矩阵 + 合同竖表)。"""
+
+import unittest
+
+from costflow.services.indicator_views import (
+    area_unit_rates_for_project,
+    contract_unit_rates,
+)
+from costflow.views.metrics_view import (
+    G_FIXED,
+    build_benchmark_matrix,
+    build_building_matrix,
+    build_contract_table,
+)
+
+
+class BuildingMatrixTest(unittest.TestCase):
+    def setUp(self):
+        amounts_p1 = {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0, "desc": "钢筋"}}
+        amounts_p2 = {"01-11-0010": {"budget": 200000.0, "dynamic": 180000.0, "desc": "钢筋"}}
+        self.per_project = {
+            "P1": area_unit_rates_for_project(
+                amounts_p1, {"building_area": 2000, "living_area": 1800}
+            ),
+            "P2": area_unit_rates_for_project(
+                amounts_p2, {"building_area": 1000, "living_area": 900}
+            ),
+        }
+
+    def test_columns_and_groups(self):
+        t = build_building_matrix(self.per_project, ["P1", "P2"], {"P1": "麦德龙", "P2": "云杉"})
+        # 2 固定列 + 每项目 6 列 × 2 = 14
+        self.assertEqual(len(t.columns), 2 + 6 * 2)
+        self.assertEqual(t.columns[0].key, "mx_code")
+        self.assertEqual(t.group_labels[G_FIXED], "")
+        self.assertEqual(t.group_labels["mx_p::P1"], "麦德龙")
+        self.assertEqual(t.group_labels["mx_p::P2"], "云杉")
+
+    def test_row_values(self):
+        t = build_building_matrix(self.per_project, ["P1", "P2"])
+        self.assertEqual(len(t.rows), 1)
+        cells = t.rows[0].cells
+        self.assertEqual(cells["mx_code"], "01-11-0010")
+        self.assertEqual(cells["mx_desc"], "钢筋")
+        self.assertEqual(cells["P1::budget"], "400,000.00")
+        self.assertEqual(cells["P1::budget_per_building"], "200.00")  # 400000/2000
+        self.assertEqual(cells["P2::budget_per_building"], "200.00")  # 200000/1000
+        self.assertEqual(cells["P1::dynamic_per_building"], "180.00")  # 360000/2000
+
+
+class BenchmarkMatrixTest(unittest.TestCase):
+    def test_per_row_benchmark_and_division(self):
+        amounts = {
+            "P1": {
+                "01-11-0010": {"budget": 400000.0, "dynamic": 360000.0, "desc": "钢筋"},
+                "07-00-0000": {"budget": 80000.0, "dynamic": 80000.0, "desc": "外墙"},
+            }
+        }
+        areas = {"P1": {"building_area": 2000, "exterior_wall_area": 4000}}
+        # 逐码不同基准: 钢筋用建筑面积, 外墙用外墙面积。
+        bench = {"01-11-0010": "建筑面积", "07-00-0000": "外墙面积"}
+        t = build_benchmark_matrix(amounts, areas, ["P1"], benchmark_by_code=bench)
+        # 固定 3 列(含基准指标) + 每项目 5 列
+        self.assertEqual(len(t.columns), 3 + 5)
+        self.assertEqual(t.columns[2].key, "mx_benchmark")
+        by_code = {r.cells["mx_code"]: r.cells for r in t.rows}
+        self.assertEqual(by_code["01-11-0010"]["mx_benchmark"], "建筑面积")
+        self.assertEqual(by_code["01-11-0010"]["P1::qty"], "2,000.00")
+        self.assertEqual(by_code["01-11-0010"]["P1::budget_per_benchmark"], "200.00")  # 400000/2000
+        self.assertEqual(by_code["07-00-0000"]["mx_benchmark"], "外墙面积")
+        self.assertEqual(by_code["07-00-0000"]["P1::qty"], "4,000.00")
+        self.assertEqual(by_code["07-00-0000"]["P1::budget_per_benchmark"], "20.00")  # 80000/4000
+
+    def test_default_benchmark_when_unset(self):
+        amounts = {"P1": {"01-11-0010": {"budget": 100000.0, "dynamic": 0.0, "desc": "x"}}}
+        areas = {"P1": {"building_area": 1000}}
+        t = build_benchmark_matrix(amounts, areas, ["P1"], default_benchmark="建筑面积")
+        self.assertEqual(t.rows[0].cells["mx_benchmark"], "建筑面积")
+        self.assertEqual(t.rows[0].cells["P1::budget_per_benchmark"], "100.00")
+        self.assertIn("mx_benchmark", t.rows[0].editable_override)
+
+
+class ContractTableTest(unittest.TestCase):
+    def test_14_columns_and_row_mapping(self):
+        contracts = [
+            {
+                "id": "C1",
+                "name": "框架合同",
+                "vendor_name": "甲方",
+                "signed_date": "2024-03-01",
+                "remark": "首期",
+                "amount": 400000.0,
+                "fallback_project_id": "P1",
+                "lines": [{"code": "01-11-0010", "amount": 400000.0, "project_id": "P1"}],
+            }
+        ]
+        rates = contract_unit_rates(
+            contracts,
+            {"P1": {"building_area": 2000, "living_area": 1800}},
+            {"P1": "麦德龙"},
+            {"01-11-0010": "钢筋"},
+        )
+        t = build_contract_table(rates)
+        self.assertEqual(len(t.columns), 14)
+        self.assertEqual(len(t.rows), 1)
+        row = t.rows[0]
+        self.assertEqual(row.cells["mc_scope"], "框架合同")
+        self.assertEqual(row.cells["mc_code"], "01-11-0010")
+        self.assertEqual(row.cells["mc_amount"], "400,000.00")
+        self.assertEqual(row.cells["mc_per_building"], "200.00")
+        self.assertEqual(row.cells["mc_project"], "麦德龙")
+        self.assertEqual(row.cells["mc_remark"], "首期")
+        # 备注/指标名称可编辑, 行携合同/项目 id 供回写。
+        self.assertIn("mc_remark", row.editable_override)
+        self.assertIn("mc_benchmark", row.editable_override)
+        self.assertEqual(row.raw_cells["contract_id"], "C1")
+        self.assertEqual(row.raw_cells["project_id"], "P1")
+
+
+if __name__ == "__main__":
+    unittest.main()
