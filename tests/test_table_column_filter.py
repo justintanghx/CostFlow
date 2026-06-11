@@ -6,7 +6,13 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import QApplication, QTableView
 
-from costflow.views.table_column_filter import ColumnFilterProxy, attach_column_filter
+from costflow.views.excel_header_menu import HeaderFilterSpec
+from costflow.views.table_column_filter import (
+    ColumnFilterProxy,
+    ExcelColumnFilterProxy,
+    attach_column_filter,
+    attach_excel_column_filter,
+)
 
 _app = QApplication.instance() or QApplication([])
 
@@ -64,6 +70,46 @@ class AttachColumnFilterTest(unittest.TestCase):
         # attach 内部用 setHeaderData 加标记(直接调 proxy 不经 popup 不会改表头), 故手动验证标记逻辑:
         src.setHeaderData(0, Qt.Orientation.Horizontal, "项目 ▾")
         self.assertIn("▾", str(src.headerData(0, Qt.Orientation.Horizontal)))
+
+
+class ExcelColumnFilterProxyTest(unittest.TestCase):
+    """item5: 指标/付款列筛选改用与科目视角一致的 ExcelHeaderMenu(HeaderFilterSpec)。"""
+
+    def test_checklist_filter(self):
+        proxy = ExcelColumnFilterProxy()
+        proxy.setSourceModel(_model())
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0", selected_values={"甲"}))
+        self.assertEqual(proxy.rowCount(), 2)
+        self.assertTrue(proxy.is_filtered(0))
+
+    def test_empty_spec_clears(self):
+        proxy = ExcelColumnFilterProxy()
+        proxy.setSourceModel(_model())
+        proxy.set_spec(0, HeaderFilterSpec(column_key="0"))  # 空 spec → 不筛
+        self.assertEqual(proxy.rowCount(), 4)
+        self.assertFalse(proxy.is_filtered(0))
+
+    def test_numeric_range_filter(self):
+        proxy = ExcelColumnFilterProxy()
+        proxy.setSourceModel(_model())
+        proxy.set_spec(1, HeaderFilterSpec(column_key="1", num_min=150.0))
+        # 金额 ≥150 → 200, 300 两行。
+        self.assertEqual(proxy.rowCount(), 2)
+
+    def test_numeric_sort_not_lexicographic(self):
+        # "100"/"200"/"300"/"50": 数值升序末位应是 300, 不是字符串序的 "50"。
+        proxy = ExcelColumnFilterProxy()
+        proxy.setSourceModel(_model())
+        proxy.sort(1, Qt.SortOrder.AscendingOrder)
+        vals = [proxy.data(proxy.index(r, 1)) for r in range(proxy.rowCount())]
+        self.assertEqual(vals, ["50", "100", "200", "300"])
+
+    def test_attach_sets_excel_proxy(self):
+        view = QTableView()
+        self.addCleanup(view.deleteLater)
+        proxy = attach_excel_column_filter(view, _model())
+        self.assertIs(view.model(), proxy)
+        self.assertIsInstance(proxy, ExcelColumnFilterProxy)
 
 
 if __name__ == "__main__":

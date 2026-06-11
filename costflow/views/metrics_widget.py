@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .metrics_view import G_FIXED, MetricTable
-from .table_column_filter import attach_column_filter
+from .table_column_filter import attach_excel_column_filter
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -171,8 +171,9 @@ class MetricsViewWidget(QWidget):
             view.setHorizontalHeader(
                 MetricsHeaderView(table.columns, table.group_labels, table.mid_labels, view)
             )
-        # 每列筛选(反馈3): 点列头弹搜索+多选; 套 ColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
-        attach_column_filter(view, model)
+        # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色);
+        # 套 ExcelColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
+        attach_excel_column_filter(view, model)
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)

@@ -1,8 +1,11 @@
-"""QTableView 通用「每列筛选」—— 大改造III 反馈3。
+"""QTableView 通用「每列筛选」—— 大改造III 反馈3 / 第二验收批 item5。
 
-付款 / 指标 等 widget 视图用 ``QTableView + QStandardItemModel``, 原本没有列筛选。这里提供
-可复用的 ``ColumnFilterProxy`` + ``attach_column_filter``: 点列头弹「搜索 + 多选清单(全选/清空)」
-浮层(像 Excel 单元格筛选), 确定后经 proxy 过滤行。被筛选的列在表头追加 ▾ 标记。
+付款 / 指标 等 widget 视图用 ``QTableView + QStandardItemModel``, 原本没有列筛选。本模块两套:
+
+1. ``ColumnFilterProxy`` + ``attach_column_filter`` —— 早期轻量版(搜索 + 多选清单)。保留兼容。
+2. ``ExcelColumnFilterProxy`` + ``attach_excel_column_filter`` —— **与科目视角完全一致**: 点列头弹
+   ``ExcelHeaderMenu``(排序 升/降 + 勾选筛选 + 文本条件 + 数值范围 + 颜色筛选), 返回
+   ``HeaderFilterSpec`` 应用到行(支持数值排序)。owner item5: 指标三标签列筛选要与科目视角一模一样。
 
 纯 Qt、与具体视图无关, 可离屏冒烟测试。
 """
@@ -13,6 +16,7 @@ from collections.abc import Iterable
 
 from PyQt6.QtCore import QSortFilterProxyModel, Qt
 from PyQt6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -203,6 +207,161 @@ def attach_column_filter(view: QTableView, source_model) -> ColumnFilterProxy:
         pos = header.mapToGlobal(header.rect().topLeft())
         popup.move(pos.x() + x, pos.y() + header.height())
         popup.show()
+
+    header.setSectionsClickable(True)
+    header.sectionClicked.connect(_open)
+    return proxy
+
+
+# ---------------------------------------------------------------------------
+# item5(第二验收批): 与科目视角**完全一致**的列筛选 —— 复用 ExcelHeaderMenu。
+# ---------------------------------------------------------------------------
+
+
+def _to_number(s):
+    """把显示串解析成数字(去千分位/$); 不是数字返回 None。供数值排序与范围筛选。"""
+    try:
+        return float(str(s).replace(",", "").replace("$", "").strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def _bg_hex(source_model, row: int, col: int) -> str:
+    """取某单元格背景色 hex(没设过返回 ""); 供 ExcelHeaderMenu 颜色筛选(与科目视角同口径)。"""
+    idx = source_model.index(row, col)
+    brush = source_model.data(idx, Qt.ItemDataRole.BackgroundRole)
+    try:
+        return brush.color().name() if brush is not None else ""
+    except Exception:  # noqa: BLE001 — 非颜色 brush/None 一律当无填充
+        return ""
+
+
+class ExcelColumnFilterProxy(QSortFilterProxyModel):
+    """按列保存 ``HeaderFilterSpec`` 过滤 + 数值感知排序(与科目视角 ExcelHeaderMenu 同一套规则)。
+
+    ``{col: HeaderFilterSpec}``; 多列条件 AND; 颜色取单元格背景。排序用 ``lessThan`` 先按数字、
+    退回大小写不敏感字符串。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._specs: dict[int, object] = {}
+
+    def set_spec(self, col: int, spec) -> None:
+        """设/清某列筛选+排序规则。``None`` / cleared / 空 spec = 清除该列。"""
+        if spec is None or getattr(spec, "cleared", False) or spec.is_empty():
+            self._specs.pop(col, None)
+        else:
+            self._specs[col] = spec
+        self.invalidateFilter()
+
+    def spec_for(self, col: int):
+        return self._specs.get(col)
+
+    def is_filtered(self, col: int) -> bool:
+        return col in self._specs
+
+    def filtered_columns(self) -> set:
+        return set(self._specs)
+
+    def filterAcceptsRow(self, row, parent):  # Qt override (camelCase required)
+        m = self.sourceModel()
+        if m is None:
+            return True
+        for col, spec in self._specs.items():
+            idx = m.index(row, col, parent)
+            val = str(m.data(idx) or "")
+            if not spec.matches(val, _bg_hex(m, row, col)):
+                return False
+        return True
+
+    def lessThan(self, left, right):  # Qt override — 数值感知排序
+        m = self.sourceModel()
+        a = str(m.data(left) or "")
+        b = str(m.data(right) or "")
+        na, nb = _to_number(a), _to_number(b)
+        if na is not None and nb is not None:
+            return na < nb
+        return a.casefold() < b.casefold()
+
+
+def attach_excel_column_filter(view: QTableView, source_model) -> ExcelColumnFilterProxy:
+    """给 ``view`` 套 ``ExcelColumnFilterProxy``, 点列头弹**与科目视角完全一致**的 ``ExcelHeaderMenu``
+    (排序+勾选+文本条件+数值范围+颜色), 应用其 ``HeaderFilterSpec``。被筛选列表头追加 ▾。
+
+    候选值/颜色按「已通过其它列筛选」的行级联收集(Excel/WPS 递进式), 避免勾到当前视图里不存在的值。"""
+    from costflow.views.excel_header_menu import SORT_ASC, SORT_DESC, ExcelHeaderMenu
+
+    proxy = ExcelColumnFilterProxy(view)
+    proxy.setSourceModel(source_model)
+    view.setModel(proxy)
+    header = view.horizontalHeader()
+    base_labels = {
+        c: str(source_model.headerData(c, Qt.Orientation.Horizontal) or "")
+        for c in range(source_model.columnCount())
+    }
+
+    def _refresh_header(col: int) -> None:
+        base = base_labels.get(col, "")
+        source_model.setHeaderData(
+            col,
+            Qt.Orientation.Horizontal,
+            base + _FUNNEL if proxy.is_filtered(col) else base,
+        )
+
+    def _rows_passing_others(exclude_col: int) -> list[int]:
+        out: list[int] = []
+        for r in range(source_model.rowCount()):
+            ok = True
+            for col, spec in proxy._specs.items():
+                if col == exclude_col:
+                    continue
+                v = str(source_model.data(source_model.index(r, col)) or "")
+                if not spec.matches(v, _bg_hex(source_model, r, col)):
+                    ok = False
+                    break
+            if ok:
+                out.append(r)
+        return out
+
+    def _open(col: int) -> None:
+        rows = _rows_passing_others(col)
+        values: list[str] = []
+        seen: set[str] = set()
+        colors: list[str] = []
+        seen_c: set[str] = set()
+        for r in rows:
+            v = str(source_model.data(source_model.index(r, col)) or "")
+            if v not in seen:
+                seen.add(v)
+                values.append(v)
+            c = _bg_hex(source_model, r, col)
+            if c not in seen_c:
+                seen_c.add(c)
+                colors.append(c)
+        prev = proxy.spec_for(col)
+        current_sort = getattr(prev, "sort", "") if prev is not None else ""
+        dlg = ExcelHeaderMenu(
+            str(col),
+            base_labels.get(col, ""),
+            values,
+            current_sort=current_sort,
+            candidate_colors=colors,
+            parent=view,
+        )
+        x = header.sectionViewportPosition(col)
+        gpos = header.mapToGlobal(header.rect().topLeft())
+        dlg.move(gpos.x() + x, gpos.y() + header.height())
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        spec = dlg.result_spec()
+        proxy.set_spec(col, spec)
+        if not getattr(spec, "cleared", False) and spec.sort == SORT_ASC:
+            proxy.sort(col, Qt.SortOrder.AscendingOrder)
+        elif not getattr(spec, "cleared", False) and spec.sort == SORT_DESC:
+            proxy.sort(col, Qt.SortOrder.DescendingOrder)
+        else:
+            proxy.sort(-1)  # 取消排序 → 回源顺序
+        _refresh_header(col)
 
     header.setSectionsClickable(True)
     header.sectionClicked.connect(_open)

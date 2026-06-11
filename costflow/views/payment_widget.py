@@ -29,7 +29,7 @@ from ..services.payment_timeline import (
 )
 from .payment_chart import payment_chart_widget
 from .payment_view import build_payment_columns, build_payment_rows
-from .table_column_filter import attach_column_filter
+from .table_column_filter import attach_excel_column_filter
 
 SUMMARY_TAB_LABEL = "汇总"
 
@@ -207,8 +207,8 @@ class PaymentViewWidget(QWidget):
                     item.setTextAlignment(right)
                 model.setItem(r, c, item)
         view = QTableView(self)
-        # 每列筛选(反馈3): 点列头弹搜索+多选; 套 ColumnFilterProxy。
-        attach_column_filter(view, model)
+        # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色)。
+        attach_excel_column_filter(view, model)
         view.setAlternatingRowColors(True)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
