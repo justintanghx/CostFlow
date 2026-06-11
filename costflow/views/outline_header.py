@@ -33,9 +33,15 @@ class OutlineHeader(QHeaderView):
         m = self.model()
         return (getattr(m, "_groups", {}) or {}, getattr(m, "_collapsed", set()) or set())
 
+    def strip_width(self) -> int:
+        """左侧大纲带宽度: 有可折叠分组=STRIP_W, 否则 0(宿主据此给行号列定宽)。"""
+        return self.STRIP_W if self._groups_collapsed()[0] else 0
+
     def paintSection(self, painter, rect, idx):  # type: ignore[override]
         groups, collapsed = self._groups_collapsed()
         m = self.model()
+        # 无任何折叠分组时不占左侧大纲带 → 纵向表头退化为普通行号(对无折叠视图零视觉变化)。
+        strip = self.STRIP_W if groups else 0
         painter.save()
         painter.fillRect(rect, QColor("#f3f4f6"))
         painter.setPen(QColor("#d9dde3"))
@@ -43,7 +49,7 @@ class OutlineHeader(QHeaderView):
         painter.drawLine(rect.topRight(), rect.bottomRight())
         is_toggle = idx in groups
         in_group = is_toggle or any(s <= idx <= e for (s, e) in groups.values())
-        line_x = rect.left() + self.STRIP_W // 2
+        line_x = rect.left() + strip // 2
         if in_group:  # 竖向连线(把组连成括号)
             painter.setPen(QColor("#9aa3af"))
             painter.drawLine(line_x, rect.top(), line_x, rect.bottom())
@@ -64,9 +70,9 @@ class OutlineHeader(QHeaderView):
         f.setBold(idx == getattr(m, "_summary_row", -1))
         painter.setFont(f)
         num_rect = QRect(
-            rect.left() + self.STRIP_W,
+            rect.left() + strip,
             rect.top(),
-            rect.width() - self.STRIP_W - 4,
+            rect.width() - strip - 4,
             rect.height(),
         )
         painter.drawText(

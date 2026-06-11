@@ -45,6 +45,7 @@ from .grid_columns import (
     ADMIN_EDITABLE_KEYS, COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn,
     GridGroup, ViewMode, visible_columns, visible_groups,
 )
+from .outline_header import OutlineHeader
 
 
 # 运行时矩阵组覆盖:GroupedHeader / GridModel 在画 group band 时优先看这个
@@ -951,6 +952,9 @@ class Grid(QTableView):
         self.setModel(self._model)
         self._header = GroupedHeader(self._model.columns(), Qt.Orientation.Horizontal, self)
         self.setHorizontalHeader(self._header)
+        # 大改造III B1b: 纵向表头换成 Excel/WPS 式 +/- 大纲表头(无折叠分组时退化为纯行号)。
+        self.setVerticalHeader(OutlineHeader(self))
+        self._outline_was_active = False  # 上次刷新是否处于折叠态(快路径: 稳定无折叠不逐行处理)
         self.setItemDelegate(GridDelegate(dropdown_provider, self))
 
         self.setEditTriggers(
@@ -1046,6 +1050,8 @@ class Grid(QTableView):
         self._frozen_view.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
         self.horizontalHeader().sectionResized.connect(self._on_section_resized)
         self.verticalHeader().sectionResized.connect(self._on_row_resized)
+        # 大改造III B1b: 点纵向表头 +/- 开关行 → 折叠/展开该组子行。
+        self.verticalHeader().sectionClicked.connect(self._on_outline_toggle)
 
         # Fixed one-row footer. It uses its own model so the totals stay pinned
         # while the main table scrolls vertically.
@@ -1149,7 +1155,44 @@ class Grid(QTableView):
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
+        self._apply_outline_visibility()
         print(f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
+
+    def _apply_outline_visibility(self) -> None:
+        """据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。
+
+        快路径: 稳定无折叠态(本次/上次都无分组)直接返回, 对无折叠视图零额外开销、保持原生外观。
+        大改造III B1b。"""
+        groups = self._model.outline_groups()
+        active = bool(groups)
+        if not active and not self._outline_was_active:
+            return
+        collapsed = getattr(self._model, "_collapsed", set()) or set()
+        total = self._model.rowCount()
+        hidden: Set[int] = set()
+        for t in collapsed:
+            rng = groups.get(t)
+            if rng:
+                s, e = rng
+                hidden.update(range(s, e + 1))
+        for r in range(total):
+            h = r in hidden
+            self.setRowHidden(r, h)
+            self._frozen_view.setRowHidden(r, h)
+        vh = self.verticalHeader()
+        strip = vh.strip_width() if hasattr(vh, "strip_width") else 0
+        num_w = self.fontMetrics().horizontalAdvance(str(max(total, 1)))
+        vh.setFixedWidth(strip + num_w + 16)
+        self._outline_was_active = active
+
+    def _on_outline_toggle(self, row: int) -> None:
+        """点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。"""
+        if row not in self._model.outline_groups():
+            return
+        self._model.toggle_group(row)
+        self._apply_outline_visibility()
+        self._update_footer_geometry()
+        self._update_frozen_geometry()
 
     def set_footer_row(self, row: Optional[GridRow]) -> None:
         if row is None:
@@ -1268,6 +1311,7 @@ class Grid(QTableView):
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
+        self._apply_outline_visibility()
         print(f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
