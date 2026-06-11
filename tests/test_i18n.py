@@ -1,0 +1,92 @@
+"""大改造III E 批: 界面中英切换核心(Qt 无关词条翻译器 + 词条表)。"""
+
+import unittest
+
+from costflow.services.i18n import LANG_EN, LANG_ZH, Translator
+
+
+class TranslatorTest(unittest.TestCase):
+    def _tr(self):
+        return Translator(
+            {
+                "view.flow": {"zh": "流程视角", "en": "Workflow"},
+                "btn.only_zh": {"zh": "只有中文"},  # 迁移期缺 en
+            },
+            language=LANG_ZH,
+        )
+
+    def test_t_by_language(self):
+        tr = self._tr()
+        self.assertEqual(tr.t("view.flow"), "流程视角")
+        tr.set_language(LANG_EN)
+        self.assertEqual(tr.t("view.flow"), "Workflow")
+
+    def test_missing_language_falls_back_to_other(self):
+        tr = self._tr()
+        tr.set_language(LANG_EN)
+        # 缺 en → 回退 zh, 不空串。
+        self.assertEqual(tr.t("btn.only_zh"), "只有中文")
+
+    def test_unknown_key_returns_default_or_key(self):
+        tr = self._tr()
+        self.assertEqual(tr.t("nope"), "nope")
+        self.assertEqual(tr.t("nope", "缺省"), "缺省")
+
+    def test_toggle_and_invalid_language(self):
+        tr = self._tr()
+        self.assertEqual(tr.toggle(), LANG_EN)
+        self.assertEqual(tr.toggle(), LANG_ZH)
+        tr.set_language("fr")  # 非法 → 无操作(保持 zh)
+        self.assertEqual(tr.language(), LANG_ZH)
+
+    def test_listeners_fire_on_change_only(self):
+        tr = self._tr()
+        hits = []
+        tr.add_listener(lambda: hits.append(1))
+        tr.set_language(LANG_ZH)  # 同语言 → 不通知
+        self.assertEqual(hits, [])
+        tr.set_language(LANG_EN)  # 变 → 通知
+        self.assertEqual(hits, [1])
+
+    def test_remove_listener(self):
+        tr = self._tr()
+        hits = []
+        cb = lambda: hits.append(1)  # noqa: E731
+        tr.add_listener(cb)
+        tr.remove_listener(cb)
+        tr.remove_listener(cb)  # 再删不存在的不报错
+        tr.set_language(LANG_EN)
+        self.assertEqual(hits, [])
+
+    def test_listener_exception_isolated(self):
+        tr = self._tr()
+        ok = []
+        tr.add_listener(lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        tr.add_listener(lambda: ok.append(1))
+        tr.set_language(LANG_EN)  # 第一个抛错不应阻断第二个
+        self.assertEqual(ok, [1])
+
+    def test_register_merges(self):
+        tr = self._tr()
+        tr.register({"view.flow": {"en": "Flow View"}, "new.key": {"zh": "新", "en": "New"}})
+        tr.set_language(LANG_EN)
+        self.assertEqual(tr.t("view.flow"), "Flow View")  # en 被覆盖
+        self.assertEqual(tr.t("new.key"), "New")
+        self.assertEqual(tr.t("view.flow", None), "Flow View")
+
+
+class StringRegistryTest(unittest.TestCase):
+    def test_install_registers_view_names_into_singleton(self):
+        import costflow.i18n_strings  # noqa: F401 — 导入即 install()
+        from costflow.services.i18n import set_language, t
+
+        set_language("zh")
+        self.assertEqual(t("view.cost_report"), "成本报告")
+        set_language("en")
+        self.assertEqual(t("view.cost_report"), "Cost Report")
+        self.assertEqual(t("view.flow"), "Workflow")
+        set_language("zh")  # 复原, 不影响其它用例
+
+
+if __name__ == "__main__":
+    unittest.main()
