@@ -1,0 +1,139 @@
+"""本地 AI 接入(大改造III F, req#7/8/9) —— 纯本地、全离线, 经 Ollama 跑 Phi-4-multimodal。
+
+owner 决策(12): **Phi-4-multimodal 当唯一本地大脑**(OCR + 抽取 + 分析 + 审计 + 对话), 纯本地慢点没
+关系。Ollama 暴露 OpenAI 兼容端点(``http://localhost:11434/v1``), 故复用 ``services.ai``
+的 ``OpenAICompatibleProvider`` 指向本地即可, 无需新协议。
+
+本模块只做 **本地服务探测 + provider 装配 + 配置存取**, HTTP 可注入便于单测:
+  * ``check_ollama`` —— GET ``/api/tags`` 探测 Ollama 在不在 + 列已拉取模型; **连不上不抛**,
+    返回 ``available=False``(优雅降级铁律: 没装/没起 → 提示安装, 绝不崩)。
+  * ``build_local_provider`` —— 据 base_url/model 造 ``OpenAICompatibleProvider``(api_key 占位)。
+  * 配置经 ``SettingsDAO`` 存(base_url / model / enabled), 缺省 localhost:11434 + 决策模型。
+
+铁律: **代码做算术、模型做语言**(提取/分析/解释/对话); 模型产出经代码校验, 低置信走人工复核。
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional
+
+OLLAMA_DEFAULT_BASE = "http://localhost:11434"
+# owner 决策 12 = Phi-4-multimodal 唯一本地大脑。Ollama 拉取名以实际 tag 为准(owner 安装步骤里给)。
+DEFAULT_MODEL = "phi4"  # 占位默认; owner 可在设置里改成实际 `ollama pull` 的模型名(如 phi4-mini)
+
+# SettingsDAO 配置键。
+SETTING_ENABLED = "local_ai_enabled"
+SETTING_BASE_URL = "local_ai_base_url"
+SETTING_MODEL = "local_ai_model"
+
+# 安装指引(优雅降级时显示给 owner)。
+INSTALL_HINT = (
+    "未检测到本地 AI 服务（Ollama）。请：\n"
+    "1) 到 https://ollama.com 下载安装 Ollama 并启动；\n"
+    "2) 命令行运行：ollama pull phi4   （拉取本地大脑模型，约数 GB，仅首次）；\n"
+    "3) 回到本软件「设置 → 本地 AI」点「检测」。\n"
+    "（纯本地离线运行，数据不出本机；首次较慢属正常。）"
+)
+
+
+@dataclass
+class LocalAIStatus:
+    """一次本地 AI 服务探测结果。``available=False`` 即未装/未起/连不上(``error`` 给原因)。"""
+
+    available: bool
+    base_url: str
+    models: List[str] = field(default_factory=list)
+    error: str = ""
+
+    def has_model(self, model: str) -> bool:
+        return model_present(self.models, model)
+
+
+def _http_get_json(url: str, timeout: float) -> dict:
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as rsp:  # noqa: S310 — 本机回环地址
+        text = rsp.read().decode("utf-8", errors="replace")
+        return json.loads(text) if text else {}
+
+
+def model_present(models: List[str], wanted: str) -> bool:
+    """Ollama 模型名带 tag(如 ``phi4:latest``); 用户配 ``phi4`` 也算命中(比对 tag 前缀)。"""
+    w = str(wanted or "").strip().lower()
+    if not w:
+        return False
+    for m in models or []:
+        ml = str(m or "").strip().lower()
+        if ml == w or ml.split(":", 1)[0] == w.split(":", 1)[0]:
+            return True
+    return False
+
+
+def check_ollama(
+    base_url: str = OLLAMA_DEFAULT_BASE,
+    *,
+    timeout: float = 2.0,
+    _getter: Optional[Callable[[str, float], dict]] = None,
+) -> LocalAIStatus:
+    """探测 Ollama 是否在跑 + 列已拉取模型。连不上**不抛**(优雅降级), 返回 available=False。
+
+    ``_getter`` 仅供单测注入(默认走本机 HTTP GET ``/api/tags``)。
+    """
+    getter = _getter or _http_get_json
+    root = str(base_url or OLLAMA_DEFAULT_BASE).rstrip("/")
+    try:
+        data = getter(root + "/api/tags", timeout)
+    except (urllib.error.URLError, OSError, ValueError, TimeoutError) as e:
+        return LocalAIStatus(available=False, base_url=root, models=[], error=str(e))
+    except Exception as e:  # noqa: BLE001 — 任何探测异常都降级, 绝不让 UI 崩
+        return LocalAIStatus(available=False, base_url=root, models=[], error=str(e))
+    models = [
+        str(m.get("name") or "")
+        for m in (data.get("models") or [])
+        if isinstance(m, dict) and m.get("name")
+    ]
+    return LocalAIStatus(available=True, base_url=root, models=models, error="")
+
+
+def build_local_provider(base_url: str, model: str, *, timeout: int = 600):
+    """据本地 base_url + 模型造 OpenAI 兼容 provider(Ollama 的 ``/v1`` 端点)。
+
+    Ollama 不校验 api_key, 但 OpenAI 协议需要一个非空值 → 占位 "ollama"。timeout 给大(本地慢)。
+    """
+    from costflow.services.ai import OpenAICompatibleProvider
+
+    root = str(base_url or OLLAMA_DEFAULT_BASE).rstrip("/")
+    return OpenAICompatibleProvider(
+        api_key="ollama", model=str(model or DEFAULT_MODEL), base_url=root, timeout=timeout
+    )
+
+
+# ---- 配置存取(SettingsDAO) ----
+def load_config(db) -> dict:
+    """读本地 AI 配置(enabled/base_url/model); db 为空或读失败 → 缺省。"""
+    base_url, model, enabled = OLLAMA_DEFAULT_BASE, DEFAULT_MODEL, False
+    if db is not None:
+        try:
+            from costflow.db import SettingsDAO
+
+            dao = SettingsDAO(db)
+            base_url = dao.get(SETTING_BASE_URL, OLLAMA_DEFAULT_BASE) or OLLAMA_DEFAULT_BASE
+            model = dao.get(SETTING_MODEL, DEFAULT_MODEL) or DEFAULT_MODEL
+            enabled = str(dao.get(SETTING_ENABLED, "0") or "0") in ("1", "true", "True")
+        except Exception:  # noqa: BLE001
+            pass
+    return {"enabled": enabled, "base_url": base_url, "model": model}
+
+
+def save_config(db, *, enabled: bool, base_url: str, model: str) -> None:
+    if db is None:
+        return
+    from costflow.db import SettingsDAO
+
+    dao = SettingsDAO(db)
+    dao.set(SETTING_ENABLED, "1" if enabled else "0")
+    dao.set(SETTING_BASE_URL, str(base_url or OLLAMA_DEFAULT_BASE))
+    dao.set(SETTING_MODEL, str(model or DEFAULT_MODEL))
