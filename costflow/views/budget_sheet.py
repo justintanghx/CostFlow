@@ -17,11 +17,10 @@ column-label/summary-row pickers are M5.)
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from openpyxl.utils import get_column_letter
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QRect, Qt, pyqtSignal
+from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -38,7 +37,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.cost_code_utils import normalise_cost_code
+from costflow.services.outline import classify_cost_code_level, compute_outline_groups
+from costflow.views.outline_header import OutlineHeader
 
 _RECOG_HEADERS = ("Cost Code", "科目释义中文描述")
 _RECOG_BG = QColor("#EAF3FF")  # 浅蓝: 标记这两列是软件识别列
@@ -187,11 +187,10 @@ class BudgetSheetModel(QAbstractTableModel):
         prev = 0
         for r in range(self._n_rows):
             row = self._values[r] if r < len(self._values) else []
-            code = normalise_cost_code(row[cc_i]) if (cc_i is not None and cc_i < len(row)) else ""
-            m = re.match(r"^(\d+)-(\d+)-(\d+)$", code)
-            if m:
-                _, b, i = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                lvl = 1 if (b == 0 and i == 0) else (2 if i == 0 else 3)
+            raw = row[cc_i] if (cc_i is not None and cc_i < len(row)) else ""
+            lvl_code = classify_cost_code_level(raw)
+            if lvl_code:
+                lvl = lvl_code
                 last = lvl
             elif any(str(x).strip() for x in row):
                 lvl = (last + 1) if last else 1
@@ -202,19 +201,9 @@ class BudgetSheetModel(QAbstractTableModel):
         return levels
 
     def _compute_groups(self, levels: list[int]) -> dict[int, tuple[int, int]]:
-        """A row whose next row is deeper is a collapsible group's toggle; the group is the
-        run of following rows with a deeper level (handles nesting)."""
-        o = levels
-        n = len(o)
-        groups: dict[int, tuple[int, int]] = {}
-        for i in range(n - 1):
-            if o[i + 1] > o[i]:
-                base = o[i]
-                j = i + 1
-                while j < n and o[j] > base:
-                    j += 1
-                groups[i] = (i + 1, j - 1)
-        return groups
+        """某行下一行更深=可折叠组开关; 组=后续更深行连续段(支持嵌套)。
+        逻辑抽到 ``services.outline.compute_outline_groups`` 与主网格(大改造III B1)共用。"""
+        return compute_outline_groups(levels)
 
     def toggle_group(self, row: int) -> bool:
         """Flip a group's collapsed state; return True if it is now collapsed."""
@@ -459,63 +448,9 @@ class CostCodeComboDelegate(QStyledItemDelegate):
         model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
 
 
-class _OutlineHeader(QHeaderView):
-    """预算大纲的纵向表头: 在行号左侧画 Excel/WPS 式的 +/- 方框与竖向连线(bug4)。
-
-    旧版把折叠开关画成行号后面一个很小的 ⊟/⊞, owner "看半天没发现、不好用"。这里
-    像 Excel 那样: 每个可折叠组的开关行画一个带边框的 [+]/[−] 方框([+]=已折叠可展开,
-    [−]=已展开可折叠), 组内各行在左侧画一条竖向连线连成"括号", 行号右对齐在方框右边。
-    点击仍沿用既有 sectionClicked→_toggle_group(点方框或整列行号都可), 右键菜单不变。
-    """
-
-    STRIP_W = 20  # 左侧大纲区宽度(放方框/连线)
-    _BOX = 11  # +/- 方框边长
-
-    def __init__(self, parent=None):
-        super().__init__(Qt.Orientation.Vertical, parent)
-        self.setSectionsClickable(True)
-        self.setHighlightSections(False)
-
-    def _groups_collapsed(self):
-        m = self.model()
-        return (getattr(m, "_groups", {}) or {}, getattr(m, "_collapsed", set()) or set())
-
-    def paintSection(self, painter, rect, idx):  # type: ignore[override]
-        groups, collapsed = self._groups_collapsed()
-        m = self.model()
-        painter.save()
-        painter.fillRect(rect, QColor("#f3f4f6"))
-        painter.setPen(QColor("#d9dde3"))
-        painter.drawLine(rect.bottomLeft(), rect.bottomRight())
-        painter.drawLine(rect.topRight(), rect.bottomRight())
-        is_toggle = idx in groups
-        in_group = is_toggle or any(s <= idx <= e for (s, e) in groups.values())
-        line_x = rect.left() + self.STRIP_W // 2
-        if in_group:  # 竖向连线(把组连成括号)
-            painter.setPen(QColor("#9aa3af"))
-            painter.drawLine(line_x, rect.top(), line_x, rect.bottom())
-        if is_toggle:  # [+]/[−] 方框
-            cy = rect.center().y()
-            box = QRect(line_x - self._BOX // 2, cy - self._BOX // 2, self._BOX, self._BOX)
-            painter.fillRect(box, QColor("#ffffff"))
-            painter.setPen(QColor("#6b7280"))
-            painter.drawRect(box)
-            painter.drawLine(box.left() + 2, box.center().y(), box.right() - 2, box.center().y())
-            if idx in collapsed:  # 折叠态 → 竖杠组成 +
-                painter.drawLine(box.center().x(), box.top() + 2, box.center().x(), box.bottom() - 2)
-        # 行号(汇总行加粗), 右对齐在大纲区右侧
-        painter.setPen(QColor("#374151"))
-        f = painter.font()
-        f.setBold(idx == getattr(m, "_summary_row", -1))
-        painter.setFont(f)
-        num_rect = QRect(
-            rect.left() + self.STRIP_W, rect.top(),
-            rect.width() - self.STRIP_W - 4, rect.height(),
-        )
-        painter.drawText(
-            num_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(idx + 1)
-        )
-        painter.restore()
+# bug4 的 +/- 大纲表头已抽到 ``views/outline_header.py`` 与主网格(大改造III B1)共用;
+# 保留别名兼容既有引用(_init_view / _apply_layout)与测试(test_budget_outline_header)。
+_OutlineHeader = OutlineHeader
 
 
 class BudgetSheetWidget(QWidget):
