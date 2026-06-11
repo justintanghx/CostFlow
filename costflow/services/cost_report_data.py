@@ -53,13 +53,14 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
 def aggregate_by_fee_category(snapshot: dict) -> dict:
     """动态成本按费用类别合计 → ``{费用类别: dynamic}``(含全部 FEE_CATEGORIES, 缺省 0)。
 
-    分类 = ``classify_fee_category(code, desc, incurred)``(快照 incurred = 合同已发生; >0→分包商),
-    与费用类别视角同口径, 报告时分类, 不改快照 schema(决策 27)。
+    费用类别用快照**冻结的** ``fee_category``(拍照时 subject_amounts_by_code 已按合同台账拆分额
+    判分包商/否则按码判人工材料其他, 与费用类别视角同口径)。旧快照无 fee_category 时退回按码/描述
+    分类(此时不据 incurred 判分包商——incurred 含无合同付款, 据它判会把直付码误判分包商)。
     """
     out = {cat: 0.0 for cat in FEE_CATEGORIES}
     for c in (snapshot or {}).get("codes", []) or []:
-        cat = classify_fee_category(
-            str(c.get("code") or ""), str(c.get("desc") or ""), c.get("incurred", 0.0)
+        cat = str(c.get("fee_category") or "") or classify_fee_category(
+            str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
         )
         out[cat] = out.get(cat, 0.0) + _f(c.get("dynamic"))
     return {k: round(v, 2) for k, v in out.items()}

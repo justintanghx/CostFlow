@@ -8,7 +8,7 @@ dict(owner 决策 24: 改主数据不影响已生成的旧快照)。纯函数、
 
 from __future__ import annotations
 
-SNAPSHOT_SCHEMA = 1
+SNAPSHOT_SCHEMA = 2  # v2: 每码增 fee_category(费用类别, 供报告饼图; 大改造III D 复核修)
 
 
 def _f(x) -> float:
@@ -50,6 +50,8 @@ def build_cost_snapshot(
                 "incurred": incurred,
                 "dynamic": dynamic,
                 "has_budget": bool(a.get("has_budget")),
+                # 费用类别(科目口径冻结, 供报告饼图; subject_amounts_by_code 已算好)。
+                "fee_category": str(a.get("fee_category") or ""),
             }
         )
         tot_budget += budget

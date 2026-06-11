@@ -48,7 +48,7 @@ class BuildCostSnapshotTest(unittest.TestCase):
             author="alice@x.com",
             captured_at="1700000000",
         )
-        self.assertEqual(snap["schema"], 1)
+        self.assertEqual(snap["schema"], 2)
         self.assertEqual(snap["project_id"], "P1")
         self.assertEqual(snap["project_name"], "560 Madrone")
         self.assertEqual(snap["author"], "alice@x.com")

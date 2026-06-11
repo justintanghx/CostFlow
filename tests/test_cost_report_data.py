@@ -55,14 +55,25 @@ class L1AggTest(unittest.TestCase):
 
 
 class FeeCategoryAggTest(unittest.TestCase):
-    def test_classify_by_code_desc_and_incurred(self):
-        agg = aggregate_by_fee_category(_snap())
-        # 06-11-0010 labor → 人工 130; 06-12-0020 material → 材料 50;
-        # 33-70-0000 incurred>0 → 分包商 90
-        self.assertEqual(agg["人工费"], 130.0)
-        self.assertEqual(agg["材料费"], 50.0)
-        self.assertEqual(agg["分包商费用"], 90.0)
-        self.assertEqual(agg["其他费用"], 0.0)
+    def test_uses_frozen_fee_category(self):
+        # 拍照时冻结的 fee_category 优先(分包商需合同信息, 冻结才准, 复核修)。
+        snap = {
+            "codes": [
+                {"code": "06-11-0010", "desc": "L", "dynamic": 130.0, "fee_category": "分包商费用"},
+                {"code": "x-y-z", "desc": "y", "dynamic": 50.0, "fee_category": "人工费"},
+            ]
+        }
+        agg = aggregate_by_fee_category(snap)
+        self.assertEqual(agg["分包商费用"], 130.0)
+        self.assertEqual(agg["人工费"], 50.0)
+
+    def test_fallback_no_subcontractor_without_contract_info(self):
+        # 旧快照无 fee_category → 按码/描述分类; 不据 incurred 判分包商(incurred 含无合同付款)。
+        agg = aggregate_by_fee_category(_snap())  # _snap codes 无 fee_category
+        self.assertEqual(agg["人工费"], 130.0)  # 06-11-0010 labor
+        self.assertEqual(agg["材料费"], 50.0)  # 06-12-0020 material
+        self.assertEqual(agg["其他费用"], 90.0)  # 33-70-0000 非0010/0020 → 其他
+        self.assertEqual(agg["分包商费用"], 0.0)  # 无合同信息 → 不误判分包商
 
 
 class LargeDeviationTest(unittest.TestCase):

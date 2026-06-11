@@ -44,6 +44,18 @@ class SubjectAmountsByCodeTest(unittest.TestCase):
         self.assertNotIn("01-00-0000", out)
         self.assertIn("01-11-0010", out)
 
+    def test_fee_category_attached(self):
+        # 复核修: 每码挂费用类别(供成本报告饼图冻结)。无合同 → 按码: 0010+labor=人工。
+        idx = CostCodeIndex([CostCodeEntry("01-11-0010", "Framing Labor")])
+        out = subject_amounts_by_code(
+            flat=[],
+            cost_codes=idx,
+            contracts_by_row={},
+            project_budgets_by_code={},
+            budgets={},
+        )
+        self.assertEqual(out["01-11-0010"]["fee_category"], "人工费")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,8 +21,12 @@ from difflib import SequenceMatcher
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..cost_logic import (
-    FEE_CATEGORIES, METRIC_MODE_AREA, classify_fee_category,
-    compute_area_metric, compute_unit_price_metric, is_signed_contract_amount,
+    FEE_CATEGORIES,
+    METRIC_MODE_AREA,
+    classify_fee_category,
+    compute_area_metric,
+    compute_unit_price_metric,
+    is_signed_contract_amount,
 )
 from .. import cost_rollup
 from .. import ui_colors
@@ -32,7 +36,13 @@ from ..dynamic_cost import record_in_dynamic as _record_in_dynamic
 from ..cost_code import CostCodeIndex, LEVEL_BG
 from ..schema import Record, split_multi_token
 from ..split_engine import (
-    COLOR_L1, COLOR_L2, COLOR_L3, COLOR_NONE, COLOR_WARN, SplitEngine, SplitRow,
+    COLOR_L1,
+    COLOR_L2,
+    COLOR_L3,
+    COLOR_NONE,
+    COLOR_WARN,
+    SplitEngine,
+    SplitRow,
 )
 from ..project_map import normalize_address_core
 from .grid import GridRow
@@ -113,6 +123,7 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
 # Public entry point
 # ---------------------------------------------------------------------------
 
+
 def build_project_info_rows(db) -> List[GridRow]:
     """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import ProjectInfoPresenter
@@ -157,14 +168,16 @@ def build_project_info_rows(db) -> List[GridRow]:
         for source_key, grid_key in _PROJECT_INFO_FIELD_MAP.items():
             if source_key in lineage:
                 lineage[grid_key] = lineage[source_key]
-        row.raw_cells.update({
-            "project_id": project_id,
-            "project_name": values.get("project_name") or "",
-            "view_key": "project_info",
-            "lineage": lineage,
-            "hidden_columns": hidden_columns,
-            "custom_columns": custom_columns,
-        })
+        row.raw_cells.update(
+            {
+                "project_id": project_id,
+                "project_name": values.get("project_name") or "",
+                "view_key": "project_info",
+                "lineage": lineage,
+                "hidden_columns": hidden_columns,
+                "custom_columns": custom_columns,
+            }
+        )
         row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
         rows.append(row)
     return rows
@@ -396,7 +409,9 @@ def build_cost_summary_rows(
             record_id=-1,
             level=0,
             is_group=False,
-            background=ui_colors.UNCONFIRMED_BG if presented.section == "unconfirmed" else ui_colors.LEVEL_L0,
+            background=ui_colors.UNCONFIRMED_BG
+            if presented.section == "unconfirmed"
+            else ui_colors.LEVEL_L0,
         )
         for key, value in values.items():
             if key == "summary_paid_dynamic_ratio":
@@ -493,7 +508,9 @@ _CONTRACT_AMBIGUOUS_ROWS: Set[str] = set()
 _CONTRACT_AMOUNT_BY_CODE: Dict[str, float] = {}
 
 
-def set_contract_match_context(names_by_code=None, ambiguous_rows=None, amount_by_code=None) -> None:
+def set_contract_match_context(
+    names_by_code=None, ambiguous_rows=None, amount_by_code=None
+) -> None:
     global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS, _CONTRACT_AMOUNT_BY_CODE
     _CONTRACT_NAMES_BY_CODE = dict(names_by_code or {})
     _CONTRACT_AMBIGUOUS_ROWS = set(ambiguous_rows or set())
@@ -613,48 +630,100 @@ def build_rows(
     _set_l1_recognized_map(records, split_engine)
 
     if view_mode == ViewMode.COST_SUMMARY:
-        rows = _build_cost_summary_view(flat, budgets, contracts_by_row, analysis_overrides,
-                                        external_costs, project_resolver,
-                                        token_overrides=cost_summary_token_overrides,
-                                        split_engine=split_engine)
+        rows = _build_cost_summary_view(
+            flat,
+            budgets,
+            contracts_by_row,
+            analysis_overrides,
+            external_costs,
+            project_resolver,
+            token_overrides=cost_summary_token_overrides,
+            split_engine=split_engine,
+        )
     elif view_mode == ViewMode.COST_CODE:
-        rows = _build_cost_code_view(flat, cost_codes, budgets, contracts_by_row, download_status,
-                                     user_modified_cells, adjustment_logs, analysis_overrides,
-                                     external_costs, project_budgets_by_code)
+        rows = _build_cost_code_view(
+            flat,
+            cost_codes,
+            budgets,
+            contracts_by_row,
+            download_status,
+            user_modified_cells,
+            adjustment_logs,
+            analysis_overrides,
+            external_costs,
+            project_budgets_by_code,
+        )
     elif view_mode == ViewMode.FLOW:
         if flow_group_by_cost_code:
-            rows = _build_flow_cost_code_view(flat, cost_codes, contracts_by_row, download_status,
-                                              user_modified_cells, adjustment_logs)
+            rows = _build_flow_cost_code_view(
+                flat,
+                cost_codes,
+                contracts_by_row,
+                download_status,
+                user_modified_cells,
+                adjustment_logs,
+            )
         else:
             # Phase 2.1 — flat list, one row per (record, split). No group
             # headers or vertical merges; the column model already drops
             # contract/budget columns in FLOW mode.
-            rows = [_populate(rec, sr, contracts_by_row.get(sr.row_id),
-                              download_status.get(rec.record_id),
-                              user_modified_cells, adjustment_logs)
-                    for rec, sr in flat]
+            rows = [
+                _populate(
+                    rec,
+                    sr,
+                    contracts_by_row.get(sr.row_id),
+                    download_status.get(rec.record_id),
+                    user_modified_cells,
+                    adjustment_logs,
+                )
+                for rec, sr in flat
+            ]
     elif view_mode == ViewMode.SUPPLIER:
-        rows = _build_supplier_view(flat, contracts_by_row, download_status,
-                                    user_modified_cells, adjustment_logs, vendor_resolver,
-                                    vendor_scope_by_id)
+        rows = _build_supplier_view(
+            flat,
+            contracts_by_row,
+            download_status,
+            user_modified_cells,
+            adjustment_logs,
+            vendor_resolver,
+            vendor_scope_by_id,
+        )
     elif view_mode == ViewMode.WORKER_ROSTER:
         rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
-        rows = _build_metrics_view(flat, cost_codes, budgets, contracts_by_row, download_status,
-                                   user_modified_cells, adjustment_logs, analysis_overrides,
-                                   external_costs, metric_mode)
+        rows = _build_metrics_view(
+            flat,
+            cost_codes,
+            budgets,
+            contracts_by_row,
+            download_status,
+            user_modified_cells,
+            adjustment_logs,
+            analysis_overrides,
+            external_costs,
+            metric_mode,
+        )
     elif view_mode == ViewMode.FEE_CATEGORY:
-        rows = _build_fee_category_view(flat, cost_codes, budgets, contracts_by_row,
-                                        analysis_overrides, external_costs,
-                                        project_budgets_by_code)
+        rows = _build_fee_category_view(
+            flat,
+            cost_codes,
+            budgets,
+            contracts_by_row,
+            analysis_overrides,
+            external_costs,
+            project_budgets_by_code,
+        )
     else:
-        rows = _build_contract_view(flat, contracts_by_row, download_status,
-                                    user_modified_cells, adjustment_logs)
+        rows = _build_contract_view(
+            flat, contracts_by_row, download_status, user_modified_cells, adjustment_logs
+        )
 
     return rows
 
 
-def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mode: ViewMode) -> Optional[GridRow]:
+def build_footer_row(
+    rows: Sequence[GridRow], columns: Sequence[object], view_mode: ViewMode
+) -> Optional[GridRow]:
     """Build a footer total from the rows currently visible in the grid."""
     if not rows:
         return None
@@ -715,7 +784,13 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
                 if row.is_group:
                     continue
             elif view_mode == ViewMode.CONTRACT:
-                if not row.is_group and key in {"contract_planned", "contract_amount", "incurred_dynamic_cost", "paid_total", "remain_amount"}:
+                if not row.is_group and key in {
+                    "contract_planned",
+                    "contract_amount",
+                    "incurred_dynamic_cost",
+                    "paid_total",
+                    "remain_amount",
+                }:
                     continue
             if key == "flow_amount" and view_mode != ViewMode.SUPPLIER:
                 # 供应商视角每行已是「按收款单位去重」的聚合行(record_id=-1), 直接相加即可;
@@ -761,6 +836,7 @@ def build_footer_row(rows: Sequence[GridRow], columns: Sequence[object], view_mo
 # ---------------------------------------------------------------------------
 # Per-row population
 # ---------------------------------------------------------------------------
+
 
 def _populate(
     rec: Record,
@@ -830,7 +906,9 @@ def _populate(
             cells["attributed_contract"] = str(contract.get("name") or "")
     # 是否计入动态(per-flow): 同一流程每行一致; 成本汇总/供应商求和据此过滤。
     cells["include_in_dynamic"] = _dynamic_display_flag(_record_in_dynamic(rec))
-    cells["adjustment_log"] = adjustment_logs.get(sr.row_id, adjustment_logs.get(str(rec.record_id), ""))
+    cells["adjustment_log"] = adjustment_logs.get(
+        sr.row_id, adjustment_logs.get(str(rec.record_id), "")
+    )
 
     # 两层: 识别项目名称 / 识别收款单位 — 取数叶子(无需拆分行0 / 拆分科目行3, 各自带识别)
     # 及遗留拆分项目行(2); 流程行(1)见下方 elif 合成, 不在此渲染自身识别。
@@ -902,8 +980,12 @@ def _populate(
         cells["contract_name"] = contract.get("name", "")
         cells["contract_total"] = _fmt_amount(contract.get("total_amount", 0.0))
         cells["contract_amount"] = _fmt_amount(contract.get("amount", 0.0))
-        cells["contract_split_subject"] = contract.get("split_subject", contract.get("cost_code", ""))
-        cells["contract_split_amount"] = _fmt_amount(contract.get("split_amount", contract.get("amount", 0.0)))
+        cells["contract_split_subject"] = contract.get(
+            "split_subject", contract.get("cost_code", "")
+        )
+        cells["contract_split_amount"] = _fmt_amount(
+            contract.get("split_amount", contract.get("amount", 0.0))
+        )
         cells["contract_kind"] = contract.get("kind", "主合同")
         cells["contract_standalone"] = "是" if contract.get("standalone_change") else "否"
         # 项目 8.4 — 合约规划金额（per-contract，跨行合并）。
@@ -958,12 +1040,20 @@ def _populate(
 
     # Inherit-shared-columns (二级/三级 inherit from 一级)
     if sr.level in (2, 3):
-        grow.shared_columns.update({
-            "flow_detail", "payer", "payee", "flow_type", "request_no",
-            "flow_status", "attachment", "download_info",
-            # 项目 8.4 — 合约规划金额跨同合同的多行合并显示。
-            "contract_planned",
-        })
+        grow.shared_columns.update(
+            {
+                "flow_detail",
+                "payer",
+                "payee",
+                "flow_type",
+                "request_no",
+                "flow_status",
+                "attachment",
+                "download_info",
+                # 项目 8.4 — 合约规划金额跨同合同的多行合并显示。
+                "contract_planned",
+            }
+        )
         grow.merge_group = f"rec-{rec.record_id}"
 
     # Per-bullet warnings ----------------------------------------------------
@@ -972,13 +1062,17 @@ def _populate(
         grow.tooltips["sw_cost_code"] = "Cost Code 数量与项目数量不一致，请检查。"
     if "unknown_cost_code" in (sr.warning_flags or []):
         grow.cell_backgrounds["sw_cost_code"] = COLOR_WARN
-        grow.tooltips["sw_cost_code"] = "动态成本 Cost Code 与科目释义 Excel 不匹配，请检查或更换科目释义版本。"
+        grow.tooltips["sw_cost_code"] = (
+            "动态成本 Cost Code 与科目释义 Excel 不匹配，请检查或更换科目释义版本。"
+        )
     if "split_amount_total_mismatch" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
         grow.tooltips["split_amount"] = "明细项目金额合计与流程 Amount 不一致，请复核。"
     if "amount_assumed_average" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
-        grow.tooltips["split_amount"] = "源数据未给出各项目工天/金额，已按项目数平均分配，请确认或手动修改。"
+        grow.tooltips["split_amount"] = (
+            "源数据未给出各项目工天/金额，已按项目数平均分配，请确认或手动修改。"
+        )
     if "amount_needs_user" in (sr.warning_flags or []):
         grow.cell_backgrounds["split_amount"] = COLOR_WARN
         grow.tooltips["split_amount"] = "新增项目行，请填写金额。"
@@ -1113,7 +1207,10 @@ def _contract_subject_matches(contract: dict, codes) -> bool:
         subjects = split_multi_token(str(contract.get("cost_code", "") or ""))
     if not subjects:
         return False
-    code_set = {str(c or "").casefold() for c in (codes if isinstance(codes, (list, tuple, set)) else [codes])}
+    code_set = {
+        str(c or "").casefold()
+        for c in (codes if isinstance(codes, (list, tuple, set)) else [codes])
+    }
     for subject in subjects:
         subject_cf = subject.casefold()
         for code_cf in code_set:
@@ -1123,7 +1220,10 @@ def _contract_subject_matches(contract: dict, codes) -> bool:
 
 
 def _subject_matches_codes(subject: str, codes) -> bool:
-    code_set = {str(c or "").casefold() for c in (codes if isinstance(codes, (list, tuple, set)) else [codes])}
+    code_set = {
+        str(c or "").casefold()
+        for c in (codes if isinstance(codes, (list, tuple, set)) else [codes])
+    }
     subject_cf = str(subject or "").casefold()
     return any(subject_cf == code or subject_cf.startswith(f"{code} ") for code in code_set)
 
@@ -1177,6 +1277,7 @@ def _incurred_dynamic_for_code(
 # Cost-code view
 # ---------------------------------------------------------------------------
 
+
 def _grouping_code(sr) -> str:
     """动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。
 
@@ -1209,7 +1310,9 @@ def _group_flat_by_cost_code(
     """Group split rows by dynamic Cost Code and return display order."""
     grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
     for rec, sr in flat:
-        code_tokens = split_multi_token(_grouping_code_with_worker(rec, sr)) or [_NO_COST_CODE_LABEL]
+        code_tokens = split_multi_token(_grouping_code_with_worker(rec, sr)) or [
+            _NO_COST_CODE_LABEL
+        ]
         for t in code_tokens:
             ent = cost_codes.get(t)
             key = ent.code if ent else t
@@ -1223,7 +1326,9 @@ def _group_flat_by_cost_code(
     return grouped, ordered + extras
 
 
-def _snapshot_for_rollup(rollup_keys: Sequence[str], external_costs: Dict[str, dict]) -> Optional[dict]:
+def _snapshot_for_rollup(
+    rollup_keys: Sequence[str], external_costs: Dict[str, dict]
+) -> Optional[dict]:
     """Return one imported snapshot, summing children when needed."""
     hits = [external_costs[k] for k in rollup_keys if k in external_costs]
     if not hits:
@@ -1235,8 +1340,12 @@ def _snapshot_for_rollup(rollup_keys: Sequence[str], external_costs: Dict[str, d
     dynamic_values = [h.get("dynamic_cost") for h in hits if h.get("dynamic_cost") is not None]
     return {
         "incurred_cost": round(incurred, 2),
-        "pending_cost": round(sum(_to_float(v) for v in pending_values), 2) if pending_values else None,
-        "dynamic_cost": round(sum(_to_float(v) for v in dynamic_values), 2) if dynamic_values else None,
+        "pending_cost": round(sum(_to_float(v) for v in pending_values), 2)
+        if pending_values
+        else None,
+        "dynamic_cost": round(sum(_to_float(v) for v in dynamic_values), 2)
+        if dynamic_values
+        else None,
     }
 
 
@@ -1274,9 +1383,16 @@ def _build_flow_cost_code_view(
         header.cell_bold.update({"sw_cost_code", "flow_amount", "split_amount"})
         out.append(header)
         for rec, sr in bucket:
-            out.append(_populate(rec, sr, contracts_by_row.get(sr.row_id),
-                                 download_status.get(rec.record_id),
-                                 user_modified_cells, adjustment_logs))
+            out.append(
+                _populate(
+                    rec,
+                    sr,
+                    contracts_by_row.get(sr.row_id),
+                    download_status.get(rec.record_id),
+                    user_modified_cells,
+                    adjustment_logs,
+                )
+            )
     return out
 
 
@@ -1346,6 +1462,7 @@ def _build_cost_code_view(
             if budget_val is None and qty is not None and unit_price is not None:
                 try:
                     from costflow.services.formula_engine import safe_eval
+
                     budget_val = safe_eval(
                         "=quantity*unit_price",
                         {"quantity": qty, "unit_price": unit_price},
@@ -1384,7 +1501,9 @@ def _build_cost_code_view(
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
         unincurred = max(0.0, budget_amount - incurred) if has_budget else 0.0
-        override = (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
+        override = (
+            (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
+        )
         if override is not None:
             header.cells["subject_unincurred_dynamic_cost"] = override
             unincurred = _to_float(override)
@@ -1399,7 +1518,9 @@ def _build_cost_code_view(
         header.cells["subject_contract_names"] = " | ".join(_CONTRACT_NAMES_BY_CODE.get(code, []))
         # 合同金额 (R6): 取合同台账该码(含 rollup 子码)拆分承诺额合计。
         _contract_amt = sum(_CONTRACT_AMOUNT_BY_CODE.get(k, 0.0) for k in rollup_keys)
-        header.cells["subject_contract_amount"] = _fmt_amount(_contract_amt) if _contract_amt else ""
+        header.cells["subject_contract_amount"] = (
+            _fmt_amount(_contract_amt) if _contract_amt else ""
+        )
         header.cell_bold.add("split_amount")
         # 动态成本大改造 M6c-3/D9: 科目嵌套合并块——小计行(header) + 预算明细行 + 按合同分组的流程行
         # 同属 merge_group=cc-{code}; Cost Code/中文/动态汇总列经 shared_columns 跨整块合并为一格
@@ -1407,9 +1528,13 @@ def _build_cost_code_view(
         # 与流程明细列逐行不合并(D8)。
         merge_group = f"cc-{code}"
         block_shared = {
-            "cc_code", "cc_desc", "cc_desc_zh",
-            "subject_dynamic_cost", "subject_incurred_dynamic_cost",
-            "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
+            "cc_code",
+            "cc_desc",
+            "cc_desc_zh",
+            "subject_dynamic_cost",
+            "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost",
+            "subject_unincurred_remark",
             "subject_contract_amount",  # R6: 合同金额按码合计, 跨整块显示一格
         }
         header.merge_group = merge_group
@@ -1442,9 +1567,14 @@ def _build_cost_code_view(
                 str((contracts_by_row.get(item[1].row_id) or {}).get("contract_id") or ""),
             ),
         ):
-            grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
-                             download_status.get(rec.record_id),
-                             user_modified_cells, adjustment_logs)
+            grow = _populate(
+                rec,
+                sr,
+                contracts_by_row.get(sr.row_id),
+                download_status.get(rec.record_id),
+                user_modified_cells,
+                adjustment_logs,
+            )
             grow.cells["cc_code"] = cc_combined
             grow.cells["cc_desc"] = cc_desc
             grow.cells["cc_desc_zh"] = cc_desc_zh
@@ -1471,6 +1601,7 @@ def _build_cost_code_view(
 # Contract view
 # ---------------------------------------------------------------------------
 
+
 def _build_contract_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     contracts_by_row: Dict[str, dict],
@@ -1494,10 +1625,13 @@ def _build_contract_view(
     for key in keys:
         bucket = buckets[key]
         if key == _NO_CONTRACT_LABEL:
-            bucket = sorted(bucket, key=lambda item: (
-                (item[1].cost_code or "").casefold(),
-                str(item[0].get("request_no") or "").casefold(),
-            ))
+            bucket = sorted(
+                bucket,
+                key=lambda item: (
+                    (item[1].cost_code or "").casefold(),
+                    str(item[0].get("request_no") or "").casefold(),
+                ),
+            )
         paid = _sum_leaf_split_amount(bucket)
         total = 0.0
         planned_total = 0.0
@@ -1529,7 +1663,9 @@ def _build_contract_view(
         header.cells["contract_planned_name"] = " | ".join(dict.fromkeys(planned_names))
         header.cells["contract_amount"] = _fmt_amount(total)
         header.cells["contract_planned"] = _fmt_amount(planned_total)
-        header.cells["incurred_dynamic_cost"] = _fmt_amount(total if key != _NO_CONTRACT_LABEL else paid)
+        header.cells["incurred_dynamic_cost"] = _fmt_amount(
+            total if key != _NO_CONTRACT_LABEL else paid
+        )
         header.cells["paid_total"] = _fmt_amount(paid)
         if key != _NO_CONTRACT_LABEL:
             split_total = 0.0
@@ -1540,14 +1676,18 @@ def _build_contract_view(
                 if not c or cid in split_seen:
                     continue
                 split_seen.add(cid)
-                split_total += sum(_to_float(amount) for _subject, amount in c.get("splits", []) or [])
+                split_total += sum(
+                    _to_float(amount) for _subject, amount in c.get("splits", []) or []
+                )
             if total and split_total < total - 0.01:
                 header.tooltips["contract_amount"] = (
                     f"合同金额 {total:,.2f}，已拆分到科目 {split_total:,.2f}，"
                     f"未分配 {total - split_total:,.2f}。未分配金额不会自动平摊到任何科目。"
                 )
                 header.cell_backgrounds["contract_amount"] = COLOR_WARN
-        header.cell_bold.update({"contract_name", "contract_amount", "incurred_dynamic_cost", "paid_total"})
+        header.cell_bold.update(
+            {"contract_name", "contract_amount", "incurred_dynamic_cost", "paid_total"}
+        )
         if total:
             ratio = paid / total
             header.cells["paid_ratio"] = f"{ratio * 100:.2f}%"
@@ -1587,9 +1727,14 @@ def _build_contract_view(
                     split_rows.append(split_row)
             out.extend(split_rows)
         for rec, sr in bucket:
-            grow = _populate(rec, sr, contracts_by_row.get(sr.row_id),
-                             download_status.get(rec.record_id),
-                             user_modified_cells, adjustment_logs)
+            grow = _populate(
+                rec,
+                sr,
+                contracts_by_row.get(sr.row_id),
+                download_status.get(rec.record_id),
+                user_modified_cells,
+                adjustment_logs,
+            )
             out.append(grow)
     return out
 
@@ -1597,6 +1742,7 @@ def _build_contract_view(
 # ---------------------------------------------------------------------------
 # Cross-project cost summary view
 # ---------------------------------------------------------------------------
+
 
 def _budget_total_for_project(project_id: str, budgets: Dict[Tuple[str, str], dict]) -> float:
     total = 0.0
@@ -1606,7 +1752,9 @@ def _budget_total_for_project(project_id: str, budgets: Dict[Tuple[str, str], di
     return round(total, 2)
 
 
-def _project_area_from_overrides(project_id: str, project_name: str, analysis_overrides: Dict[str, Dict[str, str]]) -> float:
+def _project_area_from_overrides(
+    project_id: str, project_name: str, analysis_overrides: Dict[str, Dict[str, str]]
+) -> float:
     keys = {
         str(project_id or ""),
         str(project_name or ""),
@@ -1639,33 +1787,39 @@ def _build_cost_summary_view(
     """
     analysis_overrides = analysis_overrides or {}
     token_overrides = {
-        str(k or "").strip().casefold(): str(v or "")
-        for k, v in (token_overrides or {}).items()
+        str(k or "").strip().casefold(): str(v or "") for k, v in (token_overrides or {}).items()
     }
     buckets: Dict[str, dict] = {}
     index = getattr(project_resolver, "index", None)
     # item 1C-2/Step B: project_id → CURRENT master name, so a bucket's label
     # follows a master rename and rows stay grouped by the frozen id.
     name_by_id = (
-        {str(p.project_id): str(p.name) for p in getattr(index, "all", []) if getattr(p, "project_id", "")}
+        {
+            str(p.project_id): str(p.name)
+            for p in getattr(index, "all", [])
+            if getattr(p, "project_id", "")
+        }
         if index is not None
         else {}
     )
     if index is not None:
         for project in index.parent_projects():
-            buckets.setdefault(project.project_id, {
-                "project_id": project.project_id,
-                "project_key": project.project_id,
-                "project_name": project.name,
-                "raw_tokens": set(),
-                "mapped_tokens": set(),
-                "states": set(),
-                "methods": set(),
-                "incurred": 0.0,
-                "paid": 0.0,
-                "contract_total": 0.0,
-                "seen_contracts": set(),
-            })
+            buckets.setdefault(
+                project.project_id,
+                {
+                    "project_id": project.project_id,
+                    "project_key": project.project_id,
+                    "project_name": project.name,
+                    "raw_tokens": set(),
+                    "mapped_tokens": set(),
+                    "states": set(),
+                    "methods": set(),
+                    "incurred": 0.0,
+                    "paid": 0.0,
+                    "contract_total": 0.0,
+                    "seen_contracts": set(),
+                },
+            )
     for rec, sr in _leaf_items(flat):
         if not _record_in_dynamic(rec):
             continue  # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子。
@@ -1676,26 +1830,33 @@ def _build_cost_summary_view(
         rid = (prow.recognized_project_id or "").strip()
         if rid:
             project_id = rid
-            project_name = name_by_id.get(rid) or (prow.recognized_project_name or prow.project_name or "")
+            project_name = name_by_id.get(rid) or (
+                prow.recognized_project_name or prow.project_name or ""
+            )
             bucket_key = rid
             match_state = (prow.recognized_project_state or "").strip() or "confirmed"
         else:
-            disp = (prow.recognized_project_name or prow.project_name or "").strip() or "(未填写项目)"
+            disp = (
+                prow.recognized_project_name or prow.project_name or ""
+            ).strip() or "(未填写项目)"
             project_id = ""
             project_name = disp
             bucket_key = f"raw:{disp.casefold()}"
             match_state = (prow.recognized_project_state or "").strip() or "unmatched"
-        bucket = buckets.setdefault(bucket_key, {
-            "project_id": project_id,
-            "project_key": bucket_key,
-            "project_name": project_name,
-            "record_ids": set(),
-            "states": set(),
-            "incurred": 0.0,
-            "paid": 0.0,
-            "contract_total": 0.0,
-            "seen_contracts": set(),
-        })
+        bucket = buckets.setdefault(
+            bucket_key,
+            {
+                "project_id": project_id,
+                "project_key": bucket_key,
+                "project_name": project_name,
+                "record_ids": set(),
+                "states": set(),
+                "incurred": 0.0,
+                "paid": 0.0,
+                "contract_total": 0.0,
+                "seen_contracts": set(),
+            },
+        )
         bucket.setdefault("record_ids", set()).add(rec.record_id)
         bucket["states"].add(match_state)
         contract = contracts_by_row.get(sr.row_id)
@@ -1733,11 +1894,13 @@ def _build_cost_summary_view(
             continue
         budget = _budget_total_for_project(project_id or bucket["project_key"], budgets)
         incurred = round(bucket["incurred"], 2)
-        override = (analysis_overrides.get(f"summary-{bucket['project_key']}") or {})
+        override = analysis_overrides.get(f"summary-{bucket['project_key']}") or {}
         dyn = cost_rollup.dynamic_cost(incurred, budget, override.get("summary_unincurred_cost"))
         unincurred = dyn.unincurred
         dynamic = dyn.dynamic
-        area = _project_area_from_overrides(project_id or bucket["project_key"], project_name, analysis_overrides)
+        area = _project_area_from_overrides(
+            project_id or bucket["project_key"], project_name, analysis_overrides
+        )
         paid = round(bucket["paid"], 2)
         remain = max(0.0, dynamic - paid)
         over_budget = dynamic - budget if budget else 0.0
@@ -1777,7 +1940,9 @@ def _build_cost_summary_view(
         row.cells["summary_pending_cost_note"] = override.get("summary_pending_cost_note", "")
         row.cells["summary_budget_overrun"] = _fmt_amount(over_budget) if over_budget > 0 else ""
         row.cells["summary_paid_amount"] = _fmt_amount(paid)
-        row.cells["summary_paid_dynamic_ratio"] = f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
+        row.cells["summary_paid_dynamic_ratio"] = (
+            f"{(paid / dynamic) * 100:.2f}%" if dynamic else ""
+        )
         row.cells["summary_remaining_payment"] = _fmt_amount(remain)
         # Backward-compatible aliases kept for filters/drilldowns that may still
         # read older keys while the UI displays the redesign field names.
@@ -1788,14 +1953,16 @@ def _build_cost_summary_view(
         row.cells["summary_remain"] = row.cells["summary_remaining_payment"]
         row.cells["summary_payment_ratio"] = row.cells["summary_paid_dynamic_ratio"]
         row.cells["summary_over_budget"] = row.cells["summary_budget_overrun"]
-        row.raw_cells.update({
-            "project_id": project_id,
-            "project_key": bucket["project_key"],
-            "project_name": project_name,
-            "match_state": status,
-            "filter_names": [project_name],
-            "record_ids": sorted(bucket.get("record_ids") or []),
-        })
+        row.raw_cells.update(
+            {
+                "project_id": project_id,
+                "project_key": bucket["project_key"],
+                "project_name": project_name,
+                "match_state": status,
+                "filter_names": [project_name],
+                "record_ids": sorted(bucket.get("record_ids") or []),
+            }
+        )
         if over_budget > 0:
             row.cell_backgrounds["summary_budget_overrun"] = ui_colors.UNCONFIRMED_BG
             row.cell_fg["summary_budget_overrun"] = ui_colors.DANGER_FG
@@ -1867,15 +2034,17 @@ def _build_supplier_view(
         elif not payee:
             target = _cluster(EMPTY_KEY, name=EMPTY_VENDOR_LABEL, is_unmatched=True)  # ② 空
         else:
-            target = _cluster(f"na:{payee}", name=payee, is_unmatched=True)  # ③ 无法对应(原始 payee)
+            target = _cluster(
+                f"na:{payee}", name=payee, is_unmatched=True
+            )  # ③ 无法对应(原始 payee)
         target["bucket"].append((rec, sr))
 
     # 3) 每行汇总 → 一个 GridRow(无明细行)。
     def _sort_key(key: str):
         c = clusters[key]
         return (
-            c["is_unmatched"],          # 标准供应商在前
-            key == EMPTY_KEY,           # 空收款单位最后
+            c["is_unmatched"],  # 标准供应商在前
+            key == EMPTY_KEY,  # 空收款单位最后
             str(c["name"] or "").casefold(),
             str(c["vendor_id"] or ""),
         )
@@ -1900,15 +2069,19 @@ def _build_supplier_view(
         row.cells["vendor_id"] = c["vendor_id"]
         row.cells["supplier_name"] = c["name"]
         # R3: 承包范围(供应商主数据); 流程金额列已删, 仅留流程拆分金额。
-        row.cells["vendor_scope_of_work"] = str((vendor_scope_by_id or {}).get(c["vendor_id"], "")) if c["vendor_id"] else ""
+        row.cells["vendor_scope_of_work"] = (
+            str((vendor_scope_by_id or {}).get(c["vendor_id"], "")) if c["vendor_id"] else ""
+        )
         row.cells["split_amount"] = _fmt_amount(_sum_leaf_split_amount(bucket))
         row.cell_bold.update({"vendor_id", "supplier_name", "split_amount"})
-        row.raw_cells.update({
-            "vendor_id": c["vendor_id"],
-            "supplier_name": c["name"],
-            "is_master": c["is_master"],
-            "is_unmatched": c["is_unmatched"],
-        })
+        row.raw_cells.update(
+            {
+                "vendor_id": c["vendor_id"],
+                "supplier_name": c["name"],
+                "is_master": c["is_master"],
+                "is_unmatched": c["is_unmatched"],
+            }
+        )
         if c["is_master"]:
             # 标准供应商行: 编号/名称/承包范围可编辑(主数据)。
             row.editable_override.update({"vendor_id", "supplier_name", "vendor_scope_of_work"})
@@ -1991,9 +2164,7 @@ def _build_worker_roster_view(
             row.raw_cells.update({"worker_id": wid, "view_key": "worker_roster"})
             out.append(row)
     # 末尾空白新增工人行。
-    add = GridRow(
-        row_id="worker-", record_id=-1, level=0, is_group=False, background="#FFFFFF"
-    )
+    add = GridRow(row_id="worker-", record_id=-1, level=0, is_group=False, background="#FFFFFF")
     add.raw_cells.update({"worker_id": "", "view_key": "worker_roster"})
     out.append(add)
     return out
@@ -2019,7 +2190,9 @@ def _supplier_project_summary(bucket: Sequence[Tuple[Record, SplitRow]]) -> Dict
         flow_ids = {rec.record_id for rec, _ in rows}
         unique_records = {rec.record_id: rec for rec, _ in rows}
         flow_counts.append(str(len(flow_ids)))
-        flow_amounts.append(_fmt_amount(sum(_to_float(rec.get("amount")) for rec in unique_records.values())))
+        flow_amounts.append(
+            _fmt_amount(sum(_to_float(rec.get("amount")) for rec in unique_records.values()))
+        )
         split_amounts.append(_fmt_amount(_sum_leaf_split_amount(rows)))
     return {
         "supplier_projects": " | ".join(names),
@@ -2030,8 +2203,18 @@ def _supplier_project_summary(bucket: Sequence[Tuple[Record, SplitRow]]) -> Dict
 
 
 _SUPPLIER_STOP_WORDS = {
-    "the", "inc", "incorporated", "llc", "ltd", "co", "corp", "corporation",
-    "company", "limited", "services", "service",
+    "the",
+    "inc",
+    "incorporated",
+    "llc",
+    "ltd",
+    "co",
+    "corp",
+    "corporation",
+    "company",
+    "limited",
+    "services",
+    "service",
 }
 
 
@@ -2042,10 +2225,7 @@ def _supplier_profile(name: str) -> dict:
         raw = "(未填写收款单位)"
     folded = raw.casefold()
     folded = folded.replace("&", " and ")
-    words = [
-        w for w in re.split(r"[^0-9a-z]+", folded)
-        if w and w not in _SUPPLIER_STOP_WORDS
-    ]
+    words = [w for w in re.split(r"[^0-9a-z]+", folded) if w and w not in _SUPPLIER_STOP_WORDS]
     compact = "".join(words) or re.sub(r"[^0-9a-z]+", "", folded)
     acronym = "".join(w[0] for w in words if w)
     token_key = " ".join(sorted(words))
@@ -2100,13 +2280,18 @@ def _supplier_display_name(cluster: dict) -> str:
     # Prefer the most frequent real spelling; ties keep the cleaner/shorter display.
     return sorted(
         counts,
-        key=lambda name: (-counts[name], len(re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", name)), name.casefold()),
+        key=lambda name: (
+            -counts[name],
+            len(re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", name)),
+            name.casefold(),
+        ),
     )[0]
 
 
 # ---------------------------------------------------------------------------
 # Fee-category view
 # ---------------------------------------------------------------------------
+
 
 def _normalise_scope_code(value: str, cost_codes: CostCodeIndex) -> str:
     ent = cost_codes.get(str(value or ""))
@@ -2201,9 +2386,7 @@ def subject_amounts_for_code(
 
     已发生 = 每(合同,码)取大求和+无合同付款(可手改锁定); 待发生 = max(0, 预算-已发生)(可手改);
     动态 = 已发生+待发生。费用类别视角复用本函数, 保证逐码金额与科目视角完全一致。"""
-    budget_amount, has_budget = _budget_amount_for_code(
-        code, ent, project_budgets_by_code, budgets
-    )
+    budget_amount, has_budget = _budget_amount_for_code(code, ent, project_budgets_by_code, budgets)
     incurred = cost_rollup.contract_incurred_amount(bucket or [], contracts_by_row)
     ov = (analysis_overrides or {}).get(f"cc-{code}", {})
     inc_override = ov.get("subject_incurred_dynamic_cost")
@@ -2233,6 +2416,9 @@ def subject_amounts_by_code(
     """
     grouped, _ = _group_flat_by_cost_code(flat, cost_codes)
     parents = _parent_codes(cost_codes)
+    # 费用类别 = 与费用类别视角同口径(按合同台账拆分额判分包商, 否则按码/描述判人工/材料/其他)。
+    # 在此一次性算好挂到每码, 供成本报告拍照定格(报告饼图按费用类别构成, 大改造III D-M2)。
+    contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     out: Dict[str, dict] = {}
     for ent in cost_codes.ordered:
         code = ent.code
@@ -2254,6 +2440,9 @@ def subject_amounts_by_code(
             "dynamic": dynamic,
             "has_budget": has_budget,
             "desc": ent.description,
+            "fee_category": classify_fee_category(
+                code, ent.description, contract_by_code.get(code, 0.0)
+            ),
         }
     return out
 
@@ -2276,8 +2465,14 @@ def _build_fee_category_view(
     parents = _parent_codes(cost_codes)
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     buckets = {
-        category: {"budget": 0.0, "incurred": 0.0, "unincurred": 0.0, "dynamic": 0.0,
-                   "codes": 0, "rows": []}
+        category: {
+            "budget": 0.0,
+            "incurred": 0.0,
+            "unincurred": 0.0,
+            "dynamic": 0.0,
+            "codes": 0,
+            "rows": [],
+        }
         for category in FEE_CATEGORIES
     }
 
@@ -2286,8 +2481,13 @@ def _build_fee_category_view(
         if code in parents:
             continue  # R8 叶子去重: 跳过有下级的码(一级/有子二级)
         budget_amount, incurred, unincurred, dynamic, _has = subject_amounts_for_code(
-            code, ent, grouped.get(code), contracts_by_row,
-            project_budgets_by_code, budgets, analysis_overrides,
+            code,
+            ent,
+            grouped.get(code),
+            contracts_by_row,
+            project_budgets_by_code,
+            budgets,
+            analysis_overrides,
         )
         if not (budget_amount or incurred or unincurred or dynamic):
             continue  # R8: 金额全空的行默认隐藏
@@ -2298,15 +2498,17 @@ def _build_fee_category_view(
         bucket["unincurred"] += unincurred
         bucket["dynamic"] += dynamic
         bucket["codes"] += 1
-        bucket["rows"].append({
-            "code": code,
-            "combined": ent.combined if ent else code,
-            "desc_zh": ent.desc_zh,
-            "budget": budget_amount,
-            "incurred": incurred,
-            "unincurred": unincurred,
-            "dynamic": dynamic,
-        })
+        bucket["rows"].append(
+            {
+                "code": code,
+                "combined": ent.combined if ent else code,
+                "desc_zh": ent.desc_zh,
+                "budget": budget_amount,
+                "incurred": incurred,
+                "unincurred": unincurred,
+                "dynamic": dynamic,
+            }
+        )
 
     out: List[GridRow] = []
     for category in FEE_CATEGORIES:
@@ -2326,10 +2528,15 @@ def _build_fee_category_view(
         row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(bucket["unincurred"], 2))
         row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
         row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
-        row.cell_bold.update({
-            "fee_category", "fee_budget_amount",
-            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost", "fee_dynamic_cost",
-        })
+        row.cell_bold.update(
+            {
+                "fee_category",
+                "fee_budget_amount",
+                "fee_incurred_dynamic_cost",
+                "fee_unincurred_dynamic_cost",
+                "fee_dynamic_cost",
+            }
+        )
         out.append(row)
         for item in bucket["rows"]:
             detail = GridRow(
@@ -2365,10 +2572,17 @@ def _build_metrics_view(
 ) -> List[GridRow]:
     grouped_by_code, iter_order = _group_flat_by_cost_code(flat, cost_codes)
     grouped: Dict[str, List[Tuple[Record, SplitRow]]] = defaultdict(list)
-    selected_projects = sorted({
-        (sr.project_name or rec.get("sw_project_addr") or rec.get("desc_project_addr") or "(未分项目)").strip()
-        for rec, sr in flat
-    }) or ["*"]
+    selected_projects = sorted(
+        {
+            (
+                sr.project_name
+                or rec.get("sw_project_addr")
+                or rec.get("desc_project_addr")
+                or "(未分项目)"
+            ).strip()
+            for rec, sr in flat
+        }
+    ) or ["*"]
     for code, bucket in grouped_by_code.items():
         grouped[code].extend(bucket)
     out: List[GridRow] = []
@@ -2377,15 +2591,15 @@ def _build_metrics_view(
     for code in base_order + extras:
         bucket = grouped.get(code) or []
         project_budgets = [
-            budgets[(project, code)]
-            for project in selected_projects
-            if (project, code) in budgets
+            budgets[(project, code)] for project in selected_projects if (project, code) in budgets
         ]
         if project_budgets:
             budget = {}
             budget_amount = sum(_to_float(b.get("budget")) for b in project_budgets)
             qty = sum(_to_float(b.get("quantity")) for b in project_budgets)
-            metric_unit_text = next((str(b.get("unit") or "") for b in project_budgets if b.get("unit")), "")
+            metric_unit_text = next(
+                (str(b.get("unit") or "") for b in project_budgets if b.get("unit")), ""
+            )
         else:
             budget = budgets.get(("*", code)) or {}
             budget_amount = _to_float(budget.get("budget"))
@@ -2430,10 +2644,18 @@ def _build_metrics_view(
         dynamic_unit = compute_unit_price_metric(total_dynamic, qty)
         budget_area = compute_area_metric(budget_amount, area)
         dynamic_area = compute_area_metric(total_dynamic, area)
-        header.cells["budget_unit_metric"] = _fmt_amount(budget_unit.value) if budget_unit.value is not None else ""
-        header.cells["dynamic_unit_metric"] = _fmt_amount(dynamic_unit.value) if dynamic_unit.value is not None else ""
-        header.cells["budget_area_metric"] = _fmt_amount(budget_area.value) if budget_area.value is not None else ""
-        header.cells["dynamic_area_metric"] = _fmt_amount(dynamic_area.value) if dynamic_area.value is not None else ""
+        header.cells["budget_unit_metric"] = (
+            _fmt_amount(budget_unit.value) if budget_unit.value is not None else ""
+        )
+        header.cells["dynamic_unit_metric"] = (
+            _fmt_amount(dynamic_unit.value) if dynamic_unit.value is not None else ""
+        )
+        header.cells["budget_area_metric"] = (
+            _fmt_amount(budget_area.value) if budget_area.value is not None else ""
+        )
+        header.cells["dynamic_area_metric"] = (
+            _fmt_amount(dynamic_area.value) if dynamic_area.value is not None else ""
+        )
         if metric_mode == METRIC_MODE_AREA and budget_area.reason:
             header.tooltips["budget_area_metric"] = budget_area.reason
             header.tooltips["dynamic_area_metric"] = dynamic_area.reason
@@ -2443,4 +2665,3 @@ def _build_metrics_view(
         header.cell_bold.update({"metric_cc_code", "metric_budget_amount", "metric_dynamic_cost"})
         out.append(header)
     return out
-

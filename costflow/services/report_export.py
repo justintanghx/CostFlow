@@ -42,14 +42,22 @@ def export_pdf(html: str, path: str) -> bool:
         from PyQt6.QtPrintSupport import QPrinter
     except Exception:  # pragma: no cover - 无 Qt/无打印支持
         return False
-    doc = QTextDocument()
-    register_data_images(doc, html)
-    doc.setHtml(html or "")
-    printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-    printer.setOutputFileName(str(path))
-    doc.print(printer)
-    return True
+    try:
+        doc = QTextDocument()
+        register_data_images(doc, html)
+        doc.setHtml(html or "")
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        printer.setOutputFileName(str(path))
+        doc.print(printer)
+    except Exception as e:  # noqa: BLE001 — 路径不可写/打印失败 → 返回 False, 调用方提示
+        import logging
+
+        logging.getLogger(__name__).info("导出 PDF 失败: %s", e)
+        return False
+    import os
+
+    return os.path.exists(str(path)) and os.path.getsize(str(path)) > 0
 
 
 def word_doc_html(html: str) -> str:

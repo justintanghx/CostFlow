@@ -50,6 +50,15 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
             [w.TAB_BUILDING, w.TAB_BENCHMARK, w.TAB_CONTRACT],
         )
 
+    def test_benchmark_column_has_area_dropdown(self):
+        # 复核修: 基准指标列挂面积类型下拉 delegate(非自由文本)。
+        w = MetricsViewWidget()
+        w.load(*_tables())
+        bench_view = w._tabs.widget(1)  # 基准单方
+        benchmark = w._loaded["benchmark"]
+        ci = next(i for i, c in enumerate(benchmark.columns) if c.key == "mx_benchmark")
+        self.assertIs(bench_view.itemDelegateForColumn(ci), w._area_delegate)
+
     def test_empty_shows_placeholder_tabs(self):
         w = MetricsViewWidget()
         w.load(None, None, None)

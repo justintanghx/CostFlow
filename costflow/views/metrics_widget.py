@@ -11,11 +11,43 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QLabel, QTableView, QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QLabel,
+    QStyledItemDelegate,
+    QTableView,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .metrics_view import G_FIXED, MetricTable
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
+
+# 基准指标可选面积类型(owner 决策 17 确认、project_info_values 有值的): 下拉项 + 默认。
+BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "一层建筑面积", "外墙面积", "地块面积"]
+
+
+class _AreaTypeDelegate(QStyledItemDelegate):
+    """基准指标/指标名称列编辑为面积类型下拉(避免自由文本拼错→单方算不出)。复核修。"""
+
+    def __init__(self, options, parent=None):
+        super().__init__(parent)
+        self._options = list(options)
+
+    def createEditor(self, parent, option, index):
+        cb = QComboBox(parent)
+        cb.addItems(self._options)
+        return cb
+
+    def setEditorData(self, editor, index):
+        cur = str(index.data() or "")
+        i = editor.findText(cur)
+        editor.setCurrentIndex(i if i >= 0 else 0)
+
+    def setModelData(self, editor, model, index):
+        model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
 
 
 class MetricsViewWidget(QWidget):
@@ -40,6 +72,7 @@ class MetricsViewWidget(QWidget):
         layout.addWidget(self._tabs)
         self._loaded: dict[str, MetricTable | None] = {}
         self._suppress = False  # 填充模型时压制 itemChanged, 不误判为用户编辑
+        self._area_delegate = _AreaTypeDelegate(BENCHMARK_OPTIONS, self)
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -52,7 +85,12 @@ class MetricsViewWidget(QWidget):
     ) -> None:
         """用三张 MetricTable 重建三子标签。None/空表 → 占位提示。"""
         self._loaded = {"building": building, "benchmark": benchmark, "contract": contract}
-        self._tabs.clear()
+        # 删旧页 widget(它们 parent=self, clear() 不删 → 多次编辑重建会泄漏); 复核修。
+        while self._tabs.count():
+            old = self._tabs.widget(0)
+            self._tabs.removeTab(0)
+            if old is not None:
+                old.deleteLater()
         self._tabs.addTab(self._make_tab("building", building, two_line=True), self.TAB_BUILDING)
         self._tabs.addTab(self._make_tab("benchmark", benchmark, two_line=True), self.TAB_BENCHMARK)
         self._tabs.addTab(self._make_tab("contract", contract, two_line=False), self.TAB_CONTRACT)
@@ -94,6 +132,9 @@ class MetricsViewWidget(QWidget):
         view.verticalHeader().setVisible(False)
         for ci, col in enumerate(table.columns):
             view.setColumnWidth(ci, int(getattr(col, "width", 100) or 100))
+            # 基准指标/指标名称列 → 面积类型下拉(避免拼错), 复核修。
+            if getattr(col, "dropdown", None) == "area_type":
+                view.setItemDelegateForColumn(ci, self._area_delegate)
         return view
 
     def _on_item_changed(self, item: QStandardItem) -> None:
