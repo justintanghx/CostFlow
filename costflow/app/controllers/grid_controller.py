@@ -244,7 +244,18 @@ class GridMixin:
                 )
         except Exception as e:
             print(f"payment view project names warning: {e}")
-        pv.load(timelines, desc_by_code=desc_by_code, project_names=project_names)
+        # 预算/动态成本列 = 科目视角口径(按项目 scoped), 与指标/科目视角数字一致。大改造III C1 follow-on。
+        try:
+            amounts_by_project = self._v2_subject_amounts_by_project(recs)
+        except Exception as e:  # noqa: BLE001 — 预算/动态取数失败不应中断付款表
+            print(f"payment view amounts warning: {e}")
+            amounts_by_project = {}
+        pv.load(
+            timelines,
+            desc_by_code=desc_by_code,
+            project_names=project_names,
+            amounts_by_project=amounts_by_project,
+        )
 
     def _v2_metrics_areas_and_names(self):
         """全项目的面积口径(project_info_values) + 中文名, 供指标矩阵列 + 合同行取面积。大改造III C2g。"""
@@ -312,12 +323,42 @@ class GridMixin:
             print(f"_v2_metrics_contract_inputs warning: {e}")
         return out
 
+    def _v2_subject_amounts_by_project(self, records) -> dict:
+        """每个项目(按 split.recognized_project_id)的科目口径逐码金额。
+
+        返回 ``{project_id: {code: {budget, incurred, unincurred, dynamic, has_budget, desc}}}``,
+        金额经 ``presenter.subject_amounts_by_code``(科目视角口径, 单一来源)——指标矩阵的预算/动态
+        + 付款视角的预算/动态列共用同一口径, 保证跨视图数字一致。大改造III C2/C1。"""
+        from costflow.views.presenter import subject_amounts_by_code
+
+        out: dict = {}
+        engine = self._costflow_split_engine
+        cost_codes = self._costflow_cost_codes
+        if engine is None or cost_codes is None:
+            return out
+        self._v2_ensure_splits_for_records(records)
+        contracts_by_row = self._v2_build_contracts_by_row(engine, records)
+        budgets = self._v2_load_budgets()
+        overrides = self._v2_analysis_overrides()
+        flat_by_pid: dict = {}
+        for rec in records or []:
+            for sr in engine.rows_by_record.get(rec.record_id, []) or engine.auto_split(rec):
+                pid = str(getattr(sr, "recognized_project_id", "") or "")
+                if pid:
+                    flat_by_pid.setdefault(pid, []).append((rec, sr))
+        for pid, flat_p in flat_by_pid.items():
+            budgets_p = self._v2_load_project_budgets_by_code({pid})
+            out[pid] = subject_amounts_by_code(
+                flat_p, cost_codes, contracts_by_row, budgets_p, budgets, overrides
+            )
+        return out
+
     def _v2_load_metrics_view(self, records=None):
         """指标分析: 建面/基准/合同三子标签, 按项目 scoped 走科目口径金额 ÷ 面积。大改造III C2g。
 
-        金额逐码 = ``subject_amounts_by_code``(科目视角口径, 单一来源); 按 split 的
-        ``recognized_project_id`` 把 flat 分到各项目, 各自取该项目预算 → 该项目逐码预算/动态;
-        面积走 ``project_info_values``。合同单方一行 = 合同×项目(独立于流程筛选, 取全台账)。"""
+        金额逐码 = ``subject_amounts_by_code``(科目视角口径, 单一来源, 经
+        ``_v2_subject_amounts_by_project`` 按 ``recognized_project_id`` 分项目); 面积走
+        ``project_info_values``。合同单方一行 = 合同×项目(独立于流程筛选, 取全台账)。"""
         from costflow.services.indicator_views import (
             area_unit_rates_for_project,
             contract_unit_rates,
@@ -327,7 +368,6 @@ class GridMixin:
             build_building_matrix,
             build_contract_table,
         )
-        from costflow.views.presenter import subject_amounts_by_code
 
         mw = getattr(self, "_v2_metrics_widget", None)
         if mw is None:
@@ -349,29 +389,12 @@ class GridMixin:
         for e in getattr(cost_codes, "ordered", []) or []:
             if getattr(e, "code", ""):
                 desc_by_code[e.code] = getattr(e, "description", "") or ""
-        self._v2_ensure_splits_for_records(recs)
-        contracts_by_row = self._v2_build_contracts_by_row(engine, recs)
-        budgets = self._v2_load_budgets()
-        overrides = self._v2_analysis_overrides()
-        # 按项目 scoped flat(取数叶子的 recognized_project_id)。
-        flat_by_pid: dict = {}
-        for rec in recs:
-            for sr in engine.rows_by_record.get(rec.record_id, []) or engine.auto_split(rec):
-                pid = str(getattr(sr, "recognized_project_id", "") or "")
-                if pid:
-                    flat_by_pid.setdefault(pid, []).append((rec, sr))
-        project_order = sorted(flat_by_pid, key=lambda p: names_by_project.get(p, p))
-        per_project_building: dict = {}
-        per_project_amounts: dict = {}
-        for pid in project_order:
-            budgets_p = self._v2_load_project_budgets_by_code({pid})
-            amounts_p = subject_amounts_by_code(
-                flat_by_pid[pid], cost_codes, contracts_by_row, budgets_p, budgets, overrides
-            )
-            per_project_amounts[pid] = amounts_p
-            per_project_building[pid] = area_unit_rates_for_project(
-                amounts_p, areas_by_project.get(pid) or {}
-            )
+        per_project_amounts = self._v2_subject_amounts_by_project(recs)
+        project_order = sorted(per_project_amounts, key=lambda p: names_by_project.get(p, p))
+        per_project_building = {
+            pid: area_unit_rates_for_project(amounts, areas_by_project.get(pid) or {})
+            for pid, amounts in per_project_amounts.items()
+        }
         bench_by_code = getattr(self, "_v2_metrics_benchmark_by_code", {}) or {}
         bench_by_contract = getattr(self, "_v2_metrics_benchmark_by_contract", {}) or {}
         building = build_building_matrix(

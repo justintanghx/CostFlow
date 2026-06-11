@@ -32,11 +32,13 @@ def month_column_key(month: str) -> str:
 
 
 def build_payment_columns(months: list[str]) -> list[GridColumn]:
-    """静态信息列 + 每个月一列(动态)。"""
+    """静态信息列(含预算/动态成本, 走科目口径) + 每个月一列(动态)。"""
     cols = [
         GridColumn("pay_code", "Cost Code", G_PAY_INFO, width=120),
         GridColumn("pay_desc", "科目中文描述", G_PAY_INFO, width=200),
-        GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=120),
+        GridColumn("pay_budget", "预算金额", G_PAY_INFO, is_amount=True, align="right", width=110),
+        GridColumn("pay_dynamic", "动态成本", G_PAY_INFO, is_amount=True, align="right", width=110),
+        GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=110),
     ]
     for m in months:
         cols.append(
@@ -46,22 +48,30 @@ def build_payment_columns(months: list[str]) -> list[GridColumn]:
 
 
 def build_payment_rows(
-    timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None = None
+    timeline: MonthlyPaymentTimeline,
+    desc_by_code: dict[str, str] | None = None,
+    amounts_by_code: dict[str, dict] | None = None,
 ) -> list[GridRow]:
-    """逐 Cost Code 一行: Cost Code / 描述 / 累计已付款 + 各月支付额。
+    """逐 Cost Code 一行: Cost Code / 描述 / 预算金额 / 动态成本 / 累计已付款 + 各月支付额。
 
-    行带 ``cost_code_level`` 以便复用 Excel 式折叠; 按 Cost Code 升序稳定排列。
+    ``amounts_by_code`` = ``subject_amounts_by_code`` 该项目输出(``{code:{budget,dynamic,desc}}``),
+    给预算/动态两列(科目视角口径, 跨视图一致); 缺省则两列空。行带 ``cost_code_level`` 以便复用 Excel
+    式折叠; 按 Cost Code 升序稳定排列。
     """
     desc_by_code = desc_by_code or {}
+    amounts_by_code = amounts_by_code or {}
     rows: list[GridRow] = []
     for code in sorted(timeline.by_code):
+        amt = amounts_by_code.get(code) or {}
         cells = {
             "pay_code": code,
-            "pay_desc": desc_by_code.get(code, ""),
+            "pay_desc": desc_by_code.get(code, "") or str(amt.get("desc") or ""),
+            "pay_budget": _fmt_amount(amt.get("budget", 0.0)),
+            "pay_dynamic": _fmt_amount(amt.get("dynamic", 0.0)),
             "pay_paid": _fmt_amount(timeline.code_total.get(code, 0.0)),
         }
-        for month, amt in timeline.by_code[code].items():
-            cells[month_column_key(month)] = _fmt_amount(amt)
+        for month, amount in timeline.by_code[code].items():
+            cells[month_column_key(month)] = _fmt_amount(amount)
         rows.append(
             GridRow(
                 row_id=f"pay-{timeline.project_id}-{code}",

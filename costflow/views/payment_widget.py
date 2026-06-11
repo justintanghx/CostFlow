@@ -20,6 +20,19 @@ from .payment_view import build_payment_columns, build_payment_rows
 SUMMARY_TAB_LABEL = "汇总"
 
 
+def _merge_amounts(amounts_by_project: dict) -> dict:
+    """跨项目把科目口径金额按 Cost Code 相加(汇总标签的预算/动态成本列)。"""
+    out: dict = {}
+    for amounts in (amounts_by_project or {}).values():
+        for code, rec in (amounts or {}).items():
+            o = out.setdefault(code, {"budget": 0.0, "dynamic": 0.0, "desc": rec.get("desc", "")})
+            o["budget"] += rec.get("budget", 0.0) or 0.0
+            o["dynamic"] += rec.get("dynamic", 0.0) or 0.0
+            if not o.get("desc"):
+                o["desc"] = rec.get("desc", "")
+    return out
+
+
 class PaymentViewWidget(QWidget):
     """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图。"""
 
@@ -32,8 +45,9 @@ class PaymentViewWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._tabs)
-        # 最近一次 load 的数据(供「所见即所得」导出复用): (timelines, desc_by_code, project_names)
+        # 最近一次 load 的数据(供「所见即所得」导出复用)。
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
+        self._amounts_by_project: dict = {}
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -44,9 +58,15 @@ class PaymentViewWidget(QWidget):
         *,
         desc_by_code: dict[str, str] | None = None,
         project_names: dict[str, str] | None = None,
+        amounts_by_project: dict[str, dict] | None = None,
     ) -> None:
-        """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。"""
+        """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。
+
+        ``amounts_by_project`` = ``{project_id: {code: {budget,dynamic,desc}}}``(科目口径),
+        给每标签的预算/动态成本列; 汇总标签按码跨项目相加。
+        """
         self._loaded = (timelines, desc_by_code or {}, project_names or {})
+        self._amounts_by_project = amounts_by_project or {}
         self._tabs.clear()
         if not timelines:
             placeholder = QLabel("当前没有付款数据（请先筛选含数据的项目）。", self)
@@ -54,11 +74,14 @@ class PaymentViewWidget(QWidget):
             self._tabs.addTab(placeholder, "付款")
             return
         merged = merge_timelines(timelines)
-        self._tabs.addTab(self._make_tab(merged, desc_by_code), SUMMARY_TAB_LABEL)
+        merged_amounts = _merge_amounts(self._amounts_by_project)
+        self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), SUMMARY_TAB_LABEL)
         items = list(timelines.items())
         for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)
-            self._tabs.addTab(self._make_tab(tl, desc_by_code), label)
+            self._tabs.addTab(
+                self._make_tab(tl, desc_by_code, self._amounts_by_project.get(pid)), label
+            )
         if len(items) > self.MAX_PROJECT_TABS:
             note = QLabel(
                 f"项目较多（共 {len(items)} 个），仅显示前 {self.MAX_PROJECT_TABS} 个；"
@@ -70,21 +93,27 @@ class PaymentViewWidget(QWidget):
             self._tabs.addTab(note, "⚠ 更多")
 
     def _make_tab(
-        self, timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None
+        self,
+        timeline: MonthlyPaymentTimeline,
+        desc_by_code: dict[str, str] | None,
+        amounts_by_code: dict[str, dict] | None = None,
     ) -> QWidget:
         page = QWidget(self)
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(2)
-        v.addWidget(self._make_table(timeline, desc_by_code), 3)
+        v.addWidget(self._make_table(timeline, desc_by_code, amounts_by_code), 3)
         v.addWidget(payment_chart_widget(timeline, page), 2)
         return page
 
     def _make_table(
-        self, timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None
+        self,
+        timeline: MonthlyPaymentTimeline,
+        desc_by_code: dict[str, str] | None,
+        amounts_by_code: dict[str, dict] | None = None,
     ) -> QTableView:
         cols = build_payment_columns(timeline.months)
-        rows = build_payment_rows(timeline, desc_by_code)
+        rows = build_payment_rows(timeline, desc_by_code, amounts_by_code)
         model = QStandardItemModel(len(rows), len(cols), self)
         model.setHorizontalHeaderLabels([c.label for c in cols])
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -113,9 +142,9 @@ class PaymentViewWidget(QWidget):
         if not timelines:
             return []
 
-        def _sheet(name: str, timeline: MonthlyPaymentTimeline) -> ExportSheet:
+        def _sheet(name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None) -> ExportSheet:
             cols = build_payment_columns(timeline.months)
-            rows = build_payment_rows(timeline, desc)
+            rows = build_payment_rows(timeline, desc, amounts)
             ecols = [
                 ExportColumn(
                     c.key,
@@ -128,7 +157,8 @@ class PaymentViewWidget(QWidget):
             erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
             return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
 
-        sheets = [_sheet(SUMMARY_TAB_LABEL, merge_timelines(timelines))]
+        merged_amounts = _merge_amounts(self._amounts_by_project)
+        sheets = [_sheet(SUMMARY_TAB_LABEL, merge_timelines(timelines), merged_amounts)]
         for pid, tl in list(timelines.items())[: self.MAX_PROJECT_TABS]:
-            sheets.append(_sheet(names.get(pid, pid), tl))
+            sheets.append(_sheet(names.get(pid, pid), tl, self._amounts_by_project.get(pid)))
         return sheets

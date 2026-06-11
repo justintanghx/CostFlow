@@ -14,7 +14,18 @@ class PaymentColumnsTest(unittest.TestCase):
     def test_columns_static_plus_months(self):
         cols = build_payment_columns(["24M4", "24M5"])
         keys = [c.key for c in cols]
-        self.assertEqual(keys, ["pay_code", "pay_desc", "pay_paid", "pay_m_24M4", "pay_m_24M5"])
+        self.assertEqual(
+            keys,
+            [
+                "pay_code",
+                "pay_desc",
+                "pay_budget",
+                "pay_dynamic",
+                "pay_paid",
+                "pay_m_24M4",
+                "pay_m_24M5",
+            ],
+        )
         # 月份列标签 = 月份本身, 金额右对齐。
         m4 = next(c for c in cols if c.key == "pay_m_24M4")
         self.assertEqual(m4.label, "24M4")
@@ -48,6 +59,21 @@ class PaymentRowsTest(unittest.TestCase):
         r1 = rows[1]
         self.assertEqual(r1.cells[month_column_key("24M4")], "")
         self.assertEqual(r1.cells[month_column_key("24M5")], "50.00")
+
+    def test_budget_dynamic_columns_from_amounts(self):
+        amounts = {
+            "06-11-0010": {"budget": 5000.0, "dynamic": 4200.0, "desc": "钢筋(口径)"},
+        }
+        rows = build_payment_rows(self._timeline(), {}, amounts)
+        r0 = rows[0]  # 06-11-0010
+        self.assertEqual(r0.cells["pay_budget"], "5,000.00")
+        self.assertEqual(r0.cells["pay_dynamic"], "4,200.00")
+        # desc 缺主映射时回退科目口径 desc。
+        self.assertEqual(r0.cells["pay_desc"], "钢筋(口径)")
+        # 无口径金额的码 → 预算/动态列空。
+        r1 = rows[1]  # 33-70-0000
+        self.assertEqual(r1.cells["pay_budget"], "")
+        self.assertEqual(r1.cells["pay_dynamic"], "")
 
 
 if __name__ == "__main__":
