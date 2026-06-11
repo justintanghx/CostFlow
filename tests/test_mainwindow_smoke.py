@@ -49,6 +49,36 @@ def test_construct_main_window(main_window):
     assert main_window._costflow_db is not None
 
 
+def test_local_ai_wiring_end_to_end(main_window):
+    # 大改造III F: 本地AI 接线冒烟(不需真装 Ollama)——AI对话框 dock 创建 + 事实助手 + 文档抽取器。
+    win = main_window
+    # ① AI 对话框 dock 首次创建(offscreen 用 isHidden 判, isVisible 受未 show 的窗口影响)。
+    assert getattr(win, "_v2_ai_chat_dock", None) is None
+    win._v2_toggle_ai_chat_dock()
+    dock = win._v2_ai_chat_dock
+    assert dock is not None
+    assert not dock.isHidden()  # 首次创建即显示
+    # ② 结构化事实助手返回 dict(无数据也不崩)。
+    facts = win._v2_ai_chat_facts()
+    assert isinstance(facts, dict)
+    # ③ 文档抽取器: 未启用本地AI → 仍能处理结构化文件(无需模型)。
+    extractor = win._v2_doc_extractor()
+    import tempfile
+
+    from costflow.services.doc_intelligence import SourceKind
+
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".csv", delete=False, encoding="utf-8", newline=""
+    ) as f:
+        f.write("Code,Amt\n01-00-0000,100\n")
+        path = f.name
+    res = extractor(path)
+    assert res.kind == SourceKind.STRUCTURED
+    assert res.rows[0] == ["Code", "Amt"]
+    # ④ 选中行助手在无选中时返回空列表(不崩)。
+    assert win._v2_selected_records() == []
+
+
 def test_language_toggle_retranslates_view_bar(main_window):
     # 大改造III E-M0b(req#4): 点中/EN 按钮 → 常用视角栏文字中英互切 + 存 SettingsDAO。
     from costflow.db import SettingsDAO
