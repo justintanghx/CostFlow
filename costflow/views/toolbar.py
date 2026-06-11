@@ -281,6 +281,11 @@ class TopToolbar(QWidget):
                 "AI 识别文档…", lambda: self.triggered.emit("ai.doc_import", {})),
              "tb.ai.doc_import")
         )
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "本地 AI 复核识别（所选/低置信行）", lambda: self.triggered.emit("ai.local_review", {})),
+             "tb.ai.local_review")
+        )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)

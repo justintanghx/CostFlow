@@ -1396,6 +1396,9 @@ class AnalysisMixin:
         if action_id == "ai.doc_import":
             self._v2_open_doc_import()
             return
+        if action_id == "ai.local_review":
+            self._v2_local_ai_review()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2372,6 +2375,131 @@ class AnalysisMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "AI 识别文档", f"打开失败：\n{e}")
+
+    def _v2_selected_records(self):
+        """当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。"""
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return []
+        model = grid.grid_model()
+        rows = model.rows() if model is not None else []
+        try:
+            sel = sorted({ix.row() for ix in grid.selectionModel().selectedIndexes()})
+        except Exception:
+            sel = []
+        out, seen = [], set()
+        for i in sel:
+            if 0 <= i < len(rows):
+                rid = getattr(rows[i], "record_id", -1)
+                if rid is not None and rid >= 0 and rid not in seen:
+                    seen.add(rid)
+                    rec = self._record_by_id(rid)
+                    if rec is not None:
+                        out.append(rec)
+        return out
+
+    def _v2_local_ai_review(self):
+        """本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 →
+        建议复用既有 _v2_apply_ai_suggestions 采纳。本地慢 → 后台线程, 限行数。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services import local_ai
+
+        if getattr(self, "_v2_local_review_worker", None) is not None:
+            QMessageBox.information(self, "本地 AI 复核", "已有复核任务在运行，请稍候。")
+            return
+        cfg = local_ai.load_config(self._costflow_db)
+        if not cfg.get("enabled"):
+            if (
+                QMessageBox.question(
+                    self,
+                    "本地 AI 复核",
+                    "本地 AI 未启用。是否现在打开「本地 AI 设置」配置 Ollama？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                self._v2_open_local_ai_settings()
+            return
+        from costflow.services.recognition_review import collect_suggestions, filter_low_confidence
+
+        recs = self._v2_selected_records()
+        payloads = [self._v2_ai_payload_for_record(r) for r in recs]
+        scope = "所选"
+        if not payloads:
+            # 无选中 → 取当前筛选范围内「低置信(识别码空)」行复核, 限量(本地慢)。
+            all_recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is not None:
+                all_recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
+            payloads = filter_low_confidence([self._v2_ai_payload_for_record(r) for r in all_recs])
+            scope = "低置信"
+        LIMIT = 30
+        if not payloads:
+            QMessageBox.information(self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。")
+            return
+        if len(payloads) > LIMIT:
+            if (
+                QMessageBox.question(
+                    self,
+                    "本地 AI 复核",
+                    f"{scope}共 {len(payloads)} 行，本地模型较慢，仅复核前 {LIMIT} 行？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            payloads = payloads[:LIMIT]
+        provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
+        cc_ref = self._v2_ai_cost_code_reference()
+        proj_ref = self._v2_ai_project_reference()
+        from costflow.views.doc_import_dialog import _ExtractWorker
+
+        worker = _ExtractWorker(
+            lambda: collect_suggestions(
+                payloads, provider, cost_code_reference=cc_ref, project_reference=proj_ref
+            ),
+            self,
+        )
+        worker.done.connect(self._v2_on_local_review_done)
+        self._v2_local_review_worker = worker
+        QMessageBox.information(
+            self, "本地 AI 复核", f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。"
+        )
+        worker.start()
+
+    def _v2_on_local_review_done(self, suggestions):
+        from PyQt6.QtWidgets import QMessageBox
+
+        self._v2_local_review_worker = None
+        if isinstance(suggestions, Exception):
+            QMessageBox.warning(self, "本地 AI 复核", f"复核失败：{suggestions}")
+            return
+        suggestions = list(suggestions or [])
+        if not suggestions:
+            QMessageBox.information(
+                self, "本地 AI 复核", "本地 AI 未给出修改建议（或这些行已识别正确）。"
+            )
+            return
+        lines = [f"本地 AI 复核收到 {len(suggestions)} 条建议："]
+        for s in suggestions[:10]:
+            lines.append(
+                f"  {getattr(s, 'column', '')}: {getattr(s, 'old_value', '')}"
+                f" → {getattr(s, 'new_value', '')}（{str(getattr(s, 'reasoning', ''))[:100]}）"
+            )
+        lines.append("\n是否一键应用？（仍走单元格写入 + 撤销 + 审计日志）")
+        if (
+            QMessageBox.question(
+                self,
+                "本地 AI 复核结果",
+                "\n".join(lines),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            applied, skipped = self._v2_apply_ai_suggestions(suggestions)
+            QMessageBox.information(
+                self, "本地 AI 复核", f"已应用 {applied} 条，跳过 {skipped} 条。"
+            )
 
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
