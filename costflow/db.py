@@ -2976,6 +2976,92 @@ class CostSnapshotDAO:
         )
 
 
+class ReportVersionDAO:
+    """成本报告版本(大改造III 反馈6): 把生成的「动态成本报告 / 成本后评估」缓存进 cloud_report_versions
+    (云端同步表 → 即「上传云端」)。存 标题/生成时间/版本/编制人 + 报告 HTML(raw_json.html)。
+
+    与拍照一样不改已存版本——只增、只软删, 历次报告留痕可回看。"""
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def create_version(
+        self,
+        org_id: str,
+        *,
+        report_type: str,
+        title: str,
+        html: str,
+        generated_by: str = "",
+        scope_type: str = "project",
+        scope_key: str = "",
+        period_key: str = "",
+        generated_at: Optional[str] = None,
+        extra: Optional[dict] = None,
+    ) -> str:
+        """新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文
+        (预览=导出零差异的单一来源); ``extra`` 合并进 raw_json(如对比的快照 id/预算版本)。"""
+        import json
+        import uuid
+
+        now = str(generated_at) if generated_at else str(time.time())
+        rid = uuid.uuid4().hex
+        payload = {"title": str(title or ""), "html": str(html or "")}
+        if extra:
+            payload.update(extra)
+        self.db.execute(
+            """
+            INSERT INTO cloud_report_versions(
+                id, org_id, report_type, scope_type, scope_key, period_key,
+                generated_by, generated_at, created_at, updated_at, revision, is_deleted,
+                deleted_at, raw_json
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
+            """,
+            (
+                rid,
+                org_id,
+                str(report_type or ""),
+                str(scope_type or ""),
+                str(scope_key or ""),
+                str(period_key or ""),
+                str(generated_by or ""),
+                now,
+                now,
+                now,
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+        return rid
+
+    def list_versions(
+        self, org_id: str, *, report_type: Optional[str] = None, include_deleted: bool = False
+    ) -> List[sqlite3.Row]:
+        """某 org(可限报告类型)的历次报告版本, 最新在前。"""
+        sql = "SELECT * FROM cloud_report_versions WHERE org_id=?"
+        params: List[object] = [org_id]
+        if report_type is not None:
+            sql += " AND COALESCE(report_type,'')=?"
+            params.append(str(report_type))
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY generated_at DESC, id DESC"
+        return self.db.fetchall(sql, tuple(params))
+
+    def get_version(self, version_id: str) -> Optional[sqlite3.Row]:
+        rows = self.db.fetchall(
+            "SELECT * FROM cloud_report_versions WHERE id=?", (str(version_id),)
+        )
+        return rows[0] if rows else None
+
+    def soft_delete_version(self, org_id: str, version_id: str) -> None:
+        now = str(time.time())
+        self.db.execute(
+            "UPDATE cloud_report_versions SET is_deleted=1, deleted_at=?, updated_at=?, "
+            "revision=revision+1 WHERE org_id=? AND id=?",
+            (now, now, org_id, str(version_id)),
+        )
+
+
 class ProjectBudgetVersionDAO:
     """Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2).
 

@@ -51,6 +51,7 @@ class CostReportWidget(QWidget):
     snapshot_selected = pyqtSignal(str)  # 选中某历史快照(id) → 控制器渲染其报告
     report_requested = pyqtSignal()  # 点「生成报告」(控制器弹多项目选窗 + 合并渲染, 决策29)
     export_requested = pyqtSignal(str)  # 点「导出」, 参数 = "pdf"/"word"(控制器弹文件窗 + 导出)
+    history_requested = pyqtSignal()  # 点「历次报告」(控制器弹已缓存报告版本列表, 反馈6)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -65,6 +66,10 @@ class CostReportWidget(QWidget):
         self._btn_report = QPushButton("📑 生成报告（可多项目合并）", self)
         self._btn_report.clicked.connect(lambda: self.report_requested.emit())
         bar.addWidget(self._btn_report)
+        self._btn_history = QPushButton("📚 历次报告", self)
+        self._btn_history.setToolTip("查看已缓存/上传云端的历次报告版本（标题/时间/编制人）")
+        self._btn_history.clicked.connect(lambda: self.history_requested.emit())
+        bar.addWidget(self._btn_history)
         self._btn_pdf = QPushButton("导出 PDF", self)
         self._btn_pdf.clicked.connect(lambda: self.export_requested.emit("pdf"))
         bar.addWidget(self._btn_pdf)
@@ -143,6 +148,15 @@ class CostReportWidget(QWidget):
         if self._tabs.currentWidget() is self._report_post:
             return getattr(self, "_post_html", "")
         return getattr(self, "_dynamic_html", "")
+
+    def show_report_version(self, report_type: str, html: str) -> None:
+        """把某历次报告版本 HTML 显示到对应子标签并切过去(反馈6 回看)。"""
+        if report_type == "post_eval":
+            self.set_report_html(post_html=html)
+            self._tabs.setCurrentWidget(self._report_post)
+        else:
+            self.set_report_html(dynamic_html=html)
+            self._tabs.setCurrentWidget(self._report_dynamic)
 
     def _on_snap_changed(self, current, _previous) -> None:
         if current is None:

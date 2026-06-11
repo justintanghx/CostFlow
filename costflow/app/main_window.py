@@ -927,6 +927,9 @@ class MainWindow(
                 self._v2_cost_report_widget.export_requested.connect(
                     self._v2_on_cost_report_export
                 )
+                self._v2_cost_report_widget.history_requested.connect(
+                    self._v2_on_cost_report_history
+                )
                 self._v2_center_stack.addWidget(self._v2_cost_report_widget)
             except Exception as e:
                 print(f"cost report view init warning: {e}")

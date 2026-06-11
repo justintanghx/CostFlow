@@ -823,13 +823,61 @@ class GridMixin:
             return
         try:
             report = self._v2_build_cost_report(chosen)
-            rw.set_report_html(
-                dynamic_html=render_dynamic_report_html(report),
-                post_html=render_post_eval_html(report),
+            chosen_names = [names.get(p, p) for p in chosen]
+            dyn_title = self._v2_report_title(chosen_names, "dynamic")
+            report["title"] = dyn_title  # 封面 H1 = XX项目X年X月第X周动态成本报告
+            dynamic_html = render_dynamic_report_html(report)
+            post_html = render_post_eval_html(report)
+            rw.set_report_html(dynamic_html=dynamic_html, post_html=post_html)
+            # 反馈6: 历次报告自动缓存 + 上传云端(cloud_report_versions 即同步表): 标题/时间/版本/编制人。
+            self._v2_persist_report_versions(
+                chosen, dyn_title, self._v2_report_title(chosen_names, "post_eval"),
+                dynamic_html, post_html,
+            )
+            QMessageBox.information(
+                self, "生成报告", "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。"
             )
         except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
             print(f"_v2_on_cost_report_generate warning: {e}")
             QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
+
+    def _v2_report_title(self, names: list, report_type: str) -> str:
+        """报告标题(反馈6): 单项目=「XX项目 X年X月第X周动态成本报告 / XX项目成本后评估报告」;
+        多项目=「多项目（N个）…」。周次取生成时的 ISO 周。"""
+        from datetime import datetime
+
+        now = datetime.now()
+        wk = now.isocalendar()[1]
+        proj = names[0] if len(names) == 1 else f"多项目（{len(names)}个）"
+        if report_type == "post_eval":
+            return f"{proj}成本后评估报告"
+        return f"{proj} {now.year}年{now.month}月第{wk}周动态成本报告"
+
+    def _v2_persist_report_versions(
+        self, project_ids, dyn_title, post_title, dynamic_html, post_html
+    ) -> None:
+        """把刚生成的 动态/后评估 报告各存一条版本(缓存+云端同步表)。反馈6。"""
+        try:
+            from costflow.db import ReportVersionDAO
+
+            db = getattr(self, "_costflow_db", None)
+            if db is None:
+                return
+            dao = ReportVersionDAO(db)
+            author = self._v2_current_author()
+            scope = "multi" if len(project_ids) > 1 else "project"
+            key = ",".join(str(p) for p in project_ids)
+            extra = {"project_ids": [str(p) for p in project_ids]}
+            dao.create_version(
+                "local", report_type="dynamic", title=dyn_title, html=dynamic_html,
+                generated_by=author, scope_type=scope, scope_key=key, extra=extra,
+            )
+            dao.create_version(
+                "local", report_type="post_eval", title=post_title, html=post_html,
+                generated_by=author, scope_type=scope, scope_key=key, extra=extra,
+            )
+        except Exception as e:  # noqa: BLE001 — 缓存失败不影响报告展示
+            print(f"_v2_persist_report_versions warning: {e}")
 
     def _v2_on_cost_report_export(self, fmt):
         """导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。"""
@@ -856,6 +904,71 @@ class GridMixin:
             QMessageBox.information(self, "导出成功", f"已导出：\n{path}")
         else:
             QMessageBox.warning(self, "导出失败", "导出未成功（可能缺少打印支持）。")
+
+    def _v2_on_cost_report_history(self):
+        """点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。"""
+        import json
+        from datetime import datetime
+
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import (
+            QDialog,
+            QLabel,
+            QListWidget,
+            QListWidgetItem,
+            QMessageBox,
+            QVBoxLayout,
+        )
+
+        from costflow.db import ReportVersionDAO
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None:
+            return
+        rows = ReportVersionDAO(db).list_versions("local")
+        if not rows:
+            QMessageBox.information(
+                self, "历次报告", "还没有生成过报告。点「生成报告」后会自动缓存并上传云端。"
+            )
+            return
+
+        def _fmt(ts):
+            try:
+                return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M")
+            except (TypeError, ValueError, OSError):
+                return str(ts or "")
+
+        type_label = {"dynamic": "动态成本报告", "post_eval": "成本后评估"}
+        dlg = QDialog(self)
+        dlg.setWindowTitle("历次报告（双击回看）")
+        dlg.resize(580, 480)
+        v = QVBoxLayout(dlg)
+        v.addWidget(QLabel("双击一条历次报告回看（标题 · 类型 · 生成时间 · 编制人）："))
+        lst = QListWidget(dlg)
+        for r in rows:
+            try:
+                payload = json.loads(r["raw_json"] or "{}")
+            except (ValueError, TypeError):
+                payload = {}
+            rtype = str(r["report_type"] or "")
+            line = (
+                f"{payload.get('title') or '（无标题）'}\n"
+                f"{type_label.get(rtype, rtype)} · {_fmt(r['generated_at'])} · {r['generated_by'] or ''}"
+            )
+            it = QListWidgetItem(line)
+            it.setData(Qt.ItemDataRole.UserRole, (rtype, str(payload.get("html") or "")))
+            lst.addItem(it)
+
+        def _open(item):
+            rtype, html = item.data(Qt.ItemDataRole.UserRole)
+            if html:
+                rw.show_report_version(rtype, html)
+            dlg.accept()
+
+        lst.itemDoubleClicked.connect(_open)
+        v.addWidget(lst)
+        dlg.exec()
 
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
