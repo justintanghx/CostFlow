@@ -243,13 +243,15 @@ class GridMixin:
         timelines = aggregate_monthly_payments(
             db, record_keys=record_keys or None, granularity=granularity
         )
+        # 「科目中文描述」列要中文(desc_zh), 缺中文才退英文(与科目视角 cc_desc_zh 同口径); 修
+        # owner 验收: 付款视角该列显示了英文(Allowances…)。req#2。
         desc_by_code = {}
         idx = getattr(self, "_costflow_cost_codes", None)
         if idx is not None:
             for e in getattr(idx, "ordered", []) or []:
                 code = getattr(e, "code", "")
                 if code:
-                    desc_by_code[code] = getattr(e, "description", "") or ""
+                    desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
         project_names = {}
         try:
             for row in db.fetchall(
@@ -452,10 +454,11 @@ class GridMixin:
             mw.set_benchmark_options(available_area_types(areas_by_project.values()))
         except Exception as e:  # noqa: BLE001 — 下拉裁剪失败退回默认全集, 不阻断渲染
             print(f"_v2_load_metrics_view benchmark options warning: {e}")
+        # 「科目中文描述」列要中文(desc_zh)缺则退英文, 与科目视角同口径(req#2)。
         desc_by_code = {}
         for e in getattr(cost_codes, "ordered", []) or []:
             if getattr(e, "code", ""):
-                desc_by_code[e.code] = getattr(e, "description", "") or ""
+                desc_by_code[e.code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
         per_project_amounts = self._v2_subject_amounts_by_project(recs)
         project_order = sorted(per_project_amounts, key=lambda p: names_by_project.get(p, p))
         per_project_building = {

@@ -24,9 +24,11 @@ def _run(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedP
 
 
 def test_gen_docs_check_passes_when_docs_current():
-    write = _run()
-    assert write.returncode == 0, write.stderr or write.stdout
-
+    # Read-only: --check never writes, so this test can never mutate the
+    # committed docs (and so can never race with another test that reads them).
+    # It still guards that the committed docs are current — the same contract as
+    # CI's `gen_docs.py --check` step. The write path is covered hermetically,
+    # against a throwaway copy, in test_gen_docs_check_fails_when_symbols_stale.
     check = _run("--check")
     assert check.returncode == 0, check.stderr or check.stdout
     assert "up to date" in check.stdout
@@ -34,10 +36,11 @@ def test_gen_docs_check_passes_when_docs_current():
 
 def test_gen_docs_check_fails_when_symbols_stale(tmp_path):
     # Hermetic: redirect gen_docs's output / --check targets to throwaway copies
-    # so we never mutate the committed docs/SYMBOLS.md. Mutating it in place
-    # raced with the write-mode regen in test_gen_docs_check_passes_when_docs_current
-    # under random/parallel ordering — the regen could make the file current
-    # again mid-test, so --check returned 0 and this assertion flaked.
+    # so we never mutate the committed docs/SYMBOLS.md. The old version corrupted
+    # the committed file in place, which raced with other tests reading/regenerating
+    # the same file under random/parallel ordering — the file could be made current
+    # again mid-test, so --check returned 0 and this assertion flaked. The analysed
+    # package (costflow/) is still the real one; only the doc target is redirected.
     dev_copy = tmp_path / "DEVELOPMENT.md"
     symbols_copy = tmp_path / "SYMBOLS.md"
     dev_copy.write_text(
