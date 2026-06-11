@@ -98,16 +98,20 @@ class RenderDynamicReportTest(unittest.TestCase):
         html = render_dynamic_report_html(report)
         self.assertIn("560 Madrone", html)
         self.assertIn("bob@x.com", html)  # 编制人
+        # 反馈6: 五节(项目信息/预算/动态对比/上期对比/预警)。
         for section in [
-            "项目信息",
-            "成本总览",
-            "动态成本 vs 预算",
-            "上期对比",
-            "成本预警",
-            "关键明细",
-            "历次拍照趋势",
+            "一、项目信息",
+            "二、预算",
+            "三、动态成本与预算对比",
+            "四、与上期动态成本对比",
+            "五、成本预警",
         ]:
             self.assertIn(section, html)
+        # 反馈6 新增内容: 预算执行比例 / 费用类别占比 / 逐 L1 差异原因。
+        self.assertIn("预算执行比例", html)
+        self.assertIn("费用类别", html)
+        self.assertIn("差异原因", html)
+        self.assertIn("建面单方", html)
         # 06-11(labor 130>100) + 33-70(90>50) 均超支 → 预警节
         self.assertIn("超预算", html)
         # 单项目不出多项目汇总
@@ -183,10 +187,14 @@ class RenderPostEvalTest(unittest.TestCase):
         ]
         html = render_post_eval_html({"generated_by": "bob@x.com", "projects": [proj]})
         self.assertIn("成本后评估", html)
-        self.assertIn("决算对比", html)
-        self.assertIn("偏差率", html)
-        self.assertIn("评估点评", html)
-        # 总动态220>预算150 → 超支; 点评含超支
+        # 反馈6: 三节(项目信息/预算/决算对比) + 逐一二三级明细 + 总结分析。
+        self.assertIn("一、项目信息", html)
+        self.assertIn("二、预算", html)
+        self.assertIn("决算", html)  # 三、动态成本与预算对比（决算）
+        self.assertIn("一/二/三级", html)  # 三级明细表表头
+        self.assertIn("总结分析", html)
+        self.assertIn("评估总结", html)
+        # 总动态220>预算150 → 超支; 总结含超支
         self.assertIn("超支", html)
         # 历次2次 → 演变趋势文字(从200上升到220)
         self.assertIn("上升", html)

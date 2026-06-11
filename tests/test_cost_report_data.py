@@ -3,11 +3,18 @@
 import unittest
 
 from costflow.services.cost_report_data import (
+    aggregate_budget_by_fee_category,
     aggregate_by_fee_category,
     aggregate_by_l1,
+    budget_exec_ratio,
+    code_hierarchy_rows,
+    deviation_reason,
+    l1_detail_rows,
     l1_of,
+    l2_of,
     large_deviation_rows,
     snapshot_history_series,
+    summary_analysis,
 )
 from costflow.services.cost_snapshot import build_cost_snapshot
 
@@ -106,6 +113,71 @@ class HistorySeriesTest(unittest.TestCase):
         s = snapshot_history_series([])
         self.assertEqual(s["dynamics"], [])
         self.assertEqual(s["budget_line"], 0.0)
+
+
+class FB6DataLayerTest(unittest.TestCase):
+    """反馈6: 预算侧费用类别 + L1/L2/L3 明细 + 单方 + 执行比例 + 规则化原因。"""
+
+    def test_l2_of(self):
+        self.assertEqual(l2_of("06-11-0010"), "06-11-0000")
+        self.assertEqual(l2_of("33-70-0000"), "33-70-0000")
+        self.assertEqual(l2_of("06"), "06-00-0000")
+        self.assertEqual(l2_of(""), "")
+
+    def test_budget_by_fee_category(self):
+        snap = {
+            "codes": [
+                {"code": "a", "budget": 100.0, "fee_category": "人工费"},
+                {"code": "b", "budget": 60.0, "fee_category": "材料费"},
+            ]
+        }
+        agg = aggregate_budget_by_fee_category(snap)
+        self.assertEqual(agg["人工费"], 100.0)
+        self.assertEqual(agg["材料费"], 60.0)
+
+    def test_budget_exec_ratio(self):
+        self.assertEqual(budget_exec_ratio({"budget": 200.0, "dynamic": 180.0}), 0.9)
+        self.assertIsNone(budget_exec_ratio({"budget": 0.0, "dynamic": 50.0}))
+
+    def test_deviation_reason(self):
+        self.assertIn("超预算", deviation_reason(100, 130))
+        self.assertIn("结余", deviation_reason(100, 70))
+        self.assertIn("未发生", deviation_reason(100, 0))
+        self.assertIn("无预算", deviation_reason(0, 50, has_budget=False))
+
+    def test_summary_analysis_buckets(self):
+        self.assertIn("显著超支", summary_analysis(100, 130))  # +30%
+        self.assertIn("明显结余", summary_analysis(100, 70))  # -30%
+        self.assertIn("合理区间", summary_analysis(100, 102))
+
+    def test_l1_detail_rows_with_unit_rate(self):
+        rows = l1_detail_rows(_snap(), {"06-00-0000": "框架"}, area=2.0)
+        by_code = {r["code"]: r for r in rows}
+        r = by_code["06-00-0000"]
+        self.assertEqual(r["budget"], 180.0)
+        self.assertEqual(r["budget_per_area"], 90.0)  # 180/2
+        self.assertEqual(r["dynamic_per_area"], 90.0)  # 180/2
+        self.assertEqual(r["deviation"], 0.0)
+        self.assertTrue(r["reason"])
+
+    def test_l1_detail_unit_rate_none_when_no_area(self):
+        rows = l1_detail_rows(_snap(), area=0.0)
+        self.assertIsNone(rows[0]["budget_per_area"])
+
+    def test_code_hierarchy_three_levels(self):
+        rows = code_hierarchy_rows(_snap(), {"06-00-0000": "框架"}, area=2.0)
+        levels = [r["level"] for r in rows]
+        # 06: L1 + (06-11 L2 + 06-11-0010 L3) + (06-12 L2 + 06-12-0020 L3); 33: L1 + L2 + L3
+        self.assertIn(1, levels)
+        self.assertIn(2, levels)
+        self.assertIn(3, levels)
+        l1_06 = next(r for r in rows if r["code"] == "06-00-0000" and r["level"] == 1)
+        self.assertEqual(l1_06["budget"], 180.0)  # 子叶求和
+        self.assertEqual(l1_06["desc"], "框架")
+        self.assertTrue(l1_06["analysis"])  # 总结分析非空
+        # L3 叶子 06-11-0010 在 06-11-0000 之后
+        codes = [r["code"] for r in rows]
+        self.assertIn("06-11-0010", codes)
 
 
 if __name__ == "__main__":

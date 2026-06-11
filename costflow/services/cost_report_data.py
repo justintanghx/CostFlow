@@ -28,6 +28,159 @@ def l1_of(code: str) -> str:
     return f"{head}-00-0000" if head else ""
 
 
+def l2_of(code: str) -> str:
+    """Cost Code → 二级科目键 ``aa-bb-0000``(取前两段); 缺第二段补 00; 空码返回空串。"""
+    parts = str(code or "").split("-")
+    aa = parts[0].strip() if parts else ""
+    if not aa:
+        return ""
+    bb = parts[1].strip() if len(parts) > 1 and parts[1].strip() else "00"
+    return f"{aa}-{bb}-0000"
+
+
+def _ratio(num: float, den: float):
+    """num/den, den 为 0/缺失 → None(不可算单方)。"""
+    return round(num / den, 2) if den else None
+
+
+def budget_exec_ratio(totals: dict):
+    """预算执行比例 = 总动态 ÷ 总预算(决策: 本期动态占预算比); 无预算 → None。"""
+    t = totals or {}
+    b = _f(t.get("budget"))
+    return round(_f(t.get("dynamic")) / b, 4) if b else None
+
+
+def deviation_reason(budget: float, dynamic: float, *, has_budget: bool = True) -> str:
+    """规则化「差异原因」一句话(科目视角口径, 无 AI): 超支/结余/未发生/无基准。"""
+    b = _f(budget)
+    d = _f(dynamic)
+    if not has_budget or b == 0:
+        if d > 0:
+            return f"无预算基准，本期已发生动态成本 {d:,.0f}（建议补预算对比）"
+        return "无预算、本期未发生"
+    if d == 0:
+        return f"本期尚未发生（预算 {b:,.0f}）"
+    dev = d - b
+    pct = dev / b * 100
+    if dev > 0:
+        return f"超预算 {dev:,.0f}（{pct:+.1f}%）"
+    if dev < 0:
+        return f"结余 {-dev:,.0f}（{pct:.1f}%）"
+    return "与预算持平"
+
+
+def summary_analysis(budget: float, dynamic: float, *, has_budget: bool = True) -> str:
+    """规则化「总结分析」一句话(为什么超支/结余, 按偏差幅度分档; 后评估用)。"""
+    b = _f(budget)
+    d = _f(dynamic)
+    if not has_budget or b == 0:
+        return "缺预算基准，无法判断盈亏（建议补该科目预算）"
+    if d == 0:
+        return "本期未发生支出，预算尚未执行"
+    pct = (d - b) / b * 100
+    if pct > 20:
+        return "显著超支：建议复核合同价/工程变更/现场签证，确认是否漏项或单价偏高"
+    if pct > 5:
+        return "轻度超支：在可控区间，关注后续是否继续扩大"
+    if pct < -20:
+        return "明显结余：预算可能偏高，或该范围尚未完工/未全部入账"
+    if pct < -5:
+        return "轻度结余：执行良好或部分范围未发生"
+    return "基本符合预算，偏差在合理区间"
+
+
+def aggregate_budget_by_fee_category(snapshot: dict) -> dict:
+    """预算按费用类别合计 → ``{费用类别: budget}``(同 aggregate_by_fee_category 口径, 取 budget)。"""
+    out = {cat: 0.0 for cat in FEE_CATEGORIES}
+    for c in (snapshot or {}).get("codes", []) or []:
+        cat = str(c.get("fee_category") or "") or classify_fee_category(
+            str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
+        )
+        out[cat] = out.get(cat, 0.0) + _f(c.get("budget"))
+    return {k: round(v, 2) for k, v in out.items()}
+
+
+def l1_detail_rows(snapshot: dict, desc_by_code: dict | None = None, area: float = 0.0) -> list:
+    """逐一级科目明细行(动态报告§三): 预算/预算建面单方/动态/动态建面单方/差异/差异原因。
+
+    ``area`` = 建筑面积(快照 project_info.building_area); 为 0 → 单方 None。按 L1 码升序。
+    """
+    agg = aggregate_by_l1(snapshot, desc_by_code)
+    rows: list = []
+    for k in sorted(agg):
+        rec = agg[k]
+        b = _f(rec.get("budget"))
+        d = _f(rec.get("dynamic"))
+        rows.append(
+            {
+                "code": k,
+                "desc": rec.get("desc") or k,
+                "budget": b,
+                "budget_per_area": _ratio(b, area),
+                "dynamic": d,
+                "dynamic_per_area": _ratio(d, area),
+                "deviation": round(d - b, 2),
+                "reason": deviation_reason(b, d, has_budget=b > 0),
+            }
+        )
+    return rows
+
+
+def code_hierarchy_rows(snapshot: dict, desc_by_code: dict | None = None, area: float = 0.0) -> list:
+    """逐 一级/二级/三级 科目明细(后评估§三): L1 汇总行 → 其 L2 汇总行 → 其 L3 叶子行。
+
+    每行 ``{level(1/2/3), code, desc, budget, budget_per_area, dynamic, dynamic_per_area,
+    deviation, reason, analysis}``。L1/L2 行金额 = 其下叶子求和; L3 = 叶子本身。按码升序。
+    """
+    desc_by_code = desc_by_code or {}
+    leaves = list((snapshot or {}).get("codes", []) or [])
+    # 分组: L1 -> L2 -> [leaf]
+    tree: dict = {}
+    for c in leaves:
+        code = str(c.get("code") or "")
+        l1 = l1_of(code)
+        l2 = l2_of(code)
+        if not l1:
+            continue
+        tree.setdefault(l1, {}).setdefault(l2, []).append(c)
+
+    def _row(level, code, desc, b, d):
+        return {
+            "level": level,
+            "code": code,
+            "desc": desc or code,
+            "budget": round(b, 2),
+            "budget_per_area": _ratio(b, area),
+            "dynamic": round(d, 2),
+            "dynamic_per_area": _ratio(d, area),
+            "deviation": round(d - b, 2),
+            "reason": deviation_reason(b, d, has_budget=b > 0),
+            "analysis": summary_analysis(b, d, has_budget=b > 0),
+        }
+
+    out: list = []
+    for l1 in sorted(tree):
+        l1_b = sum(_f(c.get("budget")) for l2 in tree[l1].values() for c in l2)
+        l1_d = sum(_f(c.get("dynamic")) for l2 in tree[l1].values() for c in l2)
+        out.append(_row(1, l1, desc_by_code.get(l1, "") or l1, l1_b, l1_d))
+        for l2 in sorted(tree[l1]):
+            leaves2 = tree[l1][l2]
+            l2_b = sum(_f(c.get("budget")) for c in leaves2)
+            l2_d = sum(_f(c.get("dynamic")) for c in leaves2)
+            out.append(_row(2, l2, desc_by_code.get(l2, "") or l2, l2_b, l2_d))
+            for c in sorted(leaves2, key=lambda x: str(x.get("code") or "")):
+                out.append(
+                    _row(
+                        3,
+                        str(c.get("code") or ""),
+                        str(c.get("desc") or ""),
+                        _f(c.get("budget")),
+                        _f(c.get("dynamic")),
+                    )
+                )
+    return out
+
+
 def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
     """逐码预算/动态按一级科目合并 → ``{l1_code: {desc, budget, dynamic}}``。
 
