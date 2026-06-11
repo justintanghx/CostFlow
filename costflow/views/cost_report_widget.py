@@ -50,6 +50,7 @@ class CostReportWidget(QWidget):
     snapshot_requested = pyqtSignal()  # 点「拍照」(控制器弹项目选窗 + 装料 + 存库)
     snapshot_selected = pyqtSignal(str)  # 选中某历史快照(id) → 控制器渲染其报告
     report_requested = pyqtSignal()  # 点「生成报告」(控制器弹多项目选窗 + 合并渲染, 决策29)
+    export_requested = pyqtSignal(str)  # 点「导出」, 参数 = "pdf"/"word"(控制器弹文件窗 + 导出)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -64,6 +65,12 @@ class CostReportWidget(QWidget):
         self._btn_report = QPushButton("📑 生成报告（可多项目合并）", self)
         self._btn_report.clicked.connect(lambda: self.report_requested.emit())
         bar.addWidget(self._btn_report)
+        self._btn_pdf = QPushButton("导出 PDF", self)
+        self._btn_pdf.clicked.connect(lambda: self.export_requested.emit("pdf"))
+        bar.addWidget(self._btn_pdf)
+        self._btn_word = QPushButton("导出 Word", self)
+        self._btn_word.clicked.connect(lambda: self.export_requested.emit("word"))
+        bar.addWidget(self._btn_word)
         bar.addStretch(1)
         self._hint = QLabel("", self)
         self._hint.setStyleSheet("color:#5f6368;")
@@ -116,11 +123,26 @@ class CostReportWidget(QWidget):
         return str(item.data(_SNAPSHOT_ID_ROLE)) if item is not None else ""
 
     def set_report_html(self, dynamic_html: str = "", post_html: str = "") -> None:
-        """设置两子标签的报告正文(D-M2 调用)。空串保留占位。"""
+        """设置两子标签的报告正文(D-M2 调用)。空串保留占位。
+
+        先把内嵌 base64 图注册成文档资源(否则 QTextBrowser 不显示), 再 setHtml; 并存原始 HTML
+        供导出(D-M3, 预览=导出零差异)。"""
+        from costflow.services.report_export import register_data_images
+
         if dynamic_html:
+            self._dynamic_html = dynamic_html
+            register_data_images(self._report_dynamic.document(), dynamic_html)
             self._report_dynamic.setHtml(dynamic_html)
         if post_html:
+            self._post_html = post_html
+            register_data_images(self._report_post.document(), post_html)
             self._report_post.setHtml(post_html)
+
+    def current_report_html(self) -> str:
+        """当前显示子标签的报告 HTML(供导出); 没有则空串。"""
+        if self._tabs.currentWidget() is self._report_post:
+            return getattr(self, "_post_html", "")
+        return getattr(self, "_dynamic_html", "")
 
     def _on_snap_changed(self, current, _previous) -> None:
         if current is None:

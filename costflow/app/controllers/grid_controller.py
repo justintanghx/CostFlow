@@ -768,6 +768,32 @@ class GridMixin:
             print(f"_v2_on_cost_report_generate warning: {e}")
             QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
 
+    def _v2_on_cost_report_export(self, fmt):
+        """导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。"""
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        from costflow.services.report_export import export_pdf, export_word_doc
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        if rw is None:
+            return
+        html = rw.current_report_html()
+        if not html:
+            QMessageBox.information(self, "导出", "请先生成或选择一份报告再导出。")
+            return
+        if fmt == "word":
+            path, _ = QFileDialog.getSaveFileName(self, "导出 Word", "成本报告.doc", "Word 文档 (*.doc)")
+            ok = bool(path) and export_word_doc(html, path)
+        else:
+            path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "成本报告.pdf", "PDF 文件 (*.pdf)")
+            ok = bool(path) and export_pdf(html, path)
+        if not path:
+            return
+        if ok:
+            QMessageBox.information(self, "导出成功", f"已导出：\n{path}")
+        else:
+            QMessageBox.warning(self, "导出失败", "导出未成功（可能缺少打印支持）。")
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:

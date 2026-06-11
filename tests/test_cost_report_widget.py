@@ -56,6 +56,24 @@ class CostReportWidgetTest(unittest.TestCase):
         w._btn_report.click()
         self.assertEqual(fired, [True])
 
+    def test_export_buttons_emit_format(self):
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        fired = []
+        w.export_requested.connect(lambda fmt: fired.append(fmt))
+        w._btn_pdf.click()
+        w._btn_word.click()
+        self.assertEqual(fired, ["pdf", "word"])
+
+    def test_current_report_html_tracks_active_tab(self):
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.set_report_html(dynamic_html="<p>动态报告</p>", post_html="<p>后评估</p>")
+        w._tabs.setCurrentWidget(w._report_dynamic)
+        self.assertIn("动态报告", w.current_report_html())
+        w._tabs.setCurrentWidget(w._report_post)
+        self.assertIn("后评估", w.current_report_html())
+
     def test_select_snapshot_emits_id(self):
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)
