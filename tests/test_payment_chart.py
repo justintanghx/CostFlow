@@ -46,6 +46,23 @@ class ChartWidgetTest(unittest.TestCase):
         self.assertIsInstance(w, QWidget)
         w.deleteLater()
 
+    def test_title_reflects_granularity(self):
+        # owner 反馈2: 切季度后图标题应变「按季度支付额」, 不再硬编码「按月」。
+        try:
+            import matplotlib  # noqa: F401
+        except Exception:
+            self.skipTest("matplotlib 未装, 图降级为标签")
+        tl = MonthlyPaymentTimeline(
+            project_id="P1", months=["24Q2"], by_code={"x": {"24Q2": 10.0}}, code_total={"x": 10.0}
+        )
+        w = payment_chart_widget(tl, None, "quarter")
+        title = w.figure.axes[0].get_title()
+        self.assertEqual(title, "按季度支付额")
+        w.deleteLater()
+        w2 = payment_chart_widget(tl, None, "week")
+        self.assertEqual(w2.figure.axes[0].get_title(), "按周支付额")
+        w2.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

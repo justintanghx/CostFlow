@@ -79,6 +79,23 @@ class PaymentViewWidget(QWidget):
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"
 
+    def summary_text(self) -> str:
+        """底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。
+
+        付款视角是 widget 视图、不走主 Grid → 主网格 summary 读不到数据会显示全 0; 这里给出
+        项目数/Cost Code 数/累计已付款/当前时间粒度, 让 owner 看到真实汇总。
+        """
+        timelines, _desc, _names = self._loaded
+        if not timelines:
+            return "付款视角：当前没有付款数据（请先筛选含数据的项目）。"
+        merged = merge_timelines(timelines, granularity=self.current_granularity())
+        paid = sum(float(v or 0.0) for v in merged.code_total.values())
+        gl = GRANULARITY_LABELS.get(self.current_granularity(), "月")
+        return (
+            f"当前展示：付款视角 · 项目 {len(timelines):,} · "
+            f"Cost Code {len(merged.by_code):,} · 累计已付款 {paid:,.2f} · 时间粒度 {gl}"
+        )
+
     def _on_granularity_changed(self, _index: int) -> None:
         self.granularity_changed.emit(self.current_granularity())
 
@@ -136,7 +153,7 @@ class PaymentViewWidget(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(2)
         v.addWidget(self._make_table(timeline, desc_by_code, amounts_by_code), 3)
-        v.addWidget(payment_chart_widget(timeline, page), 2)
+        v.addWidget(payment_chart_widget(timeline, page, self.current_granularity()), 2)
         return page
 
     def _make_table(

@@ -54,6 +54,38 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({})
         self.assertEqual(w.tab_labels(), ["付款"])
 
+    def test_summary_text_reports_real_totals_and_granularity(self):
+        # owner 反馈2: 底部「当前展示」要给付款视角自己的口径(项目/CostCode/已付款/粒度), 不是流程 0。
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1(), "P2": _p2()})  # 月格式时间轴, 默认粒度=月
+        s = w.summary_text()
+        self.assertIn("付款视角", s)
+        self.assertIn("项目 2", s)  # 两个项目
+        self.assertIn("Cost Code 2", s)  # 合并后 A/B
+        self.assertIn("410.00", s)  # 已付款 = 380(A) + 30(B)
+        self.assertIn("时间粒度 月", s)
+
+    def test_summary_text_quarter_label(self):
+        # 切季度时控制器会重载季度格式时间轴; 模拟之: 粒度=季度 + 季度格式数据 → 标签「季度」。
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w._granularity_combo.setCurrentIndex(3)  # 季度
+        qtl = MonthlyPaymentTimeline(
+            project_id="P1",
+            months=["24Q2"],
+            by_code={"A": {"24Q2": 100.0}},
+            code_total={"A": 100.0},
+        )
+        w.load({"P1": qtl})
+        self.assertIn("时间粒度 季度", w.summary_text())
+
+    def test_summary_text_empty(self):
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({})
+        self.assertIn("没有付款数据", w.summary_text())
+
     def test_export_sheets_roundtrip(self):
         import os
         import tempfile

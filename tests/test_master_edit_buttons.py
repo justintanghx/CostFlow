@@ -29,6 +29,9 @@ def test_cost_code_dict_shows_subject_labels(main_window):
     add, dele, imp = _btns(w)
     assert not add.isHidden()
     assert "科目" in add.text()
+    # owner 反馈1: 科目释义视角必须有导入按钮, 且文案点明导入「科目释义」。
+    assert not imp.isHidden()
+    assert "科目释义" in imp.text()
 
 
 def test_supplier_shows_supplier_labels_and_import(main_window):

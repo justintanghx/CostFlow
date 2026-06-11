@@ -11,7 +11,7 @@ import logging
 
 from PyQt6.QtWidgets import QLabel, QWidget
 
-from ..services.payment_timeline import MonthlyPaymentTimeline
+from ..services.payment_timeline import GRANULARITY_LABELS, MonthlyPaymentTimeline
 
 log = logging.getLogger(__name__)
 
@@ -32,10 +32,16 @@ def monthly_totals(timeline: MonthlyPaymentTimeline) -> tuple[list[str], list[fl
 
 
 def payment_chart_widget(
-    timeline: MonthlyPaymentTimeline, parent: QWidget | None = None
+    timeline: MonthlyPaymentTimeline,
+    parent: QWidget | None = None,
+    granularity: str = "month",
 ) -> QWidget:
-    """柱状+折线图控件; 缺 matplotlib 时降级为提示标签。"""
+    """柱状+折线图控件; 缺 matplotlib 时降级为提示标签。
+
+    ``granularity`` 决定标题/图例文案(按月/周/半月/季度支付额), 切粒度时图随表一起更新。
+    """
     months, totals = monthly_totals(timeline)
+    period_label = GRANULARITY_LABELS.get(granularity, "月")
     try:
         import matplotlib
 
@@ -54,12 +60,12 @@ def payment_chart_widget(
     ax = fig.add_subplot(111)
     x = list(range(len(months)))
     if months:
-        ax.bar(x, totals, color=_BAR_COLOR, width=0.6, label="每月支付额")
+        ax.bar(x, totals, color=_BAR_COLOR, width=0.6, label=f"每{period_label}支付额")
         ax.plot(x, totals, color=_LINE_COLOR, marker="o", linewidth=1.6, label="波动")
         ax.set_xticks(x)
         ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
         ax.legend(fontsize=8, loc="upper left")
-    ax.set_title("按月支付额", fontsize=10)
+    ax.set_title(f"按{period_label}支付额", fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     fig.tight_layout()
     return FigureCanvasQTAgg(fig)

@@ -3072,8 +3072,47 @@ class MainWindow(
         if last_col >= 0:
             self.table_model.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, last_col)
 
+    def _v2_widget_view_summary_bar(self) -> bool:
+        """付款/指标/成本报告/项目预算 等 widget 视图的底部「当前展示」文案; 处理了返回 True。
+
+        这些视图不走主 Grid, 读主网格 rows 会全 0(owner 反馈2)。付款视角委托其自身 summary_text
+        给出 项目/Cost Code/已付款/粒度; 其余给中性视角名, 避免误导。"""
+        bar = getattr(self, "_v2_grid_summary_bar", None)
+        if bar is None:
+            return False
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            mode = getattr(self, "_v2_view_mode", None)
+        except Exception:
+            return False
+        if mode is None:
+            return False
+        text = None
+        if mode == ViewMode.PAYMENT:
+            pw = getattr(self, "_v2_payment_widget", None)
+            if pw is not None:
+                try:
+                    text = pw.summary_text()
+                except Exception:
+                    text = "当前展示：付款视角"
+        elif mode == ViewMode.METRICS:
+            text = "当前展示：指标分析（建面单方 / 基准单方 / 合同单方）"
+        elif mode == ViewMode.COST_REPORT:
+            text = "当前展示：成本报告（动态成本报告 / 成本后评估）"
+        elif mode == ViewMode.PROJECT_BUDGET:
+            text = "当前展示：项目预算工作簿"
+        if text is None:
+            return False
+        bar.setText(text)
+        return True
+
     def _v2_update_grid_summary_bar(self, records=None, rows=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
+            return
+        # widget 视图(付款/指标/成本报告/项目预算)不走主 Grid → 主网格 rows 为空会显示误导性
+        # 「流程 0/...」(owner 反馈2)。这里给出各 widget 视角自己的汇总, 不再读主网格。
+        if self._v2_widget_view_summary_bar():
             return
         try:
             if rows is None and self._v2_dyn_grid is not None:

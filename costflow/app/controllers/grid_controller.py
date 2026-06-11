@@ -259,6 +259,11 @@ class GridMixin:
             project_names=project_names,
             amounts_by_project=amounts_by_project,
         )
+        # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
+        try:
+            self._v2_update_grid_summary_bar()
+        except Exception as e:  # noqa: BLE001
+            print(f"payment summary bar warning: {e}")
 
     def _v2_metrics_areas_and_names(self):
         """全项目的面积口径(project_info_values) + 中文名, 供指标矩阵列 + 合同行取面积。大改造III C2g。"""
@@ -1457,12 +1462,29 @@ class GridMixin:
             cfg = {
                 ViewMode.PROJECT_INFO: ("＋新增项目", "－删除选中项目", True),
                 ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
-                ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", False),
+                ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", True),
                 ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", True),
                 ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", False),
             }.get(self._v2_view_mode)
+            # 导入按钮文案/提示按视角上下文化(让 owner 一眼看懂这是导入「什么」)。
+            imp_label = {
+                ViewMode.PROJECT_INFO: (
+                    "从 Excel 导入…",
+                    "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",
+                ),
+                ViewMode.SUPPLIER: (
+                    "从 Excel 导入…",
+                    "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",
+                ),
+                ViewMode.COST_CODE_DICT: (
+                    "导入科目释义…",
+                    "从 Excel 导入科目释义字典(按 Cost Code 合并, 保护手动改过的行); 导入后即时重算识别与归类",
+                ),
+                ViewMode.CONTRACT_LEDGER: ("导入合同台账…", "从 Excel 批量导入合同台账"),
+            }.get(self._v2_view_mode)
         except Exception:
             cfg = None
+            imp_label = None
         show = cfg is not None
         add_btn = getattr(tb, "btn_master_add_row", None)
         del_btn = getattr(tb, "btn_master_del_row", None)
@@ -1477,6 +1499,9 @@ class GridMixin:
                 del_btn.setText(cfg[1])
         if imp_btn is not None:
             imp_btn.setVisible(show and bool(cfg[2]))
+            if cfg and cfg[2] and imp_label:
+                imp_btn.setText(imp_label[0])
+                imp_btn.setToolTip(imp_label[1])
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)
