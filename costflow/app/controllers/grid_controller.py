@@ -225,7 +225,10 @@ class GridMixin:
             else:
                 recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
         record_keys = {str(getattr(r, "record_key", "") or "") for r in recs} - {""}
-        timelines = aggregate_monthly_payments(db, record_keys=record_keys or None)
+        granularity = pv.current_granularity() if hasattr(pv, "current_granularity") else "month"
+        timelines = aggregate_monthly_payments(
+            db, record_keys=record_keys or None, granularity=granularity
+        )
         desc_by_code = {}
         idx = getattr(self, "_costflow_cost_codes", None)
         if idx is not None:

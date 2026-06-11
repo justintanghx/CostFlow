@@ -9,11 +9,24 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QLabel, QTableView, QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QTableView,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..services.payment_timeline import MonthlyPaymentTimeline, merge_timelines
+from ..services.payment_timeline import (
+    GRANULARITIES,
+    GRANULARITY_LABELS,
+    MonthlyPaymentTimeline,
+    merge_timelines,
+)
 from .payment_chart import payment_chart_widget
 from .payment_view import build_payment_columns, build_payment_rows
 
@@ -34,20 +47,40 @@ def _merge_amounts(amounts_by_project: dict) -> dict:
 
 
 class PaymentViewWidget(QWidget):
-    """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图。"""
+    """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。"""
 
     MAX_PROJECT_TABS = 24  # 防止项目过多时建几百个表+图卡死; 超出请用项目筛选
 
+    # 时间粒度切换(月/周/半月/季度); 控制器据此按新粒度重新聚合。
+    granularity_changed = pyqtSignal(str)
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self._tabs = QTabWidget(self)
-        self._tabs.setDocumentMode(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        # 顶部粒度切换栏。
+        bar = QHBoxLayout()
+        bar.setContentsMargins(6, 2, 6, 2)
+        bar.addWidget(QLabel("时间粒度："))
+        self._granularity_combo = QComboBox(self)
+        for g in GRANULARITIES:
+            self._granularity_combo.addItem(GRANULARITY_LABELS.get(g, g), g)
+        self._granularity_combo.currentIndexChanged.connect(self._on_granularity_changed)
+        bar.addWidget(self._granularity_combo)
+        bar.addStretch(1)
+        layout.addLayout(bar)
+        self._tabs = QTabWidget(self)
+        self._tabs.setDocumentMode(True)
         layout.addWidget(self._tabs)
         # 最近一次 load 的数据(供「所见即所得」导出复用)。
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
         self._amounts_by_project: dict = {}
+
+    def current_granularity(self) -> str:
+        return self._granularity_combo.currentData() or "month"
+
+    def _on_granularity_changed(self, _index: int) -> None:
+        self.granularity_changed.emit(self.current_granularity())
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -73,7 +106,7 @@ class PaymentViewWidget(QWidget):
             placeholder.setStyleSheet("color:#9aa0a6; padding:16px;")
             self._tabs.addTab(placeholder, "付款")
             return
-        merged = merge_timelines(timelines)
+        merged = merge_timelines(timelines, granularity=self.current_granularity())
         merged_amounts = _merge_amounts(self._amounts_by_project)
         self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), SUMMARY_TAB_LABEL)
         items = list(timelines.items())
@@ -158,7 +191,8 @@ class PaymentViewWidget(QWidget):
             return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
 
         merged_amounts = _merge_amounts(self._amounts_by_project)
-        sheets = [_sheet(SUMMARY_TAB_LABEL, merge_timelines(timelines), merged_amounts)]
+        merged_tl = merge_timelines(timelines, granularity=self.current_granularity())
+        sheets = [_sheet(SUMMARY_TAB_LABEL, merged_tl, merged_amounts)]
         for pid, tl in list(timelines.items())[: self.MAX_PROJECT_TABS]:
             sheets.append(_sheet(names.get(pid, pid), tl, self._amounts_by_project.get(pid)))
         return sheets

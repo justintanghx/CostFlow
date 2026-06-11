@@ -89,6 +89,18 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({})
         self.assertEqual(w.export_sheets(), [])
 
+    def test_granularity_combo_defaults_month_and_emits(self):
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        self.assertEqual(w.current_granularity(), "month")
+        self.assertEqual(w._granularity_combo.count(), 4)  # 月/周/半月/季度
+        captured = []
+        w.granularity_changed.connect(captured.append)
+        # 切到「季度」(索引 3)
+        w._granularity_combo.setCurrentIndex(3)
+        self.assertEqual(w.current_granularity(), "quarter")
+        self.assertEqual(captured[-1], "quarter")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,9 @@ from costflow.services.payment_timeline import (
     month_key,
     month_range,
     parse_payment_date,
+    period_first_date,
+    period_key,
+    period_range,
 )
 
 
@@ -27,6 +30,35 @@ class PaymentTimelinePureTest(unittest.TestCase):
         self.assertEqual(
             month_range(parse_payment_date("20241115"), parse_payment_date("20250201")),
             ["24M11", "24M12", "25M1", "25M2"],
+        )
+
+    def test_period_key_granularities(self):
+        d = parse_payment_date("20240415")  # 2024-04-15 (周一? 不必, 用 ISO)
+        self.assertEqual(period_key(d, "month"), "24M4")
+        self.assertEqual(period_key(d, "quarter"), "24Q2")
+        self.assertEqual(period_key(d, "half_month"), "24M4上")
+        self.assertEqual(period_key(parse_payment_date("20240416"), "half_month"), "24M4下")
+        self.assertEqual(period_key(parse_payment_date("20240101"), "quarter"), "24Q1")
+        self.assertEqual(period_key(parse_payment_date("20241231"), "quarter"), "24Q4")
+        # 周 = ISO 周; 2024-04-15 是 ISO 2024-W16
+        self.assertEqual(period_key(d, "week"), "24W16")
+
+    def test_period_first_date_roundtrip(self):
+        for g in ("month", "quarter", "half_month", "week"):
+            label = period_key(parse_payment_date("20240415"), g)
+            fd = period_first_date(label, g)
+            # 起始日落回同一周期
+            self.assertEqual(period_key(fd, g), label)
+
+    def test_period_range_fills_gaps(self):
+        first = parse_payment_date("20240210")  # Q1
+        last = parse_payment_date("20240810")  # Q3
+        self.assertEqual(period_range(first, last, "quarter"), ["24Q1", "24Q2", "24Q3"])
+        self.assertEqual(
+            period_range(
+                parse_payment_date("20240410"), parse_payment_date("20240520"), "half_month"
+            ),
+            ["24M4上", "24M4下", "24M5上", "24M5下"],
         )
 
 
@@ -118,6 +150,15 @@ class PaymentTimelineAggTest(unittest.TestCase):
     def test_project_filter(self):
         self._seed()
         self.assertEqual(aggregate_monthly_payments(self.db, project_ids={"PX"}), {})
+
+    def test_quarter_granularity_buckets(self):
+        self._seed()
+        out = aggregate_monthly_payments(self.db, granularity="quarter")
+        tl = out["P1"]
+        # F1(4月)+F2(5月) 同属 24Q2 → 06-11-0010 = 100+200=300 在一个季度桶
+        self.assertEqual(tl.months, ["24Q2"])
+        self.assertEqual(tl.by_code["06-11-0010"], {"24Q2": 300.0})
+        self.assertEqual(tl.by_code["33-70-0000"], {"24Q2": 50.0})
 
 
 if __name__ == "__main__":

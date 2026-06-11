@@ -893,6 +893,10 @@ class MainWindow(
                 from costflow.views.payment_widget import PaymentViewWidget
 
                 self._v2_payment_widget = PaymentViewWidget(self)
+                # 时间粒度切换 → 按新粒度重新聚合付款时间轴。
+                self._v2_payment_widget.granularity_changed.connect(
+                    lambda _g: self._v2_load_payment_view()
+                )
                 self._v2_center_stack.addWidget(self._v2_payment_widget)
             except Exception as e:
                 print(f"payment view init warning: {e}")

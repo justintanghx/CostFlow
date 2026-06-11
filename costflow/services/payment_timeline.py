@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from ..db import Database, FlowTransactionDAO
 from ..dynamic_cost import effective_in_dynamic
 from .project_views import _to_float
 
 UNRECOGNIZED_CODE = "(未识别)"
+
+# 粒度(owner 决策: 付款视角可切 月/周/半月/季度)。
+GRANULARITIES = ("month", "week", "half_month", "quarter")
+GRANULARITY_LABELS = {"month": "月", "week": "周", "half_month": "半月", "quarter": "季度"}
 
 
 def parse_payment_date(request_no: object) -> date | None:
@@ -32,21 +36,56 @@ def parse_payment_date(request_no: object) -> date | None:
         return None
 
 
-def month_key(d: date) -> str:
-    """``date`` → ``24M4`` 形式(年取后两位 + M + 月)。"""
+def period_key(d: date, granularity: str = "month") -> str:
+    """``date`` → 周期标签: 月 ``24M4`` / 周 ``24W15``(ISO) / 半月 ``24M4上``/``24M4下`` / 季度 ``24Q2``。"""
+    if granularity == "quarter":
+        return f"{d.year % 100}Q{(d.month - 1) // 3 + 1}"
+    if granularity == "week":
+        iso = d.isocalendar()
+        return f"{iso[0] % 100}W{iso[1]:02d}"  # ISO 年/周(跨年边界按 ISO 年)
+    if granularity == "half_month":
+        return f"{d.year % 100}M{d.month}{'上' if d.day <= 15 else '下'}"
     return f"{d.year % 100}M{d.month}"
 
 
-def month_range(first: date, last: date) -> list[str]:
-    """从 first 的月到 last 的月(闭区间)逐月生成标签, 中间月份不缺(补 0 用)。"""
+def period_first_date(label: str, granularity: str = "month") -> date:
+    """周期标签 → 该周期起始日(供跨项目汇总排序 + 连续区间重建)。"""
+    s = str(label)
+    if granularity == "quarter":
+        yy, q = s.split("Q")
+        return date(2000 + int(yy), (int(q) - 1) * 3 + 1, 1)
+    if granularity == "week":
+        yy, ww = s.split("W")
+        return date.fromisocalendar(2000 + int(yy), int(ww), 1)
+    if granularity == "half_month":
+        yy, mm = s[:-1].split("M")
+        return date(2000 + int(yy), int(mm), 1 if s[-1] == "上" else 16)
+    yy, mm = s.split("M")
+    return date(2000 + int(yy), int(mm), 1)
+
+
+def period_range(first: date, last: date, granularity: str = "month") -> list[str]:
+    """first→last(闭区间)逐周期生成标签, 中间空周期补齐(补 0 用)。逐日去重, 保证连续有序。"""
     out: list[str] = []
-    y, m = first.year, first.month
-    while (y, m) <= (last.year, last.month):
-        out.append(f"{y % 100}M{m}")
-        m += 1
-        if m > 12:
-            m, y = 1, y + 1
+    seen: set[str] = set()
+    d = first
+    while d <= last:
+        k = period_key(d, granularity)
+        if k not in seen:
+            seen.add(k)
+            out.append(k)
+        d += timedelta(days=1)
     return out
+
+
+def month_key(d: date) -> str:
+    """``date`` → ``24M4``(向后兼容包装, = period_key month)。"""
+    return period_key(d, "month")
+
+
+def month_range(first: date, last: date) -> list[str]:
+    """逐月标签(向后兼容包装, = period_range month)。"""
+    return period_range(first, last, "month")
 
 
 @dataclass
@@ -64,11 +103,12 @@ def aggregate_monthly_payments(
     *,
     project_ids: set[str] | None = None,
     record_keys: set[str] | None = None,
+    granularity: str = "month",
 ) -> dict[str, MonthlyPaymentTimeline]:
-    """按 (项目, Cost Code, 月份) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。
+    """按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。
 
     ``project_ids`` 限定项目; ``record_keys`` 限定流程(用当前筛选的流程 record_key 集合, 让付款
-    视角随项目筛选缩小范围)。两者皆 None = 全部。
+    视角随项目筛选缩小范围)。两者皆 None = 全部。``granularity`` = 月/周/半月/季度(时间轴粒度)。
     """
     flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
     split_rows = db.fetchall(
@@ -95,14 +135,14 @@ def aggregate_monthly_payments(
         if d is None:
             continue
         code = str(r["recognized_cost_code"] or "").strip() or UNRECOGNIZED_CODE
-        mk = month_key(d)
+        mk = period_key(d, granularity)
         acc.setdefault(pid, {}).setdefault(code, {})
         acc[pid][code][mk] = acc[pid][code].get(mk, 0.0) + _to_float(r["split_amount"])
         proj_dates.setdefault(pid, set()).add(d)
 
     out: dict[str, MonthlyPaymentTimeline] = {}
     for pid, codes in acc.items():
-        months = month_range(min(proj_dates[pid]), max(proj_dates[pid]))
+        months = period_range(min(proj_dates[pid]), max(proj_dates[pid]), granularity)
         tl = MonthlyPaymentTimeline(project_id=pid, months=months)
         for code, mmap in codes.items():
             tl.by_code[code] = {m: round(mmap.get(m, 0.0), 2) for m in months}
@@ -111,21 +151,17 @@ def aggregate_monthly_payments(
     return out
 
 
-def _parse_month_key(mk: str) -> tuple[int, int]:
-    """``24M4`` → ``(2024, 4)``(年取 2000+两位)。"""
-    yy, mm = str(mk).split("M")
-    return (2000 + int(yy), int(mm))
-
-
 def merge_timelines(
-    timelines: dict[str, MonthlyPaymentTimeline], *, project_id: str = "(汇总)"
+    timelines: dict[str, MonthlyPaymentTimeline],
+    *,
+    project_id: str = "(汇总)",
+    granularity: str = "month",
 ) -> MonthlyPaymentTimeline:
-    """把多项目时间轴并成一张「汇总」时间轴: 月份取全体并集(连续), 各 Cost Code 跨项目逐月相加。"""
-    pairs = [_parse_month_key(mk) for tl in timelines.values() for mk in tl.months]
-    if not pairs:
+    """把多项目时间轴并成一张「汇总」时间轴: 周期取全体并集(连续), 各 Cost Code 跨项目逐周期相加。"""
+    dates = [period_first_date(mk, granularity) for tl in timelines.values() for mk in tl.months]
+    if not dates:
         return MonthlyPaymentTimeline(project_id=project_id)
-    first, last = min(pairs), max(pairs)
-    months = month_range(date(first[0], first[1], 1), date(last[0], last[1], 1))
+    months = period_range(min(dates), max(dates), granularity)
     by_code: dict[str, dict[str, float]] = {}
     code_total: dict[str, float] = {}
     for tl in timelines.values():
