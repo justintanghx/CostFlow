@@ -55,3 +55,88 @@ def benchmark_unit_rates_for_project(code_amounts: dict, info_values: dict, benc
             "dynamic_per_benchmark": compute_area_metric(dynamic, qty).value,
         }
     return out
+
+
+def contract_unit_rates(
+    contracts: list,
+    areas_by_project: dict,
+    names_by_project: dict | None = None,
+    desc_by_code: dict | None = None,
+    benchmark_by_contract: dict | None = None,
+) -> list:
+    """「合同单方」逐行 —— 一行 = 一个(合同 × 项目)(owner 拍板, 非每 Cost Code 一行)。
+
+    合同台账 line 现带 ``project_id``(多项目合同), 故按项目分组: 一份合同跨 2 项目 → 2 行;
+    每行金额 = 该项目下各 Cost Code line 拆分金额之和(合同拆分 Cost Code 金额)。
+
+    入参(已规范成纯 dict, 便于单测; 控制器把 ContractLedgerDAO 行适配成此形):
+    - ``contracts`` = ``[{id, name(合同范围), vendor_name, signed_date, remark, amount(合同金额),
+      fallback_project_id, lines:[{code, amount, project_id}]}]``;
+    - ``areas_by_project`` = ``{project_id: project_info_values}``(面积走 area_value, 与项目信息同口径);
+    - ``names_by_project`` = ``{project_id: 中文项目名}``;
+    - ``desc_by_code`` = ``{cost_code: 科目中文描述}``;
+    - ``benchmark_by_contract`` = ``{contract_id: 面积类型}``(其他指标单方的基准, 用户逐合同可选)。
+
+    每行返回: contract_id/project_id/contract_name/project_name/vendor_name/signed_date/remark/
+    contract_amount/cost_codes(``[{code, desc, amount}]``)/cost_code_label/desc_label/amount(拆分合计)/
+    building_area/living_area/amount_per_building/amount_per_living/benchmark/benchmark_qty/
+    amount_per_benchmark。面积为 0/缺失时该单方为 None(不可算)。
+    """
+    names_by_project = names_by_project or {}
+    desc_by_code = desc_by_code or {}
+    benchmark_by_contract = benchmark_by_contract or {}
+    out: list = []
+    for ct in contracts or []:
+        cid = str(ct.get("id") or "")
+        fallback_pid = str(ct.get("fallback_project_id") or "")
+        # 明细按项目分组(保持出现顺序); 行内 project_id 为空(历史单项目合同)→回退合同首项目。
+        by_project: dict = {}
+        order: list = []
+        for ln in ct.get("lines") or []:
+            pid = str(ln.get("project_id") or "").strip() or fallback_pid
+            if pid not in by_project:
+                by_project[pid] = []
+                order.append(pid)
+            by_project[pid].append(ln)
+        if not order:  # 合同暂无明细 → 仍出一行(用回退项目, 金额 0), 让合同可见。
+            order = [fallback_pid]
+            by_project[fallback_pid] = []
+        benchmark = str(benchmark_by_contract.get(cid) or "")
+        for pid in order:
+            codes: list = []
+            amount = 0.0
+            for ln in by_project.get(pid, []):
+                code = str(ln.get("code") or "")
+                amt = float(ln.get("amount") or 0.0)
+                amount += amt
+                codes.append({"code": code, "desc": desc_by_code.get(code, ""), "amount": amt})
+            info = areas_by_project.get(pid) or {}
+            building = area_value(info, "建筑面积")
+            living = area_value(info, "生活面积")
+            bench_qty = area_value(info, benchmark) if benchmark else None
+            out.append(
+                {
+                    "contract_id": cid,
+                    "project_id": pid,
+                    "contract_name": str(ct.get("name") or ""),
+                    "project_name": str(names_by_project.get(pid) or ""),
+                    "vendor_name": str(ct.get("vendor_name") or ""),
+                    "signed_date": str(ct.get("signed_date") or ""),
+                    "remark": str(ct.get("remark") or ""),
+                    "contract_amount": ct.get("amount"),
+                    "cost_codes": codes,
+                    "cost_code_label": "/".join(c["code"] for c in codes if c["code"]),
+                    "desc_label": "/".join(c["desc"] for c in codes if c["desc"]),
+                    "amount": amount,
+                    "building_area": building,
+                    "living_area": living,
+                    "amount_per_building": compute_area_metric(amount, building).value,
+                    "amount_per_living": compute_area_metric(amount, living).value,
+                    "benchmark": benchmark,
+                    "benchmark_qty": bench_qty,
+                    "amount_per_benchmark": (
+                        compute_area_metric(amount, bench_qty).value if benchmark else None
+                    ),
+                }
+            )
+    return out
