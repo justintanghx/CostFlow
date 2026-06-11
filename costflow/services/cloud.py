@@ -43,6 +43,7 @@ CONFIG_KEYS = {
     "url":         "cloud.supabase_url",
     "anon_key":    "cloud.supabase_anon_key",
     "user_id":     "cloud.user_id",
+    "user_email":  "cloud.user_email",
     "last_push":   "cloud.last_push_ts",
     "last_pull":   "cloud.last_pull_ts",
 }
@@ -77,6 +78,7 @@ class CloudClient:
         self.db = db
         self._client = None
         self._user_id: Optional[str] = None
+        self._user_email: Optional[str] = None
         self._configured = False
         self._load_config()
 
@@ -129,7 +131,9 @@ class CloudClient:
         user = getattr(rsp, "user", None)
         if user and getattr(user, "id", None):
             self._user_id = user.id
+            self._user_email = str(getattr(user, "email", "") or email or "")
             self._save_setting(CONFIG_KEYS["user_id"], user.id)
+            self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
             return True
         return False
 
@@ -140,10 +144,18 @@ class CloudClient:
             except Exception:
                 pass
         self._user_id = None
+        self._user_email = None
 
     def restore_user_from_settings(self) -> Optional[str]:
         self._user_id = self._setting(CONFIG_KEYS["user_id"])
+        self._user_email = self._setting(CONFIG_KEYS["user_email"])
         return self._user_id
+
+    def current_user_label(self) -> str:
+        """登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。"""
+        if not self.is_logged_in:
+            return ""
+        return str(self._user_email or self._user_id or "")
 
     # ---- sync ----
     def push_local_changes(self, progress: Optional[Callable[[str], None]] = None) -> int:

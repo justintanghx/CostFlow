@@ -450,6 +450,138 @@ class GridMixin:
         except Exception as e:  # noqa: BLE001 — 回写失败不应崩界面
             print(f"_v2_on_metrics_edited warning: {e}")
 
+    # ---- 成本报告(大改造III D)----
+    def _v2_current_author(self) -> str:
+        """拍照人/编制人 = Supabase 登录用户(决策19), 兜底系统用户名 getpass。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.services.cloud import CloudClient
+
+                client = CloudClient(db)
+                client.restore_user_from_settings()
+                label = client.current_user_label()
+                if label:
+                    return label
+            except Exception as e:  # noqa: BLE001 — 取登录名失败兜底系统用户
+                print(f"_v2_current_author cloud warning: {e}")
+        try:
+            import getpass
+
+            return getpass.getuser()
+        except Exception:
+            return ""
+
+    def _v2_load_cost_report_view(self):
+        """成本报告: 列全部历次拍照(最新在前)喂左侧列表。大改造III D-M1c。"""
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None:
+            return
+        from costflow.db import CostSnapshotDAO
+
+        _areas, names_by_project = self._v2_metrics_areas_and_names()
+        rows = CostSnapshotDAO(db).list_snapshots("local")
+        snaps = [
+            {
+                "id": str(r["id"]),
+                "label": str(r["label"] or ""),
+                "created_at": str(r["created_at"] or ""),
+                "author": str(r["author"] or ""),
+                "total_dynamic": r["total_dynamic"],
+                "project_name": names_by_project.get(
+                    str(r["project_id"] or ""), str(r["project_id"] or "")
+                ),
+            }
+            for r in rows
+        ]
+        rw.load_snapshots(snaps)
+
+    def _v2_on_cost_report_capture(self):
+        """点「拍照」: 弹窗选一个项目 → 完整定格成本快照 → 存库 → 刷新列表。大改造III D-M1c。"""
+        import json
+
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        areas_by_project, names_by_project = self._v2_metrics_areas_and_names()
+        if not names_by_project:
+            QMessageBox.information(self, "拍照", "没有可拍照的项目（请先导入项目信息）。")
+            return
+        ordered = sorted(names_by_project.items(), key=lambda kv: kv[1])  # [(pid, name)]
+        pid_by_display = {f"{name} ({pid})": pid for pid, name in ordered}
+        display = list(pid_by_display.keys())
+        choice, ok = QInputDialog.getItem(
+            self, "拍照 — 选择项目", "给哪个项目拍成本快照？", display, 0, False
+        )
+        if not ok or not choice:
+            return
+        pid = pid_by_display[choice]
+        try:
+            from costflow.db import CostSnapshotDAO, ProjectBudgetVersionDAO
+            from costflow.services.cost_snapshot import build_cost_snapshot
+
+            records = list(getattr(self, "_costflow_records", []) or [])  # 全量=反映整个项目
+            amounts_by_project = self._v2_subject_amounts_by_project(records)
+            code_amounts = amounts_by_project.get(pid, {})
+            project_info = areas_by_project.get(pid, {})
+            budget_version_id = ""
+            try:
+                ver = ProjectBudgetVersionDAO(db).current_for_project("local", pid)
+                if ver is not None:
+                    budget_version_id = str(ver["id"])
+            except Exception as e:  # noqa: BLE001
+                print(f"snapshot budget version warning: {e}")
+            author = self._v2_current_author()
+            snap = build_cost_snapshot(
+                pid,
+                names_by_project.get(pid, pid),
+                code_amounts,
+                project_info,
+                budget_version_id,
+                author,
+                str(time.time()),
+            )
+            CostSnapshotDAO(db).create_snapshot(
+                "local",
+                project_id=pid,
+                snapshot_json=json.dumps(snap, ensure_ascii=False),
+                label="",
+                budget_version_id=budget_version_id,
+                author=author,
+                total_budget=snap["totals"]["budget"],
+                total_dynamic=snap["totals"]["dynamic"],
+            )
+            self._v2_load_cost_report_view()
+            QMessageBox.information(
+                self, "拍照成功", f"已为「{names_by_project.get(pid, pid)}」生成成本快照。"
+            )
+        except Exception as e:  # noqa: BLE001 — 拍照失败不应崩界面
+            print(f"_v2_on_cost_report_capture warning: {e}")
+            QMessageBox.warning(self, "拍照失败", f"生成快照时出错：{e}")
+
+    def _v2_on_cost_report_snapshot_selected(self, snapshot_id):
+        """选中某历史快照 → 渲染其成本报告(D-M1c 基础版; D-M2 升级为完整企业版式)。"""
+        import json
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None or not snapshot_id:
+            return
+        from costflow.db import CostSnapshotDAO
+        from costflow.services.cost_report_html import render_snapshot_summary_html
+
+        row = CostSnapshotDAO(db).get_snapshot(str(snapshot_id))
+        if row is None:
+            return
+        try:
+            snap = json.loads(row["snapshot_json"] or "{}")
+        except (ValueError, TypeError):
+            snap = {}
+        rw.set_report_html(dynamic_html=render_snapshot_summary_html(snap))
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -508,6 +640,24 @@ class GridMixin:
                     print(f"metrics view load warning: {e}")
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("指标分析")
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            # 成本报告(大改造III D): 拍照对比 + 后评估复合控件, 走栈页。
+            try:
+                from costflow.views.grid_columns import ViewMode as _VMReport
+
+                is_report = self._v2_view_mode == _VMReport.COST_REPORT
+            except Exception:
+                is_report = False
+            rw = getattr(self, "_v2_cost_report_widget", None)
+            if is_report and rw is not None:
+                stack.setCurrentWidget(rw)
+                try:
+                    self._v2_load_cost_report_view()
+                except Exception as e:
+                    print(f"cost report view load warning: {e}")
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText("成本报告")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             stack.setCurrentWidget(self._v2_dyn_grid)

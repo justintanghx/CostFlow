@@ -846,6 +846,7 @@ class MainWindow(
         self._v2_budget_workbook = None
         self._v2_payment_widget = None  # 付款视角复合控件(大改造III C, 栈页)
         self._v2_metrics_widget = None  # 指标分析复合控件(大改造III C2, 栈页)
+        self._v2_cost_report_widget = None  # 成本报告复合控件(大改造III D, 栈页)
         # 指标分析基准指标的逐码/逐合同用户选择(大改造III C2h, 默认建筑面积)。
         self._v2_metrics_benchmark_by_code = {}
         self._v2_metrics_benchmark_by_contract = {}
@@ -910,6 +911,20 @@ class MainWindow(
             except Exception as e:
                 print(f"metrics view init warning: {e}")
                 self._v2_metrics_widget = None
+            try:
+                from costflow.views.cost_report_widget import CostReportWidget
+
+                self._v2_cost_report_widget = CostReportWidget(self)
+                self._v2_cost_report_widget.snapshot_requested.connect(
+                    self._v2_on_cost_report_capture
+                )
+                self._v2_cost_report_widget.snapshot_selected.connect(
+                    self._v2_on_cost_report_snapshot_selected
+                )
+                self._v2_center_stack.addWidget(self._v2_cost_report_widget)
+            except Exception as e:
+                print(f"cost report view init warning: {e}")
+                self._v2_cost_report_widget = None
             data_layout.addWidget(self._v2_center_stack, 1)
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
