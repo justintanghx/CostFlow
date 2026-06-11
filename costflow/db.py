@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -911,6 +911,26 @@ class Database:
                 raw_json TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS cloud_cost_snapshots (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                project_id TEXT,
+                label TEXT,
+                snapshot_json TEXT,
+                budget_version_id TEXT,
+                author TEXT,
+                total_budget REAL,
+                total_dynamic REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_snapshots_proj
+                ON cloud_cost_snapshots(org_id, project_id, is_deleted);
+
             CREATE TABLE IF NOT EXISTS cloud_contract_ledger (
                 id TEXT PRIMARY KEY,
                 org_id TEXT NOT NULL,
@@ -1152,6 +1172,7 @@ class Database:
         self._apply_v18()
         self._apply_v19()
         self._apply_v20()
+        self._apply_v21()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1383,6 +1404,36 @@ class Database:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
                 except Exception:
                     pass
+
+    def _apply_v21(self) -> None:
+        """v21 — 大改造III D 批: 成本拍照(snapshot)基础设施。
+
+        新表 ``cloud_cost_snapshots`` 冻结某项目某时点的成本汇总(不可变, 只增不改):
+        项目/标签/成本汇总 JSON/拍照时当前预算版本/拍照人/合计冗余列。成本报告(动态对比/后评估)
+        据历次拍照生成。``CREATE TABLE IF NOT EXISTS`` 幂等, 旧库随开库补建。"""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_cost_snapshots (
+                id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                project_id TEXT,
+                label TEXT,
+                snapshot_json TEXT,
+                budget_version_id TEXT,
+                author TEXT,
+                total_budget REAL,
+                total_dynamic REAL,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_snapshots_proj
+                ON cloud_cost_snapshots(org_id, project_id, is_deleted);
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -2844,6 +2895,83 @@ class FilterSynonymDAO:
 # (param omitted) from "set to NULL" (param passed as None) — clearing the
 # 汇总行 must be able to wipe ``budget_amount`` back to empty.
 _UNSET = object()
+
+
+class CostSnapshotDAO:
+    """成本拍照(大改造III D 批): 冻结某项目某时点的成本汇总。**不可变**——只增、只软删,
+    永不改已存快照(决策3: 已生成的拍照定格不变)。``snapshot_json`` 由控制器在拍照时把
+    成本汇总(逐码 预算/已发生/动态 + 合计)序列化存入; 报告据历次拍照对比生成。"""
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def create_snapshot(
+        self,
+        org_id: str,
+        *,
+        project_id: str,
+        snapshot_json: str,
+        label: str = "",
+        budget_version_id: str = "",
+        author: str = "",
+        total_budget: Optional[float] = None,
+        total_dynamic: Optional[float] = None,
+    ) -> str:
+        """新建一条不可变成本拍照, 返回其 id。"""
+        import uuid
+
+        now = str(time.time())
+        sid = uuid.uuid4().hex
+        self.db.execute(
+            """
+            INSERT INTO cloud_cost_snapshots(
+                id, org_id, project_id, label, snapshot_json, budget_version_id, author,
+                total_budget, total_dynamic, created_at, updated_at, revision, is_deleted, deleted_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+            """,
+            (
+                sid,
+                org_id,
+                str(project_id or ""),
+                str(label or ""),
+                str(snapshot_json or ""),
+                str(budget_version_id or ""),
+                str(author or ""),
+                None if total_budget is None else float(total_budget),
+                None if total_dynamic is None else float(total_dynamic),
+                now,
+                now,
+            ),
+        )
+        return sid
+
+    def list_snapshots(
+        self, org_id: str, *, project_id: Optional[str] = None, include_deleted: bool = False
+    ) -> List[sqlite3.Row]:
+        """某 org(可限项目)的历次拍照, 最新在前。"""
+        sql = "SELECT * FROM cloud_cost_snapshots WHERE org_id=?"
+        params: List[object] = [org_id]
+        if project_id is not None:
+            sql += " AND COALESCE(project_id,'')=?"
+            params.append(str(project_id))
+        if not include_deleted:
+            sql += " AND COALESCE(is_deleted,0)=0"
+        sql += " ORDER BY created_at DESC, id DESC"
+        return self.db.fetchall(sql, tuple(params))
+
+    def get_snapshot(self, snapshot_id: str) -> Optional[sqlite3.Row]:
+        rows = self.db.fetchall(
+            "SELECT * FROM cloud_cost_snapshots WHERE id=?", (str(snapshot_id),)
+        )
+        return rows[0] if rows else None
+
+    def soft_delete_snapshot(self, org_id: str, snapshot_id: str) -> None:
+        now = str(time.time())
+        self.db.execute(
+            "UPDATE cloud_cost_snapshots SET is_deleted=1, deleted_at=?, updated_at=?, "
+            "revision=revision+1 WHERE org_id=? AND id=?",
+            (now, now, org_id, str(snapshot_id)),
+        )
 
 
 class ProjectBudgetVersionDAO:
