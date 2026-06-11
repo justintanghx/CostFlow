@@ -199,6 +199,35 @@ def _recognize_split_impl(
     return ("", "", "unmatched")
 
 
+# 成本类型叶子码尾段(owner 口径: 0010=人工/0020=材料/0030=分包)→ 对应英文成本类型词。
+_COSTTYPE_TAIL = {"0010": ("labor", "labour"), "0020": ("material", "materials"),
+                  "0030": ("subcontractor", "subcontractors", "subcontract")}
+
+
+def _costtype_leaf_mismatch(code: str, seg_text: str) -> bool:
+    """合同范围段配到「成本类型叶子」(…人工/材料/分包, 尾段 0010/0020/0030)但**段本身没提**该成本
+    类型 → 判错配(owner: 合同含人工+材料, 应配工种/section 级码, 不该掉进某成本类型叶子,
+    如 "Mechanical / HVAC" 配到 "Mechanical Labor")。段里明说 labor/material 才允许配对应叶子。"""
+    parts = str(code or "").split("-")
+    if len(parts) != 3 or parts[2] not in _COSTTYPE_TAIL:
+        return False
+    low = str(seg_text or "").lower()
+    return not any(w in low for w in _COSTTYPE_TAIL[parts[2]])
+
+
+def _refine_contract_code(code: str, seg_text: str, index: CostCodeIndex) -> str:
+    """成本类型叶子错配 → **升级到其 section 父码**(字典有且与段仍词汇重叠), 否则原样保留(总比留空
+    好)。owner: 合同含人工+材料应落工种/section 级码, 不该是某成本类型叶子(如 Mechanical Labor)。"""
+    if not _costtype_leaf_mismatch(code, seg_text):
+        return code
+    parts = str(code or "").split("-")
+    section = f"{parts[0]}-{parts[1]}-0000"
+    ent = index.get(section)
+    if ent is not None and _share_significant_word(seg_text, getattr(ent, "description", "")):
+        return section
+    return code
+
+
 def recognize_contract_scope(
     scope_text, index: CostCodeIndex
 ) -> List[Tuple[str, str]]:
@@ -207,25 +236,42 @@ def recognize_contract_scope(
     一份合同的「合同范围」常列多个子范围(如 "板式基础 人工, 板式基础 材料" 或
     "Framing Labor + Concrete")。按 :data:`_SCOPE_SPLIT_RE` 切成子段, 每段复用
     :func:`recognize_split_cost_code` 的 code-first→描述模糊 逻辑取一个码; 收集去重。
-    整串切不出有效码时, 兜底对整串再识别一次。无任何命中 → 返回 ``[]``(此时合同台账仍
-    按项目渲染空码行供用户手填)。"""
+
+    **两道合同专用护栏**(owner 验收: Plastering→Planting / Mechanical→Mechanical Labor 等错配):
+    ① 词汇重叠——匹配到的字典英文描述须与范围段至少共享一个 ≥4 字母实词, 否则丢弃(纯字形相近的
+       Plastering↔Planting / Water Main↔EV Charger 不再误配); ② 成本类型叶子防误——范围段没明说
+       人工/材料/分包却配到 …Labor/Material/Subcontractor 叶子时丢弃(合同含人工+材料, 应落工种级码)。
+    整串切不出有效码时, 兜底对整串再识别一次。无任何命中 → 返回 ``[]``(合同台账渲空码行供手填)。"""
     if index is None:
         return []
     text = str(scope_text or "").strip()
     if not text:
         return []
+
+    def _resolve(seg):
+        """段 → (code, desc_zh) 或 None。护栏①词汇重叠(否则丢弃); 护栏②成本类型叶子升级到 section。"""
+        code, desc, state = recognize_split_cost_code(seg, "", index)
+        if not code or state == "unmatched":
+            return None
+        ent = index.get(code)
+        if not _share_significant_word(seg, getattr(ent, "description", "") if ent else ""):
+            return None  # 护栏①: 纯字形相近(Plastering↔Planting)无实词重叠 → 丢弃
+        code = _refine_contract_code(code, seg, index)  # 护栏②: 成本类型叶子 → 升级 section
+        ent = index.get(code)
+        return (code, getattr(ent, "desc_zh", desc) if ent is not None else desc)
+
     segments = [s.strip() for s in _SCOPE_SPLIT_RE.split(text) if s.strip()]
     out: List[Tuple[str, str]] = []
     seen: set = set()
     for seg in segments:
-        code, desc, state = recognize_split_cost_code(seg, "", index)
-        if code and state != "unmatched" and code not in seen:
-            seen.add(code)
-            out.append((code, desc))
+        hit = _resolve(seg)
+        if hit and hit[0] not in seen:
+            seen.add(hit[0])
+            out.append(hit)
     if not out:
-        code, desc, state = recognize_split_cost_code(text, "", index)
-        if code and state != "unmatched":
-            out.append((code, desc))
+        hit = _resolve(text)
+        if hit:
+            out.append(hit)
     return out
 
 
