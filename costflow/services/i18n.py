@@ -24,6 +24,7 @@ class Translator:
         self, strings: Optional[Dict[str, Dict[str, str]]] = None, language: str = LANG_ZH
     ) -> None:
         self._strings: Dict[str, Dict[str, str]] = dict(strings or {})
+        self._labels: Dict[str, str] = {}  # 中文标签 → 英文(列名等按原文反查, 见 label())
         self._lang: str = language if language in _VALID else LANG_ZH
         self._listeners: List[Callable[[], None]] = []
 
@@ -63,6 +64,16 @@ class Translator:
 
     def has(self, key: str) -> bool:
         return key in self._strings
+
+    # ---- 标签反查翻译(列名/分组名等已硬编码中文的, 按中文原文映射英文, 免改 158 处列定义) ----
+    def register_labels(self, mapping: Dict[str, str]) -> None:
+        self._labels.update({str(k): str(v) for k, v in (mapping or {}).items() if k and v})
+
+    def label(self, text: str) -> str:
+        """渲染期翻译已硬编码的中文标签: 英文界面且该中文有映射 → 英文, 否则原样返回。"""
+        if self._lang == LANG_EN:
+            return self._labels.get(str(text), text)
+        return text
 
     # ---- 词条注册(分模块增量补充) ----
     def register(self, strings: Dict[str, Dict[str, str]]) -> None:
@@ -115,3 +126,11 @@ def is_english() -> bool:
 
 def register_strings(strings: Dict[str, Dict[str, str]]) -> None:
     _translator.register(strings)
+
+
+def register_labels(mapping: Dict[str, str]) -> None:
+    _translator.register_labels(mapping)
+
+
+def label(text: str) -> str:
+    return _translator.label(text)

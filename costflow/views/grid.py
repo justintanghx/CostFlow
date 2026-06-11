@@ -206,9 +206,17 @@ class GroupedHeader(QHeaderView):
 
     def _draw_label(self, painter: QPainter, rect: QRect, text: str) -> None:
         """Draw text centred; wrap or elide as needed so long Chinese labels
-        like "主合同/变更合同金额" don't get cut off mid-character."""
+        like "主合同/变更合同金额" don't get cut off mid-character.
+
+        E-M2(req#4): 英文界面把已硬编码的中文列名/分组名按原文翻成英文(i18n.label), 免改列定义。"""
         if not text:
             return
+        try:
+            from costflow.services.i18n import label as _tr_label
+
+            text = _tr_label(text)
+        except Exception:  # noqa: BLE001 — 翻译失败按原文画, 不影响渲染
+            pass
         fm = painter.fontMetrics()
         if fm.horizontalAdvance(text) <= rect.width():
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
@@ -1430,6 +1438,15 @@ class Grid(QTableView):
 
     def grid_model(self) -> GridModel:
         return self._model
+
+    def retranslate_headers(self) -> None:
+        """语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。"""
+        for view in (self, self._frozen_view):
+            try:
+                view.horizontalHeader().viewport().update()
+                view.viewport().update()
+            except Exception:  # noqa: BLE001
+                pass
 
     def set_admin_edit_all(self, enabled: bool) -> None:
         """② 管理员放开数据列编辑（转发给内部 model）。"""

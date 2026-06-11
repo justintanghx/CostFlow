@@ -88,5 +88,22 @@ class StringRegistryTest(unittest.TestCase):
         set_language("zh")  # 复原, 不影响其它用例
 
 
+class LabelTranslateTest(unittest.TestCase):
+    """E-M2: 列名/分组名按中文原文反查英文(渲染期翻译, 免改列定义)。"""
+
+    def test_label_only_translates_in_english(self):
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import label, set_language
+
+        set_language("zh")
+        self.assertEqual(label("动态成本"), "动态成本")  # 中文界面原样
+        set_language("en")
+        self.assertEqual(label("动态成本"), "Dynamic Cost")
+        self.assertEqual(label("合同范围"), "Contract Scope")
+        self.assertEqual(label("识别Cost Code"), "Recognized Cost Code")
+        self.assertEqual(label("未映射列xyz"), "未映射列xyz")  # 无映射原样
+        set_language("zh")
+
+
 if __name__ == "__main__":
     unittest.main()

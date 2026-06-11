@@ -167,6 +167,13 @@ class AnalysisMixin:
                 self._v2_update_master_edit_buttons()
             except Exception as e:  # noqa: BLE001
                 print(f"master buttons retranslate warning: {e}")
+        # 主网格表头列名/分组名(E-M2): 重绘即按当前语言翻译。
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is not None and hasattr(grid, "retranslate_headers"):
+            try:
+                grid.retranslate_headers()
+            except Exception as e:  # noqa: BLE001
+                print(f"grid headers retranslate warning: {e}")
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):

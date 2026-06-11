@@ -133,6 +133,117 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
 }
 
 
+# 列名 / 分组名(E-M2): 已硬编码在 grid_columns.py 158 处, 按**中文原文 → 英文**反查翻译,
+# 渲染期 grid 用 i18n.label() 转换, 免改列定义。英译初稿待 owner 过目。
+COLUMN_LABELS: Dict[str, str] = {
+    "ADU面积求和": "ADU Area Sum",
+    "中文描述": "Description (CN)",
+    "主合同/变更合同": "Main / Change Contract",
+    "主合同/变更合同金额": "Main / Change Contract Amount",
+    "主屋 1F": "Main House 1F",
+    "主屋 2F": "Main House 2F",
+    "主屋 3F": "Main House 3F",
+    "主屋 Balcony/Deck": "Main House Balcony/Deck",
+    "主屋 Garage": "Main House Garage",
+    "主屋 Living": "Main House Living",
+    "主屋 Porch": "Main House Porch",
+    "主屋+ADU面积求和": "Main House + ADU Area Sum",
+    "主屋外墙": "Main House Exterior Wall",
+    "主屋屋顶": "Main House Roof",
+    "主屋面积求和": "Main House Area Sum",
+    "人工/材料/分包类别": "Labor / Material / Subcontract",
+    "付款/动态比例": "Paid / Dynamic %",
+    "供应商名称": "Vendor Name",
+    "剩余未付款": "Remaining Unpaid",
+    "剩余未付款比例": "Remaining Unpaid %",
+    "动态单方指标": "Dynamic Unit-Area Metric",
+    "动态成本": "Dynamic Cost",
+    "动态成本单价指标": "Dynamic Unit-Price Metric",
+    "动态成本单方指标": "Dynamic Unit-Area Metric",
+    "单价": "Unit Price",
+    "单位": "Unit",
+    "变更单独执行": "Change Executed Separately",
+    "口径说明": "Basis Note",
+    "各项目拆分金额": "Per-Project Split Amount",
+    "各项目流程数": "Per-Project Flow Count",
+    "各项目流程金额": "Per-Project Flow Amount",
+    "合同名称": "Contract Name",
+    "合同拆分Cost Code": "Contract Split Cost Code",
+    "合同拆分科目": "Contract Split Subject",
+    "合同拆分项目": "Contract Split Project",
+    "合同范围": "Contract Scope",
+    "合同金额": "Contract Amount",
+    "合同金额合计": "Contract Amount Total",
+    "合同金额拆分": "Contract Amount Split",
+    "合约规划名称": "Contract Plan Name",
+    "合约规划编号": "Contract Plan No.",
+    "合约规划金额": "Contract Plan Amount",
+    "地块面积(Lot Size)": "Lot Size",
+    "备注": "Remark",
+    "对应项目及Cost Code拆分合同金额": "Contract Amount Split by Project & Cost Code",
+    "工人姓名": "Worker Name",
+    "工人对应Cost Code": "Worker Cost Code",
+    "工种": "Trade",
+    "工程量": "Quantity",
+    "已发生成本": "Incurred Cost",
+    "已申请支付金额": "Requested Payment",
+    "序号": "No.",
+    "归属合同": "Attributed Contract",
+    "待发生成本": "Pending Cost",
+    "待发生成本备注": "Pending Cost Remark",
+    "成本经办人": "Cost Owner",
+    "承包方式": "Contracting Method",
+    "承包范围": "Contracting Scope",
+    "投标状态": "Bid Status",
+    "报价/签订日期": "Quote / Sign Date",
+    "拆分金额依据": "Split Amount Basis",
+    "指标单位": "Metric Unit",
+    "指标工程量": "Metric Quantity",
+    "收款单位": "Payee",
+    "是否为子行": "Is Sub-row",
+    "是否计入动态": "In Dynamic Cost",
+    "是否超付": "Overpaid",
+    "最新进度": "Latest Progress",
+    "楼层数": "Floors",
+    "流程Cost Code": "Flow Cost Code",
+    "流程下载信息": "Flow Download Info",
+    "流程付款单位": "Flow Payer",
+    "流程拆分行": "Flow Split Row",
+    "流程收款单位": "Flow Payee",
+    "流程数量": "Flow Quantity",
+    "流程状态": "Flow Status",
+    "流程类型": "Flow Type",
+    "流程编号或时间": "Flow No. / Time",
+    "流程详情": "Flow Details",
+    "流程金额": "Flow Amount",
+    "流程附件及数量": "Flow Attachments & Count",
+    "流程项目名称": "Flow Project Name",
+    "清单说明": "Item Note",
+    "科目中文描述": "Cost Code Description (CN)",
+    "累计已付款": "Cumulative Paid",
+    "累计已付款比例": "Cumulative Paid %",
+    "范围": "Scope",
+    "识别Cost Code": "Recognized Cost Code",
+    "识别拆分金额": "Recognized Split Amount",
+    "识别收款单位": "Recognized Payee",
+    "识别项目名称": "Recognized Project",
+    "调整记录": "Adjustment Log",
+    "面积": "Area",
+    "面积类型": "Area Type",
+    "项目": "Project",
+    "项目名称": "Project Name",
+    "项目横向": "Projects (Columns)",
+    "项目类型": "Project Type",
+    "项目编号": "Project No.",
+    "预算单价指标": "Budget Unit-Price Metric",
+    "预算单方指标": "Budget Unit-Area Metric",
+    "预算备注": "Budget Remark",
+    "预算清单项": "Budget Line Item",
+    "预算超支": "Budget Overrun",
+    "预算金额": "Budget Amount",
+}
+
+
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
     for section in (VIEW_NAMES, COMMON, TOOLBAR):
@@ -141,10 +252,11 @@ def all_strings() -> Dict[str, Dict[str, str]]:
 
 
 def install() -> None:
-    """把全部词条注册进 i18n 全局单例(模块导入时自动调用一次)。"""
-    from costflow.services.i18n import register_strings
+    """把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。"""
+    from costflow.services.i18n import register_labels, register_strings
 
     register_strings(all_strings())
+    register_labels(COLUMN_LABELS)
 
 
 install()
