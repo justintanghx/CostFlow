@@ -58,6 +58,11 @@ class ContractMatchResult:
     uncontracted_by_code: Dict[str, float]
     contract_names_by_code: Dict[str, List[str]]
     ambiguous_row_ids: Set[str]
+    # 第二验收批·本批5: 同一聚合再按「项目」分桶, 供科目视角按当前在册项目 scoped 取合同范围/
+    # 合同金额, 避免全局聚合把别项目的合同(如 560 没有的 SWPPP)算进来 + 金额离谱。
+    # key=(归一化项目, 裸 Cost Code)。项目取合同台账 project_id 文本(控制层已规范成主数据项目名)。
+    incurred_by_project_code: Dict[Tuple[str, str], float] = field(default_factory=dict)
+    names_by_project_code: Dict[Tuple[str, str], List[str]] = field(default_factory=dict)
 
 
 def _contract_dict(c: LedgerContract, code: str = "") -> dict:
@@ -96,7 +101,11 @@ def match_contracts(
     # 已签订金额 + 各码合同名: 纯台账聚合, 与流程匹配无关。
     incurred_by_code: Dict[str, float] = defaultdict(float)
     contract_names_by_code: Dict[str, List[str]] = defaultdict(list)
+    # 本批5: 同一聚合按项目分桶。
+    incurred_by_project_code: Dict[Tuple[str, str], float] = defaultdict(float)
+    names_by_project_code: Dict[Tuple[str, str], List[str]] = defaultdict(list)
     for c in contracts:
+        proj = _norm(c.project)
         for code, amt in c.lines:
             code = str(code or "").strip()
             if not code:
@@ -104,6 +113,10 @@ def match_contracts(
             incurred_by_code[code] += float(amt or 0.0)
             if c.name and c.name not in contract_names_by_code[code]:
                 contract_names_by_code[code].append(c.name)
+            pkey = (proj, code)
+            incurred_by_project_code[pkey] += float(amt or 0.0)
+            if c.name and c.name not in names_by_project_code[pkey]:
+                names_by_project_code[pkey].append(c.name)
 
     contracts_by_row: Dict[str, dict] = {}
     uncontracted_by_code: Dict[str, float] = defaultdict(float)
@@ -145,4 +158,6 @@ def match_contracts(
         uncontracted_by_code={k: round(v, 2) for k, v in uncontracted_by_code.items()},
         contract_names_by_code=dict(contract_names_by_code),
         ambiguous_row_ids=ambiguous,
+        incurred_by_project_code={k: round(v, 2) for k, v in incurred_by_project_code.items()},
+        names_by_project_code=dict(names_by_project_code),
     )

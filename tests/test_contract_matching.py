@@ -26,6 +26,25 @@ class IncurredAggregationTest(unittest.TestCase):
         self.assertEqual(res.contract_names_by_code["26-05-0010"], ["合同A"])
 
 
+class ProjectScopedAggregateTest(unittest.TestCase):
+    def test_incurred_and_names_bucketed_by_project(self):
+        # 第二验收批·本批5: 同一 Cost Code 在不同项目各有合同 → 按(项目,码)分桶, 让科目视角
+        # 按当前在册项目 scoped 取, 不把别项目的合同算进来(560 不再冒出别项目 SWPPP + 金额离谱)。
+        contracts = [
+            _c("c1", "Framing", "Inhouse", "560 Madrone", 100000, [("06-11-0000", 40000)]),
+            _c("c2", "Framing", "Other", "61 Irving", 999999, [("06-11-0000", 50000)]),
+            _c("c3", "SWPPP", "Erosion Co", "61 Irving", 8000, [("01-56-0011", 8000)]),
+        ]
+        res = match_contracts([], contracts)
+        # 全局聚合 = 两项目相加(旧科目视角就是用这个 → 离谱)。
+        self.assertEqual(res.incurred_by_code["06-11-0000"], 90000.0)
+        # 按项目分桶 → 560 只看到自己的 40000, 看不到 61 Irving 的 SWPPP。
+        self.assertEqual(res.incurred_by_project_code[("560 madrone", "06-11-0000")], 40000.0)
+        self.assertEqual(res.names_by_project_code[("560 madrone", "06-11-0000")], ["Framing"])
+        self.assertNotIn(("560 madrone", "01-56-0011"), res.incurred_by_project_code)
+        self.assertEqual(res.incurred_by_project_code[("61 irving", "01-56-0011")], 8000.0)
+
+
 class FlowMatchTest(unittest.TestCase):
     def _contracts(self):
         return [_c("c1", "合同A", "ABC", "P1", 300000, [("04-42-0010", 200000)])]

@@ -366,6 +366,21 @@ class GridInteractionMixin:
         if split_actions:
             sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
 
+        # 第二验收批·本批5: 科目/流程视角合同列右键「查看该笔合同」→ 弹台账只读窗。
+        if col_key in {"subject_contract_names", "subject_contract_amount", "attributed_contract"}:
+            sections.append(
+                GridContextMenuSection(
+                    actions=[
+                        (
+                            "查看该笔合同",
+                            lambda: self._v2_show_contract_for_row(grid, row_id, col_key),
+                            True,
+                        )
+                    ],
+                    separator_before=True,
+                )
+            )
+
         # 合同台账(反馈4a): 去掉了每份合同的幽灵空白行 → 用右键「新增明细行」手动补一条明细。
         if str(row_id or "").startswith("ledger-"):
             sections.append(

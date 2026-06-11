@@ -1469,19 +1469,52 @@ class MainWindow(
         if result is None:
             _presenter.set_contract_match_context()
             return out
+        all_out = result.contracts_by_row
+        if records is not None:
+            visible_ids = set()
+            inscope_projects = set()
+            for rec in records:
+                for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
+                    visible_ids.add(sr.row_id)
+                    pj = str(getattr(sr, "recognized_project_name", "") or "").strip().casefold()
+                    if pj:
+                        inscope_projects.add(pj)
+            # 本批5: 科目视角「合同范围/合同金额」只取当前在册项目的合同台账聚合(按项目分桶),
+            # 不再全局聚合(否则 560 会冒出别项目的 SWPPP 合同 + 金额离谱)。
+            scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope_projects)
+            _presenter.set_contract_match_context(
+                scoped_names, result.ambiguous_row_ids, scoped_amt
+            )
+            return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
+        # 无 records 限定(全量) → 用全局聚合。
         _presenter.set_contract_match_context(
             result.contract_names_by_code,
             result.ambiguous_row_ids,
             result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
         )
-        all_out = result.contracts_by_row
-        if records is not None:
-            visible_ids = set()
-            for rec in records:
-                for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
-                    visible_ids.add(sr.row_id)
-            return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
         return dict(all_out)
+
+    def _v2_scoped_contract_maps(self, result, inscope_projects):
+        """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
+
+        ``inscope_projects`` = 归一化(strip+casefold)的项目名集合(取自可见叶子的 recognized
+        project)。返回 (names_by_code, amount_by_code), 只含这些项目的合同。空集合(无可识别项目)
+        时回退全局, 避免误清空。"""
+        from collections import defaultdict
+
+        if not inscope_projects:
+            return dict(result.contract_names_by_code), dict(result.incurred_by_code)
+        names: dict = defaultdict(list)
+        amt: dict = defaultdict(float)
+        for (proj, code), v in (result.incurred_by_project_code or {}).items():
+            if proj in inscope_projects:
+                amt[code] += v
+        for (proj, code), nms in (result.names_by_project_code or {}).items():
+            if proj in inscope_projects:
+                for n in nms:
+                    if n not in names[code]:
+                        names[code].append(n)
+        return dict(names), {k: round(v, 2) for k, v in amt.items()}
 
     def _v2_compute_contract_match(self, split_engine):
         """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。"""
@@ -1496,6 +1529,20 @@ class MainWindow(
             )
 
             rec_by_id = {r.record_id: r for r in (self._costflow_records or [])}
+            # 第二验收批·本批3/5: 合同台账 project_id 文本规范成主数据项目名(去 "S0042 " 前缀等),
+            # 与叶子的 recognized_project_name 同口径, 让匹配 + 按项目 scoped 聚合对得上。
+            _resolver = self._v2_project_resolver()
+
+            def _canon_project(tok: str) -> str:
+                raw = str(tok or "").strip()
+                if not raw or _resolver is None:
+                    return raw
+                try:
+                    res = _resolver.resolve_token(raw)
+                    return res.project_name or raw
+                except Exception:
+                    return raw
+
             leaves = []
             for sr in (getattr(split_engine, "all_rows", {}) or {}).values():
                 if getattr(sr, "level", None) not in (0, 3):
@@ -1533,7 +1580,7 @@ class MainWindow(
                         contract_id=str(c["id"]),
                         name=str(c["contract_name"] or ""),
                         vendor=str(c["vendor_name"] or ""),
-                        project=str(c["project_id"] or ""),
+                        project=_canon_project(c["project_id"]),
                         amount=float(c["contract_amount"] or 0.0),
                         signed_date=str(c["signed_date"] or ""),
                         lines=[
@@ -2278,6 +2325,34 @@ class MainWindow(
                 return
         except Exception as e:
             print(f"_v2_show_cost_code_explanation_for_grid warning: {e}")
+
+    def _v2_show_contract_for_row(self, grid, row_id: str, col_key: str) -> None:
+        """第二验收批·本批5: 科目视角右键「查看该笔合同」→ 弹只读窗看该合同台账内容。
+
+        从被点单元格(合同范围 / 合同 / 归属合同列)取合同名(可能 ' | ' 多个), 按名在台账查头+明细。"""
+        if grid is None or self._costflow_db is None:
+            return
+        try:
+            from costflow.views.contract_view_dialog import (
+                ContractViewDialog,
+                lookup_contracts_by_name,
+            )
+
+            cell = ""
+            for row in grid.grid_model().rows():
+                if row.row_id == row_id:
+                    cell = str(row.cells.get(col_key) or "")
+                    break
+            names = [t.strip() for t in cell.split("|") if t.strip()]
+            contracts = lookup_contracts_by_name(self._costflow_db, names)
+            if not contracts:
+                QMessageBox.information(
+                    self, "查看合同", "该单元格没有对应的合同台账记录。"
+                )
+                return
+            ContractViewDialog(contracts, parent=self).exec()
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_show_contract_for_row warning: {e}")
 
     def _v2_open_scoped_project_window(self, row_id: str):
         values = self._v2_grid_row_values_for_context(row_id)

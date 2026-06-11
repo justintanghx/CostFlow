@@ -167,6 +167,24 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(rows[0].cells.get("led_split_project"), "560 Madrone Ave")
         self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042  560 Madrone Ave")
 
+    def test_lookup_contracts_by_name_returns_head_and_lines(self):
+        # 第二验收批·本批5: 右键「查看该笔合同」按合同范围(名)在台账查头+明细。
+        from costflow.views.contract_view_dialog import lookup_contracts_by_name
+
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Framing", contract_amount=100000, project_id="S0014"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100000, project_id="S0014"
+        )
+        self.dao.upsert_contract("local", contract_name="别的合同", project_id="S0099")
+        found = lookup_contracts_by_name(self.db, ["Framing", "不存在"])
+        self.assertEqual(len(found), 1)
+        head, lines = found[0]
+        self.assertEqual(str(head["contract_name"]), "Framing")
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(str(lines[0]["scope_cost_code"]), "03-31-0010")
+
     def test_build_rows_brand_new_contract_renders_single_editable_row(self):
         from costflow.views.presenter import build_contract_ledger_rows
 
