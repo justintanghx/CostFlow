@@ -523,10 +523,11 @@ class GridMixin:
         rw.load_snapshots(snaps)
 
     def _v2_on_cost_report_capture(self):
-        """点「拍照」: 弹窗选一个项目 → 完整定格成本快照 → 存库 → 刷新列表。大改造III D-M1c。"""
-        import json
+        """点「拍照」: 浮层选项目(搜索/单多选/按类型/经办人筛选) → 每个选中项目各拍一张完整定格
+        成本快照 → 存库 → 刷新列表。大改造III 反馈5(替原 QInputDialog) + 决策②(多选各拍一张)。"""
+        from PyQt6.QtWidgets import QDialog, QMessageBox
 
-        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+        from costflow.views.project_picker_dialog import ProjectPickerDialog
 
         db = getattr(self, "_costflow_db", None)
         if db is None:
@@ -536,56 +537,81 @@ class GridMixin:
             QMessageBox.information(self, "拍照", "没有可拍照的项目（请先导入项目信息）。")
             return
         ordered = sorted(names_by_project.items(), key=lambda kv: kv[1])  # [(pid, name)]
-        pid_by_display = {f"{name} ({pid})": pid for pid, name in ordered}
-        display = list(pid_by_display.keys())
-        choice, ok = QInputDialog.getItem(
-            self, "拍照 — 选择项目", "给哪个项目拍成本快照？", display, 0, False
-        )
-        if not ok or not choice:
+        projects = [
+            {
+                "pid": pid,
+                "name": name,
+                "project_type": str((areas_by_project.get(pid) or {}).get("project_type") or ""),
+                "cost_owner": str(
+                    (areas_by_project.get(pid) or {}).get("project_cost_owner") or ""
+                ),
+            }
+            for pid, name in ordered
+        ]
+        dlg = ProjectPickerDialog(projects, multi=True, title="拍照 — 选择项目", parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        pid = pid_by_display[choice]
-        try:
-            from costflow.db import CostSnapshotDAO, ProjectBudgetVersionDAO
-            from costflow.services.cost_snapshot import build_cost_snapshot
-
-            records = list(getattr(self, "_costflow_records", []) or [])  # 全量=反映整个项目
-            amounts_by_project = self._v2_subject_amounts_by_project(records)
-            code_amounts = amounts_by_project.get(pid, {})
-            project_info = areas_by_project.get(pid, {})
-            budget_version_id = ""
+        chosen = dlg.selected_ids()
+        if not chosen:
+            QMessageBox.information(self, "拍照", "未选择任何项目。")
+            return
+        records = list(getattr(self, "_costflow_records", []) or [])  # 全量=反映整个项目
+        amounts_by_project = self._v2_subject_amounts_by_project(records)
+        ok_count = 0
+        failed = []
+        for pid in chosen:
             try:
-                ver = ProjectBudgetVersionDAO(db).current_for_project("local", pid)
-                if ver is not None:
-                    budget_version_id = str(ver["id"])
-            except Exception as e:  # noqa: BLE001
-                print(f"snapshot budget version warning: {e}")
-            author = self._v2_current_author()
-            snap = build_cost_snapshot(
-                pid,
-                names_by_project.get(pid, pid),
-                code_amounts,
-                project_info,
-                budget_version_id,
-                author,
-                str(time.time()),
-            )
-            CostSnapshotDAO(db).create_snapshot(
-                "local",
-                project_id=pid,
-                snapshot_json=json.dumps(snap, ensure_ascii=False),
-                label="",
-                budget_version_id=budget_version_id,
-                author=author,
-                total_budget=snap["totals"]["budget"],
-                total_dynamic=snap["totals"]["dynamic"],
-            )
-            self._v2_load_cost_report_view()
-            QMessageBox.information(
-                self, "拍照成功", f"已为「{names_by_project.get(pid, pid)}」生成成本快照。"
-            )
-        except Exception as e:  # noqa: BLE001 — 拍照失败不应崩界面
-            print(f"_v2_on_cost_report_capture warning: {e}")
-            QMessageBox.warning(self, "拍照失败", f"生成快照时出错：{e}")
+                self._v2_capture_one_snapshot(
+                    db,
+                    pid,
+                    names_by_project.get(pid, pid),
+                    amounts_by_project.get(pid, {}),
+                    areas_by_project.get(pid, {}),
+                )
+                ok_count += 1
+            except Exception as e:  # noqa: BLE001 — 单个项目失败不影响其余
+                print(f"_v2_on_cost_report_capture warning ({pid}): {e}")
+                failed.append(names_by_project.get(pid, pid))
+        self._v2_load_cost_report_view()
+        msg = f"已为 {ok_count} 个项目生成成本快照。"
+        if failed:
+            msg += "\n失败：" + "、".join(failed)
+        QMessageBox.information(self, "拍照完成", msg)
+
+    def _v2_capture_one_snapshot(self, db, pid, project_name, code_amounts, project_info):
+        """给单个项目生成并存一张完整定格成本快照(反馈5 多选各拍一张的单元)。"""
+        import json
+
+        from costflow.db import CostSnapshotDAO, ProjectBudgetVersionDAO
+        from costflow.services.cost_snapshot import build_cost_snapshot
+
+        budget_version_id = ""
+        try:
+            ver = ProjectBudgetVersionDAO(db).current_for_project("local", pid)
+            if ver is not None:
+                budget_version_id = str(ver["id"])
+        except Exception as e:  # noqa: BLE001
+            print(f"snapshot budget version warning: {e}")
+        author = self._v2_current_author()
+        snap = build_cost_snapshot(
+            pid,
+            project_name,
+            code_amounts,
+            project_info,
+            budget_version_id,
+            author,
+            str(time.time()),
+        )
+        CostSnapshotDAO(db).create_snapshot(
+            "local",
+            project_id=pid,
+            snapshot_json=json.dumps(snap, ensure_ascii=False),
+            label="",
+            budget_version_id=budget_version_id,
+            author=author,
+            total_budget=snap["totals"]["budget"],
+            total_dynamic=snap["totals"]["dynamic"],
+        )
 
     def _v2_cost_code_l1_names(self) -> dict:
         """一级科目码(aa-00-0000)→ 中文名(当前字典, 仅报告标签非金额, 不破坏快照定格)。"""
