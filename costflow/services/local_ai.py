@@ -137,3 +137,47 @@ def save_config(db, *, enabled: bool, base_url: str, model: str) -> None:
     dao.set(SETTING_ENABLED, "1" if enabled else "0")
     dao.set(SETTING_BASE_URL, str(base_url or OLLAMA_DEFAULT_BASE))
     dao.set(SETTING_MODEL, str(model or DEFAULT_MODEL))
+
+
+# ---- model_caller: 把 provider 包成 doc_intelligence 要的 (prompt, image_path)->str ----
+_IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+}
+
+
+def _image_data_uri(image_path: str) -> str:
+    """读图片成 ``data:image/...;base64,...``(OpenAI/Ollama 视觉消息格式)。"""
+    import base64
+    import os
+
+    ext = os.path.splitext(image_path)[1].lower()
+    mime = _IMAGE_MIME.get(ext, "image/png")
+    with open(image_path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
+def make_model_caller(provider):
+    """把一个 ``services.ai`` provider 包成 ``doc_intelligence`` 的 ``(prompt, image_path)->str``。
+
+    有 image_path → 构造 OpenAI 视觉消息(text + image_url data-uri, Ollama 多模态走同格式);
+    无 → 纯文本消息。模型抛错由上层(extract)捕获降级。
+    """
+
+    def _call(prompt: str, image_path=None) -> str:
+        if image_path:
+            content = [
+                {"type": "text", "text": str(prompt or "")},
+                {"type": "image_url", "image_url": {"url": _image_data_uri(image_path)}},
+            ]
+            messages = [{"role": "user", "content": content}]
+        else:
+            messages = [{"role": "user", "content": str(prompt or "")}]
+        return provider.analyze(messages)
+
+    return _call
