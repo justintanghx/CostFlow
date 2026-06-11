@@ -610,6 +610,44 @@ def test_leaf_detail_sum_flat_budget():
     assert leaf_detail_sum(grid, lm, 1, -1) == 3000.0  # no L1 → leaf-tree sum
 
 
+def test_leaf_detail_sum_tail_markups_after_total_row():
+    # item#6 真实布局(61 Irving / S0054): L1 段码 rollup 求和 = 裸标签「Total」小计, 其下又有
+    # Contractor Overhead / Construction Contingency(项目级加价, 不在任何 L1 内) + grand total。
+    # 修前 cross-check 取 l1_sum 漏掉尾部加价 → 误报「与分项合计不一致」。修后应 = grand total。
+    from costflow.services.project_budget_workbook import leaf_detail_sum
+
+    grid = {
+        "values": [
+            ["Cost Codes", "Description", "Budget"],  # 0 header
+            ["01-00-0000", "Division 1", "1000"],  # 1 L1 rollup
+            ["03-00-0000", "Division 3", "2000"],  # 2 L1 rollup  → l1_sum = 3000
+            ["", "Total", "3000"],  # 3 裸标签 Total(= l1_sum)
+            ["01-21-0016", "Contractor Overhead", "0"],  # 4 尾部加价(L3, Total 之下)
+            ["01-21-0017", "Construction Contingency", "500"],  # 5 尾部加价 → +500
+            ["", "", "3500"],  # 6 grand total 行(summary)
+        ]
+    }
+    lm = {"0": "cost_code", "1": "description", "2": "budget"}
+    # summary_row_index = 6 (grand total), 不计入; 修后 = 3000 + 500 = 3500 = 权威总额。
+    assert leaf_detail_sum(grid, lm, 1, 6) == 3500.0
+
+
+def test_leaf_detail_sum_no_total_row_keeps_l1_sum():
+    # 没有「= l1_sum 的裸标签 Total 行」(加价在顶部已并入 L1, 如 560 Madrone) → 不加尾部, 保持 l1_sum。
+    from costflow.services.project_budget_workbook import leaf_detail_sum
+
+    grid = {
+        "values": [
+            ["Cost Codes", "Description", "Budget"],
+            ["01-00-0000", "Division 1 (含 overhead)", "1500"],  # L1 已含加价
+            ["03-00-0000", "Division 3", "2000"],  # → l1_sum = 3500
+            ["01-21-0017", "Contingency 明细", "500"],  # L1 之内的明细(在 Total 行之前)
+        ]
+    }
+    lm = {"0": "cost_code", "1": "description", "2": "budget"}
+    assert leaf_detail_sum(grid, lm, 1, -1) == 3500.0  # 无 Total 标签行 → 仅 l1_sum
+
+
 def test_filename_project_match_for_default_sheet(db, tmp_path):
     import os
 

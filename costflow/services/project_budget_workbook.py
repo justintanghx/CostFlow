@@ -599,7 +599,7 @@ def leaf_detail_sum(grid: dict, column_label_map: dict, header_row_number: int,
     if amt_i is None:
         return 0.0
     cc_i = field_to_idx.get("cost_code")
-    rows: list[tuple] = []  # (level | None, amount)
+    rows: list[tuple] = []  # (level | None, amount, is_coded, has_content)
     last_coded_level = 0
     l1_sum = 0.0
     l1_count = 0
@@ -622,21 +622,25 @@ def leaf_detail_sum(grid: dict, column_label_map: dict, header_row_number: int,
             level = (last_coded_level + 1) if last_coded_level else 1
         else:
             level = None  # blank spacer row
-        rows.append((level, amt))
+        rows.append((level, amt, bool(m), has_content))
 
-    # L1 section codes are definitionally rollups → their sum IS the grand total
-    # (exact, no double-count). Only fall back to leaf-summing for flat budgets.
+    # L1 section codes are definitionally rollups → their sum IS the 小计 of all trades.
+    # But some budgets append project-level markups (Contractor Overhead / Construction
+    # Contingency) AFTER a bare "Total" subtotal row, OUTSIDE the L1 rollups (e.g. 61 Irving):
+    # there l1_sum = the trade Total, and the grand total = Total + markups. So add any coded
+    # amount rows that sit AFTER the bare-label "Total" row whose amount ≈ l1_sum. Markups
+    # placed at the TOP inside an L1 (e.g. 560 Madrone) are already in l1_sum → not re-added.
     if l1_count > 0:
-        return l1_sum
+        return l1_sum + _tail_markup_after_total(rows, l1_sum)
 
     n = len(rows)
     total = 0.0
-    for i, (level, amt) in enumerate(rows):
+    for i, (level, amt, _is_coded, _has_content) in enumerate(rows):
         if level is None:
             continue
         has_amount_below = False
         for j in range(i + 1, n):
-            lj, aj = rows[j]
+            lj, aj = rows[j][0], rows[j][1]
             if lj is None:
                 continue
             if lj <= level:  # left this row's subtree
@@ -647,6 +651,25 @@ def leaf_detail_sum(grid: dict, column_label_map: dict, header_row_number: int,
         if not has_amount_below:
             total += amt
     return total
+
+
+def _tail_markup_after_total(rows: list[tuple], l1_sum: float) -> float:
+    """Sum coded amount rows that sit AFTER the bare-label「Total」subtotal row (the row with
+    no Cost Code whose amount ≈ ``l1_sum``). These are project-level markups (Contractor
+    Overhead / Construction Contingency) appended below the trade total, outside every L1
+    rollup, so they must be added for the cross-check to match the authoritative grand total.
+
+    No such「Total」row → 0.0 (markups, if any, were inside an L1 and already in ``l1_sum``).
+    ``rows`` items = ``(level, amount, is_coded, has_content)``; the grand-total row is already
+    excluded (skipped while building ``rows``)."""
+    tol = max(1.0, 0.001 * abs(l1_sum))
+    total_idx = None
+    for i, (_level, amt, is_coded, has_content) in enumerate(rows):
+        if (not is_coded) and has_content and abs(amt - l1_sum) <= tol:
+            total_idx = i  # 取最后一个匹配的「Total」标签行(权威小计行)
+    if total_idx is None:
+        return 0.0
+    return sum(amt for (_level, amt, is_coded, _hc) in rows[total_idx + 1 :] if is_coded)
 
 
 def field_index_map(column_label_map: dict) -> dict[str, int]:
