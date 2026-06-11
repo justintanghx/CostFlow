@@ -708,6 +708,36 @@ class GridMixin:
             "projects": projects,
         }
 
+    def _v2_on_cost_report_delete_snapshot(self, snapshot_id):
+        """右键删除某历次拍照(req#19): 确认 → 软删(不可变只软删, 决策3) → 刷新列表。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None or not snapshot_id:
+            return
+        from costflow.db import CostSnapshotDAO
+
+        dao = CostSnapshotDAO(db)
+        row = dao.get_snapshot(str(snapshot_id))
+        if row is None:
+            return
+        label = str(row["label"] or "") or "该拍照"
+        ok = QMessageBox.question(
+            self,
+            "删除拍照",
+            f"确定删除「{label}」这次成本拍照吗？\n（仅从列表移除，不影响已导出的报告。）",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            dao.soft_delete_snapshot("local", str(snapshot_id))
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_on_cost_report_delete_snapshot warning: {e}")
+        self._v2_load_cost_report_view()
+
     def _v2_on_cost_report_snapshot_selected(self, snapshot_id):
         """选中某历史快照 → 渲染该项目完整动态成本报告(D-M2d: 五节+嵌图+上期对比+历次趋势)。"""
         import json

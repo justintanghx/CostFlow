@@ -921,6 +921,9 @@ class MainWindow(
                 self._v2_cost_report_widget.snapshot_selected.connect(
                     self._v2_on_cost_report_snapshot_selected
                 )
+                self._v2_cost_report_widget.snapshot_delete_requested.connect(
+                    self._v2_on_cost_report_delete_snapshot
+                )
                 self._v2_cost_report_widget.report_requested.connect(
                     self._v2_on_cost_report_generate
                 )

@@ -96,6 +96,38 @@ class CostReportWidgetTest(unittest.TestCase):
         w.load_snapshots([])
         self.assertEqual(w._snap_list.count(), 0)
 
+    def test_search_filters_snapshot_list(self):
+        # req#2: 检索框按 项目/编制人/标题/时间 过滤左侧列表(不改全集)。
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.load_snapshots(_snaps())
+        self.assertEqual(w._snap_list.count(), 2)
+        w._search.setText("alice")  # 只匹配 S2(author=alice)
+        self.assertEqual(w._snap_list.count(), 1)
+        self.assertEqual(w.current_snapshot_id() or w._snap_list.item(0).data(_id_role()), "S2")
+        w._search.setText("")  # 清空 → 还原全集
+        self.assertEqual(w._snap_list.count(), 2)
+
+    def test_right_click_delete_emits_id(self):
+        # req#19: 右键某拍照触发删除信号(控制器再确认+软删)。
+        from costflow.views.cost_report_widget import _SNAPSHOT_ID_ROLE
+
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.load_snapshots(_snaps())
+        captured = []
+        w.snapshot_delete_requested.connect(captured.append)
+        item = w._snap_list.item(0)  # 最新「期中」= S2
+        sid = str(item.data(_SNAPSHOT_ID_ROLE))
+        w.snapshot_delete_requested.emit(sid)  # 模拟菜单项触发
+        self.assertEqual(captured, ["S2"])
+
+
+def _id_role():
+    from costflow.views.cost_report_widget import _SNAPSHOT_ID_ROLE
+
+    return _SNAPSHOT_ID_ROLE
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,11 +10,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QSplitter,
     QTabWidget,
@@ -49,6 +52,7 @@ class CostReportWidget(QWidget):
 
     snapshot_requested = pyqtSignal()  # 点「拍照」(控制器弹项目选窗 + 装料 + 存库)
     snapshot_selected = pyqtSignal(str)  # 选中某历史快照(id) → 控制器渲染其报告
+    snapshot_delete_requested = pyqtSignal(str)  # 右键「删除该拍照」(id) → 控制器软删+刷新, req#19
     report_requested = pyqtSignal()  # 点「生成报告」(控制器弹多项目选窗 + 合并渲染, 决策29)
     export_requested = pyqtSignal(str)  # 点「导出」, 参数 = "pdf"/"word"(控制器弹文件窗 + 导出)
     history_requested = pyqtSignal()  # 点「历次报告」(控制器弹已缓存报告版本列表, 反馈6)
@@ -83,10 +87,24 @@ class CostReportWidget(QWidget):
         root.addLayout(bar)
         # 左右分栏(可伸缩)。
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        self._snap_list = QListWidget(splitter)
-        self._snap_list.setMaximumWidth(320)
+        # 左侧 = 检索框(req#2) + 历次拍照列表(右键可删, req#19)。
+        left = QWidget(splitter)
+        left.setMaximumWidth(320)
+        left_box = QVBoxLayout(left)
+        left_box.setContentsMargins(4, 4, 4, 4)
+        left_box.setSpacing(4)
+        self._search = QLineEdit(left)
+        self._search.setPlaceholderText("检索拍照（项目/编制人/时间…）")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._apply_snap_filter)
+        left_box.addWidget(self._search)
+        self._snap_list = QListWidget(left)
         self._snap_list.currentItemChanged.connect(self._on_snap_changed)
-        splitter.addWidget(self._snap_list)
+        self._snap_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._snap_list.customContextMenuRequested.connect(self._on_snap_context_menu)
+        left_box.addWidget(self._snap_list, 1)
+        self._all_snapshots: list = []  # 完整列表(检索框据此过滤, req#2)
+        splitter.addWidget(left)
         self._tabs = QTabWidget(splitter)
         self._tabs.setDocumentMode(True)
         self._report_dynamic = QTextBrowser(self._tabs)
@@ -106,22 +124,50 @@ class CostReportWidget(QWidget):
 
     def load_snapshots(self, snapshots: list) -> None:
         """填充左侧历次拍照列表。``snapshots`` = ``[{id,label,created_at,author,total_dynamic,project_name}]``,
-        最新在前(DAO 已排序)。"""
+        最新在前(DAO 已排序)。保留全集供检索框过滤(req#2)。"""
+        self._all_snapshots = list(snapshots or [])
+        self._apply_snap_filter()
+
+    def _apply_snap_filter(self) -> None:
+        """按检索框文本过滤历次拍照(req#2: 项目/编制人/时间/标题任一含关键词即显示)。"""
+        query = str(self._search.text() or "").strip().casefold()
         self._snap_list.blockSignals(True)
         self._snap_list.clear()
-        for s in snapshots or []:
+        shown = 0
+        for s in self._all_snapshots:
             label = str(s.get("label") or "").strip()
             head = label or _fmt_ts(s.get("created_at"))
             sub = f"{s.get('project_name') or ''} · 动态¥{_fmt_amount(s.get('total_dynamic'))}"
             who = str(s.get("author") or "")
-            item = QListWidgetItem(f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}")
+            text = f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}"
+            if query and query not in text.casefold():
+                continue
+            item = QListWidgetItem(text)
             item.setData(_SNAPSHOT_ID_ROLE, str(s.get("id") or ""))
             self._snap_list.addItem(item)
+            shown += 1
         self._snap_list.blockSignals(False)
-        if not snapshots:
+        total = len(self._all_snapshots)
+        if not total:
             self._hint.setText("该项目暂无历史拍照")
+        elif query:
+            self._hint.setText(f"检索到 {shown} / 共 {total} 次拍照")
         else:
-            self._hint.setText(f"共 {len(snapshots)} 次拍照")
+            self._hint.setText(f"共 {total} 次拍照")
+
+    def _on_snap_context_menu(self, pos) -> None:
+        """历次拍照右键菜单: 删除该拍照(req#19; 软删, 控制器确认后执行)。"""
+        item = self._snap_list.itemAt(pos)
+        if item is None:
+            return
+        sid = str(item.data(_SNAPSHOT_ID_ROLE) or "")
+        if not sid:
+            return
+        menu = QMenu(self._snap_list)
+        act_del = QAction("🗑 删除该拍照", menu)
+        act_del.triggered.connect(lambda: self.snapshot_delete_requested.emit(sid))
+        menu.addAction(act_del)
+        menu.exec(self._snap_list.viewport().mapToGlobal(pos))
 
     def current_snapshot_id(self) -> str:
         item = self._snap_list.currentItem()
