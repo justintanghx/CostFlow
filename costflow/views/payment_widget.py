@@ -1,0 +1,91 @@
+"""付款视角复合控件 —— 大改造III C1d。
+
+一个 QTabWidget: 第一个标签「汇总」(所有项目并成一张表), 其后每个项目一个标签。每个标签上半部是
+按月时间轴表(Cost Code / 描述 / 累计已付款 / 各月支付额), 下半部是柱状+折线图。
+
+表用轻量 QTableView + QStandardItemModel(只读展示); 图用 payment_chart(matplotlib, 优雅降级)。
+预算/动态成本两列(需走科目视角口径)留待控制器接线步骤补充。纯展示控件, 可冒烟测试。
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtWidgets import QLabel, QTableView, QTabWidget, QVBoxLayout, QWidget
+
+from ..services.payment_timeline import MonthlyPaymentTimeline, merge_timelines
+from .payment_chart import payment_chart_widget
+from .payment_view import build_payment_columns, build_payment_rows
+
+SUMMARY_TAB_LABEL = "汇总"
+
+
+class PaymentViewWidget(QWidget):
+    """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图。"""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._tabs = QTabWidget(self)
+        self._tabs.setDocumentMode(True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._tabs)
+
+    def tab_labels(self) -> list[str]:
+        return [self._tabs.tabText(i) for i in range(self._tabs.count())]
+
+    def load(
+        self,
+        timelines: dict[str, MonthlyPaymentTimeline],
+        *,
+        desc_by_code: dict[str, str] | None = None,
+        project_names: dict[str, str] | None = None,
+    ) -> None:
+        """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。"""
+        self._tabs.clear()
+        if not timelines:
+            placeholder = QLabel("当前没有付款数据（请先筛选含数据的项目）。", self)
+            placeholder.setStyleSheet("color:#9aa0a6; padding:16px;")
+            self._tabs.addTab(placeholder, "付款")
+            return
+        merged = merge_timelines(timelines)
+        self._tabs.addTab(self._make_tab(merged, desc_by_code), SUMMARY_TAB_LABEL)
+        for pid, tl in timelines.items():
+            label = (project_names or {}).get(pid, pid)
+            self._tabs.addTab(self._make_tab(tl, desc_by_code), label)
+
+    def _make_tab(
+        self, timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None
+    ) -> QWidget:
+        page = QWidget(self)
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(2)
+        v.addWidget(self._make_table(timeline, desc_by_code), 3)
+        v.addWidget(payment_chart_widget(timeline, page), 2)
+        return page
+
+    def _make_table(
+        self, timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None
+    ) -> QTableView:
+        cols = build_payment_columns(timeline.months)
+        rows = build_payment_rows(timeline, desc_by_code)
+        model = QStandardItemModel(len(rows), len(cols), self)
+        model.setHorizontalHeaderLabels([c.label for c in cols])
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        for r, row in enumerate(rows):
+            for c, col in enumerate(cols):
+                item = QStandardItem(str(row.cells.get(col.key, "")))
+                item.setEditable(False)
+                if col.align == "right":
+                    item.setTextAlignment(right)
+                model.setItem(r, c, item)
+        view = QTableView(self)
+        view.setModel(model)
+        view.setAlternatingRowColors(True)
+        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        view.verticalHeader().setDefaultSectionSize(22)
+        view.verticalHeader().setVisible(False)
+        for c, col in enumerate(cols):
+            view.setColumnWidth(c, int(getattr(col, "width", 90) or 90))
+        return view

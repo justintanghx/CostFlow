@@ -99,3 +99,33 @@ def aggregate_monthly_payments(
             tl.code_total[code] = round(sum(mmap.values()), 2)
         out[pid] = tl
     return out
+
+
+def _parse_month_key(mk: str) -> tuple[int, int]:
+    """``24M4`` → ``(2024, 4)``(年取 2000+两位)。"""
+    yy, mm = str(mk).split("M")
+    return (2000 + int(yy), int(mm))
+
+
+def merge_timelines(
+    timelines: dict[str, MonthlyPaymentTimeline], *, project_id: str = "(汇总)"
+) -> MonthlyPaymentTimeline:
+    """把多项目时间轴并成一张「汇总」时间轴: 月份取全体并集(连续), 各 Cost Code 跨项目逐月相加。"""
+    pairs = [_parse_month_key(mk) for tl in timelines.values() for mk in tl.months]
+    if not pairs:
+        return MonthlyPaymentTimeline(project_id=project_id)
+    first, last = min(pairs), max(pairs)
+    months = month_range(date(first[0], first[1], 1), date(last[0], last[1], 1))
+    by_code: dict[str, dict[str, float]] = {}
+    code_total: dict[str, float] = {}
+    for tl in timelines.values():
+        for code, mmap in tl.by_code.items():
+            bc = by_code.setdefault(code, {})
+            for m, amt in mmap.items():
+                bc[m] = round(bc.get(m, 0.0) + (amt or 0.0), 2)
+            code_total[code] = round(code_total.get(code, 0.0) + tl.code_total.get(code, 0.0), 2)
+    for code in by_code:
+        by_code[code] = {m: round(by_code[code].get(m, 0.0), 2) for m in months}
+    return MonthlyPaymentTimeline(
+        project_id=project_id, months=months, by_code=by_code, code_total=code_total
+    )
