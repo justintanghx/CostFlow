@@ -2657,6 +2657,13 @@ class AnalysisMixin:
             set_dict_synonyms(pairs)
         except Exception as e:
             print(f"_v2_reload_cost_code_index synonyms warning: {e}")
+        # item10/owner: 导入科目释义后, 用新字典重识别**所有合同范围→Cost Code**并重建明细
+        # (否则合同拆分 Cost Code 恒空——只在手动编辑时才识别)。保留用户改过的明细行。
+        if hasattr(self, "_v2_recognize_all_contract_scopes"):
+            try:
+                self._v2_recognize_all_contract_scopes()
+            except Exception as e:
+                print(f"_v2_reload_cost_code_index contract rerecognize warning: {e}")
         self._v2_cost_summary_cache = None
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()

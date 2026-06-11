@@ -174,6 +174,22 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual({str(ln["scope_cost_code"]) for ln in lines}, {"03-31-0010", "03-31-0020"})
         self.assertTrue(all(abs(float(ln["split_amount"]) - 100.0) < 0.01 for ln in lines))
 
+    def test_recognize_all_contract_scopes_populates_codes(self):
+        # item10: 导入科目释义后 _v2_recognize_all_contract_scopes 用字典重识别所有合同范围→Cost Code。
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+        )
+        self.dao.upsert_line("local", cid, scope_cost_code="", split_amount=None, project_id="S0001")
+        w = self._stub_window()
+        # 重识别前: 拆分 Cost Code 空。
+        self.assertEqual(
+            [str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)], [""]
+        )
+        n = w._v2_recognize_all_contract_scopes()
+        self.assertGreaterEqual(n, 1)
+        codes = [str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)]
+        self.assertIn("03-31-0010", codes)  # "Slab on grade Labor" → 03-31-0010
+
     def test_ledger_add_line_inserts_user_edited_blank(self):
         # 反馈4a: 右键「新增明细行」给合同补一条空明细(user_edited, 不被重建清掉)。
         cid = self.dao.upsert_contract(

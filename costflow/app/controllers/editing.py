@@ -845,13 +845,18 @@ class EditingMixin:
             db = self._costflow_db
             if db is None:
                 return out
-            pm_rows = db.fetchall(
-                "SELECT project_id, project_name FROM cloud_project_master "
-                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
-            )
-            n2c = build_name_to_code(pm_rows)
-            known = {str(r["project_id"]).strip() for r in pm_rows}
-            areas_by_code, _names = self._v2_metrics_areas_and_names()
+            # 批量重识别(item10)时一次性建面积上下文复用, 否则每合同重建 ProjectInfoPresenter=O(N²)卡死。
+            ctx = getattr(self, "_v2_bulk_area_ctx", None)
+            if ctx is not None:
+                n2c, known, areas_by_code = ctx
+            else:
+                pm_rows = db.fetchall(
+                    "SELECT project_id, project_name FROM cloud_project_master "
+                    "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+                )
+                n2c = build_name_to_code(pm_rows)
+                known = {str(r["project_id"]).strip() for r in pm_rows}
+                areas_by_code, _names = self._v2_metrics_areas_and_names()
             for p in pids or []:
                 code = resolve_project_key(p, n2c, known)
                 info = areas_by_code.get(code) or {}
@@ -859,6 +864,46 @@ class EditingMixin:
         except Exception as e:  # noqa: BLE001 — 取面积失败 → 空 dict, 退回平均拆分
             print(f"_v2_contract_area_by_project warning: {e}")
         return out
+
+    def _v2_recognize_all_contract_scopes(self) -> int:
+        """用当前字典重识别**所有合同**的「合同范围→Cost Code」并重建明细(item10: 导入科目释义后
+        合同拆分 Cost Code 自动重算)。``rebuild_contract_lines`` 保留 user_edited 行(手改不丢)。
+        一次性建面积上下文 ``_v2_bulk_area_ctx`` 复用, 避免每合同重建 ProjectInfoPresenter(O(N²)卡死)。
+        返回处理的合同数。"""
+        db = self._costflow_db
+        if db is None:
+            return 0
+        try:
+            from costflow.db import ContractLedgerDAO
+            from costflow.services.indicator_views import build_name_to_code
+
+            cids = [str(c["id"]) for c in ContractLedgerDAO(db).list_contracts("local")]
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_recognize_all_contract_scopes list warning: {e}")
+            return 0
+        try:
+            pm_rows = db.fetchall(
+                "SELECT project_id, project_name FROM cloud_project_master "
+                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+            )
+            n2c = build_name_to_code(pm_rows)
+            known = {str(r["project_id"]).strip() for r in pm_rows}
+            areas_by_code, _ = self._v2_metrics_areas_and_names()
+            self._v2_bulk_area_ctx = (n2c, known, areas_by_code)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_recognize_all_contract_scopes area-ctx warning: {e}")
+            self._v2_bulk_area_ctx = None
+        n = 0
+        try:
+            for cid in cids:
+                try:
+                    self._v2_regenerate_contract_lines(cid)
+                    n += 1
+                except Exception as e:  # noqa: BLE001 — 单合同失败不影响其余
+                    print(f"  contract rerecognize {cid} warning: {e}")
+        finally:
+            self._v2_bulk_area_ctx = None
+        return n
 
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
