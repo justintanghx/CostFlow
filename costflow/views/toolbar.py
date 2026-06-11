@@ -51,6 +51,9 @@ class TopToolbar(QWidget):
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(3)
 
+        self._i18n_actions: list = []  # (QAction, i18n_key) 供 retranslate(req#4)
+        self._last_counts = (0, 0, 0)  # 计数器最后值, 语言切换时按当前语言重排
+
         # ---- 自动更新数据库 ----
         self.btn_auto_update = self._mk_menu_button("⟳ 自动更新 ▾", [
             ("auto_update.speed_lark",   "Speed Lark"),
@@ -74,22 +77,22 @@ class TopToolbar(QWidget):
 
         # ---- 导出数据库 ----
         self.btn_export = self._mk_menu_button("⤒ 导出 ▾", [
-            ("export.current.xlsx", "导出当前显示页面 (Excel)"),
-            ("export.current.csv",  "导出当前显示页面 (CSV)"),
+            ("export.current.xlsx", "导出当前显示页面 (Excel)", "tb.export.current.xlsx"),
+            ("export.current.csv",  "导出当前显示页面 (CSV)", "tb.export.current.csv"),
             None,
-            ("export.selected.xlsx", "导出选择项目 (Excel)"),
-            ("export.selected.csv",  "导出选择项目 (CSV)"),
+            ("export.selected.xlsx", "导出选择项目 (Excel)", "tb.export.selected.xlsx"),
+            ("export.selected.csv",  "导出选择项目 (CSV)", "tb.export.selected.csv"),
             None,
-            ("export.all.xlsx",      "导出所有项目 (Excel)"),
-            ("export.all.csv",       "导出所有项目 (CSV)"),
+            ("export.all.xlsx",      "导出所有项目 (Excel)", "tb.export.all.xlsx"),
+            ("export.all.csv",       "导出所有项目 (CSV)", "tb.export.all.csv"),
         ])
         layout.addWidget(self.btn_export)
 
         # ---- 保存及同步 ----
         self.btn_save = self._mk_menu_button("◷ 保存/同步 ▾", [
-            ("save.local",  "保存至本地"),
-            ("sync.upload", "上传修改至云端"),
-            ("sync.pull",   "从其他用户同步修改"),
+            ("save.local",  "保存至本地", "tb.save.local"),
+            ("sync.upload", "上传修改至云端", "tb.save.upload"),
+            ("sync.pull",   "从其他用户同步修改", "tb.save.pull"),
         ])
         layout.addWidget(self.btn_save)
 
@@ -228,10 +231,20 @@ class TopToolbar(QWidget):
         self.btn_hide_splits.setCheckable(True)
         self.btn_hide_splits.setChecked(False)
         split_menu = QMenu(self.btn_hide_splits)
-        split_menu.addAction("展示被拆分行", lambda: self.triggered.emit("splits.show", {}))
-        split_menu.addAction("隐藏被拆分行", lambda: self.triggered.emit("splits.hide", {}))
+        self._i18n_actions.append(
+            (split_menu.addAction("展示被拆分行", lambda: self.triggered.emit("splits.show", {})),
+             "tb.splits.show")
+        )
+        self._i18n_actions.append(
+            (split_menu.addAction("隐藏被拆分行", lambda: self.triggered.emit("splits.hide", {})),
+             "tb.splits.hide")
+        )
         split_menu.addSeparator()
-        split_menu.addAction("打开当前项目所有被拆分行", lambda: self.triggered.emit("splits.open_parents", {}))
+        self._i18n_actions.append(
+            (split_menu.addAction(
+                "打开当前项目所有被拆分行", lambda: self.triggered.emit("splits.open_parents", {})),
+             "tb.splits.open_parents")
+        )
         self.btn_hide_splits.setMenu(split_menu)
         self.btn_hide_splits.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_hide_splits)
@@ -243,8 +256,16 @@ class TopToolbar(QWidget):
         self.btn_ai.setText("✦ AI ▾")
         self.btn_ai.setToolTip("AI 分析功能")
         ai_menu = QMenu(self.btn_ai)
-        ai_menu.addAction("分析当前筛选项目", lambda: self.triggered.emit("ai.analyze_filtered", {}))
-        ai_menu.addAction("配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {}))
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "分析当前筛选项目", lambda: self.triggered.emit("ai.analyze_filtered", {})),
+             "tb.ai.analyze_filtered")
+        )
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {})),
+             "tb.ai.settings")
+        )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)
@@ -264,8 +285,12 @@ class TopToolbar(QWidget):
         self.label_counter.setStyleSheet("color:#555;padding-right:6px;")
         layout.addWidget(self.label_counter)
 
+        self.retranslate()  # 按当前语言渲染所有文字(req#4)
+
     # ---- helpers ----------------------------------------------------------
     def _mk_menu_button(self, text: str, entries) -> QToolButton:
+        """entries: ``None``(分隔) 或 ``(action_id, label)`` 或 ``(action_id, label, i18n_key)``。
+        带 i18n_key 的菜单项会登记进 ``self._i18n_actions`` 供 ``retranslate`` 重译。"""
         btn = QToolButton(self)
         btn.setText(text)
         btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -274,10 +299,13 @@ class TopToolbar(QWidget):
             if entry is None:
                 menu.addSeparator()
                 continue
-            action_id, label = entry
+            action_id, label = entry[0], entry[1]
+            key = entry[2] if len(entry) > 2 else None
             action = QAction(label, btn)
             action.triggered.connect(lambda _, aid=action_id: self.triggered.emit(aid, {}))
             menu.addAction(action)
+            if key:
+                self._i18n_actions.append((action, key))
         btn.setMenu(menu)
         return btn
 
@@ -299,18 +327,61 @@ class TopToolbar(QWidget):
         self.btn_view_fee_category.setChecked(mode == "fee_category")
 
     def set_counter(self, all_cnt: int, filtered_cnt: int, visible_cnt: int) -> None:
+        from costflow.services.i18n import t
+
+        self._last_counts = (all_cnt, filtered_cnt, visible_cnt)
         self.label_counter.setText(
-            f"已加载 {all_cnt:,} / 通过筛选 {filtered_cnt:,} / 显示 {visible_cnt:,}"
+            t("tb.counter").format(
+                all=f"{all_cnt:,}", filtered=f"{filtered_cnt:,}", visible=f"{visible_cnt:,}"
+            )
         )
 
     def set_split_rows_hidden(self, hidden: bool) -> None:
         """Mirror the split-row visibility toggle without re-emitting."""
+        from costflow.services.i18n import t
+
         self.btn_hide_splits.blockSignals(True)
         self.btn_hide_splits.setChecked(hidden)
-        self.btn_hide_splits.setText("⌐ 拆分页面 ▾")
+        self.btn_hide_splits.setText(t("tb.splits"))
         self.btn_hide_splits.setToolTip(
-            ("当前：隐藏被拆分行。可在菜单中展示，或打开当前项目所有被拆分行。"
-             if hidden else
-             "当前：展示被拆分行。可在菜单中隐藏，或打开当前项目所有被拆分行。")
+            t("tb.splits.tip_hidden") if hidden else t("tb.splits.tip_shown")
         )
         self.btn_hide_splits.blockSignals(False)
+
+    def retranslate(self) -> None:
+        """按当前语言重译顶部工具栏所有文字(req#4 E-M1)。主数据增删改导入按钮文案由控制器
+        按视角上下文化设置, 不在此重译(避免覆盖)。"""
+        import costflow.i18n_strings  # noqa: F401 — 确保词条已注册(导入触发 install)
+        from costflow.services.i18n import t
+
+        pairs = [
+            (self.btn_auto_update, "tb.auto_update", None),
+            (self.btn_import_help, "tb.import_help", "tb.import_help.tip"),
+            (self.btn_export, "tb.export", None),
+            (self.btn_save, "tb.save", None),
+            (self.btn_recalc, "tb.recalc", "tb.recalc.tip"),
+            (self.btn_view_cost_summary, "view.cost_summary", "tb.view.cost_summary.tip"),
+            (self.btn_view_project_info, "view.project_info", None),
+            (self.btn_view_flow, "view.flow", None),
+            (self.btn_view_contract, "view.contract", None),
+            (self.btn_view_costcode, "view.cost_code", None),
+            (self.btn_view_supplier, "view.supplier", None),
+            (self.btn_view_metrics, "view.metrics", None),
+            (self.btn_view_fee_category, "view.fee_category", None),
+            (self.btn_undo, "tb.undo", "tb.undo.tip"),
+            (self.btn_redo, "tb.redo", "tb.redo.tip"),
+            (self.btn_columns, "tb.columns", "tb.columns.tip"),
+            (self.btn_hide_splits, "tb.splits", "tb.splits.tip"),
+            (self.btn_ai, "tb.ai", "tb.ai.tip"),
+            (self.btn_translate, "tb.translate", "common.translate_cell"),
+        ]
+        for widget, text_key, tip_key in pairs:
+            widget.setText(t(text_key))
+            if tip_key:
+                widget.setToolTip(t(tip_key))
+        for action, key in self._i18n_actions:
+            try:
+                action.setText(t(key))
+            except RuntimeError:  # 已删除的 QAction(理论上不会), 跳过
+                pass
+        self.set_counter(*self._last_counts)

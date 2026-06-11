@@ -154,6 +154,19 @@ class AnalysisMixin:
             self._v2_views_label.setText(t("common.views_label", "常用视角："))
         for mode_value, btn in (getattr(self, "_v2_home_view_buttons", {}) or {}).items():
             btn.setText(t(f"view.{mode_value}", btn.text()))
+        # 顶部工具栏(E-M1)。
+        tb = getattr(self, "_v2_top_toolbar", None)
+        if tb is not None and hasattr(tb, "retranslate"):
+            try:
+                tb.retranslate()
+            except Exception as e:  # noqa: BLE001
+                print(f"toolbar retranslate warning: {e}")
+        # 主数据增删改/导入按钮文案按视角上下文化重设(随语言变)。
+        if hasattr(self, "_v2_update_master_edit_buttons"):
+            try:
+                self._v2_update_master_edit_buttons()
+            except Exception as e:  # noqa: BLE001
+                print(f"master buttons retranslate warning: {e}")
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):

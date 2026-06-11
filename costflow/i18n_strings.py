@@ -51,9 +51,91 @@ COMMON: Dict[str, Dict[str, str]] = {
 }
 
 
+# 顶部工具栏(E-M1): 按钮 + 下拉菜单项 + 计数器。emoji 字形保留(语言中性)。
+TOOLBAR: Dict[str, Dict[str, str]] = {
+    "tb.auto_update": {"zh": "⟳ 自动更新 ▾", "en": "⟳ Auto Update ▾"},
+    "tb.import_help": {"zh": "⤓ 导入格式", "en": "⤓ Import Format"},
+    "tb.import_help.tip": {
+        "zh": "各表导入已在对应视角内的导入按钮；这里仅查看导入文件的格式说明",
+        "en": "Each table imports from its own view; this only shows the file format guide.",
+    },
+    "tb.export": {"zh": "⤒ 导出 ▾", "en": "⤒ Export ▾"},
+    "tb.export.current.xlsx": {"zh": "导出当前显示页面 (Excel)", "en": "Export Current View (Excel)"},
+    "tb.export.current.csv": {"zh": "导出当前显示页面 (CSV)", "en": "Export Current View (CSV)"},
+    "tb.export.selected.xlsx": {"zh": "导出选择项目 (Excel)", "en": "Export Selected (Excel)"},
+    "tb.export.selected.csv": {"zh": "导出选择项目 (CSV)", "en": "Export Selected (CSV)"},
+    "tb.export.all.xlsx": {"zh": "导出所有项目 (Excel)", "en": "Export All (Excel)"},
+    "tb.export.all.csv": {"zh": "导出所有项目 (CSV)", "en": "Export All (CSV)"},
+    "tb.save": {"zh": "◷ 保存/同步 ▾", "en": "◷ Save/Sync ▾"},
+    "tb.save.local": {"zh": "保存至本地", "en": "Save Locally"},
+    "tb.save.upload": {"zh": "上传修改至云端", "en": "Upload Changes to Cloud"},
+    "tb.save.pull": {"zh": "从其他用户同步修改", "en": "Pull Changes from Others"},
+    "tb.recalc": {"zh": "↻ 重算", "en": "↻ Recalculate"},
+    "tb.recalc.tip": {
+        "zh": "怀疑数据不对时点这里：可选「快速重算（秒级）」或「完整重新识别（重拆，约1-3分钟，不用重开软件）」",
+        "en": "Click when data looks off: quick recalc (seconds) or full re-recognition (re-split, ~1-3 min, no restart).",
+    },
+    "tb.undo": {"zh": "↶ 撤销", "en": "↶ Undo"},
+    "tb.undo.tip": {"zh": "撤销 (Ctrl+Z)", "en": "Undo (Ctrl+Z)"},
+    "tb.redo": {"zh": "↷ 重做", "en": "↷ Redo"},
+    "tb.redo.tip": {"zh": "重做 (Ctrl+Y)", "en": "Redo (Ctrl+Y)"},
+    "tb.columns": {"zh": "☷ 列显示 ▾", "en": "☷ Columns ▾"},
+    "tb.columns.tip": {"zh": "显示/隐藏列", "en": "Show/Hide Columns"},
+    "tb.splits": {"zh": "⌐ 拆分页面 ▾", "en": "⌐ Split Rows ▾"},
+    "tb.splits.tip": {
+        "zh": "展示/隐藏被拆分行，或打开当前项目所有被拆分行",
+        "en": "Show/hide split rows, or open all split rows of the current project.",
+    },
+    "tb.splits.show": {"zh": "展示被拆分行", "en": "Show Split Rows"},
+    "tb.splits.hide": {"zh": "隐藏被拆分行", "en": "Hide Split Rows"},
+    "tb.splits.open_parents": {
+        "zh": "打开当前项目所有被拆分行",
+        "en": "Open All Split Rows of Current Project",
+    },
+    "tb.splits.tip_hidden": {
+        "zh": "当前：隐藏被拆分行。可在菜单中展示，或打开当前项目所有被拆分行。",
+        "en": "Now: split rows hidden. Use the menu to show them or open the current project's.",
+    },
+    "tb.splits.tip_shown": {
+        "zh": "当前：展示被拆分行。可在菜单中隐藏，或打开当前项目所有被拆分行。",
+        "en": "Now: split rows shown. Use the menu to hide them or open the current project's.",
+    },
+    "tb.ai": {"zh": "✦ AI ▾", "en": "✦ AI ▾"},
+    "tb.ai.tip": {"zh": "AI 分析功能", "en": "AI analysis"},
+    "tb.ai.analyze_filtered": {"zh": "分析当前筛选项目", "en": "Analyze Filtered Projects"},
+    "tb.ai.settings": {"zh": "配置 AI 模型 / API Key…", "en": "Configure AI Model / API Key…"},
+    "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
+    "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
+    "tb.master.add_row.tip": {
+        "zh": "在当前主数据表(项目信息/供应商视角)新增一行",
+        "en": "Add a row to the current master table (Project Info / Suppliers).",
+    },
+    "tb.master.del_row": {"zh": "删除选中行", "en": "Delete Selected"},
+    "tb.master.del_row.tip": {
+        "zh": "删除当前选中的标准项目/标准供应商行(软删除)",
+        "en": "Soft-delete the selected master project / vendor row.",
+    },
+    "tb.master.import": {"zh": "从 Excel 导入…", "en": "Import from Excel…"},
+    "tb.master.import.tip": {
+        "zh": "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",
+        "en": "Bulk import master projects & vendors from an Excel with Project / Vendor sheets.",
+    },
+    "tb.counter": {
+        "zh": "已加载 {all} / 通过筛选 {filtered} / 显示 {visible}",
+        "en": "Loaded {all} / Filtered {filtered} / Shown {visible}",
+    },
+    # 顶栏旧版视角切换按钮(与常用视角栏并存): 复用视角名 + 合约(旧)。
+    "view.contract": {"zh": "合约视角", "en": "Contracts (legacy)"},
+    "tb.view.cost_summary.tip": {
+        "zh": "跨项目大盘：按 Project 表汇总所有项目成本",
+        "en": "Cross-project overview: total cost by Project.",
+    },
+}
+
+
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON):
+    for section in (VIEW_NAMES, COMMON, TOOLBAR):
         merged.update(section)
     return merged
 
