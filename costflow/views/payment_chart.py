@@ -16,7 +16,21 @@ from ..services.payment_timeline import GRANULARITY_LABELS, MonthlyPaymentTimeli
 log = logging.getLogger(__name__)
 
 _BAR_COLOR = "#4472C4"
+_BAR_HOVER_COLOR = "#2E5597"  # 鼠标悬停柱高亮(req#17)
 _LINE_COLOR = "#ED7D31"
+
+
+def _bar_index_at(xdata, n_bars: int, width: float = 0.6):
+    """鼠标 x(数据坐标)落在第几根柱上 → 返回索引, 不在任何柱上返回 None(req#17 hover 命中)。
+
+    柱画在整数位 i, 宽 ``width`` → 柱 i 覆盖 ``[i-width/2, i+width/2]``。纯函数, 可单测。"""
+    if xdata is None or n_bars <= 0:
+        return None
+    half = width / 2.0
+    i = int(round(xdata))
+    if 0 <= i < n_bars and abs(xdata - i) <= half:
+        return i
+    return None
 
 
 def monthly_totals(timeline: MonthlyPaymentTimeline) -> tuple[list[str], list[float]]:
@@ -59,8 +73,9 @@ def payment_chart_widget(
     fig = Figure(figsize=(7, 2.6), dpi=96)
     ax = fig.add_subplot(111)
     x = list(range(len(months)))
+    bars = None
     if months:
-        ax.bar(x, totals, color=_BAR_COLOR, width=0.6, label=f"每{period_label}支付额")
+        bars = ax.bar(x, totals, color=_BAR_COLOR, width=0.6, label=f"每{period_label}支付额")
         ax.plot(x, totals, color=_LINE_COLOR, marker="o", linewidth=1.6, label="波动")
         ax.set_xticks(x)
         ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
@@ -68,4 +83,44 @@ def payment_chart_widget(
     ax.set_title(f"按{period_label}支付额", fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     fig.tight_layout()
-    return FigureCanvasQTAgg(fig)
+    canvas = FigureCanvasQTAgg(fig)
+
+    # req#17: 鼠标悬停柱状高亮 + 浮标显示该周期金额(纯展示, 失败不崩)。
+    if bars is not None:
+        annot = ax.annotate(
+            "",
+            xy=(0, 0),
+            xytext=(0, 12),
+            textcoords="offset points",
+            ha="center",
+            fontsize=8,
+            bbox={"boxstyle": "round,pad=0.3", "fc": "#FFF6D5", "ec": "#C9A227", "alpha": 0.95},
+        )
+        annot.set_visible(False)
+        state = {"hot": None}
+
+        def _on_move(event):
+            try:
+                if event.inaxes is not ax:
+                    idx = None
+                else:
+                    idx = _bar_index_at(event.xdata, len(months))
+                if idx == state["hot"]:
+                    return
+                # 复位旧高亮。
+                if state["hot"] is not None:
+                    bars[state["hot"]].set_color(_BAR_COLOR)
+                state["hot"] = idx
+                if idx is None:
+                    annot.set_visible(False)
+                else:
+                    bars[idx].set_color(_BAR_HOVER_COLOR)
+                    annot.xy = (idx, totals[idx])
+                    annot.set_text(f"{months[idx]}\n¥{totals[idx]:,.2f}")
+                    annot.set_visible(True)
+                canvas.draw_idle()
+            except Exception:  # pragma: no cover — 交互异常不应影响展示
+                pass
+
+        canvas.mpl_connect("motion_notify_event", _on_move)
+    return canvas

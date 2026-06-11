@@ -5,7 +5,7 @@ import unittest
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from costflow.services.payment_timeline import MonthlyPaymentTimeline
-from costflow.views.payment_chart import monthly_totals, payment_chart_widget
+from costflow.views.payment_chart import _bar_index_at, monthly_totals, payment_chart_widget
 
 _app = QApplication.instance() or QApplication([])
 
@@ -62,6 +62,25 @@ class ChartWidgetTest(unittest.TestCase):
         w2 = payment_chart_widget(tl, None, "week")
         self.assertEqual(w2.figure.axes[0].get_title(), "按周支付额")
         w2.deleteLater()
+
+
+class BarHitTest(unittest.TestCase):
+    """req#17: 鼠标 x → 命中第几根柱(hover 高亮的命中判定)。"""
+
+    def test_inside_bar_returns_index(self):
+        self.assertEqual(_bar_index_at(0.0, 3), 0)
+        self.assertEqual(_bar_index_at(1.05, 3), 1)  # 1±0.3 内
+        self.assertEqual(_bar_index_at(2.0, 3), 2)
+
+    def test_gap_between_bars_returns_none(self):
+        self.assertIsNone(_bar_index_at(0.5, 3))  # 柱 0/1 之间的空隙(>0.3)
+        self.assertIsNone(_bar_index_at(1.5, 3))
+
+    def test_out_of_range_or_no_bars(self):
+        self.assertIsNone(_bar_index_at(-1.0, 3))
+        self.assertIsNone(_bar_index_at(5.0, 3))
+        self.assertIsNone(_bar_index_at(0.0, 0))
+        self.assertIsNone(_bar_index_at(None, 3))
 
 
 if __name__ == "__main__":
