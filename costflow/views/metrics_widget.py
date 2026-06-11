@@ -163,6 +163,14 @@ class MetricsViewWidget(QWidget):
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
         view = QTableView(self)
+        # owner req④: 建面/基准单方用 Excel 式合并多级表头(项目名合并/面积类型/列名)。先装自定义表头,
+        # 再 attach_column_filter(它连当前表头的 sectionClicked → 必须连到这个自定义表头上)。
+        if kind in ("building", "benchmark") and table.group_labels:
+            from .metrics_header import MetricsHeaderView
+
+            view.setHorizontalHeader(
+                MetricsHeaderView(table.columns, table.group_labels, table.mid_labels, view)
+            )
         # 每列筛选(反馈3): 点列头弹搜索+多选; 套 ColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
         attach_column_filter(view, model)
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突

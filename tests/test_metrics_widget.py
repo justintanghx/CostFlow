@@ -101,6 +101,39 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         )
         self.assertTrue(all(s.rows for s in sheets))
 
+    def test_merged_header_levels_and_spans(self):
+        # owner req④ M2: 建面=三级合并表头(项目名/面积类型/列名), 基准=两级; 项目名横跨全部列。
+        from costflow.views.metrics_header import MetricsHeaderView
+
+        building = build_building_matrix(
+            {"P1": {"01-11-0010": {"budget": 1, "dynamic": 1, "budget_per_building": 1}}},
+            ["P1"],
+            {"P1": "麦德龙"},
+            {"01-11-0010": "钢筋"},
+            code_list=[("01-11-0010", 3)],
+            areas_by_project={"P1": {"building_area": 2000, "living_area": 1800}},
+        )
+        benchmark = build_benchmark_matrix(
+            {"P1": {"01-11-0010": {"budget": 1, "dynamic": 1}}},
+            {"P1": {"building_area": 2000}},
+            ["P1"],
+            code_list=[("01-11-0010", 3)],
+        )
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(building, benchmark, None)
+        bh = w._tabs.widget(0).horizontalHeader()
+        kh = w._tabs.widget(1).horizontalHeader()
+        self.assertIsInstance(bh, MetricsHeaderView)
+        self.assertEqual(bh._levels, 3)  # 建面: 项目名/面积类型/列名
+        self.assertEqual(kh._levels, 2)  # 基准: 项目名/列名
+        l0 = [bh._span_key(i, 0) for i in range(2, 8)]
+        self.assertEqual(len(set(l0)), 1)  # 项目名横跨该项目全部 6 列(合并)
+        l1 = [bh._span_key(i, 1) for i in range(2, 8)]
+        self.assertEqual(l1[:3], [l1[0]] * 3)  # 前3列建筑面积
+        self.assertEqual(l1[3:], [l1[3]] * 3)  # 后3列生活面积
+        self.assertNotEqual(l1[0], l1[3])
+
 
 if __name__ == "__main__":
     unittest.main()

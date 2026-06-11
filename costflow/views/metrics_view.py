@@ -39,11 +39,17 @@ def _fmt_num(x) -> str:
 
 @dataclass
 class MetricTable:
-    """一张指标表的渲染契约: 叶子列 + 行 + 列组顶部表头文字(项目名等)。"""
+    """一张指标表的渲染契约: 叶子列 + 行 + 列组顶部表头文字(项目名等)。
+
+    ``mid_labels``(建面单方有, 基准单方空): {列key: (中间行文字, 合并跨度key)} —— 用于 Excel 式
+    三级表头的中间行(建筑面积/生活面积 + 其面积值, 从项目信息抓); 相邻同跨度key 的列在表头合并。
+    有 ``mid_labels`` → 三级表头(项目名/面积类型/列名); 否则两级(项目名/列名)。owner req④。
+    """
 
     columns: list[GridColumn]
     rows: list[GridRow]
     group_labels: dict[str, str] = field(default_factory=dict)
+    mid_labels: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 def _all_codes(per_project: dict, project_order: list[str]) -> list[str]:
@@ -98,6 +104,7 @@ def build_building_matrix(
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
     code_list: list | None = None,
+    areas_by_project: dict | None = None,
 ) -> MetricTable:
     """建面单方矩阵: 固定列[Cost Code, 科目中文描述] + 每项目 6 列。
 
@@ -123,13 +130,26 @@ def build_building_matrix(
         ("dynamic_per_building", "动态建面单方", "dynamic_per_building"),
         ("dynamic_per_living", "动态生活面积单方", "dynamic_per_living"),
     ]
+    areas_by_project = areas_by_project or {}
+    mid_labels: dict[str, tuple[str, str]] = {}
     for pid in project_order:
         grp = _proj_group(pid)
         group_labels[grp] = str(names_by_project.get(pid) or pid)
-        for suffix, label, _src in per_proj_specs:
+        info = areas_by_project.get(pid) or {}
+        b_area = area_value(info, "建筑面积")
+        l_area = area_value(info, "生活面积")
+        b_txt = f"建筑面积 {_fmt_num(b_area)}".strip() if b_area else "建筑面积"
+        l_txt = f"生活面积 {_fmt_num(l_area)}".strip() if l_area else "生活面积"
+        for i, (suffix, label, _src) in enumerate(per_proj_specs):
+            key = f"{pid}::{suffix}"
             columns.append(
-                GridColumn(f"{pid}::{suffix}", label, grp, is_amount=True, align="right", width=104)
+                GridColumn(key, label, grp, is_amount=True, align="right", width=104)
             )
+            # 中间行(Excel 式): 前 3 列归「建筑面积」、后 3 列归「生活面积」(各显其面积值, 合并)。
+            if i < 3:
+                mid_labels[key] = (b_txt, f"mid::{pid}::b")
+            else:
+                mid_labels[key] = (l_txt, f"mid::{pid}::l")
     rows: list[GridRow] = []
     for code, level in _code_rows(code_list, per_project, project_order):
         cells = {
@@ -150,7 +170,9 @@ def build_building_matrix(
                 background=_level_bg(level),
             )
         )
-    return MetricTable(columns=columns, rows=rows, group_labels=group_labels)
+    return MetricTable(
+        columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels
+    )
 
 
 def build_benchmark_matrix(

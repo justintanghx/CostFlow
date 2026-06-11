@@ -482,7 +482,12 @@ class GridMixin:
         bench_by_code = getattr(self, "_v2_metrics_benchmark_by_code", {}) or {}
         bench_by_contract = getattr(self, "_v2_metrics_benchmark_by_contract", {}) or {}
         building = build_building_matrix(
-            per_project_building, project_order, names_by_project, desc_by_code, code_list=code_list
+            per_project_building,
+            project_order,
+            names_by_project,
+            desc_by_code,
+            code_list=code_list,
+            areas_by_project=areas_by_project,
         )
         benchmark = build_benchmark_matrix(
             per_project_amounts,
