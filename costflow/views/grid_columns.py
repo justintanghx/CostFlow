@@ -38,6 +38,7 @@ class ViewMode(str, Enum):
     PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
     CONTRACT_LEDGER = "contract_ledger"  # 合同台账 (动态成本大改造 M3, 替换旧 CONTRACT)
     WORKER_ROSTER = "worker_roster"  # 工人名单 (动态成本大改造 II, R2)
+    PAYMENT = "payment"  # 付款视角 (按月时间轴表 + 柱线图, 大改造III C)
 
 
 # Group ids

@@ -209,6 +209,43 @@ class GridMixin:
             print(f"_v2_project_budgets_for_records warning: {e}")
             return {}
 
+    def _v2_load_payment_view(self, records=None):
+        """付款视角: 按当前筛选的流程聚合按月支付额, 装载复合控件(汇总+各项目子标签)。大改造III C1e。"""
+        from costflow.services.payment_timeline import aggregate_monthly_payments
+
+        db = getattr(self, "_costflow_db", None)
+        pv = getattr(self, "_v2_payment_widget", None)
+        if db is None or pv is None:
+            return
+        recs = records
+        if recs is None:
+            all_recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is None:
+                recs = all_recs
+            else:
+                recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
+        record_keys = {str(getattr(r, "record_key", "") or "") for r in recs} - {""}
+        timelines = aggregate_monthly_payments(db, record_keys=record_keys or None)
+        desc_by_code = {}
+        idx = getattr(self, "_costflow_cost_codes", None)
+        if idx is not None:
+            for e in getattr(idx, "ordered", []) or []:
+                code = getattr(e, "code", "")
+                if code:
+                    desc_by_code[code] = getattr(e, "description", "") or ""
+        project_names = {}
+        try:
+            for row in db.fetchall(
+                "SELECT project_id, project_name FROM cloud_project_master "
+                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+            ):
+                project_names[str(row["project_id"])] = str(
+                    row["project_name"] or row["project_id"]
+                )
+        except Exception as e:
+            print(f"payment view project names warning: {e}")
+        pv.load(timelines, desc_by_code=desc_by_code, project_names=project_names)
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -231,6 +268,24 @@ class GridMixin:
                     print(f"budget workbook reload warning: {e}")
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("项目预算工作簿")
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            # 付款视角(大改造III C): 复合控件(汇总+各项目子标签, 表+图), 同样走栈页。
+            try:
+                from costflow.views.grid_columns import ViewMode as _VMPay
+
+                is_payment = self._v2_view_mode == _VMPay.PAYMENT
+            except Exception:
+                is_payment = False
+            pv = getattr(self, "_v2_payment_widget", None)
+            if is_payment and pv is not None:
+                stack.setCurrentWidget(pv)
+                try:
+                    self._v2_load_payment_view(records)
+                except Exception as e:
+                    print(f"payment view load warning: {e}")
+                if hasattr(self, "lbl_table_hint"):
+                    self.lbl_table_hint.setText("付款视角")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             stack.setCurrentWidget(self._v2_dyn_grid)

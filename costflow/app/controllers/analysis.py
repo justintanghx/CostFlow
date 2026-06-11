@@ -79,6 +79,7 @@ class AnalysisMixin:
             ("supplier", "供应商视角", "view.supplier"),
             ("metrics", "指标分析", "view.metrics"),
             ("fee_category", "费用类别视角", "view.fee_category"),
+            ("payment", "付款视角", "view.payment"),
             ("cost_code_dict", "科目释义", "view.cost_code_dict"),
         ):
             btn = QToolButton(bar)
@@ -1228,6 +1229,9 @@ class AnalysisMixin:
             return
         if action_id == "view.fee_category" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.FEE_CATEGORY)
+            return
+        if action_id == "view.payment" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.PAYMENT)
             return
         if action_id == "view.cost_code_dict" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.COST_CODE_DICT)

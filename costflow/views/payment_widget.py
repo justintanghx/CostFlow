@@ -23,6 +23,8 @@ SUMMARY_TAB_LABEL = "汇总"
 class PaymentViewWidget(QWidget):
     """付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图。"""
 
+    MAX_PROJECT_TABS = 24  # 防止项目过多时建几百个表+图卡死; 超出请用项目筛选
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._tabs = QTabWidget(self)
@@ -50,9 +52,19 @@ class PaymentViewWidget(QWidget):
             return
         merged = merge_timelines(timelines)
         self._tabs.addTab(self._make_tab(merged, desc_by_code), SUMMARY_TAB_LABEL)
-        for pid, tl in timelines.items():
+        items = list(timelines.items())
+        for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)
             self._tabs.addTab(self._make_tab(tl, desc_by_code), label)
+        if len(items) > self.MAX_PROJECT_TABS:
+            note = QLabel(
+                f"项目较多（共 {len(items)} 个），仅显示前 {self.MAX_PROJECT_TABS} 个；"
+                "请用项目筛选缩小范围。",
+                self,
+            )
+            note.setWordWrap(True)
+            note.setStyleSheet("color:#b06000; padding:16px;")
+            self._tabs.addTab(note, "⚠ 更多")
 
     def _make_tab(
         self, timeline: MonthlyPaymentTimeline, desc_by_code: dict[str, str] | None

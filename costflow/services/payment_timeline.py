@@ -60,9 +60,16 @@ class MonthlyPaymentTimeline:
 
 
 def aggregate_monthly_payments(
-    db: Database, *, project_ids: set[str] | None = None
+    db: Database,
+    *,
+    project_ids: set[str] | None = None,
+    record_keys: set[str] | None = None,
 ) -> dict[str, MonthlyPaymentTimeline]:
-    """按 (项目, Cost Code, 月份) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。"""
+    """按 (项目, Cost Code, 月份) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。
+
+    ``project_ids`` 限定项目; ``record_keys`` 限定流程(用当前筛选的流程 record_key 集合, 让付款
+    视角随项目筛选缩小范围)。两者皆 None = 全部。
+    """
     flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
     split_rows = db.fetchall(
         "SELECT row_id, parent_row_id, recognized_cost_code, recognized_project_id, "
@@ -75,10 +82,13 @@ def aggregate_monthly_payments(
     for r in split_rows:
         if str(r["row_id"]) in parent_ids:
             continue  # 非叶子(流程行/中间行)不取数
+        rk = str(r["record_key"] or "")
+        if record_keys is not None and rk not in record_keys:
+            continue
         pid = str(r["recognized_project_id"] or "")
         if not pid or (project_ids is not None and pid not in project_ids):
             continue
-        flow = flows.get(str(r["record_key"] or ""))
+        flow = flows.get(rk)
         if flow is None or not effective_in_dynamic(flow.get("flow_type"), flow.get("status")):
             continue
         d = parse_payment_date(flow.get("request_no", ""))

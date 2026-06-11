@@ -844,6 +844,7 @@ class MainWindow(
         # Batch A2: the new costflow Grid widget.
         self._v2_center_stack = None
         self._v2_budget_workbook = None
+        self._v2_payment_widget = None  # 付款视角复合控件(大改造III C, 栈页)
         try:
             from costflow.views.grid import Grid
             from costflow.views.grid_columns import ViewMode
@@ -884,6 +885,14 @@ class MainWindow(
             except Exception as e:
                 print(f"budget workbook init warning: {e}")
                 self._v2_budget_workbook = None
+            try:
+                from costflow.views.payment_widget import PaymentViewWidget
+
+                self._v2_payment_widget = PaymentViewWidget(self)
+                self._v2_center_stack.addWidget(self._v2_payment_widget)
+            except Exception as e:
+                print(f"payment view init warning: {e}")
+                self._v2_payment_widget = None
             data_layout.addWidget(self._v2_center_stack, 1)
             if self._v2_top_toolbar is not None:
                 self._v2_top_toolbar.set_view_mode(ViewMode.FLOW.value)
