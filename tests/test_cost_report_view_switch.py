@@ -56,6 +56,11 @@ def test_capture_snapshot_persists_and_renders(loaded_window):
     assert "动态成本 vs 预算" in html
     assert "成本预警" in html
     assert "历次拍照趋势" in html
+    # 成本后评估子标签(D-M4)也已渲染。
+    post = win._v2_cost_report_widget._report_post.toHtml()
+    assert "成本后评估" in post
+    assert "决算对比" in post
+    assert "评估点评" in post
 
 
 def test_current_author_nonempty(loaded_window):

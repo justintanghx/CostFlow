@@ -339,3 +339,121 @@ def render_dynamic_report_html(report: dict) -> str:
         + "".join(body)
         + "</div>"
     )
+
+
+# ---------------------------------------------------------------------------
+# D-M4 成本后评估（预算 + 历次拍照全程演变，决策 31）
+# ---------------------------------------------------------------------------
+
+
+def _settle_table(l1_agg: dict) -> str:
+    """决算对比表: 逐一级科目 预算/实际(最新动态)/偏差/偏差率 + 合计行。"""
+    rows = ""
+    tot_b = tot_d = 0.0
+    for k in sorted(l1_agg or {}):
+        rec = l1_agg[k]
+        b = rec.get("budget", 0.0) or 0.0
+        d = rec.get("dynamic", 0.0) or 0.0
+        tot_b += b
+        tot_d += d
+        dev = round(d - b, 2)
+        rate = f"{(dev / b * 100):+.1f}%" if b else "—"
+        color = _RED if dev > 0 else (_GREEN if dev < 0 else "#000")
+        rows += (
+            f"<tr><td>{_esc(rec.get('desc') or k)}</td>"
+            f"<td align='right'>{_money(b)}</td><td align='right'>{_money(d)}</td>"
+            f"<td align='right' style='color:{color};'>{_money(dev)}</td>"
+            f"<td align='right' style='color:{color};'>{rate}</td></tr>"
+        )
+    tot_dev = round(tot_d - tot_b, 2)
+    tot_rate = f"{(tot_dev / tot_b * 100):+.1f}%" if tot_b else "—"
+    tot_color = _RED if tot_dev > 0 else (_GREEN if tot_dev < 0 else "#000")
+    return (
+        f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
+        f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
+        f"<th align='left'>一级科目</th><th align='right'>预算</th><th align='right'>实际（动态）</th>"
+        f"<th align='right'>偏差</th><th align='right'>偏差率</th></tr>{rows}"
+        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>合计</td>"
+        f"<td align='right'>{_money(tot_b)}</td><td align='right'>{_money(tot_d)}</td>"
+        f"<td align='right' style='color:{tot_color};'>{_money(tot_dev)}</td>"
+        f"<td align='right' style='color:{tot_color};'>{tot_rate}</td></tr></table>"
+    )
+
+
+def _auto_comment(snap: dict, series: dict) -> str:
+    """规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。"""
+    totals = snap.get("totals") or {}
+    budget = totals.get("budget", 0.0) or 0.0
+    dynamic = totals.get("dynamic", 0.0) or 0.0
+    parts = []
+    if budget:
+        dev = dynamic - budget
+        pct = abs(dev / budget * 100)
+        verb = "超支" if dev > 0 else ("结余" if dev < 0 else "持平")
+        parts.append(
+            f"项目动态成本 {_money(dynamic)}，较预算 {_money(budget)} {verb} {_money(abs(dev))}（{pct:.1f}%）。"
+        )
+    else:
+        parts.append(f"项目动态成本 {_money(dynamic)}（暂无预算对比基准）。")
+    overruns = snapshot_overrun_rows(snap)
+    if overruns:
+        t = overruns[0]
+        parts.append(
+            f"超支最大科目：{_esc(t['code'])} {_esc(t['desc'])}（超支 {_money(t['overrun'])}）。"
+        )
+    dyns = series.get("dynamics") or []
+    if len(dyns) >= 2:
+        first, last = dyns[0], dyns[-1]
+        tr = "上升" if last > first else ("下降" if last < first else "持平")
+        parts.append(
+            f"历次拍照动态成本从 {_money(first)} {tr}到 {_money(last)}（共 {len(dyns)} 次拍照）。"
+        )
+    return " ".join(parts)
+
+
+def _post_project_block(proj: dict) -> str:
+    snap = proj.get("snapshot") or {}
+    l1 = aggregate_by_l1(snap, proj.get("desc_by_l1") or {})
+    series = snapshot_history_series(proj.get("history") or [])
+    header = (
+        f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
+        f"成本后评估 · {_esc(snap.get('project_name'))}</h2>"
+    )
+    return (
+        header
+        + _h3("决算对比（预算 vs 最新动态）")
+        + _settle_table(l1)
+        + _h3("历次拍照成本演变")
+        + (
+            _img(history_png(series), "历次演变")
+            or "<p style='color:#9aa0a6;'>仅一次拍照，暂无演变趋势。</p>"
+        )
+        + _h3("评估点评")
+        + f"<p style='line-height:1.7;'>{_esc(_auto_comment(snap, series))}</p>"
+    )
+
+
+def render_post_eval_html(report: dict) -> str:
+    """成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。
+
+    入参同 ``render_dynamic_report_html``（共用 ``report`` 结构）。多项目自动加汇总节。
+    """
+    report = report or {}
+    projects = report.get("projects") or []
+    cover = (
+        f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>成本后评估</h1>"
+        f"<p style='color:{_GREY}; margin-top:0;'>编制人：{_esc(report.get('generated_by')) or '—'}　"
+        f"生成时间：{_esc(report.get('generated_at')) or '—'}</p>"
+    )
+    body = [cover]
+    if len(projects) > 1:
+        body.append(_multi_summary(projects))
+    for proj in projects:
+        body.append(_post_project_block(proj))
+    if not projects:
+        body.append("<p style='color:#9aa0a6;'>没有可评估的项目。</p>")
+    return (
+        "<div style='font-family:Microsoft YaHei, sans-serif; color:#202124; max-width:720px;'>"
+        + "".join(body)
+        + "</div>"
+    )

@@ -646,7 +646,10 @@ class GridMixin:
             return
         from costflow.db import CostSnapshotDAO
         from costflow.services.cost_report_data import _fmt_ts
-        from costflow.services.cost_report_html import render_dynamic_report_html
+        from costflow.services.cost_report_html import (
+            render_dynamic_report_html,
+            render_post_eval_html,
+        )
 
         dao = CostSnapshotDAO(db)
         row = dao.get_snapshot(str(snapshot_id))
@@ -700,7 +703,10 @@ class GridMixin:
                 }
             ],
         }
-        rw.set_report_html(dynamic_html=render_dynamic_report_html(report))
+        rw.set_report_html(
+            dynamic_html=render_dynamic_report_html(report),
+            post_html=render_post_eval_html(report),
+        )
 
     def _v2_on_cost_report_generate(self):
         """点「生成报告」: 弹多项目勾选窗(决策29) → 各取最新快照合并一份 → 渲染。大改造III D-M2e。"""
@@ -716,7 +722,10 @@ class GridMixin:
         )
 
         from costflow.db import CostSnapshotDAO
-        from costflow.services.cost_report_html import render_dynamic_report_html
+        from costflow.services.cost_report_html import (
+            render_dynamic_report_html,
+            render_post_eval_html,
+        )
 
         rw = getattr(self, "_v2_cost_report_widget", None)
         db = getattr(self, "_costflow_db", None)
@@ -763,7 +772,10 @@ class GridMixin:
             return
         try:
             report = self._v2_build_cost_report(chosen)
-            rw.set_report_html(dynamic_html=render_dynamic_report_html(report))
+            rw.set_report_html(
+                dynamic_html=render_dynamic_report_html(report),
+                post_html=render_post_eval_html(report),
+            )
         except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
             print(f"_v2_on_cost_report_generate warning: {e}")
             QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")

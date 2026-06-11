@@ -4,6 +4,7 @@ import unittest
 
 from costflow.services.cost_report_html import (
     render_dynamic_report_html,
+    render_post_eval_html,
     render_snapshot_summary_html,
 )
 from costflow.services.cost_snapshot import build_cost_snapshot
@@ -153,6 +154,46 @@ class RenderDynamicReportTest(unittest.TestCase):
     def test_empty_projects_safe(self):
         html = render_dynamic_report_html({"projects": []})
         self.assertIn("没有可生成报告的项目", html)
+
+
+class RenderPostEvalTest(unittest.TestCase):
+    def _amounts(self):
+        return {
+            "06-11-0010": {
+                "budget": 100.0,
+                "incurred": 0.0,
+                "dynamic": 130.0,
+                "has_budget": True,
+                "desc": "Framing Labor",
+            },
+            "33-70-0000": {
+                "budget": 50.0,
+                "incurred": 90.0,
+                "dynamic": 90.0,
+                "has_budget": True,
+                "desc": "Electrical",
+            },
+        }
+
+    def test_settlement_and_comment(self):
+        proj = _proj("560 Madrone", self._amounts())
+        proj["history"] = [
+            {"captured_at": "1700000100", "total_dynamic": 200.0, "total_budget": 150.0},
+            {"captured_at": "1700000200", "total_dynamic": 220.0, "total_budget": 150.0},
+        ]
+        html = render_post_eval_html({"generated_by": "bob@x.com", "projects": [proj]})
+        self.assertIn("成本后评估", html)
+        self.assertIn("决算对比", html)
+        self.assertIn("偏差率", html)
+        self.assertIn("评估点评", html)
+        # 总动态220>预算150 → 超支; 点评含超支
+        self.assertIn("超支", html)
+        # 历次2次 → 演变趋势文字(从200上升到220)
+        self.assertIn("上升", html)
+
+    def test_post_eval_empty_safe(self):
+        html = render_post_eval_html({"projects": []})
+        self.assertIn("没有可评估的项目", html)
 
 
 if __name__ == "__main__":
