@@ -266,6 +266,16 @@ class TopToolbar(QWidget):
                 "配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {})),
              "tb.ai.settings")
         )
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "本地 AI 设置（Ollama）…", lambda: self.triggered.emit("ai.local_settings", {})),
+             "tb.ai.local_settings")
+        )
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "AI 对话框（问数据）", lambda: self.triggered.emit("ai.chat", {})),
+             "tb.ai.chat")
+        )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)

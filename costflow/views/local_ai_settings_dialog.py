@@ -1,0 +1,125 @@
+"""本地 AI 设置对话框(大改造III F-M1) —— 配 Ollama 地址/模型 + 一键检测 + 启用开关。
+
+owner 决策(12): Phi-4-multimodal 经 Ollama 当唯一本地大脑。本对话框让 owner: 填地址(默认
+localhost:11434)+ 模型名 → 点「检测」实时看是否连得上 + 已装哪些模型(连不上给安装指引)→ 勾选
+启用 → 保存进 SettingsDAO。``checker`` 可注入便于 offscreen 冒烟(不依赖真装 Ollama)。
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from costflow.services.local_ai import (
+    DEFAULT_MODEL,
+    INSTALL_HINT,
+    OLLAMA_DEFAULT_BASE,
+    check_ollama,
+    load_config,
+    save_config,
+)
+
+
+class LocalAISettingsDialog(QDialog):
+    """本地 AI(Ollama)设置: 地址 / 模型 / 检测 / 启用。"""
+
+    def __init__(self, parent=None, *, db=None, checker=None):
+        super().__init__(parent)
+        self._db = db
+        self._checker = checker or check_ollama
+        self.setWindowTitle("本地 AI 设置（Ollama）")
+        self.setMinimumWidth(520)
+        cfg = load_config(db)
+        self._build_ui(cfg)
+
+    def _build_ui(self, cfg: dict) -> None:
+        outer = QVBoxLayout(self)
+        intro = QLabel(
+            "纯本地、全离线运行——文档与数据不出本机。需先安装 Ollama 并拉取模型（见下方「检测」提示）。"
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color:#555;")
+        outer.addWidget(intro)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.edt_base_url = QLineEdit(str(cfg.get("base_url") or OLLAMA_DEFAULT_BASE), self)
+        self.edt_base_url.setPlaceholderText(OLLAMA_DEFAULT_BASE)
+        form.addRow("服务地址:", self.edt_base_url)
+        self.edt_model = QLineEdit(str(cfg.get("model") or DEFAULT_MODEL), self)
+        self.edt_model.setPlaceholderText("如 phi4 或 phi4-mini（4G 显存建议 mini）")
+        form.addRow("模型名:", self.edt_model)
+        outer.addLayout(form)
+
+        det_row = QHBoxLayout()
+        self.btn_detect = QPushButton("🔍 检测", self)
+        self.btn_detect.clicked.connect(self._on_detect)
+        det_row.addWidget(self.btn_detect)
+        det_row.addStretch(1)
+        outer.addLayout(det_row)
+
+        self.lbl_status = QLabel("尚未检测。", self)
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setStyleSheet("color:#5f6368; padding:6px; background:#F6F8FA; border-radius:4px;")
+        outer.addWidget(self.lbl_status)
+
+        self.chk_enabled = QCheckBox("启用本地 AI（识别复核 / 文档导入 / 对话框）", self)
+        self.chk_enabled.setChecked(bool(cfg.get("enabled")))
+        outer.addWidget(self.chk_enabled)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        outer.addWidget(buttons)
+
+    def _on_detect(self) -> None:
+        base = self.edt_base_url.text().strip() or OLLAMA_DEFAULT_BASE
+        model = self.edt_model.text().strip() or DEFAULT_MODEL
+        status = self._checker(base)
+        if not status.available:
+            self.lbl_status.setText(
+                f"❌ 未检测到本地 AI 服务（{status.error or '连接失败'}）。\n\n{INSTALL_HINT}"
+            )
+            self.lbl_status.setStyleSheet(
+                "color:#8a1f11; padding:6px; background:#FDECEA; border-radius:4px;"
+            )
+            return
+        has = status.has_model(model)
+        models = "、".join(status.models) if status.models else "（无）"
+        if has:
+            self.lbl_status.setText(f"✅ 已连接。已安装模型：{models}\n模型「{model}」可用。")
+            self.lbl_status.setStyleSheet(
+                "color:#0b6b2f; padding:6px; background:#E7F4EA; border-radius:4px;"
+            )
+        else:
+            self.lbl_status.setText(
+                f"⚠ 已连接，但未找到模型「{model}」。已安装：{models}\n"
+                f"请运行：ollama pull {model}"
+            )
+            self.lbl_status.setStyleSheet(
+                "color:#8a6d00; padding:6px; background:#FEF7E0; border-radius:4px;"
+            )
+
+    def config(self) -> dict:
+        return {
+            "enabled": self.chk_enabled.isChecked(),
+            "base_url": self.edt_base_url.text().strip() or OLLAMA_DEFAULT_BASE,
+            "model": self.edt_model.text().strip() or DEFAULT_MODEL,
+        }
+
+    def accept(self) -> None:
+        cfg = self.config()
+        save_config(self._db, enabled=cfg["enabled"], base_url=cfg["base_url"], model=cfg["model"])
+        super().accept()

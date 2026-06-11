@@ -1387,6 +1387,12 @@ class AnalysisMixin:
         if action_id == "ai.settings":
             self._open_ai_settings()
             return
+        if action_id == "ai.local_settings":
+            self._v2_open_local_ai_settings()
+            return
+        if action_id == "ai.chat":
+            self._v2_toggle_ai_chat_dock()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2324,6 +2330,91 @@ class AnalysisMixin:
             f"供应商：新增 {res.vendors_added}，更新 {res.vendors_updated}，软删 {res.vendors_deleted}\n"
             "（重导同一文件时「新增」应为 0，仅「更新」）",
         )
+
+    def _v2_open_local_ai_settings(self):
+        """打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。"""
+        try:
+            from costflow.views.local_ai_settings_dialog import LocalAISettingsDialog
+
+            LocalAISettingsDialog(self, db=self._costflow_db).exec()
+        except Exception as e:  # noqa: BLE001
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
+
+    def _v2_ai_chat_facts(self) -> dict:
+        """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
+
+        owner 决策13: 代码先把数据整理成事实, 模型只据事实回答。这里取各项目逐 Cost Code 的
+        预算/动态成本/已发生(复用 _v2_subject_amounts_by_project), 缺则回退空。"""
+        facts: dict = {}
+        try:
+            recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is not None:
+                recs = [r for r in recs if r.record_id in self._v2_filtered_ids]
+            if hasattr(self, "_v2_subject_amounts_by_project"):
+                per_project = self._v2_subject_amounts_by_project(recs)
+                # 精简: 每项目每码只留 budget/dynamic/incurred/desc, 控制体量。
+                slim: dict = {}
+                for pid, codes in (per_project or {}).items():
+                    slim[pid] = {
+                        code: {
+                            "desc": a.get("desc", ""),
+                            "budget": round(float(a.get("budget", 0) or 0), 2),
+                            "dynamic": round(float(a.get("dynamic", 0) or 0), 2),
+                            "incurred": round(float(a.get("incurred", 0) or 0), 2),
+                        }
+                        for code, a in (codes or {}).items()
+                    }
+                facts["按项目按科目"] = slim
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_ai_chat_facts warning: {e}")
+        return facts
+
+    def _v2_toggle_ai_chat_dock(self):
+        """显示/隐藏 AI 对话框 dock(大改造III F-M1, 决策13)。首次创建并接线。"""
+        from PyQt6.QtCore import Qt
+
+        dock = getattr(self, "_v2_ai_chat_dock", None)
+        if dock is None:
+            from costflow.views.ai_chat_dock import AIChatDock
+
+            dock = AIChatDock(self)
+            dock.question_asked.connect(self._v2_on_ai_chat_question)
+            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+            self._v2_ai_chat_dock = dock
+            dock.show()
+            return
+        dock.setVisible(not dock.isVisible())
+
+    def _v2_on_ai_chat_question(self, question: str):
+        """对话框提问 → 据当前结构化事实 + 本地 provider 回答(后台线程, 不冻界面)。"""
+        dock = getattr(self, "_v2_ai_chat_dock", None)
+        if dock is None:
+            return
+        from costflow.services import ai_chat, local_ai
+
+        cfg = local_ai.load_config(self._costflow_db)
+        if not cfg.get("enabled"):
+            dock.append_system(
+                "本地 AI 未启用。请在「AI ▾ → 本地 AI 设置」配置 Ollama 并勾选启用后再用。"
+            )
+            return
+        provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
+        facts = self._v2_ai_chat_facts()
+        from costflow.views.ai_chat_dock import ChatWorker
+
+        dock.set_busy(True)
+        worker = ChatWorker(lambda: ai_chat.answer(question, facts, provider=provider), self)
+
+        def _done(ans: str):
+            dock.set_busy(False)
+            dock.append_assistant(ans)
+            self._v2_ai_chat_worker = None
+
+        worker.answered.connect(_done)
+        self._v2_ai_chat_worker = worker  # 保活防 GC
+        worker.start()
 
     def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
         try:
