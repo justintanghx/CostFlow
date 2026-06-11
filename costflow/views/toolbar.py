@@ -276,6 +276,11 @@ class TopToolbar(QWidget):
                 "AI 对话框（问数据）", lambda: self.triggered.emit("ai.chat", {})),
              "tb.ai.chat")
         )
+        self._i18n_actions.append(
+            (ai_menu.addAction(
+                "AI 识别文档…", lambda: self.triggered.emit("ai.doc_import", {})),
+             "tb.ai.doc_import")
+        )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)

@@ -1393,6 +1393,9 @@ class AnalysisMixin:
         if action_id == "ai.chat":
             self._v2_toggle_ai_chat_dock()
             return
+        if action_id == "ai.doc_import":
+            self._v2_open_doc_import()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2341,6 +2344,34 @@ class AnalysisMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
+
+    def _v2_doc_extractor(self):
+        """造文档抽取器 ``callable(path)->ExtractionResult``: 启用本地 AI 则带 model_caller(图片/数字
+        文档走模型), 否则只处理结构化文件 + 提示需模型。大改造III F-M1③。"""
+        from costflow.services import local_ai
+        from costflow.services.doc_intelligence import extract_document
+
+        cfg = local_ai.load_config(self._costflow_db)
+        model_caller = None
+        if cfg.get("enabled"):
+            provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
+            model_caller = local_ai.make_model_caller(provider)
+
+        def _extract(path):
+            return extract_document(path, model_caller=model_caller)
+
+        return _extract
+
+    def _v2_open_doc_import(self):
+        """打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。"""
+        try:
+            from costflow.views.doc_import_dialog import DocImportDialog
+
+            DocImportDialog(self, extractor=self._v2_doc_extractor()).exec()
+        except Exception as e:  # noqa: BLE001
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "AI 识别文档", f"打开失败：\n{e}")
 
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。

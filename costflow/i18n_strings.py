@@ -106,6 +106,7 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
     "tb.ai.settings": {"zh": "配置 AI 模型 / API Key…", "en": "Configure AI Model / API Key…"},
     "tb.ai.local_settings": {"zh": "本地 AI 设置（Ollama）…", "en": "Local AI Settings (Ollama)…"},
     "tb.ai.chat": {"zh": "AI 对话框（问数据）", "en": "AI Chat (ask the data)"},
+    "tb.ai.doc_import": {"zh": "AI 识别文档…", "en": "AI Document Recognition…"},
     "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
     "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
     "tb.master.add_row.tip": {
