@@ -54,6 +54,41 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({})
         self.assertEqual(w.tab_labels(), ["付款"])
 
+    def test_export_sheets_roundtrip(self):
+        import os
+        import tempfile
+
+        from openpyxl import load_workbook
+
+        from costflow.services.excel_workbook_export import export_views
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(
+            {"P1": _p1(), "P2": _p2()},
+            desc_by_code={"A": "钢筋"},
+            project_names={"P1": "项目一", "P2": "项目二"},
+        )
+        sheets = w.export_sheets()
+        self.assertEqual([s.name for s in sheets], ["汇总", "项目一", "项目二"])
+        h = tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False)
+        path = h.name
+        h.close()
+        try:
+            export_views(sheets, path)
+            wb = load_workbook(path)
+            self.assertIn("汇总", wb.sheetnames)
+            self.assertEqual(wb["汇总"].cell(1, 1).value, "Cost Code")
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_export_sheets_empty(self):
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({})
+        self.assertEqual(w.export_sheets(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

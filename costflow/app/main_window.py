@@ -3445,6 +3445,34 @@ class MainWindow(
         return labels.get(mode, "数据")
 
     def export_data(self, mode):
+        # 付款视角(大改造III C, req6): 当前是付款视角 → 导出复合控件各标签为多 sheet 带样式工作簿。
+        try:
+            from costflow.views.grid_columns import ViewMode as _VMExp
+
+            _is_payment = self._v2_view_mode == _VMExp.PAYMENT
+        except Exception:
+            _is_payment = False
+        pw = getattr(self, "_v2_payment_widget", None)
+        if _is_payment and pw is not None:
+            sheets = pw.export_sheets()
+            if not sheets:
+                QMessageBox.information(self, "导出", "当前付款视角没有可导出的数据。")
+                return
+            if mode != "excel":
+                QMessageBox.information(
+                    self, "导出", "付款视角含多个项目标签，请用「导出 Excel」(CSV 不支持多标签)。"
+                )
+                return
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出付款视角 (Excel)", self.script_dir(), "Excel Files (*.xlsx)"
+            )
+            if not path:
+                return
+            from costflow.services.excel_workbook_export import export_views
+
+            export_views(sheets, path)
+            QMessageBox.information(self, "导出完成", f"已导出：\n{path}")
+            return
         # Phase 15 — prefer the v2 grid as the export source when it's active.
         # That way the user gets exactly the columns/rows/formatted text shown
         # on screen (hidden columns excluded, splits respected, "$1,234.50"

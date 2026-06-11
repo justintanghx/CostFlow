@@ -32,6 +32,8 @@ class PaymentViewWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._tabs)
+        # 最近一次 load 的数据(供「所见即所得」导出复用): (timelines, desc_by_code, project_names)
+        self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -44,6 +46,7 @@ class PaymentViewWidget(QWidget):
         project_names: dict[str, str] | None = None,
     ) -> None:
         """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。"""
+        self._loaded = (timelines, desc_by_code or {}, project_names or {})
         self._tabs.clear()
         if not timelines:
             placeholder = QLabel("当前没有付款数据（请先筛选含数据的项目）。", self)
@@ -101,3 +104,31 @@ class PaymentViewWidget(QWidget):
         for c, col in enumerate(cols):
             view.setColumnWidth(c, int(getattr(col, "width", 90) or 90))
         return view
+
+    def export_sheets(self) -> list:
+        """把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。"""
+        from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+
+        timelines, desc, names = self._loaded
+        if not timelines:
+            return []
+
+        def _sheet(name: str, timeline: MonthlyPaymentTimeline) -> ExportSheet:
+            cols = build_payment_columns(timeline.months)
+            rows = build_payment_rows(timeline, desc)
+            ecols = [
+                ExportColumn(
+                    c.key,
+                    c.label,
+                    width_chars=max(4.0, round((getattr(c, "width", 90) or 90) / 7.0, 1)),
+                    align=getattr(c, "align", "left"),
+                )
+                for c in cols
+            ]
+            erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
+            return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+
+        sheets = [_sheet(SUMMARY_TAB_LABEL, merge_timelines(timelines))]
+        for pid, tl in list(timelines.items())[: self.MAX_PROJECT_TABS]:
+            sheets.append(_sheet(names.get(pid, pid), tl))
+        return sheets
