@@ -3030,8 +3030,10 @@ class AnalysisMixin:
             )
         except Exception as e:
             print(f"scope settings warning: {e}")
+        # item3(第二验收批): 导入科目释义后**只在已登录时**静默上传, 绝不弹登录窗——本地导入不该
+        # 强制用户登录云端(owner 多次反馈)。要同步云端请点工具栏的「上传」按钮(那里才提示登录)。
         try:
-            self._cloud_sync_action(direction="sync.upload")
+            self._cloud_sync_action(direction="upload", silent_if_logged_out=True)
         except Exception as e:
             print(f"scope cloud upload warning: {e}")
 

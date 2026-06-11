@@ -116,6 +116,7 @@ def contract_unit_rates(
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
     benchmark_by_contract: dict | None = None,
+    combined_by_code: dict | None = None,
 ) -> list:
     """「合同单方」逐行 —— 一行 = 一个(合同 × 项目)(owner 拍板, 非每 Cost Code 一行)。
 
@@ -138,6 +139,7 @@ def contract_unit_rates(
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
     benchmark_by_contract = benchmark_by_contract or {}
+    combined_by_code = combined_by_code or {}
 
     def _lookup(pid: str):
         """按项目键取(面积值, 中文名)。owner #22: 直接按项目名匹配——合同台账存的项目文本(地址/
@@ -189,7 +191,10 @@ def contract_unit_rates(
                     "remark": str(ct.get("remark") or ""),
                     "contract_amount": ct.get("amount"),
                     "cost_codes": codes,
-                    "cost_code_label": "/".join(c["code"] for c in codes if c["code"]),
+                    # item6: 合同单方「对应Cost Code」也显 combined(code␠英文描述), 与科目视角一致。
+                    "cost_code_label": "/".join(
+                        combined_by_code.get(c["code"], c["code"]) for c in codes if c["code"]
+                    ),
                     "desc_label": "/".join(c["desc"] for c in codes if c["desc"]),
                     "amount": amount,
                     "building_area": building,

@@ -60,6 +60,18 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(r1.cells[month_column_key("24M4")], "")
         self.assertEqual(r1.cells[month_column_key("24M5")], "50.00")
 
+    def test_code_column_shows_combined(self):
+        # item6(第二验收批): Code 列要显 combined「code␠英文描述」, 与科目视角一致(不再只显数字码)。
+        rows = build_payment_rows(
+            self._timeline(),
+            {"06-11-0010": "钢筋"},
+            None,
+            {"06-11-0010": "06-11-0010 Rebar"},
+        )
+        self.assertEqual(rows[0].cells["pay_code"], "06-11-0010 Rebar")
+        # 字典里没有的码 → 退回裸码(不报错)。
+        self.assertEqual(rows[1].cells["pay_code"], "33-70-0000")
+
     def test_budget_dynamic_columns_from_amounts(self):
         amounts = {
             "06-11-0010": {"budget": 5000.0, "dynamic": 4200.0, "desc": "钢筋(口径)"},

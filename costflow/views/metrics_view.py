@@ -105,6 +105,7 @@ def build_building_matrix(
     desc_by_code: dict | None = None,
     code_list: list | None = None,
     areas_by_project: dict | None = None,
+    combined_by_code: dict | None = None,
 ) -> MetricTable:
     """建面单方矩阵: 固定列[Cost Code, 科目中文描述] + 每项目 6 列。
 
@@ -115,9 +116,10 @@ def build_building_matrix(
     """
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
+    combined_by_code = combined_by_code or {}
     project_order = _nonempty_projects(per_project, project_order)  # item#11 隐藏空项目组
     columns = [
-        GridColumn("mx_code", "Cost Code", G_FIXED, width=110),
+        GridColumn("mx_code", "Cost Code", G_FIXED, width=160),
         GridColumn("mx_desc", "科目中文描述", G_FIXED, width=200),
     ]
     group_labels = {G_FIXED: ""}
@@ -153,23 +155,24 @@ def build_building_matrix(
     rows: list[GridRow] = []
     for code, level in _code_rows(code_list, per_project, project_order):
         cells = {
-            "mx_code": code,
+            # item6(第二验收批): Code 列显 combined「code␠英文描述」, 与科目视角完全一致(不再只显数字码)。
+            "mx_code": combined_by_code.get(code, code),
             "mx_desc": _desc_for(code, per_project, project_order, desc_by_code),
         }
         for pid in project_order:
             rec = (per_project.get(pid) or {}).get(code) or {}
             for suffix, _label, src in per_proj_specs:
                 cells[f"{pid}::{suffix}"] = _fmt_num(rec.get(src))
-        rows.append(
-            GridRow(
-                row_id=f"mx-build-{code}",
-                record_id=-1,
-                level=0,
-                cells=cells,
-                cost_code_level=level,
-                background=_level_bg(level),
-            )
+        brow = GridRow(
+            row_id=f"mx-build-{code}",
+            record_id=-1,
+            level=0,
+            cells=cells,
+            cost_code_level=level,
+            background=_level_bg(level),
         )
+        brow.raw_cells["cost_code"] = code  # 裸码(mx_code 现显 combined, 编辑/定位仍用裸码)
+        rows.append(brow)
     return MetricTable(
         columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels
     )
@@ -184,6 +187,7 @@ def build_benchmark_matrix(
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
     code_list: list | None = None,
+    combined_by_code: dict | None = None,
 ) -> MetricTable:
     """基准单方矩阵: 固定列[Cost Code, 科目中文描述, 基准指标] + 每项目 5 列。
 
@@ -195,9 +199,10 @@ def build_benchmark_matrix(
     benchmark_by_code = benchmark_by_code or {}
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
+    combined_by_code = combined_by_code or {}
     project_order = _nonempty_projects(per_project_amounts, project_order)  # item#11 隐藏空项目组
     columns = [
-        GridColumn("mx_code", "Cost Code", G_FIXED, width=110),
+        GridColumn("mx_code", "Cost Code", G_FIXED, width=160),
         GridColumn("mx_desc", "科目中文描述", G_FIXED, width=180),
         GridColumn(
             "mx_benchmark", "基准指标", G_FIXED, editable=True, dropdown="area_type", width=110
@@ -217,7 +222,8 @@ def build_benchmark_matrix(
     for code, level in _code_rows(code_list, per_project_amounts, project_order):
         benchmark = str(benchmark_by_code.get(code) or default_benchmark)
         cells = {
-            "mx_code": code,
+            # item6: Code 列显 combined(与科目视角一致); 裸码存 raw_cells 供基准指标编辑回写定位。
+            "mx_code": combined_by_code.get(code, code),
             "mx_desc": _desc_for(code, per_project_amounts, project_order, desc_by_code),
             "mx_benchmark": benchmark,
         }
@@ -241,6 +247,7 @@ def build_benchmark_matrix(
             cost_code_level=level,
             background=_level_bg(level),
         )
+        row.raw_cells["cost_code"] = code  # 裸码: 基准指标编辑回写按裸码定位(mx_code 已显 combined)
         row.editable_override.add("mx_benchmark")
         rows.append(row)
     return MetricTable(columns=columns, rows=rows, group_labels=group_labels)

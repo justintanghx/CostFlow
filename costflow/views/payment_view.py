@@ -34,7 +34,7 @@ def month_column_key(month: str) -> str:
 def build_payment_columns(months: list[str]) -> list[GridColumn]:
     """静态信息列(含预算/动态成本, 走科目口径) + 每个月一列(动态)。"""
     cols = [
-        GridColumn("pay_code", "Cost Code", G_PAY_INFO, width=120),
+        GridColumn("pay_code", "Cost Code", G_PAY_INFO, width=170),
         GridColumn("pay_desc", "科目中文描述", G_PAY_INFO, width=200),
         GridColumn("pay_budget", "预算金额", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_dynamic", "动态成本", G_PAY_INFO, is_amount=True, align="right", width=110),
@@ -51,6 +51,7 @@ def build_payment_rows(
     timeline: MonthlyPaymentTimeline,
     desc_by_code: dict[str, str] | None = None,
     amounts_by_code: dict[str, dict] | None = None,
+    combined_by_code: dict[str, str] | None = None,
 ) -> list[GridRow]:
     """逐 Cost Code 一行: Cost Code / 描述 / 预算金额 / 动态成本 / 累计已付款 + 各月支付额。
 
@@ -60,11 +61,13 @@ def build_payment_rows(
     """
     desc_by_code = desc_by_code or {}
     amounts_by_code = amounts_by_code or {}
+    combined_by_code = combined_by_code or {}
     rows: list[GridRow] = []
     for code in sorted(timeline.by_code):
         amt = amounts_by_code.get(code) or {}
         cells = {
-            "pay_code": code,
+            # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
+            "pay_code": combined_by_code.get(code, code),
             "pay_desc": desc_by_code.get(code, "") or str(amt.get("desc") or ""),
             "pay_budget": _fmt_amount(amt.get("budget", 0.0)),
             "pay_dynamic": _fmt_amount(amt.get("dynamic", 0.0)),

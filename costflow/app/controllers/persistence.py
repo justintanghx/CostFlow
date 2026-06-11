@@ -347,13 +347,18 @@ class PersistenceMixin:
         else:
             QMessageBox.warning(self, "保存提示", report.summary())
 
-    def _cloud_sync_action(self, *, direction: str) -> None:
+    def _cloud_sync_action(self, *, direction: str, silent_if_logged_out: bool = False) -> None:
         """Handle ``sync.upload`` / ``sync.pull`` toolbar actions.
 
         Lazily builds the ``CloudClient`` from ``costflow.services.cloud``;
         prompts for login if not authenticated. The actual push / pull
         implementation lives in CloudClient — this wrapper just translates
         between PyQt widgets and the service layer.
+
+        ``silent_if_logged_out`` (大改造III 第二验收批 item3): for *side-effect*
+        syncs triggered by a local action (e.g. importing 科目释义), never pop the
+        login dialog — if the user isn't already logged in, just skip silently.
+        Only the explicit toolbar sync buttons should ever prompt for login.
         """
         client = None
         try:
@@ -364,6 +369,10 @@ class PersistenceMixin:
                 client.restore_user_from_settings()
         except Exception as e:
             print(f"CloudClient init warning: {e}")
+
+        # Side-effect syncs must never nag for login — bail out quietly.
+        if silent_if_logged_out and (client is None or not client.is_logged_in):
+            return
 
         # Authenticate first if needed.
         if client is None or not client.is_logged_in:

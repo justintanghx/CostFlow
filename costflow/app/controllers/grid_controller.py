@@ -250,12 +250,14 @@ class GridMixin:
         # 「科目中文描述」列要中文(desc_zh), 缺中文才退英文(与科目视角 cc_desc_zh 同口径); 修
         # owner 验收: 付款视角该列显示了英文(Allowances…)。req#2。
         desc_by_code = {}
+        combined_by_code = {}  # item6: Code 列显 combined(code␠英文描述), 与科目视角一致
         idx = getattr(self, "_costflow_cost_codes", None)
         if idx is not None:
             for e in getattr(idx, "ordered", []) or []:
                 code = getattr(e, "code", "")
                 if code:
                     desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+                    combined_by_code[code] = getattr(e, "combined", "") or code
         project_names = {}
         try:
             for row in db.fetchall(
@@ -278,6 +280,7 @@ class GridMixin:
             desc_by_code=desc_by_code,
             project_names=project_names,
             amounts_by_project=amounts_by_project,
+            combined_by_code=combined_by_code,
         )
         # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
         try:
@@ -464,6 +467,7 @@ class GridMixin:
         from costflow.views.presenter import _parent_codes
 
         desc_by_code = {}
+        combined_by_code = {}  # item6: Code 列显 combined(code␠英文描述), 与科目视角完全一致
         code_list = []
         parents = _parent_codes(cost_codes)
         for e in getattr(cost_codes, "ordered", []) or []:
@@ -471,6 +475,7 @@ class GridMixin:
             if not code:
                 continue
             desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+            combined_by_code[code] = getattr(e, "combined", "") or code
             if code not in parents:
                 code_list.append((code, getattr(e, "level", 3)))
         per_project_amounts = self._v2_subject_amounts_by_project(recs)
@@ -488,6 +493,7 @@ class GridMixin:
             desc_by_code,
             code_list=code_list,
             areas_by_project=areas_by_project,
+            combined_by_code=combined_by_code,
         )
         benchmark = build_benchmark_matrix(
             per_project_amounts,
@@ -497,6 +503,7 @@ class GridMixin:
             names_by_project=names_by_project,
             desc_by_code=desc_by_code,
             code_list=code_list,
+            combined_by_code=combined_by_code,
         )
         contract = build_contract_table(
             contract_unit_rates(
@@ -505,6 +512,7 @@ class GridMixin:
                 names_by_project,
                 desc_by_code,
                 bench_by_contract,
+                combined_by_code=combined_by_code,
             )
         )
         mw.load(building, benchmark, contract)

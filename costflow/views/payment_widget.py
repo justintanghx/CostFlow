@@ -134,16 +134,19 @@ class PaymentViewWidget(QWidget):
         desc_by_code: dict[str, str] | None = None,
         project_names: dict[str, str] | None = None,
         amounts_by_project: dict[str, dict] | None = None,
+        combined_by_code: dict[str, str] | None = None,
     ) -> None:
         """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。
 
         ``amounts_by_project`` = ``{project_id: {code: {budget,dynamic,desc}}}``(科目口径),
         给每标签的预算/动态成本列; 汇总标签按码跨项目相加。
+        ``combined_by_code`` = ``{code: "code␠英文描述"}``(item6): Code 列显 combined, 与科目视角一致。
         """
         from costflow.services.i18n import t
 
         self._loaded = (timelines, desc_by_code or {}, project_names or {})
         self._amounts_by_project = amounts_by_project or {}
+        self._combined_by_code = combined_by_code or {}
         self._tabs.clear()
         if not timelines:
             placeholder = QLabel(t("wd.payment.placeholder"), self)
@@ -190,7 +193,9 @@ class PaymentViewWidget(QWidget):
         amounts_by_code: dict[str, dict] | None = None,
     ) -> QTableView:
         cols = build_payment_columns(timeline.months)
-        rows = build_payment_rows(timeline, desc_by_code, amounts_by_code)
+        rows = build_payment_rows(
+            timeline, desc_by_code, amounts_by_code, getattr(self, "_combined_by_code", None)
+        )
         model = QStandardItemModel(len(rows), len(cols), self)
         model.setHorizontalHeaderLabels([c.label for c in cols])
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -222,7 +227,7 @@ class PaymentViewWidget(QWidget):
 
         def _sheet(name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None) -> ExportSheet:
             cols = build_payment_columns(timeline.months)
-            rows = build_payment_rows(timeline, desc, amounts)
+            rows = build_payment_rows(timeline, desc, amounts, getattr(self, "_combined_by_code", None))
             ecols = [
                 ExportColumn(
                     c.key,

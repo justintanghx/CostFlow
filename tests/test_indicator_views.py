@@ -78,6 +78,26 @@ class ContractUnitRatesTest(unittest.TestCase):
         self.assertAlmostEqual(r["amount_per_living"], 400000 / 1800, places=4)
         self.assertEqual(r["remark"], "首期")
 
+    def test_cost_code_label_shows_combined(self):
+        # item6: 合同单方「对应Cost Code」也显 combined(code␠英文描述), 与科目视角一致。
+        contracts = [
+            {
+                "id": "C1",
+                "name": "框架合同",
+                "fallback_project_id": "P1",
+                "lines": [{"code": "01-11-0010", "amount": 400000.0, "project_id": "P1"}],
+            }
+        ]
+        rows = contract_unit_rates(
+            contracts,
+            self._areas(),
+            {"P1": "麦德龙"},
+            {"01-11-0010": "钢筋"},
+            combined_by_code={"01-11-0010": "01-11-0010 Rebar"},
+        )
+        self.assertEqual(rows[0]["cost_code_label"], "01-11-0010 Rebar")
+        self.assertEqual(rows[0]["desc_label"], "钢筋")  # 中文描述列仍是 desc_zh
+
     def test_direct_name_match_without_code_bridge(self):
         # owner #22: 合同项目文本是项目名(非编码), areas/names 按规范化名也建了键 → 直接命中面积/
         # 中文名, 不需「地址→编码」桥。大小写/多空白也能匹配。

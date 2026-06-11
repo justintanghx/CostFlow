@@ -47,6 +47,18 @@ class BuildingMatrixTest(unittest.TestCase):
         self.assertEqual(cells["P2::budget_per_building"], "200.00")  # 200000/1000
         self.assertEqual(cells["P1::dynamic_per_building"], "180.00")  # 360000/2000
 
+    def test_code_column_shows_combined_keeps_bare_in_raw(self):
+        # item6: 建面/基准矩阵 Code 列显 combined(与科目视角一致); 裸码留 raw_cells 供编辑/定位。
+        combined = {"01-11-0010": "01-11-0010 Rebar"}
+        tb = build_building_matrix(self.per_project, ["P1"], combined_by_code=combined)
+        self.assertEqual(tb.rows[0].cells["mx_code"], "01-11-0010 Rebar")
+        self.assertEqual(tb.rows[0].raw_cells["cost_code"], "01-11-0010")
+        amounts = {"P1": {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0}}}
+        areas = {"P1": {"建筑面积": 2000.0}}
+        tk = build_benchmark_matrix(amounts, areas, ["P1"], combined_by_code=combined)
+        self.assertEqual(tk.rows[0].cells["mx_code"], "01-11-0010 Rebar")
+        self.assertEqual(tk.rows[0].raw_cells["cost_code"], "01-11-0010")
+
     def test_empty_project_group_hidden(self):
         # item#11: 全空(预算+动态都 0)的项目组自动隐藏, 不出该项目列。
         from costflow.services.indicator_views import area_unit_rates_for_project
