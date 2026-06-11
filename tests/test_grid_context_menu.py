@@ -99,6 +99,36 @@ class GridContextMenuTest(unittest.TestCase):
         self.assertTrue(any("复制" in label for label in labels))
         self.assertNotIn("统一动作服务", labels)
 
+    def test_menu_labels_translate_to_english(self):
+        # E-M3(req#4): 英文界面右键菜单显英文(菜单每次重建, 经 i18n.label 翻译)。
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import set_language
+        from costflow.views.grid_context_menu import GridContextMenuSection
+
+        self.addCleanup(lambda: set_language("zh"))
+        parent = QWidget()
+        set_language("en")
+        from PyQt6.QtWidgets import QMenu
+
+        qmenu = QMenu(parent)
+        populate_standard_grid_context_menu(
+            qmenu,
+            GridContextMenuRequest(
+                parent=parent,
+                global_pos=parent.mapToGlobal(parent.rect().topLeft()),
+                service_actions=(MenuAction(ACTION_TRANSLATE, "x", True),),
+                on_service_action=lambda _aid: None,
+                copy_fn=lambda: None,
+                extra_sections=(
+                    GridContextMenuSection(actions=[("查看该笔合同", lambda: None, True)]),
+                ),
+            ),
+        )
+        labels = [a.text() for a in qmenu.actions() if not a.isSeparator()]
+        self.assertIn("Translate Selected Cell", labels)
+        self.assertIn("Copy Cell (Ctrl+C)", labels)
+        self.assertIn("View This Contract", labels)
+
     def test_build_grid_context_menu_returns_actions(self):
         parent = QWidget()
         menu = build_grid_context_menu(

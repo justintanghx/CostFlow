@@ -407,8 +407,8 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 247 |  |
-| function | `install` | 254 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
+| function | `all_strings` | 277 |  |
+| function | `install` | 284 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
 
 ### `costflow/loader.py`
 
@@ -3060,8 +3060,8 @@ _Unified standard grid right-click menu (UI redesign §11.1 / §23).._
 | class | `GridContextMenuSection` | 42 | A block of custom menu entries inserted after the standard service block. |
 | class | `GridContextMenuRequest` | 50 |  |
 | function | `populate_standard_grid_context_menu` | 61 | Fill *menu* with the redesign-standard action order. |
-| function | `build_grid_context_menu` | 103 | Build (do not exec) the standard grid context menu — useful for tests. |
-| function | `show_standard_grid_context_menu` | 110 |  |
+| function | `build_grid_context_menu` | 109 | Build (do not exec) the standard grid context menu — useful for tests. |
+| function | `show_standard_grid_context_menu` | 116 |  |
 
 ### `costflow/views/import_help_dialog.py`
 

@@ -244,6 +244,36 @@ COLUMN_LABELS: Dict[str, str] = {
 }
 
 
+# 右键 / 上下文菜单(E-M3, owner 特别强调)。菜单每次打开都重建 → 用 i18n.label() 按中文原文
+# 翻译, 自动随当前语言, 无需 retranslate。英译初稿待 owner 过目。
+MENU_LABELS: Dict[str, str] = {
+    "查看修改详情 / 公式来源": "View Edit Details / Formula Source",
+    "翻译所选单元格": "Translate Selected Cell",
+    "下载所选行附件": "Download Selected Attachments",
+    "AI 分析所选行…": "AI Analyze Selected Rows…",
+    "复制单元格 (Ctrl+C)": "Copy Cell (Ctrl+C)",
+    "粘贴 (Ctrl+V)": "Paste (Ctrl+V)",
+    "隐藏所选列": "Hide Selected Columns",
+    "下载此行附件": "Download This Row's Attachments",
+    "删除此拆分行": "Delete This Split Row",
+    "在独立窗口打开该项目": "Open Project in Separate Window",
+    "打开上级完整行": "Open Parent Full Row",
+    "打开下载文件夹": "Open Download Folder",
+    "打开此行链接": "Open This Row's Link",
+    "批量替换…": "Batch Replace…",
+    "插入合同拆分行": "Insert Contract Split Row",
+    "插入拆分行": "Insert Split Row",
+    "显示科目详细解释": "Show Cost Code Explanation",
+    "查看单元格历史": "View Cell History",
+    "查看该笔合同": "View This Contract",
+    "调整项目映射…": "Adjust Project Mapping…",
+    "跳转到该项目科目明细": "Go to Project's Cost Code Detail",
+    "返回上一步": "Back One Step",
+    "返回初始": "Reset to Start",
+    "＋ 新增明细行": "＋ Add Detail Row",
+}
+
+
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
     for section in (VIEW_NAMES, COMMON, TOOLBAR):
@@ -257,6 +287,7 @@ def install() -> None:
 
     register_strings(all_strings())
     register_labels(COLUMN_LABELS)
+    register_labels(MENU_LABELS)
 
 
 install()
