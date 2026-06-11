@@ -138,6 +138,17 @@ def contract_unit_rates(
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
     benchmark_by_contract = benchmark_by_contract or {}
+
+    def _lookup(pid: str):
+        """按项目键取(面积值, 中文名)。owner #22: 直接按项目名匹配——合同台账存的项目文本(地址/
+        项目名)既可能是主数据编码、也可能是项目名, 故先按原键取, 取不到再按规范化名取(areas/names
+        由控制器同时按编码与规范化名建键)。避开「地址→编码」桥的边角(如 "S560 Main St" 误剥前缀)。"""
+        info = areas_by_project.get(pid)
+        if info is None:
+            info = areas_by_project.get(_norm_name(pid))
+        name = names_by_project.get(pid) or names_by_project.get(_norm_name(pid)) or str(pid)
+        return (info or {}), name
+
     out: list = []
     for ct in contracts or []:
         cid = str(ct.get("id") or "")
@@ -163,7 +174,7 @@ def contract_unit_rates(
                 amt = float(ln.get("amount") or 0.0)
                 amount += amt
                 codes.append({"code": code, "desc": desc_by_code.get(code, ""), "amount": amt})
-            info = areas_by_project.get(pid) or {}
+            info, display_name = _lookup(pid)
             building = area_value(info, "建筑面积")
             living = area_value(info, "生活面积")
             bench_qty = area_value(info, benchmark) if benchmark else None
@@ -172,7 +183,7 @@ def contract_unit_rates(
                     "contract_id": cid,
                     "project_id": pid,
                     "contract_name": str(ct.get("name") or ""),
-                    "project_name": str(names_by_project.get(pid) or ""),
+                    "project_name": str(display_name or ""),
                     "vendor_name": str(ct.get("vendor_name") or ""),
                     "signed_date": str(ct.get("signed_date") or ""),
                     "remark": str(ct.get("remark") or ""),

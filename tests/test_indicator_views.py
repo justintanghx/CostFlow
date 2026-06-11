@@ -78,6 +78,28 @@ class ContractUnitRatesTest(unittest.TestCase):
         self.assertAlmostEqual(r["amount_per_living"], 400000 / 1800, places=4)
         self.assertEqual(r["remark"], "首期")
 
+    def test_direct_name_match_without_code_bridge(self):
+        # owner #22: 合同项目文本是项目名(非编码), areas/names 按规范化名也建了键 → 直接命中面积/
+        # 中文名, 不需「地址→编码」桥。大小写/多空白也能匹配。
+        areas = {"560 madrone ave": {"building_area": 2000, "living_area": 1800}}
+        names = {"560 madrone ave": "560 Madrone"}
+        contracts = [
+            {
+                "id": "C9",
+                "name": "框架合同",
+                "amount": 400000.0,
+                "fallback_project_id": "560 Madrone Ave",
+                "lines": [
+                    {"code": "06-11-0010", "amount": 400000.0, "project_id": "560 Madrone Ave"}
+                ],
+            }
+        ]
+        rows = contract_unit_rates(contracts, areas, names)
+        r = rows[0]
+        self.assertEqual(r["project_name"], "560 Madrone")
+        self.assertEqual(r["building_area"], 2000.0)
+        self.assertEqual(r["amount_per_building"], 200.0)  # 400000/2000
+
     def test_multi_project_splits_into_rows(self):
         contracts = [
             {

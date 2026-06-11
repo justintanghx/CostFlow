@@ -289,14 +289,23 @@ class GridMixin:
         try:
             from costflow.services.project_views import ProjectInfoPresenter
 
+            from costflow.services.indicator_views import _norm_name
+
             view = ProjectInfoPresenter(db).build_view()
             for presented in view.rows:
                 vals = dict(getattr(presented, "values", {}) or {})
                 pid = str(vals.get("project_id") or getattr(presented, "row_key", "") or "")
                 if not pid:
                     continue
+                pname = str(vals.get("project_name") or pid)
                 areas[pid] = vals
-                names[pid] = str(vals.get("project_name") or pid)
+                names[pid] = pname
+                # owner #22: 同时按「规范化项目名」建别名键, 让合同单方可直接按项目名匹配面积/中文名
+                # (合同台账项目文本常是地址/项目名而非编码), 避开「地址→编码」桥及其边角。
+                nkey = _norm_name(pname)
+                if nkey and nkey not in areas:
+                    areas[nkey] = vals
+                    names[nkey] = pname
         except Exception as e:  # noqa: BLE001 — 面积取数失败不应中断渲染
             print(f"_v2_metrics_areas_and_names warning: {e}")
         return areas, names
@@ -304,8 +313,9 @@ class GridMixin:
     def _v2_metrics_contract_inputs(self):
         """合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。
 
-        合同 line/head 的 project_id 存的是项目地址名, 而面积/中文名按主数据编码索引; 这里用
-        ``resolve_project_key`` 把地址解析成编码(owner 反馈3: 否则合同单方项目名/面积全空)。
+        owner #22: 合同 line/head 的 project_id 存的是项目地址/项目名, 直接原样传出, 由
+        ``contract_unit_rates`` 按项目名匹配面积/中文名(控制器已为 areas/names 同时建编码键与
+        规范化名键)。不再走「地址→编码」桥, 避开其边角(如 "S560 Main St" 误剥前缀)。
         """
         out: list = []
         db = getattr(self, "_costflow_db", None)
@@ -313,7 +323,6 @@ class GridMixin:
             return out
         try:
             from costflow.db import ContractLedgerDAO
-            from costflow.services.indicator_views import build_name_to_code, resolve_project_key
             from costflow.views.presenter import contract_project_ids
 
             def _g(row, key, default=""):
@@ -322,22 +331,8 @@ class GridMixin:
                 except (KeyError, IndexError):
                     return default
 
-            # 项目地址名 → 编码 映射(合同台账存地址, 主数据按编码索引面积/名)。
-            try:
-                pm_rows = db.fetchall(
-                    "SELECT project_id, project_name FROM cloud_project_master "
-                    "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
-                )
-            except Exception:
-                pm_rows = []
-            name_to_code = build_name_to_code(pm_rows)
-            known_codes = {str(r["project_id"]).strip() for r in pm_rows}
-
-            def _resolve(pid):
-                return resolve_project_key(pid, name_to_code, known_codes)
-
             for contract, lines in ContractLedgerDAO(db).list_with_lines("local"):
-                projects = [_resolve(p) for p in contract_project_ids(contract)]
+                projects = list(contract_project_ids(contract))
                 fallback = projects[0] if projects else ""
                 ln_adj = []
                 for ln in lines:
@@ -346,7 +341,7 @@ class GridMixin:
                         {
                             "code": str(_g(ln, "scope_cost_code") or ""),
                             "amount": _g(ln, "split_amount", None),
-                            "project_id": _resolve(raw_pid) if raw_pid else fallback,
+                            "project_id": raw_pid or fallback,
                         }
                     )
                 out.append(
