@@ -174,6 +174,12 @@ class AreaWeightedAmountsTest(unittest.TestCase):
         self.assertEqual(out["A"], 50.0)
         self.assertEqual(out["B"], 50.0)
 
+    def test_partial_missing_area_falls_back_to_equal(self):
+        # item23: 只要有任一项目缺面积就整体平均(不让缺面积项目按比例得 0)。
+        out = area_weighted_amounts(1000.0, ["A", "B"], {"A": 3000, "B": 0})
+        self.assertEqual(out["A"], 500.0)
+        self.assertEqual(out["B"], 500.0)
+
     def test_none_amount_gives_none(self):
         out = area_weighted_amounts(None, ["A", "B"], {"A": 1, "B": 1})
         self.assertEqual(out, {"A": None, "B": None})

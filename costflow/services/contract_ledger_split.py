@@ -53,14 +53,12 @@ def area_weighted_amounts(
     projects: Sequence[str],
     area_by_project: Optional[Dict[str, float]],
 ) -> Dict[str, Optional[float]]:
-    """按建筑面积占比把合同金额分到各项目(owner 反馈4 决策①)。
+    """按建筑面积占比把合同金额分到各项目(owner 反馈4 决策① + item23)。
 
-    面积**全部**缺失/为 0 → 退回平均; ``amount`` 为 None → 各项目 None(无金额可分)。末项吸收四舍五入
-    余数, 使各项目分摊额合计精确等于 ``amount``。返回 ``{project_id: 该项目分摊额}``。
-
-    ★边角(待 owner 确认): 若**部分**项目有面积、部分缺(=0), 缺面积项目按比例得 0。这是「严格按
-    面积比例」的直读; owner 决策含「拆完仍可手动改」可兜底。若 owner 希望「只要有项目缺面积就整体改平均」,
-    在此把 ``total<=0`` 的判定改为「任一面积为 0 即平均」即可——现按严格比例(不擅自改, 等 owner 拍板)。
+    ``amount`` 为 None → 各项目 None(无金额可分)。**owner 决策(item23): 只要有任一项目缺面积(=0)
+    就整体改平均分**(不让缺面积项目按比例分到 0, 避免误差与「大海捞针」); 全部项目都有面积时才按
+    建筑面积占比分。末项吸收四舍五入余数, 使各项目分摊额合计精确等于 ``amount``。返回
+    ``{project_id: 该项目分摊额}``。
     """
     plist = list(projects or [])
     n = len(plist)
@@ -69,10 +67,10 @@ def area_weighted_amounts(
     if amount is None:
         return {p: None for p in plist}
     areas = [max(0.0, float((area_by_project or {}).get(p) or 0.0)) for p in plist]
-    total = sum(areas)
-    if total <= 0:  # 面积缺失/全 0 → 平均
+    if any(a <= 0 for a in areas):  # item23: 任一项目缺面积 → 整体平均分
         shares = equal_split(amount, n)
         return {p: shares[i] for i, p in enumerate(plist)}
+    total = sum(areas)
     out: Dict[str, Optional[float]] = {}
     acc = 0.0
     for i, p in enumerate(plist):

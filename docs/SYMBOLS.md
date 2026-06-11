@@ -1698,12 +1698,12 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 | function | `_fuzzy_candidates `(private)`` | 80 | 预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher), |
 | function | `recognize_split_cost_code` | 102 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
 | function | `_recognize_split_impl `(private)`` | 136 |  |
-| function | `recognize_contract_scope` | 190 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
-| function | `_explain_feats `(private)`` | 242 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 255 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 258 |  |
-| method | `_ExplanationMatcher.match` | 275 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 303 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `recognize_contract_scope` | 195 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
+| function | `_explain_feats `(private)`` | 247 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 260 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 263 |  |
+| method | `_ExplanationMatcher.match` | 280 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 308 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/cache.py`
 
@@ -1804,9 +1804,9 @@ _合同台账两层嵌套拆分（动态成本大改造 II, R1）— 纯函数, 
 | --- | --- | --- | --- |
 | class | `LedgerLineSpec` | 27 | 一条目标明细行。``line_id`` 空=新建; 非空=复用既有明细 id(更新)。 |
 | function | `equal_split` | 37 | 把 ``amount`` 平均成 ``n`` 份(各两位小数, 末份吸收余数使合计精确等于 amount)。 |
-| function | `area_weighted_amounts` | 51 | 按建筑面积占比把合同金额分到各项目(owner 反馈4 决策①)。 |
-| function | `_norm `(private)`` | 88 |  |
-| function | `rebuild_contract_lines` | 92 | 重建一份合同的目标明细行集合。见模块 docstring 的规则。 |
+| function | `area_weighted_amounts` | 51 | 按建筑面积占比把合同金额分到各项目(owner 反馈4 决策① + item23)。 |
+| function | `_norm `(private)`` | 86 |  |
+| function | `rebuild_contract_lines` | 90 | 重建一份合同的目标明细行集合。见模块 docstring 的规则。 |
 
 ### `costflow/services/contract_matching.py`
 

@@ -160,18 +160,23 @@ def _recognize_split_impl(
         # 被跳过的候选其 ratio ≤ quick_ratio < 0.62, 本就不可能被接受/成为最优。子串命中(score 取
         # max(ratio,0.9))仍照算 ratio 以保持原排序。候选/SM 由 _fuzzy_candidates 预计算复用。
         for entry, cand, sm in _fuzzy_candidates(index):
-            sm.set_seq1(text)
-            if cand in text or text in cand:
-                score = sm.ratio()
-                if score < 0.9:
-                    score = 0.9
-            else:
-                if (
+            is_sub = cand in text or text in cand
+            try:
+                sm.set_seq1(text)
+                if not is_sub and (
                     sm.real_quick_ratio() < FUZZY_THRESHOLD
                     or sm.quick_ratio() < FUZZY_THRESHOLD
                 ):
                     continue
                 score = sm.ratio()
+                if is_sub and score < 0.9:
+                    score = 0.9
+            except (IndexError, ValueError, RecursionError):
+                # difflib(Py3.14)对个别输入会内部崩(共享 SM 复用边角, item18 拍照崩源)。退化:
+                # 子串命中仍给 0.9, 否则跳过该候选——绝不让识别/拍照因 difflib 边角而崩(识别不崩铁律)。
+                if not is_sub:
+                    continue
+                score = 0.9
             key = (score, len(cand))
             if key > best_key:
                 best_key = key
