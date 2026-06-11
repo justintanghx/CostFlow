@@ -458,11 +458,21 @@ class GridMixin:
             mw.set_benchmark_options(available_area_types(areas_by_project.values()))
         except Exception as e:  # noqa: BLE001 — 下拉裁剪失败退回默认全集, 不阻断渲染
             print(f"_v2_load_metrics_view benchmark options warning: {e}")
-        # 「科目中文描述」列要中文(desc_zh)缺则退英文, 与科目视角同口径(req#2)。
+        # 「科目中文描述」列要中文(desc_zh)缺则退英文, 与科目视角同口径(req#2)。owner req④: 一行
+        # 一码, 直接从科目释义拉**完整 Cost Code 列表**(叶子码, 跳过有子的父码, 与科目视角同口径),
+        # 行底色按级别; 含无数据的码。
+        from costflow.views.presenter import _parent_codes
+
         desc_by_code = {}
+        code_list = []
+        parents = _parent_codes(cost_codes)
         for e in getattr(cost_codes, "ordered", []) or []:
-            if getattr(e, "code", ""):
-                desc_by_code[e.code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+            code = getattr(e, "code", "")
+            if not code:
+                continue
+            desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+            if code not in parents:
+                code_list.append((code, getattr(e, "level", 3)))
         per_project_amounts = self._v2_subject_amounts_by_project(recs)
         project_order = sorted(per_project_amounts, key=lambda p: names_by_project.get(p, p))
         per_project_building = {
@@ -472,7 +482,7 @@ class GridMixin:
         bench_by_code = getattr(self, "_v2_metrics_benchmark_by_code", {}) or {}
         bench_by_contract = getattr(self, "_v2_metrics_benchmark_by_contract", {}) or {}
         building = build_building_matrix(
-            per_project_building, project_order, names_by_project, desc_by_code
+            per_project_building, project_order, names_by_project, desc_by_code, code_list=code_list
         )
         benchmark = build_benchmark_matrix(
             per_project_amounts,
@@ -481,6 +491,7 @@ class GridMixin:
             benchmark_by_code=bench_by_code,
             names_by_project=names_by_project,
             desc_by_code=desc_by_code,
+            code_list=code_list,
         )
         contract = build_contract_table(
             contract_unit_rates(

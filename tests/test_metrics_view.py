@@ -76,6 +76,20 @@ class BuildingMatrixTest(unittest.TestCase):
         self.assertIn("mx_p::P1", t.group_labels)
         self.assertIn("mx_p::P2", t.group_labels)
 
+    def test_full_code_list_and_level_coloring(self):
+        # owner req④: 给 code_list(科目释义全表) → 一行一码含无数据码; 行底色按级别(科目视角同口径)。
+        from costflow.cost_code import LEVEL_BG
+
+        code_list = [("01-00-0000", 1), ("01-11-0000", 2), ("01-11-0010", 3), ("99-99-9999", 3)]
+        t = build_building_matrix(self.per_project, ["P1"], code_list=code_list)
+        codes = [r.cells["mx_code"] for r in t.rows]
+        self.assertEqual(codes, ["01-00-0000", "01-11-0000", "01-11-0010", "99-99-9999"])
+        by_code = {r.cells["mx_code"]: r for r in t.rows}
+        self.assertEqual(by_code["01-00-0000"].background, LEVEL_BG[1])  # L1 深蓝
+        self.assertEqual(by_code["01-11-0010"].background, LEVEL_BG[3])  # L3 浅
+        # 无数据的码也出行(单方列空), 不丢。
+        self.assertEqual(by_code["99-99-9999"].cells["P1::budget"], "")
+
 
 class BenchmarkMatrixTest(unittest.TestCase):
     def test_per_row_benchmark_and_division(self):

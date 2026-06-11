@@ -139,14 +139,22 @@ class MetricsViewWidget(QWidget):
             headers.append(f"{grp}\n{c.label}" if two else c.label)
         model.setHorizontalHeaderLabels(headers)
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        from PyQt6.QtGui import QBrush, QColor
+
         self._suppress = True
+        has_bg = False
         for r, row in enumerate(table.rows):
+            bg = getattr(row, "background", "") or ""
+            if bg:
+                has_bg = True
             for ci, col in enumerate(table.columns):
                 item = QStandardItem(str(row.cells.get(col.key, "")))
                 editable = bool(col.editable or (col.key in row.editable_override))
                 item.setEditable(editable)
                 if col.align == "right":
                     item.setTextAlignment(right)
+                if bg:  # 行底色按 Cost Code 级别(同科目视角), owner req④。
+                    item.setBackground(QBrush(QColor(bg)))
                 if editable:
                     ident = dict(row.raw_cells)
                     ident.setdefault("cost_code", row.cells.get("mx_code", ""))
@@ -157,7 +165,7 @@ class MetricsViewWidget(QWidget):
         view = QTableView(self)
         # 每列筛选(反馈3): 点列头弹搜索+多选; 套 ColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
         attach_column_filter(view, model)
-        view.setAlternatingRowColors(True)
+        view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
         view.verticalHeader().setVisible(False)

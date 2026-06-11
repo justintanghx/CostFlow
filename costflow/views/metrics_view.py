@@ -77,17 +77,34 @@ def _desc_for(code: str, per_project: dict, project_order: list[str], desc_by_co
     return ""
 
 
+def _level_bg(level: int) -> str:
+    """按 Cost Code 级别取行底色, 与科目视角同口径(owner: 配色按科目视角 cost code 行)。"""
+    from ..cost_code import LEVEL_BG
+
+    return LEVEL_BG.get(int(level or 3), "#FFFFFF")
+
+
+def _code_rows(code_list, per_project: dict, project_order: list[str]):
+    """矩阵每行的 (code, level) 序列: 给了完整 code_list(从科目释义拉的全表)就按它(一行一码、含无
+    数据的码); 否则退回「有数据的码并集」(旧行为)。owner: 直接拉完整 cost code 列表。"""
+    if code_list:
+        return [(str(c), int(lv or 3)) for c, lv in code_list if str(c or "")]
+    return [(c, classify_cost_code_level(c)) for c in _all_codes(per_project, project_order)]
+
+
 def build_building_matrix(
     per_project: dict,
     project_order: list[str],
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
+    code_list: list | None = None,
 ) -> MetricTable:
     """建面单方矩阵: 固定列[Cost Code, 科目中文描述] + 每项目 6 列。
 
     ``per_project`` = ``{project_id: area_unit_rates_for_project 输出}``
     (即 ``{code: {desc, budget, budget_per_building, budget_per_living, dynamic,
-    dynamic_per_building, dynamic_per_living}}``)。一行一 Cost Code。
+    dynamic_per_building, dynamic_per_living}}``)。一行一 Cost Code; 给 ``code_list``
+    ([(code, level), …] 科目释义全表)则按它(含无数据码), 行底色按级别(同科目视角)。
     """
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
@@ -114,7 +131,7 @@ def build_building_matrix(
                 GridColumn(f"{pid}::{suffix}", label, grp, is_amount=True, align="right", width=104)
             )
     rows: list[GridRow] = []
-    for code in _all_codes(per_project, project_order):
+    for code, level in _code_rows(code_list, per_project, project_order):
         cells = {
             "mx_code": code,
             "mx_desc": _desc_for(code, per_project, project_order, desc_by_code),
@@ -129,7 +146,8 @@ def build_building_matrix(
                 record_id=-1,
                 level=0,
                 cells=cells,
-                cost_code_level=classify_cost_code_level(code),
+                cost_code_level=level,
+                background=_level_bg(level),
             )
         )
     return MetricTable(columns=columns, rows=rows, group_labels=group_labels)
@@ -143,6 +161,7 @@ def build_benchmark_matrix(
     default_benchmark: str = "建筑面积",
     names_by_project: dict | None = None,
     desc_by_code: dict | None = None,
+    code_list: list | None = None,
 ) -> MetricTable:
     """基准单方矩阵: 固定列[Cost Code, 科目中文描述, 基准指标] + 每项目 5 列。
 
@@ -173,7 +192,7 @@ def build_benchmark_matrix(
                 GridColumn(f"{pid}::{suffix}", label, grp, is_amount=True, align="right", width=104)
             )
     rows: list[GridRow] = []
-    for code in _all_codes(per_project_amounts, project_order):
+    for code, level in _code_rows(code_list, per_project_amounts, project_order):
         benchmark = str(benchmark_by_code.get(code) or default_benchmark)
         cells = {
             "mx_code": code,
@@ -197,7 +216,8 @@ def build_benchmark_matrix(
             record_id=-1,
             level=0,
             cells=cells,
-            cost_code_level=classify_cost_code_level(code),
+            cost_code_level=level,
+            background=_level_bg(level),
         )
         row.editable_override.add("mx_benchmark")
         rows.append(row)
