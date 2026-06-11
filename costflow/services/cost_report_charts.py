@@ -1,0 +1,154 @@
+"""成本报告图表渲染 —— 大改造III D-M2c。
+
+把聚合数据画成图, 用 matplotlib **Agg**(无界面)后端存成 PNG → base64 data URI 字符串, 直接嵌进
+报告 HTML 的 ``<img src="data:image/png;base64,...">``。这样**单一来源 HTML** = app 内预览 = PDF =
+Word 三处零差异(决策 7)。缺 matplotlib 时各函数返回空串(报告优雅省略该图, 绝不崩)。
+
+四图(决策 27/28):
+- ``pie_png``                    动态成本按费用类别构成(饼)
+- ``bar_budget_vs_dynamic_png``  本次 动态 vs 预算(一级科目, 双柱)
+- ``bar_current_vs_previous_png`` 本次 vs 上次拍照 动态(一级科目, 双柱)
+- ``history_png``                历次拍照 动态柱 + 折线 + 预算横线(柱超线 = 超预算)
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import logging
+
+log = logging.getLogger(__name__)
+
+_BUDGET = "#4472C4"  # 预算蓝
+_DYNAMIC = "#ED7D31"  # 动态橙
+_PREV = "#A5A5A5"  # 上次灰
+_OVER = "#C62828"  # 超预算红
+_PIE = ["#4472C4", "#ED7D31", "#70AD47", "#FFC000", "#9E480E", "#636363"]
+
+
+def _new_figure(figsize):
+    """配置好中文字体的 Agg Figure; 缺 matplotlib 返回 None(调用方降级为空串)。"""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from matplotlib.figure import Figure
+
+        matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
+        matplotlib.rcParams["axes.unicode_minus"] = False
+        return Figure(figsize=figsize, dpi=96)
+    except Exception as e:  # pragma: no cover - 仅未装 matplotlib 时
+        log.info("matplotlib 不可用, 报告图表降级: %s", e)
+        return None
+
+
+def _to_data_uri(fig) -> str:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight")
+    buf.seek(0)
+    return "data:image/png;base64," + base64.b64encode(buf.read()).decode("ascii")
+
+
+def _label(l1_agg: dict, l1: str) -> str:
+    rec = (l1_agg or {}).get(l1) or {}
+    return str(rec.get("desc") or l1)
+
+
+def pie_png(category_amounts: dict) -> str:
+    """动态成本按费用类别饼图; 全 0/空 → 空串。"""
+    items = [
+        (k, float(v or 0.0)) for k, v in (category_amounts or {}).items() if float(v or 0.0) > 0
+    ]
+    if not items:
+        return ""
+    fig = _new_figure((4.2, 3.2))
+    if fig is None:
+        return ""
+    ax = fig.add_subplot(111)
+    labels = [k for k, _ in items]
+    values = [v for _, v in items]
+    ax.pie(
+        values,
+        labels=labels,
+        autopct="%1.1f%%",
+        colors=_PIE[: len(items)],
+        textprops={"fontsize": 8},
+    )
+    ax.set_title("动态成本按费用类别构成", fontsize=10)
+    return _to_data_uri(fig)
+
+
+def bar_budget_vs_dynamic_png(l1_agg: dict) -> str:
+    """本次 动态 vs 预算(一级科目双柱); 空 → 空串。"""
+    keys = sorted(l1_agg or {})
+    if not keys:
+        return ""
+    fig = _new_figure((6.6, 3.0))
+    if fig is None:
+        return ""
+    ax = fig.add_subplot(111)
+    budgets = [float((l1_agg[k] or {}).get("budget", 0.0) or 0.0) for k in keys]
+    dynamics = [float((l1_agg[k] or {}).get("dynamic", 0.0) or 0.0) for k in keys]
+    x = list(range(len(keys)))
+    w = 0.38
+    ax.bar([i - w / 2 for i in x], budgets, width=w, color=_BUDGET, label="预算")
+    ax.bar([i + w / 2 for i in x], dynamics, width=w, color=_DYNAMIC, label="动态成本")
+    ax.set_xticks(x)
+    ax.set_xticklabels([_label(l1_agg, k) for k in keys], rotation=45, ha="right", fontsize=8)
+    ax.legend(fontsize=8)
+    ax.set_title("本次动态成本 vs 预算（一级科目）", fontsize=10)
+    ax.grid(axis="y", linestyle=":", alpha=0.4)
+    return _to_data_uri(fig)
+
+
+def bar_current_vs_previous_png(l1_now: dict, l1_prev: dict) -> str:
+    """本次 vs 上次拍照 动态(一级科目双柱); 两侧并集; 空 → 空串。"""
+    keys = sorted(set(l1_now or {}) | set(l1_prev or {}))
+    if not keys:
+        return ""
+    fig = _new_figure((6.6, 3.0))
+    if fig is None:
+        return ""
+    ax = fig.add_subplot(111)
+
+    def _dyn(agg, k):
+        return float((agg or {}).get(k, {}).get("dynamic", 0.0) or 0.0)
+
+    now = [_dyn(l1_now, k) for k in keys]
+    prev = [_dyn(l1_prev, k) for k in keys]
+    x = list(range(len(keys)))
+    w = 0.38
+    ax.bar([i - w / 2 for i in x], prev, width=w, color=_PREV, label="上次拍照")
+    ax.bar([i + w / 2 for i in x], now, width=w, color=_DYNAMIC, label="本次拍照")
+    labels = [_label(l1_now, k) if k in (l1_now or {}) else _label(l1_prev, k) for k in keys]
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
+    ax.legend(fontsize=8)
+    ax.set_title("本次 vs 上次拍照 动态成本（一级科目）", fontsize=10)
+    ax.grid(axis="y", linestyle=":", alpha=0.4)
+    return _to_data_uri(fig)
+
+
+def history_png(series: dict) -> str:
+    """历次拍照动态柱 + 折线 + 预算横线; 柱超线标红(超预算)。空 → 空串。"""
+    labels = list((series or {}).get("labels") or [])
+    dynamics = list((series or {}).get("dynamics") or [])
+    if not labels or not dynamics:
+        return ""
+    budget_line = float((series or {}).get("budget_line", 0.0) or 0.0)
+    fig = _new_figure((6.6, 3.0))
+    if fig is None:
+        return ""
+    ax = fig.add_subplot(111)
+    x = list(range(len(labels)))
+    colors = [_OVER if (budget_line and d > budget_line) else _DYNAMIC for d in dynamics]
+    ax.bar(x, dynamics, color=colors, width=0.6, label="动态成本")
+    ax.plot(x, dynamics, color="#264478", marker="o", linewidth=1.6, label="动态趋势")
+    if budget_line:
+        ax.axhline(budget_line, color=_BUDGET, linestyle="--", linewidth=1.6, label="预算")
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
+    ax.legend(fontsize=8, loc="upper left")
+    ax.set_title("历次拍照动态成本（柱超预算线 = 超支）", fontsize=10)
+    ax.grid(axis="y", linestyle=":", alpha=0.4)
+    return _to_data_uri(fig)
