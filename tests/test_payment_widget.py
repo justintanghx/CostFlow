@@ -42,6 +42,12 @@ class MergeTimelinesTest(unittest.TestCase):
 
 
 class PaymentWidgetTest(unittest.TestCase):
+    def setUp(self):
+        from costflow.services.i18n import set_language
+
+        set_language("zh")  # 隔离: 其它用例可能切到 en
+        self.addCleanup(lambda: set_language("zh"))
+
     def test_tabs_summary_first_then_projects(self):
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)
@@ -52,7 +58,7 @@ class PaymentWidgetTest(unittest.TestCase):
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)
         w.load({})
-        self.assertEqual(w.tab_labels(), ["付款"])
+        self.assertEqual(w.tab_labels(), ["付款视角"])  # E-M4: 空态占位标签用视角名(i18n)
 
     def test_summary_text_reports_real_totals_and_granularity(self):
         # owner 反馈2: 底部「当前展示」要给付款视角自己的口径(项目/CostCode/已付款/粒度), 不是流程 0。

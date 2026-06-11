@@ -274,9 +274,47 @@ MENU_LABELS: Dict[str, str] = {
 }
 
 
+# B-D 批新视图(付款/指标/成本报告)的持久化 tab 名 + 按钮 + 占位(E-M4)。
+WIDGETS: Dict[str, Dict[str, str]] = {
+    "wd.payment.gran_label": {"zh": "时间粒度：", "en": "Granularity:"},
+    "wd.payment.summary_tab": {"zh": "汇总", "en": "Summary"},
+    "wd.payment.placeholder": {
+        "zh": "当前没有付款数据（请先筛选含数据的项目）。",
+        "en": "No payment data (filter projects with data first).",
+    },
+    "wd.metrics.tab_building": {"zh": "建面单方", "en": "Per Building Area"},
+    "wd.metrics.tab_benchmark": {"zh": "基准单方", "en": "Per Benchmark"},
+    "wd.metrics.tab_contract": {"zh": "合同单方", "en": "Per Contract"},
+    "wd.metrics.placeholder": {
+        "zh": "当前没有可显示的数据（请先筛选项目并导入预算/合同台账）。",
+        "en": "No data to show (filter projects and import budget / contract ledger).",
+    },
+    "wd.report.tab_dynamic": {"zh": "动态成本报告", "en": "Dynamic Cost Report"},
+    "wd.report.tab_post": {"zh": "成本后评估", "en": "Cost Post-Evaluation"},
+    "wd.report.btn_capture": {"zh": "📷 拍照（生成成本快照）", "en": "📷 Snapshot"},
+    "wd.report.btn_report": {"zh": "📑 生成报告（可多项目合并）", "en": "📑 Generate Report"},
+    "wd.report.btn_history": {"zh": "📚 历次报告", "en": "📚 Report History"},
+    "wd.report.btn_history_tip": {
+        "zh": "查看已缓存/上传云端的历次报告版本（标题/时间/编制人）",
+        "en": "View cached / cloud report versions (title / time / author).",
+    },
+    "wd.report.btn_pdf": {"zh": "导出 PDF", "en": "Export PDF"},
+    "wd.report.btn_word": {"zh": "导出 Word", "en": "Export Word"},
+    "wd.report.search_ph": {
+        "zh": "检索拍照（项目/编制人/时间…）",
+        "en": "Search snapshots (project / author / time…)",
+    },
+    "wd.report.del_snapshot": {"zh": "🗑 删除该拍照", "en": "🗑 Delete Snapshot"},
+    "wd.report.placeholder": {
+        "zh": "请选择左侧一条历史拍照查看报告，或点上方「拍照」生成新快照。",
+        "en": "Pick a snapshot on the left, or click Snapshot above to capture one.",
+    },
+}
+
+
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON, TOOLBAR):
+    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS):
         merged.update(section)
     return merged
 

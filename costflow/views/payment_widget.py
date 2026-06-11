@@ -62,7 +62,8 @@ class PaymentViewWidget(QWidget):
         # 顶部粒度切换栏。
         bar = QHBoxLayout()
         bar.setContentsMargins(6, 2, 6, 2)
-        bar.addWidget(QLabel("时间粒度："))
+        self._gran_label = QLabel("时间粒度：")
+        bar.addWidget(self._gran_label)
         self._granularity_combo = QComboBox(self)
         for g in GRANULARITIES:
             self._granularity_combo.addItem(GRANULARITY_LABELS.get(g, g), g)
@@ -76,6 +77,18 @@ class PaymentViewWidget(QWidget):
         # 最近一次 load 的数据(供「所见即所得」导出复用)。
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
         self._amounts_by_project: dict = {}
+        self.retranslate()  # 按当前语言渲染粒度标签(req#4 E-M4)
+
+    def retranslate(self) -> None:
+        """语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。
+
+        粒度下拉项(月/周/半月/季度)与图表标题暂留中文(matplotlib 图 i18n 为后续小项)。"""
+        from costflow.services.i18n import t
+
+        self._gran_label.setText(t("wd.payment.gran_label"))
+        # 汇总标签固定在第 0 位(load 时第一个加入); 项目标签是数据名不译。
+        if self._tabs.count() and self._tabs.tabText(0) in ("汇总", "Summary"):
+            self._tabs.setTabText(0, t("wd.payment.summary_tab"))
 
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"
@@ -116,17 +129,19 @@ class PaymentViewWidget(QWidget):
         ``amounts_by_project`` = ``{project_id: {code: {budget,dynamic,desc}}}``(科目口径),
         给每标签的预算/动态成本列; 汇总标签按码跨项目相加。
         """
+        from costflow.services.i18n import t
+
         self._loaded = (timelines, desc_by_code or {}, project_names or {})
         self._amounts_by_project = amounts_by_project or {}
         self._tabs.clear()
         if not timelines:
-            placeholder = QLabel("当前没有付款数据（请先筛选含数据的项目）。", self)
+            placeholder = QLabel(t("wd.payment.placeholder"), self)
             placeholder.setStyleSheet("color:#9aa0a6; padding:16px;")
-            self._tabs.addTab(placeholder, "付款")
+            self._tabs.addTab(placeholder, t("view.payment"))
             return
         merged = merge_timelines(timelines, granularity=self.current_granularity())
         merged_amounts = _merge_amounts(self._amounts_by_project)
-        self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), SUMMARY_TAB_LABEL)
+        self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab"))
         items = list(timelines.items())
         for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)

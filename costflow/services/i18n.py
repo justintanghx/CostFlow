@@ -102,13 +102,28 @@ class Translator:
 
 # ---- 模块级全局单例(全软件共用一个语言状态) ----
 _translator = Translator()
+_strings_installed = False
+
+
+def _ensure_strings_installed() -> None:
+    """首次取词条前确保 i18n_strings 已注册(免每个调用点都记得 import; 防 key 未注册回退成 key 串)。"""
+    global _strings_installed
+    if _strings_installed:
+        return
+    _strings_installed = True
+    try:
+        import costflow.i18n_strings  # noqa: F401 — 导入触发 install()
+    except Exception:  # noqa: BLE001 — 词条表缺失也不该让取词崩
+        pass
 
 
 def translator() -> Translator:
+    _ensure_strings_installed()
     return _translator
 
 
 def t(key: str, default: Optional[str] = None) -> str:
+    _ensure_strings_installed()
     return _translator.t(key, default)
 
 
@@ -133,4 +148,5 @@ def register_labels(mapping: Dict[str, str]) -> None:
 
 
 def label(text: str) -> str:
+    _ensure_strings_installed()
     return _translator.label(text)

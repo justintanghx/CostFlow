@@ -88,6 +88,15 @@ class MetricsViewWidget(QWidget):
         """更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。"""
         self._area_delegate.set_options(options)
 
+    def retranslate(self) -> None:
+        """语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。"""
+        from costflow.services.i18n import t
+
+        names = [t("wd.metrics.tab_building"), t("wd.metrics.tab_benchmark"), t("wd.metrics.tab_contract")]
+        for i, name in enumerate(names):
+            if i < self._tabs.count():
+                self._tabs.setTabText(i, name)
+
     def load(
         self,
         building: MetricTable | None,
@@ -102,13 +111,23 @@ class MetricsViewWidget(QWidget):
             self._tabs.removeTab(0)
             if old is not None:
                 old.deleteLater()
-        self._tabs.addTab(self._make_tab("building", building, two_line=True), self.TAB_BUILDING)
-        self._tabs.addTab(self._make_tab("benchmark", benchmark, two_line=True), self.TAB_BENCHMARK)
-        self._tabs.addTab(self._make_tab("contract", contract, two_line=False), self.TAB_CONTRACT)
+        from costflow.services.i18n import t
+
+        self._tabs.addTab(
+            self._make_tab("building", building, two_line=True), t("wd.metrics.tab_building")
+        )
+        self._tabs.addTab(
+            self._make_tab("benchmark", benchmark, two_line=True), t("wd.metrics.tab_benchmark")
+        )
+        self._tabs.addTab(
+            self._make_tab("contract", contract, two_line=False), t("wd.metrics.tab_contract")
+        )
 
     def _make_tab(self, kind: str, table: MetricTable | None, two_line: bool) -> QWidget:
         if table is None or not table.rows:
-            ph = QLabel("当前没有可显示的数据（请先筛选项目并导入预算/合同台账）。", self)
+            from costflow.services.i18n import t
+
+            ph = QLabel(t("wd.metrics.placeholder"), self)
             ph.setStyleSheet("color:#9aa0a6; padding:16px;")
             ph.setWordWrap(True)
             return ph

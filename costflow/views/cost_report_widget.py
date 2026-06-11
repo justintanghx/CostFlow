@@ -116,9 +116,28 @@ class CostReportWidget(QWidget):
         splitter.setStretchFactor(1, 1)
         root.addWidget(splitter, 1)
         self._set_placeholder()
+        self.retranslate()  # 按当前语言渲染按钮/tab/占位(req#4 E-M4)
+
+    def retranslate(self) -> None:
+        """语言切换后重译成本报告控件的持久化文字(按钮 / 两子标签名 / 检索占位)。"""
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import t
+
+        self._btn_capture.setText(t("wd.report.btn_capture"))
+        self._btn_report.setText(t("wd.report.btn_report"))
+        self._btn_history.setText(t("wd.report.btn_history"))
+        self._btn_history.setToolTip(t("wd.report.btn_history_tip"))
+        self._btn_pdf.setText(t("wd.report.btn_pdf"))
+        self._btn_word.setText(t("wd.report.btn_word"))
+        self._search.setPlaceholderText(t("wd.report.search_ph"))
+        if self._tabs.count() >= 2:
+            self._tabs.setTabText(0, t("wd.report.tab_dynamic"))
+            self._tabs.setTabText(1, t("wd.report.tab_post"))
 
     def _set_placeholder(self) -> None:
-        msg = "<p style='color:#9aa0a6; padding:12px;'>请选择左侧一条历史拍照查看报告，或点上方「拍照」生成新快照。</p>"
+        from costflow.services.i18n import t
+
+        msg = f"<p style='color:#9aa0a6; padding:12px;'>{t('wd.report.placeholder')}</p>"
         self._report_dynamic.setHtml(msg)
         self._report_post.setHtml(msg)
 
@@ -163,8 +182,10 @@ class CostReportWidget(QWidget):
         sid = str(item.data(_SNAPSHOT_ID_ROLE) or "")
         if not sid:
             return
+        from costflow.services.i18n import t
+
         menu = QMenu(self._snap_list)
-        act_del = QAction("🗑 删除该拍照", menu)
+        act_del = QAction(t("wd.report.del_snapshot"), menu)
         act_del.triggered.connect(lambda: self.snapshot_delete_requested.emit(sid))
         menu.addAction(act_del)
         menu.exec(self._snap_list.viewport().mapToGlobal(pos))

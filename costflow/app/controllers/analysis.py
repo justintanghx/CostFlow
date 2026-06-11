@@ -174,6 +174,14 @@ class AnalysisMixin:
                 grid.retranslate_headers()
             except Exception as e:  # noqa: BLE001
                 print(f"grid headers retranslate warning: {e}")
+        # B-D 批新视图控件(付款/指标/成本报告)的 tab 名 + 按钮(E-M4)。
+        for attr in ("_v2_payment_widget", "_v2_metrics_widget", "_v2_cost_report_widget"):
+            w = getattr(self, attr, None)
+            if w is not None and hasattr(w, "retranslate"):
+                try:
+                    w.retranslate()
+                except Exception as e:  # noqa: BLE001
+                    print(f"{attr} retranslate warning: {e}")
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):
