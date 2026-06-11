@@ -47,6 +47,35 @@ class BuildingMatrixTest(unittest.TestCase):
         self.assertEqual(cells["P2::budget_per_building"], "200.00")  # 200000/1000
         self.assertEqual(cells["P1::dynamic_per_building"], "180.00")  # 360000/2000
 
+    def test_empty_project_group_hidden(self):
+        # item#11: 全空(预算+动态都 0)的项目组自动隐藏, 不出该项目列。
+        from costflow.services.indicator_views import area_unit_rates_for_project
+
+        per_project = dict(self.per_project)
+        per_project["P3"] = area_unit_rates_for_project(
+            {"01-11-0010": {"budget": 0.0, "dynamic": 0.0, "desc": "钢筋"}},
+            {"building_area": 500},
+        )
+        t = build_building_matrix(per_project, ["P1", "P2", "P3"], {"P3": "空项目"})
+        # P3 全空 → 不出列组; 仍是 2 固定 + 6×2。
+        self.assertEqual(len(t.columns), 2 + 6 * 2)
+        self.assertNotIn("mx_p::P3", t.group_labels)
+        self.assertIn("mx_p::P1", t.group_labels)
+
+    def test_all_empty_falls_back_to_show_all(self):
+        # 全部项目都空 → 退回显示所有(避免只剩固定列、看不出项目)。
+        from costflow.services.indicator_views import area_unit_rates_for_project
+
+        empty = {
+            pid: area_unit_rates_for_project(
+                {"01-11-0010": {"budget": 0.0, "dynamic": 0.0}}, {"building_area": 100}
+            )
+            for pid in ("P1", "P2")
+        }
+        t = build_building_matrix(empty, ["P1", "P2"])
+        self.assertIn("mx_p::P1", t.group_labels)
+        self.assertIn("mx_p::P2", t.group_labels)
+
 
 class BenchmarkMatrixTest(unittest.TestCase):
     def test_per_row_benchmark_and_division(self):

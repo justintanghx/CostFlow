@@ -54,6 +54,19 @@ def _all_codes(per_project: dict, project_order: list[str]) -> list[str]:
     return sorted(c for c in codes if c)
 
 
+def _nonempty_projects(per_project: dict, project_order: list[str]) -> list[str]:
+    """item#11: 只保留有数据的项目列组(任一码的预算或动态成本非 0); 全空的项目组自动隐藏。
+
+    ``per_project`` 各码记录含 budget/dynamic。若过滤后为空(所有项目都没数据)→ 退回原顺序,
+    避免矩阵只剩固定列、看不出项目结构。"""
+    kept = []
+    for pid in project_order:
+        recs = per_project.get(pid) or {}
+        if any((r.get("budget") or 0) or (r.get("dynamic") or 0) for r in recs.values()):
+            kept.append(pid)
+    return kept or list(project_order)
+
+
 def _desc_for(code: str, per_project: dict, project_order: list[str], desc_by_code: dict) -> str:
     if desc_by_code and desc_by_code.get(code):
         return desc_by_code[code]
@@ -78,6 +91,7 @@ def build_building_matrix(
     """
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
+    project_order = _nonempty_projects(per_project, project_order)  # item#11 隐藏空项目组
     columns = [
         GridColumn("mx_code", "Cost Code", G_FIXED, width=110),
         GridColumn("mx_desc", "科目中文描述", G_FIXED, width=200),
@@ -140,6 +154,7 @@ def build_benchmark_matrix(
     benchmark_by_code = benchmark_by_code or {}
     names_by_project = names_by_project or {}
     desc_by_code = desc_by_code or {}
+    project_order = _nonempty_projects(per_project_amounts, project_order)  # item#11 隐藏空项目组
     columns = [
         GridColumn("mx_code", "Cost Code", G_FIXED, width=110),
         GridColumn("mx_desc", "科目中文描述", G_FIXED, width=180),
