@@ -48,6 +48,10 @@ class ChartWidgetTest(unittest.TestCase):
 
     def test_title_reflects_granularity(self):
         # owner 反馈2: 切季度后图标题应变「按季度支付额」, 不再硬编码「按月」。
+        from costflow.services.i18n import set_language
+
+        set_language("zh")
+        self.addCleanup(lambda: set_language("zh"))
         try:
             import matplotlib  # noqa: F401
         except Exception:
@@ -62,6 +66,23 @@ class ChartWidgetTest(unittest.TestCase):
         w2 = payment_chart_widget(tl, None, "week")
         self.assertEqual(w2.figure.axes[0].get_title(), "按周支付额")
         w2.deleteLater()
+
+    def test_title_english(self):
+        # E 长尾: 英文界面图标题随语言切。
+        from costflow.services.i18n import set_language
+
+        try:
+            import matplotlib  # noqa: F401
+        except Exception:
+            self.skipTest("matplotlib 未装")
+        self.addCleanup(lambda: set_language("zh"))
+        set_language("en")
+        tl = MonthlyPaymentTimeline(
+            project_id="P1", months=["24Q2"], by_code={"x": {"24Q2": 10.0}}, code_total={"x": 10.0}
+        )
+        w = payment_chart_widget(tl, None, "quarter")
+        self.assertEqual(w.figure.axes[0].get_title(), "Payment by Quarter")
+        w.deleteLater()
 
 
 class BarHitTest(unittest.TestCase):

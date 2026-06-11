@@ -285,6 +285,14 @@ MENU_LABELS: Dict[str, str] = {
 WIDGETS: Dict[str, Dict[str, str]] = {
     "wd.payment.gran_label": {"zh": "时间粒度：", "en": "Granularity:"},
     "wd.payment.summary_tab": {"zh": "汇总", "en": "Summary"},
+    # 时间粒度项(下拉 + 图标题; {p} 占位粒度名, 中英结构不同各自模板)。
+    "gran.month": {"zh": "月", "en": "Month"},
+    "gran.week": {"zh": "周", "en": "Week"},
+    "gran.half_month": {"zh": "半月", "en": "Half-month"},
+    "gran.quarter": {"zh": "季度", "en": "Quarter"},
+    "wd.payment.chart_title": {"zh": "按{p}支付额", "en": "Payment by {p}"},
+    "wd.payment.chart_legend_bar": {"zh": "每{p}支付额", "en": "Per-{p} payment"},
+    "wd.payment.chart_legend_line": {"zh": "波动", "en": "Trend"},
     "wd.payment.placeholder": {
         "zh": "当前没有付款数据（请先筛选含数据的项目）。",
         "en": "No payment data (filter projects with data first).",

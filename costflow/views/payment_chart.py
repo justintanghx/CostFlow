@@ -54,8 +54,10 @@ def payment_chart_widget(
 
     ``granularity`` 决定标题/图例文案(按月/周/半月/季度支付额), 切粒度时图随表一起更新。
     """
+    from ..services.i18n import t
+
     months, totals = monthly_totals(timeline)
-    period_label = GRANULARITY_LABELS.get(granularity, "月")
+    period_label = t(f"gran.{granularity}", GRANULARITY_LABELS.get(granularity, "月"))
     try:
         import matplotlib
 
@@ -75,12 +77,18 @@ def payment_chart_widget(
     x = list(range(len(months)))
     bars = None
     if months:
-        bars = ax.bar(x, totals, color=_BAR_COLOR, width=0.6, label=f"每{period_label}支付额")
-        ax.plot(x, totals, color=_LINE_COLOR, marker="o", linewidth=1.6, label="波动")
+        bars = ax.bar(
+            x, totals, color=_BAR_COLOR, width=0.6,
+            label=t("wd.payment.chart_legend_bar").format(p=period_label),
+        )
+        ax.plot(
+            x, totals, color=_LINE_COLOR, marker="o", linewidth=1.6,
+            label=t("wd.payment.chart_legend_line"),
+        )
         ax.set_xticks(x)
         ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
         ax.legend(fontsize=8, loc="upper left")
-    ax.set_title(f"按{period_label}支付额", fontsize=10)
+    ax.set_title(t("wd.payment.chart_title").format(p=period_label), fontsize=10)
     ax.grid(axis="y", linestyle=":", alpha=0.4)
     fig.tight_layout()
     canvas = FigureCanvasQTAgg(fig)

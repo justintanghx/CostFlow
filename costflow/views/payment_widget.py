@@ -64,9 +64,11 @@ class PaymentViewWidget(QWidget):
         bar.setContentsMargins(6, 2, 6, 2)
         self._gran_label = QLabel("时间粒度：")
         bar.addWidget(self._gran_label)
+        from costflow.services.i18n import t
+
         self._granularity_combo = QComboBox(self)
         for g in GRANULARITIES:
-            self._granularity_combo.addItem(GRANULARITY_LABELS.get(g, g), g)
+            self._granularity_combo.addItem(t(f"gran.{g}", GRANULARITY_LABELS.get(g, g)), g)
         self._granularity_combo.currentIndexChanged.connect(self._on_granularity_changed)
         bar.addWidget(self._granularity_combo)
         bar.addStretch(1)
@@ -82,13 +84,22 @@ class PaymentViewWidget(QWidget):
     def retranslate(self) -> None:
         """语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。
 
-        粒度下拉项(月/周/半月/季度)与图表标题暂留中文(matplotlib 图 i18n 为后续小项)。"""
+        粒度下拉项(月/周/半月/季度)+ 图标题随语言切(E 长尾补全)。"""
         from costflow.services.i18n import t
 
         self._gran_label.setText(t("wd.payment.gran_label"))
+        # 粒度下拉项按当前语言重设(userData=g 不变, 仅显示文字)。
+        for i in range(self._granularity_combo.count()):
+            g = self._granularity_combo.itemData(i)
+            self._granularity_combo.setItemText(i, t(f"gran.{g}", GRANULARITY_LABELS.get(g, g)))
         # 汇总标签固定在第 0 位(load 时第一个加入); 项目标签是数据名不译。
         if self._tabs.count() and self._tabs.tabText(0) in ("汇总", "Summary"):
             self._tabs.setTabText(0, t("wd.payment.summary_tab"))
+        # 图随表重绘(标题/图例已 i18n) → 重新 load 当前数据让图带新语言。
+        timelines, desc, names = self._loaded
+        if timelines:
+            self.load(timelines, desc_by_code=desc, project_names=names,
+                      amounts_by_project=self._amounts_by_project)
 
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"

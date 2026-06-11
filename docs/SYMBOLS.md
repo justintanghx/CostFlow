@@ -407,8 +407,8 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 322 |  |
-| function | `install` | 329 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
+| function | `all_strings` | 330 |  |
+| function | `install` | 337 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
 
 ### `costflow/loader.py`
 
@@ -3298,15 +3298,15 @@ _付款视角复合控件 —— 大改造III C1d。._
 | function | `_merge_amounts `(private)`` | 37 | 跨项目把科目口径金额按 Cost Code 相加(汇总标签的预算/动态成本列)。 |
 | class | `PaymentViewWidget` | 50 | 付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。 |
 | method | `PaymentViewWidget.__init__ `(private)`` | 58 |  |
-| method | `PaymentViewWidget.retranslate` | 82 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
-| method | `PaymentViewWidget.current_granularity` | 93 |  |
-| method | `PaymentViewWidget.summary_text` | 96 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
-| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 113 |  |
-| method | `PaymentViewWidget.tab_labels` | 116 |  |
-| method | `PaymentViewWidget.load` | 119 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
-| method | `PaymentViewWidget._make_tab `(private)`` | 161 |  |
-| method | `PaymentViewWidget._make_table `(private)`` | 175 |  |
-| method | `PaymentViewWidget.export_sheets` | 204 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
+| method | `PaymentViewWidget.retranslate` | 84 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
+| method | `PaymentViewWidget.current_granularity` | 104 |  |
+| method | `PaymentViewWidget.summary_text` | 107 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
+| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 124 |  |
+| method | `PaymentViewWidget.tab_labels` | 127 |  |
+| method | `PaymentViewWidget.load` | 130 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
+| method | `PaymentViewWidget._make_tab `(private)`` | 172 |  |
+| method | `PaymentViewWidget._make_table `(private)`` | 186 |  |
+| method | `PaymentViewWidget.export_sheets` | 215 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/presenter.py`
 
