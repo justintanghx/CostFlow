@@ -1,0 +1,126 @@
+"""成本报告复合控件 —— 大改造III D-M1b。
+
+布局: 顶部「拍照」按钮 + QSplitter(左=历次拍照伸缩列表[时间/项目/动态合计/拍照人] | 右=QTabWidget
+两子标签 动态成本报告 / 成本后评估)。本步只搭骨架 + 拍照列表 + 信号; 报告正文渲染(D-M2)、拍照按钮
+接线与项目选弹窗(D-M1c)在后续步骤。纯展示+发信号控件, 可 offscreen 冒烟。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+TAB_DYNAMIC = "动态成本报告"
+TAB_POST = "成本后评估"
+_SNAPSHOT_ID_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _fmt_ts(ts) -> str:
+    """unix 时间戳字符串 → 可读 ``2024-06-11 14:30``; 解析失败原样返回。"""
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
+        return str(ts or "")
+
+
+def _fmt_amount(x) -> str:
+    try:
+        v = float(x or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    return f"{v:,.2f}" if v else "0.00"
+
+
+class CostReportWidget(QWidget):
+    """成本报告: 历次拍照列表 + 两子标签报告区 + 拍照按钮。"""
+
+    snapshot_requested = pyqtSignal()  # 点「拍照」(控制器弹项目选窗 + 装料 + 存库)
+    snapshot_selected = pyqtSignal(str)  # 选中某历史快照(id) → 控制器渲染其报告
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        # 顶部操作栏。
+        bar = QHBoxLayout()
+        bar.setContentsMargins(6, 4, 6, 4)
+        self._btn_capture = QPushButton("📷 拍照（生成成本快照）", self)
+        self._btn_capture.clicked.connect(lambda: self.snapshot_requested.emit())
+        bar.addWidget(self._btn_capture)
+        bar.addStretch(1)
+        self._hint = QLabel("", self)
+        self._hint.setStyleSheet("color:#5f6368;")
+        bar.addWidget(self._hint)
+        root.addLayout(bar)
+        # 左右分栏(可伸缩)。
+        splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self._snap_list = QListWidget(splitter)
+        self._snap_list.setMaximumWidth(320)
+        self._snap_list.currentItemChanged.connect(self._on_snap_changed)
+        splitter.addWidget(self._snap_list)
+        self._tabs = QTabWidget(splitter)
+        self._tabs.setDocumentMode(True)
+        self._report_dynamic = QTextBrowser(self._tabs)
+        self._report_post = QTextBrowser(self._tabs)
+        self._tabs.addTab(self._report_dynamic, TAB_DYNAMIC)
+        self._tabs.addTab(self._report_post, TAB_POST)
+        splitter.addWidget(self._tabs)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        root.addWidget(splitter, 1)
+        self._set_placeholder()
+
+    def _set_placeholder(self) -> None:
+        msg = "<p style='color:#9aa0a6; padding:12px;'>请选择左侧一条历史拍照查看报告，或点上方「拍照」生成新快照。</p>"
+        self._report_dynamic.setHtml(msg)
+        self._report_post.setHtml(msg)
+
+    def load_snapshots(self, snapshots: list) -> None:
+        """填充左侧历次拍照列表。``snapshots`` = ``[{id,label,created_at,author,total_dynamic,project_name}]``,
+        最新在前(DAO 已排序)。"""
+        self._snap_list.blockSignals(True)
+        self._snap_list.clear()
+        for s in snapshots or []:
+            label = str(s.get("label") or "").strip()
+            head = label or _fmt_ts(s.get("created_at"))
+            sub = f"{s.get('project_name') or ''} · 动态¥{_fmt_amount(s.get('total_dynamic'))}"
+            who = str(s.get("author") or "")
+            item = QListWidgetItem(f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}")
+            item.setData(_SNAPSHOT_ID_ROLE, str(s.get("id") or ""))
+            self._snap_list.addItem(item)
+        self._snap_list.blockSignals(False)
+        if not snapshots:
+            self._hint.setText("该项目暂无历史拍照")
+        else:
+            self._hint.setText(f"共 {len(snapshots)} 次拍照")
+
+    def current_snapshot_id(self) -> str:
+        item = self._snap_list.currentItem()
+        return str(item.data(_SNAPSHOT_ID_ROLE)) if item is not None else ""
+
+    def set_report_html(self, dynamic_html: str = "", post_html: str = "") -> None:
+        """设置两子标签的报告正文(D-M2 调用)。空串保留占位。"""
+        if dynamic_html:
+            self._report_dynamic.setHtml(dynamic_html)
+        if post_html:
+            self._report_post.setHtml(post_html)
+
+    def _on_snap_changed(self, current, _previous) -> None:
+        if current is None:
+            return
+        sid = str(current.data(_SNAPSHOT_ID_ROLE) or "")
+        if sid:
+            self.snapshot_selected.emit(sid)
