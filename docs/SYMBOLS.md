@@ -1696,15 +1696,15 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 | --- | --- | --- | --- |
 | function | `_normalise_text `(private)`` | 33 | Lowercase, keep alnum + CJK, collapse runs of other chars to a space. |
 | function | `recognize_budget_row` | 40 | Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match. |
-| function | `_fuzzy_candidates `(private)`` | 80 | 预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher), |
-| function | `recognize_split_cost_code` | 102 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
-| function | `_recognize_split_impl `(private)`` | 136 |  |
-| function | `recognize_contract_scope` | 195 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
-| function | `_explain_feats `(private)`` | 247 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 260 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 263 |  |
-| method | `_ExplanationMatcher.match` | 280 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 308 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `_fuzzy_candidates `(private)`` | 87 | 预计算并缓存在 index 上的模糊匹配候选: ``[(entry, 归一化候选文本, 复用的 SequenceMatcher), |
+| function | `recognize_split_cost_code` | 109 | Recognize a flow split row's Cost Code (动态成本大改造 M1). |
+| function | `_recognize_split_impl `(private)`` | 143 |  |
+| function | `recognize_contract_scope` | 202 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
+| function | `_explain_feats `(private)`` | 254 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 267 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 270 |  |
+| method | `_ExplanationMatcher.match` | 287 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 315 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/cache.py`
 

@@ -48,13 +48,20 @@ def recognize_budget_row(
     if raw:
         entry = None
         norm = normalise_cost_code(raw)
-        if looks_like_cost_code(norm):
+        is_code = looks_like_cost_code(norm)
+        if is_code:
             entry = index.get(norm)
         if entry is None:
             entry = index.get(raw)  # also peels "<code> <desc>" combined form
         if entry is not None:
             return (entry.code, entry.desc_zh)
-    # ② fuzzy text on name + description
+        # owner item4/5: 单元格本身是「明确的 Cost Code」但字典里没有(如预算用 01-30-0000 而科目释义
+        # 无此码)→ **留空**, 绝不用描述模糊把它乱配到别的码(原 bug: 01-30-0000→01-00-0000 /
+        # 01-30-0030→07-21-0030 Insulation)。字典里没有的科目应空着; 下次重导含该码的科目释义即
+        # code-first 命中(item5)。仅当**没有**明确码时才走描述模糊(③)。
+        if is_code:
+            return ("", "")
+    # ② fuzzy text on name + description(仅当无明确 Cost Code 单元格时, 给描述行兜底识别)
     text = _normalise_text(f"{name_cell or ''} {description_cell or ''}")
     if text:
         best = None

@@ -90,6 +90,11 @@ def test_recognition_code_first_fuzzy_blank():
     assert recognize_budget_row("", "wood framing", "rough carpentry", idx)[0] == "06-11-0000"
     # ③ blank: unknown code and unmatchable text
     assert recognize_budget_row("99-99-9999", "zzz qqq nothing", "", idx) == ("", "")
+    # item4 复核修: 单元格有「明确 Cost Code」但字典没有 → 留空, 绝不用描述模糊乱配到别的码
+    # ("01-30-0000" 不在字典; 描述 "Wood Framing" 本会模糊命中 06-11-0000, 但有明确码 → 应空)。
+    assert recognize_budget_row("01-30-0000", "Wood Framing", "", idx) == ("", "")
+    # 反例: 同描述、**无**明确码 → 仍模糊命中(不破坏纯描述行识别)。
+    assert recognize_budget_row("", "Wood Framing", "", idx)[0] == "06-11-0000"
 
 
 def test_version_dao_add_reimport_history(db):
