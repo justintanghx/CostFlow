@@ -5,7 +5,9 @@ import unittest
 from costflow.services.indicator_views import (
     area_unit_rates_for_project,
     benchmark_unit_rates_for_project,
+    build_name_to_code,
     contract_unit_rates,
+    resolve_project_key,
 )
 
 _AMOUNTS = {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0, "desc": "钢筋"}}
@@ -146,6 +148,68 @@ class ContractUnitRatesTest(unittest.TestCase):
         self.assertEqual(rows[0]["project_id"], "P1")
         self.assertEqual(rows[0]["amount"], 0.0)
         self.assertEqual(rows[0]["cost_code_label"], "")
+
+
+class ProjectKeyResolveTest(unittest.TestCase):
+    """owner 反馈3: 合同台账 project_id 存地址名, 面积按主数据编码索引 → 须地址→编码解析。"""
+
+    def _maps(self):
+        rows = [
+            {"project_id": "S0239", "project_name": "1374 Hampton Dr. Sunnyvale, CA 94087"},
+            {"project_id": "S0042", "project_name": "560 Madrone Ave, Sunnyvale, CA 94085"},
+        ]
+        n2c = build_name_to_code(rows)
+        known = {"S0239", "S0042"}
+        return n2c, known
+
+    def test_address_maps_to_code(self):
+        n2c, known = self._maps()
+        self.assertEqual(
+            resolve_project_key("1374 Hampton Dr. Sunnyvale, CA 94087", n2c, known), "S0239"
+        )
+
+    def test_address_with_extra_whitespace(self):
+        n2c, known = self._maps()
+        self.assertEqual(
+            resolve_project_key("1374 Hampton Dr.   Sunnyvale, CA 94087  ", n2c, known), "S0239"
+        )
+
+    def test_code_prefixed_address(self):
+        # 真实库边角: "S0042  560 Madrone Ave..." → 剥前导编码后按地址匹配。
+        n2c, known = self._maps()
+        self.assertEqual(
+            resolve_project_key("S0042  560 Madrone Ave, Sunnyvale, CA 94085", n2c, known), "S0042"
+        )
+
+    def test_already_code_passthrough(self):
+        n2c, known = self._maps()
+        self.assertEqual(resolve_project_key("S0239", n2c, known), "S0239")
+
+    def test_unresolved_returns_raw(self):
+        n2c, known = self._maps()
+        self.assertEqual(resolve_project_key("某未知地址", n2c, known), "某未知地址")
+
+    def test_contract_unit_rates_with_resolved_keys(self):
+        # 端到端: 合同 line 的地址先经 resolve 成编码, areas/names 按编码命中 → 项目名/面积不空。
+        n2c, known = self._maps()
+        areas = {"S0239": {"building_area": 2000, "living_area": 1800}}
+        names = {"S0239": "1374 Hampton Dr. Sunnyvale, CA 94087"}
+        addr = "1374 Hampton Dr. Sunnyvale, CA 94087"
+        code = resolve_project_key(addr, n2c, known)
+        contracts = [
+            {
+                "id": "C1",
+                "name": "地基",
+                "amount": 80000.0,
+                "fallback_project_id": code,
+                "lines": [{"code": "03-00-0000", "amount": 80000.0, "project_id": code}],
+            }
+        ]
+        rows = contract_unit_rates(contracts, areas, names)
+        r = rows[0]
+        self.assertEqual(r["project_name"], "1374 Hampton Dr. Sunnyvale, CA 94087")
+        self.assertEqual(r["building_area"], 2000)
+        self.assertEqual(r["amount_per_building"], 40.0)  # 80000/2000
 
 
 if __name__ == "__main__":

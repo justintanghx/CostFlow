@@ -71,7 +71,8 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         w.edited.connect(lambda *a: captured.append(a))
         # 合同单方在第三个标签; 它的备注列可编辑。找到该 view 的 model 改备注。
         contract_view = w._tabs.widget(2)
-        model = contract_view.model()
+        # 列筛选(反馈3)后 view.model() 是 ColumnFilterProxy, 源模型(QStandardItemModel)取 sourceModel()。
+        model = contract_view.model().sourceModel()
         # 末列 = 备注(mc_remark)
         remark_col = model.columnCount() - 1
         model.item(0, remark_col).setText("改后备注")

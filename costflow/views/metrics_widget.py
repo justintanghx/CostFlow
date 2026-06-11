@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .metrics_view import G_FIXED, MetricTable
+from .table_column_filter import attach_column_filter
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -125,7 +126,8 @@ class MetricsViewWidget(QWidget):
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
         view = QTableView(self)
-        view.setModel(model)
+        # 每列筛选(反馈3): 点列头弹搜索+多选; 套 ColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
+        attach_column_filter(view, model)
         view.setAlternatingRowColors(True)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)

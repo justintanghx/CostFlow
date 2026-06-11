@@ -7,7 +7,59 @@ cost_logic.area_value(owner 拍板的面积映射)。纯数据、可单测; 矩�
 
 from __future__ import annotations
 
+import re
+
 from ..cost_logic import area_value, compute_area_metric
+
+_CODE_PREFIX_RE = re.compile(r"^[Ss]\d{3,4}(?:-\d+)?")
+
+
+def _norm_name(s: object) -> str:
+    """项目名规范化(合并连续空白 + 小写)用于跨表松匹配。"""
+    return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+
+def build_name_to_code(rows: list) -> dict:
+    """从项目主数据行 ``[{project_id, project_name}]`` 建「规范化项目名(地址) → 项目编码」映射。
+
+    合同台账的 project_id 历史存的是地址名(如 "1374 Hampton Dr..."), 而面积/中文名按主数据编码
+    (如 "S0042")索引; 用此映射把地址解析回编码, 否则合同单方项目名/面积全空(owner 反馈3)。
+    """
+    out: dict = {}
+    for r in rows or []:
+        try:
+            code = str(r["project_id"]).strip()
+            name = str(r["project_name"] or "").strip()
+        except (KeyError, IndexError, TypeError):
+            code = str((r or {}).get("project_id") or "").strip()
+            name = str((r or {}).get("project_name") or "").strip()
+        if name and code:
+            out.setdefault(_norm_name(name), code)
+    return out
+
+
+def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> str:
+    """把合同台账里的项目标识(常是地址名, 偶带编码前缀)解析成项目主数据编码。
+
+    顺序: 已是编码→原样; 规范化地址命中→编码; 剥掉前导编码前缀("S0042  560 Madrone…")再按
+    地址命中→编码; 取前导编码 token 若本身是已知编码。解析不出→原样返回(至少不崩, 面积留空)。
+    """
+    name_to_code = name_to_code or {}
+    known_codes = known_codes or set()
+    s = str(raw or "").strip()
+    if not s or s in known_codes:
+        return s
+    n = _norm_name(s)
+    if n in name_to_code:
+        return name_to_code[n]
+    m = _CODE_PREFIX_RE.match(s)
+    if m:
+        rest = _norm_name(s[m.end() :])
+        if rest in name_to_code:
+            return name_to_code[rest]
+        if m.group(0) in known_codes:
+            return m.group(0)
+    return s
 
 
 def area_unit_rates_for_project(code_amounts: dict, info_values: dict) -> dict:
