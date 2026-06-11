@@ -1673,7 +1673,7 @@ class GridMixin:
                 ViewMode.SUPPLIER: ("＋新增供应商", "－删除选中供应商", True),
                 ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", True),
                 ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", True),
-                ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", False),
+                ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", True),
             }.get(self._v2_view_mode)
             # 导入按钮文案/提示按视角上下文化(让 owner 一眼看懂这是导入「什么」)。
             imp_label = {
@@ -1690,6 +1690,11 @@ class GridMixin:
                     "从 Excel 导入科目释义字典(按 Cost Code 合并, 保护手动改过的行); 导入后即时重算识别与归类",
                 ),
                 ViewMode.CONTRACT_LEDGER: ("导入合同台账…", "从 Excel 批量导入合同台账"),
+                ViewMode.WORKER_ROSTER: (
+                    "导入工人名单…",
+                    "从 Excel 批量导入工人名单(列含 工人姓名/工种/日薪/时薪/Cost Code); "
+                    "按姓名+工种合并, 工种自动识别 Cost Code",
+                ),
             }.get(self._v2_view_mode)
         except Exception:
             cfg = None

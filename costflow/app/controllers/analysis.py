@@ -2056,6 +2056,90 @@ class AnalysisMixin:
             return
         self._v2_recalc_and_refresh()  # R10
 
+    def _v2_import_worker_roster(self) -> None:
+        """工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种
+        合并 upsert(已存在则更新, 不重复建行); 无 Cost Code 的按工种自动识别。仿科目释义/合同导入。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+        from costflow.db import WorkerRosterDAO
+        from costflow.services.budget_recognition import recognize_split_cost_code
+        from costflow.services.worker_roster_import import parse_worker_rows
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择工人名单 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return
+        try:
+            from openpyxl import load_workbook
+
+            wb = load_workbook(path, data_only=True)
+        except Exception as e:
+            QMessageBox.warning(self, "工人名单导入", f"无法打开 Excel:\n{e}")
+            return
+        names = wb.sheetnames
+        if not names:
+            QMessageBox.information(self, "工人名单导入", "工作簿没有工作表。")
+            return
+        if len(names) == 1:
+            sheet_name = names[0]
+        else:
+            sheet_name, ok = QInputDialog.getItem(
+                self, "选择工作表", "请选择工人名单所在工作表:", names, 0, False
+            )
+            if not ok:
+                return
+        ws = wb[sheet_name]
+        values = [[c.value for c in row] for row in ws.iter_rows()]
+        parsed = parse_worker_rows(values)
+        if not parsed:
+            QMessageBox.information(
+                self,
+                "工人名单导入",
+                "未识别到工人。请确认表中有一行表头含「工人姓名/姓名/Name」列。",
+            )
+            return
+        dao = WorkerRosterDAO(self._costflow_db)
+        # 按 姓名+工种 去重(已存在→更新对应行, 不新建; owner: 重导同名单不应翻倍)。
+        existing = {}
+        for r in dao.list("local"):
+            key = (str(r["worker_name"] or "").strip().lower(), str(r["labor_trade"] or "").strip().lower())
+            existing.setdefault(key, str(r["id"]))
+        index = getattr(self, "_costflow_cost_codes", None)
+        added = updated = 0
+        try:
+            for w in parsed:
+                code = w.scope_cost_code
+                if not code and w.labor_trade and index is not None:
+                    c, _desc, state = recognize_split_cost_code(w.labor_trade, "", index)
+                    if c and state != "unmatched":
+                        code = c
+                key = (w.worker_name.strip().lower(), w.labor_trade.strip().lower())
+                wid = existing.get(key)
+                dao.upsert(
+                    "local",
+                    wid,
+                    worker_name=w.worker_name,
+                    labor_trade=w.labor_trade,
+                    scope_cost_code=code,
+                    day_rate=w.day_rate,
+                    hour_rate=w.hour_rate,
+                )
+                if wid:
+                    updated += 1
+                else:
+                    added += 1
+                    existing[key] = "imported"  # 同文件内重复姓名+工种第二条算更新
+        except Exception as e:
+            QMessageBox.warning(self, "工人名单导入", f"导入失败：\n{e}")
+            return
+        self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
+        QMessageBox.information(
+            self, "工人名单导入", f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
+        )
+
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
         if self._costflow_db is None:
@@ -2068,6 +2152,9 @@ class AnalysisMixin:
 
             if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
                 self._v2_import_contract_ledger()
+                return
+            if self._v2_view_mode == ViewMode.WORKER_ROSTER:
+                self._v2_import_worker_roster()
                 return
             if self._v2_view_mode == ViewMode.PROJECT_INFO:
                 from PyQt6.QtWidgets import QMessageBox as _QMB
