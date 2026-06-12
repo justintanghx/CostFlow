@@ -165,6 +165,11 @@ COLUMN_LABELS: Dict[str, str] = {
     "剩余未付款比例": "Remaining Unpaid %",
     "动态单方指标": "Dynamic Unit-Area Metric",
     "动态成本": "Dynamic Cost",
+    # 科目视角重做 5 大类合并表头(中→英草稿, 待 owner 过目修订); 仅 EN 界面转, CN 不变。
+    "成本科目": "Cost Subject",
+    "付款信息": "Payment Info",
+    "流程信息": "Process Info",
+    "预算": "Budget",
     "动态成本单价指标": "Dynamic Unit-Price Metric",
     "动态成本单方指标": "Dynamic Unit-Area Metric",
     "单价": "Unit Price",
