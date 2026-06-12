@@ -12,8 +12,11 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
+    QHBoxLayout,
     QLabel,
+    QPushButton,
     QStyledItemDelegate,
     QTableView,
     QTabWidget,
@@ -80,9 +83,20 @@ class MetricsViewWidget(QWidget):
         self._loaded: dict[str, MetricTable | None] = {}
         self._suppress = False  # 填充模型时压制 itemChanged, 不误判为用户编辑
         self._area_delegate = _AreaTypeDelegate(BENCHMARK_OPTIONS, self)
+        self._tab_state: dict = {}  # kind → 预算/动态/全部 切换状态(建面/基准)
+        self._measure_groups: dict = {}  # 保活 QButtonGroup(否则按钮组被回收→切换失灵)
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
+
+    def table_view(self, kind: str):
+        """取某子标签内层 QTableView: 建面/基准在 预算/动态/全部 切换容器内(随切换重建),
+        合同单方直接是表。控制器/测试用(不要直接 _tabs.widget(i), 那是容器)。"""
+        st = self._tab_state.get(kind)
+        if st:
+            return st["view"]
+        idx = {"building": 0, "benchmark": 1, "contract": 2}.get(kind)
+        return self._tabs.widget(idx) if idx is not None else None
 
     def set_benchmark_options(self, options) -> None:
         """更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。"""
@@ -135,6 +149,79 @@ class MetricsViewWidget(QWidget):
             ph.setStyleSheet("color:#9aa0a6; padding:16px;")
             ph.setWordWrap(True)
             return ph
+        # 建面/基准单方: 顶部加 预算/动态/全部 列切换(owner 2026-06-12 验收答复②); 合同单方无切换。
+        if kind in ("building", "benchmark"):
+            return self._make_toggleable_tab(kind, table, two_line)
+        return self._build_table_view(kind, table, two_line)
+
+    def _make_toggleable_tab(self, kind: str, table: MetricTable, two_line: bool) -> QWidget:
+        """建面/基准单方页 = 顶部 预算/动态/全部 切换条 + 下方矩阵(按当前模式过滤列)。"""
+        container = QWidget(self)
+        lay = QVBoxLayout(container)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        lay.addWidget(self._make_measure_bar(kind))
+        view = self._build_table_view(kind, self._filtered_table(table, "all"), two_line)
+        lay.addWidget(view)
+        self._tab_state[kind] = {
+            "layout": lay,
+            "table": table,
+            "two_line": two_line,
+            "view": view,
+            "mode": "all",
+        }
+        return container
+
+    def _make_measure_bar(self, kind: str) -> QWidget:
+        bar = QWidget(self)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(6, 2, 6, 0)
+        h.setSpacing(4)
+        grp = QButtonGroup(bar)
+        grp.setExclusive(True)
+        for mode, label in (("all", "全部"), ("budget", "预算"), ("dynamic", "动态")):
+            btn = QPushButton(label, bar)
+            btn.setCheckable(True)
+            btn.setChecked(mode == "all")
+            btn.setMaximumWidth(72)
+            btn.clicked.connect(lambda _c=False, k=kind, m=mode: self._apply_measure_mode(k, m))
+            grp.addButton(btn)
+            h.addWidget(btn)
+        h.addStretch(1)
+        self._measure_groups[kind] = grp  # 保活, 否则按钮组被回收
+        return bar
+
+    def _filtered_table(self, table: MetricTable, mode: str) -> MetricTable:
+        """按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态
+        分组)无意义 → 退 2 级表头(项目名 / 列名); 「全部」保留原三级表头。"""
+        from .metrics_view import visible_measure_keys
+
+        keys = visible_measure_keys(table.columns, mode)
+        cols = [c for c in table.columns if c.key in keys]
+        mid = (
+            {k: v for k, v in (table.mid_labels or {}).items() if k in keys}
+            if mode == "all"
+            else {}
+        )
+        return MetricTable(
+            columns=cols, rows=table.rows, group_labels=table.group_labels, mid_labels=mid
+        )
+
+    def _apply_measure_mode(self, kind: str, mode: str) -> None:
+        st = self._tab_state.get(kind)
+        if not st:
+            return
+        st["mode"] = mode
+        old = st["view"]
+        new_view = self._build_table_view(
+            kind, self._filtered_table(st["table"], mode), st["two_line"]
+        )
+        st["layout"].removeWidget(old)
+        old.deleteLater()
+        st["layout"].addWidget(new_view)
+        st["view"] = new_view
+
+    def _build_table_view(self, kind: str, table: MetricTable, two_line: bool) -> QWidget:
         model = QStandardItemModel(len(table.rows), len(table.columns), self)
         headers = []
         for c in table.columns:

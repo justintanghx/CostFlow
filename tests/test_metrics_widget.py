@@ -54,7 +54,7 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         # 复核修: 基准指标列挂面积类型下拉 delegate(非自由文本)。
         w = MetricsViewWidget()
         w.load(*_tables())
-        bench_view = w._tabs.widget(1)  # 基准单方
+        bench_view = w.table_view("benchmark")  # 基准单方(切换容器内层表)
         benchmark = w._loaded["benchmark"]
         ci = next(i for i, c in enumerate(benchmark.columns) if c.key == "mx_benchmark")
         self.assertIs(bench_view.itemDelegateForColumn(ci), w._area_delegate)
@@ -70,7 +70,7 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         captured = []
         w.edited.connect(lambda *a: captured.append(a))
         # 合同单方在第三个标签; 它的备注列可编辑。找到该 view 的 model 改备注。
-        contract_view = w._tabs.widget(2)
+        contract_view = w.table_view("contract")
         # 列筛选(反馈3)后 view.model() 是 ColumnFilterProxy, 源模型(QStandardItemModel)取 sourceModel()。
         model = contract_view.model().sourceModel()
         # 末列 = 备注(mc_remark)
@@ -119,7 +119,7 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         w = MetricsViewWidget()
         self.addCleanup(w.deleteLater)
         w.load(building, None, None)
-        model = w._tabs.widget(0).model().sourceModel()
+        model = w.table_view("building").model().sourceModel()
         texts = [model.item(r, 0).text() for r in range(model.rowCount())]
         l1 = next(t for t in texts if "06-00-0000" in t)
         l2 = next(t for t in texts if "06-11-0000" in t)
@@ -130,6 +130,36 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         # 导出值(row.cells)不带缩进。
         by_code = {r.cells["mx_code"]: r for r in building.rows}
         self.assertEqual(by_code["06-11-0010"].cells["mx_code"], "06-11-0010")
+
+    def test_measure_toggle_filters_columns_and_header_level(self):
+        # owner 2026-06-12 验收答复②: 建面单方 预算/动态/全部 列切换。全部=6列/项目(三级表头);
+        # 预算/动态各 3列/项目(退二级表头, 无建筑/生活中间行)。
+        from costflow.views.metrics_header import MetricsHeaderView
+
+        building = build_building_matrix(
+            {"P1": {"01-11-0010": {"budget": 100, "dynamic": 80}}},
+            ["P1"],
+            {"P1": "麦德龙"},
+            code_list=[("01-11-0010", 3)],
+            areas_by_project={"P1": {"building_area": 2000, "living_area": 1800}},
+        )
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(building, None, None)
+        bv = w.table_view("building")
+        self.assertEqual(bv.model().columnCount(), 8)  # 默认全部: 2 固定 + 6
+        self.assertEqual(bv.horizontalHeader()._levels, 3)  # 三级表头
+        w._apply_measure_mode("building", "budget")
+        bv = w.table_view("building")  # 切换后内层表重建
+        self.assertEqual(bv.model().columnCount(), 5)  # 2 固定 + 3 预算
+        self.assertIsInstance(bv.horizontalHeader(), MetricsHeaderView)
+        self.assertEqual(bv.horizontalHeader()._levels, 2)  # 单一计量 → 退二级
+        w._apply_measure_mode("building", "dynamic")
+        self.assertEqual(w.table_view("building").model().columnCount(), 5)  # 2 + 3 动态
+        w._apply_measure_mode("building", "all")
+        bv = w.table_view("building")
+        self.assertEqual(bv.model().columnCount(), 8)
+        self.assertEqual(bv.horizontalHeader()._levels, 3)  # 切回三级
 
     def test_merged_header_levels_and_spans(self):
         # owner req④ M2: 建面=三级合并表头(项目名/面积类型/列名), 基准=两级; 项目名横跨全部列。
@@ -152,8 +182,8 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         w = MetricsViewWidget()
         self.addCleanup(w.deleteLater)
         w.load(building, benchmark, None)
-        bh = w._tabs.widget(0).horizontalHeader()
-        kh = w._tabs.widget(1).horizontalHeader()
+        bh = w.table_view("building").horizontalHeader()
+        kh = w.table_view("benchmark").horizontalHeader()
         self.assertIsInstance(bh, MetricsHeaderView)
         self.assertEqual(bh._levels, 3)  # 建面: 项目名/面积类型/列名
         self.assertEqual(kh._levels, 2)  # 基准: 项目名/列名

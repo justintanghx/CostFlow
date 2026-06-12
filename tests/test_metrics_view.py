@@ -135,6 +135,72 @@ class BenchmarkMatrixTest(unittest.TestCase):
         self.assertIn("mx_benchmark", t.rows[0].editable_override)
 
 
+class MeasureToggleKeysTest(unittest.TestCase):
+    """owner 2026-06-12 验收答复②: 预算/动态/全部 列切换 —— visible_measure_keys 纯函数。"""
+
+    def test_building_budget_dynamic_all(self):
+        from costflow.views.metrics_view import visible_measure_keys
+
+        t = build_building_matrix(
+            {"P1": {"01-11-0010": {"budget": 1, "dynamic": 1}}},
+            ["P1"],
+            code_list=[("01-11-0010", 3)],
+        )
+        cols = t.columns
+        self.assertEqual(visible_measure_keys(cols, "all"), {c.key for c in cols})  # 全部=所有列
+        budget = visible_measure_keys(cols, "budget")
+        self.assertEqual(
+            budget,
+            {
+                "mx_code",
+                "mx_desc",
+                "P1::budget",
+                "P1::budget_per_building",
+                "P1::budget_per_living",
+            },
+        )
+        dynamic = visible_measure_keys(cols, "dynamic")
+        self.assertEqual(
+            dynamic,
+            {
+                "mx_code",
+                "mx_desc",
+                "P1::dynamic",
+                "P1::dynamic_per_building",
+                "P1::dynamic_per_living",
+            },
+        )
+
+    def test_benchmark_qty_always_shown(self):
+        from costflow.views.metrics_view import visible_measure_keys
+
+        t = build_benchmark_matrix(
+            {"P1": {"01-11-0010": {"budget": 1, "dynamic": 1}}},
+            {"P1": {"building_area": 100}},
+            ["P1"],
+            code_list=[("01-11-0010", 3)],
+        )
+        cols = t.columns
+        budget = visible_measure_keys(cols, "budget")
+        # 固定 3 列(含基准指标) + 基准工程量(恒显) + 2 预算列。
+        self.assertEqual(
+            budget,
+            {
+                "mx_code",
+                "mx_desc",
+                "mx_benchmark",
+                "P1::qty",
+                "P1::budget",
+                "P1::budget_per_benchmark",
+            },
+        )
+        dynamic = visible_measure_keys(cols, "dynamic")
+        self.assertIn("P1::qty", dynamic)  # 基准工程量预算/动态都要
+        self.assertIn("P1::dynamic", dynamic)
+        self.assertIn("P1::dynamic_per_benchmark", dynamic)
+        self.assertNotIn("P1::budget", dynamic)
+
+
 class ContractTableTest(unittest.TestCase):
     def test_14_columns_and_row_mapping(self):
         contracts = [

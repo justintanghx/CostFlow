@@ -144,9 +144,7 @@ def build_building_matrix(
         l_txt = f"生活面积 {_fmt_num(l_area)}".strip() if l_area else "生活面积"
         for i, (suffix, label, _src) in enumerate(per_proj_specs):
             key = f"{pid}::{suffix}"
-            columns.append(
-                GridColumn(key, label, grp, is_amount=True, align="right", width=104)
-            )
+            columns.append(GridColumn(key, label, grp, is_amount=True, align="right", width=104))
             # 中间行(Excel 式): 前 3 列归「建筑面积」、后 3 列归「生活面积」(各显其面积值, 合并)。
             if i < 3:
                 mid_labels[key] = (b_txt, f"mid::{pid}::b")
@@ -173,9 +171,7 @@ def build_building_matrix(
         )
         brow.raw_cells["cost_code"] = code  # 裸码(mx_code 现显 combined, 编辑/定位仍用裸码)
         rows.append(brow)
-    return MetricTable(
-        columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels
-    )
+    return MetricTable(columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels)
 
 
 def build_benchmark_matrix(
@@ -251,6 +247,34 @@ def build_benchmark_matrix(
         row.editable_override.add("mx_benchmark")
         rows.append(row)
     return MetricTable(columns=columns, rows=rows, group_labels=group_labels)
+
+
+def visible_measure_keys(columns, mode: str) -> set:
+    """按「预算 / 动态 / 全部」模式返回应显示的列 key 集合(owner 2026-06-12 验收答复② 列切换)。
+
+    - 固定列(Cost Code/科目中文描述/基准指标, ``group_id == G_FIXED``)恒显;
+    - 基准工程量(基准单方的 ``::qty``)恒显——预算/动态两侧都要;
+    - 预算列(key 含 ``budget``)仅在 全部 / 预算 模式;
+    - 动态列(key 含 ``dynamic``)仅在 全部 / 动态 模式。
+    建面单方: 预算=预算金额+预算建面单方+预算生活单方; 动态=动态成本+动态建面单方+动态生活单方。
+    基准单方: 预算=基准工程量+预算金额+预算基准单方; 动态=基准工程量+动态成本+动态基准单方。
+    ``mode`` ∈ {"all","budget","dynamic"}(非法值退 "all")。纯函数。"""
+    mode = mode if mode in ("all", "budget", "dynamic") else "all"
+    keys: set = set()
+    for c in columns:
+        key = c.key
+        if c.group_id == G_FIXED:
+            keys.add(key)
+            continue
+        suffix = key.split("::", 1)[1] if "::" in key else key
+        if suffix == "qty":  # 基准工程量: 预算/动态都要(分母)
+            keys.add(key)
+            continue
+        is_budget = "budget" in suffix
+        is_dynamic = "dynamic" in suffix
+        if mode == "all" or (mode == "budget" and is_budget) or (mode == "dynamic" and is_dynamic):
+            keys.add(key)
+    return keys
 
 
 # 合同单方竖表 14 列: (key, label, 是否金额, 是否可编辑)。
