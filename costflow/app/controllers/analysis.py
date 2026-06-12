@@ -3555,6 +3555,11 @@ class AnalysisMixin:
                     if idx is not None:
                         ent = idx.get(combined)
                         bare = ent.code if ent is not None else combined
+                    # owner 2026-06-13「只算科目行本身」: 标记本行是不是「缩进明细拆解行」——
+                    # 预算表里 Cost Code 单元格为空、靠继承上一行得到码的行 = 明细拆解行(科目行
+                    # 金额的细分)。presenter._budget_count_rows 据此在求和时只数科目行(有码格),
+                    # 不把拆解行重复加一遍(850 预算从 341,607 修正回 Excel 的 318,177)。
+                    raw_cc = str(_cell(values, f2i, r, "cost_code") or "").strip()
                     out[bare].append(
                         {
                             "item": str(_cell(values, f2i, r, "item") or ""),
@@ -3565,6 +3570,7 @@ class AnalysisMixin:
                             "budget": _cell(values, f2i, r, "budget"),
                             "remark": str(_cell(values, f2i, r, "remark") or ""),
                             "project_id": str(pid),
+                            "is_breakdown": not bool(raw_cc),
                         }
                     )
         except Exception as e:

@@ -1550,11 +1550,15 @@ def _build_cost_code_view(
         # 小计行金额/工程量求和、单行时透传明细; 无工作簿预算时回退旧 ``budgets`` 表(qty*price 兜底)。
         wb_rows = (project_budgets_by_code or {}).get(code) or []
         if wb_rows:
-            qty_sum = round(sum(_to_float(r.get("quantity")) for r in wb_rows), 4)
-            amt_sum = round(sum(_to_float(r.get("budget")) for r in wb_rows), 2)
-            single = wb_rows[0] if len(wb_rows) == 1 else None
+            # owner 2026-06-13「只算科目行本身」: 小计金额/工程量只数科目行(有码格), 不把它下面
+            # 缩进的明细拆解行重复相加(防同一笔预算双计, 850 因此从 341,607 修正回 318,177)。
+            # 拆解明细仍在下方逐行展示(Step 2 改为右键弹窗)。见 _budget_count_rows。
+            count_rows = _budget_count_rows(wb_rows)
+            qty_sum = round(sum(_to_float(r.get("quantity")) for r in count_rows), 4)
+            amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
+            single = count_rows[0] if len(count_rows) == 1 else None
             header.cells["bg_item"] = (
-                str(single.get("item") or "") if single else f"{len(wb_rows)} 项预算"
+                str(single.get("item") or "") if single else f"{len(count_rows)} 项预算"
             )
             header.cells["bg_desc"] = str(single.get("description") or "") if single else ""
             header.cells["bg_qty"] = str(qty_sum) if qty_sum else ""
@@ -2510,12 +2514,34 @@ def _parent_codes(cost_codes: CostCodeIndex) -> Set[str]:
     return parents
 
 
+def _budget_count_rows(wb_rows):
+    """用于求和的「科目行」= 预算表里那一格有 Cost Code 的行(``is_breakdown`` 假); 若这些科目行
+    都没有金额(预算只挂在它下面缩进的明细拆解行上)→ 退回全部行, 预算不丢。
+
+    owner 2026-06-13 确认「只算科目行本身」: 一个科目行(如『橱柜材料 7,378.82』)下面常跟几条无码
+    的缩进小行(7,201.09 + 177.73, 即上面那行的拆解), 它们经识别继承了上面的码。旧实现把科目行 +
+    拆解行全求和 → 同一笔预算算两遍(850 显示 341,607 而非 Excel 的 318,177)。本助手只取科目行,
+    拆解明细仅供逐行/右键弹窗查看, 不再重复相加。rows 未标 ``is_breakdown``(老路径/老测试)时全部
+    视为科目行 → 行为不变(向后兼容)。"""
+    anchors = [r for r in wb_rows if not r.get("is_breakdown")]
+    if any(_to_float(r.get("budget")) for r in anchors):
+        return anchors
+    return list(wb_rows)
+
+
+def _code_budget_own(wb_rows) -> float:
+    """该码自己的预算金额 = 只算科目行(见 :func:`_budget_count_rows`), 不重复加缩进明细行。"""
+    return round(sum(_to_float(r.get("budget")) for r in _budget_count_rows(wb_rows)), 2)
+
+
 def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:
     """该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则
-    旧 ``budgets`` 表(无金额时 qty*price 兜底)。返回 ``(amount, has_budget)``。"""
+    旧 ``budgets`` 表(无金额时 qty*price 兜底)。返回 ``(amount, has_budget)``。
+
+    工作簿预算只算「科目行本身」(owner 2026-06-13), 不把科目行下面缩进的明细拆解行重复相加。"""
     wb_rows = (project_budgets_by_code or {}).get(code) or []
     if wb_rows:
-        return round(sum(_to_float(r.get("budget")) for r in wb_rows), 2), True
+        return _code_budget_own(wb_rows), True
     if ent:
         b = budgets.get(("*", code)) or {}
         bv = b.get("budget")
