@@ -113,3 +113,40 @@ def test_build_cost_report_multi_project_merge(loaded_window):
     # 乙: 仅一次 → 无上次
     assert by_name["项目乙"]["previous"] is None
     assert report["generated_by"]  # 编制人非空
+
+
+def test_build_cost_report_honors_version_overrides(loaded_window):
+    """item1: 用户显式选「本次/上次对比」快照版本时, 报告用所选版本(不强制用最新)。"""
+    import json
+    import time
+
+    from costflow.db import CostSnapshotDAO
+    from costflow.services.cost_snapshot import build_cost_snapshot
+
+    win = loaded_window
+    dao = CostSnapshotDAO(win._costflow_db)
+
+    def _cap(pid, name, dyn, ts):
+        snap = build_cost_snapshot(
+            pid,
+            name,
+            {"01-11-0010": {"budget": 100.0, "dynamic": dyn, "has_budget": True, "desc": "x"}},
+        )
+        return dao.create_snapshot(
+            "local",
+            project_id=pid,
+            snapshot_json=json.dumps(snap, ensure_ascii=False),
+            total_budget=100.0,
+            total_dynamic=dyn,
+            created_at=str(ts),
+        )
+
+    base = time.time()
+    old_id = _cap("PC", "项目丙", 70.0, base)  # 旧
+    _cap("PC", "项目丙", 130.0, base + 10)  # 新(最新)
+    # 用户选: 本次=旧快照(70), 不做上期对比。报告应以 70 为本次、无上次(而非默认 130/70)。
+    overrides = {"PC": {"current": old_id, "previous": ""}}
+    report = win._v2_build_cost_report(["PC"], overrides=overrides)
+    p = report["projects"][0]
+    assert p["snapshot"]["totals"]["dynamic"] == 70.0  # 用了所选的旧快照
+    assert p["previous"] is None  # 上次对比=无

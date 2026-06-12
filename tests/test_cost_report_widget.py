@@ -108,6 +108,28 @@ class CostReportWidgetTest(unittest.TestCase):
         w._search.setText("")  # 清空 → 还原全集
         self.assertEqual(w._snap_list.count(), 2)
 
+    def test_sort_by_amount_and_time(self):
+        # req#2: 左栏排序——默认时间新→旧(S2 在前); 切金额低→高 → S1(10万)在前。
+        from costflow.views.cost_report_widget import _SNAPSHOT_ID_ROLE, _SORT_AMT_ASC
+
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.load_snapshots(_snaps())
+        self.assertEqual(str(w._snap_list.item(0).data(_SNAPSHOT_ID_ROLE)), "S2")  # 新→旧
+        w._sort.setCurrentText(_SORT_AMT_ASC)
+        self.assertEqual(str(w._snap_list.item(0).data(_SNAPSHOT_ID_ROLE)), "S1")  # 10万在前
+
+    def test_filter_by_author(self):
+        # req#2: 左栏「编制人」筛选下拉(全部 + distinct 作者)。
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.load_snapshots(_snaps())
+        # 下拉含「全部 / alice / bob」。
+        authors = [w._filter_author.itemText(i) for i in range(w._filter_author.count())]
+        self.assertEqual(authors, ["全部", "alice", "bob"])
+        w._filter_author.setCurrentText("bob")  # 只剩 S1(bob)
+        self.assertEqual(w._snap_list.count(), 1)
+
     def test_right_click_delete_emits_id(self):
         # req#19: 右键某拍照触发删除信号(控制器再确认+软删)。
         from costflow.views.cost_report_widget import _SNAPSHOT_ID_ROLE

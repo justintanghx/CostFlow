@@ -12,6 +12,7 @@ from datetime import datetime
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -24,6 +25,22 @@ from PyQt6.QtWidgets import (
     QTextBrowser,
     QVBoxLayout,
     QWidget,
+)
+
+# 左栏排序选项(req#2): 标签 → (键函数取值, 是否逆序)。
+_SORT_NEW_FIRST = "时间（新→旧）"
+_SORT_OLD_FIRST = "时间（旧→新）"
+_SORT_AMT_DESC = "动态金额（高→低）"
+_SORT_AMT_ASC = "动态金额（低→高）"
+_SORT_PROJECT = "项目名"
+_SORT_AUTHOR = "编制人"
+_SORT_OPTIONS = (
+    _SORT_NEW_FIRST,
+    _SORT_OLD_FIRST,
+    _SORT_AMT_DESC,
+    _SORT_AMT_ASC,
+    _SORT_PROJECT,
+    _SORT_AUTHOR,
 )
 
 TAB_DYNAMIC = "动态成本报告"
@@ -98,6 +115,26 @@ class CostReportWidget(QWidget):
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._apply_snap_filter)
         left_box.addWidget(self._search)
+        # req#2: 排序 + 筛选(项目/编制人)。与检索框一起作用于左栏拍照列表。
+        sort_row = QHBoxLayout()
+        sort_row.setSpacing(3)
+        sort_row.addWidget(QLabel("排序", left))
+        self._sort = QComboBox(left)
+        self._sort.addItems(list(_SORT_OPTIONS))
+        self._sort.currentIndexChanged.connect(self._apply_snap_filter)
+        sort_row.addWidget(self._sort, 1)
+        left_box.addLayout(sort_row)
+        filt_row = QHBoxLayout()
+        filt_row.setSpacing(3)
+        self._filter_project = QComboBox(left)
+        self._filter_project.currentIndexChanged.connect(self._apply_snap_filter)
+        self._filter_author = QComboBox(left)
+        self._filter_author.currentIndexChanged.connect(self._apply_snap_filter)
+        filt_row.addWidget(QLabel("项目", left))
+        filt_row.addWidget(self._filter_project, 1)
+        filt_row.addWidget(QLabel("编制人", left))
+        filt_row.addWidget(self._filter_author, 1)
+        left_box.addLayout(filt_row)
         self._snap_list = QListWidget(left)
         self._snap_list.currentItemChanged.connect(self._on_snap_changed)
         self._snap_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -143,34 +180,100 @@ class CostReportWidget(QWidget):
 
     def load_snapshots(self, snapshots: list) -> None:
         """填充左侧历次拍照列表。``snapshots`` = ``[{id,label,created_at,author,total_dynamic,project_name}]``,
-        最新在前(DAO 已排序)。保留全集供检索框过滤(req#2)。"""
+        最新在前(DAO 已排序)。保留全集供检索/排序/筛选(req#2)。"""
         self._all_snapshots = list(snapshots or [])
+        self._rebuild_filter_options()
         self._apply_snap_filter()
 
+    def _rebuild_filter_options(self) -> None:
+        """据当前全集刷新「项目 / 编制人」筛选下拉(保留用户已选, 失效则回「全部」)。req#2。"""
+
+        def _fill(combo: QComboBox, values: list[str]) -> None:
+            prev = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("全部")
+            for v in values:
+                combo.addItem(v)
+            i = combo.findText(prev)
+            combo.setCurrentIndex(i if i >= 0 else 0)
+            combo.blockSignals(False)
+
+        projects, authors = [], []
+        seen_p, seen_a = set(), set()
+        for s in self._all_snapshots:
+            p = str(s.get("project_name") or "").strip()
+            if p and p not in seen_p:
+                seen_p.add(p)
+                projects.append(p)
+            a = str(s.get("author") or "").strip()
+            if a and a not in seen_a:
+                seen_a.add(a)
+                authors.append(a)
+        _fill(self._filter_project, sorted(projects))
+        _fill(self._filter_author, sorted(authors))
+
     def _apply_snap_filter(self) -> None:
-        """按检索框文本过滤历次拍照(req#2: 项目/编制人/时间/标题任一含关键词即显示)。"""
+        """按 检索框 + 项目/编制人筛选 + 排序 重建历次拍照列表(req#2)。"""
         query = str(self._search.text() or "").strip().casefold()
-        self._snap_list.blockSignals(True)
-        self._snap_list.clear()
-        shown = 0
+        want_proj = self._filter_project.currentText() if self._filter_project.currentIndex() > 0 else ""
+        want_author = self._filter_author.currentText() if self._filter_author.currentIndex() > 0 else ""
+
+        def _num(x) -> float:
+            try:
+                return float(x or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _ts(x) -> float:
+            try:
+                return float(x or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        rows = []
         for s in self._all_snapshots:
             label = str(s.get("label") or "").strip()
             head = label or _fmt_ts(s.get("created_at"))
-            sub = f"{s.get('project_name') or ''} · 动态¥{_fmt_amount(s.get('total_dynamic'))}"
+            proj = str(s.get("project_name") or "")
             who = str(s.get("author") or "")
+            sub = f"{proj} · 动态¥{_fmt_amount(s.get('total_dynamic'))}"
             text = f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}"
             if query and query not in text.casefold():
                 continue
+            if want_proj and proj != want_proj:
+                continue
+            if want_author and who != want_author:
+                continue
+            rows.append((s, text))
+
+        sort_key = self._sort.currentText()
+        if sort_key == _SORT_OLD_FIRST:
+            rows.sort(key=lambda rt: _ts(rt[0].get("created_at")))
+        elif sort_key == _SORT_AMT_DESC:
+            rows.sort(key=lambda rt: _num(rt[0].get("total_dynamic")), reverse=True)
+        elif sort_key == _SORT_AMT_ASC:
+            rows.sort(key=lambda rt: _num(rt[0].get("total_dynamic")))
+        elif sort_key == _SORT_PROJECT:
+            rows.sort(key=lambda rt: str(rt[0].get("project_name") or "").casefold())
+        elif sort_key == _SORT_AUTHOR:
+            rows.sort(key=lambda rt: str(rt[0].get("author") or "").casefold())
+        else:  # 默认 时间新→旧
+            rows.sort(key=lambda rt: _ts(rt[0].get("created_at")), reverse=True)
+
+        self._snap_list.blockSignals(True)
+        self._snap_list.clear()
+        for s, text in rows:
             item = QListWidgetItem(text)
             item.setData(_SNAPSHOT_ID_ROLE, str(s.get("id") or ""))
             self._snap_list.addItem(item)
-            shown += 1
         self._snap_list.blockSignals(False)
         total = len(self._all_snapshots)
+        shown = len(rows)
         if not total:
             self._hint.setText("该项目暂无历史拍照")
-        elif query:
-            self._hint.setText(f"检索到 {shown} / 共 {total} 次拍照")
+        elif shown < total:
+            self._hint.setText(f"显示 {shown} / 共 {total} 次拍照")
         else:
             self._hint.setText(f"共 {total} 次拍照")
 

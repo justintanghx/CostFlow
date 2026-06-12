@@ -695,11 +695,12 @@ class GridMixin:
                 out[code] = getattr(e, "description", "") or ""
         return out
 
-    def _v2_build_cost_report(self, project_ids):
+    def _v2_build_cost_report(self, project_ids, overrides=None):
         """为给定项目装配完整动态成本报告 dict(每项目: 选中/最新快照 + 上一次 + 历次序列)。
 
-        ``project_ids`` = 要并入一份报告的项目(决策 29 多项目合并); 每项目取其最新快照为本次、
-        次新为上次、全部为历次趋势。返回 ``render_dynamic_report_html`` 的入参。"""
+        ``project_ids`` = 要并入一份报告的项目(决策 29 多项目合并); 默认每项目取其最新快照为本次、
+        次新为上次、全部为历次趋势。``overrides``(item1) = ``{pid: {"current": id, "previous": id_or_""}}``
+        让用户显式选「本次/上次对比」快照版本(不必总用最新)。返回 ``render_dynamic_report_html`` 的入参。"""
         import json
         import time as _time
 
@@ -708,6 +709,7 @@ class GridMixin:
 
         dao = CostSnapshotDAO(self._costflow_db)
         desc_by_l1 = self._v2_cost_code_l1_names()
+        overrides = overrides or {}
 
         def _ts(r):
             try:
@@ -720,13 +722,17 @@ class GridMixin:
             rows = dao.list_snapshots("local", project_id=str(pid))
             if not rows:
                 continue
-            cur_row = max(rows, key=_ts)  # 最新快照=本次
-            prev_row = None
-            for r in rows:
-                if str(r["id"]) == str(cur_row["id"]):
-                    continue
-                if _ts(r) < _ts(cur_row) and (prev_row is None or _ts(r) > _ts(prev_row)):
-                    prev_row = r
+            ov = overrides.get(str(pid)) or {}
+            by_id = {str(r["id"]): r for r in rows}
+            # item1: 用户显式选的本次/上次对比快照; 缺省退回 最新/次新。
+            cur_row = by_id.get(str(ov.get("current") or "")) or max(rows, key=_ts)
+            prev_row = by_id.get(str(ov.get("previous") or "")) if ov.get("previous") else None
+            if not ov and prev_row is None:
+                for r in rows:
+                    if str(r["id"]) == str(cur_row["id"]):
+                        continue
+                    if _ts(r) < _ts(cur_row) and (prev_row is None or _ts(r) > _ts(prev_row)):
+                        prev_row = r
 
             def _load(r):
                 try:
@@ -921,8 +927,12 @@ class GridMixin:
         ]
         if not chosen:
             return
+        # item1: 选完项目后, 让用户挑「本次/上次对比」动态快照版本(不强制用最新)。取消=不生成。
+        overrides = self._v2_pick_report_versions(chosen, names)
+        if overrides is None:
+            return
         try:
-            report = self._v2_build_cost_report(chosen)
+            report = self._v2_build_cost_report(chosen, overrides=overrides)
             chosen_names = [names.get(p, p) for p in chosen]
             dyn_title = self._v2_report_title(chosen_names, "dynamic")
             report["title"] = dyn_title  # 封面 H1 = XX项目X年X月第X周动态成本报告
@@ -940,6 +950,49 @@ class GridMixin:
         except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
             print(f"_v2_on_cost_report_generate warning: {e}")
             QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
+
+    def _v2_pick_report_versions(self, project_ids, names):
+        """item1: 弹「分析版本选择」窗, 每项目挑 本次/上次对比 动态快照。
+
+        返回 ``{pid: {"current": id, "previous": id_or_""}}``; 用户取消返回 ``None``(不生成报告)。
+        某项目只有 1 张快照也照常出窗(本次=它, 上次对比=无)。"""
+        from PyQt6.QtWidgets import QDialog
+
+        from costflow.db import CostSnapshotDAO
+        from costflow.views.cost_report_widget import _fmt_amount, _fmt_ts
+        from costflow.views.report_version_dialog import ReportVersionDialog
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return {}
+        dao = CostSnapshotDAO(db)
+
+        def _ts(r):
+            try:
+                return float(r["created_at"] or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        projects = []
+        for pid in project_ids or []:
+            rows = sorted(
+                dao.list_snapshots("local", project_id=str(pid)), key=_ts, reverse=True
+            )
+            snaps = []
+            for r in rows:
+                head = str(r["label"] or "").strip() or _fmt_ts(r["created_at"])
+                label = (
+                    f"{head} · {_fmt_ts(r['created_at'])} · 动态¥"
+                    f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
+                )
+                snaps.append({"id": str(r["id"]), "label": label})
+            projects.append(
+                {"pid": str(pid), "name": names.get(pid, pid), "snapshots": snaps}
+            )
+        dlg = ReportVersionDialog(projects, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.selections()
 
     def _v2_report_title(self, names: list, report_type: str) -> str:
         """报告标题(反馈6): 单项目=「XX项目 X年X月第X周动态成本报告 / XX项目成本后评估报告」;
