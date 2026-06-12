@@ -1485,6 +1485,9 @@ def _build_cost_code_view(
         if e.code
     }
     _budget_leaves = cost_rollup.budget_leaf_codes(_own_budget_by_code)
+    # 父级码集合: 合计去重时, 父级 own 的手改覆盖不进合计(覆盖是对 rolled 小计设的, 若当 own
+    # 又与子码 own 相加会双计); 仅叶子码的覆盖才进 __footer_own(叶子 own=rolled, 一致)。
+    _footer_parents = _parent_codes(cost_codes)
 
     out: List[GridRow] = []
     # Iterate by Explanation-of-Scope order
@@ -1618,11 +1621,11 @@ def _build_cost_code_view(
         # 权威总额), 不再把 L1/L2/L3 小计行的 rolled 值重复相加。已发生 own=本码自身取数行(不卷
         # 子码), 预算用 budget_leaf_codes 去重(段小计置0); 手改覆盖按本码生效(同 header)。
         _own_incurred = cost_rollup.contract_incurred_amount(bucket, contracts_by_row)
-        if incurred_override not in (None, ""):
+        if incurred_override not in (None, "") and code not in _footer_parents:
             _own_incurred = _to_float(incurred_override)
         _ded_budget = budget_amount if (has_budget and code in _budget_leaves) else 0.0
         _own_unincurred = max(0.0, _ded_budget - _own_incurred) if _ded_budget else 0.0
-        if override is not None:
+        if override is not None and code not in _footer_parents:
             _own_unincurred = _to_float(override)
         header.raw_cells["__footer_own"] = {
             "subject_incurred_dynamic_cost": round(_own_incurred, 2),

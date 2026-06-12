@@ -59,7 +59,7 @@ class FooterCostCodeDedupTest(unittest.TestCase):
         for r in self.recs:
             self.eng.auto_split(r)
 
-    def _footer(self, pbc=None):
+    def _footer(self, pbc=None, overrides=None):
         rows = build_rows(
             self.recs,
             self.eng,
@@ -67,6 +67,7 @@ class FooterCostCodeDedupTest(unittest.TestCase):
             view_mode=ViewMode.COST_CODE,
             project_resolver=ProjectResolver(_proj()),
             project_budgets_by_code=pbc or {},
+            analysis_overrides=overrides or {},
         )
         # 前置确认 L1/L2/L3 小计行都渲染了(否则测不到去重)。
         group_codes = {r.raw_cells.get("cc_code") for r in rows if r.is_group}
@@ -87,6 +88,20 @@ class FooterCostCodeDedupTest(unittest.TestCase):
         footer = self._footer()
         # 识别拆分金额合计本就按叶子数据行求和(非小计行)→ 450, 不受本次改动影响。
         self.assertEqual(_amt(footer.cells["split_amount"]), 450.0)
+
+    def test_parent_override_not_double_counted(self):
+        # 自检: 给二级父级 06-11-0000 的已发生设手改覆盖(9999), footer 不能把它当 own 又与
+        # 子码 own 相加(否则 9999+200+150 双计)。父级覆盖只影响其 rolled 小计显示, 不进合计;
+        # 合计仍 = 各码 raw own = 100(父级own)+200+150 = 450。
+        footer = self._footer(
+            overrides={"cc-06-11-0000": {"subject_incurred_dynamic_cost": "9999"}}
+        )
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 450.0)
+
+    def test_leaf_override_reflected_in_footer(self):
+        # 对照: 叶子码覆盖应进合计(叶子 own=rolled)。0010 改 500 → 500+150+100 = 750。
+        footer = self._footer(overrides={"cc-06-11-0010": {"subject_incurred_dynamic_cost": "500"}})
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 750.0)
 
     def test_budget_footer_deduped(self):
         # 二级段小计预算 600(下有三级明细 400+200)→ 合计取明细 600, 不把段小计再加(否则 1200)。
