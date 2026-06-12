@@ -101,6 +101,36 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         )
         self.assertTrue(all(s.rows for s in sheets))
 
+    def test_cost_code_column_indented_by_level(self):
+        # owner 2026-06-12: 建面/基准矩阵 Cost Code 列按一/二/三级缩进显示(像科目视角缩进树);
+        # 只改显示, raw_cells 裸码不带缩进。
+        building = build_building_matrix(
+            {
+                "P1": {
+                    "06-00-0000": {"budget": 0, "dynamic": 100},
+                    "06-11-0000": {"budget": 0, "dynamic": 100},
+                    "06-11-0010": {"budget": 0, "dynamic": 100},
+                }
+            },
+            ["P1"],
+            {"P1": "麦德龙"},
+            code_list=[("06-00-0000", 1), ("06-11-0000", 2), ("06-11-0010", 3)],
+        )
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(building, None, None)
+        model = w._tabs.widget(0).model().sourceModel()
+        texts = [model.item(r, 0).text() for r in range(model.rowCount())]
+        l1 = next(t for t in texts if "06-00-0000" in t)
+        l2 = next(t for t in texts if "06-11-0000" in t)
+        l3 = next(t for t in texts if "06-11-0010" in t)
+        self.assertFalse(l1.startswith("　"))  # L1 不缩进
+        self.assertTrue(l2.startswith("　"))  # L2 缩进 2 全角
+        self.assertTrue(l3.startswith("　　　"))  # L3 缩进更深(4 全角)
+        # 导出值(row.cells)不带缩进。
+        by_code = {r.cells["mx_code"]: r for r in building.rows}
+        self.assertEqual(by_code["06-11-0010"].cells["mx_code"], "06-11-0010")
+
     def test_merged_header_levels_and_spans(self):
         # owner req④ M2: 建面=三级合并表头(项目名/面积类型/列名), 基准=两级; 项目名横跨全部列。
         from costflow.views.metrics_header import MetricsHeaderView

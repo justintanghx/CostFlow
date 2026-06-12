@@ -431,6 +431,7 @@ class GridMixin:
         from costflow.services.indicator_views import (
             area_unit_rates_for_project,
             contract_unit_rates,
+            rollup_subject_amounts,
         )
         from costflow.views.metrics_view import (
             build_benchmark_matrix,
@@ -461,24 +462,23 @@ class GridMixin:
             mw.set_benchmark_options(available_area_types(areas_by_project.values()))
         except Exception as e:  # noqa: BLE001 — 下拉裁剪失败退回默认全集, 不阻断渲染
             print(f"_v2_load_metrics_view benchmark options warning: {e}")
-        # 「科目中文描述」列要中文(desc_zh)缺则退英文, 与科目视角同口径(req#2)。owner req④: 一行
-        # 一码, 直接从科目释义拉**完整 Cost Code 列表**(叶子码, 跳过有子的父码, 与科目视角同口径),
-        # 行底色按级别; 含无数据的码。
-        from costflow.views.presenter import _parent_codes
-
+        # 「科目中文描述」列要中文(desc_zh)缺则退英文, 与科目视角同口径(req#2)。owner 2026-06-12:
+        # 「全码表 + 缩进 + 父级显求和小计」(像科目视角)——code_list 含父级码(L1/L2), 矩阵金额经
+        # rollup_subject_amounts 按层级卷(成本列纯求和、预算保持 own), 父级行显层级小计; 含无数据的码。
         desc_by_code = {}
         combined_by_code = {}  # item6: Code 列显 combined(code␠英文描述), 与科目视角完全一致
         code_list = []
-        parents = _parent_codes(cost_codes)
         for e in getattr(cost_codes, "ordered", []) or []:
             code = getattr(e, "code", "")
             if not code:
                 continue
             desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
             combined_by_code[code] = getattr(e, "combined", "") or code
-            if code not in parents:
-                code_list.append((code, getattr(e, "level", 3)))
-        per_project_amounts = self._v2_subject_amounts_by_project(recs)
+            code_list.append((code, getattr(e, "level", 3)))
+        per_project_own = self._v2_subject_amounts_by_project(recs)
+        per_project_amounts = {
+            pid: rollup_subject_amounts(own, desc_by_code) for pid, own in per_project_own.items()
+        }
         project_order = sorted(per_project_amounts, key=lambda p: names_by_project.get(p, p))
         per_project_building = {
             pid: area_unit_rates_for_project(amounts, areas_by_project.get(pid) or {})

@@ -8,6 +8,7 @@ from costflow.services.indicator_views import (
     build_name_to_code,
     contract_unit_rates,
     resolve_project_key,
+    rollup_subject_amounts,
 )
 
 _AMOUNTS = {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0, "desc": "钢筋"}}
@@ -190,6 +191,83 @@ class ContractUnitRatesTest(unittest.TestCase):
         self.assertEqual(rows[0]["project_id"], "P1")
         self.assertEqual(rows[0]["amount"], 0.0)
         self.assertEqual(rows[0]["cost_code_label"], "")
+
+
+class RollupSubjectAmountsTest(unittest.TestCase):
+    """owner 2026-06-12: 建面/基准矩阵「全码表 + 缩进 + 父级显求和小计」。成本列按层级求和、
+    预算保持 own(不卷), 与科目视角父级行同口径。"""
+
+    def test_parents_get_rolled_cost_own_budget(self):
+        own = {
+            "06-11-0010": {
+                "budget": 40000.0,
+                "incurred": 30000.0,
+                "unincurred": 10000.0,
+                "dynamic": 40000.0,
+                "desc": "框架人工",
+            },
+            "06-11-0020": {
+                "budget": 60000.0,
+                "incurred": 50000.0,
+                "unincurred": 10000.0,
+                "dynamic": 60000.0,
+                "desc": "框架材料",
+            },
+        }
+        out = rollup_subject_amounts(own, {"06-00-0000": "木作", "06-11-0000": "粗木工"})
+        # 父级行(L1/L2)自动出现, 成本列 = Σ 下级。
+        self.assertIn("06-11-0000", out)
+        self.assertIn("06-00-0000", out)
+        self.assertEqual(out["06-11-0000"]["dynamic"], 100000.0)
+        self.assertEqual(out["06-00-0000"]["dynamic"], 100000.0)
+        self.assertEqual(out["06-11-0000"]["incurred"], 80000.0)
+        self.assertEqual(out["06-11-0000"]["unincurred"], 20000.0)
+        # 预算保持 own: 纯父级本身无 own 预算 → 0(绝不卷子级预算, owner 锁定)。
+        self.assertEqual(out["06-11-0000"]["budget"], 0.0)
+        self.assertEqual(out["06-00-0000"]["budget"], 0.0)
+        self.assertFalse(out["06-00-0000"]["has_budget"])
+        # 纯父级中文描述从 desc_by_code 补。
+        self.assertEqual(out["06-00-0000"]["desc"], "木作")
+        # 叶子原样保留。
+        self.assertEqual(out["06-11-0010"]["dynamic"], 40000.0)
+        self.assertEqual(out["06-11-0010"]["budget"], 40000.0)
+        self.assertTrue(out["06-11-0010"]["has_budget"])
+
+    def test_parent_with_own_data_keeps_own_budget_adds_children(self):
+        # 二级码自己直接挂了一笔预算 + 流程; 其成本列 = own + 子级, 预算仍取自己的 own。
+        own = {
+            "06-11-0000": {
+                "budget": 5000.0,
+                "incurred": 2000.0,
+                "unincurred": 0.0,
+                "dynamic": 2000.0,
+                "desc": "粗木(独立)",
+            },
+            "06-11-0010": {
+                "budget": 40000.0,
+                "incurred": 30000.0,
+                "unincurred": 0.0,
+                "dynamic": 30000.0,
+            },
+        }
+        out = rollup_subject_amounts(own)
+        self.assertEqual(out["06-11-0000"]["budget"], 5000.0)  # own 保留
+        self.assertEqual(out["06-11-0000"]["dynamic"], 32000.0)  # 2000 own + 30000 子
+        self.assertEqual(out["06-11-0000"]["incurred"], 32000.0)
+
+    def test_dynamic_equals_incurred_plus_unincurred_after_rollup(self):
+        own = {
+            "01-10-0010": {"budget": 0, "incurred": 100.0, "unincurred": 25.0, "dynamic": 125.0},
+            "01-10-0020": {"budget": 0, "incurred": 200.0, "unincurred": 0.0, "dynamic": 200.0},
+        }
+        out = rollup_subject_amounts(own)
+        p = out["01-10-0000"]
+        self.assertAlmostEqual(p["dynamic"], p["incurred"] + p["unincurred"])
+        self.assertEqual(p["dynamic"], 325.0)
+
+    def test_empty_input(self):
+        self.assertEqual(rollup_subject_amounts({}), {})
+        self.assertEqual(rollup_subject_amounts(None), {})
 
 
 class ProjectKeyResolveTest(unittest.TestCase):

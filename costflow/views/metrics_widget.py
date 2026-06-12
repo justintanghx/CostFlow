@@ -92,7 +92,11 @@ class MetricsViewWidget(QWidget):
         """语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。"""
         from costflow.services.i18n import t
 
-        names = [t("wd.metrics.tab_building"), t("wd.metrics.tab_benchmark"), t("wd.metrics.tab_contract")]
+        names = [
+            t("wd.metrics.tab_building"),
+            t("wd.metrics.tab_benchmark"),
+            t("wd.metrics.tab_contract"),
+        ]
         for i, name in enumerate(names):
             if i < self._tabs.count():
                 self._tabs.setTabText(i, name)
@@ -147,8 +151,14 @@ class MetricsViewWidget(QWidget):
             bg = getattr(row, "background", "") or ""
             if bg:
                 has_bg = True
+            lvl = int(getattr(row, "cost_code_level", 0) or 0)
             for ci, col in enumerate(table.columns):
-                item = QStandardItem(str(row.cells.get(col.key, "")))
+                text = str(row.cells.get(col.key, ""))
+                # owner 2026-06-12: 建面/基准矩阵 Cost Code 列按一/二/三级缩进显示(像科目视角缩进树);
+                # 仅改显示, raw_cells 裸码 + 导出值(row.cells)不带缩进 → 筛选/编辑/导出不受影响。
+                if col.key == "mx_code" and 1 < lvl <= 3:
+                    text = "　　" * (lvl - 1) + text
+                item = QStandardItem(text)
                 editable = bool(col.editable or (col.key in row.editable_override))
                 item.setEditable(editable)
                 if col.align == "right":

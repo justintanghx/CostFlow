@@ -63,6 +63,45 @@ def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> st
     return s
 
 
+def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) -> dict:
+    """把 ``subject_amounts_by_code`` 的「每码 own 金额」按 Cost Code 层级卷成含父级层级小计的逐码金额。
+
+    指标矩阵(建面/基准单方)owner 2026-06-12 拍板「全码表 + 缩进 + 父级显求和小计」(像科目视角)。
+    口径与科目视角 ``_build_cost_code_view`` 完全一致(不另算):
+    - **成本列**(incurred/unincurred/dynamic)按层级**纯求和**: 一级=Σ二级=Σ三级、直接挂父级的也算
+      (走 SUMFIX 统一引擎 ``cost_rollup.hierarchy_rollup``, 各列独立, 不双计)。
+    - **预算(budget)保持 own 不卷**(owner 锁定「预算不参与层级汇总」; 科目视角父级行预算亦取 own)。
+    父级行(层级小计)自动出现——即便字典里父级本期无 own 数据。
+
+    ``own_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, ...}}``
+    (subject_amounts_by_code 输出, 已 scoped 单项目); ``desc_by_code`` 给纯父级补中文描述。
+    返回 ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, fee_category}}``。纯函数。
+    """
+    from ..cost_rollup import hierarchy_rollup
+
+    own_amounts = own_amounts or {}
+    desc_by_code = desc_by_code or {}
+    cost_cols = ("incurred", "unincurred", "dynamic")
+    own_cost = {
+        code: {k: float(v.get(k) or 0.0) for k in cost_cols} for code, v in own_amounts.items()
+    }
+    rolled = hierarchy_rollup(own_cost, columns=cost_cols)  # 含父级(祖先)行; 预算不传入(不卷)
+    out: dict = {}
+    for code, costs in rolled.items():
+        src = own_amounts.get(code, {})
+        budget = float(src.get("budget") or 0.0)  # own, 不卷(与科目视角父级行同口径)
+        out[code] = {
+            "budget": budget,
+            "incurred": costs.get("incurred", 0.0),
+            "unincurred": costs.get("unincurred", 0.0),
+            "dynamic": costs.get("dynamic", 0.0),
+            "has_budget": bool(budget),
+            "desc": src.get("desc") or desc_by_code.get(code, ""),
+            "fee_category": src.get("fee_category", ""),
+        }
+    return out
+
+
 def area_unit_rates_for_project(code_amounts: dict, info_values: dict) -> dict:
     """单个项目「建面单方」逐码值: 预算/动态 + 建面单方(÷建筑面积) + 生活面积单方(÷生活面积)。
 
