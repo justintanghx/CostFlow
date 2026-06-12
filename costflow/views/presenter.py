@@ -848,6 +848,16 @@ def build_footer_row(
                     continue
                 seen_split_rows.add(split_key)
             text = row.cells.get(key, "")
+            if (
+                view_mode == ViewMode.COST_CODE
+                and row.is_group
+                and (key.startswith("subject_") or key.startswith("bg_"))
+            ):
+                # 合计行去重(owner 2026-06-12): 用该码 own(去重)值而非 rolled 小计值, 防把
+                # L1/L2/L3 小计行重复相加(Σ own = 权威总额)。__footer_own 由 _build_cost_code_view 存。
+                _own = (getattr(row, "raw_cells", None) or {}).get("__footer_own")
+                if isinstance(_own, dict) and key in _own:
+                    text = _own[key]
             if text in ("", None):
                 continue
             total += _to_float(text)
@@ -1466,6 +1476,15 @@ def _build_cost_code_view(
 ) -> List[GridRow]:
     # Group rows by their leaf cost code (taking the first token if multi-coded).
     grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
+    # 合计行去重(owner 2026-06-12): 各小计行(header)会按 L1/L2/L3 各出一行, 直接相加→翻倍。
+    # 故在每个 header 存「该码 own(exact bucket)金额」于 raw_cells["__footer_own"], 由
+    # build_footer_row 按 own 求和(Σ own = 权威总额, 不重复)。预算用 budget_leaf_codes 去重。
+    _own_budget_by_code = {
+        e.code: _budget_amount_for_code(e.code, e, project_budgets_by_code, budgets)[0]
+        for e in cost_codes.ordered
+        if e.code
+    }
+    _budget_leaves = cost_rollup.budget_leaf_codes(_own_budget_by_code)
 
     out: List[GridRow] = []
     # Iterate by Explanation-of-Scope order
@@ -1595,6 +1614,22 @@ def _build_cost_code_view(
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)
+        # 合计行去重(owner 2026-06-12): 存该码 own(exact bucket)金额, footer 据此求和(Σ own =
+        # 权威总额), 不再把 L1/L2/L3 小计行的 rolled 值重复相加。已发生 own=本码自身取数行(不卷
+        # 子码), 预算用 budget_leaf_codes 去重(段小计置0); 手改覆盖按本码生效(同 header)。
+        _own_incurred = cost_rollup.contract_incurred_amount(bucket, contracts_by_row)
+        if incurred_override not in (None, ""):
+            _own_incurred = _to_float(incurred_override)
+        _ded_budget = budget_amount if (has_budget and code in _budget_leaves) else 0.0
+        _own_unincurred = max(0.0, _ded_budget - _own_incurred) if _ded_budget else 0.0
+        if override is not None:
+            _own_unincurred = _to_float(override)
+        header.raw_cells["__footer_own"] = {
+            "subject_incurred_dynamic_cost": round(_own_incurred, 2),
+            "subject_unincurred_dynamic_cost": round(_own_unincurred, 2),
+            "subject_contract_amount": round(_CONTRACT_AMOUNT_BY_CODE.get(code, 0.0), 2),
+            "bg_amount": round(_ded_budget, 2),
+        }
         out.append(header)
         # 预算明细行(逐行 bg_*); Cost Code/动态列由小计行的 span 覆盖, 本行留空。
         for bi, br in enumerate(wb_rows):
