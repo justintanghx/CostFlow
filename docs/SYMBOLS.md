@@ -3181,17 +3181,17 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | class | `ViewMode` | 28 |  |
-| class | `GridGroup` | 89 |  |
-| class | `GridColumn` | 106 |  |
-| method | `GridColumn.visible_in` | 121 |  |
-| method | `GridColumn.__post_init__ `(private)`` | 124 |  |
-| function | `group_member_keys` | 667 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
-| function | `_group_collapse_keep_key `(private)`` | 695 | 折叠时该组要保留可见的「代表列」键(item4)。 |
-| function | `apply_group_toggle` | 710 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
-| function | `collapsed_total_label` | 746 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
-| function | `visible_columns` | 757 |  |
-| function | `visible_groups` | 789 |  |
-| function | `column_span_for_group` | 795 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| class | `GridGroup` | 92 |  |
+| class | `GridColumn` | 109 |  |
+| method | `GridColumn.visible_in` | 124 |  |
+| method | `GridColumn.__post_init__ `(private)`` | 127 |  |
+| function | `group_member_keys` | 677 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
+| function | `_group_collapse_keep_key `(private)`` | 705 | 折叠时该组要保留可见的「代表列」键(item4)。 |
+| function | `apply_group_toggle` | 720 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
+| function | `collapsed_total_label` | 756 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
+| function | `visible_columns` | 767 |  |
+| function | `visible_groups` | 799 |  |
+| function | `column_span_for_group` | 805 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
