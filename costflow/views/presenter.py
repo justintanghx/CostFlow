@@ -2437,12 +2437,23 @@ def subject_amounts_for_code(
     project_budgets_by_code,
     budgets,
     analysis_overrides,
+    budget_override=None,
 ) -> Tuple[float, float, float, float, bool]:
     """单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。
 
     已发生 = 每(合同,码)取大求和+无合同付款(可手改锁定); 待发生 = max(0, 预算-已发生)(可手改);
-    动态 = 已发生+待发生。费用类别视角复用本函数, 保证逐码金额与科目视角完全一致。"""
-    budget_amount, has_budget = _budget_amount_for_code(code, ent, project_budgets_by_code, budgets)
+    动态 = 已发生+待发生。费用类别视角复用本函数, 保证逐码金额与科目视角完全一致。
+
+    ``budget_override``(owner 2026-06-12 预算去重): 不为 None 时用它当本码预算(替 _budget_amount_for_code)。
+    费用类别/合计行汇总时, 父级小计预算行经 budget_leaf_codes 判为非最细层 → 传 0.0, 防小计与
+    明细预算翻倍; 最细预算码传其 own 预算。"""
+    if budget_override is not None:
+        budget_amount = _to_float(budget_override)
+        has_budget = bool(budget_amount)
+    else:
+        budget_amount, has_budget = _budget_amount_for_code(
+            code, ent, project_budgets_by_code, budgets
+        )
     incurred = cost_rollup.contract_incurred_amount(bucket or [], contracts_by_row)
     ov = (analysis_overrides or {}).get(f"cc-{code}", {})
     inc_override = ov.get("subject_incurred_dynamic_cost")
@@ -2515,11 +2526,19 @@ def _build_fee_category_view(
     """费用类别视角（动态成本大改造 II, R8）。
 
     Cost Code+描述合并一列; 删合同金额列; 留预算/已发生/待发生/动态(逐码金额经
-    ``subject_amounts_for_code`` 与科目视角完全一致); **只统计叶子码**(隐藏一级/有子二级,
-    防求和重复); 四项金额全为 0 的行不渲染(金额为空默认隐藏)。"""
+    ``subject_amounts_for_code`` 与科目视角完全一致); 四项金额全为 0 的行不渲染。
+
+    owner 2026-06-12 求和修复: **不再跳过父级码**——挂在一/二级的取数行(已发生/动态)也要计入
+    (旧版跳过父级 → 真实库 94 个挂父级的码数据被丢)。预算用 ``budget_leaf_codes`` 去重:
+    最细层级预算码计其预算, 段小计预算码计 0(防小计与明细翻倍), 故各码不重复、合计正确。"""
     grouped, _order = _group_flat_by_cost_code(flat, cost_codes)
-    parents = _parent_codes(cost_codes)
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
+    own_budget_by_code = {
+        ent.code: _budget_amount_for_code(ent.code, ent, project_budgets_by_code, budgets)[0]
+        for ent in cost_codes.ordered
+        if ent.code
+    }
+    budget_leaves = cost_rollup.budget_leaf_codes(own_budget_by_code)
     buckets = {
         category: {
             "budget": 0.0,
@@ -2534,8 +2553,8 @@ def _build_fee_category_view(
 
     for ent in cost_codes.ordered:
         code = ent.code
-        if code in parents:
-            continue  # R8 叶子去重: 跳过有下级的码(一级/有子二级)
+        # 预算去重: 段小计预算码计 0, 最细预算码计其 own 预算; 防小计与明细重复。
+        ded_budget = own_budget_by_code.get(code, 0.0) if code in budget_leaves else 0.0
         budget_amount, incurred, unincurred, dynamic, _has = subject_amounts_for_code(
             code,
             ent,
@@ -2544,9 +2563,10 @@ def _build_fee_category_view(
             project_budgets_by_code,
             budgets,
             analysis_overrides,
+            budget_override=ded_budget,
         )
         if not (budget_amount or incurred or unincurred or dynamic):
-            continue  # R8: 金额全空的行默认隐藏
+            continue  # 金额全空的行默认隐藏
         category = classify_fee_category(code, ent.description, contract_by_code.get(code, 0.0))
         bucket = buckets[category]
         bucket["budget"] += budget_amount

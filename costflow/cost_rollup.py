@@ -148,6 +148,22 @@ def code_ancestors(code: str) -> List[str]:
     return anc
 
 
+def budget_leaf_codes(budget_by_code: Dict[str, float]) -> Set[str]:
+    """预算去重: 返回「应计入预算合计的最细层级预算码」集合(owner 2026-06-12)。
+
+    owner: **预算不参与层级汇总**, 但算预算「合计」时不能把"段小计预算行"和它下面的"明细预算行"
+    重复相加。规则: 某有预算的码, 若其**下级**还有别的有预算的码 → 它是小计行, 不计入合计;
+    否则它是最细预算行 → 计入。这样"预算挂在二级且三级也有明细"→只算三级;"预算只挂在二级
+    (三级无预算)"→算二级(各项目预算粒度不一, 故按"下面有没有更细预算"判, 不靠固定层级)。"""
+    coded = {c for c, amt in budget_by_code.items() if to_float(amt) != 0.0}
+    leaves: Set[str] = set()
+    for c in coded:
+        has_budget_descendant = any(o != c and c in code_ancestors(o) for o in coded)
+        if not has_budget_descendant:
+            leaves.add(c)
+    return leaves
+
+
 def hierarchy_rollup(
     own_by_code: Dict[str, Dict[str, float]],
     target_codes: Optional[Iterable[str]] = None,
