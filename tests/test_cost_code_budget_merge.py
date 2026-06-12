@@ -115,6 +115,35 @@ class BudgetMergeTest(unittest.TestCase):
         ids = {r.row_id for r in self._rows()}
         self.assertNotIn("cc-06-11-0020-bgtoggle", ids)
 
+    def test_parent_budget_toggle_group_isolated_from_children(self):
+        # 自检边角: L2 父级自己有多条预算 + 自己的流程; 其「预算明细」开关组只含自己的明细行,
+        # 不能把下面的 L3 子码块也吞进去折叠。
+        from costflow.services.outline import compute_outline_groups
+
+        idx = _cc_index()
+        eng = SplitEngine(_proj(), idx)
+        recs = [_rec(90, "300", "06-11-0000"), _rec(91, "200", "06-11-0010")]  # L2 流程 + L3 流程
+        for r in recs:
+            eng.auto_split(r)
+        pbc = {"06-11-0000": [{"item": "a", "budget": "100"}, {"item": "b", "budget": "200"}]}
+        rows = build_rows(
+            recs,
+            eng,
+            idx,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj()),
+            project_budgets_by_code=pbc,
+        )
+        ids = [r.row_id for r in rows]
+        groups = compute_outline_groups([int(getattr(r, "cost_code_level", 0) or 0) for r in rows])
+        tog = ids.index("cc-06-11-0000-bgtoggle")
+        self.assertIn(tog, groups)
+        s, e = groups[tog]
+        for i in range(s, e + 1):  # 组内只有该 L2 的预算明细行
+            self.assertTrue(ids[i].startswith("cc-06-11-0000-bg-"), ids[i])
+        l3 = ids.index("cc-06-11-0010")  # L3 子块在 L2 预算明细组之外
+        self.assertTrue(l3 < s or l3 > e)
+
     def test_footer_not_polluted_by_detail_rows(self):
         # 合计仍按小计行 own 预算去重求和: 06-11-0010=120000 + 06-11-0020=50000 = 170000,
         # 不把预算明细逐行(40000/80000)再加。
