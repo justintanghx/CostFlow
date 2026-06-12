@@ -7,8 +7,11 @@ should format the returned numbers, not recalculate them independently.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+_CODE_RE = re.compile(r"^\s*(\d+)-(\d+)-(\d+)\s*$")
 
 
 def to_float(value) -> float:
@@ -118,6 +121,72 @@ class DynamicCost:
     incurred: float
     unincurred: float
     dynamic: float
+
+
+# ---------------------------------------------------------------------------
+# Cost Code hierarchy rollup (owner 2026-06-12: 一级=Σ二级, 二级=Σ三级,
+# 三级=自己的取数行; 父级直接挂的数据也算进它那一级; 各成本列独立纯求和)
+# ---------------------------------------------------------------------------
+
+
+def code_ancestors(code: str) -> List[str]:
+    """该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``];
+    二级 ``aa-bb-0000`` → [``aa-00-0000``]; 一级 ``aa-00-0000`` → []。
+
+    非 ``aa-bb-cccc`` 形（未识别/自由文本码）→ []（自成一档, 不并入任何层级）。位数原样保留。"""
+    m = _CODE_RE.match(str(code or ""))
+    if not m:
+        return []
+    aa, bb, cc = m.group(1), m.group(2), m.group(3)
+    l1 = f"{aa}-00-0000"
+    l2 = f"{aa}-{bb}-0000"
+    anc: List[str] = []
+    if int(cc) != 0 and code != l2:  # 三级 → 上挂二级
+        anc.append(l2)
+    if int(bb) != 0 and code != l1:  # 二级/三级 → 上挂一级
+        anc.append(l1)
+    return anc
+
+
+def hierarchy_rollup(
+    own_by_code: Dict[str, Dict[str, float]],
+    target_codes: Optional[Iterable[str]] = None,
+    columns: Optional[Iterable[str]] = None,
+) -> Dict[str, Dict[str, float]]:
+    """把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。
+
+    ``own_by_code[code][col]`` = 该码**自己的**某成本列金额（只来自直接识别在该码上的取数行,
+    各码互不重叠——每行只计在它的识别码上一次）。返回 ``rolled[code][col]`` =
+    ``Σ own[d][col]``，d 取遍 {该码自身 + 其全部下级码}。即 一级=Σ二级=Σ三级、二级=Σ三级、
+    三级=自己；直接挂在父级（一/二级）的数据也算进该父级。**每个成本列独立求和、互不影响。**
+
+    ``target_codes`` 额外要出现在结果里的码（如字典里存在但本期无数据的父级码, 用于科目视角
+    显示其层级小计行）; 结果码集合 = ``own_by_code`` 的码 ∪ ``target_codes``。
+    ``columns`` 限定参与求和的列; 省略则取 ``own_by_code`` 中出现过的全部列。
+    **纯函数, 无 Qt 依赖。预算金额不要传进来——owner: 预算不参与层级汇总。**"""
+    if columns is None:
+        cols: Set[str] = set()
+        for vals in own_by_code.values():
+            cols.update(vals.keys())
+    else:
+        cols = set(columns)
+    targets: Set[str] = set(target_codes or ()) | set(own_by_code.keys())
+    # 有数据的码, 其上级码自动成为结果行(科目视角要显示该父级的层级小计), 即便父级本身无数据。
+    for code in list(own_by_code.keys()):
+        targets.update(code_ancestors(code))
+    rolled: Dict[str, Dict[str, float]] = {c: {k: 0.0 for k in cols} for c in targets}
+    for code, vals in own_by_code.items():
+        nodes = [code] + code_ancestors(code)
+        for node in nodes:
+            bucket = rolled.get(node)
+            if bucket is None:
+                continue
+            for k in cols:
+                bucket[k] += to_float(vals.get(k, 0.0))
+    for c in rolled:
+        for k in cols:
+            rolled[c][k] = round(rolled[c][k], 2)
+    return rolled
 
 
 def dynamic_cost(incurred: float, budget: float = 0.0, override_unincurred=None) -> DynamicCost:
