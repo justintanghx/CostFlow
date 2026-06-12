@@ -189,6 +189,28 @@ def hierarchy_rollup(
     return rolled
 
 
+def budget_leaf_codes(budget_by_code: Dict[str, float]) -> Set[str]:
+    """返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。
+
+    owner 2026-06-12: 各项目预算编制标准不一(预算可能只挂在叶子、或挂在父级独立一笔、或父级是
+    下级明细的小计行)。为对各种结构都不重复计, 规则 = 一个有预算的码被计入 **iff 它没有任何
+    「也有预算的下级码」**; 若有(说明它更可能是这些下级明细的小计/上卷), 则跳过它、只算下级。
+
+    例: {09-02-0000:150, 09-02-0010:100, 09-02-0020:50} → {09-02-0010, 09-02-0020}(父级被当小计跳过);
+    {09-05-0000:150}(无下级预算) → {09-05-0000}(独立, 计入)。**预算不参与层级求和(owner), 本函数
+    只服务于「合计/分类汇总」时的去重, 不改各码并排展示的 own 预算。** 纯函数。"""
+    coded = {str(c) for c, b in (budget_by_code or {}).items() if to_float(b)}
+    out: Set[str] = set()
+    for code in coded:
+        anc_is_self = code  # 若存在 d!=code 且 code 是 d 的祖先(d 是 code 的下级)且 d 有预算 → 跳过
+        has_budgeted_descendant = any(
+            d != anc_is_self and code in set(code_ancestors(d)) for d in coded
+        )
+        if not has_budgeted_descendant:
+            out.add(code)
+    return out
+
+
 def dynamic_cost(incurred: float, budget: float = 0.0, override_unincurred=None) -> DynamicCost:
     if override_unincurred not in (None, ""):
         unincurred = to_float(override_unincurred)
