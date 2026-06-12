@@ -3376,29 +3376,29 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_group_flat_by_cost_code `(private)`` | 1373 | Group split rows by dynamic Cost Code and return display order. |
 | function | `_snapshot_for_rollup `(private)`` | 1396 | Return one imported snapshot, summing children when needed. |
 | function | `_build_flow_cost_code_view `(private)`` | 1419 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 1466 |  |
-| function | `_build_contract_view `(private)`` | 1734 |  |
-| function | `_budget_total_for_project `(private)`` | 1876 |  |
-| function | `_project_area_from_overrides `(private)`` | 1884 |  |
-| function | `_build_cost_summary_view `(private)`` | 1901 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 2104 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_recognized_payee_name `(private)`` | 2227 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
-| function | `_norm_name `(private)`` | 2236 |  |
-| function | `_build_worker_roster_view `(private)`` | 2240 | 工人名单视角（动态成本大改造 II, R2）。 |
-| function | `_supplier_project_name `(private)`` | 2302 |  |
-| function | `_supplier_project_summary `(private)`` | 2309 |  |
-| function | `_supplier_profile `(private)`` | 2350 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 2371 |  |
-| function | `_supplier_display_name `(private)`` | 2405 |  |
-| function | `_normalise_scope_code `(private)`` | 2425 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 2430 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 2450 |  |
-| function | `_parent_codes `(private)`` | 2466 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_amount_for_code `(private)`` | 2482 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 2505 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 2543 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2607 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 2727 |  |
+| function | `_build_cost_code_view `(private)`` | 1472 |  |
+| function | `_build_contract_view `(private)`` | 1740 |  |
+| function | `_budget_total_for_project `(private)`` | 1882 |  |
+| function | `_project_area_from_overrides `(private)`` | 1890 |  |
+| function | `_build_cost_summary_view `(private)`` | 1907 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 2110 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_recognized_payee_name `(private)`` | 2233 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
+| function | `_norm_name `(private)`` | 2242 |  |
+| function | `_build_worker_roster_view `(private)`` | 2246 | 工人名单视角（动态成本大改造 II, R2）。 |
+| function | `_supplier_project_name `(private)`` | 2308 |  |
+| function | `_supplier_project_summary `(private)`` | 2315 |  |
+| function | `_supplier_profile `(private)`` | 2356 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 2377 |  |
+| function | `_supplier_display_name `(private)`` | 2411 |  |
+| function | `_normalise_scope_code `(private)`` | 2431 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 2436 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2456 |  |
+| function | `_parent_codes `(private)`` | 2472 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_amount_for_code `(private)`` | 2488 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 2511 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_by_code` | 2549 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 2613 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 2733 |  |
 
 ### `costflow/views/project_filter.py`
 

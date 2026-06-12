@@ -110,6 +110,13 @@ class CostCodeTreeTest(unittest.TestCase):
         # 编辑态/裸值不带缩进(不影响筛选/编辑/导出)。
         self.assertFalse(str(model.data(model.index(l3, cc), edit)).startswith("　"))
 
+    def test_level_backgrounds_clean_palette(self):
+        # Step C: 清爽冷灰层级底色(L1 较实→叶子近白), 替原偏蓝 LEVEL_BG。
+        by_id = {r.row_id: r for r in self._rows()}
+        self.assertEqual(by_id["cc-06-00-0000"].background, "#DFE6EF")  # L1
+        self.assertEqual(by_id["cc-06-11-0000"].background, "#EFF3F8")  # L2
+        self.assertEqual(by_id["cc-06-11-0010"].background, "#FAFBFD")  # L3
+
 
 if __name__ == "__main__":
     unittest.main()

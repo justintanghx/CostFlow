@@ -1463,6 +1463,12 @@ def _build_flow_cost_code_view(
     return out
 
 
+# 科目视角重做 Step C(清爽商务配色): L1/L2/L3 层级底色——冷灰渐隐(级别越高底色越实, 叶子近白),
+# 替原 LEVEL_BG(偏蓝重)。仅 COST_CODE 用, 不动共享 LEVEL_BG(别视角零变化)。预算明细子节用中性浅灰。
+_COST_CODE_LEVEL_BG = {1: "#DFE6EF", 2: "#EFF3F8", 3: "#FAFBFD"}
+_COST_CODE_DETAIL_BG = "#F5F6F8"
+
+
 def _build_cost_code_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -1513,7 +1519,7 @@ def _build_cost_code_view(
             record_id=-1,
             level=0,
             is_group=True,
-            background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
+            background=_COST_CODE_LEVEL_BG.get(_cc_level, "#FFFFFF"),  # Step C: 清爽层级底色
             cost_code_level=_cc_level,
         )
         header.cells["cc_code"] = cc_combined
@@ -1692,7 +1698,7 @@ def _build_cost_code_view(
                 record_id=-1,
                 level=0,
                 is_group=True,
-                background="#FBFAF5",
+                background=_COST_CODE_DETAIL_BG,
                 merge_group=merge_group,
                 cost_code_level=4,
                 default_collapsed=True,
@@ -1705,7 +1711,7 @@ def _build_cost_code_view(
                     row_id=f"cc-{code}-bg-{bi}",
                     record_id=-1,
                     level=0,
-                    background="#FBFAF5",
+                    background=_COST_CODE_DETAIL_BG,
                     merge_group=merge_group,
                     cost_code_level=5,  # 比预算明细开关(4)更深 → 归该子节, 默认随之收起
                 )
