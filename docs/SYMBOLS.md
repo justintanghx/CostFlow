@@ -953,12 +953,12 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_load_budgets `(private)`` | 3488 | Return presenter budget mapping keyed by (project_key, cost_code). |
 | method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 3492 |  |
 | method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 3506 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 3580 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 3586 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 3597 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 3612 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 3617 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 3632 |  |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 3581 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 3587 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 3598 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 3613 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 3618 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 3633 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 
@@ -3386,30 +3386,30 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_snapshot_for_rollup `(private)`` | 1396 | Return one imported snapshot, summing children when needed. |
 | function | `_build_flow_cost_code_view `(private)`` | 1419 | FLOW-mode-only grouping by dynamic Cost Code order. |
 | function | `_build_cost_code_view `(private)`` | 1472 |  |
-| function | `_build_contract_view `(private)`` | 1769 |  |
-| function | `_budget_total_for_project `(private)`` | 1911 |  |
-| function | `_project_area_from_overrides `(private)`` | 1919 |  |
-| function | `_build_cost_summary_view `(private)`` | 1936 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 2139 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_recognized_payee_name `(private)`` | 2262 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
-| function | `_norm_name `(private)`` | 2271 |  |
-| function | `_build_worker_roster_view `(private)`` | 2275 | 工人名单视角（动态成本大改造 II, R2）。 |
-| function | `_supplier_project_name `(private)`` | 2337 |  |
-| function | `_supplier_project_summary `(private)`` | 2344 |  |
-| function | `_supplier_profile `(private)`` | 2385 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 2406 |  |
-| function | `_supplier_display_name `(private)`` | 2440 |  |
-| function | `_normalise_scope_code `(private)`` | 2460 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 2465 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 2485 |  |
-| function | `_parent_codes `(private)`` | 2501 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_count_rows `(private)`` | 2517 | 用于求和的「科目行」= 预算表里那一格有 Cost Code 的行(``is_breakdown`` 假); 若这些科目行 |
-| function | `_code_budget_own `(private)`` | 2532 | 该码自己的预算金额 = 只算科目行(见 :func:`_budget_count_rows`), 不重复加缩进明细行。 |
-| function | `_budget_amount_for_code `(private)`` | 2537 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 2562 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 2600 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2664 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 2784 |  |
+| function | `_build_contract_view `(private)`` | 1770 |  |
+| function | `_budget_total_for_project `(private)`` | 1912 |  |
+| function | `_project_area_from_overrides `(private)`` | 1920 |  |
+| function | `_build_cost_summary_view `(private)`` | 1937 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 2140 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_recognized_payee_name `(private)`` | 2263 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
+| function | `_norm_name `(private)`` | 2272 |  |
+| function | `_build_worker_roster_view `(private)`` | 2276 | 工人名单视角（动态成本大改造 II, R2）。 |
+| function | `_supplier_project_name `(private)`` | 2338 |  |
+| function | `_supplier_project_summary `(private)`` | 2345 |  |
+| function | `_supplier_profile `(private)`` | 2386 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 2407 |  |
+| function | `_supplier_display_name `(private)`` | 2441 |  |
+| function | `_normalise_scope_code `(private)`` | 2461 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 2466 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2486 |  |
+| function | `_parent_codes `(private)`` | 2502 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_contrib_rows `(private)`` | 2518 | 预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown`` |
+| function | `_code_budget_own `(private)`` | 2565 | 该码自己的预算金额 = 计入行(见 :func:`_budget_contrib_rows`)的预算之和, 既不漏清单明细行、 |
+| function | `_budget_amount_for_code `(private)`` | 2571 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 2596 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_by_code` | 2634 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 2698 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 2818 |  |
 
 ### `costflow/views/project_filter.py`
 

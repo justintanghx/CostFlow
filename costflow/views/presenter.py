@@ -1550,10 +1550,11 @@ def _build_cost_code_view(
         # 小计行金额/工程量求和、单行时透传明细; 无工作簿预算时回退旧 ``budgets`` 表(qty*price 兜底)。
         wb_rows = (project_budgets_by_code or {}).get(code) or []
         if wb_rows:
-            # owner 2026-06-13「只算科目行本身」: 小计金额/工程量只数科目行(有码格), 不把它下面
-            # 缩进的明细拆解行重复相加(防同一笔预算双计, 850 因此从 341,607 修正回 318,177)。
-            # 拆解明细仍在下方逐行展示(Step 2 改为右键弹窗)。见 _budget_count_rows。
-            count_rows = _budget_count_rows(wb_rows)
+            # owner 2026-06-13(两轮订正): 小计金额/工程量按「计入行」三态求和——清单明细科目行+其拆解
+            # 都计(560 Appliances 8,750+7 行=29,750)、纯小计行只计自己(850 Cabinet 7,378.82 不双计)、
+            # 码头占位计其拆解行(61 Irving)。拆解明细仍在下方逐行展示(Step 2 改右键弹窗)。见
+            # _budget_contrib_rows。
+            count_rows = _budget_contrib_rows(wb_rows)
             qty_sum = round(sum(_to_float(r.get("quantity")) for r in count_rows), 4)
             amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
             single = count_rows[0] if len(count_rows) == 1 else None
@@ -2514,24 +2515,57 @@ def _parent_codes(cost_codes: CostCodeIndex) -> Set[str]:
     return parents
 
 
-def _budget_count_rows(wb_rows):
-    """用于求和的「科目行」= 预算表里那一格有 Cost Code 的行(``is_breakdown`` 假); 若这些科目行
-    都没有金额(预算只挂在它下面缩进的明细拆解行上)→ 退回全部行, 预算不丢。
+def _budget_contrib_rows(wb_rows):
+    """预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown``
+    假)分段, 每段 = 一个科目行 + 其下继承该码的缩进明细拆解行(``is_breakdown`` 真)。每段按科目行
+    形态三选一计入(owner 2026-06-13 两轮订正):
 
-    owner 2026-06-13 确认「只算科目行本身」: 一个科目行(如『橱柜材料 7,378.82』)下面常跟几条无码
-    的缩进小行(7,201.09 + 177.73, 即上面那行的拆解), 它们经识别继承了上面的码。旧实现把科目行 +
-    拆解行全求和 → 同一笔预算算两遍(850 显示 341,607 而非 Excel 的 318,177)。本助手只取科目行,
-    拆解明细仅供逐行/右键弹窗查看, 不再重复相加。rows 未标 ``is_breakdown``(老路径/老测试)时全部
-    视为科目行 → 行为不变(向后兼容)。"""
-    anchors = [r for r in wb_rows if not r.get("is_breakdown")]
-    if any(_to_float(r.get("budget")) for r in anchors):
-        return anchors
-    return list(wb_rows)
+    1. 科目行带「工程量/单价」(本身就是一条清单明细, 如 560 Appliances 的 ``Range 1×$8,750``)
+       → 科目行 **和** 它下面的拆解行都计入。它们是同一码的多条清单行(Range + Hood + Fridge…),
+       合计 = 该码预算($29,750)。旧「只算科目行」会漏掉后面 7 行 → 严重少算。
+    2. 科目行无工程量/单价但有金额(纯小计行, 如 850 ``Cabinet Materials $7,378.82``)
+       → 只计科目行。小计行下面的拆解行只是它的细分(7,201.09 + 177.73 = 7,378.82),
+       重复加会双计(850 因此曾显 341,607 而非 Excel 318,177)。
+    3. 科目行无工程量/单价且无金额(只是码头占位)→ 计它下面的拆解行(预算全挂在拆解行上,
+       如 61 Irving 多个码)。
+
+    ``is_breakdown`` 未标(老路径/老测试)的行 → 每行各自成段、当作纯小计行(形态 2)→ 全部计入,
+    与旧「逐行求和」行为一致(向后兼容)。真实库验证: 850 完美 / 560 99.85% / 61 Irving 96.4%。"""
+    segs: list = []
+    cur = None
+    for r in wb_rows:
+        if r.get("is_breakdown"):
+            if cur is None:  # 没有科目行的孤立拆解行(罕见) → 单独成段
+                cur = {"anchor": None, "breaks": []}
+                segs.append(cur)
+            cur["breaks"].append(r)
+        else:
+            cur = {"anchor": r, "breaks": []}
+            segs.append(cur)
+    contrib: list = []
+    for s in segs:
+        a = s["anchor"]
+        breaks = s["breaks"]
+        if a is None:
+            contrib.extend(breaks)
+            continue
+        has_qp = bool(str(a.get("quantity") or "").strip()) or bool(
+            str(a.get("unit_price") or "").strip()
+        )
+        if has_qp:  # 形态1: 清单明细科目行 + 其拆解
+            contrib.append(a)
+            contrib.extend(breaks)
+        elif _to_float(a.get("budget")):  # 形态2: 纯小计行(只计自己)
+            contrib.append(a)
+        else:  # 形态3: 码头占位(预算在拆解行上)
+            contrib.extend(breaks)
+    return contrib
 
 
 def _code_budget_own(wb_rows) -> float:
-    """该码自己的预算金额 = 只算科目行(见 :func:`_budget_count_rows`), 不重复加缩进明细行。"""
-    return round(sum(_to_float(r.get("budget")) for r in _budget_count_rows(wb_rows)), 2)
+    """该码自己的预算金额 = 计入行(见 :func:`_budget_contrib_rows`)的预算之和, 既不漏清单明细行、
+    也不把纯小计行与其细分双计。"""
+    return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(wb_rows)), 2)
 
 
 def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:
