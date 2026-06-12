@@ -78,3 +78,81 @@ def test_cost_code_view_loader_failure_is_swallowed():
     w = _win(ViewMode.COST_CODE, eng, boom)
     # loader 抛错不应中断渲染, 返回 {} 兜底。
     assert w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)]) == {}
+
+
+def test_cost_code_view_skips_hidden_leaves_for_pids():
+    """大改造III(owner 2026-06-13, 850 预算虚高 bug): 一条流程的拆分行常跨多个项目;
+    项目筛选叶子级隐藏别项目子行后, 预算项目集**只含可见(在册)叶子的项目** —— 否则别项目
+    预算 bleed 进来(850/S0198 视角冒出 S0054 的 01-00-0000=22,180.90, 合计虚高近 10 倍)。"""
+    seen = {}
+
+    def loader(pids):
+        seen["pids"] = set(pids)
+        return {"01-00-0000": [{"budget": 12266.04}]}
+
+    eng = _Eng(
+        {
+            1: [
+                SimpleNamespace(row_id="r1", recognized_project_id="S0198"),  # 可见(在册)
+                SimpleNamespace(row_id="r2", recognized_project_id="S0054"),  # 别项目, 已隐藏
+            ]
+        }
+    )
+    w = _win(ViewMode.COST_CODE, eng, loader)
+    out = w._v2_project_budgets_for_records(
+        [SimpleNamespace(record_id=1)], hide_split_row_ids={"r2"}
+    )
+    assert seen["pids"] == {"S0198"}  # 别项目 S0054 不再 bleed
+    assert out == {"01-00-0000": [{"budget": 12266.04}]}
+
+
+def test_cost_code_view_no_hide_includes_all_pids():
+    """无项目筛选(hide 空)时行为不变: 该 record 全部子行的项目都进(全量视角应含全部预算)。"""
+    seen = {}
+    eng = _Eng(
+        {
+            1: [
+                SimpleNamespace(row_id="r1", recognized_project_id="S0198"),
+                SimpleNamespace(row_id="r2", recognized_project_id="S0054"),
+            ]
+        }
+    )
+    w = _win(ViewMode.COST_CODE, eng, lambda pids: seen.update(pids=set(pids)) or {})
+    w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)])
+    assert seen["pids"] == {"S0198", "S0054"}
+
+
+def test_contract_inscope_excludes_hidden_leaves():
+    """大改造III(owner 2026-06-13, 850 合同金额虚高 bug): 合同「在册项目集」只含可见叶子
+    的项目 —— 隐藏别项目子行后不再把别项目(S0054)的合同台账聚进 850(850 自身无合同台账
+    却显示 3212 万的根因)。验证 _v2_build_contracts_by_row 把 hide 后的项目集喂给 scoped。"""
+    from costflow.app.main_window import MainWindow
+
+    w = MainWindow.__new__(MainWindow)
+    w._costflow_db = object()  # 非 None, 走 records 分支
+    eng = _Eng(
+        {
+            1: [
+                SimpleNamespace(row_id="r1", recognized_project_name="850 Villa Ave"),
+                SimpleNamespace(row_id="r2", recognized_project_name="61 Irving Ave"),
+            ]
+        }
+    )
+    result = SimpleNamespace(
+        contracts_by_row={},
+        ambiguous_row_ids=set(),
+        contract_names_by_code={},
+        incurred_by_code={},
+        incurred_by_project_code={},
+        names_by_project_code={},
+    )
+    w._v2_compute_contract_match = lambda engine: result
+    captured = {}
+
+    def fake_scoped(res, inscope):
+        captured["inscope"] = set(inscope)
+        return {}, {}
+
+    w._v2_scoped_contract_maps = fake_scoped
+    w._v2_build_contracts_by_row(eng, [SimpleNamespace(record_id=1)], hide_split_row_ids={"r2"})
+    assert captured["inscope"] == {"850 villa ave"}  # 别项目 61 irving 不在册

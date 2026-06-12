@@ -1450,7 +1450,7 @@ class MainWindow(
     # Phase 5 — Contract engine bridge for the presenter
     # ------------------------------------------------------------------
 
-    def _v2_build_contracts_by_row(self, split_engine, records=None) -> dict:
+    def _v2_build_contracts_by_row(self, split_engine, records=None, hide_split_row_ids=None) -> dict:
         """Return a ``row_id -> contract dict`` mapping the presenter accepts.
 
         Each contract dict has keys consumed by ``presenter._populate``:
@@ -1474,10 +1474,18 @@ class MainWindow(
             return out
         all_out = result.contracts_by_row
         if records is not None:
+            # ★大改造III(owner 2026-06-13, 850 合同金额虚高 bug): 多项目流程的子行跨项目, 项目
+            # 筛选已**叶子级隐藏**别项目子行(``hide_split_row_ids``); 这里原先遍历**全部**子行取
+            # 在册项目 → 把别项目(如 S0054)的合同台账也聚进来(850 自身无合同台账, 却显示 3212 万)。
+            # 修复=跳过被隐藏的子行, 在册项目集只含可见叶子的项目, 与预算/动态列同口径。缺省(无
+            # 筛选)时 hide 为空 → 行为不变。
+            hide = hide_split_row_ids or set()
             visible_ids = set()
             inscope_projects = set()
             for rec in records:
                 for sr in split_engine.rows_by_record.get(rec.record_id, []) or []:
+                    if hide and getattr(sr, "row_id", None) in hide:
+                        continue
                     visible_ids.add(sr.row_id)
                     pj = str(getattr(sr, "recognized_project_name", "") or "").strip().casefold()
                     if pj:

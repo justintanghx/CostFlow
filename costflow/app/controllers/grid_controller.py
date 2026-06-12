@@ -201,21 +201,31 @@ class GridMixin:
                 except Exception as e:  # noqa: BLE001 — 单个子窗口刷新失败不应中断其它
                     print(f"_v2_refresh_all_views warning: {e}")
 
-    def _v2_project_budgets_for_records(self, records) -> dict:
+    def _v2_project_budgets_for_records(self, records, hide_split_row_ids=None) -> dict:
         """科目视角(cost_code)按当前筛选 records 涉及的项目, 取项目预算工作簿按码预算
         (多项目 D7 合并求和)。需求4。非 cost_code 视角返回 {}(其它视角不接工作簿预算)。
 
         从筛选 records 的取数叶子 recognized_project_id 推出当前涉及的项目集合, 再交给
         analysis._v2_load_project_budgets_by_code。集中在此, 让科目视角的每条刷新路径
-        (主路径 + cost_summary 回退)都拿到预算, 避免编辑后预算列被清空。"""
+        (主路径 + cost_summary 回退)都拿到预算, 避免编辑后预算列被清空。
+
+        ★大改造III(owner 2026-06-13, 850 预算虚高 bug): 一条流程的拆分行常**跨多个项目**
+        (同一发票/付款拆给十几个项目)。筛选到项目 X 时, 项目筛选已**叶子级隐藏**别项目的子行
+        (``hide_split_row_ids``), 但本函数原先遍历 record 的**全部**子行取 pid → 把别项目的预算
+        也灌进来(850/S0198 视角冒出 S0054 的 01-00-0000=22,180.90, 合计虚高近 10 倍)。修复=
+        跳过被隐藏的子行, 让预算项目集**只含可见(在册)叶子的项目**, 与动态成本列(已按 ``flat``
+        排除隐藏叶子)口径完全一致。``hide_split_row_ids`` 缺省(None/无筛选)时行为不变。"""
         if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
             return {}
         engine = self._costflow_split_engine
         if engine is None:
             return {}
+        hide = hide_split_row_ids or set()
         pids = set()
         for rec in records or []:
             for sr in engine.rows_by_record.get(rec.record_id, []) or []:
+                if hide and getattr(sr, "row_id", None) in hide:
+                    continue
                 pid = str(getattr(sr, "recognized_project_id", "") or "")
                 if pid:
                     pids.add(pid)
@@ -1507,7 +1517,9 @@ class GridMixin:
             # when no contracts have been assigned yet (legacy / first-run).
             self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
             t0 = time.perf_counter()
-            contracts_by_row = self._v2_build_contracts_by_row(split_engine, records)
+            contracts_by_row = self._v2_build_contracts_by_row(
+                split_engine, records, hide_split_row_ids=hide_split_ids
+            )
             self._v2_perf("v2_refresh.contracts", t0, n=len(contracts_by_row))
             budgets = self._v2_load_budgets()
             user_modified_cells = self._v2_user_modified_cells()
@@ -1554,7 +1566,9 @@ class GridMixin:
                     project_resolver=self._v2_project_resolver(),
                     vendor_resolver=self._v2_vendor_resolver(),
                     cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
-                    project_budgets_by_code=self._v2_project_budgets_for_records(records),
+                    project_budgets_by_code=self._v2_project_budgets_for_records(
+                        records, hide_split_row_ids=hide_split_ids
+                    ),
                     worker_roster=self._v2_load_worker_roster(),
                     worker_codes_by_name=self._v2_worker_codes_by_name(),
                     vendor_scope_by_id=self._v2_vendor_scope_by_id(),
