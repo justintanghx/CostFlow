@@ -105,7 +105,13 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 - 编辑入口（`apply_recognized_projects` / `apply_cost_codes` / `insert_child`）都按叶子级 + 流程行级
   改，产出仍是扁平叶子。`row_id` 规则：拆分科目行 = `{record_id}-L3-{j}`。
 
-求和口径在 `cost_rollup.py`：`leaf_items()`（叶子 = 无子行）是财务求和的**统一入口**，流程行不计入。
+求和口径在 `cost_rollup.py`：`leaf_items()`（叶子 = 无子行）是**行级**财务求和的统一入口，流程行不计入。
+**Cost Code 层级求和**（owner 2026-06-12 修严重 bug 后统一）走 `code_ancestors()` + `hierarchy_rollup()`：
+一级 = Σ二级 = Σ三级、三级 = 自己的取数行（拆分行 + 无需拆分行）、直接挂在父级（一/二级）的数据也算进
+该级；**各成本列**（流程金额/识别拆分/合同金额/已发生/待发生/动态）独立纯求和、互不重叠。**预算不参与
+层级汇总**（按 cost code 并排展示）；算预算「合计」时用 `budget_leaf_codes()` 去重（段小计预算不与明细
+翻倍）。科目 / 费用类别 / 付款 / 指标 / 成本报告 / 各视角合计行全部复用此口径——杜绝早期两 bug：
+`_rollup_cost_code_keys` 让三级返回整段（过算）、`subject_amounts_by_code` 只算叶子跳过父级（漏算）。
 
 ---
 
@@ -123,9 +129,16 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 
 ## 6. 视角（ViewMode）
 
-8 个视角，`toolbar.py` / `app/controllers/analysis.py` 切换：成本汇总 / 项目信息 / 流程 / 合约 /
-科目 / 供应商 / 指标 / 费用类别。
+视角（`ViewMode` 枚举，`toolbar.py` / `app/controllers/analysis.py` 切换）：成本汇总 / 项目信息 / 流程 /
+科目 / 供应商 / 指标 / 费用类别 / 科目释义字典 / 项目预算 / **合同台账** / 工人名单 / 付款 / 成本报告
+（大改造 II/III 陆续新增；旧「合约」已被「合同台账」`cloud_contract_ledger` 取代）。
 
+- **科目视角（COST_CODE，2026-06-12 整体重做）**：`presenter._build_cost_code_view`。顶部 **5 大类合并表头**
+  （成本科目 / 预算 / 动态成本 / 付款信息 / 流程信息）—— 仅本视角在 `grid_columns.visible_columns(COST_CODE)`
+  按 `COST_CODE_LAYOUT` 用 `dataclasses.replace` 把列 remap 到 4/5 个 super-group（别视角零变化）。Cost Code 列
+  画 **L1/L2/L3 缩进树**（行带 `cost_code_level`，主网格 `OutlineHeader` 左侧 +/- 折叠，`display` 态缩进）；
+  **预算/动态成本纵向合并单元格**跨该码的多行流程（`shared_columns` + `span_overrides`）；**预算明细**多条时
+  做成默认收起的可展开子节（`GridRow.default_collapsed`）。金额走上面的层级求和口径。
 - **成本汇总有两条代码路径**：主 = `services/project_views.py` 的 `CostSummaryPresenter`（DB，经
   `grid_controller → build_cost_summary_rows`）；兜底 = `presenter._build_cost_summary_view`
   （split-engine）。两条都按「识别项目名字面值」归桶。
