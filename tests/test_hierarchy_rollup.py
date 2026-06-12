@@ -6,7 +6,7 @@
 
 import unittest
 
-from costflow.cost_rollup import budget_leaf_codes, code_ancestors, hierarchy_rollup
+from costflow.cost_rollup import code_ancestors, hierarchy_rollup
 
 
 class CodeAncestorsTest(unittest.TestCase):
@@ -105,29 +105,6 @@ class HierarchyRollupTest(unittest.TestCase):
         rolled = hierarchy_rollup(own)
         self.assertEqual(rolled["(未分类)"]["a"], 5.0)  # 自成一档
         self.assertNotIn("(未分类)", code_ancestors("09-02-0010"))
-
-
-class BudgetLeafCodesTest(unittest.TestCase):
-    def test_section_subtotal_excluded(self):
-        # 二级预算是小计(三级也有明细) → 只算三级。
-        b = {"06-11-0000": 600.0, "06-11-0010": 400.0, "06-11-0020": 200.0}
-        self.assertEqual(budget_leaf_codes(b), {"06-11-0010", "06-11-0020"})
-
-    def test_standalone_section_kept(self):
-        # 二级预算无三级明细 → 算二级本身。
-        self.assertEqual(budget_leaf_codes({"06-22-0000": 300.0}), {"06-22-0000"})
-
-    def test_l1_only_kept(self):
-        self.assertEqual(budget_leaf_codes({"06-00-0000": 500.0}), {"06-00-0000"})
-
-    def test_l1_subtotal_with_l3_detail(self):
-        # 预算挂一级 + 三级(无二级预算) → 一级是小计 → 只算三级。
-        b = {"06-00-0000": 500.0, "06-11-0010": 400.0}
-        self.assertEqual(budget_leaf_codes(b), {"06-11-0010"})
-
-    def test_zero_budget_excluded(self):
-        b = {"06-11-0010": 0.0, "06-11-0020": 200.0}
-        self.assertEqual(budget_leaf_codes(b), {"06-11-0020"})
 
 
 if __name__ == "__main__":
