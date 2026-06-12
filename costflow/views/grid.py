@@ -88,6 +88,9 @@ class GridRow:
     span_overrides: Dict[str, str] = field(default_factory=dict)
     # 大改造III B1b: 该行科目层级(1/2/3, 0=非科目层级行), 供主网格 Excel 式 +/− 行折叠。
     cost_code_level: int = 0
+    # 科目视角重做 Step B: 该行作为可折叠开关时是否「默认收起」(如预算明细子节默认收起、可展开
+    # 对比)。仅当本行恰好是 compute_outline_groups 算出的开关行才生效; 其余行此标记无效。
+    default_collapsed: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -473,7 +476,13 @@ class GridModel(QAbstractTableModel):
         行集变化时折叠态复位(持久化由 Grid 控件层按视角负责)。"""
         self._levels = [int(getattr(r, "cost_code_level", 0) or 0) for r in self._rows]
         self._groups = compute_outline_groups(self._levels) if any(self._levels) else {}
-        self._collapsed = set()
+        # Step B: 标了 default_collapsed 的开关行默认收起(如预算明细子节); 其余默认展开。
+        # 不设该标记的行集合 → 空集(与旧行为完全一致, 零回归)。
+        self._collapsed = {
+            tr
+            for tr in self._groups
+            if 0 <= tr < len(self._rows) and getattr(self._rows[tr], "default_collapsed", False)
+        }
 
     def toggle_group(self, row: int) -> bool:
         """切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。"""
