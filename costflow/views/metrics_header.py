@@ -81,56 +81,65 @@ class MetricsHeaderView(QHeaderView):
             return spec[0] if spec else ""
         return col.label
 
-    def _merged_rect(self, idx: int, level: int, top: int, h: int) -> Tuple[QRect, bool]:
-        """该列在某层的合并矩形 + 是否本列是该跨度的左缘(只在左缘画文字)。"""
+    def _level_colors(self, level: int) -> Tuple[QColor, QColor]:
+        if level == 0:
+            return QColor(_TOP_BG), QColor(_TOP_FG)
+        if level == 1 and self._levels == 3:
+            return QColor(_MID_BG), QColor(_MID_FG)
+        return QColor(_LEAF_BG), QColor(_LEAF_FG)
+
+    def _span_run(self, idx: int, level: int) -> Tuple[int, int]:
+        """该列在某层所属合并跨度的 [起列, 止列](含)。"""
         key = self._span_key(idx, level)
-        is_left = idx == 0 or self._span_key(idx - 1, level) != key
-        # 向左找跨度起点的 viewport 位置, 向右累加宽度。
         start = idx
         while start > 0 and self._span_key(start - 1, level) == key:
             start -= 1
         end = idx
         while end + 1 < len(self._cols) and self._span_key(end + 1, level) == key:
             end += 1
-        x = self.sectionViewportPosition(start)
-        w = sum(self.sectionSize(i) for i in range(start, end + 1))
-        return QRect(x, top, w, h), is_left
+        return start, end
 
-    def paintSection(self, painter: QPainter, rect: QRect, idx: int) -> None:
-        if idx < 0 or idx >= len(self._cols):
-            super().paintSection(painter, rect, idx)
+    def paintEvent(self, event) -> None:
+        """★整张表头一次性绘制(不再逐 section): 每个合并跨度只填一次底、画一次边框、写一次居中
+        文字。旧的 paintSection 逐列绘制会让右侧列的填充把左缘列画的跨列合并文字盖掉 → 顶部
+        合并行渲染成空白(owner 2026-06-12 反馈, 已用真实渲染 PNG 确认)。单次绘制后无任何后续
+        填充覆盖, 文字必显; 且跨度内无内部竖线 → 干净合并格, 与 mockup 一致。"""
+        if not self._cols:
+            super().paintEvent(event)
             return
-        painter.save()
-        col = self._cols[idx]
-        is_fixed = col.group_id == G_FIXED
-        painter.fillRect(rect, QColor("#FAFBFC"))
-        if is_fixed:
-            # 固定列: 整列(跨满表头)一个合并格, 显示列名。
-            full = QRect(rect.x(), rect.y(), rect.width(), _ROW_H * self._levels)
-            painter.fillRect(full, QColor(_LEAF_BG))
-            painter.setPen(QPen(QColor(_BORDER)))
-            painter.drawRect(full.adjusted(0, 0, -1, -1))
-            painter.setPen(QColor(_LEAF_FG))
-            self._draw_text(painter, full.adjusted(4, 0, -4, 0), col.label)
-            painter.restore()
-            return
+        painter = QPainter(self.viewport())
+        n = len(self._cols)
+        total_h = _ROW_H * self._levels
+        painter.fillRect(self.viewport().rect(), QColor("#FAFBFC"))
+        border = QPen(QColor(_BORDER))
         for level in range(self._levels):
-            top = rect.y() + level * _ROW_H
-            merged, is_left = self._merged_rect(idx, level, top, _ROW_H)
-            if level == 0:
-                bg, fg = QColor(_TOP_BG), QColor(_TOP_FG)
-            elif level == 1 and self._levels == 3:
-                bg, fg = QColor(_MID_BG), QColor(_MID_FG)
-            else:
-                bg, fg = QColor(_LEAF_BG), QColor(_LEAF_FG)
-            cell = QRect(rect.x(), top, rect.width(), _ROW_H)
-            painter.fillRect(cell, bg)
-            painter.setPen(QPen(QColor(_BORDER)))
-            painter.drawRect(cell.adjusted(0, 0, -1, -1))
-            if is_left:
+            top = level * _ROW_H
+            idx = 0
+            while idx < n:
+                col = self._cols[idx]
+                start, end = self._span_run(idx, level)
+                x = self.sectionViewportPosition(start)
+                w = sum(self.sectionSize(i) for i in range(start, end + 1))
+                if col.group_id == G_FIXED:
+                    # 固定列: 一个跨满全部表头行的合并格, 只在 level 0 画一次。
+                    if level == 0:
+                        full = QRect(x, 0, w, total_h)
+                        painter.fillRect(full, QColor(_LEAF_BG))
+                        painter.setPen(border)
+                        painter.drawRect(full.adjusted(0, 0, -1, -1))
+                        painter.setPen(QColor(_LEAF_FG))
+                        self._draw_text(painter, full.adjusted(4, 0, -4, 0), col.label)
+                    idx = end + 1
+                    continue
+                bg, fg = self._level_colors(level)
+                cell = QRect(x, top, w, _ROW_H)
+                painter.fillRect(cell, bg)
+                painter.setPen(border)
+                painter.drawRect(cell.adjusted(0, 0, -1, -1))
                 painter.setPen(fg)
-                self._draw_text(painter, merged.adjusted(4, 0, -4, 0), self._label(idx, level))
-        painter.restore()
+                self._draw_text(painter, cell.adjusted(4, 0, -4, 0), self._label(start, level))
+                idx = end + 1
+        painter.end()
 
     def _draw_text(self, painter: QPainter, rect: QRect, text: str) -> None:
         if not text:

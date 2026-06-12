@@ -148,65 +148,70 @@ class GroupedHeader(QHeaderView):
         # 2 rows total + a tiny pad so descenders aren't clipped.
         return QSize(s.width(), HEADER_ROW_HEIGHT * 2 + 4)
 
-    def paintSection(self, painter: QPainter, rect: QRect, logical_index: int) -> None:
-        # Override entirely so we can draw three rows.
-        if logical_index < 0 or logical_index >= len(self._columns):
-            super().paintSection(painter, rect, logical_index)
+    def paintEvent(self, event) -> None:  # type: ignore[override]
+        """★整张表头一次性绘制(替代逐 section 的 paintSection)。
+
+        旧 paintSection 逐列绘制: group band 由该组最左列把「类别名」画在跨列合并矩形里, 但右侧
+        各列随后 ``fillRect`` 自己的 band 格 → 把那条居中的类别名盖掉。窄类别(成本科目 2 列)的字
+        恰好落在最左列还能survive, 宽类别(预算/动态成本/付款信息… 多列)的居中字落在被覆盖区 →
+        顶部 band 渲染成空白。owner 2026-06-12 反馈「合并表头空白」且「其它视角都有此问题」, 已用
+        真实渲染 PNG 确认根因。改为单次整体绘制: 每个合并跨度只填一次底、画一次边框、写一次类别名+
+        折叠图标, 之后无任何覆盖 → 类别名必显; 合并格内无内部竖线, 干净如 mockup。"""
+        cols = self._columns
+        if not cols:
+            super().paintEvent(event)
             return
-        col = self._columns[logical_index]
-        group = _resolve_group(col.group_id)
-        # 项目 6 — 在新的扁平 group 结构中，top == sub == 该列所属 group。
-        # 旧 parent_group 嵌套已废除；两行都画同一组的浅色背景，
-        # 第二行留空以保持信息层次。
-        top = group
-        sub = group
-        if group and group.parent_group:
-            top = _resolve_group(group.parent_group) or group
+        painter = QPainter(self.viewport())
+        n = len(cols)
+        h = self.height()
+        row_h = h // 2
+        base_font = self.font()
+        painter.fillRect(self.viewport().rect(), QColor("#FAFBFC"))
 
-        row_h = rect.height() // 2
-        leaf_rect = QRect(rect.x(), rect.y() + row_h, rect.width(), rect.height() - row_h)
-        top_rect = QRect(rect.x(), rect.y(), rect.width(), row_h)
+        # ---- 第二行(leaf 列名): 逐列独立, 无合并 → 不存在覆盖问题。
+        painter.setFont(_bold_font(base_font, 9))
+        for idx in range(n):
+            col = cols[idx]
+            x = self.sectionViewportPosition(idx)
+            w = self.sectionSize(idx)
+            if w <= 0:
+                continue
+            leaf_rect = QRect(x, row_h, w, h - row_h)
+            marked = col.key in self._marked_keys
+            painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#FFFFFF"))
+            painter.setPen(QColor("#7A4F00") if marked else QColor("#263238"))
+            # item4: 该列是已折叠类别的「代表列」时, 第二行列名改显「合计」(横向折叠收成合计列)。
+            self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
+            painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#B0BEC5")))
+            painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
 
-        painter.save()
-        # 项目 6 — 整体背景换成接近白色的留白底，把彩色 band 限制在 group 行。
-        painter.fillRect(rect, QColor("#FAFBFC"))
-        painter.setPen(QPen(QColor("#B0BEC5")))
-        painter.drawRect(rect.adjusted(0, 0, -1, -1))
-
-        # 项目 6 — 浅色商务配色：每个 group 在 GROUPS 里都已经定义浅 bg + 深 fg；
-        # 兜底色也调到浅色，避免出现「深底看不到字」。
-        top_bg = QColor(top.bg) if top and getattr(top, "bg", "") else QColor("#DCE7F7")
-        top_fg = QColor(top.fg) if top and getattr(top, "fg", "") else QColor("#1A3A6C")
-        sub_bg = QColor(sub.bg) if sub and getattr(sub, "bg", "") else top_bg
-        sub_fg = QColor(sub.fg) if sub and getattr(sub, "fg", "") else top_fg
-
-        # 顶层 group 行 — 在所属 group 的最左列绘制 label，并按需绘制 +/- 折叠图标。
-        if top and self._is_left_edge_of_group(logical_index, top.group_id):
-            run_rect = self._merged_rect_for_group(logical_index, top.group_id, top_rect)
+        # ---- 第一行(group band): 按 top-group 合并跨度, 每段只画一次类别名 + 折叠图标。
+        painter.setFont(_bold_font(base_font, 11))  # R5: 类别名加大加粗, 一眼看清(Excel 式)
+        idx = 0
+        while idx < n:
+            gid = self._top_group_id(idx)
+            end = idx
+            while end + 1 < n and self._top_group_id(end + 1) == gid:
+                end += 1
+            x = self.sectionViewportPosition(idx)
+            w = sum(self.sectionSize(j) for j in range(idx, end + 1))
+            run_rect = QRect(x, 0, w, row_h)
+            top = _resolve_group(gid)
+            top_bg = QColor(top.bg) if top and getattr(top, "bg", "") else QColor("#DCE7F7")
+            top_fg = QColor(top.fg) if top and getattr(top, "fg", "") else QColor("#1A3A6C")
             painter.fillRect(run_rect, top_bg)
-            painter.setPen(top_fg)
-            # R5: 类别名加大加粗、整条合并格内显示, 让 owner 一眼看清第一行类别(Excel 式)。
-            painter.setFont(_bold_font(painter.font(), 11))
-            icon_rect = self._group_icon_rect(run_rect)
-            label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
-            self._draw_label(painter, label_rect, top.label)
-            self._draw_group_toggle_icon(painter, icon_rect, top.group_id in self._collapsed_groups, top_fg)
-        else:
-            painter.fillRect(top_rect, top_bg)
-
-        # 第二行：已筛选/排序列用浅黄色标注，其他列白底。
-        marked = col.key in self._marked_keys
-        painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#FFFFFF"))
-        painter.setPen(QColor("#7A4F00") if marked else QColor("#263238"))
-        painter.setFont(_bold_font(painter.font(), 9))
-        # item4: 该列是已折叠类别的「代表列」时, 第二行列名改显「合计」(横向折叠收成合计列)。
-        self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
-        if marked:
-            painter.setPen(QPen(QColor("#D6A300"), 2))
-        else:
             painter.setPen(QPen(QColor("#B0BEC5")))
-        painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
-        painter.restore()
+            painter.drawRect(run_rect.adjusted(0, 0, -1, -1))
+            if top:
+                painter.setPen(top_fg)
+                icon_rect = self._group_icon_rect(run_rect)
+                label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
+                self._draw_label(painter, label_rect, top.label)
+                self._draw_group_toggle_icon(
+                    painter, icon_rect, gid in self._collapsed_groups, top_fg
+                )
+            idx = end + 1
+        painter.end()
 
     def _leaf_label_for(self, col: GridColumn) -> str:
         """item4: 折叠态下该组「代表列」的第二行列名改显「合计」, 其余原样。"""
