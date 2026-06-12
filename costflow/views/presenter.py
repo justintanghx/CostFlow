@@ -1638,26 +1638,14 @@ def _build_cost_code_view(
             "bg_amount": round(_ded_budget, 2),
         }
         out.append(header)
-        # 预算明细行(逐行 bg_*); Cost Code/动态列由小计行的 span 覆盖, 本行留空。
-        for bi, br in enumerate(wb_rows):
-            brow = GridRow(
-                row_id=f"cc-{code}-bg-{bi}",
-                record_id=-1,
-                level=0,
-                background="#FBFAF5",
-                merge_group=merge_group,
-                cost_code_level=4,  # Step B: 明细行比叶子(≤3)更深 → 折叠时归入该码块
-            )
-            _bq, _bp, _ba = br.get("quantity"), br.get("unit_price"), br.get("budget")
-            brow.cells["bg_item"] = str(br.get("item") or "")
-            brow.cells["bg_desc"] = str(br.get("description") or "")
-            brow.cells["bg_qty"] = str(_bq) if str(_bq or "").strip() else ""
-            brow.cells["bg_unit"] = str(br.get("unit") or "")
-            brow.cells["bg_price"] = _fmt_amount(_to_float(_bp)) if str(_bp or "").strip() else ""
-            brow.cells["bg_amount"] = _fmt_amount(_to_float(_ba)) if str(_ba or "").strip() else ""
-            brow.cells["bg_remark"] = str(br.get("remark") or "")
-            brow.shared_columns.update(block_shared)
-            out.append(brow)
+        # Step B(owner: 预算/动态一行匹配一行、多行合并单元格): 流程行紧跟小计行(连续), 预算各列
+        # 经 span_overrides 与小计行合并成「该码一个预算汇总值」跨整块显示(预算不进 block_shared,
+        # 否则会盖住下面预算明细的逐行值)。预算明细(多条)改为「预算明细」子节: 放流程行之后(这样
+        # 小计+流程的预算合并是连续的), 默认收起、可点开对比(default_collapsed)。
+        _bg_keys = ("bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark")
+        _bg_span = f"bgcc-{code}"
+        for _k in _bg_keys:
+            header.span_overrides[_k] = _bg_span
         # 流程明细行: 按合同分组(同合同连续)→ 合同名列按合同合并(span_overrides), 无合同行排最后。
         for rec, sr in sorted(
             bucket,
@@ -1691,9 +1679,50 @@ def _build_cost_code_view(
             _cid = str(_c.get("contract_id") or "") if _c else ""
             grow.cells["subject_contract_names"] = str(_c.get("name") or "") if _c else ""
             grow.span_overrides["subject_contract_names"] = f"ct-{_cid or 'none'}"
+            for _k in _bg_keys:
+                grow.span_overrides[_k] = _bg_span  # 预算各列与小计行合并成一个值
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             grow.cost_code_level = 4  # Step B: 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)
+        # 预算明细子节(多条预算时才出): 「预算明细」开关行(默认收起) + 逐行明细。单条预算已在小计行
+        # 完整显示, 无需展开。开关行 level 4(流程行之后, 不破坏 小计+流程 的预算合并), 明细 level 5。
+        if len(wb_rows) > 1:
+            bgtoggle = GridRow(
+                row_id=f"cc-{code}-bgtoggle",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                background="#FBFAF5",
+                merge_group=merge_group,
+                cost_code_level=4,
+                default_collapsed=True,
+            )
+            bgtoggle.cells["bg_item"] = f"预算明细（{len(wb_rows)} 项·点击展开）"
+            bgtoggle.shared_columns.update(block_shared)
+            out.append(bgtoggle)
+            for bi, br in enumerate(wb_rows):
+                brow = GridRow(
+                    row_id=f"cc-{code}-bg-{bi}",
+                    record_id=-1,
+                    level=0,
+                    background="#FBFAF5",
+                    merge_group=merge_group,
+                    cost_code_level=5,  # 比预算明细开关(4)更深 → 归该子节, 默认随之收起
+                )
+                _bq, _bp, _ba = br.get("quantity"), br.get("unit_price"), br.get("budget")
+                brow.cells["bg_item"] = str(br.get("item") or "")
+                brow.cells["bg_desc"] = str(br.get("description") or "")
+                brow.cells["bg_qty"] = str(_bq) if str(_bq or "").strip() else ""
+                brow.cells["bg_unit"] = str(br.get("unit") or "")
+                brow.cells["bg_price"] = (
+                    _fmt_amount(_to_float(_bp)) if str(_bp or "").strip() else ""
+                )
+                brow.cells["bg_amount"] = (
+                    _fmt_amount(_to_float(_ba)) if str(_ba or "").strip() else ""
+                )
+                brow.cells["bg_remark"] = str(br.get("remark") or "")
+                brow.shared_columns.update(block_shared)
+                out.append(brow)
     return out
 
 
