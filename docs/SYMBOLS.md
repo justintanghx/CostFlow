@@ -3397,8 +3397,8 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_budget_amount_for_code `(private)`` | 2409 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
 | function | `subject_amounts_for_code` | 2432 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
 | function | `subject_amounts_by_code` | 2470 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2517 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 2637 |  |
+| function | `_build_fee_category_view `(private)`` | 2534 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 2654 |  |
 
 ### `costflow/views/project_filter.py`
 

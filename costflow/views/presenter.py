@@ -2478,19 +2478,32 @@ def subject_amounts_by_code(
     """每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。
 
     供付款视角「预算金额/动态成本」列、指标分析「建面/基准单方」等复用同一口径, 保证全软件逐码金额
-    与科目视角完全一致(单一数据源)。只含叶子码(隐藏一级/有子二级, 与科目/费用类别视角同口径)。
+    与科目视角完全一致(单一数据源)。每码值为**该码自己的**(own, exact bucket)金额——各码互不重叠,
+    Σ 全部码 = 总额(供报告/拍照按 L1 汇总 aggregate_by_l1 等)。
     返回 ``{code: {"budget","incurred","unincurred","dynamic","has_budget","desc"}}``。大改造III C2 地基。
+
+    owner 2026-06-12 bug② 修复: **不再跳过父级码**——直接挂在一/二级的取数行(已发生/动态)也要
+    出现(真实库 94 个挂父级的码原被整个丢)。叶子码一律保留(零回归); 父级码仅在有 own 数据/预算
+    时加入(避免空父级灌一堆 0)。预算用 ``budget_leaf_codes`` 去重: 段小计预算码 budget 置 0,
+    最细预算码计其 own; 故 Σ budget 不双计(消费方如报告 totals/aggregate_by_l1 即得权威总额)。
     """
     grouped, _ = _group_flat_by_cost_code(flat, cost_codes)
     parents = _parent_codes(cost_codes)
+    own_budget_by_code = {
+        e.code: _budget_amount_for_code(e.code, e, project_budgets_by_code, budgets)[0]
+        for e in cost_codes.ordered
+        if e.code
+    }
+    budget_leaves = cost_rollup.budget_leaf_codes(own_budget_by_code)
     # 费用类别 = 与费用类别视角同口径(按合同台账拆分额判分包商, 否则按码/描述判人工/材料/其他)。
     # 在此一次性算好挂到每码, 供成本报告拍照定格(报告饼图按费用类别构成, 大改造III D-M2)。
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     out: Dict[str, dict] = {}
     for ent in cost_codes.ordered:
         code = ent.code
-        if not code or code in parents:
+        if not code:
             continue
+        ded_budget = own_budget_by_code.get(code, 0.0) if code in budget_leaves else 0.0
         budget, incurred, unincurred, dynamic, has_budget = subject_amounts_for_code(
             code,
             ent,
@@ -2499,7 +2512,11 @@ def subject_amounts_by_code(
             project_budgets_by_code,
             budgets,
             analysis_overrides,
+            budget_override=ded_budget,
         )
+        # 叶子码一律保留(零回归); 父级码仅在有自己的数据/预算时才加(不灌空父级)。
+        if code in parents and not (budget or incurred or unincurred or dynamic):
+            continue
         out[code] = {
             "budget": budget,
             "incurred": incurred,
