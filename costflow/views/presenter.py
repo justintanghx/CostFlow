@@ -1217,7 +1217,15 @@ def _display_split_amount(rec: Record, sr: SplitRow) -> Tuple[str, float]:
 
 
 def _rollup_cost_code_keys(code: str, cost_codes: CostCodeIndex) -> List[str]:
-    """Return direct + descendant cost-code keys for a group header."""
+    """该码 + 其全部下级码（科目视角 小计行求和范围）。
+
+    一级 ``aa-00-0000`` → 整个 ``aa-`` 段（全部下级二/三级 + 自身）;
+    二级 ``aa-bb-0000`` → 整个 ``aa-bb-`` 段（自身 + 该段全部三级）;
+    **三级 ``aa-bb-cccc`` → 只它自己**（叶子, 无下级）。
+
+    owner 2026-06-12 bug① 修复: 旧版 ``level in (2,3)`` 让三级也返回整个 ``aa-bb-`` 段 →
+    每个三级显示其二级整段合计（过算）。现三级只返回 ``[code]``, 一级=Σ二级、二级=Σ三级、
+    三级=自己。"""
     if code == _NO_COST_CODE_LABEL:
         return [code]
     ent = cost_codes.get(code)
@@ -1229,10 +1237,10 @@ def _rollup_cost_code_keys(code: str, cost_codes: CostCodeIndex) -> List[str]:
     if ent.level == 1:
         prefix = f"{parts[0]}-"
         return [e.code for e in cost_codes.ordered if e.code.startswith(prefix)]
-    if ent.level in (2, 3):
+    if ent.level == 2:
         prefix = f"{parts[0]}-{parts[1]}-"
         return [e.code for e in cost_codes.ordered if e.code.startswith(prefix)]
-    return [code]
+    return [code]  # 三级(叶子): 只它自己, 绝不卷入同段兄弟
 
 
 def _sum_leaf_split_amount(bucket: Sequence[Tuple[Record, SplitRow]]) -> float:
