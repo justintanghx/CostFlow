@@ -1495,6 +1495,26 @@ def _build_cost_code_view(
     # 父级码集合: 合计去重时, 父级 own 的手改覆盖不进合计(覆盖是对 rolled 小计设的, 若当 own
     # 又与子码 own 相加会双计); 仅叶子码的覆盖才进 __footer_own(叶子 own=rolled, 一致)。
     _footer_parents = _parent_codes(cost_codes)
+    # owner 2026-06-12 口径: 待发生/动态 也是「一级=Σ二级=Σ三级」的成本列(各列独立汇总)。预算不参与
+    # 层级汇总→父级 own 预算≈0, 故父级小计行的 待发生 不能用 max(own预算−已发生); 须取「下级 own 待发生」
+    # 的层级求和。先按与下方 __footer_own 完全相同的口径预算出每码 own 待发生(含去重预算/手改覆盖),
+    # 供父级行按 rollup_keys 求和。叶子行仍用现行 own 逻辑(响应已发生手改)。
+    _own_uninc_by_code: Dict[str, float] = {}
+    for _e in cost_codes.ordered:
+        _c = _e.code
+        if not _c:
+            continue
+        _ded_b = _own_budget_by_code.get(_c, 0.0) if _c in _budget_leaves else 0.0
+        _oi = cost_rollup.contract_incurred_amount(grouped.get(_c) or [], contracts_by_row)
+        _ovr = (analysis_overrides or {}).get(f"cc-{_c}", {})
+        _oi_ov = _ovr.get("subject_incurred_dynamic_cost")
+        if _oi_ov not in (None, "") and _c not in _footer_parents:
+            _oi = _to_float(_oi_ov)
+        _u = max(0.0, _ded_b - _oi) if _ded_b else 0.0
+        _un_ov = _ovr.get("subject_unincurred_dynamic_cost")
+        if _un_ov is not None and _c not in _footer_parents:
+            _u = _to_float(_un_ov)
+        _own_uninc_by_code[_c] = _u
 
     out: List[GridRow] = []
     # Iterate by Explanation-of-Scope order
@@ -1588,7 +1608,12 @@ def _build_cost_code_view(
             header.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
-        unincurred = max(0.0, budget_amount - incurred) if has_budget else 0.0
+        if code in _footer_parents:
+            # 父级(L1/L2)小计行: 待发生 = Σ 下级 own 待发生(owner: 一级=Σ二级=Σ三级, 待发生独立汇总;
+            # 预算不卷→不能用 own 预算算待发生)。动态 = 已发生(rolled) + 待发生(rolled) = Σ 下级动态。
+            unincurred = sum(_own_uninc_by_code.get(_k, 0.0) for _k in rollup_keys)
+        else:
+            unincurred = max(0.0, budget_amount - incurred) if has_budget else 0.0
         override = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         )
