@@ -3104,76 +3104,76 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | method | `GridModel.flags` | 513 |  |
 | method | `GridModel.headerData` | 523 |  |
 | method | `GridModel.data` | 533 |  |
-| method | `GridModel.setData` | 571 |  |
-| method | `GridModel.row_for_id` | 592 |  |
-| class | `FilterDropdownEditor` | 615 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
-| method | `FilterDropdownEditor.__init__ `(private)`` | 620 |  |
-| method | `FilterDropdownEditor.set_value` | 666 |  |
-| method | `FilterDropdownEditor.currentText` | 670 |  |
-| method | `FilterDropdownEditor._select_value `(private)`` | 683 |  |
-| method | `FilterDropdownEditor._filter `(private)`` | 690 |  |
-| method | `FilterDropdownEditor._on_item_click `(private)`` | 706 |  |
-| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 710 |  |
-| class | `MultiFilterDropdownEditor` | 720 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
-| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 727 |  |
-| method | `MultiFilterDropdownEditor.set_value` | 771 |  |
-| method | `MultiFilterDropdownEditor.currentText` | 779 |  |
-| method | `MultiFilterDropdownEditor._filter `(private)`` | 788 |  |
-| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 797 |  |
-| class | `MultiSelectComboBox` | 805 | Editable checkable combo used for Cost Code multi-selection. |
-| method | `MultiSelectComboBox.__init__ `(private)`` | 808 |  |
-| method | `MultiSelectComboBox.hidePopup` | 829 |  |
-| method | `MultiSelectComboBox.set_value` | 836 |  |
-| method | `MultiSelectComboBox.selected_text` | 852 |  |
-| method | `MultiSelectComboBox._toggle_index `(private)`` | 863 |  |
-| method | `MultiSelectComboBox._sync_text `(private)`` | 875 |  |
-| class | `GridDelegate` | 879 |  |
-| method | `GridDelegate.__init__ `(private)`` | 880 |  |
-| method | `GridDelegate.createEditor` | 884 |  |
-| method | `GridDelegate.setEditorData` | 909 |  |
-| method | `GridDelegate.setModelData` | 924 |  |
-| method | `GridDelegate.updateEditorGeometry` | 936 |  |
-| class | `Grid` | 954 |  |
-| method | `Grid.__init__ `(private)`` | 962 |  |
-| method | `Grid.set_view_mode` | 1102 |  |
-| method | `Grid.set_matrix_columns` | 1123 | 切换到多项目矩阵列结构。 |
-| method | `Grid.clear_matrix_columns` | 1152 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
-| method | `Grid.set_rows` | 1165 |  |
-| method | `Grid._apply_outline_visibility `(private)`` | 1174 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
-| method | `Grid._on_outline_toggle `(private)`` | 1201 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
-| method | `Grid.collapse_to_level` | 1210 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
-| method | `Grid.export_snapshot` | 1240 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
-| method | `Grid.set_footer_row` | 1311 |  |
-| method | `Grid._reserve_footer_band `(private)`` | 1328 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
-| method | `Grid.updateGeometries` | 1338 |  |
-| method | `Grid._compensate_vertical_range `(private)`` | 1368 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
-| method | `Grid.apply_state` | 1383 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.set_marked_header_keys` | 1431 |  |
-| method | `Grid.set_collapsed_groups` | 1435 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 1441 |  |
-| method | `Grid.grid_model` | 1444 |  |
-| method | `Grid.retranslate_headers` | 1447 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
-| method | `Grid.set_admin_edit_all` | 1456 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 1461 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid.frozen_count` | 1470 |  |
-| method | `Grid.freeze_at_current` | 1473 | Freeze through the column currently under the cursor / selection. |
-| method | `Grid.copy_selection` | 1482 |  |
-| method | `Grid.paste_clipboard` | 1500 |  |
-| method | `Grid._apply_column_widths `(private)`` | 1515 |  |
-| method | `Grid._footer_total_height `(private)`` | 1523 |  |
-| method | `Grid._apply_spans `(private)`` | 1526 |  |
-| method | `Grid._apply_sub_spans `(private)`` | 1561 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
-| method | `Grid._sync_frozen_view `(private)`` | 1577 | Sync column visibility, geometry, and row heights between the main |
-| method | `Grid._update_frozen_geometry `(private)`` | 1606 |  |
-| method | `Grid._on_section_resized `(private)`` | 1621 |  |
-| method | `Grid._on_row_resized `(private)`` | 1628 |  |
-| method | `Grid.resizeEvent` | 1631 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 1636 |  |
-| method | `Grid.scrollTo` | 1660 |  |
-| method | `Grid._on_double_click `(private)`` | 1667 |  |
-| method | `Grid._on_click `(private)`` | 1674 |  |
-| method | `Grid._on_context `(private)`` | 1681 |  |
-| method | `Grid._on_header_clicked `(private)`` | 1689 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `GridModel.setData` | 578 |  |
+| method | `GridModel.row_for_id` | 599 |  |
+| class | `FilterDropdownEditor` | 622 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
+| method | `FilterDropdownEditor.__init__ `(private)`` | 627 |  |
+| method | `FilterDropdownEditor.set_value` | 673 |  |
+| method | `FilterDropdownEditor.currentText` | 677 |  |
+| method | `FilterDropdownEditor._select_value `(private)`` | 690 |  |
+| method | `FilterDropdownEditor._filter `(private)`` | 697 |  |
+| method | `FilterDropdownEditor._on_item_click `(private)`` | 713 |  |
+| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 717 |  |
+| class | `MultiFilterDropdownEditor` | 727 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
+| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 734 |  |
+| method | `MultiFilterDropdownEditor.set_value` | 778 |  |
+| method | `MultiFilterDropdownEditor.currentText` | 786 |  |
+| method | `MultiFilterDropdownEditor._filter `(private)`` | 795 |  |
+| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 804 |  |
+| class | `MultiSelectComboBox` | 812 | Editable checkable combo used for Cost Code multi-selection. |
+| method | `MultiSelectComboBox.__init__ `(private)`` | 815 |  |
+| method | `MultiSelectComboBox.hidePopup` | 836 |  |
+| method | `MultiSelectComboBox.set_value` | 843 |  |
+| method | `MultiSelectComboBox.selected_text` | 859 |  |
+| method | `MultiSelectComboBox._toggle_index `(private)`` | 870 |  |
+| method | `MultiSelectComboBox._sync_text `(private)`` | 882 |  |
+| class | `GridDelegate` | 886 |  |
+| method | `GridDelegate.__init__ `(private)`` | 887 |  |
+| method | `GridDelegate.createEditor` | 891 |  |
+| method | `GridDelegate.setEditorData` | 916 |  |
+| method | `GridDelegate.setModelData` | 931 |  |
+| method | `GridDelegate.updateEditorGeometry` | 943 |  |
+| class | `Grid` | 961 |  |
+| method | `Grid.__init__ `(private)`` | 969 |  |
+| method | `Grid.set_view_mode` | 1109 |  |
+| method | `Grid.set_matrix_columns` | 1130 | 切换到多项目矩阵列结构。 |
+| method | `Grid.clear_matrix_columns` | 1159 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
+| method | `Grid.set_rows` | 1172 |  |
+| method | `Grid._apply_outline_visibility `(private)`` | 1181 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
+| method | `Grid._on_outline_toggle `(private)`` | 1208 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
+| method | `Grid.collapse_to_level` | 1217 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
+| method | `Grid.export_snapshot` | 1247 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
+| method | `Grid.set_footer_row` | 1318 |  |
+| method | `Grid._reserve_footer_band `(private)`` | 1335 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
+| method | `Grid.updateGeometries` | 1345 |  |
+| method | `Grid._compensate_vertical_range `(private)`` | 1375 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
+| method | `Grid.apply_state` | 1390 | Batch a full grid refresh into the minimum number of model resets. |
+| method | `Grid.set_marked_header_keys` | 1438 |  |
+| method | `Grid.set_collapsed_groups` | 1442 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 1448 |  |
+| method | `Grid.grid_model` | 1451 |  |
+| method | `Grid.retranslate_headers` | 1454 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
+| method | `Grid.set_admin_edit_all` | 1463 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 1468 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid.frozen_count` | 1477 |  |
+| method | `Grid.freeze_at_current` | 1480 | Freeze through the column currently under the cursor / selection. |
+| method | `Grid.copy_selection` | 1489 |  |
+| method | `Grid.paste_clipboard` | 1507 |  |
+| method | `Grid._apply_column_widths `(private)`` | 1522 |  |
+| method | `Grid._footer_total_height `(private)`` | 1530 |  |
+| method | `Grid._apply_spans `(private)`` | 1533 |  |
+| method | `Grid._apply_sub_spans `(private)`` | 1568 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
+| method | `Grid._sync_frozen_view `(private)`` | 1584 | Sync column visibility, geometry, and row heights between the main |
+| method | `Grid._update_frozen_geometry `(private)`` | 1613 |  |
+| method | `Grid._on_section_resized `(private)`` | 1628 |  |
+| method | `Grid._on_row_resized `(private)`` | 1635 |  |
+| method | `Grid.resizeEvent` | 1638 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 1643 |  |
+| method | `Grid.scrollTo` | 1667 |  |
+| method | `Grid._on_double_click `(private)`` | 1674 |  |
+| method | `Grid._on_click `(private)`` | 1681 |  |
+| method | `Grid._on_context `(private)`` | 1688 |  |
+| method | `Grid._on_header_clicked `(private)`` | 1696 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 
@@ -3343,62 +3343,62 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `build_project_info_rows` | 127 | Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid. |
-| function | `build_cost_code_dict_rows` | 189 | Rows for the editable 科目释义 dictionary view (``cloud_cost_code_dict``). |
-| function | `contract_project_ids` | 225 | 合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。 |
-| function | `build_contract_ledger_rows` | 251 | 合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。 |
-| function | `build_cost_summary_rows` | 403 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
-| function | `_set_recognition_name_map `(private)`` | 520 |  |
-| function | `_set_cost_code_combined_map `(private)`` | 534 |  |
-| function | `set_contract_match_context` | 550 |  |
-| function | `_set_worker_codes_map `(private)`` | 564 |  |
-| function | `_recognized_leaf_display `(private)`` | 573 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
-| function | `_set_l1_recognized_map `(private)`` | 586 |  |
-| function | `build_rows` | 615 | Produce a flat ordered list of ``GridRow`` for the grid. |
-| function | `build_footer_row` | 763 | Build a footer total from the rows currently visible in the grid. |
-| function | `_populate `(private)`` | 890 |  |
-| function | `_compose_detail `(private)`` | 1144 | Merge Reason + Details + PROJECT into one read-only cell. |
-| function | `_compose_attachment `(private)`` | 1163 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
-| function | `_fmt_amount `(private)`` | 1181 |  |
-| function | `_to_float `(private)`` | 1191 |  |
-| function | `_split_amount_tokens `(private)`` | 1207 |  |
-| function | `_display_split_amount `(private)`` | 1215 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
-| function | `_rollup_cost_code_keys `(private)`` | 1229 | 该码 + 其全部下级码（科目视角 小计行求和范围）。 |
-| function | `_sum_leaf_split_amount `(private)`` | 1256 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
-| function | `_sum_unique_flow_amount `(private)`` | 1261 |  |
-| function | `_leaf_items `(private)`` | 1265 | Return leaf rows from a visible bucket, avoiding parent double counts. |
-| function | `_contract_subject_matches `(private)`` | 1270 |  |
-| function | `_subject_matches_codes `(private)`` | 1288 |  |
-| function | `_contract_split_amount_for_codes `(private)`` | 1297 | Return only the explicit contract split amount mapped to ``codes``. |
-| function | `_incurred_dynamic_for_code `(private)`` | 1314 | 科目视角已发生成本. |
-| function | `_grouping_code `(private)`` | 1347 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
-| function | `_grouping_code_with_worker `(private)`` | 1355 | 分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code |
-| function | `_group_flat_by_cost_code `(private)`` | 1372 | Group split rows by dynamic Cost Code and return display order. |
-| function | `_snapshot_for_rollup `(private)`` | 1395 | Return one imported snapshot, summing children when needed. |
-| function | `_build_flow_cost_code_view `(private)`` | 1418 | FLOW-mode-only grouping by dynamic Cost Code order. |
-| function | `_build_cost_code_view `(private)`` | 1465 |  |
-| function | `_build_contract_view `(private)`` | 1699 |  |
-| function | `_budget_total_for_project `(private)`` | 1841 |  |
-| function | `_project_area_from_overrides `(private)`` | 1849 |  |
-| function | `_build_cost_summary_view `(private)`` | 1866 | Build cost-summary rows. |
-| function | `_build_supplier_view `(private)`` | 2069 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
-| function | `_recognized_payee_name `(private)`` | 2192 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
-| function | `_norm_name `(private)`` | 2201 |  |
-| function | `_build_worker_roster_view `(private)`` | 2205 | 工人名单视角（动态成本大改造 II, R2）。 |
-| function | `_supplier_project_name `(private)`` | 2267 |  |
-| function | `_supplier_project_summary `(private)`` | 2274 |  |
-| function | `_supplier_profile `(private)`` | 2315 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 2336 |  |
-| function | `_supplier_display_name `(private)`` | 2370 |  |
-| function | `_normalise_scope_code `(private)`` | 2390 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 2395 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 2415 |  |
-| function | `_parent_codes `(private)`` | 2431 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_amount_for_code `(private)`` | 2447 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 2470 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 2508 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2572 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 2692 |  |
+| function | `build_project_info_rows` | 128 | Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid. |
+| function | `build_cost_code_dict_rows` | 190 | Rows for the editable 科目释义 dictionary view (``cloud_cost_code_dict``). |
+| function | `contract_project_ids` | 226 | 合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。 |
+| function | `build_contract_ledger_rows` | 252 | 合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。 |
+| function | `build_cost_summary_rows` | 404 | Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid. |
+| function | `_set_recognition_name_map `(private)`` | 521 |  |
+| function | `_set_cost_code_combined_map `(private)`` | 535 |  |
+| function | `set_contract_match_context` | 551 |  |
+| function | `_set_worker_codes_map `(private)`` | 565 |  |
+| function | `_recognized_leaf_display `(private)`` | 574 | 叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。 |
+| function | `_set_l1_recognized_map `(private)`` | 587 |  |
+| function | `build_rows` | 616 | Produce a flat ordered list of ``GridRow`` for the grid. |
+| function | `build_footer_row` | 764 | Build a footer total from the rows currently visible in the grid. |
+| function | `_populate `(private)`` | 891 |  |
+| function | `_compose_detail `(private)`` | 1145 | Merge Reason + Details + PROJECT into one read-only cell. |
+| function | `_compose_attachment `(private)`` | 1164 | Phase 3.4 — display 有/N or 无 (URL hidden, double-click opens it). |
+| function | `_fmt_amount `(private)`` | 1182 |  |
+| function | `_to_float `(private)`` | 1192 |  |
+| function | `_split_amount_tokens `(private)`` | 1208 |  |
+| function | `_display_split_amount `(private)`` | 1216 | 统一流程拆分金额：所有视角都以 ``sr.split_amount``（拆分行金额）为准。 |
+| function | `_rollup_cost_code_keys `(private)`` | 1230 | 该码 + 其全部下级码（科目视角 小计行求和范围）。 |
+| function | `_sum_leaf_split_amount `(private)`` | 1257 | Sum visible leaf split rows once, avoiding parent/child double-counting. |
+| function | `_sum_unique_flow_amount `(private)`` | 1262 |  |
+| function | `_leaf_items `(private)`` | 1266 | Return leaf rows from a visible bucket, avoiding parent double counts. |
+| function | `_contract_subject_matches `(private)`` | 1271 |  |
+| function | `_subject_matches_codes `(private)`` | 1289 |  |
+| function | `_contract_split_amount_for_codes `(private)`` | 1298 | Return only the explicit contract split amount mapped to ``codes``. |
+| function | `_incurred_dynamic_for_code `(private)`` | 1315 | 科目视角已发生成本. |
+| function | `_grouping_code `(private)`` | 1348 | 动态成本大改造 M2: 汇总/分组用的 Cost Code = 识别裸码(join 键)。 |
+| function | `_grouping_code_with_worker `(private)`` | 1356 | 分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code |
+| function | `_group_flat_by_cost_code `(private)`` | 1373 | Group split rows by dynamic Cost Code and return display order. |
+| function | `_snapshot_for_rollup `(private)`` | 1396 | Return one imported snapshot, summing children when needed. |
+| function | `_build_flow_cost_code_view `(private)`` | 1419 | FLOW-mode-only grouping by dynamic Cost Code order. |
+| function | `_build_cost_code_view `(private)`` | 1466 |  |
+| function | `_build_contract_view `(private)`` | 1705 |  |
+| function | `_budget_total_for_project `(private)`` | 1847 |  |
+| function | `_project_area_from_overrides `(private)`` | 1855 |  |
+| function | `_build_cost_summary_view `(private)`` | 1872 | Build cost-summary rows. |
+| function | `_build_supplier_view `(private)`` | 2075 | 供应商视角 = 可编辑的标准供应商主数据表 + 每个收款单位的流程汇总(owner 2026-06-07)。 |
+| function | `_recognized_payee_name `(private)`` | 2198 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
+| function | `_norm_name `(private)`` | 2207 |  |
+| function | `_build_worker_roster_view `(private)`` | 2211 | 工人名单视角（动态成本大改造 II, R2）。 |
+| function | `_supplier_project_name `(private)`` | 2273 |  |
+| function | `_supplier_project_summary `(private)`` | 2280 |  |
+| function | `_supplier_profile `(private)`` | 2321 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 2342 |  |
+| function | `_supplier_display_name `(private)`` | 2376 |  |
+| function | `_normalise_scope_code `(private)`` | 2396 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 2401 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2421 |  |
+| function | `_parent_codes `(private)`` | 2437 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_amount_for_code `(private)`` | 2453 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 2476 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_by_code` | 2514 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 2578 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 2698 |  |
 
 ### `costflow/views/project_filter.py`
 

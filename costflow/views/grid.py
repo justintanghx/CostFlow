@@ -536,7 +536,14 @@ class GridModel(QAbstractTableModel):
         r = self._rows[index.row()]
         c = self._cols[index.column()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
-            return r.cells.get(c.key, "")
+            val = r.cells.get(c.key, "")
+            # 科目视角缩进树(Step B): Cost Code 列按层级缩进(L1 不缩进, L2/L3 递进)。只在显示态
+            # (DisplayRole)加缩进——编辑/筛选/裸值(raw_cells)/导出都不受影响; 其它视角的行
+            # cost_code_level=0, 不缩进。明细行(level 4)的 cc_code 由小计行 span 覆盖, 不在此缩。
+            lvl = int(getattr(r, "cost_code_level", 0) or 0)
+            if role == Qt.ItemDataRole.DisplayRole and c.key == "cc_code" and val and 1 < lvl <= 3:
+                val = "　　" * (lvl - 1) + val
+            return val
         if role == self.BG_ROLE:
             if r.row_id in self._retry_rows:
                 return QBrush(QColor("#FFF59D"))

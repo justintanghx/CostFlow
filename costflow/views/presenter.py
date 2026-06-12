@@ -31,6 +31,7 @@ from ..cost_logic import (
 from .. import cost_rollup
 from .. import ui_colors
 from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
+from ..services.outline import classify_cost_code_level
 from ..dynamic_cost import display_flag as _dynamic_display_flag
 from ..dynamic_cost import record_in_dynamic as _record_in_dynamic
 from ..cost_code import CostCodeIndex, LEVEL_BG
@@ -1504,13 +1505,16 @@ def _build_cost_code_view(
         cc_desc_zh = ent.desc_zh if ent else ""
         # 动态成本大改造 M6/需求3: Cost Code 列显示 "码␠描述"(合并); 裸码存 raw_cells 供分组/键用。
         cc_combined = ent.combined if ent else code
-        # Group header row
+        # Group header row。科目视角重做 Step B: 给每个码的小计行打 cost_code_level(L1/L2/L3),
+        # 主 Grid 的 OutlineHeader 据此画左侧 +/- 缩进树折叠(默认全展开); 非标/未识别码当叶子(3)。
+        _cc_level = classify_cost_code_level(code) or (ent.level if ent and ent.level else 3)
         header = GridRow(
             row_id=f"cc-{code}",
             record_id=-1,
             level=0,
             is_group=True,
             background=LEVEL_BG.get(ent.level if ent else 3, "#ECEFF1"),
+            cost_code_level=_cc_level,
         )
         header.cells["cc_code"] = cc_combined
         header.cells["cc_desc"] = cc_desc
@@ -1642,6 +1646,7 @@ def _build_cost_code_view(
                 level=0,
                 background="#FBFAF5",
                 merge_group=merge_group,
+                cost_code_level=4,  # Step B: 明细行比叶子(≤3)更深 → 折叠时归入该码块
             )
             _bq, _bp, _ba = br.get("quantity"), br.get("unit_price"), br.get("budget")
             brow.cells["bg_item"] = str(br.get("item") or "")
@@ -1687,6 +1692,7 @@ def _build_cost_code_view(
             grow.cells["subject_contract_names"] = str(_c.get("name") or "") if _c else ""
             grow.span_overrides["subject_contract_names"] = f"ct-{_cid or 'none'}"
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
+            grow.cost_code_level = 4  # Step B: 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)
     return out
 
