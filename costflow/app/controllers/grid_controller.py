@@ -1852,11 +1852,13 @@ class GridMixin:
         return
 
     def _v2_column_keys_for_group(self, group_id: str, mode=None) -> list:
+        # 科目视角重做 A: COST_CODE 的列被 remap 到 4 大类 super-group, 故经 group_member_keys
+        # 据 COST_CODE_LAYOUT 取成员(含被折叠隐藏的列, 供展开恢复); 其它视角行为不变。
         try:
-            from costflow.views.grid_columns import COLUMNS
+            from costflow.views.grid_columns import group_member_keys
 
             target_mode = mode or self._v2_view_mode
-            return [c.key for c in COLUMNS if c.group_id == group_id and c.visible_in(target_mode)]
+            return group_member_keys(group_id, target_mode)
         except Exception:
             return []
 

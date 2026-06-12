@@ -90,17 +90,18 @@ class CollapsedTotalLabelTest(unittest.TestCase):
 
 
 class GroupedHeaderLeafLabelTest(unittest.TestCase):
-    def test_header_relabels_headline_to_total(self):
+    def test_header_relabels_supergroup_headline_to_total(self):
+        # 科目视角重做 A: COST_CODE 列已 remap 到 4 大类; 折叠「金额」大类 → 代表列
+        # subject_dynamic_cost 第二行改显「合计」(横向折叠收成合计列), 其余列/别大类不变。
         cols = visible_columns(ViewMode.COST_CODE)
         hdr = GroupedHeader(cols)
         self.addCleanup(hdr.deleteLater)
         by_key = {c.key: c for c in cols}
-        # 未折叠: 原列名。
-        self.assertEqual(hdr._leaf_label_for(by_key["bg_amount"]), "预算金额")
-        # 折叠预算栏: 代表列 bg_amount → 「合计」; 同组其它列(若仍传入)保持原名。
-        hdr.set_collapsed_groups({"budget_band"})
-        self.assertEqual(hdr._leaf_label_for(by_key["bg_amount"]), "合计")
-        self.assertEqual(hdr._leaf_label_for(by_key["cc_code"]), "Cost Code")  # 别组不受影响
+        self.assertEqual(hdr._leaf_label_for(by_key["subject_dynamic_cost"]), "动态成本")
+        hdr.set_collapsed_groups({"cc_amount_band"})
+        self.assertEqual(hdr._leaf_label_for(by_key["subject_dynamic_cost"]), "合计")
+        self.assertEqual(hdr._leaf_label_for(by_key["bg_amount"]), "预算金额")  # 非代表列不变
+        self.assertEqual(hdr._leaf_label_for(by_key["cc_code"]), "Cost Code")  # 别大类不受影响
 
 
 if __name__ == "__main__":

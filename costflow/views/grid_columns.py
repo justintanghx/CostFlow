@@ -46,6 +46,14 @@ class ViewMode(str, Enum):
 G_COST_CODE = "cost_code_band"      # 科目代码栏  (cost_code view only)
 G_BUDGET = "budget_band"            # 预算栏       (cost_code view only)
 G_SUBJECT_DYNAMIC = "subject_dynamic_band"  # 动态成本汇总栏 (cost_code view only)
+
+# 科目视角重做 A(2026-06-12, owner 批准): 顶部 4 大类合并表头。**仅 COST_CODE 视角**把列
+# remap 到这 4 个 super-group 并按大类重排(见 COST_CODE_LAYOUT + visible_columns); GroupedHeader
+# 自然合并成 4 条大类 band。其它视角的列/分组完全不变(隔离风险, 不搞坏流程/合同台账/供应商等)。
+G_CC_FIXED = "cc_fixed_band"        # 固定信息(Cost Code / 科目中文描述)
+G_CC_AMOUNT = "cc_amount_band"      # 金额(预算 + 动态成本 + 付款/剩余, owner 把付款剩余归此)
+G_CC_CONTRACT = "cc_contract_band"  # 合同(合同范围 / 合同金额 / 归属合同)
+G_CC_FLOW = "cc_flow_band"          # 流程(流程明细各列 + 下载信息)
 G_PLAN = "plan_band"                # 合约规划栏   (项目 8 — 新)
 G_CONTRACT = "contract_band"        # 合同栏
 G_DYN_CODE = "dyn_code_band"        # 动态成本     (项目 8 — 新单列组)
@@ -130,6 +138,16 @@ GROUPS: List[GridGroup] = [
               bg="#F1ECE3", fg="#5D4037", collapse_total_key="bg_amount"),
     GridGroup(G_SUBJECT_DYNAMIC, "动态成本汇总栏", visible_modes={ViewMode.COST_CODE},
               bg="#E3EFE0", fg="#2E5331", collapse_total_key="subject_dynamic_cost"),
+    # ----- 科目视角重做 A: 顶部 4 大类合并表头(仅 COST_CODE; 上面三个旧 COST_CODE 组在本视角
+    #       已不被引用, 列改挂到下面 4 个 super-group; 旧组定义保留仅兼容其它引用) -----
+    GridGroup(G_CC_FIXED, "固定信息", visible_modes={ViewMode.COST_CODE},
+              bg="#ECEFF1", fg="#37474F"),
+    GridGroup(G_CC_AMOUNT, "金额", visible_modes={ViewMode.COST_CODE},
+              bg="#E3EFE0", fg="#2E5331", collapse_total_key="subject_dynamic_cost"),
+    GridGroup(G_CC_CONTRACT, "合同", visible_modes={ViewMode.COST_CODE},
+              bg="#DCE7F7", fg="#1A3A6C", collapse_total_key="subject_contract_amount"),
+    GridGroup(G_CC_FLOW, "流程", visible_modes={ViewMode.COST_CODE},
+              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="split_amount"),
     # ----- 合约视角列序（cost_code 视角也复用这套）-----
     GridGroup(G_PLAN,      "合约规划栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
@@ -623,6 +641,40 @@ COLUMNS: List[GridColumn] = [
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
 GROUP_BY_ID = {g.group_id: g for g in GROUPS}
 
+
+# 科目视角重做 A(2026-06-12): COST_CODE 视角的「列顺序 + 4 大类归属」唯一真相源。owner 拍板
+# 把付款/剩余 5 列(累计已付款/付款比例/剩余未付款/剩余比例/是否超付)归到「金额」大类。
+# visible_columns(COST_CODE) 按此重排 + 把每列 group_id remap 到所属大类; +/- 折叠与列菜单
+# 经 group_member_keys 也据此取大类成员。**改这里即改科目视角列布局, 不影响任何其它视角。**
+COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
+    (G_CC_FIXED, ["cc_code", "cc_desc_zh"]),
+    (G_CC_AMOUNT, [
+        "bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark",
+        "subject_dynamic_cost", "subject_incurred_dynamic_cost",
+        "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
+        "paid_total", "paid_ratio", "remain_amount", "remain_ratio", "over_paid",
+    ]),
+    (G_CC_CONTRACT, ["subject_contract_names", "subject_contract_amount", "attributed_contract"]),
+    (G_CC_FLOW, [
+        "sw_cost_code", "recognized_cost_code", "flow_detail", "flow_amount", "split_amount",
+        "include_in_dynamic", "payer", "payee", "recognized_vendor_name", "project_name",
+        "recognized_project_name", "flow_type", "request_no", "flow_status", "attachment",
+        "split_row_type", "split_basis", "remark", "adjustment_log", "download_info",
+    ]),
+]
+
+
+def group_member_keys(group_id: str, mode: ViewMode) -> List[str]:
+    """该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。
+
+    科目视角重做 A: COST_CODE 视角的列被 remap 到 4 个 super-group, 故按 COST_CODE_LAYOUT 取;
+    其它视角按列定义里的静态 group_id(行为与旧 ``_v2_column_keys_for_group`` 等价)。"""
+    if mode == ViewMode.COST_CODE:
+        for sid, keys in COST_CODE_LAYOUT:
+            if sid == group_id:
+                return [k for k in keys if k in COLUMN_BY_KEY]
+    return [c.key for c in COLUMNS if c.group_id == group_id and c.visible_in(mode)]
+
 # ② 管理员放开的「数据列」白名单：默认 editable=False、但属于可手改的原始流程数据、
 # 且 _v2_write_cell 有对应写回逻辑的列。管理员模式下这些列变可编辑（其它默认可编辑列
 # 不受影响）。采用白名单（而非"除计算列外全开"）以确保只放开有写回链路的数据列，
@@ -717,6 +769,19 @@ def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> L
                 # 复用 split_amount 单元格值, 但供应商视角下标题=「流程拆分金额」且只读(聚合值)。
                 col = dataclasses.replace(col, label="流程拆分金额", editable=False)
             cols.append(col)
+        return cols
+    if mode == ViewMode.COST_CODE:
+        # 科目视角重做 A: 按 COST_CODE_LAYOUT 重排 + 把每列 group_id remap 到 4 大类 super-group。
+        # 只此一处影响科目视角列布局; 其它视角走下面原路径, 列与分组完全不变。
+        cols = []
+        for super_id, keys in COST_CODE_LAYOUT:
+            for key in keys:
+                if key in hidden:
+                    continue
+                col = COLUMN_BY_KEY.get(key)
+                if col is None:
+                    continue
+                cols.append(dataclasses.replace(col, group_id=super_id))
         return cols
     return [c for c in COLUMNS if c.visible_in(mode) and c.key not in hidden]
 
