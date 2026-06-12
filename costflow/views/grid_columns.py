@@ -86,6 +86,12 @@ class GridGroup:
     # 项目 6 — 浅色商务配色：浅底 + 深字。
     bg: str = "#DCE7F7"
     fg: str = "#1A3A6C"
+    # 大改造III item4(横向折叠收成「合计」列, owner 拍板 2026-06-12)：把该类别横向折叠时，
+    # 不再「只留首列」，而是收成单独一列——只保留这一「代表金额列」(=该科目该类别的合计口径)
+    # 并在表头第二行把它的列名改显「合计」，其余列隐藏；展开即恢复。None=该组无金额合计，
+    # 折叠退回「保留首列」旧行为(科目代码/识别码等纯文本组)。代表列须是该组语义上的总额列，
+    # 避免把单价/已发生/待发生等子项相加造成双计(财务铁律)。
+    collapse_total_key: Optional[str] = None
 
 
 @dataclass
@@ -121,9 +127,9 @@ GROUPS: List[GridGroup] = [
     GridGroup(G_COST_CODE, "科目代码栏",  visible_modes={ViewMode.COST_CODE},
               bg="#E8ECEF", fg="#263238"),
     GridGroup(G_BUDGET,    "预算栏",      visible_modes={ViewMode.COST_CODE},
-              bg="#F1ECE3", fg="#5D4037"),
+              bg="#F1ECE3", fg="#5D4037", collapse_total_key="bg_amount"),
     GridGroup(G_SUBJECT_DYNAMIC, "动态成本汇总栏", visible_modes={ViewMode.COST_CODE},
-              bg="#E3EFE0", fg="#2E5331"),
+              bg="#E3EFE0", fg="#2E5331", collapse_total_key="subject_dynamic_cost"),
     # ----- 合约视角列序（cost_code 视角也复用这套）-----
     GridGroup(G_PLAN,      "合约规划栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
@@ -136,13 +142,13 @@ GROUPS: List[GridGroup] = [
               bg="#E3EFE0", fg="#2E5331"),
     GridGroup(G_PAYMENT,   "付款信息栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
-              bg="#E2F2EF", fg="#0F4C46"),
+              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="split_amount"),
     GridGroup(G_PAY_RATIO, "付款比例栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#FBEEE2", fg="#8A4A1A"),
+              bg="#FBEEE2", fg="#8A4A1A", collapse_total_key="paid_total"),
     GridGroup(G_REMAIN,    "剩余未付款栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#F7E6E6", fg="#8A1A1A"),
+              bg="#F7E6E6", fg="#8A1A1A", collapse_total_key="remain_amount"),
     GridGroup(G_DOWNLOAD,  "下载信息栏",
               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
               bg="#EEE6F4", fg="#4A1F70"),
@@ -157,22 +163,22 @@ GROUPS: List[GridGroup] = [
               bg="#E8ECEF", fg="#263238"),
     GridGroup(G_FEE_BUDGET, "预算栏",
               visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#F1ECE3", fg="#5D4037"),
+              bg="#F1ECE3", fg="#5D4037", collapse_total_key="fee_budget_amount"),
     GridGroup(G_FEE_CONTRACT, "合同栏",
               visible_modes={ViewMode.FEE_CATEGORY},
               bg="#DCE7F7", fg="#1A3A6C"),
     GridGroup(G_FEE_DYNAMIC, "动态成本栏",
               visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#E3EFE0", fg="#2E5331"),
+              bg="#E3EFE0", fg="#2E5331", collapse_total_key="fee_dynamic_cost"),
     GridGroup(G_SUMMARY_PROJECT, "项目信息",
               visible_modes={ViewMode.COST_SUMMARY},
               bg="#E8ECEF", fg="#263238"),
     GridGroup(G_SUMMARY_COST, "成本汇总",
               visible_modes={ViewMode.COST_SUMMARY},
-              bg="#E3EFE0", fg="#2E5331"),
+              bg="#E3EFE0", fg="#2E5331", collapse_total_key="summary_dynamic_cost"),
     GridGroup(G_SUMMARY_PAYMENT, "付款情况",
               visible_modes={ViewMode.COST_SUMMARY},
-              bg="#E2F2EF", fg="#0F4C46"),
+              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="summary_paid_amount"),
     GridGroup(G_SUMMARY_STATUS, "映射/超支",
               visible_modes={ViewMode.COST_SUMMARY},
               bg="#FBEEE2", fg="#8A4A1A"),
@@ -634,6 +640,21 @@ ADMIN_EDITABLE_KEYS = {
 SUPPLIER_VISIBLE_KEYS = ("vendor_id", "supplier_name", "vendor_scope_of_work", "split_amount")
 
 
+def _group_collapse_keep_key(group_id: str, keys: Sequence[str], hidden: Set[str]) -> str:
+    """折叠时该组要保留可见的「代表列」键(item4)。
+
+    优先用该组 ``collapse_total_key``(语义总额列, 折叠后显示「合计」); 若该组未配置或代表列
+    已被用户手动隐藏, 退回「首个未隐藏列」(再不行 keys[0]), 保证 +/- 图标仍有列可点。"""
+    ks = [str(k) for k in (keys or [])]
+    if not ks:
+        return ""
+    grp = GROUP_BY_ID.get(group_id)
+    keep = getattr(grp, "collapse_total_key", None) if grp is not None else None
+    if keep in ks and keep not in (hidden or set()):
+        return str(keep)
+    return next((k for k in ks if k not in (hidden or set())), ks[0])
+
+
 def apply_group_toggle(
     group_id: str,
     group_keys: Sequence[str],
@@ -641,10 +662,11 @@ def apply_group_toggle(
     collapsed_groups: Set[str],
     collapse_hidden_by_group: dict,
 ) -> Tuple[Set[str], Set[str], dict]:
-    """Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5）。
+    """Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。
 
-    - **折叠**: 隐藏该组「除首列外、且当前未被用户手动隐藏」的列, 并记录本次折叠隐藏了哪些键;
-      首列保留以便表头 +/- 仍可点。
+    - **折叠**: 隐藏该组「除代表列外、且当前未被用户手动隐藏」的列, 并记录本次折叠隐藏了哪些键;
+      代表列(``collapse_total_key``, 无配置则首列)保留——表头把它的列名改显「合计」(见
+      ``collapsed_total_label``), 即 owner 要的「横向折叠收成一个合计列」。
     - **展开**: 只恢复「本次折叠隐藏」的键, **不动用户手动隐藏的列**(修原 difference_update 会
       把手动隐藏列一并展开的问题)。
 
@@ -661,11 +683,23 @@ def apply_group_toggle(
         collapsed.discard(group_id)
         cmap.pop(group_id, None)
     else:
-        newly = {k for k in keys[1:] if k not in hidden}
+        keep = _group_collapse_keep_key(group_id, keys, hidden)
+        newly = {k for k in keys if k != keep and k not in hidden}
         hidden |= newly
         collapsed.add(group_id)
         cmap[group_id] = newly
     return hidden, collapsed, cmap
+
+
+def collapsed_total_label(group_id: str, col_key: str, collapsed_groups: Set[str], default_label: str) -> str:
+    """折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。
+
+    纯函数(无 Qt), 供 GroupedHeader 画第二行列名时调用, 也便于单测。"""
+    if group_id in (collapsed_groups or set()):
+        grp = GROUP_BY_ID.get(group_id)
+        if grp is not None and getattr(grp, "collapse_total_key", None) == col_key:
+            return "合计"
+    return default_label
 
 
 def visible_columns(mode: ViewMode, hidden_keys: Optional[Set[str]] = None) -> List[GridColumn]:

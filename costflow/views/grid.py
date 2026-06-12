@@ -43,7 +43,7 @@ from costflow.services.outline import compute_outline_groups
 
 from .grid_columns import (
     ADMIN_EDITABLE_KEYS, COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn,
-    GridGroup, ViewMode, visible_columns, visible_groups,
+    GridGroup, ViewMode, collapsed_total_label, visible_columns, visible_groups,
 )
 from .outline_header import OutlineHeader
 
@@ -196,13 +196,18 @@ class GroupedHeader(QHeaderView):
         painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#FFFFFF"))
         painter.setPen(QColor("#7A4F00") if marked else QColor("#263238"))
         painter.setFont(_bold_font(painter.font(), 9))
-        self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), col.label)
+        # item4: 该列是已折叠类别的「代表列」时, 第二行列名改显「合计」(横向折叠收成合计列)。
+        self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
         if marked:
             painter.setPen(QPen(QColor("#D6A300"), 2))
         else:
             painter.setPen(QPen(QColor("#B0BEC5")))
         painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
         painter.restore()
+
+    def _leaf_label_for(self, col: GridColumn) -> str:
+        """item4: 折叠态下该组「代表列」的第二行列名改显「合计」, 其余原样。"""
+        return collapsed_total_label(col.group_id, col.key, self._collapsed_groups, col.label)
 
     def _draw_label(self, painter: QPainter, rect: QRect, text: str) -> None:
         """Draw text centred; wrap or elide as needed so long Chinese labels
