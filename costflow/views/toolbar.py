@@ -348,6 +348,14 @@ class TopToolbar(QWidget):
                 "tb.ai.health_check",
             )
         )
+        self._i18n_actions.append(
+            (
+                ai_menu.addAction(
+                    "文件翻译…", lambda: self.triggered.emit("ai.file_translate", {})
+                ),
+                "tb.ai.file_translate",
+            )
+        )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)

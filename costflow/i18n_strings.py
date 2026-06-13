@@ -118,6 +118,7 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "zh": "本地体检 / 附件搜索…",
         "en": "Local Health Check / Search…",
     },
+    "tb.ai.file_translate": {"zh": "文件翻译…", "en": "Translate File…"},
     "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
     "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
     "tb.master.add_row.tip": {

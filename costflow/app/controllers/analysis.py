@@ -1418,6 +1418,9 @@ class AnalysisMixin:
         if action_id == "ai.health_check":
             self._v2_open_health_check()
             return
+        if action_id == "ai.file_translate":
+            self._v2_open_file_translate()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2695,6 +2698,24 @@ class AnalysisMixin:
             HealthCheckDialog(self, findings=findings, search_fn=search_fn).exec()
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "本地体检", f"打开失败：\n{e}")
+
+    def _v2_open_file_translate(self) -> None:
+        """AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            from costflow.services.doc_intelligence import get_default_ocr_provider
+            from costflow.services.translate import translate_text
+            from costflow.views.file_translate_dialog import FileTranslateDialog
+
+            def translator(text, dst):
+                return translate_text(text, db=self._costflow_db, dst=dst).text
+
+            FileTranslateDialog(
+                self, translator=translator, ocr_provider=get_default_ocr_provider()
+            ).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "文件翻译", f"打开失败：\n{e}")
 
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
