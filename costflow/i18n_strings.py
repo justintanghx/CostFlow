@@ -278,6 +278,7 @@ MENU_LABELS: Dict[str, str] = {
     "显示科目详细解释": "Show Cost Code Explanation",
     "查看单元格历史": "View Cell History",
     "查看该笔合同": "View This Contract",
+    "查看该码预算明细": "View Budget Detail",
     "调整项目映射…": "Adjust Project Mapping…",
     "跳转到该项目科目明细": "Go to Project's Cost Code Detail",
     "返回上一步": "Back One Step",

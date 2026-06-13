@@ -1,7 +1,15 @@
-"""科目视角重做 Step B: 预算/动态合并单元格 + 预算明细默认收起可展开。
+"""科目视角重做 Step 2(owner 2026-06-13): 严格「一行一码一预算一动态」+ Q1 预算列聚合。
 
-owner: 预算/动态是该码一个值, 纵向合并跨该码的多行流程显示。多条预算明细(1F/2F)放流程行之后,
-做成「预算明细」子节默认收起、可点开对比。合计行不受新行污染(仍按小计行 own 求和)。
+owner: 预算/动态是该码一个值, 纵向合并跨该码的多行流程显示。逐条预算明细**不再进表身**,
+改右键弹窗(全部明细存到小计行 ``raw_cells["__budget_detail"]``, 见 budget_detail_dialog)。
+合计行不受影响(仍按小计行 own 求和)。
+
+Q1 小计行预算列聚合规则:
+  * 预算金额 = Σ 计入行金额;
+  * 工程量   = 各计入行单位一致(且都非空)才求和, 否则留空;
+  * 单位     = 一致时的公共单位, 否则留空;
+  * 单价     = 预算金额 ÷ 工程量合计(派生, 仅工程量可加时), 绝不相加各行单价;
+  * 清单项/说明/备注 = 单条透传, 多条留空(详情走右键弹窗)。
 """
 
 import unittest
@@ -12,9 +20,13 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
 from costflow.split_engine import SplitEngine
-from costflow.views.grid import GridModel
 from costflow.views.grid_columns import ViewMode, visible_columns
-from costflow.views.presenter import build_footer_row, build_rows, set_contract_match_context
+from costflow.views.presenter import (
+    _build_cost_code_view,
+    build_footer_row,
+    build_rows,
+    set_contract_match_context,
+)
 
 _app = QApplication.instance() or QApplication([])
 
@@ -49,12 +61,19 @@ def _amt(cell):
     return float((cell or "0").replace(",", ""))
 
 
-class BudgetMergeTest(unittest.TestCase):
+def _single_header(code, pbc_rows, level=3):
+    """直接构科目视角(无流程), 取该码小计行——用于纯 Q1 聚合断言。"""
+    idx = CostCodeIndex([CostCodeEntry(code, "X", desc_zh="x", level=level)])
+    rows = _build_cost_code_view([], idx, {}, {}, {}, project_budgets_by_code={code: pbc_rows})
+    return next(r for r in rows if r.row_id == f"cc-{code}")
+
+
+class StrictOneRowPerCodeTest(unittest.TestCase):
     def setUp(self):
         set_contract_match_context({}, set())
         self.idx = _cc_index()
         self.eng = SplitEngine(_proj(), self.idx)
-        # 06-11-0010 两条流程 + 两条预算明细(1F 40000 / 2F 80000); 06-11-0020 单条预算。
+        # 06-11-0010 两条流程 + 两条预算(40000 / 80000); 06-11-0020 单条预算。
         self.recs = [_rec(80, "200", "06-11-0010"), _rec(81, "150", "06-11-0010")]
         for r in self.recs:
             self.eng.auto_split(r)
@@ -76,80 +95,102 @@ class BudgetMergeTest(unittest.TestCase):
             project_budgets_by_code=self.pbc,
         )
 
+    def test_no_inline_budget_detail_rows(self):
+        # Step 2: 表里不再有任何「预算明细」开关行 / 逐行明细行。
+        ids = [r.row_id for r in self._rows()]
+        self.assertFalse([i for i in ids if "-bgtoggle" in i or "-bg-" in i])
+        # 每个字典码恰好一条小计行(含无预算/无流程的父级码也各出一行, 不重复)。
+        headers = [i for i in ids if i.startswith("cc-") and "-bg" not in i]
+        self.assertEqual(
+            sorted(headers),
+            ["cc-06-00-0000", "cc-06-11-0000", "cc-06-11-0010", "cc-06-11-0020"],
+        )
+        self.assertEqual(headers.count("cc-06-11-0010"), 1)
+        self.assertEqual(headers.count("cc-06-11-0020"), 1)
+
+    def test_budget_detail_stashed_on_header_for_popup(self):
+        hdr = next(r for r in self._rows() if r.row_id == "cc-06-11-0010")
+        detail = hdr.raw_cells.get("__budget_detail")
+        self.assertEqual(len(detail), 2)
+        self.assertEqual(detail[0].get("item"), "1F")
+        self.assertEqual(detail[1].get("item"), "2F")
+
     def test_budget_merged_across_header_and_flow(self):
-        by_id = {r.row_id: r for r in self._rows()}
+        rows = self._rows()
+        by_id = {r.row_id: r for r in rows}
         hdr = by_id["cc-06-11-0010"]
         self.assertEqual(hdr.span_overrides.get("bg_amount"), "bgcc-06-11-0010")
-        flows = [
-            r
-            for r in self._rows()
-            if r.record_id >= 0 and r.raw_cells.get("cc_code") == "06-11-0010"
-        ]
+        flows = [r for r in rows if r.record_id >= 0 and r.raw_cells.get("cc_code") == "06-11-0010"]
         self.assertTrue(flows)
         for f in flows:
             self.assertEqual(f.span_overrides.get("bg_amount"), "bgcc-06-11-0010")
 
-    def test_budget_detail_is_default_collapsed_subsection(self):
-        rows = self._rows()
-        by_id = {r.row_id: r for r in rows}
-        tog = by_id.get("cc-06-11-0010-bgtoggle")
-        self.assertIsNotNone(tog)  # 多条预算 → 有「预算明细」开关
-        self.assertTrue(tog.default_collapsed)
-        self.assertEqual(tog.cost_code_level, 4)
-        self.assertEqual(by_id["cc-06-11-0010-bg-0"].cost_code_level, 5)  # 明细更深
-        # GridModel: 该子节默认收起。
-        m = GridModel()
-        m.set_state(rows=rows, mode=ViewMode.COST_CODE)
-        r2 = m.rows()
-        ti = next(i for i, r in enumerate(r2) if r.row_id == "cc-06-11-0010-bgtoggle")
-        self.assertIn(ti, m._collapsed)
-
-    def test_flow_rows_before_budget_detail(self):
-        rows = self._rows()
-        ids = [r.row_id for r in rows]
-        last_flow = max(i for i, r in enumerate(rows) if r.record_id >= 0)
-        self.assertLess(last_flow, ids.index("cc-06-11-0010-bgtoggle"))
-
-    def test_single_budget_no_toggle(self):
-        # 单条预算 → 不出「预算明细」开关(小计行已完整显示)。
-        ids = {r.row_id for r in self._rows()}
-        self.assertNotIn("cc-06-11-0020-bgtoggle", ids)
-
-    def test_parent_budget_toggle_group_isolated_from_children(self):
-        # 自检边角: L2 父级自己有多条预算 + 自己的流程; 其「预算明细」开关组只含自己的明细行,
-        # 不能把下面的 L3 子码块也吞进去折叠。
-        from costflow.services.outline import compute_outline_groups
-
-        idx = _cc_index()
-        eng = SplitEngine(_proj(), idx)
-        recs = [_rec(90, "300", "06-11-0000"), _rec(91, "200", "06-11-0010")]  # L2 流程 + L3 流程
-        for r in recs:
-            eng.auto_split(r)
-        pbc = {"06-11-0000": [{"item": "a", "budget": "100"}, {"item": "b", "budget": "200"}]}
-        rows = build_rows(
-            recs,
-            eng,
-            idx,
-            view_mode=ViewMode.COST_CODE,
-            project_resolver=ProjectResolver(_proj()),
-            project_budgets_by_code=pbc,
+    def test_footer_not_polluted_by_detail(self):
+        # 合计仍按小计行 own 预算去重求和: 06-11-0010=120000 + 06-11-0020=50000 = 170000。
+        footer = build_footer_row(
+            self._rows(), visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE
         )
-        ids = [r.row_id for r in rows]
-        groups = compute_outline_groups([int(getattr(r, "cost_code_level", 0) or 0) for r in rows])
-        tog = ids.index("cc-06-11-0000-bgtoggle")
-        self.assertIn(tog, groups)
-        s, e = groups[tog]
-        for i in range(s, e + 1):  # 组内只有该 L2 的预算明细行
-            self.assertTrue(ids[i].startswith("cc-06-11-0000-bg-"), ids[i])
-        l3 = ids.index("cc-06-11-0010")  # L3 子块在 L2 预算明细组之外
-        self.assertTrue(l3 < s or l3 > e)
-
-    def test_footer_not_polluted_by_detail_rows(self):
-        # 合计仍按小计行 own 预算去重求和: 06-11-0010=120000 + 06-11-0020=50000 = 170000,
-        # 不把预算明细逐行(40000/80000)再加。
-        rows = self._rows()
-        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
         self.assertEqual(_amt(footer.cells["bg_amount"]), 170000.0)
+
+
+class BudgetColumnAggregationQ1Test(unittest.TestCase):
+    def test_single_budget_passthrough(self):
+        hdr = _single_header(
+            "07-10-0010",
+            [
+                {
+                    "item": "Mat",
+                    "description": "屋面",
+                    "quantity": "5",
+                    "unit": "LS",
+                    "unit_price": "200",
+                    "budget": "1000",
+                    "remark": "note",
+                }
+            ],
+        )
+        self.assertEqual(hdr.cells["bg_item"], "Mat")
+        self.assertEqual(hdr.cells["bg_desc"], "屋面")
+        self.assertEqual(hdr.cells["bg_qty"], "5.0")
+        self.assertEqual(hdr.cells["bg_unit"], "LS")
+        self.assertEqual(hdr.cells["bg_price"], "200.00")
+        self.assertEqual(_amt(hdr.cells["bg_amount"]), 1000.0)
+        self.assertEqual(hdr.cells["bg_remark"], "note")
+
+    def test_qty_summed_and_price_derived_when_same_unit(self):
+        # 两条计入行同单位 EA → 工程量求和(10), 单价 = 1000/10 = 100 派生(不相加 100+100)。
+        hdr = _single_header(
+            "07-20-0010",
+            [
+                {"item": "A", "quantity": "3", "unit": "EA", "unit_price": "100", "budget": "300"},
+                {"item": "B", "quantity": "7", "unit": "EA", "unit_price": "100", "budget": "700"},
+            ],
+        )
+        self.assertEqual(hdr.cells["bg_item"], "")  # 多条 → 清单项留空
+        self.assertEqual(hdr.cells["bg_desc"], "")
+        self.assertEqual(hdr.cells["bg_qty"], "10.0")
+        self.assertEqual(hdr.cells["bg_unit"], "EA")
+        self.assertEqual(hdr.cells["bg_price"], "100.00")  # 派生, 非 200
+        self.assertEqual(_amt(hdr.cells["bg_amount"]), 1000.0)
+
+    def test_qty_and_price_blank_when_mixed_unit(self):
+        # 单位不同(EA / SF) → 工程量相加无意义 → 留空; 单价无法派生 → 留空; 金额照样求和。
+        hdr = _single_header(
+            "07-30-0010",
+            [
+                {"item": "A", "quantity": "3", "unit": "EA", "unit_price": "100", "budget": "300"},
+                {"item": "B", "quantity": "50", "unit": "SF", "unit_price": "14", "budget": "700"},
+            ],
+        )
+        self.assertEqual(hdr.cells["bg_qty"], "")
+        self.assertEqual(hdr.cells["bg_unit"], "")
+        self.assertEqual(hdr.cells["bg_price"], "")
+        self.assertEqual(_amt(hdr.cells["bg_amount"]), 1000.0)
+
+    def test_zero_budget_all_blank(self):
+        hdr = _single_header("07-40-0010", [{"item": "x", "budget": ""}])
+        # 单条但金额空 → 透传清单项, 金额留空(不显 0)。
+        self.assertEqual(hdr.cells["bg_amount"], "")
 
 
 if __name__ == "__main__":

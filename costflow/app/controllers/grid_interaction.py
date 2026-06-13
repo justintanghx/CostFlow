@@ -381,6 +381,32 @@ class GridInteractionMixin:
                 )
             )
 
+        # 科目视角重做 Step 3(owner 2026-06-13): 严格一行一码后, 逐条预算明细移到右键弹窗。
+        # 在预算列(或科目码行)右键「查看该码预算明细」→ 只读弹窗(检索/排序/拖选求和)。
+        if str(row_id or "").startswith("cc-") and col_key in {
+            "bg_item",
+            "bg_desc",
+            "bg_qty",
+            "bg_unit",
+            "bg_price",
+            "bg_amount",
+            "bg_remark",
+            "cc_code",
+            "cc_desc",
+        }:
+            sections.append(
+                GridContextMenuSection(
+                    actions=[
+                        (
+                            "查看该码预算明细",
+                            lambda: self._v2_show_budget_detail_for_code(grid, row_id),
+                            True,
+                        )
+                    ],
+                    separator_before=True,
+                )
+            )
+
         # 合同台账(反馈4a): 去掉了每份合同的幽灵空白行 → 用右键「新增明细行」手动补一条明细。
         if str(row_id or "").startswith("ledger-"):
             sections.append(

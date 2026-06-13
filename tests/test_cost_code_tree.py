@@ -111,11 +111,11 @@ class CostCodeTreeTest(unittest.TestCase):
         self.assertFalse(str(model.data(model.index(l3, cc), edit)).startswith("　"))
 
     def test_level_backgrounds_clean_palette(self):
-        # Step C: 清爽冷灰层级底色(L1 较实→叶子近白), 替原偏蓝 LEVEL_BG。
+        # Step 2 配色(owner 2026-06-13: 商务蓝灰色阶, 一/二/三级一眼可分; L1 中蓝→叶子近白)。
         by_id = {r.row_id: r for r in self._rows()}
-        self.assertEqual(by_id["cc-06-00-0000"].background, "#DFE6EF")  # L1
-        self.assertEqual(by_id["cc-06-11-0000"].background, "#EFF3F8")  # L2
-        self.assertEqual(by_id["cc-06-11-0010"].background, "#FAFBFD")  # L3
+        self.assertEqual(by_id["cc-06-00-0000"].background, "#BFD2EA")  # L1 中蓝
+        self.assertEqual(by_id["cc-06-11-0000"].background, "#DBE7F3")  # L2 浅蓝
+        self.assertEqual(by_id["cc-06-11-0010"].background, "#F1F6FB")  # L3 极浅
 
 
 if __name__ == "__main__":

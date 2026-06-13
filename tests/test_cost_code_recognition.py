@@ -234,8 +234,10 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         headers = {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
         h = headers["04-42-0010"]
         self.assertEqual(float(h.cells["bg_amount"].replace(",", "")), 1500.0)  # 多行求和
-        self.assertEqual(h.cells.get("bg_item"), "2 项预算")
-        self.assertEqual(h.cells.get("bg_qty"), "15.0")
+        self.assertEqual(h.cells.get("bg_item"), "")  # Step 2: 多条 → 清单项留空(明细走右键弹窗)
+        self.assertEqual(h.cells.get("bg_qty"), "15.0")  # 同单位 m3 → 工程量求和
+        self.assertEqual(h.cells.get("bg_unit"), "m3")
+        self.assertEqual(h.cells.get("bg_price"), "100.00")  # 派生 1500/15, 非相加 200
         # 待发生 = 预算1500 − 已发生(无合同→split 100) = 1400
         self.assertEqual(float(h.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0)
 
@@ -297,13 +299,16 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
             project_resolver=ProjectResolver(_proj_index()),
             project_budgets_by_code=pbc,
         )
-        # D9: 预算明细行(逐行)
+        # Step 2(owner 2026-06-13): 严格一行一码 → 不再有内联预算明细行; 该码全部明细存到小计行
+        # raw_cells["__budget_detail"], 改右键弹窗只读查看。
         bg_rows = [r for r in rows if r.row_id.startswith("cc-04-42-0010-bg-")]
-        self.assertEqual(len(bg_rows), 2)
-        self.assertEqual(bg_rows[0].cells.get("bg_item"), "预A")
-        self.assertEqual(float(bg_rows[1].cells["bg_amount"].replace(",", "")), 500.0)
-        # D9: 小计行并入科目块(整块合并)
+        self.assertEqual(len(bg_rows), 0)
         header = next(r for r in rows if r.is_group and r.raw_cells.get("cc_code") == "04-42-0010")
+        detail = header.raw_cells.get("__budget_detail")
+        self.assertEqual(len(detail), 2)
+        self.assertEqual(detail[0].get("item"), "预A")
+        self.assertEqual(float(str(detail[1].get("budget"))), 500.0)
+        # D9: 小计行并入科目块(整块合并)
         self.assertEqual(header.merge_group, "cc-04-42-0010")
         self.assertIn("cc_code", header.shared_columns)
         # D9: 流程行合同名列按合同合并(span_overrides), 无合同行 ct-none

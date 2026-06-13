@@ -1482,8 +1482,11 @@ def _build_flow_cost_code_view(
 
 # 科目视角重做 Step C(清爽商务配色): L1/L2/L3 层级底色——冷灰渐隐(级别越高底色越实, 叶子近白),
 # 替原 LEVEL_BG(偏蓝重)。仅 COST_CODE 用, 不动共享 LEVEL_BG(别视角零变化)。预算明细子节用中性浅灰。
-_COST_CODE_LEVEL_BG = {1: "#DFE6EF", 2: "#EFF3F8", 3: "#FAFBFD"}
-_COST_CODE_DETAIL_BG = "#F5F6F8"
+# Step C 配色(owner 2026-06-13: 商务办公色系, 参考 Win11 Fluent / Apple / Google, 稳重且
+# 一/二/三级一眼可分)。蓝灰单色阶, 明度分明: L1 中蓝(最重)→ L2 浅蓝 → L3 极浅近白。
+# 叶子(L3)行最浅, 便于读其下大量数字; 流程行白底(由 _populate 决定)→ 与 L3 小计行又分得开。
+_COST_CODE_LEVEL_BG = {1: "#BFD2EA", 2: "#DBE7F3", 3: "#F1F6FB"}
+_COST_CODE_DETAIL_BG = "#F5F6F8"  # 旧预算明细子节底色; Step 2 起明细移右键弹窗, 已不再用
 
 
 def _build_cost_code_view(
@@ -1570,28 +1573,44 @@ def _build_cost_code_view(
         # 小计行金额/工程量求和、单行时透传明细; 无工作簿预算时回退旧 ``budgets`` 表(qty*price 兜底)。
         wb_rows = (project_budgets_by_code or {}).get(code) or []
         if wb_rows:
-            # owner 2026-06-13(两轮订正): 小计金额/工程量按「计入行」三态求和——清单明细科目行+其拆解
-            # 都计(560 Appliances 8,750+7 行=29,750)、纯小计行只计自己(850 Cabinet 7,378.82 不双计)、
-            # 码头占位计其拆解行(61 Irving)。拆解明细仍在下方逐行展示(Step 2 改右键弹窗)。见
-            # _budget_contrib_rows。
+            # owner 2026-06-13 三态求和(见 _budget_contrib_rows): 清单明细科目行+其拆解都计 /
+            # 纯小计行只计自己(不双计) / 码头占位计其拆解行。
+            # Step 2(owner 2026-06-13): 严格「一行一码一预算」—— 小计行只显该码聚合后的一条预算,
+            # 逐条明细移到右键弹窗(__budget_detail, 见 _v2_show_budget_detail_for_code)。Q1 聚合规则:
+            #   预算金额 = Σ 计入行金额;
+            #   工程量   = 各计入行单位一致(且都非空)才求和, 否则留空(不同单位相加无意义);
+            #   单位     = 一致时的公共单位, 否则留空;
+            #   单价     = 预算金额 ÷ 工程量合计 (派生, 仅工程量可加时), 绝不相加各行单价;
+            #   清单项/说明/备注 = 单条透传, 多条留空(详情走右键弹窗)。
             count_rows = _budget_contrib_rows(wb_rows)
-            qty_sum = round(sum(_to_float(r.get("quantity")) for r in count_rows), 4)
             amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
             single = count_rows[0] if len(count_rows) == 1 else None
-            # owner 2026-06-13: 预算为空的行空着即可, 不显「0 项预算」。单条→透传清单项;
-            # 多条→「N 项预算」; 零条(该码无计入预算)→ 留空。
+            _units = [str(r.get("unit") or "").strip() for r in count_rows]
+            _same_unit = bool(count_rows) and len({u.upper() for u in _units}) == 1 and all(_units)
+            qty_sum = (
+                round(sum(_to_float(r.get("quantity")) for r in count_rows), 4)
+                if (single or _same_unit)
+                else 0.0
+            )
             if single:
                 header.cells["bg_item"] = str(single.get("item") or "")
-            elif count_rows:
-                header.cells["bg_item"] = f"{len(count_rows)} 项预算"
+                header.cells["bg_desc"] = str(single.get("description") or "")
+                header.cells["bg_unit"] = str(single.get("unit") or "")
+                header.cells["bg_price"] = _fmt_amount(single.get("unit_price"))
+                header.cells["bg_remark"] = str(single.get("remark") or "")
             else:
+                # 多条计入(或零条): 清单项/说明/备注 留空(右键弹窗看明细), 小计行只给聚合数字。
                 header.cells["bg_item"] = ""
-            header.cells["bg_desc"] = str(single.get("description") or "") if single else ""
+                header.cells["bg_desc"] = ""
+                header.cells["bg_unit"] = _units[0] if _same_unit else ""
+                header.cells["bg_price"] = (
+                    _fmt_amount(round(amt_sum / qty_sum, 4)) if qty_sum else ""
+                )
+                header.cells["bg_remark"] = ""
             header.cells["bg_qty"] = str(qty_sum) if qty_sum else ""
-            header.cells["bg_unit"] = str(single.get("unit") or "") if single else ""
-            header.cells["bg_price"] = _fmt_amount(single.get("unit_price")) if single else ""
             header.cells["bg_amount"] = _fmt_amount(amt_sum) if amt_sum else ""
-            header.cells["bg_remark"] = str(single.get("remark") or "") if single else ""
+            # Step 3: 该码全部预算明细行存到小计行(只读), 供右键弹窗查看, 不进表身。
+            header.raw_cells["__budget_detail"] = list(wb_rows)
         elif ent:
             b = budgets.get(("*", code)) or {}
             qty = b.get("quantity")
@@ -1709,10 +1728,9 @@ def _build_cost_code_view(
             "bg_amount": round(_ded_budget, 2),
         }
         out.append(header)
-        # Step B(owner: 预算/动态一行匹配一行、多行合并单元格): 流程行紧跟小计行(连续), 预算各列
-        # 经 span_overrides 与小计行合并成「该码一个预算汇总值」跨整块显示(预算不进 block_shared,
-        # 否则会盖住下面预算明细的逐行值)。预算明细(多条)改为「预算明细」子节: 放流程行之后(这样
-        # 小计+流程的预算合并是连续的), 默认收起、可点开对比(default_collapsed)。
+        # Step 2(owner 2026-06-13: 一行一码一预算一动态, 纵向多合同/多拆分行): 流程行紧跟小计行,
+        # 预算各列经 span_overrides 与小计行纵向合并成「该码一个预算值」跨整块显示(预算不进
+        # block_shared, 仅用 span 子组, 与动态列合并口径一致)。逐条预算明细不再入表身, 改右键弹窗。
         _bg_keys = ("bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark")
         _bg_span = f"bgcc-{code}"
         for _k in _bg_keys:
@@ -1753,47 +1771,11 @@ def _build_cost_code_view(
             for _k in _bg_keys:
                 grow.span_overrides[_k] = _bg_span  # 预算各列与小计行合并成一个值
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
-            grow.cost_code_level = 4  # Step B: 流程行比叶子(≤3)更深 → 折叠该码时一并收起
+            grow.cost_code_level = 4  # 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)
-        # 预算明细子节(多条预算时才出): 「预算明细」开关行(默认收起) + 逐行明细。单条预算已在小计行
-        # 完整显示, 无需展开。开关行 level 4(流程行之后, 不破坏 小计+流程 的预算合并), 明细 level 5。
-        if len(wb_rows) > 1:
-            bgtoggle = GridRow(
-                row_id=f"cc-{code}-bgtoggle",
-                record_id=-1,
-                level=0,
-                is_group=True,
-                background=_COST_CODE_DETAIL_BG,
-                merge_group=merge_group,
-                cost_code_level=4,
-                default_collapsed=True,
-            )
-            bgtoggle.cells["bg_item"] = f"预算明细（{len(wb_rows)} 项·点击展开）"
-            bgtoggle.shared_columns.update(block_shared)
-            out.append(bgtoggle)
-            for bi, br in enumerate(wb_rows):
-                brow = GridRow(
-                    row_id=f"cc-{code}-bg-{bi}",
-                    record_id=-1,
-                    level=0,
-                    background=_COST_CODE_DETAIL_BG,
-                    merge_group=merge_group,
-                    cost_code_level=5,  # 比预算明细开关(4)更深 → 归该子节, 默认随之收起
-                )
-                _bq, _bp, _ba = br.get("quantity"), br.get("unit_price"), br.get("budget")
-                brow.cells["bg_item"] = str(br.get("item") or "")
-                brow.cells["bg_desc"] = str(br.get("description") or "")
-                brow.cells["bg_qty"] = str(_bq) if str(_bq or "").strip() else ""
-                brow.cells["bg_unit"] = str(br.get("unit") or "")
-                brow.cells["bg_price"] = (
-                    _fmt_amount(_to_float(_bp)) if str(_bp or "").strip() else ""
-                )
-                brow.cells["bg_amount"] = (
-                    _fmt_amount(_to_float(_ba)) if str(_ba or "").strip() else ""
-                )
-                brow.cells["bg_remark"] = str(br.get("remark") or "")
-                brow.shared_columns.update(block_shared)
-                out.append(brow)
+        # Step 2(owner 2026-06-13): 严格一行一码 —— 去掉内联「预算明细」子节(原多条预算逐行展开)。
+        # 该码全部预算明细已存到小计行 raw_cells["__budget_detail"], 改由右键弹窗只读查看
+        # (_v2_show_budget_detail_for_code → BudgetDetailDialog), 不再污染表身。
     return out
 
 

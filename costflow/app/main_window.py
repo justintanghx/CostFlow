@@ -2365,6 +2365,34 @@ class MainWindow(
         except Exception as e:  # noqa: BLE001
             print(f"_v2_show_contract_for_row warning: {e}")
 
+    def _v2_show_budget_detail_for_code(self, grid, row_id: str):
+        """科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。
+
+        Step 2 把科目视角收成一行一码, 该码全部预算清单明细由 presenter 存到小计行
+        ``raw_cells["__budget_detail"]``; 这里取出该列表弹 :class:`BudgetDetailDialog`。"""
+        if grid is None:
+            return
+        try:
+            from costflow.views.budget_detail_dialog import BudgetDetailDialog
+
+            detail = None
+            code = ""
+            desc = ""
+            for row in grid.grid_model().rows():
+                if row.row_id == row_id:
+                    detail = row.raw_cells.get("__budget_detail")
+                    code = str(row.raw_cells.get("cc_code") or row.cells.get("cc_code") or "")
+                    desc = str(row.cells.get("cc_desc") or "")
+                    break
+            if not detail:
+                QMessageBox.information(
+                    self, "预算明细", "该 Cost Code 没有项目预算工作簿明细。"
+                )
+                return
+            BudgetDetailDialog(code, desc, detail, parent=self).exec()
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_show_budget_detail_for_code warning: {e}")
+
     def _v2_open_scoped_project_window(self, row_id: str):
         values = self._v2_grid_row_values_for_context(row_id)
         project_id = str(
