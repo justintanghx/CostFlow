@@ -73,6 +73,8 @@ class TopToolbar(QWidget):
         self.btn_import_help.clicked.connect(
             lambda: self.triggered.emit("manual_import.format_help", {})
         )
+        # 条 7: 「导入格式」已移到主界面数据工具条。保留对象(供 i18n)但在「开始」菜单栏隐藏。
+        self.btn_import_help.setVisible(False)
         layout.addWidget(self.btn_import_help)
 
         # ---- 导出数据库 ----
@@ -203,25 +205,28 @@ class TopToolbar(QWidget):
         ):
             btn.setVisible(show_view_buttons)
 
-        # ---- Undo / Redo (item 9) ----
+        # ---- Undo / Redo —— 条 7: 已移到主界面数据工具条(行高按钮右侧)。这里保留对象
+        #      (供撤销栈可用状态联动 + i18n)但在「开始」菜单栏隐藏。 ----
         self.btn_undo = QToolButton(self)
         self.btn_undo.setText("↶ 撤销")
         self.btn_undo.setToolTip("撤销 (Ctrl+Z)")
         self.btn_undo.clicked.connect(lambda: self.triggered.emit("edit.undo", {}))
+        self.btn_undo.setVisible(False)
         layout.addWidget(self.btn_undo)
         self.btn_redo = QToolButton(self)
         self.btn_redo.setText("↷ 重做")
         self.btn_redo.setToolTip("重做 (Ctrl+Y)")
         self.btn_redo.clicked.connect(lambda: self.triggered.emit("edit.redo", {}))
+        self.btn_redo.setVisible(False)
         layout.addWidget(self.btn_redo)
 
-        layout.addWidget(self._vline())
-
-        # ---- Hide/show columns ----
+        # ---- Hide/show columns —— 条 11: 「列显示」已移到主界面冻结/筛选栏(原「隐藏非关键列」
+        #      位置)。保留对象(供 i18n)但在「开始」菜单栏隐藏。 ----
         self.btn_columns = QToolButton(self)
         self.btn_columns.setText("☷ 列显示 ▾")
         self.btn_columns.setToolTip("显示/隐藏列")
         self.btn_columns.clicked.connect(lambda: self.triggered.emit("columns.toggle", {}))
+        self.btn_columns.setVisible(False)
         layout.addWidget(self.btn_columns)
 
         # ---- Split page actions ----

@@ -1709,6 +1709,7 @@ class GridMixin:
             self._v2_load_header_state_for_mode(mode)
             self._v2_update_flow_group_cost_button()
             self._v2_update_hide_columns_button()
+            self._v2_update_split_page_button()
             self._v2_update_metric_mode_button()
             self._v2_update_subject_group_buttons()
             self._v2_update_master_edit_buttons()
@@ -1740,8 +1741,23 @@ class GridMixin:
         self._v2_refresh_grid()
 
     def _v2_update_hide_columns_button(self) -> None:
-        """「一键隐藏非关键列」按钮只在 流程 / 科目视角显示(动态成本 M8/需求11)。"""
+        """「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op
+        (对象已不存在时 getattr 返回 None)。"""
         btn = getattr(self, "_v2_hide_columns_btn", None)
+        if btn is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            show = self._v2_view_mode in (ViewMode.FLOW, ViewMode.COST_CODE)
+        except Exception:
+            show = False
+        btn.setVisible(show)
+
+    def _v2_update_split_page_button(self) -> None:
+        """条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。"""
+        tb = getattr(self, "_v2_top_toolbar", None)
+        btn = getattr(tb, "btn_hide_splits", None) if tb is not None else None
         if btn is None:
             return
         try:
@@ -2072,15 +2088,26 @@ class GridMixin:
         self._v2_persist_frozen_counts()
         self._v2_update_freeze_status(0)
 
+    def _v2_toggle_freeze(self):
+        """条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。"""
+        if self._v2_dyn_grid is None:
+            return
+        if self._v2_dyn_grid.frozen_count() > 0:
+            self._v2_unfreeze()
+        else:
+            self._v2_freeze_at_current()
+
     def _v2_update_freeze_status(self, n: int):
-        if not hasattr(self, "_v2_freeze_status") or self._v2_freeze_status is None:
+        # 条 3: 状态显示在合并后的「冻结」切换按钮上, 不再有独立状态标签。
+        btn = getattr(self, "_v2_freeze_btn", None)
+        if btn is None:
             return
         if n <= 0:
-            self._v2_freeze_status.setText("当前未冻结")
-            self._v2_freeze_status.setStyleSheet("color: #5f6368;")
+            btn.setText("冻结到当前列")
+            btn.setStyleSheet("")
         else:
-            self._v2_freeze_status.setText(f"已冻结左侧 {n} 列")
-            self._v2_freeze_status.setStyleSheet("color: #1a73e8; font-weight: bold;")
+            btn.setText(f"取消冻结（前 {n} 列）")
+            btn.setStyleSheet("color: #1a73e8; font-weight: bold;")
 
     def _v2_apply_frozen_count_for_mode(self) -> None:
         if self._v2_dyn_grid is None or self._v2_view_mode is None:

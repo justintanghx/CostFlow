@@ -20,7 +20,7 @@ REFRESH_KEYS = [
     ("speed_lark",   "Speed Lark (Construction Cost Request)"),
     ("ramp",         "Ramp"),
     ("payment_lark", "Payment Lark (Payment Request 2026)"),
-    ("project",      "Project"),
+    # 条 14: 「Project」数据源选项已按 owner 要求从更新弹窗移除(项目改由「项目信息」视角维护)。
 ]
 
 # 支持"本地 Excel/CSV 导入"作为在线下载失败时的替代入口的源(owner 2026-06-07)。

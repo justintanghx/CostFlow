@@ -440,7 +440,8 @@ class MainWindow(
             "background: #f5eefb; text-align: center; color: #6f42c1; font-weight: bold; }"
             "QProgressBar::chunk { border-radius: 6px; background: #8e44ad; }"
         )
-        top.addWidget(self.btn_auto_excel)
+        # 条 14: 「自动读取 Lark&Ramp 动态数据」按钮已移除(它只是从本地库重载已下载数据,
+        # 并非联网; 启动仍内部调 load_default_excel 自动载入)。保留对象供 set_loading_state 引用。
         top.addWidget(self.btn_refresh_lark_data)
         top.addWidget(self.lbl_excel_status, 1)
         top.addWidget(self.lbl_source_meta_status)
@@ -628,8 +629,23 @@ class MainWindow(
         self.btn_export_csv = QPushButton("导出 CSV")
         self.btn_find = QPushButton("Ctrl+F 检索")
         self.btn_detach_table = QPushButton("单独窗口查看")
-        self.btn_auto_row_height = QPushButton("自动调整行高")
-        self.btn_reset_row_height = QPushButton("返回默认行高")
+        # 条 9: 自动调整行高 / 返回默认行高 合并为一个切换按钮(默认 / 自动)。
+        self.btn_row_height = QPushButton("行高：默认")
+        self.btn_row_height.setCheckable(True)
+        self.btn_row_height.setToolTip("切换行高：默认(紧凑) / 自动(按内容换行展开)")
+        self.btn_row_height.toggled.connect(self._toggle_row_height)
+        # 条 7: 撤销 / 重做 / 导入格式 从「开始」菜单栏移到数据工具条(行高按钮右侧)。
+        self.btn_undo_tb = QPushButton("↶ 撤销")
+        self.btn_undo_tb.setToolTip("撤销 (Ctrl+Z)")
+        self.btn_undo_tb.clicked.connect(lambda: self._v2_undo_stack.undo())
+        self.btn_redo_tb = QPushButton("↷ 重做")
+        self.btn_redo_tb.setToolTip("重做 (Ctrl+Y)")
+        self.btn_redo_tb.clicked.connect(lambda: self._v2_undo_stack.redo())
+        self.btn_import_format_tb = QPushButton("⤓ 导入格式")
+        self.btn_import_format_tb.setToolTip("查看各表导入文件的格式说明")
+        self.btn_import_format_tb.clicked.connect(
+            lambda: self._v2_on_toolbar_action("manual_import.format_help", {})
+        )
         self.lbl_summary = QLabel("数据总行数：0 | 收款人：0 | 总金额：0")
         self.lbl_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_summary.setWordWrap(True)
@@ -642,8 +658,10 @@ class MainWindow(
         toolbar.addWidget(self.btn_export_excel)
         toolbar.addWidget(self.btn_export_csv)
         toolbar.addWidget(self.btn_find)
-        toolbar.addWidget(self.btn_auto_row_height)
-        toolbar.addWidget(self.btn_reset_row_height)
+        toolbar.addWidget(self.btn_row_height)
+        toolbar.addWidget(self.btn_undo_tb)
+        toolbar.addWidget(self.btn_redo_tb)
+        toolbar.addWidget(self.btn_import_format_tb)
         # Phase 9.1 — when the v2 grid is active, TopToolbar already provides
         # 列显示/隐藏 + 导出 + 按成本代码分组 (科目视角). Hide the duplicates
         # here so the user sees one canonical button per action.
@@ -661,49 +679,8 @@ class MainWindow(
         data_layout.addLayout(toolbar)
         self.lbl_summary.setVisible(False)
 
-        # Phase 9.2 — 科目释义与预算 toolbar (warm beige to set it apart from
-        # the freeze-column row below). Lives directly above the v2 grid.
-        scope_bar_widget = QFrame(self)
-        scope_bar_widget.setObjectName("scope_bar")
-        scope_bar_widget.setStyleSheet(
-            "#scope_bar { background:#F4ECE0; border:1px solid #D7C1A0; border-radius:6px; }"
-            "#scope_bar QPushButton { color:#7C5E2C; background:#FBF6EE; border:1px solid #E0CDA9; "
-            "padding:2px 10px; border-radius:3px; }"
-            "#scope_bar QPushButton:hover { background:#F2E7CC; }"
-            "#scope_bar QLabel { color:#7C5E2C; font-weight:bold; }"
-        )
-        scope_layout = QHBoxLayout(scope_bar_widget)
-        scope_layout.setContentsMargins(8, 4, 8, 4)
-        scope_layout.setSpacing(6)
-        scope_layout.addWidget(QLabel("科目释义与预算："))
-        for label, action_id in (
-            ("科目释义 Excel", "scope.explanation"),
-            ("AL Homes Budget", "scope.budget_alhomes"),
-            ("Alera Home Budget", "scope.budget_alera"),
-            ("线上动态成本", "scope.dynamic_cost"),
-        ):
-            btn = QPushButton(label)
-            btn.clicked.connect(lambda _checked=False, aid=action_id: self._scope_bar_action(aid))
-            if action_id == "scope.explanation":
-                btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                btn.customContextMenuRequested.connect(
-                    lambda pos, b=btn: self._show_scope_file_menu(b, pos)
-                )
-            scope_layout.addWidget(btn)
-        try:
-            from costflow.services.embed_browser import ONLINE_LINKS
-
-            online_items = list(ONLINE_LINKS.items())
-        except Exception:
-            online_items = []
-        for action_id, (label, _url) in online_items:
-            if action_id.startswith("scope."):
-                continue
-            btn = QPushButton(label)
-            btn.clicked.connect(lambda _checked=False, aid=action_id: self._scope_bar_action(aid))
-            scope_layout.addWidget(btn)
-        scope_layout.addStretch()
-        data_layout.addWidget(scope_bar_widget)
+        # 条 10: 「科目释义与预算」那行 7 个在线表格按钮已按 owner 要求整行移除。
+        # (各表导入/查看已在对应视角内；线上表格链接不再放在主界面。)
 
         # Batch B1 + Fix 2: freeze-column controls. View toggle / undo / redo
         # / columns dialog now live on TopToolbar, so this bar is dedicated
@@ -711,16 +688,14 @@ class MainWindow(
         grid_bar = QHBoxLayout()
         grid_bar.setSpacing(8)
         grid_bar.addWidget(QLabel("冻结列："))
+        # 条 3: 冻结/取消冻结合并为一个切换按钮——未冻结时显「冻结到当前列」, 已冻结时显
+        # 「取消冻结（前 N 列）」; 去掉单独的「当前未冻结」状态标签。文案由 _v2_update_freeze_status 维护。
         self._v2_freeze_btn = QPushButton("冻结到当前列")
-        self._v2_freeze_btn.setToolTip("把表格当前选中列以左的所有列固定在左侧不随横向滚动")
-        self._v2_freeze_btn.clicked.connect(self._v2_freeze_at_current)
-        self._v2_unfreeze_btn = QPushButton("取消冻结")
-        self._v2_unfreeze_btn.clicked.connect(self._v2_unfreeze)
-        self._v2_freeze_status = QLabel("当前未冻结")
-        self._v2_freeze_status.setStyleSheet("color: #5f6368;")
+        self._v2_freeze_btn.setToolTip(
+            "把表格当前选中列以左的所有列固定在左侧不随横向滚动；已冻结时点此取消冻结"
+        )
+        self._v2_freeze_btn.clicked.connect(self._v2_toggle_freeze)
         grid_bar.addWidget(self._v2_freeze_btn)
-        grid_bar.addWidget(self._v2_unfreeze_btn)
-        grid_bar.addWidget(self._v2_freeze_status)
         grid_bar.addSpacing(16)
         self._v2_flow_group_cost_btn = QPushButton("按成本科目展示")
         self._v2_flow_group_cost_btn.setCheckable(True)
@@ -730,14 +705,12 @@ class MainWindow(
         self._v2_flow_group_cost_btn.toggled.connect(self._v2_on_flow_group_cost_toggled)
         self._v2_flow_group_cost_btn.setVisible(False)
         grid_bar.addWidget(self._v2_flow_group_cost_btn)
-        # 动态成本大改造 M8/需求11: 流程/科目视角「一键隐藏非关键列」(Win11 式勾选菜单)。
-        self._v2_hide_columns_btn = QPushButton("隐藏非关键列…")
-        self._v2_hide_columns_btn.setToolTip(
-            "流程 / 科目视角: 弹出勾选菜单选择要隐藏的列(勾选=隐藏); 顶部可一键隐藏 / 显示全部列。"
-        )
-        self._v2_hide_columns_btn.clicked.connect(lambda: self._v2_open_column_hide_menu())
-        self._v2_hide_columns_btn.setVisible(False)
-        grid_bar.addWidget(self._v2_hide_columns_btn)
+        # 条 11: 「列显示」按钮(原在「开始」菜单栏)移到这里——即原「隐藏非关键列」的位置。
+        # 列显隐选择已持久化(_v2_persist_hidden_keys), 重开软件自动恢复。
+        self._v2_columns_btn = QPushButton("列显示…")
+        self._v2_columns_btn.setToolTip("显示 / 隐藏列(按当前视角)；选择会被记住，重开软件后恢复。")
+        self._v2_columns_btn.clicked.connect(self._v2_open_column_dialog)
+        grid_bar.addWidget(self._v2_columns_btn)
         self._v2_metric_mode_btn = QPushButton("指标：单价")
         self._v2_metric_mode_btn.setCheckable(True)
         self._v2_metric_mode_btn.setToolTip("指标分析专属：切换单价指标 / 单方指标")
@@ -760,50 +733,56 @@ class MainWindow(
         self._v2_rebuild_project_info_menu()
         grid_bar.addWidget(self._v2_project_info_btn)
 
-        # 多级排序状态：显示当前活跃的排序链，便于用户查看 / 清空。
+        # 筛选 / 排序 状态：只读摘要标签。
         self._v2_filter_status = QLabel("筛选：无")
         self._v2_filter_status.setStyleSheet("color:#5f6368;")
-        self._v2_filter_status.setToolTip("当前视角活跃筛选摘要。点击「查看筛选」查看完整条件。")
+        self._v2_filter_status.setToolTip("当前视角活跃筛选摘要。点「筛选/排序 ▾」查看完整条件或清空。")
         grid_bar.addWidget(self._v2_filter_status)
-        self._v2_view_filters_btn = QPushButton("查看筛选")
-        self._v2_view_filters_btn.setToolTip("查看当前视角的全部筛选与排序条件")
-        self._v2_view_filters_btn.clicked.connect(self._v2_show_view_filters_dialog)
-        grid_bar.addWidget(self._v2_view_filters_btn)
-        self._v2_clear_filters_btn = QPushButton("清空全部筛选")
-        self._v2_clear_filters_btn.setToolTip(
-            "清除组合筛选、表头筛选和成本汇总展示筛选（保留项目筛选）"
-        )
-        self._v2_clear_filters_btn.clicked.connect(self._v2_clear_all_view_filters)
-        grid_bar.addWidget(self._v2_clear_filters_btn)
-        self._v2_clear_header_filters_btn = QPushButton("清空表头筛选")
-        self._v2_clear_header_filters_btn.setToolTip(
-            "仅清除当前视角的表头列筛选（保留排序与其他筛选）"
-        )
-        self._v2_clear_header_filters_btn.clicked.connect(self._v2_clear_all_header_filters)
-        grid_bar.addWidget(self._v2_clear_header_filters_btn)
         self._v2_sort_status = QLabel("排序：无")
         self._v2_sort_status.setStyleSheet("color:#5f6368;")
-        self._v2_sort_status.setToolTip(
-            "多级排序：优先级 1=最早设置；点击右侧『清空排序』按钮清除全部排序。"
-        )
+        self._v2_sort_status.setToolTip("当前视角多级排序摘要。点「筛选/排序 ▾」清空排序。")
         grid_bar.addWidget(self._v2_sort_status)
+        # 条 12: 查看筛选 / 清空全部筛选 / 清空表头筛选 / 清空排序 合并为一个「筛选/排序 ▾」下拉。
+        # 保留下面 4 个按钮对象(供测试与原槽函数复用)但不单独摆出, 改由下拉菜单触发同样动作。
+        self._v2_view_filters_btn = QPushButton("查看筛选")
+        self._v2_view_filters_btn.clicked.connect(self._v2_show_view_filters_dialog)
+        self._v2_clear_filters_btn = QPushButton("清空全部筛选")
+        self._v2_clear_filters_btn.clicked.connect(self._v2_clear_all_view_filters)
+        self._v2_clear_header_filters_btn = QPushButton("清空表头筛选")
+        self._v2_clear_header_filters_btn.clicked.connect(self._v2_clear_all_header_filters)
         self._v2_clear_sorts_btn = QPushButton("清空排序")
-        self._v2_clear_sorts_btn.setToolTip("清除当前视角的所有多级排序条件")
         self._v2_clear_sorts_btn.clicked.connect(self._v2_clear_all_header_sorts)
-        grid_bar.addWidget(self._v2_clear_sorts_btn)
+        self._v2_filter_menu_btn = QToolButton(self)
+        self._v2_filter_menu_btn.setText("筛选/排序 ▾")
+        self._v2_filter_menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        _filter_menu = QMenu(self._v2_filter_menu_btn)
+        _filter_menu.addAction("查看筛选…", self._v2_show_view_filters_dialog)
+        _filter_menu.addSeparator()
+        _filter_menu.addAction("清空全部筛选", self._v2_clear_all_view_filters)
+        _filter_menu.addAction("清空表头筛选", self._v2_clear_all_header_filters)
+        _filter_menu.addAction("清空排序", self._v2_clear_all_header_sorts)
+        self._v2_filter_menu_btn.setMenu(_filter_menu)
+        grid_bar.addWidget(self._v2_filter_menu_btn)
         grid_bar.addSpacing(8)
 
         # 多项目矩阵功能已按 owner 要求移除 (2026-06-06)，工具栏不再有矩阵入口。
 
-        # 缓存与冲突管理：刷新前生成快照，用户可随时查看/导出/查看保护单元格。
+        # 条 13: 「保存至本地 + 生成快照 + 导出快照 + 缓存」合并为一个「保存/备份 ▾」下拉。
+        # 区别(下拉里也有提示): 保存至本地=把改动写回本地数据库; 生成快照=存一个可回滚备份点;
+        # 导出备份=把最近的快照导成一个文件。
         self._v2_cache_btn = QToolButton(self)
-        self._v2_cache_btn.setText("缓存管理 ▾")
+        self._v2_cache_btn.setText("保存/备份 ▾")
         self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         cache_menu = QMenu(self._v2_cache_btn)
-        cache_menu.addAction("查看缓存目录", self._v2_open_cache_folder)
-        cache_menu.addAction("立即生成快照", self._v2_snapshot_now)
-        cache_menu.addAction("导出最近的快照…", self._v2_export_latest_snapshot)
+        _act_save = cache_menu.addAction(
+            "保存改动到本地", lambda: self._v2_on_toolbar_action("save.local", {})
+        )
+        _act_save.setToolTip("把你改动的数据写回本地数据库，避免丢失。")
         cache_menu.addSeparator()
+        cache_menu.addAction("生成可回滚备份快照", self._v2_snapshot_now)
+        cache_menu.addAction("导出最近的备份…", self._v2_export_latest_snapshot)
+        cache_menu.addSeparator()
+        cache_menu.addAction("查看缓存目录", self._v2_open_cache_folder)
         cache_menu.addAction("查看被保护/冲突单元格…", self._v2_show_protected_cells_dialog)
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
@@ -977,6 +956,11 @@ class MainWindow(
             self._v2_undo_stack.canRedoChanged.connect(self._v2_top_toolbar.btn_redo.setEnabled)
             self._v2_top_toolbar.btn_undo.setEnabled(False)
             self._v2_top_toolbar.btn_redo.setEnabled(False)
+        # 条 7: 数据工具条上的撤销/重做按钮同样跟随撤销栈可用状态。
+        self._v2_undo_stack.canUndoChanged.connect(self.btn_undo_tb.setEnabled)
+        self._v2_undo_stack.canRedoChanged.connect(self.btn_redo_tb.setEnabled)
+        self.btn_undo_tb.setEnabled(False)
+        self.btn_redo_tb.setEnabled(False)
         QShortcut(QKeySequence("Ctrl+Z"), self, activated=self._v2_undo_stack.undo)
         QShortcut(QKeySequence("Ctrl+Y"), self, activated=self._v2_undo_stack.redo)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self._v2_undo_stack.redo)
@@ -987,14 +971,7 @@ class MainWindow(
             "font-size: 13px; font-weight: bold; color: #188038; padding: 4px;"
         )
         data_layout.addWidget(self.lbl_selection_stats)
-        self.lbl_feature_hint = QLabel(
-            "高级功能：右键翻译/单行下载 | 视角切换（科目/合约） | 冻结到当前列 | Ctrl+Z/Y 撤销重做 | 列显示隐藏 | 项目 / 组合检索 / 流程状态筛选"
-        )
-        self.lbl_feature_hint.setWordWrap(True)
-        self.lbl_feature_hint.setStyleSheet(
-            "color: #5f6368; background: #ffffff; border: 1px solid #e8edf5; border-radius: 6px; padding: 5px;"
-        )
-        data_layout.addWidget(self.lbl_feature_hint)
+        # 条 16: 底部「高级功能」提示条已按 owner 要求移除。
         self.budget_box = QGroupBox()
         budget_layout = QHBoxLayout(self.budget_box)
         budget_layout.setContentsMargins(8, 8, 8, 8)
@@ -1085,8 +1062,7 @@ class MainWindow(
         self.btn_export_csv.clicked.connect(lambda: self.export_data("csv"))
         self.btn_find.clicked.connect(self.show_search_dialog)
         self.btn_detach_table.clicked.connect(self.show_detached_table)
-        self.btn_auto_row_height.clicked.connect(self.apply_auto_row_height)
-        self.btn_reset_row_height.clicked.connect(self.reset_row_height)
+        # 条 9: 行高切换按钮(btn_row_height)已在创建时绑定 _toggle_row_height。
         self.btn_select_dir.clicked.connect(self.select_directory)
         self.btn_start.clicked.connect(self.start_download_initial)
         self.btn_pause.clicked.connect(self.pause_download)
@@ -1203,6 +1179,14 @@ class MainWindow(
         self.detached_table_window.raise_()
         self.detached_table_window.activateWindow()
         self.detached_table_window.refresh_row_height()
+
+    def _toggle_row_height(self, checked: bool):
+        # 条 9: 合并后的行高切换按钮。勾选=自动(按内容换行), 取消=默认(紧凑)。
+        self.btn_row_height.setText("行高：自动" if checked else "行高：默认")
+        if checked:
+            self.apply_auto_row_height()
+        else:
+            self.reset_row_height()
 
     def apply_auto_row_height(self):
         self.auto_row_height_enabled = True
@@ -3953,14 +3937,12 @@ class MainWindow(
         info.setWordWrap(True)
         layout.addWidget(info)
         actions = QHBoxLayout()
-        btn_format_help = QPushButton("格式说明")
+        # 条 14: 软件信息里的「格式说明」按钮已移除。
         btn_close = QPushButton("关闭")
-        actions.addWidget(btn_format_help)
         actions.addStretch()
         actions.addWidget(btn_close)
         layout.addLayout(actions)
 
-        btn_format_help.clicked.connect(self.show_excel_requirements)
         btn_close.clicked.connect(dialog.accept)
         dialog.exec()
 
