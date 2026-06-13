@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1174,6 +1174,7 @@ class Database:
         self._apply_v20()
         self._apply_v21()
         self._apply_v22()
+        self._apply_v23()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1454,6 +1455,63 @@ class Database:
                 )
             except Exception:
                 pass
+
+    def _apply_v23(self) -> None:
+        """v23 — 大改造III F(本地 AI 修复+补齐): 文档智能 4 张本地表(纯本机, 不出本机)。
+
+        ① ocr_text_cache —— 附件 OCR 文字缓存(避免重复 OCR + 支撑全文搜索 M5)。
+        ② cost_code_embeddings —— 科目释义描述的嵌入向量缓存(M3 语义映射, 算一次)。
+        ③ reconciliation_results —— 本地对账结果(系统值/AI值/判定/建议 JSON, 供审阅弹窗+体检看板)。
+        ④ knowledge_base_entries —— 本地知识库(M7 对话 RAG, 可带嵌入向量)。
+        全部 CREATE IF NOT EXISTS, 幂等; 随 _ensure_current_schema 每次开库自愈。"""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS ocr_text_cache (
+                file_hash   TEXT PRIMARY KEY,
+                file_path   TEXT NOT NULL,
+                record_id   INTEGER,
+                ocr_text    TEXT NOT NULL,
+                ocr_engine  TEXT,
+                line_count  INTEGER NOT NULL DEFAULT 0,
+                updated_at  REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ocr_text_cache_record
+                ON ocr_text_cache(record_id);
+
+            CREATE TABLE IF NOT EXISTS cost_code_embeddings (
+                code        TEXT NOT NULL,
+                text_kind   TEXT NOT NULL,
+                model       TEXT NOT NULL,
+                dim         INTEGER NOT NULL,
+                vector      BLOB NOT NULL,
+                text_hash   TEXT NOT NULL,
+                source_text TEXT,
+                updated_at  REAL NOT NULL,
+                PRIMARY KEY (code, text_kind, model)
+            );
+
+            CREATE TABLE IF NOT EXISTS reconciliation_results (
+                record_id   INTEGER PRIMARY KEY,
+                status      TEXT NOT NULL,
+                confidence  REAL,
+                payload     TEXT NOT NULL,
+                source_file TEXT,
+                updated_at  REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS knowledge_base_entries (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                title       TEXT,
+                content     TEXT NOT NULL,
+                tags        TEXT,
+                embedding   BLOB,
+                embed_model TEXT,
+                author      TEXT,
+                created_at  REAL NOT NULL,
+                updated_at  REAL NOT NULL
+            );
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -3613,6 +3671,254 @@ class SplitCacheMetaDAO:
         self.db.execute(
             "DELETE FROM split_cache_meta WHERE excel_path=?", (excel_path,)
         )
+
+
+# ---------------------------------------------------------------------------
+# 文档智能 / 本地 AI 本地表 DAO (大改造III F-M0, v23) —— 纯本机, 数据不出本机
+# ---------------------------------------------------------------------------
+
+class OcrTextCacheDAO:
+    """附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。
+
+    ``file_hash`` = 文件指纹(由调用方算); ``record_id`` 可空(关联到哪行附件)。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, file_hash: str) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            "SELECT * FROM ocr_text_cache WHERE file_hash=?", (file_hash,)
+        )
+        if not row:
+            return None
+        return {
+            "file_hash": row["file_hash"],
+            "file_path": row["file_path"],
+            "record_id": row["record_id"],
+            "ocr_text": row["ocr_text"] or "",
+            "ocr_engine": row["ocr_engine"] or "",
+            "line_count": int(row["line_count"] or 0),
+            "updated_at": float(row["updated_at"]),
+        }
+
+    def put(
+        self,
+        file_hash: str,
+        file_path: str,
+        ocr_text: str,
+        *,
+        ocr_engine: str = "",
+        record_id: Optional[int] = None,
+        line_count: int = 0,
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO ocr_text_cache(
+                file_hash, file_path, record_id, ocr_text, ocr_engine, line_count, updated_at
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            (file_hash, file_path, record_id, ocr_text, ocr_engine, int(line_count), time.time()),
+        )
+
+    def search(self, query: str, *, limit: int = 50) -> List[Dict[str, object]]:
+        """全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。"""
+        q = f"%{str(query or '').strip()}%"
+        rows = self.db.fetchall(
+            "SELECT file_hash, file_path, record_id, line_count, updated_at "
+            "FROM ocr_text_cache WHERE ocr_text LIKE ? ORDER BY updated_at DESC LIMIT ?",
+            (q, int(limit)),
+        )
+        return [
+            {
+                "file_hash": r["file_hash"],
+                "file_path": r["file_path"],
+                "record_id": r["record_id"],
+                "line_count": int(r["line_count"] or 0),
+                "updated_at": float(r["updated_at"]),
+            }
+            for r in rows
+        ]
+
+
+class CostCodeEmbeddingDAO:
+    """科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。
+
+    向量以 float32 字节存 BLOB; ``text_hash`` 变了(描述被改)即失效重算。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, code: str, text_kind: str, model: str) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            "SELECT * FROM cost_code_embeddings WHERE code=? AND text_kind=? AND model=?",
+            (code, text_kind, model),
+        )
+        return self._row(row) if row else None
+
+    def put(
+        self,
+        code: str,
+        text_kind: str,
+        model: str,
+        *,
+        dim: int,
+        vector: bytes,
+        text_hash: str,
+        source_text: str = "",
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO cost_code_embeddings(
+                code, text_kind, model, dim, vector, text_hash, source_text, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?)
+            """,
+            (code, text_kind, model, int(dim), vector, text_hash, source_text, time.time()),
+        )
+
+    def all_for_model(self, model: str) -> List[Dict[str, object]]:
+        return [
+            self._row(r)
+            for r in self.db.fetchall(
+                "SELECT * FROM cost_code_embeddings WHERE model=?", (model,)
+            )
+        ]
+
+    def clear_model(self, model: str) -> None:
+        self.db.execute("DELETE FROM cost_code_embeddings WHERE model=?", (model,))
+
+    @staticmethod
+    def _row(r) -> Dict[str, object]:
+        return {
+            "code": r["code"],
+            "text_kind": r["text_kind"],
+            "model": r["model"],
+            "dim": int(r["dim"]),
+            "vector": r["vector"],
+            "text_hash": r["text_hash"],
+            "source_text": r["source_text"] or "",
+        }
+
+
+class ReconciliationResultDAO:
+    """本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。
+
+    供 req1 审阅弹窗回显 + M5 体检看板汇总; ``payload`` 是 ReconItem 列表的 JSON。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def get(self, record_id: int) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            "SELECT * FROM reconciliation_results WHERE record_id=?", (int(record_id),)
+        )
+        return self._row(row) if row else None
+
+    def put(
+        self,
+        record_id: int,
+        *,
+        status: str,
+        payload: str,
+        confidence: Optional[float] = None,
+        source_file: str = "",
+    ) -> None:
+        self.db.execute(
+            """
+            INSERT OR REPLACE INTO reconciliation_results(
+                record_id, status, confidence, payload, source_file, updated_at
+            ) VALUES(?,?,?,?,?,?)
+            """,
+            (int(record_id), status, confidence, payload, source_file, time.time()),
+        )
+
+    def all(self) -> List[Dict[str, object]]:
+        return [
+            self._row(r)
+            for r in self.db.fetchall(
+                "SELECT * FROM reconciliation_results ORDER BY updated_at DESC"
+            )
+        ]
+
+    def clear(self, record_id: int) -> None:
+        self.db.execute(
+            "DELETE FROM reconciliation_results WHERE record_id=?", (int(record_id),)
+        )
+
+    @staticmethod
+    def _row(r) -> Dict[str, object]:
+        return {
+            "record_id": int(r["record_id"]),
+            "status": r["status"],
+            "confidence": float(r["confidence"]) if r["confidence"] is not None else None,
+            "payload": r["payload"] or "",
+            "source_file": r["source_file"] or "",
+            "updated_at": float(r["updated_at"]),
+        }
+
+
+class KnowledgeBaseDAO:
+    """本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。
+
+    纯本地存储; ``embedding`` 为 float32 字节(可空, 缺则只做子串检索)。"""
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    def add(
+        self,
+        content: str,
+        *,
+        title: str = "",
+        tags: str = "",
+        embedding: Optional[bytes] = None,
+        embed_model: str = "",
+        author: str = "",
+    ) -> int:
+        now = time.time()
+        cur = self.db.execute(
+            """
+            INSERT INTO knowledge_base_entries(
+                title, content, tags, embedding, embed_model, author, created_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?)
+            """,
+            (title, content, tags, embedding, embed_model, author, now, now),
+        )
+        return int(cur.lastrowid)
+
+    def all(self) -> List[Dict[str, object]]:
+        return [
+            self._row(r)
+            for r in self.db.fetchall(
+                "SELECT * FROM knowledge_base_entries ORDER BY updated_at DESC"
+            )
+        ]
+
+    def search(self, query: str, *, limit: int = 20) -> List[Dict[str, object]]:
+        q = f"%{str(query or '').strip()}%"
+        rows = self.db.fetchall(
+            "SELECT * FROM knowledge_base_entries "
+            "WHERE content LIKE ? OR title LIKE ? OR tags LIKE ? "
+            "ORDER BY updated_at DESC LIMIT ?",
+            (q, q, q, int(limit)),
+        )
+        return [self._row(r) for r in rows]
+
+    def delete(self, entry_id: int) -> None:
+        self.db.execute("DELETE FROM knowledge_base_entries WHERE id=?", (int(entry_id),))
+
+    @staticmethod
+    def _row(r) -> Dict[str, object]:
+        return {
+            "id": int(r["id"]),
+            "title": r["title"] or "",
+            "content": r["content"] or "",
+            "tags": r["tags"] or "",
+            "embedding": r["embedding"],
+            "embed_model": r["embed_model"] or "",
+            "author": r["author"] or "",
+            "created_at": float(r["created_at"]),
+            "updated_at": float(r["updated_at"]),
+        }
 
 
 # ---------------------------------------------------------------------------

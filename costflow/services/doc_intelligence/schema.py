@@ -108,3 +108,44 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
         ok=not issues, confidence=round(confidence, 2), issues=issues,
         computed_total=computed_total,
     )
+
+
+# ---------------------------------------------------------------------------
+# 对账判定(F-M2/M4) —— 系统识别值 vs 文件/AI 推断值 的逐字段比对结果。
+# ---------------------------------------------------------------------------
+
+VERDICT_OK = "ok"  # ✅ 系统值与 AI 值一致
+VERDICT_WARN = "warn"  # ⚠️ 存疑/低置信, 需人看(不默认勾)
+VERDICT_MISMATCH = "mismatch"  # ❌ 明确不一致, AI 提议改(默认勾)
+VERDICT_MISSING = "missing"  # ▫ 系统没值而 AI 有提议(默认勾)
+
+
+@dataclass
+class ReconItem:
+    """一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。
+
+    ``field`` = 内部列键(如 sw_cost_code/sw_project_addr/sw_split_amount/payee);
+    ``label`` = 给人看的中文名; ``system_value`` = 系统当前识别值; ``ai_value`` = 文件/嵌入/模型
+    推断的建议值; ``verdict`` ∈ {ok,warn,mismatch,missing}; ``confidence`` 0..1;
+    ``writable`` = 是否允许勾选写回(白名单内才 True); ``checked`` = 默认是否勾上。
+    铁律: 写回只在 owner 勾选后发生; 金额等仍以代码/人工为准。"""
+
+    field: str = ""
+    label: str = ""
+    system_value: str = ""
+    ai_value: str = ""
+    verdict: str = VERDICT_OK
+    confidence: float = 1.0
+    reason: str = ""
+    writable: bool = False
+    checked: bool = False
+
+
+def recon_status(items: List["ReconItem"]) -> str:
+    """汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。"""
+    its = list(items or [])
+    if any(it.verdict == VERDICT_MISMATCH for it in its):
+        return VERDICT_MISMATCH
+    if any(it.verdict in (VERDICT_WARN, VERDICT_MISSING) for it in its):
+        return VERDICT_WARN
+    return VERDICT_OK
