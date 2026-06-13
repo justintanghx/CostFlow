@@ -82,9 +82,7 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
         if q is not None and p is not None and a is not None:
             checkable += 1
             if not _close(q * p, a):
-                issues.append(
-                    f"第{i + 1}行 数量×单价={q * p:,.2f} 与金额={a:,.2f} 不符"
-                )
+                issues.append(f"第{i + 1}行 数量×单价={q * p:,.2f} 与金额={a:,.2f} 不符")
     # ② 各行金额之和 vs total。
     amounts = [line_amount(it) for it in items]
     have = [a for a in amounts if a is not None]
@@ -93,19 +91,21 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
     if computed_total is not None and total is not None:
         checkable += 1
         if not _close(computed_total, total):
-            issues.append(
-                f"各行合计={computed_total:,.2f} 与文档总额={total:,.2f} 不符"
-            )
+            issues.append(f"各行合计={computed_total:,.2f} 与文档总额={total:,.2f} 不符")
 
     if checkable == 0:
         # 没有可代码核对的算术项(模型只给了文字) → 中等置信, 提示人工复核。
         return ValidationResult(
-            ok=False, confidence=0.5, issues=["无可代码校验的金额项，建议人工复核"],
+            ok=False,
+            confidence=0.5,
+            issues=["无可代码校验的金额项，建议人工复核"],
             computed_total=computed_total,
         )
     confidence = max(0.0, 1.0 - 0.34 * len(issues))
     return ValidationResult(
-        ok=not issues, confidence=round(confidence, 2), issues=issues,
+        ok=not issues,
+        confidence=round(confidence, 2),
+        issues=issues,
         computed_total=computed_total,
     )
 

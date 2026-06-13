@@ -2349,19 +2349,21 @@ class AnalysisMixin:
             QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
 
     def _v2_doc_extractor(self):
-        """造文档抽取器 ``callable(path)->ExtractionResult``: 启用本地 AI 则带 model_caller(图片/数字
-        文档走模型), 否则只处理结构化文件 + 提示需模型。大改造III F-M1③。"""
+        """造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机),
+        模型(若启用本地 AI)只把文字组织成结构, 缺则规则抽取; 金额一律代码核对。大改造III F-M1③。"""
         from costflow.services import local_ai
-        from costflow.services.doc_intelligence import extract_document
+        from costflow.services.doc_intelligence import extract_document, get_default_ocr_provider
 
         cfg = local_ai.load_config(self._costflow_db)
         model_caller = None
         if cfg.get("enabled"):
             provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
             model_caller = local_ai.make_model_caller(provider)
+        # F-M1: 图片/扫描件由 RapidOCR 当"眼睛"读字(本机多模态跑不动), 模型只组织语言。
+        ocr_provider = get_default_ocr_provider()
 
         def _extract(path):
-            return extract_document(path, model_caller=model_caller)
+            return extract_document(path, model_caller=model_caller, ocr_provider=ocr_provider)
 
         return _extract
 
