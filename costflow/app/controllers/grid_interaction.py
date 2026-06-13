@@ -10,6 +10,7 @@ from costflow.services.right_click_actions import (
     ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
+    ACTION_RECONCILE,
     ACTION_TRANSLATE,
     SelectionResolver,
 )
@@ -128,6 +129,8 @@ class GridInteractionMixin:
                 self._v2_prepare_ai_analysis(row_id=row_ids[0])
             else:
                 self._v2_prepare_ai_analysis(row_id=row_id)
+        elif action_id == ACTION_RECONCILE:
+            self._v2_local_reconcile(context=context)
         elif action_id == ACTION_MODIFY_DETAILS:
             self._v2_show_right_click_details(
                 row_id,
@@ -180,7 +183,9 @@ class GridInteractionMixin:
         return build_grid_context_menu(
             GridContextMenuRequest(
                 parent=self,
-                global_pos=grid.mapToGlobal(grid.rect().topLeft()) if grid is not None else self.rect().topLeft(),
+                global_pos=grid.mapToGlobal(grid.rect().topLeft())
+                if grid is not None
+                else self.rect().topLeft(),
                 service_actions=service_actions,
                 on_service_action=on_service,
                 copy_fn=copy_fn,
@@ -286,8 +291,16 @@ class GridInteractionMixin:
         if str(row_id or "").startswith("summary-"):
             summary_actions.extend(
                 [
-                    ("跳转到该项目科目明细", lambda: self._v2_open_cost_summary_project(row_id), True),
-                    ("在独立窗口打开该项目", lambda: self._v2_open_scoped_project_window(row_id), True),
+                    (
+                        "跳转到该项目科目明细",
+                        lambda: self._v2_open_cost_summary_project(row_id),
+                        True,
+                    ),
+                    (
+                        "在独立窗口打开该项目",
+                        lambda: self._v2_open_scoped_project_window(row_id),
+                        True,
+                    ),
                     ("调整项目映射…", lambda: self._v2_adjust_project_mapping(row_id), True),
                 ]
             )
@@ -320,7 +333,11 @@ class GridInteractionMixin:
         if rec_id >= 0:
             download_actions.extend(
                 [
-                    ("打开此行链接", lambda: self._v2_on_row_double_clicked(row_id, "attachment"), True),
+                    (
+                        "打开此行链接",
+                        lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
+                        True,
+                    ),
                     ("下载此行附件", lambda: self._v2_download_single_row(rec_id), True),
                     ("打开下载文件夹", lambda: self._v2_open_row_folder(rec_id), True),
                 ]
@@ -427,9 +444,7 @@ class GridInteractionMixin:
                     bool(stack is not None and stack.canUndo()),
                 )
             )
-            recog_actions.append(
-                ("返回初始", lambda: self._v2_reset_record_split(row_id), True)
-            )
+            recog_actions.append(("返回初始", lambda: self._v2_reset_record_split(row_id), True))
         if recog_actions:
             sections.append(GridContextMenuSection(actions=recog_actions, separator_before=True))
 
@@ -487,7 +502,9 @@ class GridInteractionMixin:
                 state = pf.state()
                 names = sorted(getattr(state, "selected_names", set()) or set())
                 if names:
-                    lines.append(f"项目筛选：{len(names)} 项（{', '.join(names[:5])}{'…' if len(names) > 5 else ''}）")
+                    lines.append(
+                        f"项目筛选：{len(names)} 项（{', '.join(names[:5])}{'…' if len(names) > 5 else ''}）"
+                    )
             except Exception:
                 pass
         cp = getattr(self, "_v2_combo_panel", None)
@@ -496,7 +513,9 @@ class GridInteractionMixin:
                 conds = [c for c in cp.conditions() if not c.is_empty()]
                 if conds:
                     logic = cp.logic() if hasattr(cp, "logic") else "all"
-                    lines.append(f"组合筛选：{len(conds)} 条条件（{'任一' if logic == 'any' else '全部'}满足）")
+                    lines.append(
+                        f"组合筛选：{len(conds)} 条条件（{'任一' if logic == 'any' else '全部'}满足）"
+                    )
             except Exception:
                 pass
         try:

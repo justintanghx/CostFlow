@@ -89,6 +89,7 @@ MASTER_SOURCE_COLUMNS = {
 # Connection management
 # ---------------------------------------------------------------------------
 
+
 class Database:
     """Thread-safe SQLite wrapper.
 
@@ -179,9 +180,7 @@ class Database:
         cur = self._conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
         )
-        row = self._conn.execute(
-            "SELECT value FROM schema_meta WHERE key='version'"
-        ).fetchone()
+        row = self._conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()
         current = int(row["value"]) if row else 0
         if current < 1:
             self._apply_v1()
@@ -343,16 +342,12 @@ class Database:
         ``amount_override``（合同金额合计的人工修正值）。
         """
         try:
-            cols = [r["name"] for r in self._conn.execute(
-                "PRAGMA table_info(contracts)"
-            )]
+            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(contracts)")]
         except Exception:
             cols = []
         if "planned_amount" not in cols:
             try:
-                self._conn.execute(
-                    "ALTER TABLE contracts ADD COLUMN planned_amount REAL"
-                )
+                self._conn.execute("ALTER TABLE contracts ADD COLUMN planned_amount REAL")
             except Exception:
                 # Older sqlite or table missing — fall through; the field will
                 # simply remain unavailable until the table is rebuilt.
@@ -361,9 +356,7 @@ class Database:
     def _apply_v4(self) -> None:
         """Budget band now stores list item + list description."""
         try:
-            cols = [r["name"] for r in self._conn.execute(
-                "PRAGMA table_info(budgets)"
-            )]
+            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(budgets)")]
         except Exception:
             cols = []
         for name in ("item", "description"):
@@ -450,9 +443,7 @@ class Database:
     def _apply_v9(self) -> None:
         """Contract split remarks for allocation audit trail."""
         try:
-            cols = [r["name"] for r in self._conn.execute(
-                "PRAGMA table_info(contract_splits)"
-            )]
+            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(contract_splits)")]
         except Exception:
             cols = []
         if "split_remark" not in cols:
@@ -464,9 +455,7 @@ class Database:
     def _apply_v10(self) -> None:
         """Contract planning metadata: user-visible plan no/name."""
         try:
-            cols = [r["name"] for r in self._conn.execute(
-                "PRAGMA table_info(contracts)"
-            )]
+            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(contracts)")]
         except Exception:
             cols = []
         for name in ("planned_no", "planned_name"):
@@ -1075,9 +1064,7 @@ class Database:
     def _apply_v13(self) -> None:
         """UI redesign Phase 10-13 local service additions."""
         try:
-            cols = [r["name"] for r in self._conn.execute(
-                "PRAGMA table_info(cloud_worker_master)"
-            )]
+            cols = [r["name"] for r in self._conn.execute("PRAGMA table_info(cloud_worker_master)")]
         except Exception:
             cols = []
         if "effective_date" not in cols:
@@ -1389,11 +1376,11 @@ class Database:
 
     def _apply_v20(self) -> None:
         """v20 — owner 第3批: 面积表扩列 + 合同投标状态(守卫式 ALTER, 幂等)。
-          * ``cloud_project_profile.construction_type`` — 建造类型(如 V-B), 面积表 Property Summary。
-          * ``cloud_project_profile.zone`` — 分区(如 R1-7500)。
-          * ``cloud_project_profile.occupancy_group`` — 占用组别(如 R3/U)。
-          * ``cloud_project_profile.main_floor_3_area`` — 主屋三层面积(部分项目有三层)。
-          * ``cloud_contract_ledger.award_status`` — 投标状态(中标/在投标中), 合同台账导入回填+可手改。"""
+        * ``cloud_project_profile.construction_type`` — 建造类型(如 V-B), 面积表 Property Summary。
+        * ``cloud_project_profile.zone`` — 分区(如 R1-7500)。
+        * ``cloud_project_profile.occupancy_group`` — 占用组别(如 R3/U)。
+        * ``cloud_project_profile.main_floor_3_area`` — 主屋三层面积(部分项目有三层)。
+        * ``cloud_contract_ledger.award_status`` — 投标状态(中标/在投标中), 合同台账导入回填+可手改。"""
         guarded = (
             ("cloud_project_profile", "construction_type", "TEXT"),
             ("cloud_project_profile", "zone", "TEXT"),
@@ -1445,9 +1432,7 @@ class Database:
         **导入时自动检测**(0, owner Q2: 汇总行下面的明细也计入)还是**用户在单表右键手动指定**
         (1, owner Q2: 汇总行下面的明细不计入, 科目视角预算只统计该行及以上)。旧库 ALTER 默认 0
         = 自动 → 行为不变(向后兼容)。"""
-        if "summary_row_manual" not in set(
-            self._table_columns("cloud_project_budget_versions")
-        ):
+        if "summary_row_manual" not in set(self._table_columns("cloud_project_budget_versions")):
             try:
                 self._conn.execute(
                     "ALTER TABLE cloud_project_budget_versions "
@@ -1517,9 +1502,7 @@ class Database:
         cols = set(self._table_columns("flow_transactions"))
         for name, sql_type in FLOW_RECOGNITION_COLUMNS.items():
             if name not in cols:
-                self._conn.execute(
-                    f"ALTER TABLE flow_transactions ADD COLUMN {name} {sql_type}"
-                )
+                self._conn.execute(f"ALTER TABLE flow_transactions ADD COLUMN {name} {sql_type}")
 
     def _ensure_master_source_columns(self) -> None:
         """Idempotently add the ``source`` 来源标记 column to the master tables
@@ -1532,9 +1515,7 @@ class Database:
                 continue
             for name, sql_type in columns.items():
                 if name not in existing:
-                    self._conn.execute(
-                        f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"
-                    )
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
 
     def _table_columns(self, table_name: str) -> List[str]:
         try:
@@ -1546,6 +1527,7 @@ class Database:
 # ---------------------------------------------------------------------------
 # DAO helpers
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class CellOverride:
@@ -1699,8 +1681,7 @@ class AdjustmentLogDAO:
         if row["action"] == "insert_split":
             return f"{user}于{date}插入拆分行"
         return (
-            f"{user}于{date}修改{column}："
-            f"{row['original_value'] or ''} → {row['new_value'] or ''}"
+            f"{user}于{date}修改{column}：{row['original_value'] or ''} → {row['new_value'] or ''}"
         )
 
 
@@ -1710,7 +1691,9 @@ class SplitRowDAO:
 
     def replace_for_record(self, record_id: int, rows: List[Dict]) -> None:
         with self.db.transaction() as conn:
-            conn.execute("DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0", (record_id,))
+            conn.execute(
+                "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0", (record_id,)
+            )
             for r in rows:
                 conn.execute(
                     """
@@ -1723,9 +1706,15 @@ class SplitRowDAO:
                     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
-                        r["row_id"], record_id, r.get("parent_row_id"), r["level"],
-                        r["sort_order"], r.get("project_name"), r.get("cost_code"),
-                        r.get("split_amount"), r.get("split_basis"),
+                        r["row_id"],
+                        record_id,
+                        r.get("parent_row_id"),
+                        r["level"],
+                        r["sort_order"],
+                        r.get("project_name"),
+                        r.get("cost_code"),
+                        r.get("split_amount"),
+                        r.get("split_basis"),
                         json.dumps(r.get("warning_flags") or []),
                         1 if r.get("is_user_modified") else 0,
                         time.time(),
@@ -1750,9 +1739,15 @@ class SplitRowDAO:
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
-                row["row_id"], row["record_id"], row.get("parent_row_id"), row["level"],
-                row["sort_order"], row.get("project_name"), row.get("cost_code"),
-                row.get("split_amount"), row.get("split_basis"),
+                row["row_id"],
+                row["record_id"],
+                row.get("parent_row_id"),
+                row["level"],
+                row["sort_order"],
+                row.get("project_name"),
+                row.get("cost_code"),
+                row.get("split_amount"),
+                row.get("split_basis"),
                 json.dumps(row.get("warning_flags") or []),
                 1 if row.get("is_user_modified") else 0,
                 time.time(),
@@ -1766,7 +1761,9 @@ class SplitRowDAO:
         )
 
     def delete(self, row_id: str) -> None:
-        self.db.execute("DELETE FROM split_rows WHERE row_id=? OR parent_row_id=?", (row_id, row_id))
+        self.db.execute(
+            "DELETE FROM split_rows WHERE row_id=? OR parent_row_id=?", (row_id, row_id)
+        )
 
     def for_record(self, record_id: int) -> List[sqlite3.Row]:
         return self.db.fetchall(
@@ -1797,6 +1794,17 @@ class DownloadsIndexDAO:
             (record_id, link_hash),
         )
         return row["file_path"] if row else None
+
+    def first_existing_path(self, record_id: int) -> Optional[str]:
+        """该 record 任一**已下载且仍存在**的附件路径(F-M4 本地核对取附件; 最近下载优先)。"""
+        for row in self.db.fetchall(
+            "SELECT file_path FROM downloads_index WHERE record_id=? ORDER BY downloaded_at DESC",
+            (int(record_id),),
+        ):
+            p = row["file_path"]
+            if p and os.path.isfile(p):
+                return p
+        return None
 
     def clear_record(self, record_id: int) -> None:
         self.db.execute("DELETE FROM downloads_index WHERE record_id=?", (record_id,))
@@ -2262,8 +2270,13 @@ class MasterDataMirrorDAO:
         return self.db.fetchall(sql, (org_id,))
 
     def upsert_project(
-        self, org_id: str, project_id: str, project_name: str, parent_id=None,
-        *, source: str = "manual",
+        self,
+        org_id: str,
+        project_id: str,
+        project_name: str,
+        parent_id=None,
+        *,
+        source: str = "manual",
     ) -> None:
         # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
         # 来源标记供 ④自动重识别 与 ⑤导入不覆盖手动行 使用 (第二批 base)。
@@ -2479,8 +2492,19 @@ class CostCodeDictDAO:
                     is_deleted=0,
                     deleted_at=NULL
                 """,
-                (org_id, c, description, desc_zh, scope_en, scope_zh,
-                 int(level), int(sort_index), source, now, now),
+                (
+                    org_id,
+                    c,
+                    description,
+                    desc_zh,
+                    scope_en,
+                    scope_zh,
+                    int(level),
+                    int(sort_index),
+                    source,
+                    now,
+                    now,
+                ),
             )
 
     def soft_delete(self, org_id: str, code: str) -> None:
@@ -2510,14 +2534,16 @@ class CostCodeDictDAO:
                     ON CONFLICT(org_id, code) DO NOTHING
                     """,
                     (
-                        org_id, code,
+                        org_id,
+                        code,
                         str(getattr(e, "description", "") or ""),
                         str(getattr(e, "desc_zh", "") or ""),
                         str(getattr(e, "scope_en", "") or ""),
                         str(getattr(e, "scope_zh", "") or ""),
                         int(getattr(e, "level", 3) or 3),
                         int(getattr(e, "sort_index", count) or count),
-                        now, now,
+                        now,
+                        now,
                     ),
                 )
                 count += 1
@@ -2579,13 +2605,16 @@ class CostCodeDictDAO:
                         deleted_at=NULL
                     """,
                     (
-                        org_id, code,
+                        org_id,
+                        code,
                         str(getattr(e, "description", "") or ""),
                         str(getattr(e, "desc_zh", "") or ""),
                         str(getattr(e, "scope_en", "") or ""),
                         str(getattr(e, "scope_zh", "") or ""),
                         int(getattr(e, "level", 3) or 3),
-                        si, now, now,
+                        si,
+                        now,
+                        now,
                     ),
                 )
                 upserted += 1
@@ -2683,9 +2712,25 @@ class ContractLedgerDAO:
                     revision=cloud_contract_ledger.revision+1,
                     is_deleted=0, deleted_at=NULL
                 """,
-                (cid, org_id, contract_no, contract_name, vendor_id, vendor_name,
-                 amount, signed_date, remark, project_id, contract_kind,
-                 contracting_method, award_status, raw, now, now, 1 if keep_raw else 0),
+                (
+                    cid,
+                    org_id,
+                    contract_no,
+                    contract_name,
+                    vendor_id,
+                    vendor_name,
+                    amount,
+                    signed_date,
+                    remark,
+                    project_id,
+                    contract_kind,
+                    contracting_method,
+                    award_status,
+                    raw,
+                    now,
+                    now,
+                    1 if keep_raw else 0,
+                ),
             )
         return cid
 
@@ -2723,8 +2768,18 @@ class ContractLedgerDAO:
                     revision=cloud_contract_ledger_lines.revision+1,
                     is_deleted=0, deleted_at=NULL
                 """,
-                (lid, org_id, str(contract_id), scope_cost_code, amount, project_id, raw,
-                 now, now, 1 if keep_raw else 0),
+                (
+                    lid,
+                    org_id,
+                    str(contract_id),
+                    scope_cost_code,
+                    amount,
+                    project_id,
+                    raw,
+                    now,
+                    now,
+                    1 if keep_raw else 0,
+                ),
             )
         return lid
 
@@ -2883,10 +2938,15 @@ class WorkerRosterDAO:
                     is_deleted=0, deleted_at=NULL
                 """,
                 (
-                    wid, org_id, str(worker_name or ""), str(labor_trade or ""),
+                    wid,
+                    org_id,
+                    str(worker_name or ""),
+                    str(labor_trade or ""),
                     (None if day_rate is None else float(day_rate)),
                     (None if hour_rate is None else float(hour_rate)),
-                    str(scope_cost_code or ""), now, now,
+                    str(scope_cost_code or ""),
+                    now,
+                    now,
                 ),
             )
         return wid
@@ -3226,17 +3286,24 @@ class ProjectBudgetVersionDAO:
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1,0,NULL,?)
                 """,
                 (
-                    org_id, project_id, str(v["version_id"]),
-                    str(v.get("imported_at") or now), str(v.get("imported_by") or ""),
+                    org_id,
+                    project_id,
+                    str(v["version_id"]),
+                    str(v.get("imported_at") or now),
+                    str(v.get("imported_by") or ""),
                     v.get("budget_amount"),
-                    str(v.get("source_file_name") or ""), str(v.get("source_sheet_name") or ""),
-                    int(v.get("header_row_number") or 0), int(v.get("summary_row_index", -1)),
+                    str(v.get("source_file_name") or ""),
+                    str(v.get("source_sheet_name") or ""),
+                    int(v.get("header_row_number") or 0),
+                    int(v.get("summary_row_index", -1)),
                     int(bool(v.get("summary_row_manual", 0))),
                     json.dumps(v.get("original_columns") or [], ensure_ascii=False),
                     json.dumps(v.get("snapshot") or [], ensure_ascii=False),
                     json.dumps(v.get("column_label_map") or {}, ensure_ascii=False),
                     json.dumps(v.get("recognized") or {}, ensure_ascii=False),
-                    now, now, json.dumps({"content_hash": content_hash}, ensure_ascii=False),
+                    now,
+                    now,
+                    json.dumps({"content_hash": content_hash}, ensure_ascii=False),
                 ),
             )
             existing = conn.execute(
@@ -3298,9 +3365,17 @@ class ProjectBudgetVersionDAO:
         return True
 
     def update_current(
-        self, org_id: str, project_id: str, *, snapshot=None, recognized=None,
-        column_label_map=None, summary_row_index=None, budget_amount=_UNSET,
-        header_row_number=None, summary_row_manual=None,
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        snapshot=None,
+        recognized=None,
+        column_label_map=None,
+        summary_row_index=None,
+        budget_amount=_UNSET,
+        header_row_number=None,
+        summary_row_manual=None,
     ) -> bool:
         """In-place edit of the CURRENT version (cell edits / label / summary-row changes).
 
@@ -3385,9 +3460,7 @@ class ProjectBudgetVersionDAO:
                 (org_id, project_id),
             )
 
-    def rename_tab(
-        self, org_id: str, project_id: str, new_project_id: str, new_alias=None
-    ) -> bool:
+    def rename_tab(self, org_id: str, project_id: str, new_project_id: str, new_alias=None) -> bool:
         """Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目).
 
         Moves every version + the tab from ``project_id`` to ``new_project_id``. To stay
@@ -3399,8 +3472,7 @@ class ProjectBudgetVersionDAO:
         if not new_project_id or new_project_id == project_id:
             return False
         exists = self.db.fetchone(
-            "SELECT 1 FROM cloud_project_budget_versions "
-            "WHERE org_id=? AND project_id=? LIMIT 1",
+            "SELECT 1 FROM cloud_project_budget_versions WHERE org_id=? AND project_id=? LIMIT 1",
             (org_id, new_project_id),
         )
         if exists is not None:
@@ -3668,14 +3740,13 @@ class SplitCacheMetaDAO:
         )
 
     def clear(self, excel_path: str) -> None:
-        self.db.execute(
-            "DELETE FROM split_cache_meta WHERE excel_path=?", (excel_path,)
-        )
+        self.db.execute("DELETE FROM split_cache_meta WHERE excel_path=?", (excel_path,))
 
 
 # ---------------------------------------------------------------------------
 # 文档智能 / 本地 AI 本地表 DAO (大改造III F-M0, v23) —— 纯本机, 数据不出本机
 # ---------------------------------------------------------------------------
+
 
 class OcrTextCacheDAO:
     """附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。
@@ -3686,9 +3757,7 @@ class OcrTextCacheDAO:
         self.db = db
 
     def get(self, file_hash: str) -> Optional[Dict[str, object]]:
-        row = self.db.fetchone(
-            "SELECT * FROM ocr_text_cache WHERE file_hash=?", (file_hash,)
-        )
+        row = self.db.fetchone("SELECT * FROM ocr_text_cache WHERE file_hash=?", (file_hash,))
         if not row:
             return None
         return {
@@ -3778,9 +3847,7 @@ class CostCodeEmbeddingDAO:
     def all_for_model(self, model: str) -> List[Dict[str, object]]:
         return [
             self._row(r)
-            for r in self.db.fetchall(
-                "SELECT * FROM cost_code_embeddings WHERE model=?", (model,)
-            )
+            for r in self.db.fetchall("SELECT * FROM cost_code_embeddings WHERE model=?", (model,))
         ]
 
     def clear_model(self, model: str) -> None:
@@ -3840,9 +3907,7 @@ class ReconciliationResultDAO:
         ]
 
     def clear(self, record_id: int) -> None:
-        self.db.execute(
-            "DELETE FROM reconciliation_results WHERE record_id=?", (int(record_id),)
-        )
+        self.db.execute("DELETE FROM reconciliation_results WHERE record_id=?", (int(record_id),))
 
     @staticmethod
     def _row(r) -> Dict[str, object]:

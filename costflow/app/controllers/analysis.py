@@ -530,7 +530,9 @@ class AnalysisMixin:
             )
             if decision.allowed:
                 return True
-            QMessageBox.warning(self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            QMessageBox.warning(
+                self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+            )
             return False
         except Exception as e:
             QMessageBox.warning(self, "成本汇总自定义列", f"权限检查失败：\n{e}")
@@ -714,7 +716,9 @@ class AnalysisMixin:
             item.setData(Qt.ItemDataRole.UserRole, column_key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
-                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+                Qt.CheckState.Unchecked
+                if deleted or column_key in hidden
+                else Qt.CheckState.Checked
             )
             if deleted:
                 item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在成本汇总。")
@@ -814,7 +818,9 @@ class AnalysisMixin:
             )
             if decision.allowed:
                 return True
-            QMessageBox.warning(self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            QMessageBox.warning(
+                self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+            )
             return False
         except Exception as e:
             QMessageBox.warning(self, "项目信息自定义列", f"权限检查失败：\n{e}")
@@ -926,7 +932,9 @@ class AnalysisMixin:
             item.setData(Qt.ItemDataRole.UserRole, column_key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
-                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+                Qt.CheckState.Unchecked
+                if deleted or column_key in hidden
+                else Qt.CheckState.Checked
             )
             if deleted:
                 item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在项目信息表。")
@@ -1023,7 +1031,9 @@ class AnalysisMixin:
             return
         menu = QMenu(btn)
         state = self._v2_load_summary_display_filter()
-        active_count = sum(len(values) for values in state.values()) + len(self._v2_load_summary_project_filter())
+        active_count = sum(len(values) for values in state.values()) + len(
+            self._v2_load_summary_project_filter()
+        )
         menu.addAction("打开筛选汇总展示项目…", self._v2_open_summary_display_filter_dialog)
         menu.addAction("清除筛选，展示所有项目", self._v2_clear_summary_display_filter)
         menu.addSeparator()
@@ -1132,7 +1142,11 @@ class AnalysisMixin:
             {str(row["cost_owner"] or "") for row in rows if str(row["cost_owner"] or "").strip()}
         )
         types = sorted(
-            {str(row["project_type"] or "") for row in rows if str(row["project_type"] or "").strip()}
+            {
+                str(row["project_type"] or "")
+                for row in rows
+                if str(row["project_type"] or "").strip()
+            }
         )
 
         dlg = QDialog(self)
@@ -1190,7 +1204,9 @@ class AnalysisMixin:
             project_id = str(item.text().split("|", 1)[0]).strip()
             item.setData(Qt.ItemDataRole.UserRole, project_id)
             item.setCheckState(
-                Qt.CheckState.Checked if project_id in checked_project_ids else Qt.CheckState.Unchecked
+                Qt.CheckState.Checked
+                if project_id in checked_project_ids
+                else Qt.CheckState.Unchecked
             )
 
         buttons = QHBoxLayout()
@@ -1457,9 +1473,7 @@ class AnalysisMixin:
 
             # 3) 供应商侧: 重识别未识别/孤儿流程 → 更新内存 derived + 落库。
             # 传入 valid_vendor_ids 以识别"指向已删供应商"的孤儿行(① 动态识别)。
-            valid_vids = {
-                str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id
-            }
+            valid_vids = {str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id}
             changed_recs = rerecognize_unmatched_vendors(
                 getattr(self, "_costflow_records", None),
                 self._v2_vendor_resolver(),
@@ -1749,9 +1763,7 @@ class AnalysisMixin:
         if has_award:
             abox = QMessageBox(self)
             abox.setWindowTitle("投标状态")
-            abox.setText(
-                "导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）"
-            )
+            abox.setText("导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）")
             won_btn = abox.addButton("只导入中标", QMessageBox.ButtonRole.AcceptRole)
             both_btn = abox.addButton("中标 + 在投标中", QMessageBox.ButtonRole.AcceptRole)
             abox.addButton("取消", QMessageBox.ButtonRole.RejectRole)
@@ -1829,10 +1841,13 @@ class AnalysisMixin:
                 raw_json=json.dumps({"project_ids": [std] if std else []}, ensure_ascii=False),
             )
             # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。
-            codes = [c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])]
+            codes = [
+                c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])
+            ]
             for s in rebuild_contract_lines([std] if std else [], codes, amount, []):
                 dao.upsert_line(
-                    "local", cid,
+                    "local",
+                    cid,
                     scope_cost_code=s.scope_cost_code,
                     split_amount=s.split_amount,
                     project_id=s.project_id,
@@ -1895,9 +1910,13 @@ class AnalysisMixin:
 
             src = [str(v).strip() for v in header if str(v or "").strip()]
             targets = [
-                TargetSpec("name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"),
+                TargetSpec(
+                    "name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"
+                ),
                 TargetSpec("value", "数值列", required=True, hint="面积数值, 如 Notes"),
-                TargetSpec("project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"),
+                TargetSpec(
+                    "project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"
+                ),
             ]
             dlg = ColumnMappingDialog(src, targets, title="面积表列匹配", parent=self)
             if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -1909,7 +1928,8 @@ class AnalysisMixin:
         by_project = parse_area_rows(values, cols["name"], cols["value"], cols["project"])
         if not by_project:
             QMessageBox.information(
-                self, "面积导入",
+                self,
+                "面积导入",
                 "未解析到面积数据。请确认属性名如 Lot Size / Main House Living Area / ADU / "
                 "First Floor / Second Floor / Garage / Construction Type / Zone。",
             )
@@ -2206,7 +2226,10 @@ class AnalysisMixin:
         # 按 姓名+工种 去重(已存在→更新对应行, 不新建; owner: 重导同名单不应翻倍)。
         existing = {}
         for r in dao.list("local"):
-            key = (str(r["worker_name"] or "").strip().lower(), str(r["labor_trade"] or "").strip().lower())
+            key = (
+                str(r["worker_name"] or "").strip().lower(),
+                str(r["labor_trade"] or "").strip().lower(),
+            )
             existing.setdefault(key, str(r["id"]))
         index = getattr(self, "_costflow_cost_codes", None)
         added = updated = 0
@@ -2238,7 +2261,9 @@ class AnalysisMixin:
             return
         self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
         QMessageBox.information(
-            self, "工人名单导入", f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
+            self,
+            "工人名单导入",
+            f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。",
         )
 
     def _v2_master_import_excel(self) -> None:
@@ -2437,7 +2462,9 @@ class AnalysisMixin:
             scope = "低置信"
         LIMIT = 30
         if not payloads:
-            QMessageBox.information(self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。")
+            QMessageBox.information(
+                self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。"
+            )
             return
         if len(payloads) > LIMIT:
             if (
@@ -2465,7 +2492,9 @@ class AnalysisMixin:
         worker.done.connect(self._v2_on_local_review_done)
         self._v2_local_review_worker = worker
         QMessageBox.information(
-            self, "本地 AI 复核", f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。"
+            self,
+            "本地 AI 复核",
+            f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。",
         )
         worker.start()
 
@@ -2502,6 +2531,139 @@ class AnalysisMixin:
             QMessageBox.information(
                 self, "本地 AI 复核", f"已应用 {applied} 条，跳过 {skipped} 条。"
             )
+
+    # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
+    def _v2_local_reconcile(self, *, context=None) -> None:
+        """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
+
+        OCR/嵌入较慢 → 后台 DocReconcileWorker; 附件缺则可仅做金额/拆分数学体检。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        if getattr(self, "_v2_reconcile_worker", None) is not None:
+            QMessageBox.information(self, "本地核对", "已有核对任务在运行，请稍候。")
+            return
+        recs = self._v2_selected_records()
+        if not recs and context is not None:
+            ids = [int(getattr(r, "record_id", -1)) for r in getattr(context, "rows", [])]
+            recs = [self._record_by_id(r) for r in dict.fromkeys(i for i in ids if i >= 0)]
+            recs = [r for r in recs if r is not None]
+        if not recs:
+            QMessageBox.information(self, "本地核对", "请先在网格里选中要核对的行。")
+            return
+        limit = 20
+        if len(recs) > limit:
+            if (
+                QMessageBox.question(
+                    self,
+                    "本地核对",
+                    f"选中 {len(recs)} 行，OCR 较慢，只核对前 {limit} 行？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            recs = recs[:limit]
+        from costflow.db import DownloadsIndexDAO
+
+        di = DownloadsIndexDAO(self._costflow_db) if self._costflow_db is not None else None
+        jobs, labels, with_file = [], {}, 0
+        for rec in recs:
+            rid = rec.record_id
+            path = di.first_existing_path(rid) if di is not None else None
+            if path:
+                with_file += 1
+            jobs.append(
+                {"record_id": rid, "system": self._v2_reconcile_system_dict(rec), "path": path}
+            )
+            labels[rid] = str(rec.get("request_no") or rec.get("payee") or rid)[:20]
+        if with_file == 0 and (
+            QMessageBox.question(
+                self,
+                "本地核对",
+                "所选行都没有已下载的附件。要不要只做「金额/拆分数学体检」(不读文件)？\n"
+                "（或先右键『下载所选行附件』, 下载后再核对。）",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        from costflow.services import local_ai
+
+        cfg = local_ai.load_config(self._costflow_db)
+        model_caller = None
+        if cfg.get("enabled"):
+            try:
+                provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
+                model_caller = local_ai.make_model_caller(provider)
+            except Exception:  # noqa: BLE001
+                model_caller = None
+        from costflow.workers.doc_reconcile_worker import DocReconcileWorker
+
+        worker = DocReconcileWorker(
+            jobs,
+            db=self._costflow_db,
+            cost_code_index=getattr(self, "_costflow_cost_codes", None),
+            model_caller=model_caller,
+            parent=self,
+        )
+        worker.finished_ok.connect(
+            lambda reviews, lbls=labels: self._v2_on_reconcile_done(reviews, lbls)
+        )
+        worker.failed.connect(self._v2_on_reconcile_failed)
+        self._v2_reconcile_worker = worker
+        QMessageBox.information(
+            self, "本地核对", f"正在本地核对 {len(jobs)} 行（OCR/语义较慢，完成后弹出结果）。"
+        )
+        worker.start()
+
+    def _v2_reconcile_system_dict(self, rec) -> dict:
+        """从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。"""
+        proj = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+        return {
+            "amount": rec.get("amount"),
+            "payee": rec.get("payee"),
+            "project_name": proj,
+            "project_addr": proj,
+            "cost_code": rec.get("sw_cost_code"),
+        }
+
+    def _v2_on_reconcile_done(self, reviews, labels) -> None:
+        self._v2_reconcile_worker = None
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.views.doc_review_dialog import DocReviewDialog
+
+        reviews = list(reviews or [])
+        if not reviews:
+            QMessageBox.information(self, "本地核对", "没有可核对的结果。")
+            return
+        dlg = DocReviewDialog(self, reviews=reviews, labels=labels)
+        dlg.exec()
+        if getattr(dlg, "_applied", False):
+            self._v2_apply_reconcile_items(dlg.checked_items())
+
+    def _v2_on_reconcile_failed(self, msg) -> None:
+        self._v2_reconcile_worker = None
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.warning(self, "本地核对", f"核对失败：\n{msg}")
+
+    def _v2_apply_reconcile_items(self, checked) -> None:
+        from types import SimpleNamespace
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        sugg = [
+            SimpleNamespace(row_id=str(rid), column=it.field, new_value=it.ai_value)
+            for (rid, it) in (checked or [])
+        ]
+        if not sugg:
+            QMessageBox.information(self, "本地核对", "没有勾选任何要写回的项。")
+            return
+        applied, skipped = self._v2_apply_ai_suggestions(sugg)
+        QMessageBox.information(
+            self, "本地核对", f"已写回 {applied} 项（跳过 {skipped} 项）。紫色标记、可撤销。"
+        )
 
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
@@ -3020,8 +3182,7 @@ class AnalysisMixin:
         QMessageBox.information(
             self,
             "导入成功",
-            f"已合并导入科目释义：更新/新增 {upserted:,} 条，"
-            f"跳过(保护手动修改) {skipped:,} 条。",
+            f"已合并导入科目释义：更新/新增 {upserted:,} 条，跳过(保护手动修改) {skipped:,} 条。",
         )
         try:
             from costflow.db import SettingsDAO
@@ -3190,7 +3351,9 @@ class AnalysisMixin:
         from costflow.views.budget_workbook import BudgetProjectMatchDialog
 
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "选择预算文件(可多选)", self.script_dir(),
+            self,
+            "选择预算文件(可多选)",
+            self.script_dir(),
             "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
         )
         if not paths:
@@ -3230,9 +3393,13 @@ class AnalysisMixin:
             if scan.get("values_only") and path:
                 cache = styled_by_file.get(path)
                 if cache is None:
-                    wanted = {s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path}
+                    wanted = {
+                        s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path
+                    }
                     try:
-                        sheets, _err = read_styled_sheets(path, with_styles=True, only_sheets=wanted)
+                        sheets, _err = read_styled_sheets(
+                            path, with_styles=True, only_sheets=wanted
+                        )
                         cache = {str(n): g for n, g in sheets}
                     except Exception as e:  # noqa: BLE001
                         print(f"budget styled re-read warning: {e}")
