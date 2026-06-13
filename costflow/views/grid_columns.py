@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from costflow.field_catalog import standard_field_key_for_grid_key
 
@@ -28,11 +28,11 @@ from costflow.field_catalog import standard_field_key_for_grid_key
 class ViewMode(str, Enum):
     COST_SUMMARY = "cost_summary"  # 跨项目成本汇总视角
     PROJECT_INFO = "project_info"  # 项目信息表
-    COST_CODE = "cost_code"   # 动态成本科目视角
-    CONTRACT = "contract"     # 动态成本合约视角
-    FLOW = "flow"             # 流程视角 (Phase 2.1) — flat single-group columns
-    SUPPLIER = "supplier"     # 供应商视角
-    METRICS = "metrics"       # 指标分析视角
+    COST_CODE = "cost_code"  # 动态成本科目视角
+    CONTRACT = "contract"  # 动态成本合约视角
+    FLOW = "flow"  # 流程视角 (Phase 2.1) — flat single-group columns
+    SUPPLIER = "supplier"  # 供应商视角
+    METRICS = "metrics"  # 指标分析视角
     FEE_CATEGORY = "fee_category"  # 人工/材料/分包商/其他费用视角
     COST_CODE_DICT = "cost_code_dict"  # 科目释义可编辑字典视角
     PROJECT_BUDGET = "project_budget"  # 项目预算工作簿视角 (多标签, 独立 widget)
@@ -43,8 +43,8 @@ class ViewMode(str, Enum):
 
 
 # Group ids
-G_COST_CODE = "cost_code_band"      # 科目代码栏  (cost_code view only)
-G_BUDGET = "budget_band"            # 预算栏       (cost_code view only)
+G_COST_CODE = "cost_code_band"  # 科目代码栏  (cost_code view only)
+G_BUDGET = "budget_band"  # 预算栏       (cost_code view only)
 G_SUBJECT_DYNAMIC = "subject_dynamic_band"  # 动态成本汇总栏 (cost_code view only)
 
 # 科目视角重做 A(2026-06-12, owner 批准): 顶部 5 大类合并表头。**仅 COST_CODE 视角**把列
@@ -52,22 +52,22 @@ G_SUBJECT_DYNAMIC = "subject_dynamic_band"  # 动态成本汇总栏 (cost_code v
 # 自然合并成 5 条大类 band, 每类各自独立 +/- 折叠。其它视角的列/分组完全不变(隔离风险, 不搞坏
 # 流程/合同台账/供应商等)。owner 2026-06-12 第二轮拍板的 5 分类(合同范围/金额归动态成本, 付款
 # 比例/剩余自成「付款信息」, 流程明细各列归「流程信息」)。
-G_CC_SUBJECT = "cc_subject_band"    # 成本科目(Cost Code / 科目中文描述)
-G_CC_BUDGET = "cc_budget_band"      # 预算(预算清单项…预算备注 共 7 列)
-G_CC_DYNAMIC = "cc_dynamic_band"    # 动态成本(动态/已发生/待发生/待发生备注 + 合同范围/合同金额)
-G_CC_PAYMENT = "cc_payment_band"    # 付款信息(累计已付款/比例 + 剩余未付款/比例 + 是否超付)
-G_CC_FLOW = "cc_flow_band"          # 流程信息(归属合同/识别码 + 流程明细各列 + 下载信息)
-G_PLAN = "plan_band"                # 合约规划栏   (项目 8 — 新)
-G_CONTRACT = "contract_band"        # 合同栏
-G_DYN_CODE = "dyn_code_band"        # 动态成本     (项目 8 — 新单列组)
-G_PAYMENT = "payment_band"          # 付款信息栏
-G_PAY_RATIO = "pay_ratio_band"      # 付款比例栏
-G_REMAIN = "remain_band"            # 剩余未付款栏
-G_DOWNLOAD = "download_band"        # 下载信息栏
-G_ANALYSIS = "analysis_band"        # 供应商 / 指标分析栏
+G_CC_SUBJECT = "cc_subject_band"  # 成本科目(Cost Code / 科目中文描述)
+G_CC_BUDGET = "cc_budget_band"  # 预算(预算清单项…预算备注 共 7 列)
+G_CC_DYNAMIC = "cc_dynamic_band"  # 动态成本(动态/已发生/待发生/待发生备注 + 合同范围/合同金额)
+G_CC_PAYMENT = "cc_payment_band"  # 付款信息(累计已付款/比例 + 剩余未付款/比例 + 是否超付)
+G_CC_FLOW = "cc_flow_band"  # 流程信息(归属合同/识别码 + 流程明细各列 + 下载信息)
+G_PLAN = "plan_band"  # 合约规划栏   (项目 8 — 新)
+G_CONTRACT = "contract_band"  # 合同栏
+G_DYN_CODE = "dyn_code_band"  # 动态成本     (项目 8 — 新单列组)
+G_PAYMENT = "payment_band"  # 付款信息栏
+G_PAY_RATIO = "pay_ratio_band"  # 付款比例栏
+G_REMAIN = "remain_band"  # 剩余未付款栏
+G_DOWNLOAD = "download_band"  # 下载信息栏
+G_ANALYSIS = "analysis_band"  # 供应商 / 指标分析栏
 G_SUPPLIER = "supplier_analysis_band"  # 供应商项目横向栏
-G_FEE = "fee_band"                  # 费用类别栏
-G_FEE_BUDGET = "fee_budget_band"    # 费用类别预算栏
+G_FEE = "fee_band"  # 费用类别栏
+G_FEE_BUDGET = "fee_budget_band"  # 费用类别预算栏
 G_FEE_CONTRACT = "fee_contract_band"  # 费用类别合同栏
 G_FEE_DYNAMIC = "fee_dynamic_band"  # 费用类别动态成本栏
 G_SUMMARY_PROJECT = "summary_project_band"
@@ -80,9 +80,9 @@ G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(主屋+ADU/主屋/ADU), 置于明细前
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
-G_COST_CODE_DICT = "cost_code_dict_band"   # 科目释义字典栏
-G_LEDGER = "ledger_band"                   # 合同台账栏 (动态成本大改造 M3)
-G_WORKER = "worker_band"                   # 工人名单栏 (动态成本大改造 II, R2)
+G_COST_CODE_DICT = "cost_code_dict_band"  # 科目释义字典栏
+G_LEDGER = "ledger_band"  # 合同台账栏 (动态成本大改造 M3)
+G_WORKER = "worker_band"  # 工人名单栏 (动态成本大改造 II, R2)
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -92,8 +92,10 @@ G_DYNAMIC = G_DYN_CODE
 class GridGroup:
     group_id: str
     label: str
-    visible_modes: Set[ViewMode] = field(default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT})
-    parent_group: Optional[str] = None   # for nested headers (no longer used after 项目 8)
+    visible_modes: Set[ViewMode] = field(
+        default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT}
+    )
+    parent_group: Optional[str] = None  # for nested headers (no longer used after 项目 8)
     # 项目 6 — 浅色商务配色：浅底 + 深字。
     bg: str = "#DCE7F7"
     fg: str = "#1A3A6C"
@@ -107,14 +109,16 @@ class GridGroup:
 
 @dataclass
 class GridColumn:
-    key: str                         # internal column key
-    label: str                       # visible header
+    key: str  # internal column key
+    label: str  # visible header
     group_id: str
     editable: bool = False
     width: int = 120
-    align: str = "left"              # left / right / center
-    visible_modes: Set[ViewMode] = field(default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT})
-    dropdown: Optional[str] = None   # dropdown key — resolved by the dropdown provider
+    align: str = "left"  # left / right / center
+    visible_modes: Set[ViewMode] = field(
+        default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT}
+    )
+    dropdown: Optional[str] = None  # dropdown key — resolved by the dropdown provider
     multi_select: bool = False
     is_amount: bool = False
     is_percent: bool = False
@@ -135,103 +139,224 @@ class GridColumn:
 
 GROUPS: List[GridGroup] = [
     # ----- 科目视角专属（最左两栏）-----
-    GridGroup(G_COST_CODE, "科目代码栏",  visible_modes={ViewMode.COST_CODE},
-              bg="#E8ECEF", fg="#263238"),
-    GridGroup(G_BUDGET,    "预算栏",      visible_modes={ViewMode.COST_CODE},
-              bg="#F1ECE3", fg="#5D4037", collapse_total_key="bg_amount"),
-    GridGroup(G_SUBJECT_DYNAMIC, "动态成本汇总栏", visible_modes={ViewMode.COST_CODE},
-              bg="#E3EFE0", fg="#2E5331", collapse_total_key="subject_dynamic_cost"),
+    GridGroup(
+        G_COST_CODE, "科目代码栏", visible_modes={ViewMode.COST_CODE}, bg="#E8ECEF", fg="#263238"
+    ),
+    GridGroup(
+        G_BUDGET,
+        "预算栏",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#F1ECE3",
+        fg="#5D4037",
+        collapse_total_key="bg_amount",
+    ),
+    GridGroup(
+        G_SUBJECT_DYNAMIC,
+        "动态成本汇总栏",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#E3EFE0",
+        fg="#2E5331",
+        collapse_total_key="subject_dynamic_cost",
+    ),
     # ----- 科目视角重做 A: 顶部 5 大类合并表头(仅 COST_CODE; 上面三个旧 COST_CODE 组在本视角
     #       已不被引用, 列改挂到下面 5 个 super-group; 旧组定义保留仅兼容其它引用) -----
-    GridGroup(G_CC_SUBJECT, "成本科目", visible_modes={ViewMode.COST_CODE},
-              bg="#ECEFF1", fg="#37474F"),
-    GridGroup(G_CC_BUDGET, "预算", visible_modes={ViewMode.COST_CODE},
-              bg="#F1ECE3", fg="#5D4037", collapse_total_key="bg_amount"),
-    GridGroup(G_CC_DYNAMIC, "动态成本", visible_modes={ViewMode.COST_CODE},
-              bg="#E3EFE0", fg="#2E5331", collapse_total_key="subject_dynamic_cost"),
-    GridGroup(G_CC_PAYMENT, "付款信息", visible_modes={ViewMode.COST_CODE},
-              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="paid_total"),
-    GridGroup(G_CC_FLOW, "流程信息", visible_modes={ViewMode.COST_CODE},
-              bg="#DCE7F7", fg="#1A3A6C", collapse_total_key="split_amount"),
+    GridGroup(
+        G_CC_SUBJECT, "成本科目", visible_modes={ViewMode.COST_CODE}, bg="#ECEFF1", fg="#37474F"
+    ),
+    GridGroup(
+        G_CC_BUDGET,
+        "预算",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#F1ECE3",
+        fg="#5D4037",
+        collapse_total_key="bg_amount",
+    ),
+    GridGroup(
+        G_CC_DYNAMIC,
+        "动态成本",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#E3EFE0",
+        fg="#2E5331",
+        collapse_total_key="subject_dynamic_cost",
+    ),
+    GridGroup(
+        G_CC_PAYMENT,
+        "付款信息",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#E2F2EF",
+        fg="#0F4C46",
+        collapse_total_key="paid_total",
+    ),
+    GridGroup(
+        G_CC_FLOW,
+        "流程信息",
+        visible_modes={ViewMode.COST_CODE},
+        bg="#DCE7F7",
+        fg="#1A3A6C",
+        collapse_total_key="split_amount",
+    ),
     # ----- 合约视角列序（cost_code 视角也复用这套）-----
-    GridGroup(G_PLAN,      "合约规划栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#FFF4E0", fg="#7C5E2C"),
-    GridGroup(G_CONTRACT,  "合同栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#DCE7F7", fg="#1A3A6C"),
-    GridGroup(G_DYN_CODE,  "动态成本",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
-              bg="#E3EFE0", fg="#2E5331"),
-    GridGroup(G_PAYMENT,   "付款信息栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
-              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="split_amount"),
-    GridGroup(G_PAY_RATIO, "付款比例栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#FBEEE2", fg="#8A4A1A", collapse_total_key="paid_total"),
-    GridGroup(G_REMAIN,    "剩余未付款栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-              bg="#F7E6E6", fg="#8A1A1A", collapse_total_key="remain_amount"),
-    GridGroup(G_DOWNLOAD,  "下载信息栏",
-              visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
-              bg="#EEE6F4", fg="#4A1F70"),
-    GridGroup(G_ANALYSIS,  "指标分析",
-              visible_modes={ViewMode.METRICS},
-              bg="#E8F0FE", fg="#174EA6"),
-    GridGroup(G_SUPPLIER, "供应商项目横向",
-              visible_modes={ViewMode.SUPPLIER},
-              bg="#E8F0FE", fg="#174EA6"),
-    GridGroup(G_FEE, "费用类别",
-              visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#E8ECEF", fg="#263238"),
-    GridGroup(G_FEE_BUDGET, "预算栏",
-              visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#F1ECE3", fg="#5D4037", collapse_total_key="fee_budget_amount"),
-    GridGroup(G_FEE_CONTRACT, "合同栏",
-              visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#DCE7F7", fg="#1A3A6C"),
-    GridGroup(G_FEE_DYNAMIC, "动态成本栏",
-              visible_modes={ViewMode.FEE_CATEGORY},
-              bg="#E3EFE0", fg="#2E5331", collapse_total_key="fee_dynamic_cost"),
-    GridGroup(G_SUMMARY_PROJECT, "项目信息",
-              visible_modes={ViewMode.COST_SUMMARY},
-              bg="#E8ECEF", fg="#263238"),
-    GridGroup(G_SUMMARY_COST, "成本汇总",
-              visible_modes={ViewMode.COST_SUMMARY},
-              bg="#E3EFE0", fg="#2E5331", collapse_total_key="summary_dynamic_cost"),
-    GridGroup(G_SUMMARY_PAYMENT, "付款情况",
-              visible_modes={ViewMode.COST_SUMMARY},
-              bg="#E2F2EF", fg="#0F4C46", collapse_total_key="summary_paid_amount"),
-    GridGroup(G_SUMMARY_STATUS, "映射/超支",
-              visible_modes={ViewMode.COST_SUMMARY},
-              bg="#FBEEE2", fg="#8A4A1A"),
-    GridGroup(G_PROJECT_INFO_BASE, "项目基础信息",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#E8ECEF", fg="#263238"),
-    GridGroup(G_PROJECT_INFO_MAIN, "主屋面积录入",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#E3EFE0", fg="#2E5331"),
-    GridGroup(G_PROJECT_INFO_ADU, "ADU 面积录入",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#E2F2EF", fg="#0F4C46"),
-    GridGroup(G_PROJECT_INFO_SUMMARY, "面积求和",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#FDEBD0", fg="#7C4A12"),
-    GridGroup(G_PROJECT_INFO_FORMULA, "面积公式",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#FFF4E0", fg="#7C5E2C"),
-    GridGroup(G_PROJECT_INFO_FLAG, "子行标记",
-              visible_modes={ViewMode.PROJECT_INFO},
-              bg="#F1ECE3", fg="#5D4037"),
-    GridGroup(G_COST_CODE_DICT, "科目释义",
-              visible_modes={ViewMode.COST_CODE_DICT},
-              bg="#E8ECEF", fg="#263238"),
-    GridGroup(G_LEDGER, "合同台账",
-              visible_modes={ViewMode.CONTRACT_LEDGER},
-              bg="#DCE7F7", fg="#1A3A6C"),
-    GridGroup(G_WORKER, "工人名单",
-              visible_modes={ViewMode.WORKER_ROSTER},
-              bg="#E2F2EF", fg="#0F4C46"),
+    GridGroup(
+        G_PLAN,
+        "合约规划栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        bg="#FFF4E0",
+        fg="#7C5E2C",
+    ),
+    GridGroup(
+        G_CONTRACT,
+        "合同栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        bg="#DCE7F7",
+        fg="#1A3A6C",
+    ),
+    GridGroup(
+        G_DYN_CODE,
+        "动态成本",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        bg="#E3EFE0",
+        fg="#2E5331",
+    ),
+    GridGroup(
+        G_PAYMENT,
+        "付款信息栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        bg="#E2F2EF",
+        fg="#0F4C46",
+        collapse_total_key="split_amount",
+    ),
+    GridGroup(
+        G_PAY_RATIO,
+        "付款比例栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        bg="#FBEEE2",
+        fg="#8A4A1A",
+        collapse_total_key="paid_total",
+    ),
+    GridGroup(
+        G_REMAIN,
+        "剩余未付款栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        bg="#F7E6E6",
+        fg="#8A1A1A",
+        collapse_total_key="remain_amount",
+    ),
+    GridGroup(
+        G_DOWNLOAD,
+        "下载信息栏",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        bg="#EEE6F4",
+        fg="#4A1F70",
+    ),
+    GridGroup(G_ANALYSIS, "指标分析", visible_modes={ViewMode.METRICS}, bg="#E8F0FE", fg="#174EA6"),
+    GridGroup(
+        G_SUPPLIER, "供应商项目横向", visible_modes={ViewMode.SUPPLIER}, bg="#E8F0FE", fg="#174EA6"
+    ),
+    GridGroup(G_FEE, "费用类别", visible_modes={ViewMode.FEE_CATEGORY}, bg="#E8ECEF", fg="#263238"),
+    GridGroup(
+        G_FEE_BUDGET,
+        "预算栏",
+        visible_modes={ViewMode.FEE_CATEGORY},
+        bg="#F1ECE3",
+        fg="#5D4037",
+        collapse_total_key="fee_budget_amount",
+    ),
+    GridGroup(
+        G_FEE_CONTRACT, "合同栏", visible_modes={ViewMode.FEE_CATEGORY}, bg="#DCE7F7", fg="#1A3A6C"
+    ),
+    GridGroup(
+        G_FEE_DYNAMIC,
+        "动态成本栏",
+        visible_modes={ViewMode.FEE_CATEGORY},
+        bg="#E3EFE0",
+        fg="#2E5331",
+        collapse_total_key="fee_dynamic_cost",
+    ),
+    GridGroup(
+        G_SUMMARY_PROJECT,
+        "项目信息",
+        visible_modes={ViewMode.COST_SUMMARY},
+        bg="#E8ECEF",
+        fg="#263238",
+    ),
+    GridGroup(
+        G_SUMMARY_COST,
+        "成本汇总",
+        visible_modes={ViewMode.COST_SUMMARY},
+        bg="#E3EFE0",
+        fg="#2E5331",
+        collapse_total_key="summary_dynamic_cost",
+    ),
+    GridGroup(
+        G_SUMMARY_PAYMENT,
+        "付款情况",
+        visible_modes={ViewMode.COST_SUMMARY},
+        bg="#E2F2EF",
+        fg="#0F4C46",
+        collapse_total_key="summary_paid_amount",
+    ),
+    GridGroup(
+        G_SUMMARY_STATUS,
+        "映射/超支",
+        visible_modes={ViewMode.COST_SUMMARY},
+        bg="#FBEEE2",
+        fg="#8A4A1A",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_BASE,
+        "项目基础信息",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#E8ECEF",
+        fg="#263238",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_MAIN,
+        "主屋面积录入",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#E3EFE0",
+        fg="#2E5331",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_ADU,
+        "ADU 面积录入",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#E2F2EF",
+        fg="#0F4C46",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_SUMMARY,
+        "面积求和",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#FDEBD0",
+        fg="#7C4A12",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_FORMULA,
+        "面积公式",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#FFF4E0",
+        fg="#7C5E2C",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_FLAG,
+        "子行标记",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#F1ECE3",
+        fg="#5D4037",
+    ),
+    GridGroup(
+        G_COST_CODE_DICT,
+        "科目释义",
+        visible_modes={ViewMode.COST_CODE_DICT},
+        bg="#E8ECEF",
+        fg="#263238",
+    ),
+    GridGroup(
+        G_LEDGER, "合同台账", visible_modes={ViewMode.CONTRACT_LEDGER}, bg="#DCE7F7", fg="#1A3A6C"
+    ),
+    GridGroup(
+        G_WORKER, "工人名单", visible_modes={ViewMode.WORKER_ROSTER}, bg="#E2F2EF", fg="#0F4C46"
+    ),
 ]
 
 
@@ -239,410 +364,1463 @@ COLUMNS: List[GridColumn] = [
     # ----- 科目代码栏 (cost_code view only) -----
     # 动态成本大改造 M6/需求3: Cost Code 与 Code Description 合并成一列——cc_code 单元格直接显示
     # "科目释义Cost Code␠Description"(加宽), cc_desc 列隐藏(visible_modes 清空)。中文描述列保留。
-    GridColumn("cc_code",        "Cost Code",       G_COST_CODE, editable=False, width=260,
-               visible_modes={ViewMode.COST_CODE}),
-    GridColumn("cc_desc",        "Code Description", G_COST_CODE, editable=False, width=180,
-               visible_modes=set()),
-    GridColumn("cc_desc_zh",     "科目中文描述",     G_COST_CODE, editable=False, width=150,
-               visible_modes={ViewMode.COST_CODE}),
-
+    GridColumn(
+        "cc_code",
+        "Cost Code",
+        G_COST_CODE,
+        editable=False,
+        width=260,
+        visible_modes={ViewMode.COST_CODE},
+    ),
+    GridColumn(
+        "cc_desc", "Code Description", G_COST_CODE, editable=False, width=180, visible_modes=set()
+    ),
+    GridColumn(
+        "cc_desc_zh",
+        "科目中文描述",
+        G_COST_CODE,
+        editable=False,
+        width=150,
+        visible_modes={ViewMode.COST_CODE},
+    ),
     # ----- 预算栏 (cost_code view only) -----
-    GridColumn("bg_item",        "预算清单项", G_BUDGET, editable=True,  width=150,
-               visible_modes={ViewMode.COST_CODE}),
-    GridColumn("bg_desc",        "清单说明",   G_BUDGET, editable=True,  width=180,
-               visible_modes={ViewMode.COST_CODE}),
-    GridColumn("bg_qty",         "工程量",   G_BUDGET, editable=True,  align="right", width=80,
-               visible_modes={ViewMode.COST_CODE}),
-    GridColumn("bg_unit",        "单位",     G_BUDGET, editable=True,  width=70,
-               visible_modes={ViewMode.COST_CODE}, dropdown="units"),
-    GridColumn("bg_price",       "单价",     G_BUDGET, editable=True,  align="right", width=90,
-               visible_modes={ViewMode.COST_CODE}, is_amount=True),
-    GridColumn("bg_amount",      "预算金额", G_BUDGET, editable=True,  align="right", width=110,
-               visible_modes={ViewMode.COST_CODE}, is_amount=True),
-    GridColumn("bg_remark",      "预算备注", G_BUDGET, editable=True,  width=160,
-               visible_modes={ViewMode.COST_CODE}),
-
+    GridColumn(
+        "bg_item",
+        "预算清单项",
+        G_BUDGET,
+        editable=True,
+        width=150,
+        visible_modes={ViewMode.COST_CODE},
+    ),
+    GridColumn(
+        "bg_desc",
+        "清单说明",
+        G_BUDGET,
+        editable=True,
+        width=180,
+        visible_modes={ViewMode.COST_CODE},
+    ),
+    GridColumn(
+        "bg_qty",
+        "工程量",
+        G_BUDGET,
+        editable=True,
+        align="right",
+        width=80,
+        visible_modes={ViewMode.COST_CODE},
+    ),
+    GridColumn(
+        "bg_unit",
+        "单位",
+        G_BUDGET,
+        editable=True,
+        width=70,
+        visible_modes={ViewMode.COST_CODE},
+        dropdown="units",
+    ),
+    GridColumn(
+        "bg_price",
+        "单价",
+        G_BUDGET,
+        editable=True,
+        align="right",
+        width=90,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
+    GridColumn(
+        "bg_amount",
+        "预算金额",
+        G_BUDGET,
+        editable=True,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
+    GridColumn(
+        "bg_remark",
+        "预算备注",
+        G_BUDGET,
+        editable=True,
+        width=160,
+        visible_modes={ViewMode.COST_CODE},
+    ),
     # ----- 动态成本汇总栏 (cost_code view only) -----
     # 4 列从原 G_BUDGET 中迁出：这几列在语义上属于动态成本，不再随预算栏一起折叠/隐藏。
-    GridColumn("subject_dynamic_cost", "动态成本", G_SUBJECT_DYNAMIC, editable=False,
-               align="right", width=120, visible_modes={ViewMode.COST_CODE}, is_amount=True),
+    GridColumn(
+        "subject_dynamic_cost",
+        "动态成本",
+        G_SUBJECT_DYNAMIC,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
     # 已发生成本 (R16): 默认=每(合同,码)取大求和+无合同付款; 可手改(锁定优先, 重算不覆盖, 可清空恢复)。
-    GridColumn("subject_incurred_dynamic_cost", "已发生成本", G_SUBJECT_DYNAMIC, editable=True,
-               align="right", width=140, visible_modes={ViewMode.COST_CODE}, is_amount=True),
-    GridColumn("subject_unincurred_dynamic_cost", "待发生成本", G_SUBJECT_DYNAMIC, editable=True,
-               align="right", width=140, visible_modes={ViewMode.COST_CODE}, is_amount=True),
-    GridColumn("subject_unincurred_remark", "待发生成本备注", G_SUBJECT_DYNAMIC, editable=True,
-               width=180, visible_modes={ViewMode.COST_CODE}),
+    GridColumn(
+        "subject_incurred_dynamic_cost",
+        "已发生成本",
+        G_SUBJECT_DYNAMIC,
+        editable=True,
+        align="right",
+        width=140,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
+    GridColumn(
+        "subject_unincurred_dynamic_cost",
+        "待发生成本",
+        G_SUBJECT_DYNAMIC,
+        editable=True,
+        align="right",
+        width=140,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
+    GridColumn(
+        "subject_unincurred_remark",
+        "待发生成本备注",
+        G_SUBJECT_DYNAMIC,
+        editable=True,
+        width=180,
+        visible_modes={ViewMode.COST_CODE},
+    ),
     # 合同范围 (动态成本大改造 II, R1 改名自「合同名称」/R6: 动态成本右侧, 该 Cost Code
     # 涉及的合同范围按序 | 拼接; M4 在其右侧加「合同金额」列 subject_contract_amount)。
     # 合同范围 (Task#45 owner 2026-06-13): 每合同紧凑 2 行 —— 第1行 合同范围+合同金额(合同总额),
     # 第2行 供应商+承包方式(来源=合同台账该合同)。加宽以容下「供应商 名称 + 承包方式」一行。
-    GridColumn("subject_contract_names", "合同范围", G_SUBJECT_DYNAMIC, editable=False,
-               width=340, visible_modes={ViewMode.COST_CODE}),
+    GridColumn(
+        "subject_contract_names",
+        "合同范围",
+        G_SUBJECT_DYNAMIC,
+        editable=False,
+        width=340,
+        visible_modes={ViewMode.COST_CODE},
+    ),
     # 合同金额 (R6/Task #45): 小计行显该码合计; 流程行按合同合并显「拆分合同额 X / 已付 Y」两个数
     # (拆分合同额来源=合同台账该合同在本码的拆分额, owner 2026-06-13)。加宽至能容下两段金额+标签。
-    GridColumn("subject_contract_amount", "合同金额(拆分合同额/已付)", G_SUBJECT_DYNAMIC, editable=False,
-               align="right", width=290, is_amount=True, visible_modes={ViewMode.COST_CODE}),
-
+    GridColumn(
+        "subject_contract_amount",
+        "合同金额(拆分合同额/已付)",
+        G_SUBJECT_DYNAMIC,
+        editable=False,
+        align="right",
+        width=290,
+        is_amount=True,
+        visible_modes={ViewMode.COST_CODE},
+    ),
     # ----- 合约规划栏 (项目 8 — 新增) -----
     # 动态成本大改造 D1: 「合约规划」整套 owner 明确不要了 → visible_modes 清空, 任何视角不再出现
     # (旧 CONTRACT 合约视角已退役)。列定义保留仅为兼容引用, 不再渲染。
-    GridColumn("contract_planned_no", "合约规划编号", G_PLAN,
-               editable=True, width=130, visible_modes=set()),
-    GridColumn("contract_planned_name", "合约规划名称", G_PLAN,
-               editable=True, width=160, visible_modes=set()),
-    GridColumn("contract_planned", "合约规划金额", G_PLAN,
-               editable=True, align="right", width=130, is_amount=True, visible_modes=set()),
-    GridColumn("incurred_dynamic_cost", "已发生成本", G_PLAN,
-               editable=False, align="right", width=140, is_amount=True, visible_modes=set()),
-
+    GridColumn(
+        "contract_planned_no", "合约规划编号", G_PLAN, editable=True, width=130, visible_modes=set()
+    ),
+    GridColumn(
+        "contract_planned_name",
+        "合约规划名称",
+        G_PLAN,
+        editable=True,
+        width=160,
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_planned",
+        "合约规划金额",
+        G_PLAN,
+        editable=True,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "incurred_dynamic_cost",
+        "已发生成本",
+        G_PLAN,
+        editable=False,
+        align="right",
+        width=140,
+        is_amount=True,
+        visible_modes=set(),
+    ),
     # ----- 合同栏 (旧 CONTRACT 合约视角, 已被「合同台账」CONTRACT_LEDGER 替代) -----
     # 动态成本大改造 D1/owner 清理: 旧合约视角整套退役。这些列原 visible_modes 含 COST_CODE,
     # 会在科目视角的列菜单里残留并与新「合同名称」(subject_contract_names) 重复 ——
     # 全部 visible_modes=set() 彻底摘除(列定义保留仅兼容旧引用, 任何视角不再渲染), 与上面
     # 「合约规划」G_PLAN 的退役一致。新合同数据走「合同台账」led_* 列。
-    GridColumn("contract_name",     "合同名称",         G_CONTRACT, editable=True, width=160,
-               visible_modes=set()),
-    GridColumn("contract_total",    "合同金额合计",     G_CONTRACT, editable=False, align="right",
-               width=130, is_amount=True,
-               visible_modes=set()),
-    GridColumn("contract_amount",   "主合同/变更合同金额", G_CONTRACT, editable=True, align="right",
-               width=170, is_amount=True,
-               visible_modes=set()),
-    GridColumn("contract_split_subject", "合同拆分科目", G_CONTRACT, editable=True, width=180,
-               dropdown="cost_codes",
-               visible_modes=set()),
-    GridColumn("contract_split_amount", "合同金额拆分", G_CONTRACT, editable=True, align="right",
-               width=130, is_amount=True,
-               visible_modes=set()),
-    GridColumn("contract_kind",     "主合同/变更合同",     G_CONTRACT, editable=True, width=130,
-               dropdown="contract_kind",
-               visible_modes=set()),
-    GridColumn("contract_standalone", "变更单独执行",    G_CONTRACT, editable=True, width=110,
-               dropdown="yes_no",
-               visible_modes=set()),
-
+    GridColumn(
+        "contract_name", "合同名称", G_CONTRACT, editable=True, width=160, visible_modes=set()
+    ),
+    GridColumn(
+        "contract_total",
+        "合同金额合计",
+        G_CONTRACT,
+        editable=False,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_amount",
+        "主合同/变更合同金额",
+        G_CONTRACT,
+        editable=True,
+        align="right",
+        width=170,
+        is_amount=True,
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_split_subject",
+        "合同拆分科目",
+        G_CONTRACT,
+        editable=True,
+        width=180,
+        dropdown="cost_codes",
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_split_amount",
+        "合同金额拆分",
+        G_CONTRACT,
+        editable=True,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_kind",
+        "主合同/变更合同",
+        G_CONTRACT,
+        editable=True,
+        width=130,
+        dropdown="contract_kind",
+        visible_modes=set(),
+    ),
+    GridColumn(
+        "contract_standalone",
+        "变更单独执行",
+        G_CONTRACT,
+        editable=True,
+        width=110,
+        dropdown="yes_no",
+        visible_modes=set(),
+    ),
     # ----- 供应商视角首列 -----
-    GridColumn("vendor_id", "Vendor ID", G_PAYMENT, editable=False, width=110,
-               visible_modes={ViewMode.SUPPLIER}),
-    GridColumn("supplier_name", "收款单位", G_PAYMENT, editable=False, width=180,
-               visible_modes={ViewMode.SUPPLIER}),
+    GridColumn(
+        "vendor_id",
+        "Vendor ID",
+        G_PAYMENT,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "supplier_name",
+        "收款单位",
+        G_PAYMENT,
+        editable=False,
+        width=180,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
     # 承包范围 (R3): 收款单位右侧, 存供应商主数据(cloud_vendor_master.scope_of_work), 可手改/可导入。
-    GridColumn("vendor_scope_of_work", "承包范围", G_PAYMENT, editable=True, width=220,
-               visible_modes={ViewMode.SUPPLIER}),
-
+    GridColumn(
+        "vendor_scope_of_work",
+        "承包范围",
+        G_PAYMENT,
+        editable=True,
+        width=220,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
     # ----- 动态成本Cost Code (项目 8 — 单列组，所有视角都显示) -----
     # 归属合同 (动态成本大改造 M5/需求6): 流程Cost Code 左边, 软件按 项目+供应商+识别码 自动匹配的
     # 归属合同名; 多候选无法唯一判定→空+黄, 可手动从下拉选(写回 cloud_contract_row_overrides)。
-    GridColumn("attributed_contract", "归属合同", G_DYN_CODE, editable=True, width=180,
-               dropdown="contracts",
-               visible_modes={ViewMode.FLOW, ViewMode.COST_CODE}),
-    GridColumn("sw_cost_code",   "流程Cost Code", G_DYN_CODE, editable=True, width=220,
-               dropdown="cost_codes", multi_select=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
+    GridColumn(
+        "attributed_contract",
+        "归属合同",
+        G_DYN_CODE,
+        editable=True,
+        width=180,
+        dropdown="contracts",
+        visible_modes={ViewMode.FLOW, ViewMode.COST_CODE},
+    ),
+    GridColumn(
+        "sw_cost_code",
+        "流程Cost Code",
+        G_DYN_CODE,
+        editable=True,
+        width=220,
+        dropdown="cost_codes",
+        multi_select=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+    ),
     # 动态成本大改造 M1 — 识别Cost Code: 按「科目释义」字典识别每条流程的真实科目,
     # 显示 "code␠Description"。后续(M2)所有汇总/索引改用本列。可编辑(单选重贴/多选拆行),
     # 下拉与「流程Cost Code」同一套(选项=科目释义 code␠desc)。
-    GridColumn("recognized_cost_code", "识别Cost Code", G_DYN_CODE, editable=True, width=220,
-               dropdown="cost_codes", multi_select=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
-
+    GridColumn(
+        "recognized_cost_code",
+        "识别Cost Code",
+        G_DYN_CODE,
+        editable=True,
+        width=220,
+        dropdown="cost_codes",
+        multi_select=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+    ),
     # ----- 付款信息栏 (Phase 2.1 — all visible in FLOW mode too) -----
-    GridColumn("flow_detail",   "流程详情",       G_PAYMENT, editable=False, width=260,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("flow_amount",   "流程金额",       G_PAYMENT, editable=False, align="right",
-               width=110, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("split_amount",  "识别拆分金额",       G_PAYMENT, editable=True, align="right",
-               width=110, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
+    GridColumn(
+        "flow_detail",
+        "流程详情",
+        G_PAYMENT,
+        editable=False,
+        width=260,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "flow_amount",
+        "流程金额",
+        G_PAYMENT,
+        editable=False,
+        align="right",
+        width=110,
+        is_amount=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "split_amount",
+        "识别拆分金额",
+        G_PAYMENT,
+        editable=True,
+        align="right",
+        width=110,
+        is_amount=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
     # owner 2026-06-07: 每条流程「是否计入动态」(默认按类型+状态算, 可逐行改, 状态变自动跟随)。
     # 成本汇总/供应商视角的金额求和只统计「是」的取数叶子。三个流程级视角联动。
-    GridColumn("include_in_dynamic", "是否计入动态", G_PAYMENT, editable=True, align="center",
-               width=110, dropdown="yes_no",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW}),
-    GridColumn("payer",         "流程付款单位",       G_PAYMENT, editable=False, width=140,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("payee",         "流程收款单位",       G_PAYMENT, editable=False, width=140,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
+    GridColumn(
+        "include_in_dynamic",
+        "是否计入动态",
+        G_PAYMENT,
+        editable=True,
+        align="center",
+        width=110,
+        dropdown="yes_no",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+    ),
+    GridColumn(
+        "payer",
+        "流程付款单位",
+        G_PAYMENT,
+        editable=False,
+        width=140,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "payee",
+        "流程收款单位",
+        G_PAYMENT,
+        editable=False,
+        width=140,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
     # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。双击可人工确认/修改(②)。
-    GridColumn("recognized_vendor_name",  "识别收款单位", G_PAYMENT, editable=True, width=160,
-               dropdown="vendors",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("project_name",  "流程项目名称",       G_PAYMENT, editable=True, width=200,
-               dropdown="projects",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
+    GridColumn(
+        "recognized_vendor_name",
+        "识别收款单位",
+        G_PAYMENT,
+        editable=True,
+        width=160,
+        dropdown="vendors",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "project_name",
+        "流程项目名称",
+        G_PAYMENT,
+        editable=True,
+        width=200,
+        dropdown="projects",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
     # 识别项目名称紧跟流程项目名称；多义/识别不出标黄待确认 (可双击改 — 见 editing)。
-    GridColumn("recognized_project_name", "识别项目名称", G_PAYMENT, editable=True, width=180,
-               dropdown="projects",
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("flow_type",     "流程类型",       G_PAYMENT, editable=False, width=120,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("request_no",    "流程编号或时间",  G_PAYMENT, editable=False, width=170,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("flow_status",   "流程状态",       G_PAYMENT, editable=False, width=110,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("attachment",    "流程附件及数量",  G_PAYMENT, editable=False, width=130,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("split_row_type","流程拆分行",     G_PAYMENT, editable=False, width=100,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("split_basis",   "拆分金额依据",   G_PAYMENT, editable=False, width=130,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("remark",        "备注",          G_PAYMENT, editable=True, width=200,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("adjustment_log", "调整记录",      G_PAYMENT, editable=False, width=260,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-
+    GridColumn(
+        "recognized_project_name",
+        "识别项目名称",
+        G_PAYMENT,
+        editable=True,
+        width=180,
+        dropdown="projects",
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "flow_type",
+        "流程类型",
+        G_PAYMENT,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "request_no",
+        "流程编号或时间",
+        G_PAYMENT,
+        editable=False,
+        width=170,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "flow_status",
+        "流程状态",
+        G_PAYMENT,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "attachment",
+        "流程附件及数量",
+        G_PAYMENT,
+        editable=False,
+        width=130,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "split_row_type",
+        "流程拆分行",
+        G_PAYMENT,
+        editable=False,
+        width=100,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "split_basis",
+        "拆分金额依据",
+        G_PAYMENT,
+        editable=False,
+        width=130,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "remark",
+        "备注",
+        G_PAYMENT,
+        editable=True,
+        width=200,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "adjustment_log",
+        "调整记录",
+        G_PAYMENT,
+        editable=False,
+        width=260,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
     # ----- 付款比例栏 -----
-    GridColumn("paid_total",    "累计已付款",     G_PAY_RATIO, editable=False, align="right",
-               width=120, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
-    GridColumn("paid_ratio",    "累计已付款比例", G_PAY_RATIO, editable=False, align="right",
-               width=120, is_percent=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
-
+    GridColumn(
+        "paid_total",
+        "累计已付款",
+        G_PAY_RATIO,
+        editable=False,
+        align="right",
+        width=120,
+        is_amount=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+    ),
+    GridColumn(
+        "paid_ratio",
+        "累计已付款比例",
+        G_PAY_RATIO,
+        editable=False,
+        align="right",
+        width=120,
+        is_percent=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+    ),
     # ----- 剩余未付款栏 -----
-    GridColumn("remain_amount", "剩余未付款",     G_REMAIN, editable=False, align="right",
-               width=120, is_amount=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
-    GridColumn("remain_ratio",  "剩余未付款比例", G_REMAIN, editable=False, align="right",
-               width=120, is_percent=True,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
-    GridColumn("over_paid",     "是否超付",       G_REMAIN, editable=False, width=80,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT}),
-
+    GridColumn(
+        "remain_amount",
+        "剩余未付款",
+        G_REMAIN,
+        editable=False,
+        align="right",
+        width=120,
+        is_amount=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+    ),
+    GridColumn(
+        "remain_ratio",
+        "剩余未付款比例",
+        G_REMAIN,
+        editable=False,
+        align="right",
+        width=120,
+        is_percent=True,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+    ),
+    GridColumn(
+        "over_paid",
+        "是否超付",
+        G_REMAIN,
+        editable=False,
+        width=80,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+    ),
     # ----- 下载信息栏 (also FLOW) -----
-    GridColumn("download_info", "流程下载信息",   G_DOWNLOAD, editable=False, width=160,
-               visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER}),
-    GridColumn("supplier_projects", "项目横向", G_SUPPLIER, editable=False, width=260,
-               visible_modes={ViewMode.SUPPLIER}),
-    GridColumn("supplier_project_flow_counts", "各项目流程数", G_SUPPLIER, editable=False, align="right", width=130,
-               visible_modes={ViewMode.SUPPLIER}),
-    GridColumn("supplier_project_amounts", "各项目流程金额", G_SUPPLIER, editable=False, align="right", width=180,
-               visible_modes={ViewMode.SUPPLIER}),
-    GridColumn("supplier_project_split_amounts", "各项目拆分金额", G_SUPPLIER, editable=False, align="right", width=180,
-               visible_modes={ViewMode.SUPPLIER}),
-
+    GridColumn(
+        "download_info",
+        "流程下载信息",
+        G_DOWNLOAD,
+        editable=False,
+        width=160,
+        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "supplier_projects",
+        "项目横向",
+        G_SUPPLIER,
+        editable=False,
+        width=260,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "supplier_project_flow_counts",
+        "各项目流程数",
+        G_SUPPLIER,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "supplier_project_amounts",
+        "各项目流程金额",
+        G_SUPPLIER,
+        editable=False,
+        align="right",
+        width=180,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "supplier_project_split_amounts",
+        "各项目拆分金额",
+        G_SUPPLIER,
+        editable=False,
+        align="right",
+        width=180,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
     # ----- 供应商 / 指标分析 -----
-    GridColumn("supplier_flow_count", "流程数量", G_SUPPLIER, editable=False, align="right", width=90,
-               visible_modes={ViewMode.SUPPLIER}),
-    GridColumn("metric_project", "项目", G_ANALYSIS, editable=False, width=180,
-               visible_modes=set()),
-    GridColumn("metric_cc_code", "Cost Code", G_ANALYSIS, editable=False, width=110,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_cc_desc", "Code Description", G_ANALYSIS, editable=False, width=190,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_cc_desc_zh", "科目中文描述", G_ANALYSIS, editable=False, width=160,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_qty", "指标工程量", G_ANALYSIS, editable=True, align="right", width=110,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_unit", "指标单位", G_ANALYSIS, editable=True, width=90,
-               visible_modes={ViewMode.METRICS}, dropdown="units"),
-    GridColumn("metric_area_type", "面积类型", G_ANALYSIS, editable=True, width=160,
-               visible_modes={ViewMode.METRICS}, dropdown="area_types"),
-    GridColumn("metric_area", "面积", G_ANALYSIS, editable=True, align="right", width=110,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_budget_amount", "预算金额", G_ANALYSIS, editable=False, align="right", width=120,
-               visible_modes={ViewMode.METRICS}, is_amount=True),
-    GridColumn("budget_unit_metric", "预算单价指标", G_ANALYSIS, editable=False, align="right", width=120,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("metric_dynamic_cost", "动态成本", G_ANALYSIS, editable=False, align="right", width=120,
-               visible_modes={ViewMode.METRICS}, is_amount=True),
-    GridColumn("dynamic_unit_metric", "动态成本单价指标", G_ANALYSIS, editable=False, align="right", width=150,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("budget_area_metric", "预算单方指标", G_ANALYSIS, editable=False, align="right", width=120,
-               visible_modes={ViewMode.METRICS}),
-    GridColumn("dynamic_area_metric", "动态成本单方指标", G_ANALYSIS, editable=False, align="right", width=150,
-               visible_modes={ViewMode.METRICS}),
-
+    GridColumn(
+        "supplier_flow_count",
+        "流程数量",
+        G_SUPPLIER,
+        editable=False,
+        align="right",
+        width=90,
+        visible_modes={ViewMode.SUPPLIER},
+    ),
+    GridColumn(
+        "metric_project", "项目", G_ANALYSIS, editable=False, width=180, visible_modes=set()
+    ),
+    GridColumn(
+        "metric_cc_code",
+        "Cost Code",
+        G_ANALYSIS,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_cc_desc",
+        "Code Description",
+        G_ANALYSIS,
+        editable=False,
+        width=190,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_cc_desc_zh",
+        "科目中文描述",
+        G_ANALYSIS,
+        editable=False,
+        width=160,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_qty",
+        "指标工程量",
+        G_ANALYSIS,
+        editable=True,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_unit",
+        "指标单位",
+        G_ANALYSIS,
+        editable=True,
+        width=90,
+        visible_modes={ViewMode.METRICS},
+        dropdown="units",
+    ),
+    GridColumn(
+        "metric_area_type",
+        "面积类型",
+        G_ANALYSIS,
+        editable=True,
+        width=160,
+        visible_modes={ViewMode.METRICS},
+        dropdown="area_types",
+    ),
+    GridColumn(
+        "metric_area",
+        "面积",
+        G_ANALYSIS,
+        editable=True,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_budget_amount",
+        "预算金额",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.METRICS},
+        is_amount=True,
+    ),
+    GridColumn(
+        "budget_unit_metric",
+        "预算单价指标",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "metric_dynamic_cost",
+        "动态成本",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.METRICS},
+        is_amount=True,
+    ),
+    GridColumn(
+        "dynamic_unit_metric",
+        "动态成本单价指标",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=150,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "budget_area_metric",
+        "预算单方指标",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.METRICS},
+    ),
+    GridColumn(
+        "dynamic_area_metric",
+        "动态成本单方指标",
+        G_ANALYSIS,
+        editable=False,
+        align="right",
+        width=150,
+        visible_modes={ViewMode.METRICS},
+    ),
     # ----- 人工 / 材料 / 分包商 / 其他费用视角 -----
-    GridColumn("fee_category", "人工/材料/分包类别", G_FEE, editable=False, width=170,
-               visible_modes={ViewMode.FEE_CATEGORY}),
+    GridColumn(
+        "fee_category",
+        "人工/材料/分包类别",
+        G_FEE,
+        editable=False,
+        width=170,
+        visible_modes={ViewMode.FEE_CATEGORY},
+    ),
     # R8: Cost Code + Code Description 合并成一列(显示 "code␠desc", 同科目 cc_code); fee_cc_desc 退役。
-    GridColumn("fee_cc_code", "Cost Code", G_FEE, editable=False, width=240,
-               visible_modes={ViewMode.FEE_CATEGORY}),
-    GridColumn("fee_cc_desc", "Code Description", G_FEE, editable=False, width=190,
-               visible_modes=set()),
-    GridColumn("fee_cc_desc_zh", "科目中文描述", G_FEE, editable=False, width=160,
-               visible_modes={ViewMode.FEE_CATEGORY}),
-    GridColumn("fee_budget_amount", "预算金额", G_FEE_BUDGET, editable=False, align="right",
-               width=130, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
+    GridColumn(
+        "fee_cc_code",
+        "Cost Code",
+        G_FEE,
+        editable=False,
+        width=240,
+        visible_modes={ViewMode.FEE_CATEGORY},
+    ),
+    GridColumn(
+        "fee_cc_desc", "Code Description", G_FEE, editable=False, width=190, visible_modes=set()
+    ),
+    GridColumn(
+        "fee_cc_desc_zh",
+        "科目中文描述",
+        G_FEE,
+        editable=False,
+        width=160,
+        visible_modes={ViewMode.FEE_CATEGORY},
+    ),
+    GridColumn(
+        "fee_budget_amount",
+        "预算金额",
+        G_FEE_BUDGET,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
     # R8: 合同金额列删除(留预算金额/已发生成本/待发生成本/动态成本, 金额对齐科目视角)。
-    GridColumn("fee_contract_amount", "合同金额", G_FEE_CONTRACT, editable=False, align="right",
-               width=130, visible_modes=set(), is_amount=True),
-    GridColumn("fee_incurred_dynamic_cost", "已发生成本", G_FEE_DYNAMIC, editable=False,
-               align="right", width=140, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
-    GridColumn("fee_unincurred_dynamic_cost", "待发生成本", G_FEE_DYNAMIC, editable=False,
-               align="right", width=140, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
-    GridColumn("fee_dynamic_cost", "动态成本", G_FEE_DYNAMIC, editable=False, align="right",
-               width=130, visible_modes={ViewMode.FEE_CATEGORY}, is_amount=True),
-    GridColumn("fee_notes", "口径说明", G_FEE_DYNAMIC, editable=False, width=260,
-               visible_modes={ViewMode.FEE_CATEGORY}),
-
+    GridColumn(
+        "fee_contract_amount",
+        "合同金额",
+        G_FEE_CONTRACT,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes=set(),
+        is_amount=True,
+    ),
+    GridColumn(
+        "fee_incurred_dynamic_cost",
+        "已发生成本",
+        G_FEE_DYNAMIC,
+        editable=False,
+        align="right",
+        width=140,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "fee_unincurred_dynamic_cost",
+        "待发生成本",
+        G_FEE_DYNAMIC,
+        editable=False,
+        align="right",
+        width=140,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "fee_dynamic_cost",
+        "动态成本",
+        G_FEE_DYNAMIC,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "fee_notes",
+        "口径说明",
+        G_FEE_DYNAMIC,
+        editable=False,
+        width=260,
+        visible_modes={ViewMode.FEE_CATEGORY},
+    ),
     # ----- 项目信息表 -----
-    GridColumn("project_info_project_id", "项目编号", G_PROJECT_INFO_BASE, editable=False, width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_id"),
-    GridColumn("project_info_project_name", "项目名称", G_PROJECT_INFO_BASE, editable=False, width=220,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_name"),
-    GridColumn("project_info_project_type", "项目类型", G_PROJECT_INFO_BASE, editable=False, width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="project_type"),
-    GridColumn("project_info_cost_owner", "成本经办人", G_PROJECT_INFO_BASE, editable=False, width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="cost_owner"),
-    GridColumn("project_info_latest_progress", "最新进度", G_PROJECT_INFO_BASE, editable=False, width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="latest_progress"),
-    GridColumn("project_info_area_type", "面积类型", G_PROJECT_INFO_BASE, editable=False, width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, dropdown="project_area_types", field_key="project_area_type"),
-    GridColumn("project_info_house_type", "House Type", G_PROJECT_INFO_BASE, editable=False, width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="house_type"),
-    GridColumn("project_info_floor_count", "楼层数", G_PROJECT_INFO_BASE, editable=False, align="right", width=90,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="floor_count"),
-    GridColumn("project_info_construction_type", "Construction Type", G_PROJECT_INFO_BASE, editable=False, width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="construction_type"),
-    GridColumn("project_info_zone", "Zone", G_PROJECT_INFO_BASE, editable=False, width=100,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="zone"),
-    GridColumn("project_info_occupancy_group", "Occupancy Group", G_PROJECT_INFO_BASE, editable=False, width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="occupancy_group"),
-    GridColumn("project_info_plot_area", "地块面积(Lot Size)", G_PROJECT_INFO_BASE, editable=False, align="right", width=140,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="plot_area"),
+    GridColumn(
+        "project_info_project_id",
+        "项目编号",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="project_id",
+    ),
+    GridColumn(
+        "project_info_project_name",
+        "项目名称",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=220,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="project_name",
+    ),
+    GridColumn(
+        "project_info_project_type",
+        "项目类型",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="project_type",
+    ),
+    GridColumn(
+        "project_info_cost_owner",
+        "成本经办人",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="cost_owner",
+    ),
+    GridColumn(
+        "project_info_latest_progress",
+        "最新进度",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="latest_progress",
+    ),
+    GridColumn(
+        "project_info_area_type",
+        "面积类型",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        dropdown="project_area_types",
+        field_key="project_area_type",
+    ),
+    GridColumn(
+        "project_info_house_type",
+        "House Type",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="house_type",
+    ),
+    GridColumn(
+        "project_info_floor_count",
+        "楼层数",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        align="right",
+        width=90,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="floor_count",
+    ),
+    GridColumn(
+        "project_info_construction_type",
+        "Construction Type",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="construction_type",
+    ),
+    GridColumn(
+        "project_info_zone",
+        "Zone",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=100,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="zone",
+    ),
+    GridColumn(
+        "project_info_occupancy_group",
+        "Occupancy Group",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="occupancy_group",
+    ),
+    GridColumn(
+        "project_info_plot_area",
+        "地块面积(Lot Size)",
+        G_PROJECT_INFO_BASE,
+        editable=False,
+        align="right",
+        width=140,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="plot_area",
+    ),
     # owner R12: 面积求和(主屋+ADU / 主屋 / ADU)移到明细前。
-    GridColumn("project_info_building_area", "主屋+ADU面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=150,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="building_area"),
-    GridColumn("project_info_main_building_area", "主屋面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_building_area"),
-    GridColumn("project_info_adu_building_area", "ADU面积求和", G_PROJECT_INFO_SUMMARY, editable=False, align="right", width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_building_area"),
-    GridColumn("project_info_main_living_area", "主屋 Living", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_living_area"),
-    GridColumn("project_info_main_floor_1_area", "主屋 1F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_floor_1_area"),
-    GridColumn("project_info_main_floor_2_area", "主屋 2F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_floor_2_area"),
-    GridColumn("project_info_main_floor_3_area", "主屋 3F", G_PROJECT_INFO_MAIN, editable=False, align="right", width=100,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_floor_3_area"),
-    GridColumn("project_info_main_garage_area", "主屋 Garage", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_garage_area"),
-    GridColumn("project_info_main_porch_area", "主屋 Porch", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_porch_area"),
-    GridColumn("project_info_main_balcony_deck_area", "主屋 Balcony/Deck", G_PROJECT_INFO_MAIN, editable=False, align="right", width=150,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_balcony_deck_area"),
-    GridColumn("project_info_main_exterior_wall_area", "主屋外墙", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_exterior_wall_area"),
-    GridColumn("project_info_main_roof_area", "主屋屋顶", G_PROJECT_INFO_MAIN, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="main_roof_area"),
-    GridColumn("project_info_adu_living_area", "ADU Living", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_living_area"),
-    GridColumn("project_info_adu_garage_area", "ADU Garage", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_garage_area"),
-    GridColumn("project_info_adu_porch_area", "ADU Porch", G_PROJECT_INFO_ADU, editable=False, align="right", width=110,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_porch_area"),
-    GridColumn("project_info_adu_balcony_deck_area", "ADU Balcony/Deck", G_PROJECT_INFO_ADU, editable=False, align="right", width=150,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="adu_balcony_deck_area"),
+    GridColumn(
+        "project_info_building_area",
+        "主屋+ADU面积求和",
+        G_PROJECT_INFO_SUMMARY,
+        editable=False,
+        align="right",
+        width=150,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="building_area",
+    ),
+    GridColumn(
+        "project_info_main_building_area",
+        "主屋面积求和",
+        G_PROJECT_INFO_SUMMARY,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_building_area",
+    ),
+    GridColumn(
+        "project_info_adu_building_area",
+        "ADU面积求和",
+        G_PROJECT_INFO_SUMMARY,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="adu_building_area",
+    ),
+    GridColumn(
+        "project_info_main_living_area",
+        "主屋 Living",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_living_area",
+    ),
+    GridColumn(
+        "project_info_main_floor_1_area",
+        "主屋 1F",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=100,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_floor_1_area",
+    ),
+    GridColumn(
+        "project_info_main_floor_2_area",
+        "主屋 2F",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=100,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_floor_2_area",
+    ),
+    GridColumn(
+        "project_info_main_floor_3_area",
+        "主屋 3F",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=100,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_floor_3_area",
+    ),
+    GridColumn(
+        "project_info_main_garage_area",
+        "主屋 Garage",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_garage_area",
+    ),
+    GridColumn(
+        "project_info_main_porch_area",
+        "主屋 Porch",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_porch_area",
+    ),
+    GridColumn(
+        "project_info_main_balcony_deck_area",
+        "主屋 Balcony/Deck",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=150,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_balcony_deck_area",
+    ),
+    GridColumn(
+        "project_info_main_exterior_wall_area",
+        "主屋外墙",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_exterior_wall_area",
+    ),
+    GridColumn(
+        "project_info_main_roof_area",
+        "主屋屋顶",
+        G_PROJECT_INFO_MAIN,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="main_roof_area",
+    ),
+    GridColumn(
+        "project_info_adu_living_area",
+        "ADU Living",
+        G_PROJECT_INFO_ADU,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="adu_living_area",
+    ),
+    GridColumn(
+        "project_info_adu_garage_area",
+        "ADU Garage",
+        G_PROJECT_INFO_ADU,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="adu_garage_area",
+    ),
+    GridColumn(
+        "project_info_adu_porch_area",
+        "ADU Porch",
+        G_PROJECT_INFO_ADU,
+        editable=False,
+        align="right",
+        width=110,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="adu_porch_area",
+    ),
+    GridColumn(
+        "project_info_adu_balcony_deck_area",
+        "ADU Balcony/Deck",
+        G_PROJECT_INFO_ADU,
+        editable=False,
+        align="right",
+        width=150,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="adu_balcony_deck_area",
+    ),
     # 主屋+ADU/主屋/ADU 面积求和列已移到 地块面积 之后(G_PROJECT_INFO_SUMMARY), 不在公式带重复。
-    GridColumn("project_info_living_area", "Living Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="living_area"),
-    GridColumn("project_info_garage_area", "Garage Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="garage_area"),
-    GridColumn("project_info_porch_balcony_deck_area", "Porch/Balcony/Deck", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=160,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="porch_balcony_deck_area"),
-    GridColumn("project_info_exterior_wall_area", "Exterior Wall", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=130,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="exterior_wall_area"),
-    GridColumn("project_info_roof_area", "Roof Area", G_PROJECT_INFO_FORMULA, editable=False, align="right", width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="roof_area"),
+    GridColumn(
+        "project_info_living_area",
+        "Living Area",
+        G_PROJECT_INFO_FORMULA,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="living_area",
+    ),
+    GridColumn(
+        "project_info_garage_area",
+        "Garage Area",
+        G_PROJECT_INFO_FORMULA,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="garage_area",
+    ),
+    GridColumn(
+        "project_info_porch_balcony_deck_area",
+        "Porch/Balcony/Deck",
+        G_PROJECT_INFO_FORMULA,
+        editable=False,
+        align="right",
+        width=160,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="porch_balcony_deck_area",
+    ),
+    GridColumn(
+        "project_info_exterior_wall_area",
+        "Exterior Wall",
+        G_PROJECT_INFO_FORMULA,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="exterior_wall_area",
+    ),
+    GridColumn(
+        "project_info_roof_area",
+        "Roof Area",
+        G_PROJECT_INFO_FORMULA,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="roof_area",
+    ),
     # owner 2026-06-07: 末列「是否为子行」——填「子行」=该项目不参与识别/排列, 清空=顶层项目。
-    GridColumn("project_info_is_sub_row", "是否为子行", G_PROJECT_INFO_FLAG, editable=False, width=120,
-               visible_modes={ViewMode.PROJECT_INFO}, field_key="is_sub_row"),
-
+    GridColumn(
+        "project_info_is_sub_row",
+        "是否为子行",
+        G_PROJECT_INFO_FLAG,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="is_sub_row",
+    ),
     # ----- 科目释义可编辑字典视角 (科目释义 = cost code dictionary) -----
-    GridColumn("ccd_code", "Cost Code", G_COST_CODE_DICT, editable=True, width=120,
-               visible_modes={ViewMode.COST_CODE_DICT}),
-    GridColumn("ccd_desc", "Description", G_COST_CODE_DICT, editable=True, width=240,
-               visible_modes={ViewMode.COST_CODE_DICT}),
-    GridColumn("ccd_desc_zh", "中文描述", G_COST_CODE_DICT, editable=True, width=200,
-               visible_modes={ViewMode.COST_CODE_DICT}),
-    GridColumn("ccd_scope_en", "Explanation of Scope", G_COST_CODE_DICT, editable=True, width=320,
-               visible_modes={ViewMode.COST_CODE_DICT}),
-    GridColumn("ccd_scope_zh", "范围", G_COST_CODE_DICT, editable=True, width=320,
-               visible_modes={ViewMode.COST_CODE_DICT}),
-
+    GridColumn(
+        "ccd_code",
+        "Cost Code",
+        G_COST_CODE_DICT,
+        editable=True,
+        width=120,
+        visible_modes={ViewMode.COST_CODE_DICT},
+    ),
+    GridColumn(
+        "ccd_desc",
+        "Description",
+        G_COST_CODE_DICT,
+        editable=True,
+        width=240,
+        visible_modes={ViewMode.COST_CODE_DICT},
+    ),
+    GridColumn(
+        "ccd_desc_zh",
+        "中文描述",
+        G_COST_CODE_DICT,
+        editable=True,
+        width=200,
+        visible_modes={ViewMode.COST_CODE_DICT},
+    ),
+    GridColumn(
+        "ccd_scope_en",
+        "Explanation of Scope",
+        G_COST_CODE_DICT,
+        editable=True,
+        width=320,
+        visible_modes={ViewMode.COST_CODE_DICT},
+    ),
+    GridColumn(
+        "ccd_scope_zh",
+        "范围",
+        G_COST_CODE_DICT,
+        editable=True,
+        width=320,
+        visible_modes={ViewMode.COST_CODE_DICT},
+    ),
     # ----- 合同台账视角 (动态成本大改造 II, R1: 两层嵌套 合同→项目→Cost Code) -----
     # 列序(owner锁定): 序号/项目名称(多选)/合同范围/供应商名称/承包方式/合同金额/
     #   报价·签订日期/合同拆分项目(跨其码行合并)/合同拆分Cost Code/对应金额/备注。
     # 头列(项目名称/合同范围/供应商/承包方式/金额/日期/备注)跨整份合同竖向合并;
     # 合同拆分项目 跨其项目的码行合并; 码/金额每行各自。led_scope DB 字段沿用 contract_name。
-    GridColumn("led_seq", "序号", G_LEDGER, editable=False, width=56, align="center",
-               visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_projects", "项目名称", G_LEDGER, editable=True, width=200,
-               dropdown="projects", multi_select=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_scope", "合同范围", G_LEDGER, editable=True, width=220,
-               visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_vendor_name", "供应商名称", G_LEDGER, editable=True, width=180,
-               dropdown="vendors", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_contracting_method", "承包方式", G_LEDGER, editable=True, width=120,
-               visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_contract_amount", "合同金额", G_LEDGER, editable=True, align="right",
-               width=130, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_award_status", "投标状态", G_LEDGER, editable=True, width=110,
-               dropdown="award_status", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_signed_date", "报价/签订日期", G_LEDGER, editable=True, width=130,
-               visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_split_project", "合同拆分项目", G_LEDGER, editable=True, width=170,
-               dropdown="projects", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_scope_code", "合同拆分Cost Code", G_LEDGER, editable=True, width=200,
-               dropdown="cost_codes", visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_scope_split_amount", "对应项目及Cost Code拆分合同金额", G_LEDGER, editable=True,
-               align="right", width=210, is_amount=True, visible_modes={ViewMode.CONTRACT_LEDGER}),
-    GridColumn("led_remark", "备注", G_LEDGER, editable=True, width=180,
-               visible_modes={ViewMode.CONTRACT_LEDGER}),
-
+    GridColumn(
+        "led_seq",
+        "序号",
+        G_LEDGER,
+        editable=False,
+        width=56,
+        align="center",
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_projects",
+        "项目名称",
+        G_LEDGER,
+        editable=True,
+        width=200,
+        dropdown="projects",
+        multi_select=True,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_scope",
+        "合同范围",
+        G_LEDGER,
+        editable=True,
+        width=220,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_vendor_name",
+        "供应商名称",
+        G_LEDGER,
+        editable=True,
+        width=180,
+        dropdown="vendors",
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_contracting_method",
+        "承包方式",
+        G_LEDGER,
+        editable=True,
+        width=120,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_contract_amount",
+        "合同金额",
+        G_LEDGER,
+        editable=True,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_award_status",
+        "投标状态",
+        G_LEDGER,
+        editable=True,
+        width=110,
+        dropdown="award_status",
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_signed_date",
+        "报价/签订日期",
+        G_LEDGER,
+        editable=True,
+        width=130,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_split_project",
+        "合同拆分项目",
+        G_LEDGER,
+        editable=True,
+        width=170,
+        dropdown="projects",
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_scope_code",
+        "合同拆分Cost Code",
+        G_LEDGER,
+        editable=True,
+        width=200,
+        dropdown="cost_codes",
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_scope_split_amount",
+        "对应项目及Cost Code拆分合同金额",
+        G_LEDGER,
+        editable=True,
+        align="right",
+        width=210,
+        is_amount=True,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_remark",
+        "备注",
+        G_LEDGER,
+        editable=True,
+        width=180,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
     # ----- 工人名单视角 (动态成本大改造 II, R2) -----
     # 一名工人多工种 = 多行 Cost Code(姓名/已申请金额跨其多行竖向合并); 工人对应Cost Code
     # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别收款单位=工人姓名 的拆分额合计。
-    GridColumn("wk_name", "工人姓名", G_WORKER, editable=True, width=140,
-               visible_modes={ViewMode.WORKER_ROSTER}),
-    GridColumn("wk_trade", "工种", G_WORKER, editable=True, width=140,
-               visible_modes={ViewMode.WORKER_ROSTER}),
-    GridColumn("wk_cost_code", "工人对应Cost Code", G_WORKER, editable=True, width=220,
-               dropdown="cost_codes", visible_modes={ViewMode.WORKER_ROSTER}),
-    GridColumn("wk_applied_amount", "已申请支付金额", G_WORKER, editable=False, align="right",
-               width=150, is_amount=True, visible_modes={ViewMode.WORKER_ROSTER}),
-
+    GridColumn(
+        "wk_name",
+        "工人姓名",
+        G_WORKER,
+        editable=True,
+        width=140,
+        visible_modes={ViewMode.WORKER_ROSTER},
+    ),
+    GridColumn(
+        "wk_trade",
+        "工种",
+        G_WORKER,
+        editable=True,
+        width=140,
+        visible_modes={ViewMode.WORKER_ROSTER},
+    ),
+    GridColumn(
+        "wk_cost_code",
+        "工人对应Cost Code",
+        G_WORKER,
+        editable=True,
+        width=220,
+        dropdown="cost_codes",
+        visible_modes={ViewMode.WORKER_ROSTER},
+    ),
+    GridColumn(
+        "wk_applied_amount",
+        "已申请支付金额",
+        G_WORKER,
+        editable=False,
+        align="right",
+        width=150,
+        is_amount=True,
+        visible_modes={ViewMode.WORKER_ROSTER},
+    ),
     # ----- 跨项目成本汇总视角 -----
-    GridColumn("summary_project_id", "项目编号", G_SUMMARY_PROJECT, editable=False, width=110,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_project_name", "项目名称", G_SUMMARY_PROJECT, editable=False, width=220,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_project_type", "项目类型", G_SUMMARY_PROJECT, editable=False, width=110,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_cost_owner", "成本经办人", G_SUMMARY_PROJECT, editable=False, width=120,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_latest_progress", "最新进度", G_SUMMARY_PROJECT, editable=False, width=120,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_area_type", "面积类型", G_SUMMARY_PROJECT, editable=False, width=110,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_area", "面积", G_SUMMARY_PROJECT, editable=False, align="right", width=100,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_budget_amount", "预算金额", G_SUMMARY_COST, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_budget_unit_metric", "预算单方指标", G_SUMMARY_COST, editable=False, align="right", width=130,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_dynamic_cost", "动态成本", G_SUMMARY_COST, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_dynamic_unit_metric", "动态单方指标", G_SUMMARY_COST, editable=False, align="right", width=130,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_incurred_cost", "已发生成本", G_SUMMARY_COST, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_pending_cost", "待发生成本", G_SUMMARY_COST, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_pending_cost_note", "待发生成本备注", G_SUMMARY_COST, editable=False, width=170,
-               visible_modes={ViewMode.COST_SUMMARY}),
-    GridColumn("summary_budget_overrun", "预算超支", G_SUMMARY_STATUS, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_paid_amount", "累计已付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
-    GridColumn("summary_paid_dynamic_ratio", "付款/动态比例", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_percent=True),
-    GridColumn("summary_remaining_payment", "剩余未付款", G_SUMMARY_PAYMENT, editable=False, align="right", width=120,
-               visible_modes={ViewMode.COST_SUMMARY}, is_amount=True),
+    GridColumn(
+        "summary_project_id",
+        "项目编号",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_project_name",
+        "项目名称",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=220,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_project_type",
+        "项目类型",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_cost_owner",
+        "成本经办人",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_latest_progress",
+        "最新进度",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_area_type",
+        "面积类型",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        width=110,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_area",
+        "面积",
+        G_SUMMARY_PROJECT,
+        editable=False,
+        align="right",
+        width=100,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_budget_amount",
+        "预算金额",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_budget_unit_metric",
+        "预算单方指标",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_dynamic_cost",
+        "动态成本",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_dynamic_unit_metric",
+        "动态单方指标",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_incurred_cost",
+        "已发生成本",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_pending_cost",
+        "待发生成本",
+        G_SUMMARY_COST,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_pending_cost_note",
+        "待发生成本备注",
+        G_SUMMARY_COST,
+        editable=False,
+        width=170,
+        visible_modes={ViewMode.COST_SUMMARY},
+    ),
+    GridColumn(
+        "summary_budget_overrun",
+        "预算超支",
+        G_SUMMARY_STATUS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_paid_amount",
+        "累计已付款",
+        G_SUMMARY_PAYMENT,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
+    GridColumn(
+        "summary_paid_dynamic_ratio",
+        "付款/动态比例",
+        G_SUMMARY_PAYMENT,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_percent=True,
+    ),
+    GridColumn(
+        "summary_remaining_payment",
+        "剩余未付款",
+        G_SUMMARY_PAYMENT,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
 ]
 
 
@@ -658,22 +1836,56 @@ GROUP_BY_ID = {g.group_id: g for g in GROUPS}
 # 经 group_member_keys 也据此取大类成员。**改这里即改科目视角列布局, 不影响任何其它视角。**
 COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
     (G_CC_SUBJECT, ["cc_code", "cc_desc_zh"]),
-    (G_CC_BUDGET, [
-        "bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark",
-    ]),
-    (G_CC_DYNAMIC, [
-        "subject_dynamic_cost", "subject_incurred_dynamic_cost",
-        "subject_unincurred_dynamic_cost", "subject_unincurred_remark",
-        "subject_contract_names", "subject_contract_amount",
-    ]),
+    (
+        G_CC_BUDGET,
+        [
+            "bg_item",
+            "bg_desc",
+            "bg_qty",
+            "bg_unit",
+            "bg_price",
+            "bg_amount",
+            "bg_remark",
+        ],
+    ),
+    (
+        G_CC_DYNAMIC,
+        [
+            "subject_dynamic_cost",
+            "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost",
+            "subject_unincurred_remark",
+            "subject_contract_names",
+            "subject_contract_amount",
+        ],
+    ),
     (G_CC_PAYMENT, ["paid_total", "paid_ratio", "remain_amount", "remain_ratio", "over_paid"]),
-    (G_CC_FLOW, [
-        "attributed_contract", "sw_cost_code", "recognized_cost_code",
-        "flow_detail", "flow_amount", "split_amount",
-        "include_in_dynamic", "payer", "payee", "recognized_vendor_name", "project_name",
-        "recognized_project_name", "flow_type", "request_no", "flow_status", "attachment",
-        "split_row_type", "split_basis", "remark", "adjustment_log", "download_info",
-    ]),
+    (
+        G_CC_FLOW,
+        [
+            "attributed_contract",
+            "sw_cost_code",
+            "recognized_cost_code",
+            "flow_detail",
+            "flow_amount",
+            "split_amount",
+            "include_in_dynamic",
+            "payer",
+            "payee",
+            "recognized_vendor_name",
+            "project_name",
+            "recognized_project_name",
+            "flow_type",
+            "request_no",
+            "flow_status",
+            "attachment",
+            "split_row_type",
+            "split_basis",
+            "remark",
+            "adjustment_log",
+            "download_info",
+        ],
+    ),
 ]
 
 
@@ -688,6 +1900,55 @@ def group_member_keys(group_id: str, mode: ViewMode) -> List[str]:
                 return [k for k in keys if k in COLUMN_BY_KEY]
     return [c.key for c in COLUMNS if c.group_id == group_id and c.visible_in(mode)]
 
+
+# 科目视角「横向 4 级 Excel outline」(大改造III Step5) —— owner 2026-06-13 给定的 4 套列集。
+# 左上角格子竖排「列 ①②③④」切换显示哪一套; 第 4 级 = 全部列(不在表里 → None)。
+# 出厂默认如下; 用户可右键角落「配置列集」覆盖, 覆盖值经 SettingsDAO 持久化(cost_code_col_sets)。
+# 注: cc_code 是科目身份列, 任何级别都应保留(配置弹窗里强制勾选)。
+_CC_COL_L1 = [
+    "cc_code",
+    "cc_desc_zh",
+    "bg_amount",
+    "subject_dynamic_cost",
+    "subject_incurred_dynamic_cost",
+    "subject_unincurred_dynamic_cost",
+    "flow_detail",
+    "split_amount",
+    "request_no",
+]
+_CC_COL_L2 = _CC_COL_L1 + ["subject_contract_names", "subject_contract_amount"]
+_CC_COL_L3 = _CC_COL_L2 + [
+    "bg_qty",
+    "bg_unit",
+    "bg_price",
+    "subject_unincurred_remark",
+    "recognized_cost_code",
+    "include_in_dynamic",
+    "recognized_vendor_name",
+]
+COST_CODE_COLUMN_LEVELS: Dict[int, List[str]] = {1: _CC_COL_L1, 2: _CC_COL_L2, 3: _CC_COL_L3}
+# 身份列: 配置弹窗里恒勾、不可取消(否则一行没了 Cost Code 没法看)。
+COST_CODE_COLUMN_MANDATORY = ("cc_code",)
+
+
+def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]]] = None):
+    """COST_CODE 视角第 ``level`` 级横向 outline 应显示的列 key 集合。
+
+    ``level`` ≥ 4 或无该级定义 → 返回 ``None`` = 显示全部列。``custom`` 为用户右键配置的
+    覆盖(``{1:[...],2:[...],3:[...]}``), 提供则覆盖对应级别的出厂默认。大改造III Step5。
+    """
+    sets = dict(COST_CODE_COLUMN_LEVELS)
+    if custom:
+        for k, v in custom.items():
+            if v:
+                sets[int(k)] = list(v)
+    keys = sets.get(int(level))
+    if not keys:
+        return None
+    # 强制带上身份列。
+    return set(keys) | set(COST_CODE_COLUMN_MANDATORY)
+
+
 # ② 管理员放开的「数据列」白名单：默认 editable=False、但属于可手改的原始流程数据、
 # 且 _v2_write_cell 有对应写回逻辑的列。管理员模式下这些列变可编辑（其它默认可编辑列
 # 不受影响）。采用白名单（而非"除计算列外全开"）以确保只放开有写回链路的数据列，
@@ -695,8 +1956,8 @@ def group_member_keys(group_id: str, mode: ViewMode) -> List[str]:
 # 识别项目名称(recognized_project_name) 的写回在 1C-2 提交5 接好后再加入本集合。
 ADMIN_EDITABLE_KEYS = {
     "flow_amount",  # 流程金额 → schema amount（owner 要改源数据脏值，如 23万亿→26500）
-    "payer",        # 流程付款单位
-    "payee",        # 流程收款单位（原本仅在为空时可补充，管理员可随时改）
+    "payer",  # 流程付款单位
+    "payee",  # 流程收款单位（原本仅在为空时可补充，管理员可随时改）
 }
 
 
@@ -756,7 +2017,9 @@ def apply_group_toggle(
     return hidden, collapsed, cmap
 
 
-def collapsed_total_label(group_id: str, col_key: str, collapsed_groups: Set[str], default_label: str) -> str:
+def collapsed_total_label(
+    group_id: str, col_key: str, collapsed_groups: Set[str], default_label: str
+) -> str:
     """折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。
 
     纯函数(无 Qt), 供 GroupedHeader 画第二行列名时调用, 也便于单测。"""
@@ -817,4 +2080,3 @@ def column_span_for_group(group_id: str, cols: Sequence[GridColumn]) -> Tuple[in
     if start == -1:
         return (0, 0)
     return (start, end - start + 1)
-

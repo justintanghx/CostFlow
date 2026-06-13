@@ -25,25 +25,65 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from PyQt6.QtCore import (
-    QAbstractTableModel, QEvent, QModelIndex, QPoint, QRect, QSize, Qt,
+    QAbstractTableModel,
+    QEvent,
+    QModelIndex,
+    QPoint,
+    QRect,
+    QSize,
+    Qt,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QAction, QBrush, QColor, QFont, QKeySequence, QPainter, QPen, QShortcut,
-    QStandardItem, QStandardItemModel,
+    QAction,
+    QBrush,
+    QColor,
+    QFont,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QShortcut,
+    QStandardItem,
+    QStandardItemModel,
 )
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QCompleter, QFrame, QHeaderView,
-    QLineEdit, QListWidget, QListWidgetItem, QMenu, QStyle, QStyleOptionHeader,
-    QStyleOptionViewItem, QStyledItemDelegate, QTableView, QToolTip, QVBoxLayout,
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QCompleter,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QStyle,
+    QStyleOptionHeader,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
+    QTableView,
+    QToolButton,
+    QToolTip,
+    QVBoxLayout,
     QWidget,
 )
 
 from costflow.services.outline import compute_outline_groups
 
 from .grid_columns import (
-    ADMIN_EDITABLE_KEYS, COLUMN_BY_KEY, COLUMNS, GROUPS, GROUP_BY_ID, GridColumn,
-    GridGroup, ViewMode, collapsed_total_label, visible_columns, visible_groups,
+    ADMIN_EDITABLE_KEYS,
+    COLUMN_BY_KEY,
+    COLUMNS,
+    GROUPS,
+    GROUP_BY_ID,
+    GridColumn,
+    GridGroup,
+    ViewMode,
+    collapsed_total_label,
+    visible_columns,
+    visible_groups,
 )
 from .outline_header import OutlineHeader
 
@@ -65,16 +105,17 @@ def _resolve_group(group_id: str) -> Optional[GridGroup]:
 # Row payload schema (built by presenter)
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class GridRow:
     row_id: str
     record_id: int
-    level: int                        # 0=无需拆分行, 1=流程行, 3=拆分科目行(叶子); 2=遗留拆分项目行
-    is_group: bool = False            # cost-code or contract grouping row
+    level: int  # 0=无需拆分行, 1=流程行, 3=拆分科目行(叶子); 2=遗留拆分项目行
+    is_group: bool = False  # cost-code or contract grouping row
     background: Optional[str] = None  # cell background override
-    cells: Dict[str, str] = field(default_factory=dict)         # rendered text
-    raw_cells: Dict[str, Any] = field(default_factory=dict)     # underlying typed value
-    editable_override: Set[str] = field(default_factory=set)    # additional editable keys
+    cells: Dict[str, str] = field(default_factory=dict)  # rendered text
+    raw_cells: Dict[str, Any] = field(default_factory=dict)  # underlying typed value
+    editable_override: Set[str] = field(default_factory=set)  # additional editable keys
     cell_backgrounds: Dict[str, str] = field(default_factory=dict)  # per-cell color
     cell_fg: Dict[str, str] = field(default_factory=dict)
     cell_bold: Set[str] = field(default_factory=set)
@@ -117,7 +158,9 @@ class GroupedHeader(QHeaderView):
     # +/- 图标边长（含内边距）。R5: 调大更易发现/点击(Excel 式列组折叠)。
     GROUP_ICON_SIZE = 18
 
-    def __init__(self, columns: Sequence[GridColumn], orientation=Qt.Orientation.Horizontal, parent=None):
+    def __init__(
+        self, columns: Sequence[GridColumn], orientation=Qt.Orientation.Horizontal, parent=None
+    ):
         super().__init__(orientation, parent)
         self._columns: List[GridColumn] = list(columns)
         self._marked_keys: Set[str] = set()
@@ -235,9 +278,7 @@ class GroupedHeader(QHeaderView):
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
             return
         # Try wrap if the row is tall enough for two lines.
-        flags = int(
-            Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap
-        )
+        flags = int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap)
         bounding = painter.boundingRect(rect, flags, text)
         if bounding.height() <= rect.height():
             painter.drawText(rect, flags, text)
@@ -254,7 +295,9 @@ class GroupedHeader(QHeaderView):
         y = run_rect.y() + (run_rect.height() - size) // 2
         return QRect(x, y, size, size)
 
-    def _draw_group_toggle_icon(self, painter: QPainter, rect: QRect, collapsed: bool, fg: QColor) -> None:
+    def _draw_group_toggle_icon(
+        self, painter: QPainter, rect: QRect, collapsed: bool, fg: QColor
+    ) -> None:
         painter.save()
         pen = QPen(fg, 1.5)
         painter.setPen(pen)
@@ -323,12 +366,13 @@ class GroupedHeader(QHeaderView):
         return (
             self._top_group_id(logical_index) == group_id
             and self._top_group_id(logical_index - 1) != group_id
-        ) or (
-            curr_col.group_id == group_id and prev_col.group_id != group_id
-        )
+        ) or (curr_col.group_id == group_id and prev_col.group_id != group_id)
 
     def _is_inside_group_run(self, logical_index: int, group_id: str) -> bool:
-        return self._top_group_id(logical_index) == group_id or self._columns[logical_index].group_id == group_id
+        return (
+            self._top_group_id(logical_index) == group_id
+            or self._columns[logical_index].group_id == group_id
+        )
 
     def _top_group_id(self, logical_index: int) -> str:
         c = self._columns[logical_index]
@@ -373,6 +417,7 @@ def _bold_font(base: QFont, point_size: int) -> QFont:
 # ---------------------------------------------------------------------------
 # Model
 # ---------------------------------------------------------------------------
+
 
 class GridModel(QAbstractTableModel):
     BG_ROLE = Qt.ItemDataRole.BackgroundRole
@@ -515,7 +560,9 @@ class GridModel(QAbstractTableModel):
     def mark_retry(self, row_ids: Set[str]) -> None:
         self._retry_rows = set(row_ids)
         if self._rows:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1))
+            self.dataChanged.emit(
+                self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1)
+            )
 
     # ---- QAbstractTableModel API -----------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -628,9 +675,9 @@ DropdownProvider = Callable[[str, GridRow], List[str]]
 # 替代普通 QComboBox, 解决两个痛点:
 #   (A) 用户不知道 setEditable 的输入框是搜索框 → 独立标注了 placeholder
 #   (B) 弹出宽度由列宽决定(很窄) → 自动按内容宽度撑开, 加横向滚动条
-_POPUP_LIST_MAX_W = 700   # 最宽不超过 700px
-_POPUP_LIST_MIN_W = 260   # 最窄保底 260px
-_POPUP_LIST_ROWS = 9      # 列表可见行数(影响弹出高度)
+_POPUP_LIST_MAX_W = 700  # 最宽不超过 700px
+_POPUP_LIST_MIN_W = 260  # 最窄保底 260px
+_POPUP_LIST_ROWS = 9  # 列表可见行数(影响弹出高度)
 
 
 class FilterDropdownEditor(QFrame):
@@ -644,8 +691,7 @@ class FilterDropdownEditor(QFrame):
         self.setFrameShadow(QFrame.Shadow.Raised)
         self.setLineWidth(1)
         self.setStyleSheet(
-            "FilterDropdownEditor{background:#FFFFFF;border:1px solid #BDBDBD;"
-            "border-radius:2px;}"
+            "FilterDropdownEditor{background:#FFFFFF;border:1px solid #BDBDBD;border-radius:2px;}"
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
@@ -969,16 +1015,119 @@ class GridDelegate(QStyledItemDelegate):
 
 
 # ---------------------------------------------------------------------------
+# 科目视角左上角 Excel 式双向大纲级别控件 (大改造III Step4/5)
+# ---------------------------------------------------------------------------
+
+
+class _OutlineCornerControl(QFrame):
+    """Excel 式左上角「格子」: 列(竖排, 贴右竖线) + 行(横排, 贴底), 合成 L 形塞进表头左上角。
+
+    - 横排「行 ①②③④」= 纵向科目层级折叠 → ``rowLevelClicked``(接 ``Grid.collapse_to_level``):
+      ①只看一级科目 ②到二级 ③到三级(各 Cost Code) ④展开到流程明细行。
+    - 竖排「列 ①②③④」= 横向列集切换 → ``colLevelClicked``(接 ``Grid.apply_column_level``):
+      ①最简 ②+合同范围/金额 ③+预算量价/识别/收款单位 ④全部列。
+    - 右键格子 → ``configRequested`` → 配置各列集(右键可改 1/2/3 显示哪些列, 存设置)。
+    只在科目视角(含层级行)显示, 其余视角隐藏 → 对它们零视觉变化。owner 拍板的 Excel 角落布局。
+    """
+
+    rowLevelClicked = pyqtSignal(int)
+    colLevelClicked = pyqtSignal(int)
+    configRequested = pyqtSignal()
+
+    MIN_W = 72  # 角落格子(=行号列)最小宽度: 容纳行横排 + 列竖排
+
+    _BTN_QSS = (
+        "QToolButton { background:#ffffff; border:1px solid #b9c2cf; border-radius:2px;"
+        " color:#374151; font-weight:bold; padding:0; }"
+        " QToolButton:hover { background:#eaf2ff; border-color:#5b8def; }"
+        " QToolButton:checked { background:#2f6fde; border-color:#2459b8; color:#ffffff; }"
+    )
+    _ROW_TIPS = {
+        1: "只看一级科目",
+        2: "展开到二级",
+        3: "展开到三级(各 Cost Code)",
+        4: "展开到流程明细",
+    }
+    _COL_TIPS = {1: "最简列", 2: "+合同范围/金额", 3: "+预算量价/识别/收款单位", 4: "全部列"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("outlineCorner")
+        self.setStyleSheet(
+            "#outlineCorner { background:#eef1f5; border-right:2px solid #aab4c2;"
+            " border-bottom:2px solid #aab4c2; }"
+        )
+        self.setToolTip(
+            "左上角级别控件: 竖排「列」切换显示的列集, 横排「行」按科目层级展开/折叠; 右键可配置列集"
+        )
+        self._col_label = QLabel("列", self)
+        self._col_label.setStyleSheet(
+            "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
+        )
+        self._col_label.setToolTip("横向列集 1/2/3/4(竖排数字)")
+        self._row_label = QLabel("行", self)
+        self._row_label.setStyleSheet(
+            "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
+        )
+        self._row_label.setToolTip("纵向科目层级 1/2/3/4(横排数字)")
+        self._col_btns: List[QToolButton] = self._make_btns(
+            self._COL_TIPS, "列", self.colLevelClicked
+        )
+        self._row_btns: List[QToolButton] = self._make_btns(
+            self._ROW_TIPS, "行", self.rowLevelClicked
+        )
+
+    def _make_btns(self, tips, axis, sig) -> "List[QToolButton]":
+        btns: List[QToolButton] = []
+        for n in (1, 2, 3, 4):
+            b = QToolButton(self)
+            b.setText(str(n))
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(f"{axis}展开到第 {n} 级 — {tips[n]}")
+            b.setStyleSheet(self._BTN_QSS)
+            b.clicked.connect(lambda _checked=False, lv=n: sig.emit(lv))
+            btns.append(b)
+        return btns
+
+    def relayout(self, w: int, h: int) -> None:
+        """据角落格子尺寸(行号列宽 w × 表头高 h)摆放: 列竖排贴右(列字在「1」左), 行横排贴底(行字在上)。"""
+        self.setFixedSize(w, h)
+        bw = bh = 12
+        gap = 1
+        col_x = w - bw - 2  # 列竖排紧贴右竖线(只留 2px), 仍在线左边
+        self._col_label.setGeometry(col_x - 13, 2, 12, bh)  # 列字在竖排「1」左边
+        for i, b in enumerate(self._col_btns):
+            b.setGeometry(col_x, 2 + i * (bh + gap), bw, bh)
+        row_y = h - bh - 3
+        self._row_label.setGeometry(3, row_y - bh - 1, bw, bh)  # 行字在横排上方
+        for i, b in enumerate(self._row_btns):
+            b.setGeometry(3 + i * (bw + gap), row_y, bw, bh)
+
+    def set_active(self, row_lv: int, col_lv: int) -> None:
+        """高亮当前 行/列 级别(超出 1..4 = 不高亮, 如逐组手动折叠后的混合态)。"""
+        for i, b in enumerate(self._row_btns, start=1):
+            b.setChecked(i == row_lv)
+        for i, b in enumerate(self._col_btns, start=1):
+            b.setChecked(i == col_lv)
+
+    def contextMenuEvent(self, e):  # 右键格子(含按钮, 事件冒泡到此) → 配置列集
+        self.configRequested.emit()
+        e.accept()
+
+
+# ---------------------------------------------------------------------------
 # Grid widget
 # ---------------------------------------------------------------------------
 
+
 class Grid(QTableView):
-    cellEdited = pyqtSignal(str, str, str, str)         # row_id, col_key, old, new
-    rowClicked = pyqtSignal(str, str)                   # row_id, col_key
-    rowDoubleClicked = pyqtSignal(str, str)             # row_id, col_key
-    contextRequest = pyqtSignal(str, str, QPoint)       # row_id, col_key, global_pos
-    headerMenuRequested = pyqtSignal(str, QPoint)       # col_key, global_pos (Phase 8.2)
-    groupToggleRequested = pyqtSignal(str)              # group_id; Excel 风格列组 +/- 触发
+    cellEdited = pyqtSignal(str, str, str, str)  # row_id, col_key, old, new
+    rowClicked = pyqtSignal(str, str)  # row_id, col_key
+    rowDoubleClicked = pyqtSignal(str, str)  # row_id, col_key
+    contextRequest = pyqtSignal(str, str, QPoint)  # row_id, col_key, global_pos
+    headerMenuRequested = pyqtSignal(str, QPoint)  # col_key, global_pos (Phase 8.2)
+    groupToggleRequested = pyqtSignal(str)  # group_id; Excel 风格列组 +/- 触发
 
     def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
@@ -1072,7 +1221,9 @@ class Grid(QTableView):
             "QTableView { border: none; border-right: 3px solid #107c41;"
             " background: #FFFFFF; gridline-color: #d9d9d9; }"
         )
-        frozen_header = GroupedHeader(self._model.columns(), Qt.Orientation.Horizontal, self._frozen_view)
+        frozen_header = GroupedHeader(
+            self._model.columns(), Qt.Orientation.Horizontal, self._frozen_view
+        )
         self._frozen_view.setHorizontalHeader(frozen_header)
         self._frozen_header = frozen_header
         self._frozen_header.groupToggleRequested.connect(self.groupToggleRequested)
@@ -1080,12 +1231,30 @@ class Grid(QTableView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._frozen_view.hide()
         # Keep vertical scroll, sort indicator, and section resize in sync.
-        self.verticalScrollBar().valueChanged.connect(self._frozen_view.verticalScrollBar().setValue)
-        self._frozen_view.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
+        self.verticalScrollBar().valueChanged.connect(
+            self._frozen_view.verticalScrollBar().setValue
+        )
+        self._frozen_view.verticalScrollBar().valueChanged.connect(
+            self.verticalScrollBar().setValue
+        )
         self.horizontalHeader().sectionResized.connect(self._on_section_resized)
         self.verticalHeader().sectionResized.connect(self._on_row_resized)
         # 大改造III B1b: 点纵向表头 +/- 开关行 → 折叠/展开该组子行。
         self.verticalHeader().sectionClicked.connect(self._on_outline_toggle)
+        # 大改造III Step4/5: 科目视角左上角 Excel 式双向大纲控件(行横排 + 列竖排)。
+        # 自托管在表头左上角格子里, 只在含层级行(科目视角)时显示; 不动 viewport 边距/滚动几何。
+        self.setCornerButtonEnabled(False)  # 去掉 Qt 自带左上角全选按钮(给角落格子让位)
+        self._cc_row_level = 4  # 纵向科目层级(默认 4 = 全展开, owner: 树默认全部展开)
+        self._cc_col_level = 4  # 横向列集(默认 4 = 全部列)
+        self._cc_col_sets: Dict[int, List[str]] = {}  # 用户右键自定义列集覆盖(空=出厂默认)
+        self._cc_level_persist: Optional[Callable[[int, int, dict], None]] = (
+            None  # 控制器持久化钩子
+        )
+        self._corner = _OutlineCornerControl(self)
+        self._corner.rowLevelClicked.connect(self._on_corner_row_level)
+        self._corner.colLevelClicked.connect(self._on_corner_col_level)
+        self._corner.configRequested.connect(self._on_corner_config)
+        self._corner.hide()
 
         # Fixed one-row footer. It uses its own model so the totals stay pinned
         # while the main table scrolls vertically.
@@ -1114,7 +1283,9 @@ class Grid(QTableView):
             " gridline-color: #d9d9d9; }"
         )
         self._footer_view.hide()
-        self.horizontalScrollBar().valueChanged.connect(self._footer_view.horizontalScrollBar().setValue)
+        self.horizontalScrollBar().valueChanged.connect(
+            self._footer_view.horizontalScrollBar().setValue
+        )
         self.verticalScrollBar().rangeChanged.connect(lambda *_: self._update_footer_geometry())
 
         self._apply_column_widths()
@@ -1190,13 +1361,16 @@ class Grid(QTableView):
         self._sync_frozen_view()
         self._update_footer_geometry()
         self._apply_outline_visibility()
-        print(f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
+        print(
+            f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
+        )
 
     def _apply_outline_visibility(self) -> None:
         """据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。
 
         快路径: 稳定无折叠态(本次/上次都无分组)直接返回, 对无折叠视图零额外开销、保持原生外观。
         大改造III B1b。"""
+        self._update_corner_geometry()  # Step4/5: 据视图是否含层级行 显/隐左上角格子控件
         groups = self._model.outline_groups()
         active = bool(groups)
         if not active and not self._outline_was_active:
@@ -1213,10 +1387,7 @@ class Grid(QTableView):
             h = r in hidden
             self.setRowHidden(r, h)
             self._frozen_view.setRowHidden(r, h)
-        vh = self.verticalHeader()
-        strip = vh.strip_width() if hasattr(vh, "strip_width") else 0
-        num_w = self.fontMetrics().horizontalAdvance(str(max(total, 1)))
-        vh.setFixedWidth(strip + num_w + 16)
+        self.verticalHeader().setFixedWidth(self._cc_corner_width())
         self._outline_was_active = active
 
     def _on_outline_toggle(self, row: int) -> None:
@@ -1224,19 +1395,59 @@ class Grid(QTableView):
         if row not in self._model.outline_groups():
             return
         self._model.toggle_group(row)
+        self._cc_row_level = 0  # 逐组手动折叠 → 非统一级别, 行级别按钮不高亮
         self._apply_outline_visibility()
         self._update_footer_geometry()
         self._update_frozen_geometry()
 
+    def _corner_active(self) -> bool:
+        """是否处于「带科目层级」的视图(=科目视角): 任一行 cost_code_level>0。"""
+        return bool(any(getattr(self._model, "_levels", []) or []))
+
+    def _cc_corner_width(self) -> int:
+        """行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。
+
+        ★根因根治: collapse_to_level/_apply_outline_visibility 都经此取宽, 折叠后不会把行号列
+        重置回比角落格子还窄 → 竖排「列」号永远在竖线左边、不溢出到 Cost Code 列。"""
+        vh = self.verticalHeader()
+        strip = vh.strip_width() if hasattr(vh, "strip_width") else 0
+        num_w = self.fontMetrics().horizontalAdvance(str(max(self._model.rowCount(), 1)))
+        base = strip + num_w + 16
+        return max(_OutlineCornerControl.MIN_W, base) if self._corner_active() else base
+
+    def _update_corner_geometry(self) -> None:
+        """科目视角(含层级行)显示左上角 Excel 式格子控件并钉在表头左上角; 其余视图隐藏。
+
+        自托管: 加宽行号列到 ``_cc_corner_width`` 后把格子盖在行号列上方的表头角区,
+        只 move/show, 不碰 viewport 边距与滚动范围 → 对其它视角零影响、对折叠滚动零副作用。
+        大改造III Step4/5。"""
+        corner = getattr(self, "_corner", None)
+        if corner is None:
+            return
+        if not self._corner_active():
+            corner.hide()
+            return
+        w = self._cc_corner_width()
+        self.verticalHeader().setFixedWidth(w)  # 确保行号列 ≥ 格子宽(根因根治)
+        h = self.horizontalHeader().height()
+        fw = self.frameWidth()
+        corner.relayout(w, h)
+        corner.move(fw, fw)
+        corner.set_active(self._cc_row_level, self._cc_col_level)
+        corner.show()
+        corner.raise_()
+
     def collapse_to_level(self, n: int) -> None:
         """折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。
 
-        这是"科目层级"折叠级别按钮的底层逻辑(按钮 UI 随首个层级化视图落地)。无任何层级行时
-        为安全空操作。大改造III B1b。"""
+        这是"科目层级"折叠级别按钮的底层逻辑(左上角格子横排「行」)。无任何层级行时
+        为安全空操作。大改造III B1b / Step4。"""
         model = self._model
         levels = getattr(model, "_levels", []) or []
         if not any(levels):
             return
+        # Step4: 记录当前折叠级别供左上角行按钮高亮(n≤0=全展开等同到最深级), 并随刷新保持。
+        self._cc_row_level = int(n) if int(n) >= 1 else max(levels, default=4)
         groups = model.outline_groups()
         total = model.rowCount()
         n = int(n)
@@ -1250,13 +1461,77 @@ class Grid(QTableView):
             self.setRowHidden(r, h)
             self._frozen_view.setRowHidden(r, h)
         model.headerDataChanged.emit(Qt.Orientation.Vertical, 0, max(0, total - 1))
-        vh = self.verticalHeader()
-        strip = vh.strip_width() if hasattr(vh, "strip_width") else 0
-        num_w = self.fontMetrics().horizontalAdvance(str(max(total, 1)))
-        vh.setFixedWidth(strip + num_w + 16)
+        self.verticalHeader().setFixedWidth(self._cc_corner_width())
         self._outline_was_active = bool(groups)
         self._update_footer_geometry()
         self._update_frozen_geometry()
+        self._update_corner_geometry()  # Step4: 同步左上角格子高亮
+
+    def apply_column_level(self, n: int) -> None:
+        """横向 4 级 outline(左上角格子竖排「列」): 按第 n 级列集显示列(仅 COST_CODE)。
+
+        n≥4 或无该级定义 = 显示全部列。仅作用 COST_CODE 视角(其它视角列可见性由各自
+        visible_columns 决定, 此处空操作)。随刷新由 apply_state 重新套用。大改造III Step5。"""
+        self._cc_col_level = int(n)
+        if self._model._mode != ViewMode.COST_CODE:
+            return
+        from .grid_columns import cost_code_column_level_keys
+
+        keys = cost_code_column_level_keys(n, self._cc_col_sets or None)
+        cols = self._model.columns()
+        for i, c in enumerate(cols):
+            hide = keys is not None and c.key not in keys
+            self.setColumnHidden(i, hide)
+            self._frozen_view.setColumnHidden(i, hide)
+            self._footer_view.setColumnHidden(i, hide)
+        self._update_corner_geometry()
+        self._update_footer_geometry()
+        self._update_frozen_geometry()
+
+    # ---- 左上角格子: 行/列 级别 用户交互 + 持久化 -------------------------------
+    def _on_corner_row_level(self, n: int) -> None:
+        self.collapse_to_level(n)
+        self._persist_cc_levels()
+
+    def _on_corner_col_level(self, n: int) -> None:
+        self.apply_column_level(n)
+        self._persist_cc_levels()
+
+    def set_cost_code_levels(self, row_level=None, col_level=None) -> None:
+        """控制器恢复上次的 行/列 级别(刷新前注入; 不立即重绘, 由后续 apply_state 套用)。"""
+        if row_level is not None:
+            self._cc_row_level = int(row_level)
+        if col_level is not None:
+            self._cc_col_level = int(col_level)
+
+    def set_column_level_sets(self, custom: Optional[Dict[int, List[str]]]) -> None:
+        """控制器注入用户自定义列集覆盖(右键配置 + SettingsDAO 持久化的恢复值)。"""
+        self._cc_col_sets = dict(custom or {})
+
+    def set_level_persist_callback(self, cb) -> None:
+        """控制器注入持久化钩子 cb(row_level, col_level, custom_sets) → 存 SettingsDAO。"""
+        self._cc_level_persist = cb
+
+    def _persist_cc_levels(self) -> None:
+        cb = getattr(self, "_cc_level_persist", None)
+        if cb is None:
+            return
+        try:
+            cb(self._cc_row_level, self._cc_col_level, dict(self._cc_col_sets or {}))
+        except Exception:
+            pass
+
+    def _on_corner_config(self) -> None:
+        """右键左上角格子 → 配置每个「列」级别(1/2/3)显示哪些列; 改完立即生效 + 持久化。Step5。"""
+        try:
+            from .cost_code_column_level_dialog import CostCodeColumnLevelDialog
+        except Exception:
+            return
+        dlg = CostCodeColumnLevelDialog(self._cc_col_sets, self)
+        if dlg.exec():
+            self._cc_col_sets = dlg.result_sets()
+            self.apply_column_level(self._cc_col_level)
+            self._persist_cc_levels()
 
     def export_snapshot(self, sheet_name: str = ""):
         """把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 +
@@ -1447,7 +1722,14 @@ class Grid(QTableView):
         self._sync_frozen_view()
         self._update_footer_geometry()
         self._apply_outline_visibility()
-        print(f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}")
+        # Step4/5: 科目视角恢复上次的 行/列 级别(刷新会重置行列可见性, 这里重新套用; 不持久化)。
+        if self._model._mode == ViewMode.COST_CODE and not self._model.matrix_mode():
+            self.apply_column_level(self._cc_col_level)
+            if 1 <= int(self._cc_row_level or 0) <= 4:
+                self.collapse_to_level(self._cc_row_level)
+        print(
+            f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
+        )
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
@@ -1653,6 +1935,7 @@ class Grid(QTableView):
         super().resizeEvent(event)
         self._update_frozen_geometry()
         self._update_footer_geometry()
+        self._update_corner_geometry()  # Step4/5: 重定位左上角格子控件
 
     def _update_footer_geometry(self) -> None:
         if not getattr(self, "_footer_view", None) or not self._footer_model.rowCount():
