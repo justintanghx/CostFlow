@@ -3527,6 +3527,7 @@ class AnalysisMixin:
 
         try:
             from costflow.db import ProjectBudgetVersionDAO
+            from costflow.services.cost_code_utils import normalise_cost_code
             from costflow.services.project_budget_workbook import field_index_map
 
             idx = getattr(self, "_costflow_cost_codes", None)
@@ -3543,7 +3544,20 @@ class AnalysisMixin:
                     continue
                 values = (grid or {}).get("values") or []
                 f2i = field_index_map(label_map)
-                for r_str, rec in (recognized or {}).items():
+                # 按行序处理, 给每行打两个标记(求和「身份证」+ 三态用):
+                #   is_breakdown: Cost Code 单元格为空、靠继承上一行得到码的行 = 明细拆解行。
+                #     presenter._budget_contrib_rows 据科目行形态三态求和(带量价=清单明细+拆解都计 / 无量价
+                #     有金额=纯小计只计自己 / 无量价无金额=码头计拆解)。
+                #   is_rolled: 锚行「写明的码规范化后 != 识别码」= 它被归并/改配到别的码(如 Basement
+                #     03-30-0000→03-00-0000 / Stucco 09-24-0000→07-24-0000)。明细行继承同码锚行。
+                #     presenter._code_budget_own 据此「逐码 own 只算 explicit==识别码的自身行」, 归并进来的
+                #     is_rolled 行当该码 breakdown 不重复加(防 03-00-0000 的 L1 小计被 Basement 双计成 738k)。
+                cur_bare = None
+                cur_rolled = False
+                for r_str, rec in sorted(
+                    (recognized or {}).items(),
+                    key=lambda kv: int(kv[0]) if str(kv[0]).lstrip("-").isdigit() else 0,
+                ):
                     try:
                         r = int(r_str)
                     except (ValueError, TypeError):
@@ -3555,12 +3569,15 @@ class AnalysisMixin:
                     if idx is not None:
                         ent = idx.get(combined)
                         bare = ent.code if ent is not None else combined
-                    # owner 2026-06-13(两轮订正): 标记本行是不是「缩进明细拆解行」—— 预算表里
-                    # Cost Code 单元格为空、靠继承上一行得到码的行 = 拆解行。presenter._budget_contrib_rows
-                    # 据此按科目行形态三态求和: 科目行带量价(清单明细)→ 科目行+拆解行都计(560
-                    # Appliances 8,750+7 行=29,750); 科目行无量价有金额(纯小计)→ 只计科目行(850
-                    # Cabinet 7,378.82 不双计); 科目行无量价无金额(码头)→ 计拆解行(61 Irving)。
                     raw_cc = str(_cell(values, f2i, r, "cost_code") or "").strip()
+                    if raw_cc:
+                        ex_tok = raw_cc.split()[0] if raw_cc.split() else ""
+                        ex = normalise_cost_code(ex_tok)
+                        cur_bare = bare
+                        cur_rolled = bool(ex) and ex != bare
+                        is_rolled = cur_rolled
+                    else:
+                        is_rolled = cur_rolled if cur_bare == bare else False
                     out[bare].append(
                         {
                             "item": str(_cell(values, f2i, r, "item") or ""),
@@ -3572,11 +3589,37 @@ class AnalysisMixin:
                             "remark": str(_cell(values, f2i, r, "remark") or ""),
                             "project_id": str(pid),
                             "is_breakdown": not bool(raw_cc),
+                            "is_rolled": is_rolled,
                         }
                     )
         except Exception as e:
             print(f"_v2_load_project_budgets_by_code warning: {e}")
         return dict(out)
+
+    def _v2_budget_grand_total(self, project_ids) -> float:
+        """各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。
+
+        owner 2026-06-13「求和身份证」: 科目视角预算合计直接锚定此值, 不靠逐码累加凑——归并到上级码
+        的非标预算(Basement 等)会被叶子去重丢、或尾部加价(61 Irving Contingency)在分部层级之外,
+        任何逐码求和都凑不出 Excel 总额; 唯有预算表自己的合计行金额是权威。"""
+        if self._costflow_db is None:
+            return 0.0
+        total = 0.0
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+
+            dao = ProjectBudgetVersionDAO(self._costflow_db)
+            for pid in project_ids or []:
+                ver = dao.current_for_project("local", str(pid))
+                if ver is None:
+                    continue
+                try:
+                    total += float(ver["budget_amount"] or 0.0)
+                except (TypeError, ValueError, KeyError):
+                    pass
+        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
+            print(f"_v2_budget_grand_total warning: {e}")
+        return round(total, 2)
 
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""

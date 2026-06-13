@@ -237,6 +237,31 @@ class GridMixin:
             print(f"_v2_project_budgets_for_records warning: {e}")
             return {}
 
+    def _v2_budget_grand_total_for_records(self, records, hide_split_row_ids=None) -> float:
+        """科目视角合计行的预算 = 锚定各涉及项目预算表「合计行金额」(=Excel 总额, 权威)之和。
+
+        ★只在**无表头筛选**时锚定(全量看项目 → 合计=Excel); 有表头筛选时返回 0 → build_footer_row
+        退回逐码 own 求和(只统计可见子集, 与动态等列一致)。非科目视角返回 0(其它视角不接工作簿预算)。
+        项目集与 :meth:`_v2_project_budgets_for_records` 同口径(可见叶子 recognized_project_id)。"""
+        if getattr(self._v2_view_mode, "value", "") != "cost_code":
+            return 0.0
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        if (getattr(self, "_v2_header_filters_by_mode", {}) or {}).get(mode_key):
+            return 0.0  # 有表头筛选 → 不锚定项目总额, 由逐码求和统计可见子集
+        engine = self._costflow_split_engine
+        if engine is None:
+            return 0.0
+        hide = hide_split_row_ids or set()
+        pids = set()
+        for rec in records or []:
+            for sr in engine.rows_by_record.get(rec.record_id, []) or []:
+                if hide and getattr(sr, "row_id", None) in hide:
+                    continue
+                pid = str(getattr(sr, "recognized_project_id", "") or "")
+                if pid:
+                    pids.add(pid)
+        return self._v2_budget_grand_total(pids) if pids else 0.0
+
     def _v2_load_payment_view(self, records=None):
         """付款视角: 按当前筛选的流程聚合按月支付额, 装载复合控件(汇总+各项目子标签)。大改造III C1e。"""
         from costflow.services.payment_timeline import aggregate_monthly_payments
@@ -1447,6 +1472,7 @@ class GridMixin:
                         rows,
                         runtime_columns,
                         self._v2_view_mode,
+                        budget_grand_total=self._v2_budget_grand_total_for_records(records),
                     )
                 except Exception as e:
                     print(f"footer build warning: {e}")
@@ -1593,6 +1619,9 @@ class GridMixin:
                     rows,
                     visible_columns(self._v2_view_mode, self._v2_hidden_keys),
                     self._v2_view_mode,
+                    budget_grand_total=self._v2_budget_grand_total_for_records(
+                        records, hide_split_row_ids=hide_split_ids
+                    ),
                 )
             except Exception as e:
                 print(f"footer build warning: {e}")

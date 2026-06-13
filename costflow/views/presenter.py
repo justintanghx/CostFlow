@@ -762,9 +762,17 @@ def build_rows(
 
 
 def build_footer_row(
-    rows: Sequence[GridRow], columns: Sequence[object], view_mode: ViewMode
+    rows: Sequence[GridRow],
+    columns: Sequence[object],
+    view_mode: ViewMode,
+    budget_grand_total: Optional[float] = None,
 ) -> Optional[GridRow]:
-    """Build a footer total from the rows currently visible in the grid."""
+    """Build a footer total from the rows currently visible in the grid.
+
+    ``budget_grand_total`` (owner 2026-06-13「求和身份证」, 仅科目视角无表头筛选时由控制器传入):
+    科目视角预算合计 = 锚定预算表「合计行金额」(=Excel 总额, 权威), 覆盖逐码累加值——归并到上级码
+    的非标预算/尾部加价在分部层级之外, 逐码求和凑不出 Excel 总额。``None``(有筛选/别视角)→ 维持
+    逐码 own 求和(只统计可见子集)。"""
     if not rows:
         return None
     amount_keys = {
@@ -880,6 +888,15 @@ def build_footer_row(
         footer.cell_bold.update({"subject_incurred_dynamic_cost", "subject_dynamic_cost"})
         footer.cell_fg["subject_incurred_dynamic_cost"] = ui_colors.FOOTER_FG
         footer.cell_fg["subject_dynamic_cost"] = ui_colors.FOOTER_FG
+    if (
+        view_mode == ViewMode.COST_CODE
+        and budget_grand_total is not None
+        and "bg_amount" in amount_keys
+    ):
+        # owner 2026-06-13「求和身份证」: 科目视角预算合计锚定 Excel 合计行金额(权威), 覆盖逐码累加。
+        footer.cells["bg_amount"] = _fmt_amount(budget_grand_total)
+        footer.cell_bold.add("bg_amount")
+        footer.cell_fg["bg_amount"] = ui_colors.FOOTER_FG
     return footer
 
 
@@ -2563,9 +2580,20 @@ def _budget_contrib_rows(wb_rows):
 
 
 def _code_budget_own(wb_rows) -> float:
-    """该码自己的预算金额 = 计入行(见 :func:`_budget_contrib_rows`)的预算之和, 既不漏清单明细行、
-    也不把纯小计行与其细分双计。"""
-    return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(wb_rows)), 2)
+    """该码自己的预算金额。
+
+    ① 三态计入(见 :func:`_budget_contrib_rows`): 既不漏清单明细行, 也不把纯小计行与其细分双计。
+    ② owner 2026-06-13「求和身份证」: 只算**本码自己写明的行**(``is_rolled`` 假)—— 被归并/改配进来的
+       别码行(``is_rolled`` 真, 如 Basement 03-30-0000 归进 03-00-0000)是该码小计的一部分, 当 breakdown
+       不重复加(防 03-00-0000 的 L1 小计 426k 被 Basement 312k 双计成 738k)。自身行算不出金额
+       (own≈0, 如某二级码本身无小计行、预算全在归并进来的三级上)→ 退回归并行之和。
+    未标 ``is_rolled`` 的老路径/老测试 → 全部当自身行 → 行为不变(向后兼容)。"""
+    own = [r for r in wb_rows if not r.get("is_rolled")]
+    own_amt = round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(own)), 2)
+    if abs(own_amt) > 1e-9 or len(own) == len(wb_rows):
+        return own_amt
+    rolled = [r for r in wb_rows if r.get("is_rolled")]
+    return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(rolled)), 2)
 
 
 def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:

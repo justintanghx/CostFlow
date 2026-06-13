@@ -100,6 +100,44 @@ class CodeBudgetOwnPureTest(unittest.TestCase):
         ]
         self.assertEqual(_code_budget_own(rows), 7378.82)
 
+    def test_own_rolled_no_double_count(self):
+        # owner 2026-06-13 求和身份证: 03-00-0000 自身 L1 小计 426k(本含 Basement, is_rolled 假) +
+        # 归并进来的 Basement 312k(is_rolled 真) → 只算自身 426k(Basement 是它小计一部分, 当 breakdown
+        # 不重复加, 防双计成 738k)。
+        rows = [
+            {"budget": "426000", "is_breakdown": False, "is_rolled": False},
+            {"budget": "312150", "is_breakdown": False, "is_rolled": True},
+        ]
+        self.assertEqual(_code_budget_own(rows), 426000.0)
+
+    def test_own_zero_falls_back_to_rolled(self):
+        # 某二级码本身无小计行(own≈0), 预算全在归并进来的三级清单行上 → 退回归并行之和 = 72,000。
+        rows = [
+            {
+                "budget": "40000",
+                "quantity": "1",
+                "unit_price": "40000",
+                "is_breakdown": False,
+                "is_rolled": True,
+            },
+            {
+                "budget": "32000",
+                "quantity": "1",
+                "unit_price": "32000",
+                "is_breakdown": False,
+                "is_rolled": True,
+            },
+        ]
+        self.assertEqual(_code_budget_own(rows), 72000.0)
+
+    def test_legacy_no_is_rolled_unchanged(self):
+        # 老路径不带 is_rolled → 全部当自身行 → 三态求和不变(纯小计 100 + 其拆解 50 → 只算 100)。
+        rows = [
+            {"budget": "100", "is_breakdown": False},
+            {"budget": "50", "is_breakdown": True},
+        ]
+        self.assertEqual(_code_budget_own(rows), 100.0)
+
 
 class LoaderBreakdownTagTest(unittest.TestCase):
     def setUp(self):
@@ -231,6 +269,64 @@ class LoaderBreakdownTagTest(unittest.TestCase):
         self.assertEqual([r["is_breakdown"] for r in rows], [False, True, True])
         # 纯小计科目行无量价 → 只计 7,378.82(非 14,757.64 双计)。
         self.assertEqual(_code_budget_own(rows), 7378.82)
+
+    def test_loader_marks_rolled_anchor_no_double_count(self):
+        # owner 2026-06-13 求和身份证: 自创二级 03-30-0000 Basement 被识别归并到一级 03-00-0000
+        # (cell 写明码 != 识别码) → loader 标 is_rolled; _code_budget_own 只算 03-00-0000 自身 L1
+        # 小计(本含 Basement), Basement 当 breakdown 不重复加(防双计)。
+        from costflow.cost_code import CostCodeEntry, CostCodeIndex
+        from costflow.db import ProjectBudgetVersionDAO
+
+        idx = CostCodeIndex(
+            [
+                CostCodeEntry("03-00-0000", "Concrete", desc_zh="混凝土"),
+                CostCodeEntry("03-31-0000", "Slab on grade", desc_zh="地坪"),
+            ]
+        )
+        snapshot = {
+            "values": [
+                ["Cost Code", "清单项", "工程量", "单位", "单价", "预算金额", "备注"],
+                ["03-00-0000", "Concrete", "", "", "", "1000", ""],  # L1 own 小计(本含 Basement)
+                ["03-30-0000", "Basement", "", "", "", "600", ""],  # 自创二级 → 归并到 03-00-0000
+                ["03-31-0000", "Slab on grade", "", "", "", "400", ""],  # 字典内二级(own)
+            ]
+        }
+        label_map = {
+            "0": "cost_code",
+            "1": "item",
+            "2": "quantity",
+            "3": "unit",
+            "4": "unit_price",
+            "5": "budget",
+            "6": "remark",
+        }
+        recognized = {
+            "1": {"cost_code": "03-00-0000 Concrete", "desc_zh": "混凝土"},
+            "2": {
+                "cost_code": "03-00-0000 Concrete",
+                "desc_zh": "混凝土",
+            },  # Basement 归并到 03-00-0000
+            "3": {"cost_code": "03-31-0000 Slab on grade", "desc_zh": "地坪"},
+        }
+        ProjectBudgetVersionDAO(self.db).add_version(
+            "local",
+            "S0003",
+            {
+                "version_id": "v1",
+                "header_row_number": 0,
+                "summary_row_index": -1,
+                "snapshot": snapshot,
+                "column_label_map": label_map,
+                "recognized": recognized,
+            },
+        )
+        w = self._stub_window(idx)
+        by_code = w._v2_load_project_budgets_by_code(["S0003"])
+        # L1 own 行 is_rolled=False, Basement 行(cell 03-30-0000 != 识别 03-00-0000) is_rolled=True。
+        self.assertEqual([r["is_rolled"] for r in by_code["03-00-0000"]], [False, True])
+        # 03-00-0000 逐码 = 自身 1000(不把 Basement 600 双计成 1600)。
+        self.assertEqual(_code_budget_own(by_code["03-00-0000"]), 1000.0)
+        self.assertEqual(_code_budget_own(by_code["03-31-0000"]), 400.0)
 
 
 if __name__ == "__main__":
