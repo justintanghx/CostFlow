@@ -1415,6 +1415,9 @@ class AnalysisMixin:
         if action_id == "ai.local_review":
             self._v2_local_ai_review()
             return
+        if action_id == "ai.health_check":
+            self._v2_open_health_check()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2664,6 +2667,34 @@ class AnalysisMixin:
         QMessageBox.information(
             self, "本地核对", f"已写回 {applied} 项（跳过 {skipped} 项）。紫色标记、可撤销。"
         )
+
+    def _v2_open_health_check(self) -> None:
+        """AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            from costflow.db import OcrTextCacheDAO
+            from costflow.services.doc_intelligence.anomaly import scan_anomalies, sort_findings
+            from costflow.views.health_check_dialog import HealthCheckDialog
+
+            recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is not None:
+                recs = [r for r in recs if r.record_id in self._v2_filtered_ids]
+            rows = [
+                {
+                    "record_id": r.record_id,
+                    "payee": r.get("payee"),
+                    "amount": r.get("amount"),
+                    "attachment_count": r.get("attachment_count"),
+                }
+                for r in recs
+            ]
+            findings = sort_findings(scan_anomalies(rows))
+            dao = OcrTextCacheDAO(self._costflow_db) if self._costflow_db is not None else None
+            search_fn = (lambda q: dao.search(q)) if dao is not None else None
+            HealthCheckDialog(self, findings=findings, search_fn=search_fn).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "本地体检", f"打开失败：\n{e}")
 
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
