@@ -1578,9 +1578,14 @@ def _build_cost_code_view(
             qty_sum = round(sum(_to_float(r.get("quantity")) for r in count_rows), 4)
             amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
             single = count_rows[0] if len(count_rows) == 1 else None
-            header.cells["bg_item"] = (
-                str(single.get("item") or "") if single else f"{len(count_rows)} 项预算"
-            )
+            # owner 2026-06-13: 预算为空的行空着即可, 不显「0 项预算」。单条→透传清单项;
+            # 多条→「N 项预算」; 零条(该码无计入预算)→ 留空。
+            if single:
+                header.cells["bg_item"] = str(single.get("item") or "")
+            elif count_rows:
+                header.cells["bg_item"] = f"{len(count_rows)} 项预算"
+            else:
+                header.cells["bg_item"] = ""
             header.cells["bg_desc"] = str(single.get("description") or "") if single else ""
             header.cells["bg_qty"] = str(qty_sum) if qty_sum else ""
             header.cells["bg_unit"] = str(single.get("unit") or "") if single else ""

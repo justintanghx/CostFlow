@@ -258,6 +258,25 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(h.cells.get("bg_remark"), "备注X")
         self.assertEqual(float(h.cells["bg_amount"].replace(",", "")), 888.0)
 
+    def test_empty_budget_shows_blank_not_zero_items(self):
+        # owner 2026-06-13: 预算为空的行空着即可, 不显「0 项预算」(码头占位行无量价无金额 → 计入行为空)。
+        eng = SplitEngine(_proj_index(), _cc_index())
+        rec = _rec(62, sw_cost_code="04-42-0010", amount="100")
+        eng.auto_split(rec)
+        # 码头占位行: 无 quantity/unit_price/budget → _budget_contrib_rows 返回空 → 0 计入行。
+        pbc = {"04-42-0010": [{"item": "", "budget": "", "quantity": "", "unit_price": ""}]}
+        rows = build_rows(
+            [rec],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj_index()),
+            project_budgets_by_code=pbc,
+        )
+        h = {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}["04-42-0010"]
+        self.assertEqual(h.cells.get("bg_item"), "")  # 不是「0 项预算」
+        self.assertEqual(h.cells.get("bg_amount"), "")
+
     def test_budget_detail_rows_and_flow_contract_grouping(self):
         from costflow.views.presenter import set_contract_match_context
 
