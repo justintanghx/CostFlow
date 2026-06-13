@@ -156,10 +156,12 @@ class CornerControlGridTest(unittest.TestCase):
 
     def test_persist_callback_only_on_user_click(self):
         captured = []
-        self.g.set_level_persist_callback(lambda r, c, s: captured.append((r, c)))
+        # 多视图: 持久化回调签名 = (levels_by_mode, col_sets_by_mode); 级别按视图存。
+        self.g.set_level_persist_callback(lambda levels, sets: captured.append(levels))
         self.g._on_corner_col_level(2)
         self.g._on_corner_row_level(3)
-        self.assertEqual(captured[-1], (3, 2))  # (row_level, col_level)
+        self.assertTrue(captured)
+        self.assertIn([3, 2], list(captured[-1].values()))  # COST_CODE 视图 = (row=3, col=2)
 
 
 class CornerHiddenOnOtherViewsTest(unittest.TestCase):

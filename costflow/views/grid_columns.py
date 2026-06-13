@@ -1930,14 +1930,51 @@ COST_CODE_COLUMN_LEVELS: Dict[int, List[str]] = {1: _CC_COL_L1, 2: _CC_COL_L2, 3
 # 身份列: 配置弹窗里恒勾、不可取消(否则一行没了 Cost Code 没法看)。
 COST_CODE_COLUMN_MANDATORY = ("cc_code",)
 
+# ★大改造III(owner 2026-06-13): 把左上角行列 outline 推广到多视图。各视图一套出厂默认列集
+# (列①最简→列④全部); 用户右键角落可改、按视图持久化。第 4 级恒=全部列(不在表里)。
+COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
+    ViewMode.COST_CODE: COST_CODE_COLUMN_LEVELS,
+    # 科目释义字典(5 列): code+中文 → +英文 → +中文范围 → 全部(+英文范围)。
+    ViewMode.COST_CODE_DICT: {
+        1: ["ccd_code", "ccd_desc_zh"],
+        2: ["ccd_code", "ccd_desc_zh", "ccd_desc"],
+        3: ["ccd_code", "ccd_desc_zh", "ccd_desc", "ccd_scope_zh"],
+    },
+    # 费用类别(8 列): 类别+码+预算+动态 → +已发生/待发生 → +中文描述/口径说明 → 全部。
+    ViewMode.FEE_CATEGORY: {
+        1: ["fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost"],
+        2: [
+            "fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost",
+            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost",
+        ],
+        3: [
+            "fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost",
+            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost",
+            "fee_cc_desc_zh", "fee_notes",
+        ],
+    },
+}
+# 各视图的身份列(配置弹窗恒勾不可取消)。
+COLUMN_LEVEL_MANDATORY_BY_MODE: Dict[ViewMode, tuple] = {
+    ViewMode.COST_CODE: COST_CODE_COLUMN_MANDATORY,
+    ViewMode.COST_CODE_DICT: ("ccd_code",),
+    ViewMode.FEE_CATEGORY: ("fee_category", "fee_cc_code"),
+}
 
-def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]]] = None):
-    """COST_CODE 视角第 ``level`` 级横向 outline 应显示的列 key 集合。
 
-    ``level`` ≥ 4 或无该级定义 → 返回 ``None`` = 显示全部列。``custom`` 为用户右键配置的
-    覆盖(``{1:[...],2:[...],3:[...]}``), 提供则覆盖对应级别的出厂默认。大改造III Step5。
-    """
-    sets = dict(COST_CODE_COLUMN_LEVELS)
+def view_has_column_levels(mode: ViewMode) -> bool:
+    """该视图是否启用横向「列级别」outline(左上角竖排列按钮)。"""
+    return mode in COLUMN_LEVELS_BY_MODE
+
+
+def column_level_keys(
+    mode: ViewMode, level: int, custom: Optional[Dict[int, List[str]]] = None
+):
+    """某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。
+
+    ``level`` ≥ 4 或无该级定义 → 返回 ``None`` = 显示全部列。``custom`` 为用户右键配置覆盖。
+    大改造III(owner 2026-06-13 推广多视图)。"""
+    sets = dict(COLUMN_LEVELS_BY_MODE.get(mode, {}))
     if custom:
         for k, v in custom.items():
             if v:
@@ -1945,8 +1982,12 @@ def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]
     keys = sets.get(int(level))
     if not keys:
         return None
-    # 强制带上身份列。
-    return set(keys) | set(COST_CODE_COLUMN_MANDATORY)
+    return set(keys) | set(COLUMN_LEVEL_MANDATORY_BY_MODE.get(mode, ()))
+
+
+def cost_code_column_level_keys(level: int, custom: Optional[Dict[int, List[str]]] = None):
+    """COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。"""
+    return column_level_keys(ViewMode.COST_CODE, level, custom)
 
 
 # ② 管理员放开的「数据列」白名单：默认 editable=False、但属于可手改的原始流程数据、

@@ -210,6 +210,7 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
             level=0,
             is_group=False,
             background=LEVEL_BG.get(level, "#FFFFFF"),
+            cost_code_level=level,  # 大改造III: 左上角行 outline 按字典 Cost Code 层级折叠
         )
         row.cells["ccd_code"] = code
         row.cells["ccd_desc"] = str(r["description"] or "")
@@ -2944,6 +2945,7 @@ def _build_fee_category_view(
             level=0,
             is_group=True,
             background="#F1F8FE",
+            cost_code_level=1,  # 大改造III: 费用类别表头行 = 一级, 左上角行 outline 可折成「只看类别」
         )
         row.cells["fee_category"] = category
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
@@ -2968,6 +2970,7 @@ def _build_fee_category_view(
                 level=0,
                 is_group=False,
                 background="#FFFFFF",
+                cost_code_level=2,  # 大改造III: 费用类别明细行 = 二级(类别下的码)
             )
             detail.cells["fee_category"] = category
             detail.cells["fee_cc_code"] = item["combined"]  # R8: code␠desc 合并一列

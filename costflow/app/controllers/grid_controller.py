@@ -2024,38 +2024,35 @@ class GridMixin:
         except Exception as e:
             print(f"_v2_persist_collapsed_groups warning: {e}")
 
-    # ---- 科目视角左上角 Excel 格子: 行/列 级别 + 自定义列集 持久化 (大改造III Step4/5) ----
+    # ---- 左上角 Excel 格子: 各视图 行/列 级别 + 自定义列集 持久化 (Step4/5 + 多视图) ----
     def _v2_wire_cost_code_levels(self) -> None:
-        """加载上次的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。"""
+        """加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。
+
+        owner 2026-06-13 推广多视图后, 级别/列集 都按视图(ViewMode.value 字符串键)存。"""
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is None:
             return
         cache = getattr(self, "_costflow_cache", None)
         if cache is not None:
             try:
-                lv = cache.get_user_pref("cost_code_levels", None)
-                if isinstance(lv, dict):
-                    grid.set_cost_code_levels(row_level=lv.get("row"), col_level=lv.get("col"))
-                cs = cache.get_user_pref("cost_code_col_sets", None)
-                if isinstance(cs, dict):
-                    grid.set_column_level_sets({int(k): list(v) for k, v in cs.items() if v})
+                levels = cache.get_user_pref("outline_levels_by_view", None)
+                col_sets = cache.get_user_pref("outline_col_sets_by_view", None)
+                grid.set_levels_state(
+                    levels if isinstance(levels, dict) else None,
+                    col_sets if isinstance(col_sets, dict) else None,
+                )
             except Exception as e:
                 print(f"_v2_wire_cost_code_levels load warning: {e}")
         grid.set_level_persist_callback(self._v2_persist_cost_code_levels)
 
-    def _v2_persist_cost_code_levels(self, row_level, col_level, custom_sets) -> None:
-        """用户点左上角行/列按钮或改列集配置时, 存最新 级别+列集(重开 app 恢复)。"""
+    def _v2_persist_cost_code_levels(self, levels_by_mode, col_sets_by_mode) -> None:
+        """用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。"""
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
             return
         try:
-            cache.set_user_pref(
-                "cost_code_levels", {"row": int(row_level), "col": int(col_level)}
-            )
-            cache.set_user_pref(
-                "cost_code_col_sets",
-                {str(k): list(v) for k, v in (custom_sets or {}).items() if v},
-            )
+            cache.set_user_pref("outline_levels_by_view", dict(levels_by_mode or {}))
+            cache.set_user_pref("outline_col_sets_by_view", dict(col_sets_by_mode or {}))
         except Exception as e:
             print(f"_v2_persist_cost_code_levels warning: {e}")
 

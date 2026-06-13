@@ -1090,19 +1090,32 @@ class _OutlineCornerControl(QFrame):
             btns.append(b)
         return btns
 
+    def set_axes(self, show_row: bool, show_col: bool) -> None:
+        """按视图能力决定显哪根轴: 有行层级显「行」横排, 启用列级别显「列」竖排(多视图推广)。"""
+        self._show_row = bool(show_row)
+        self._show_col = bool(show_col)
+        self._row_label.setVisible(self._show_row)
+        for b in self._row_btns:
+            b.setVisible(self._show_row)
+        self._col_label.setVisible(self._show_col)
+        for b in self._col_btns:
+            b.setVisible(self._show_col)
+
     def relayout(self, w: int, h: int) -> None:
         """据角落格子尺寸(行号列宽 w × 表头高 h)摆放: 列竖排贴右(列字在「1」左), 行横排贴底(行字在上)。"""
         self.setFixedSize(w, h)
         bw = bh = 12
         gap = 1
-        col_x = w - bw - 2  # 列竖排紧贴右竖线(只留 2px), 仍在线左边
-        self._col_label.setGeometry(col_x - 13, 2, 12, bh)  # 列字在竖排「1」左边
-        for i, b in enumerate(self._col_btns):
-            b.setGeometry(col_x, 2 + i * (bh + gap), bw, bh)
-        row_y = h - bh - 3
-        self._row_label.setGeometry(3, row_y - bh - 1, bw, bh)  # 行字在横排上方
-        for i, b in enumerate(self._row_btns):
-            b.setGeometry(3 + i * (bw + gap), row_y, bw, bh)
+        if getattr(self, "_show_col", True):
+            col_x = w - bw - 2  # 列竖排紧贴右竖线(只留 2px), 仍在线左边
+            self._col_label.setGeometry(col_x - 13, 2, 12, bh)  # 列字在竖排「1」左边
+            for i, b in enumerate(self._col_btns):
+                b.setGeometry(col_x, 2 + i * (bh + gap), bw, bh)
+        if getattr(self, "_show_row", True):
+            row_y = h - bh - 3
+            self._row_label.setGeometry(3, row_y - bh - 1, bw, bh)  # 行字在横排上方
+            for i, b in enumerate(self._row_btns):
+                b.setGeometry(3 + i * (bw + gap), row_y, bw, bh)
 
     def set_active(self, row_lv: int, col_lv: int) -> None:
         """高亮当前 行/列 级别(超出 1..4 = 不高亮, 如逐组手动折叠后的混合态)。"""
@@ -1244,12 +1257,12 @@ class Grid(QTableView):
         # 大改造III Step4/5: 科目视角左上角 Excel 式双向大纲控件(行横排 + 列竖排)。
         # 自托管在表头左上角格子里, 只在含层级行(科目视角)时显示; 不动 viewport 边距/滚动几何。
         self.setCornerButtonEnabled(False)  # 去掉 Qt 自带左上角全选按钮(给角落格子让位)
-        self._cc_row_level = 4  # 纵向科目层级(默认 4 = 全展开, owner: 树默认全部展开)
-        self._cc_col_level = 4  # 横向列集(默认 4 = 全部列)
-        self._cc_col_sets: Dict[int, List[str]] = {}  # 用户右键自定义列集覆盖(空=出厂默认)
-        self._cc_level_persist: Optional[Callable[[int, int, dict], None]] = (
-            None  # 控制器持久化钩子
-        )
+        self._cc_row_level = 4  # 当前视图纵向层级(默认 4 = 全展开, owner: 树默认全部展开)
+        self._cc_col_level = 4  # 当前视图横向列集(默认 4 = 全部列)
+        # 大改造III(owner 2026-06-13 推广多视图): 行/列级别 与 自定义列集 都按视图(ViewMode)记。
+        self._levels_by_mode: Dict[Any, Tuple[int, int]] = {}  # {mode: (row_level, col_level)}
+        self._col_sets_by_mode: Dict[Any, Dict[int, List[str]]] = {}  # {mode: 自定义列集覆盖}
+        self._cc_level_persist: Optional[Callable] = None  # 控制器持久化钩子
         self._corner = _OutlineCornerControl(self)
         self._corner.rowLevelClicked.connect(self._on_corner_row_level)
         self._corner.colLevelClicked.connect(self._on_corner_col_level)
@@ -1400,9 +1413,19 @@ class Grid(QTableView):
         self._update_footer_geometry()
         self._update_frozen_geometry()
 
-    def _corner_active(self) -> bool:
-        """是否处于「带科目层级」的视图(=科目视角): 任一行 cost_code_level>0。"""
+    def _corner_has_rows(self) -> bool:
+        """该视图是否有可折叠行层级(任一行 cost_code_level>0) → 显示横排「行」按钮。"""
         return bool(any(getattr(self._model, "_levels", []) or []))
+
+    def _corner_has_cols(self) -> bool:
+        """该视图是否启用列级别(COLUMN_LEVELS_BY_MODE) → 显示竖排「列」按钮。"""
+        from .grid_columns import view_has_column_levels
+
+        return view_has_column_levels(self._model._mode)
+
+    def _corner_active(self) -> bool:
+        """左上角格子是否出现: 该视图有 行层级 或 列级别 之一即显示(否则隐藏, 别视图零变化)。"""
+        return self._corner_has_rows() or self._corner_has_cols()
 
     def _cc_corner_width(self) -> int:
         """行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。
@@ -1431,6 +1454,7 @@ class Grid(QTableView):
         self.verticalHeader().setFixedWidth(w)  # 确保行号列 ≥ 格子宽(根因根治)
         h = self.horizontalHeader().height()
         fw = self.frameWidth()
+        corner.set_axes(self._corner_has_rows(), self._corner_has_cols())  # 多视图: 哪根轴有就显哪根
         corner.relayout(w, h)
         corner.move(fw, fw)
         corner.set_active(self._cc_row_level, self._cc_col_level)
@@ -1448,6 +1472,10 @@ class Grid(QTableView):
             return
         # Step4: 记录当前折叠级别供左上角行按钮高亮(n≤0=全展开等同到最深级), 并随刷新保持。
         self._cc_row_level = int(n) if int(n) >= 1 else max(levels, default=4)
+        self._levels_by_mode[self._mode_key(self._model._mode)] = (
+            self._cc_row_level,
+            self._cc_col_level,
+        )
         groups = model.outline_groups()
         total = model.rowCount()
         n = int(n)
@@ -1467,17 +1495,26 @@ class Grid(QTableView):
         self._update_frozen_geometry()
         self._update_corner_geometry()  # Step4: 同步左上角格子高亮
 
+    @staticmethod
+    def _mode_key(mode) -> str:
+        """ViewMode → 稳定字符串键(供按视图记级别/列集 + JSON 持久化)。"""
+        return getattr(mode, "value", str(mode))
+
     def apply_column_level(self, n: int) -> None:
-        """横向 4 级 outline(左上角格子竖排「列」): 按第 n 级列集显示列(仅 COST_CODE)。
+        """横向 outline(左上角格子竖排「列」): 按第 n 级列集显示列。
 
-        n≥4 或无该级定义 = 显示全部列。仅作用 COST_CODE 视角(其它视角列可见性由各自
-        visible_columns 决定, 此处空操作)。随刷新由 apply_state 重新套用。大改造III Step5。"""
+        仅对「启用了列级别」的视图(科目/科目释义/费用类别…见 COLUMN_LEVELS_BY_MODE)生效, 其它视图
+        空操作。n≥4 或无该级定义 = 显示全部列。按视图记忆, 随刷新由 apply_state 重套。
+        大改造III Step5 + owner 2026-06-13 推广多视图。"""
         self._cc_col_level = int(n)
-        if self._model._mode != ViewMode.COST_CODE:
-            return
-        from .grid_columns import cost_code_column_level_keys
+        from .grid_columns import column_level_keys, view_has_column_levels
 
-        keys = cost_code_column_level_keys(n, self._cc_col_sets or None)
+        mode = self._model._mode
+        self._levels_by_mode[self._mode_key(mode)] = (self._cc_row_level, self._cc_col_level)
+        if not view_has_column_levels(mode):
+            return
+        custom = self._col_sets_by_mode.get(self._mode_key(mode)) or None
+        keys = column_level_keys(mode, n, custom)
         cols = self._model.columns()
         for i, c in enumerate(cols):
             hide = keys is not None and c.key not in keys
@@ -1489,7 +1526,7 @@ class Grid(QTableView):
         self._update_footer_geometry()
         self._sync_frozen_view()
 
-    # ---- 左上角格子: 行/列 级别 用户交互 + 持久化 -------------------------------
+    # ---- 左上角格子: 行/列 级别 用户交互 + 持久化 (按视图记) -----------------------
     def _on_corner_row_level(self, n: int) -> None:
         self.collapse_to_level(n)
         self._persist_cc_levels()
@@ -1498,19 +1535,26 @@ class Grid(QTableView):
         self.apply_column_level(n)
         self._persist_cc_levels()
 
-    def set_cost_code_levels(self, row_level=None, col_level=None) -> None:
-        """控制器恢复上次的 行/列 级别(刷新前注入; 不立即重绘, 由后续 apply_state 套用)。"""
-        if row_level is not None:
-            self._cc_row_level = int(row_level)
-        if col_level is not None:
-            self._cc_col_level = int(col_level)
+    def set_levels_state(self, levels_by_mode=None, col_sets_by_mode=None) -> None:
+        """控制器恢复上次各视图的 行/列 级别 + 自定义列集(刷新前注入, 由 apply_state 套用)。
 
-    def set_column_level_sets(self, custom: Optional[Dict[int, List[str]]]) -> None:
-        """控制器注入用户自定义列集覆盖(右键配置 + SettingsDAO 持久化的恢复值)。"""
-        self._cc_col_sets = dict(custom or {})
+        键 = 视图字符串(ViewMode.value), 兼容 JSON 持久化。"""
+        if levels_by_mode:
+            out = {}
+            for k, v in levels_by_mode.items():
+                try:
+                    out[str(k)] = (int(v[0]), int(v[1]))
+                except Exception:
+                    continue
+            self._levels_by_mode = out
+        if col_sets_by_mode:
+            out2 = {}
+            for k, s in col_sets_by_mode.items():
+                out2[str(k)] = {int(lv): list(keys) for lv, keys in (s or {}).items() if keys}
+            self._col_sets_by_mode = out2
 
     def set_level_persist_callback(self, cb) -> None:
-        """控制器注入持久化钩子 cb(row_level, col_level, custom_sets) → 存 SettingsDAO。"""
+        """控制器注入持久化钩子 cb(levels_by_mode, col_sets_by_mode) → 存 user_pref。"""
         self._cc_level_persist = cb
 
     def _persist_cc_levels(self) -> None:
@@ -1518,19 +1562,24 @@ class Grid(QTableView):
         if cb is None:
             return
         try:
-            cb(self._cc_row_level, self._cc_col_level, dict(self._cc_col_sets or {}))
+            cb(
+                {k: [r, c] for k, (r, c) in self._levels_by_mode.items()},
+                {k: {str(lv): keys for lv, keys in s.items()} for k, s in self._col_sets_by_mode.items()},
+            )
         except Exception:
             pass
 
     def _on_corner_config(self) -> None:
-        """右键左上角格子 → 配置每个「列」级别(1/2/3)显示哪些列; 改完立即生效 + 持久化。Step5。"""
+        """右键左上角格子 → 配置当前视图每个「列」级别(1/2/3)显示哪些列; 改完即生效 + 持久化。"""
         try:
             from .cost_code_column_level_dialog import CostCodeColumnLevelDialog
         except Exception:
             return
-        dlg = CostCodeColumnLevelDialog(self._cc_col_sets, self)
+        mode = self._model._mode
+        cur = self._col_sets_by_mode.get(self._mode_key(mode)) or {}
+        dlg = CostCodeColumnLevelDialog(cur, self, mode=mode)
         if dlg.exec():
-            self._cc_col_sets = dlg.result_sets()
+            self._col_sets_by_mode[self._mode_key(mode)] = dlg.result_sets()
             self.apply_column_level(self._cc_col_level)
             self._persist_cc_levels()
 
@@ -1723,11 +1772,15 @@ class Grid(QTableView):
         self._sync_frozen_view()
         self._update_footer_geometry()
         self._apply_outline_visibility()
-        # Step4/5: 科目视角恢复上次的 行/列 级别(刷新会重置行列可见性, 这里重新套用; 不持久化)。
-        if self._model._mode == ViewMode.COST_CODE and not self._model.matrix_mode():
-            self.apply_column_level(self._cc_col_level)
-            if 1 <= int(self._cc_row_level or 0) <= 4:
-                self.collapse_to_level(self._cc_row_level)
+        # Step4/5 + 多视图(owner 2026-06-13): 按视图恢复上次的 行/列 级别(刷新会重置行列可见性,
+        # 这里重套; 不持久化)。仅对启用了 行层级 或 列级别 的视图生效, 别视图零变化。
+        if not self._model.matrix_mode():
+            row_lv, col_lv = self._levels_by_mode.get(self._mode_key(self._model._mode), (4, 4))
+            self._cc_row_level, self._cc_col_level = row_lv, col_lv
+            if self._corner_has_cols():
+                self.apply_column_level(col_lv)
+            if self._corner_has_rows() and 1 <= int(row_lv or 0) <= 4:
+                self.collapse_to_level(row_lv)
         print(
             f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
         )
