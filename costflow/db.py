@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1173,6 +1173,7 @@ class Database:
         self._apply_v19()
         self._apply_v20()
         self._apply_v21()
+        self._apply_v22()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1308,6 +1309,7 @@ class Database:
                 source_sheet_name     TEXT,
                 header_row_number     INTEGER,
                 summary_row_index     INTEGER NOT NULL DEFAULT -1,
+                summary_row_manual    INTEGER NOT NULL DEFAULT 0,
                 original_columns_json TEXT,
                 snapshot_json         TEXT,
                 column_label_map_json TEXT,
@@ -1434,6 +1436,24 @@ class Database:
                 ON cloud_cost_snapshots(org_id, project_id, is_deleted);
             """
         )
+
+    def _apply_v22(self) -> None:
+        """v22 — 大改造III 第三验收批 Step 1b: 预算「手动汇总行」标志(守卫式 ALTER, 幂等)。
+
+        ``cloud_project_budget_versions.summary_row_manual`` 区分 ``summary_row_index`` 是
+        **导入时自动检测**(0, owner Q2: 汇总行下面的明细也计入)还是**用户在单表右键手动指定**
+        (1, owner Q2: 汇总行下面的明细不计入, 科目视角预算只统计该行及以上)。旧库 ALTER 默认 0
+        = 自动 → 行为不变(向后兼容)。"""
+        if "summary_row_manual" not in set(
+            self._table_columns("cloud_project_budget_versions")
+        ):
+            try:
+                self._conn.execute(
+                    "ALTER TABLE cloud_project_budget_versions "
+                    "ADD COLUMN summary_row_manual INTEGER NOT NULL DEFAULT 0"
+                )
+            except Exception:
+                pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -3142,9 +3162,10 @@ class ProjectBudgetVersionDAO:
                 INSERT INTO cloud_project_budget_versions(
                     org_id, project_id, version_id, imported_at, imported_by, budget_amount,
                     source_file_name, source_sheet_name, header_row_number, summary_row_index,
+                    summary_row_manual,
                     original_columns_json, snapshot_json, column_label_map_json, recognized_json,
                     is_current, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1,0,NULL,?)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1,0,NULL,?)
                 """,
                 (
                     org_id, project_id, str(v["version_id"]),
@@ -3152,6 +3173,7 @@ class ProjectBudgetVersionDAO:
                     v.get("budget_amount"),
                     str(v.get("source_file_name") or ""), str(v.get("source_sheet_name") or ""),
                     int(v.get("header_row_number") or 0), int(v.get("summary_row_index", -1)),
+                    int(bool(v.get("summary_row_manual", 0))),
                     json.dumps(v.get("original_columns") or [], ensure_ascii=False),
                     json.dumps(v.get("snapshot") or [], ensure_ascii=False),
                     json.dumps(v.get("column_label_map") or {}, ensure_ascii=False),
@@ -3220,7 +3242,7 @@ class ProjectBudgetVersionDAO:
     def update_current(
         self, org_id: str, project_id: str, *, snapshot=None, recognized=None,
         column_label_map=None, summary_row_index=None, budget_amount=_UNSET,
-        header_row_number=None,
+        header_row_number=None, summary_row_manual=None,
     ) -> bool:
         """In-place edit of the CURRENT version (cell edits / label / summary-row changes).
 
@@ -3243,6 +3265,9 @@ class ProjectBudgetVersionDAO:
         if summary_row_index is not None:
             sets.append("summary_row_index=?")
             params.append(int(summary_row_index))
+        if summary_row_manual is not None:
+            sets.append("summary_row_manual=?")
+            params.append(int(bool(summary_row_manual)))
         if budget_amount is not _UNSET:
             sets.append("budget_amount=?")
             params.append(budget_amount)

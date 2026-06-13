@@ -3544,6 +3544,17 @@ class AnalysisMixin:
                     continue
                 values = (grid or {}).get("values") or []
                 f2i = field_index_map(label_map)
+                # Step 1b (owner Q2): 汇总行若是「用户手动指定」(summary_row_manual=1), 只统计该行
+                # 及以上的预算明细——其下面的行(项目级加价 / 被排除明细)不计入逐码预算与合计;
+                # 自动检测的汇总行 / 旧库(manual=0) 则照计全部行(向后兼容)。合计行(footer)另由
+                # _v2_budget_grand_total 锚定 budget_amount(=汇总行金额, 手动时即手动汇总行金额)。
+                summary_manual = False
+                summary_idx = -1
+                try:
+                    summary_manual = bool(ver["summary_row_manual"])
+                    summary_idx = int(ver["summary_row_index"])
+                except (KeyError, IndexError, TypeError, ValueError):
+                    pass
                 # 按行序处理, 给每行打两个标记(求和「身份证」+ 三态用):
                 #   is_breakdown: Cost Code 单元格为空、靠继承上一行得到码的行 = 明细拆解行。
                 #     presenter._budget_contrib_rows 据科目行形态三态求和(带量价=清单明细+拆解都计 / 无量价
@@ -3563,6 +3574,8 @@ class AnalysisMixin:
                         r = int(r_str)
                     except (ValueError, TypeError):
                         continue
+                    if summary_manual and 0 <= summary_idx < r:
+                        continue  # Step 1b: 手动汇总行之下的明细不计入
                     combined = str((rec or {}).get("cost_code") or "")
                     if not combined:
                         continue

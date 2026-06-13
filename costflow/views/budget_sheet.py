@@ -107,6 +107,7 @@ def parse_version_row(row) -> dict[str, Any]:
         "is_current": int(_col("is_current", 0) or 0),
         "header_row_number": int(_col("header_row_number", 0) or 0),
         "summary_row_index": int(_col("summary_row_index", -1) or -1),
+        "summary_row_manual": int(_col("summary_row_manual", 0) or 0),
         "original_columns": _loads("original_columns_json", []),
         "snapshot": grid,
         "column_label_map": _loads("column_label_map_json", {}),
@@ -161,6 +162,9 @@ class BudgetSheetModel(QAbstractTableModel):
         self._n_cols = int(grid.get("n_cols") or (max((len(r) for r in self._values), default=0)))
         self._recognized = {str(k): v for k, v in (parsed.get("recognized") or {}).items()}
         self._summary_row = int(parsed.get("summary_row_index", -1))
+        # 汇总行是否「用户手动指定」(vs 导入时自动检测)。手动 → 科目视角预算只统计该行及以上
+        # (owner Q2, Step 1b)。自动 / 旧库 → 0, 其下明细照计(向后兼容)。
+        self._summary_manual = bool(parsed.get("summary_row_manual", 0))
         self._label_map = {str(k): v for k, v in (parsed.get("column_label_map") or {}).items()}
         self._levels = self._compute_levels()
         # 折叠分组优先按"科目层级"(每个有子项的分节都可折叠, 像预算大纲); 无科目码时回退 Excel 大纲。
@@ -365,6 +369,8 @@ class BudgetSheetModel(QAbstractTableModel):
         new = -1 if r == self._summary_row else r
         old = self._summary_row
         self._summary_row = new
+        # 右键设/清汇总行 = 用户手动操作: 设到某行→手动(其下明细不计入); 再点同行清除→回到「无手动汇总行」。
+        self._summary_manual = new != -1
         for rr in {old, new}:
             if 0 <= rr < self._n_rows:
                 self.headerDataChanged.emit(Qt.Orientation.Vertical, rr, rr)
@@ -411,6 +417,10 @@ class BudgetSheetModel(QAbstractTableModel):
 
     def summary_row_index(self) -> int:
         return self._summary_row
+
+    def summary_row_manual(self) -> bool:
+        """True 当汇总行由用户手动指定(非导入自动检测)。Step 1b: 科目视角据此裁剪其下明细。"""
+        return bool(self._summary_manual)
 
     def summary_budget_amount(self):
         from costflow.services.project_budget_workbook import summary_amount
@@ -730,6 +740,7 @@ class BudgetSheetWidget(QWidget):
         self._parsed["snapshot"] = self.model.current_snapshot()
         self._parsed["column_label_map"] = self.model.label_map()
         self._parsed["summary_row_index"] = self.model.summary_row_index()
+        self._parsed["summary_row_manual"] = int(self.model.summary_row_manual())
         self._parsed["budget_amount"] = self.model.summary_budget_amount()
 
     def _apply_recog_merges(self) -> None:
@@ -766,6 +777,7 @@ class BudgetSheetWidget(QWidget):
                 recognized=self.model.recognized_dict(),
                 column_label_map=self.model.label_map(),
                 summary_row_index=self.model.summary_row_index(),
+                summary_row_manual=self.model.summary_row_manual(),
                 budget_amount=self.model.summary_budget_amount(),
             )
         except Exception as e:  # noqa: BLE001
