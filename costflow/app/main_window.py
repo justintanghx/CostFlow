@@ -867,6 +867,8 @@ class MainWindow(
             self._v2_dyn_grid.headerMenuRequested.connect(self._v2_show_grid_header_menu)
             # Excel-like 列组 +/- 折叠/展开
             self._v2_dyn_grid.groupToggleRequested.connect(self._v2_on_group_toggle)
+            # 大改造III Step4/5: 科目视角左上角 Excel 格子 行/列 级别 + 自定义列集 持久化(SettingsDAO)。
+            self._v2_wire_cost_code_levels()
             # Phase 8.5 — live selection statistics on the bottom-right
             # label. selectionChanged fires every time the user changes
             # selection (drag, click, Shift+click, Ctrl+arrow, etc.).
