@@ -85,6 +85,9 @@ class MetricsViewWidget(QWidget):
         self._area_delegate = _AreaTypeDelegate(BENCHMARK_OPTIONS, self)
         self._tab_state: dict = {}  # kind → 预算/动态/全部 切换状态(建面/基准)
         self._measure_groups: dict = {}  # 保活 QButtonGroup(否则按钮组被回收→切换失灵)
+        # 大改造III Stage2b: 建面/基准 左上角只加「行」折叠(列由现有 预算/动态/全部 管, owner)。
+        self._metric_row_level = 4  # 行层级(全展开默认); 切换列模式重建视图时保持
+        self._metric_corners: dict = {}  # 保活 TableOutlineCorner(kind → ctl)
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -274,12 +277,29 @@ class MetricsViewWidget(QWidget):
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
-        view.verticalHeader().setVisible(False)
+        # 建面/基准 显示行号列(给左上角「行」折叠格子腾位); 合同单方仍隐藏。Stage2b。
+        view.verticalHeader().setVisible(kind in ("building", "benchmark"))
         for ci, col in enumerate(table.columns):
             view.setColumnWidth(ci, int(getattr(col, "width", 100) or 100))
             # 基准指标/指标名称列 → 面积类型下拉(避免拼错), 复核修。
             if getattr(col, "dropdown", None) == "area_type":
                 view.setItemDelegateForColumn(ci, self._area_delegate)
+        # Stage2b: 建面/基准 左上角加「行」折叠(按 Cost Code 层级)。列由现有 预算/动态/全部 管 → 不加列轴。
+        # 切换列模式会重建本视图, 故每次重新挂角落控件并套用保持的行级别。
+        if kind in ("building", "benchmark"):
+            from .outline_corner import TableOutlineCorner
+
+            lvls = [int(getattr(r, "cost_code_level", 0) or 0) for r in table.rows]
+            ctl = TableOutlineCorner(
+                view,
+                levels_provider=lambda lv=lvls: lv,
+                col_field=lambda _c: None,
+                column_sets={},  # 行 only(无列集 → 角落只显「行」轴)
+                on_change=lambda r, _c: setattr(self, "_metric_row_level", int(r)),
+            )
+            ctl.set_levels(self._metric_row_level, 4)
+            ctl.reapply()
+            self._metric_corners[kind] = ctl  # 保活(否则被回收)
         return view
 
     def _on_item_changed(self, item: QStandardItem) -> None:

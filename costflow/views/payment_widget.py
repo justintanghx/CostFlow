@@ -79,6 +79,9 @@ class PaymentViewWidget(QWidget):
         # 最近一次 load 的数据(供「所见即所得」导出复用)。
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
         self._amounts_by_project: dict = {}
+        # 大改造III Stage2c: 各表左上角只加「行」折叠(列由现有 月/周/半月/季度 粒度管, owner)。
+        self._payment_row_level = 4  # 行层级(全展开默认), 重 load/切粒度时保持
+        self._payment_corners: list = []  # 保活 TableOutlineCorner
         self.retranslate()  # 按当前语言渲染粒度标签(req#4 E-M4)
 
     def retranslate(self) -> None:
@@ -147,6 +150,7 @@ class PaymentViewWidget(QWidget):
         self._loaded = (timelines, desc_by_code or {}, project_names or {})
         self._amounts_by_project = amounts_by_project or {}
         self._combined_by_code = combined_by_code or {}
+        self._payment_corners = []  # 重建标签前清掉旧角落控件(防累积)
         self._tabs.clear()
         if not timelines:
             placeholder = QLabel(t("wd.payment.placeholder"), self)
@@ -212,9 +216,23 @@ class PaymentViewWidget(QWidget):
         view.setAlternatingRowColors(True)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
-        view.verticalHeader().setVisible(False)
+        view.verticalHeader().setVisible(True)  # 显示行号列给左上角「行」折叠格子腾位 Stage2c
         for c, col in enumerate(cols):
             view.setColumnWidth(c, int(getattr(col, "width", 90) or 90))
+        # Stage2c: 左上角只加「行」折叠(按 Cost Code 层级); 列由现有 月/周/半月/季度 粒度管 → 不加列轴。
+        from .outline_corner import TableOutlineCorner
+
+        lvls = [int(getattr(r, "cost_code_level", 0) or 0) for r in rows]
+        ctl = TableOutlineCorner(
+            view,
+            levels_provider=lambda lv=lvls: lv,
+            col_field=lambda _c: None,
+            column_sets={},  # 行 only
+            on_change=lambda r, _c: setattr(self, "_payment_row_level", int(r)),
+        )
+        ctl.set_levels(self._payment_row_level, 4)
+        ctl.reapply()
+        self._payment_corners.append(ctl)
         return view
 
     def export_sheets(self) -> list:

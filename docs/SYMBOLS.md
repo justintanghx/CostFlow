@@ -3340,19 +3340,19 @@ _指标分析复合控件 —— 大改造III C2f。._
 | method | `_AreaTypeDelegate.setModelData` | 59 |  |
 | class | `MetricsViewWidget` | 63 | 指标分析: 建面单方 / 基准单方 / 合同单方 三子标签。 |
 | method | `MetricsViewWidget.__init__ `(private)`` | 76 |  |
-| method | `MetricsViewWidget.tab_labels` | 89 |  |
-| method | `MetricsViewWidget.table_view` | 92 | 取某子标签内层 QTableView: 建面/基准在 预算/动态/全部 切换容器内(随切换重建), |
-| method | `MetricsViewWidget.set_benchmark_options` | 101 | 更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。 |
-| method | `MetricsViewWidget.retranslate` | 105 | 语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。 |
-| method | `MetricsViewWidget.load` | 118 | 用三张 MetricTable 重建三子标签。None/空表 → 占位提示。 |
-| method | `MetricsViewWidget._make_tab `(private)`` | 144 |  |
-| method | `MetricsViewWidget._make_toggleable_tab `(private)`` | 157 | 建面/基准单方页 = 顶部 预算/动态/全部 切换条 + 下方矩阵(按当前模式过滤列)。 |
-| method | `MetricsViewWidget._make_measure_bar `(private)`` | 175 |  |
-| method | `MetricsViewWidget._filtered_table `(private)`` | 194 | 按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态 |
-| method | `MetricsViewWidget._apply_measure_mode `(private)`` | 210 |  |
-| method | `MetricsViewWidget._build_table_view `(private)`` | 224 |  |
-| method | `MetricsViewWidget._on_item_changed `(private)`` | 285 |  |
-| method | `MetricsViewWidget.export_sheets` | 293 | 三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。 |
+| method | `MetricsViewWidget.tab_labels` | 92 |  |
+| method | `MetricsViewWidget.table_view` | 95 | 取某子标签内层 QTableView: 建面/基准在 预算/动态/全部 切换容器内(随切换重建), |
+| method | `MetricsViewWidget.set_benchmark_options` | 104 | 更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。 |
+| method | `MetricsViewWidget.retranslate` | 108 | 语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。 |
+| method | `MetricsViewWidget.load` | 121 | 用三张 MetricTable 重建三子标签。None/空表 → 占位提示。 |
+| method | `MetricsViewWidget._make_tab `(private)`` | 147 |  |
+| method | `MetricsViewWidget._make_toggleable_tab `(private)`` | 160 | 建面/基准单方页 = 顶部 预算/动态/全部 切换条 + 下方矩阵(按当前模式过滤列)。 |
+| method | `MetricsViewWidget._make_measure_bar `(private)`` | 178 |  |
+| method | `MetricsViewWidget._filtered_table `(private)`` | 197 | 按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态 |
+| method | `MetricsViewWidget._apply_measure_mode `(private)`` | 213 |  |
+| method | `MetricsViewWidget._build_table_view `(private)`` | 227 |  |
+| method | `MetricsViewWidget._on_item_changed `(private)`` | 305 |  |
+| method | `MetricsViewWidget.export_sheets` | 313 | 三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/outline_corner.py`
 
@@ -3424,15 +3424,15 @@ _付款视角复合控件 —— 大改造III C1d。._
 | function | `_merge_amounts `(private)`` | 37 | 跨项目把科目口径金额按 Cost Code 相加(汇总标签的预算/动态成本列)。 |
 | class | `PaymentViewWidget` | 50 | 付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。 |
 | method | `PaymentViewWidget.__init__ `(private)`` | 58 |  |
-| method | `PaymentViewWidget.retranslate` | 84 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
-| method | `PaymentViewWidget.current_granularity` | 104 |  |
-| method | `PaymentViewWidget.summary_text` | 107 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
-| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 124 |  |
-| method | `PaymentViewWidget.tab_labels` | 127 |  |
-| method | `PaymentViewWidget.load` | 130 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
-| method | `PaymentViewWidget._make_tab `(private)`` | 175 |  |
-| method | `PaymentViewWidget._make_table `(private)`` | 189 |  |
-| method | `PaymentViewWidget.export_sheets` | 220 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
+| method | `PaymentViewWidget.retranslate` | 87 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
+| method | `PaymentViewWidget.current_granularity` | 107 |  |
+| method | `PaymentViewWidget.summary_text` | 110 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
+| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 127 |  |
+| method | `PaymentViewWidget.tab_labels` | 130 |  |
+| method | `PaymentViewWidget.load` | 133 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
+| method | `PaymentViewWidget._make_tab `(private)`` | 179 |  |
+| method | `PaymentViewWidget._make_table `(private)`` | 193 |  |
+| method | `PaymentViewWidget.export_sheets` | 238 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/presenter.py`
 
