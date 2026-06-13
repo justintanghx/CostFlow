@@ -3554,6 +3554,7 @@ class AnalysisMixin:
                 #     is_rolled 行当该码 breakdown 不重复加(防 03-00-0000 的 L1 小计被 Basement 双计成 738k)。
                 cur_bare = None
                 cur_rolled = False
+                cur_explicit = ""
                 for r_str, rec in sorted(
                     (recognized or {}).items(),
                     key=lambda kv: int(kv[0]) if str(kv[0]).lstrip("-").isdigit() else 0,
@@ -3575,9 +3576,13 @@ class AnalysisMixin:
                         ex = normalise_cost_code(ex_tok)
                         cur_bare = bare
                         cur_rolled = bool(ex) and ex != bare
+                        cur_explicit = ex
                         is_rolled = cur_rolled
+                        row_explicit = ex
                     else:
                         is_rolled = cur_rolled if cur_bare == bare else False
+                        # 明细拆解行继承锚行的「写明码」(供 #2 跨围栏校验按分部/段统计移入移出)。
+                        row_explicit = cur_explicit if cur_bare == bare else ""
                     out[bare].append(
                         {
                             "item": str(_cell(values, f2i, r, "item") or ""),
@@ -3590,6 +3595,7 @@ class AnalysisMixin:
                             "project_id": str(pid),
                             "is_breakdown": not bool(raw_cc),
                             "is_rolled": is_rolled,
+                            "explicit": row_explicit,
                         }
                     )
         except Exception as e:

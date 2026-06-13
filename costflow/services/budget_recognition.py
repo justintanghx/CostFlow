@@ -93,27 +93,30 @@ def recognize_budget_row(
 ) -> tuple[str, str]:
     """Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match.
 
-    owner 2026-06-13 锁定(关闭"新增字典"渠道, 识别流程**永不改动字典**; 编码数字+名称合体匹配):
+    owner 2026-06-13 锁定(关闭"新增字典"渠道, 识别流程**永不改动字典**; 编码数字+名称合体匹配;
+    第三验收批订正——「归并到一级分部」太笼统会埋掉具体匹配, 改成「先具体、后笼统」):
       ① **编码优先 + 编码/名称一致性**: 单元格码命中字典 → 若本行名称为空、或与该码字典名有实词重叠
-         (编码与名称一致)→ 用它。**仅当编码在字典里、但本行名称与该码字典名毫无实词重叠**(编码可疑
-         /重码, 如 01-54-0000 写了 Temp Fencing 但 01-54-0000 字典名是 Construction Aids)→ 落 ②
-         按名称重定。组合形 "<code> <desc>" 命中 → 用它。
-      ② **名称完全相等**(可疑码 / 非字典码): 本行名称规范化后**完全等于**某字典条目名 → 用之; 多个
-         同名(Temp Fencing / Labor / Materials)→ 按**原码后缀**消歧(:func:`_pick_by_suffix`,
-         0000→section)。精确名称比模糊稳, Stucco/Temp Fencing 都唯一命中, Sheetrock≠Stucco 不会误配。
-      ③ **归并到最近字典上级码**(仅 explicit 是字典外的合法码): owner——三级是二级的延伸、强关系,
-         **优先于模糊**, 防 Curb 32-17-0010 因撞 "gutter" 被误配别分部 33-43, 而应归自己的二级
-         32-17-0000(字典有)。Grading 31-22-0030→31-22-0000 同理; Basement 03-30-0000→03-00-0000。
-      ④ **模糊专业名词**(最后兜底, 无精确同名 + 无字典上级): 词级 IDF 释义匹配器(停用 Labor/Material/
-         Subcontractor/Fee 等通用词), 证据不足→不配。**防呆(②④)**: 命中码不能是 explicit 的祖先。
-      ⑤ **可疑码**(在字典里但名称对不上)且 ②③④ 没更好的 → 退回原编码(仍有效, 不乱改)。
-      ⑥ 都不行 → ``("", "")``(黄, 用户手填)。
+         → 用它。编码在字典里但名称毫无实词重叠(可疑码/重码)→ 落 ② 按名称重定。组合形命中→用它。
+      ② **名称完全相等**(取「项目名 item」**或**「描述 description」, 不同预算把名字放不同列, 如 S0054
+         名字在 description 列): 规范化后完全等于某字典名 → 用之; 多个同名→按原码后缀消歧。精确名称
+         最稳, 可放心跨分部(Stucco→07-24-0000 / Temp Fencing Materials→01-56-0011)。
+      ③ **归并到「二级」上级码**(仅字典外合法码, code_first 空; 跳过通用一级分部 aa-00-0000): owner——
+         三级是二级的延伸、强关系, **优先于模糊**, 防 Curb 32-17-0010 撞 "gutter" 误配 33-43, 应归自己
+         的二级 32-17-0000。**但不归一级分部**(01-00-0000 General Requirements 太笼统会埋掉 ④ 的具体
+         匹配, 一级归并降为 ⑥ 兜底)。Grading 31-22-0030→31-22-0000 同理。
+      ④⑤ **专业名词模糊·两段式**(词级 IDF 释义匹配, 停用 Labor/Material/Subcontractor/Fee 等通用词):
+         先 **同分部**(只在 explicit 分部内, SWPPP 01-57→01-21 都是 01), 再 **跨分部·名称包含护栏**
+         (字典英文名实词须全在预算名称内, Stucco→07-24 放行 / Block Walls 只撞 "walls" 拒)。命中的成本
+         类型叶子(…0010/0020/0030)若预算名没提该成本类型 → 升级到其 section(:func:`_costtype_to_section`,
+         Floor Joists→06-11-0000 而非 Framing Labor)。**防呆**: 命中码不能是 explicit 的祖先。
+      ⑥ **归并到一级分部**(非字典码、②③④⑤都没具体匹配时的兜底): Block Walls→04-00-0000 等。
+      ⑦ **可疑码**(在字典里但名称对不上)且没更好的 → 退回原编码; 都不行 → ``("", "")``(黄, 手填)。
     """
     if index is None:
         return ("", "")
     raw = str(cost_code_cell or "").strip()
     explicit = ""
-    code_first = None  # 编码命中字典的条目(可疑时留作 ④ 兜底)
+    code_first = None  # 编码命中字典的条目(可疑时留作 ⑦ 兜底)
     # ① 编码优先 + 编码/名称一致性。
     if raw:
         norm = normalise_cost_code(raw)
@@ -134,30 +137,44 @@ def recognize_budget_row(
             entry = index.get(raw)  # also peels "<code> <desc>" combined form
             if entry is not None:
                 return (entry.code, entry.desc_zh)
-    # ② 名称完全相等(精确): Stucco 这种强匹配可跨分部唯一命中。
-    exact = _exact_name_index(index).get(_normalise_text(name_cell)) if name_cell else None
-    if exact:
-        chosen = _pick_by_suffix(exact, explicit) if len(exact) > 1 else exact[0]
-        if not (explicit and chosen.code in _ancestor_codes(explicit)):
-            return (chosen.code, chosen.desc_zh)
-    # ③ 归并到最近的字典上级码(owner 2026-06-13: 三级是二级的延伸、强关系)。**仅 explicit 是字典外的
-    #    合法码**(code_first 为空)时——**优先于模糊**, 防 Curb 32-17-0010 因撞 "gutter" 被误配到别分部
-    #    的 33-43, 而应归它自己的二级 32-17-0000(字典有)。Grading 31-22-0030→31-22-0000 同理。
+    # ② 名称完全相等(精确): 取 item 或 description(名字可能在任一列)。Stucco/Temp Fencing 强命中。
+    for nm_try in (name_cell, description_cell):
+        exact = _exact_name_index(index).get(_normalise_text(nm_try)) if nm_try else None
+        if exact:
+            chosen = _pick_by_suffix(exact, explicit) if len(exact) > 1 else exact[0]
+            if not (explicit and chosen.code in _ancestor_codes(explicit)):
+                return (chosen.code, chosen.desc_zh)
+    # ③ 归并到「二级」上级码(跳过通用一级分部 aa-00-0000; 一级归并降为 ⑥ 兜底)。
+    if code_first is None:
+        for anc in _ancestor_codes(explicit):
+            if anc.endswith("-00-0000"):
+                continue
+            a = index.get(anc)
+            if a is not None:
+                return (a.code, a.desc_zh)
+    # ④⑤ 专业名词模糊: 同分部 → 跨分部(名称包含护栏)。命中成本类型叶子按名升级 section。
+    name_text = f"{name_cell or ''} {description_cell or ''}"
+    div = explicit.split("-")[0] if explicit else None
+    if code_first is None and name_text.strip():
+        matcher = _explanation_matcher(index)
+        for cross in (False, True):  # 先同分部, 再跨分部
+            ent = matcher.match(
+                name_text, allow_specific_single=True, division=div, cross_containment=cross
+            )
+            if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
+                code = _costtype_to_section(ent.code, name_text, index)
+                e2 = index.get(code)
+                return (code, getattr(e2, "desc_zh", ent.desc_zh) if e2 is not None else ent.desc_zh)
+    # ⑥ 归并到一级分部(非字典码、无任何具体匹配时的兜底)。
     if code_first is None:
         for anc in _ancestor_codes(explicit):
             a = index.get(anc)
             if a is not None:
                 return (a.code, a.desc_zh)
-    # ④ 模糊专业名词(最后兜底: 无精确同名、且无字典上级可归时)。
-    name_text = f"{name_cell or ''} {description_cell or ''}"
-    if name_text.strip():
-        ent = _explanation_matcher(index).match(name_text, allow_specific_single=True)
-        if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
-            return (ent.code, ent.desc_zh)
-    # ⑤ 可疑码(在字典里但名称对不上)且没找到更好的 → 退回原编码(仍有效)。
+    # ⑦ 可疑码(在字典里但名称对不上)且没找到更好的 → 退回原编码(仍有效)。
     if code_first is not None:
         return (code_first.code, code_first.desc_zh)
-    # ⑥ 留空(黄, 用户手填)。
+    # 留空(黄, 用户手填)。
     return ("", "")
 
 
@@ -314,6 +331,19 @@ def _refine_contract_code(code: str, seg_text: str, index: CostCodeIndex) -> str
     return code
 
 
+def _costtype_to_section(code: str, name_text: str, index: CostCodeIndex) -> str:
+    """预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本
+    类型 → 升级到它**自己的** section 父码(同工种、字典有即用)。与 :func:`_refine_contract_code`
+    的区别: section 是命中叶子的亲父码, 同工种**无条件**升级(不要求词汇重叠), 故 Floor Joists 撞到
+    "Framing Labor" 06-11-0010 → 升级 06-11-0000 Framing(预算名没说 Labor)。预算名明说 Labor/
+    Material 的(Metal Fabrications Labor)→ 不算错配 → 保留叶子 05-50-0010。"""
+    if not _costtype_leaf_mismatch(code, name_text):
+        return code
+    parts = str(code or "").split("-")
+    section = f"{parts[0]}-{parts[1]}-0000"
+    return section if index.get(section) is not None else code
+
+
 def recognize_contract_scope(
     scope_text, index: CostCodeIndex
 ) -> List[Tuple[str, str]]:
@@ -429,13 +459,23 @@ class _ExplanationMatcher:
             for f in fs:
                 self.inv.setdefault(f, []).append(i)
 
-    def match(self, text, allow_specific_single: bool = False):
+    def match(self, text, allow_specific_single: bool = False, division=None,
+              cross_containment: bool = False):
         """返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。
 
         ``allow_specific_single`` (owner 2026-06-13, 预算识别用): 默认要 ≥2 个共享特征才匹配; 开启后,
         若**仅 1 个共享特征但它是「高度专属词」**(在字典里出现 ≤ ``_EXPLAIN_SPECIFIC_DF`` 个条目、几乎
         唯一、无歧义, 如 Stucco)且仍甩开第二名 → 也接(让 Stucco 09-24-0000 跨分部认成 07-24-0000)。
         安全护栏: 词不唯一/有歧义(df 偏大)就不接, 防 100 项目导入时乱跳分部。流程识别不传此参→维持 ≥2。
+
+        ``division`` + ``cross_containment`` (owner 2026-06-13 第三验收批, 预算识别两段式):
+          * ``division`` 非空 **且 cross_containment=False** → 「同分部」模式: 只在该分部(码首段)内
+            选候选(SWPPP 01-57→01-21, 都是 01; Block Walls 04-22 不会跳到 08)。
+          * ``cross_containment=True`` → 「跨分部·名称包含护栏」模式: 不限分部, 但命中码若**跨出**
+            ``division``, 要求其字典英文名的实词**全部**出现在 ``text`` 里(预算确在命名同一物, 至多多
+            一个成本类型词)。Stucco(字典名仅 "Stucco")⊆ "Stucco Labor" → 放行; Block Walls 只撞
+            "walls" 而 "Curtain Walls" 还有 entrances/storefronts → 名称未被包含 → 拒。
+        两参都不传(默认)→ 流程识别原行为不变。
         """
         feats = _explain_feats(text)
         if not feats:
@@ -447,6 +487,10 @@ class _ExplanationMatcher:
                 continue
             bg = _EXPLAIN_BIGRAM_W if " " in f else 1.0
             for i in self.inv.get(f, ()):
+                # 同分部模式: 只在 explicit 所在分部内候选(防跨分部乱配, 跨分部走 cross_containment)。
+                if (division is not None and not cross_containment
+                        and str(self.entries[i].code).split("-")[0] != division):
+                    continue
                 src = _EXPLAIN_DESC_W if f in self.dfeat[i] else _EXPLAIN_SCOPE_W
                 scores[i] = scores.get(i, 0.0) + w * bg * src
         if not scores:
@@ -457,14 +501,21 @@ class _ExplanationMatcher:
         if bs < _EXPLAIN_MIN_SCORE or bs < _EXPLAIN_MARGIN * ss:
             return None
         shared = feats & self.allf[bi]
-        if len(shared) >= _EXPLAIN_MIN_SHARED:
-            return self.entries[bi]
-        # 单个高度专属词跨分部匹配(护栏: 共享词须是命中条目的**名字**、且按名称几乎唯一无歧义)。
-        if allow_specific_single and shared and all(
-            f in self.dfeat[bi] and self.ndf.get(f, 99) <= _EXPLAIN_SPECIFIC_DF for f in shared
-        ):
-            return self.entries[bi]
-        return None
+        # 单个高度专属词匹配(护栏: 共享词须是命中条目的**名字**、且按名称几乎唯一无歧义)。
+        ok = len(shared) >= _EXPLAIN_MIN_SHARED or (
+            allow_specific_single and shared and all(
+                f in self.dfeat[bi] and self.ndf.get(f, 99) <= _EXPLAIN_SPECIFIC_DF for f in shared
+            )
+        )
+        if not ok:
+            return None
+        # 跨分部·名称包含护栏: 命中码跨出 explicit 分部时, 字典英文名实词须全在预算名称内。
+        if (cross_containment and division is not None
+                and str(self.entries[bi].code).split("-")[0] != division):
+            nmw = _sig_words(self.entries[bi].description)
+            if not nmw or not (nmw <= _sig_words(text)):
+                return None
+        return self.entries[bi]
 
 
 def _explanation_matcher(index: CostCodeIndex) -> "_ExplanationMatcher":

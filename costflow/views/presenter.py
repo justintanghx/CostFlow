@@ -1509,6 +1509,9 @@ def _build_cost_code_view(
         if e.code
     }
     _budget_leaves = cost_rollup.budget_leaf_codes(_own_budget_by_code)
+    # owner 2026-06-13 #2「校验复核统计」: 跨围栏识别后, 一级/二级小计按「Excel 段值 + 移入 − 移出」
+    # 校正(Stucco 09→07 → 09 小计减、07 小计加), display-only。只应用到父级码(叶子码显示自己)。
+    _cf_budget_adj = _crossfence_budget_adjustments(project_budgets_by_code)
     # 父级码集合: 合计去重时, 父级 own 的手改覆盖不进合计(覆盖是对 rolled 小计设的, 若当 own
     # 又与子码 own 相加会双计); 仅叶子码的覆盖才进 __footer_own(叶子 own=rolled, 一致)。
     _footer_parents = _parent_codes(cost_codes)
@@ -1606,6 +1609,16 @@ def _build_cost_code_view(
             header.cells["bg_price"] = _fmt_amount(unit_price)
             header.cells["bg_amount"] = _fmt_amount(budget_val)
             header.cells["bg_remark"] = b.get("remark", "")
+        # owner 2026-06-13 #2: 父级(一级/二级)小计按跨围栏「移入−移出」校正(Stucco 09→07 后,
+        # 09 小计减 43,008、07 小计加 43,008)。叶子码不校正(显示自己)。重算段头单价保持 量×价=金额
+        # 一致(否则段头单价仍是旧 Excel 值、对不上校正后金额)。display-only, 不动存储预算。
+        _delta = _cf_budget_adj.get(code, 0.0) if code in _footer_parents else 0.0
+        if abs(_delta) > 1e-9:
+            _new_amt = round(_to_float(header.cells.get("bg_amount")) + _delta, 2)
+            header.cells["bg_amount"] = _fmt_amount(_new_amt) if _new_amt else ""
+            _q = _to_float(header.cells.get("bg_qty"))
+            header.cells["bg_price"] = _fmt_amount(round(_new_amt / _q, 4)) if _q else ""
+            header.raw_cells["bg_amount_crossfence_adjusted"] = "1"
         # Aggregate row total = sum of descendant leaf split_amounts. Parent
         # split rows are excluded so L1/L2 rows do not double-count children.
         # R9: 小计行无流程信息 → 「流程Cost Code」列留空(不再误取本组码), 与流程视角一致。
@@ -2594,6 +2607,67 @@ def _code_budget_own(wb_rows) -> float:
         return own_amt
     rolled = [r for r in wb_rows if r.get("is_rolled")]
     return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(rolled)), 2)
+
+
+def _cc_strict_under(code: str, parent: str) -> bool:
+    """``code`` 是否是 ``parent`` 的**严格下级**(在其分部/段内、且不等于它本身)。
+    parent=一级分部(aa-00-0000)→ 同分部任意码; parent=二级段(aa-bb-0000)→ 同段任意码。"""
+    pp = str(parent or "").split("-")
+    cc = str(code or "").split("-")
+    if len(pp) != 3 or len(cc) != 3 or code == parent:
+        return False
+    if pp[1] == "00" and pp[2] == "0000":  # 一级分部
+        return cc[0] == pp[0]
+    if pp[2] == "0000":  # 二级段
+        return cc[0] == pp[0] and cc[1] == pp[1]
+    return False  # 叶子码无下级
+
+
+def _cc_under(code: str, parent: str) -> bool:
+    """非严格: ``code`` 在 ``parent`` 之下**或等于它本身**。判断「是否仍属于 P」。"""
+    return code == parent or _cc_strict_under(code, parent)
+
+
+def _crossfence_budget_adjustments(project_budgets_by_code) -> Dict[str, float]:
+    """owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后,
+    一级/二级科目小计要反映「移出/移入」。返回 ``{父级码: 净增减}``(移入正、移出负), display-only,
+    **不动存储预算**。
+
+    每条「计入行」(:func:`_budget_contrib_rows` 口径)若写明码 != 识别码:
+      * 写明码在 P 的**严格下级**、而识别码**完全不属于 P**(不在 P 之下、也不等于 P)→ 它原本算进了
+        P 的 Excel 小计、现被识别移走 → P 减(``moved_out``);
+      * 识别码在 P 的**严格下级**、而写明码**完全不属于 P** → 它从别处被识别移进 P → P 加(``moved_in``)。
+    「进入 P 的一侧」必须是**严格下级**(识别/写明到 P **本身**的行已在 P 的 own 桶 ``amt_sum`` 里, 不重复
+    加); 「离开 P 的一侧」用**非严格**判定(``_cc_under``)——这样「码归并到自己的上级」(Grading
+    31-22-0030→31-22-0000 / Basement 03-30-0000→03-00-0000)被正确视为**仍在 P 内**, 不误判成移出。
+
+    Stucco 09-24→07-24: 09-00-0000 −43,008 / 07-00-0000 +43,008 → 显示 09=136,625−43,008=93,616、
+    07=75,406+43,008=118,415(真实库 S0042 验证, 与 owner 期望一致)。叶子码不在父级集合 → 不应用。"""
+    adj: Dict[str, float] = {}
+
+    def _parents(code):
+        p = str(code or "").split("-")
+        if len(p) != 3:
+            return ()
+        out = [f"{p[0]}-00-0000"]  # 一级分部
+        if p[1] != "00":
+            out.append(f"{p[0]}-{p[1]}-0000")  # 二级段
+        return out
+
+    for rec_code, rows in (project_budgets_by_code or {}).items():
+        for r in _budget_contrib_rows(rows):
+            ex = str(r.get("explicit") or "")
+            if not ex or ex == rec_code:
+                continue  # 没写明码 / 写明码==识别码 → 没跨围栏
+            amt = _to_float(r.get("budget"))
+            if abs(amt) < 1e-9:
+                continue
+            for P in set(_parents(ex)) | set(_parents(rec_code)):
+                if _cc_strict_under(rec_code, P) and not _cc_under(ex, P):
+                    adj[P] = round(adj.get(P, 0.0) + amt, 2)  # 移入(从 P 外被识别进 P 的下级)
+                elif _cc_strict_under(ex, P) and not _cc_under(rec_code, P):
+                    adj[P] = round(adj.get(P, 0.0) - amt, 2)  # 移出(原在 P 下级、被识别移到 P 外)
+    return adj
 
 
 def _budget_amount_for_code(code, ent, project_budgets_by_code, budgets) -> Tuple[float, bool]:
