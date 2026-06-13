@@ -37,42 +37,66 @@ def _normalise_text(value) -> str:
     return " ".join(text.split())
 
 
+def _ancestor_codes(code) -> List[str]:
+    """该码的上级(祖先)码, **近→远**: ``12-30-0040`` → ``["12-30-0000", "12-00-0000"]``;
+    ``03-30-0000`` → ``["03-00-0000"]``; 一级码 → ``[]``(无上级)。"""
+    parts = str(code or "").split("-")
+    if len(parts) != 3:
+        return []
+    a, b, c = parts
+    out: List[str] = []
+    if c != "0000" and b != "00":  # 三级 → 先它的二级父码
+        out.append(f"{a}-{b}-0000")
+    if not (b == "00" and c == "0000"):  # 非一级 → 再它的一级父码
+        out.append(f"{a}-00-0000")
+    return out
+
+
 def recognize_budget_row(
     cost_code_cell, name_cell, description_cell, index: CostCodeIndex
 ) -> tuple[str, str]:
     """Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match.
 
-    ① code-first: 单元格码经规范化命中字典(或 "<code> <desc>" 组合形)。② 否则**借鉴流程视角的强
-    识别** ``recognize_split_cost_code``(owner: 数字码不同但**描述相同/意思相同**也该匹配——如预算
-    "Temp Fencing Materials"[01-56-0020] 应配字典 01-56-0011[Temp Fencing Materials])。强识别 =
-    描述子串0.9 / 最长描述优先 / 释义兜底, 阈值足够高: 弱重叠(Administrative Requirements vs
-    General Requirement)不会误配 → 留空。比旧的本地弱模糊更准, 且与流程识别口径一致。
+    owner 2026-06-13 锁定(关闭"新增字典"渠道, 识别流程**永不改动字典**):
+      ① **编码优先**: 单元格码规范化命中字典(或 "<code> <desc>" 组合形)→ 用它。
+      ② **智能匹配**: 否则按**具体专有名词**(Grading / Temp Fencing 这种)保守匹配字典**已有**码——
+         走词级 IDF 加权释义匹配器 :class:`_ExplanationMatcher`(已把 Labor/Material/Subcontractor/Fee
+         等成本类型通用词列入停用词), **按词不按整串字符相似**, 证据不足/甩不开第二名 → 不配。这根治
+         "Grading Subcontractor 因撞 'subcontractor' 被配成 Framing Subcontractor"的乱配(owner 反复
+         强调宁缺毋滥)。**防呆**: 匹配到的码不能是本行 explicit 码的祖先(明细不塌进上级, 那条交 ③)。
+      ③ **归并**: explicit 是合法码但字典里真没有(且 ② 也匹配不到)→ **归到最近的字典上级码**
+         (三级→二级→一级), 调用方据 ``explicit != 返回码`` 上色 + 原码原名进右键明细弹窗。**绝不猜一个
+         错的字典码, 绝不新增字典。**
+      ④ 都不行 → ``("", "")``(黄, 用户手填)。
     """
     if index is None:
         return ("", "")
-    # ① code-first(单元格码命中字典)。
+    # ① 编码优先(单元格码命中字典)。
     raw = str(cost_code_cell or "").strip()
+    explicit = ""
     if raw:
         norm = normalise_cost_code(raw)
         if looks_like_cost_code(norm):
+            explicit = norm
             entry = index.get(norm)
             if entry is not None:
                 return (entry.code, entry.desc_zh)
         entry = index.get(raw)  # also peels "<code> <desc>" combined form
         if entry is not None:
             return (entry.code, entry.desc_zh)
-    # ② 借鉴流程视角强识别(描述/释义); 数字码不同但描述/意思相同 → 匹配, 弱重叠 → 留空。
-    budget_text = f"{name_cell or ''} {description_cell or ''}"
-    code, desc_zh, _state = recognize_split_cost_code(cost_code_cell, budget_text, index)
-    # 防「释义兜底」把毫无词汇重叠的行也配上(如 Regulatory Requirements→Fire Suppression /
-    # Project Management→General Requirement): 要求匹配到的字典英文描述与预算描述至少共享一个
-    # ≥4 字母实词, 否则判不可靠 → 留空(准确优先, owner 反复强调宁缺毋滥别乱配)。
-    if code:
-        ent = index.get(code)
-        cand_desc = getattr(ent, "description", "") if ent is not None else ""
-        if not _share_significant_word(budget_text, cand_desc):
-            return ("", "")
-    return (code, desc_zh)
+    # ② 智能匹配: 按具体专有名词保守匹配字典已有码(忽略通用后缀词, 词级非字符相似)。
+    name_text = f"{name_cell or ''} {description_cell or ''}"
+    if name_text.strip():
+        ent = _explanation_matcher(index).match(name_text, allow_specific_single=True)
+        if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
+            return (ent.code, ent.desc_zh)
+    # ③ 归并到最近的字典上级码(explicit 合法但字典无、② 也没配到)。
+    for anc in _ancestor_codes(explicit):
+        a = index.get(anc)
+        if a is not None:
+            return (a.code, a.desc_zh)
+    # ④ 留空(黄, 用户手填)。
+    return ("", "")
 
 
 def _sig_words(s) -> set:
@@ -287,11 +311,16 @@ _EXPLAIN_STOP = frozenset(
     "removing etc per by from as or is are was were be been this that these those any all "
     "such use used using provide provides will only payment invoice total project construction "
     "service services new various general site offsite onsite ave avenue road street drive lane "
-    "court way blvd inc llc company builders group purchase add adding get getting".split()
+    "court way blvd inc llc company builders group purchase add adding get getting "
+    # 成本类型通用后缀词(owner 2026-06-13: 不可拿这些通用词撞匹配, 否则 Grading Subcontractor →
+    # Framing Subcontractor 这种纯靠 "subcontractor" 撞上的乱配; 必须按"具体专有名词"匹配)。
+    "subcontractor subcontractors subcontract subcontracted sub allowance allowances "
+    "supply supplies equipment rental rentals".split()
 )
 _EXPLAIN_MIN_SCORE = 4.0      # 最低加权重叠分(低于→不匹配)
 _EXPLAIN_MARGIN = 1.4         # 最高分须 ≥ 次高分 × 此值(甩开第二名, 避免歧义错配)
 _EXPLAIN_MIN_SHARED = 2       # 最少共享特征(单词/词组)数
+_EXPLAIN_SPECIFIC_DF = 2      # 「高度专属词」阈值: 在字典里出现 ≤ 此数个条目的词(如 Stucco)算专属
 _EXPLAIN_DESC_W = 1.6         # 短名特征权重
 _EXPLAIN_SCOPE_W = 0.5        # 释义特征权重
 _EXPLAIN_BIGRAM_W = 2.5       # 词组(bigram)特征权重倍数
@@ -324,14 +353,28 @@ class _ExplanationMatcher:
             for f in fs:
                 df[f] = df.get(f, 0) + 1
         n = max(1, len(ents))
+        self.df = df  # 词→出现在多少个字典条目(含释义), 供 idf 加权
+        # 名称专属度: 词只在多少个条目的「短名(description/desc_zh)」里出现。Stucco 出现在 3 个条目的
+        # 释义里、但只是 1 个条目(07-24-0000)的**名字** → 按名称算它「几乎唯一」, 可单词跨分部匹配。
+        ndf: dict = {}
+        for fs in self.dfeat:
+            for f in fs:
+                ndf[f] = ndf.get(f, 0) + 1
+        self.ndf = ndf
         self.idf = {f: math.log(1 + n / c) for f, c in df.items()}
         self.inv: dict = {}
         for i, fs in enumerate(self.allf):
             for f in fs:
                 self.inv.setdefault(f, []).append(i)
 
-    def match(self, text):
-        """返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。"""
+    def match(self, text, allow_specific_single: bool = False):
+        """返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。
+
+        ``allow_specific_single`` (owner 2026-06-13, 预算识别用): 默认要 ≥2 个共享特征才匹配; 开启后,
+        若**仅 1 个共享特征但它是「高度专属词」**(在字典里出现 ≤ ``_EXPLAIN_SPECIFIC_DF`` 个条目、几乎
+        唯一、无歧义, 如 Stucco)且仍甩开第二名 → 也接(让 Stucco 09-24-0000 跨分部认成 07-24-0000)。
+        安全护栏: 词不唯一/有歧义(df 偏大)就不接, 防 100 项目导入时乱跳分部。流程识别不传此参→维持 ≥2。
+        """
         feats = _explain_feats(text)
         if not feats:
             return None
@@ -349,10 +392,14 @@ class _ExplanationMatcher:
         ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
         bi, bs = ranked[0]
         ss = ranked[1][1] if len(ranked) > 1 else 0.0
-        if (
-            bs >= _EXPLAIN_MIN_SCORE
-            and bs >= _EXPLAIN_MARGIN * ss
-            and len(feats & self.allf[bi]) >= _EXPLAIN_MIN_SHARED
+        if bs < _EXPLAIN_MIN_SCORE or bs < _EXPLAIN_MARGIN * ss:
+            return None
+        shared = feats & self.allf[bi]
+        if len(shared) >= _EXPLAIN_MIN_SHARED:
+            return self.entries[bi]
+        # 单个高度专属词跨分部匹配(护栏: 共享词须是命中条目的**名字**、且按名称几乎唯一无歧义)。
+        if allow_specific_single and shared and all(
+            f in self.dfeat[bi] and self.ndf.get(f, 99) <= _EXPLAIN_SPECIFIC_DF for f in shared
         ):
             return self.entries[bi]
         return None
