@@ -2770,13 +2770,21 @@ class AnalysisMixin:
         from costflow.services import ai_chat, local_ai
 
         cfg = local_ai.load_config(self._costflow_db)
+        facts = self._v2_ai_chat_facts()
         if not cfg.get("enabled"):
-            dock.append_system(
-                "本地 AI 未启用。请在「AI ▾ → 本地 AI 设置」配置 Ollama 并勾选启用后再用。"
-            )
+            # F-M7: 没启用 Ollama 时, 常见统计题(超预算/合计…)仍用本地代码速答; 答不了再提示启用。
+            from costflow.services.local_query import answer_locally
+
+            direct = answer_locally(question, facts)
+            if direct:
+                dock.append_assistant(direct)
+            else:
+                dock.append_system(
+                    "本地 AI 未启用。常见统计问题（如「哪些科目超预算」「预算合计」）可直接问；"
+                    "更复杂的问答请在「AI ▾ → 本地 AI 设置」配置 Ollama 并启用。"
+                )
             return
         provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
-        facts = self._v2_ai_chat_facts()
         from costflow.views.ai_chat_dock import ChatWorker
 
         dock.set_busy(True)
