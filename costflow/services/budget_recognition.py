@@ -52,50 +52,107 @@ def _ancestor_codes(code) -> List[str]:
     return out
 
 
+def _exact_name_index(index: CostCodeIndex) -> dict:
+    """缓存在 index 上: 规范化字典名(description / desc_zh) → ``[entry, …]``。供「名称完全相等」查找
+    (owner 2026-06-13: 编码数字+名称合体一一匹配)。字典重建→index 换新对象→缓存自动失效。"""
+    cache = getattr(index, "_exact_name_idx", None)
+    if cache is None:
+        cache = {}
+        for e in index.ordered if index is not None else []:
+            if not e.code:
+                continue
+            for nm in (e.description, e.desc_zh):
+                key = _normalise_text(nm)
+                if key:
+                    bucket = cache.setdefault(key, [])
+                    if e not in bucket:
+                        bucket.append(e)
+        try:
+            index._exact_name_idx = cache  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    return cache
+
+
+def _pick_by_suffix(entries, explicit: str):
+    """多个同名字典条目时按原码**后缀(末段)消歧**(owner 2026-06-13): 原码 01-54-0000(末段 0000)
+    → 取末段 0000 那个(=section, 01-56-0000); 0010→labor / 0020→material 同理。无同后缀→退 0000→首个。"""
+    suf = explicit.split("-")[-1] if explicit and explicit.count("-") == 2 else ""
+    if suf:
+        for e in entries:
+            if str(e.code).split("-")[-1] == suf:
+                return e
+    for e in entries:
+        if str(e.code).split("-")[-1] == "0000":
+            return e
+    return entries[0]
+
+
 def recognize_budget_row(
     cost_code_cell, name_cell, description_cell, index: CostCodeIndex
 ) -> tuple[str, str]:
     """Return ``(code, desc_zh)`` for a budget row, or ``("", "")`` if no match.
 
-    owner 2026-06-13 锁定(关闭"新增字典"渠道, 识别流程**永不改动字典**):
-      ① **编码优先**: 单元格码规范化命中字典(或 "<code> <desc>" 组合形)→ 用它。
-      ② **智能匹配**: 否则按**具体专有名词**(Grading / Temp Fencing 这种)保守匹配字典**已有**码——
-         走词级 IDF 加权释义匹配器 :class:`_ExplanationMatcher`(已把 Labor/Material/Subcontractor/Fee
-         等成本类型通用词列入停用词), **按词不按整串字符相似**, 证据不足/甩不开第二名 → 不配。这根治
-         "Grading Subcontractor 因撞 'subcontractor' 被配成 Framing Subcontractor"的乱配(owner 反复
-         强调宁缺毋滥)。**防呆**: 匹配到的码不能是本行 explicit 码的祖先(明细不塌进上级, 那条交 ③)。
-      ③ **归并**: explicit 是合法码但字典里真没有(且 ② 也匹配不到)→ **归到最近的字典上级码**
-         (三级→二级→一级), 调用方据 ``explicit != 返回码`` 上色 + 原码原名进右键明细弹窗。**绝不猜一个
-         错的字典码, 绝不新增字典。**
-      ④ 都不行 → ``("", "")``(黄, 用户手填)。
+    owner 2026-06-13 锁定(关闭"新增字典"渠道, 识别流程**永不改动字典**; 编码数字+名称合体匹配):
+      ① **编码优先 + 编码/名称一致性**: 单元格码命中字典 → 若本行名称为空、或与该码字典名有实词重叠
+         (编码与名称一致)→ 用它。**仅当编码在字典里、但本行名称与该码字典名毫无实词重叠**(编码可疑
+         /重码, 如 01-54-0000 写了 Temp Fencing 但 01-54-0000 字典名是 Construction Aids)→ 落 ②
+         按名称重定。组合形 "<code> <desc>" 命中 → 用它。
+      ② **名称完全相等**(可疑码 / 非字典码): 本行名称规范化后**完全等于**某字典条目名 → 用之; 多个
+         同名(Temp Fencing / Labor / Materials)→ 按**原码后缀**消歧(:func:`_pick_by_suffix`,
+         0000→section)。精确名称比模糊稳, Stucco/Temp Fencing 都唯一命中, Sheetrock≠Stucco 不会误配。
+      ③ **模糊专业名词**(无精确同名时): 词级 IDF 释义匹配器(停用 Labor/Material/Subcontractor/Fee
+         等通用词), 证据不足→不配。**防呆(②③)**: 命中码不能是本行 explicit 码的祖先(明细不塌上级)。
+      ④ **可疑码但 ②③ 没找到更好的** → 退回原编码(它在字典里, 仍是有效码, 不乱改)。
+      ⑤ **归并**: explicit 是合法码但字典里真没有 → 归到最近的字典上级码(三级→二级→一级)+ 调用方上色。
+      ⑥ 都不行 → ``("", "")``(黄, 用户手填)。
     """
     if index is None:
         return ("", "")
-    # ① 编码优先(单元格码命中字典)。
     raw = str(cost_code_cell or "").strip()
     explicit = ""
+    code_first = None  # 编码命中字典的条目(可疑时留作 ④ 兜底)
+    # ① 编码优先 + 编码/名称一致性。
     if raw:
         norm = normalise_cost_code(raw)
         if looks_like_cost_code(norm):
             explicit = norm
             entry = index.get(norm)
             if entry is not None:
+                code_first = entry
+                nm = str(name_cell or "")
+                if (
+                    not nm.strip()
+                    or _share_significant_word(nm, getattr(entry, "description", ""))
+                    or _share_significant_word(nm, getattr(entry, "desc_zh", ""))
+                ):
+                    return (entry.code, entry.desc_zh)  # 编码与名称一致 → 用码
+                # else: 编码可疑(名称对不上)→ 落 ② 按名称重定
+        if code_first is None:
+            entry = index.get(raw)  # also peels "<code> <desc>" combined form
+            if entry is not None:
                 return (entry.code, entry.desc_zh)
-        entry = index.get(raw)  # also peels "<code> <desc>" combined form
-        if entry is not None:
-            return (entry.code, entry.desc_zh)
-    # ② 智能匹配: 按具体专有名词保守匹配字典已有码(忽略通用后缀词, 词级非字符相似)。
+    # ② 名称完全相等(精确)。
+    exact = _exact_name_index(index).get(_normalise_text(name_cell)) if name_cell else None
+    if exact:
+        chosen = _pick_by_suffix(exact, explicit) if len(exact) > 1 else exact[0]
+        if not (explicit and chosen.code in _ancestor_codes(explicit)):
+            return (chosen.code, chosen.desc_zh)
+    # ③ 模糊专业名词(无精确同名时)。
     name_text = f"{name_cell or ''} {description_cell or ''}"
     if name_text.strip():
         ent = _explanation_matcher(index).match(name_text, allow_specific_single=True)
         if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
             return (ent.code, ent.desc_zh)
-    # ③ 归并到最近的字典上级码(explicit 合法但字典无、② 也没配到)。
+    # ④ 可疑码但没找到更好的 → 退回原编码(它在字典里, 仍有效)。
+    if code_first is not None:
+        return (code_first.code, code_first.desc_zh)
+    # ⑤ 归并到最近的字典上级码(explicit 合法但字典无)。
     for anc in _ancestor_codes(explicit):
         a = index.get(anc)
         if a is not None:
             return (a.code, a.desc_zh)
-    # ④ 留空(黄, 用户手填)。
+    # ⑥ 留空(黄, 用户手填)。
     return ("", "")
 
 
