@@ -101,10 +101,12 @@ def recognize_budget_row(
       ② **名称完全相等**(可疑码 / 非字典码): 本行名称规范化后**完全等于**某字典条目名 → 用之; 多个
          同名(Temp Fencing / Labor / Materials)→ 按**原码后缀**消歧(:func:`_pick_by_suffix`,
          0000→section)。精确名称比模糊稳, Stucco/Temp Fencing 都唯一命中, Sheetrock≠Stucco 不会误配。
-      ③ **模糊专业名词**(无精确同名时): 词级 IDF 释义匹配器(停用 Labor/Material/Subcontractor/Fee
-         等通用词), 证据不足→不配。**防呆(②③)**: 命中码不能是本行 explicit 码的祖先(明细不塌上级)。
-      ④ **可疑码但 ②③ 没找到更好的** → 退回原编码(它在字典里, 仍是有效码, 不乱改)。
-      ⑤ **归并**: explicit 是合法码但字典里真没有 → 归到最近的字典上级码(三级→二级→一级)+ 调用方上色。
+      ③ **归并到最近字典上级码**(仅 explicit 是字典外的合法码): owner——三级是二级的延伸、强关系,
+         **优先于模糊**, 防 Curb 32-17-0010 因撞 "gutter" 被误配别分部 33-43, 而应归自己的二级
+         32-17-0000(字典有)。Grading 31-22-0030→31-22-0000 同理; Basement 03-30-0000→03-00-0000。
+      ④ **模糊专业名词**(最后兜底, 无精确同名 + 无字典上级): 词级 IDF 释义匹配器(停用 Labor/Material/
+         Subcontractor/Fee 等通用词), 证据不足→不配。**防呆(②④)**: 命中码不能是 explicit 的祖先。
+      ⑤ **可疑码**(在字典里但名称对不上)且 ②③④ 没更好的 → 退回原编码(仍有效, 不乱改)。
       ⑥ 都不行 → ``("", "")``(黄, 用户手填)。
     """
     if index is None:
@@ -132,26 +134,29 @@ def recognize_budget_row(
             entry = index.get(raw)  # also peels "<code> <desc>" combined form
             if entry is not None:
                 return (entry.code, entry.desc_zh)
-    # ② 名称完全相等(精确)。
+    # ② 名称完全相等(精确): Stucco 这种强匹配可跨分部唯一命中。
     exact = _exact_name_index(index).get(_normalise_text(name_cell)) if name_cell else None
     if exact:
         chosen = _pick_by_suffix(exact, explicit) if len(exact) > 1 else exact[0]
         if not (explicit and chosen.code in _ancestor_codes(explicit)):
             return (chosen.code, chosen.desc_zh)
-    # ③ 模糊专业名词(无精确同名时)。
+    # ③ 归并到最近的字典上级码(owner 2026-06-13: 三级是二级的延伸、强关系)。**仅 explicit 是字典外的
+    #    合法码**(code_first 为空)时——**优先于模糊**, 防 Curb 32-17-0010 因撞 "gutter" 被误配到别分部
+    #    的 33-43, 而应归它自己的二级 32-17-0000(字典有)。Grading 31-22-0030→31-22-0000 同理。
+    if code_first is None:
+        for anc in _ancestor_codes(explicit):
+            a = index.get(anc)
+            if a is not None:
+                return (a.code, a.desc_zh)
+    # ④ 模糊专业名词(最后兜底: 无精确同名、且无字典上级可归时)。
     name_text = f"{name_cell or ''} {description_cell or ''}"
     if name_text.strip():
         ent = _explanation_matcher(index).match(name_text, allow_specific_single=True)
         if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
             return (ent.code, ent.desc_zh)
-    # ④ 可疑码但没找到更好的 → 退回原编码(它在字典里, 仍有效)。
+    # ⑤ 可疑码(在字典里但名称对不上)且没找到更好的 → 退回原编码(仍有效)。
     if code_first is not None:
         return (code_first.code, code_first.desc_zh)
-    # ⑤ 归并到最近的字典上级码(explicit 合法但字典无)。
-    for anc in _ancestor_codes(explicit):
-        a = index.get(anc)
-        if a is not None:
-            return (a.code, a.desc_zh)
     # ⑥ 留空(黄, 用户手填)。
     return ("", "")
 
