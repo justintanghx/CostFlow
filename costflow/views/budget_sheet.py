@@ -527,11 +527,55 @@ class BudgetSheetWidget(QWidget):
         self._apply_layout()
         self._setup_freeze_sync()
         self._setup_grouping()
+        self._setup_outline_corner()  # 大改造III Stage2: 左上角 Excel 行列 outline 格子
         self._update_footer()
         if self._editable:
             self.model.edited.connect(self._on_model_edited)
             self._install_editing()
             self._setup_label_strip()
+
+    # 大改造III Stage2(owner 2026-06-13): 项目预算视角左上角 Excel 行列 outline 格子。
+    # 行 = 按 Cost Code 层级折叠(复用 model._levels); 列 = 列集切换(按字段)。
+    # 新导入预算 tab 复用上次级别(类级 _shared_level)。
+    _shared_level = (4, 4)  # (row_level, col_level), 会话内各预算 tab 共享
+    _BUDGET_COL_SETS = {
+        1: ["recog_cost_code", "budget"],
+        2: ["recog_cost_code", "budget", "recog_desc_zh", "item", "description"],
+        3: [
+            "recog_cost_code", "budget", "recog_desc_zh", "item", "description",
+            "quantity", "unit", "unit_price",
+        ],
+    }
+
+    def _budget_col_field(self, c: int):
+        """模型列 c → 字段键(供列集切换)。c0/c1=识别列; c≥2=Excel 列按 label_map 取字段。"""
+        if c == 0:
+            return "recog_cost_code"
+        if c == 1:
+            return "recog_desc_zh"
+        return self.model._label_map.get(str(c - 2))
+
+    def _setup_outline_corner(self) -> None:
+        from .outline_corner import TableOutlineCorner
+
+        self._outline_corner = TableOutlineCorner(
+            self.table,
+            levels_provider=lambda: getattr(self.model, "_levels", []) or [],
+            col_field=self._budget_col_field,
+            column_sets=self._BUDGET_COL_SETS,
+            mandatory=("recog_cost_code",),
+            extra_views=([self._frozen_top] if self._frozen_top is not None else []),
+            base_hidden=lambda r: r < self._freeze_n,  # 主表本就隐藏冻结表头行, 折叠不可反隐藏
+            # 冻结表头在上 → 角落格子钉在冻结视图左上角(整张表最顶), 而非线项表中部。
+            position_view=(self._frozen_top if self._frozen_top is not None else self.table),
+            on_change=self._on_budget_outline_change,
+        )
+        r, c = BudgetSheetWidget._shared_level
+        self._outline_corner.set_levels(r, c)
+        self._outline_corner.reapply()
+
+    def _on_budget_outline_change(self, row_lv: int, col_lv: int) -> None:
+        BudgetSheetWidget._shared_level = (row_lv, col_lv)  # 新预算 tab 自动复用(owner)
 
     def project_id(self) -> str:
         return str(self._parsed.get("project_id") or "")

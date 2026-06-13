@@ -85,6 +85,7 @@ from .grid_columns import (
     visible_columns,
     visible_groups,
 )
+from .outline_corner import OutlineCornerControl
 from .outline_header import OutlineHeader
 
 
@@ -1015,118 +1016,9 @@ class GridDelegate(QStyledItemDelegate):
 
 
 # ---------------------------------------------------------------------------
-# 科目视角左上角 Excel 式双向大纲级别控件 (大改造III Step4/5)
+# 科目视角左上角 Excel 式双向大纲级别控件: 抽到 views/outline_corner.py 与独立表格共用。
 # ---------------------------------------------------------------------------
-
-
-class _OutlineCornerControl(QFrame):
-    """Excel 式左上角「格子」: 列(竖排, 贴右竖线) + 行(横排, 贴底), 合成 L 形塞进表头左上角。
-
-    - 横排「行 ①②③④」= 纵向科目层级折叠 → ``rowLevelClicked``(接 ``Grid.collapse_to_level``):
-      ①只看一级科目 ②到二级 ③到三级(各 Cost Code) ④展开到流程明细行。
-    - 竖排「列 ①②③④」= 横向列集切换 → ``colLevelClicked``(接 ``Grid.apply_column_level``):
-      ①最简 ②+合同范围/金额 ③+预算量价/识别/收款单位 ④全部列。
-    - 右键格子 → ``configRequested`` → 配置各列集(右键可改 1/2/3 显示哪些列, 存设置)。
-    只在科目视角(含层级行)显示, 其余视角隐藏 → 对它们零视觉变化。owner 拍板的 Excel 角落布局。
-    """
-
-    rowLevelClicked = pyqtSignal(int)
-    colLevelClicked = pyqtSignal(int)
-    configRequested = pyqtSignal()
-
-    MIN_W = 72  # 角落格子(=行号列)最小宽度: 容纳行横排 + 列竖排
-
-    _BTN_QSS = (
-        "QToolButton { background:#ffffff; border:1px solid #b9c2cf; border-radius:2px;"
-        " color:#374151; font-weight:bold; padding:0; }"
-        " QToolButton:hover { background:#eaf2ff; border-color:#5b8def; }"
-        " QToolButton:checked { background:#2f6fde; border-color:#2459b8; color:#ffffff; }"
-    )
-    _ROW_TIPS = {
-        1: "只看一级科目",
-        2: "展开到二级",
-        3: "展开到三级(各 Cost Code)",
-        4: "展开到流程明细",
-    }
-    _COL_TIPS = {1: "最简列", 2: "+合同范围/金额", 3: "+预算量价/识别/收款单位", 4: "全部列"}
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("outlineCorner")
-        self.setStyleSheet(
-            "#outlineCorner { background:#eef1f5; border-right:2px solid #aab4c2;"
-            " border-bottom:2px solid #aab4c2; }"
-        )
-        self.setToolTip(
-            "左上角级别控件: 竖排「列」切换显示的列集, 横排「行」按科目层级展开/折叠; 右键可配置列集"
-        )
-        self._col_label = QLabel("列", self)
-        self._col_label.setStyleSheet(
-            "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
-        )
-        self._col_label.setToolTip("横向列集 1/2/3/4(竖排数字)")
-        self._row_label = QLabel("行", self)
-        self._row_label.setStyleSheet(
-            "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
-        )
-        self._row_label.setToolTip("纵向科目层级 1/2/3/4(横排数字)")
-        self._col_btns: List[QToolButton] = self._make_btns(
-            self._COL_TIPS, "列", self.colLevelClicked
-        )
-        self._row_btns: List[QToolButton] = self._make_btns(
-            self._ROW_TIPS, "行", self.rowLevelClicked
-        )
-
-    def _make_btns(self, tips, axis, sig) -> "List[QToolButton]":
-        btns: List[QToolButton] = []
-        for n in (1, 2, 3, 4):
-            b = QToolButton(self)
-            b.setText(str(n))
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(f"{axis}展开到第 {n} 级 — {tips[n]}")
-            b.setStyleSheet(self._BTN_QSS)
-            b.clicked.connect(lambda _checked=False, lv=n: sig.emit(lv))
-            btns.append(b)
-        return btns
-
-    def set_axes(self, show_row: bool, show_col: bool) -> None:
-        """按视图能力决定显哪根轴: 有行层级显「行」横排, 启用列级别显「列」竖排(多视图推广)。"""
-        self._show_row = bool(show_row)
-        self._show_col = bool(show_col)
-        self._row_label.setVisible(self._show_row)
-        for b in self._row_btns:
-            b.setVisible(self._show_row)
-        self._col_label.setVisible(self._show_col)
-        for b in self._col_btns:
-            b.setVisible(self._show_col)
-
-    def relayout(self, w: int, h: int) -> None:
-        """据角落格子尺寸(行号列宽 w × 表头高 h)摆放: 列竖排贴右(列字在「1」左), 行横排贴底(行字在上)。"""
-        self.setFixedSize(w, h)
-        bw = bh = 12
-        gap = 1
-        if getattr(self, "_show_col", True):
-            col_x = w - bw - 2  # 列竖排紧贴右竖线(只留 2px), 仍在线左边
-            self._col_label.setGeometry(col_x - 13, 2, 12, bh)  # 列字在竖排「1」左边
-            for i, b in enumerate(self._col_btns):
-                b.setGeometry(col_x, 2 + i * (bh + gap), bw, bh)
-        if getattr(self, "_show_row", True):
-            row_y = h - bh - 3
-            self._row_label.setGeometry(3, row_y - bh - 1, bw, bh)  # 行字在横排上方
-            for i, b in enumerate(self._row_btns):
-                b.setGeometry(3 + i * (bw + gap), row_y, bw, bh)
-
-    def set_active(self, row_lv: int, col_lv: int) -> None:
-        """高亮当前 行/列 级别(超出 1..4 = 不高亮, 如逐组手动折叠后的混合态)。"""
-        for i, b in enumerate(self._row_btns, start=1):
-            b.setChecked(i == row_lv)
-        for i, b in enumerate(self._col_btns, start=1):
-            b.setChecked(i == col_lv)
-
-    def contextMenuEvent(self, e):  # 右键格子(含按钮, 事件冒泡到此) → 配置列集
-        self.configRequested.emit()
-        e.accept()
+_OutlineCornerControl = OutlineCornerControl  # 兼容别名(主网格内部仍用此名)
 
 
 # ---------------------------------------------------------------------------
