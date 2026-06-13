@@ -1482,11 +1482,12 @@ class Grid(QTableView):
         for i, c in enumerate(cols):
             hide = keys is not None and c.key not in keys
             self.setColumnHidden(i, hide)
-            self._frozen_view.setColumnHidden(i, hide)
             self._footer_view.setColumnHidden(i, hide)
+        # 冻结 overlay 的列可见性完全由 _sync_frozen_view 据「最左 N 可见列」管理(不在此直接动它,
+        # 否则会与冻结逻辑打架——旧 bug: overlay 冒出中间列)。
         self._update_corner_geometry()
         self._update_footer_geometry()
-        self._update_frozen_geometry()
+        self._sync_frozen_view()
 
     # ---- 左上角格子: 行/列 级别 用户交互 + 持久化 -------------------------------
     def _on_corner_row_level(self, n: int) -> None:
@@ -1774,11 +1775,16 @@ class Grid(QTableView):
         return self._frozen_count
 
     def freeze_at_current(self) -> int:
-        """Freeze through the column currently under the cursor / selection.
-        Returns the new frozen_count."""
+        """冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。
+
+        ★按可见列计数(非逻辑列), 故有隐藏列/列集时, 冻结数 = 用户实际看到的列数, 不会偏。"""
         ix = self.currentIndex()
-        col = ix.column() + 1 if ix.isValid() else 0
-        self.set_frozen_count(col)
+        if not ix.isValid():
+            self.set_frozen_count(0)
+            return 0
+        cur = ix.column()
+        n = sum(1 for i in self._visible_logical_columns() if i <= cur)
+        self.set_frozen_count(n)
         return self._frozen_count
 
     # ---- copy / paste ----------------------------------------------------
@@ -1877,28 +1883,40 @@ class Grid(QTableView):
                 self._frozen_view.setSpan(k, col_idx, m - k, 1)
             k = m
 
+    def _visible_logical_columns(self) -> List[int]:
+        """主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。
+
+        注: 手动「隐藏非关键列」(hidden_keys)的列根本不在 model.columns() 里(见
+        grid_columns.visible_columns), 故此处只剩 列集(apply_column_level)/折叠 隐藏的列被排除。"""
+        return [i for i in range(len(self._model.columns())) if not self.isColumnHidden(i)]
+
+    def _frozen_logical_columns(self) -> List[int]:
+        """要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。
+
+        ★这是冻结 bug 根治的核心: 按「可见列」而非「逻辑列 0..n-1」取, 故隐藏/列集切换后,
+        冻结的永远是用户看到的最左 N 列, 不会冒出中间的列。"""
+        return self._visible_logical_columns()[: max(0, self._frozen_count)]
+
     def _sync_frozen_view(self) -> None:
-        """Sync column visibility, geometry, and row heights between the main
-        view and the frozen overlay."""
-        total = len(self._model.columns())
-        n = self._frozen_count
-        if n <= 0 or n >= total:
-            self._frozen_view.hide()
-            # Make sure all columns are visible in the main view.
-            for i in range(total):
-                self.setColumnHidden(i, False)
+        """把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。
+
+        ★绝不再 setColumnHidden(i, False) 反隐藏主视图(旧 bug: 冻结会清掉列集/隐藏列)。
+        overlay 只显示要冻结的那几列、其余一律隐藏(不管主视图状态)。任何列可见性变化后都要重调本函数。"""
+        vis = self._visible_logical_columns()
+        froz = vis[: max(0, self._frozen_count)]
+        if not froz or len(froz) >= len(vis):
+            self._frozen_view.hide()  # 没冻结/冻结了全部可见列(无可滚动列)→ 不显 overlay
             return
-        # Show first n columns in the overlay. Keep the main view columns
-        # visible underneath the opaque overlay; this avoids the user-facing
-        # "freeze acted like hide columns" failure if overlay geometry changes.
-        for i in range(total):
-            self._frozen_view.setColumnHidden(i, i >= n)
-            self.setColumnHidden(i, False)
-            self._frozen_view.setColumnWidth(i, self.columnWidth(i))
+        froz_set = set(froz)
+        for i in range(len(self._model.columns())):
+            self._frozen_view.setColumnHidden(i, i not in froz_set)
+            if i in froz_set:
+                self._frozen_view.setColumnWidth(i, self.columnWidth(i))
         for row in range(self._model.rowCount()):
-            self._frozen_view.setRowHeight(row, self.rowHeight(row))
-        # Position the frozen view: same top as main view's data area, width
-        # equals sum of first n column widths.
+            hidden = self.isRowHidden(row)
+            self._frozen_view.setRowHidden(row, hidden)
+            if not hidden:
+                self._frozen_view.setRowHeight(row, self.rowHeight(row))
         self._update_frozen_geometry()
         if self._frozen_view.width() <= 0:
             self._frozen_view.hide()
@@ -1907,13 +1925,12 @@ class Grid(QTableView):
         self._frozen_view.raise_()
 
     def _update_frozen_geometry(self) -> None:
-        if not self._frozen_view.isVisible() and self._frozen_count <= 0:
+        if self._frozen_count <= 0:
             return
-        n = self._frozen_count
-        if n <= 0:
-            return
-        width = sum(self.columnWidth(i) for i in range(n))
+        froz = self._frozen_logical_columns()
+        width = sum(self.columnWidth(i) for i in froz)
         if width <= 0:
+            self._frozen_view.hide()
             return
         # Account for vertical header on the left of the main view.
         x = self.verticalHeader().width() + self.frameWidth()
