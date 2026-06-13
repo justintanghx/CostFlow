@@ -188,9 +188,10 @@ class ContractColumnsRenderTest(unittest.TestCase):
             project_resolver=ProjectResolver(pi),
         )
         headers = {r.raw_cells.get("cc_code"): r for r in cc_rows if r.is_group}
-        self.assertEqual(
-            headers["04-42-0010"].cells.get("subject_contract_names"), "基础合同 | 变更合同"
-        )
+        # Task #45(owner 2026-06-13): 小计行「合同范围」改显摘要(N合同+M笔散付), 合同名移到流程行。
+        self.assertEqual(headers["04-42-0010"].cells.get("subject_contract_names"), "1合同")
+        cc_by_id = {r.row_id: r for r in cc_rows}
+        self.assertEqual(cc_by_id["1-L1"].cells.get("subject_contract_names"), "基础合同")
         # 兜底: 上面 set_contract_match_context 留下的全局态对其它用例无害(它们不断言新列)。
         _ = ui_colors  # imported for the next test
 

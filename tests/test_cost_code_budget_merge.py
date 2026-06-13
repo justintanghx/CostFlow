@@ -116,6 +116,8 @@ class StrictOneRowPerCodeTest(unittest.TestCase):
         self.assertEqual(detail[1].get("item"), "2F")
 
     def test_budget_merged_across_header_and_flow(self):
+        # Task #45(owner 2026-06-13 定案): 预算各列与该码整块竖向合并、垂直居中(一行一码),
+        # 故小计行 + 流程明细行 bg_* 同走 span bgcc-{code}。
         rows = self._rows()
         by_id = {r.row_id: r for r in rows}
         hdr = by_id["cc-06-11-0010"]

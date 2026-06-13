@@ -1686,18 +1686,72 @@ def _build_cost_code_view(
         )
         dynamic_total = incurred + (unincurred if unincurred is not None else 0.0)
         header.cells["subject_dynamic_cost"] = _fmt_amount(dynamic_total)
-        # 合同范围 (动态成本大改造 M5/需求5): 该 Cost Code 涉及的合同范围按序排列。
-        header.cells["subject_contract_names"] = " | ".join(_CONTRACT_NAMES_BY_CODE.get(code, []))
-        # 合同金额 (R6): 取合同台账该码(含 rollup 子码)拆分承诺额合计。
+        # 合同金额 (R6): 小计行显该码(含 rollup 子码)拆分承诺额合计 Σ承诺; footer 仍按 __footer_own。
         _contract_amt = sum(_CONTRACT_AMOUNT_BY_CODE.get(k, 0.0) for k in rollup_keys)
         header.cells["subject_contract_amount"] = (
             _fmt_amount(_contract_amt) if _contract_amt else ""
         )
+        # Task #45(owner 2026-06-13 合同块布局): 把该码 bucket 内流程按合同分组, 算每合同的
+        # 承诺(=该合同在本码含 rollup 的拆分承诺额, 与上面 Σ承诺 同口径、各合同不重复)+ 已付(=
+        # 该合同本码流程的拆分金额合计); 无合同流程归「无合同付款」组。供下面流程行按合同合并显
+        # 「承诺/已付」, 并据此给小计行摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔)。
+        _rollup_set = set(rollup_keys)
+        _ct_groups: Dict[str, dict] = {}
+        for _r, _s in bucket:
+            _gc = contracts_by_row.get(_s.row_id)
+            _gcid = str(_gc.get("contract_id") or "") if _gc else ""
+            _grp = _ct_groups.get(_gcid)
+            if _grp is None:
+                _grp = {
+                    "name": (str(_gc.get("name") or "") if _gc else ""),
+                    "splits": (list(_gc.get("splits") or []) if _gc else []),
+                    "rows": [],
+                }
+                _ct_groups[_gcid] = _grp
+            _grp["rows"].append((_r, _s))
+        _n_contracts = sum(1 for _k in _ct_groups if _k)
+        _n_loose = len(_ct_groups.get("", {}).get("rows", []))
+        _n_flows = len(bucket)
+        # 小计行摘要(顶部): 合同范围 = N合同+M笔散付; 流程详情 = 流程合计N笔。
+        _scope_bits: List[str] = []
+        if _n_contracts:
+            _scope_bits.append(f"{_n_contracts}合同")
+        if _n_loose:
+            _scope_bits.append(f"{_n_loose}笔散付")
+        header.cells["subject_contract_names"] = "+".join(_scope_bits)
+        if _n_flows:
+            header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
+        # 各合同「承诺/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。
+        _ct_amount_display: Dict[str, str] = {}
+        for _gcid, _grp in _ct_groups.items():
+            if not _gcid:
+                _ct_amount_display[_gcid] = ""
+                continue
+            _committed = round(
+                sum(
+                    _to_float(_amt)
+                    for _scode, _amt in _grp["splits"]
+                    if str(_scode).strip() in _rollup_set
+                ),
+                2,
+            )
+            _paid = _sum_leaf_split_amount(_grp["rows"])
+            # owner 2026-06-13: 「承诺」改称「拆分合同额」(来源=合同台账该合同在本码的拆分合同额)。
+            if _committed and _paid:
+                _ct_amount_display[_gcid] = (
+                    f"拆分合同额 {_fmt_amount(_committed)} / 已付 {_fmt_amount(_paid)}"
+                )
+            elif _committed:
+                _ct_amount_display[_gcid] = f"拆分合同额 {_fmt_amount(_committed)}"
+            elif _paid:
+                _ct_amount_display[_gcid] = f"已付 {_fmt_amount(_paid)}"
+            else:
+                _ct_amount_display[_gcid] = ""
         header.cell_bold.add("split_amount")
-        # 动态成本大改造 M6c-3/D9: 科目嵌套合并块——小计行(header) + 预算明细行 + 按合同分组的流程行
-        # 同属 merge_group=cc-{code}; Cost Code/中文/动态汇总列经 shared_columns 跨整块合并为一格
-        # (小计行的值跨整块显示); 合同名列在流程行按合同(span_overrides)各自合并; 预算明细列(bg_*)
-        # 与流程明细列逐行不合并(D8)。
+        # 科目嵌套合并块(Task #45 / owner 2026-06-13 定案): 小计行(header) + 按合同分组的流程行 同属
+        # merge_group=cc-{code}。左侧「一行一码」列—— Cost Code/中文 + 动态/已发生/待发生/待发生备注
+        # (预算各列见下方 span)—— 经 shared_columns 跨整块竖向合并、垂直居中(每码一组值)。
+        # 合同金额/合同范围 在流程行按合同(span_overrides)各自合并显「拆分合同额/已付」「合同名」。
         merge_group = f"cc-{code}"
         block_shared = {
             "cc_code",
@@ -1707,7 +1761,6 @@ def _build_cost_code_view(
             "subject_incurred_dynamic_cost",
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
-            "subject_contract_amount",  # R6: 合同金额按码合计, 跨整块显示一格
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)
@@ -1728,14 +1781,13 @@ def _build_cost_code_view(
             "bg_amount": round(_ded_budget, 2),
         }
         out.append(header)
-        # Step 2(owner 2026-06-13: 一行一码一预算一动态, 纵向多合同/多拆分行): 流程行紧跟小计行,
-        # 预算各列经 span_overrides 与小计行纵向合并成「该码一个预算值」跨整块显示(预算不进
-        # block_shared, 仅用 span 子组, 与动态列合并口径一致)。逐条预算明细不再入表身, 改右键弹窗。
+        # 预算各列经 span_overrides 与整块竖向合并成「该码一个预算值」垂直居中显示(owner 2026-06-13:
+        # 与 Cost Code/动态成本 同口径居中, 一行一码)。逐条预算明细不入表身, 改右键弹窗。
         _bg_keys = ("bg_item", "bg_desc", "bg_qty", "bg_unit", "bg_price", "bg_amount", "bg_remark")
         _bg_span = f"bgcc-{code}"
         for _k in _bg_keys:
             header.span_overrides[_k] = _bg_span
-        # 流程明细行: 按合同分组(同合同连续)→ 合同名列按合同合并(span_overrides), 无合同行排最后。
+        # 流程明细行: 按合同分组(同合同连续)→ 合同名/合同金额列按合同合并(span_overrides), 无合同行排最后。
         for rec, sr in sorted(
             bucket,
             key=lambda item: (
@@ -1755,6 +1807,8 @@ def _build_cost_code_view(
             grow.cells["cc_desc"] = cc_desc
             grow.cells["cc_desc_zh"] = cc_desc_zh
             grow.raw_cells["cc_code"] = code
+            # 动态/已发生/待发生/待发生备注 整块竖向合并居中(owner 2026-06-13): 复制小计行值后并入
+            # block_shared(合并取小计行 own 值, 复制保证非合并态也一致)。预算各列同走 _bg_span。
             for dyn_key in (
                 "subject_dynamic_cost",
                 "subject_incurred_dynamic_cost",
@@ -1763,13 +1817,19 @@ def _build_cost_code_view(
             ):
                 grow.cells[dyn_key] = header.cells.get(dyn_key, "")
             grow.shared_columns.update(block_shared)
-            # 合同名列按合同各自合并(D9): 同合同流程行合并成一格, 无合同行各自一行。
+            for _k in _bg_keys:
+                grow.span_overrides[_k] = _bg_span
+            # 合同范围/合同金额列按合同各自合并(D9/Task #45): 同合同流程行合并成一格(合同名 +
+            # 「拆分合同额/已付」); 无合同行归「无合同付款」组各自合并。
             _c = contracts_by_row.get(sr.row_id)
             _cid = str(_c.get("contract_id") or "") if _c else ""
-            grow.cells["subject_contract_names"] = str(_c.get("name") or "") if _c else ""
-            grow.span_overrides["subject_contract_names"] = f"ct-{_cid or 'none'}"
-            for _k in _bg_keys:
-                grow.span_overrides[_k] = _bg_span  # 预算各列与小计行合并成一个值
+            _ctspan = f"ct-{_cid or 'none'}"
+            grow.cells["subject_contract_names"] = (
+                str(_c.get("name") or "") if _c else "无合同付款"
+            )
+            grow.span_overrides["subject_contract_names"] = _ctspan
+            grow.cells["subject_contract_amount"] = _ct_amount_display.get(_cid, "")
+            grow.span_overrides["subject_contract_amount"] = _ctspan
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             grow.cost_code_level = 4  # 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)

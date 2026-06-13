@@ -63,14 +63,70 @@ class SubjectM4Test(unittest.TestCase):
         set_contract_match_context({"06-11-0010": ["合同甲"]}, set(), {"06-11-0010": 500.0})
         rows = _build([_rec(70, "ABC", "100", sw_cost_code="06-11-0010")])
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        # 小计行显该码 Σ承诺(合计)。
         self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 500.0)
-        # 合同金额按码合计, 跨整块合并显示
-        self.assertIn("subject_contract_amount", header.shared_columns)
+        # Task #45(owner 2026-06-13): 合同金额不再跨整块合并 —— 改为流程行按合同合并显「承诺/已付」。
+        self.assertNotIn("subject_contract_amount", header.shared_columns)
 
     def test_r6_contract_amount_empty_when_no_contract(self):
         rows = _build([_rec(71, "ABC", "100", sw_cost_code="06-11-0010")])
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
         self.assertEqual(header.cells.get("subject_contract_amount", ""), "")
+
+    def test_task45_contract_block_per_contract_commit_paid(self):
+        # Task #45(owner 2026-06-13): 一个码下 2 合同(各 1 笔) + 1 笔散付 = 3 流程行。合同金额按
+        # 合同合并显「承诺/已付」, 小计行给摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔),
+        # 动态/预算不复制到明细行(只在小计行顶部)。
+        recs = [
+            _rec(80, "v1", "300", sw_cost_code="06-11-0010"),  # 合同 A
+            _rec(81, "v2", "200", sw_cost_code="06-11-0010"),  # 合同 B
+            _rec(82, "v3", "50", sw_cost_code="06-11-0010"),  # 散付(无合同)
+        ]
+        # 第一遍拿 sr.row_id, 再据此建 contracts_by_row(仿真实控制层)。
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        contracts_by_row = {
+            rid2row[80]: {
+                "contract_id": "A",
+                "name": "甲",
+                "amount": 400.0,
+                "total_amount": 400.0,
+                "splits": [("06-11-0010", 400.0)],
+                "cost_code": "06-11-0010",
+            },
+            rid2row[81]: {
+                "contract_id": "B",
+                "name": "乙",
+                "amount": 250.0,
+                "total_amount": 250.0,
+                "splits": [("06-11-0010", 250.0)],
+                "cost_code": "06-11-0010",
+            },
+        }
+        set_contract_match_context({"06-11-0010": ["甲", "乙"]}, set(), {"06-11-0010": 650.0})
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        # 小计行摘要
+        self.assertEqual(header.cells["subject_contract_names"], "2合同+1笔散付")
+        self.assertEqual(header.cells["flow_detail"], "流程合计3笔")
+        self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 650.0)
+        by_rid = {r.record_id: r for r in rows if r.record_id >= 0}
+        # 合同 A: 拆分合同额 400 / 已付 300, 合并键 ct-A; 合同范围显合同名。
+        amt_a = by_rid[80].cells["subject_contract_amount"]
+        self.assertIn("拆分合同额", amt_a)
+        self.assertIn("400", amt_a)
+        self.assertIn("300", amt_a)
+        self.assertEqual(by_rid[80].span_overrides.get("subject_contract_amount"), "ct-A")
+        self.assertEqual(by_rid[80].cells["subject_contract_names"], "甲")
+        # 散付行: 合同范围=无合同付款, 合同金额留空, 合并键 ct-none。
+        self.assertEqual(by_rid[82].cells["subject_contract_names"], "无合同付款")
+        self.assertEqual(by_rid[82].cells.get("subject_contract_amount", ""), "")
+        self.assertEqual(by_rid[82].span_overrides.get("subject_contract_amount"), "ct-none")
+        # owner 2026-06-13 定案: 动态/已发生等 与该码整块竖向合并居中(明细行并入 block_shared)。
+        for f in by_rid.values():
+            self.assertIn("subject_dynamic_cost", f.shared_columns)
+            self.assertIn("subject_incurred_dynamic_cost", f.shared_columns)
 
     def test_r4_worker_code_groups_uncoded_leaf(self):
         # 流程无 Cost Code, 但收款单位张三是工人(单码 06-11-0010) → 该叶子归入 06-11-0010。

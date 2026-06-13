@@ -277,9 +277,10 @@ COLUMNS: List[GridColumn] = [
     # 涉及的合同范围按序 | 拼接; M4 在其右侧加「合同金额」列 subject_contract_amount)。
     GridColumn("subject_contract_names", "合同范围", G_SUBJECT_DYNAMIC, editable=False,
                width=220, visible_modes={ViewMode.COST_CODE}),
-    # 合同金额 (R6): 合同范围右侧, 取合同台账「对应项目及Cost Code拆分合同金额」该码合计(=承诺额)。
-    GridColumn("subject_contract_amount", "合同金额", G_SUBJECT_DYNAMIC, editable=False,
-               align="right", width=130, is_amount=True, visible_modes={ViewMode.COST_CODE}),
+    # 合同金额 (R6/Task #45): 小计行显该码合计; 流程行按合同合并显「拆分合同额 X / 已付 Y」两个数
+    # (拆分合同额来源=合同台账该合同在本码的拆分额, owner 2026-06-13)。加宽至能容下两段金额+标签。
+    GridColumn("subject_contract_amount", "合同金额(拆分合同额/已付)", G_SUBJECT_DYNAMIC, editable=False,
+               align="right", width=290, is_amount=True, visible_modes={ViewMode.COST_CODE}),
 
     # ----- 合约规划栏 (项目 8 — 新增) -----
     # 动态成本大改造 D1: 「合约规划」整套 owner 明确不要了 → visible_modes 清空, 任何视角不再出现
