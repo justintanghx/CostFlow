@@ -2341,16 +2341,16 @@ _本地 AI 接入(大改造III F, req#7/8/9) —— 纯本地、全离线, 经 O
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `LocalAIStatus` | 44 | 一次本地 AI 服务探测结果。``available=False`` 即未装/未起/连不上(``error`` 给原因)。 |
-| method | `LocalAIStatus.has_model` | 52 |  |
-| function | `_http_get_json `(private)`` | 56 |  |
-| function | `model_present` | 63 | Ollama 模型名带 tag(如 ``phi4:latest``); 用户配 ``phi4`` 也算命中(比对 tag 前缀)。 |
-| function | `check_ollama` | 75 | 探测 Ollama 是否在跑 + 列已拉取模型。连不上**不抛**(优雅降级), 返回 available=False。 |
-| function | `build_local_provider` | 101 | 据本地 base_url + 模型造 OpenAI 兼容 provider(Ollama 的 ``/v1`` 端点)。 |
-| function | `load_config` | 115 | 读本地 AI 配置(enabled/base_url/model); db 为空或读失败 → 缺省。 |
-| function | `save_config` | 131 |  |
-| function | `_image_data_uri `(private)`` | 153 | 读图片成 ``data:image/...;base64,...``(OpenAI/Ollama 视觉消息格式)。 |
-| function | `make_model_caller` | 165 | 把一个 ``services.ai`` provider 包成 ``doc_intelligence`` 的 ``(prompt, image_path)->str``。 |
+| class | `LocalAIStatus` | 46 | 一次本地 AI 服务探测结果。``available=False`` 即未装/未起/连不上(``error`` 给原因)。 |
+| method | `LocalAIStatus.has_model` | 54 |  |
+| function | `_http_get_json `(private)`` | 58 |  |
+| function | `model_present` | 65 | Ollama 模型名带 tag(如 ``phi4:latest``); 用户配 ``phi4`` 也算命中(比对 tag 前缀)。 |
+| function | `check_ollama` | 77 | 探测 Ollama 是否在跑 + 列已拉取模型。连不上**不抛**(优雅降级), 返回 available=False。 |
+| function | `build_local_provider` | 103 | 据本地 base_url + 模型造 OpenAI 兼容 provider(Ollama 的 ``/v1`` 端点)。 |
+| function | `load_config` | 117 | 读本地 AI 配置(enabled/base_url/model); db 为空或读失败 → 缺省。 |
+| function | `save_config` | 133 |  |
+| function | `_image_data_uri `(private)`` | 155 | 读图片成 ``data:image/...;base64,...``(OpenAI/Ollama 视觉消息格式)。 |
+| function | `make_model_caller` | 167 | 把一个 ``services.ai`` provider 包成 ``doc_intelligence`` 的 ``(prompt, image_path)->str``。 |
 
 ### `costflow/services/local_query.py`
 

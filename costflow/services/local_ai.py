@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
 OLLAMA_DEFAULT_BASE = "http://localhost:11434"
-# owner 决策 12 = Phi-4-multimodal 唯一本地大脑。Ollama 拉取名以实际 tag 为准(owner 安装步骤里给)。
-DEFAULT_MODEL = "phi4"  # 占位默认; owner 可在设置里改成实际 `ollama pull` 的模型名(如 phi4-mini)
+# F 批修正(实测 Phi-4-mm 在本机 GTX1050 4G 跑不动+不会看图): "看图"改走 RapidOCR(纯 CPU),
+# Ollama 小模型只做**可选**的"组织语言/对话框"。默认给本机带得动的 phi4-mini(owner 可在设置改)。
+DEFAULT_MODEL = "phi4-mini"
 
 # SettingsDAO 配置键。
 SETTING_ENABLED = "local_ai_enabled"
@@ -32,10 +33,11 @@ SETTING_MODEL = "local_ai_model"
 
 # 安装指引(优雅降级时显示给 owner)。
 INSTALL_HINT = (
-    "未检测到本地 AI 服务（Ollama）。请：\n"
+    "未检测到本地 AI 服务（Ollama）。注意：看图识字 / 本地核对 / 拆 Cost Code 走 RapidOCR，"
+    "不需要 Ollama；只有「对话框/把结果转人话」才需要它。要用对话框请：\n"
     "1) 到 https://ollama.com 下载安装 Ollama 并启动；\n"
-    "2) 命令行运行：ollama pull phi4   （拉取本地大脑模型，约数 GB，仅首次）；\n"
-    "3) 回到本软件「设置 → 本地 AI」点「检测」。\n"
+    "2) 命令行运行：ollama pull phi4-mini   （本机带得动的小文本模型，仅首次）；\n"
+    "3) 回到本软件「AI ▾ → 本地 AI 设置」点「检测」并勾选启用。\n"
     "（纯本地离线运行，数据不出本机；首次较慢属正常。）"
 )
 

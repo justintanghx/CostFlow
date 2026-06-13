@@ -50,7 +50,7 @@ pip install -r requirements.txt
 |---|---|---|
 | `local_ai_enabled` | 是否启用本地 AI（仅影响"组织语言/对话"，不影响 OCR/对账） | 关 |
 | `local_ai_base_url` | Ollama 地址 | `http://localhost:11434` |
-| `local_ai_model` | 模型名 | `phi4` |
+| `local_ai_model` | 模型名（仅对话框/组织语言用） | `phi4-mini` |
 
 ## 四、文件怎么处理
 

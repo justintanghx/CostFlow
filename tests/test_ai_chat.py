@@ -56,7 +56,8 @@ class AnswerTest(unittest.TestCase):
     def test_answer_via_provider(self):
         rec = []
         p = _FakeProvider(reply="动态成本是 1000。", record=rec)
-        out = answer("动态成本多少？", {"动态成本": 1000}, provider=p)
+        # local_first=False: 显式测「走 provider」这条路(F-M7 本地速答已在 test_local_query_kb 覆盖)。
+        out = answer("动态成本多少？", {"动态成本": 1000}, provider=p, local_first=False)
         self.assertEqual(out, "动态成本是 1000。")
         # 事实进了消息。
         flat = " ".join(m["content"] for m in rec[0])
