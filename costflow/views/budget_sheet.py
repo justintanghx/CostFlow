@@ -25,7 +25,6 @@ from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QCompleter,
     QHeaderView,
     QLabel,
     QMenu,
@@ -429,33 +428,49 @@ class BudgetSheetModel(QAbstractTableModel):
 
 
 class CostCodeComboDelegate(QStyledItemDelegate):
-    """Editor for the recognition Cost Code column (col 0): a searchable dropdown of
-    dictionary 科目 (combined ``"code description"``), with free-text / clear support."""
+    """识别 Cost Code 列(col 0)编辑器 —— 与流程视角「识别Cost Code」单元格**一模一样**的搜索浮层
+    下拉(``grid.FilterDropdownEditor``: 顶部搜索框 + 宽列表 + 中英同义词过滤), 但**单选**
+    (一行预算只对一个科目)。owner 2026-06-13。选项 = 字典 ``dropdown_options()``(combined "code 描述")。"""
 
     def __init__(self, options, parent=None):
         super().__init__(parent)
-        self._options = list(options or [])
+        # 首位空串 = 允许清空(与旧 combo 一致); 去重保序。
+        self._options = [""] + [o for o in (options or []) if o]
 
     def createEditor(self, parent, option, index):
-        combo = QComboBox(parent)
-        combo.setEditable(True)
-        combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        combo.setMaxVisibleItems(18)
-        combo.setStyleSheet("QComboBox { combobox-popup: 0; }")
-        combo.addItem("")  # 允许清空
-        combo.addItems(self._options)
-        comp = combo.completer()
-        if comp is not None:
-            comp.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-            comp.setFilterMode(Qt.MatchFlag.MatchContains)
-            comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        return combo
+        from .grid import FilterDropdownEditor
+
+        current = str(index.data(Qt.ItemDataRole.EditRole) or "")
+        ed = FilterDropdownEditor(self._options, current, parent)
+        ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
+        return ed
 
     def setEditorData(self, editor, index):
-        editor.setEditText(str(index.data(Qt.ItemDataRole.EditRole) or ""))
+        from .grid import FilterDropdownEditor
+
+        if isinstance(editor, FilterDropdownEditor):
+            editor.set_value(str(index.data(Qt.ItemDataRole.EditRole) or ""))
+            return
+        super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index):
-        model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+        from .grid import FilterDropdownEditor
+
+        if isinstance(editor, FilterDropdownEditor):
+            model.setData(index, editor.currentText(), Qt.ItemDataRole.EditRole)
+            return
+        super().setModelData(editor, model, index)
+
+    def updateEditorGeometry(self, editor, option, index):
+        from .grid import FilterDropdownEditor
+
+        if isinstance(editor, FilterDropdownEditor):
+            r = option.rect
+            w = max(editor._list.minimumWidth() + 8, r.width())
+            h = editor.sizeHint().height() or (36 + editor._list.height() + 10)
+            editor.setGeometry(r.left(), r.top(), w, r.height() + h)
+            return
+        super().updateEditorGeometry(editor, option, index)
 
 
 # bug4 的 +/- 大纲表头已抽到 ``views/outline_header.py`` 与主网格(大改造III B1)共用;
