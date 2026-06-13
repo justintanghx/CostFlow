@@ -1594,6 +1594,10 @@ class MainWindow(
                         project=_canon_project(c["project_id"]),
                         amount=float(c["contract_amount"] or 0.0),
                         signed_date=str(c["signed_date"] or ""),
+                        contract_method=str(
+                            (c["contracting_method"] if "contracting_method" in c.keys() else "")
+                            or ""
+                        ),
                         lines=[
                             (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
                             for ln in lines

@@ -118,7 +118,10 @@ class SubjectM4Test(unittest.TestCase):
         self.assertIn("400", amt_a)
         self.assertIn("300", amt_a)
         self.assertEqual(by_rid[80].span_overrides.get("subject_contract_amount"), "ct-A")
-        self.assertEqual(by_rid[80].cells["subject_contract_names"], "甲")
+        # 合同范围列每合同显 合同范围(名)+合同金额(总额)+供应商+承包方式(Task#45 owner)。
+        scope_a = by_rid[80].cells["subject_contract_names"]
+        self.assertIn("甲", scope_a)  # 合同范围(名)
+        self.assertIn("400", scope_a)  # 合同金额(总额)
         # 散付行: 合同范围=无合同付款, 合同金额留空, 合并键 ct-none。
         self.assertEqual(by_rid[82].cells["subject_contract_names"], "无合同付款")
         self.assertEqual(by_rid[82].cells.get("subject_contract_amount", ""), "")

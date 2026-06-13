@@ -43,8 +43,9 @@ class LedgerContract:
     name: str = ""
     vendor: str = ""  # vendor_name
     project: str = ""  # project_id(M3c 存所选项目文本/名)
-    amount: float = 0.0  # contract_amount
+    amount: float = 0.0  # contract_amount(合同总金额)
     signed_date: str = ""
+    contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
     lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
 
     def codes(self) -> Set[str]:
@@ -86,7 +87,9 @@ def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> d
         "contract_id": c.contract_id,
         "name": c.name,
         "amount": amount,
-        "total_amount": c.amount,
+        "total_amount": c.amount,  # 合同总金额(Task#45: 科目视角合同范围列显示「合同金额」)
+        "vendor": c.vendor,
+        "contract_method": c.contract_method,
         "splits": list(c.lines),
         "cost_code": code,
     }

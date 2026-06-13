@@ -1704,6 +1704,9 @@ def _build_cost_code_view(
             if _grp is None:
                 _grp = {
                     "name": (str(_gc.get("name") or "") if _gc else ""),
+                    "vendor": (str(_gc.get("vendor") or "") if _gc else ""),
+                    "method": (str(_gc.get("contract_method") or "") if _gc else ""),
+                    "total": (_to_float(_gc.get("total_amount")) if _gc else 0.0),
                     "splits": (list(_gc.get("splits") or []) if _gc else []),
                     "rows": [],
                 }
@@ -1721,12 +1724,27 @@ def _build_cost_code_view(
         header.cells["subject_contract_names"] = "+".join(_scope_bits)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
-        # 各合同「承诺/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。
+        # 各合同「拆分合同额/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。
+        # owner 2026-06-13: 合同范围列每合同多行显 合同范围/合同金额(合同总额)/供应商/承包方式(来源
+        # =合同台账该合同), 故同时备 _ct_scope_display。
         _ct_amount_display: Dict[str, str] = {}
+        _ct_scope_display: Dict[str, str] = {}
         for _gcid, _grp in _ct_groups.items():
             if not _gcid:
                 _ct_amount_display[_gcid] = ""
+                _ct_scope_display[_gcid] = "无合同付款"
                 continue
+            # owner 2026-06-13: 紧凑 2 行 —— 第1行 合同范围(名)+合同金额(合同总额); 第2行 供应商+承包方式。
+            # 合同流程≥2 笔时合并格够高(2行), 4 字段都显得全。
+            _l1 = _grp["name"] or "(未命名合同)"
+            if _grp.get("total"):
+                _l1 += f"　　合同金额 {_fmt_amount(_grp['total'])}"
+            _l2 = []
+            if _grp.get("vendor"):
+                _l2.append(f"供应商 {_grp['vendor']}")
+            if _grp.get("method"):
+                _l2.append(f"承包方式 {_grp['method']}")
+            _ct_scope_display[_gcid] = _l1 + ("\n" + "　".join(_l2) if _l2 else "")
             _committed = round(
                 sum(
                     _to_float(_amt)
@@ -1824,9 +1842,8 @@ def _build_cost_code_view(
             _c = contracts_by_row.get(sr.row_id)
             _cid = str(_c.get("contract_id") or "") if _c else ""
             _ctspan = f"ct-{_cid or 'none'}"
-            grow.cells["subject_contract_names"] = (
-                str(_c.get("name") or "") if _c else "无合同付款"
-            )
+            # 合同范围列(owner 2026-06-13): 每合同多行显 合同范围/合同金额/供应商/承包方式; 无合同组「无合同付款」。
+            grow.cells["subject_contract_names"] = _ct_scope_display.get(_cid, "无合同付款")
             grow.span_overrides["subject_contract_names"] = _ctspan
             grow.cells["subject_contract_amount"] = _ct_amount_display.get(_cid, "")
             grow.span_overrides["subject_contract_amount"] = _ctspan

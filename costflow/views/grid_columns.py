@@ -275,8 +275,10 @@ COLUMNS: List[GridColumn] = [
                width=180, visible_modes={ViewMode.COST_CODE}),
     # 合同范围 (动态成本大改造 II, R1 改名自「合同名称」/R6: 动态成本右侧, 该 Cost Code
     # 涉及的合同范围按序 | 拼接; M4 在其右侧加「合同金额」列 subject_contract_amount)。
+    # 合同范围 (Task#45 owner 2026-06-13): 每合同紧凑 2 行 —— 第1行 合同范围+合同金额(合同总额),
+    # 第2行 供应商+承包方式(来源=合同台账该合同)。加宽以容下「供应商 名称 + 承包方式」一行。
     GridColumn("subject_contract_names", "合同范围", G_SUBJECT_DYNAMIC, editable=False,
-               width=220, visible_modes={ViewMode.COST_CODE}),
+               width=340, visible_modes={ViewMode.COST_CODE}),
     # 合同金额 (R6/Task #45): 小计行显该码合计; 流程行按合同合并显「拆分合同额 X / 已付 Y」两个数
     # (拆分合同额来源=合同台账该合同在本码的拆分额, owner 2026-06-13)。加宽至能容下两段金额+标签。
     GridColumn("subject_contract_amount", "合同金额(拆分合同额/已付)", G_SUBJECT_DYNAMIC, editable=False,
