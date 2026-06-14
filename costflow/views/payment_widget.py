@@ -29,7 +29,7 @@ from ..services.payment_timeline import (
     merge_timelines,
 )
 from .payment_chart import payment_chart_widget
-from .payment_view import build_payment_columns, build_payment_rows
+from .payment_view import build_payment_columns, build_payment_rows, is_payment_total_row
 from .table_column_filter import attach_excel_column_filter
 
 SUMMARY_TAB_LABEL = "汇总"
@@ -233,12 +233,21 @@ class PaymentViewWidget(QWidget):
         model = QStandardItemModel(len(rows), len(cols), self)
         model.setHorizontalHeaderLabels([c.label for c in cols])
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        from PyQt6.QtGui import QBrush, QColor
+
+        total_bg = QBrush(QColor("#eef2f7"))  # 条18: 底部合计行浅灰底 + 加粗
         for r, row in enumerate(rows):
+            is_total = is_payment_total_row(row)
             for c, col in enumerate(cols):
                 item = QStandardItem(str(row.cells.get(col.key, "")))
                 item.setEditable(False)
                 if col.align == "right":
                     item.setTextAlignment(right)
+                if is_total:
+                    f = item.font()
+                    f.setBold(True)
+                    item.setFont(f)
+                    item.setBackground(total_bg)
                 model.setItem(r, c, item)
         view = QTableView(self)
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色)。

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from ..cost_rollup import budget_leaf_codes, hierarchy_rollup
 from ..services.outline import classify_cost_code_level
 from ..services.payment_timeline import MonthlyPaymentTimeline
 from .grid import GridRow
@@ -16,6 +17,14 @@ from .grid_columns import GridColumn
 # 付款视角列分组 id（矩阵模式下由控制器提供对应 GridGroup）。
 G_PAY_INFO = "pay_info_band"  # Cost Code / 描述 / 累计已付款
 G_PAY_MONTH = "pay_month_band"  # 按月支付额（动态）
+
+# 底部「合计」行的 row_id 前缀(widget 据此加粗、永不折叠)。条18。
+PAYMENT_TOTAL_ROW_PREFIX = "__pay_total__"
+
+
+def is_payment_total_row(row: GridRow) -> bool:
+    """该行是否付款视角底部合计行(供 widget 加粗渲染)。条18。"""
+    return str(getattr(row, "row_id", "") or "").startswith(PAYMENT_TOTAL_ROW_PREFIX)
 
 
 def _fmt_amount(x: float) -> str:
@@ -53,35 +62,91 @@ def build_payment_rows(
     amounts_by_code: dict[str, dict] | None = None,
     combined_by_code: dict[str, str] | None = None,
 ) -> list[GridRow]:
-    """逐 Cost Code 一行: Cost Code / 描述 / 预算金额 / 动态成本 / 累计已付款 + 各月支付额。
+    """逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。
+
+    付款视角原先是扁平叶子表(owner 反馈「科目展示不对、缺合计行」)。改为像科目视角:
+    - 月份列 / 累计已付款 / 动态成本 按 Cost Code 层级**纯求和**卷出父级小计
+      (复用 ``cost_rollup.hierarchy_rollup``, 各列独立、不双计); 父级行(层级小计)自动出现,
+      即便本期父级无自身付款。
+    - **预算金额保持 own 不卷**(owner 锁定「预算不参与层级汇总」, 与科目视角父级行同口径)。
+    - 行带 ``cost_code_level`` 供 widget 左上角「行」折叠; Code 列按层级缩进显出树形。
+    - 末行 = 合计行(``cost_code_level=0`` 永不参与折叠): 各月/已付款/动态 = Σ 各码 own;
+      预算 = 叶子去重和(``budget_leaf_codes``, 防父子小计双计)。
 
     ``amounts_by_code`` = ``subject_amounts_by_code`` 该项目输出(``{code:{budget,dynamic,desc}}``),
-    给预算/动态两列(科目视角口径, 跨视图一致); 缺省则两列空。行带 ``cost_code_level`` 以便复用 Excel
-    式折叠; 按 Cost Code 升序稳定排列。
+    给预算/动态两列(科目视角口径, 跨视图一致); 缺省则两列空。
     """
     desc_by_code = desc_by_code or {}
     amounts_by_code = amounts_by_code or {}
     combined_by_code = combined_by_code or {}
+    months = list(timeline.months)
+    mkeys = [month_column_key(m) for m in months]
+    PAID, DYN = "__paid", "__dynamic"
+
+    # 每码「自己的」可卷列(月份 + 累计已付款 + 动态成本); 预算单独保留 own(不卷)。只有真有付款/
+    # 动态/预算的码才进树(避免把字典里成百上千的空叶子全灌进来)。
+    own: dict[str, dict[str, float]] = {}
+    for code, mmap in (timeline.by_code or {}).items():
+        d = own.setdefault(str(code), {})
+        for m in months:
+            d[month_column_key(m)] = float((mmap or {}).get(m, 0.0) or 0.0)
+        d[PAID] = float(timeline.code_total.get(code, 0.0) or 0.0)
+    for code, amt in amounts_by_code.items():
+        dyn = float((amt or {}).get("dynamic") or 0.0)
+        bud = float((amt or {}).get("budget") or 0.0)
+        if dyn or bud or str(code) in own:
+            own.setdefault(str(code), {})[DYN] = dyn
+    budget_own = {
+        code: float((amounts_by_code.get(code) or {}).get("budget") or 0.0) for code in own
+    }
+
+    rolled = hierarchy_rollup(own, columns=mkeys + [PAID, DYN])  # 含父级(祖先)层级小计行
+
+    def _desc(code: str) -> str:
+        return desc_by_code.get(code, "") or str((amounts_by_code.get(code) or {}).get("desc") or "")
+
     rows: list[GridRow] = []
-    for code in sorted(timeline.by_code):
-        amt = amounts_by_code.get(code) or {}
+    for code in sorted(rolled):  # 码零填充 → 字典序即层级树序(父先于子)
+        vals = rolled[code]
+        lvl = classify_cost_code_level(code)
+        indent = "  " * (lvl - 1) if lvl > 1 else ""  # 按层级缩进显出树形
         cells = {
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
-            "pay_code": combined_by_code.get(code, code),
-            "pay_desc": desc_by_code.get(code, "") or str(amt.get("desc") or ""),
-            "pay_budget": _fmt_amount(amt.get("budget", 0.0)),
-            "pay_dynamic": _fmt_amount(amt.get("dynamic", 0.0)),
-            "pay_paid": _fmt_amount(timeline.code_total.get(code, 0.0)),
+            "pay_code": indent + combined_by_code.get(code, code),
+            "pay_desc": _desc(code),
+            "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
+            "pay_dynamic": _fmt_amount(vals.get(DYN, 0.0)),
+            "pay_paid": _fmt_amount(vals.get(PAID, 0.0)),
         }
-        for month, amount in timeline.by_code[code].items():
-            cells[month_column_key(month)] = _fmt_amount(amount)
+        for m in months:
+            cells[month_column_key(m)] = _fmt_amount(vals.get(month_column_key(m), 0.0))
         rows.append(
             GridRow(
                 row_id=f"pay-{timeline.project_id}-{code}",
                 record_id=-1,
                 level=0,
                 cells=cells,
-                cost_code_level=classify_cost_code_level(code),
+                cost_code_level=lvl,
+            )
+        )
+    if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
+        leaves = budget_leaf_codes(budget_own)
+        total_cells = {
+            "pay_code": "合计",
+            "pay_desc": "",
+            "pay_budget": _fmt_amount(sum(budget_own[c] for c in leaves)),
+            "pay_dynamic": _fmt_amount(sum(d.get(DYN, 0.0) for d in own.values())),
+            "pay_paid": _fmt_amount(sum(d.get(PAID, 0.0) for d in own.values())),
+        }
+        for mk in mkeys:
+            total_cells[mk] = _fmt_amount(sum(d.get(mk, 0.0) for d in own.values()))
+        rows.append(
+            GridRow(
+                row_id=f"{PAYMENT_TOTAL_ROW_PREFIX}{timeline.project_id}",
+                record_id=-1,
+                level=0,
+                cells=total_cells,
+                cost_code_level=0,
             )
         )
     return rows

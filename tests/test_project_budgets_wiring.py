@@ -62,6 +62,22 @@ def test_cost_code_view_collects_pids_and_loads():
     assert out == {"04-02-0010": [{"amount": 100}]}
 
 
+def test_fee_category_view_also_collects_pids_and_loads():
+    """条19(费用类别预算空): 费用类别视角与科目视角同口径接工作簿预算 —— helper 必须**也**
+    放行 fee_category(原 test 只覆盖 cost_code/flow, 漏了 fee_category → 易回归成空预算)。"""
+    seen = {}
+
+    def loader(pids):
+        seen["pids"] = set(pids)
+        return {"06-11-0010": [{"budget": "400"}]}
+
+    eng = _Eng({1: [SimpleNamespace(recognized_project_id="S1")]})
+    w = _win(ViewMode.FEE_CATEGORY, eng, loader)
+    out = w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)])
+    assert seen["pids"] == {"S1"}
+    assert out == {"06-11-0010": [{"budget": "400"}]}
+
+
 def test_cost_code_view_no_pids_returns_empty():
     called = []
     eng = _Eng({1: [SimpleNamespace(recognized_project_id="")]})

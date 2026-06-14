@@ -34,6 +34,8 @@ class PaymentColumnsTest(unittest.TestCase):
 
 
 class PaymentRowsTest(unittest.TestCase):
+    """条18: 付款视角改为科目层级折叠树(L1/L2/L3 父子小计) + 底部合计行。"""
+
     def _timeline(self):
         return MonthlyPaymentTimeline(
             project_id="P1",
@@ -45,47 +47,89 @@ class PaymentRowsTest(unittest.TestCase):
             code_total={"06-11-0010": 300.0, "33-70-0000": 50.0},
         )
 
-    def test_rows_one_per_code_with_months(self):
-        rows = build_payment_rows(self._timeline(), {"06-11-0010": "钢筋"})
-        self.assertEqual([r.cells["pay_code"] for r in rows], ["06-11-0010", "33-70-0000"])
-        r0 = rows[0]
-        self.assertEqual(r0.cells["pay_desc"], "钢筋")
-        self.assertEqual(r0.cells["pay_paid"], "300.00")
-        self.assertEqual(r0.cells[month_column_key("24M4")], "100.00")
-        self.assertEqual(r0.cells[month_column_key("24M5")], "200.00")
-        # 折叠层级取自 Cost Code(L3 叶子)。
-        self.assertEqual(r0.cost_code_level, 3)
-        # 0 金额显示空串(稀疏更干净)。
-        r1 = rows[1]
-        self.assertEqual(r1.cells[month_column_key("24M4")], "")
-        self.assertEqual(r1.cells[month_column_key("24M5")], "50.00")
+    @staticmethod
+    def _by_token(rows):
+        """{Cost Code 裸码 → 行}; 合计行键 = "合计"。pay_code 带层级缩进, 取首 token。"""
+        out = {}
+        for r in rows:
+            txt = (r.cells.get("pay_code") or "").strip()
+            out["合计" if txt == "合计" else (txt.split()[0] if txt else "")] = r
+        return out
 
-    def test_code_column_shows_combined(self):
-        # item6(第二验收批): Code 列要显 combined「code␠英文描述」, 与科目视角一致(不再只显数字码)。
+    def test_tree_has_parents_leaf_and_total(self):
+        rows = build_payment_rows(self._timeline(), {"06-11-0010": "钢筋"})
+        by = self._by_token(rows)
+        # L3 叶子 + 自动生成的 L1/L2 父级小计行 + 底部合计行。
+        for code in ("06-00-0000", "06-11-0000", "06-11-0010", "33-00-0000", "33-70-0000", "合计"):
+            self.assertIn(code, by, code)
+        # 折叠层级取自 Cost Code(供 widget 左上角行折叠)。
+        self.assertEqual(by["06-00-0000"].cost_code_level, 1)
+        self.assertEqual(by["06-11-0000"].cost_code_level, 2)
+        self.assertEqual(by["06-11-0010"].cost_code_level, 3)
+        self.assertEqual(by["33-70-0000"].cost_code_level, 2)  # aa-bb-0000 = L2
+        self.assertEqual(by["合计"].cost_code_level, 0)  # 合计行永不折叠
+
+    def test_leaf_and_parent_rollup(self):
+        rows = build_payment_rows(self._timeline(), {"06-11-0010": "钢筋"})
+        by = self._by_token(rows)
+        leaf = by["06-11-0010"]
+        self.assertEqual(leaf.cells["pay_desc"], "钢筋")
+        self.assertEqual(leaf.cells["pay_paid"], "300.00")
+        self.assertEqual(leaf.cells[month_column_key("24M4")], "100.00")
+        self.assertEqual(leaf.cells[month_column_key("24M5")], "200.00")
+        # 父级小计 = Σ 子级(此处唯一子级 → 等于叶子)。
+        self.assertEqual(by["06-11-0000"].cells["pay_paid"], "300.00")
+        self.assertEqual(by["06-00-0000"].cells[month_column_key("24M5")], "200.00")
+        # 0 金额显示空串(稀疏更干净)。
+        self.assertEqual(by["33-70-0000"].cells[month_column_key("24M4")], "")
+        self.assertEqual(by["33-70-0000"].cells[month_column_key("24M5")], "50.00")
+
+    def test_total_row_sums_own(self):
+        rows = build_payment_rows(self._timeline())
+        total = self._by_token(rows)["合计"]
+        # 各月/已付款 = Σ 各码 own(不重复加父级小计)。
+        self.assertEqual(total.cells[month_column_key("24M4")], "100.00")  # 100 + 0
+        self.assertEqual(total.cells[month_column_key("24M5")], "250.00")  # 200 + 50
+        self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
+
+    def test_code_column_indented_and_combined(self):
+        # item6: Code 列显 combined「code␠英文描述」; 层级缩进显出树形。
         rows = build_payment_rows(
             self._timeline(),
             {"06-11-0010": "钢筋"},
             None,
             {"06-11-0010": "06-11-0010 Rebar"},
         )
-        self.assertEqual(rows[0].cells["pay_code"], "06-11-0010 Rebar")
-        # 字典里没有的码 → 退回裸码(不报错)。
-        self.assertEqual(rows[1].cells["pay_code"], "33-70-0000")
+        by = self._by_token(rows)
+        # L3 叶子: 4 空格缩进 + combined。
+        self.assertEqual(by["06-11-0010"].cells["pay_code"], "    06-11-0010 Rebar")
+        # L1 父级无缩进; 字典没 combined → 退回裸码。
+        self.assertEqual(by["06-00-0000"].cells["pay_code"], "06-00-0000")
+        # L2 父级 2 空格缩进。
+        self.assertEqual(by["06-11-0000"].cells["pay_code"], "  06-11-0000")
 
     def test_budget_dynamic_columns_from_amounts(self):
         amounts = {
             "06-11-0010": {"budget": 5000.0, "dynamic": 4200.0, "desc": "钢筋(口径)"},
         }
         rows = build_payment_rows(self._timeline(), {}, amounts)
-        r0 = rows[0]  # 06-11-0010
-        self.assertEqual(r0.cells["pay_budget"], "5,000.00")
-        self.assertEqual(r0.cells["pay_dynamic"], "4,200.00")
+        by = self._by_token(rows)
+        leaf = by["06-11-0010"]
+        self.assertEqual(leaf.cells["pay_budget"], "5,000.00")
+        self.assertEqual(leaf.cells["pay_dynamic"], "4,200.00")
         # desc 缺主映射时回退科目口径 desc。
-        self.assertEqual(r0.cells["pay_desc"], "钢筋(口径)")
+        self.assertEqual(leaf.cells["pay_desc"], "钢筋(口径)")
+        # 动态成本卷到父级(L1/L2 = Σ 子级); 预算 own 不卷 → 父级预算空。
+        self.assertEqual(by["06-11-0000"].cells["pay_dynamic"], "4,200.00")
+        self.assertEqual(by["06-00-0000"].cells["pay_dynamic"], "4,200.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_budget"], "")
         # 无口径金额的码 → 预算/动态列空。
-        r1 = rows[1]  # 33-70-0000
-        self.assertEqual(r1.cells["pay_budget"], "")
-        self.assertEqual(r1.cells["pay_dynamic"], "")
+        self.assertEqual(by["33-70-0000"].cells["pay_budget"], "")
+        self.assertEqual(by["33-70-0000"].cells["pay_dynamic"], "")
+        # 合计行: 预算 = 叶子去重和(此处单叶 5000), 动态 = Σ own 动态。
+        total = by["合计"]
+        self.assertEqual(total.cells["pay_budget"], "5,000.00")
+        self.assertEqual(total.cells["pay_dynamic"], "4,200.00")
 
 
 if __name__ == "__main__":

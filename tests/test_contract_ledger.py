@@ -262,7 +262,9 @@ class ContractLedgerDAOTest(unittest.TestCase):
 
         w = self._stub_window()
         w._v2_view_mode = ViewMode.CONTRACT_LEDGER
-        w._v2_ledger_just_added = {"NEWCID"}  # 真实 app 由新增合同/明细时 _v2_ledger_mark_just_added 写入
+        w._v2_ledger_just_added = {
+            "NEWCID"
+        }  # 真实 app 由新增合同/明细时 _v2_ledger_mark_just_added 写入
         kept = GridRow("ledger-NEWCID::", -1, 0, raw_cells={"contract_id": "NEWCID"})
         other = GridRow("ledger-OLD::1", -1, 0, raw_cells={"contract_id": "OLD"})
         # 模拟筛选把新行(NEWCID)挡掉, 只剩 OLD。

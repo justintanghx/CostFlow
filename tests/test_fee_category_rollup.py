@@ -92,6 +92,14 @@ class FeeCategoryRollupTest(unittest.TestCase):
         self.assertEqual(_amt(by_code["06-11-0000"].cells.get("fee_budget_amount")), 0.0)
         self.assertEqual(_amt(by_code["06-11-0010"].cells.get("fee_budget_amount")), 400.0)
 
+    def test_dollar_prefixed_budget_parses_not_zero(self):
+        """条18/19 原始根因(owner 提 3 次): owner 预算 Excel 金额带 $ + 千分位(如
+        "$40,141.50"), 旧 _to_float 只去 "," 不去 "$" → 解析成 0 → 预算列恒空。锁死该修复:
+        $/千分位/会计负括号 都能正确解析进 fee_budget_amount。"""
+        self.pbc = {"06-11-0010": [{"budget": "$40,141.50"}]}
+        by_code = self._fee_rows()
+        self.assertAlmostEqual(_amt(by_code["06-11-0010"].cells.get("fee_budget_amount")), 40141.50)
+
 
 if __name__ == "__main__":
     unittest.main()
