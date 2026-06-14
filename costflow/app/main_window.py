@@ -171,6 +171,7 @@ class MainWindow(
         # project indices lazily on first call to ensure_costflow().
         self._costflow_db = None
         self._costflow_cache = None
+        self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
         self._costflow_cost_codes = None
         self._costflow_projects = None
         self._costflow_vendors = None

@@ -28,16 +28,44 @@ from costflow.workers import (
 class WorkbookMixin:
     """Default/selected workbook load, v2 pipeline wiring and split precompute."""
 
+    def ensure_db_only(self):
+        """Open just the SQLite DB + build the cloud client — no heavy warm-up.
+
+        Split out of :meth:`ensure_costflow` (Phase 1 登录) so ``main()`` can open
+        the database and run the login gate *before* the cache / split / cost-code
+        warm-up and before the window is shown. Idempotent; safe to call repeatedly.
+        """
+        if self._costflow_db is None:
+            try:
+                from costflow.db import default_db_path, open_db
+
+                self._costflow_db = open_db(default_db_path(self.script_dir()))
+            except Exception as e:
+                print(f"costflow db open warning: {e}")
+        if self._costflow_db is not None and self._costflow_cloud is None:
+            try:
+                from costflow.services.cloud import CloudClient
+
+                self._costflow_cloud = CloudClient(self._costflow_db)
+                self._costflow_cloud.restore_user_from_settings()
+            except Exception as e:
+                print(f"cloud client init warning: {e}")
+        return self._costflow_db
+
     def ensure_costflow(self):
         """Initialise the costflow package state on first use (item 10 + 14)."""
-        if self._costflow_db is not None:
+        # Full-init marker is the *cache*, not the DB: ensure_db_only() (login
+        # gate) may have already opened the DB, but this heavy warm-up must still
+        # run exactly once.
+        if self._costflow_cache is not None:
             return
         try:
             from costflow.db import default_db_path, open_db
             from costflow.services.cache import AutoCacheService
 
-            db_path = default_db_path(self.script_dir())
-            self._costflow_db = open_db(db_path)
+            if self._costflow_db is None:
+                db_path = default_db_path(self.script_dir())
+                self._costflow_db = open_db(db_path)
             self._costflow_cache = AutoCacheService(
                 self.script_dir(), self._costflow_db, parent=self
             )
