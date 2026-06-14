@@ -221,6 +221,21 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
         row.raw_cells.update({"code": code, "view_key": "cost_code_dict"})
         row.cell_bold.add("ccd_code")
         rows.append(row)
+    # 条8: 末尾空白「新增科目释义」行(code="")——在此行直接输入 Cost Code 即新建, 去掉弹窗。
+    blank = GridRow(
+        row_id="cost-code-dict-",
+        record_id=-1,
+        level=0,
+        is_group=False,
+        background="#FFFFFF",
+        cost_code_level=0,  # 空行永不参与层级折叠
+    )
+    for k in _COST_CODE_DICT_GRID_KEYS:
+        blank.cells[k] = ""
+    blank.editable_override.update(_COST_CODE_DICT_GRID_KEYS)
+    blank.raw_cells.update({"code": "", "view_key": "cost_code_dict", "is_blank_add": True})
+    blank.tooltips["ccd_code"] = "在此行直接输入新的 Cost Code 即新增一条科目释义(其余字段可随后补)。"
+    rows.append(blank)
     return rows
 
 
@@ -2352,6 +2367,23 @@ def _build_supplier_view(
             row.cell_backgrounds["supplier_name"] = ui_colors.RECOGNITION_UNMATCHED
             row.tooltips["supplier_name"] = "收款单位无法对应标准供应商(展示流程原始收款单位)。"
         out.append(row)
+    # 条8: 末尾空白「新增标准供应商」行(vendor_id="")——在此行直接输入 Vendor ID 即新建, 去掉弹窗。
+    blank = GridRow(row_id="supplier-", record_id=-1, level=0, is_group=True, background="#E8F0FE")
+    blank.cells.update(
+        {"vendor_id": "", "supplier_name": "", "vendor_scope_of_work": "", "split_amount": ""}
+    )
+    blank.editable_override.update({"vendor_id", "supplier_name", "vendor_scope_of_work"})
+    blank.raw_cells.update(
+        {
+            "vendor_id": "",
+            "supplier_name": "",
+            "is_master": True,
+            "is_unmatched": False,
+            "is_blank_add": True,
+        }
+    )
+    blank.tooltips["vendor_id"] = "在此行直接输入新的 Vendor ID 即新增标准供应商(随后补名称/承包范围)。"
+    out.append(blank)
     return out
 
 

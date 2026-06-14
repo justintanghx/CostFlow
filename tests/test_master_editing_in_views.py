@@ -127,8 +127,10 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     assert proj.is_parent is False
 
 
-def test_master_add_and_delete_vendor_via_toolbar(loaded_window, monkeypatch):
-    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatch):
+    """条8: 供应商改「直接在末尾空白行新增」(去弹窗)。点「新增」只滚动到末尾空白行;
+    在空白行填 Vendor ID 即落库, 再补名称; 选中该行可删。"""
+    from PyQt6.QtWidgets import QMessageBox
 
     from costflow.db import MasterDataMirrorDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
@@ -138,10 +140,16 @@ def test_master_add_and_delete_vendor_via_toolbar(loaded_window, monkeypatch):
     dao = MasterDataMirrorDAO(window._costflow_db)
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
 
-    # 新增供应商: getText 依次返回 编号、名称。
-    answers = iter([("VX", True), ("New Vendor", True)])
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: next(answers)))
+    # 点「新增」= 不弹窗(只滚动到末尾空白行 supplier-); 还没落库。
     window._v2_on_toolbar_action("master.add_row", {})
+    rows = window._v2_dyn_grid.grid_model().rows()
+    assert any(r.row_id == "supplier-" for r in rows)  # 末尾空白新增行存在
+    assert "VX" not in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+
+    # 在空白行先填 Vendor ID → 落库(空名); 再补名称。
+    window._v2_on_cell_edited("supplier-", "vendor_id", "", "VX")
+    assert "VX" in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+    window._v2_on_cell_edited("supplier-VX", "supplier_name", "", "New Vendor")
     by = {r["vendor_id"]: r["vendor_name"] for r in dao.list_vendors(LOCAL_ORG_ID)}
     assert by.get("VX") == "New Vendor"
 
@@ -155,6 +163,27 @@ def test_master_add_and_delete_vendor_via_toolbar(loaded_window, monkeypatch):
     )
     window._v2_on_toolbar_action("master.del_row", {})
     assert "VX" not in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+
+
+def test_blank_add_row_materializes_for_dict_and_worker(loaded_window):
+    """条8: 科目释义/工人 末尾空白行 → 填关键列即新建(去弹窗)。"""
+    from costflow.db import CostCodeDictDAO, WorkerRosterDAO
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+
+    # 科目释义: 末尾有空白行; 在「Cost Code」列填编号即新建。
+    window._v2_on_view_mode_changed(ViewMode.COST_CODE_DICT)
+    assert any(r.row_id == "cost-code-dict-" for r in window._v2_dyn_grid.grid_model().rows())
+    window._v2_on_cell_edited("cost-code-dict-", "ccd_code", "", "44-55-0066")
+    assert CostCodeDictDAO(window._costflow_db).get("local", "44-55-0066") is not None
+
+    # 工人: 末尾有空白行; 在空白行填姓名即新建。
+    window._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
+    assert any(r.row_id == "worker-" for r in window._v2_dyn_grid.grid_model().rows())
+    window._v2_on_cell_edited("worker-", "wk_name", "", "张三")
+    names = {str(r["worker_name"]) for r in WorkerRosterDAO(window._costflow_db).list("local")}
+    assert "张三" in names
 
 
 def test_master_add_buttons_visible_only_in_master_views(loaded_window):

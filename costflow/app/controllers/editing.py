@@ -561,6 +561,14 @@ class EditingMixin:
         cur_name = str(row.raw_cells.get("supplier_name") or "")
         dao = MasterDataMirrorDAO(self._costflow_db)
         rows = list(dao.list_vendors(LOCAL_ORG_ID))
+        if not vendor_id and col_key != "vendor_id":
+            # 条8: 末尾空白新增行 → 必须先填 Vendor ID 才能落库; 先填名称/范围给提示。
+            if str(new or "").strip():
+                QMessageBox.information(
+                    self, "供应商视角", "请先在「Vendor ID」列填写编号，再补名称/承包范围。"
+                )
+            self._v2_refresh_grid()
+            return
         try:
             if col_key == "supplier_name":
                 new_name = str(new or "").strip()
@@ -615,11 +623,34 @@ class EditingMixin:
         if self._costflow_db is None:
             self._v2_refresh_grid()
             return
+        dao = CostCodeDictDAO(self._costflow_db)
         code = str(row_id or "").removeprefix("cost-code-dict-")
         if not code:
-            self._v2_refresh_grid()
+            # 条8: 末尾空白行 → 在「Cost Code」列填入编号即新建一条科目释义(去弹窗)。
+            new_code = str(new or "").strip() if col_key == "ccd_code" else ""
+            if not new_code:
+                if str(new or "").strip():  # 用户在空白行先填了别的列
+                    QMessageBox.information(
+                        self, "科目释义", "请先在「Cost Code」列填写编号，再补其它字段。"
+                    )
+                self._v2_refresh_grid()
+                return
+            if dao.get("local", new_code) is not None:
+                QMessageBox.warning(self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。")
+                self._v2_refresh_grid()
+                return
+            from costflow.cost_code import classify_level
+
+            try:
+                dao.upsert(
+                    "local", new_code, description="", level=classify_level(new_code), source="manual"
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "科目释义", f"新增科目释义失败：\n{e}")
+                self._v2_refresh_grid()
+                return
+            self._v2_reload_cost_code_index()
             return
-        dao = CostCodeDictDAO(self._costflow_db)
         cur = dao.get("local", code)
         if cur is None:
             self._v2_refresh_grid()

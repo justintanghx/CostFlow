@@ -1510,6 +1510,17 @@ class AnalysisMixin:
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
 
+    def _v2_scroll_to_add_row(self) -> None:
+        """条8: 主数据表(供应商/科目释义/工人)末尾恒有空白「新增」行 → 滚动到底让其可见可编辑
+        (替代弹窗式新增, 与合同台账同款 Excel 体验: 直接在表里逐格输入即新建)。"""
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return
+        try:
+            grid.scrollToBottom()
+        except Exception:
+            pass
+
     def _v2_master_view_kind(self):
         """当前视角是否可编辑主数据表: 项目信息→'project', 供应商→'vendor', 否则 None。"""
         try:
@@ -1530,7 +1541,10 @@ class AnalysisMixin:
         return None
 
     def _v2_master_add_row(self) -> None:
-        """新增一行标准项目 / 标准供应商(编号+名称, 名称强唯一)。"""
+        """新增一行标准项目(弹窗输入编号+名称, 名称强唯一)。
+
+        条8: 供应商/科目释义/工人 改为「直接在表里末尾空白行新增」(去弹窗) → 委派各自处理;
+        项目信息仍走弹窗(其视图无内联空白行)。"""
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":
             self._v2_dict_add_row()
@@ -1541,7 +1555,10 @@ class AnalysisMixin:
         if kind == "worker":
             self._v2_worker_add_row()
             return
-        if kind is None or self._costflow_db is None:
+        if kind == "vendor":
+            self._v2_scroll_to_add_row()  # 条8: 末尾空白行直接编辑, 不弹窗
+            return
+        if kind != "project" or self._costflow_db is None:
             return
         from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
@@ -1550,28 +1567,21 @@ class AnalysisMixin:
         from costflow.services.master_data_edit import name_conflict
 
         dao = MasterDataMirrorDAO(self._costflow_db)
-        if kind == "project":
-            id_label, name_label, title = "项目编号", "项目名称", "新增标准项目"
-            rows = list(dao.list_projects(LOCAL_ORG_ID))
-            existing_ids = {str(r["project_id"]) for r in rows}
-            existing_names = [str(r["project_name"] or "") for r in rows]
-        else:
-            id_label, name_label, title = "Vendor ID", "收款单位名称", "新增标准供应商"
-            rows = list(dao.list_vendors(LOCAL_ORG_ID))
-            existing_ids = {str(r["vendor_id"]) for r in rows}
-            existing_names = [str(r["vendor_name"] or "") for r in rows]
-
-        new_id, ok = QInputDialog.getText(self, title, f"{id_label}：")
+        title = "新增标准项目"
+        rows = list(dao.list_projects(LOCAL_ORG_ID))
+        existing_ids = {str(r["project_id"]) for r in rows}
+        existing_names = [str(r["project_name"] or "") for r in rows]
+        new_id, ok = QInputDialog.getText(self, title, "项目编号：")
         if not ok:
             return
         new_id = str(new_id or "").strip()
         if not new_id:
-            QMessageBox.warning(self, title, f"{id_label}不能为空。")
+            QMessageBox.warning(self, title, "项目编号不能为空。")
             return
         if new_id in existing_ids:
-            QMessageBox.warning(self, title, f"{id_label}「{new_id}」已存在。")
+            QMessageBox.warning(self, title, f"项目编号「{new_id}」已存在。")
             return
-        new_name, ok = QInputDialog.getText(self, title, f"{name_label}：")
+        new_name, ok = QInputDialog.getText(self, title, "项目名称：")
         if not ok:
             return
         new_name = str(new_name or "").strip()
@@ -1579,10 +1589,7 @@ class AnalysisMixin:
             QMessageBox.warning(self, title, f"已存在同名「{new_name}」，名称必须唯一。")
             return
         try:
-            if kind == "project":
-                dao.upsert_project(LOCAL_ORG_ID, new_id, new_name, "")  # 默认顶层(非子行)
-            else:
-                dao.upsert_vendor(LOCAL_ORG_ID, new_id, new_name)
+            dao.upsert_project(LOCAL_ORG_ID, new_id, new_name, "")  # 默认顶层(非子行)
         except Exception as e:
             QMessageBox.warning(self, title, f"新增失败：\n{e}")
             return
@@ -2093,36 +2100,11 @@ class AnalysisMixin:
         self._v2_recalc_and_refresh()  # R10
 
     def _v2_worker_add_row(self) -> None:
-        """工人名单新增一名工人(姓名 + 工种; Cost Code 据工种自动识别, 可在台账里改)。
+        """条8: 工人名单改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白「新增工人」行,
+        逐格填 姓名/工种 即新建(工种自动识别 Cost Code, 可在表里改)。
 
-        一名工人多工种 = 多行(再点新增、姓名相同、换工种)。已申请支付金额由流程视角实时算。"""
-        if self._costflow_db is None:
-            return
-        from PyQt6.QtWidgets import QInputDialog
-
-        from costflow.db import WorkerRosterDAO
-        from costflow.services.budget_recognition import recognize_split_cost_code
-
-        name, ok = QInputDialog.getText(self, "新增工人", "工人姓名：")
-        if not ok or not str(name or "").strip():
-            return
-        trade, ok = QInputDialog.getText(self, "新增工人", "工种（如 木工 / 水电）：")
-        if not ok:
-            return
-        trade = str(trade or "").strip()
-        code = ""
-        index = getattr(self, "_costflow_cost_codes", None)
-        if trade and index is not None:
-            c, _desc, state = recognize_split_cost_code(trade, "", index)
-            if c and state != "unmatched":
-                code = c
-        WorkerRosterDAO(self._costflow_db).upsert(
-            "local",
-            worker_name=str(name).strip(),
-            labor_trade=trade,
-            scope_cost_code=code,
-        )
-        self._v2_recalc_and_refresh()  # R10
+        一名工人多工种 = 多行(在末尾空白行再填一次, 姓名相同、换工种)。已申请支付金额流程实时算。"""
+        self._v2_scroll_to_add_row()
 
     def _v2_worker_delete_selected(self) -> None:
         """删除当前选中的工人行(软删)。"""
@@ -3108,35 +3090,9 @@ class AnalysisMixin:
             self._v2_refresh_all_views()
 
     def _v2_dict_add_row(self) -> None:
-        """新增一行科目释义(输入 Cost Code, 其余字段在表格里直接编辑)。code 唯一。"""
-        if self._costflow_db is None:
-            return
-        from PyQt6.QtWidgets import QInputDialog, QMessageBox
-
-        from costflow.db import CostCodeDictDAO
-
-        dao = CostCodeDictDAO(self._costflow_db)
-        code, ok = QInputDialog.getText(self, "新增科目释义", "Cost Code：")
-        if not ok:
-            return
-        code = str(code or "").strip()
-        if not code:
-            QMessageBox.warning(self, "新增科目释义", "Cost Code 不能为空。")
-            return
-        if dao.get("local", code) is not None:
-            QMessageBox.warning(self, "新增科目释义", f"Cost Code「{code}」已存在。")
-            return
-        desc, ok = QInputDialog.getText(
-            self, "新增科目释义", "Description（可留空，稍后在表格里补全）："
-        )
-        if not ok:
-            return
-        try:
-            dao.upsert("local", code, description=str(desc or "").strip(), source="manual")
-        except Exception as e:
-            QMessageBox.warning(self, "新增科目释义", f"新增失败：\n{e}")
-            return
-        self._v2_reload_cost_code_index()
+        """条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」
+        列直接输入编号即新建(其余字段可随后在表里补)。code 唯一。"""
+        self._v2_scroll_to_add_row()
 
     def _v2_dict_delete_selected(self) -> None:
         """软删除当前选中的科目释义行。"""
