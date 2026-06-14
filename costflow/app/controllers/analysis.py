@@ -557,10 +557,9 @@ class AnalysisMixin:
         try:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
-            # Phase 1: permission checks stay permissive (local=super_admin) until
-            # Phase 1.5 wires real enforcement (logged-in user_id + assigned roles).
+            # Phase 1.5 权限闸: 用真实操作者(离线/未登录仍是 local=super_admin)。
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -847,10 +846,9 @@ class AnalysisMixin:
         try:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
-            # Phase 1: permission checks stay permissive (local=super_admin) until
-            # Phase 1.5 wires real enforcement (logged-in user_id + assigned roles).
+            # Phase 1.5 权限闸: 用真实操作者(离线/未登录仍是 local=super_admin)。
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -1602,6 +1600,8 @@ class AnalysisMixin:
 
         条8: 供应商/科目释义/工人 改为「直接在表里末尾空白行新增」(去弹窗) → 委派各自处理;
         项目信息仍走弹窗(其视图无内联空白行)。"""
+        if not self._v2_guard_edit("新增行"):
+            return
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":
             self._v2_dict_add_row()
@@ -1654,6 +1654,8 @@ class AnalysisMixin:
 
     def _v2_master_delete_selected(self) -> None:
         """删除当前选中的标准项目 / 标准供应商行(软删除); 「无法对应」/「空」行不可删。"""
+        if not self._v2_guard_edit("删除选中行"):
+            return
         kind = self._v2_master_view_kind()
         if kind == "cost_code_dict":
             self._v2_dict_delete_selected()
@@ -2504,6 +2506,8 @@ class AnalysisMixin:
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
         if self._costflow_db is None:
+            return
+        if not self._v2_guard_edit("导入"):
             return
         if self._v2_master_view_kind() == "cost_code_dict":
             self._v2_import_scope_file()

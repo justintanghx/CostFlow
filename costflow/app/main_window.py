@@ -263,8 +263,45 @@ class MainWindow(
         every identity / audit / permission call site can move off the hardcoded
         ``"local"`` literal without changing offline or test behaviour.
         """
-        sess = getattr(self, "session", None)
-        return sess.user_id if (sess is not None and sess.user_id) else "local"
+        try:
+            sess = getattr(self, "session", None)
+        except Exception:
+            # A not-fully-initialised window (PyQt raises on attribute access before
+            # the C++ base __init__ ran, e.g. MainWindow.__new__ test stubs) → local.
+            sess = None
+        return sess.user_id if (sess is not None and getattr(sess, "user_id", "")) else "local"
+
+    def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
+        """粗粒度编辑权限闸 (Phase 1.5 权限闸) —— 改业务数据前先问一句「你有权改吗」。
+
+        返回 ``True`` = 当前操作者可改; 否则弹一句友好提示并返回 ``False``(调用方据此直接 return)。
+
+        - 离线 / 未登录 / 测试 → ``_current_user_id()`` 落到 ``"local"`` 超级管理员
+          (见 :meth:`_current_user_id` 与 ``PermissionService.user_context``),所以单机
+          与整套测试永远放行,行为零变化。
+        - 权限层意外报错 → 按「检查失败」拦下(与原有内联闸一致,失败即关门更安全)。
+
+        这是「粗闸」: super_admin / admin / special_editor 放行; guest / 停用 / 未授权拦下。
+        editor 的「按项目」细粒度放行留到 Phase 5(届时给本闸传 ``scope`` 细化),在那之前
+        editor 走粗闸会被拦——这正是「多人同步上线前先把没权限的写入口堵住」的保守取舍。
+        """
+        if getattr(self, "_costflow_db", None) is None:
+            return True
+        try:
+            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+            decision = PermissionService(self._costflow_db).check(
+                self._current_user_id(),
+                ACTION_EDIT_BUSINESS,
+                scope=scope or {},
+            )
+        except Exception as e:
+            QMessageBox.warning(self, title, f"权限检查失败：\n{e}")
+            return False
+        if not decision.allowed:
+            QMessageBox.warning(self, title, f"当前用户无编辑权限：\n{decision.reason}")
+            return False
+        return True
 
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:
@@ -2346,7 +2383,7 @@ class MainWindow(
             from costflow.services.permissions import ACTION_EDIT_MAPPING, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_MAPPING,
                 scope={"project_id": str(project_id or "")},
             )
@@ -3030,10 +3067,11 @@ class MainWindow(
             print(f"_v2_show_cost_code_explanation error: {e}")
 
     def _v2_is_admin_user(self) -> bool:
-        """local 用户是否 admin/super_admin（② 放开数据列编辑用）。
+        """当前操作者是否 admin/super_admin（放开数据列编辑 + 管理员菜单可见性）。
 
-        无 db / 异常时回退 True：local 用户默认即 super_admin（见 permissions.user_context）。
-        完整的按用户×视图×列×单元格权限系统是后续单独章节，这里只做管理员放开。
+        用真实操作者(``_current_user_id()``): 离线/未登录/测试落到 ``local`` → 默认即
+        super_admin(见 permissions.user_context)→ 行为零变化; 登录后按真实角色判定,
+        让 guest/editor 看不到管理员菜单、网格回到只读。无 db / 异常时回退 True(本地兜底)。
         """
         db = getattr(self, "_costflow_db", None)
         if db is None:
@@ -3045,7 +3083,7 @@ class MainWindow(
                 PermissionService,
             )
 
-            roles = PermissionService(db).user_context("local").roles
+            roles = PermissionService(db).user_context(self._current_user_id()).roles
             return bool(roles & {ROLE_ADMIN, ROLE_SUPER_ADMIN})
         except Exception:
             return True

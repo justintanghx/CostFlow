@@ -263,6 +263,10 @@ class EditingMixin:
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
         if self._v2_silent_undo:
             return
+        # Phase 1.5 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
+        # 这是粗闸(不传 scope); local/super_admin 放行, Phase 5 再按视角/项目细化 scope。
+        if not self._v2_guard_edit("编辑"):
+            return
         if str(row_id or "").startswith("project-info-"):
             # 标准项目主数据列(编号/名称/是否为子行)走主数据写回 + 重识别; 其余(面积/profile)走 profile 服务。
             if col_key in {
@@ -351,7 +355,7 @@ class EditingMixin:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={"project_id": project_id},
             )
@@ -436,7 +440,7 @@ class EditingMixin:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local", ACTION_EDIT_BUSINESS, scope={"project_id": project_id}
+                self._current_user_id(), ACTION_EDIT_BUSINESS, scope={"project_id": project_id}
             )
             if not decision.allowed:
                 QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
@@ -541,7 +545,9 @@ class EditingMixin:
         try:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
-            decision = PermissionService(self._costflow_db).check("local", ACTION_EDIT_BUSINESS)
+            decision = PermissionService(self._costflow_db).check(
+                self._current_user_id(), ACTION_EDIT_BUSINESS
+            )
             if not decision.allowed:
                 QMessageBox.warning(self, "供应商视角", f"当前用户无编辑权限：\n{decision.reason}")
                 self._v2_refresh_grid()
@@ -840,6 +846,8 @@ class EditingMixin:
         from costflow.views.presenter import contract_project_ids
 
         if self._costflow_db is None:
+            return
+        if not self._v2_guard_edit("合同台账"):
             return
         cid = str(row_id or "").removeprefix("ledger-").partition("::")[0].strip()
         if not cid:
@@ -1200,7 +1208,7 @@ class EditingMixin:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={"project_id": project_id},
             )
@@ -1944,6 +1952,8 @@ class EditingMixin:
 
     def _v2_insert_contract_split_row(self, row_id: str) -> None:
         try:
+            if not self._v2_guard_edit("合同拆分行"):
+                return
             engine = getattr(self, "_costflow_contract_engine", None)
             if engine is None:
                 return
@@ -2045,6 +2055,8 @@ class EditingMixin:
             print(f"_mirror_record_to_legacy error: {e}")
 
     def _v2_insert_split_child(self, parent_row_id: str) -> None:
+        if not self._v2_guard_edit("插入拆分行"):
+            return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:
             return
@@ -2069,6 +2081,8 @@ class EditingMixin:
         self._v2_refresh_grid()
 
     def _v2_delete_split_row(self, row_id: str) -> None:
+        if not self._v2_guard_edit("删除拆分行"):
+            return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:
             return

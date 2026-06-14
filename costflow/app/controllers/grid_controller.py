@@ -2333,7 +2333,7 @@ class GridMixin:
                     )
                     continue
                 decision = service.check(
-                    "local",
+                    self._current_user_id(),
                     ACTION_EDIT_BUSINESS,
                     scope={"project_id": project_id},
                 )
@@ -2387,7 +2387,7 @@ class GridMixin:
                     )
                     continue
                 decision = service.check(
-                    "local",
+                    self._current_user_id(),
                     ACTION_EDIT_BUSINESS,
                     scope={"project_id": project_id},
                 )
