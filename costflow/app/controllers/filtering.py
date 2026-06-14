@@ -964,12 +964,53 @@ class FilteringMixin:
             }
         except Exception:
             current_keys = set()
-        return apply_header_state_to_rows(
+        result = apply_header_state_to_rows(
             rows,
             filters,
             sorts,
             column_keys=current_keys or None,
         )
+        # 条 26: 合同台账筛选态下, 刚新增的合同行即使不匹配当前筛选也要保留显示(供在简约界面编辑)。
+        return self._v2_keep_just_added_ledger_rows(rows, result)
+
+    def _v2_keep_just_added_ledger_rows(self, all_rows, filtered_rows):
+        """条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。"""
+        try:
+            just = getattr(self, "_v2_ledger_just_added", None)
+        except RuntimeError:  # 未初始化 stub: getattr 缺属性抛 RuntimeError
+            return filtered_rows
+        if not just:
+            return filtered_rows
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if getattr(self, "_v2_view_mode", None) != ViewMode.CONTRACT_LEDGER:
+                return filtered_rows
+        except Exception:
+            return filtered_rows
+        shown = {getattr(r, "row_id", None) for r in filtered_rows}
+        extra = [
+            r
+            for r in all_rows
+            if getattr(r, "row_id", None) not in shown
+            and str((getattr(r, "raw_cells", {}) or {}).get("contract_id") or "") in just
+        ]
+        return list(filtered_rows) + extra if extra else filtered_rows
+
+    def _v2_ledger_mark_just_added(self, contract_id) -> None:
+        """条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。"""
+        cid = str(contract_id or "").strip()
+        if not cid:
+            return
+        try:
+            # PyQt 未初始化 stub 上 getattr 缺属性会抛 RuntimeError(非 AttributeError) → 容错跳过。
+            just = getattr(self, "_v2_ledger_just_added", None)
+        except RuntimeError:
+            return
+        if not just:
+            just = set()
+            self._v2_ledger_just_added = just
+        just.add(cid)
 
     def apply_filters(self):
         start = time.perf_counter()

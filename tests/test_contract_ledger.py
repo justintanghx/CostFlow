@@ -255,6 +255,22 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(str(blanks[0]["project_id"]), "S0007")  # 归属合同首项目
         self.assertTrue(json.loads(blanks[0]["raw_json"])["user_edited"])
 
+    def test_just_added_contract_row_bypasses_active_filter(self):
+        # 条 26: 合同台账筛选态下新增的合同行, 即使不匹配筛选也要补回显示供编辑。
+        from costflow.views.grid import GridRow
+        from costflow.views.grid_columns import ViewMode
+
+        w = self._stub_window()
+        w._v2_view_mode = ViewMode.CONTRACT_LEDGER
+        w._v2_ledger_just_added = {"NEWCID"}  # 真实 app 由新增合同/明细时 _v2_ledger_mark_just_added 写入
+        kept = GridRow("ledger-NEWCID::", -1, 0, raw_cells={"contract_id": "NEWCID"})
+        other = GridRow("ledger-OLD::1", -1, 0, raw_cells={"contract_id": "OLD"})
+        # 模拟筛选把新行(NEWCID)挡掉, 只剩 OLD。
+        result = w._v2_keep_just_added_ledger_rows([other, kept], [other])
+        ids = [r.row_id for r in result]
+        self.assertIn("ledger-NEWCID::", ids)
+        self.assertIn("ledger-OLD::1", ids)
+
     def test_edit_line_marks_user_edited_and_survives_amount_regen(self):
         cid = self.dao.upsert_contract(
             "local",

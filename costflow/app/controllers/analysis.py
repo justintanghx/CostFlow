@@ -1655,7 +1655,9 @@ class AnalysisMixin:
             return
         from costflow.db import ContractLedgerDAO
 
-        ContractLedgerDAO(self._costflow_db).upsert_contract("local", contract_name="")
+        new_cid = ContractLedgerDAO(self._costflow_db).upsert_contract("local", contract_name="")
+        # 条 26: 记下刚新增的合同, 即便处于列筛选态也让它的行绕过筛选显示出来供编辑。
+        self._v2_ledger_mark_just_added(new_cid)
         self._v2_recalc_and_refresh()  # R10 → 刷新台账, 末尾出现空白行供编辑
         # 滚动到末尾让新空行可见。
         grid = getattr(self, "_v2_dyn_grid", None)

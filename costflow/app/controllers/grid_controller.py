@@ -1704,6 +1704,7 @@ class GridMixin:
             self._v2_remember_hidden_keys_for_mode()
             self._v2_remember_header_state_for_mode()
             self._v2_remember_frozen_count_for_mode()
+            self._v2_ledger_just_added = set()  # 条 26: 切换视图清掉合同台账「刚新增」豁免
             self._v2_view_mode = mode
             self._v2_hidden_keys = self._v2_hidden_keys_for_mode(mode)
             self._v2_load_header_state_for_mode(mode)

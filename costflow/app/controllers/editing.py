@@ -830,6 +830,7 @@ class EditingMixin:
 
             QMessageBox.warning(self, "合同台账", f"新增明细行失败：\n{e}")
             return
+        self._v2_ledger_mark_just_added(cid)  # 条 26: 新明细行绕过当前列筛选显示
         self._v2_recalc_and_refresh()
 
     def _v2_contract_area_by_project(self, pids) -> dict:
