@@ -2871,19 +2871,19 @@ _Per-project budget sheet widget for the 项目预算 工作簿 (Feature 2).._
 | method | `BudgetSheetWidget._init_view `(private)`` | 586 |  |
 | method | `BudgetSheetWidget._apply_layout `(private)`` | 608 |  |
 | method | `BudgetSheetWidget._size_frozen_top `(private)`` | 648 |  |
-| method | `BudgetSheetWidget._setup_freeze_sync `(private)`` | 660 |  |
-| method | `BudgetSheetWidget._setup_grouping `(private)`` | 673 | Click a row number with ＋/－ to collapse / expand its Excel outline group. |
-| method | `BudgetSheetWidget._toggle_group `(private)`` | 682 |  |
-| method | `BudgetSheetWidget._install_editing `(private)`` | 697 | Enable cell editing: Cost Code dropdown delegate on col 0, edit triggers, and a |
-| method | `BudgetSheetWidget._on_vheader_menu `(private)`` | 716 |  |
-| method | `BudgetSheetWidget._setup_label_strip `(private)`` | 729 | Pin a single-row「列标签确认行」above the sheet: one dropdown per ORIGINAL column |
-| method | `BudgetSheetWidget._on_label_changed `(private)`` | 779 |  |
-| method | `BudgetSheetWidget._on_model_edited `(private)`` | 789 |  |
-| method | `BudgetSheetWidget._refresh_parsed_from_model `(private)`` | 796 | Keep ``self._parsed`` in step with live edits so the footer / detail-sum recompute |
-| method | `BudgetSheetWidget._apply_recog_merges `(private)`` | 805 | Re-apply recognition-column merge spans after recognition changed: reset the |
-| method | `BudgetSheetWidget._persist `(private)`` | 825 | Save the current edited state into the CURRENT version (no new version). |
-| method | `BudgetSheetWidget._detail_sum `(private)`` | 845 |  |
-| method | `BudgetSheetWidget._update_footer `(private)`` | 855 |  |
+| method | `BudgetSheetWidget._setup_freeze_sync `(private)`` | 663 |  |
+| method | `BudgetSheetWidget._setup_grouping `(private)`` | 676 | Click a row number with ＋/－ to collapse / expand its Excel outline group. |
+| method | `BudgetSheetWidget._toggle_group `(private)`` | 685 |  |
+| method | `BudgetSheetWidget._install_editing `(private)`` | 704 | Enable cell editing: Cost Code dropdown delegate on col 0, edit triggers, and a |
+| method | `BudgetSheetWidget._on_vheader_menu `(private)`` | 723 |  |
+| method | `BudgetSheetWidget._setup_label_strip `(private)`` | 736 | Pin a single-row「列标签确认行」above the sheet: one dropdown per ORIGINAL column |
+| method | `BudgetSheetWidget._on_label_changed `(private)`` | 786 |  |
+| method | `BudgetSheetWidget._on_model_edited `(private)`` | 796 |  |
+| method | `BudgetSheetWidget._refresh_parsed_from_model `(private)`` | 803 | Keep ``self._parsed`` in step with live edits so the footer / detail-sum recompute |
+| method | `BudgetSheetWidget._apply_recog_merges `(private)`` | 812 | Re-apply recognition-column merge spans after recognition changed: reset the |
+| method | `BudgetSheetWidget._persist `(private)`` | 832 | Save the current edited state into the CURRENT version (no new version). |
+| method | `BudgetSheetWidget._detail_sum `(private)`` | 852 |  |
+| method | `BudgetSheetWidget._update_footer `(private)`` | 862 |  |
 
 ### `costflow/views/budget_workbook.py`
 

@@ -60,6 +60,48 @@ def test_groups_detected_and_toggle_hides_children(qapp):
     assert not w.table.isRowHidden(start)
 
 
+def test_frozen_band_group_collapse_hides_and_shrinks(qapp):
+    """条24: 冻结表头 band 内的折叠组, 点 +/- 折叠应隐藏冻结行并收缩冻结区高度(不留空隙)。"""
+    BudgetSheetWidget._shared_level = (4, 4)  # 隔离: 别的用例可能改过类级行/列级别
+    parsed = {
+        "project_id": "P1",
+        "header_row_number": 3,  # 冻结前 3 行(含 01 组)
+        "summary_row_index": -1,
+        "snapshot": {
+            "values": [
+                ["01-00-0000", "General", "100"],  # 0 L1 折叠开关(冻结)
+                ["01-21-0000", "Allowances", "60"],  # 1 L2 子(冻结)
+                ["01-21-0010", "Sub", "60"],  # 2 L3 子(冻结)
+                ["02-00-0000", "Existing", "40"],  # 3 L1 (body, 不冻结)
+            ],
+            "merges": [],
+            "col_widths": [12, 20, 10],
+            "styles": {},
+            "outline": [],
+            "recog_merges": [],
+            "freeze_row": 0,
+            "freeze_col": 0,
+            "n_rows": 4,
+            "n_cols": 3,
+        },
+        "column_label_map": {"0": "cost_code", "1": "description", "2": "budget"},
+    }
+    w = BudgetSheetWidget(parsed, editable=False)
+    assert w._frozen_top is not None
+    assert w._freeze_n == 3
+    assert 0 in w.model._groups  # 01-00-0000 是冻结 band 内的折叠开关
+    h_before = w._frozen_top.maximumHeight()  # setFixedHeight → max==min==固定高
+    # 折叠 → 冻结 band 内的子行(1,2)在冻结视图隐藏, 冻结区高度收缩。
+    w._toggle_group(0)
+    assert w._frozen_top.isRowHidden(1)
+    assert w._frozen_top.isRowHidden(2)
+    assert w._frozen_top.maximumHeight() < h_before
+    # 展开 → 子行恢复, 高度复原。
+    w._toggle_group(0)
+    assert not w._frozen_top.isRowHidden(1)
+    assert w._frozen_top.maximumHeight() == h_before
+
+
 def test_paint_section_does_not_crash(qapp):
     w = _widget(qapp)
     hdr = w.table.verticalHeader()

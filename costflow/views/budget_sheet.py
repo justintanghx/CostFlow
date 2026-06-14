@@ -649,12 +649,15 @@ class BudgetSheetWidget(QWidget):
         fr = self._freeze_n
         row_h = self._frozen_top.verticalHeader().defaultSectionSize() or 20
         header_h = self._frozen_top.horizontalHeader().height() or 28
-        needed = header_h + fr * row_h + 4
+        # 条24: 按「当前可见」的冻结行算高度 —— 折叠掉冻结 band 内的组后冻结区收缩、不留空隙。
+        visible_fr = sum(1 for r in range(fr) if not self._frozen_top.isRowHidden(r))
+        needed = header_h + visible_fr * row_h + 4
         cap = 360  # 别让冻结区吃掉整屏; 超过则给冻结区自己的竖向滚动条
         if needed > cap:
             self._frozen_top.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             self._frozen_top.setFixedHeight(cap)
         else:
+            self._frozen_top.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self._frozen_top.setFixedHeight(needed)
 
     def _setup_freeze_sync(self) -> None:
@@ -686,12 +689,16 @@ class BudgetSheetWidget(QWidget):
         start, end = grp
         collapsed = self.model.toggle_group(row)
         fr = self._freeze_n
+        touched_frozen = False
         for r in range(start, end + 1):
             # hide/show each row in the view that owns it (frozen rows < fr live in the top view)
             if self._frozen_top is not None and r < fr:
                 self._frozen_top.setRowHidden(r, collapsed)
+                touched_frozen = True
             else:
                 self.table.setRowHidden(r, collapsed)
+        if touched_frozen:
+            self._size_frozen_top()  # 条24: 冻结 band 内折叠/展开后收缩/恢复冻结区高度, 不留空隙
 
     # ---- editing (M5) ----
     def _install_editing(self) -> None:
