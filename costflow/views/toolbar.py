@@ -191,6 +191,13 @@ class TopToolbar(QWidget):
         self.btn_master_import.clicked.connect(lambda: self.triggered.emit("master.import", {}))
         self.btn_master_import.setVisible(False)
         layout.addWidget(self.btn_master_import)
+        # 条23: 查看本表的修改记录(增/删/改), 并恢复被删的行。
+        self.btn_master_changelog = QToolButton(self)
+        self.btn_master_changelog.setText("查看修改记录…")
+        self.btn_master_changelog.setToolTip("查看增/删/改记录，并可恢复被删除的行(条23)")
+        self.btn_master_changelog.clicked.connect(lambda: self.triggered.emit("master.changelog", {}))
+        self.btn_master_changelog.setVisible(False)
+        layout.addWidget(self.btn_master_changelog)
 
         layout.addWidget(self._vline())
         for btn in (

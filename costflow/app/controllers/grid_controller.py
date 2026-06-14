@@ -1930,6 +1930,10 @@ class GridMixin:
             if cfg and cfg[2] and imp_label:
                 imp_btn.setText(imp_label[0])
                 imp_btn.setToolTip(imp_label[1])
+        # 条23: 修改记录按钮在所有可编辑主数据视角显示(增/删/改记录 + 恢复被删行)。
+        log_btn = getattr(tb, "btn_master_changelog", None)
+        if log_btn is not None:
+            log_btn.setVisible(show)
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)

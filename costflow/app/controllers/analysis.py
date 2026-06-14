@@ -1340,6 +1340,9 @@ class AnalysisMixin:
         if action_id == "master.import":
             self._v2_master_import_excel()
             return
+        if action_id == "master.changelog":
+            self._v2_show_change_log()
+            return
 
         # --- 重算(owner: 手动强制按当前数据重算所有视角) ---
         if action_id == "edit.recalc":
@@ -1644,17 +1647,164 @@ class AnalysisMixin:
             != QMessageBox.StandardButton.Yes
         ):
             return
+        labels = {}
+        proj_names = {}
+        for r in selected:
+            if kind == "project":
+                pid = str(r.raw_cells.get("project_id") or "")
+                nm = str(r.cells.get("project_info_project_name") or pid)
+                labels[pid] = nm
+                proj_names[pid] = nm
+            else:
+                vid = str(r.raw_cells.get("vendor_id") or "")
+                labels[vid] = str(r.cells.get("supplier_name") or vid)
         dao = MasterDataMirrorDAO(self._costflow_db)
         try:
             for i in ids:
                 if kind == "project":
                     dao.soft_delete_project(LOCAL_ORG_ID, i)
+                    self._v2_log_master_change(
+                        "delete", "project", i,
+                        project_id=i, project_name=proj_names.get(i, ""), label=labels.get(i, i),
+                    )
                 else:
                     dao.soft_delete_vendor(LOCAL_ORG_ID, i)
+                    self._v2_log_master_change("delete", "vendor", i, label=labels.get(i, i))
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
         self._v2_after_master_data_changed()
+
+    def _v2_log_master_change(
+        self,
+        action: str,
+        entity_type: str,
+        entity_key: str,
+        *,
+        project_id: str = "",
+        project_name: str = "",
+        label: str = "",
+        field_key: str = "",
+        old_value: str = "",
+        new_value: str = "",
+    ) -> None:
+        """条23: 往修改记录(ChangeLogDAO)记一笔主数据 增(insert)/删(delete)/改(modify)。
+        主数据是软删, 恢复只需 entity_type+key; payload 仅存 ``label`` 供弹窗显示。失败不影响主流程。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            log = ChangeLogDAO(self._costflow_db)
+            common = dict(
+                entity_type=entity_type,
+                entity_key=str(entity_key),
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_author(),
+            )
+            if action == "delete":
+                log.log_delete(payload={"label": label}, **common)
+            elif action == "insert":
+                log.log_insert(payload={"label": label}, **common)
+            elif action == "modify":
+                log.log_modify(
+                    field_key=field_key, old_value=old_value, new_value=new_value, **common
+                )
+        except Exception as e:  # noqa: BLE001 — 记录失败绝不阻断主操作
+            print(f"_v2_log_master_change warning: {e}")
+
+    def _v2_show_change_log(self) -> None:
+        """条23: 打开「修改记录」对话框(主数据工具条入口), 显示全部增/删/改 + 恢复被删行。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+            from costflow.views.change_log_dialog import ChangeLogDialog
+
+            records = ChangeLogDAO(self._costflow_db).list_global(limit=500)
+            dlg = ChangeLogDialog(
+                records, title="修改记录", on_restore=self._v2_restore_change, parent=self
+            )
+            dlg.exec()
+        except Exception as e:  # noqa: BLE001
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+
+    def _v2_restore_change(self, audit_id: int) -> None:
+        """条23: 恢复某条「删除」记录对应的行。主数据=翻 is_deleted=0(项目/供应商先复核名称唯一性,
+        防覆盖当前不同数据—项目名唯一索引铁律); 恢复后 log_restore 留痕 + 刷新对应视角。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import (
+            ChangeLogDAO,
+            ContractLedgerDAO,
+            CostCodeDictDAO,
+            MasterDataMirrorDAO,
+            WorkerRosterDAO,
+        )
+        from costflow.master_data_sync import LOCAL_ORG_ID
+
+        log = ChangeLogDAO(self._costflow_db)
+        rec = log.get(audit_id)
+        if not rec or rec.get("action") != "delete":
+            return
+        et = str(rec.get("entity_type") or "")
+        key = str(rec.get("entity_key") or "")
+        # 唯一性护栏(项目/供应商名强唯一): 删除后若已新建同名活跃行, 拒绝恢复以免重名。
+        if et in ("project", "vendor"):
+            from costflow.services.master_data_edit import name_conflict
+
+            mdao = MasterDataMirrorDAO(self._costflow_db)
+            if et == "project":
+                deleted = {
+                    str(r["project_id"]): str(r["project_name"] or "")
+                    for r in mdao.list_projects(LOCAL_ORG_ID, include_deleted=True)
+                }
+                actives = [str(r["project_name"] or "") for r in mdao.list_projects(LOCAL_ORG_ID)]
+            else:
+                deleted = {
+                    str(r["vendor_id"]): str(r["vendor_name"] or "")
+                    for r in mdao.list_vendors(LOCAL_ORG_ID, include_deleted=True)
+                }
+                actives = [str(r["vendor_name"] or "") for r in mdao.list_vendors(LOCAL_ORG_ID)]
+            name = deleted.get(key, "")
+            if name and name_conflict(name, actives):
+                QMessageBox.warning(
+                    self,
+                    "恢复",
+                    f"无法恢复：已存在同名「{name}」。请先给冲突项改名或删除后再恢复。",
+                )
+                return
+        try:
+            if et == "project":
+                MasterDataMirrorDAO(self._costflow_db).restore_project(LOCAL_ORG_ID, key)
+            elif et == "vendor":
+                MasterDataMirrorDAO(self._costflow_db).restore_vendor(LOCAL_ORG_ID, key)
+            elif et == "cost_code":
+                CostCodeDictDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
+            elif et == "contract":
+                ContractLedgerDAO(self._costflow_db).restore_contract(LOCAL_ORG_ID, key)
+            elif et == "worker":
+                WorkerRosterDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
+            else:
+                QMessageBox.information(self, "恢复", "该类型暂不支持一键恢复。")
+                return
+            log.log_restore(audit_id, restored_by=self._v2_current_author())
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "恢复", f"恢复失败：\n{e}")
+            return
+        # 刷新: 科目释义影响识别→重建 index; 合同/工人→联动重算; 项目/供应商→主数据刷新。
+        if et == "cost_code":
+            self._v2_reload_cost_code_index()
+        elif et in ("contract", "worker"):
+            self._v2_recalc_and_refresh()
+        else:
+            self._v2_after_master_data_changed()
+        QMessageBox.information(self, "恢复", "已恢复。")
 
     def _v2_ledger_add_contract(self) -> None:
         """合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格
@@ -2093,11 +2243,18 @@ class AnalysisMixin:
         all_rows = model.rows() if model is not None else []
         sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
         cids: list[str] = []
+        clabels: dict[str, str] = {}
+        cprojs: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
-                cid = str(all_rows[i].raw_cells.get("contract_id") or "")
+                r = all_rows[i]
+                cid = str(r.raw_cells.get("contract_id") or "")
                 if cid:
                     cids.append(cid)
+                    clabels[cid] = str(
+                        r.cells.get("contract_name") or r.raw_cells.get("contract_name") or cid
+                    )
+                    cprojs[cid] = str(r.raw_cells.get("project_id") or "")
         cids = [c for c in dict.fromkeys(cids) if c]
         if not cids:
             QMessageBox.information(self, "删除选中行", "请先选中要删除的合同行。")
@@ -2111,6 +2268,9 @@ class AnalysisMixin:
         try:
             for c in cids:
                 dao.soft_delete_contract("local", c)
+                self._v2_log_master_change(  # 条23
+                    "delete", "contract", c, project_id=cprojs.get(c, ""), label=clabels.get(c, c)
+                )
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
@@ -2135,11 +2295,14 @@ class AnalysisMixin:
         all_rows = model.rows() if model is not None else []
         sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
         wids: list[str] = []
+        wlabels: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
-                wid = str(all_rows[i].raw_cells.get("worker_id") or "")
+                r = all_rows[i]
+                wid = str(r.raw_cells.get("worker_id") or "")
                 if wid:
                     wids.append(wid)
+                    wlabels[wid] = str(r.cells.get("wk_name") or r.cells.get("worker_name") or wid)
         wids = [w for w in dict.fromkeys(wids) if w]
         if not wids:
             QMessageBox.information(self, "删除选中行", "请先选中要删除的工人行。")
@@ -2153,6 +2316,7 @@ class AnalysisMixin:
         try:
             for w in wids:
                 dao.soft_delete("local", w)
+                self._v2_log_master_change("delete", "worker", w, label=wlabels.get(w, w))  # 条23
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
@@ -3164,6 +3328,7 @@ class AnalysisMixin:
         try:
             for c in codes:
                 dao.soft_delete("local", c)
+                self._v2_log_master_change("delete", "cost_code", c, label=c)  # 条23
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
