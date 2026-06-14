@@ -11,6 +11,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -65,6 +66,7 @@ class DocReviewDialog(QDialog):
         self._reviews = list(reviews or [])
         self._labels = dict(labels or {})
         self._checks: list = []  # (record_id, ReconItem, QCheckBox)
+        self._gen_splits: list = []  # (record_id, [(code, amount), …], QCheckBox) 一键生成拆分行
         self._applied = False
         self.setWindowTitle("本地核对结果（勾选确认写回）")
         self.setMinimumSize(740, 580)
@@ -106,6 +108,7 @@ class DocReviewDialog(QDialog):
         browser.setHtml(review_sections_html(rv))
         browser.setMaximumHeight(240)
         lay.addWidget(browser)
+        self._add_gen_split_box(w, lay, rv)
         items = list(getattr(rv, "items", []) or [])
         table = QTableWidget(len(items), 5, w)
         table.setHorizontalHeaderLabels(["字段", "系统识别值", "AI 分析值", "判定", "采纳"])
@@ -143,6 +146,47 @@ class DocReviewDialog(QDialog):
         lay.addWidget(table, 1)
         return w
 
+    def _add_gen_split_box(self, parent, lay, rv) -> None:
+        """零售小票多工种(trade_split ≥2 码)→ 顶部放"一键生成拆分科目行"勾选框 + 预览(默认勾)。"""
+        ts = getattr(getattr(rv, "mapping", None), "trade_split", None)
+        if ts is None or len(getattr(ts, "by_code", {}) or {}) < 2:
+            return
+        try:
+            alloc = ts.allocated_by_code()
+        except Exception:  # noqa: BLE001
+            return
+        pairs = sorted(alloc.items(), key=lambda kv: -kv[1])
+        if len(pairs) < 2:
+            return
+        rid = getattr(rv, "record_id", -1)
+        box = QGroupBox("⚡ 一键生成拆分科目行（零售小票多工种）", parent)
+        bl = QVBoxLayout(box)
+        cb = QCheckBox(f"生成下面 {len(pairs)} 个拆分科目行（税费已按比例摊入各码）", box)
+        cb.setChecked(True)
+        bl.addWidget(cb)
+        code_desc = getattr(ts, "code_desc", {}) or {}
+        lines = [f"　{code}　{code_desc.get(code, '')}　${amt:,.2f}" for code, amt in pairs]
+        preview = QLabel("\n".join(lines), box)
+        preview.setStyleSheet("color:#222; font-family:Consolas,monospace;")
+        bl.addWidget(preview)
+        full = round(
+            sum(a for _c, a in pairs)
+            + getattr(ts, "misc_amount", 0.0)
+            + getattr(ts, "unmatched_amount", 0.0),
+            2,
+        )
+        foot = QLabel(
+            f"合计=${full:,.2f}。与本行金额的差额（销售税/非材料/认不出/OCR差）会自动进一条"
+            "「待核对」余额行，保证求和=总额。勾选后点「应用勾选写回」即在本行下生成这些拆分行"
+            "（紫色标记、可撤销）。",
+            box,
+        )
+        foot.setWordWrap(True)
+        foot.setStyleSheet("color:#666; font-size:11px;")
+        bl.addWidget(foot)
+        lay.addWidget(box)
+        self._gen_splits.append((rid, [(c, a) for c, a in pairs], cb))
+
     def _on_apply(self):
         self._applied = True
         self.accept()
@@ -150,3 +194,7 @@ class DocReviewDialog(QDialog):
     def checked_items(self):
         """勾选的可写项 [(record_id, ReconItem), …](供控制器写回)。"""
         return [(rid, it) for (rid, it, cb) in self._checks if cb.isChecked()]
+
+    def receipt_splits_to_generate(self):
+        """勾选了"一键生成拆分行"的: [(record_id, [(code, amount), …]), …](供控制器落地)。"""
+        return [(rid, list(pairs)) for (rid, pairs, cb) in self._gen_splits if cb.isChecked()]

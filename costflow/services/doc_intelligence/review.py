@@ -70,7 +70,14 @@ def _dominant_proposal(mapping: MappingResult):
 
 
 def _cost_code_items(system: dict, mapping: MappingResult) -> List[ReconItem]:
-    """给"识别 Cost Code(主)"复核项: 逐行覆盖好用逐行主码; 否则(零售小票)用整票工种判定。"""
+    """给"识别 Cost Code(主)"复核项: 逐行覆盖好用逐行主码; 否则(零售小票)用整票工种判定。
+
+    ★多工种小票(trade_split ≥2 码)走"一键生成拆分行"(弹窗按钮), 这里不再给单码覆盖项 ——
+    否则会和拆多行冲突(单码覆盖只写一个码、把多码拆分顶掉)。
+    """
+    ts = getattr(mapping, "trade_split", None)
+    if ts is not None and len(getattr(ts, "by_code", {}) or {}) >= 2:
+        return []
     dom_code, dom_desc, basis, _mode = _dominant_proposal(mapping)
     if not dom_code:
         return []

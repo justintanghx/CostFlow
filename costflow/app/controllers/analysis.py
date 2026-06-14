@@ -2647,6 +2647,7 @@ class AnalysisMixin:
         dlg.exec()
         if getattr(dlg, "_applied", False):
             self._v2_apply_reconcile_items(dlg.checked_items())
+            self._v2_apply_receipt_splits(dlg.receipt_splits_to_generate())
 
     def _v2_on_reconcile_failed(self, msg) -> None:
         self._v2_reconcile_worker = None
@@ -2669,6 +2670,51 @@ class AnalysisMixin:
         applied, skipped = self._v2_apply_ai_suggestions(sugg)
         QMessageBox.information(
             self, "本地核对", f"已写回 {applied} 项（跳过 {skipped} 项）。紫色标记、可撤销。"
+        )
+
+    def _v2_apply_receipt_splits(self, items) -> None:
+        """req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分,
+        全量替换持久化 + 记调整日志(可撤销)。跨多项目/无码的行跳过并提示原因。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        items = list(items or [])
+        if not items:
+            return
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None or not hasattr(eng, "apply_receipt_split"):
+            return
+        done, skipped, msgs = 0, 0, []
+        for rid, pairs in items:
+            rec = self._record_by_id(rid)
+            try:
+                res = eng.apply_receipt_split(rid, pairs, record=rec)
+            except Exception as e:  # noqa: BLE001
+                skipped += 1
+                msgs.append(f"行{rid}: {e}")
+                continue
+            if not getattr(res, "ok", False):
+                skipped += 1
+                if getattr(res, "reason", ""):
+                    msgs.append(f"行{rid}: {res.reason}")
+                continue
+            self._v2_replace_record_rows([rid])
+            self._v2_log_adjustment(
+                record_id=rid,
+                row_id=f"{rid}-L1",
+                column_key="receipt_split",
+                original_value="",
+                old_value="",
+                new_value=f"{res.leaf_count}行",
+                action="receipt_split",
+            )
+            done += 1
+        if done:
+            self._v2_refresh_grid()
+        tail = ("\n" + "\n".join(msgs)) if msgs else ""
+        QMessageBox.information(
+            self,
+            "一键生成拆分行",
+            f"已为 {done} 行生成拆分科目行（紫色标记、可撤销）。跳过 {skipped} 行。{tail}",
         )
 
     def _v2_open_health_check(self) -> None:
