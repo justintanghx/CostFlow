@@ -21,6 +21,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import label as _lbl  # 条28: 渲染期按当前语言翻译硬编码中文
+
 _COLUMNS = ("时间", "用户", "类型", "对象", "项目", "字段", "原值", "新值", "状态", "操作")
 _ACTION_ZH = {"insert": "新增", "modify": "修改", "delete": "删除", "restore": "恢复"}
 _ENTITY_ZH = {
@@ -55,22 +57,22 @@ class ChangeLogDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("change_log_dialog")
-        self.setWindowTitle(title)
+        self.setWindowTitle(_lbl(title))
         self.resize(960, 520)
         self._on_restore = on_restore
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(title + "（删除的行可点「恢复」找回）"))
+        layout.addWidget(QLabel(_lbl(title + "（删除的行可点「恢复」找回）")))
         table = QTableWidget(0, len(_COLUMNS), self)
         table.setObjectName("change_log_table")
-        table.setHorizontalHeaderLabels(list(_COLUMNS))
+        table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table = table
         self._fill(records)
         layout.addWidget(table, 1)
         if not records:
-            layout.addWidget(QLabel("（暂无修改记录）"))
+            layout.addWidget(QLabel(_lbl("（暂无修改记录）")))
 
     @staticmethod
     def _object_label(rec: dict) -> str:
@@ -88,23 +90,25 @@ class ChangeLogDialog(QDialog):
                 rec.get("project_name")
                 or (rec.get("project_id") if rec.get("project_id") else "全局主数据")
             )
+            entity = str(rec.get("entity_type") or "")
+            type_cell = f"{_lbl(_ACTION_ZH.get(action, action))}·{_lbl(_ENTITY_ZH.get(entity, entity))}"
             values = (
                 _fmt_ts(rec.get("created_at")),
-                str(rec.get("created_by") or "未知用户"),
-                _ENTITY_ZH.get(str(rec.get("entity_type") or ""), str(rec.get("entity_type") or "")),
+                _lbl(str(rec.get("created_by") or "未知用户")),
+                type_cell,
                 self._object_label(rec),
-                project,
+                _lbl(project),
                 str(rec.get("field_key") or ""),
                 str(rec.get("old_value") or ""),
                 str(rec.get("new_value") or ""),
-                status,
+                _lbl(status),
             )
             for col, val in enumerate(values):
                 item = QTableWidgetItem(val)
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(i, col, item)
             if restorable and self._on_restore is not None:
-                btn = QPushButton("恢复", self)
+                btn = QPushButton(_lbl("恢复"), self)
                 aid = int(rec.get("id") or 0)
                 btn.clicked.connect(lambda _checked=False, a=aid: self._handle_restore(a))
                 self.table.setCellWidget(i, len(_COLUMNS) - 1, btn)

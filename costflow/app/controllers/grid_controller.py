@@ -1914,26 +1914,29 @@ class GridMixin:
             cfg = None
             imp_label = None
         show = cfg is not None
+        from costflow.services.i18n import label as _lbl  # 条28: 按视角文案随语言翻译
+
         add_btn = getattr(tb, "btn_master_add_row", None)
         del_btn = getattr(tb, "btn_master_del_row", None)
         imp_btn = getattr(tb, "btn_master_import", None)
         if add_btn is not None:
             add_btn.setVisible(show)
             if cfg:
-                add_btn.setText(cfg[0])
+                add_btn.setText(_lbl(cfg[0]))
         if del_btn is not None:
             del_btn.setVisible(show)
             if cfg:
-                del_btn.setText(cfg[1])
+                del_btn.setText(_lbl(cfg[1]))
         if imp_btn is not None:
             imp_btn.setVisible(show and bool(cfg[2]))
             if cfg and cfg[2] and imp_label:
-                imp_btn.setText(imp_label[0])
+                imp_btn.setText(_lbl(imp_label[0]))
                 imp_btn.setToolTip(imp_label[1])
         # 条23: 修改记录按钮在所有可编辑主数据视角显示(增/删/改记录 + 恢复被删行)。
         log_btn = getattr(tb, "btn_master_changelog", None)
         if log_btn is not None:
             log_btn.setVisible(show)
+            log_btn.setText(_lbl("查看修改记录…"))
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)

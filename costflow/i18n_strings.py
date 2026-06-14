@@ -284,6 +284,68 @@ MENU_LABELS: Dict[str, str] = {
     "返回上一步": "Back One Step",
     "返回初始": "Reset to Start",
     "＋ 新增明细行": "＋ Add Detail Row",
+    # 条23 交易行右键: 查看本项目修改记录(菜单自动经 label() 翻译)。
+    "查看本项目修改记录…": "View Project Change Log…",
+}
+
+
+# 主数据工具条按视角上下文化的增删/导入按钮 + 条23「查看修改记录」按钮 + 修改记录对话框
+# (条28 i18n)。这些是渲染期经 i18n.label() 反查的硬编码中文(按钮在 _v2_update_master_edit_buttons
+# 重设、对话框每次打开重建, 故 label() 自动随语言)。英译初稿待 owner 过目。
+UI_LABELS: Dict[str, str] = {
+    # 主数据增删按钮(各视角文案)。
+    "＋新增项目": "＋ Add Project",
+    "－删除选中项目": "－ Delete Selected Project",
+    "＋新增供应商": "＋ Add Vendor",
+    "－删除选中供应商": "－ Delete Selected Vendor",
+    "＋新增科目": "＋ Add Cost Code",
+    "－删除选中科目": "－ Delete Selected Cost Code",
+    "＋新增合同": "＋ Add Contract",
+    "－删除选中合同": "－ Delete Selected Contract",
+    "＋新增工人": "＋ Add Worker",
+    "－删除选中工人": "－ Delete Selected Worker",
+    # 导入按钮(各视角文案)。
+    "从 Excel 导入…": "Import from Excel…",
+    "导入科目释义…": "Import Cost Code Dictionary…",
+    "导入合同台账…": "Import Contract Ledger…",
+    "导入工人名单…": "Import Worker Roster…",
+    # 条23 修改记录按钮 + 对话框。
+    "查看修改记录…": "View Change Log…",
+    "修改记录": "Change Log",
+    "本项目修改记录": "Project Change Log",
+    "修改记录（删除的行可点「恢复」找回）": "Change Log (deleted rows can be restored)",
+    "本项目修改记录（删除的行可点「恢复」找回）": "Project Change Log (deleted rows can be restored)",
+    "（暂无修改记录）": "(no change records)",
+    # 修改记录列头。
+    "时间": "Time",
+    "用户": "User",
+    "类型": "Type",
+    "对象": "Object",
+    "字段": "Field",
+    "原值": "Old Value",
+    "新值": "New Value",
+    "状态": "Status",
+    "操作": "Action",
+    # 修改记录 动作 / 实体类型 / 状态 / 按钮。
+    "新增": "Added",
+    "修改": "Modified",
+    "删除": "Deleted",
+    "恢复": "Restore",
+    "供应商": "Vendor",
+    "科目释义": "Cost Code Dict",
+    "合同": "Contract",
+    "工人": "Worker",
+    "可恢复": "Restorable",
+    "已恢复": "Restored",
+    "全局主数据": "Global Master Data",
+    "未知用户": "Unknown User",
+    # 指标视角面积/单方列(条28 补漏)。
+    "建筑面积": "Building Area",
+    "生活面积": "Living Area",
+    "预算建面单方": "Budget per Building Area",
+    "预算生活面积单方": "Budget per Living Area",
+    "动态建面单方": "Dynamic per Building Area",
+    "动态生活面积单方": "Dynamic per Living Area",
 }
 
 
@@ -347,6 +409,7 @@ def install() -> None:
     register_strings(all_strings())
     register_labels(COLUMN_LABELS)
     register_labels(MENU_LABELS)
+    register_labels(UI_LABELS)
 
 
 install()
