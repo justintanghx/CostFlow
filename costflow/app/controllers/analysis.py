@@ -161,6 +161,12 @@ class AnalysisMixin:
                 tb.retranslate()
             except Exception as e:  # noqa: BLE001
                 print(f"toolbar retranslate warning: {e}")
+        # 条28: 合并下拉(筛选/排序 ▾, 保存/备份 ▾)+ 汇总筛选钮——按 key 重设文字(QToolButton/QAction 同 setText)。
+        for obj, key in getattr(self, "_v2_menu_i18n", []) or []:
+            try:
+                obj.setText(t(key))
+            except Exception as e:  # noqa: BLE001
+                print(f"menu retranslate warning: {e}")
         # 主数据增删改/导入按钮文案按视角上下文化重设(随语言变)。
         if hasattr(self, "_v2_update_master_edit_buttons"):
             try:
@@ -174,8 +180,13 @@ class AnalysisMixin:
                 grid.retranslate_headers()
             except Exception as e:  # noqa: BLE001
                 print(f"grid headers retranslate warning: {e}")
-        # B-D 批新视图控件(付款/指标/成本报告)的 tab 名 + 按钮(E-M4)。
-        for attr in ("_v2_payment_widget", "_v2_metrics_widget", "_v2_cost_report_widget"):
+        # B-D 批新视图控件(付款/指标/成本报告/项目预算工作簿)的 tab 名 + 按钮(E-M4 / 条28)。
+        for attr in (
+            "_v2_payment_widget",
+            "_v2_metrics_widget",
+            "_v2_cost_report_widget",
+            "_v2_budget_workbook",
+        ):
             w = getattr(self, attr, None)
             if w is not None and hasattr(w, "retranslate"):
                 try:

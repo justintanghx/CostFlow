@@ -59,21 +59,23 @@ class ProjectBudgetWorkbookWidget(QWidget):
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(2)
 
+        from costflow.services.i18n import t as _t  # 条28
+
         bar = QHBoxLayout()
-        self.btn_import = QPushButton("导入预算…", self)
+        self.btn_import = QPushButton(_t("wd.budget.import"), self)
         self.btn_import.setToolTip("批量导入一个或多个预算 Excel 文件")
         self.btn_import.clicked.connect(self._on_import_clicked)
         bar.addWidget(self.btn_import)
-        self.btn_summary = QPushButton("↩ 预算汇总表", self)
+        self.btn_summary = QPushButton(_t("wd.budget.summary_btn"), self)
         self.btn_summary.setToolTip("快速回到预算汇总表(始终是第一个标签)")
         self.btn_summary.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
         bar.addWidget(self.btn_summary)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目预算。
-        self.btn_jump = QPushButton("跳转项目 ▾", self)
+        self.btn_jump = QPushButton(_t("wd.budget.jump"), self)
         self.btn_jump.setToolTip("项目太多时, 快速搜索并跳转到某个项目预算标签")
         self.btn_jump.clicked.connect(self._on_jump_clicked)
         bar.addWidget(self.btn_jump)
-        self.btn_restore = QPushButton("已删标签…", self)
+        self.btn_restore = QPushButton(_t("wd.budget.restore"), self)
         self.btn_restore.setToolTip("恢复之前软删除的项目预算标签")
         self.btn_restore.clicked.connect(self._on_restore_clicked)
         bar.addWidget(self.btn_restore)
@@ -122,8 +124,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     # ---- rebuild ----
     def reload(self) -> None:
+        from costflow.services.i18n import t as _t  # 条28
+
         self.tabs.clear()
-        self.tabs.addTab(BudgetSummaryWidget(window=self._window, workbook=self, parent=self), "预算汇总表")
+        self.tabs.addTab(
+            BudgetSummaryWidget(window=self._window, workbook=self, parent=self),
+            _t("wd.budget.summary_tab"),
+        )
         db = self._db()
         count = 0
         if db is not None:
@@ -148,8 +155,23 @@ class ProjectBudgetWorkbookWidget(QWidget):
             except Exception as e:  # noqa: BLE001
                 print(f"budget workbook reload warning: {e}")
         self._status.setText(
-            f"共 {count} 个项目预算" if count else "暂无项目预算，点「导入预算…」开始"
+            _t("wd.budget.status_count").format(n=count)
+            if count
+            else _t("wd.budget.status_empty")
         )
+
+    def retranslate(self) -> None:
+        """条28: 语言切换后重译工具条按钮 + 重建标签(汇总表名/列名随语言)。"""
+        from costflow.services.i18n import t as _t
+
+        self.btn_import.setText(_t("wd.budget.import"))
+        self.btn_summary.setText(_t("wd.budget.summary_btn"))
+        self.btn_jump.setText(_t("wd.budget.jump"))
+        self.btn_restore.setText(_t("wd.budget.restore"))
+        try:
+            self.reload()  # 重建汇总表 + 各项目标签, 列名/标签名即时随语言
+        except Exception as e:  # noqa: BLE001
+            print(f"budget workbook retranslate warning: {e}")
 
     def select_project_tab(self, project_id) -> bool:
         for i in range(self.tabs.count()):
@@ -196,12 +218,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         pid = str(w.property("project_id") or "") if w is not None else ""
         if not pid:
             return
+        from costflow.services.i18n import label as _lbl  # 条28: 菜单每次重建→随语言
+
         menu = QMenu(self)
-        act_hist = menu.addAction("查看版本历史…")
-        act_rename = menu.addAction("重挂到其它项目…")
+        act_hist = menu.addAction(_lbl("查看版本历史…"))
+        act_rename = menu.addAction(_lbl("重挂到其它项目…"))
         menu.addSeparator()
-        act_del = menu.addAction("软删除此标签（可恢复）")
-        act_hard = menu.addAction("真删除此标签（不可恢复）")
+        act_del = menu.addAction(_lbl("软删除此标签（可恢复）"))
+        act_hard = menu.addAction(_lbl("真删除此标签（不可恢复）"))
         chosen = menu.exec(bar.mapToGlobal(pos))
         if chosen is None:
             return
@@ -444,7 +468,9 @@ class BudgetSummaryWidget(QWidget):
 
         # model → proxy → view
         self.src = QStandardItemModel(0, len(self.HEADERS), self)
-        self.src.setHorizontalHeaderLabels(list(self.HEADERS))
+        from costflow.services.i18n import label as _lbl  # 条28: 汇总表列名随语言
+
+        self.src.setHorizontalHeaderLabels([_lbl(h) for h in self.HEADERS])
         self.proxy = _SummaryFilterProxy(self)
         self.proxy.setSourceModel(self.src)
         self.table = QTableView(self)
@@ -651,7 +677,11 @@ class BudgetProjectMatchDialog(QDialog):
         layout.addWidget(self._row_search)
 
         self.table = QTableWidget(len(self._scans), 4, self)
-        self.table.setHorizontalHeaderLabels(["文件", "工作表", "匹配项目", "导入"])
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.table.setHorizontalHeaderLabels(
+            [_lbl(h) for h in ("文件", "工作表", "匹配项目", "导入")]
+        )
         self.table.verticalHeader().setVisible(False)
         self.table.setColumnWidth(0, 190)
         self.table.setColumnWidth(1, 150)
@@ -769,7 +799,9 @@ class BudgetVersionHistoryDialog(QDialog):
             )
         )
         self.table = QTableWidget(0, len(self.HEADERS), self)
-        self.table.setHorizontalHeaderLabels(list(self.HEADERS))
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.table.setHorizontalHeaderLabels([_lbl(h) for h in self.HEADERS])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)

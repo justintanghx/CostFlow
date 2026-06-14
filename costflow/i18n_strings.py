@@ -315,6 +315,29 @@ MENU_LABELS: Dict[str, str] = {
     "＋ 新增明细行": "＋ Add Detail Row",
     # 条23 交易行右键: 查看本项目修改记录(菜单自动经 label() 翻译)。
     "查看本项目修改记录…": "View Project Change Log…",
+    # 条5 合同台账/指标 右键: 打开该合同涉及流程。
+    "打开该合同涉及流程…": "Open Flows of This Contract…",
+}
+
+
+# 条28: 数据工具条上的两个合并下拉(筛选/排序 ▾, 保存/备份 ▾)+ 汇总筛选钮。这些 QToolButton/
+# QAction 在 __init__ 建一次, 故用 t() key + 在 _v2_retranslate_ui 据 self._v2_menu_i18n 重设文字。
+MENUS: Dict[str, Dict[str, str]] = {
+    "menu.filter_sort": {"zh": "筛选/排序 ▾", "en": "Filter / Sort ▾"},
+    "menu.view_filters": {"zh": "查看筛选…", "en": "View Filters…"},
+    "menu.clear_all_filters": {"zh": "清空全部筛选", "en": "Clear All Filters"},
+    "menu.clear_header_filters": {"zh": "清空表头筛选", "en": "Clear Header Filters"},
+    "menu.clear_sorts": {"zh": "清空排序", "en": "Clear Sorts"},
+    "menu.save_backup": {"zh": "保存/备份 ▾", "en": "Save / Backup ▾"},
+    "menu.save_local": {"zh": "保存改动到本地", "en": "Save Changes Locally"},
+    "menu.snapshot_now": {"zh": "生成可回滚备份快照", "en": "Create Rollback Snapshot"},
+    "menu.export_snapshot": {"zh": "导出最近的备份…", "en": "Export Latest Backup…"},
+    "menu.open_cache": {"zh": "查看缓存目录", "en": "Open Cache Folder"},
+    "menu.protected_cells": {
+        "zh": "查看被保护/冲突单元格…",
+        "en": "View Protected / Conflicted Cells…",
+    },
+    "menu.summary_filter": {"zh": "筛选汇总展示项目 ▾", "en": "Filter Summary Projects ▾"},
 }
 
 
@@ -375,6 +398,28 @@ UI_LABELS: Dict[str, str] = {
     "预算生活面积单方": "Budget per Living Area",
     "动态建面单方": "Dynamic per Building Area",
     "动态生活面积单方": "Dynamic per Living Area",
+    # 合同查看弹窗(contract_view_dialog, 条28)。
+    "查看合同台账": "View Contract Ledger",
+    "未在合同台账找到对应合同。": "No matching contract found in the ledger.",
+    "拆分项目": "Split Project",
+    "合同拆分 Cost Code": "Contract Split Cost Code",
+    "拆分金额": "Split Amount",
+    # 预算汇总表列头 + 预算标签右键菜单(budget_workbook, 条28)。
+    "户型": "Unit Type",
+    "层数": "Floors",
+    "预算版本": "Budget Version",
+    "查看版本历史…": "View Version History…",
+    "重挂到其它项目…": "Reassign to Another Project…",
+    "软删除此标签（可恢复）": "Soft-delete This Tab (recoverable)",
+    "真删除此标签（不可恢复）": "Permanently Delete This Tab",
+    # 预算版本历史弹窗列头 + 预算导入匹配弹窗列头(条28)。
+    "导入时间": "Import Time",
+    "导入用户": "Import User",
+    "来源文件": "Source File",
+    "文件": "File",
+    "工作表": "Sheet",
+    "匹配项目": "Matched Project",
+    "导入": "Import",
 }
 
 
@@ -421,12 +466,23 @@ WIDGETS: Dict[str, Dict[str, str]] = {
         "zh": "请选择左侧一条历史拍照查看报告，或点上方「拍照」生成新快照。",
         "en": "Pick a snapshot on the left, or click Snapshot above to capture one.",
     },
+    # 项目预算工作簿(budget_workbook, 条28): 工具条按钮 + 汇总标签 + 状态文案。
+    "wd.budget.import": {"zh": "导入预算…", "en": "Import Budget…"},
+    "wd.budget.summary_btn": {"zh": "↩ 预算汇总表", "en": "↩ Budget Summary"},
+    "wd.budget.jump": {"zh": "跳转项目 ▾", "en": "Jump to Project ▾"},
+    "wd.budget.restore": {"zh": "已删标签…", "en": "Deleted Tabs…"},
+    "wd.budget.summary_tab": {"zh": "预算汇总表", "en": "Budget Summary"},
+    "wd.budget.status_count": {"zh": "共 {n} 个项目预算", "en": "{n} project budgets"},
+    "wd.budget.status_empty": {
+        "zh": "暂无项目预算，点「导入预算…」开始",
+        "en": 'No project budgets — click "Import Budget…" to start',
+    },
 }
 
 
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS):
+    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS):
         merged.update(section)
     return merged
 

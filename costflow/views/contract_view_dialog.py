@@ -19,6 +19,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
+
 
 def _fmt_amount(value) -> str:
     try:
@@ -32,11 +34,11 @@ class ContractViewDialog(QDialog):
 
     def __init__(self, contracts: Sequence, *, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle("查看合同台账")
+        self.setWindowTitle(_lbl("查看合同台账"))
         self.resize(720, 460)
         layout = QVBoxLayout(self)
         if not contracts:
-            layout.addWidget(QLabel("未在合同台账找到对应合同。"))
+            layout.addWidget(QLabel(_lbl("未在合同台账找到对应合同。")))
             return
         for head, lines in contracts:
             layout.addWidget(self._head_label(head))
@@ -51,13 +53,13 @@ class ContractViewDialog(QDialog):
 
         amt = g("contract_amount")
         text = (
-            f"<b>合同范围：</b>{g('contract_name')}　"
-            f"<b>供应商：</b>{g('vendor_name')}<br>"
-            f"<b>项目：</b>{g('project_id')}　"
-            f"<b>承包方式：</b>{g('contracting_method')}<br>"
-            f"<b>合同金额：</b>{_fmt_amount(amt) if amt else ''}　"
-            f"<b>报价/签订日期：</b>{g('signed_date')}<br>"
-            f"<b>备注：</b>{g('remark')}"
+            f"<b>{_lbl('合同范围')}：</b>{g('contract_name')}　"
+            f"<b>{_lbl('供应商')}：</b>{g('vendor_name')}<br>"
+            f"<b>{_lbl('项目')}：</b>{g('project_id')}　"
+            f"<b>{_lbl('承包方式')}：</b>{g('contracting_method')}<br>"
+            f"<b>{_lbl('合同金额')}：</b>{_fmt_amount(amt) if amt else ''}　"
+            f"<b>{_lbl('报价/签订日期')}：</b>{g('signed_date')}<br>"
+            f"<b>{_lbl('备注')}：</b>{g('remark')}"
         )
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.RichText)
@@ -68,7 +70,7 @@ class ContractViewDialog(QDialog):
     def _lines_table(self, lines: Sequence) -> QTableWidget:
         headers = ["拆分项目", "合同拆分 Cost Code", "拆分金额"]
         table = QTableWidget(len(lines), len(headers))
-        table.setHorizontalHeaderLabels(headers)
+        table.setHorizontalHeaderLabels([_lbl(h) for h in headers])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.verticalHeader().setVisible(False)
         for r, ln in enumerate(lines):

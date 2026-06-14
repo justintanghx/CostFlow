@@ -42,6 +42,16 @@ class UiLabelTranslationTest(unittest.TestCase):
             self.assertNotEqual(i18n.label(zh), zh, zh)
         self.assertEqual(i18n.label("流程拆分金额"), "Flow Split Amount")
 
+    def test_merged_menus_and_widget_keys_translate(self):
+        # 条28 Wave2: 合并下拉(t key) + 预算工作簿按钮(t key) + 弹窗/列头(label)。
+        i18n.set_language("en")
+        self.assertEqual(i18n.t("menu.filter_sort"), "Filter / Sort ▾")
+        self.assertEqual(i18n.t("menu.save_backup"), "Save / Backup ▾")
+        self.assertEqual(i18n.t("wd.budget.import"), "Import Budget…")
+        self.assertEqual(i18n.t("wd.budget.summary_tab"), "Budget Summary")
+        for zh in ("查看合同台账", "户型", "查看版本历史…", "匹配项目", "打开该合同涉及流程…"):
+            self.assertNotEqual(i18n.label(zh), zh, zh)
+
     def test_all_grid_labels_have_english(self):
         # 全视角列 + 分组 label 在 EN 下都不应残留中文(回归护栏)。
         import re

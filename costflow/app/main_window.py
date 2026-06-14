@@ -720,8 +720,13 @@ class MainWindow(
         self._v2_summary_filter_btn = self._v2_create_summary_filter_button(self)
         self._v2_summary_filter_btn.setVisible(False)
         grid_bar.addWidget(self._v2_summary_filter_btn)
+        # 条28: 合并下拉/汇总钮的中英映射(__init__ 建一次 → 在 _v2_retranslate_ui 据此重设文字)。
+        from costflow.services.i18n import t as _t
+
+        self._v2_menu_i18n = []  # [(QToolButton|QAction, i18n_key)]
         self._v2_summary_project_btn = QToolButton(self)
-        self._v2_summary_project_btn.setText("筛选汇总展示项目 ▾")
+        self._v2_summary_project_btn.setText(_t("menu.summary_filter"))
+        self._v2_menu_i18n.append((self._v2_summary_project_btn, "menu.summary_filter"))
         self._v2_summary_project_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._v2_summary_project_btn.setVisible(False)
         self._v2_rebuild_summary_project_menu()
@@ -753,14 +758,37 @@ class MainWindow(
         self._v2_clear_sorts_btn = QPushButton("清空排序")
         self._v2_clear_sorts_btn.clicked.connect(self._v2_clear_all_header_sorts)
         self._v2_filter_menu_btn = QToolButton(self)
-        self._v2_filter_menu_btn.setText("筛选/排序 ▾")
+        self._v2_filter_menu_btn.setText(_t("menu.filter_sort"))
+        self._v2_menu_i18n.append((self._v2_filter_menu_btn, "menu.filter_sort"))
         self._v2_filter_menu_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         _filter_menu = QMenu(self._v2_filter_menu_btn)
-        _filter_menu.addAction("查看筛选…", self._v2_show_view_filters_dialog)
+        self._v2_menu_i18n.append(
+            (
+                _filter_menu.addAction(_t("menu.view_filters"), self._v2_show_view_filters_dialog),
+                "menu.view_filters",
+            )
+        )
         _filter_menu.addSeparator()
-        _filter_menu.addAction("清空全部筛选", self._v2_clear_all_view_filters)
-        _filter_menu.addAction("清空表头筛选", self._v2_clear_all_header_filters)
-        _filter_menu.addAction("清空排序", self._v2_clear_all_header_sorts)
+        self._v2_menu_i18n.append(
+            (
+                _filter_menu.addAction(_t("menu.clear_all_filters"), self._v2_clear_all_view_filters),
+                "menu.clear_all_filters",
+            )
+        )
+        self._v2_menu_i18n.append(
+            (
+                _filter_menu.addAction(
+                    _t("menu.clear_header_filters"), self._v2_clear_all_header_filters
+                ),
+                "menu.clear_header_filters",
+            )
+        )
+        self._v2_menu_i18n.append(
+            (
+                _filter_menu.addAction(_t("menu.clear_sorts"), self._v2_clear_all_header_sorts),
+                "menu.clear_sorts",
+            )
+        )
         self._v2_filter_menu_btn.setMenu(_filter_menu)
         grid_bar.addWidget(self._v2_filter_menu_btn)
         grid_bar.addSpacing(8)
@@ -771,19 +799,38 @@ class MainWindow(
         # 区别(下拉里也有提示): 保存至本地=把改动写回本地数据库; 生成快照=存一个可回滚备份点;
         # 导出备份=把最近的快照导成一个文件。
         self._v2_cache_btn = QToolButton(self)
-        self._v2_cache_btn.setText("保存/备份 ▾")
+        self._v2_cache_btn.setText(_t("menu.save_backup"))
+        self._v2_menu_i18n.append((self._v2_cache_btn, "menu.save_backup"))
         self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         cache_menu = QMenu(self._v2_cache_btn)
         _act_save = cache_menu.addAction(
-            "保存改动到本地", lambda: self._v2_on_toolbar_action("save.local", {})
+            _t("menu.save_local"), lambda: self._v2_on_toolbar_action("save.local", {})
         )
         _act_save.setToolTip("把你改动的数据写回本地数据库，避免丢失。")
+        self._v2_menu_i18n.append((_act_save, "menu.save_local"))
         cache_menu.addSeparator()
-        cache_menu.addAction("生成可回滚备份快照", self._v2_snapshot_now)
-        cache_menu.addAction("导出最近的备份…", self._v2_export_latest_snapshot)
+        self._v2_menu_i18n.append(
+            (
+                cache_menu.addAction(_t("menu.snapshot_now"), self._v2_snapshot_now),
+                "menu.snapshot_now",
+            )
+        )
+        self._v2_menu_i18n.append(
+            (
+                cache_menu.addAction(_t("menu.export_snapshot"), self._v2_export_latest_snapshot),
+                "menu.export_snapshot",
+            )
+        )
         cache_menu.addSeparator()
-        cache_menu.addAction("查看缓存目录", self._v2_open_cache_folder)
-        cache_menu.addAction("查看被保护/冲突单元格…", self._v2_show_protected_cells_dialog)
+        self._v2_menu_i18n.append(
+            (cache_menu.addAction(_t("menu.open_cache"), self._v2_open_cache_folder), "menu.open_cache")
+        )
+        self._v2_menu_i18n.append(
+            (
+                cache_menu.addAction(_t("menu.protected_cells"), self._v2_show_protected_cells_dialog),
+                "menu.protected_cells",
+            )
+        )
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
 
