@@ -6,9 +6,10 @@ from costflow.services.doc_intelligence.receipt_classify import (
     TradeResult,
     classify_receipt,
     detect_trade,
+    split_by_trade,
 )
 from costflow.services.doc_intelligence.review import build_record_review
-from costflow.services.doc_intelligence.schema import ExtractedDocument
+from costflow.services.doc_intelligence.schema import ExtractedDocument, LineItem
 from costflow.services.doc_intelligence.semantic_map import MappedLine, MappingResult
 
 
@@ -103,3 +104,63 @@ def test_review_low_coverage_no_trade_gives_no_proposal():
     )
     rv = build_record_review(5, {"cost_code": "X"}, doc, FakeMapper(mapping))
     assert not any(it.field == "sw_cost_code" for it in rv.items)
+
+
+# --------------------------------------------------------------------------- #
+# 多工种拆分 + ★对账铁律(各拆分求和必 = 总额)
+# --------------------------------------------------------------------------- #
+def _mixed_doc(total):
+    """混工种票: 电气100 + 水暖200 + 非材料10 + 认不出5(各行合计=315)。"""
+    return ExtractedDocument(
+        total=total,
+        line_items=[
+            LineItem(description="SIEMENS BREAKER OUTLET 20A", amount=100.0),
+            LineItem(description="PVC PIPE COUPLING 2IN", amount=200.0),
+            LineItem(description="BOTTLE WATER 24PK", amount=10.0),
+            LineItem(description="VARA REPAIR MARKER KIT", amount=5.0),
+        ],
+    )
+
+
+def test_split_by_trade_multi_code():
+    # 一张票拆成多个 Cost Code, 各算各钱 + 非材料 + 认不出 各归各桶。
+    split = split_by_trade(_mixed_doc(350.0), FakeMapper())
+    assert split.by_code == {"26-00-0000": 100.0, "22-00-0000": 200.0}
+    assert split.misc_amount == 10.0
+    assert split.unmatched_amount == 5.0
+
+
+def test_split_by_trade_balances_to_total():
+    # ★铁律: 各码 + 非材料 + 认不出 + 税费差额 == 票面总额(恒成立)。
+    split = split_by_trade(_mixed_doc(350.0), FakeMapper())
+    assert split.assigned_total == 315.0  # 各行合计(税前)
+    assert split.anchor_total == 350.0  # 票面总额(锚)
+    assert split.residual == 35.0  # 税费及差额 = 350 - 315
+    checksum = round(
+        sum(split.by_code.values()) + split.misc_amount + split.unmatched_amount + split.residual, 2
+    )
+    assert checksum == split.anchor_total  # 求和 == 总额
+    assert not split.balanced  # 票面含税 → 有残差
+
+
+def test_split_by_trade_no_total_falls_back_to_sum():
+    # 票上没读到总额 → 锚点退回各行合计, 残差=0, 标注来源=sum(提示可能漏税/漏行)。
+    split = split_by_trade(_mixed_doc(None), FakeMapper())
+    assert split.total is None and split.total_source == "sum"
+    assert split.anchor_total == 315.0
+    assert split.residual == 0.0 and split.balanced
+
+
+def test_allocated_by_code_sums_to_total_exactly():
+    # 备选口径: 税费按比例摊进各码 → 各码 + 非材料 + 认不出 精确 == 总额(最后一码吃零头)。
+    split = split_by_trade(_mixed_doc(350.0), FakeMapper())
+    alloc = split.allocated_by_code()
+    full = round(sum(alloc.values()) + split.misc_amount + split.unmatched_amount, 2)
+    assert full == 350.0
+    assert set(alloc) == {"26-00-0000", "22-00-0000"}  # 只摊到工种码
+
+
+def test_split_by_trade_zero_total_no_crash():
+    # 边角: 全空票不崩, 残差=0。
+    split = split_by_trade(ExtractedDocument(line_items=[]), FakeMapper())
+    assert split.by_code == {} and split.residual == 0.0 and split.allocated_by_code() == {}
