@@ -123,6 +123,14 @@ _PAYMENT_RE = re.compile(
 _TOTAL_EXCLUDE = re.compile(
     r"saving|discount|\btax\b|change|tender|item|qty|quantity|节省|折扣|找零", re.I
 )
+# 噪声行(零售小票常见): 退款额追踪/会员优惠/单价标/门店信息 —— 不是采购明细, 不计入 line_items。
+_NOISE_RE = re.compile(
+    r"max\s*refund|refund\s*value|pro\s*xtra|preferred\s*pric|instant\s*(vol\s*)?sav|"
+    r"member\s*statement|returns?\s*(require|reguire)|sales\s*receipt|store\s*#|salesperson|"
+    r"terminal|cashier|loyalty|rewards?\b|^\s*/\s*(each|piece|roll|ea|bag|box|ft|lb|gal)\b|"
+    r"\bsavings\b|节省|优惠|折扣",
+    re.I,
+)
 
 
 def _money_in(text: str) -> List[float]:
@@ -185,7 +193,12 @@ def parse_text_document(text: str, *, source_path: str = "") -> ExtractedDocumen
     i = 0
     while i < n:
         ln = lines[i]
-        if _TOTAL_HINT.search(ln) or _SUBTOTAL_RE.search(ln) or _PAYMENT_RE.search(ln):
+        if (
+            _TOTAL_HINT.search(ln)
+            or _SUBTOTAL_RE.search(ln)
+            or _PAYMENT_RE.search(ln)
+            or _NOISE_RE.search(ln)
+        ):
             i += 1
             continue
         amts = _money_in(ln)

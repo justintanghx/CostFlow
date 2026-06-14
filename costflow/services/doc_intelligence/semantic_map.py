@@ -119,6 +119,7 @@ class MappingResult:
     by_code: Dict[str, float] = field(default_factory=dict)  # 提议拆分: code → 金额合计
     unmatched_amount: float = 0.0
     total: Optional[float] = None
+    receipt_trade: object = None  # TradeResult|None: 整票工种判定(逐行配不准的零售小票兜底)
 
 
 def _num(x) -> Optional[float]:
@@ -268,4 +269,19 @@ class SemanticMapper:
                 res.by_code[code] = round(res.by_code.get(code, 0.0) + amt, 2)
             else:
                 res.unmatched_amount = round(res.unmatched_amount + amt, 2)
+        # 整票工种判定: 零售小票货号逐行配不准时, 据工种关键词把整张票判成一个工种 → 配该工种 Code。
+        try:
+            from .receipt_classify import classify_receipt
+
+            agg = (
+                (getattr(document, "raw_text", "") or "")
+                + " "
+                + " ".join(
+                    str(getattr(it, "description", "") or "")
+                    for it in (getattr(document, "line_items", None) or [])
+                )
+            )
+            res.receipt_trade = classify_receipt(agg, self)
+        except Exception:  # noqa: BLE001 — 工种判定失败不影响逐行结果
+            res.receipt_trade = None
         return res

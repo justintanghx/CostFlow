@@ -37,16 +37,45 @@ class RecordReview:
     )  # 6 段文字(identity/cost_code/amount/metric/advice)
 
 
+def _dominant_proposal(mapping: MappingResult):
+    """主码提议 → ``(code, desc, 依据文字, mode)``; mode ∈ 'line'/'trade'/None。
+
+    逐行覆盖 ≥50%(干净明细票)用金额最大的码('line'); 否则(零售小票货号逐行配不准)用整票
+    工种判定('trade', 整笔归一个工种 Code)。两者都没有 → (None,None,None,None)。
+    """
+    by_code = (mapping.by_code or {}) if mapping else {}
+    matched = sum(by_code.values())
+    total_amt = matched + (getattr(mapping, "unmatched_amount", 0.0) or 0.0)
+    coverage = (matched / total_amt) if total_amt else (1.0 if by_code else 0.0)
+    trade = getattr(mapping, "receipt_trade", None)
+
+    def _by_line():
+        code, amt = max(by_code.items(), key=lambda kv: kv[1])
+        desc = next(
+            (ln.desc_zh for ln in (mapping.lines or []) if ln.code == code and ln.desc_zh), ""
+        )
+        return code, desc, f"文件明细推断（${amt:,.2f}）", "line"
+
+    if by_code and coverage >= 0.5:
+        return _by_line()
+    if trade is not None and getattr(trade, "code", ""):
+        return (
+            trade.code,
+            getattr(trade, "desc", ""),
+            f"整票判为「{getattr(trade, 'trade', '')}」→ 按工种关键词整笔归此码",
+            "trade",
+        )
+    # 逐行覆盖低又判不出工种(杂乱小票) → 不拿某条侥幸命中的码瞎报, 留"交人工"(宁缺毋滥)。
+    return None, None, None, None
+
+
 def _cost_code_items(system: dict, mapping: MappingResult) -> List[ReconItem]:
-    """据文件明细的提议拆分(by_code)给一个"识别 Cost Code(主)"复核项(主码=金额最大那个)。"""
-    if not mapping or not mapping.by_code:
+    """给"识别 Cost Code(主)"复核项: 逐行覆盖好用逐行主码; 否则(零售小票)用整票工种判定。"""
+    dom_code, dom_desc, basis, _mode = _dominant_proposal(mapping)
+    if not dom_code:
         return []
-    sys_code = str(system.get("cost_code") or "").strip()
-    dom_code, dom_amt = max(mapping.by_code.items(), key=lambda kv: kv[1])
-    dom_desc = next(
-        (ln.desc_zh for ln in (mapping.lines or []) if ln.code == dom_code and ln.desc_zh), ""
-    )
     combined = f"{dom_code} {dom_desc}".strip()
+    sys_code = str(system.get("cost_code") or "").strip()
     sys_bare = sys_code.split()[0] if sys_code else ""
     if not sys_code:
         verdict = VERDICT_MISSING
@@ -62,9 +91,7 @@ def _cost_code_items(system: dict, mapping: MappingResult) -> List[ReconItem]:
             ai_value=combined,
             verdict=verdict,
             confidence=0.7,
-            reason=""
-            if verdict == VERDICT_OK
-            else f"文件明细推断主码 {dom_code}（${dom_amt:,.2f}）",
+            reason="" if verdict == VERDICT_OK else basis,
             writable=True,
             checked=verdict in (VERDICT_MISMATCH, VERDICT_MISSING),
         )
@@ -94,7 +121,16 @@ def _sections(
         )
         or "（无项目/收款单位可比对）"
     )
-    if mapping and mapping.by_code:
+    dom_code, dom_desc, _b, _mode = (
+        _dominant_proposal(mapping) if mapping else (None, None, None, None)
+    )
+    if _mode == "trade":
+        trade = getattr(mapping, "receipt_trade", None)
+        s["cost_code"] = (
+            f"零售小票整票判为「{getattr(trade, 'trade', '')}」→ {dom_code} {dom_desc}"
+            "（整笔归此码；逐行货号配不准已忽略）"
+        )
+    elif mapping and mapping.by_code:
         parts = [
             f"{c}=${a:,.2f}" for c, a in sorted(mapping.by_code.items(), key=lambda kv: -kv[1])
         ]
