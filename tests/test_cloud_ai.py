@@ -120,6 +120,25 @@ class VisionAdapterTest(unittest.TestCase):
         self.assertEqual(doc.vendor, "X")
         self.assertEqual(doc.total, 10.0)
 
+    def test_filters_noise_lines(self):
+        # 零售小票的退款追踪/会员价行不是采购明细 → 不计入(与本地 OCR 同口径)。
+        resp = {
+            "result": {
+                "vendor": "Home Depot",
+                "total": 945.18,
+                "line_items": [
+                    {"desc": "OUTLET 10PK", "amount": 52.96},
+                    {"desc": "MAX REFUND VALUE $16.24", "amount": -3.72},
+                    {"desc": "PRO XTRA PREFERRED Pricing", "amount": -8.33},
+                    {"desc": "GFCI 4PK", "amount": 59.98},
+                ],
+            }
+        }
+        doc = gateway_vision_to_document(resp)
+        descs = [li.description for li in doc.line_items]
+        self.assertEqual(descs, ["OUTLET 10PK", "GFCI 4PK"])
+        self.assertFalse(any("REFUND" in d or "XTRA" in d for d in descs))
+
 
 if __name__ == "__main__":
     unittest.main()

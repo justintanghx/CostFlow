@@ -13,6 +13,7 @@ from costflow.services.doc_intelligence import extract_document
 from costflow.services.doc_intelligence.vision_eye import (
     DirectVisionEye,
     GatewayVisionEye,
+    _parse_vision_content,
     select_vision_eye,
 )
 
@@ -73,6 +74,48 @@ class DirectVisionEyeTest(unittest.TestCase):
         self.assertIn("bigmodel.cn", captured["url"])
         # ★GLM 要纯 base64(无 data: 前缀)
         self.assertFalse(captured["img"].startswith("data:"))
+
+    def test_payload_sets_max_tokens(self):
+        captured = {}
+
+        def poster(url, payload, headers, timeout):
+            captured["payload"] = payload
+            return _GLM_REPLY
+
+        path = _tmp_png()
+        try:
+            DirectVisionEye("k", poster=poster).read_document(path)
+        finally:
+            os.remove(path)
+        # glm-4v-flash 输出上限 1024(不设会被默认截断 / 设 4096 报 400)。
+        self.assertEqual(captured["payload"].get("max_tokens"), 1024)
+
+
+class ParseVisionContentTest(unittest.TestCase):
+    def test_full_json_parses(self):
+        content = (
+            '```json\n{"vendor":"HD","total":"$945.18",'
+            '"line_items":[{"desc":"OUTLET","amount":52.96,"trade":"电气"}]}\n```'
+        )
+        obj = _parse_vision_content(content)
+        self.assertEqual(obj["vendor"], "HD")
+        self.assertEqual(len(obj["line_items"]), 1)
+
+    def test_truncated_json_salvaged(self):
+        # 长票被 1024 token 截断: 顶层 JSON 不闭合, 第 3 条明细中途切断。
+        content = (
+            '{"vendor":"THE HOME DEPOT","total":"$945.18","line_items":['
+            '{"desc":"OUTLET","amount":52.96,"trade":"电气"},'
+            '{"desc":"GFCI","amount":59.98,"trade":"电气"},'
+            '{"desc":"DIMMER","amount":'
+        )
+        obj = _parse_vision_content(content)
+        self.assertEqual(obj.get("vendor"), "THE HOME DEPOT")
+        self.assertEqual(obj.get("total"), "945.18")  # 总额在头部, 截断也抢救得到
+        # 截断前 2 条完整明细抢救出来, 不完整的第 3 条丢弃。
+        items = obj.get("line_items") or []
+        self.assertEqual(len(items), 2)
+        self.assertEqual({i["desc"] for i in items}, {"OUTLET", "GFCI"})
 
 
 class _FakeGatewayClient:

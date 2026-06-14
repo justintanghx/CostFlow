@@ -19,11 +19,46 @@ owner 拍板: 读小票用**云端 AI 视觉**比本地 OCR 准(卷边/拍歪的
 from __future__ import annotations
 
 import base64
+import json
+import re
 from typing import Callable, Optional
 
 from ..cloud_ai import gateway_vision_to_document
 from .extract import _extract_json_object
 from .schema import ExtractedDocument
+
+# 截断抢救用: 匹配一条完整明细对象 {"desc":...,"amount":...,"trade":...}(无嵌套花括号)。
+_LINE_ITEM_RE = re.compile(r'\{[^{}]*?"amount"\s*:[^{}]*?\}')
+_VENDOR_RE = re.compile(r'"vendor"\s*:\s*"([^"]*)"')
+_TOTAL_RE = re.compile(r'"total"\s*:\s*"?\$?\s*([\d,]+(?:\.\d+)?)')
+
+
+def _parse_vision_content(content: str) -> dict:
+    """解析 GLM 视觉返回 JSON; **容忍截断**(glm-4v-flash 输出上限 1024 token, 长票会截)。
+
+    完整能解析就整解析; 截断了(JSON 不闭合)就抢救: vendor/total(在头部, 总在)+ 截断前每条
+    完整明细对象。这样长票也能给出"总额 + 已读到的明细", 余下进"待核对余额"行, 不返回空。
+    """
+    obj = _extract_json_object(content)
+    if obj.get("line_items") or obj.get("total") is not None or obj.get("vendor"):
+        return obj
+    text = content or ""
+    out: dict = {}
+    mv = _VENDOR_RE.search(text)
+    if mv:
+        out["vendor"] = mv.group(1)
+    mt = _TOTAL_RE.search(text)
+    if mt:
+        out["total"] = mt.group(1)
+    items = []
+    for m in _LINE_ITEM_RE.finditer(text):
+        try:
+            items.append(json.loads(m.group(0)))
+        except (ValueError, TypeError):
+            pass
+    if items:
+        out["line_items"] = items
+    return out
 
 # 智谱 GLM-4V(OpenAI 兼容端点)。★GLM 的 image_url.url 要**纯 base64**(无 data: 前缀), 与 Qwen 不同(实测)。
 GLM_ENDPOINT = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
@@ -82,6 +117,9 @@ class DirectVisionEye:
         payload = {
             "model": self._model,
             "stream": False,
+            # glm-4v-flash 输出上限 = 1024 token(实测 4096 报 400)。长票仍可能截断, 故下面
+            # 用 _parse_vision_content 抢救 vendor/total + 截断前的完整明细(不返回空)。
+            "max_tokens": 1024,
             "messages": [
                 {
                     "role": "user",
@@ -97,7 +135,7 @@ class DirectVisionEye:
             self._endpoint, payload, {"Authorization": f"Bearer {self._key}"}, self._timeout
         )
         content = (((resp or {}).get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        parsed = _extract_json_object(content)
+        parsed = _parse_vision_content(content)
         return gateway_vision_to_document({"result": parsed}, source_path=image_path)
 
 

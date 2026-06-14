@@ -180,13 +180,16 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
     receipt_classify/semantic_map/split_engine)。本适配器只搬 vendor/total/每行明细+金额, 不在
     这里算账。模型给的逐行 ``trade`` 暂随明细带回(供下游优先采用 AI 工种, 见后续接线)。
     """
+    from .doc_intelligence.extract import _NOISE_RE  # 退款追踪/会员价 等噪声行模式(与本地 OCR 同口径)
+
     result = (resp or {}).get("result") or resp or {}
     items: list[LineItem] = []
     for li in result.get("line_items") or []:
         if not isinstance(li, dict):
             continue
         desc = str(li.get("desc") or li.get("description") or "").strip()
-        if not desc:
+        # 噪声行(MAX REFUND VALUE / PRO XTRA 会员价 等)不是采购明细 → 不计入。
+        if not desc or _NOISE_RE.search(desc):
             continue
         items.append(LineItem(description=desc, amount=_num(li.get("amount"))))
     return ExtractedDocument(

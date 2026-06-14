@@ -54,5 +54,27 @@ def test_post_json_remote_uses_default_opener(monkeypatch):
     _patch_build_opener(monkeypatch, captured)
     out = ai._post_json("https://api.openai.com/v1/chat/completions", {"x": 1})
     assert out == {"ok": True}
-    # 云端: 默认 opener(无显式 ProxyHandler → 尊重系统代理)。
+    # 云端(国外): 默认 opener(无显式 ProxyHandler → 尊重系统代理)。
     assert captured["handlers"] == ()
+
+
+def test_is_domestic_api():
+    # 国内 AI/翻译 API → 直连(绕过翻墙代理, owner 机器 Clash 实测会掐国内域名)。
+    assert ai._is_domestic_api("https://open.bigmodel.cn/api/paas/v4/chat/completions")  # 智谱
+    assert ai._is_domestic_api("https://dashscope.aliyuncs.com/compatible-mode/v1/x")  # 百炼
+    assert ai._is_domestic_api("https://tmt.tencentcloudapi.com/")  # 腾讯翻译
+    assert ai._is_domestic_api("https://api.deepseek.com/v1/chat/completions")  # DeepSeek
+    # 国外 API → 不直连(可能需代理翻墙)。
+    assert not ai._is_domestic_api("https://api.openai.com/v1/chat/completions")
+    assert not ai._is_domestic_api("https://api.anthropic.com/v1/messages")
+
+
+def test_post_json_domestic_bypasses_proxy(monkeypatch):
+    captured: dict = {}
+    _patch_build_opener(monkeypatch, captured)
+    out = ai._post_json("https://open.bigmodel.cn/api/paas/v4/chat/completions", {"x": 1})
+    assert out == {"ok": True}
+    # 国内 API: 空 ProxyHandler → 绕过系统代理(否则智谱被 Clash 掐 RemoteDisconnected)。
+    assert len(captured["handlers"]) == 1
+    assert isinstance(captured["handlers"][0], ai.urllib.request.ProxyHandler)
+    assert captured["handlers"][0].proxies == {}
