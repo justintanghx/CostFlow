@@ -249,3 +249,31 @@ def test_account_requests_dialog_renders(qapp):
         assert dlg.table.item(0, 2).text() == "财务"
     finally:
         dlg.close()
+
+
+def test_admin_update_user_profile_path(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+    _patch_httpx(monkeypatch, _FakeResp(200, {"user_id": "u1", "display_name": "张三"}))
+    client.admin_update_user("u1", display_name="张三", department="工程", role="admin")
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u1/profile")
+    assert _FakeHttpx.last["json"] == {
+        "display_name": "张三",
+        "department": "工程",
+        "role": "admin",
+    }
+    db.close()
+
+
+def test_edit_user_dialog_prefills_and_returns_values(qapp):
+    from costflow.views.user_management_dialog import _EditUserDialog
+
+    dlg = _EditUserDialog(
+        {"username": "justin", "display_name": "", "department": "管理", "role": "super_admin"}
+    )
+    try:
+        assert dlg.edt_department.text() == "管理"  # pre-filled from the user
+        dlg.edt_display.setText("贾斯汀")
+        v = dlg.values()
+        assert v == {"display_name": "贾斯汀", "department": "管理", "role": "super_admin"}
+    finally:
+        dlg.close()

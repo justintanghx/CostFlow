@@ -366,6 +366,19 @@ class CloudClient:
             "POST", f"/admin/users/{user_id}/role", {"role": role}
         )
 
+    def admin_update_user(
+        self, user_id: str, *, display_name: str = "", department: str = "", role: str = ""
+    ) -> dict:
+        """Edit a user's name / department (and optionally role) — the 编辑资料 dialog.
+
+        Empty ``role`` leaves the role unchanged.
+        """
+        return self._admin_request("POST", f"/admin/users/{user_id}/profile", {
+            "display_name": display_name,
+            "department": department,
+            "role": role,
+        })
+
     def admin_set_active(self, user_id: str, active: bool) -> dict:
         """Enable / disable (ban) another user's login (admin only)."""
         return self._admin_request(

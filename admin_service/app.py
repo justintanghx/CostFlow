@@ -91,13 +91,18 @@ def _simplify(user: dict[str, Any]) -> dict[str, Any]:
     meta = user.get("user_metadata") or {}
     appm = user.get("app_metadata") or {}
     email = user.get("email") or ""
+    uid = user.get("id") or ""
     username = meta.get("username") or (email.split("@", 1)[0] if email else "")
+    # Bootstrap admins (ADMIN_USER_IDS, e.g. the first owner) are effectively the
+    # super-admins even before any role has been written — reflect that in both the
+    # listing and the permission checks (require_admin reads this same field).
+    role = appm.get("role") or ("super_admin" if uid in ADMIN_USER_IDS else "editor")
     return {
-        "user_id": user.get("id") or "",
+        "user_id": uid,
         "username": username,
         "display_name": meta.get("display_name") or "",
         "department": meta.get("department") or "",
-        "role": appm.get("role") or "editor",
+        "role": role,
         "active": not bool(user.get("banned_until")),
         "created_at": user.get("created_at") or "",
         "last_sign_in_at": user.get("last_sign_in_at") or "",
@@ -241,6 +246,36 @@ async def set_active(
     # Ban = disable login; empty ban duration = re-enable.
     ban = "none" if body.active else "876000h"  # ~100 years
     return await _update_user(user_id, {"ban_duration": ban})
+
+
+class ProfileBody(BaseModel):
+    display_name: str = ""
+    department: str = ""
+    role: str = ""  # empty = leave role unchanged
+
+
+@app.post("/admin/users/{user_id}/profile")
+async def update_profile(
+    user_id: str, body: ProfileBody, caller: dict = Depends(require_admin)
+) -> dict:
+    """Edit a user's name / department (and optionally role) in one go — what the
+    double-click "编辑资料" dialog calls. Merges user_metadata so username is kept."""
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        got = await cli.get(f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers())
+    if got.status_code != 200:
+        raise HTTPException(got.status_code, f"找不到用户: {got.text}")
+    meta = dict(got.json().get("user_metadata") or {})
+    meta["display_name"] = body.display_name.strip()
+    meta["department"] = body.department.strip()
+    attrs: dict[str, Any] = {"user_metadata": meta}
+    role = (body.role or "").strip()
+    if role:
+        if role not in ASSIGNABLE_ROLES:
+            raise HTTPException(400, "未知角色")
+        if role in ADMIN_ROLES and caller["role"] != "super_admin":
+            raise HTTPException(403, "只有超级管理员可以设置管理员角色")
+        attrs["app_metadata"] = {"role": role}
+    return await _update_user(user_id, attrs)
 
 
 # --- account requests (注册申请: public submit + admin approve/reject) -------

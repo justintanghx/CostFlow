@@ -198,8 +198,10 @@ def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch
         w.close()
 
 
-def test_run_login_gate_offline_autologin_with_remembered(qapp, tmp_path, monkeypatch):
-    """Configured + remembered user → admitted offline, session filled, no dialog."""
+def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path, monkeypatch):
+    """A remembered user is NO LONGER silently auto-admitted — the login window is
+    always shown. Under the conftest (exec→Rejected), the gate returns False and the
+    session is not filled, proving no silent entry happened."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     import CostFlow
     from costflow.views.cloud_login_dialog import run_login_gate
@@ -210,17 +212,39 @@ def test_run_login_gate_offline_autologin_with_remembered(qapp, tmp_path, monkey
         w.ensure_db_only()
         cloud = w._costflow_cloud
         cloud.configure("http://example.invalid", "anon")
-        # Simulate a prior remember-me login by writing the cached settings.
         cloud._save_setting("cloud.user_id", "uid-9")
         cloud._save_setting("cloud.username", "lucy")
         cloud._save_setting("cloud.remember", "1")
 
-        assert run_login_gate(w) is True
-        assert w.session.user_id == "uid-9"
-        assert w.session.username == "lucy"
-        assert w.session.is_offline is True
+        assert run_login_gate(w) is False  # dialog shown + rejected → no auto-admit
+        assert w.session.is_local
     finally:
         w.close()
+
+
+def test_login_gate_dialog_prefills_remembered_and_offers_offline(qapp):
+    """The dialog pre-fills the remembered username and exposes an explicit offline
+    entry button; clicking it flags offline_login and accepts (no auto-admit)."""
+    from PyQt6.QtWidgets import QDialog
+
+    from costflow.views.cloud_login_dialog import LoginGateDialog
+
+    class _Cli:
+        is_configured = True
+
+        def remembered_user(self):
+            return {"user_id": "uid-9", "username": "lucy"}
+
+    dlg = LoginGateDialog(_Cli())
+    try:
+        assert dlg.edt_username.text() == "lucy"  # pre-filled
+        assert not dlg.btn_offline.isHidden()  # offline entry offered
+        assert not dlg.offline_login
+        dlg._on_offline()
+        assert dlg.offline_login is True
+        assert dlg.result() == QDialog.DialogCode.Accepted
+    finally:
+        dlg.close()
 
 
 def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):

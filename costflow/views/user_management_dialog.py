@@ -114,6 +114,59 @@ class _CreateUserDialog(QDialog):
         }
 
 
+class _EditUserDialog(QDialog):
+    """Edit an existing user's 姓名 / 部门 / 角色 (double-click or 编辑资料…)."""
+
+    def __init__(self, user: dict, parent=None):
+        super().__init__(parent)
+        self._user = user
+        self.setWindowTitle(f"编辑资料 — {user.get('username') or ''}")
+        self.setMinimumWidth(360)
+        outer = QVBoxLayout(self)
+        intro = QLabel(
+            f"用户名「{user.get('username') or ''}」不可改；可修改姓名、部门、角色。",
+            self,
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color:#5f6368;")
+        outer.addWidget(intro)
+
+        form = QFormLayout()
+        self.edt_display = QLineEdit(self)
+        self.edt_display.setText(user.get("display_name") or "")
+        self.edt_display.setPlaceholderText("如 张三")
+        form.addRow("姓名:", self.edt_display)
+        self.edt_department = QLineEdit(self)
+        self.edt_department.setText(user.get("department") or "")
+        form.addRow("部门:", self.edt_department)
+        self.cmb_role = QComboBox(self)
+        for r in ASSIGNABLE_ROLES:
+            self.cmb_role.addItem(role_label(r), r)
+        idx = self.cmb_role.findData(user.get("role") or "editor")
+        if idx >= 0:
+            self.cmb_role.setCurrentIndex(idx)
+        form.addRow("角色:", self.cmb_role)
+        outer.addLayout(form)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_cancel = QPushButton("取消", self)
+        btn_cancel.clicked.connect(self.reject)
+        row.addWidget(btn_cancel)
+        btn_ok = QPushButton("保存", self)
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(self.accept)
+        row.addWidget(btn_ok)
+        outer.addLayout(row)
+
+    def values(self) -> dict:
+        return {
+            "display_name": self.edt_display.text().strip(),
+            "department": self.edt_department.text().strip(),
+            "role": self.cmb_role.currentData(),
+        }
+
+
 class _PasswordDialog(QDialog):
     """Collect a new password (with confirmation) for resetting another user."""
 
@@ -352,9 +405,9 @@ class UserManagementDialog(QDialog):
         self.btn_reset = QPushButton("重置密码", self)
         self.btn_reset.clicked.connect(self._on_reset_password)
         bar.addWidget(self.btn_reset)
-        self.btn_role = QPushButton("改角色", self)
-        self.btn_role.clicked.connect(self._on_change_role)
-        bar.addWidget(self.btn_role)
+        self.btn_edit = QPushButton("编辑资料…", self)
+        self.btn_edit.clicked.connect(self._on_edit_user)
+        bar.addWidget(self.btn_edit)
         self.btn_active = QPushButton("停用/启用", self)
         self.btn_active.clicked.connect(self._on_toggle_active)
         bar.addWidget(self.btn_active)
@@ -373,6 +426,7 @@ class UserManagementDialog(QDialog):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.verticalHeader().setVisible(False)
+        self.table.doubleClicked.connect(lambda *_: self._on_edit_user())
         hdr = self.table.horizontalHeader()
         hdr.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         outer.addWidget(self.table)
@@ -453,41 +507,23 @@ class UserManagementDialog(QDialog):
             return
         QMessageBox.information(self, "重置密码", "密码已重置。请把新密码告诉本人。")
 
-    def _on_change_role(self) -> None:
+    def _on_edit_user(self) -> None:
         u = self._selected()
         if not u:
             return
-        cur = u.get("role") or "editor"
-        dlg = QDialog(self)
-        dlg.setWindowTitle("改角色")
-        lay = QVBoxLayout(dlg)
-        lay.addWidget(QLabel(f"把「{u.get('username')}」的角色改为：", dlg))
-        cmb = QComboBox(dlg)
-        for r in ASSIGNABLE_ROLES:
-            cmb.addItem(role_label(r), r)
-        idx = cmb.findData(cur)
-        if idx >= 0:
-            cmb.setCurrentIndex(idx)
-        lay.addWidget(cmb)
-        row = QHBoxLayout()
-        row.addStretch(1)
-        b_cancel = QPushButton("取消", dlg)
-        b_cancel.clicked.connect(dlg.reject)
-        row.addWidget(b_cancel)
-        b_ok = QPushButton("确定", dlg)
-        b_ok.setDefault(True)
-        b_ok.clicked.connect(dlg.accept)
-        row.addWidget(b_ok)
-        lay.addLayout(row)
+        dlg = _EditUserDialog(u, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        new_role = cmb.currentData()
-        if new_role == cur:
-            return
+        v = dlg.values()
         try:
-            self._client.admin_set_role(u["user_id"], new_role)
+            self._client.admin_update_user(
+                u["user_id"],
+                display_name=v["display_name"],
+                department=v["department"],
+                role=v["role"],
+            )
         except Exception as e:
-            QMessageBox.warning(self, "改角色", f"修改失败：\n{e}")
+            QMessageBox.warning(self, "编辑资料", f"保存失败：\n{e}")
             return
         self.refresh()
 

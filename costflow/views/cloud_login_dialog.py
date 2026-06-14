@@ -198,6 +198,7 @@ class LoginGateDialog(QDialog):
         super().__init__(parent)
         self._client = client
         self._signup = False
+        self.offline_login = False  # set True when the user picks "离线进入"
         self.setObjectName("Gate")
         self.setWindowTitle("CostFlow")
         self.setFixedWidth(400)
@@ -274,6 +275,29 @@ class LoginGateDialog(QDialog):
         self.lbl_error.setVisible(False)
         outer.addWidget(self.lbl_error)
 
+        self._prefill_remembered()
+
+    def _prefill_remembered(self) -> None:
+        """Pre-fill the username (and offer an explicit offline entry) when a prior
+        login was remembered. The dialog is still always shown — the user must click
+        to enter; nothing auto-admits."""
+        try:
+            rem = self._client.remembered_user()
+        except Exception:
+            rem = None
+        name = (rem or {}).get("username") or ""
+        if not name:
+            return
+        self.edt_username.setText(name)
+        self.edt_password.setFocus()
+        self.btn_offline.setText(f"离线进入（上次账号：{name}）")
+        self.btn_offline.setVisible(True)
+
+    def _on_offline(self) -> None:
+        """Enter offline as the remembered identity (explicit click, no password)."""
+        self.offline_login = True
+        self.accept()
+
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
         v = QVBoxLayout(page)
@@ -288,7 +312,7 @@ class LoginGateDialog(QDialog):
         self.edt_password.returnPressed.connect(self._on_login)
 
         row = QHBoxLayout()
-        self.chk_remember = QCheckBox("记住我，下次自动登录", page)
+        self.chk_remember = QCheckBox("记住用户名（下次免输）", page)
         self.chk_remember.setChecked(True)
         row.addWidget(self.chk_remember)
         row.addStretch(1)
@@ -308,6 +332,17 @@ class LoginGateDialog(QDialog):
         self.btn_login.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_login.clicked.connect(self._on_login)
         v.addWidget(self.btn_login)
+
+        # Offline entry as the last identity — shown only when one was remembered,
+        # so a launch with no network is still possible by an explicit click (never
+        # silently; the user always presses something to enter).
+        self.btn_offline = QPushButton("", page)
+        self.btn_offline.setObjectName("Forgot")
+        self.btn_offline.setFlat(True)
+        self.btn_offline.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_offline.clicked.connect(self._on_offline)
+        self.btn_offline.setVisible(False)
+        v.addWidget(self.btn_offline, alignment=Qt.AlignmentFlag.AlignHCenter)
         return page
 
     def _build_signup_page(self) -> QWidget:
@@ -426,12 +461,13 @@ def _apply_session(window, user_id: str, username: str, *, offline: bool) -> Non
 def run_login_gate(window) -> bool:
     """Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit.
 
-    Bypassed (returns ``True``) for: pytest, no cloud client, or a server that is
-    not configured (offline single-machine — preserves the historical no-login
-    behaviour). A *remembered* user is auto-admitted offline. Otherwise the modal
-    :class:`LoginGateDialog` is shown; a successful login fills ``window.session``
-    and returns ``True``, while 取消/退出 returns ``False`` so ``main()`` exits
-    without ever showing the main window.
+    The login window is **always shown** when a server is configured — even for a
+    remembered user (the username is merely pre-filled). Nothing auto-admits: the
+    user must press 登录 (online) or, when a prior login was remembered, the
+    explicit 离线进入 button. A successful entry fills ``window.session`` and returns
+    ``True``; 取消/退出 returns ``False`` so ``main()`` exits without showing the
+    main window. Bypassed (returns ``True``) only for pytest, no cloud client, or an
+    unconfigured server (offline single-machine — the historical no-login build).
     """
     import os
 
@@ -441,26 +477,16 @@ def run_login_gate(window) -> bool:
     if cloud is None or not cloud.is_configured:
         return True  # offline single-machine — keep current behaviour
 
-    try:
-        remembered = cloud.remembered_user()
-    except Exception:
-        remembered = None
-    if remembered:
-        _apply_session(
-            window,
-            remembered.get("user_id", ""),
-            remembered.get("username", ""),
-            offline=True,
-        )
-        return True
-
     dlg = LoginGateDialog(cloud, parent=window)
-    if dlg.exec() == QDialog.DialogCode.Accepted:
-        _apply_session(
-            window,
-            cloud.current_user_id(),
-            cloud.current_username(),
-            offline=False,
-        )
-        return True
-    return False
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return False
+    if getattr(dlg, "offline_login", False):
+        rem = {}
+        try:
+            rem = cloud.remembered_user() or {}
+        except Exception:
+            rem = {}
+        _apply_session(window, rem.get("user_id", ""), rem.get("username", ""), offline=True)
+    else:
+        _apply_session(window, cloud.current_user_id(), cloud.current_username(), offline=False)
+    return True
