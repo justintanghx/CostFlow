@@ -98,18 +98,19 @@ class RenderDynamicReportTest(unittest.TestCase):
         html = render_dynamic_report_html(report)
         self.assertIn("560 Madrone", html)
         self.assertIn("bob@x.com", html)  # 编制人
-        # 反馈6: 五节(项目信息/预算/动态对比/上期对比/预警)。
+        # 条20: 原「二预算」+「三动态对比」合并为一节 → 四节(项目信息/预算与动态对比/上期对比/预警)。
         for section in [
             "一、项目信息",
-            "二、预算",
-            "三、动态成本与预算对比",
-            "四、与上期动态成本对比",
-            "五、成本预警",
+            "二、预算与动态成本对比",
+            "三、与上期动态成本对比",
+            "四、成本预警",
         ]:
             self.assertIn(section, html)
-        # 反馈6 新增内容: 预算执行比例 / 费用类别占比 / 逐 L1 差异原因。
+        # 合并节内容: 预算执行比例 / 费用类别占比(预算+动态两列) / 逐 L1 差异原因 / 建面单方。
         self.assertIn("预算执行比例", html)
         self.assertIn("费用类别", html)
+        self.assertIn("预算占比", html)  # 条20: 合并表的预算占比列
+        self.assertIn("动态占比", html)  # 条20: 合并表的动态占比列
         self.assertIn("差异原因", html)
         self.assertIn("建面单方", html)
         # 06-11(labor 130>100) + 33-70(90>50) 均超支 → 预警节
@@ -187,10 +188,10 @@ class RenderPostEvalTest(unittest.TestCase):
         ]
         html = render_post_eval_html({"generated_by": "bob@x.com", "projects": [proj]})
         self.assertIn("成本后评估", html)
-        # 反馈6: 三节(项目信息/预算/决算对比) + 逐一二三级明细 + 总结分析。
+        # 条21: 原「二预算」+「三动态对比(决算)」合并为一节 + 逐一二三级明细 + 总结分析。
         self.assertIn("一、项目信息", html)
-        self.assertIn("二、预算", html)
-        self.assertIn("决算", html)  # 三、动态成本与预算对比（决算）
+        self.assertIn("二、预算与动态成本对比（决算）", html)
+        self.assertIn("决算", html)
         self.assertIn("一/二/三级", html)  # 三级明细表表头
         self.assertIn("总结分析", html)
         self.assertIn("评估总结", html)
@@ -207,19 +208,21 @@ class RenderPostEvalTest(unittest.TestCase):
 class FeeCategoryTableTest(unittest.TestCase):
     def test_zero_total_shows_dash_not_fake_100pct(self):
         # 复核修: 全 0 金额时, 合计占比应「—」与各行一致, 不再硬编码 100%(自相矛盾)。
-        from costflow.services.cost_report_html import _fee_category_table
+        from costflow.services.cost_report_html import _combined_fee_category_table
 
-        html = _fee_category_table(
-            {"人工费": 0.0, "材料费": 0.0, "分包商费用": 0.0, "其他费用": 0.0}, "预算金额"
+        html = _combined_fee_category_table(
+            {"人工费": 0.0, "材料费": 0.0, "分包商费用": 0.0, "其他费用": 0.0},
+            {"人工费": 0.0, "材料费": 0.0, "分包商费用": 0.0, "其他费用": 0.0},
         )
         self.assertNotIn("100.0%", html)
         self.assertIn("—", html)
 
     def test_nonzero_total_shows_100pct(self):
-        from costflow.services.cost_report_html import _fee_category_table
+        from costflow.services.cost_report_html import _combined_fee_category_table
 
-        html = _fee_category_table({"人工费": 60.0, "材料费": 40.0}, "动态成本")
-        self.assertIn("100.0%", html)  # total>0 → 合计 100%
+        # 条20/21: 预算列 60/40 → 人工占比 60% + 预算合计 100%。
+        html = _combined_fee_category_table({"人工费": 60.0, "材料费": 40.0}, {})
+        self.assertIn("100.0%", html)  # 预算 total>0 → 合计 100%
         self.assertIn("60.0%", html)  # 人工 60/100
 
 

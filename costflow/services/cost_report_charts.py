@@ -54,6 +54,27 @@ def _label(l1_agg: dict, l1: str) -> str:
     return str(rec.get("desc") or l1)
 
 
+def _fmt_amount(v: float) -> str:
+    """柱顶金额标注用紧凑中文(亿/万), 短不挡图(条17)。"""
+    v = float(v or 0.0)
+    a = abs(v)
+    if a >= 1e8:
+        return f"{v / 1e8:.2f}亿"
+    if a >= 1e4:
+        return f"{v / 1e4:.1f}万"
+    return f"{v:.0f}"
+
+
+def _bar_value_labels(ax, xs, values, *, color="#202124") -> None:
+    """在每根柱顶标注金额(条17: 让看报告的人一眼知道每期金额)。"""
+    vals = [float(v or 0.0) for v in (values or [])]
+    if not vals:
+        return
+    off = (max(vals) or 0.0) * 0.02
+    for x, v in zip(xs, vals):
+        ax.text(x, v + off, _fmt_amount(v), ha="center", va="bottom", fontsize=7, color=color)
+
+
 def pie_png(category_amounts: dict) -> str:
     """动态成本按费用类别饼图; 全 0/空 → 空串。"""
     items = [
@@ -146,6 +167,10 @@ def history_png(series: dict) -> str:
     ax.plot(x, dynamics, color="#264478", marker="o", linewidth=1.6, label="动态趋势")
     if budget_line:
         ax.axhline(budget_line, color=_BUDGET, linestyle="--", linewidth=1.6, label="预算")
+    # 条17: 留出柱顶空间再标金额, 避免数字被画布上沿裁掉。
+    ymax = max(dynamics + ([budget_line] if budget_line else [])) or 1.0
+    ax.set_ylim(0, ymax * 1.22)
+    _bar_value_labels(ax, x, dynamics)
     ax.set_xticks(x)
     ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=8)
     ax.legend(fontsize=8, loc="upper left")

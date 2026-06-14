@@ -180,49 +180,92 @@ def _info_section(snap: dict) -> str:
     )
 
 
-def _fee_category_table(amounts: dict, title_amount: str) -> str:
-    """费用类别占比表(人工/材料/分包商/其他 各金额 + 占比)。``title_amount`` = 金额列表头。"""
-    total = sum(_f(amounts.get(c)) for c in FEE_CATEGORIES)
+def _combined_fee_category_table(budget_cat: dict, dynamic_cat: dict) -> str:
+    """合并费用类别表(条20/21): 一张表两组金额「预算 | 动态成本」各带占比, 并排对照。
+
+    合计占比: total>0 → 100.0%; total=0 → 「—」(与各行一致, 不硬编码 100% 自相矛盾)。
+    """
+    bt = sum(_f(budget_cat.get(c)) for c in FEE_CATEGORIES)
+    dt = sum(_f(dynamic_cat.get(c)) for c in FEE_CATEGORIES)
     body = ""
     for cat in FEE_CATEGORIES:
-        v = _f(amounts.get(cat))
+        bv = _f(budget_cat.get(cat))
+        dv = _f(dynamic_cat.get(cat))
         body += (
-            f"<tr><td>{cat}</td><td align='right'>{_money(v)}</td>"
-            f"<td align='right'>{_pct(v, total)}</td></tr>"
+            f"<tr><td>{cat}</td>"
+            f"<td align='right'>{_money(bv)}</td><td align='right'>{_pct(bv, bt)}</td>"
+            f"<td align='right'>{_money(dv)}</td><td align='right'>{_pct(dv, dt)}</td></tr>"
         )
     return (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
-        f"<th align='left'>费用类别</th><th align='right'>{_esc(title_amount)}</th>"
-        f"<th align='right'>占比</th></tr>{body}"
+        f"<th align='left'>费用类别</th>"
+        f"<th align='right'>预算金额</th><th align='right'>预算占比</th>"
+        f"<th align='right'>动态成本</th><th align='right'>动态占比</th></tr>{body}"
         f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
-        # 合计占比: total>0 → 100.0%; total=0 → 「—」(与各行一致, 不再硬编码 100% 自相矛盾)。复核修。
-        f"<td align='right'>{_money(total)}</td><td align='right'>{_pct(total, total)}</td></tr></table>"
+        f"<td align='right'>{_money(bt)}</td><td align='right'>{_pct(bt, bt)}</td>"
+        f"<td align='right'>{_money(dt)}</td><td align='right'>{_pct(dt, dt)}</td></tr></table>"
     )
 
 
-def _budget_section(snap: dict) -> str:
-    """§二 预算: 预算金额 + 建面单方 + 生活面积单方 + 人工/材料/其他占比(表+饼图)。"""
+def _pies_side_by_side(budget_cat: dict, dynamic_cat: dict) -> str:
+    """预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。
+
+    每张饼宽度收到 330px(报告容器 720px), 让两张并排不溢出/不换行。
+    """
+    bu = pie_png(budget_cat)
+    du = pie_png(dynamic_cat)
+    if not bu and not du:
+        return ""
+
+    def _cell(uri: str, cap: str) -> str:
+        img = f'<img src="{uri}" alt="{_esc(cap)}" style="max-width:330px;"/>' if uri else ""
+        return (
+            f"<td align='center' valign='top' style='width:50%; padding:0 6px;'>"
+            f"<div style='color:{_GREY}; font-size:12px;'>{_esc(cap)}</div>{img}</td>"
+        )
+
+    return (
+        f"<table cellspacing='0' cellpadding='0' style='border-collapse:collapse; width:100%; margin:6px 0;'>"
+        f"<tr>{_cell(bu, '预算构成')}{_cell(du, '动态成本构成')}</tr></table>"
+    )
+
+
+def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "") -> str:
+    """§二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。
+
+    含: 预算金额/建面单方/生活面积单方/总动态/执行比例(一行汇总) + 合并费用类别表(预算|动态)
+    + 并排饼图(预算|动态) + 各报告自带明细 ``detail_html``(动态报告=逐L1+柱图; 后评估=逐一二三级)。
+    """
     totals = snap.get("totals") or {}
     info = snap.get("project_info") or {}
     budget = _f(totals.get("budget"))
+    dynamic = _f(totals.get("dynamic"))
     ba = _area(info, "building_area")
     la = _area(info, "living_area")
-    head = f"""
+    ratio = budget_exec_ratio(totals)
+    ratio_txt = f"{ratio * 100:.1f}%" if ratio is not None else "—"
+    over = dynamic > budget
+    summary = f"""
     <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:6px 0;">
       <tr style="background:{_NAVY}; color:#fff;">
         <th align="left">预算金额</th><th align="right">建筑面积单方</th><th align="right">生活面积单方</th>
+        <th align="right">总动态成本</th><th align="right">预算执行比例</th>
       </tr>
       <tr><td align="right"><b>{_money(budget)}</b></td>
         <td align="right">{_money(budget / ba) if ba else "—"}</td>
-        <td align="right">{_money(budget / la) if la else "—"}</td></tr>
+        <td align="right">{_money(budget / la) if la else "—"}</td>
+        <td align="right"><b style="color:{_RED if over else _NAVY};">{_money(dynamic)}</b></td>
+        <td align="right">{ratio_txt}</td></tr>
     </table>"""
-    cat = aggregate_budget_by_fee_category(snap)
+    bcat = aggregate_budget_by_fee_category(snap)
+    dcat = aggregate_by_fee_category(snap)
     return (
-        _h3("二、预算")
-        + head
-        + _fee_category_table(cat, "预算金额")
-        + _img(pie_png(cat), "预算费用类别占比")
+        _h3(title)
+        + summary
+        + _combined_fee_category_table(bcat, dcat)
+        + _pies_side_by_side(bcat, dcat)
+        + detail_html
     )
 
 
@@ -250,39 +293,10 @@ def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     )
 
 
-def _dynamic_compare_section(snap: dict, desc_by_l1: dict, bar_uri: str) -> str:
-    """§三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐L1明细(含建面单方+差异原因)。"""
-    totals = snap.get("totals") or {}
-    info = snap.get("project_info") or {}
-    area = _area(info, "building_area")
-    dynamic = _f(totals.get("dynamic"))
-    ratio = budget_exec_ratio(totals)
-    ratio_txt = f"{ratio * 100:.1f}%" if ratio is not None else "—"
-    over = _f(dynamic) > _f(totals.get("budget"))
-    summary = f"""
-    <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:6px 0;">
-      <tr style="background:{_NAVY}; color:#fff;">
-        <th align="left">截至本期总动态成本</th><th align="right">预算执行比例</th>
-      </tr>
-      <tr><td align="right"><b style="color:{_RED if over else _NAVY};">{_money(dynamic)}</b></td>
-        <td align="right">{ratio_txt}</td></tr>
-    </table>"""
-    cat = aggregate_by_fee_category(snap)
-    return (
-        _h3("三、动态成本与预算对比")
-        + summary
-        + _fee_category_table(cat, "动态成本")
-        + _img(pie_png(cat), "动态费用类别占比")
-        + "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级科目）</p>"
-        + _l1_detail_table(snap, desc_by_l1, area)
-        + _img(bar_uri, "动态vs预算")
-    )
-
-
 def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, hist_uri: str) -> str:
     """§四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。"""
     if not cmp.get("has_previous"):
-        return _h3("四、与上期动态成本对比") + (
+        return _h3("三、与上期动态成本对比") + (
             "<p style='color:#9aa0a6;'>本次为首次拍照，暂无上期对比。</p>"
             + (
                 _img(hist_uri, "历次趋势")
@@ -326,7 +340,7 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
         f"<th align='right'>增减</th><th align='left'>原因</th></tr>{rows}</table>"
     )
     return (
-        _h3("四、与上期动态成本对比")
+        _h3("三、与上期动态成本对比")
         + head
         + table
         + _img(bar_uri, "本次vs上次")
@@ -336,7 +350,7 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
 
 def _warn_section(overruns: list) -> str:
     if not overruns:
-        return _h3("五、成本预警", _GREEN) + "<p style='color:#2e7d32;'>✓ 无科目超预算，成本执行健康。</p>"
+        return _h3("四、成本预警", _GREEN) + "<p style='color:#2e7d32;'>✓ 无科目超预算，成本执行健康。</p>"
     rows = "".join(
         f"<tr><td>{_esc(r['code'])}</td><td>{_esc(r['desc'])}</td>"
         f"<td align='right'>{_money(r['budget'])}</td>"
@@ -344,7 +358,7 @@ def _warn_section(overruns: list) -> str:
         f"<td align='right' style='color:{_RED};'><b>{_money(r['overrun'])}</b></td></tr>"
         for r in overruns
     )
-    return _h3(f"五、成本预警（动态超预算 {len(overruns)} 项）", _RED) + (
+    return _h3(f"四、成本预警（动态超预算 {len(overruns)} 项）", _RED) + (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:#FDECEA; color:{_RED};'>"
         f"<th align='left'>Cost Code</th><th align='left'>科目</th>"
@@ -383,15 +397,21 @@ def _project_block(proj: dict) -> str:
     l1_prev = aggregate_by_l1(prev, desc_by_l1) if prev else {}
     cmp = compare_snapshots(snap, prev)
     series = snapshot_history_series(proj.get("history") or [])
+    area = _area(snap.get("project_info") or {}, "building_area")
     header = (
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
         f"项目报告 · {_esc(snap.get('project_name'))}</h2>"
     )
+    # 条20: 合并「二预算」+「三动态对比」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐L1明细+柱图)。
+    detail = (
+        "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级科目）</p>"
+        + _l1_detail_table(snap, desc_by_l1, area)
+        + _img(bar_budget_vs_dynamic_png(l1_now), "动态vs预算")
+    )
     return (
         header
         + _info_section(snap)
-        + _budget_section(snap)
-        + _dynamic_compare_section(snap, desc_by_l1, bar_budget_vs_dynamic_png(l1_now))
+        + _budget_vs_dynamic_section(snap, title="二、预算与动态成本对比", detail_html=detail)
         + _detail_section(large_deviation_rows(snap, top_n=10))
         + _prev_compare_section(
             cmp,
@@ -529,46 +549,24 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     )
 
 
-def _post_compare_section(snap: dict, desc_by_l1: dict) -> str:
-    """后评估§三 动态成本与预算对比: 总动态/执行比例/费用类别占比饼 + 逐一二三级明细表。"""
-    totals = snap.get("totals") or {}
-    info = snap.get("project_info") or {}
-    area = _area(info, "building_area")
-    dynamic = _f(totals.get("dynamic"))
-    ratio = budget_exec_ratio(totals)
-    ratio_txt = f"{ratio * 100:.1f}%" if ratio is not None else "—"
-    over = dynamic > _f(totals.get("budget"))
-    summary = f"""
-    <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:6px 0;">
-      <tr style="background:{_NAVY}; color:#fff;">
-        <th align="left">总动态成本</th><th align="right">预算执行比例</th></tr>
-      <tr><td align="right"><b style="color:{_RED if over else _NAVY};">{_money(dynamic)}</b></td>
-        <td align="right">{ratio_txt}</td></tr>
-    </table>"""
-    cat = aggregate_by_fee_category(snap)
-    return (
-        _h3("三、动态成本与预算对比（决算）")
-        + summary
-        + _fee_category_table(cat, "动态成本")
-        + _img(pie_png(cat), "动态费用类别占比")
-        + "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级 / 二级 / 三级科目）</p>"
-        + _hierarchy_table(snap, desc_by_l1, area)
-    )
-
-
 def _post_project_block(proj: dict) -> str:
     snap = proj.get("snapshot") or {}
     desc_by_l1 = proj.get("desc_by_l1") or {}
     series = snapshot_history_series(proj.get("history") or [])
+    area = _area(snap.get("project_info") or {}, "building_area")
     header = (
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
         f"成本后评估 · {_esc(snap.get('project_name'))}</h2>"
     )
+    # 条21: 合并「二预算」+「三动态对比(决算)」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐一二三级明细)。
+    detail = (
+        "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级 / 二级 / 三级科目）</p>"
+        + _hierarchy_table(snap, desc_by_l1, area)
+    )
     return (
         header
         + _info_section(snap)
-        + _budget_section(snap)
-        + _post_compare_section(snap, desc_by_l1)
+        + _budget_vs_dynamic_section(snap, title="二、预算与动态成本对比（决算）", detail_html=detail)
         + _h3("历次拍照成本演变")
         + (
             _img(history_png(series), "历次演变")

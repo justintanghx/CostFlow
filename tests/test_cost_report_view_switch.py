@@ -52,9 +52,9 @@ def test_capture_snapshot_persists_and_renders(loaded_window):
     win._v2_on_cost_report_snapshot_selected(sid)
     html = win._v2_cost_report_widget._report_dynamic.toHtml()
     assert "测试项目" in html
-    # 反馈6 扩写后的五节(项目信息/预算/动态对比/上期对比/预警)。
+    # 条20 合并后的四节(项目信息/预算与动态对比/上期对比/预警)。
     assert "项目信息" in html
-    assert "动态成本与预算对比" in html
+    assert "预算与动态成本对比" in html  # 条20: 二预算 + 三动态对比 合并节
     assert "预算执行比例" in html
     assert "成本预警" in html
     assert "与上期动态成本对比" in html
