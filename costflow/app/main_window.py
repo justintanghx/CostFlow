@@ -274,11 +274,13 @@ class MainWindow(
             self._v2_account_header.setText(f"当前: {label}")
         except Exception:
             pass
-        # 用户管理只给管理员看(local 兜底也是 super_admin)。
+        # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
         try:
-            act = getattr(self, "_v2_user_mgmt_action", None)
-            if act is not None:
-                act.setVisible(self._v2_is_admin_user())
+            is_admin = self._v2_is_admin_user()
+            for name in ("_v2_user_mgmt_action", "_v2_online_action"):
+                act = getattr(self, name, None)
+                if act is not None:
+                    act.setVisible(is_admin)
         except Exception:
             pass
 
@@ -292,6 +294,94 @@ class MainWindow(
         from costflow.views.user_management_dialog import UserManagementDialog
 
         UserManagementDialog(client, parent=self).exec()
+
+    def _v2_online_sessions(self) -> None:
+        client = getattr(self, "_costflow_cloud", None)
+        if client is None or not client.is_configured:
+            QMessageBox.information(self, "在线用户", "尚未连接服务器，无法查看在线用户。")
+            return
+        from costflow.views.online_sessions_dialog import OnlineSessionsDialog
+
+        OnlineSessionsDialog(client, parent=self).exec()
+
+    # ---- Phase 3 在线会话心跳 ----
+    def _v2_start_presence(self) -> None:
+        """Begin heartbeating this session to the server (so admins see who's online).
+
+        Only when logged in online (a token exists). Offline / pytest / unconfigured
+        do nothing. Idempotent."""
+        import os
+
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        cloud = getattr(self, "_costflow_cloud", None)
+        sess = getattr(self, "session", None)
+        if cloud is None or not cloud.is_configured or not cloud.is_logged_in:
+            return
+        if sess is not None and getattr(sess, "is_offline", False):
+            return  # offline session has no token to heartbeat with
+        if getattr(self, "_v2_presence_timer", None) is not None:
+            return
+        self._v2_presence_warned = False
+        self._v2_pending_warning = None
+        self._v2_heartbeat_tick()  # immediate first beat
+        timer = QTimer(self)
+        timer.setInterval(60_000)
+        timer.timeout.connect(self._v2_heartbeat_tick)
+        timer.start()
+        self._v2_presence_timer = timer
+
+    def _v2_flush_presence_warning(self) -> None:
+        """Show a pending multi-login reminder (always called on the UI thread)."""
+        pend = getattr(self, "_v2_pending_warning", None)
+        if pend and not getattr(self, "_v2_presence_warned", False):
+            self._v2_presence_warned = True
+            self._v2_pending_warning = None
+            try:
+                self.statusBar().showMessage(
+                    f"提醒：你的账号此刻也在「{pend}」登录着（多处登录）。", 12_000
+                )
+            except Exception:
+                pass
+
+    def _v2_heartbeat_tick(self) -> None:
+        self._v2_flush_presence_warning()
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is None:
+            return
+        import threading
+
+        def _beat():
+            try:
+                r = cloud.session_heartbeat()
+            except Exception:
+                return
+            try:
+                others = int(r.get("others_online", 0) or 0)
+            except Exception:
+                others = 0
+            if others > 0 and not getattr(self, "_v2_presence_warned", False):
+                devices = [d for d in (r.get("other_devices") or []) if d]
+                self._v2_pending_warning = "、".join(devices) or "其它设备"
+
+        threading.Thread(target=_beat, daemon=True).start()
+        QTimer.singleShot(4_000, self._v2_flush_presence_warning)
+
+    def _v2_stop_presence(self) -> None:
+        """Stop the heartbeat and drop this session (logout / close). Best-effort."""
+        timer = getattr(self, "_v2_presence_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+            self._v2_presence_timer = None
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is not None and cloud.is_logged_in:
+            try:
+                cloud.session_end()
+            except Exception:
+                pass
 
     def _v2_change_password(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
@@ -310,6 +400,7 @@ class MainWindow(
             != QMessageBox.StandardButton.Yes
         ):
             return
+        self._v2_stop_presence()  # drop this online session before the token is gone
         try:
             client = getattr(self, "_costflow_cloud", None)
             if client is not None:
@@ -401,6 +492,10 @@ class MainWindow(
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
     def closeEvent(self, event):
+        try:
+            self._v2_stop_presence()  # mark this session offline (best-effort)
+        except Exception:
+            pass
         try:
             self._v2_flush_active_filters()
             if self._costflow_cache is not None:
@@ -935,9 +1030,12 @@ class MainWindow(
         self._v2_account_header.setEnabled(False)
         account_menu.addSeparator()
         account_menu.addAction("修改密码…", self._v2_change_password)
-        # 用户管理仅管理员可见(在 aboutToShow 里按角色显隐)。
+        # 用户管理 / 在线用户 仅管理员可见(在 aboutToShow 里按角色显隐)。
         self._v2_user_mgmt_action = account_menu.addAction(
             "用户管理…", self._v2_user_management
+        )
+        self._v2_online_action = account_menu.addAction(
+            "在线用户…", self._v2_online_sessions
         )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
@@ -4317,6 +4415,7 @@ def main():
     # runs inside the login gate's modal loop (see MainWindow.__init__).
     QTimer.singleShot(0, window.ensure_costflow)
     QTimer.singleShot(0, window.ask_initial_lark_refresh)
+    QTimer.singleShot(0, window._v2_start_presence)  # Phase 3 在线心跳
     sys.exit(app.exec())
 
 

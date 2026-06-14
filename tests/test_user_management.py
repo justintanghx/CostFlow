@@ -277,3 +277,80 @@ def test_edit_user_dialog_prefills_and_returns_values(qapp):
         assert v == {"display_name": "贾斯汀", "department": "管理", "role": "super_admin"}
     finally:
         dlg.close()
+
+
+# --- online sessions / device tracking (Phase 3) ---------------------------
+
+
+def test_session_heartbeat_payload_and_machine_id_persists(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+    _patch_httpx(
+        monkeypatch,
+        _FakeResp(200, {"ok": True, "others_online": 1, "other_devices": ["PC-2"]}),
+    )
+    r = client.session_heartbeat()
+    assert r["others_online"] == 1 and r["other_devices"] == ["PC-2"]
+    body = _FakeHttpx.last["json"]
+    assert body["session_id"] and body["machine_id"] and body["device_name"]
+    assert _FakeHttpx.last["url"].endswith("/sessions/heartbeat")
+    assert _FakeHttpx.last["headers"]["Authorization"] == "Bearer tok-123"
+
+    # machine_id is stable across a fresh client over the same DB.
+    mid = client.machine_id()
+    client2 = CloudClient(db)
+    assert client2.machine_id() == mid
+    db.close()
+
+
+def test_session_end_list_and_force_offline(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
+    client.session_end()
+    assert _FakeHttpx.last["url"].endswith("/sessions/end")
+    assert "session_id" in _FakeHttpx.last["json"]
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"sessions": [{"username": "a", "online": True}]}))
+    rows = client.admin_list_sessions()
+    assert rows[0]["online"] is True
+    assert _FakeHttpx.last["url"].endswith("/sessions")
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
+    client.admin_force_offline("sid-1")
+    assert _FakeHttpx.last["url"].endswith("/sessions/sid-1/force-offline")
+    db.close()
+
+
+def test_online_sessions_dialog_renders(qapp):
+    from costflow.views.online_sessions_dialog import OnlineSessionsDialog
+
+    class _Cli:
+        def admin_list_sessions(self):
+            return [
+                {
+                    "session_id": "s2",
+                    "username": "amy",
+                    "device_name": "PC-2",
+                    "app_version": "1.0",
+                    "last_seen_at": "2026-06-14T09:10:00",
+                    "online": False,
+                },
+                {
+                    "session_id": "s1",
+                    "username": "justin",
+                    "device_name": "PC-1",
+                    "app_version": "1.0",
+                    "last_seen_at": "2026-06-14T10:05:00",
+                    "online": True,
+                },
+            ]
+
+    dlg = OnlineSessionsDialog(_Cli())
+    try:
+        assert dlg.table.rowCount() == 2
+        # Online sorts first.
+        assert dlg.table.item(0, 1).text() == "justin"
+        assert "在线" in dlg.table.item(0, 0).text()
+        assert "离线" in dlg.table.item(1, 0).text()
+    finally:
+        dlg.close()

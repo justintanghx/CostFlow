@@ -25,3 +25,23 @@ create index if not exists idx_account_requests_status
 
 alter table public.cloud_account_requests enable row level security;
 -- (intentionally no policies — service_role only)
+
+
+-- CostFlow 在线会话/设备表 (Phase 3 在线用户). One row per running app instance.
+-- Heartbeated by the client through the admin helper; "online" = last_seen recent.
+create table if not exists public.cloud_sessions (
+    session_id   uuid primary key,
+    user_id      uuid not null,
+    username     text default '',
+    device_name  text default '',
+    machine_id   text default '',
+    app_version  text default '',
+    login_at     timestamptz not null default now(),
+    last_seen_at timestamptz not null default now()
+);
+
+create index if not exists idx_cloud_sessions_seen
+    on public.cloud_sessions (last_seen_at);
+
+alter table public.cloud_sessions enable row level security;
+-- (intentionally no policies — service_role only, via the admin helper)

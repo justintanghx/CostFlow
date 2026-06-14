@@ -389,3 +389,143 @@ async def reject_account_request(
     """ADMIN — reject a pending request."""
     await _set_request_status(req_id, "rejected", caller.get("username") or "")
     return {"ok": True}
+
+
+# --- online sessions / device tracking (在线用户) --------------------------
+
+SESSION_ONLINE_SECONDS = 180  # last_seen within this window = "online"
+SESSION_LIST_WINDOW_SECONDS = 1800  # only list sessions seen within this window
+SESSIONS_TABLE = "cloud_sessions"
+
+
+def _utcnow():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)
+
+
+async def require_user(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Verify the caller's login token (ANY active user, not only admins) — for
+    heartbeat / ending one's own session."""
+    if not SERVICE_ROLE_KEY:
+        raise HTTPException(500, "服务器未配置 SERVICE_ROLE_KEY")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "缺少登录令牌")
+    token = authorization.split(" ", 1)[1].strip()
+    async with httpx.AsyncClient(timeout=10.0) as cli:
+        rsp = await cli.get(
+            f"{GOTRUE}/user",
+            headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {token}"},
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(401, "登录令牌无效或已过期")
+    return _simplify(rsp.json())
+
+
+class HeartbeatBody(BaseModel):
+    session_id: str
+    device_name: str = ""
+    machine_id: str = ""
+    app_version: str = ""
+
+
+class EndSessionBody(BaseModel):
+    session_id: str
+
+
+@app.post("/sessions/heartbeat")
+async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_user)) -> dict:
+    """Upsert this running instance's session row (called every ~60s while open).
+    Returns how many OTHER sessions of the same user are currently online."""
+    from datetime import timedelta
+
+    now = _utcnow()
+    row = {
+        "session_id": body.session_id,
+        "user_id": caller["user_id"],
+        "username": caller.get("username") or "",
+        "device_name": body.device_name,
+        "machine_id": body.machine_id,
+        "app_version": body.app_version,
+        "last_seen_at": now.isoformat(),
+    }
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        up = await cli.post(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(prefer="resolution=merge-duplicates,return=minimal"),
+            json=row,
+        )
+        if up.status_code not in (200, 201, 204):
+            raise HTTPException(up.status_code, f"心跳失败: {up.text}")
+        since = (now - timedelta(seconds=SESSION_ONLINE_SECONDS)).isoformat()
+        others = await cli.get(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(),
+            params={
+                "select": "session_id,device_name",
+                "user_id": f"eq.{caller['user_id']}",
+                "session_id": f"neq.{body.session_id}",
+                "last_seen_at": f"gte.{since}",
+            },
+        )
+    rows = others.json() if others.status_code == 200 else []
+    return {
+        "ok": True,
+        "others_online": len(rows),
+        "other_devices": [r.get("device_name") or "" for r in rows],
+    }
+
+
+@app.post("/sessions/end")
+async def session_end(body: EndSessionBody, caller: dict = Depends(require_user)) -> dict:
+    """Remove one's own session (on logout / app close)."""
+    async with httpx.AsyncClient(timeout=10.0) as cli:
+        await cli.delete(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(),
+            params={
+                "session_id": f"eq.{body.session_id}",
+                "user_id": f"eq.{caller['user_id']}",
+            },
+        )
+    return {"ok": True}
+
+
+@app.get("/sessions")
+async def list_sessions(_: dict = Depends(require_admin)) -> dict:
+    """ADMIN — list recent sessions (device/user/version/time) with an online flag."""
+    from datetime import datetime, timedelta
+
+    now = _utcnow()
+    since = (now - timedelta(seconds=SESSION_LIST_WINDOW_SECONDS)).isoformat()
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.get(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(),
+            params={"last_seen_at": f"gte.{since}", "order": "last_seen_at.desc"},
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"读取会话失败: {rsp.text}")
+    online_since = now - timedelta(seconds=SESSION_ONLINE_SECONDS)
+    out = []
+    for r in rsp.json():
+        is_online = False
+        try:
+            last = (r.get("last_seen_at") or "").replace("Z", "+00:00")
+            is_online = datetime.fromisoformat(last) >= online_since
+        except Exception:
+            is_online = False
+        out.append({**r, "online": is_online})
+    return {"sessions": out}
+
+
+@app.post("/sessions/{session_id}/force-offline")
+async def force_offline(session_id: str, _: dict = Depends(require_admin)) -> dict:
+    """ADMIN — drop a session row (force it offline)."""
+    async with httpx.AsyncClient(timeout=10.0) as cli:
+        await cli.delete(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(),
+            params={"session_id": f"eq.{session_id}"},
+        )
+    return {"ok": True}

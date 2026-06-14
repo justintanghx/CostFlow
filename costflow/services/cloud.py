@@ -48,6 +48,7 @@ CONFIG_KEYS = {
     "remember":    "cloud.remember",
     "remember_pw": "cloud.remember_pw",
     "password_enc": "cloud.password_enc",
+    "machine_id":  "cloud.machine_id",
     "admin_api":   "cloud.admin_api_url",
     "last_push":   "cloud.last_push_ts",
     "last_pull":   "cloud.last_pull_ts",
@@ -544,6 +545,68 @@ class CloudClient:
     def admin_reject_request(self, req_id: str) -> dict:
         """Reject a pending account request (admin only)."""
         return self._admin_request("POST", f"/account-requests/{req_id}/reject")
+
+    # ---- online sessions / device tracking (Phase 3 在线用户) ----
+    def machine_id(self) -> str:
+        """Stable per-machine id (persisted), so the same computer is one device."""
+        mid = self._setting(CONFIG_KEYS["machine_id"])
+        if not mid:
+            import uuid
+
+            mid = uuid.uuid4().hex
+            self._save_setting(CONFIG_KEYS["machine_id"], mid)
+        return mid
+
+    def session_id(self) -> str:
+        """Per-launch session id (one row per running app instance)."""
+        if not getattr(self, "_session_id", None):
+            import uuid
+
+            self._session_id = str(uuid.uuid4())
+        return self._session_id
+
+    @staticmethod
+    def device_name() -> str:
+        import socket
+
+        try:
+            return socket.gethostname() or "未知设备"
+        except Exception:
+            return "未知设备"
+
+    @staticmethod
+    def app_version() -> str:
+        try:
+            from .. import __version__
+
+            return str(__version__)
+        except Exception:
+            return ""
+
+    def session_heartbeat(self) -> dict:
+        """Tell the server this instance is alive (every ~60s). Returns
+        ``{others_online, other_devices}`` for the multi-login reminder."""
+        return self._admin_request("POST", "/sessions/heartbeat", {
+            "session_id": self.session_id(),
+            "device_name": self.device_name(),
+            "machine_id": self.machine_id(),
+            "app_version": self.app_version(),
+        })
+
+    def session_end(self) -> dict:
+        """Drop this instance's session row (on logout / close)."""
+        return self._admin_request(
+            "POST", "/sessions/end", {"session_id": self.session_id()}
+        )
+
+    def admin_list_sessions(self) -> List[dict]:
+        """List recent sessions with an online flag (admin only)."""
+        data = self._admin_request("GET", "/sessions")
+        return list(data.get("sessions", []))
+
+    def admin_force_offline(self, session_id: str) -> dict:
+        """Force a session offline (admin only)."""
+        return self._admin_request("POST", f"/sessions/{session_id}/force-offline")
 
     def remembered_user(self) -> Optional[dict]:
         """Cached identity for offline / auto re-login, or ``None``.
