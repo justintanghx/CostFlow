@@ -108,5 +108,56 @@ class ParentUnincurredRollupTest(unittest.TestCase):
         self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 1500.0)
 
 
+class ParentBudgetChildIncurredTest(unittest.TestCase):
+    """条6 方案①(owner 2026-06-14): 预算挂父级、花费记子级 → 父级小计 待发生 = max(0, 父预算 − 子已发生)。
+
+    旧 bug: 父级 待发生 = Σ子级 own 待发生 = max(0, 父预算−0) + max(0, 0−子已发生) = 整笔父预算
+    (子级明细 待发生=0 却让父级凭空显示整笔预算)。方案① 改为净额, 扣掉子级已花。
+    """
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+        self.idx = CostCodeIndex(
+            [
+                CostCodeEntry("07-00-0000", "Thermal & Moisture", desc_zh="保温防潮", level=1),
+                CostCodeEntry("07-24-0000", "EIFS", desc_zh="外墙抹灰系统", level=2),
+                CostCodeEntry("07-24-0010", "EIFS Labor", desc_zh="抹灰人工", level=3),
+            ]
+        )
+        self.eng = SplitEngine(_proj(), self.idx)
+        self.recs = [_rec(90, "300", "07-24-0010")]  # 花费记在子级 L3
+        for r in self.recs:
+            self.eng.auto_split(r)
+        self.pbc = {"07-24-0000": [{"item": "EIFS", "budget": "1000"}]}  # 预算挂父级 L2
+
+    def _headers(self):
+        rows = build_rows(
+            self.recs,
+            self.eng,
+            self.idx,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj()),
+            project_budgets_by_code=self.pbc,
+        )
+        return {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
+
+    def test_child_leaf_has_no_unincurred(self):
+        # 子级叶子: 无 own 预算 → 待发生=0(owner 报的"明细没有待发生")。
+        leaf = self._headers()["07-24-0010"]
+        self.assertEqual(_amt(leaf.cells["subject_incurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(leaf.cells["subject_unincurred_dynamic_cost"]), 0.0)
+
+    def test_parent_unincurred_nets_child_incurred(self):
+        # 方案①: 父级 待发生 = max(0, 1000 父预算 − 300 子已发生) = 700(旧 bug 会显示整笔 1000)。
+        l2 = self._headers()["07-24-0000"]
+        self.assertEqual(_amt(l2.cells["subject_unincurred_dynamic_cost"]), 700.0)
+        self.assertEqual(_amt(l2.cells["subject_incurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(l2.cells["subject_dynamic_cost"]), 1000.0)
+
+    def test_l1_matches_net(self):
+        l1 = self._headers()["07-00-0000"]
+        self.assertEqual(_amt(l1.cells["subject_unincurred_dynamic_cost"]), 700.0)
+
+
 if __name__ == "__main__":
     unittest.main()
