@@ -106,3 +106,72 @@ def test_main_window_has_local_session_by_default(qapp, tmp_path, monkeypatch):
         assert w._current_user_id() == "local"
     finally:
         w.close()
+
+
+def test_username_to_email_mapping():
+    from costflow.services.cloud import INTERNAL_EMAIL_DOMAIN, username_to_email
+
+    assert INTERNAL_EMAIL_DOMAIN == "costflow.local"
+    assert username_to_email("zhangsan") == "zhangsan@costflow.local"
+    assert username_to_email("  ZhangSan ") == "zhangsan@costflow.local"
+    assert username_to_email("admin@costflow.local") == "admin@costflow.local"
+    assert username_to_email("") == ""
+    assert username_to_email("   ") == ""
+
+
+def test_login_with_username_maps_and_remembers(tmp_path):
+    """login_with_username maps username→internal email, calls GoTrue, and (on
+    success) persists username + remember flag so the gate can re-admit offline.
+    The password is never persisted."""
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+
+    seen = {}
+
+    class _User:
+        id = "uid-1"
+        email = "zhangsan@costflow.local"
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            seen.update(creds)
+            return _Resp()
+
+    class _FakeClient:
+        auth = _Auth()
+
+    client._client = _FakeClient()  # _ensure_client returns this (no network)
+
+    assert client.remembered_user() is None
+    ok = client.login_with_username("ZhangSan", "secret", remember=True)
+    assert ok is True
+    assert seen["email"] == "zhangsan@costflow.local"  # mapped + lower-cased
+    assert seen["password"] == "secret"
+    assert client.is_logged_in
+    assert client.current_username() == "ZhangSan"
+
+    # Remembered identity is available for the offline gate, without a password.
+    remembered = client.remembered_user()
+    assert remembered is not None
+    assert remembered["user_id"] == "uid-1"
+    assert remembered["username"] == "ZhangSan"
+    assert "password" not in remembered
+
+    # A fresh client over the same DB restores the username + remembered identity.
+    client2 = CloudClient(db)
+    client2.restore_user_from_settings()
+    assert client2.current_username() == "ZhangSan"
+    assert client2.remembered_user()["user_id"] == "uid-1"
+
+    # Logout clears the remember flag → no offline auto-admit next launch.
+    client2.logout()
+    assert client2.remembered_user() is None
+
+    db.close()

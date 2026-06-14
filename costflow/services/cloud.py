@@ -44,9 +44,31 @@ CONFIG_KEYS = {
     "anon_key":    "cloud.supabase_anon_key",
     "user_id":     "cloud.user_id",
     "user_email":  "cloud.user_email",
+    "username":    "cloud.username",
+    "remember":    "cloud.remember",
     "last_push":   "cloud.last_push_ts",
     "last_pull":   "cloud.last_pull_ts",
 }
+
+
+# Users log in with a short username; GoTrue needs an email, so we map the
+# username deterministically to an internal address in this reserved domain.
+INTERNAL_EMAIL_DOMAIN = "costflow.local"
+
+
+def username_to_email(username: str) -> str:
+    """Map a login username to its internal GoTrue email (Phase 1 登录).
+
+    ``zhangsan`` → ``zhangsan@costflow.local``. A value that already contains
+    ``@`` is treated as a full email and passed through (lower-cased). Returns
+    ``""`` for empty input.
+    """
+    u = (username or "").strip()
+    if not u:
+        return ""
+    if "@" in u:
+        return u.lower()
+    return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
 
 
 # ---------------------------------------------------------------------------
@@ -79,6 +101,7 @@ class CloudClient:
         self._client = None
         self._user_id: Optional[str] = None
         self._user_email: Optional[str] = None
+        self._username: Optional[str] = None
         self._configured = False
         self._load_config()
 
@@ -137,6 +160,24 @@ class CloudClient:
             return True
         return False
 
+    def login_with_username(
+        self, username: str, password: str, *, remember: bool = True
+    ) -> bool:
+        """Username → internal email → GoTrue login (Phase 1 登录).
+
+        On success persists the username + a *remember* flag (never the password)
+        so the login gate can admit this user offline on the next launch.
+        """
+        email = username_to_email(username)
+        if not email or not password:
+            return False
+        ok = self.login(email, password)
+        if ok:
+            self._username = (username or "").strip()
+            self._save_setting(CONFIG_KEYS["username"], self._username)
+            self._save_setting(CONFIG_KEYS["remember"], "1" if remember else "0")
+        return ok
+
     def logout(self) -> None:
         if self._client:
             try:
@@ -145,11 +186,36 @@ class CloudClient:
                 pass
         self._user_id = None
         self._user_email = None
+        self._username = None
+        self._save_setting(CONFIG_KEYS["remember"], "0")
 
     def restore_user_from_settings(self) -> Optional[str]:
         self._user_id = self._setting(CONFIG_KEYS["user_id"])
         self._user_email = self._setting(CONFIG_KEYS["user_email"])
+        self._username = self._setting(CONFIG_KEYS["username"])
         return self._user_id
+
+    def current_username(self) -> str:
+        """Login username of the current user (empty when unknown/logged out)."""
+        return str(self._username or "")
+
+    def remembered_user(self) -> Optional[dict]:
+        """Cached identity for offline / auto re-login, or ``None``.
+
+        Returns ``{"user_id", "username", "email"}`` only when a prior login set
+        the *remember* flag, so the gate can admit the user offline without a
+        password. The password itself is never stored.
+        """
+        if self._setting(CONFIG_KEYS["remember"]) != "1":
+            return None
+        uid = self._setting(CONFIG_KEYS["user_id"])
+        if not uid:
+            return None
+        return {
+            "user_id": uid,
+            "username": self._setting(CONFIG_KEYS["username"]) or "",
+            "email": self._setting(CONFIG_KEYS["user_email"]) or "",
+        }
 
     def current_user_label(self) -> str:
         """登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。"""
