@@ -456,10 +456,22 @@ class GridInteractionMixin:
             )
 
         # 合同台账(反馈4a): 去掉了每份合同的幽灵空白行 → 用右键「新增明细行」手动补一条明细。
+        # 条 5: 合同行右键「打开该合同涉及流程…」→ 弹窗按流程展示该合同涉及的全部流程/拆分行。
         if str(row_id or "").startswith("ledger-"):
+            _lid = str(row_id)[len("ledger-") :]
+            if _lid.startswith("ct-"):
+                _lid = _lid[3:]
+            _cid = _lid.split("::", 1)[0]
             sections.append(
                 GridContextMenuSection(
-                    actions=[("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True)],
+                    actions=[
+                        ("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True),
+                        (
+                            "打开该合同涉及流程…",
+                            lambda c=_cid: self._v2_show_contract_processes(c),
+                            True,
+                        ),
+                    ],
                     separator_before=True,
                 )
             )

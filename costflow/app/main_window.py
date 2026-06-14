@@ -3017,6 +3017,93 @@ class MainWindow(
         )
         return dlg
 
+    def _v2_show_contract_processes(self, contract_id: str, contract_label: str = "") -> None:
+        """条 5: 弹窗展示某合同涉及的全部流程(及其拆分行), 按 流程→cost code 顺序平铺,
+        支持 +/- 折叠 / Ctrl+F 检索 / 选区拖动求和 / 打开附件链接。合同台账右键调用。
+
+        反查: 合同匹配引擎给出的 contracts_by_row(row_id→合同), 收集 contract_id 命中的拆分行,
+        连带其父流程行, 跨涉及的 record 用流程视角列重建展示。
+        """
+        eng = getattr(self, "_costflow_split_engine", None)
+        cost_codes = getattr(self, "_costflow_cost_codes", None)
+        cid = str(contract_id or "").strip()
+        if eng is None or cost_codes is None or not cid:
+            QMessageBox.information(self, "合同涉及流程", "数据尚未加载或合同无效，无法展示。")
+            return
+        contracts_by_row = self._v2_build_contracts_by_row(eng)
+        matched_leaf_ids = {
+            rid
+            for rid, c in (contracts_by_row or {}).items()
+            if str((c or {}).get("contract_id") or "") == cid
+        }
+        if not matched_leaf_ids:
+            QMessageBox.information(self, "合同涉及流程", "该合同暂未匹配到任何流程拆分行。")
+            return
+        record_ids: set = set()
+        keep_row_ids: set = set()
+        for rid in matched_leaf_ids:
+            srow = eng.all_rows.get(rid)
+            if srow is None:
+                continue
+            record_ids.add(srow.record_id)
+            keep_row_ids.add(rid)
+            pid = getattr(srow, "parent_row_id", None)
+            while pid and pid in eng.all_rows:
+                keep_row_ids.add(pid)
+                pid = getattr(eng.all_rows[pid], "parent_row_id", None)
+        records = [r for r in (self._costflow_records or []) if r.record_id in record_ids]
+        if not records:
+            QMessageBox.information(self, "合同涉及流程", "未找到该合同涉及的流程数据。")
+            return
+
+        def build(show_all_columns: bool):
+            from costflow.views.grid_columns import ViewMode
+            from costflow.views.presenter import build_rows
+
+            hidden = set() if show_all_columns else set(self._v2_hidden_keys or set())
+            try:
+                rows = build_rows(
+                    records,
+                    eng,
+                    cost_codes,
+                    view_mode=ViewMode.FLOW,
+                    contracts_by_row=contracts_by_row,
+                    budgets=self._v2_load_budgets(),
+                    external_costs=self._v2_load_external_costs(),
+                    download_status=getattr(self, "_v2_download_status_by_record", {}),
+                    flow_group_by_cost_code=False,
+                    user_modified_cells=self._v2_user_modified_cells(),
+                    adjustment_logs=self._v2_adjustment_logs(),
+                    analysis_overrides=self._v2_analysis_overrides(),
+                    metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                    project_resolver=self._v2_project_resolver(),
+                    vendor_resolver=self._v2_vendor_resolver(),
+                )
+            except Exception as e:
+                print(f"_v2_show_contract_processes build_rows error: {e}")
+                rows = []
+            rows = [r for r in rows if getattr(r, "row_id", "") in keep_row_ids]
+
+            def _sort_key(r):
+                s = eng.all_rows.get(getattr(r, "row_id", ""))
+                rec_id = getattr(s, "record_id", 0) if s else 0
+                is_child = 1 if (s and getattr(s, "parent_row_id", None)) else 0
+                cc = str(getattr(s, "cost_code", "") or "")
+                return (rec_id, is_child, cc)
+
+            rows.sort(key=_sort_key)
+            for r in rows:
+                s = eng.all_rows.get(getattr(r, "row_id", ""))
+                r.cost_code_level = 2 if (s and getattr(s, "parent_row_id", None)) else 1
+            return rows, ViewMode.FLOW, hidden
+
+        title = f"合同涉及流程 — {contract_label or cid}"
+        hint = (
+            f"合同「{contract_label or cid}」涉及 {len(record_ids)} 个流程、"
+            f"{len(matched_leaf_ids)} 笔拆分。可在此查看并打开各流程附件链接。"
+        )
+        self._v2_open_rowset_dialog(title=title, hint_text=hint, build_rows_fn=build)
+
     # 项目1: 门牌号筛选已删除，refresh_door_filter_options 改为 no-op。
     def refresh_door_filter_options(self):
         return
