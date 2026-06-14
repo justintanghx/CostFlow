@@ -547,7 +547,7 @@ class AnalysisMixin:
             VIEW_COST_SUMMARY,
             column_key,
             label,
-            created_by="local",
+            created_by=self._current_user_id(),
         )
         self._v2_refresh_grid()
 
@@ -558,7 +558,7 @@ class AnalysisMixin:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -678,7 +678,7 @@ class AnalysisMixin:
         CustomColumnService(self._costflow_db).soft_delete_column(
             VIEW_COST_SUMMARY,
             str(column_key or ""),
-            user_id="local",
+            user_id=self._current_user_id(),
         )
         self._v2_hidden_keys.discard(str(column_key or ""))
         self._v2_persist_hidden_keys()
@@ -706,7 +706,7 @@ class AnalysisMixin:
             str(row.get("label") or column_key),
             value_type=str(row.get("value_type") or "text"),
             order_index=int(row.get("order_index") or 1000),
-            created_by="local",
+            created_by=self._current_user_id(),
         )
         self._v2_hidden_keys.discard(column_key)
         self._v2_persist_hidden_keys()
@@ -835,7 +835,7 @@ class AnalysisMixin:
             VIEW_PROJECT_INFO,
             column_key,
             label,
-            created_by="local",
+            created_by=self._current_user_id(),
         )
         self._v2_refresh_grid()
 
@@ -846,7 +846,7 @@ class AnalysisMixin:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
             decision = PermissionService(self._costflow_db).check(
-                "local",
+                self._current_user_id(),
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -894,7 +894,7 @@ class AnalysisMixin:
         CustomColumnService(self._costflow_db).soft_delete_column(
             VIEW_PROJECT_INFO,
             str(column_key or ""),
-            user_id="local",
+            user_id=self._current_user_id(),
         )
         self._v2_hidden_keys.discard(str(column_key or ""))
         self._v2_persist_hidden_keys()
@@ -922,7 +922,7 @@ class AnalysisMixin:
             str(row.get("label") or column_key),
             value_type=str(row.get("value_type") or "text"),
             order_index=int(row.get("order_index") or 1000),
-            created_by="local",
+            created_by=self._current_user_id(),
         )
         self._v2_hidden_keys.discard(column_key)
         self._v2_persist_hidden_keys()

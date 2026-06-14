@@ -100,6 +100,11 @@ class PersistenceMixin:
             return {}
 
     def _v2_current_user_name(self) -> str:
+        # Phase 1 登录: prefer the logged-in user's display name; fall back to the
+        # OS account name when offline/single-machine (unchanged historical behaviour).
+        sess = getattr(self, "session", None)
+        if sess is not None and not sess.is_local and sess.label:
+            return sess.label
         try:
             return (
                 os.getlogin()

@@ -633,19 +633,10 @@ class GridMixin:
 
     # ---- 成本报告(大改造III D)----
     def _v2_current_author(self) -> str:
-        """拍照人/编制人 = Supabase 登录用户(决策19), 兜底系统用户名 getpass。"""
-        db = getattr(self, "_costflow_db", None)
-        if db is not None:
-            try:
-                from costflow.services.cloud import CloudClient
-
-                client = CloudClient(db)
-                client.restore_user_from_settings()
-                label = client.current_user_label()
-                if label:
-                    return label
-            except Exception as e:  # noqa: BLE001 — 取登录名失败兜底系统用户
-                print(f"_v2_current_author cloud warning: {e}")
+        """拍照人/编制人 = 登录用户(决策19; Phase 1 走 SessionContext), 兜底系统用户名 getpass。"""
+        sess = getattr(self, "session", None)
+        if sess is not None and not sess.is_local and sess.label:
+            return sess.label
         try:
             import getpass
 
@@ -1506,7 +1497,7 @@ class GridMixin:
                 if hasattr(self, "_v2_cost_summary_filter_for_presenter"):
                     filters = self._v2_cost_summary_filter_for_presenter()
                 rows = (
-                    build_cost_summary_rows(self._costflow_db, filters=filters, user_id="local")
+                    build_cost_summary_rows(self._costflow_db, filters=filters, user_id=self._current_user_id())
                     if self._costflow_db is not None
                     else []
                 )

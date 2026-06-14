@@ -1823,11 +1823,11 @@ class MainWindow(
                 continue
             try:
                 if new_target == target_key and target_key and not target_key.startswith("raw:"):
-                    service.add_token_to_project(token, target_key, user_id="local")
+                    service.add_token_to_project(token, target_key, user_id=self._current_user_id())
                 elif new_target == "":
-                    service.remove_token_from_project(token, user_id="local")
+                    service.remove_token_from_project(token, user_id=self._current_user_id())
                 elif old_target == target_key:
-                    service.restore_automatic_recognition(token, user_id="local")
+                    service.restore_automatic_recognition(token, user_id=self._current_user_id())
             except Exception as e:
                 warnings.append(f"{token}: {e}")
         return warnings
@@ -2089,7 +2089,7 @@ class MainWindow(
             warnings = []
             for token in tokens:
                 try:
-                    service.restore_automatic_recognition(token, user_id="local")
+                    service.restore_automatic_recognition(token, user_id=self._current_user_id())
                 except Exception as e:
                     warnings.append(f"{token}: {e}")
             if warnings:

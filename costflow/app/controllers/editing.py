@@ -413,7 +413,7 @@ class EditingMixin:
                 project_id,
                 field_key,
                 value,
-                user_id="local",
+                user_id=self._current_user_id(),
                 source_window="project_info",
             )
         except Exception as e:
@@ -1247,7 +1247,7 @@ class EditingMixin:
                     project_id,
                     profile_field_by_col[col_key],
                     value,
-                    user_id="local",
+                    user_id=self._current_user_id(),
                     source_window="cost_summary",
                 )
                 return
@@ -1260,11 +1260,11 @@ class EditingMixin:
                     value,
                     note=note,
                     default_value_at_edit=default_pending,
-                    user_id="local",
+                    user_id=self._current_user_id(),
                 )
                 return
             if col_key == "summary_pending_cost_note":
-                service.set_pending_cost_note(project_id, str(value or ""), user_id="local")
+                service.set_pending_cost_note(project_id, str(value or ""), user_id=self._current_user_id())
         except Exception as e:
             QMessageBox.warning(self, "成本汇总", f"保存成本汇总字段失败：\n{e}")
 
