@@ -1180,43 +1180,43 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_on_cost_report_export `(private)`` | 1117 | 导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。 |
 | method | `GridMixin._v2_on_cost_report_history `(private)`` | 1143 | 点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。 |
 | method | `GridMixin._v2_refresh_grid `(private)`` | 1208 | Rebuild GridRow payloads via presenter and push to the new Grid. |
-| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1720 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
-| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1772 |  |
-| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1787 |  |
-| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1791 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
-| method | `GridMixin._v2_update_split_page_button `(private)`` | 1805 | 条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。 |
-| method | `GridMixin._v2_load_worker_roster `(private)`` | 1819 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
-| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1833 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
-| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1848 | {工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。 |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1873 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 1941 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 1958 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 1964 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 1968 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 1979 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 1993 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 2037 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 2072 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 2080 |  |
-| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 2099 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
-| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 2119 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。 |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 2130 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 2138 |  |
-| method | `GridMixin._v2_toggle_freeze `(private)`` | 2146 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 2155 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 2167 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 2175 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 2181 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 2192 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 2201 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 2210 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 2232 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 2271 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2325 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2366 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2418 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2424 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2459 |  |
+| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1732 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
+| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1784 |  |
+| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1799 |  |
+| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1803 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
+| method | `GridMixin._v2_update_split_page_button `(private)`` | 1817 | 条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。 |
+| method | `GridMixin._v2_load_worker_roster `(private)`` | 1831 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
+| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1845 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
+| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1860 | {工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。 |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1885 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 1953 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 1970 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 1976 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 1980 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 1991 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 2005 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 2049 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 2084 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 2092 |  |
+| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 2111 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
+| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 2131 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。 |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 2142 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 2150 |  |
+| method | `GridMixin._v2_toggle_freeze `(private)`` | 2158 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 2167 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 2179 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 2187 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 2193 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 2204 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 2213 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 2222 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 2244 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 2283 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2337 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2378 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2430 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2436 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2471 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 

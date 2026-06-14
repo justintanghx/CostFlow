@@ -151,6 +151,32 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertEqual(footer.cells.get("amt"), "300.00")  # 金额求和
         self.assertNotIn("price", footer.cells)  # 单价不求和(留空)
 
+    def test_contract_ledger_footer_sums(self):
+        # 条7: 合同台账有合计行(合同金额/拆分合同金额求和)。
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        rows = [
+            GridRow(
+                row_id="c0",
+                record_id=0,
+                level=0,
+                cells={"led_contract_amount": "100", "led_scope_split_amount": "100"},
+            ),
+            GridRow(
+                row_id="c1",
+                record_id=1,
+                level=0,
+                cells={"led_contract_amount": "200", "led_scope_split_amount": "200"},
+            ),
+        ]
+        f = build_footer_row(
+            rows, visible_columns(ViewMode.CONTRACT_LEDGER), ViewMode.CONTRACT_LEDGER
+        )
+        self.assertIsNotNone(f)
+        self.assertEqual(f.cells.get("led_contract_amount"), "300.00")
+        self.assertEqual(f.cells.get("led_scope_split_amount"), "300.00")
+
     def test_export_appends_footer_row(self):
         g = Grid()
         self.addCleanup(g.deleteLater)

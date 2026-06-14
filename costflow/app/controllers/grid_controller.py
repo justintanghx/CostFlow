@@ -1407,7 +1407,7 @@ class GridMixin:
                 )
                 self._v2_dyn_grid.apply_state(
                     rows=rows,
-                    footer=None,
+                    footer=None,  # 科目释义=字典, 无金额列, 不加合计行
                     mode=self._v2_view_mode,
                     hidden_keys=self._v2_hidden_keys,
                     frozen_count=frozen_count,
@@ -1436,9 +1436,21 @@ class GridMixin:
                 frozen_count = int(
                     (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
                 )
+                # 条7: 合同台账加固定合计行(合同金额 / 拆分合同金额 求和, 随筛选动态)。
+                try:
+                    from costflow.views.grid_columns import visible_columns
+
+                    ledger_footer = build_footer_row(
+                        rows,
+                        visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                        self._v2_view_mode,
+                    )
+                except Exception as e:
+                    print(f"contract ledger footer warning: {e}")
+                    ledger_footer = None
                 self._v2_dyn_grid.apply_state(
                     rows=rows,
-                    footer=None,
+                    footer=ledger_footer,
                     mode=self._v2_view_mode,
                     hidden_keys=self._v2_hidden_keys,
                     frozen_count=frozen_count,
