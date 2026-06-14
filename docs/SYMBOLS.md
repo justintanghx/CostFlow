@@ -3286,36 +3286,36 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | method | `Grid.updateGeometries` | 1655 |  |
 | method | `Grid._compensate_vertical_range `(private)`` | 1685 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
 | method | `Grid.apply_state` | 1700 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.set_marked_header_keys` | 1765 |  |
-| method | `Grid.set_collapsed_groups` | 1769 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 1775 |  |
-| method | `Grid.grid_model` | 1778 |  |
-| method | `Grid.retranslate_headers` | 1781 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
-| method | `Grid.set_admin_edit_all` | 1790 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 1795 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid.frozen_count` | 1804 |  |
-| method | `Grid.freeze_at_current` | 1807 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
-| method | `Grid.copy_selection` | 1821 |  |
-| method | `Grid.paste_clipboard` | 1839 |  |
-| method | `Grid._apply_column_widths `(private)`` | 1854 |  |
-| method | `Grid._footer_total_height `(private)`` | 1866 |  |
-| method | `Grid._apply_spans `(private)`` | 1869 |  |
-| method | `Grid._apply_sub_spans `(private)`` | 1904 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
-| method | `Grid._visible_logical_columns `(private)`` | 1920 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
-| method | `Grid._frozen_logical_columns `(private)`` | 1927 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
-| method | `Grid._sync_frozen_view `(private)`` | 1934 | 把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。 |
-| method | `Grid._update_frozen_geometry `(private)`` | 1964 |  |
-| method | `Grid._on_section_resized `(private)`` | 1992 |  |
-| method | `Grid._on_frozen_section_resized `(private)`` | 1999 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
-| method | `Grid._on_row_resized `(private)`` | 2014 |  |
-| method | `Grid.resizeEvent` | 2017 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 2023 |  |
-| method | `Grid._update_frozen_footer_geometry `(private)`` | 2048 | 条7: 把合计行的冻结列 overlay 钉在合计带左侧(镜像 _frozen_view), 横滚时合计行不错位。 |
-| method | `Grid.scrollTo` | 2074 |  |
-| method | `Grid._on_double_click `(private)`` | 2081 |  |
-| method | `Grid._on_click `(private)`` | 2088 |  |
-| method | `Grid._on_context `(private)`` | 2095 |  |
-| method | `Grid._on_header_clicked `(private)`` | 2103 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `Grid.set_marked_header_keys` | 1762 |  |
+| method | `Grid.set_collapsed_groups` | 1766 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 1772 |  |
+| method | `Grid.grid_model` | 1775 |  |
+| method | `Grid.retranslate_headers` | 1778 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
+| method | `Grid.set_admin_edit_all` | 1787 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 1792 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid.frozen_count` | 1801 |  |
+| method | `Grid.freeze_at_current` | 1804 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
+| method | `Grid.copy_selection` | 1818 |  |
+| method | `Grid.paste_clipboard` | 1836 |  |
+| method | `Grid._apply_column_widths `(private)`` | 1851 |  |
+| method | `Grid._footer_total_height `(private)`` | 1863 |  |
+| method | `Grid._apply_spans `(private)`` | 1866 |  |
+| method | `Grid._apply_sub_spans `(private)`` | 1901 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
+| method | `Grid._visible_logical_columns `(private)`` | 1917 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
+| method | `Grid._frozen_logical_columns `(private)`` | 1924 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
+| method | `Grid._sync_frozen_view `(private)`` | 1931 | 把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。 |
+| method | `Grid._update_frozen_geometry `(private)`` | 1961 |  |
+| method | `Grid._on_section_resized `(private)`` | 1989 |  |
+| method | `Grid._on_frozen_section_resized `(private)`` | 1996 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
+| method | `Grid._on_row_resized `(private)`` | 2011 |  |
+| method | `Grid.resizeEvent` | 2014 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 2020 |  |
+| method | `Grid._update_frozen_footer_geometry `(private)`` | 2054 | 条7: 把合计行的冻结列 overlay 钉在合计带左侧(镜像 _frozen_view), 横滚时合计行不错位。 |
+| method | `Grid.scrollTo` | 2080 |  |
+| method | `Grid._on_double_click `(private)`` | 2087 |  |
+| method | `Grid._on_click `(private)`` | 2094 |  |
+| method | `Grid._on_context `(private)`` | 2101 |  |
+| method | `Grid._on_header_clicked `(private)`` | 2109 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 

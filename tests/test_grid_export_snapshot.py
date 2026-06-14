@@ -214,8 +214,9 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertTrue(last[1].bold)
         self.assertEqual(len(snap.rows), 2)  # 1 数据行 + 1 合计行
 
-    def test_apply_state_embeds_footer_in_main_model(self):
-        # 条7(owner 反馈): 合计行=主表内嵌末行(同表同列, 绝不错位), 不再走独立浮层。
+    def test_footer_band_pinned_and_self_heals_alignment(self):
+        # 条7(owner 要"钉住"): 合计行用底部 pinned 浮层(不滚到底也可见); 列宽自愈镜像主视图真实宽
+        # → 横滚也不错位(根治"合计金额跑到别的列")。
         from PyQt6.QtCore import Qt
 
         from costflow.views.grid_columns import ViewMode, visible_columns
@@ -237,16 +238,33 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         ]
         footer = build_footer_row(data, cols, ViewMode.CONTRACT_LEDGER)
         g.apply_state(rows=data, footer=footer, mode=ViewMode.CONTRACT_LEDGER)
-        m = g._model
-        self.assertEqual(m.rowCount(), 4)  # 3 数据 + 内嵌合计
-        last = m.rowCount() - 1
-        self.assertEqual(m.data(m.index(last, 0), Qt.ItemDataRole.DisplayRole), "合计（当前筛选）")
-        self.assertEqual(
-            m.data(m.index(last, ci), Qt.ItemDataRole.DisplayRole), "6,000.00"
-        )  # 正确列
-        self.assertTrue(g._footer_view.isHidden())  # 浮层关闭
-        self.assertFalse(bool(m.flags(m.index(last, ci)) & Qt.ItemFlag.ItemIsEditable))  # 只读
-        # 导出也带上(单次, 在正确列)。
+        # 合计在 pinned 浮层(钉住), 主表只剩数据行(不内嵌、不滚到底也可见)。
+        self.assertEqual(g._model.rowCount(), 3)
+        self.assertEqual(g._footer_model.rowCount(), 1)
+        self.assertFalse(g._footer_view.isHidden())
+        fm = g._footer_model
+        self.assertEqual(fm.data(fm.index(0, ci), Qt.ItemDataRole.DisplayRole), "6,000.00")
+        # ★自愈: 制造合计带某列宽 ≠ 主视图(漏同步), _update_footer_geometry 强制纠正回主视图真实宽。
+        g.setColumnWidth(ci, 333)
+        g._footer_view.setColumnWidth(ci, 99)  # 人为错位
+        g._update_footer_geometry()
+        self.assertEqual(g._footer_view.columnWidth(ci), 333)  # 已镜像主视图真实宽
+
+    def test_footer_band_exported(self):
+        # 钉住浮层的合计行仍导出(从 _footer_model 取, 在正确列)。
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        cols = visible_columns(ViewMode.CONTRACT_LEDGER)
+        amt = next(c.key for c in cols if c.is_amount)
+        ci = [c.key for c in cols].index(amt)
+        data = [
+            GridRow(row_id="led-0", record_id=-1, level=0, cells={cols[0].key: "C0", amt: "6000"})
+        ]
+        footer = build_footer_row(data, cols, ViewMode.CONTRACT_LEDGER)
+        g.apply_state(rows=data, footer=footer, mode=ViewMode.CONTRACT_LEDGER)
         snap = g.export_snapshot("x")
         self.assertEqual(snap.rows[-1][0].value, "合计（当前筛选）")
         self.assertEqual(snap.rows[-1][ci].value, "6,000.00")

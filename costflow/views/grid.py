@@ -1711,12 +1711,9 @@ class Grid(QTableView):
     ) -> None:
         """Batch a full grid refresh into the minimum number of model resets."""
         start = time.perf_counter()
-        # 条7(owner): 合计行做成主表**内嵌最后一行**(与数据行同一个表、同一批列 → 绝不错位; 随筛选
-        # 动态、导出自然带上、冻结时也跟着冻结列对齐)。不再用独立浮层 band(它和主表两个表, 对齐靠同步,
-        # 反复错位)。footer 仍由控制器按可见行算好传入, 这里追加为末行; 浮层关闭(set_footer_row(None))。
-        rows = list(rows)
-        if footer is not None:
-            rows = rows + [footer]
+        # 条7(owner): 合计行要「钉住」(不滚到底也一直可见)→ 用底部 pinned 浮层 _footer_view(M9 预留带
+        # 机制), 不内嵌为末行(末行得滚到底才看见)。对齐靠 _update_footer_geometry 里的自愈: 合计带各列
+        # 宽/隐藏每次都镜像主视图真实值, 与主表严丝合缝(同冻结 overlay 做法), 杜绝之前的列错位。
         if matrix_columns is not None:
             _GROUP_OVERRIDES.clear()
             if matrix_groups:
@@ -1743,7 +1740,7 @@ class Grid(QTableView):
             self._frozen_view.setColumnHidden(i, False)
         if frozen_count is not None:
             self._frozen_count = max(0, min(int(frozen_count), total))
-        self.set_footer_row(None)  # 条7: 合计已内嵌为末行 → 关闭独立浮层 band
+        self.set_footer_row(footer)  # 条7: 钉住的底部合计浮层(自愈对齐, 不滚到底也可见)
         self._apply_column_widths()
         self._apply_spans()
         self._sync_frozen_view()
@@ -2023,6 +2020,15 @@ class Grid(QTableView):
     def _update_footer_geometry(self) -> None:
         if not getattr(self, "_footer_view", None) or not self._footer_model.rowCount():
             return
+        # ★条7 自愈对齐(owner 报「合计金额跑偏到别的列」根因): 合计带各列宽/隐藏每次重定位都强制
+        # 镜像主视图当前**真实**值。旧版合计带用列的 declared c.width, 主视图实际宽常不同(交互拖宽/
+        # 内容/伸缩)→ 合计带内容总宽 ≠ 主视图 → 同一横滚值下逐列累计偏移 → 合计数字落到别的列。
+        # 与冻结 overlay 完全同款自愈, 杜绝错位。
+        for i in range(len(self._model.columns())):
+            if self._footer_view.isColumnHidden(i) != self.isColumnHidden(i):
+                self._footer_view.setColumnHidden(i, self.isColumnHidden(i))
+            if self._footer_view.columnWidth(i) != self.columnWidth(i):
+                self._footer_view.setColumnWidth(i, self.columnWidth(i))
         # 动态成本大改造 M9 / D10 (需求9): 合计行不再遮挡数据与横向滚动条。
         # set_footer_row 通过 setViewportMargins(0,0,0,footer_total) 在数据区底部
         # 预留一条专属空白带; Qt 的布局顺序是“数据区 → 预留带 → 横向滚动条”。
