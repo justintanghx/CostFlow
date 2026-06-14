@@ -181,8 +181,11 @@ def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch
     """Unconfigured server (offline single-machine) → gate passes, session stays local."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # exercise real logic
     import CostFlow
+    from costflow.services import cloud as cloud_mod
     from costflow.views.cloud_login_dialog import run_login_gate
 
+    # Simulate a build with no embedded server (offline single-machine).
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "")
     monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
     w = CostFlow.MainWindow()
     try:

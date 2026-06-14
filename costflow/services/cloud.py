@@ -76,7 +76,7 @@ def username_to_email(username: str) -> str:
 # filled at server-setup time. Empty anon key => stay unconfigured (offline
 # single-machine) and the login gate auto-passes.
 DEFAULT_SUPABASE_URL = "http://124.223.205.189:8000"
-DEFAULT_SUPABASE_ANON_KEY = ""
+DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
 
 
 # ---------------------------------------------------------------------------

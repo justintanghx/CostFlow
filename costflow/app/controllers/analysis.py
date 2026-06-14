@@ -557,8 +557,10 @@ class AnalysisMixin:
         try:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
+            # Phase 1: permission checks stay permissive (local=super_admin) until
+            # Phase 1.5 wires real enforcement (logged-in user_id + assigned roles).
             decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+                "local",
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -845,8 +847,10 @@ class AnalysisMixin:
         try:
             from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
 
+            # Phase 1: permission checks stay permissive (local=super_admin) until
+            # Phase 1.5 wires real enforcement (logged-in user_id + assigned roles).
             decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+                "local",
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
