@@ -58,7 +58,10 @@ class LocalAIStatus:
 
 def _http_get_json(url: str, timeout: float) -> dict:
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as rsp:  # noqa: S310 — 本机回环地址
+    # Ollama 本机回环地址: 绕过系统代理(owner 机器 HTTP_PROXY=Clash 127.0.0.1:7890 且未排除 localhost
+    # → 不绕过则探测被路由进代理、连不上自己, "检测"会误报未安装)。
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as rsp:  # noqa: S310 — 本机回环地址
         text = rsp.read().decode("utf-8", errors="replace")
         return json.loads(text) if text else {}
 

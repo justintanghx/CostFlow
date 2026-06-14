@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -109,6 +110,16 @@ class AIAnalysisOptions:
 # Provider interface + implementations
 # ---------------------------------------------------------------------------
 
+def _is_local_host(url: str) -> bool:
+    """本地回环地址?(Ollama 默认 localhost:11434)。这些地址要**绕过系统代理**。
+
+    owner 机器把 HTTP_PROXY 设成 Clash(127.0.0.1:7890)且未排除 localhost → 不绕过的话, 本地
+    AI 调用会被路由进代理、连不上自己而卡死/失败(实测)。云端 API 仍走系统代理(可能需要它)。
+    """
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+
 def _post_json(
     url: str,
     payload: Dict[str, Any],
@@ -125,8 +136,13 @@ def _post_json(
         },
         method="POST",
     )
+    # 本地 Ollama 用空代理 opener(绕过系统代理); 云端用默认 opener(尊重系统代理)。
+    if _is_local_host(url):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    else:
+        opener = urllib.request.build_opener()
     try:
-        with urllib.request.urlopen(req, timeout=timeout or 120) as rsp:
+        with opener.open(req, timeout=timeout or 120) as rsp:
             text = rsp.read().decode("utf-8", errors="replace")
             return json.loads(text) if text else {}
     except urllib.error.HTTPError as e:
