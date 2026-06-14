@@ -91,6 +91,15 @@ class GridInteractionMixin:
             col_key,
             view_mode=view_mode,
         )
+        # 条 6: 成本汇总视角去掉 翻译/下载/AI 等标准右键动作(那里用不上)。
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            eff_mode = view_mode if view_mode is not None else getattr(self, "_v2_view_mode", None)
+            if eff_mode == ViewMode.COST_SUMMARY:
+                return ()
+        except Exception:
+            pass
         return RightClickActionService(self._costflow_db).available_actions(context)
 
     def _v2_dispatch_right_click_action(
@@ -262,8 +271,13 @@ class GridInteractionMixin:
             )
         )
 
-    def _v2_show_cell_history(self, record_id: int, col_key: str) -> None:
-        """打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。"""
+    def _v2_show_cell_history(
+        self, record_id: int, col_key: str, *, grid=None, row_id: str = ""
+    ) -> None:
+        """打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。
+
+        条 6: 原「查看修改详情 / 公式来源」已并入本弹窗——顶部附带 公式来源 / 覆盖 / 冲突。
+        """
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
@@ -275,27 +289,50 @@ class GridInteractionMixin:
             history = AdjustmentLogDAO(db).for_cell(record_id, col_key)
             col = COLUMN_BY_KEY.get(col_key)
             label = col.label if col is not None else col_key
-            CellHistoryDialog(history, column_label=label, parent=self).exec()
+            details_text = self._v2_cell_details_text(row_id or "", col_key, grid=grid)
+            CellHistoryDialog(
+                history, column_label=label, details_text=details_text, parent=self
+            ).exec()
         except Exception as e:
             print(f"_v2_show_cell_history warning: {e}")
+
+    def _v2_cell_details_text(self, row_id: str, col_key: str, *, grid=None) -> str:
+        """条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。"""
+        if self._costflow_db is None or not col_key:
+            return ""
+        try:
+            from costflow.services.right_click_actions import RightClickActionService
+
+            target_grid = grid if grid is not None else self._v2_dyn_grid
+            if target_grid is not None and row_id:
+                context = self._v2_selection_context_from_grid(target_grid, row_id, col_key)
+            else:
+                context = self._v2_selection_context_for_action_service(row_id, col_key)
+            result = RightClickActionService(self._costflow_db).modify_details(context)
+            if result.allowed:
+                return self._v2_format_modify_details_payload(result.payload)
+        except Exception as e:
+            print(f"_v2_cell_details_text warning: {e}")
+        return ""
 
     def _v2_build_grid_context_extra_sections(self, row_id: str, col_key: str, *, grid=None):
         """View-specific entries that sit below the standard service/clipboard block."""
         sections: list[GridContextMenuSection] = []
         summary_actions: list[tuple[str, Callable[[], None], bool]] = []
         if str(row_id or "").startswith("summary-"):
+            # 条 6: 「调整项目映射」整功能退役(现按识别项目名称统计, 不再需要项目映射)。
             summary_actions.extend(
                 [
                     ("跳转到该项目科目明细", lambda: self._v2_open_cost_summary_project(row_id), True),
                     ("在独立窗口打开该项目", lambda: self._v2_open_scoped_project_window(row_id), True),
-                    ("调整项目映射…", lambda: self._v2_adjust_project_mapping(row_id), True),
                 ]
             )
         if summary_actions:
             sections.append(GridContextMenuSection(actions=summary_actions, separator_before=True))
 
         explain_actions: list[tuple[str, Callable[[], None], bool]] = []
-        if self._costflow_cost_codes is not None:
+        # 条 6: 成本汇总视角(summary- 行)右键去掉「显示科目详细解释」。
+        if self._costflow_cost_codes is not None and not str(row_id or "").startswith("summary-"):
             if grid is not None and grid is not self._v2_dyn_grid:
                 explain_actions.append(
                     (
@@ -317,7 +354,14 @@ class GridInteractionMixin:
 
         rec_id = self._v2_record_id_for_grid_row(grid, row_id)
         download_actions: list[tuple[str, Callable[[], None], bool]] = []
-        if rec_id >= 0:
+        # 条 6: 下载附件去重 + 只在流程/科目视角显示(其它视角不需要); 单行下载即可。
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            _download_ok = getattr(self, "_v2_view_mode", None) in (ViewMode.FLOW, ViewMode.COST_CODE)
+        except Exception:
+            _download_ok = False
+        if rec_id >= 0 and _download_ok:
             download_actions.extend(
                 [
                     ("打开此行链接", lambda: self._v2_on_row_double_clicked(row_id, "attachment"), True),
@@ -332,7 +376,11 @@ class GridInteractionMixin:
         history_actions: list[tuple[str, Callable[[], None], bool]] = []
         if rec_id >= 0 and col_key:
             history_actions.append(
-                ("查看单元格历史", lambda: self._v2_show_cell_history(rec_id, col_key), True)
+                (
+                    "查看单元格历史",
+                    lambda: self._v2_show_cell_history(rec_id, col_key, grid=grid, row_id=row_id),
+                    True,
+                )
             )
         if history_actions:
             sections.append(GridContextMenuSection(actions=history_actions, separator_before=True))
@@ -433,10 +481,7 @@ class GridInteractionMixin:
         if recog_actions:
             sections.append(GridContextMenuSection(actions=recog_actions, separator_before=True))
 
-        batch_actions = [
-            ("批量替换…", lambda: self._v2_open_batch_replace(col_key), True),
-        ]
-        sections.append(GridContextMenuSection(actions=batch_actions, separator_before=True))
+        # 条 6: 右键「批量替换…」已按 owner 要求移除(所有视角)。
         return sections
 
     def _v2_grid_context_stub(self, row_id, col_key, global_pos):

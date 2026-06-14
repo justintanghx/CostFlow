@@ -94,8 +94,11 @@ class GridContextMenuTest(unittest.TestCase):
             ),
         )
         labels = [action.text() for action in qmenu.actions() if not action.isSeparator()]
-        self.assertEqual(labels[0], ACTION_LABELS_ZH[ACTION_MODIFY_DETAILS])
-        self.assertEqual(labels[1], ACTION_LABELS_ZH[ACTION_TRANSLATE])
+        # 条 6: 标准块已去掉「查看修改详情/公式来源」(并入单元格历史) 与「下载所选行附件」
+        # (去重并限到流程/科目视角), 故首项现为「翻译所选单元格」。
+        self.assertEqual(labels[0], ACTION_LABELS_ZH[ACTION_TRANSLATE])
+        self.assertNotIn(ACTION_LABELS_ZH[ACTION_MODIFY_DETAILS], labels)
+        self.assertNotIn(ACTION_LABELS_ZH[ACTION_DOWNLOAD], labels)
         self.assertTrue(any("复制" in label for label in labels))
         self.assertNotIn("统一动作服务", labels)
 

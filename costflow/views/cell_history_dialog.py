@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -44,16 +45,27 @@ class CellHistoryDialog(QDialog):
         history: Sequence,
         *,
         column_label: str = "",
+        details_text: str = "",
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.setObjectName("cell_history_dialog")
         self.setWindowTitle("单元格历史")
-        self.resize(640, 420)
+        self.resize(640, 480)
 
         layout = QVBoxLayout(self)
         title = "该单元格的修改历史" + (f"（{column_label}）" if column_label else "")
         layout.addWidget(QLabel(title))
+
+        # 条 6: 原「查看修改详情 / 公式来源」已并入本弹窗——顶部展示 公式来源 / 覆盖 / 冲突。
+        if details_text:
+            layout.addWidget(QLabel("公式来源 / 覆盖 / 冲突："))
+            detail_box = QPlainTextEdit(self)
+            detail_box.setObjectName("cell_history_details")
+            detail_box.setReadOnly(True)
+            detail_box.setPlainText(details_text)
+            detail_box.setMaximumHeight(150)
+            layout.addWidget(detail_box)
 
         table = QTableWidget(0, len(_COLUMNS), self)
         table.setObjectName("cell_history_table")

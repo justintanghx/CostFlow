@@ -30,10 +30,10 @@ ACTION_LABELS_ZH = {
     ACTION_AI_ANALYZE: "AI 分析所选行…",
 }
 
+# 条 6(右键梳理): 「查看修改详情/公式来源」已并入「查看单元格历史」, 故标准块去掉 MODIFY_DETAILS;
+# 下载附件去重并限到 流程/科目视角(改由额外区的「下载此行附件」单项), 故标准块去掉 DOWNLOAD。
 STANDARD_ACTION_ORDER = (
-    ACTION_MODIFY_DETAILS,
     ACTION_TRANSLATE,
-    ACTION_DOWNLOAD,
     ACTION_AI_ANALYZE,
 )
 

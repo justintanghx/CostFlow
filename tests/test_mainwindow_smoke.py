@@ -774,16 +774,12 @@ def test_scoped_window_and_right_click_service_integration(loaded_window, sample
     assert window._v2_clear_header_filters_btn is not None
     assert window._v2_view_filters_btn is not None
 
+    # 条 6: 成本汇总视角右键不再提供 翻译/下载/AI/修改详情 标准动作(那里用不上)。
     actions = window._v2_right_click_service_actions(
         summary_row.row_id,
         "summary_total_paid",
     )
-    assert {action.action_id for action in actions} >= {
-        "translate.selected_cells",
-        "download.selected_rows",
-        "ai.analyze_selection",
-        "details.modify",
-    }
+    assert {action.action_id for action in actions} == set()
 
     values = window._v2_grid_row_values_for_context(summary_row.row_id)
     project_id = str(values.get("summary_project_id") or "").strip()
@@ -937,14 +933,20 @@ def test_unified_context_menu_actions_visible(loaded_window, sample_projects):
     window._v2_on_view_mode_changed(ViewMode.FLOW)
     row = _record_rows(window)[0]
     col_key = window._v2_dyn_grid.grid_model().columns()[0].key
+    extra = window._v2_build_grid_context_extra_sections(
+        row.row_id, col_key, grid=window._v2_dyn_grid
+    )
     menu = window._v2_build_grid_context_menu(
         window._v2_dyn_grid,
         row.row_id,
         col_key,
+        extra_sections=extra,
     )
     labels = [action.text() for action in menu.actions() if not action.isSeparator()]
     assert any("翻译" in label for label in labels)
-    assert any("修改详情" in label or "公式来源" in label for label in labels)
+    # 条 6: 「查看修改详情/公式来源」已并入「查看单元格历史」, 流程视角右键应有单元格历史、无修改详情。
+    assert any("单元格历史" in label for label in labels)
+    assert not any("修改详情" in label or "公式来源" in label for label in labels)
     assert not any(action.text() == "统一动作服务" for action in menu.actions())
 
 

@@ -37,11 +37,19 @@ class DownloadMixin:
         return record_to_legacy_dict(rec)
 
     def _v2_download_single_row(self, record_id: int) -> None:
-        """Right-click "下载此行附件" — delegate to the legacy single-row downloader."""
-        if record_id < 0 or record_id >= len(self.all_records):
+        """Right-click "下载此行附件" — delegate to the legacy single-row downloader.
+
+        条 6 修复: v2 的 ``record_id`` 是 record_key 的 63-bit 哈希(大整数), 不是 ``all_records``
+        的位置下标。旧代码 ``record_id >= len(self.all_records)`` 恒为真 → 静默 return, 导致点击
+        「下载此行附件」毫无反应。改为按 id 取真实 Record, 转成下载器需要的 legacy dict 再下载。
+        """
+        rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
+        if rec is None:
+            QMessageBox.information(self, "下载", "未找到该行对应的流程数据，无法下载。")
             return
         try:
-            self.download_single_record(record_id, self.all_records[record_id])
+            legacy = self._record_to_legacy_dict(rec)
+            self.download_single_record(record_id, legacy)
         except Exception as e:
             QMessageBox.warning(self, "下载", f"无法启动下载:\n{e}")
 
