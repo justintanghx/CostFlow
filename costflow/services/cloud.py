@@ -199,6 +199,10 @@ class CloudClient:
         """Login username of the current user (empty when unknown/logged out)."""
         return str(self._username or "")
 
+    def current_user_id(self) -> str:
+        """User id of the logged-in user (empty string when logged out)."""
+        return str(self._user_id or "")
+
     def remembered_user(self) -> Optional[dict]:
         """Cached identity for offline / auto re-login, or ``None``.
 

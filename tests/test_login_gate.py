@@ -175,3 +175,64 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     assert client2.remembered_user() is None
 
     db.close()
+
+
+def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch):
+    """Unconfigured server (offline single-machine) → gate passes, session stays local."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # exercise real logic
+    import CostFlow
+    from costflow.views.cloud_login_dialog import run_login_gate
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        w.ensure_db_only()
+        assert w._costflow_cloud is not None
+        assert not w._costflow_cloud.is_configured
+        assert run_login_gate(w) is True
+        assert w.session.is_local  # unchanged
+    finally:
+        w.close()
+
+
+def test_run_login_gate_offline_autologin_with_remembered(qapp, tmp_path, monkeypatch):
+    """Configured + remembered user → admitted offline, session filled, no dialog."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    import CostFlow
+    from costflow.views.cloud_login_dialog import run_login_gate
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        w.ensure_db_only()
+        cloud = w._costflow_cloud
+        cloud.configure("http://example.invalid", "anon")
+        # Simulate a prior remember-me login by writing the cached settings.
+        cloud._save_setting("cloud.user_id", "uid-9")
+        cloud._save_setting("cloud.username", "lucy")
+        cloud._save_setting("cloud.remember", "1")
+
+        assert run_login_gate(w) is True
+        assert w.session.user_id == "uid-9"
+        assert w.session.username == "lucy"
+        assert w.session.is_offline is True
+    finally:
+        w.close()
+
+
+def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):
+    """Configured + not remembered → modal gate shown; conftest makes exec()
+    Rejected → gate returns False (main() would exit), session untouched."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    import CostFlow
+    from costflow.views.cloud_login_dialog import run_login_gate
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        w.ensure_db_only()
+        w._costflow_cloud.configure("http://example.invalid", "anon")  # no remember
+        assert run_login_gate(w) is False
+        assert w.session.is_local
+    finally:
+        w.close()

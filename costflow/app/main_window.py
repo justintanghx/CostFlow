@@ -4209,6 +4209,18 @@ def main():
     app = QApplicationClass(sys.argv)
     app.setStyle("Fusion")
     window = MainWindow()
+    # Phase 1 登录: open the DB and run the login gate BEFORE showing the window.
+    # No-op offline / when the server is unconfigured / under pytest — see
+    # run_login_gate; a remembered user is auto-admitted, otherwise the modal
+    # gate is shown and 取消/退出 ends the program without showing the window.
+    try:
+        window.ensure_db_only()
+        from costflow.views.cloud_login_dialog import run_login_gate
+
+        if not run_login_gate(window):
+            return
+    except Exception as e:
+        print(f"login gate warning: {e}")
     window.show()
     sys.exit(app.exec())
 
