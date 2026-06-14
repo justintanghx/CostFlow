@@ -247,6 +247,18 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         self.assertEqual(l1[3:], [l1[3]] * 3)  # 后3列生活面积
         self.assertNotEqual(l1[0], l1[3])
 
+    def test_total_row_present_and_not_editable(self):
+        # 条7: 指标矩阵尾部合计行存在且整行不可编辑(基准指标列等也锁)。
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(*_tables())
+        benchmark = w._loaded["benchmark"]
+        model = w.table_view("benchmark").model().sourceModel()
+        last = model.rowCount() - 1
+        self.assertEqual(model.item(last, 0).text(), "合计（当前筛选）")  # 末行=合计行
+        bi = next(i for i, c in enumerate(benchmark.columns) if c.key == "mx_benchmark")
+        self.assertFalse(model.item(last, bi).isEditable())  # 合计行可编辑列也锁
+
 
 if __name__ == "__main__":
     unittest.main()

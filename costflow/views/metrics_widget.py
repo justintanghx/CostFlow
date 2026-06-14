@@ -315,7 +315,10 @@ class MetricsViewWidget(QWidget):
                 if col.key == "mx_code" and 1 < lvl <= 3:
                     text = "　　" * (lvl - 1) + text
                 item = QStandardItem(text)
-                editable = bool(col.editable or (col.key in row.editable_override))
+                # 条7: 合计行(is_group)整行不可编辑(基准指标列等也不让改)。
+                editable = bool(col.editable or (col.key in row.editable_override)) and not getattr(
+                    row, "is_group", False
+                )
                 item.setEditable(editable)
                 if col.align == "right":
                     item.setTextAlignment(right)

@@ -38,7 +38,7 @@ class BuildingMatrixTest(unittest.TestCase):
 
     def test_row_values(self):
         t = build_building_matrix(self.per_project, ["P1", "P2"])
-        self.assertEqual(len(t.rows), 1)
+        self.assertEqual(len(t.rows), 2)  # 1 数据行 + 条7 合计行
         cells = t.rows[0].cells
         self.assertEqual(cells["mx_code"], "01-11-0010")
         self.assertEqual(cells["mx_desc"], "钢筋")
@@ -46,6 +46,11 @@ class BuildingMatrixTest(unittest.TestCase):
         self.assertEqual(cells["P1::budget_per_building"], "200.00")  # 400000/2000
         self.assertEqual(cells["P2::budget_per_building"], "200.00")  # 200000/1000
         self.assertEqual(cells["P1::dynamic_per_building"], "180.00")  # 360000/2000
+        # 条7: 合计行只合计绝对金额(预算/动态), 单方不合计。
+        total = t.rows[-1]
+        self.assertEqual(total.row_id, "__metric_total__")
+        self.assertEqual(total.cells["P1::budget"], "400,000.00")  # 单行求和=本身
+        self.assertNotIn("P1::budget_per_building", total.cells)  # 单方不进合计
 
     def test_code_column_shows_combined_keeps_bare_in_raw(self):
         # item6: 建面/基准矩阵 Code 列显 combined(与科目视角一致); 裸码留 raw_cells 供编辑/定位。
@@ -94,9 +99,10 @@ class BuildingMatrixTest(unittest.TestCase):
 
         code_list = [("01-00-0000", 1), ("01-11-0000", 2), ("01-11-0010", 3), ("99-99-9999", 3)]
         t = build_building_matrix(self.per_project, ["P1"], code_list=code_list)
-        codes = [r.cells["mx_code"] for r in t.rows]
+        data = [r for r in t.rows if r.row_id != "__metric_total__"]  # 条7: 排除合计行
+        codes = [r.cells["mx_code"] for r in data]
         self.assertEqual(codes, ["01-00-0000", "01-11-0000", "01-11-0010", "99-99-9999"])
-        by_code = {r.cells["mx_code"]: r for r in t.rows}
+        by_code = {r.cells["mx_code"]: r for r in data}
         self.assertEqual(by_code["01-00-0000"].background, LEVEL_BG[1])  # L1 深蓝
         self.assertEqual(by_code["01-11-0010"].background, LEVEL_BG[3])  # L3 浅
         # 无数据的码也出行(单方列空), 不丢。
@@ -223,7 +229,10 @@ class ContractTableTest(unittest.TestCase):
         )
         t = build_contract_table(rates)
         self.assertEqual(len(t.columns), 14)
-        self.assertEqual(len(t.rows), 1)
+        self.assertEqual(len(t.rows), 2)  # 1 数据行 + 条7 合计行
+        self.assertEqual(t.rows[-1].row_id, "__metric_total__")
+        self.assertEqual(t.rows[-1].cells["mc_amount"], "400,000.00")  # 只合计合同拆分金额
+        self.assertNotIn("mc_per_building", t.rows[-1].cells)  # 单方不进合计
         row = t.rows[0]
         self.assertEqual(row.cells["mc_scope"], "框架合同")
         self.assertEqual(row.cells["mc_code"], "01-11-0010")

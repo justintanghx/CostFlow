@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from ..cost_logic import area_value, compute_area_metric
 from ..services.outline import classify_cost_code_level
 from .grid import GridRow
-from .grid_columns import GridColumn
+from .grid_columns import GridColumn, ViewMode
 
 G_FIXED = "mx_fixed"  # 固定信息列组(Cost Code/描述/基准指标)
 G_CONTRACT = "mx_contract"  # 合同单方竖表列组
@@ -98,6 +98,21 @@ def _code_rows(code_list, per_project: dict, project_order: list[str]):
     return [(c, classify_cost_code_level(c)) for c in _all_codes(per_project, project_order)]
 
 
+def _append_metric_total(rows: list, columns: list) -> None:
+    """条7(owner): 指标矩阵尾部加固定合计行(只合计绝对金额列 no_footer_sum=False)。
+
+    复用经测试的 build_footer_row(延迟导入避免 presenter↔metrics_view 循环); 合计行 is_group=True
+    (widget 据此置不可编辑)、cost_code_level=0(永不折叠)。无金额列则不加。"""
+    if not rows:
+        return
+    from costflow.views.presenter import build_footer_row  # 延迟导入: 防循环
+
+    footer = build_footer_row(rows, columns, ViewMode.METRICS)
+    if footer is not None:
+        footer.row_id = "__metric_total__"
+        rows.append(footer)
+
+
 def build_building_matrix(
     per_project: dict,
     project_order: list[str],
@@ -144,7 +159,18 @@ def build_building_matrix(
         l_txt = f"生活面积 {_fmt_num(l_area)}".strip() if l_area else "生活面积"
         for i, (suffix, label, _src) in enumerate(per_proj_specs):
             key = f"{pid}::{suffix}"
-            columns.append(GridColumn(key, label, grp, is_amount=True, align="right", width=104))
+            columns.append(
+                GridColumn(
+                    key,
+                    label,
+                    grp,
+                    is_amount=True,
+                    align="right",
+                    width=104,
+                    # 条7: 只有绝对金额(预算/动态)进合计行; 单方比率相加无意义。
+                    no_footer_sum=suffix not in ("budget", "dynamic"),
+                )
+            )
             # 中间行(Excel 式): 前 3 列归「建筑面积」、后 3 列归「生活面积」(各显其面积值, 合并)。
             if i < 3:
                 mid_labels[key] = (b_txt, f"mid::{pid}::b")
@@ -171,6 +197,7 @@ def build_building_matrix(
         )
         brow.raw_cells["cost_code"] = code  # 裸码(mx_code 现显 combined, 编辑/定位仍用裸码)
         rows.append(brow)
+    _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
     return MetricTable(columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels)
 
 
@@ -212,7 +239,16 @@ def build_benchmark_matrix(
         group_labels[grp] = str(names_by_project.get(pid) or pid)
         for suffix, label in zip(per_proj_specs, per_proj_labels, strict=True):
             columns.append(
-                GridColumn(f"{pid}::{suffix}", label, grp, is_amount=True, align="right", width=104)
+                GridColumn(
+                    f"{pid}::{suffix}",
+                    label,
+                    grp,
+                    is_amount=True,
+                    align="right",
+                    width=104,
+                    # 条7: 只合计绝对金额(预算/动态); 基准工程量(各码同值)与单方比率不求和。
+                    no_footer_sum=suffix not in ("budget", "dynamic"),
+                )
             )
     rows: list[GridRow] = []
     for code, level in _code_rows(code_list, per_project_amounts, project_order):
@@ -246,6 +282,7 @@ def build_benchmark_matrix(
         row.raw_cells["cost_code"] = code  # 裸码: 基准指标编辑回写按裸码定位(mx_code 已显 combined)
         row.editable_override.add("mx_benchmark")
         rows.append(row)
+    _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
     return MetricTable(columns=columns, rows=rows, group_labels=group_labels)
 
 
@@ -311,6 +348,8 @@ def build_contract_table(contract_rows: list) -> MetricTable:
                 G_CONTRACT,
                 editable=editable,
                 is_amount=is_amt,
+                # 条7: 只「合同拆分Cost Code金额」进合计; 单方比率与各行面积(同项目重复)不求和。
+                no_footer_sum=is_amt and key != "mc_amount",
                 align="right" if is_amt else "left",
                 dropdown="area_type" if key == "mc_benchmark" else None,
                 width=130 if key in ("mc_scope", "mc_amount") else 100,
@@ -347,4 +386,5 @@ def build_contract_table(contract_rows: list) -> MetricTable:
         )
         row.editable_override.update({"mc_remark", "mc_benchmark"})
         rows.append(row)
+    _append_metric_total(rows, columns)  # 条7: 尾部固定合计行(只合计合同拆分金额)
     return MetricTable(columns=columns, rows=rows, group_labels={G_CONTRACT: ""})
