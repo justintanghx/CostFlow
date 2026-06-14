@@ -104,5 +104,66 @@ class ContractLedgerImportTest(unittest.TestCase):
         self.assertEqual(detect_parent_items_columns(header), [2, 4, 5])
 
 
+class ApexHomeFormatTest(unittest.TestCase):
+    """条2: 第二种合同台账格式 Apex Home(Awarded 1/0 + Awarded Bidder)。"""
+
+    APEX_HEADER = ["Project", "Scope of Work", "Vendor", "Awarded", "Awarded Bidder", "Amount"]
+
+    def test_detect_format_apex_vs_al(self):
+        from costflow.services.contract_ledger_import import detect_contract_format
+
+        self.assertEqual(detect_contract_format(self.APEX_HEADER), "apex_home")
+        # AL homes(文字状态, 无 Awarded Bidder)→ al_homes。
+        self.assertEqual(
+            detect_contract_format(["项目", "合同范围", "供应商", "Award Status"]), "al_homes"
+        )
+
+    def test_awarded_flag_not_grabbing_bidder_column(self):
+        # 护栏: "Awarded"(旗标)→列3, "Awarded Bidder"(中标供应商)→列4, 不混。
+        cm = detect_contract_columns(self.APEX_HEADER)
+        self.assertEqual(cm["awarded_flag"], 3)
+        self.assertEqual(cm["awarded_bidder"], 4)
+
+    def test_resolve_award_category_apex(self):
+        from costflow.services.contract_ledger_import import resolve_award_category
+
+        won = {"awarded_flag": "1", "awarded_bidder": "ABC 公司"}
+        self.assertEqual(resolve_award_category(won, "apex_home"), "won")
+        # 1 但无中标供应商 → 未确认中标 → reviewing(不算中标)。
+        self.assertEqual(
+            resolve_award_category({"awarded_flag": "1", "awarded_bidder": ""}, "apex_home"),
+            "reviewing",
+        )
+        # 0 → 未中标。
+        self.assertEqual(
+            resolve_award_category({"awarded_flag": "0", "awarded_bidder": ""}, "apex_home"), "lost"
+        )
+        # 空白 → 投标中。
+        self.assertEqual(
+            resolve_award_category({"awarded_flag": "", "awarded_bidder": ""}, "apex_home"),
+            "reviewing",
+        )
+        # Excel 把 1 读成数字 1.0 也认。
+        self.assertEqual(
+            resolve_award_category({"awarded_flag": 1.0, "awarded_bidder": "X"}, "apex_home"), "won"
+        )
+
+    def test_resolve_award_category_al_homes_delegates(self):
+        from costflow.services.contract_ledger_import import resolve_award_category
+
+        self.assertEqual(resolve_award_category({"award_status": "Awarded"}, "al_homes"), "won")
+        self.assertEqual(
+            resolve_award_category({"award_status": "Awarded to Other Bidder"}, "al_homes"), "lost"
+        )
+
+    def test_resolve_vendor_falls_back_to_awarded_bidder(self):
+        from costflow.services.contract_ledger_import import resolve_vendor
+
+        # Apex 无独立供应商列 → 用中标供应商兜底。
+        self.assertEqual(resolve_vendor({"vendor": "", "awarded_bidder": "ABC 公司"}), "ABC 公司")
+        # 有独立供应商列时仍以它为准。
+        self.assertEqual(resolve_vendor({"vendor": "老王", "awarded_bidder": "ABC"}), "老王")
+
+
 if __name__ == "__main__":
     unittest.main()

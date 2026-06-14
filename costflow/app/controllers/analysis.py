@@ -1867,12 +1867,12 @@ class AnalysisMixin:
         from costflow.services.contract_ledger_import import (
             REQUIRED_FIELDS,
             award_label,
-            classify_award_status,
             detect_contract_columns,
             detect_header_row,
             detect_parent_items_columns,
             parse_contract_rows,
             resolve_amount,
+            resolve_award_category,
             resolve_vendor,
         )
 
@@ -1918,7 +1918,9 @@ class AnalysisMixin:
                 TargetSpec("method", "承包方式"),
                 TargetSpec("final_price", "Final Contract Price", hint="非空时以它为准"),
                 TargetSpec("proposal_amount", "Proposal Amount", hint="Final 为空时用它"),
-                TargetSpec("award_status", "投标状态 Award Status"),
+                TargetSpec("award_status", "投标状态 Award Status", hint="AL homes: 文字状态"),
+                TargetSpec("awarded_flag", "Awarded (1/0)", hint="Apex: 1=中标旗标"),
+                TargetSpec("awarded_bidder", "Awarded Bidder", hint="Apex: 中标供应商"),
                 TargetSpec("signed_date", "报价/签订日期"),
                 TargetSpec("remark", "备注"),
             ]
@@ -1932,8 +1934,14 @@ class AnalysisMixin:
         if not rows:
             QMessageBox.information(self, "合同台账导入", "未在该表里解析到任何合同行。")
             return
-        # owner #6: 有投标状态列 → 让用户选导入范围(未中标 Awarded to Other Bidder 一律不导入)。
-        has_award = "award_status" in colmap
+        # 条2: 识别格式 —— AL homes(文字状态) vs Apex Home(Awarded 1/0 + Awarded Bidder)。
+        fmt = (
+            "apex_home"
+            if ("awarded_flag" in colmap and "awarded_bidder" in colmap)
+            else "al_homes"
+        )
+        # owner #6/条2: 有投标状态(任一格式) → 让用户选导入范围(未中标一律不导入)。
+        has_award = fmt == "apex_home" or "award_status" in colmap
         only_won = False
         if has_award:
             abox = QMessageBox(self)
@@ -1992,7 +2000,7 @@ class AnalysisMixin:
         affected: set[str] = set()
         touched_cids: list[str] = []  # 条27: 本次导入的合同 id
         for rec in rows:
-            cat = classify_award_status(rec.get("award_status")) if has_award else "unknown"
+            cat = resolve_award_category(rec, fmt) if has_award else "unknown"
             if has_award:
                 if cat == "lost":
                     continue  # 未中标永不导入

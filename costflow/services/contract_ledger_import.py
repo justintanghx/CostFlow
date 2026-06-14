@@ -23,8 +23,12 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
     "final_price": ["final contract price", "final price", "签约金额", "最终合同价", "成交价"],
     "proposal_amount": ["proposal amount", "报价金额", "报价", "投标金额"],
     "amount": ["合同金额", "金额", "amount", "总价", "合同价", "contract amount"],
-    # owner #6: 投标状态(Award Status)。
+    # owner #6: 投标状态(Award Status, AL homes 格式: 文字"中标/投标中/未中标")。
     "award_status": ["award status", "投标状态", "中标状态", "状态"],
+    # 修复批·条2 Apex Home 格式: Awarded 列 = 1/0/空(旗标), 另有 Awarded Bidder 列(中标供应商)。
+    # 注意 "awarded" 是 "awarded bidder" 的子串 → detect 里给 awarded_flag 加排除 bidder 的护栏。
+    "awarded_flag": ["awarded", "是否中标"],
+    "awarded_bidder": ["awarded bidder", "中标供应商", "中标单位", "中标人", "中标方"],
     "signed_date": [
         "报价/签订日期", "报价签订日期", "签订日期", "报价日期",
         "date proposed", "date requested", "signed date", "日期",
@@ -65,6 +69,37 @@ def classify_award_status(text) -> str:
     return "unknown"
 
 
+# 条2 Apex Home: Awarded 旗标的真/假取值(Excel 可能读成 1/1.0/"1")。
+_AWARDED_TRUE = {"1", "1.0", "y", "yes", "true", "是", "中标"}
+_AWARDED_FALSE = {"0", "0.0", "n", "no", "false", "否", "未中标"}
+
+
+def detect_contract_format(header: List) -> str:
+    """识别合同台账格式: 同时有 Awarded(旗标) + Awarded Bidder 两列 → 'apex_home'; 否则 'al_homes'。"""
+    cols = detect_contract_columns(header)
+    if "awarded_flag" in cols and "awarded_bidder" in cols:
+        return "apex_home"
+    return "al_homes"
+
+
+def resolve_award_category(rec: dict, fmt: str = "al_homes") -> str:
+    """合同行投标状态分类(跨两种格式) → 'won'/'reviewing'/'lost'/'unknown'。
+
+    - AL homes: 文字列 award_status → ``classify_award_status``。
+    - Apex Home(owner 条2): Awarded=1 且 Awarded Bidder 非空 → won; Awarded=0 → lost;
+      其余(空白, 或 1 但无中标供应商) → reviewing(投标中, 尚未确认中标)。
+    """
+    if fmt == "apex_home":
+        flag = _norm(rec.get("awarded_flag"))
+        bidder = str(rec.get("awarded_bidder") or "").strip()
+        if flag in _AWARDED_TRUE:
+            return "won" if bidder else "reviewing"
+        if flag in _AWARDED_FALSE:
+            return "lost"
+        return "reviewing"  # 空白 = 投标中
+    return classify_award_status(rec.get("award_status"))
+
+
 def award_label(category: str) -> str:
     """'won'/'reviewing' → 中文标签; 其它 → 空。"""
     return _AWARD_LABEL.get(category, "")
@@ -80,11 +115,12 @@ def resolve_amount(rec: dict):
 
 
 def resolve_vendor(rec: dict) -> str:
-    """owner #9: 父供应商(最后一个非空 Parent items)优先, 否则用供应商列。"""
+    """owner #9: 父供应商(最后一个非空 Parent items)优先, 否则供应商列;
+    条2: Apex 无独立供应商列时, 兜底用中标供应商(Awarded Bidder)。"""
     parents = rec.get("_parents") or []
     if parents:
         return parents[-1]
-    return rec.get("vendor") or ""
+    return rec.get("vendor") or rec.get("awarded_bidder") or ""
 
 
 def detect_contract_columns(header: List) -> Dict[str, int]:
@@ -94,7 +130,12 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
     for field, aliases in CONTRACT_FIELD_ALIASES.items():
         norm_aliases = [_norm(a) for a in aliases]
         for i, cell in enumerate(cells):
-            if cell and any(a in cell for a in norm_aliases):
+            if not cell:
+                continue
+            # 条2 护栏: "awarded" 旗标列不能匹配 "awarded bidder"(那是中标供应商列)。
+            if field == "awarded_flag" and "bidder" in cell:
+                continue
+            if any(a in cell for a in norm_aliases):
                 out[field] = i
                 break
     return out
