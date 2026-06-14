@@ -236,3 +236,28 @@ def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monk
         assert w.session.is_local
     finally:
         w.close()
+
+
+def test_ensure_default_config_embeds_server_without_ui(tmp_path, monkeypatch):
+    """Embedded URL + anon key auto-configure the client (so the UI shows no server
+    fields); an empty embedded anon key keeps the app offline (gate auto-passes)."""
+    from costflow.db import open_db
+    from costflow.services import cloud as cloud_mod
+
+    db = open_db(str(tmp_path / "t.db"))
+
+    # Empty embedded anon key (the shipped default until server setup) → offline.
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "")
+    c = cloud_mod.CloudClient(db)
+    assert c.ensure_default_config() is False
+    assert not c.is_configured
+
+    # Once the build embeds both, the client auto-configures — user sees no fields.
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_URL", "http://embedded.invalid:8000")
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "embedded-anon")
+    c2 = cloud_mod.CloudClient(db)
+    assert c2.ensure_default_config() is True
+    assert c2.is_configured
+    assert c2._setting("cloud.supabase_url") == "http://embedded.invalid:8000"
+
+    db.close()

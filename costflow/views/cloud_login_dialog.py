@@ -13,9 +13,11 @@ from __future__ import annotations
 from typing import Optional
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
 
 
@@ -158,138 +160,212 @@ class CloudLoginDialog(QDialog):
             QMessageBox.warning(self, "登录失败", "邮箱或密码不正确。")
 
 
-class LoginGateDialog(QDialog):
-    """Startup login gate (Phase 1 登录) — username + password.
+_GATE_QSS = """
+#Gate { background: #ffffff; }
+#Brand { font-size: 15px; font-weight: 600; color: #1c1c1e; }
+#ModeLink { border: none; background: transparent; color: #6e6e73; font-size: 13px; padding: 4px 6px; }
+#ModeLink:hover { color: #1c1c1e; }
+#Heading { font-size: 27px; font-weight: 600; color: #1c1c1e; }
+#Subtitle { font-size: 13px; color: #8a8a8e; }
+#Pill { background: #f3f3f6; border-radius: 23px; border: 1.5px solid #f3f3f6; }
+#PillIcon { font-size: 15px; color: #8a8a8e; }
+#PillEdit { background: transparent; border: none; font-size: 14px; color: #1c1c1e; }
+#Forgot { border: none; background: transparent; color: #0067c0; font-size: 12px; }
+#Forgot:hover { color: #0a4fa0; }
+#Primary { background: #1c1c1e; color: #ffffff; border: none; border-radius: 23px; font-size: 15px; font-weight: 600; }
+#Primary:hover { background: #34343a; }
+#Primary:pressed { background: #000000; }
+#Primary:disabled { background: #c7c7cc; color: #ffffff; }
+#Error { color: #d92d20; font-size: 13px; }
+#Hint { color: #8a8a8e; font-size: 12px; }
+QCheckBox { color: #5b5b60; font-size: 13px; spacing: 7px; }
+"""
 
-    Defers auth to ``CloudClient.login_with_username`` (username → internal email).
-    A collapsible 服务器设置 section lets a first-run admin paste the server URL +
-    anon key. ``取消/退出`` rejects the dialog; the caller (:func:`run_login_gate`)
-    treats a non-accepted result as "quit the program".
+
+class LoginGateDialog(QDialog):
+    """Startup login gate (Phase 1 登录) — modern 登录 ⇄ 注册 card.
+
+    Apple / Windows-11-flavoured: rounded pill inputs, a clean primary button and
+    a 登录/注册 toggle. The server URL + anon key are **never** shown — they are
+    baked into the build (see :meth:`CloudClient.ensure_default_config`). 登录
+    defers to ``CloudClient.login_with_username``; 注册 files an account request
+    (``PermissionService.submit_account_request``) for admin approval. Closing the
+    window / Esc rejects, and the caller (:func:`run_login_gate`) treats a
+    non-accepted result as "quit the program".
     """
 
     def __init__(self, client, parent=None):
         super().__init__(parent)
         self._client = client
-        self.setWindowTitle("登录 CostFlow")
-        self.setMinimumWidth(400)
+        self._signup = False
+        self.setObjectName("Gate")
+        self.setWindowTitle("CostFlow")
+        self.setFixedWidth(400)
+        self.setStyleSheet(_GATE_QSS)
         self._build_ui()
-        self._restore_config()
+        self._set_mode(False)
+
+    def _pill(self, icon: str, placeholder: str, *, password: bool = False):
+        frame = QFrame(self)
+        frame.setObjectName("Pill")
+        frame.setFixedHeight(46)
+        h = QHBoxLayout(frame)
+        h.setContentsMargins(16, 0, 16, 0)
+        h.setSpacing(10)
+        lbl = QLabel(icon, frame)
+        lbl.setObjectName("PillIcon")
+        h.addWidget(lbl)
+        edit = QLineEdit(frame)
+        edit.setObjectName("PillEdit")
+        edit.setPlaceholderText(placeholder)
+        if password:
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+        h.addWidget(edit, 1)
+        return frame, edit
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(30, 26, 30, 26)
+        outer.setSpacing(14)
 
-        title = QLabel("登录 CostFlow", self)
-        title.setStyleSheet("font-size:16px; font-weight:bold;")
-        outer.addWidget(title)
-        intro = QLabel("请输入用户名和密码登录。首次登录需联网。", self)
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#5f6368;")
-        outer.addWidget(intro)
+        # Header: logo + brand (left), mode-switch link (right).
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        try:
+            from costflow.paths import asset_path
 
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        form.setContentsMargins(0, 8, 0, 0)
-        self.edt_username = QLineEdit(self)
-        self.edt_username.setPlaceholderText("用户名")
-        form.addRow("用户名:", self.edt_username)
-        self.edt_password = QLineEdit(self)
-        self.edt_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.edt_password.setPlaceholderText("密码")
-        form.addRow("密码:", self.edt_password)
-        outer.addLayout(form)
+            pix = QPixmap(asset_path("logo.png"))
+            if not pix.isNull():
+                logo = QLabel(self)
+                logo.setPixmap(
+                    pix.scaledToHeight(24, Qt.TransformationMode.SmoothTransformation)
+                )
+                header.addWidget(logo)
+        except Exception:
+            pass
+        brand = QLabel("CostFlow", self)
+        brand.setObjectName("Brand")
+        header.addWidget(brand)
+        header.addStretch(1)
+        self.btn_mode = QPushButton("注册", self)
+        self.btn_mode.setObjectName("ModeLink")
+        self.btn_mode.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mode.clicked.connect(lambda: self._set_mode(not self._signup))
+        header.addWidget(self.btn_mode)
+        outer.addLayout(header)
 
-        self.chk_remember = QCheckBox("记住我，下次自动登录", self)
-        self.chk_remember.setChecked(True)
-        outer.addWidget(self.chk_remember)
+        self.lbl_heading = QLabel("登录", self)
+        self.lbl_heading.setObjectName("Heading")
+        outer.addWidget(self.lbl_heading)
+        self.lbl_sub = QLabel("", self)
+        self.lbl_sub.setObjectName("Subtitle")
+        self.lbl_sub.setWordWrap(True)
+        outer.addWidget(self.lbl_sub)
+
+        outer.addSpacing(4)
+        self.stack = QStackedWidget(self)
+        self.stack.addWidget(self._build_signin_page())
+        self.stack.addWidget(self._build_signup_page())
+        outer.addWidget(self.stack)
 
         self.lbl_error = QLabel("", self)
-        self.lbl_error.setStyleSheet("color:#d93025;")
+        self.lbl_error.setObjectName("Error")
         self.lbl_error.setWordWrap(True)
         self.lbl_error.setVisible(False)
         outer.addWidget(self.lbl_error)
 
-        # Collapsible server settings (first-run config: URL + anon key).
-        self.btn_toggle_adv = QPushButton("服务器设置 ▾", self)
-        self.btn_toggle_adv.setFlat(True)
-        self.btn_toggle_adv.setStyleSheet("text-align:left; color:#1a73e8;")
-        self.btn_toggle_adv.clicked.connect(self._toggle_adv)
-        outer.addWidget(self.btn_toggle_adv)
+    def _build_signin_page(self) -> QWidget:
+        page = QWidget(self)
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
 
-        self.adv_widget = QWidget(self)
-        adv = QFormLayout(self.adv_widget)
-        adv.setContentsMargins(0, 0, 0, 0)
-        self.edt_url = QLineEdit(self.adv_widget)
-        self.edt_url.setPlaceholderText("http://<服务器IP>:8000")
-        adv.addRow("服务器地址:", self.edt_url)
-        self.edt_anon = QLineEdit(self.adv_widget)
-        self.edt_anon.setEchoMode(QLineEdit.EchoMode.Password)
-        self.edt_anon.setPlaceholderText("anon key")
-        adv.addRow("Anon Key:", self.edt_anon)
-        self.adv_widget.setVisible(False)
-        outer.addWidget(self.adv_widget)
+        pill_u, self.edt_username = self._pill("👤", "用户名")
+        v.addWidget(pill_u)
+        pill_p, self.edt_password = self._pill("🔒", "密码", password=True)
+        v.addWidget(pill_p)
+        self.edt_username.returnPressed.connect(self.edt_password.setFocus)
+        self.edt_password.returnPressed.connect(self._on_login)
 
         row = QHBoxLayout()
-        self.btn_apply_account = QPushButton("申请账号…", self)
-        self.btn_apply_account.setFlat(True)
-        self.btn_apply_account.clicked.connect(self._apply_account_stub)
-        row.addWidget(self.btn_apply_account)
+        self.chk_remember = QCheckBox("记住我，下次自动登录", page)
+        self.chk_remember.setChecked(True)
+        row.addWidget(self.chk_remember)
         row.addStretch(1)
-        self.btn_quit = QPushButton("退出", self)
-        self.btn_quit.clicked.connect(self.reject)
-        row.addWidget(self.btn_quit)
-        self.btn_login = QPushButton("登录", self)
+        self.btn_forgot = QPushButton("忘记密码？", page)
+        self.btn_forgot.setObjectName("Forgot")
+        self.btn_forgot.setFlat(True)
+        self.btn_forgot.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_forgot.clicked.connect(self._forgot_stub)
+        row.addWidget(self.btn_forgot)
+        v.addLayout(row)
+
+        v.addSpacing(2)
+        self.btn_login = QPushButton("登 录", page)
+        self.btn_login.setObjectName("Primary")
+        self.btn_login.setFixedHeight(46)
         self.btn_login.setDefault(True)
+        self.btn_login.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_login.clicked.connect(self._on_login)
-        row.addWidget(self.btn_login)
-        outer.addLayout(row)
+        v.addWidget(self.btn_login)
+        return page
 
-    def _toggle_adv(self) -> None:
-        vis = not self.adv_widget.isVisible()
-        self.adv_widget.setVisible(vis)
-        self.btn_toggle_adv.setText("服务器设置 ▴" if vis else "服务器设置 ▾")
+    def _build_signup_page(self) -> QWidget:
+        page = QWidget(self)
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
 
-    def _restore_config(self) -> None:
-        try:
-            url = self._client._setting("cloud.supabase_url")  # type: ignore[attr-defined]
-            key = self._client._setting("cloud.supabase_anon_key")  # type: ignore[attr-defined]
-            if url:
-                self.edt_url.setText(url)
-            if key:
-                self.edt_anon.setText(key)
-            # First run (no server configured yet): expand the section so the
-            # admin can fill it in.
-            if not (url and key):
-                self._toggle_adv()
-        except Exception:
-            pass
+        pill_n, self.edt_su_name = self._pill("🪪", "姓名")
+        v.addWidget(pill_n)
+        pill_u, self.edt_su_user = self._pill("👤", "用户名（登录用，英文 / 数字）")
+        v.addWidget(pill_u)
+        pill_d, self.edt_su_dept = self._pill("🏢", "部门（选填）")
+        v.addWidget(pill_d)
 
-    def _apply_account_stub(self) -> None:
-        QMessageBox.information(
-            self,
-            "申请账号",
-            "请联系管理员为你开通账号(用户名 + 初始密码)。\n账号自助申请将在后续版本开放。",
+        v.addSpacing(2)
+        self.btn_signup = QPushButton("提交注册申请", page)
+        self.btn_signup.setObjectName("Primary")
+        self.btn_signup.setFixedHeight(46)
+        self.btn_signup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_signup.clicked.connect(self._on_signup)
+        v.addWidget(self.btn_signup)
+
+        hint = QLabel(
+            "提交后需管理员审核开通，开通后用「用户名 + 初始密码」登录。", page
         )
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        return page
 
-    def _show_error(self, msg: str) -> None:
+    def _set_mode(self, signup: bool) -> None:
+        self._signup = signup
+        self.stack.setCurrentIndex(1 if signup else 0)
+        self.lbl_heading.setText("注册" if signup else "登录")
+        self.lbl_sub.setText(
+            "填写信息提交注册申请。" if signup else "欢迎回来，请登录你的账号。"
+        )
+        self.btn_mode.setText("返回登录" if signup else "注册")
+        self.lbl_error.setVisible(False)
+        self.adjustSize()
+
+    def _forgot_stub(self) -> None:
+        QMessageBox.information(self, "忘记密码", "请联系管理员重置你的密码。")
+
+    def _error(self, msg: str) -> None:
         self.lbl_error.setText(msg)
         self.lbl_error.setVisible(True)
+        self.adjustSize()
 
     def _on_login(self) -> None:
-        url = self.edt_url.text().strip()
-        key = self.edt_anon.text().strip()
-        if url and key:
-            try:
-                self._client.configure(url, key)
-            except Exception as e:
-                self._show_error(f"无法保存服务器设置：{e}")
-                return
         if not self._client.is_configured:
-            self._show_error("尚未配置服务器地址 / Anon Key，请展开“服务器设置”填写。")
+            self._error("尚未连接服务器，暂时无法登录，请联系管理员。")
             return
         username = self.edt_username.text().strip()
         pwd = self.edt_password.text()
         if not username or not pwd:
-            self._show_error("请输入用户名和密码。")
+            self._error("请输入用户名和密码。")
             return
         self.btn_login.setEnabled(False)
         try:
@@ -298,13 +374,43 @@ class LoginGateDialog(QDialog):
             )
         except Exception as e:
             self.btn_login.setEnabled(True)
-            self._show_error(f"登录失败：{e}")
+            self._error(f"登录失败：{e}")
             return
         self.btn_login.setEnabled(True)
         if ok:
             self.accept()
         else:
-            self._show_error("用户名或密码不正确。")
+            self._error("用户名或密码不正确。")
+
+    def _on_signup(self) -> None:
+        name = self.edt_su_name.text().strip()
+        username = self.edt_su_user.text().strip()
+        dept = self.edt_su_dept.text().strip()
+        if not name or not username:
+            self._error("请至少填写姓名和用户名。")
+            return
+        from costflow.services.cloud import username_to_email
+
+        email = username_to_email(username)
+        display = f"{dept}·{name}" if dept else name
+        self.btn_signup.setEnabled(False)
+        try:
+            from costflow.services.permissions import PermissionService
+
+            PermissionService(self._client.db).submit_account_request(
+                email=email, display_name=display
+            )
+        except Exception as e:
+            self.btn_signup.setEnabled(True)
+            self._error(f"提交失败：{e}")
+            return
+        self.btn_signup.setEnabled(True)
+        QMessageBox.information(
+            self,
+            "注册申请已提交",
+            "你的账号申请已提交，请等待管理员审核开通。\n开通后用「用户名 + 初始密码」登录。",
+        )
+        self._set_mode(False)
 
 
 def _apply_session(window, user_id: str, username: str, *, offline: bool) -> None:

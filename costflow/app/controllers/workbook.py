@@ -48,6 +48,8 @@ class WorkbookMixin:
 
                 self._costflow_cloud = CloudClient(self._costflow_db)
                 self._costflow_cloud.restore_user_from_settings()
+                # Embed server URL/anon key so users never see server settings.
+                self._costflow_cloud.ensure_default_config()
             except Exception as e:
                 print(f"cloud client init warning: {e}")
         return self._costflow_db

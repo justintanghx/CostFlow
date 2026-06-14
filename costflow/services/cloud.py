@@ -71,6 +71,14 @@ def username_to_email(username: str) -> str:
     return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
 
 
+# Embedded server endpoint, baked into the build so users never see/enter server
+# settings. The anon key is semi-public (designed to ship in clients); it is
+# filled at server-setup time. Empty anon key => stay unconfigured (offline
+# single-machine) and the login gate auto-passes.
+DEFAULT_SUPABASE_URL = "http://124.223.205.189:8000"
+DEFAULT_SUPABASE_ANON_KEY = ""
+
+
 # ---------------------------------------------------------------------------
 # Conflict representation
 # ---------------------------------------------------------------------------
@@ -127,6 +135,24 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["anon_key"], anon_key)
         self._configured = True
         self._client = None  # force rebuild
+
+    def ensure_default_config(self) -> bool:
+        """Auto-configure from the embedded server URL + anon key (Phase 1 登录).
+
+        Lets the app connect to our server without ever showing the user server
+        settings. When both embedded values are present and nothing is configured
+        yet, persist them. Empty defaults → stay unconfigured (offline
+        single-machine, login gate auto-passes).
+        """
+        if self._configured:
+            return True
+        if DEFAULT_SUPABASE_URL and DEFAULT_SUPABASE_ANON_KEY:
+            try:
+                self.configure(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY)
+                return True
+            except Exception as e:
+                print(f"default cloud config warning: {e}")
+        return False
 
     @property
     def is_configured(self) -> bool:
