@@ -1882,9 +1882,9 @@ class AnalysisMixin:
         if not path:
             return
         try:
-            from openpyxl import load_workbook
+            from costflow.services.excel_safe_read import safe_load_workbook
 
-            wb = load_workbook(path, data_only=True)
+            wb = safe_load_workbook(path, data_only=True)
         except Exception as e:
             QMessageBox.warning(self, "合同台账导入", f"无法打开 Excel:\n{e}")
             return
@@ -2058,9 +2058,9 @@ class AnalysisMixin:
         if not path:
             return
         try:
-            from openpyxl import load_workbook
+            from costflow.services.excel_safe_read import safe_load_workbook
 
-            wb = load_workbook(path, data_only=True)
+            wb = safe_load_workbook(path, data_only=True)
         except Exception as e:
             QMessageBox.warning(self, "面积导入", f"无法打开 Excel:\n{e}")
             return
@@ -2158,9 +2158,9 @@ class AnalysisMixin:
         if not path:
             return
         try:
-            from openpyxl import load_workbook
+            from costflow.services.excel_safe_read import safe_load_workbook
 
-            wb = load_workbook(path, data_only=True)
+            wb = safe_load_workbook(path, data_only=True)
         except Exception as e:
             QMessageBox.warning(self, "承包范围导入", f"无法打开 Excel:\n{e}")
             return
@@ -2367,9 +2367,9 @@ class AnalysisMixin:
         if not path:
             return
         try:
-            from openpyxl import load_workbook
+            from costflow.services.excel_safe_read import safe_load_workbook
 
-            wb = load_workbook(path, data_only=True)
+            wb = safe_load_workbook(path, data_only=True)
         except Exception as e:
             QMessageBox.warning(self, "工人名单导入", f"无法打开 Excel:\n{e}")
             return
