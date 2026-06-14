@@ -1910,8 +1910,15 @@ class Grid(QTableView):
     def _on_frozen_section_resized(self, logical_index: int, _old: int, new_size: int) -> None:
         """用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。
 
-        防递归: 仅当主视图该列宽与新值不同才回写(回写会触发主视图 sectionResized →
-        _on_section_resized 把 overlay 设成同值, overlay 再触发本函数时主视图已相等 → 停)。"""
+        ★只镜像「冻结(可见)列」且新宽>0 的拖动。**绝不镜像 new_size==0**: overlay 隐藏非冻结列
+        (_sync_frozen_view 的 setColumnHidden)在 Qt 里会发 sectionResized(idx, old, 0), 若把这个 0
+        回写主视图, 会把所有非冻结列宽清零 → 右侧整片空白(owner 报「冻结后右边空白」的真因, 本函数
+        引入的回归, 在此堵死)。非冻结列的 resize 也一律不镜像。
+        防递归: 仅当主视图该列宽与新值不同才回写。"""
+        if new_size <= 0:
+            return
+        if logical_index not in set(self._frozen_logical_columns()):
+            return
         if self.columnWidth(logical_index) != new_size:
             self.setColumnWidth(logical_index, new_size)
 

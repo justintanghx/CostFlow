@@ -3287,14 +3287,14 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | method | `Grid._update_frozen_geometry `(private)`` | 1875 |  |
 | method | `Grid._on_section_resized `(private)`` | 1903 |  |
 | method | `Grid._on_frozen_section_resized `(private)`` | 1910 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
-| method | `Grid._on_row_resized `(private)`` | 1918 |  |
-| method | `Grid.resizeEvent` | 1921 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 1927 |  |
-| method | `Grid.scrollTo` | 1951 |  |
-| method | `Grid._on_double_click `(private)`` | 1958 |  |
-| method | `Grid._on_click `(private)`` | 1965 |  |
-| method | `Grid._on_context `(private)`` | 1972 |  |
-| method | `Grid._on_header_clicked `(private)`` | 1980 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `Grid._on_row_resized `(private)`` | 1925 |  |
+| method | `Grid.resizeEvent` | 1928 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 1934 |  |
+| method | `Grid.scrollTo` | 1958 |  |
+| method | `Grid._on_double_click `(private)`` | 1965 |  |
+| method | `Grid._on_click `(private)`` | 1972 |  |
+| method | `Grid._on_context `(private)`` | 1979 |  |
+| method | `Grid._on_header_clicked `(private)`` | 1987 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 

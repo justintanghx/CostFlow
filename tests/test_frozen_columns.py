@@ -123,6 +123,28 @@ class FrozenColumnsTest(unittest.TestCase):
         self.assertEqual(self.g.columnWidth(c0), 277)
         self.assertEqual(self.g._frozen_view.columnWidth(c0), 277)
 
+    def test_freeze_does_not_zero_main_columns(self):
+        """owner「冻结后右边整片空白」根治: 冻结不得把非冻结列宽清零(主视图仍可横向滚动)。
+
+        根因(本批回归): overlay 隐藏非冻结列发 sectionResized(idx,old,0), 镜像回主把主列宽清零。"""
+        vis = self.g._visible_logical_columns()
+        self.assertGreater(len(vis), 3)
+        for i in vis:  # 给所有可见列一个非零宽, 模拟真实数据态
+            self.g.setColumnWidth(i, 120)
+        before = [self.g.columnWidth(i) for i in vis]
+        self.g.set_frozen_count(2)
+        after = [self.g.columnWidth(i) for i in vis]
+        self.assertEqual(before, after)  # ★非冻结列宽不得被清零
+        self.assertTrue(all(self.g.columnWidth(i) > 0 for i in vis[2:]))
+
+    def test_frozen_header_size0_not_mirrored(self):
+        # 隐藏非冻结列时 overlay 发 sectionResized(idx,old,0); 该 0 绝不能镜像回主视图。
+        self.g.set_frozen_count(2)
+        non_froz = self.g._visible_logical_columns()[3]
+        self.g.setColumnWidth(non_froz, 99)
+        self.g._on_frozen_section_resized(non_froz, 99, 0)  # 模拟隐藏触发的 size=0
+        self.assertEqual(self.g.columnWidth(non_froz), 99)  # 主视图列宽不受影响
+
 
 if __name__ == "__main__":
     unittest.main()
