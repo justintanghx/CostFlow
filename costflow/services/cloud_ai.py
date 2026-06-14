@@ -191,7 +191,14 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
         # 噪声行(MAX REFUND VALUE / PRO XTRA 会员价 等)不是采购明细 → 不计入。
         if not desc or _NOISE_RE.search(desc):
             continue
-        items.append(LineItem(description=desc, amount=_num(li.get("amount"))))
+        # 带上 AI 逐行判的工种(中文): 下游 split_by_trade 优先用它配码(它语义比关键词强)。
+        items.append(
+            LineItem(
+                description=desc,
+                amount=_num(li.get("amount")),
+                trade=str(li.get("trade") or "").strip(),
+            )
+        )
     return ExtractedDocument(
         doc_type="receipt",
         vendor=str(result.get("vendor") or "").strip(),

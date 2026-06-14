@@ -1914,9 +1914,9 @@ _客户端 → AI 网关 调用层(大改造III F·req1/5)。._
 | method | `GatewayClient.usage` | 163 | 今日各任务用量 / 上限 → {today:{...}, limits:{...}}(给"今日还剩多少"显示)。 |
 | function | `_quota_message `(private)`` | 168 |  |
 | function | `gateway_vision_to_document` | 176 | 网关视觉结果 → doc_intelligence 的 ``ExtractedDocument``(接进既有代码流水线)。 |
-| function | `load_gateway_url` | 206 |  |
-| function | `save_gateway_url` | 217 |  |
-| function | `build_gateway_client` | 225 | 据本地配置(网关地址)+ 注入的 token_provider 造客户端。地址空 → is_available()=False 退回本地。 |
+| function | `load_gateway_url` | 213 |  |
+| function | `save_gateway_url` | 224 |  |
+| function | `build_gateway_client` | 232 | 据本地配置(网关地址)+ 注入的 token_provider 造客户端。地址空 → is_available()=False 退回本地。 |
 
 ### `costflow/services/contract_ledger_import.py`
 
@@ -2162,23 +2162,23 @@ _零售小票工种分类(大改造III F, owner: "小票是解决问题的大头
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_num `(private)`` | 173 |  |
-| function | `_is_leaf `(private)`` | 192 |  |
-| function | `_words `(private)`` | 197 |  |
-| class | `ScopeMatcher` | 201 | 据**科目释义**(scope_en/zh + 描述里的材料词)把一行发票明细匹配到 Cost Code。 |
-| method | `ScopeMatcher.__init__ `(private)`` | 209 |  |
-| method | `ScopeMatcher.match` | 228 | 一行明细 → (code, desc, score) 或 None(命中分不够 → 交人工)。 |
-| class | `TradeResult` | 249 |  |
-| function | `detect_trade` | 258 | 文本里各工种命中的关键词**种数** → 命中最多的工种(及其种数 + 全部工种得分)。 |
-| function | `classify_receipt` | 272 | 整张小票文本 → 主工种 → Cost Code(经 mapper 用工种短语找码)。 |
-| class | `TradeSplit` | 289 | 一张混工种小票的逐行拆分草稿: 各工种 Code → 金额, + 非材料 + 认不出 + 税费差额。 |
-| method | `TradeSplit.assigned_total` | 309 | 已分配合计 = Σ各工种码 + 非材料 + 认不出(= OCR 抽到的各行明细之和)。 |
-| method | `TradeSplit.anchor_total` | 314 | 对账锚点总额: 票面读到用票面总额, 否则退回各行合计(此时残差必为 0)。 |
-| method | `TradeSplit.residual` | 319 | 税费及差额 = 总额 − 已分配。含 销售税/运费/OCR没读全/凑整。有它则显示永远求和=总额。 |
-| method | `TradeSplit.balanced` | 324 | 各行明细是否已自洽等于总额(残差≈0: 票面无单列税费、且无漏读行)。 |
-| method | `TradeSplit.allocated_by_code` | 328 | 把"税费及差额"按各码金额比例摊进每个工种码 → 各码合计 = 总额(税内含口径)。 |
-| function | `_resolve_trade_codes `(private)`` | 352 | 每个工种 → (code, desc), 算一次。优先取 CSI 标准大类码(字典里就有, 稳); 缺则嵌入兜底。 |
-| function | `split_by_trade` | 372 | **逐行**判工种 → 配该工种 Cost Code → 按码汇总金额(多 Cost Code 拆分草稿)+ 非材料 + 认不出。 |
+| function | `_num `(private)`` | 189 |  |
+| function | `_is_leaf `(private)`` | 208 |  |
+| function | `_words `(private)`` | 213 |  |
+| class | `ScopeMatcher` | 217 | 据**科目释义**(scope_en/zh + 描述里的材料词)把一行发票明细匹配到 Cost Code。 |
+| method | `ScopeMatcher.__init__ `(private)`` | 225 |  |
+| method | `ScopeMatcher.match` | 244 | 一行明细 → (code, desc, score) 或 None(命中分不够 → 交人工)。 |
+| class | `TradeResult` | 265 |  |
+| function | `detect_trade` | 274 | 文本里各工种命中的关键词**种数** → 命中最多的工种(及其种数 + 全部工种得分)。 |
+| function | `classify_receipt` | 288 | 整张小票文本 → 主工种 → Cost Code(经 mapper 用工种短语找码)。 |
+| class | `TradeSplit` | 305 | 一张混工种小票的逐行拆分草稿: 各工种 Code → 金额, + 非材料 + 认不出 + 税费差额。 |
+| method | `TradeSplit.assigned_total` | 325 | 已分配合计 = Σ各工种码 + 非材料 + 认不出(= OCR 抽到的各行明细之和)。 |
+| method | `TradeSplit.anchor_total` | 330 | 对账锚点总额: 票面读到用票面总额, 否则退回各行合计(此时残差必为 0)。 |
+| method | `TradeSplit.residual` | 335 | 税费及差额 = 总额 − 已分配。含 销售税/运费/OCR没读全/凑整。有它则显示永远求和=总额。 |
+| method | `TradeSplit.balanced` | 340 | 各行明细是否已自洽等于总额(残差≈0: 票面无单列税费、且无漏读行)。 |
+| method | `TradeSplit.allocated_by_code` | 344 | 把"税费及差额"按各码金额比例摊进每个工种码 → 各码合计 = 总额(税内含口径)。 |
+| function | `_resolve_trade_codes `(private)`` | 368 | 每个工种 → (code, desc), 算一次。优先取 CSI 标准大类码(字典里就有, 稳); 缺则嵌入兜底。 |
+| function | `split_by_trade` | 388 | **逐行**判工种 → 配该工种 Cost Code → 按码汇总金额(多 Cost Code 拆分草稿)+ 非材料 + 认不出。 |
 
 ### `costflow/services/doc_intelligence/recognition_bridge.py`
 
@@ -2222,14 +2222,14 @@ _文档智能 —— 统一结构化 schema + **代码做算术**校验(大改�
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | class | `LineItem` | 18 |  |
-| class | `ExtractedDocument` | 26 | 模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。 |
-| class | `ValidationResult` | 40 |  |
-| function | `_close `(private)`` | 47 |  |
-| function | `_num `(private)`` | 51 |  |
-| function | `line_amount` | 60 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
-| function | `validate_document` | 71 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
-| class | `ReconItem` | 124 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
-| function | `recon_status` | 144 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
+| class | `ExtractedDocument` | 27 | 模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。 |
+| class | `ValidationResult` | 41 |  |
+| function | `_close `(private)`` | 48 |  |
+| function | `_num `(private)`` | 52 |  |
+| function | `line_amount` | 61 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
+| function | `validate_document` | 72 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
+| class | `ReconItem` | 125 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
+| function | `recon_status` | 145 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
 
 ### `costflow/services/doc_intelligence/semantic_map.py`
 

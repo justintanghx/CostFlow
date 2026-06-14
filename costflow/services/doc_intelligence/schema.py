@@ -20,6 +20,7 @@ class LineItem:
     quantity: Optional[float] = None
     unit_price: Optional[float] = None
     amount: Optional[float] = None
+    trade: str = ""  # 云端 AI 逐行判的工种(中文, 如"电气"); 下游优先用它配码, 缺则关键词兜底
 
 
 @dataclass

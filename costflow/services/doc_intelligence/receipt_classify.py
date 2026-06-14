@@ -160,6 +160,22 @@ TRADE_CSI: Dict[str, str] = {
     "doors_windows": "08-00-0000",
 }
 
+# 云端 AI 视觉返回的"中文工种"(VISION_PROMPT 的清单) → 内部工种键(对应 TRADE_CSI)。
+# owner 拍板: AI 判工种比关键词准 → 优先用 AI 的工种配码; 代码只负责"工种→你字典里的 CSI 码"。
+# "五金杂项/非材料/不确定/空" 不在此映射 → 走关键词兜底 或 misc/unmatched(交人工)。
+CN_TRADE_TO_INTERNAL: Dict[str, str] = {
+    "电气": "electrical",
+    "水暖": "plumbing",
+    "瓷砖": "tile",
+    "油漆涂料": "paint",
+    "砌体": "masonry",
+    "木作框架": "framing",
+    "抹灰": "stucco",
+    "屋面": "roofing",
+    "保温": "insulation",
+    "门窗": "doors_windows",
+}
+
 _COMPILED = {t: [re.compile(k, re.I) for k in kws] for t, kws in TRADE_KEYWORDS.items()}
 
 # 非材料(水/扫帚/垃圾袋/工具/耗材) —— 不归任何施工 Cost Code, 单列"非材料"交人工。
@@ -384,13 +400,19 @@ def split_by_trade(document, mapper) -> TradeSplit:
         amt = _num(getattr(it, "amount", None)) or 0.0
         if not desc:
             continue
-        if MISC_RE.search(desc):
+        ai_trade = str(getattr(it, "trade", "") or "").strip()  # 云端 AI 逐行判的工种(中文)
+        # 非材料: AI 标"非材料", 或描述命中 MISC_RE(水/工具/袋)。
+        if ai_trade == "非材料" or MISC_RE.search(desc):
             res.misc_amount = round(res.misc_amount + amt, 2)
             res.lines.append((desc, amt, "misc", ""))
             continue
         code = cdesc = basis = ""
-        trade, hits, _ = detect_trade(desc)  # 工种关键词判这行属哪个工种
-        tc = trade_codes.get(trade) if (trade and hits >= 1) else None
+        # ★优先用 AI 判的工种(中文→内部键, 它语义比关键词强); 没有/认不出 → 退回关键词判。
+        trade = CN_TRADE_TO_INTERNAL.get(ai_trade, "")
+        if not trade:
+            kw_trade, hits, _ = detect_trade(desc)
+            trade = kw_trade if (kw_trade and hits >= 1) else ""
+        tc = trade_codes.get(trade) if trade else None
         if tc:
             code, cdesc = tc
             basis = trade

@@ -178,3 +178,44 @@ def test_review_section_shows_allocated_trade_split():
     alloc = ts.allocated_by_code()
     full = round(sum(alloc.values()) + ts.misc_amount + ts.unmatched_amount, 2)
     assert full == 350.0  # 各码(含税) + 非材料 + 认不出 = 票面总额
+
+
+# ---- AI-trade 升级: 优先用云端 AI 逐行判的工种(中文)配码, 关键词兜底 ----
+def test_split_prefers_ai_trade_over_keyword():
+    # 描述里**没有**电气关键词, 但 AI 判"电气" → 仍配到电气码(AI 工种优先, 关键词漏的它补上)。
+    doc = ExtractedDocument(
+        total=100.0,
+        line_items=[LineItem(description="MAESTRO VAC SEN SWITCH EM", amount=100.0, trade="电气")],
+    )
+    split = split_by_trade(doc, FakeMapper())
+    assert split.by_code.get("26-00-0000") == 100.0
+    assert split.unmatched_amount == 0.0
+
+
+def test_split_ai_trade_feihecailiao_to_misc():
+    doc = ExtractedDocument(
+        total=10.0, line_items=[LineItem(description="SOMETHING", amount=10.0, trade="非材料")]
+    )
+    split = split_by_trade(doc, FakeMapper())
+    assert split.misc_amount == 10.0
+    assert not split.by_code
+
+
+def test_split_keyword_fallback_when_no_ai_trade():
+    # 没有 AI 工种(trade 空)→ 退回关键词: breaker/outlet → electrical(老行为保持)。
+    doc = ExtractedDocument(
+        total=50.0, line_items=[LineItem(description="SIEMENS breaker outlet gfci", amount=50.0)]
+    )
+    split = split_by_trade(doc, FakeMapper())
+    assert split.by_code.get("26-00-0000") == 50.0
+
+
+def test_split_unmapped_ai_trade_no_keyword_is_unmatched():
+    # AI 判"五金杂项"(不在 CN→CSI 映射)+ 描述无关键词 → 交人工(unmatched), 不瞎配。
+    doc = ExtractedDocument(
+        total=20.0,
+        line_items=[LineItem(description="GENERIC THING", amount=20.0, trade="五金杂项")],
+    )
+    split = split_by_trade(doc, FakeMapper())
+    assert split.unmatched_amount == 20.0
+    assert not split.by_code

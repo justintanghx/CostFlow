@@ -139,6 +139,18 @@ class VisionAdapterTest(unittest.TestCase):
         self.assertEqual(descs, ["OUTLET 10PK", "GFCI 4PK"])
         self.assertFalse(any("REFUND" in d or "XTRA" in d for d in descs))
 
+    def test_carries_ai_trade_per_line(self):
+        # AI 逐行判的工种(中文)随明细带回 → 下游 split_by_trade 优先用它配码。
+        resp = {
+            "result": {
+                "vendor": "HD",
+                "total": 60.0,
+                "line_items": [{"desc": "OUTLET", "amount": 52.96, "trade": "电气"}],
+            }
+        }
+        doc = gateway_vision_to_document(resp)
+        self.assertEqual(doc.line_items[0].trade, "电气")
+
 
 if __name__ == "__main__":
     unittest.main()
