@@ -120,6 +120,7 @@ class MappingResult:
     unmatched_amount: float = 0.0
     total: Optional[float] = None
     receipt_trade: object = None  # TradeResult|None: 整票工种判定(逐行配不准的零售小票兜底)
+    trade_split: object = None  # TradeSplit|None: 多工种逐行拆分(税费摊入各码 → 求和=总额)
 
 
 def _num(x) -> Optional[float]:
@@ -284,4 +285,11 @@ class SemanticMapper:
             res.receipt_trade = classify_receipt(agg, self)
         except Exception:  # noqa: BLE001 — 工种判定失败不影响逐行结果
             res.receipt_trade = None
+        # 多工种拆分(零售小票一票多 Cost Code): 逐行判工种→配码→按码汇总, 税费摊入各码使求和=总额。
+        try:
+            from .receipt_classify import split_by_trade
+
+            res.trade_split = split_by_trade(document, self)
+        except Exception:  # noqa: BLE001 — 拆分失败不影响逐行/整票结果
+            res.trade_split = None
         return res

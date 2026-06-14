@@ -57,7 +57,7 @@ class LocalAISettingsDialog(QDialog):
         self.edt_base_url.setPlaceholderText(OLLAMA_DEFAULT_BASE)
         form.addRow("服务地址:", self.edt_base_url)
         self.edt_model = QLineEdit(str(cfg.get("model") or DEFAULT_MODEL), self)
-        self.edt_model.setPlaceholderText("如 phi4 或 phi4-mini（4G 显存建议 mini）")
+        self.edt_model.setPlaceholderText("如 qwen2.5:3b（中文小模型，约 2GB）")
         form.addRow("模型名:", self.edt_model)
         outer.addLayout(form)
 

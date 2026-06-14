@@ -164,3 +164,17 @@ def test_split_by_trade_zero_total_no_crash():
     # 边角: 全空票不崩, 残差=0。
     split = split_by_trade(ExtractedDocument(line_items=[]), FakeMapper())
     assert split.by_code == {} and split.residual == 0.0 and split.allocated_by_code() == {}
+
+
+def test_review_section_shows_allocated_trade_split():
+    # ★复核弹窗 section② 显示多工种拆分(税费摊入各码), 文字含"票面总额"且实际求和=总额。
+    doc = _mixed_doc(350.0)
+    ts = split_by_trade(doc, FakeMapper())
+    mapping = MappingResult(by_code=dict(ts.by_code), total=350.0, trade_split=ts)
+    rv = build_record_review(7, {"cost_code": ""}, doc, FakeMapper(mapping))
+    cc = rv.sections["cost_code"]
+    assert "多工种拆分" in cc and "票面总额" in cc
+    assert "26-00-0000" in cc and "22-00-0000" in cc
+    alloc = ts.allocated_by_code()
+    full = round(sum(alloc.values()) + ts.misc_amount + ts.unmatched_amount, 2)
+    assert full == 350.0  # 各码(含税) + 非材料 + 认不出 = 票面总额

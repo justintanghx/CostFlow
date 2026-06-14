@@ -98,6 +98,32 @@ def _cost_code_items(system: dict, mapping: MappingResult) -> List[ReconItem]:
     ]
 
 
+def _format_trade_split(ts) -> str:
+    """多工种拆分(税费已摊入各码)→ section ② 文字: 各码金额 + 非材料/认不出 + ★求和=总额。
+
+    owner 铁律: 各拆分求和必 = 票面总额(才好核对); 税费按比例摊进各 Cost Code(owner 选定口径)。
+    """
+    alloc = ts.allocated_by_code()
+    parts = [
+        f"{c} {ts.code_desc.get(c, '')}=${a:,.2f}"
+        for c, a in sorted(alloc.items(), key=lambda kv: -kv[1])
+    ]
+    extra = []
+    if ts.misc_amount:
+        extra.append(f"非材料(水/工具)=${ts.misc_amount:,.2f}")
+    if ts.unmatched_amount:
+        extra.append(f"认不出(交人工)=${ts.unmatched_amount:,.2f}")
+    full = round(sum(alloc.values()) + ts.misc_amount + ts.unmatched_amount, 2)
+    body = "零售小票多工种拆分（税费已按比例摊入各 Cost Code）: " + ", ".join(parts)
+    if extra:
+        body += "; " + ", ".join(extra)
+    if ts.total_source == "document":
+        body += f"；合计=${full:,.2f}=票面总额 ✓"
+    else:
+        body += f"；合计=${full:,.2f}（票面未读到总额，按各行合计，可能漏税/漏行，请核对）"
+    return body
+
+
 def _sections(
     system: dict, document, items: List[ReconItem], mapping: Optional[MappingResult]
 ) -> dict:
@@ -124,7 +150,11 @@ def _sections(
     dom_code, dom_desc, _b, _mode = (
         _dominant_proposal(mapping) if mapping else (None, None, None, None)
     )
-    if _mode == "trade":
+    ts = getattr(mapping, "trade_split", None) if mapping else None
+    if ts is not None and getattr(ts, "by_code", None):
+        # 优先: 多工种拆分(零售小票一票多码, 税费摊入各码求和=总额) —— owner 选定口径。
+        s["cost_code"] = _format_trade_split(ts)
+    elif _mode == "trade":
         trade = getattr(mapping, "receipt_trade", None)
         s["cost_code"] = (
             f"零售小票整票判为「{getattr(trade, 'trade', '')}」→ {dom_code} {dom_desc}"
