@@ -1478,6 +1478,31 @@ class Grid(QTableView):
             self.apply_column_level(self._cc_col_level)
             self._persist_cc_levels()
 
+    def span_origin_map(self) -> dict:
+        """{(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。
+
+        条10: 无合并概念的导出(CSV)逐格读 model 时, 被覆盖格底层为空 → 导出空白; 用本图把覆盖格
+        取成左上角(界面靠合并显示的那个值), 实现所见即所得。Excel 导出走真合并(export_snapshot)不需此。"""
+        origin: dict = {}
+        covered: set = set()
+        nrows = self._model.rowCount()
+        ncols = len(self._model.columns())
+        # 注意 Qt 的 rowSpan/columnSpan 对合并块内**任意**格都返回整块尺寸(覆盖格非 1)。
+        # 故按从上到下、从左到右扫描: 左上角必先于其覆盖格被访问 → 已归属的覆盖格直接跳过, 不当新块。
+        for r in range(nrows):
+            for c in range(ncols):
+                if (r, c) in covered:
+                    continue
+                rs = self.rowSpan(r, c)
+                cs = self.columnSpan(r, c)
+                if rs > 1 or cs > 1:
+                    for rr in range(r, min(r + rs, nrows)):
+                        for cc in range(c, min(c + cs, ncols)):
+                            if (rr, cc) != (r, c):
+                                origin[(rr, cc)] = (r, c)
+                                covered.add((rr, cc))
+        return origin
+
     def export_snapshot(self, sheet_name: str = ""):
         """把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 +
         合并(读视图实际 span) + 折叠层级(cost_code_level)/折叠隐藏(isRowHidden) + http 单元格超链接
@@ -1509,6 +1534,10 @@ class Grid(QTableView):
             )
             for c, col in enumerate(cols)
         ]
+        # 条10: Qt 的 rowSpan/columnSpan 对合并块内**任意**格都返回整块尺寸(非左上角也 >1) →
+        # 旧版每格都 append 合并 → 重叠/越界的合并(多被 _write_sheet 的 try/except 吞掉, 脆弱)。
+        # 改用 span_origin_map: 覆盖格在图里, 跳过; 只在真左上角记一次合并(并钳到表范围内)。
+        covered = self.span_origin_map()
         rows_out, outline_levels, collapsed_rows, merges = [], [], [], []
         for r in range(nrows):
             grow = grows[r] if r < len(grows) else None
@@ -1533,9 +1562,12 @@ class Grid(QTableView):
                         hyperlink=link,
                     )
                 )
-                rs, cs = self.rowSpan(r, c), self.columnSpan(r, c)
-                if rs > 1 or cs > 1:  # 仅在 span 左上角触发(被覆盖单元格 span=1)
-                    merges.append((r, c, r + rs - 1, c + cs - 1))
+                if (r, c) not in covered:  # 只在真左上角记合并
+                    rs, cs = self.rowSpan(r, c), self.columnSpan(r, c)
+                    if rs > 1 or cs > 1:
+                        merges.append(
+                            (r, c, min(r + rs - 1, nrows - 1), min(c + cs - 1, ncols - 1))
+                        )
             rows_out.append(cells)
             outline_levels.append(int(getattr(grow, "cost_code_level", 0) or 0) if grow else 0)
             collapsed_rows.append(bool(self.isRowHidden(r)))

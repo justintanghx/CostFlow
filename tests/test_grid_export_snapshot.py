@@ -81,6 +81,55 @@ class GridExportSnapshotTest(unittest.TestCase):
         snap2 = g.export_snapshot("x")
         self.assertTrue(snap2.collapsed_rows[1])
 
+    def test_span_origin_map_fills_covered_cells(self):
+        # 条10: 合并块覆盖格底层为空 → CSV(无合并)导出会空白; span_origin_map 把覆盖格映到
+        # 左上角(值所在), 取值即"所见即所得"。
+        from PyQt6.QtCore import Qt
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        keys = [c.key for c in g._model.columns()]
+        k0 = keys[0]
+        rows = [
+            GridRow(row_id="r0", record_id=0, level=0, cells={k0: "MERGED-VALUE"}),
+            GridRow(row_id="r1", record_id=1, level=0, cells={k0: ""}),  # 覆盖格底层空
+            GridRow(row_id="r2", record_id=2, level=0, cells={k0: ""}),
+        ]
+        g.set_rows(rows)
+        g.setSpan(0, 0, 3, 1)  # 三行第 0 列纵向合并
+        omap = g.span_origin_map()
+        self.assertEqual(omap.get((1, 0)), (0, 0))
+        self.assertEqual(omap.get((2, 0)), (0, 0))
+        self.assertNotIn((0, 0), omap)  # 左上角自己不在覆盖图
+
+        def csv_val(r, c):  # 复刻 _v2_grid_export_rows 的取值逻辑
+            rr, cc = omap.get((r, c), (r, c))
+            v = g._model.data(g._model.index(rr, cc), Qt.ItemDataRole.DisplayRole)
+            return "" if v is None else str(v)
+
+        self.assertEqual(csv_val(1, 0), "MERGED-VALUE")  # 覆盖格不再空白
+        self.assertEqual(csv_val(2, 0), "MERGED-VALUE")
+
+    def test_excel_export_preserves_merged_value(self):
+        # 条10: Excel 走真合并 → 合并左上角值保留可读(所见即所得), 合并范围登记。
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        keys = [c.key for c in g._model.columns()]
+        rows = [
+            GridRow(row_id="r0", record_id=0, level=0, cells={keys[0]: "BLK"}),
+            GridRow(row_id="r1", record_id=1, level=0, cells={keys[0]: ""}),
+        ]
+        g.set_rows(rows)
+        g.setSpan(0, 0, 2, 1)
+        snap = g.export_snapshot("x")
+        # 修复潜伏 bug: 每个合并只记一次于左上角(不再因覆盖格 span>1 重复/越界)。
+        self.assertEqual(snap.merges, [(0, 0, 1, 0)])
+        export_views([snap], self.path)
+        wb = load_workbook(self.path)
+        ws = wb[wb.sheetnames[0]]
+        self.assertEqual(ws.cell(2, 1).value, "BLK")  # 合并左上角值在
+        self.assertIn("A2:A3", [str(m) for m in ws.merged_cells.ranges])
+
 
 if __name__ == "__main__":
     unittest.main()

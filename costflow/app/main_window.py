@@ -3985,13 +3985,16 @@ class MainWindow(
         row_count = model.rowCount()
         from PyQt6.QtCore import Qt as _Qt
 
+        # 条10: CSV 无合并 → 被合并覆盖的格逐格读会是空白(值只在合并左上角)。用 span_origin_map
+        # 把覆盖格取成左上角的值, 与界面所见一致(Excel 导出走真合并不需要)。
+        origin_map = grid.span_origin_map() if hasattr(grid, "span_origin_map") else {}
         for r in range(row_count):
             if grid.isRowHidden(r):
                 continue
             row_dict = {}
             for (i, _), label in zip(visible_cols, labels, strict=False):
-                ix = model.index(r, i)
-                val = model.data(ix, _Qt.ItemDataRole.DisplayRole)
+                rr, cc = origin_map.get((r, i), (r, i))
+                val = model.data(model.index(rr, cc), _Qt.ItemDataRole.DisplayRole)
                 row_dict[label] = "" if val is None else str(val)
             out.append(row_dict)
         return out
