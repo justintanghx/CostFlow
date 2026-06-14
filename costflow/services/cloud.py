@@ -72,11 +72,17 @@ def username_to_email(username: str) -> str:
 
 
 # Embedded server endpoint, baked into the build so users never see/enter server
-# settings. The anon key is semi-public (designed to ship in clients); it is
-# filled at server-setup time. Empty anon key => stay unconfigured (offline
-# single-machine) and the login gate auto-passes.
-DEFAULT_SUPABASE_URL = "http://124.223.205.189:8000"
+# settings. The anon key is semi-public (designed to ship in clients). Empty anon
+# key => stay unconfigured (offline single-machine) and the login gate auto-passes.
+#
+# HTTPS over the server's Kong TLS port. Interim posture: the connection is
+# ENCRYPTED (password/JWT no longer travel in clear text), but the IP-based
+# self-signed certificate is NOT verified (VERIFY_TLS=False) — this defeats
+# passive eavesdropping. Full certificate verification arrives with the filed
+# domain + a trusted cert (备案); set VERIFY_TLS=True then.
+DEFAULT_SUPABASE_URL = "https://124.223.205.189:8443"
 DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
+VERIFY_TLS = False
 
 
 # ---------------------------------------------------------------------------
@@ -144,15 +150,19 @@ class CloudClient:
         yet, persist them. Empty defaults → stay unconfigured (offline
         single-machine, login gate auto-passes).
         """
-        if self._configured:
-            return True
-        if DEFAULT_SUPABASE_URL and DEFAULT_SUPABASE_ANON_KEY:
+        if not (DEFAULT_SUPABASE_URL and DEFAULT_SUPABASE_ANON_KEY):
+            return self._configured
+        cur_url = self._setting(CONFIG_KEYS["url"])
+        cur_key = self._setting(CONFIG_KEYS["anon_key"])
+        if cur_url != DEFAULT_SUPABASE_URL or cur_key != DEFAULT_SUPABASE_ANON_KEY:
+            # Persist / upgrade to the current embedded endpoint (e.g. http→https).
             try:
                 self.configure(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY)
-                return True
             except Exception as e:
                 print(f"default cloud config warning: {e}")
-        return False
+        else:
+            self._configured = True
+        return self._configured
 
     @property
     def is_configured(self) -> bool:
@@ -168,9 +178,22 @@ class CloudClient:
         if not self._configured:
             raise RuntimeError("尚未配置 Supabase URL / Anon Key")
         from supabase import create_client
+
         url = self._setting(CONFIG_KEYS["url"])
         key = self._setting(CONFIG_KEYS["anon_key"])
-        self._client = create_client(url, key)
+        options = None
+        if not VERIFY_TLS:
+            # Interim TLS: encrypt over the self-hosted server's HTTPS port without
+            # verifying its IP-based self-signed cert (see DEFAULT_SUPABASE_URL).
+            try:
+                import httpx
+                from supabase.lib.client_options import SyncClientOptions
+
+                options = SyncClientOptions(httpx_client=httpx.Client(verify=False))
+            except Exception as e:
+                print(f"cloud TLS option warning: {e}")
+                options = None
+        self._client = create_client(url, key, options) if options else create_client(url, key)
         return self._client
 
     # ---- auth ----

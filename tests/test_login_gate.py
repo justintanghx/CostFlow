@@ -264,3 +264,23 @@ def test_ensure_default_config_embeds_server_without_ui(tmp_path, monkeypatch):
     assert c2._setting("cloud.supabase_url") == "http://embedded.invalid:8000"
 
     db.close()
+
+
+def test_ensure_default_config_upgrades_changed_endpoint(tmp_path, monkeypatch):
+    """A stored endpoint that differs from the embedded default is upgraded
+    in place (e.g. http→https once TLS is switched on)."""
+    from costflow.db import open_db
+    from costflow.services import cloud as cloud_mod
+
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_URL", "https://server.invalid:8443")
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "anon-v2")
+    db = open_db(str(tmp_path / "t.db"))
+    c = cloud_mod.CloudClient(db)
+    c.configure("http://server.invalid:8000", "anon-v1")  # older stored endpoint
+    assert c._setting("cloud.supabase_url") == "http://server.invalid:8000"
+
+    c.ensure_default_config()
+    assert c.is_configured
+    assert c._setting("cloud.supabase_url") == "https://server.invalid:8443"
+    assert c._setting("cloud.supabase_anon_key") == "anon-v2"
+    db.close()
