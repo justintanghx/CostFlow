@@ -213,8 +213,8 @@ def _pies_side_by_side(budget_cat: dict, dynamic_cat: dict) -> str:
 
     每张饼宽度收到 330px(报告容器 720px), 让两张并排不溢出/不换行。
     """
-    bu = pie_png(budget_cat)
-    du = pie_png(dynamic_cat)
+    bu = pie_png(budget_cat, title="预算按费用类别构成")  # 条9: 预算饼图标题, 不再误显"动态成本…"
+    du = pie_png(dynamic_cat, title="动态成本按费用类别构成")
     if not bu and not du:
         return ""
 
@@ -271,8 +271,9 @@ def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "")
 
 def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     """逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。"""
+    detail = list(l1_detail_rows(snap, desc_by_l1, area))
     rows = ""
-    for r in l1_detail_rows(snap, desc_by_l1, area):
+    for r in detail:
         dev = r["deviation"]
         color = _RED if dev > 0 else (_GREEN if dev < 0 else "#000")
         rows += (
@@ -284,12 +285,23 @@ def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
             f"<td align='right' style='color:{color};'>{_money(dev)}</td>"
             f"<td style='color:{_GREY};'>{_esc(r['reason'])}</td></tr>"
         )
+    # 条9: 表底汇总行(预算/动态/差异 求和; 单方列不求和留「—」)。
+    tb = sum(_f(r["budget"]) for r in detail)
+    td = sum(_f(r["dynamic"]) for r in detail)
+    tdev = round(td - tb, 2)
+    tcolor = _RED if tdev > 0 else (_GREEN if tdev < 0 else "#000")
+    foot = (
+        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
+        f"<td align='right'>{_money(tb)}</td><td align='right'>—</td>"
+        f"<td align='right'>{_money(td)}</td><td align='right'>—</td>"
+        f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td><td></td></tr>"
+    )
     return (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0; font-size:13px;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
         f"<th align='left'>一级科目</th><th align='right'>预算金额</th><th align='right'>预算建面单方</th>"
         f"<th align='right'>本期动态</th><th align='right'>动态建面单方</th>"
-        f"<th align='right'>差异金额</th><th align='left'>差异原因</th></tr>{rows}</table>"
+        f"<th align='right'>差异金额</th><th align='left'>差异原因</th></tr>{rows}{foot}</table>"
     )
 
 
@@ -320,9 +332,12 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
     # 逐 L1 本次 vs 上次 差异。
     keys = sorted(set(l1_now) | set(l1_prev))
     rows = ""
+    tprev = tnow = 0.0
     for k in keys:
         now = _f((l1_now.get(k) or {}).get("dynamic"))
         prev = _f((l1_prev.get(k) or {}).get("dynamic"))
+        tprev += prev
+        tnow += now
         d = round(now - prev, 2)
         c = _RED if d > 0 else (_GREEN if d < 0 else "#000")
         desc = (l1_now.get(k) or l1_prev.get(k) or {}).get("desc") or k
@@ -333,11 +348,19 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
             f"<td align='right' style='color:{c};'>{_money(d)}</td>"
             f"<td style='color:{_GREY};'>{reason}</td></tr>"
         )
+    # 条9: 表底汇总行。
+    tdelta = round(tnow - tprev, 2)
+    tc = _RED if tdelta > 0 else (_GREEN if tdelta < 0 else "#000")
+    foot = (
+        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
+        f"<td align='right'>{_money(tprev)}</td><td align='right'>{_money(tnow)}</td>"
+        f"<td align='right' style='color:{tc};'>{_money(tdelta)}</td><td></td></tr>"
+    )
     table = (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0; font-size:13px;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
         f"<th align='left'>一级科目</th><th align='right'>上次动态</th><th align='right'>本次动态</th>"
-        f"<th align='right'>增减</th><th align='left'>原因</th></tr>{rows}</table>"
+        f"<th align='right'>增减</th><th align='left'>原因</th></tr>{rows}{foot}</table>"
     )
     return (
         _h3("三、与上期动态成本对比")
@@ -521,8 +544,15 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     """逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 /
     动态建面单方 / 差异金额 / 差异原因 / 总结分析。L1 加粗深底, L2 次底, L3 普通。"""
     rows = ""
+    tb = td = 0.0
     for r in code_hierarchy_rows(snap, desc_by_l1, area):
+        # 条9: 预算、动态都为空(0)的行隐藏(否则空行太多)。
+        if _f(r["budget"]) == 0 and _f(r["dynamic"]) == 0:
+            continue
         lvl = r["level"]
+        if lvl == 1:  # 合计只累 L1, 避免一/二/三级重复计。
+            tb += _f(r["budget"])
+            td += _f(r["dynamic"])
         indent = (lvl - 1) * 16
         bg = _HEAD_BG if lvl == 1 else ("#EEF3FB" if lvl == 2 else "#FFFFFF")
         weight = "bold" if lvl == 1 else ("600" if lvl == 2 else "normal")
@@ -539,13 +569,22 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
             f"<td style='color:{_GREY};'>{_esc(r['reason'])}</td>"
             f"<td style='color:{_GREY};'>{_esc(r['analysis']) if lvl <= 2 else ''}</td></tr>"
         )
+    # 条9: 表底汇总行(按 L1 求和=权威合计; 单方列不求和)。
+    tdev = round(td - tb, 2)
+    tcolor = _RED if tdev > 0 else (_GREEN if tdev < 0 else "#000")
+    foot = (
+        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>合计</td>"
+        f"<td align='right'>{_money(tb)}</td><td align='right'>—</td>"
+        f"<td align='right'>{_money(td)}</td><td align='right'>—</td>"
+        f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td><td></td><td></td></tr>"
+    )
     return (
         f"<table cellspacing='0' cellpadding='4' style='border-collapse:collapse; margin:6px 0; font-size:12px;'>"
         f"<tr style='background:{_NAVY}; color:#fff;'>"
         f"<th align='left'>科目（一/二/三级）</th><th align='right'>预算金额</th>"
         f"<th align='right'>预算建面单方</th><th align='right'>总动态成本</th>"
         f"<th align='right'>动态建面单方</th><th align='right'>差异金额</th>"
-        f"<th align='left'>差异原因</th><th align='left'>总结分析</th></tr>{rows}</table>"
+        f"<th align='left'>差异原因</th><th align='left'>总结分析</th></tr>{rows}{foot}</table>"
     )
 
 

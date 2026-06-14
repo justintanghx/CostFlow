@@ -226,5 +226,51 @@ class FeeCategoryTableTest(unittest.TestCase):
         self.assertIn("60.0%", html)  # 人工 60/100
 
 
+class CostReportBatch2FixTest(unittest.TestCase):
+    """修复批·条9: 饼图标题区分预算/动态 + 后评估对比表隐藏空行 + 表底汇总行。"""
+
+    def test_budget_pie_gets_budget_title(self):
+        # 两张饼图标题不再都是"动态成本…": 预算饼传"预算按费用类别构成"。
+        import costflow.services.cost_report_html as H
+
+        titles = []
+        orig = H.pie_png
+        H.pie_png = lambda cat, title="动态成本按费用类别构成": titles.append(title) or ""
+        try:
+            H._pies_side_by_side({"人工费": 100.0}, {"人工费": 80.0})
+        finally:
+            H.pie_png = orig
+        self.assertIn("预算按费用类别构成", titles)
+        self.assertIn("动态成本按费用类别构成", titles)
+
+    def test_hierarchy_table_hides_both_empty_rows(self):
+        from costflow.services.cost_report_html import _hierarchy_table
+
+        snap = {
+            "codes": [
+                {"code": "06-11-0010", "budget": 100.0, "dynamic": 130.0, "desc": "KeepMe"},
+                {"code": "07-24-0000", "budget": 0.0, "dynamic": 0.0, "desc": "DropMe"},
+            ]
+        }
+        html = _hierarchy_table(snap, {}, 0.0)
+        self.assertIn("KeepMe", html)
+        self.assertNotIn("DropMe", html)  # 预算、动态都空 → 隐藏
+
+    def test_hierarchy_table_has_summary_row(self):
+        from costflow.services.cost_report_html import _hierarchy_table
+
+        snap = {"codes": [{"code": "06-11-0010", "budget": 100.0, "dynamic": 130.0, "desc": "L"}]}
+        html = _hierarchy_table(snap, {}, 0.0)
+        self.assertIn("合计", html)
+        self.assertIn("130.00", html)  # L1 总动态求和进合计行
+
+    def test_l1_detail_table_has_summary_row(self):
+        from costflow.services.cost_report_html import _l1_detail_table
+
+        snap = {"codes": [{"code": "06-11-0010", "budget": 100.0, "dynamic": 130.0, "desc": "L"}]}
+        html = _l1_detail_table(snap, {}, 0.0)
+        self.assertIn("合计", html)
+
+
 if __name__ == "__main__":
     unittest.main()

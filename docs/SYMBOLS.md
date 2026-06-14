@@ -1934,7 +1934,7 @@ _成本报告图表渲染 —— 大改造III D-M2c。._
 | function | `_label `(private)`` | 52 |  |
 | function | `_fmt_amount `(private)`` | 57 | 柱顶金额标注用紧凑中文(亿/万), 短不挡图(条17)。 |
 | function | `_bar_value_labels `(private)`` | 68 | 在每根柱顶标注金额(条17: 让看报告的人一眼知道每期金额)。 |
-| function | `pie_png` | 78 | 动态成本按费用类别饼图; 全 0/空 → 空串。 |
+| function | `pie_png` | 78 | 按费用类别饼图; 全 0/空 → 空串。条9: 标题可定制(预算饼传"预算按费用类别构成")。 |
 | function | `bar_budget_vs_dynamic_png` | 102 | 本次 动态 vs 预算(一级科目双柱); 空 → 空串。 |
 | function | `bar_current_vs_previous_png` | 125 | 本次 vs 上次拍照 动态(一级科目双柱); 两侧并集; 空 → 空串。 |
 | function | `history_png` | 153 | 历次拍照动态柱 + 折线 + 预算横线; 柱超线标红(超预算)。空 → 空串。 |
@@ -1979,16 +1979,16 @@ _成本报告 HTML 渲染 —— 大改造III D。._
 | function | `_pies_side_by_side `(private)`` | 211 | 预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。 |
 | function | `_budget_vs_dynamic_section `(private)`` | 234 | §二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。 |
 | function | `_l1_detail_table `(private)`` | 272 | 逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。 |
-| function | `_prev_compare_section `(private)`` | 296 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
-| function | `_warn_section `(private)`` | 351 |  |
-| function | `_detail_section `(private)`` | 370 |  |
-| function | `_project_block `(private)`` | 392 |  |
-| function | `_multi_summary `(private)`` | 427 |  |
-| function | `render_dynamic_report_html` | 456 | 完整动态成本报告 HTML（决策 26–29）。 |
-| function | `_auto_comment `(private)`` | 489 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
-| function | `_hierarchy_table `(private)`` | 520 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
-| function | `_post_project_block `(private)`` | 552 |  |
-| function | `render_post_eval_html` | 580 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
+| function | `_prev_compare_section `(private)`` | 308 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
+| function | `_warn_section `(private)`` | 374 |  |
+| function | `_detail_section `(private)`` | 393 |  |
+| function | `_project_block `(private)`` | 415 |  |
+| function | `_multi_summary `(private)`` | 450 |  |
+| function | `render_dynamic_report_html` | 479 | 完整动态成本报告 HTML（决策 26–29）。 |
+| function | `_auto_comment `(private)`` | 512 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
+| function | `_hierarchy_table `(private)`` | 543 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
+| function | `_post_project_block `(private)`` | 591 |  |
+| function | `render_post_eval_html` | 619 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
 
 ### `costflow/services/cost_snapshot.py`
 

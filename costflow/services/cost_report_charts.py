@@ -75,8 +75,8 @@ def _bar_value_labels(ax, xs, values, *, color="#202124") -> None:
         ax.text(x, v + off, _fmt_amount(v), ha="center", va="bottom", fontsize=7, color=color)
 
 
-def pie_png(category_amounts: dict) -> str:
-    """动态成本按费用类别饼图; 全 0/空 → 空串。"""
+def pie_png(category_amounts: dict, title: str = "动态成本按费用类别构成") -> str:
+    """按费用类别饼图; 全 0/空 → 空串。条9: 标题可定制(预算饼传"预算按费用类别构成")。"""
     items = [
         (k, float(v or 0.0)) for k, v in (category_amounts or {}).items() if float(v or 0.0) > 0
     ]
@@ -95,7 +95,7 @@ def pie_png(category_amounts: dict) -> str:
         colors=_PIE[: len(items)],
         textprops={"fontsize": 8},
     )
-    ax.set_title("动态成本按费用类别构成", fontsize=10)
+    ax.set_title(title, fontsize=10)
     return _to_data_uri(fig)
 
 
