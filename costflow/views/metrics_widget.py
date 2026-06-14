@@ -28,6 +28,7 @@ from .metrics_view import G_FIXED, MetricTable
 from .table_column_filter import attach_excel_column_filter
 
 _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
+_CONTRACT_ID_ROLE = Qt.ItemDataRole.UserRole + 2  # 条 5: 合同单方行携带 contract_id 供右键
 
 # 基准指标可选面积类型(owner 决策 17 确认、project_info_values 有值的): 下拉项 + 默认。
 BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "一层建筑面积", "外墙面积", "地块面积"]
@@ -68,6 +69,8 @@ class MetricsViewWidget(QWidget):
     """
 
     edited = pyqtSignal(str, dict, str, str)
+    # 条 5: 合同单方表右键「打开该合同涉及流程」→ 把 contract_id 抛给控制器(它调 _v2_show_contract_processes)。
+    contractProcessesRequested = pyqtSignal(str)
 
     TAB_BUILDING = "建面单方"
     TAB_BENCHMARK = "基准单方"
@@ -259,6 +262,8 @@ class MetricsViewWidget(QWidget):
                     ident = dict(row.raw_cells)
                     ident.setdefault("cost_code", row.cells.get("mx_code", ""))
                     item.setData({"kind": kind, "key": col.key, "ident": ident}, _EDIT_ROLE)
+                if kind == "contract":  # 条 5: 每格记 contract_id, 右键任意单元格都能取到该合同。
+                    item.setData(str(row.raw_cells.get("contract_id") or ""), _CONTRACT_ID_ROLE)
                 model.setItem(r, ci, item)
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
@@ -274,6 +279,11 @@ class MetricsViewWidget(QWidget):
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色);
         # 套 ExcelColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
         attach_excel_column_filter(view, model)
+        if kind == "contract":  # 条 5: 合同单方一行=一合同, 右键「打开该合同涉及流程…」。
+            view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            view.customContextMenuRequested.connect(
+                lambda pos, v=view: self._on_contract_context_menu(v, pos)
+            )
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
@@ -301,6 +311,21 @@ class MetricsViewWidget(QWidget):
             ctl.reapply()
             self._metric_corners[kind] = ctl  # 保活(否则被回收)
         return view
+
+    def _on_contract_context_menu(self, view, pos) -> None:
+        """条 5: 合同单方表右键「打开该合同涉及流程…」(一行=一合同, 一合同可涉多科目)。"""
+        from PyQt6.QtWidgets import QMenu
+
+        idx = view.indexAt(pos)
+        if not idx.isValid():
+            return
+        cid = idx.data(_CONTRACT_ID_ROLE)
+        if not cid:
+            return
+        menu = QMenu(view)
+        act = menu.addAction("打开该合同涉及流程…")
+        if menu.exec(view.viewport().mapToGlobal(pos)) is act:
+            self.contractProcessesRequested.emit(str(cid))
 
     def _on_item_changed(self, item: QStandardItem) -> None:
         if self._suppress:

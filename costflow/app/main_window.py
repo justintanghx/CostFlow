@@ -888,6 +888,10 @@ class MainWindow(
 
                 self._v2_metrics_widget = MetricsViewWidget(self)
                 self._v2_metrics_widget.edited.connect(self._v2_on_metrics_edited)
+                # 条 5: 指标合同单方右键「打开该合同涉及流程」→ 复用 _v2_show_contract_processes。
+                self._v2_metrics_widget.contractProcessesRequested.connect(
+                    self._v2_show_contract_processes
+                )
                 self._v2_center_stack.addWidget(self._v2_metrics_widget)
             except Exception as e:
                 print(f"metrics view init warning: {e}")
