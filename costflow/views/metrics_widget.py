@@ -202,8 +202,61 @@ class MetricsViewWidget(QWidget):
             grp.addButton(btn)
             h.addWidget(btn)
         h.addStretch(1)
+        # 条5: 项目列太多不便横拖 → 「跳转项目」按钮, 弹可搜索项目浮层, 选中横向滚到该项目列组。
+        from costflow.services.i18n import label as _lbl
+
+        jump = QPushButton(_lbl("跳转项目") + " ▾", bar)
+        jump.setToolTip(_lbl("快速定位到某个项目的列"))
+        jump.clicked.connect(lambda _c=False, k=kind: self._jump_to_project(k))
+        h.addWidget(jump)
         self._measure_groups[kind] = grp  # 保活, 否则按钮组被回收
         return bar
+
+    def _project_choices(self, table: MetricTable) -> list[dict]:
+        """从矩阵列(group_id = ``mx_p::{pid}``)抽出项目列表给选择器。顺序同列。"""
+        out: list[dict] = []
+        seen: set[str] = set()
+        for c in table.columns:
+            gid = str(getattr(c, "group_id", "") or "")
+            if gid.startswith("mx_p::") and gid not in seen:
+                seen.add(gid)
+                pid = gid[len("mx_p::") :]
+                out.append({"pid": pid, "name": str(table.group_labels.get(gid, "") or pid)})
+        return out
+
+    def _jump_to_project(self, kind: str) -> None:
+        """条5: 弹项目选择浮层(搜索), 选中后把该项目的首列横向滚到可见(建面/基准单方)。"""
+        from PyQt6.QtWidgets import QAbstractItemView, QDialog
+
+        from .project_picker_dialog import ProjectPickerDialog
+
+        st = self._tab_state.get(kind)
+        if not st:
+            return
+        disp = self._filtered_table(st["table"], st.get("mode", "all"))
+        choices = self._project_choices(disp)
+        if not choices:
+            return
+        dlg = ProjectPickerDialog(choices, multi=False, title="跳转到项目", parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        sel = dlg.selected_ids()
+        if not sel:
+            return
+        gid = f"mx_p::{sel[0]}"
+        col = next(
+            (i for i, c in enumerate(disp.columns) if str(getattr(c, "group_id", "")) == gid), None
+        )
+        if col is None:
+            return
+        view = st["view"]
+        model = view.model()
+        if model is not None and model.rowCount() > 0:
+            idx = model.index(0, col)
+            view.setCurrentIndex(idx)
+            view.scrollTo(idx, QAbstractItemView.ScrollHint.PositionAtCenter)
+        else:  # 行被筛空时按列宽直接定位横向滚动条。
+            view.horizontalScrollBar().setValue(sum(view.columnWidth(i) for i in range(col)))
 
     def _filtered_table(self, table: MetricTable, mode: str) -> MetricTable:
         """按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态

@@ -161,6 +161,59 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         self.assertEqual(bv.model().columnCount(), 8)
         self.assertEqual(bv.horizontalHeader()._levels, 3)  # 切回三级
 
+    def test_jump_button_present_on_building_benchmark(self):
+        # 条5: 建面/基准单方 measure bar 有「跳转项目」按钮。
+        from PyQt6.QtWidgets import QPushButton
+
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(*_tables())
+        btns = w.findChildren(QPushButton)
+        self.assertTrue(any("跳转项目" in b.text() for b in btns))
+
+    def test_jump_to_project_scrolls_to_project_columns(self):
+        # 条5: 选中某项目 → 该项目首列成为当前列(横向定位)。用桩选择器返回 P2。
+        import costflow.views.project_picker_dialog as ppd
+
+        building = build_building_matrix(
+            {
+                "P1": {"01-11-0010": {"budget": 1, "dynamic": 1}},
+                "P2": {"01-11-0010": {"budget": 2, "dynamic": 2}},
+            },
+            ["P1", "P2"],
+            {"P1": "Alpha", "P2": "Beta"},
+            code_list=[("01-11-0010", 3)],
+        )
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(building, None, None)
+        disp = w._filtered_table(w._tab_state["building"]["table"], "all")
+        choices = w._project_choices(disp)
+        self.assertEqual([c["pid"] for c in choices], ["P1", "P2"])
+        self.assertEqual(choices[1]["name"], "Beta")
+
+        class _FakePicker:
+            def __init__(self, ch, multi=False, title="", parent=None):
+                pass
+
+            def exec(self):
+                from PyQt6.QtWidgets import QDialog
+
+                return QDialog.DialogCode.Accepted
+
+            def selected_ids(self):
+                return ["P2"]
+
+        orig = ppd.ProjectPickerDialog
+        ppd.ProjectPickerDialog = _FakePicker
+        try:
+            w._jump_to_project("building")
+        finally:
+            ppd.ProjectPickerDialog = orig
+        view = w.table_view("building")
+        col = next(i for i, c in enumerate(disp.columns) if c.group_id == "mx_p::P2")
+        self.assertEqual(view.currentIndex().column(), col)
+
     def test_merged_header_levels_and_spans(self):
         # owner req④ M2: 建面=三级合并表头(项目名/面积类型/列名), 基准=两级; 项目名横跨全部列。
         from costflow.views.metrics_header import MetricsHeaderView
