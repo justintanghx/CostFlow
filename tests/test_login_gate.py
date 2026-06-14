@@ -329,6 +329,47 @@ def test_change_password_reauths_then_updates(tmp_path):
     db.close()
 
 
+def test_logout_relocks_and_closes_when_relogin_cancelled(qapp, tmp_path, monkeypatch):
+    """退出登录 must LOCK the app: re-run the gate; a cancelled re-login closes the
+    window so the user cannot keep operating while logged out."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    import CostFlow
+    import costflow.views.cloud_login_dialog as gate_mod
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    w = CostFlow.MainWindow()
+    w.ensure_db_only()
+    # Re-login cancelled.
+    monkeypatch.setattr(gate_mod, "run_login_gate", lambda window: False)
+    closed = {"n": 0}
+    monkeypatch.setattr(type(w), "close", lambda self: closed.__setitem__("n", closed["n"] + 1))
+
+    w._v2_logout()
+    assert closed["n"] == 1  # logged out → gate denied → window closed
+
+
+def test_logout_then_successful_relogin_keeps_window_open(qapp, tmp_path, monkeypatch):
+    """A successful re-login after logout resumes in place (window NOT closed)."""
+    from PyQt6.QtWidgets import QMessageBox
+
+    import CostFlow
+    import costflow.views.cloud_login_dialog as gate_mod
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    w = CostFlow.MainWindow()
+    w.ensure_db_only()
+    w.session.apply_login(user_id="u1", username="justin")
+    monkeypatch.setattr(gate_mod, "run_login_gate", lambda window: True)
+    closed = {"n": 0}
+    monkeypatch.setattr(type(w), "close", lambda self: closed.__setitem__("n", closed["n"] + 1))
+
+    w._v2_logout()
+    assert closed["n"] == 0  # re-logged-in → window stays open
+
+
 def test_change_password_rejects_empty(tmp_path):
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient

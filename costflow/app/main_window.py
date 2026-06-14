@@ -305,7 +305,7 @@ class MainWindow(
     def _v2_logout(self) -> None:
         if (
             QMessageBox.question(
-                self, "退出登录", "退出后下次打开软件需要重新登录。确定退出吗？"
+                self, "退出登录", "退出后需要重新登录才能继续使用。确定退出吗？"
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -313,14 +313,28 @@ class MainWindow(
         try:
             client = getattr(self, "_costflow_cloud", None)
             if client is not None:
-                client.logout()
+                client.logout()  # clears session + remember flag → no auto re-admit
         except Exception as e:
             print(f"logout warning: {e}")
         try:
             self.session.reset_local()
         except Exception:
             pass
-        QMessageBox.information(self, "已退出", "已退出登录。请重启软件以重新登录。")
+        # Lock the app: re-run the login gate. Logging in again resumes with the
+        # new identity; cancelling closes the program — you can't keep operating
+        # while logged out. (Offline/unconfigured builds have no real login, so
+        # the gate auto-passes and the app simply stays open.)
+        try:
+            from costflow.views.cloud_login_dialog import run_login_gate
+
+            relogged = run_login_gate(self)
+        except Exception as e:
+            print(f"re-login gate warning: {e}")
+            relogged = False  # fail closed: don't leave a logged-out window usable
+        if relogged:
+            self._v2_refresh_account_menu()
+        else:
+            self.close()
 
     def _v2_perf(self, label: str, start: float, **fields) -> None:
         if not getattr(self, "_v2_perf_enabled", False):
