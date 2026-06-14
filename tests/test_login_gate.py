@@ -177,6 +177,81 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     db.close()
 
 
+def test_secret_protect_roundtrip():
+    """The stored password survives encrypt→decrypt; ciphertext isn't the plaintext."""
+    from costflow.services.cloud import _protect_secret, _unprotect_secret
+
+    blob = _protect_secret("hunter2!")
+    assert blob and "hunter2!" not in blob  # not stored in clear
+    assert _unprotect_secret(blob) == "hunter2!"
+    assert _unprotect_secret("") == ""
+    assert _unprotect_secret("garbage") == ""
+
+
+def test_login_remember_password_stores_and_clears(tmp_path):
+    """remember_password=True stores the (encrypted) password for pre-fill; a plain
+    remember does not; logout clears it."""
+    from costflow.db import open_db
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+
+    class _User:
+        id = "uid-1"
+        email = "justin@costflow.local"
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            return _Resp()
+
+    class _FakeClient:
+        auth = _Auth()
+
+    client._client = _FakeClient()
+
+    # Opt into 记住密码 → password is recoverable but never stored in clear.
+    assert client.login_with_username("justin", "s3cret!", remember_password=True)
+    assert client.remembered_password() == "s3cret!"
+    assert "s3cret!" not in (client._setting(CONFIG_KEYS["password_enc"]) or "")
+
+    # A login without 记住密码 clears the stored password.
+    assert client.login_with_username("justin", "s3cret!", remember=True)
+    assert client.remembered_password() is None
+
+    # And so does logout.
+    client.login_with_username("justin", "s3cret!", remember_password=True)
+    assert client.remembered_password() == "s3cret!"
+    client.logout()
+    assert client.remembered_password() is None
+    db.close()
+
+
+def test_login_gate_dialog_prefills_password_when_remembered(qapp):
+    from costflow.views.cloud_login_dialog import LoginGateDialog
+
+    class _Cli:
+        is_configured = True
+
+        def remembered_user(self):
+            return {"user_id": "u", "username": "justin"}
+
+        def remembered_password(self):
+            return "s3cret!"
+
+    dlg = LoginGateDialog(_Cli())
+    try:
+        assert dlg.edt_username.text() == "justin"
+        assert dlg.edt_password.text() == "s3cret!"
+        assert dlg.chk_remember_pw.isChecked()
+    finally:
+        dlg.close()
+
+
 def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch):
     """Unconfigured server (offline single-machine) → gate passes, session stays local."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # exercise real logic

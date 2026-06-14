@@ -46,6 +46,8 @@ CONFIG_KEYS = {
     "user_email":  "cloud.user_email",
     "username":    "cloud.username",
     "remember":    "cloud.remember",
+    "remember_pw": "cloud.remember_pw",
+    "password_enc": "cloud.password_enc",
     "admin_api":   "cloud.admin_api_url",
     "last_push":   "cloud.last_push_ts",
     "last_pull":   "cloud.last_pull_ts",
@@ -55,6 +57,73 @@ CONFIG_KEYS = {
 # Users log in with a short username; GoTrue needs an email, so we map the
 # username deterministically to an internal address in this reserved domain.
 INTERNAL_EMAIL_DOMAIN = "costflow.local"
+
+
+def _protect_secret(text: str) -> str:
+    """Encrypt the login password for at-rest storage (记住密码).
+
+    Windows: DPAPI (CryptProtectData) ties the ciphertext to the current OS user
+    account — it is useless on another machine/account, and the plaintext never
+    hits disk. Off-Windows (dev/test) falls back to reversible base64 obfuscation.
+    The result is prefixed (``d:`` DPAPI / ``p:`` plain) so decrypt knows the scheme.
+    """
+    if not text:
+        return ""
+    import base64
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        data = text.encode("utf-8")
+        buf = ctypes.create_string_buffer(data, len(data))
+        blob_in = _BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob_out = _BLOB()
+        if not ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+        ):
+            raise OSError("CryptProtectData failed")
+        enc = ctypes.string_at(blob_out.pbData, int(blob_out.cbData))
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        return "d:" + base64.b64encode(enc).decode("ascii")
+    except Exception:
+        return "p:" + base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _unprotect_secret(blob: str) -> str:
+    """Reverse :func:`_protect_secret`; returns "" on any failure."""
+    if not blob or ":" not in blob:
+        return ""
+    import base64
+
+    scheme, _, payload = blob.partition(":")
+    try:
+        raw = base64.b64decode(payload)
+        if scheme == "p":
+            return raw.decode("utf-8")
+        if scheme != "d":
+            return ""
+        import ctypes
+        from ctypes import wintypes
+
+        class _BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = _BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob_out = _BLOB()
+        if not ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+        ):
+            raise OSError("CryptUnprotectData failed")
+        dec = ctypes.string_at(blob_out.pbData, int(blob_out.cbData))
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        return dec.decode("utf-8")
+    except Exception:
+        return ""
 
 
 def username_to_email(username: str) -> str:
@@ -217,12 +286,19 @@ class CloudClient:
         return False
 
     def login_with_username(
-        self, username: str, password: str, *, remember: bool = True
+        self,
+        username: str,
+        password: str,
+        *,
+        remember: bool = True,
+        remember_password: bool = False,
     ) -> bool:
         """Username → internal email → GoTrue login (Phase 1 登录).
 
-        On success persists the username + a *remember* flag (never the password)
-        so the login gate can admit this user offline on the next launch.
+        On success persists the username + a *remember* flag so the gate can pre-fill
+        next launch. When ``remember_password`` is set, the password is also stored —
+        encrypted at rest (DPAPI, see :func:`_protect_secret`); otherwise any
+        previously-stored password is cleared.
         """
         email = username_to_email(username)
         if not email or not password:
@@ -231,7 +307,15 @@ class CloudClient:
         if ok:
             self._username = (username or "").strip()
             self._save_setting(CONFIG_KEYS["username"], self._username)
-            self._save_setting(CONFIG_KEYS["remember"], "1" if remember else "0")
+            self._save_setting(
+                CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0"
+            )
+            if remember_password:
+                self._save_setting(CONFIG_KEYS["password_enc"], _protect_secret(password))
+                self._save_setting(CONFIG_KEYS["remember_pw"], "1")
+            else:
+                self._save_setting(CONFIG_KEYS["password_enc"], "")
+                self._save_setting(CONFIG_KEYS["remember_pw"], "0")
         return ok
 
     def logout(self) -> None:
@@ -244,12 +328,26 @@ class CloudClient:
         self._user_email = None
         self._username = None
         self._save_setting(CONFIG_KEYS["remember"], "0")
+        self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+        self._save_setting(CONFIG_KEYS["password_enc"], "")
 
     def restore_user_from_settings(self) -> Optional[str]:
         self._user_id = self._setting(CONFIG_KEYS["user_id"])
         self._user_email = self._setting(CONFIG_KEYS["user_email"])
         self._username = self._setting(CONFIG_KEYS["username"])
         return self._user_id
+
+    def remembered_password(self) -> Optional[str]:
+        """Decrypted stored password for pre-fill, or ``None`` (记住密码).
+
+        Only returns a value when the user opted into 记住密码 on a prior login.
+        Decryption failures (e.g. the settings copied to another machine) yield
+        ``None`` so the user simply types the password again.
+        """
+        if self._setting(CONFIG_KEYS["remember_pw"]) != "1":
+            return None
+        pw = _unprotect_secret(self._setting(CONFIG_KEYS["password_enc"]) or "")
+        return pw or None
 
     def current_username(self) -> str:
         """Login username of the current user (empty when unknown/logged out)."""

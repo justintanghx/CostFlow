@@ -292,6 +292,15 @@ class LoginGateDialog(QDialog):
         self.edt_password.setFocus()
         self.btn_offline.setText(f"离线进入（上次账号：{name}）")
         self.btn_offline.setVisible(True)
+        # 记住密码: pre-fill the (decrypted) password so the user just clicks 登录.
+        try:
+            pw = self._client.remembered_password()
+        except Exception:
+            pw = None
+        if pw:
+            self.edt_password.setText(pw)
+            self.chk_remember_pw.setChecked(True)
+            self.btn_login.setFocus()
 
     def _on_offline(self) -> None:
         """Enter offline as the remembered identity (explicit click, no password)."""
@@ -312,9 +321,15 @@ class LoginGateDialog(QDialog):
         self.edt_password.returnPressed.connect(self._on_login)
 
         row = QHBoxLayout()
-        self.chk_remember = QCheckBox("记住用户名（下次免输）", page)
+        self.chk_remember = QCheckBox("记住用户名", page)
         self.chk_remember.setChecked(True)
         row.addWidget(self.chk_remember)
+        self.chk_remember_pw = QCheckBox("记住密码", page)
+        # 记住密码隐含记住用户名(没用户名没法自动填密码)。
+        self.chk_remember_pw.toggled.connect(
+            lambda on: self.chk_remember.setChecked(True) if on else None
+        )
+        row.addWidget(self.chk_remember_pw)
         row.addStretch(1)
         self.btn_forgot = QPushButton("忘记密码？", page)
         self.btn_forgot.setObjectName("Forgot")
@@ -403,9 +418,13 @@ class LoginGateDialog(QDialog):
             self._error("请输入用户名和密码。")
             return
         self.btn_login.setEnabled(False)
+        remember_pw = self.chk_remember_pw.isChecked()
         try:
             ok = self._client.login_with_username(
-                username, pwd, remember=self.chk_remember.isChecked()
+                username,
+                pwd,
+                remember=self.chk_remember.isChecked() or remember_pw,
+                remember_password=remember_pw,
             )
         except Exception as e:
             self.btn_login.setEnabled(True)
