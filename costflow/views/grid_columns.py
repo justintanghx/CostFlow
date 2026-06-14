@@ -1830,6 +1830,12 @@ COLUMNS: List[GridColumn] = [
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
 GROUP_BY_ID = {g.group_id: g for g in GROUPS}
 
+# 条7(owner): 项目信息视角的面积列要在固定合计行求和(各面积列各自合计=总面积)。批量标记 is_amount;
+# 「面积类型」是文字(key 以 _type 结尾, 不以 _area 结尾)自动排除。
+for _pi_col in COLUMNS:
+    if ViewMode.PROJECT_INFO in _pi_col.visible_modes and _pi_col.key.endswith("_area"):
+        _pi_col.is_amount = True
+
 
 # 科目视角重做 A(2026-06-12): COST_CODE 视角的「列顺序 + 5 大类归属」唯一真相源。
 # owner 第二轮拍板的 5 分类: 成本科目 / 预算(7列) / 动态成本(动态+已发生+待发生+待发生备注+

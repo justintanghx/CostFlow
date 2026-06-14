@@ -1374,9 +1374,21 @@ class GridMixin:
                         }
                 except Exception as e:
                     print(f"project info custom columns warning: {e}")
+                # 条7(owner): 项目信息加固定合计行(各面积列求和=总面积, 随筛选动态)。
+                try:
+                    from costflow.views.grid_columns import visible_columns
+
+                    pinfo_footer = build_footer_row(
+                        rows,
+                        runtime_columns or visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                        self._v2_view_mode,
+                    )
+                except Exception as e:
+                    print(f"project info footer warning: {e}")
+                    pinfo_footer = None
                 self._v2_dyn_grid.apply_state(
                     rows=rows,
-                    footer=None,
+                    footer=pinfo_footer,
                     mode=self._v2_view_mode,
                     hidden_keys=self._v2_hidden_keys,
                     matrix_columns=runtime_columns,

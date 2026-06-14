@@ -177,6 +177,22 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertEqual(f.cells.get("led_contract_amount"), "300.00")
         self.assertEqual(f.cells.get("led_scope_split_amount"), "300.00")
 
+    def test_project_info_area_columns_summed(self):
+        # 条7(owner): 项目信息视角面积列在合计行求和(总面积)。
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        cols = visible_columns(ViewMode.PROJECT_INFO)
+        self.assertTrue([c for c in cols if c.is_amount])  # 面积列已标 is_amount
+        k = "project_info_building_area"
+        rows = [
+            GridRow(row_id="p0", record_id=-1, level=0, cells={k: "1000"}),
+            GridRow(row_id="p1", record_id=-1, level=0, cells={k: "2000"}),
+        ]
+        f = build_footer_row(rows, cols, ViewMode.PROJECT_INFO)
+        self.assertIsNotNone(f)
+        self.assertEqual(f.cells.get(k), "3,000.00")  # _fmt_amount 千分位
+
     def test_export_appends_footer_row(self):
         g = Grid()
         self.addCleanup(g.deleteLater)
