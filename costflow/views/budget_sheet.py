@@ -538,14 +538,10 @@ class BudgetSheetWidget(QWidget):
     # 行 = 按 Cost Code 层级折叠(复用 model._levels); 列 = 列集切换(按字段)。
     # 新导入预算 tab 复用上次级别(类级 _shared_level)。
     _shared_level = (4, 4)  # (row_level, col_level), 会话内各预算 tab 共享
-    _BUDGET_COL_SETS = {
-        1: ["recog_cost_code", "budget"],
-        2: ["recog_cost_code", "budget", "recog_desc_zh", "item", "description"],
-        3: [
-            "recog_cost_code", "budget", "recog_desc_zh", "item", "description",
-            "quantity", "unit", "unit_price",
-        ],
-    }
+    # 条1(owner): 列签1=最简(只 Cost Code + 预算金额); 列签2及以上=还原全部列(级别未定义即"全部")。
+    # 旧版定义了 2/3 两个中间集 → owner「点列签2只显示部分列没有还原」。现只留 1, 2+ 自动=全部。
+    _BUDGET_COL_SETS = {1: ["recog_cost_code", "budget"]}
+    _shared_col_sets = None  # 右键自定义「最简列」后会话内各预算 tab 共享(None=出厂默认)
 
     def _budget_col_field(self, c: int):
         """模型列 c → 字段键(供列集切换)。c0/c1=识别列; c≥2=Excel 列按 label_map 取字段。"""
@@ -555,6 +551,11 @@ class BudgetSheetWidget(QWidget):
             return "recog_desc_zh"
         return self.model._label_map.get(str(c - 2))
 
+    def _col_sets(self) -> dict:
+        """当前生效列集: 右键自定义(会话级)优先, 否则出厂默认(仅列签1=最简)。"""
+        src = BudgetSheetWidget._shared_col_sets or BudgetSheetWidget._BUDGET_COL_SETS
+        return {int(k): list(v) for k, v in src.items() if v}
+
     def _setup_outline_corner(self) -> None:
         from .outline_corner import TableOutlineCorner
 
@@ -562,13 +563,14 @@ class BudgetSheetWidget(QWidget):
             self.table,
             levels_provider=lambda: getattr(self.model, "_levels", []) or [],
             col_field=self._budget_col_field,
-            column_sets=self._BUDGET_COL_SETS,
+            column_sets=self._col_sets(),
             mandatory=("recog_cost_code",),
             extra_views=([self._frozen_top] if self._frozen_top is not None else []),
             base_hidden=lambda r: r < self._freeze_n,  # 主表本就隐藏冻结表头行, 折叠不可反隐藏
             # 冻结表头在上 → 角落格子钉在冻结视图左上角(整张表最顶), 而非线项表中部。
             position_view=(self._frozen_top if self._frozen_top is not None else self.table),
             on_change=self._on_budget_outline_change,
+            on_config=self._on_budget_outline_config,  # 条1: 右键配置「最简」列(原来漏接 → 右键无反应)
         )
         r, c = BudgetSheetWidget._shared_level
         self._outline_corner.set_levels(r, c)
@@ -576,6 +578,45 @@ class BudgetSheetWidget(QWidget):
 
     def _on_budget_outline_change(self, row_lv: int, col_lv: int) -> None:
         BudgetSheetWidget._shared_level = (row_lv, col_lv)  # 新预算 tab 自动复用(owner)
+
+    def _budget_column_options(self) -> list:
+        """当前预算表的可配置列 [(字段键, 列名)](去重, 按列序)。供右键配置「最简」列。"""
+        from PyQt6.QtCore import Qt
+
+        out: list = []
+        seen: set = set()
+        for c in range(self.model.columnCount()):
+            field = self._budget_col_field(c)
+            if not field or field in seen:
+                continue
+            seen.add(field)
+            label = self.model.headerData(
+                c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+            )
+            out.append((field, str(label or field)))
+        return out
+
+    def _on_budget_outline_config(self) -> None:
+        """条1: 右键左上角格子 → 配置「列签1(最简)」保留哪些列(列签2+ 恒为全部, 不可配)。"""
+        from PyQt6.QtWidgets import QDialog
+
+        from .cost_code_column_level_dialog import CostCodeColumnLevelDialog
+
+        cur = self._col_sets()
+        dlg = CostCodeColumnLevelDialog(
+            options=self._budget_column_options(),
+            mandatory=["recog_cost_code"],
+            defaults={1: list(cur.get(1) or ["recog_cost_code", "budget"])},
+            levels=(1,),
+            title="配置「最简」列（折叠时保留哪些列）",
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        res = dlg.result_sets()
+        BudgetSheetWidget._shared_col_sets = {1: res.get(1) or ["recog_cost_code", "budget"]}
+        self._outline_corner.set_column_sets(self._col_sets())
+        self._outline_corner.reapply()
 
     def project_id(self) -> str:
         return str(self._parsed.get("project_id") or "")

@@ -59,19 +59,29 @@ class CostCodeColumnLevelDialog(QDialog):
         custom: Optional[Dict[int, List[str]]] = None,
         parent=None,
         mode: ViewMode = ViewMode.COST_CODE,
+        *,
+        options: Optional[List[tuple]] = None,
+        mandatory: Optional[List[str]] = None,
+        defaults: Optional[Dict[int, List[str]]] = None,
+        levels: tuple = (1, 2, 3),
+        title: Optional[str] = None,
     ):
         super().__init__(parent)
         from costflow.services.i18n import label as _lbl  # 条28
 
-        self.setWindowTitle(_lbl("配置「列」级别显示的列"))
+        # 条1: 可传 options/levels 复用于项目预算等「动态列」表(默认仍按 ViewMode 取主网格列)。
+        self.setWindowTitle(title or _lbl("配置「列」级别显示的列"))
         self.resize(460, 540)
         self._mode = mode
-        self._options = _column_options(mode)
-        self._mandatory = set(COLUMN_LEVEL_MANDATORY_BY_MODE.get(mode, ()))
-        self._checks: Dict[int, Dict[str, QCheckBox]] = {1: {}, 2: {}, 3: {}}
+        self._options = list(options) if options is not None else _column_options(mode)
+        self._mandatory = (
+            set(mandatory) if mandatory is not None else set(COLUMN_LEVEL_MANDATORY_BY_MODE.get(mode, ()))
+        )
+        self._levels = tuple(levels)
+        self._checks: Dict[int, Dict[str, QCheckBox]] = {lv: {} for lv in self._levels}
 
         # 当前生效列集(自定义覆盖出厂默认)。
-        sets = dict(COLUMN_LEVELS_BY_MODE.get(mode, {}))
+        sets = dict(defaults if defaults is not None else COLUMN_LEVELS_BY_MODE.get(mode, {}))
         for lv, keys in (custom or {}).items():
             if keys:
                 sets[int(lv)] = list(keys)
@@ -88,7 +98,7 @@ class CostCodeColumnLevelDialog(QDialog):
         root.addWidget(tip)
 
         tabs = QTabWidget(self)
-        for lv in (1, 2, 3):
+        for lv in self._levels:
             page = QWidget()
             pl = QVBoxLayout(page)
             pl.setContentsMargins(6, 6, 6, 6)
@@ -120,7 +130,7 @@ class CostCodeColumnLevelDialog(QDialog):
         """返回每级勾选的列 key(按显示顺序), 恒含身份列。"""
         order = [k for k, _ in self._options]
         out: Dict[int, List[str]] = {}
-        for lv in (1, 2, 3):
+        for lv in self._levels:
             chosen = {k for k, cb in self._checks[lv].items() if cb.isChecked()}
             chosen |= self._mandatory
             out[lv] = [k for k in order if k in chosen]

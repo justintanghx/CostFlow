@@ -126,6 +126,65 @@ class BudgetOutlineCornerTest(unittest.TestCase):
         finally:
             w.deleteLater()
 
+    def test_level1_minimal_level2_restores_all(self):
+        # 条1: 列签1=最简(只 Cost Code + 预算金额); 列签2(未定义)= 还原全部列。
+        w = self._widget()
+        try:
+            corner = w._outline_corner
+            corner._apply_columns(1)
+            self.assertFalse(w.table.isColumnHidden(0))  # recog_cost_code 恒显
+            self.assertTrue(w.table.isColumnHidden(1))  # recog_desc_zh 不在最简 → 隐
+            corner._apply_columns(2)  # 列签2 → 全部还原
+            ncol = w.model.columnCount()
+            self.assertFalse(any(w.table.isColumnHidden(c) for c in range(ncol)))
+        finally:
+            w.deleteLater()
+
+    def test_custom_col_sets_session_override(self):
+        from costflow.views.budget_sheet import BudgetSheetWidget
+
+        old = BudgetSheetWidget._shared_col_sets
+        BudgetSheetWidget._shared_col_sets = {1: ["recog_cost_code"]}
+        try:
+            w = self._widget()
+            try:
+                self.assertEqual(w._col_sets(), {1: ["recog_cost_code"]})
+            finally:
+                w.deleteLater()
+        finally:
+            BudgetSheetWidget._shared_col_sets = old
+
+    def test_budget_column_options_lists_fields(self):
+        w = self._widget()
+        try:
+            opts = dict(w._budget_column_options())
+            self.assertIn("recog_cost_code", opts)
+            self.assertIn("budget", opts)  # Excel C 列映射到 budget 字段
+        finally:
+            w.deleteLater()
+
+
+class ColumnLevelDialogFlexTest(unittest.TestCase):
+    """条1: CostCodeColumnLevelDialog 支持自定义 options/levels(项目预算等动态列复用)。"""
+
+    def test_custom_options_single_level(self):
+        from costflow.views.cost_code_column_level_dialog import CostCodeColumnLevelDialog
+
+        dlg = CostCodeColumnLevelDialog(
+            options=[("recog_cost_code", "Cost Code"), ("budget", "预算金额"), ("item", "清单项")],
+            mandatory=["recog_cost_code"],
+            defaults={1: ["recog_cost_code", "budget"]},
+            levels=(1,),
+        )
+        try:
+            res = dlg.result_sets()
+            self.assertEqual(set(res.keys()), {1})  # 只配 1 级
+            self.assertIn("recog_cost_code", res[1])  # 身份列恒含
+            self.assertIn("budget", res[1])  # 默认勾选
+            self.assertNotIn("item", res[1])  # 未勾
+        finally:
+            dlg.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
