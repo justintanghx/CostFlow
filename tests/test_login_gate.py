@@ -56,3 +56,53 @@ def test_ensure_costflow_standalone_still_full_inits(qapp, tmp_path, monkeypatch
         assert w._costflow_cache is not None
     finally:
         w.close()
+
+
+def test_session_context_defaults_to_local():
+    """A fresh session is the offline ``local`` super-admin identity."""
+    from costflow.services.session import LOCAL_USER_ID, SessionContext
+
+    s = SessionContext()
+    assert s.user_id == LOCAL_USER_ID == "local"
+    assert s.is_local
+    assert s.roles == ()
+    assert s.label == "local"
+
+
+def test_session_context_apply_and_reset():
+    """``apply_login`` fills the real identity; ``reset_local`` returns to default."""
+    from costflow.services.session import SessionContext
+
+    s = SessionContext()
+    s.apply_login(
+        user_id="u-123",
+        username="zhangsan",
+        display_name="张三",
+        roles=["editor"],
+        is_offline=True,
+    )
+    assert s.user_id == "u-123"
+    assert not s.is_local
+    assert s.username == "zhangsan"
+    assert s.label == "张三"
+    assert s.roles == ("editor",)
+    assert s.is_offline is True
+
+    s.reset_local()
+    assert s.is_local
+    assert s.user_id == "local"
+    assert s.roles == ()
+    assert s.is_offline is False
+
+
+def test_main_window_has_local_session_by_default(qapp, tmp_path, monkeypatch):
+    """MainWindow starts with the local identity; ``_current_user_id`` reflects it."""
+    import CostFlow
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        assert w.session.user_id == "local"
+        assert w._current_user_id() == "local"
+    finally:
+        w.close()

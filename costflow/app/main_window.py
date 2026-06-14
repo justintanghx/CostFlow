@@ -83,6 +83,7 @@ from costflow.paths import (
     resolve_script_dir,
     scope_path,
 )
+from costflow.services.session import SessionContext
 from costflow.text_utils import (
     clean_text,
     text_contains_term,
@@ -172,6 +173,8 @@ class MainWindow(
         self._costflow_db = None
         self._costflow_cache = None
         self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
+        # Phase 1 登录: 全应用「当前操作者」单一真相源(默认 local=离线超管, 兼容测试/单机/离线)
+        self.session = SessionContext()
         self._costflow_cost_codes = None
         self._costflow_projects = None
         self._costflow_vendors = None
@@ -249,6 +252,16 @@ class MainWindow(
         self.apply_branding()
         QTimer.singleShot(0, self.ensure_costflow)
         QTimer.singleShot(0, self.ask_initial_lark_refresh)
+
+    def _current_user_id(self) -> str:
+        """Current acting user id — single source of truth (Phase 1 登录).
+
+        Defaults to ``"local"`` (offline super-admin) when no session is set, so
+        every identity / audit / permission call site can move off the hardcoded
+        ``"local"`` literal without changing offline or test behaviour.
+        """
+        sess = getattr(self, "session", None)
+        return sess.user_id if (sess is not None and sess.user_id) else "local"
 
     def _v2_perf(self, label: str, start: float, **fields) -> None:
         if not getattr(self, "_v2_perf_enabled", False):
