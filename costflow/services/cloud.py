@@ -252,6 +252,26 @@ class CloudClient:
         """User id of the logged-in user (empty string when logged out)."""
         return str(self._user_id or "")
 
+    def change_password(self, current_password: str, new_password: str) -> bool:
+        """Change the current user's OWN password (Phase 2 用户管理).
+
+        Re-authenticates with the current password first — this both verifies it
+        and establishes a live session even after an offline "remember me" launch —
+        then updates the password via the user's own session (no service_role).
+        """
+        email = self._user_email or username_to_email(self._username or "")
+        if not email or not current_password or not new_password:
+            return False
+        try:
+            if not self.login(email, current_password):
+                return False
+        except Exception:
+            return False  # current password wrong / re-auth failed
+        c = self._ensure_client()
+        rsp = c.auth.update_user({"password": new_password})
+        user = getattr(rsp, "user", None)
+        return bool(user and getattr(user, "id", None))
+
     def remembered_user(self) -> Optional[dict]:
         """Cached identity for offline / auto re-login, or ``None``.
 

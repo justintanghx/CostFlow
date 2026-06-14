@@ -284,3 +284,58 @@ def test_ensure_default_config_upgrades_changed_endpoint(tmp_path, monkeypatch):
     assert c._setting("cloud.supabase_url") == "https://server.invalid:8443"
     assert c._setting("cloud.supabase_anon_key") == "anon-v2"
     db.close()
+
+
+def test_change_password_reauths_then_updates(tmp_path):
+    """change_password re-authenticates with the current password, then updates."""
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://x", "anon")
+
+    seen = {}
+
+    class _User:
+        id = "u1"
+        email = "justin@costflow.local"
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            seen["login"] = creds
+            return _Resp()
+
+        def update_user(self, attrs):
+            seen["update"] = attrs
+            return _Resp()
+
+    class _Fake:
+        auth = _Auth()
+
+    client._client = _Fake()
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+
+    ok = client.change_password("oldpw", "newpw123")
+    assert ok is True
+    assert seen["login"]["password"] == "oldpw"  # re-auth with the current pw
+    assert seen["login"]["email"] == "justin@costflow.local"
+    assert seen["update"]["password"] == "newpw123"  # then update to the new pw
+    db.close()
+
+
+def test_change_password_rejects_empty(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client._user_email = "justin@costflow.local"
+    assert client.change_password("", "newpw123") is False
+    assert client.change_password("oldpw", "") is False
+    db.close()

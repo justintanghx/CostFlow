@@ -266,6 +266,44 @@ class MainWindow(
         sess = getattr(self, "session", None)
         return sess.user_id if (sess is not None and sess.user_id) else "local"
 
+    # ---- Phase 2 账户菜单 ----
+    def _v2_refresh_account_menu(self) -> None:
+        try:
+            sess = getattr(self, "session", None)
+            label = sess.label if sess is not None else "local"
+            self._v2_account_header.setText(f"当前: {label}")
+        except Exception:
+            pass
+
+    def _v2_change_password(self) -> None:
+        client = getattr(self, "_costflow_cloud", None)
+        if client is None or not client.is_logged_in:
+            QMessageBox.information(self, "修改密码", "请先登录后再修改密码。")
+            return
+        from costflow.views.account_dialogs import ChangePasswordDialog
+
+        ChangePasswordDialog(client, parent=self).exec()
+
+    def _v2_logout(self) -> None:
+        if (
+            QMessageBox.question(
+                self, "退出登录", "退出后下次打开软件需要重新登录。确定退出吗？"
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        try:
+            client = getattr(self, "_costflow_cloud", None)
+            if client is not None:
+                client.logout()
+        except Exception as e:
+            print(f"logout warning: {e}")
+        try:
+            self.session.reset_local()
+        except Exception:
+            pass
+        QMessageBox.information(self, "已退出", "已退出登录。请重启软件以重新登录。")
+
     def _v2_perf(self, label: str, start: float, **fields) -> None:
         if not getattr(self, "_v2_perf_enabled", False):
             return
@@ -856,6 +894,20 @@ class MainWindow(
         grid_bar.addWidget(self._v2_cache_btn)
 
         grid_bar.addStretch()
+        # Phase 2 账户菜单(右上角): 修改密码 / 退出登录(用户管理在后续提交加入)
+        self._v2_account_btn = QToolButton(self)
+        self._v2_account_btn.setText("账户 ▾")
+        self._v2_account_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        account_menu = QMenu(self._v2_account_btn)
+        self._v2_account_header = account_menu.addAction("当前: local")
+        self._v2_account_header.setEnabled(False)
+        account_menu.addSeparator()
+        account_menu.addAction("修改密码…", self._v2_change_password)
+        account_menu.addSeparator()
+        account_menu.addAction("退出登录", self._v2_logout)
+        account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
+        self._v2_account_btn.setMenu(account_menu)
+        grid_bar.addWidget(self._v2_account_btn)
         data_layout.addLayout(grid_bar)
         # Compat shims so existing code that references the old radio /
         # button attributes keeps working. The TopToolbar drives the
