@@ -986,3 +986,19 @@ def test_summary_widget_reload_populates(qapp, db):
         assert w.proxy.rowCount() == expected  # no filter → all rows visible
     finally:
         w.deleteLater()
+
+
+def test_summary_widget_footer_totals(qapp, db):
+    # 条7(owner): 汇总表底部固定合计行, 预算金额按可见行求和(此处 1 项目=3000)。
+    import types
+
+    from costflow.views.budget_workbook import BudgetSummaryWidget, _summary_num
+
+    MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
+    ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P1", _sample_version())  # amount 3000
+    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db))
+    try:
+        assert w.footer_model.item(0, 0).text()  # 合计标签非空
+        assert _summary_num(w.footer_model.item(0, 7).text()) == 3000.0  # 预算金额合计
+    finally:
+        w.deleteLater()

@@ -504,6 +504,32 @@ class BudgetSummaryWidget(QWidget):
         layout.addLayout(bar)
         layout.addWidget(self.table, 1)
 
+        # 条7(owner): 汇总表底部固定合计行(面积 + 预算金额 求和), 随筛选动态。汇总表带排序/筛选 proxy,
+        # 合计若塞进 model 会被排序/筛掉 → 用独立单行 footer 视图: 列宽/横滚跟主表, 数值按可见行重算。
+        self.footer_model = QStandardItemModel(1, len(self.HEADERS), self)
+        self.footer_view = QTableView(self)
+        self.footer_view.setModel(self.footer_model)
+        self.footer_view.horizontalHeader().setVisible(False)
+        self.footer_view.verticalHeader().setVisible(False)
+        self.footer_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.footer_view.setSelectionMode(QTableView.SelectionMode.NoSelection)
+        self.footer_view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self.footer_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.footer_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.footer_view.horizontalHeader().setStretchLastSection(True)
+        self.footer_view.setFixedHeight(28)
+        self.footer_view.setStyleSheet(
+            "QTableView { border-top: 2px solid #d6a300; background: #FFF8E1; }"
+        )
+        layout.addWidget(self.footer_view)
+        # 列宽 / 横向滚动 跟随主表。
+        self.table.horizontalHeader().sectionResized.connect(
+            lambda i, _o, n: self.footer_view.setColumnWidth(i, n)
+        )
+        self.table.horizontalScrollBar().valueChanged.connect(
+            self.footer_view.horizontalScrollBar().setValue
+        )
+
         self._search.textChanged.connect(self._apply_filters)
         self._type_cb.currentIndexChanged.connect(self._apply_filters)
         self._owner_cb.currentIndexChanged.connect(self._apply_filters)
@@ -583,6 +609,33 @@ class BudgetSummaryWidget(QWidget):
             owner=self._owner_cb.currentData() or "",
             budget=self._budget_cb.currentData() or "",
         )
+        self._update_total_footer()
+
+    def _update_total_footer(self) -> None:
+        """条7: 底部合计行 = 当前筛选可见行的 面积 + 预算金额 求和(层数等不合计)。"""
+        from costflow.services.i18n import label as _lbl
+
+        n = self.proxy.rowCount()
+        area = budget = 0.0
+        for r in range(n):
+            area += _summary_num(self.proxy.index(r, 6).data())
+            budget += _summary_num(self.proxy.index(r, 7).data())
+        cells = [""] * len(self.HEADERS)
+        cells[0] = _lbl("合计（当前筛选）")
+        cells[6] = f"{area:,.2f}" if area else ""
+        cells[7] = f"{budget:,.2f}" if budget else ""
+        for c in range(len(self.HEADERS)):
+            it = QStandardItem(cells[c])
+            it.setEditable(False)
+            if c in (6, 7):
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if c in (0, 6, 7):
+                font = it.font()
+                font.setBold(True)
+                it.setFont(font)
+            self.footer_model.setItem(0, c, it)
+            self.footer_view.setColumnWidth(c, self.table.columnWidth(c))  # 列宽跟主表
+        self.footer_view.setVisible(n > 0)
 
     def _on_clicked(self, index) -> None:
         if not index.isValid() or self._workbook is None:
