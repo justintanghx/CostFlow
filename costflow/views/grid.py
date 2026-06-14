@@ -1143,6 +1143,9 @@ class Grid(QTableView):
             self.verticalScrollBar().setValue
         )
         self.horizontalHeader().sectionResized.connect(self._on_section_resized)
+        # 用户拖「冻结区(overlay)」的列分隔线 → 同步回主视图列宽, 两边永远一致(Excel 式)。
+        # (否则只改 overlay 列宽、主视图不变 → overlay 与主视图错位 = owner 报的「冻结列错乱」。)
+        frozen_header.sectionResized.connect(self._on_frozen_section_resized)
         self.verticalHeader().sectionResized.connect(self._on_row_resized)
         # 大改造III B1b: 点纵向表头 +/- 开关行 → 折叠/展开该组子行。
         self.verticalHeader().sectionClicked.connect(self._on_outline_toggle)
@@ -1873,6 +1876,17 @@ class Grid(QTableView):
         if self._frozen_count <= 0:
             return
         froz = self._frozen_logical_columns()
+        # ★自愈(owner 报「冻结列错乱」第3次): 每次重定位都强制 overlay 各冻结列宽 = 主视图当前列宽,
+        # 杜绝「overlay 内容宽 ≠ 几何宽」——只要有任一列宽变化漏了同步(改列宽/换列集/切视图/初次
+        # 布局时序), 这里都把它纠正回来, 冻结列永远与主视图严丝合缝、主列不会从冻结区右侧冒出来。
+        # 同时只显示这几列、其余隐藏(防止 overlay 漏出非冻结列)。
+        froz_set = set(froz)
+        for i in range(len(self._model.columns())):
+            want_hidden = i not in froz_set
+            if self._frozen_view.isColumnHidden(i) != want_hidden:
+                self._frozen_view.setColumnHidden(i, want_hidden)
+            if not want_hidden and self._frozen_view.columnWidth(i) != self.columnWidth(i):
+                self._frozen_view.setColumnWidth(i, self.columnWidth(i))
         width = sum(self.columnWidth(i) for i in froz)
         if width <= 0:
             self._frozen_view.hide()
@@ -1882,6 +1896,9 @@ class Grid(QTableView):
         y = self.frameWidth()
         h = self.viewport().height() + self.horizontalHeader().height()
         self._frozen_view.setGeometry(x, y, width, h)
+        # overlay 必须盖在主视图最左列之上(切视图/刷新后偶有 z-order 丢失 → 冻结区透出主列)。
+        if not self._frozen_view.isHidden():
+            self._frozen_view.raise_()
 
     def _on_section_resized(self, logical_index: int, _old: int, new_size: int) -> None:
         # Mirror column widths into the frozen view and refresh its width.
@@ -1889,6 +1906,14 @@ class Grid(QTableView):
         self._footer_view.setColumnWidth(logical_index, new_size)
         self._update_frozen_geometry()
         self._update_footer_geometry()
+
+    def _on_frozen_section_resized(self, logical_index: int, _old: int, new_size: int) -> None:
+        """用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。
+
+        防递归: 仅当主视图该列宽与新值不同才回写(回写会触发主视图 sectionResized →
+        _on_section_resized 把 overlay 设成同值, overlay 再触发本函数时主视图已相等 → 停)。"""
+        if self.columnWidth(logical_index) != new_size:
+            self.setColumnWidth(logical_index, new_size)
 
     def _on_row_resized(self, logical_index: int, _old: int, new_size: int) -> None:
         self._frozen_view.setRowHeight(logical_index, new_size)

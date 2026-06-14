@@ -89,6 +89,40 @@ class FrozenColumnsTest(unittest.TestCase):
         self.g.set_frozen_count(0)
         self.assertTrue(self.g._frozen_view.isHidden())
 
+    # ── owner 报「冻结列错乱」第3次: overlay 列宽 ≠ 主视图列宽 → 主列从冻结区冒出。守住三处自愈。 ──
+    def _froz(self):
+        return self.g._frozen_logical_columns()
+
+    def test_overlay_widths_match_main_after_main_resize(self):
+        self.g.set_frozen_count(2)
+        c0 = self._froz()[0]
+        self.g.setColumnWidth(c0, 333)  # 改主视图某冻结列宽
+        # overlay 该列宽 + 几何宽都要跟上(否则错位)。
+        self.assertEqual(self.g._frozen_view.columnWidth(c0), 333)
+        geo_w = self.g._frozen_view.geometry().width()
+        self.assertEqual(geo_w, sum(self.g.columnWidth(i) for i in self._froz()))
+
+    def test_update_geometry_self_heals_width_drift(self):
+        self.g.set_frozen_count(2)
+        c0 = self._froz()[0]
+        main_w = self.g.columnWidth(c0)
+        # 模拟「漏同步」: 直接把 overlay 该列改窄但不让它回写主视图(blockSignals 屏蔽镜像),
+        # 制造 overlay 列宽 ≠ 主视图列宽 的错位态。
+        self.g._frozen_header.blockSignals(True)
+        self.g._frozen_view.setColumnWidth(c0, 12)
+        self.g._frozen_header.blockSignals(False)
+        self.assertNotEqual(self.g._frozen_view.columnWidth(c0), main_w)  # 确已错位
+        self.g._update_frozen_geometry()  # 自愈: 强制 overlay 列宽 = 主视图列宽
+        self.assertEqual(self.g._frozen_view.columnWidth(c0), main_w)
+
+    def test_frozen_header_resize_mirrors_to_main(self):
+        self.g.set_frozen_count(2)
+        c0 = self._froz()[0]
+        # 用户拖冻结区(overlay)列分隔线 → 主视图列宽同步, 两边一致。
+        self.g._on_frozen_section_resized(c0, self.g.columnWidth(c0), 277)
+        self.assertEqual(self.g.columnWidth(c0), 277)
+        self.assertEqual(self.g._frozen_view.columnWidth(c0), 277)
+
 
 if __name__ == "__main__":
     unittest.main()
