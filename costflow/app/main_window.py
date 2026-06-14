@@ -2793,10 +2793,8 @@ class MainWindow(
             return True
 
     def _v2_show_parent_row_content(self, row_id: str) -> None:
-        """打开独立窗口，用 Grid 展示上级行的完整一行内容。
-
-        采用当前视角的列结构和列隐藏状态，提供“显示全部列”切换以便
-        临时查看在当前视角被隐藏的列。
+        """条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分
+        科目行(一个流程只一行, 不裂成多组); 支持 +/- 折叠 / Ctrl+F 检索 / 选区拖动求和。
         """
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None or row_id not in eng.all_rows:
@@ -2816,8 +2814,7 @@ class MainWindow(
             QMessageBox.information(self, "上级行内容", "成本科目索引尚未加载，无法展示。")
             return
 
-        # 项目⑤：展示「目标父行 + 其全部下级(二级/三级)」子树，隐藏该 record 下
-        # 其它无关行，便于用户连带查看/修改拆分明细。
+        # 展示「目标父行 + 其全部下级」子树, 隐藏该 record 下其它无关行。
         subtree_ids = eng.subtree_row_ids(parent.row_id)
         sibling_ids = {
             r.row_id
@@ -2825,36 +2822,10 @@ class MainWindow(
             if r.row_id not in subtree_ids
         }
 
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"上级行完整内容 — {clean_text(parent.project_name) or parent.row_id}")
-        dlg.setWindowFlags(
-            Qt.WindowType.Window
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowMaximizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint
-        )
-        dlg.resize(1400, min(720, 200 + 30 * max(1, len(subtree_ids))))
-        layout = QVBoxLayout(dlg)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(4)
+        def build(show_all_columns: bool):
+            from costflow.views.presenter import build_rows
 
-        hint = QLabel(
-            f"上级行：{parent.level_label} / {clean_text(parent.project_name)} / "
-            f"{clean_text(parent.cost_code) or '(无 Cost Code)'}"
-        )
-        hint.setStyleSheet("color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;")
-        layout.addWidget(hint)
-
-        from costflow.views.grid import Grid
-        from costflow.views.presenter import build_rows
-
-        grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
-        dlg.grid = grid
-
-        state = {"show_all_columns": False}
-
-        def render():
-            hidden = set() if state["show_all_columns"] else set(self._v2_hidden_keys or set())
+            hidden = set() if show_all_columns else set(self._v2_hidden_keys or set())
             try:
                 rows = build_rows(
                     [rec],
@@ -2866,7 +2837,7 @@ class MainWindow(
                     external_costs=self._v2_load_external_costs(),
                     download_status=getattr(self, "_v2_download_status_by_record", {}),
                     hide_split_row_ids=sibling_ids,
-                    flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                    flow_group_by_cost_code=False,  # 条 1: 一个流程只一行, 不按成本码裂成多组
                     user_modified_cells=self._v2_user_modified_cells(),
                     adjustment_logs=self._v2_adjustment_logs(),
                     analysis_overrides=self._v2_analysis_overrides(),
@@ -2877,31 +2848,148 @@ class MainWindow(
             except Exception as e:
                 print(f"_v2_show_parent_row_content build_rows error: {e}")
                 rows = []
-            # 保留父行及其下级子树行（过滤掉视角内的分组/汇总行）
             rows = [r for r in rows if getattr(r, "row_id", "") in subtree_ids]
-            grid.set_view_mode(self._v2_view_mode, hidden_keys=hidden)
-            grid.set_rows(rows)
+
+            # 条 1: 父(流程)行置顶, 子(拆分)行按 cost code 顺序; 条 15: 设大纲层级使 +/- 折叠可用。
+            def _cc(r):
+                s = eng.all_rows.get(getattr(r, "row_id", ""))
+                return str(getattr(s, "cost_code", "") or "")
+
+            prow = [r for r in rows if getattr(r, "row_id", "") == parent.row_id]
+            crow = sorted(
+                (r for r in rows if getattr(r, "row_id", "") != parent.row_id), key=_cc
+            )
+            for r in prow:
+                r.cost_code_level = 1
+            for r in crow:
+                r.cost_code_level = 2
+            return prow + crow, self._v2_view_mode, hidden
+
+        hint_text = (
+            f"上级行：{parent.level_label} / {clean_text(parent.project_name)} / "
+            f"{clean_text(parent.cost_code) or '(无 Cost Code)'}"
+        )
+        title = f"上级行完整内容 — {clean_text(parent.project_name) or parent.row_id}"
+        self._v2_open_rowset_dialog(title=title, hint_text=hint_text, build_rows_fn=build)
+
+    def _v2_open_rowset_dialog(self, *, title: str, hint_text: str, build_rows_fn):
+        """条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回
+        ``(rows, view_mode, hidden_keys)``。提供: 显示全部列切换 / Ctrl+F 检索 / 选区拖动求和 /
+        +/- 折叠(行级 cost_code_level) / 单元格编辑联动 / 双击打开附件链接。条 1 与条 5 共用。"""
+        from PyQt6.QtWidgets import QLineEdit
+
+        from costflow.views.grid import Grid
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        dlg.resize(1400, 720)
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(4)
+
+        if hint_text:
+            hint = QLabel(hint_text)
+            hint.setWordWrap(True)
+            hint.setStyleSheet(
+                "color:#5f6368;background:#f1f3f4;border-radius:4px;padding:4px 8px;"
+            )
+            layout.addWidget(hint)
+
+        grid = Grid(dropdown_provider=self._dropdown_options, parent=dlg)
+        dlg.grid = grid
+        state = {"show_all_columns": False, "sel_wired": False}
 
         tools = QHBoxLayout()
         btn_toggle = QPushButton("显示全部列", dlg)
         btn_toggle.setCheckable(True)
+        search_edit = QLineEdit(dlg)
+        search_edit.setObjectName("rowset_search_edit")
+        search_edit.setPlaceholderText("Ctrl+F 在本窗内检索…")
+        search_edit.setClearButtonEnabled(True)
+        tools.addWidget(btn_toggle)
+        tools.addWidget(search_edit, 1)
+        layout.addLayout(tools)
+        layout.addWidget(grid, 1)
 
-        def on_toggle(checked: bool):
+        sum_label = QLabel("选区：金额数量 0 合计 0.00 平均 0.00", dlg)
+        sum_label.setObjectName("rowset_sum_label")
+        sum_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        sum_label.setStyleSheet("font-weight:bold;color:#188038;padding:4px;")
+        layout.addWidget(sum_label)
+
+        def _apply_search(text: str = "") -> None:
+            needle = str(text or "").strip().lower()
+            model = grid.grid_model()
+            for i, r in enumerate(model.rows()):
+                hit = not needle or any(
+                    needle in str(v).lower() for v in (r.cells or {}).values()
+                )
+                grid.setRowHidden(i, not hit)
+
+        def _update_sum() -> None:
+            try:
+                sm = grid.selectionModel()
+                model = grid.grid_model()
+                cols = model.columns()
+                vals: list = []
+                for ix in sm.selectedIndexes() if sm is not None else []:
+                    if not ix.isValid():
+                        continue
+                    col = cols[ix.column()] if 0 <= ix.column() < len(cols) else None
+                    if col is None or col.key not in self._AMOUNT_COLUMN_KEYS:
+                        continue
+                    t = (
+                        str(model.data(ix, Qt.ItemDataRole.DisplayRole) or "")
+                        .replace(",", "")
+                        .replace("$", "")
+                        .strip()
+                    )
+                    if not t or t in {"-", "—"}:
+                        continue
+                    try:
+                        vals.append(float(t))
+                    except ValueError:
+                        continue
+                if not vals:
+                    sum_label.setText("选区：金额数量 0 合计 0.00 平均 0.00")
+                else:
+                    tot = sum(vals)
+                    sum_label.setText(
+                        f"选区：金额数量 {len(vals)} 合计 {tot:,.2f} 平均 {tot / len(vals):,.2f}"
+                    )
+            except Exception:
+                pass
+
+        def render() -> None:
+            rows, view_mode, hidden_keys = build_rows_fn(state["show_all_columns"])
+            grid.set_view_mode(view_mode, hidden_keys=hidden_keys)
+            grid.set_rows(rows)
+            _apply_search(search_edit.text())
+            if not state["sel_wired"]:
+                sm = grid.selectionModel()
+                if sm is not None:
+                    sm.selectionChanged.connect(lambda *_: _update_sum())
+                    state["sel_wired"] = True
+
+        def on_toggle(checked: bool) -> None:
             state["show_all_columns"] = bool(checked)
             btn_toggle.setText("仅显示当前视角列" if checked else "显示全部列")
             render()
 
         btn_toggle.toggled.connect(on_toggle)
-        tools.addWidget(btn_toggle)
-        tools.addStretch()
-        layout.addLayout(tools)
-
-        layout.addWidget(grid, 1)
+        search_edit.textChanged.connect(_apply_search)
         render()
 
-        # ① 编辑联动地基：弹窗里改单元格必须写回单一数据源并刷新所有窗口。
-        # 之前这里漏接 cellEdited（只接了右键/双击），导致弹窗编辑无任何反应。
-        dlg._v2_refresh = render  # 供 _v2_refresh_all_views 广播刷新本弹窗
+        QShortcut(QKeySequence("Ctrl+F"), dlg, activated=search_edit.setFocus)
+
+        # 编辑联动: 弹窗里改单元格写回单一数据源并广播刷新所有窗口。
+        dlg._v2_refresh = render
         grid.cellEdited.connect(self._v2_on_cell_edited)
         try:
             grid.contextRequest.connect(self._v2_grid_context_stub)
@@ -2927,6 +3015,7 @@ class MainWindow(
                 self._v2_parent_row_dialogs.remove(d) if d in self._v2_parent_row_dialogs else None
             )
         )
+        return dlg
 
     # 项目1: 门牌号筛选已删除，refresh_door_filter_options 改为 no-op。
     def refresh_door_filter_options(self):
