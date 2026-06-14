@@ -31,7 +31,9 @@ class ColumnVisibilityDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("列显示 / 隐藏")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("列显示 / 隐藏"))
         self.setMinimumSize(480, 520)
         self._columns: List[GridColumn] = list(columns)
         self._group_by_id = group_by_id or GROUP_BY_ID
@@ -44,11 +46,11 @@ class ColumnVisibilityDialog(QDialog):
 
         # Header buttons (select all / deselect all / reset).
         bar = QHBoxLayout()
-        bar.addWidget(QLabel("勾选要在表格中显示的列："))
+        bar.addWidget(QLabel(_lbl("勾选要在表格中显示的列：")))
         bar.addStretch(1)
-        btn_all = QPushButton("全部显示")
+        btn_all = QPushButton(_lbl("全部显示"))
         btn_all.clicked.connect(self._select_all)
-        btn_none = QPushButton("全部隐藏")
+        btn_none = QPushButton(_lbl("全部隐藏"))
         btn_none.clicked.connect(self._deselect_all)
         bar.addWidget(btn_all)
         bar.addWidget(btn_none)

@@ -33,14 +33,18 @@ class ReportVersionDialog(QDialog):
     def __init__(self, projects: list, parent=None):
         """``projects`` = ``[{pid, name, snapshots:[{id, label}]}]`` (snapshots 最新在前)。"""
         super().__init__(parent)
-        self.setWindowTitle("生成报告 — 选择分析版本")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("生成报告 — 选择分析版本"))
         self.setMinimumWidth(460)
         self._combos: dict[str, tuple[QComboBox, QComboBox]] = {}
         root = QVBoxLayout(self)
         root.addWidget(
             QLabel(
-                "为每个项目选择用于本次报告的动态快照版本。\n"
-                "（预算在拍照时已定格进该快照，选哪次快照即用那次的预算。）"
+                _lbl(
+                    "为每个项目选择用于本次报告的动态快照版本。\n"
+                    "（预算在拍照时已定格进该快照，选哪次快照即用那次的预算。）"
+                )
             )
         )
         scroll = QScrollArea(self)
@@ -58,12 +62,12 @@ class ReportVersionDialog(QDialog):
                 label = str(s.get("label") or s.get("id") or "")
                 cur.addItem(label, str(s.get("id") or ""))
                 prev.addItem(label, str(s.get("id") or ""))
-            prev.addItem(_NONE_LABEL, "")
+            prev.addItem(_lbl(_NONE_LABEL), "")
             # 默认: 本次=最新(第0项); 上次对比=次新(第1项), 只有一张快照则=（无）。
             cur.setCurrentIndex(0)
             prev.setCurrentIndex(1 if len(snaps) >= 2 else prev.count() - 1)
-            form.addRow("本次动态快照：", cur)
-            form.addRow("上次对比快照：", prev)
+            form.addRow(_lbl("本次动态快照："), cur)
+            form.addRow(_lbl("上次对比快照："), prev)
             iv.addWidget(box)
             self._combos[pid] = (cur, prev)
         iv.addStretch(1)

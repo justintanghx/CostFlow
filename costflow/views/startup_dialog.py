@@ -37,12 +37,14 @@ class StartupDialog(QDialog):
         on_import: Optional[Callable[[str], bool]] = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("启动检查 — 数据库更新")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("启动检查 — 数据库更新"))
         self.setMinimumWidth(440)
         self._on_import = on_import
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("是否需要更新以下数据库？(可多选)"))
+        layout.addWidget(QLabel(_lbl("是否需要更新以下数据库？(可多选)")))
 
         self.checks = {}
         self._status_labels: Dict[str, QLabel] = {}
@@ -54,7 +56,7 @@ class StartupDialog(QDialog):
                 row = QHBoxLayout()
                 row.addWidget(cb)
                 row.addStretch(1)
-                btn = QPushButton("导入 Excel/CSV…", self)
+                btn = QPushButton(_lbl("导入 Excel/CSV…"), self)
                 btn.setToolTip("在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源")
                 btn.clicked.connect(lambda _checked=False, k=key: self._handle_import(k))
                 row.addWidget(btn)
@@ -75,7 +77,7 @@ class StartupDialog(QDialog):
 
         layout.addSpacing(6)
 
-        self.chk_cloud = QCheckBox("从其他用户同步修改 (云端)", self)
+        self.chk_cloud = QCheckBox(_lbl("从其他用户同步修改 (云端)"), self)
         self.chk_cloud.setEnabled(cloud_enabled)
         if not cloud_enabled:
             self.chk_cloud.setToolTip("未配置云端账号 — 在 设置 中绑定后启用。")
@@ -84,8 +86,8 @@ class StartupDialog(QDialog):
         layout.addStretch(1)
 
         buttons = QDialogButtonBox(parent=self)
-        btn_ok = buttons.addButton("确认更新", QDialogButtonBox.ButtonRole.AcceptRole)
-        btn_skip = buttons.addButton("跳过", QDialogButtonBox.ButtonRole.RejectRole)
+        btn_ok = buttons.addButton(_lbl("确认更新"), QDialogButtonBox.ButtonRole.AcceptRole)
+        btn_skip = buttons.addButton(_lbl("跳过"), QDialogButtonBox.ButtonRole.RejectRole)
         btn_ok.clicked.connect(self.accept)
         btn_skip.clicked.connect(self.reject)
         layout.addWidget(buttons)

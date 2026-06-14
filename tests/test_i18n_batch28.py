@@ -52,6 +52,25 @@ class UiLabelTranslationTest(unittest.TestCase):
         for zh in ("查看合同台账", "户型", "查看版本历史…", "匹配项目", "打开该合同涉及流程…"):
             self.assertNotEqual(i18n.label(zh), zh, zh)
 
+    def test_secondary_dialog_labels_translate(self):
+        # 条28 Wave3: ~10 个次级对话框的标题/字段/按钮经 label() 翻译。
+        i18n.set_language("en")
+        for zh in (
+            "单元格历史",
+            "列显示 / 隐藏",
+            "云端同步登录",
+            "启动检查 — 数据库更新",
+            "本地 AI 设置（Ollama）",
+            "配置「列」级别显示的列",
+            "确认项目预算匹配",
+            "导入文件格式说明",
+            "生成报告 — 选择分析版本",
+            "筛选完成",
+            "全选",
+            "仅选此项",
+        ):
+            self.assertNotEqual(i18n.label(zh), zh, zh)
+
     def test_all_grid_labels_have_english(self):
         # 全视角列 + 分组 label 在 EN 下都不应残留中文(回归护栏)。
         import re

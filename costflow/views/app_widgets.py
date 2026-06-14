@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
 from costflow.text_utils import clean_text, normalize_for_search, split_filter_terms
 
 
@@ -163,7 +164,7 @@ class CheckListWidget(QListWidget):
         if show_only_btn:
             self.viewport().setMouseTracking(True)
             self.viewport().installEventFilter(self)
-            self._only_btn = QPushButton("仅选此项", self.viewport())
+            self._only_btn = QPushButton(_lbl("仅选此项"), self.viewport())
             self._only_btn.setFixedHeight(20)
             self._only_btn.setStyleSheet(
                 "QPushButton{background:#1A73E8;color:white;border:none;"
@@ -401,10 +402,10 @@ class SearchDialog(QDialog):
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
         self.txt_query = QLineEdit()
-        self.txt_query.setPlaceholderText("输入关键词，检索当前筛选结果")
-        self.btn_search = QPushButton("检索全部")
-        self.btn_prev = QPushButton("上一个")
-        self.btn_next = QPushButton("下一个")
+        self.txt_query.setPlaceholderText(_lbl("输入关键词，检索当前筛选结果"))
+        self.btn_search = QPushButton(_lbl("检索全部"))
+        self.btn_prev = QPushButton(_lbl("上一个"))
+        self.btn_next = QPushButton(_lbl("下一个"))
         controls.addWidget(self.txt_query)
         controls.addWidget(self.btn_search)
         controls.addWidget(self.btn_prev)
@@ -412,9 +413,9 @@ class SearchDialog(QDialog):
         layout.addLayout(controls)
         replace_controls = QHBoxLayout()
         self.txt_replace = QLineEdit()
-        self.txt_replace.setPlaceholderText("替换为…")
-        self.btn_replace = QPushButton("替换当前")
-        self.btn_replace_all = QPushButton("全部替换")
+        self.txt_replace.setPlaceholderText(_lbl("替换为…"))
+        self.btn_replace = QPushButton(_lbl("替换当前"))
+        self.btn_replace_all = QPushButton(_lbl("全部替换"))
         replace_controls.addWidget(self.txt_replace)
         replace_controls.addWidget(self.btn_replace)
         replace_controls.addWidget(self.btn_replace_all)
@@ -603,19 +604,19 @@ class ColumnFilterDialog(QDialog):
         self.current_filter = self.normalize_filter(selected_values, values)
         layout = QVBoxLayout(self)
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText("搜索候选值；多个关键词用逗号/分号/换行分隔")
+        self.txt_search.setPlaceholderText(_lbl("搜索候选值；多个关键词用逗号/分号/换行分隔"))
         layout.addWidget(self.txt_search)
 
         keyword_layout = QGridLayout()
         self.txt_include = QLineEdit()
-        self.txt_include.setPlaceholderText("包含关键词，可输入空格和任意字符")
+        self.txt_include.setPlaceholderText(_lbl("包含关键词，可输入空格和任意字符"))
         self.txt_exclude = QLineEdit()
-        self.txt_exclude.setPlaceholderText("不包含关键词，可输入一个或多个字符")
+        self.txt_exclude.setPlaceholderText(_lbl("不包含关键词，可输入一个或多个字符"))
         self.txt_include.setText(", ".join(self.current_filter.get("include_terms", [])))
         self.txt_exclude.setText(", ".join(self.current_filter.get("exclude_terms", [])))
-        keyword_layout.addWidget(QLabel("包含"), 0, 0)
+        keyword_layout.addWidget(QLabel(_lbl("包含")), 0, 0)
         keyword_layout.addWidget(self.txt_include, 0, 1)
-        keyword_layout.addWidget(QLabel("不包含"), 1, 0)
+        keyword_layout.addWidget(QLabel(_lbl("不包含")), 1, 0)
         keyword_layout.addWidget(self.txt_exclude, 1, 1)
         layout.addLayout(keyword_layout)
 
@@ -623,11 +624,11 @@ class ColumnFilterDialog(QDialog):
         date_layout = QHBoxLayout(self.date_box)
         date_layout.setContentsMargins(0, 0, 0, 0)
         self.cmb_date_mode = QComboBox()
-        self.cmb_date_mode.addItem("不筛选时间", "none")
-        self.cmb_date_mode.addItem("按年", "year")
-        self.cmb_date_mode.addItem("按月", "month")
-        self.cmb_date_mode.addItem("按日", "day")
-        self.cmb_date_mode.addItem("按区间", "range")
+        self.cmb_date_mode.addItem(_lbl("不筛选时间"), "none")
+        self.cmb_date_mode.addItem(_lbl("按年"), "year")
+        self.cmb_date_mode.addItem(_lbl("按月"), "month")
+        self.cmb_date_mode.addItem(_lbl("按日"), "day")
+        self.cmb_date_mode.addItem(_lbl("按区间"), "range")
         default_date = QDate.currentDate()
         self.date_from = QDateEdit(default_date)
         self.date_from.setCalendarPopup(True)
@@ -635,28 +636,28 @@ class ColumnFilterDialog(QDialog):
         self.date_to = QDateEdit(default_date)
         self.date_to.setCalendarPopup(True)
         self.date_to.setDisplayFormat("yyyy-MM-dd")
-        date_layout.addWidget(QLabel("时间筛选"))
+        date_layout.addWidget(QLabel(_lbl("时间筛选")))
         date_layout.addWidget(self.cmb_date_mode)
         date_layout.addWidget(self.date_from)
-        date_layout.addWidget(QLabel("至"))
+        date_layout.addWidget(QLabel(_lbl("至")))
         date_layout.addWidget(self.date_to)
         layout.addWidget(self.date_box)
         self.date_box.setVisible(field == "process_id")
         self.restore_date_filter()
 
         search_btns = QHBoxLayout()
-        self.btn_match = QPushButton("仅保留输入匹配项")
-        self.btn_clear_search = QPushButton("清空输入")
+        self.btn_match = QPushButton(_lbl("仅保留输入匹配项"))
+        self.btn_clear_search = QPushButton(_lbl("清空输入"))
         search_btns.addWidget(self.btn_match)
         search_btns.addWidget(self.btn_clear_search)
         search_btns.addStretch()
         layout.addLayout(search_btns)
         btns = QHBoxLayout()
-        self.btn_all = QPushButton("全选")
-        self.btn_none = QPushButton("全不选")
-        self.btn_invert = QPushButton("反选")
-        self.btn_ok = QPushButton("筛选完成")
-        self.btn_cancel = QPushButton("取消")
+        self.btn_all = QPushButton(_lbl("全选"))
+        self.btn_none = QPushButton(_lbl("全不选"))
+        self.btn_invert = QPushButton(_lbl("反选"))
+        self.btn_ok = QPushButton(_lbl("筛选完成"))
+        self.btn_cancel = QPushButton(_lbl("取消"))
         btns.addWidget(self.btn_all)
         btns.addWidget(self.btn_none)
         btns.addWidget(self.btn_invert)
@@ -838,7 +839,7 @@ class V2GridDetachedDialog(QDialog):
     def __init__(self, parent_window):
         super().__init__(parent_window)
         self.parent_window = parent_window
-        self.setWindowTitle("动态成本数据 - 独立窗口")
+        self.setWindowTitle(_lbl("动态成本数据 - 独立窗口"))
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -920,7 +921,7 @@ class TableViewerDialog(QDialog):
         super().__init__(parent_window)
         self.parent_window = parent_window
         self.auto_row_height = False
-        self.setWindowTitle("数据展示栏 - 单独查看")
+        self.setWindowTitle(_lbl("数据展示栏 - 单独查看"))
         self.setWindowFlags(
             Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
@@ -933,8 +934,8 @@ class TableViewerDialog(QDialog):
 
         layout = QVBoxLayout(self)
         toolbar = QHBoxLayout()
-        self.btn_auto_height = QPushButton("自动调整行高")
-        self.btn_reset_height = QPushButton("还原行高")
+        self.btn_auto_height = QPushButton(_lbl("自动调整行高"))
+        self.btn_reset_height = QPushButton(_lbl("还原行高"))
         self.lbl_hint = QLabel("提示：双击链接列可打开链接；窗口可自由放大缩小。")
         toolbar.addWidget(self.btn_auto_height)
         toolbar.addWidget(self.btn_reset_height)

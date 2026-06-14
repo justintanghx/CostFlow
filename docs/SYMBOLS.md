@@ -427,8 +427,8 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 483 |  |
-| function | `install` | 490 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
+| function | `all_strings` | 562 |  |
+| function | `install` | 569 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
 
 ### `costflow/loader.py`
 
@@ -2776,71 +2776,71 @@ _Widget, dialog and table-model classes used by the CostFlow app shell.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `CheckableComboBox` | 54 |  |
-| method | `CheckableComboBox.__init__ `(private)`` | 57 |  |
-| method | `CheckableComboBox.add_check_item` | 67 |  |
-| method | `CheckableComboBox.clear_items` | 75 |  |
-| method | `CheckableComboBox.toggle_item` | 79 |  |
-| method | `CheckableComboBox.hidePopup` | 89 |  |
-| method | `CheckableComboBox.checked_data` | 95 |  |
-| method | `CheckableComboBox.checked_texts` | 103 |  |
-| method | `CheckableComboBox.items_data` | 111 |  |
-| method | `CheckableComboBox.set_checked_data` | 118 |  |
-| method | `CheckableComboBox.set_all_checked` | 127 |  |
-| method | `CheckableComboBox.refresh_text` | 134 |  |
-| class | `CheckListWidget` | 145 | 带 checkbox 的筛选列表，统一的「所见即所得」勾选机制 (owner ROUND4 ④, Excel/WPS 式)。 |
-| method | `CheckListWidget.__init__ `(private)`` | 157 |  |
-| method | `CheckListWidget._on_only_btn_clicked `(private)`` | 177 |  |
-| method | `CheckListWidget.eventFilter` | 195 |  |
-| method | `CheckListWidget.mouseReleaseEvent` | 219 |  |
-| class | `RecordTableModel` | 232 |  |
-| method | `RecordTableModel.__init__ `(private)`` | 255 |  |
-| method | `RecordTableModel.rowCount` | 259 |  |
-| method | `RecordTableModel.columnCount` | 262 |  |
-| method | `RecordTableModel.data` | 265 |  |
-| method | `RecordTableModel.headerData` | 312 |  |
-| method | `RecordTableModel.flags` | 344 |  |
-| method | `RecordTableModel.set_records` | 349 |  |
-| method | `RecordTableModel.sort` | 354 |  |
-| method | `RecordTableModel.update_record` | 374 |  |
-| method | `RecordTableModel.column_key` | 381 |  |
-| method | `RecordTableModel.column_label` | 384 |  |
-| class | `SearchDialog` | 388 |  |
-| method | `SearchDialog.__init__ `(private)`` | 389 |  |
-| method | `SearchDialog._resolve_target_grid `(private)`` | 433 | 优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid）， |
-| method | `SearchDialog._scroll_grid_to `(private)`` | 440 |  |
-| method | `SearchDialog.search_all` | 458 |  |
-| method | `SearchDialog.jump_to_item` | 504 |  |
-| method | `SearchDialog.jump` | 518 |  |
-| method | `SearchDialog.replace_current` | 537 |  |
-| method | `SearchDialog.replace_all` | 547 |  |
-| method | `SearchDialog._replace_match `(private)`` | 557 |  |
-| class | `ColumnFilterDialog` | 596 |  |
-| method | `ColumnFilterDialog.__init__ `(private)`` | 597 |  |
-| method | `ColumnFilterDialog.normalize_filter` | 687 |  |
-| method | `ColumnFilterDialog.restore_date_filter` | 702 |  |
-| method | `ColumnFilterDialog.mark_check_state_changed` | 712 |  |
-| method | `ColumnFilterDialog.search_terms` | 715 |  |
-| method | `ColumnFilterDialog.item_matches_terms` | 718 |  |
-| method | `ColumnFilterDialog.filter_values` | 727 |  |
-| method | `ColumnFilterDialog.set_visible_checked` | 733 |  |
-| method | `ColumnFilterDialog.invert_visible_checked` | 740 |  |
-| method | `ColumnFilterDialog.keep_search_matches_checked` | 748 |  |
-| method | `ColumnFilterDialog.selected_values` | 757 |  |
-| class | `CollapsiblePanel` | 781 |  |
-| method | `CollapsiblePanel.__init__ `(private)`` | 784 |  |
-| method | `CollapsiblePanel.toggle_content` | 815 |  |
-| class | `V2GridDetachedDialog` | 830 | Phase 12 — pop-out window sharing the main v2 grid's model. |
-| method | `V2GridDetachedDialog.__init__ `(private)`` | 838 |  |
-| class | `TableViewerDialog` | 918 |  |
-| method | `TableViewerDialog.__init__ `(private)`` | 919 |  |
-| method | `TableViewerDialog.apply_auto_row_height` | 986 |  |
-| method | `TableViewerDialog.reset_row_height` | 992 |  |
-| method | `TableViewerDialog.refresh_row_height` | 999 |  |
-| method | `TableViewerDialog.copy_selection` | 1003 |  |
-| method | `TableViewerDialog.update_selection_stats` | 1006 |  |
-| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1009 |  |
-| method | `TableViewerDialog.eventFilter` | 1017 |  |
+| class | `CheckableComboBox` | 55 |  |
+| method | `CheckableComboBox.__init__ `(private)`` | 58 |  |
+| method | `CheckableComboBox.add_check_item` | 68 |  |
+| method | `CheckableComboBox.clear_items` | 76 |  |
+| method | `CheckableComboBox.toggle_item` | 80 |  |
+| method | `CheckableComboBox.hidePopup` | 90 |  |
+| method | `CheckableComboBox.checked_data` | 96 |  |
+| method | `CheckableComboBox.checked_texts` | 104 |  |
+| method | `CheckableComboBox.items_data` | 112 |  |
+| method | `CheckableComboBox.set_checked_data` | 119 |  |
+| method | `CheckableComboBox.set_all_checked` | 128 |  |
+| method | `CheckableComboBox.refresh_text` | 135 |  |
+| class | `CheckListWidget` | 146 | 带 checkbox 的筛选列表，统一的「所见即所得」勾选机制 (owner ROUND4 ④, Excel/WPS 式)。 |
+| method | `CheckListWidget.__init__ `(private)`` | 158 |  |
+| method | `CheckListWidget._on_only_btn_clicked `(private)`` | 178 |  |
+| method | `CheckListWidget.eventFilter` | 196 |  |
+| method | `CheckListWidget.mouseReleaseEvent` | 220 |  |
+| class | `RecordTableModel` | 233 |  |
+| method | `RecordTableModel.__init__ `(private)`` | 256 |  |
+| method | `RecordTableModel.rowCount` | 260 |  |
+| method | `RecordTableModel.columnCount` | 263 |  |
+| method | `RecordTableModel.data` | 266 |  |
+| method | `RecordTableModel.headerData` | 313 |  |
+| method | `RecordTableModel.flags` | 345 |  |
+| method | `RecordTableModel.set_records` | 350 |  |
+| method | `RecordTableModel.sort` | 355 |  |
+| method | `RecordTableModel.update_record` | 375 |  |
+| method | `RecordTableModel.column_key` | 382 |  |
+| method | `RecordTableModel.column_label` | 385 |  |
+| class | `SearchDialog` | 389 |  |
+| method | `SearchDialog.__init__ `(private)`` | 390 |  |
+| method | `SearchDialog._resolve_target_grid `(private)`` | 434 | 优先使用构造时绑定的 Grid（如拆分行独立窗口的 grid）， |
+| method | `SearchDialog._scroll_grid_to `(private)`` | 441 |  |
+| method | `SearchDialog.search_all` | 459 |  |
+| method | `SearchDialog.jump_to_item` | 505 |  |
+| method | `SearchDialog.jump` | 519 |  |
+| method | `SearchDialog.replace_current` | 538 |  |
+| method | `SearchDialog.replace_all` | 548 |  |
+| method | `SearchDialog._replace_match `(private)`` | 558 |  |
+| class | `ColumnFilterDialog` | 597 |  |
+| method | `ColumnFilterDialog.__init__ `(private)`` | 598 |  |
+| method | `ColumnFilterDialog.normalize_filter` | 688 |  |
+| method | `ColumnFilterDialog.restore_date_filter` | 703 |  |
+| method | `ColumnFilterDialog.mark_check_state_changed` | 713 |  |
+| method | `ColumnFilterDialog.search_terms` | 716 |  |
+| method | `ColumnFilterDialog.item_matches_terms` | 719 |  |
+| method | `ColumnFilterDialog.filter_values` | 728 |  |
+| method | `ColumnFilterDialog.set_visible_checked` | 734 |  |
+| method | `ColumnFilterDialog.invert_visible_checked` | 741 |  |
+| method | `ColumnFilterDialog.keep_search_matches_checked` | 749 |  |
+| method | `ColumnFilterDialog.selected_values` | 758 |  |
+| class | `CollapsiblePanel` | 782 |  |
+| method | `CollapsiblePanel.__init__ `(private)`` | 785 |  |
+| method | `CollapsiblePanel.toggle_content` | 816 |  |
+| class | `V2GridDetachedDialog` | 831 | Phase 12 — pop-out window sharing the main v2 grid's model. |
+| method | `V2GridDetachedDialog.__init__ `(private)`` | 839 |  |
+| class | `TableViewerDialog` | 919 |  |
+| method | `TableViewerDialog.__init__ `(private)`` | 920 |  |
+| method | `TableViewerDialog.apply_auto_row_height` | 987 |  |
+| method | `TableViewerDialog.reset_row_height` | 993 |  |
+| method | `TableViewerDialog.refresh_row_height` | 1000 |  |
+| method | `TableViewerDialog.copy_selection` | 1004 |  |
+| method | `TableViewerDialog.update_selection_stats` | 1007 |  |
+| method | `TableViewerDialog._refresh_filter_chip `(private)`` | 1010 |  |
+| method | `TableViewerDialog.eventFilter` | 1018 |  |
 
 ### `costflow/views/budget_detail_dialog.py`
 
@@ -2967,15 +2967,15 @@ _项目预算 工作簿视角 (Feature 2).._
 | method | `ProjectPickerButton._on_pick `(private)`` | 646 |  |
 | class | `BudgetProjectMatchDialog` | 655 | 导入向导第 2 步: 逐个确认工作表 → 项目的匹配。每行「匹配项目」= `ProjectPickerButton` |
 | method | `BudgetProjectMatchDialog.__init__ `(private)`` | 662 |  |
-| method | `BudgetProjectMatchDialog._filter_rows `(private)`` | 745 | 按关键字隐藏不匹配的行(文件/工作表/已选项目)。仅影响显示, 不改变导入范围。 |
-| method | `BudgetProjectMatchDialog._set_all_imported `(private)`` | 761 |  |
-| method | `BudgetProjectMatchDialog.selections` | 765 | [(scan, project_id, project_name)] for rows ticked 「导入」 that picked a project |
-| class | `BudgetVersionHistoryDialog` | 780 | 项目预算的版本历史 (M6): 列出各版本(导入时间/用户/金额/来源/是否当前), |
-| method | `BudgetVersionHistoryDialog.__init__ `(private)`` | 787 |  |
-| method | `BudgetVersionHistoryDialog._populate `(private)`` | 823 |  |
-| method | `BudgetVersionHistoryDialog._action_widget `(private)`` | 842 |  |
-| method | `BudgetVersionHistoryDialog._set_current `(private)`` | 859 |  |
-| method | `BudgetVersionHistoryDialog._open_version `(private)`` | 873 |  |
+| method | `BudgetProjectMatchDialog._filter_rows `(private)`` | 747 | 按关键字隐藏不匹配的行(文件/工作表/已选项目)。仅影响显示, 不改变导入范围。 |
+| method | `BudgetProjectMatchDialog._set_all_imported `(private)`` | 763 |  |
+| method | `BudgetProjectMatchDialog.selections` | 767 | [(scan, project_id, project_name)] for rows ticked 「导入」 that picked a project |
+| class | `BudgetVersionHistoryDialog` | 782 | 项目预算的版本历史 (M6): 列出各版本(导入时间/用户/金额/来源/是否当前), |
+| method | `BudgetVersionHistoryDialog.__init__ `(private)`` | 789 |  |
+| method | `BudgetVersionHistoryDialog._populate `(private)`` | 825 |  |
+| method | `BudgetVersionHistoryDialog._action_widget `(private)`` | 844 |  |
+| method | `BudgetVersionHistoryDialog._set_current `(private)`` | 861 |  |
+| method | `BudgetVersionHistoryDialog._open_version `(private)`` | 875 |  |
 
 ### `costflow/views/cell_history_dialog.py`
 
@@ -2983,10 +2983,10 @@ _单元格历史查看对话框 (右键 →「查看单元格历史」)。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_format_time `(private)`` | 26 |  |
-| class | `CellHistoryDialog` | 40 | Read-only timeline of one cell's edits (oldest → newest). |
-| method | `CellHistoryDialog.__init__ `(private)`` | 43 |  |
-| method | `CellHistoryDialog._fill `(private)`` | 82 |  |
+| function | `_format_time `(private)`` | 28 |  |
+| class | `CellHistoryDialog` | 42 | Read-only timeline of one cell's edits (oldest → newest). |
+| method | `CellHistoryDialog.__init__ `(private)`` | 45 |  |
+| method | `CellHistoryDialog._fill `(private)`` | 84 |  |
 
 ### `costflow/views/change_log_dialog.py`
 
@@ -3009,10 +3009,10 @@ _Cloud sync login dialog (Phase 19 — stub).._
 | --- | --- | --- | --- |
 | class | `CloudLoginDialog` | 22 |  |
 | method | `CloudLoginDialog.__init__ `(private)`` | 23 |  |
-| method | `CloudLoginDialog._build_ui `(private)`` | 31 |  |
-| method | `CloudLoginDialog._restore_config `(private)`` | 96 |  |
-| method | `CloudLoginDialog._signup_stub `(private)`` | 109 |  |
-| method | `CloudLoginDialog._on_login `(private)`` | 115 |  |
+| method | `CloudLoginDialog._build_ui `(private)`` | 33 |  |
+| method | `CloudLoginDialog._restore_config `(private)`` | 102 |  |
+| method | `CloudLoginDialog._signup_stub `(private)`` | 115 |  |
+| method | `CloudLoginDialog._on_login `(private)`` | 121 |  |
 
 ### `costflow/views/column_dialog.py`
 
@@ -3022,10 +3022,10 @@ _Column show/hide dialog (Batch B4).._
 | --- | --- | --- | --- |
 | class | `ColumnVisibilityDialog` | 24 |  |
 | method | `ColumnVisibilityDialog.__init__ `(private)`` | 25 |  |
-| method | `ColumnVisibilityDialog.hidden_keys` | 108 | Return keys whose checkboxes are unchecked (i.e. should be hidden). |
-| method | `ColumnVisibilityDialog.visible_keys` | 112 |  |
-| method | `ColumnVisibilityDialog._select_all `(private)`` | 116 |  |
-| method | `ColumnVisibilityDialog._deselect_all `(private)`` | 120 |  |
+| method | `ColumnVisibilityDialog.hidden_keys` | 110 | Return keys whose checkboxes are unchecked (i.e. should be hidden). |
+| method | `ColumnVisibilityDialog.visible_keys` | 114 |  |
+| method | `ColumnVisibilityDialog._select_all `(private)`` | 118 |  |
+| method | `ColumnVisibilityDialog._deselect_all `(private)`` | 122 |  |
 
 ### `costflow/views/column_mapping_dialog.py`
 
@@ -3094,7 +3094,7 @@ _横向 outline「列集配置」弹窗 (大改造III Step5 + owner 2026-06-13 �
 | function | `_column_options `(private)`` | 35 | 该视图可配置列: [(key, 中文标签)], 按显示顺序。COST_CODE 用版面顺序, 其它用 visible_columns。 |
 | class | `CostCodeColumnLevelDialog` | 54 | 为某视图的列级别 1/2/3 勾选显示哪些列; ``result_sets()`` 返回 ``{1:[...],2:[...],3:[...]}``。 |
 | method | `CostCodeColumnLevelDialog.__init__ `(private)`` | 57 |  |
-| method | `CostCodeColumnLevelDialog.result_sets` | 115 | 返回每级勾选的列 key(按显示顺序), 恒含身份列。 |
+| method | `CostCodeColumnLevelDialog.result_sets` | 119 | 返回每级勾选的列 key(按显示顺序), 恒含身份列。 |
 
 ### `costflow/views/cost_report_widget.py`
 
@@ -3337,8 +3337,8 @@ _Per-file-type import format documentation (Phase 16).._
 | --- | --- | --- | --- |
 | class | `ImportHelpDialog` | 111 |  |
 | method | `ImportHelpDialog.__init__ `(private)`` | 112 |  |
-| method | `ImportHelpDialog._build_ui `(private)`` | 118 |  |
-| method | `ImportHelpDialog._on_row_changed `(private)`` | 154 |  |
+| method | `ImportHelpDialog._build_ui `(private)`` | 120 |  |
+| method | `ImportHelpDialog._on_row_changed `(private)`` | 156 |  |
 
 ### `costflow/views/local_ai_settings_dialog.py`
 
@@ -3348,10 +3348,10 @@ _本地 AI 设置对话框(大改造III F-M1) —— 配 Ollama 地址/模型 + 
 | --- | --- | --- | --- |
 | class | `LocalAISettingsDialog` | 33 | 本地 AI(Ollama)设置: 地址 / 模型 / 检测 / 启用。 |
 | method | `LocalAISettingsDialog.__init__ `(private)`` | 36 |  |
-| method | `LocalAISettingsDialog._build_ui `(private)`` | 45 |  |
-| method | `LocalAISettingsDialog._on_detect `(private)`` | 87 |  |
-| method | `LocalAISettingsDialog.config` | 115 |  |
-| method | `LocalAISettingsDialog.accept` | 122 |  |
+| method | `LocalAISettingsDialog._build_ui `(private)`` | 47 |  |
+| method | `LocalAISettingsDialog._on_detect `(private)`` | 93 |  |
+| method | `LocalAISettingsDialog.config` | 121 |  |
+| method | `LocalAISettingsDialog.accept` | 128 |  |
 
 ### `costflow/views/metrics_header.py`
 
@@ -3649,7 +3649,7 @@ _报告版本选择弹窗 —— 大改造III 第二验收批 item1。._
 | --- | --- | --- | --- |
 | class | `ReportVersionDialog` | 30 | 按项目选择 本次/上次对比 动态快照版本。 |
 | method | `ReportVersionDialog.__init__ `(private)`` | 33 | ``projects`` = ``[{pid, name, snapshots:[{id, label}]}]`` (snapshots 最新在前)。 |
-| method | `ReportVersionDialog.selections` | 79 | ``{pid: {"current": snapshot_id, "previous": snapshot_id_or_""}}``。 |
+| method | `ReportVersionDialog.selections` | 83 | ``{pid: {"current": snapshot_id, "previous": snapshot_id_or_""}}``。 |
 
 ### `costflow/views/ribbon.py`
 
@@ -3721,9 +3721,9 @@ _Startup data-refresh dialog (item 7).._
 | --- | --- | --- | --- |
 | class | `StartupDialog` | 30 |  |
 | method | `StartupDialog.__init__ `(private)`` | 31 |  |
-| method | `StartupDialog._handle_import `(private)`` | 93 | 点击某源的「导入 Excel/CSV」按钮 → 交给控制器选文件并导入; 成功则更新该源状态行。 |
-| method | `StartupDialog.selected` | 111 |  |
-| method | `StartupDialog.pull_cloud` | 114 |  |
+| method | `StartupDialog._handle_import `(private)`` | 95 | 点击某源的「导入 Excel/CSV」按钮 → 交给控制器选文件并导入; 成功则更新该源状态行。 |
+| method | `StartupDialog.selected` | 113 |  |
+| method | `StartupDialog.pull_cloud` | 116 |  |
 
 ### `costflow/views/table_column_filter.py`
 

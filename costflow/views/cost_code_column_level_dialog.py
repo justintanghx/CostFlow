@@ -61,7 +61,9 @@ class CostCodeColumnLevelDialog(QDialog):
         mode: ViewMode = ViewMode.COST_CODE,
     ):
         super().__init__(parent)
-        self.setWindowTitle("配置「列」级别显示的列")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("配置「列」级别显示的列"))
         self.resize(460, 540)
         self._mode = mode
         self._options = _column_options(mode)
@@ -76,8 +78,10 @@ class CostCodeColumnLevelDialog(QDialog):
 
         root = QVBoxLayout(self)
         tip = QLabel(
-            "勾选每个「列」级别要显示的列(第 4 级恒为全部列, 无需配置)。\n"
-            "身份列恒勾不可取消。改完保存即生效并永久记住。"
+            _lbl(
+                "勾选每个「列」级别要显示的列(第 4 级恒为全部列, 无需配置)。\n"
+                "身份列恒勾不可取消。改完保存即生效并永久记住。"
+            )
         )
         tip.setWordWrap(True)
         tip.setStyleSheet("color:#5b6573;")
@@ -91,7 +95,7 @@ class CostCodeColumnLevelDialog(QDialog):
             pl.setSpacing(2)
             active = set(sets.get(lv) or []) | self._mandatory
             for key, label in self._options:
-                cb = QCheckBox(f"{label}  ({key})", page)
+                cb = QCheckBox(f"{_lbl(label)}  ({key})", page)
                 cb.setChecked(key in active)
                 if key in self._mandatory:
                     cb.setChecked(True)
@@ -102,7 +106,7 @@ class CostCodeColumnLevelDialog(QDialog):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(page)
-            tabs.addTab(scroll, f"列 {lv}")
+            tabs.addTab(scroll, f"{_lbl('列集')} {lv}")
         root.addWidget(tabs, 1)
 
         btns = QDialogButtonBox(

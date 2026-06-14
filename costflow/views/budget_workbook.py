@@ -661,7 +661,9 @@ class BudgetProjectMatchDialog(QDialog):
 
     def __init__(self, scans, projects, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("确认项目预算匹配")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("确认项目预算匹配"))
         self.resize(820, 500)
         self._scans = list(scans)
         self._projects = list(projects)

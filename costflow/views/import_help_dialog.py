@@ -111,7 +111,9 @@ HELP_CONTENT = [
 class ImportHelpDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("导入文件格式说明")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("导入文件格式说明"))
         self.resize(900, 600)
         self._build_ui()
 

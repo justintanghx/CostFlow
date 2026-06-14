@@ -37,15 +37,21 @@ class LocalAISettingsDialog(QDialog):
         super().__init__(parent)
         self._db = db
         self._checker = checker or check_ollama
-        self.setWindowTitle("本地 AI 设置（Ollama）")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("本地 AI 设置（Ollama）"))
         self.setMinimumWidth(520)
         cfg = load_config(db)
         self._build_ui(cfg)
 
     def _build_ui(self, cfg: dict) -> None:
+        from costflow.services.i18n import label as _lbl  # 条28
+
         outer = QVBoxLayout(self)
         intro = QLabel(
-            "纯本地、全离线运行——文档与数据不出本机。需先安装 Ollama 并拉取模型（见下方「检测」提示）。"
+            _lbl(
+                "纯本地、全离线运行——文档与数据不出本机。需先安装 Ollama 并拉取模型（见下方「检测」提示）。"
+            )
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#555;")
@@ -55,25 +61,25 @@ class LocalAISettingsDialog(QDialog):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.edt_base_url = QLineEdit(str(cfg.get("base_url") or OLLAMA_DEFAULT_BASE), self)
         self.edt_base_url.setPlaceholderText(OLLAMA_DEFAULT_BASE)
-        form.addRow("服务地址:", self.edt_base_url)
+        form.addRow(_lbl("服务地址:"), self.edt_base_url)
         self.edt_model = QLineEdit(str(cfg.get("model") or DEFAULT_MODEL), self)
-        self.edt_model.setPlaceholderText("如 phi4 或 phi4-mini（4G 显存建议 mini）")
-        form.addRow("模型名:", self.edt_model)
+        self.edt_model.setPlaceholderText(_lbl("如 phi4 或 phi4-mini（4G 显存建议 mini）"))
+        form.addRow(_lbl("模型名:"), self.edt_model)
         outer.addLayout(form)
 
         det_row = QHBoxLayout()
-        self.btn_detect = QPushButton("🔍 检测", self)
+        self.btn_detect = QPushButton(_lbl("🔍 检测"), self)
         self.btn_detect.clicked.connect(self._on_detect)
         det_row.addWidget(self.btn_detect)
         det_row.addStretch(1)
         outer.addLayout(det_row)
 
-        self.lbl_status = QLabel("尚未检测。", self)
+        self.lbl_status = QLabel(_lbl("尚未检测。"), self)
         self.lbl_status.setWordWrap(True)
         self.lbl_status.setStyleSheet("color:#5f6368; padding:6px; background:#F6F8FA; border-radius:4px;")
         outer.addWidget(self.lbl_status)
 
-        self.chk_enabled = QCheckBox("启用本地 AI（识别复核 / 文档导入 / 对话框）", self)
+        self.chk_enabled = QCheckBox(_lbl("启用本地 AI（识别复核 / 文档导入 / 对话框）"), self)
         self.chk_enabled.setChecked(bool(cfg.get("enabled")))
         outer.addWidget(self.chk_enabled)
 

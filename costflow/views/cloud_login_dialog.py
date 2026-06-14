@@ -22,18 +22,24 @@ from PyQt6.QtWidgets import (
 class CloudLoginDialog(QDialog):
     def __init__(self, client=None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("云端同步登录")
+        from costflow.services.i18n import label as _lbl  # 条28
+
+        self.setWindowTitle(_lbl("云端同步登录"))
         self.setMinimumWidth(420)
         self._client = client  # may be None
         self._build_ui()
         self._restore_config()
 
     def _build_ui(self) -> None:
+        from costflow.services.i18n import label as _lbl  # 条28
+
         outer = QVBoxLayout(self)
 
         intro = QLabel(
-            "登录后可将本地修改上传至云端，或拉取其他用户的修改。\n"
-            "数据通过 Supabase 同步（仅同步 cell_state / split_rows / contracts / budgets）。"
+            _lbl(
+                "登录后可将本地修改上传至云端，或拉取其他用户的修改。\n"
+                "数据通过 Supabase 同步（仅同步 cell_state / split_rows / contracts / budgets）。"
+            )
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#555;")
@@ -45,18 +51,18 @@ class CloudLoginDialog(QDialog):
 
         self.edt_email = QLineEdit(self)
         self.edt_email.setPlaceholderText("you@example.com")
-        form.addRow("邮箱:", self.edt_email)
+        form.addRow(_lbl("邮箱:"), self.edt_email)
 
         self.edt_password = QLineEdit(self)
         self.edt_password.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("密码:", self.edt_password)
+        form.addRow(_lbl("密码:"), self.edt_password)
 
         remember_row = QHBoxLayout()
-        self.chk_remember = QCheckBox("下次自动登录", self)
+        self.chk_remember = QCheckBox(_lbl("下次自动登录"), self)
         self.chk_remember.setChecked(True)
         remember_row.addWidget(self.chk_remember)
         remember_row.addStretch(1)
-        self.btn_signup = QPushButton("注册账号…", self)
+        self.btn_signup = QPushButton(_lbl("注册账号…"), self)
         self.btn_signup.setFlat(True)
         self.btn_signup.clicked.connect(self._signup_stub)
         remember_row.addWidget(self.btn_signup)
@@ -88,7 +94,7 @@ class CloudLoginDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel,
             parent=self,
         )
-        btns.button(QDialogButtonBox.StandardButton.Ok).setText("登录")
+        btns.button(QDialogButtonBox.StandardButton.Ok).setText(_lbl("登录"))
         btns.accepted.connect(self._on_login)
         btns.rejected.connect(self.reject)
         outer.addWidget(btns)

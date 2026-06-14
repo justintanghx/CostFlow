@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
+
 _COLUMNS = ("时间", "用户", "原值", "新值")
 
 
@@ -50,16 +52,16 @@ class CellHistoryDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("cell_history_dialog")
-        self.setWindowTitle("单元格历史")
+        self.setWindowTitle(_lbl("单元格历史"))
         self.resize(640, 480)
 
         layout = QVBoxLayout(self)
-        title = "该单元格的修改历史" + (f"（{column_label}）" if column_label else "")
+        title = _lbl("该单元格的修改历史") + (f"（{column_label}）" if column_label else "")
         layout.addWidget(QLabel(title))
 
         # 条 6: 原「查看修改详情 / 公式来源」已并入本弹窗——顶部展示 公式来源 / 覆盖 / 冲突。
         if details_text:
-            layout.addWidget(QLabel("公式来源 / 覆盖 / 冲突："))
+            layout.addWidget(QLabel(_lbl("公式来源 / 覆盖 / 冲突：")))
             detail_box = QPlainTextEdit(self)
             detail_box.setObjectName("cell_history_details")
             detail_box.setReadOnly(True)
@@ -69,7 +71,7 @@ class CellHistoryDialog(QDialog):
 
         table = QTableWidget(0, len(_COLUMNS), self)
         table.setObjectName("cell_history_table")
-        table.setHorizontalHeaderLabels(list(_COLUMNS))
+        table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table = table
@@ -77,7 +79,7 @@ class CellHistoryDialog(QDialog):
         layout.addWidget(table, 1)
 
         if not history:
-            layout.addWidget(QLabel("（暂无修改记录）"))
+            layout.addWidget(QLabel(_lbl("（暂无修改记录）")))
 
     def _fill(self, history: Sequence) -> None:
         def _get(row, key):
