@@ -451,6 +451,9 @@ class GridModel(QAbstractTableModel):
         self._admin_edit_all = bool(enabled)
 
     def _cell_editable(self, col: GridColumn, row: GridRow) -> bool:
+        # 条7: 内嵌固定合计行(row_id="__totals__")整行只读, 即便所在视图某列可编辑也不让改。
+        if str(getattr(row, "row_id", "")) == "__totals__":
+            return False
         # 两层: 识别项目名称在 无需拆分行/流程行/拆分科目行(叶子各带识别) 均可编辑;
         # 成本码在 无需拆分行/拆分科目行 编辑, 流程行(L1)是聚合、只读。
         _lvl = getattr(row, "level", None)
@@ -1708,6 +1711,12 @@ class Grid(QTableView):
     ) -> None:
         """Batch a full grid refresh into the minimum number of model resets."""
         start = time.perf_counter()
+        # 条7(owner): 合计行做成主表**内嵌最后一行**(与数据行同一个表、同一批列 → 绝不错位; 随筛选
+        # 动态、导出自然带上、冻结时也跟着冻结列对齐)。不再用独立浮层 band(它和主表两个表, 对齐靠同步,
+        # 反复错位)。footer 仍由控制器按可见行算好传入, 这里追加为末行; 浮层关闭(set_footer_row(None))。
+        rows = list(rows)
+        if footer is not None:
+            rows = rows + [footer]
         if matrix_columns is not None:
             _GROUP_OVERRIDES.clear()
             if matrix_groups:
@@ -1734,7 +1743,7 @@ class Grid(QTableView):
             self._frozen_view.setColumnHidden(i, False)
         if frozen_count is not None:
             self._frozen_count = max(0, min(int(frozen_count), total))
-        self.set_footer_row(footer)
+        self.set_footer_row(None)  # 条7: 合计已内嵌为末行 → 关闭独立浮层 band
         self._apply_column_widths()
         self._apply_spans()
         self._sync_frozen_view()

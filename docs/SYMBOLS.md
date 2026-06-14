@@ -3211,111 +3211,111 @@ _Excel-like grid for the dynamic-cost workbench (item 8).._
 | method | `GridModel.__init__ `(private)`` | 430 |  |
 | method | `GridModel.set_admin_edit_all` | 450 |  |
 | method | `GridModel._cell_editable `(private)`` | 453 |  |
-| method | `GridModel.set_view_mode` | 471 |  |
-| method | `GridModel.set_hidden` | 479 |  |
-| method | `GridModel.set_runtime_columns` | 486 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
-| method | `GridModel.matrix_mode` | 493 |  |
-| method | `GridModel.set_state` | 496 | Apply columns and rows in one reset to avoid Qt relayout storms. |
-| method | `GridModel.set_rows` | 518 |  |
-| method | `GridModel._recompute_outline `(private)`` | 524 | 据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。 |
-| method | `GridModel.toggle_group` | 538 | 切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。 |
-| method | `GridModel.outline_groups` | 551 | {开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。 |
-| method | `GridModel.rows` | 555 |  |
-| method | `GridModel.columns` | 558 |  |
-| method | `GridModel.mark_retry` | 561 |  |
-| method | `GridModel.rowCount` | 569 |  |
-| method | `GridModel.columnCount` | 572 |  |
-| method | `GridModel.flags` | 575 |  |
-| method | `GridModel.headerData` | 585 |  |
-| method | `GridModel.data` | 595 |  |
-| method | `GridModel.setData` | 640 |  |
-| method | `GridModel.row_for_id` | 661 |  |
-| class | `FilterDropdownEditor` | 684 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
-| method | `FilterDropdownEditor.__init__ `(private)`` | 689 |  |
-| method | `FilterDropdownEditor.set_value` | 734 |  |
-| method | `FilterDropdownEditor.currentText` | 738 |  |
-| method | `FilterDropdownEditor._select_value `(private)`` | 751 |  |
-| method | `FilterDropdownEditor._filter `(private)`` | 758 |  |
-| method | `FilterDropdownEditor._on_item_click `(private)`` | 774 |  |
-| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 778 |  |
-| class | `MultiFilterDropdownEditor` | 788 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
-| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 795 |  |
-| method | `MultiFilterDropdownEditor.set_value` | 839 |  |
-| method | `MultiFilterDropdownEditor.currentText` | 847 |  |
-| method | `MultiFilterDropdownEditor._filter `(private)`` | 856 |  |
-| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 865 |  |
-| class | `MultiSelectComboBox` | 873 | Editable checkable combo used for Cost Code multi-selection. |
-| method | `MultiSelectComboBox.__init__ `(private)`` | 876 |  |
-| method | `MultiSelectComboBox.hidePopup` | 897 |  |
-| method | `MultiSelectComboBox.set_value` | 904 |  |
-| method | `MultiSelectComboBox.selected_text` | 920 |  |
-| method | `MultiSelectComboBox._toggle_index `(private)`` | 931 |  |
-| method | `MultiSelectComboBox._sync_text `(private)`` | 943 |  |
-| class | `GridDelegate` | 947 |  |
-| method | `GridDelegate.__init__ `(private)`` | 948 |  |
-| method | `GridDelegate.createEditor` | 952 |  |
-| method | `GridDelegate.setEditorData` | 977 |  |
-| method | `GridDelegate.setModelData` | 992 |  |
-| method | `GridDelegate.updateEditorGeometry` | 1004 |  |
-| class | `Grid` | 1029 |  |
-| method | `Grid.__init__ `(private)`` | 1037 |  |
-| method | `Grid.set_view_mode` | 1221 |  |
-| method | `Grid.set_matrix_columns` | 1242 | 切换到多项目矩阵列结构。 |
-| method | `Grid.clear_matrix_columns` | 1271 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
-| method | `Grid.set_rows` | 1284 |  |
-| method | `Grid._apply_outline_visibility `(private)`` | 1295 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
-| method | `Grid._on_outline_toggle `(private)`` | 1320 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
-| method | `Grid._corner_has_rows `(private)`` | 1330 | 该视图是否有可折叠行层级(任一行 cost_code_level>0) → 显示横排「行」按钮。 |
-| method | `Grid._corner_has_cols `(private)`` | 1334 | 该视图是否启用列级别(COLUMN_LEVELS_BY_MODE) → 显示竖排「列」按钮。 |
-| method | `Grid._corner_active `(private)`` | 1340 | 左上角格子是否出现: 该视图有 行层级 或 列级别 之一即显示(否则隐藏, 别视图零变化)。 |
-| method | `Grid._cc_corner_width `(private)`` | 1344 | 行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。 |
-| method | `Grid._update_corner_geometry `(private)`` | 1355 | 科目视角(含层级行)显示左上角 Excel 式格子控件并钉在表头左上角; 其余视图隐藏。 |
-| method | `Grid.collapse_to_level` | 1378 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
-| method | `Grid._mode_key `(private)`` | 1413 | ViewMode → 稳定字符串键(供按视图记级别/列集 + JSON 持久化)。 |
-| method | `Grid.apply_column_level` | 1417 | 横向 outline(左上角格子竖排「列」): 按第 n 级列集显示列。 |
-| method | `Grid._on_corner_row_level `(private)`` | 1444 |  |
-| method | `Grid._on_corner_col_level `(private)`` | 1448 |  |
-| method | `Grid.set_levels_state` | 1452 | 控制器恢复上次各视图的 行/列 级别 + 自定义列集(刷新前注入, 由 apply_state 套用)。 |
-| method | `Grid.set_level_persist_callback` | 1470 | 控制器注入持久化钩子 cb(levels_by_mode, col_sets_by_mode) → 存 user_pref。 |
-| method | `Grid._persist_cc_levels `(private)`` | 1474 |  |
-| method | `Grid._on_corner_config `(private)`` | 1486 | 右键左上角格子 → 配置当前视图每个「列」级别(1/2/3)显示哪些列; 改完即生效 + 持久化。 |
-| method | `Grid.span_origin_map` | 1500 | {(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。 |
-| method | `Grid.export_snapshot` | 1525 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
-| method | `Grid.set_footer_row` | 1625 |  |
-| method | `Grid._reserve_footer_band `(private)`` | 1642 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
-| method | `Grid.updateGeometries` | 1652 |  |
-| method | `Grid._compensate_vertical_range `(private)`` | 1682 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
-| method | `Grid.apply_state` | 1697 | Batch a full grid refresh into the minimum number of model resets. |
-| method | `Grid.set_marked_header_keys` | 1756 |  |
-| method | `Grid.set_collapsed_groups` | 1760 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
-| method | `Grid.mark_retry` | 1766 |  |
-| method | `Grid.grid_model` | 1769 |  |
-| method | `Grid.retranslate_headers` | 1772 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
-| method | `Grid.set_admin_edit_all` | 1781 | ② 管理员放开数据列编辑（转发给内部 model）。 |
-| method | `Grid.set_frozen_count` | 1786 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
-| method | `Grid.frozen_count` | 1795 |  |
-| method | `Grid.freeze_at_current` | 1798 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
-| method | `Grid.copy_selection` | 1812 |  |
-| method | `Grid.paste_clipboard` | 1830 |  |
-| method | `Grid._apply_column_widths `(private)`` | 1845 |  |
-| method | `Grid._footer_total_height `(private)`` | 1857 |  |
-| method | `Grid._apply_spans `(private)`` | 1860 |  |
-| method | `Grid._apply_sub_spans `(private)`` | 1895 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
-| method | `Grid._visible_logical_columns `(private)`` | 1911 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
-| method | `Grid._frozen_logical_columns `(private)`` | 1918 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
-| method | `Grid._sync_frozen_view `(private)`` | 1925 | 把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。 |
-| method | `Grid._update_frozen_geometry `(private)`` | 1955 |  |
-| method | `Grid._on_section_resized `(private)`` | 1983 |  |
-| method | `Grid._on_frozen_section_resized `(private)`` | 1990 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
-| method | `Grid._on_row_resized `(private)`` | 2005 |  |
-| method | `Grid.resizeEvent` | 2008 |  |
-| method | `Grid._update_footer_geometry `(private)`` | 2014 |  |
-| method | `Grid._update_frozen_footer_geometry `(private)`` | 2039 | 条7: 把合计行的冻结列 overlay 钉在合计带左侧(镜像 _frozen_view), 横滚时合计行不错位。 |
-| method | `Grid.scrollTo` | 2065 |  |
-| method | `Grid._on_double_click `(private)`` | 2072 |  |
-| method | `Grid._on_click `(private)`` | 2079 |  |
-| method | `Grid._on_context `(private)`` | 2086 |  |
-| method | `Grid._on_header_clicked `(private)`` | 2094 | Phase 8.2 — bubble up so the main window can build the menu with |
+| method | `GridModel.set_view_mode` | 474 |  |
+| method | `GridModel.set_hidden` | 482 |  |
+| method | `GridModel.set_runtime_columns` | 489 | 注入运行时列(矩阵模式)。Grid.set_matrix_columns() 会调用。 |
+| method | `GridModel.matrix_mode` | 496 |  |
+| method | `GridModel.set_state` | 499 | Apply columns and rows in one reset to avoid Qt relayout storms. |
+| method | `GridModel.set_rows` | 521 |  |
+| method | `GridModel._recompute_outline `(private)`` | 527 | 据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。 |
+| method | `GridModel.toggle_group` | 541 | 切换某折叠开关行的折叠态; 返回切换后是否折叠。非开关行返回 False 不动。 |
+| method | `GridModel.outline_groups` | 554 | {开关行: (start, end)} 当前可折叠分组(供 Grid 控件做行隐藏)。 |
+| method | `GridModel.rows` | 558 |  |
+| method | `GridModel.columns` | 561 |  |
+| method | `GridModel.mark_retry` | 564 |  |
+| method | `GridModel.rowCount` | 572 |  |
+| method | `GridModel.columnCount` | 575 |  |
+| method | `GridModel.flags` | 578 |  |
+| method | `GridModel.headerData` | 588 |  |
+| method | `GridModel.data` | 598 |  |
+| method | `GridModel.setData` | 643 |  |
+| method | `GridModel.row_for_id` | 664 |  |
+| class | `FilterDropdownEditor` | 687 | WPS 式下拉编辑器: 顶部搜索行 + 下方宽列表 + 横向滚动条。 |
+| method | `FilterDropdownEditor.__init__ `(private)`` | 692 |  |
+| method | `FilterDropdownEditor.set_value` | 737 |  |
+| method | `FilterDropdownEditor.currentText` | 741 |  |
+| method | `FilterDropdownEditor._select_value `(private)`` | 754 |  |
+| method | `FilterDropdownEditor._filter `(private)`` | 761 |  |
+| method | `FilterDropdownEditor._on_item_click `(private)`` | 777 |  |
+| method | `FilterDropdownEditor._accept_first_visible `(private)`` | 781 |  |
+| class | `MultiFilterDropdownEditor` | 791 | WPS 式多选下拉编辑器(适用于 multi_select=True 的列, 例如 sw_cost_code)。 |
+| method | `MultiFilterDropdownEditor.__init__ `(private)`` | 798 |  |
+| method | `MultiFilterDropdownEditor.set_value` | 842 |  |
+| method | `MultiFilterDropdownEditor.currentText` | 850 |  |
+| method | `MultiFilterDropdownEditor._filter `(private)`` | 859 |  |
+| method | `MultiFilterDropdownEditor._on_item_pressed `(private)`` | 868 |  |
+| class | `MultiSelectComboBox` | 876 | Editable checkable combo used for Cost Code multi-selection. |
+| method | `MultiSelectComboBox.__init__ `(private)`` | 879 |  |
+| method | `MultiSelectComboBox.hidePopup` | 900 |  |
+| method | `MultiSelectComboBox.set_value` | 907 |  |
+| method | `MultiSelectComboBox.selected_text` | 923 |  |
+| method | `MultiSelectComboBox._toggle_index `(private)`` | 934 |  |
+| method | `MultiSelectComboBox._sync_text `(private)`` | 946 |  |
+| class | `GridDelegate` | 950 |  |
+| method | `GridDelegate.__init__ `(private)`` | 951 |  |
+| method | `GridDelegate.createEditor` | 955 |  |
+| method | `GridDelegate.setEditorData` | 980 |  |
+| method | `GridDelegate.setModelData` | 995 |  |
+| method | `GridDelegate.updateEditorGeometry` | 1007 |  |
+| class | `Grid` | 1032 |  |
+| method | `Grid.__init__ `(private)`` | 1040 |  |
+| method | `Grid.set_view_mode` | 1224 |  |
+| method | `Grid.set_matrix_columns` | 1245 | 切换到多项目矩阵列结构。 |
+| method | `Grid.clear_matrix_columns` | 1274 | 退出矩阵模式。``refresh=False`` 仅清理 overrides,不重建模型, |
+| method | `Grid.set_rows` | 1287 |  |
+| method | `Grid._apply_outline_visibility `(private)`` | 1298 | 据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。 |
+| method | `Grid._on_outline_toggle `(private)`` | 1323 | 点纵向表头某行: 若是折叠开关行则切换折叠态并重算可见性; 非开关行忽略。 |
+| method | `Grid._corner_has_rows `(private)`` | 1333 | 该视图是否有可折叠行层级(任一行 cost_code_level>0) → 显示横排「行」按钮。 |
+| method | `Grid._corner_has_cols `(private)`` | 1337 | 该视图是否启用列级别(COLUMN_LEVELS_BY_MODE) → 显示竖排「列」按钮。 |
+| method | `Grid._corner_active `(private)`` | 1343 | 左上角格子是否出现: 该视图有 行层级 或 列级别 之一即显示(否则隐藏, 别视图零变化)。 |
+| method | `Grid._cc_corner_width `(private)`` | 1347 | 行号列(=左上角格子)宽度: 普通 = 大纲带+行号+留白; 科目视角下至少 ``MIN_W`` 容纳角落控件。 |
+| method | `Grid._update_corner_geometry `(private)`` | 1358 | 科目视角(含层级行)显示左上角 Excel 式格子控件并钉在表头左上角; 其余视图隐藏。 |
+| method | `Grid.collapse_to_level` | 1381 | 折叠到第 n 级(类 Excel 顶部 1/2/3 级别按钮): 显示 ≤n 级行、隐藏 >n 级行; n≤0=全展开。 |
+| method | `Grid._mode_key `(private)`` | 1416 | ViewMode → 稳定字符串键(供按视图记级别/列集 + JSON 持久化)。 |
+| method | `Grid.apply_column_level` | 1420 | 横向 outline(左上角格子竖排「列」): 按第 n 级列集显示列。 |
+| method | `Grid._on_corner_row_level `(private)`` | 1447 |  |
+| method | `Grid._on_corner_col_level `(private)`` | 1451 |  |
+| method | `Grid.set_levels_state` | 1455 | 控制器恢复上次各视图的 行/列 级别 + 自定义列集(刷新前注入, 由 apply_state 套用)。 |
+| method | `Grid.set_level_persist_callback` | 1473 | 控制器注入持久化钩子 cb(levels_by_mode, col_sets_by_mode) → 存 user_pref。 |
+| method | `Grid._persist_cc_levels `(private)`` | 1477 |  |
+| method | `Grid._on_corner_config `(private)`` | 1489 | 右键左上角格子 → 配置当前视图每个「列」级别(1/2/3)显示哪些列; 改完即生效 + 持久化。 |
+| method | `Grid.span_origin_map` | 1503 | {(r,c): (r0,c0)} —— 把被合并覆盖的格映到其合并块左上角(值所在处)。 |
+| method | `Grid.export_snapshot` | 1528 | 把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 + |
+| method | `Grid.set_footer_row` | 1628 |  |
+| method | `Grid._reserve_footer_band `(private)`` | 1645 | 重设数据区底部边距: 启用合计行时保留一条 footer_total_height 的专属带, |
+| method | `Grid.updateGeometries` | 1655 |  |
+| method | `Grid._compensate_vertical_range `(private)`` | 1685 | 补足纵向滚动条范围, 抵消底部预留带导致的 viewport 变矮。 |
+| method | `Grid.apply_state` | 1700 | Batch a full grid refresh into the minimum number of model resets. |
+| method | `Grid.set_marked_header_keys` | 1765 |  |
+| method | `Grid.set_collapsed_groups` | 1769 | 同步两个表头的折叠状态，仅影响 +/- 图标显示； |
+| method | `Grid.mark_retry` | 1775 |  |
+| method | `Grid.grid_model` | 1778 |  |
+| method | `Grid.retranslate_headers` | 1781 | 语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。 |
+| method | `Grid.set_admin_edit_all` | 1790 | ② 管理员放开数据列编辑（转发给内部 model）。 |
+| method | `Grid.set_frozen_count` | 1795 | Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze. |
+| method | `Grid.frozen_count` | 1804 |  |
+| method | `Grid.freeze_at_current` | 1807 | 冻结到当前列(Excel「冻结到所选列」): 冻结当前列及其左侧所有「可见」列。返回冻结列数。 |
+| method | `Grid.copy_selection` | 1821 |  |
+| method | `Grid.paste_clipboard` | 1839 |  |
+| method | `Grid._apply_column_widths `(private)`` | 1854 |  |
+| method | `Grid._footer_total_height `(private)`` | 1866 |  |
+| method | `Grid._apply_spans `(private)`` | 1869 |  |
+| method | `Grid._apply_sub_spans `(private)`` | 1904 | 块 [lo,hi) 内按各行 ``span_overrides[key]`` 的子组 id 把"连续同 id"行各自合并(M6/D9)。 |
+| method | `Grid._visible_logical_columns `(private)`` | 1920 | 主视图当前「看得见」(未被 setColumnHidden)的列逻辑索引, 按显示顺序。 |
+| method | `Grid._frozen_logical_columns `(private)`` | 1927 | 要冻结的列 = 前 ``frozen_count`` 个「可见」列(Excel 语义: 冻结左侧 N 列 = 前 N 个看得见的列)。 |
+| method | `Grid._sync_frozen_view `(private)`` | 1934 | 把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。 |
+| method | `Grid._update_frozen_geometry `(private)`` | 1964 |  |
+| method | `Grid._on_section_resized `(private)`` | 1992 |  |
+| method | `Grid._on_frozen_section_resized `(private)`` | 1999 | 用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。 |
+| method | `Grid._on_row_resized `(private)`` | 2014 |  |
+| method | `Grid.resizeEvent` | 2017 |  |
+| method | `Grid._update_footer_geometry `(private)`` | 2023 |  |
+| method | `Grid._update_frozen_footer_geometry `(private)`` | 2048 | 条7: 把合计行的冻结列 overlay 钉在合计带左侧(镜像 _frozen_view), 横滚时合计行不错位。 |
+| method | `Grid.scrollTo` | 2074 |  |
+| method | `Grid._on_double_click `(private)`` | 2081 |  |
+| method | `Grid._on_click `(private)`` | 2088 |  |
+| method | `Grid._on_context `(private)`` | 2095 |  |
+| method | `Grid._on_header_clicked `(private)`` | 2103 | Phase 8.2 — bubble up so the main window can build the menu with |
 
 ### `costflow/views/grid_columns.py`
 

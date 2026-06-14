@@ -214,6 +214,43 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertTrue(last[1].bold)
         self.assertEqual(len(snap.rows), 2)  # 1 数据行 + 1 合计行
 
+    def test_apply_state_embeds_footer_in_main_model(self):
+        # 条7(owner 反馈): 合计行=主表内嵌末行(同表同列, 绝不错位), 不再走独立浮层。
+        from PyQt6.QtCore import Qt
+
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        cols = visible_columns(ViewMode.CONTRACT_LEDGER)
+        amt = next(c.key for c in cols if c.is_amount)
+        ci = [c.key for c in cols].index(amt)
+        data = [
+            GridRow(
+                row_id=f"led-{i}",
+                record_id=-1,
+                level=0,
+                cells={cols[0].key: f"C{i}", amt: str(1000 * (i + 1))},
+            )
+            for i in range(3)
+        ]
+        footer = build_footer_row(data, cols, ViewMode.CONTRACT_LEDGER)
+        g.apply_state(rows=data, footer=footer, mode=ViewMode.CONTRACT_LEDGER)
+        m = g._model
+        self.assertEqual(m.rowCount(), 4)  # 3 数据 + 内嵌合计
+        last = m.rowCount() - 1
+        self.assertEqual(m.data(m.index(last, 0), Qt.ItemDataRole.DisplayRole), "合计（当前筛选）")
+        self.assertEqual(
+            m.data(m.index(last, ci), Qt.ItemDataRole.DisplayRole), "6,000.00"
+        )  # 正确列
+        self.assertTrue(g._footer_view.isHidden())  # 浮层关闭
+        self.assertFalse(bool(m.flags(m.index(last, ci)) & Qt.ItemFlag.ItemIsEditable))  # 只读
+        # 导出也带上(单次, 在正确列)。
+        snap = g.export_snapshot("x")
+        self.assertEqual(snap.rows[-1][0].value, "合计（当前筛选）")
+        self.assertEqual(snap.rows[-1][ci].value, "6,000.00")
+
 
 if __name__ == "__main__":
     unittest.main()
