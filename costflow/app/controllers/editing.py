@@ -470,9 +470,7 @@ class EditingMixin:
             if col_key == "project_info_project_name":
                 new_name = str(new or "").strip()
                 others = [
-                    str(r["project_name"] or "")
-                    for r in rows
-                    if str(r["project_id"]) != project_id
+                    str(r["project_name"] or "") for r in rows if str(r["project_id"]) != project_id
                 ]
                 if name_conflict(new_name, others):
                     QMessageBox.warning(
@@ -573,9 +571,7 @@ class EditingMixin:
             if col_key == "supplier_name":
                 new_name = str(new or "").strip()
                 others = [
-                    str(r["vendor_name"] or "")
-                    for r in rows
-                    if str(r["vendor_id"]) != vendor_id
+                    str(r["vendor_name"] or "") for r in rows if str(r["vendor_id"]) != vendor_id
                 ]
                 if name_conflict(new_name, others):
                     QMessageBox.warning(
@@ -636,14 +632,20 @@ class EditingMixin:
                 self._v2_refresh_grid()
                 return
             if dao.get("local", new_code) is not None:
-                QMessageBox.warning(self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。")
+                QMessageBox.warning(
+                    self, "科目释义", f"Cost Code「{new_code}」已存在，编号必须唯一。"
+                )
                 self._v2_refresh_grid()
                 return
             from costflow.cost_code import classify_level
 
             try:
                 dao.upsert(
-                    "local", new_code, description="", level=classify_level(new_code), source="manual"
+                    "local",
+                    new_code,
+                    description="",
+                    level=classify_level(new_code),
+                    source="manual",
                 )
             except Exception as e:
                 QMessageBox.warning(self, "科目释义", f"新增科目释义失败：\n{e}")
@@ -676,7 +678,8 @@ class EditingMixin:
                 from costflow.cost_code import classify_level
 
                 dao.upsert(
-                    "local", new_code,
+                    "local",
+                    new_code,
                     description=str(cur["description"] or ""),
                     desc_zh=str(cur["desc_zh"] or ""),
                     scope_en=str(cur["scope_en"] or ""),
@@ -1027,7 +1030,9 @@ class EditingMixin:
             )
         # 各项目建筑面积(按地址→编码→project_info), 供按面积比例拆分(反馈4 决策①)。
         area_by_project = self._v2_contract_area_by_project(pids)
-        specs = rebuild_contract_lines(pids, codes, amount, existing, area_by_project=area_by_project)
+        specs = rebuild_contract_lines(
+            pids, codes, amount, existing, area_by_project=area_by_project
+        )
         keep_ids = {s.line_id for s in specs if s.line_id}
         for ln in dao.lines_for(cid):
             if str(ln["id"]) not in keep_ids:
@@ -1048,9 +1053,10 @@ class EditingMixin:
 
         ``row_id`` = ``worker-{id}``(id 空=尾部「新增工人」行→新建)。改「工种」自动据其重识别
         「工人对应Cost Code」(识别得到才覆盖); 「工人对应Cost Code」手改是单选, 存裸码。
+        「识别工人名称」手改(vendors 下拉) → 存 raw_json 覆盖(条11-3, 空=清覆盖回自动归一)。
         「已申请支付金额」只读(流程实时算)。"""
         from costflow.db import WorkerRosterDAO
-        from costflow.services.budget_recognition import recognize_split_cost_code
+        from costflow.services.worker_trade_codes import recognize_worker_code
 
         if self._costflow_db is None:
             self._v2_refresh_grid()
@@ -1068,22 +1074,26 @@ class EditingMixin:
             ent = idx.get(str(v or "")) if idx is not None else None
             return ent.code if ent is not None else str(v or "").strip()
 
+        recognized_override = None  # None=不动既有覆盖(改名/工种/码不该清掉识别工人名称)
         try:
             if col_key == "wk_name":
                 name = val
+            elif col_key == "wk_recognized_name":
+                recognized_override = val  # 识别工人名称人工覆盖(条11-3); 空字符串=清覆盖回自动
             elif col_key == "wk_trade":
                 trade = val
                 index = getattr(self, "_costflow_cost_codes", None)
                 if trade and index is not None:
-                    c, _d, state = recognize_split_cost_code(trade, "", index)
-                    if c and state != "unmatched":
+                    # 条11-2: 工种对照表优先, 字典模糊兜底; 识别得到才覆盖。
+                    c = recognize_worker_code(trade, index)
+                    if c:
                         code = c
             elif col_key == "wk_cost_code":
                 code = _peel(val)
             else:
                 self._v2_refresh_grid()
                 return
-            if not (name or trade or code):
+            if not (name or trade or code or recognized_override):
                 self._v2_refresh_grid()
                 return
             dao.upsert(
@@ -1092,6 +1102,7 @@ class EditingMixin:
                 worker_name=name,
                 labor_trade=trade,
                 scope_cost_code=code,
+                recognized_name=recognized_override,
             )
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
@@ -1177,7 +1188,9 @@ class EditingMixin:
         project_id = ""
         default_pending = ""
         if row is not None:
-            project_id = str(row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or "")
+            project_id = str(
+                row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or ""
+            )
             default_pending = row.raw_cells.get("default_pending_cost", "")
         if not project_id and str(row_id or "").startswith("summary-"):
             project_id = str(row_id)[len("summary-") :]
@@ -2080,9 +2093,7 @@ class EditingMixin:
                 label = ""
                 if row is not None:
                     label = str(
-                        getattr(row, "cost_code", "")
-                        or getattr(row, "project_name", "")
-                        or row_id
+                        getattr(row, "cost_code", "") or getattr(row, "project_name", "") or row_id
                     )
                 ChangeLogDAO(self._costflow_db).log_delete(
                     entity_type="split_row",

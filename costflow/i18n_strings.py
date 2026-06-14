@@ -194,6 +194,7 @@ COLUMN_LABELS: Dict[str, str] = {
     "备注": "Remark",
     "对应项目及Cost Code拆分合同金额": "Contract Amount Split by Project & Cost Code",
     "工人姓名": "Worker Name",
+    "识别工人名称": "Recognized Worker Name",
     "工人对应Cost Code": "Worker Cost Code",
     "工种": "Trade",
     "工程量": "Quantity",

@@ -134,7 +134,9 @@ class GridMixin:
         if not started:
             # 没有需要重拆的记录(全是用户手改) → 直接刷新。
             self._v2_refresh_all_views()
-            QMessageBox.information(self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。")
+            QMessageBox.information(
+                self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。"
+            )
 
     def _v2_apply_import_flash(self, rows) -> None:
         """把「本次导入/新增」的行就地标成浅黄, 方便用户一眼看到新行。两类标记:
@@ -338,7 +340,9 @@ class GridMixin:
             for e in getattr(idx, "ordered", []) or []:
                 code = getattr(e, "code", "")
                 if code:
-                    desc_by_code[code] = getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+                    desc_by_code[code] = (
+                        getattr(e, "desc_zh", "") or getattr(e, "description", "") or ""
+                    )
                     combined_by_code[code] = getattr(e, "combined", "") or code
         project_names = {}
         try:
@@ -1023,8 +1027,11 @@ class GridMixin:
             rw.set_report_html(dynamic_html=dynamic_html, post_html=post_html)
             # 反馈6: 历次报告自动缓存 + 上传云端(cloud_report_versions 即同步表): 标题/时间/版本/编制人。
             self._v2_persist_report_versions(
-                chosen, dyn_title, self._v2_report_title(chosen_names, "post_eval"),
-                dynamic_html, post_html,
+                chosen,
+                dyn_title,
+                self._v2_report_title(chosen_names, "post_eval"),
+                dynamic_html,
+                post_html,
             )
             QMessageBox.information(
                 self, "生成报告", "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。"
@@ -1057,9 +1064,7 @@ class GridMixin:
 
         projects = []
         for pid in project_ids or []:
-            rows = sorted(
-                dao.list_snapshots("local", project_id=str(pid)), key=_ts, reverse=True
-            )
+            rows = sorted(dao.list_snapshots("local", project_id=str(pid)), key=_ts, reverse=True)
             snaps = []
             for r in rows:
                 head = str(r["label"] or "").strip() or _fmt_ts(r["created_at"])
@@ -1068,9 +1073,7 @@ class GridMixin:
                     f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
                 )
                 snaps.append({"id": str(r["id"]), "label": label})
-            projects.append(
-                {"pid": str(pid), "name": names.get(pid, pid), "snapshots": snaps}
-            )
+            projects.append({"pid": str(pid), "name": names.get(pid, pid), "snapshots": snaps})
         dlg = ReportVersionDialog(projects, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
@@ -1104,12 +1107,24 @@ class GridMixin:
             key = ",".join(str(p) for p in project_ids)
             extra = {"project_ids": [str(p) for p in project_ids]}
             dao.create_version(
-                "local", report_type="dynamic", title=dyn_title, html=dynamic_html,
-                generated_by=author, scope_type=scope, scope_key=key, extra=extra,
+                "local",
+                report_type="dynamic",
+                title=dyn_title,
+                html=dynamic_html,
+                generated_by=author,
+                scope_type=scope,
+                scope_key=key,
+                extra=extra,
             )
             dao.create_version(
-                "local", report_type="post_eval", title=post_title, html=post_html,
-                generated_by=author, scope_type=scope, scope_key=key, extra=extra,
+                "local",
+                report_type="post_eval",
+                title=post_title,
+                html=post_html,
+                generated_by=author,
+                scope_type=scope,
+                scope_key=key,
+                extra=extra,
             )
         except Exception as e:  # noqa: BLE001 — 缓存失败不影响报告展示
             print(f"_v2_persist_report_versions warning: {e}")
@@ -1128,10 +1143,14 @@ class GridMixin:
             QMessageBox.information(self, "导出", "请先生成或选择一份报告再导出。")
             return
         if fmt == "word":
-            path, _ = QFileDialog.getSaveFileName(self, "导出 Word", "成本报告.doc", "Word 文档 (*.doc)")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出 Word", "成本报告.doc", "Word 文档 (*.doc)"
+            )
             ok = bool(path) and export_word_doc(html, path)
         else:
-            path, _ = QFileDialog.getSaveFileName(self, "导出 PDF", "成本报告.pdf", "PDF 文件 (*.pdf)")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出 PDF", "成本报告.pdf", "PDF 文件 (*.pdf)"
+            )
             ok = bool(path) and export_pdf(html, path)
         if not path:
             return
@@ -1326,7 +1345,11 @@ class GridMixin:
             if is_cost_summary:
                 records = [r for r in records if self._v2_summary_record_allowed(r)]
             if getattr(self._v2_view_mode, "value", "") == "project_info":
-                rows = build_project_info_rows(self._costflow_db) if self._costflow_db is not None else []
+                rows = (
+                    build_project_info_rows(self._costflow_db)
+                    if self._costflow_db is not None
+                    else []
+                )
                 self._v2_apply_project_info_ui_permissions(rows)
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
@@ -1380,7 +1403,8 @@ class GridMixin:
 
                     pinfo_footer = build_footer_row(
                         rows,
-                        runtime_columns or visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                        runtime_columns
+                        or visible_columns(self._v2_view_mode, self._v2_hidden_keys),
                         self._v2_view_mode,
                     )
                 except Exception as e:
@@ -1472,7 +1496,9 @@ class GridMixin:
                 self._v2_update_header_markers()
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText(f"合同台账：共 {len(self._v2_base_grid_rows):,} 行。")
+                    self.lbl_table_hint.setText(
+                        f"合同台账：共 {len(self._v2_base_grid_rows):,} 行。"
+                    )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if is_cost_summary:
@@ -1484,7 +1510,11 @@ class GridMixin:
                     if self._costflow_db is not None
                     else []
                 )
-                if not rows and self._costflow_split_engine is not None and self._costflow_cost_codes is not None:
+                if (
+                    not rows
+                    and self._costflow_split_engine is not None
+                    and self._costflow_cost_codes is not None
+                ):
                     self._v2_ensure_splits_for_records(records)
                     rows = build_rows(
                         records,
@@ -1574,7 +1604,9 @@ class GridMixin:
                 self._v2_update_header_markers()
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
-                    confirmed = sum(1 for row in rows if row.raw_cells.get("section") == "confirmed")
+                    confirmed = sum(
+                        1 for row in rows if row.raw_cells.get("section") == "confirmed"
+                    )
                     unconfirmed = len(rows) - confirmed
                     self.lbl_table_hint.setText(
                         f"成本汇总：Project master {confirmed:,} 行，未确认区域 {unconfirmed:,} 行。"
@@ -1840,8 +1872,30 @@ class GridMixin:
             show = False
         btn.setVisible(show)
 
+    def _v2_worker_recognized_name(self, worker_row: dict) -> str:
+        """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的
+        VendorIndex** 归一到标准供应商名; 匹配不到→用原始姓名(至少能精确对上同名流程)。"""
+        from costflow.db import WorkerRosterDAO
+
+        override = WorkerRosterDAO.recognized_name_of(worker_row)
+        if override:
+            return override
+        name = str(worker_row.get("worker_name") or "").strip()
+        if not name:
+            return ""
+        vidx = getattr(self, "_costflow_vendors", None)
+        if vidx is not None and hasattr(vidx, "resolve_one"):
+            try:
+                res = vidx.resolve_one(name)
+                if getattr(res, "state", "") in ("confirmed", "suggested") and res.vendor_name:
+                    return str(res.vendor_name).strip()
+            except Exception as e:
+                print(f"_v2_worker_recognized_name warning: {e}")
+        return name
+
     def _v2_load_worker_roster(self) -> list:
-        """工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。"""
+        """工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。
+        条11-3: 每行附 ``recognized_name``(识别工人名称) 供视角显示 + 已申请支付金额匹配。"""
         try:
             from costflow.views.grid_columns import ViewMode
 
@@ -1849,7 +1903,10 @@ class GridMixin:
                 return []
             from costflow.db import WorkerRosterDAO
 
-            return [dict(r) for r in WorkerRosterDAO(self._costflow_db).list("local")]
+            rows = [dict(r) for r in WorkerRosterDAO(self._costflow_db).list("local")]
+            for d in rows:
+                d["recognized_name"] = self._v2_worker_recognized_name(d)
+            return rows
         except Exception as e:
             print(f"_v2_load_worker_roster warning: {e}")
             return []
@@ -1870,7 +1927,12 @@ class GridMixin:
             return {}
 
     def _v2_worker_codes_by_name(self) -> dict:
-        """{工人姓名 → [Cost Code…]} 供 R4 科目/费用类别按工人补码。仅这些视角时查库(表小)。"""
+        """{识别工人名称 → [Cost Code…]} 供 R4/条11-3 科目·费用类别按工人补码。仅这些视角时查库(表小)。
+
+        条11-3(owner 设计②): 键用**识别工人名称**(归一到标准供应商)而非原始姓名 —— 这样流程行
+        「识别收款单位＝识别工人名称」时(如流程标准名 Quy Nguyen ↔ 名单原名 Quy Van Nguyen)
+        也能据该工人的工人对应 Cost Code 补码。
+        """
         try:
             from costflow.views.grid_columns import ViewMode
 
@@ -1883,8 +1945,9 @@ class GridMixin:
 
             out: dict = {}
             for r in WorkerRosterDAO(self._costflow_db).list("local"):
-                name = str(r["worker_name"] or "").strip()
-                code = str(r["scope_cost_code"] or "").strip()
+                d = dict(r)
+                name = self._v2_worker_recognized_name(d)
+                code = str(d.get("scope_cost_code") or "").strip()
                 if name and code:
                     out.setdefault(name, [])
                     if code not in out[name]:
@@ -2100,7 +2163,6 @@ class GridMixin:
         key = getattr(mode, "value", str(mode))
         return set((getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).get(key, set()))
 
-
     def _v2_persist_collapsed_groups(self) -> None:
         try:
             if self._costflow_cache is None:
@@ -2270,7 +2332,9 @@ class GridMixin:
                 "summary_pending_cost_note",
             }
             for row in rows:
-                project_id = str(row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or "")
+                project_id = str(
+                    row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or ""
+                )
                 if not project_id:
                     row.editable_override.difference_update(editable_keys)
                     row.editable_override.difference_update(
@@ -2484,7 +2548,9 @@ class GridMixin:
         row = self._v2_grid_row_by_id(row_id)
         if row is None:
             return
-        if str(row.row_id or "").startswith("summary-") and hasattr(self, "_v2_open_mapping_editor"):
+        if str(row.row_id or "").startswith("summary-") and hasattr(
+            self, "_v2_open_mapping_editor"
+        ):
             self._v2_open_mapping_editor(row_id)
             return
         raw_tokens = list(row.raw_cells.get("raw_tokens") or [])
@@ -2508,7 +2574,9 @@ class GridMixin:
         project_id = choice.split()[0].strip()
         if not project_id:
             return
-        if hasattr(self, "_v2_cost_summary_mapping_allowed") and not self._v2_cost_summary_mapping_allowed(project_id):
+        if hasattr(
+            self, "_v2_cost_summary_mapping_allowed"
+        ) and not self._v2_cost_summary_mapping_allowed(project_id):
             return
         self._v2_save_project_alias(raw_token, project_id)
         self._v2_refresh_grid()

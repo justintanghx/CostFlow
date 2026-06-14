@@ -14,7 +14,47 @@ from typing import List, Optional, Sequence
 
 # 各字段的候选表头(规范化后小写比对)。
 _NAME_HEADERS = {"工人姓名", "姓名", "工人", "name", "worker", "worker name", "工人名称"}
-_TRADE_HEADERS = {"工种", "labor trade", "trade", "工种类别", "工种名称", "labortrade"}
+# 条11-1: owner 真实名单(Sheet6)的工种列表头叫「工作岗位/职责」, 不在旧同义词里→整列被丢。
+# 扩同义词 + 关键词兜底, 容错各种叫法(岗位/职责/职务/专业/工作内容…)。
+_TRADE_HEADERS = {
+    "工种",
+    "labor trade",
+    "trade",
+    "工种类别",
+    "工种名称",
+    "labortrade",
+    "工作岗位/职责",
+    "工作岗位",
+    "岗位/职责",
+    "岗位职责",
+    "工作岗位/职务",
+    "工作单位/职务",
+    "职责",
+    "职务",
+    "岗位",
+    "专业",
+    "专业名称",
+    "工种/专业",
+    "工种专业",
+    "工作内容",
+    "position",
+    "title",
+    "role",
+    "occupation",
+    "job title",
+}
+# 表头里只要**含**这些关键词就当「工种」列(组合标题如"工作岗位/职责"也能命中)。
+_TRADE_HEADER_KEYWORDS = (
+    "工种",
+    "岗位",
+    "职责",
+    "职务",
+    "专业",
+    "工作内容",
+    "trade",
+    "position",
+    "occupation",
+)
 _DAY_HEADERS = {"日薪", "day rate", "dayrate", "日工资", "日单价"}
 _HOUR_HEADERS = {"时薪", "hour rate", "hourrate", "时工资", "小时工资", "时单价"}
 _CODE_HEADERS = {"cost code", "costcode", "科目", "科目代码", "工人对应cost code", "对应cost code"}
@@ -59,6 +99,13 @@ def _find_header(rows: Sequence[Sequence[object]]) -> Optional[int]:
 
 def _looks_like_code(value: object) -> bool:
     return bool(_CODE_VALUE_RE.match(str(value if value is not None else "").strip()))
+
+
+def _is_trade_header(label: str) -> bool:
+    """规范化表头是否为「工种」列(精确同义词 或 含关键词)。条11-1。"""
+    if label in _TRADE_HEADERS:
+        return True
+    return any(k in label for k in _TRADE_HEADER_KEYWORDS)
 
 
 def _parse_positional(rows: Sequence[Sequence[object]]) -> List[WorkerImportRow]:
@@ -127,7 +174,7 @@ def parse_worker_rows(rows: Sequence[Sequence[object]]) -> List[WorkerImportRow]
     for idx, label in enumerate(header):
         if col_name is None and label in _NAME_HEADERS:
             col_name = idx
-        elif col_trade is None and label in _TRADE_HEADERS:
+        elif col_trade is None and _is_trade_header(label):
             col_trade = idx
         elif col_day is None and label in _DAY_HEADERS:
             col_day = idx

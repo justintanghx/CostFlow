@@ -65,6 +65,28 @@ class ParseWorkerRowsTest(unittest.TestCase):
         out = parse_worker_rows(rows)
         self.assertEqual(out[0].day_rate, 1200.5)
 
+    def test_trade_header_aliases(self):
+        # 条11-1: owner 真实 Sheet6 表头「工作岗位/职责」不在旧同义词→工种整列被丢。
+        # 修后各种叫法都认: 工作岗位/职责、职务、岗位、专业。
+        for header in ["工作岗位/职责", "工作单位/职务", "职务", "岗位", "专业", "工作内容"]:
+            rows = [
+                ["工人姓名", header, "参与项目（若有）"],
+                ["Quy Van Nguyen", "电工", "无记录"],
+            ]
+            out = parse_worker_rows(rows)
+            self.assertEqual(len(out), 1, header)
+            self.assertEqual(out[0].worker_name, "Quy Van Nguyen", header)
+            self.assertEqual(out[0].labor_trade, "电工", header)
+
+    def test_non_trade_columns_not_mistaken_for_trade(self):
+        # 「参与项目/其他信息」不含工种关键词 → 不会被误当工种列。
+        rows = [
+            ["工人姓名", "工作岗位/职责", "参与项目（若有）", "其他相关信息（若有）"],
+            ["Raul Parra", "清洁工人", "无记录", "无"],
+        ]
+        out = parse_worker_rows(rows)
+        self.assertEqual(out[0].labor_trade, "清洁工人")
+
 
 if __name__ == "__main__":
     unittest.main()

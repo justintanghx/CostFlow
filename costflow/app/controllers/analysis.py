@@ -564,7 +564,9 @@ class AnalysisMixin:
             )
             if decision.allowed:
                 return True
-            QMessageBox.warning(self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            QMessageBox.warning(
+                self, "成本汇总自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+            )
             return False
         except Exception as e:
             QMessageBox.warning(self, "成本汇总自定义列", f"权限检查失败：\n{e}")
@@ -748,7 +750,9 @@ class AnalysisMixin:
             item.setData(Qt.ItemDataRole.UserRole, column_key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
-                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+                Qt.CheckState.Unchecked
+                if deleted or column_key in hidden
+                else Qt.CheckState.Checked
             )
             if deleted:
                 item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在成本汇总。")
@@ -848,7 +852,9 @@ class AnalysisMixin:
             )
             if decision.allowed:
                 return True
-            QMessageBox.warning(self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}")
+            QMessageBox.warning(
+                self, "项目信息自定义列", f"当前用户无权限管理自定义列：\n{decision.reason}"
+            )
             return False
         except Exception as e:
             QMessageBox.warning(self, "项目信息自定义列", f"权限检查失败：\n{e}")
@@ -960,7 +966,9 @@ class AnalysisMixin:
             item.setData(Qt.ItemDataRole.UserRole, column_key)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
-                Qt.CheckState.Unchecked if deleted or column_key in hidden else Qt.CheckState.Checked
+                Qt.CheckState.Unchecked
+                if deleted or column_key in hidden
+                else Qt.CheckState.Checked
             )
             if deleted:
                 item.setToolTip("该自定义列已软删除；点击“恢复所选列”后重新出现在项目信息表。")
@@ -1057,7 +1065,9 @@ class AnalysisMixin:
             return
         menu = QMenu(btn)
         state = self._v2_load_summary_display_filter()
-        active_count = sum(len(values) for values in state.values()) + len(self._v2_load_summary_project_filter())
+        active_count = sum(len(values) for values in state.values()) + len(
+            self._v2_load_summary_project_filter()
+        )
         menu.addAction("打开筛选汇总展示项目…", self._v2_open_summary_display_filter_dialog)
         menu.addAction("清除筛选，展示所有项目", self._v2_clear_summary_display_filter)
         menu.addSeparator()
@@ -1166,7 +1176,11 @@ class AnalysisMixin:
             {str(row["cost_owner"] or "") for row in rows if str(row["cost_owner"] or "").strip()}
         )
         types = sorted(
-            {str(row["project_type"] or "") for row in rows if str(row["project_type"] or "").strip()}
+            {
+                str(row["project_type"] or "")
+                for row in rows
+                if str(row["project_type"] or "").strip()
+            }
         )
 
         dlg = QDialog(self)
@@ -1224,7 +1238,9 @@ class AnalysisMixin:
             project_id = str(item.text().split("|", 1)[0]).strip()
             item.setData(Qt.ItemDataRole.UserRole, project_id)
             item.setCheckState(
-                Qt.CheckState.Checked if project_id in checked_project_ids else Qt.CheckState.Unchecked
+                Qt.CheckState.Checked
+                if project_id in checked_project_ids
+                else Qt.CheckState.Unchecked
             )
 
         buttons = QHBoxLayout()
@@ -1496,9 +1512,7 @@ class AnalysisMixin:
 
             # 3) 供应商侧: 重识别未识别/孤儿流程 → 更新内存 derived + 落库。
             # 传入 valid_vendor_ids 以识别"指向已删供应商"的孤儿行(① 动态识别)。
-            valid_vids = {
-                str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id
-            }
+            valid_vids = {str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id}
             changed_recs = rerecognize_unmatched_vendors(
                 getattr(self, "_costflow_records", None),
                 self._v2_vendor_resolver(),
@@ -1698,8 +1712,12 @@ class AnalysisMixin:
                 if kind == "project":
                     dao.soft_delete_project(LOCAL_ORG_ID, i)
                     self._v2_log_master_change(
-                        "delete", "project", i,
-                        project_id=i, project_name=proj_names.get(i, ""), label=labels.get(i, i),
+                        "delete",
+                        "project",
+                        i,
+                        project_id=i,
+                        project_name=proj_names.get(i, ""),
+                        label=labels.get(i, i),
                     )
                 else:
                     dao.soft_delete_vendor(LOCAL_ORG_ID, i)
@@ -1837,7 +1855,9 @@ class AnalysisMixin:
                 snap = payload.get("rows") or []
                 eng = getattr(self, "_costflow_split_engine", None)
                 if eng is None or not snap:
-                    QMessageBox.information(self, "恢复", "无法恢复该拆分行(快照为空或引擎不可用)。")
+                    QMessageBox.information(
+                        self, "恢复", "无法恢复该拆分行(快照为空或引擎不可用)。"
+                    )
                     return
                 affected = eng.restore_rows(snap)  # is_user_modified=1 防重拆再删
                 self._v2_persist_split_records(affected)
@@ -1959,9 +1979,7 @@ class AnalysisMixin:
             return
         # 条2: 识别格式 —— AL homes(文字状态) vs Apex Home(Awarded 1/0 + Awarded Bidder)。
         fmt = (
-            "apex_home"
-            if ("awarded_flag" in colmap and "awarded_bidder" in colmap)
-            else "al_homes"
+            "apex_home" if ("awarded_flag" in colmap and "awarded_bidder" in colmap) else "al_homes"
         )
         # owner #6/条2: 有投标状态(任一格式) → 让用户选导入范围(未中标一律不导入)。
         has_award = fmt == "apex_home" or "award_status" in colmap
@@ -1969,9 +1987,7 @@ class AnalysisMixin:
         if has_award:
             abox = QMessageBox(self)
             abox.setWindowTitle("投标状态")
-            abox.setText(
-                "导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）"
-            )
+            abox.setText("导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）")
             won_btn = abox.addButton("只导入中标", QMessageBox.ButtonRole.AcceptRole)
             both_btn = abox.addButton("中标 + 在投标中", QMessageBox.ButtonRole.AcceptRole)
             abox.addButton("取消", QMessageBox.ButtonRole.RejectRole)
@@ -2050,10 +2066,13 @@ class AnalysisMixin:
                 raw_json=json.dumps({"project_ids": [std] if std else []}, ensure_ascii=False),
             )
             # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。
-            codes = [c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])]
+            codes = [
+                c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])
+            ]
             for s in rebuild_contract_lines([std] if std else [], codes, amount, []):
                 dao.upsert_line(
-                    "local", cid,
+                    "local",
+                    cid,
                     scope_cost_code=s.scope_cost_code,
                     split_amount=s.split_amount,
                     project_id=s.project_id,
@@ -2119,9 +2138,13 @@ class AnalysisMixin:
 
             src = [str(v).strip() for v in header if str(v or "").strip()]
             targets = [
-                TargetSpec("name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"),
+                TargetSpec(
+                    "name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"
+                ),
                 TargetSpec("value", "数值列", required=True, hint="面积数值, 如 Notes"),
-                TargetSpec("project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"),
+                TargetSpec(
+                    "project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"
+                ),
             ]
             dlg = ColumnMappingDialog(src, targets, title="面积表列匹配", parent=self)
             if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -2133,7 +2156,8 @@ class AnalysisMixin:
         by_project = parse_area_rows(values, cols["name"], cols["value"], cols["project"])
         if not by_project:
             QMessageBox.information(
-                self, "面积导入",
+                self,
+                "面积导入",
                 "未解析到面积数据。请确认属性名如 Lot Size / Main House Living Area / ADU / "
                 "First Floor / Second Floor / Garage / Construction Type / Zone。",
             )
@@ -2389,8 +2413,8 @@ class AnalysisMixin:
         from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
         from costflow.db import WorkerRosterDAO
-        from costflow.services.budget_recognition import recognize_split_cost_code
         from costflow.services.worker_roster_import import parse_worker_rows
+        from costflow.services.worker_trade_codes import recognize_worker_code
 
         path, _ = QFileDialog.getOpenFileName(
             self, "选择工人名单 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
@@ -2430,7 +2454,10 @@ class AnalysisMixin:
         # 按 姓名+工种 去重(已存在→更新对应行, 不新建; owner: 重导同名单不应翻倍)。
         existing = {}
         for r in dao.list("local"):
-            key = (str(r["worker_name"] or "").strip().lower(), str(r["labor_trade"] or "").strip().lower())
+            key = (
+                str(r["worker_name"] or "").strip().lower(),
+                str(r["labor_trade"] or "").strip().lower(),
+            )
             existing.setdefault(key, str(r["id"]))
         index = getattr(self, "_costflow_cost_codes", None)
         added = updated = 0
@@ -2439,9 +2466,8 @@ class AnalysisMixin:
             for w in parsed:
                 code = w.scope_cost_code
                 if not code and w.labor_trade and index is not None:
-                    c, _desc, state = recognize_split_cost_code(w.labor_trade, "", index)
-                    if c and state != "unmatched":
-                        code = c
+                    # 条11-2: 中文工种 → Cost Code(工种对照表优先, 字典模糊兜底)。
+                    code = recognize_worker_code(w.labor_trade, index)
                 key = (w.worker_name.strip().lower(), w.labor_trade.strip().lower())
                 wid = existing.get(key)
                 wid_new = dao.upsert(
@@ -2466,7 +2492,9 @@ class AnalysisMixin:
             self._v2_mark_imported("worker_roster", touched_wids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
         QMessageBox.information(
-            self, "工人名单导入", f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
+            self,
+            "工人名单导入",
+            f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。",
         )
 
     def _v2_master_import_excel(self) -> None:
@@ -2663,7 +2691,9 @@ class AnalysisMixin:
             scope = "低置信"
         LIMIT = 30
         if not payloads:
-            QMessageBox.information(self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。")
+            QMessageBox.information(
+                self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。"
+            )
             return
         if len(payloads) > LIMIT:
             if (
@@ -2691,7 +2721,9 @@ class AnalysisMixin:
         worker.done.connect(self._v2_on_local_review_done)
         self._v2_local_review_worker = worker
         QMessageBox.information(
-            self, "本地 AI 复核", f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。"
+            self,
+            "本地 AI 复核",
+            f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。",
         )
         worker.start()
 
@@ -3265,8 +3297,7 @@ class AnalysisMixin:
         QMessageBox.information(
             self,
             "导入成功",
-            f"已合并导入科目释义：更新/新增 {upserted:,} 条，"
-            f"跳过(保护手动修改) {skipped:,} 条。",
+            f"已合并导入科目释义：更新/新增 {upserted:,} 条，跳过(保护手动修改) {skipped:,} 条。",
         )
         try:
             from costflow.db import SettingsDAO
@@ -3410,7 +3441,9 @@ class AnalysisMixin:
         from costflow.views.budget_workbook import BudgetProjectMatchDialog
 
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "选择预算文件(可多选)", self.script_dir(),
+            self,
+            "选择预算文件(可多选)",
+            self.script_dir(),
             "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
         )
         if not paths:
@@ -3450,9 +3483,13 @@ class AnalysisMixin:
             if scan.get("values_only") and path:
                 cache = styled_by_file.get(path)
                 if cache is None:
-                    wanted = {s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path}
+                    wanted = {
+                        s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path
+                    }
                     try:
-                        sheets, _err = read_styled_sheets(path, with_styles=True, only_sheets=wanted)
+                        sheets, _err = read_styled_sheets(
+                            path, with_styles=True, only_sheets=wanted
+                        )
                         cache = {str(n): g for n, g in sheets}
                     except Exception as e:  # noqa: BLE001
                         print(f"budget styled re-read warning: {e}")

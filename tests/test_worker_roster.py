@@ -1,8 +1,12 @@
-"""动态成本大改造 II — M3: 工人名单视角 + 共用多Code归位规则 (R2)。"""
+"""动态成本大改造 II — M3: 工人名单视角 + 共用多Code归位规则 (R2)。
+修复批2·条11-3: 识别工人名称(归一标准供应商)+ 已申请支付金额按识别名匹配。"""
 
+import os
+import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
+from costflow.db import Database, WorkerRosterDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
 from costflow.services.worker_attribution import attribute_code
@@ -114,6 +118,83 @@ class WorkerRosterViewTest(unittest.TestCase):
         rows = self._rows(recs, workers)
         wr = next(r for r in rows if r.raw_cells.get("worker_id") == "w1")
         self.assertEqual(wr.cells.get("wk_applied_amount", ""), "")
+
+    def test_applied_matches_by_recognized_name(self):
+        # 条11-3(owner 设计①): 工人原名非标准(Quy Van Nguyen), 识别工人名称归一到标准供应商
+        # (Quy Nguyen); 流程识别收款单位=Quy Nguyen → 已申请金额按识别名匹配统计到该工人。
+        workers = [
+            {
+                "id": "w1",
+                "worker_name": "Quy Van Nguyen",
+                "recognized_name": "Quy Nguyen",
+                "labor_trade": "电工",
+                "scope_cost_code": "06-11-0010",
+            }
+        ]
+        eng = SplitEngine(_proj(), _cc_index())
+        rec = _rec(1, "Quy Van", "300", sw_cost_code="06-11-0010")
+        eng.auto_split(rec)
+        rec.derived["recognized_vendor_name"] = "Quy Nguyen"  # 流程识别收款单位=标准名
+        rows = build_rows(
+            [rec],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.WORKER_ROSTER,
+            project_resolver=ProjectResolver(_proj()),
+            worker_roster=workers,
+        )
+        wr = next(r for r in rows if r.raw_cells.get("worker_id") == "w1")
+        self.assertEqual(wr.cells.get("wk_recognized_name"), "Quy Nguyen")
+        self.assertEqual(float(wr.cells["wk_applied_amount"].replace(",", "")), 300.0)
+
+
+class WorkerRosterDAORecognizedNameTest(unittest.TestCase):
+    """条11-3: 识别工人名称人工覆盖存 raw_json — 写入/保留/清除闭环。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.db = Database(os.path.join(self.tmp, "t.db"))
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_recognized_name_persist_preserve_clear(self):
+        dao = WorkerRosterDAO(self.db)
+        wid = dao.upsert(
+            "local",
+            None,
+            worker_name="Quy Van Nguyen",
+            labor_trade="电工",
+            scope_cost_code="26-00-0000",
+            recognized_name="Quy Nguyen",
+        )
+        self.assertEqual(WorkerRosterDAO.recognized_name_of(dao.get("local", wid)), "Quy Nguyen")
+        # 改工种时不传 recognized_name(None) → 覆盖应保留(不被改名/工种清掉)。
+        dao.upsert(
+            "local",
+            wid,
+            worker_name="Quy Van Nguyen",
+            labor_trade="框架工人",
+            scope_cost_code="06-11-0010",
+        )
+        row = dao.get("local", wid)
+        self.assertEqual(WorkerRosterDAO.recognized_name_of(row), "Quy Nguyen")
+        self.assertEqual(row["labor_trade"], "框架工人")
+        # 传空字符串 → 清覆盖(回到自动归一)。
+        dao.upsert(
+            "local",
+            wid,
+            worker_name="Quy Van Nguyen",
+            labor_trade="框架工人",
+            scope_cost_code="06-11-0010",
+            recognized_name="",
+        )
+        self.assertEqual(WorkerRosterDAO.recognized_name_of(dao.get("local", wid)), "")
+
+    def test_recognized_name_of_handles_missing_rawjson(self):
+        self.assertEqual(WorkerRosterDAO.recognized_name_of({"worker_name": "X"}), "")
+        self.assertEqual(WorkerRosterDAO.recognized_name_of({"raw_json": ""}), "")
+        self.assertEqual(WorkerRosterDAO.recognized_name_of({"raw_json": "not-json"}), "")
 
 
 if __name__ == "__main__":

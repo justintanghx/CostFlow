@@ -1633,6 +1633,17 @@ COLUMNS: List[GridColumn] = [
         width=140,
         visible_modes={ViewMode.WORKER_ROSTER},
     ),
+    # 条11-3(owner 设计①): 识别工人名称 = 把工人姓名归一到标准供应商(同识别收款单位的
+    # VendorIndex + vendors 下拉单选)。已申请支付金额据此匹配流程「识别收款单位」统计。
+    GridColumn(
+        "wk_recognized_name",
+        "识别工人名称",
+        G_WORKER,
+        editable=True,
+        width=160,
+        dropdown="vendors",
+        visible_modes={ViewMode.WORKER_ROSTER},
+    ),
     GridColumn(
         "wk_trade",
         "工种",
@@ -1953,13 +1964,22 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
     ViewMode.FEE_CATEGORY: {
         1: ["fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost"],
         2: [
-            "fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost",
-            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost",
+            "fee_category",
+            "fee_cc_code",
+            "fee_budget_amount",
+            "fee_dynamic_cost",
+            "fee_incurred_dynamic_cost",
+            "fee_unincurred_dynamic_cost",
         ],
         3: [
-            "fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost",
-            "fee_incurred_dynamic_cost", "fee_unincurred_dynamic_cost",
-            "fee_cc_desc_zh", "fee_notes",
+            "fee_category",
+            "fee_cc_code",
+            "fee_budget_amount",
+            "fee_dynamic_cost",
+            "fee_incurred_dynamic_cost",
+            "fee_unincurred_dynamic_cost",
+            "fee_cc_desc_zh",
+            "fee_notes",
         ],
     },
 }
@@ -1976,9 +1996,7 @@ def view_has_column_levels(mode: ViewMode) -> bool:
     return mode in COLUMN_LEVELS_BY_MODE
 
 
-def column_level_keys(
-    mode: ViewMode, level: int, custom: Optional[Dict[int, List[str]]] = None
-):
+def column_level_keys(mode: ViewMode, level: int, custom: Optional[Dict[int, List[str]]] = None):
     """某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。
 
     ``level`` ≥ 4 或无该级定义 → 返回 ``None`` = 显示全部列。``custom`` 为用户右键配置覆盖。

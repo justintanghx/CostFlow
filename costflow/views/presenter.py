@@ -234,7 +234,9 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
         blank.cells[k] = ""
     blank.editable_override.update(_COST_CODE_DICT_GRID_KEYS)
     blank.raw_cells.update({"code": "", "view_key": "cost_code_dict", "is_blank_add": True})
-    blank.tooltips["ccd_code"] = "在此行直接输入新的 Cost Code 即新增一条科目释义(其余字段可随后补)。"
+    blank.tooltips["ccd_code"] = (
+        "在此行直接输入新的 Cost Code 即新增一条科目释义(其余字段可随后补)。"
+    )
     rows.append(blank)
     return rows
 
@@ -2372,7 +2374,9 @@ def _build_supplier_view(
             "is_blank_add": True,
         }
     )
-    blank.tooltips["vendor_id"] = "在此行直接输入新的 Vendor ID 即新增标准供应商(随后补名称/承包范围)。"
+    blank.tooltips["vendor_id"] = (
+        "在此行直接输入新的 Vendor ID 即新增标准供应商(随后补名称/承包范围)。"
+    )
     out.append(blank)
     return out
 
@@ -2395,17 +2399,24 @@ def _build_worker_roster_view(
 ) -> List[GridRow]:
     """工人名单视角（动态成本大改造 II, R2）。
 
-    ``worker_rows`` = WorkerRosterDAO 行 dict(id/worker_name/labor_trade/scope_cost_code)。
-    一名工人(按姓名)多工种 → 多行 Cost Code; 「工人姓名」与「已申请支付金额」跨其多行竖向
-    合并。已申请支付金额 = 流程取数叶子中「识别收款单位精确=工人姓名」的拆分额合计(每位工人
-    一个总数)。末尾附空白「新增工人」行(worker_id="")供逐格新建。"""
-    # 1) 每位工人(按姓名)的已申请支付金额。
-    name_keys = {_norm_name(w.get("worker_name")) for w in worker_rows if w.get("worker_name")}
-    applied_by_name: Dict[str, float] = {}
+    ``worker_rows`` = WorkerRosterDAO 行 dict(id/worker_name/labor_trade/scope_cost_code), 并由
+    控制器附 ``recognized_name``(识别工人名称, 归一到标准供应商; 条11-3)。一名工人(按姓名)多工种
+    → 多行 Cost Code; 「工人姓名/识别工人名称/已申请支付金额」跨其多行竖向合并。
+    **已申请支付金额(owner 设计①)** = 流程取数叶子中「识别收款单位 = 该工人的识别工人名称」的
+    拆分额合计(双方都归一到标准供应商, 故非标准原名也能对上)。末尾附空白「新增工人」行
+    (worker_id="")供逐格新建。"""
+
+    def _wk_recog(w: dict) -> str:
+        # 识别工人名称: 控制器注入(归一标准供应商); 缺省回退原始姓名(纯 presenter 单测也安全)。
+        return str(w.get("recognized_name") or w.get("worker_name") or "")
+
+    # 1) 每位工人的已申请支付金额: 按**识别工人名称**匹配流程「识别收款单位」(双方都已归一)。
+    name_keys = {_norm_name(_wk_recog(w)) for w in worker_rows if _wk_recog(w)}
+    applied_by_recog: Dict[str, float] = {}
     for rec, sr in cost_rollup.leaf_items(flat):
         payee = _norm_name(_recognized_payee_name(rec))
         if payee and payee in name_keys:
-            applied_by_name[payee] = applied_by_name.get(payee, 0.0) + _to_float(
+            applied_by_recog[payee] = applied_by_recog.get(payee, 0.0) + _to_float(
                 getattr(sr, "split_amount", 0.0)
             )
 
@@ -2420,11 +2431,12 @@ def _build_worker_roster_view(
         by_name[nk].append(w)
 
     out: List[GridRow] = []
-    shared = {"wk_name", "wk_applied_amount"}
+    shared = {"wk_name", "wk_recognized_name", "wk_applied_amount"}
     for nk in by_name_order:
         group_rows = by_name[nk]
         merge = f"worker-person-{nk}"
-        applied = applied_by_name.get(nk, 0.0)
+        recog = _wk_recog(group_rows[0])
+        applied = applied_by_recog.get(_norm_name(recog), 0.0)
         for i, w in enumerate(group_rows):
             wid = str(w.get("id") or "")
             row = GridRow(
@@ -2437,6 +2449,7 @@ def _build_worker_roster_view(
             )
             if i == 0:
                 row.cells["wk_name"] = str(w.get("worker_name") or "")
+                row.cells["wk_recognized_name"] = recog
                 row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
                 row.cell_bold.add("wk_name")
             row.cells["wk_trade"] = str(w.get("labor_trade") or "")
