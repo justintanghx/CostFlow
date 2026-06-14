@@ -144,6 +144,17 @@ class MetricsHeaderView(QHeaderView):
     def _draw_text(self, painter: QPainter, rect: QRect, text: str) -> None:
         if not text:
             return
+        # 条28: 列名/固定列/面积词随语言翻译(项目名等未登记串原样返回)。中间行「建筑面积 1234」
+        # 整串不命中 → 拆「词 + 数值」单独翻词。
+        from costflow.services.i18n import label as _lbl
+
+        translated = _lbl(text)
+        if translated == text and " " in text:
+            head, _, tail = text.partition(" ")
+            head2 = _lbl(head)
+            if head2 != head:
+                translated = f"{head2} {tail}"
+        text = translated
         fm = painter.fontMetrics()
         if fm.horizontalAdvance(text) > rect.width():
             text = fm.elidedText(text, Qt.TextElideMode.ElideRight, rect.width())

@@ -231,7 +231,9 @@ class PaymentViewWidget(QWidget):
             timeline, desc_by_code, amounts_by_code, getattr(self, "_combined_by_code", None)
         )
         model = QStandardItemModel(len(rows), len(cols), self)
-        model.setHorizontalHeaderLabels([c.label for c in cols])
+        from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译
+
+        model.setHorizontalHeaderLabels([_lbl(c.label) for c in cols])
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         from PyQt6.QtGui import QBrush, QColor
 

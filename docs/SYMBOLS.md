@@ -427,8 +427,8 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 398 |  |
-| function | `install` | 405 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
+| function | `all_strings` | 427 |  |
+| function | `install` | 434 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
 
 ### `costflow/loader.py`
 
@@ -3404,17 +3404,17 @@ _指标分析复合控件 —— 大改造III C2f。._
 | method | `MetricsViewWidget.tab_labels` | 95 |  |
 | method | `MetricsViewWidget.table_view` | 98 | 取某子标签内层 QTableView: 建面/基准在 预算/动态/全部 切换容器内(随切换重建), |
 | method | `MetricsViewWidget.set_benchmark_options` | 107 | 更新基准指标下拉候选(req#13: 随项目信息表面积列动态变化)。下次 ``load`` 生效。 |
-| method | `MetricsViewWidget.retranslate` | 111 | 语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。 |
-| method | `MetricsViewWidget.load` | 124 | 用三张 MetricTable 重建三子标签。None/空表 → 占位提示。 |
-| method | `MetricsViewWidget._make_tab `(private)`` | 150 |  |
-| method | `MetricsViewWidget._make_toggleable_tab `(private)`` | 163 | 建面/基准单方页 = 顶部 预算/动态/全部 切换条 + 下方矩阵(按当前模式过滤列)。 |
-| method | `MetricsViewWidget._make_measure_bar `(private)`` | 181 |  |
-| method | `MetricsViewWidget._filtered_table `(private)`` | 200 | 按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态 |
-| method | `MetricsViewWidget._apply_measure_mode `(private)`` | 216 |  |
-| method | `MetricsViewWidget._build_table_view `(private)`` | 230 |  |
-| method | `MetricsViewWidget._on_contract_context_menu `(private)`` | 315 | 条 5: 合同单方表右键「打开该合同涉及流程…」(一行=一合同, 一合同可涉多科目)。 |
-| method | `MetricsViewWidget._on_item_changed `(private)`` | 330 |  |
-| method | `MetricsViewWidget.export_sheets` | 338 | 三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。 |
+| method | `MetricsViewWidget.retranslate` | 111 | 语言切换后重译三子标签名 + 列名(req#4 E-M4 / 条28)。已加载过 → 重建表让列名即时随 |
+| method | `MetricsViewWidget.load` | 132 | 用三张 MetricTable 重建三子标签。None/空表 → 占位提示。 |
+| method | `MetricsViewWidget._make_tab `(private)`` | 158 |  |
+| method | `MetricsViewWidget._make_toggleable_tab `(private)`` | 171 | 建面/基准单方页 = 顶部 预算/动态/全部 切换条 + 下方矩阵(按当前模式过滤列)。 |
+| method | `MetricsViewWidget._make_measure_bar `(private)`` | 189 |  |
+| method | `MetricsViewWidget._filtered_table `(private)`` | 208 | 按 预算/动态/全部 过滤计量列。单一计量模式下「建筑面积/生活面积」中间表头(本是预算/动态 |
+| method | `MetricsViewWidget._apply_measure_mode `(private)`` | 224 |  |
+| method | `MetricsViewWidget._build_table_view `(private)`` | 238 |  |
+| method | `MetricsViewWidget._on_contract_context_menu `(private)`` | 325 | 条 5: 合同单方表右键「打开该合同涉及流程…」(一行=一合同, 一合同可涉多科目)。 |
+| method | `MetricsViewWidget._on_item_changed `(private)`` | 340 |  |
+| method | `MetricsViewWidget.export_sheets` | 348 | 三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/outline_corner.py`
 
@@ -3496,7 +3496,7 @@ _付款视角复合控件 —— 大改造III C1d。._
 | method | `PaymentViewWidget.load` | 163 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
 | method | `PaymentViewWidget._make_tab `(private)`` | 209 |  |
 | method | `PaymentViewWidget._make_table `(private)`` | 223 |  |
-| method | `PaymentViewWidget.export_sheets` | 277 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
+| method | `PaymentViewWidget.export_sheets` | 279 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/presenter.py`
 

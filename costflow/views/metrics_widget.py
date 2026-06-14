@@ -109,9 +109,17 @@ class MetricsViewWidget(QWidget):
         self._area_delegate.set_options(options)
 
     def retranslate(self) -> None:
-        """语言切换后重译三子标签名(req#4 E-M4); 表内容下次 load 随语言。"""
+        """语言切换后重译三子标签名 + 列名(req#4 E-M4 / 条28)。已加载过 → 重建表让列名即时随
+        语言(保留当前子标签); 否则只改标签名(内容下次 load 随语言)。"""
         from costflow.services.i18n import t
 
+        loaded = getattr(self, "_loaded", None)
+        if loaded:
+            cur = self._tabs.currentIndex()
+            self.load(loaded.get("building"), loaded.get("benchmark"), loaded.get("contract"))
+            if 0 <= cur < self._tabs.count():
+                self._tabs.setCurrentIndex(cur)
+            return
         names = [
             t("wd.metrics.tab_building"),
             t("wd.metrics.tab_benchmark"),
@@ -229,11 +237,13 @@ class MetricsViewWidget(QWidget):
 
     def _build_table_view(self, kind: str, table: MetricTable, two_line: bool) -> QWidget:
         model = QStandardItemModel(len(table.rows), len(table.columns), self)
+        from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译(项目名原样)
+
         headers = []
         for c in table.columns:
-            grp = table.group_labels.get(c.group_id, "")
+            grp = _lbl(table.group_labels.get(c.group_id, ""))
             two = two_line and grp and c.group_id != G_FIXED
-            headers.append(f"{grp}\n{c.label}" if two else c.label)
+            headers.append(f"{grp}\n{_lbl(c.label)}" if two else _lbl(c.label))
         model.setHorizontalHeaderLabels(headers)
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         from PyQt6.QtGui import QBrush, QColor

@@ -35,6 +35,34 @@ class UiLabelTranslationTest(unittest.TestCase):
         self.assertEqual(i18n.label("查看修改记录…"), "查看修改记录…")
         self.assertEqual(i18n.label("建筑面积"), "建筑面积")
 
+    def test_grid_group_and_column_labels_translate(self):
+        # 条28 补漏: 主网格分组/band 表头 + 两个漏登记列名。
+        i18n.set_language("en")
+        for zh in ("科目代码栏", "合同台账", "工人名单", "费用类别", "映射/超支"):
+            self.assertNotEqual(i18n.label(zh), zh, zh)
+        self.assertEqual(i18n.label("流程拆分金额"), "Flow Split Amount")
+
+    def test_all_grid_labels_have_english(self):
+        # 全视角列 + 分组 label 在 EN 下都不应残留中文(回归护栏)。
+        import re
+
+        from costflow.views.grid_columns import GROUPS, ViewMode, visible_columns
+
+        i18n.set_language("en")
+
+        def cjk(s):
+            return bool(re.search(r"[一-鿿]", s or ""))
+
+        leftover = set()
+        for m in ViewMode:
+            for c in visible_columns(m):
+                if cjk(c.label) and i18n.label(c.label) == c.label:
+                    leftover.add(c.label)
+        for g in GROUPS:
+            if cjk(g.label) and i18n.label(g.label) == g.label:
+                leftover.add(g.label)
+        self.assertEqual(leftover, set(), f"未翻译: {leftover}")
+
 
 class ChangeLogDialogI18nTest(unittest.TestCase):
     def tearDown(self):
