@@ -122,6 +122,8 @@ class GridColumn:
     multi_select: bool = False
     is_amount: bool = False
     is_percent: bool = False
+    # 条7: 单价/比率类金额列——是金额但「相加无意义」, 固定合计行不对其求和(留空)。
+    no_footer_sum: bool = False
     description: str = ""
     field_key: Optional[str] = None
 
@@ -427,6 +429,7 @@ COLUMNS: List[GridColumn] = [
         width=90,
         visible_modes={ViewMode.COST_CODE},
         is_amount=True,
+        no_footer_sum=True,  # 条7: 预算单价相加无意义, 合计行不求和
     ),
     GridColumn(
         "bg_amount",

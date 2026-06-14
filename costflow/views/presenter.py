@@ -794,7 +794,9 @@ def build_footer_row(
     amount_keys = {
         getattr(c, "key", "")
         for c in columns
-        if getattr(c, "is_amount", False) and not getattr(c, "is_percent", False)
+        if getattr(c, "is_amount", False)
+        and not getattr(c, "is_percent", False)
+        and not getattr(c, "no_footer_sum", False)  # 条7: 单价/比率列不求和
     }
     if not amount_keys:
         return None

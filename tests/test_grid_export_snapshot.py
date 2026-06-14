@@ -131,5 +131,47 @@ class GridExportSnapshotTest(unittest.TestCase):
         self.assertIn("A2:A3", [str(m) for m in ws.merged_cells.ranges])
 
 
+class FooterUnitPriceAndExportTest(unittest.TestCase):
+    """条7: 单价列不求和 + 固定合计行也导出。"""
+
+    def test_unit_price_column_not_summed(self):
+        from costflow.views.grid_columns import GridColumn, ViewMode
+        from costflow.views.presenter import build_footer_row
+
+        rows = [
+            GridRow(row_id="r0", record_id=0, level=0, cells={"amt": "100", "price": "5"}),
+            GridRow(row_id="r1", record_id=1, level=0, cells={"amt": "200", "price": "7"}),
+        ]
+        cols = [
+            GridColumn("name", "名称", "g"),
+            GridColumn("amt", "金额", "g", is_amount=True),
+            GridColumn("price", "单价", "g", is_amount=True, no_footer_sum=True),
+        ]
+        footer = build_footer_row(rows, cols, ViewMode.FLOW)
+        self.assertEqual(footer.cells.get("amt"), "300.00")  # 金额求和
+        self.assertNotIn("price", footer.cells)  # 单价不求和(留空)
+
+    def test_export_appends_footer_row(self):
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        keys = [c.key for c in g._model.columns()]
+        g.set_rows([GridRow(row_id="r0", record_id=0, level=0, cells={keys[0]: "A"})])
+        footer = GridRow(
+            row_id="__totals__",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={keys[0]: "合计", keys[1]: "999.00"},
+            cell_bold={keys[1]},
+        )
+        g.set_footer_row(footer)
+        snap = g.export_snapshot("x")
+        last = snap.rows[-1]  # 末行 = 合计行
+        self.assertEqual(last[0].value, "合计")
+        self.assertEqual(last[1].value, "999.00")
+        self.assertTrue(last[1].bold)
+        self.assertEqual(len(snap.rows), 2)  # 1 数据行 + 1 合计行
+
+
 if __name__ == "__main__":
     unittest.main()

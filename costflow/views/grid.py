@@ -1571,6 +1571,28 @@ class Grid(QTableView):
             rows_out.append(cells)
             outline_levels.append(int(getattr(grow, "cost_code_level", 0) or 0) if grow else 0)
             collapsed_rows.append(bool(self.isRowHidden(r)))
+        # 条7: 固定合计行也导出(所见即所得) —— 追加为最后一行, 列序与上表一致(按 key 取值)。
+        frows = self._footer_model.rows() if self._footer_model.rowCount() else []
+        if frows:
+            fr = frows[0]
+            fbg = getattr(fr, "background", "") or None
+            fbold = getattr(fr, "cell_bold", set()) or set()
+            ffg = getattr(fr, "cell_fg", {}) or {}
+            fcells = []
+            for c in range(ncols):
+                key = cols[c].key
+                v = fr.cells.get(key, "")
+                fcells.append(
+                    ExportCell(
+                        value="" if v is None else v,
+                        bg=fbg,
+                        fg=ffg.get(key),
+                        bold=key in fbold,
+                    )
+                )
+            rows_out.append(fcells)
+            outline_levels.append(0)
+            collapsed_rows.append(False)
         return ExportSheet(
             name=sheet_name or "Sheet",
             columns=out_cols,
