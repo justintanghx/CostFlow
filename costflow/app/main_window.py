@@ -250,8 +250,11 @@ class MainWindow(
         self._costflow_ambiguous_addrs = []
         self.initUI()
         self.apply_branding()
-        QTimer.singleShot(0, self.ensure_costflow)
-        QTimer.singleShot(0, self.ask_initial_lark_refresh)
+        # Phase 1 登录: the heavy costflow init + the startup data-update prompt are
+        # scheduled by main() AFTER the login gate passes and the window is shown —
+        # otherwise their QTimer.singleShot(0) callbacks fire inside the gate's modal
+        # exec loop and overlap the login dialog. (Tests construct MainWindow directly
+        # and call ensure_costflow() themselves; they never pump the event loop here.)
 
     def _current_user_id(self) -> str:
         """Current acting user id — single source of truth (Phase 1 登录).
@@ -4222,6 +4225,10 @@ def main():
     except Exception as e:
         print(f"login gate warning: {e}")
     window.show()
+    # Deferred startup work — scheduled only now (post-login, post-show) so it never
+    # runs inside the login gate's modal loop (see MainWindow.__init__).
+    QTimer.singleShot(0, window.ensure_costflow)
+    QTimer.singleShot(0, window.ask_initial_lark_refresh)
     sys.exit(app.exec())
 
 
