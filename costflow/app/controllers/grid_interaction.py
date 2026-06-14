@@ -382,6 +382,21 @@ class GridInteractionMixin:
                     True,
                 )
             )
+        # 条23: 交易行右键查看本项目「修改记录」(增/删/改 + 恢复被删的拆分行)。
+        if rec_id >= 0 and hasattr(self, "_v2_show_change_log"):
+            _pid = ""
+            _eng = getattr(self, "_costflow_split_engine", None)
+            if _eng is not None:
+                _r = _eng.all_rows.get(row_id)
+                if _r is not None:
+                    _pid = str(getattr(_r, "recognized_project_id", "") or "")
+            history_actions.append(
+                (
+                    "查看本项目修改记录…",
+                    lambda p=_pid: self._v2_show_change_log(project_id=p or None),
+                    True,
+                )
+            )
         if history_actions:
             sections.append(GridContextMenuSection(actions=history_actions, separator_before=True))
 

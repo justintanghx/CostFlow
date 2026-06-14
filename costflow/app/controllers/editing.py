@@ -2071,6 +2071,37 @@ class EditingMixin:
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
+        # \u676123: \u62c6\u5206\u884c\u662f\u552f\u4e00\u786c\u5220\u6570\u636e \u2192 \u5220\u524d\u5feb\u7167\u6574\u5b50\u6811, \u8bb0\u4e00\u7b14\u53ef\u6062\u590d\u7684\u5220\u9664\u8bb0\u5f55\u3002
+        snapshot = eng.snapshot_subtree(row_id)
+        if snapshot and getattr(self, "_costflow_db", None) is not None:
+            try:
+                from costflow.db import ChangeLogDAO
+
+                label = ""
+                if row is not None:
+                    label = str(
+                        getattr(row, "cost_code", "")
+                        or getattr(row, "project_name", "")
+                        or row_id
+                    )
+                ChangeLogDAO(self._costflow_db).log_delete(
+                    entity_type="split_row",
+                    entity_key=str(row_id),
+                    project_id=str(getattr(row, "recognized_project_id", "") or "")
+                    if row is not None
+                    else "",
+                    project_name=str(
+                        getattr(row, "recognized_project_name", "")
+                        or getattr(row, "project_name", "")
+                        or ""
+                    )
+                    if row is not None
+                    else "",
+                    created_by=self._v2_current_author(),
+                    payload={"rows": snapshot, "label": label},
+                )
+            except Exception as e:  # noqa: BLE001 \u2014 \u8bb0\u5f55\u5931\u8d25\u4e0d\u963b\u65ad\u5220\u9664
+                print(f"split delete changelog warning: {e}")
         warnings = eng.delete_row(row_id)
         for w in warnings:
             QMessageBox.warning(self, "\u5220\u9664\u62c6\u5206\u884c", w)

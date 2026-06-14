@@ -1173,6 +1173,90 @@ class SplitEngine:
         # 方案甲: 不再因"拆分行数量少于 2"告警(单项目/单科目合法)。
         return warnings
 
+    # ---- 条23: 删除前快照子树 + 恢复(修改记录与恢复) -----------------------
+    _SNAPSHOT_FIELDS = (
+        "row_id",
+        "record_id",
+        "parent_row_id",
+        "level",
+        "sort_order",
+        "project_name",
+        "cost_code",
+        "split_amount",
+        "split_basis",
+        "recognized_project_id",
+        "recognized_project_state",
+        "recognized_project_name",
+        "recognized_cost_code",
+        "recognized_cost_code_state",
+        "recognized_cost_code_desc",
+    )
+
+    def snapshot_subtree(self, row_id: str) -> List[Dict]:
+        """条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。
+
+        拆分行是唯一**硬删**数据, 删了不存快照就找不回。返回 ``[]`` 表示找不到该行。
+        """
+        row = self.all_rows.get(row_id)
+        if row is None:
+            return []
+        rows = self.rows_by_record.get(row.record_id, [])
+        subtree = {row_id} | self._collect_descendants(rows, row_id)
+        out: List[Dict] = []
+        for r in rows:
+            if r.row_id not in subtree:
+                continue
+            d = {f: getattr(r, f) for f in self._SNAPSHOT_FIELDS}
+            d["warning_flags"] = list(r.warning_flags or [])
+            out.append(d)
+        return out
+
+    def restore_rows(self, snapshot: Sequence[Dict]) -> List[int]:
+        """条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次
+        重拆 ``update_for_records`` 安全阀会把它当自动行再删掉), 与存活行合并后按 sort_order
+        ``_install``。返回受影响的 record_id 列表(供持久化)。已存在同 row_id 的跳过(幂等)。"""
+        if not snapshot:
+            return []
+        by_record: Dict[int, List[Dict]] = {}
+        for d in snapshot:
+            by_record.setdefault(int(d.get("record_id")), []).append(d)
+        affected: List[int] = []
+        for rid, dicts in by_record.items():
+            existing = list(self.rows_by_record.get(rid, []))
+            existing_ids = {r.row_id for r in existing}
+            restored = [
+                self._snapshot_to_row(d) for d in dicts if str(d.get("row_id")) not in existing_ids
+            ]
+            if not restored:
+                continue
+            merged = existing + restored
+            merged.sort(key=lambda r: r.sort_order)
+            self._install(rid, merged)
+            affected.append(rid)
+        return affected
+
+    @staticmethod
+    def _snapshot_to_row(d: Dict) -> "SplitRow":
+        return SplitRow(
+            row_id=str(d.get("row_id")),
+            record_id=int(d.get("record_id")),
+            parent_row_id=d.get("parent_row_id"),
+            level=int(d.get("level") or 1),
+            sort_order=int(d.get("sort_order") or 0),
+            project_name=d.get("project_name") or "",
+            cost_code=d.get("cost_code") or "",
+            split_amount=float(d.get("split_amount") or 0.0),
+            split_basis=d.get("split_basis") or "",
+            warning_flags=list(d.get("warning_flags") or []),
+            is_user_modified=True,  # 关键: 恢复行视为用户行, 防重拆再删
+            recognized_project_id=d.get("recognized_project_id") or "",
+            recognized_project_state=d.get("recognized_project_state") or "",
+            recognized_project_name=d.get("recognized_project_name") or "",
+            recognized_cost_code=d.get("recognized_cost_code") or "",
+            recognized_cost_code_state=d.get("recognized_cost_code_state") or "",
+            recognized_cost_code_desc=d.get("recognized_cost_code_desc") or "",
+        )
+
     def on_cell_changed(
         self,
         row_id: str,

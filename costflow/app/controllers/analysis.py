@@ -1714,17 +1714,25 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001 — 记录失败绝不阻断主操作
             print(f"_v2_log_master_change warning: {e}")
 
-    def _v2_show_change_log(self) -> None:
-        """条23: 打开「修改记录」对话框(主数据工具条入口), 显示全部增/删/改 + 恢复被删行。"""
+    def _v2_show_change_log(self, project_id=None) -> None:
+        """条23: 打开「修改记录」对话框, 显示增/删/改 + 恢复被删行。
+
+        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。"""
         if self._costflow_db is None:
             return
         try:
             from costflow.db import ChangeLogDAO
             from costflow.views.change_log_dialog import ChangeLogDialog
 
-            records = ChangeLogDAO(self._costflow_db).list_global(limit=500)
+            dao = ChangeLogDAO(self._costflow_db)
+            if project_id:
+                records = dao.list_by_project(str(project_id), limit=500)
+                title = "本项目修改记录"
+            else:
+                records = dao.list_global(limit=500)
+                title = "修改记录"
             dlg = ChangeLogDialog(
-                records, title="修改记录", on_restore=self._v2_restore_change, parent=self
+                records, title=title, on_restore=self._v2_restore_change, parent=self
             )
             dlg.exec()
         except Exception as e:  # noqa: BLE001
@@ -1790,6 +1798,15 @@ class AnalysisMixin:
                 ContractLedgerDAO(self._costflow_db).restore_contract(LOCAL_ORG_ID, key)
             elif et == "worker":
                 WorkerRosterDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
+            elif et == "split_row":
+                payload = rec.get("payload") or {}
+                snap = payload.get("rows") or []
+                eng = getattr(self, "_costflow_split_engine", None)
+                if eng is None or not snap:
+                    QMessageBox.information(self, "恢复", "无法恢复该拆分行(快照为空或引擎不可用)。")
+                    return
+                affected = eng.restore_rows(snap)  # is_user_modified=1 防重拆再删
+                self._v2_persist_split_records(affected)
             else:
                 QMessageBox.information(self, "恢复", "该类型暂不支持一键恢复。")
                 return
@@ -1797,10 +1814,10 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "恢复", f"恢复失败：\n{e}")
             return
-        # 刷新: 科目释义影响识别→重建 index; 合同/工人→联动重算; 项目/供应商→主数据刷新。
+        # 刷新: 科目释义影响识别→重建 index; 合同/工人/拆分行→联动重算; 项目/供应商→主数据刷新。
         if et == "cost_code":
             self._v2_reload_cost_code_index()
-        elif et in ("contract", "worker"):
+        elif et in ("contract", "worker", "split_row"):
             self._v2_recalc_and_refresh()
         else:
             self._v2_after_master_data_changed()
