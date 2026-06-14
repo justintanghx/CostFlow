@@ -1,0 +1,21 @@
+# Add this service to the Supabase docker-compose.yml (under `services:`), then
+# `docker compose up -d admin_service`. It joins the same network so it can reach
+# Kong at http://kong:8000. Clients reach it through Kong's TLS at /admin-api/
+# (see kong-route.snippet.yml + README.md).
+#
+#   SERVICE_ROLE_KEY  — the Supabase master key (already in your .env as
+#                       SERVICE_ROLE_KEY); referenced here, never hard-coded.
+#   ADMIN_USER_IDS    — the first super-admin's GoTrue user id (justin's id),
+#                       so the very first admin works before any role is written.
+
+  admin_service:
+    build: ./admin_service
+    container_name: costflow-admin
+    restart: always
+    environment:
+      SUPABASE_URL: "http://kong:8000"
+      SERVICE_ROLE_KEY: "${SERVICE_ROLE_KEY}"
+      INTERNAL_EMAIL_DOMAIN: "costflow.local"
+      ADMIN_USER_IDS: "${ADMIN_USER_IDS}"
+    expose:
+      - "8080"

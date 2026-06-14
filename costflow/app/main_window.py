@@ -274,6 +274,24 @@ class MainWindow(
             self._v2_account_header.setText(f"当前: {label}")
         except Exception:
             pass
+        # 用户管理只给管理员看(local 兜底也是 super_admin)。
+        try:
+            act = getattr(self, "_v2_user_mgmt_action", None)
+            if act is not None:
+                act.setVisible(self._v2_is_admin_user())
+        except Exception:
+            pass
+
+    def _v2_user_management(self) -> None:
+        client = getattr(self, "_costflow_cloud", None)
+        if client is None or not client.is_configured:
+            QMessageBox.information(
+                self, "用户管理", "尚未连接服务器，无法管理用户。"
+            )
+            return
+        from costflow.views.user_management_dialog import UserManagementDialog
+
+        UserManagementDialog(client, parent=self).exec()
 
     def _v2_change_password(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
@@ -894,7 +912,7 @@ class MainWindow(
         grid_bar.addWidget(self._v2_cache_btn)
 
         grid_bar.addStretch()
-        # Phase 2 账户菜单(右上角): 修改密码 / 退出登录(用户管理在后续提交加入)
+        # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
         self._v2_account_btn = QToolButton(self)
         self._v2_account_btn.setText("账户 ▾")
         self._v2_account_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -903,6 +921,10 @@ class MainWindow(
         self._v2_account_header.setEnabled(False)
         account_menu.addSeparator()
         account_menu.addAction("修改密码…", self._v2_change_password)
+        # 用户管理仅管理员可见(在 aboutToShow 里按角色显隐)。
+        self._v2_user_mgmt_action = account_menu.addAction(
+            "用户管理…", self._v2_user_management
+        )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)

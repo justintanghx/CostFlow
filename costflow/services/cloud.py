@@ -46,6 +46,7 @@ CONFIG_KEYS = {
     "user_email":  "cloud.user_email",
     "username":    "cloud.username",
     "remember":    "cloud.remember",
+    "admin_api":   "cloud.admin_api_url",
     "last_push":   "cloud.last_push_ts",
     "last_pull":   "cloud.last_pull_ts",
 }
@@ -83,6 +84,12 @@ def username_to_email(username: str) -> str:
 DEFAULT_SUPABASE_URL = "https://124.223.205.189:8443"
 DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
 VERIFY_TLS = False
+
+# Server-side admin helper (admin_service/) — holds the master key, gates privileged
+# user-management (create / reset password / role / disable). Shares Kong's TLS port
+# via the /admin-api route. The master key never reaches the client; we only send the
+# caller's own login token. Change this when the server moves to a filed domain.
+DEFAULT_ADMIN_API_URL = "https://124.223.205.189:8443/admin-api"
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +278,99 @@ class CloudClient:
         rsp = c.auth.update_user({"password": new_password})
         user = getattr(rsp, "user", None)
         return bool(user and getattr(user, "id", None))
+
+    # ---- admin user management (Phase 2, via server-side admin helper) ----
+    def admin_api_url(self) -> str:
+        """Base URL of the server-side admin helper (admin_service/)."""
+        return (self._setting(CONFIG_KEYS["admin_api"]) or DEFAULT_ADMIN_API_URL).rstrip("/")
+
+    def _access_token(self) -> str:
+        """Current login access token (the caller's own JWT), or "" if offline.
+
+        Admin operations are sent with this token so the server can verify the
+        caller is an admin. There is no live session after an offline "remember
+        me" launch — callers should surface a "please log in online" message.
+        """
+        c = self._client
+        if c is None:
+            return ""
+        try:
+            sess = c.auth.get_session()
+        except Exception:
+            return ""
+        return str(getattr(sess, "access_token", "") or "") if sess else ""
+
+    def _admin_request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
+        """Call the admin helper with the caller's token; raise a friendly error.
+
+        Returns the parsed JSON body on success. Never sends the master key — only
+        the user's own access token (the server holds the master key).
+        """
+        token = self._access_token()
+        if not token:
+            raise RuntimeError("请先在线登录后再使用用户管理（当前为离线会话）。")
+        import httpx
+
+        url = f"{self.admin_api_url()}{path}"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        try:
+            with httpx.Client(verify=VERIFY_TLS, timeout=20.0) as cli:
+                rsp = cli.request(method, url, headers=headers, json=payload)
+        except Exception as e:
+            raise RuntimeError(f"连接管理服务失败：{e}") from e
+        if rsp.status_code >= 400:
+            detail = ""
+            try:
+                detail = rsp.json().get("detail") or ""
+            except Exception:
+                detail = (rsp.text or "")[:200]
+            raise RuntimeError(detail or f"管理服务返回错误（{rsp.status_code}）。")
+        try:
+            return rsp.json()
+        except Exception:
+            return {}
+
+    def admin_list_users(self) -> List[dict]:
+        """List all accounts (admin only). Each row: user_id/username/display_name/
+        department/role/active/created_at/last_sign_in_at."""
+        data = self._admin_request("GET", "/admin/users")
+        return list(data.get("users", []))
+
+    def admin_create_user(
+        self,
+        username: str,
+        password: str,
+        *,
+        display_name: str = "",
+        department: str = "",
+        role: str = "editor",
+    ) -> dict:
+        """Create a team account (admin only). Returns the new user's record."""
+        return self._admin_request("POST", "/admin/users", {
+            "username": username,
+            "password": password,
+            "display_name": display_name,
+            "department": department,
+            "role": role,
+        })
+
+    def admin_reset_password(self, user_id: str, new_password: str) -> dict:
+        """Set a new password for another user (admin only)."""
+        return self._admin_request(
+            "POST", f"/admin/users/{user_id}/password", {"new_password": new_password}
+        )
+
+    def admin_set_role(self, user_id: str, role: str) -> dict:
+        """Change another user's role (admin only; admin roles need super_admin)."""
+        return self._admin_request(
+            "POST", f"/admin/users/{user_id}/role", {"role": role}
+        )
+
+    def admin_set_active(self, user_id: str, active: bool) -> dict:
+        """Enable / disable (ban) another user's login (admin only)."""
+        return self._admin_request(
+            "POST", f"/admin/users/{user_id}/active", {"active": bool(active)}
+        )
 
     def remembered_user(self) -> Optional[dict]:
         """Cached identity for offline / auto re-login, or ``None``.

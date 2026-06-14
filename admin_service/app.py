@@ -1,0 +1,222 @@
+"""CostFlow 管理助手 (server-side admin helper) — Phase 2 用户管理.
+
+Why this exists
+---------------
+Creating accounts and resetting other people's passwords needs Supabase's
+*master key* (``service_role``). That key must NEVER ship inside the desktop
+app — anyone could pull it out of the exe and take over the whole project. So
+those privileged operations live here, in a tiny service that runs **on our own
+server** next to Supabase, holding the master key in an environment variable.
+
+How it stays safe
+-----------------
+* The master key is read from ``SERVICE_ROLE_KEY`` (env) and never returned.
+* Every request must carry the caller's own login token
+  (``Authorization: Bearer <access_token>``). We verify it against GoTrue and
+  only allow callers whose role is ``admin`` / ``super_admin`` (stored in the
+  user's ``app_metadata.role``, which only the master key can write — users
+  cannot escalate themselves). A bootstrap allow-list (``ADMIN_USER_IDS``)
+  covers the very first admin before any role has been assigned.
+
+What it does NOT do
+-------------------
+No business data, no SQL, no cloud_* tables — purely user lifecycle on GoTrue.
+Data sync arrives in a later phase through its own path.
+
+Deploy: see ``README.md`` in this folder (one short OrcaTerm session).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Optional
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+# --- configuration (all from the server environment, never the client) -------
+
+# Internal address of Supabase (GoTrue). Inside docker-compose this is usually
+# the Kong gateway service, e.g. http://kong:8000. Trailing slash trimmed.
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
+SERVICE_ROLE_KEY = os.environ.get("SERVICE_ROLE_KEY", "")
+# Usernames map to this internal email domain (must match the client).
+INTERNAL_EMAIL_DOMAIN = os.environ.get("INTERNAL_EMAIL_DOMAIN", "costflow.local")
+# Bootstrap admins: comma-separated GoTrue user ids that are always treated as
+# admin even before any role is written (the first super_admin).
+ADMIN_USER_IDS = {
+    s.strip() for s in os.environ.get("ADMIN_USER_IDS", "").split(",") if s.strip()
+}
+
+ADMIN_ROLES = {"admin", "super_admin"}
+GOTRUE = f"{SUPABASE_URL}/auth/v1"
+
+
+app = FastAPI(title="CostFlow 管理助手", version="1.0")
+
+
+def _svc_headers() -> dict[str, str]:
+    """Headers carrying the master key — for privileged GoTrue admin calls."""
+    return {
+        "apikey": SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def username_to_email(username: str) -> str:
+    u = (username or "").strip()
+    if not u:
+        return ""
+    if "@" in u:
+        return u.lower()
+    return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
+
+
+def _simplify(user: dict[str, Any]) -> dict[str, Any]:
+    """Project a GoTrue user record down to the fields the client UI shows."""
+    meta = user.get("user_metadata") or {}
+    appm = user.get("app_metadata") or {}
+    email = user.get("email") or ""
+    username = meta.get("username") or (email.split("@", 1)[0] if email else "")
+    return {
+        "user_id": user.get("id") or "",
+        "username": username,
+        "display_name": meta.get("display_name") or "",
+        "department": meta.get("department") or "",
+        "role": appm.get("role") or "editor",
+        "active": not bool(user.get("banned_until")),
+        "created_at": user.get("created_at") or "",
+        "last_sign_in_at": user.get("last_sign_in_at") or "",
+    }
+
+
+async def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:
+    """Verify the caller's login token and require an admin role.
+
+    Returns the caller's (simplified) record on success; raises 401/403 otherwise.
+    """
+    if not SERVICE_ROLE_KEY:
+        raise HTTPException(500, "服务器未配置 SERVICE_ROLE_KEY")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "缺少登录令牌")
+    token = authorization.split(" ", 1)[1].strip()
+    async with httpx.AsyncClient(timeout=10.0) as cli:
+        rsp = await cli.get(
+            f"{GOTRUE}/user",
+            headers={"apikey": SERVICE_ROLE_KEY, "Authorization": f"Bearer {token}"},
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(401, "登录令牌无效或已过期")
+    user = rsp.json()
+    caller = _simplify(user)
+    is_admin = caller["user_id"] in ADMIN_USER_IDS or caller["role"] in ADMIN_ROLES
+    if not is_admin:
+        raise HTTPException(403, "需要管理员权限")
+    return caller
+
+
+# --- request bodies ----------------------------------------------------------
+
+class CreateUserBody(BaseModel):
+    username: str
+    password: str = Field(min_length=6)
+    display_name: str = ""
+    department: str = ""
+    role: str = "editor"
+
+
+class PasswordBody(BaseModel):
+    new_password: str = Field(min_length=6)
+
+
+class RoleBody(BaseModel):
+    role: str
+
+
+class ActiveBody(BaseModel):
+    active: bool
+
+
+# --- endpoints ---------------------------------------------------------------
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "configured": bool(SERVICE_ROLE_KEY)}
+
+
+@app.get("/admin/users")
+async def list_users(_: dict = Depends(require_admin)) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.get(f"{GOTRUE}/admin/users", headers=_svc_headers())
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"列出用户失败: {rsp.text}")
+    data = rsp.json()
+    users = data.get("users", data) if isinstance(data, dict) else data
+    return {"users": [_simplify(u) for u in users]}
+
+
+@app.post("/admin/users")
+async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) -> dict:
+    email = username_to_email(body.username)
+    if not email:
+        raise HTTPException(400, "用户名不能为空")
+    if body.role not in ({"editor", "guest", "special_editor"} | ADMIN_ROLES):
+        raise HTTPException(400, "未知角色")
+    payload = {
+        "email": email,
+        "password": body.password,
+        "email_confirm": True,  # internal email, no real inbox to confirm
+        "user_metadata": {
+            "username": body.username.strip(),
+            "display_name": body.display_name.strip(),
+            "department": body.department.strip(),
+        },
+        "app_metadata": {"role": body.role},
+    }
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.post(
+            f"{GOTRUE}/admin/users", headers=_svc_headers(), json=payload
+        )
+    if rsp.status_code not in (200, 201):
+        raise HTTPException(rsp.status_code, f"建号失败: {rsp.text}")
+    return _simplify(rsp.json())
+
+
+async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.put(
+            f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers(), json=attrs
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"更新失败: {rsp.text}")
+    return _simplify(rsp.json())
+
+
+@app.post("/admin/users/{user_id}/password")
+async def reset_password(
+    user_id: str, body: PasswordBody, _: dict = Depends(require_admin)
+) -> dict:
+    return await _update_user(user_id, {"password": body.new_password})
+
+
+@app.post("/admin/users/{user_id}/role")
+async def set_role(
+    user_id: str, body: RoleBody, caller: dict = Depends(require_admin)
+) -> dict:
+    if body.role not in ({"editor", "guest", "special_editor"} | ADMIN_ROLES):
+        raise HTTPException(400, "未知角色")
+    # Only a super_admin may grant/revoke admin-level roles.
+    if body.role in ADMIN_ROLES and caller["role"] != "super_admin":
+        raise HTTPException(403, "只有超级管理员可以设置管理员角色")
+    return await _update_user(user_id, {"app_metadata": {"role": body.role}})
+
+
+@app.post("/admin/users/{user_id}/active")
+async def set_active(
+    user_id: str, body: ActiveBody, _: dict = Depends(require_admin)
+) -> dict:
+    # Ban = disable login; empty ban duration = re-enable.
+    ban = "none" if body.active else "876000h"  # ~100 years
+    return await _update_user(user_id, {"ban_duration": ban})

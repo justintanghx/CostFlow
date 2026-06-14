@@ -1,0 +1,15 @@
+# Append under `services:` in Supabase's volumes/api/kong.yml, then restart Kong
+# (`docker compose restart kong`). This publishes the admin helper at
+# https://<server>:8443/admin-api/... sharing Kong's existing TLS, so the desktop
+# client needs no new port and no new certificate.
+#
+# The route strips the /admin-api prefix, so the client's /admin/users maps to
+# the service's /admin/users.
+
+  - name: costflow-admin
+    url: http://admin_service:8080/
+    routes:
+      - name: costflow-admin-route
+        strip_path: true
+        paths:
+          - /admin-api

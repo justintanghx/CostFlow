@@ -1,0 +1,175 @@
+"""Phase 2 用户管理 — client admin API + management window.
+
+The privileged work lives on the server-side admin helper (admin_service/); the
+client only sends the admin's own login token. These tests mock the HTTP layer so
+no network/server is needed, and guard that:
+  * the master key is never sent (only the caller's Bearer token),
+  * offline sessions are refused with a clear message,
+  * server error details surface to the user,
+  * the management window renders the returned accounts.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from costflow.db import open_db
+from costflow.services.cloud import DEFAULT_ADMIN_API_URL, CloudClient
+
+
+class _FakeResp:
+    def __init__(self, status, data=None, text=""):
+        self.status_code = status
+        self._data = data if data is not None else {}
+        self.text = text
+
+    def json(self):
+        return self._data
+
+
+class _FakeHttpx:
+    """Records the single request and replays a canned response."""
+
+    last = {}
+
+    def __init__(self, response, **kwargs):
+        self._response = response
+        _FakeHttpx.last["init"] = kwargs
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def request(self, method, url, headers=None, json=None):
+        _FakeHttpx.last.update(method=method, url=url, headers=headers or {}, json=json)
+        return self._response
+
+
+def _client_with_token(tmp_path, token="tok-123"):
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("https://x", "anon")
+
+    class _Sess:
+        access_token = token
+
+    class _Auth:
+        def get_session(self):
+            return _Sess() if token else None
+
+    class _Fake:
+        auth = _Auth()
+
+    client._client = _Fake()
+    return client, db
+
+
+def _patch_httpx(monkeypatch, response):
+    monkeypatch.setattr(httpx, "Client", lambda **kw: _FakeHttpx(response, **kw))
+
+
+def test_admin_api_url_defaults_to_embedded(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    assert client.admin_api_url() == DEFAULT_ADMIN_API_URL.rstrip("/")
+    db.close()
+
+
+def test_admin_list_users_sends_caller_token_not_master_key(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+    _patch_httpx(monkeypatch, _FakeResp(200, {"users": [{"username": "a"}, {"username": "b"}]}))
+
+    users = client.admin_list_users()
+    assert [u["username"] for u in users] == ["a", "b"]
+    sent = _FakeHttpx.last
+    assert sent["method"] == "GET"
+    assert sent["url"].endswith("/admin/users")
+    # Caller's own token, never the master key.
+    assert sent["headers"]["Authorization"] == "Bearer tok-123"
+    # verify flag is threaded through (interim encrypt-only posture).
+    assert "verify" in sent["init"]
+    db.close()
+
+
+def test_admin_create_user_payload(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+    _patch_httpx(monkeypatch, _FakeResp(201, {"user_id": "u1", "username": "zhangsan"}))
+
+    out = client.admin_create_user(
+        "zhangsan", "secret6", display_name="张三", department="工程", role="editor"
+    )
+    assert out["username"] == "zhangsan"
+    body = _FakeHttpx.last["json"]
+    assert body == {
+        "username": "zhangsan",
+        "password": "secret6",
+        "display_name": "张三",
+        "department": "工程",
+        "role": "editor",
+    }
+    assert _FakeHttpx.last["url"].endswith("/admin/users")
+    db.close()
+
+
+def test_admin_reset_and_role_and_active_paths(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
+    client.admin_reset_password("u9", "newpass")
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u9/password")
+    assert _FakeHttpx.last["json"] == {"new_password": "newpass"}
+
+    client.admin_set_role("u9", "admin")
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u9/role")
+    assert _FakeHttpx.last["json"] == {"role": "admin"}
+
+    client.admin_set_active("u9", False)
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u9/active")
+    assert _FakeHttpx.last["json"] == {"active": False}
+    db.close()
+
+
+def test_admin_request_refuses_when_offline(tmp_path):
+    """No live session (offline 'remember me' launch) → clear, not a crash."""
+    client, db = _client_with_token(tmp_path, token="")  # get_session() → None
+    with pytest.raises(RuntimeError, match="在线登录"):
+        client.admin_list_users()
+    db.close()
+
+
+def test_admin_request_surfaces_server_error_detail(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+    _patch_httpx(monkeypatch, _FakeResp(403, {"detail": "需要管理员权限"}))
+    with pytest.raises(RuntimeError, match="需要管理员权限"):
+        client.admin_list_users()
+    db.close()
+
+
+def test_user_management_dialog_renders_rows(qapp, tmp_path):
+    from costflow.views.user_management_dialog import UserManagementDialog, role_label
+
+    assert role_label("super_admin") == "超级管理员"
+    assert role_label("editor") == "编辑"
+
+    class _FakeClient:
+        is_configured = True
+
+        def admin_list_users(self):
+            return [
+                {"username": "bob", "display_name": "Bob", "role": "editor", "active": True},
+                {"username": "amy", "display_name": "Amy", "role": "admin", "active": False},
+            ]
+
+    dlg = UserManagementDialog(_FakeClient())
+    try:
+        assert dlg.table.rowCount() == 2
+        # Sorted by username: amy then bob.
+        assert dlg.table.item(0, 0).text() == "amy"
+        assert dlg.table.item(0, 3).text() == "管理员"
+        assert dlg.table.item(0, 4).text() == "已停用"
+        assert dlg.table.item(1, 0).text() == "bob"
+    finally:
+        dlg.close()
