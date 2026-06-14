@@ -68,6 +68,11 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.btn_summary.setToolTip("快速回到预算汇总表(始终是第一个标签)")
         self.btn_summary.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
         bar.addWidget(self.btn_summary)
+        # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目预算。
+        self.btn_jump = QPushButton("跳转项目 ▾", self)
+        self.btn_jump.setToolTip("项目太多时, 快速搜索并跳转到某个项目预算标签")
+        self.btn_jump.clicked.connect(self._on_jump_clicked)
+        bar.addWidget(self.btn_jump)
         self.btn_restore = QPushButton("已删标签…", self)
         self.btn_restore.setToolTip("恢复之前软删除的项目预算标签")
         self.btn_restore.clicked.connect(self._on_restore_clicked)
@@ -153,6 +158,33 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 self.tabs.setCurrentIndex(i)
                 return True
         return False
+
+    def _on_jump_clicked(self) -> None:
+        """条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目预算标签。"""
+        from costflow.views.project_picker_dialog import ProjectPickerDialog
+
+        projects = []
+        for i in range(1, self.tabs.count()):  # 跳过 idx 0 = 预算汇总表
+            w = self.tabs.widget(i)
+            pid = str(w.property("project_id") or "") if w is not None else ""
+            if not pid:
+                continue
+            projects.append(
+                {
+                    "pid": pid,
+                    "name": self.tabs.tabToolTip(i) or self.tabs.tabText(i),
+                    "project_type": "",
+                    "cost_owner": "",
+                }
+            )
+        if not projects:
+            QMessageBox.information(self, "跳转项目", "暂无项目预算标签。")
+            return
+        dlg = ProjectPickerDialog(projects, multi=False, title="跳转到项目预算", parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            ids = dlg.selected_ids()
+            if ids:
+                self.select_project_tab(ids[0])
 
     # ---- tab management (M6) ----
     def _on_tab_menu(self, pos) -> None:

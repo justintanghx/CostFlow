@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QTableView,
     QTabWidget,
     QVBoxLayout,
@@ -71,6 +72,11 @@ class PaymentViewWidget(QWidget):
             self._granularity_combo.addItem(t(f"gran.{g}", GRANULARITY_LABELS.get(g, g)), g)
         self._granularity_combo.currentIndexChanged.connect(self._on_granularity_changed)
         bar.addWidget(self._granularity_combo)
+        # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目。
+        self._btn_jump = QPushButton("跳转项目 ▾", self)
+        self._btn_jump.setToolTip("项目太多时, 快速搜索并跳转到某个项目标签")
+        self._btn_jump.clicked.connect(self._on_jump_clicked)
+        bar.addWidget(self._btn_jump)
         bar.addStretch(1)
         layout.addLayout(bar)
         self._tabs = QTabWidget(self)
@@ -129,6 +135,30 @@ class PaymentViewWidget(QWidget):
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
+
+    def _on_jump_clicked(self) -> None:
+        """条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。"""
+        from PyQt6.QtWidgets import QDialog, QMessageBox
+
+        from costflow.views.project_picker_dialog import ProjectPickerDialog
+
+        projects = []
+        for i in range(self._tabs.count()):
+            label = self._tabs.tabText(i)
+            if i == 0 or label.startswith("⚠"):  # 跳过 汇总 + 「更多」提示标签
+                continue
+            projects.append({"pid": label, "name": label, "project_type": "", "cost_owner": ""})
+        if not projects:
+            QMessageBox.information(self, "跳转项目", "暂无项目标签。")
+            return
+        dlg = ProjectPickerDialog(projects, multi=False, title="跳转到项目", parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            ids = dlg.selected_ids()
+            if ids:
+                for i in range(self._tabs.count()):
+                    if self._tabs.tabText(i) == ids[0]:
+                        self._tabs.setCurrentIndex(i)
+                        break
 
     def load(
         self,
