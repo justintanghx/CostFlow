@@ -361,6 +361,17 @@ UI_LABELS: Dict[str, str] = {
     "导入科目释义…": "Import Cost Code Dictionary…",
     "导入合同台账…": "Import Contract Ledger…",
     "导入工人名单…": "Import Worker Roster…",
+    # 条4: 功能区标签页 + 顶部静态按钮(切 EN 随语言, 经 label() 反查 + retranslate 重设)。
+    "开始": "Start",
+    "数据源": "Data Source",
+    "组合筛选": "Combined Filter",
+    "下载": "Download",
+    "自动读取 Lark&Ramp动态数据": "Auto-load Lark & Ramp Data",
+    "从 Lark/Ramp 更新数据源": "Refresh Data from Lark/Ramp",
+    "选择 Excel 文件": "Select Excel File",
+    "格式说明": "Format Guide",
+    "软件信息": "About",
+    "项目信息列 ▾": "Project Info Columns ▾",
     # 条23 修改记录按钮 + 对话框。
     "查看修改记录…": "View Change Log…",
     "修改记录": "Change Log",

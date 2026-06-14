@@ -376,11 +376,13 @@ class MainWindow(
             self._v2_top_toolbar = None
 
         top = QHBoxLayout()
-        self.btn_auto_excel = QPushButton("自动读取 Lark&Ramp动态数据")
-        self.btn_refresh_lark_data = QPushButton("从 Lark/Ramp 更新数据源")
-        self.btn_select_excel = QPushButton("选择 Excel 文件")
-        self.btn_excel_help = QPushButton("格式说明")
-        self.btn_info = QPushButton("软件信息")
+        from costflow.services.i18n import label as _lbl  # 条4: 顶部静态按钮随语言
+
+        self.btn_auto_excel = QPushButton(_lbl("自动读取 Lark&Ramp动态数据"))
+        self.btn_refresh_lark_data = QPushButton(_lbl("从 Lark/Ramp 更新数据源"))
+        self.btn_select_excel = QPushButton(_lbl("选择 Excel 文件"))
+        self.btn_excel_help = QPushButton(_lbl("格式说明"))
+        self.btn_info = QPushButton(_lbl("软件信息"))
         self.lbl_excel_status = QLabel("尚未导入 Excel")
         self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.lbl_source_meta_status = QLabel("上次更新：暂无记录")
@@ -732,7 +734,9 @@ class MainWindow(
         self._v2_rebuild_summary_project_menu()
         grid_bar.addWidget(self._v2_summary_project_btn)
         self._v2_project_info_btn = QToolButton(self)
-        self._v2_project_info_btn.setText("项目信息列 ▾")
+        from costflow.services.i18n import label as _lbl_pi
+
+        self._v2_project_info_btn.setText(_lbl_pi("项目信息列 ▾"))
         self._v2_project_info_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._v2_project_info_btn.setVisible(False)
         self._v2_rebuild_project_info_menu()

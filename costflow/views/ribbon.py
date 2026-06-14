@@ -30,6 +30,7 @@ class ExcelRibbon(QWidget):
 
         self._expanded_height = 180
         self._collapsed = True
+        self._tab_titles: list[str] = []  # 条4: 各标签原文(中文), 供切语言时反查重译
         self._animation: Optional[QPropertyAnimation] = None
         # body 高度上限: 让 ribbon 保持窄带(项目筛选候选区改用独立浮层下拉, 不再撑 ribbon)。
         self._compact_cap = 360
@@ -120,15 +121,26 @@ class ExcelRibbon(QWidget):
             app.installEventFilter(self)
 
     def add_page(self, title: str, widget: QWidget) -> None:
+        from costflow.services.i18n import label as _lbl  # 条4: 标签随语言
+
         first = self.pages.count() == 0
         self.tab_bar.blockSignals(True)
         self.pages.addWidget(widget)
-        self.tab_bar.addTab(title)
+        self.tab_bar.addTab(_lbl(title))
+        self._tab_titles.append(title)  # 存原文供 retranslate 反查
         self.tab_bar.blockSignals(False)
         if first:
             self.tab_bar.setCurrentIndex(0)
             self.pages.setCurrentIndex(0)
         self._recompute_body_height()
+
+    def retranslate(self) -> None:
+        """条4: 语言切换后重译各标签页名(开始/数据源/组合筛选/下载)。"""
+        from costflow.services.i18n import label as _lbl
+
+        for i, title in enumerate(self._tab_titles):
+            if i < self.tab_bar.count():
+                self.tab_bar.setTabText(i, _lbl(title))
 
     def collapse(self) -> None:
         if self._collapsed:

@@ -35,6 +35,21 @@ class UiLabelTranslationTest(unittest.TestCase):
         self.assertEqual(i18n.label("查看修改记录…"), "查看修改记录…")
         self.assertEqual(i18n.label("建筑面积"), "建筑面积")
 
+    def test_menu_bar_labels_translate(self):
+        # 条4: 功能区标签页 + 顶部静态按钮 切 EN。
+        i18n.set_language("en")
+        cases = {
+            "开始": "Start",
+            "数据源": "Data Source",
+            "组合筛选": "Combined Filter",
+            "下载": "Download",
+            "从 Lark/Ramp 更新数据源": "Refresh Data from Lark/Ramp",
+            "软件信息": "About",
+            "项目信息列 ▾": "Project Info Columns ▾",
+        }
+        for zh, en in cases.items():
+            self.assertEqual(i18n.label(zh), en, zh)
+
     def test_grid_group_and_column_labels_translate(self):
         # 条28 补漏: 主网格分组/band 表头 + 两个漏登记列名。
         i18n.set_language("en")
@@ -91,6 +106,32 @@ class UiLabelTranslationTest(unittest.TestCase):
             if cjk(g.label) and i18n.label(g.label) == g.label:
                 leftover.add(g.label)
         self.assertEqual(leftover, set(), f"未翻译: {leftover}")
+
+
+class RibbonI18nTest(unittest.TestCase):
+    """条4: 功能区标签页(开始/数据源/组合筛选/下载)切语言重译。"""
+
+    def tearDown(self):
+        i18n.set_language("zh")
+
+    def test_ribbon_tabs_retranslate(self):
+        import os
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtWidgets import QApplication, QWidget
+
+        app = QApplication.instance() or QApplication([])
+        assert app is not None
+        from costflow.views.ribbon import ExcelRibbon
+
+        rb = ExcelRibbon()
+        rb.add_page("开始", QWidget())
+        rb.add_page("下载", QWidget())
+        self.assertEqual(rb.tab_bar.tabText(0), "开始")  # ZH 默认原文
+        i18n.set_language("en")
+        rb.retranslate()
+        self.assertEqual(rb.tab_bar.tabText(0), "Start")
+        self.assertEqual(rb.tab_bar.tabText(1), "Download")
 
 
 class ChangeLogDialogI18nTest(unittest.TestCase):

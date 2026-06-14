@@ -167,6 +167,29 @@ class AnalysisMixin:
                 obj.setText(t(key))
             except Exception as e:  # noqa: BLE001
                 print(f"menu retranslate warning: {e}")
+        # 条4: 功能区标签页(开始/数据源/组合筛选/下载)+ 顶部静态按钮 随语言。
+        from costflow.services.i18n import label as _lbl
+
+        rb = getattr(self, "_v2_ribbon", None)
+        if rb is not None and hasattr(rb, "retranslate"):
+            try:
+                rb.retranslate()
+            except Exception as e:  # noqa: BLE001
+                print(f"ribbon retranslate warning: {e}")
+        for attr, zh in (
+            ("btn_auto_excel", "自动读取 Lark&Ramp动态数据"),
+            ("btn_refresh_lark_data", "从 Lark/Ramp 更新数据源"),
+            ("btn_select_excel", "选择 Excel 文件"),
+            ("btn_excel_help", "格式说明"),
+            ("btn_info", "软件信息"),
+            ("_v2_project_info_btn", "项目信息列 ▾"),
+        ):
+            b = getattr(self, attr, None)
+            if b is not None:
+                try:
+                    b.setText(_lbl(zh))
+                except Exception:  # noqa: BLE001
+                    pass
         # 主数据增删改/导入按钮文案按视角上下文化重设(随语言变)。
         if hasattr(self, "_v2_update_master_edit_buttons"):
             try:
