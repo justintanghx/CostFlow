@@ -36,6 +36,37 @@ class DatabaseLightTest(unittest.TestCase):
                 except FileNotFoundError:
                     pass
 
+    def test_v24_login_sync_permission_schema(self):
+        # Phase 0 (登录/权限/同步 大批): schema v24 adds username/department to
+        # cloud_profiles and the cloud_sessions (online users + device) and
+        # cloud_permission_rules (granular permissions) tables. (Renumbered from the
+        # planned v23 → v24 on merge: main's v23 went to 修复批 条23.) Re-open idempotent.
+        self.assertGreaterEqual(SCHEMA_VERSION, 24)
+        self.db = open_db(self.db_path)
+        profile_cols = {r["name"] for r in self.db.fetchall("PRAGMA table_info(cloud_profiles)")}
+        self.assertIn("username", profile_cols)
+        self.assertIn("department", profile_cols)
+        tables = {
+            r["name"] for r in self.db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        self.assertIn("cloud_sessions", tables)
+        self.assertIn("cloud_permission_rules", tables)
+        session_cols = {r["name"] for r in self.db.fetchall("PRAGMA table_info(cloud_sessions)")}
+        for col in (
+            "session_id",
+            "user_id",
+            "device_name",
+            "machine_id",
+            "last_seen_at",
+            "is_online",
+        ):
+            self.assertIn(col, session_cols)
+        # the freshly migrated DB is stamped at the current schema version
+        self.assertEqual(
+            str(SCHEMA_VERSION),
+            self.db.fetchone("SELECT value FROM schema_meta WHERE key='version'")["value"],
+        )
+
     def test_v18_cost_code_recognition_columns_and_contract_overrides(self):
         # 动态成本大改造 M0: schema v18 adds the per-split-row 识别Cost Code columns
         # and the cloud_contract_row_overrides table; re-open stays idempotent.

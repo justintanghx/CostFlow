@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1162,6 +1162,7 @@ class Database:
         self._apply_v21()
         self._apply_v22()
         self._apply_v23()
+        self._apply_v24()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1469,6 +1470,80 @@ class Database:
             )
         except Exception:
             pass
+
+    def _apply_v24(self) -> None:
+        """v24 — 登录/权限/同步 大批 地基 (Phase 0).
+
+        纯增量、守卫式 ALTER + ``CREATE TABLE IF NOT EXISTS``，随每次开库经
+        ``_ensure_current_schema`` 幂等重跑，旧库自动补齐、不动用户数据：
+          * ``cloud_profiles.username`` / ``.department`` — 用户名登录(非邮箱) + 部门。
+            管理员建号时填写；登录时 username→内部邮箱 ``<username>@costflow.local``。
+          * 新表 ``cloud_sessions`` — 在线用户 + 登录设备追踪(心跳)。管理员看谁在线、
+            在哪台电脑；``is_online`` 由最近 ``last_seen_at`` 近似。
+          * 新表 ``cloud_permission_rules`` — 系统化细粒度权限(Phase 5)：按 主体(用户/角色)
+            × 范围(项目/项目类型/成本经办人/视角/表/全局) × 操作(查看/改单元格/导入/新增行/
+            插入行/删除行/删除表…) × 允许或拒绝。
+
+        ⚠ 跨 worktree 版本号协调(R1)：原计划这三张表是 v23，但 main 的 v23 已被「修复批 条23」
+        占用 → 合并时本批顺延为 v24(本方法)。并行的本地 AI 分支同样从 v23 顺延，合并时取 v25。
+        三者均为纯增量 + 幂等，无破坏风险(每次开库经 ``_ensure_current_schema`` 幂等重跑自愈)。"""
+        guarded = (
+            ("cloud_profiles", "username", "TEXT"),
+            ("cloud_profiles", "department", "TEXT"),
+        )
+        for table, col, sql_type in guarded:
+            if col not in set(self._table_columns(table)):
+                try:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+                except Exception:
+                    pass
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_sessions (
+                session_id   TEXT PRIMARY KEY,
+                user_id      TEXT NOT NULL,
+                org_id       TEXT NOT NULL,
+                username     TEXT,
+                device_name  TEXT,
+                machine_id   TEXT,
+                app_version  TEXT,
+                login_at     TEXT,
+                last_seen_at TEXT,
+                is_online    INTEGER NOT NULL DEFAULT 1,
+                created_at   TEXT,
+                updated_at   TEXT,
+                revision     INTEGER NOT NULL DEFAULT 1,
+                is_deleted   INTEGER NOT NULL DEFAULT 0,
+                deleted_at   TEXT,
+                raw_json     TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_sessions_user
+                ON cloud_sessions(org_id, user_id, is_deleted);
+            CREATE INDEX IF NOT EXISTS idx_cloud_sessions_online
+                ON cloud_sessions(org_id, is_online, last_seen_at);
+
+            CREATE TABLE IF NOT EXISTS cloud_permission_rules (
+                id           TEXT PRIMARY KEY,
+                org_id       TEXT NOT NULL,
+                subject_type TEXT NOT NULL DEFAULT 'user',
+                subject_id   TEXT NOT NULL,
+                scope_type   TEXT NOT NULL DEFAULT 'global',
+                scope_value  TEXT,
+                action       TEXT NOT NULL,
+                effect       TEXT NOT NULL DEFAULT 'allow',
+                created_at   TEXT,
+                updated_at   TEXT,
+                revision     INTEGER NOT NULL DEFAULT 1,
+                is_deleted   INTEGER NOT NULL DEFAULT 0,
+                deleted_at   TEXT,
+                raw_json     TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_permission_rules_subject
+                ON cloud_permission_rules(org_id, subject_type, subject_id, is_deleted);
+            CREATE INDEX IF NOT EXISTS idx_cloud_permission_rules_scope
+                ON cloud_permission_rules(org_id, scope_type, scope_value, is_deleted);
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
