@@ -173,3 +173,79 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
         assert dlg.table.item(1, 0).text() == "bob"
     finally:
         dlg.close()
+
+
+# --- account requests (注册申请) -------------------------------------------
+
+
+def test_submit_account_request_is_public_no_token(tmp_path, monkeypatch):
+    """The login-page submit needs no login token (applicant has no account)."""
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)  # never logged in
+    _patch_httpx(monkeypatch, _FakeResp(201, {"ok": True}))
+
+    assert client.submit_account_request(
+        "zhangsan", display_name="张三", department="工程", note="新同事"
+    )
+    sent = _FakeHttpx.last
+    assert sent["method"] == "POST"
+    assert sent["url"].endswith("/account-requests")
+    assert "Authorization" not in sent["headers"]  # public — no token, no key
+    assert sent["json"] == {
+        "username": "zhangsan",
+        "display_name": "张三",
+        "department": "工程",
+        "note": "新同事",
+    }
+    db.close()
+
+
+def test_submit_account_request_rejects_empty_username(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    assert client.submit_account_request("  ") is False
+    db.close()
+
+
+def test_admin_list_and_decide_requests(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"requests": [{"id": "r1", "username": "amy"}]}))
+    reqs = client.admin_list_account_requests()
+    assert reqs[0]["username"] == "amy"
+    assert _FakeHttpx.last["url"].endswith("/account-requests")
+    assert _FakeHttpx.last["headers"]["Authorization"] == "Bearer tok-123"
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
+    client.admin_approve_request("r1", "initpass", role="editor")
+    assert _FakeHttpx.last["url"].endswith("/account-requests/r1/approve")
+    assert _FakeHttpx.last["json"] == {"password": "initpass", "role": "editor"}
+
+    client.admin_reject_request("r1")
+    assert _FakeHttpx.last["url"].endswith("/account-requests/r1/reject")
+    db.close()
+
+
+def test_account_requests_dialog_renders(qapp):
+    from costflow.views.user_management_dialog import AccountRequestsDialog
+
+    class _FakeClient:
+        def admin_list_account_requests(self):
+            return [
+                {
+                    "id": "r1",
+                    "username": "amy",
+                    "display_name": "Amy",
+                    "department": "财务",
+                    "note": "新人",
+                    "created_at": "2026-06-14T10:00:00",
+                },
+            ]
+
+    dlg = AccountRequestsDialog(_FakeClient())
+    try:
+        assert dlg.table.rowCount() == 1
+        assert dlg.table.item(0, 0).text() == "amy"
+        assert dlg.table.item(0, 2).text() == "财务"
+    finally:
+        dlg.close()

@@ -164,6 +164,170 @@ class _PasswordDialog(QDialog):
         return self.edt_new.text()
 
 
+class _ApproveRequestDialog(QDialog):
+    """Set an initial password + role when approving an account request."""
+
+    def __init__(self, username: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("通过申请")
+        self.setMinimumWidth(360)
+        outer = QVBoxLayout(self)
+        intro = QLabel(
+            f"为「{username}」开通账号。设一个初始密码，开通后请把"
+            f"「用户名 + 初始密码」告诉本人。",
+            self,
+        )
+        intro.setWordWrap(True)
+        outer.addWidget(intro)
+        form = QFormLayout()
+        self.edt_password = QLineEdit(self)
+        self.edt_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edt_password.setPlaceholderText("至少 6 位")
+        form.addRow("初始密码:", self.edt_password)
+        self.cmb_role = QComboBox(self)
+        for r in ASSIGNABLE_ROLES:
+            self.cmb_role.addItem(role_label(r), r)
+        form.addRow("角色:", self.cmb_role)
+        outer.addLayout(form)
+        self.lbl_error = QLabel("", self)
+        self.lbl_error.setStyleSheet("color:#d93025;")
+        self.lbl_error.setVisible(False)
+        outer.addWidget(self.lbl_error)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b_cancel = QPushButton("取消", self)
+        b_cancel.clicked.connect(self.reject)
+        row.addWidget(b_cancel)
+        b_ok = QPushButton("开通", self)
+        b_ok.setDefault(True)
+        b_ok.clicked.connect(self._validate)
+        row.addWidget(b_ok)
+        outer.addLayout(row)
+
+    def _validate(self) -> None:
+        if len(self.edt_password.text()) < 6:
+            self.lbl_error.setText("初始密码至少 6 位。")
+            self.lbl_error.setVisible(True)
+            return
+        self.accept()
+
+    def password(self) -> str:
+        return self.edt_password.text()
+
+    def role(self) -> str:
+        return self.cmb_role.currentData()
+
+
+class AccountRequestsDialog(QDialog):
+    """Admin review of pending 注册申请: 通过(开通账号) / 拒绝."""
+
+    COLS = ["用户名", "姓名", "部门", "备注", "申请时间"]
+
+    def __init__(self, client, parent=None):
+        super().__init__(parent)
+        self._client = client
+        self._rows: list[dict] = []
+        self.approved_any = False
+        self.setWindowTitle("账号申请")
+        self.setMinimumSize(620, 360)
+        self._build_ui()
+        self.refresh()
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        bar = QHBoxLayout()
+        self.btn_approve = QPushButton("通过并开通…", self)
+        self.btn_approve.clicked.connect(self._on_approve)
+        bar.addWidget(self.btn_approve)
+        self.btn_reject = QPushButton("拒绝", self)
+        self.btn_reject.clicked.connect(self._on_reject)
+        bar.addWidget(self.btn_reject)
+        bar.addStretch(1)
+        btn_refresh = QPushButton("刷新", self)
+        btn_refresh.clicked.connect(self.refresh)
+        bar.addWidget(btn_refresh)
+        outer.addLayout(bar)
+
+        self.table = QTableWidget(0, len(self.COLS), self)
+        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        outer.addWidget(self.table)
+
+        self.lbl_status = QLabel("", self)
+        self.lbl_status.setStyleSheet("color:#5f6368;")
+        outer.addWidget(self.lbl_status)
+
+    def refresh(self) -> None:
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._rows = self._client.admin_list_account_requests()
+        except Exception as e:
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "账号申请", f"无法加载申请列表：\n{e}")
+            return
+        QGuiApplication.restoreOverrideCursor()
+        self.table.setRowCount(len(self._rows))
+        for i, r in enumerate(self._rows):
+            cells = [
+                r.get("username") or "",
+                r.get("display_name") or "",
+                r.get("department") or "",
+                r.get("note") or "",
+                (r.get("created_at") or "")[:19].replace("T", " "),
+            ]
+            for j, text in enumerate(cells):
+                self.table.setItem(i, j, QTableWidgetItem(text))
+        if self._rows:
+            self.lbl_status.setText(f"{len(self._rows)} 个待审核申请。")
+        else:
+            self.lbl_status.setText("没有待审核的申请。")
+
+    def _selected(self) -> Optional[dict]:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "账号申请", "请先选中一个申请。")
+            return None
+        return self._rows[rows[0].row()]
+
+    def _on_approve(self) -> None:
+        r = self._selected()
+        if not r:
+            return
+        dlg = _ApproveRequestDialog(r.get("username") or "", self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self._client.admin_approve_request(r["id"], dlg.password(), dlg.role())
+        except Exception as e:
+            QMessageBox.warning(self, "通过申请", f"开通失败：\n{e}")
+            return
+        self.approved_any = True
+        QMessageBox.information(
+            self, "已开通",
+            f"账号「{r.get('username')}」已开通。请把用户名和初始密码告诉本人。",
+        )
+        self.refresh()
+
+    def _on_reject(self) -> None:
+        r = self._selected()
+        if not r:
+            return
+        if QMessageBox.question(
+            self, "拒绝申请", f"确定拒绝「{r.get('username')}」的申请吗？"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._client.admin_reject_request(r["id"])
+        except Exception as e:
+            QMessageBox.warning(self, "拒绝申请", f"操作失败：\n{e}")
+            return
+        self.refresh()
+
+
 class UserManagementDialog(QDialog):
     """Admin window: list / create / reset-password / role / enable-disable."""
 
@@ -194,6 +358,9 @@ class UserManagementDialog(QDialog):
         self.btn_active = QPushButton("停用/启用", self)
         self.btn_active.clicked.connect(self._on_toggle_active)
         bar.addWidget(self.btn_active)
+        self.btn_requests = QPushButton("账号申请…", self)
+        self.btn_requests.clicked.connect(self._on_requests)
+        bar.addWidget(self.btn_requests)
         bar.addStretch(1)
         btn_refresh = QPushButton("刷新", self)
         btn_refresh.clicked.connect(self.refresh)
@@ -323,6 +490,12 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(self, "改角色", f"修改失败：\n{e}")
             return
         self.refresh()
+
+    def _on_requests(self) -> None:
+        dlg = AccountRequestsDialog(self._client, self)
+        dlg.exec()
+        if getattr(dlg, "approved_any", False):
+            self.refresh()  # newly-approved accounts now show in the list
 
     def _on_toggle_active(self) -> None:
         u = self._selected()

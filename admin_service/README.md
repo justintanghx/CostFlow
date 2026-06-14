@@ -4,6 +4,7 @@
 
 - **建号**（给团队成员开账号）
 - **重置别人的密码** / 改角色 / 停用账号
+- **审批注册申请**（外人在登录页「注册」提交申请 → 管理员通过即开通）
 
 为什么单独做：建号和重置别人密码需要 Supabase 的总钥匙（`service_role`）。
 这把钥匙**绝不能放进桌面软件**（谁都能从 exe 里抠出来），所以放在这个跑在
@@ -36,19 +37,28 @@
    ADMIN_USER_IDS=<justin的user_id>
    ```
 
-3. **把服务加进 docker-compose.yml**：照 `docker-compose.snippet.yml` 里的
+   > 顺便确认 `.env` 里已有 `SERVICE_ROLE_KEY=...`（自建 Supabase 默认就有）。
+
+3. **建注册申请表**（一次性）：打开 Supabase Studio → SQL Editor，把
+   `admin_service/schema.sql` 全部内容粘进去 run 一次（建 `cloud_account_requests`
+   表，已开 RLS 锁死、只有管理助手能读写）。没装 Studio 也可在服务器上跑：
+   ```bash
+   docker compose exec -T db psql -U postgres -d postgres < admin_service/schema.sql
+   ```
+
+4. **把服务加进 docker-compose.yml**：照 `docker-compose.snippet.yml` 里的
    `admin_service:` 块，粘到 Supabase `docker-compose.yml` 的 `services:` 下。
 
-4. **把路由加进 Kong**：照 `kong-route.snippet.yml`，粘到 `volumes/api/kong.yml`
+5. **把路由加进 Kong**：照 `kong-route.snippet.yml`，粘到 `volumes/api/kong.yml`
    的 `services:` 下（让客户端通过现有的 8443 TLS 访问，不用开新端口/新证书）。
 
-5. **起服务 + 重载 Kong**：
+6. **起服务 + 重载 Kong**：
    ```bash
    docker compose up -d --build admin_service
    docker compose restart kong
    ```
 
-6. **自测**（在服务器上）：
+7. **自测**（在服务器上）：
    ```bash
    curl -sk https://localhost:8443/admin-api/health      # → {"ok":true,"configured":true}
    ```

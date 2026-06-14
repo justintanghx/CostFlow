@@ -50,7 +50,10 @@ ADMIN_USER_IDS = {
 }
 
 ADMIN_ROLES = {"admin", "super_admin"}
+ASSIGNABLE_ROLES = {"editor", "guest", "special_editor"} | ADMIN_ROLES
 GOTRUE = f"{SUPABASE_URL}/auth/v1"
+REST = f"{SUPABASE_URL}/rest/v1"
+REQUESTS_TABLE = "cloud_account_requests"
 
 
 app = FastAPI(title="CostFlow 管理助手", version="1.0")
@@ -63,6 +66,15 @@ def _svc_headers() -> dict[str, str]:
         "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
         "Content-Type": "application/json",
     }
+
+
+def _rest_headers(*, prefer: str = "") -> dict[str, str]:
+    """Headers for PostgREST (the account-requests table). service_role bypasses
+    RLS, so only this service — never applicants directly — touches the table."""
+    h = _svc_headers()
+    if prefer:
+        h["Prefer"] = prefer
+    return h
 
 
 def username_to_email(username: str) -> str:
@@ -157,23 +169,25 @@ async def list_users(_: dict = Depends(require_admin)) -> dict[str, Any]:
     return {"users": [_simplify(u) for u in users]}
 
 
-@app.post("/admin/users")
-async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) -> dict:
-    email = username_to_email(body.username)
+async def _create_gotrue_user(
+    username: str, password: str, display_name: str, department: str, role: str
+) -> dict:
+    """Create a GoTrue user (shared by direct create + request approval)."""
+    email = username_to_email(username)
     if not email:
         raise HTTPException(400, "用户名不能为空")
-    if body.role not in ({"editor", "guest", "special_editor"} | ADMIN_ROLES):
+    if role not in ASSIGNABLE_ROLES:
         raise HTTPException(400, "未知角色")
     payload = {
         "email": email,
-        "password": body.password,
+        "password": password,
         "email_confirm": True,  # internal email, no real inbox to confirm
         "user_metadata": {
-            "username": body.username.strip(),
-            "display_name": body.display_name.strip(),
-            "department": body.department.strip(),
+            "username": (username or "").strip(),
+            "display_name": (display_name or "").strip(),
+            "department": (department or "").strip(),
         },
-        "app_metadata": {"role": body.role},
+        "app_metadata": {"role": role},
     }
     async with httpx.AsyncClient(timeout=15.0) as cli:
         rsp = await cli.post(
@@ -182,6 +196,13 @@ async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) ->
     if rsp.status_code not in (200, 201):
         raise HTTPException(rsp.status_code, f"建号失败: {rsp.text}")
     return _simplify(rsp.json())
+
+
+@app.post("/admin/users")
+async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) -> dict:
+    return await _create_gotrue_user(
+        body.username, body.password, body.display_name, body.department, body.role
+    )
 
 
 async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
@@ -220,3 +241,116 @@ async def set_active(
     # Ban = disable login; empty ban duration = re-enable.
     ban = "none" if body.active else "876000h"  # ~100 years
     return await _update_user(user_id, {"ban_duration": ban})
+
+
+# --- account requests (注册申请: public submit + admin approve/reject) -------
+
+class AccountRequestBody(BaseModel):
+    username: str
+    display_name: str = ""
+    department: str = ""
+    note: str = ""
+
+
+class ApproveBody(BaseModel):
+    password: str = Field(min_length=6)
+    role: str = "editor"
+
+
+@app.post("/account-requests")
+async def submit_account_request(body: AccountRequestBody) -> dict:
+    """PUBLIC — an un-logged-in person asks for an account. Stored server-side so
+    the admin (on any machine) can review it. No auth (the caller has no account
+    yet); validated + de-duplicated against pending rows."""
+    username = (body.username or "").strip()
+    if not username:
+        raise HTTPException(400, "请填写用户名")
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        # Reject a duplicate pending request for the same username.
+        existing = await cli.get(
+            f"{REST}/{REQUESTS_TABLE}",
+            headers=_rest_headers(),
+            params={"select": "id", "username": f"eq.{username}", "status": "eq.pending"},
+        )
+        if existing.status_code == 200 and existing.json():
+            raise HTTPException(409, "该用户名已提交过申请，请等待管理员审核")
+        rsp = await cli.post(
+            f"{REST}/{REQUESTS_TABLE}",
+            headers=_rest_headers(prefer="return=minimal"),
+            json={
+                "username": username,
+                "display_name": (body.display_name or "").strip(),
+                "department": (body.department or "").strip(),
+                "note": (body.note or "").strip(),
+                "status": "pending",
+            },
+        )
+    if rsp.status_code not in (200, 201):
+        raise HTTPException(rsp.status_code, f"提交失败: {rsp.text}")
+    return {"ok": True}
+
+
+@app.get("/account-requests")
+async def list_account_requests(_: dict = Depends(require_admin)) -> dict:
+    """ADMIN — list pending account requests, oldest first."""
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.get(
+            f"{REST}/{REQUESTS_TABLE}",
+            headers=_rest_headers(),
+            params={"status": "eq.pending", "order": "created_at.asc"},
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"读取申请失败: {rsp.text}")
+    return {"requests": rsp.json()}
+
+
+async def _set_request_status(req_id: str, status: str, decided_by: str) -> dict:
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.patch(
+            f"{REST}/{REQUESTS_TABLE}",
+            headers=_rest_headers(prefer="return=representation"),
+            params={"id": f"eq.{req_id}"},
+            json={"status": status, "decided_by": decided_by},
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"更新申请失败: {rsp.text}")
+    rows = rsp.json()
+    if not rows:
+        raise HTTPException(404, "找不到该申请（可能已被处理）")
+    return rows[0]
+
+
+@app.post("/account-requests/{req_id}/approve")
+async def approve_account_request(
+    req_id: str, body: ApproveBody, caller: dict = Depends(require_admin)
+) -> dict:
+    """ADMIN — approve: create the account with an initial password, mark approved."""
+    if body.role in ADMIN_ROLES and caller["role"] != "super_admin":
+        raise HTTPException(403, "只有超级管理员可以批准管理员角色")
+    # Read the pending request.
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        got = await cli.get(
+            f"{REST}/{REQUESTS_TABLE}",
+            headers=_rest_headers(),
+            params={"id": f"eq.{req_id}", "limit": "1"},
+        )
+    if got.status_code != 200 or not got.json():
+        raise HTTPException(404, "找不到该申请")
+    req = got.json()[0]
+    if req.get("status") != "pending":
+        raise HTTPException(409, "该申请已被处理")
+    user = await _create_gotrue_user(
+        req["username"], body.password,
+        req.get("display_name") or "", req.get("department") or "", body.role,
+    )
+    await _set_request_status(req_id, "approved", caller.get("username") or "")
+    return {"ok": True, "user": user}
+
+
+@app.post("/account-requests/{req_id}/reject")
+async def reject_account_request(
+    req_id: str, caller: dict = Depends(require_admin)
+) -> dict:
+    """ADMIN — reject a pending request."""
+    await _set_request_status(req_id, "rejected", caller.get("username") or "")
+    return {"ok": True}

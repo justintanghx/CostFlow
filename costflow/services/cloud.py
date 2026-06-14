@@ -372,6 +372,68 @@ class CloudClient:
             "POST", f"/admin/users/{user_id}/active", {"active": bool(active)}
         )
 
+    # ---- account requests (注册申请) ----
+    def _admin_public_request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
+        """Call the admin helper WITHOUT a login token (for the public submit path).
+
+        Used by an un-logged-in applicant; the server stores the request for an
+        admin to review later. Never sends any key.
+        """
+        import httpx
+
+        url = f"{self.admin_api_url()}{path}"
+        try:
+            with httpx.Client(verify=VERIFY_TLS, timeout=20.0) as cli:
+                rsp = cli.request(
+                    method, url, headers={"Content-Type": "application/json"}, json=payload
+                )
+        except Exception as e:
+            raise RuntimeError(f"连接服务器失败：{e}") from e
+        if rsp.status_code >= 400:
+            detail = ""
+            try:
+                detail = rsp.json().get("detail") or ""
+            except Exception:
+                detail = (rsp.text or "")[:200]
+            raise RuntimeError(detail or f"服务器返回错误（{rsp.status_code}）。")
+        try:
+            return rsp.json()
+        except Exception:
+            return {}
+
+    def submit_account_request(
+        self, username: str, *, display_name: str = "", department: str = "", note: str = ""
+    ) -> bool:
+        """File an account request from the login page (no login required).
+
+        Goes to the server so an admin on any machine can review it.
+        """
+        if not (username or "").strip():
+            return False
+        self._admin_public_request("POST", "/account-requests", {
+            "username": username.strip(),
+            "display_name": display_name.strip(),
+            "department": department.strip(),
+            "note": note.strip(),
+        })
+        return True
+
+    def admin_list_account_requests(self) -> List[dict]:
+        """List pending account requests (admin only)."""
+        data = self._admin_request("GET", "/account-requests")
+        return list(data.get("requests", []))
+
+    def admin_approve_request(self, req_id: str, password: str, role: str = "editor") -> dict:
+        """Approve a request → create the account with an initial password (admin only)."""
+        return self._admin_request(
+            "POST", f"/account-requests/{req_id}/approve",
+            {"password": password, "role": role},
+        )
+
+    def admin_reject_request(self, req_id: str) -> dict:
+        """Reject a pending account request (admin only)."""
+        return self._admin_request("POST", f"/account-requests/{req_id}/reject")
+
     def remembered_user(self) -> Optional[dict]:
         """Cached identity for offline / auto re-login, or ``None``.
 

@@ -188,8 +188,8 @@ class LoginGateDialog(QDialog):
     Apple / Windows-11-flavoured: rounded pill inputs, a clean primary button and
     a 登录/注册 toggle. The server URL + anon key are **never** shown — they are
     baked into the build (see :meth:`CloudClient.ensure_default_config`). 登录
-    defers to ``CloudClient.login_with_username``; 注册 files an account request
-    (``PermissionService.submit_account_request``) for admin approval. Closing the
+    defers to ``CloudClient.login_with_username``; 注册 files an account request to
+    the server (``CloudClient.submit_account_request``) for admin approval. Closing the
     window / Esc rejects, and the caller (:func:`run_login_gate`) treats a
     non-accepted result as "quit the program".
     """
@@ -389,16 +389,11 @@ class LoginGateDialog(QDialog):
         if not name or not username:
             self._error("请至少填写姓名和用户名。")
             return
-        from costflow.services.cloud import username_to_email
-
-        email = username_to_email(username)
-        display = f"{dept}·{name}" if dept else name
         self.btn_signup.setEnabled(False)
         try:
-            from costflow.services.permissions import PermissionService
-
-            PermissionService(self._client.db).submit_account_request(
-                email=email, display_name=display
+            # Goes to the server so an admin on any machine can review + approve.
+            self._client.submit_account_request(
+                username, display_name=name, department=dept
             )
         except Exception as e:
             self.btn_signup.setEnabled(True)
