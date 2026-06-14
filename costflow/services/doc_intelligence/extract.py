@@ -314,12 +314,16 @@ def extract_document(
     *,
     model_caller: Optional[ModelCaller] = None,
     ocr_provider=None,
+    vision_eye=None,
 ) -> ExtractionResult:
     """单文件 → ExtractionResult(三类分流)。
 
     F-M1 修复: 图片/扫描件改由 ``ocr_provider``(RapidOCR)当**眼睛**读出文字, 再交模型(若有)
     或规则抽取结构 —— 模型不再需要"看图"(本机多模态看不了)。结构化文件无需任何模型/OCR;
     数字文档优先抽文字层, 无文字层(扫描 PDF)再走 OCR。``ocr_provider`` 缺省 None(优雅降级)。
+
+    ``vision_eye``(可选, 见 ``vision_eye.py``): owner 选了"云视觉读小票"时, **图片**优先交云端 AI
+    视觉读(卷边照片比本地 OCR 准); 云视觉失败 → 自动退回本地 OCR, **绝不中断**。
     """
     kind = classify_source(path)
     if kind == SourceKind.STRUCTURED:
@@ -341,6 +345,18 @@ def extract_document(
             kind=kind, document=doc, validation=validate_document(doc), ocr_text=text
         )
     if kind == SourceKind.IMAGE:
+        # owner 选了云视觉 → 图片优先交云端 AI 读(卷边照片更准); 失败则落回本地 OCR。
+        if vision_eye is not None and vision_eye.is_available():
+            try:
+                doc = vision_eye.read_document(path)
+                return ExtractionResult(
+                    kind=kind,
+                    document=doc,
+                    validation=validate_document(doc),
+                    ocr_text=str(getattr(doc, "raw_text", "") or ""),
+                )
+            except Exception as e:  # noqa: BLE001 — 云视觉失败 → 退回本地 OCR, 不中断
+                print(f"cloud vision failed, fallback to local OCR: {e}")
         if ocr_provider is not None:
             ocr = ocr_provider.ocr_image(path)
             doc = _structure_text(ocr.text, model_caller, source_path=path)

@@ -25,6 +25,7 @@ class DocReconcileWorker(QThread):
         use_ocr=True,
         model_caller=None,
         embed_model=None,
+        vision_eye=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -35,6 +36,7 @@ class DocReconcileWorker(QThread):
         self.use_ocr = use_ocr
         self.model_caller = model_caller
         self.embed_model = embed_model
+        self.vision_eye = vision_eye  # 云视觉眼睛(可选): 图片优先云端读, 失败退本地 OCR
         self._abort = False
 
     def request_abort(self):
@@ -77,7 +79,10 @@ class DocReconcileWorker(QThread):
                 if path:
                     try:
                         res = extract_document(
-                            path, model_caller=self.model_caller, ocr_provider=ocr_provider
+                            path,
+                            model_caller=self.model_caller,
+                            ocr_provider=ocr_provider,
+                            vision_eye=self.vision_eye,
                         )
                         document = res.document
                         if self.db is not None and getattr(res, "ocr_text", ""):

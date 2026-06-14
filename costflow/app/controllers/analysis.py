@@ -2603,6 +2603,15 @@ class AnalysisMixin:
                 model_caller = local_ai.make_model_caller(provider)
             except Exception:  # noqa: BLE001
                 model_caller = None
+        # 云视觉"眼睛"(可选): owner 在设置开了"云视觉读小票"→ 图片优先云端读(卷边照片更准),
+        # 失败/没配 → 退回本地 OCR。token_provider 留待网关上线后接(direct 模式用 owner key 不需 token)。
+        vision_eye = None
+        try:
+            from costflow.services.doc_intelligence.vision_eye import select_vision_eye
+
+            vision_eye = select_vision_eye(self._costflow_db)
+        except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
+            print(f"vision eye select warning: {e}")
         from costflow.workers.doc_reconcile_worker import DocReconcileWorker
 
         worker = DocReconcileWorker(
@@ -2610,6 +2619,7 @@ class AnalysisMixin:
             db=self._costflow_db,
             cost_code_index=getattr(self, "_costflow_cost_codes", None),
             model_caller=model_caller,
+            vision_eye=vision_eye,
             parent=self,
         )
         worker.finished_ok.connect(
@@ -2617,8 +2627,9 @@ class AnalysisMixin:
         )
         worker.failed.connect(self._v2_on_reconcile_failed)
         self._v2_reconcile_worker = worker
+        eye_note = "云视觉读图 + 本地对账" if vision_eye is not None else "本地 OCR + 语义，较慢"
         QMessageBox.information(
-            self, "本地核对", f"正在本地核对 {len(jobs)} 行（OCR/语义较慢，完成后弹出结果）。"
+            self, "本地核对", f"正在核对 {len(jobs)} 行（{eye_note}，完成后弹出结果）。"
         )
         worker.start()
 
