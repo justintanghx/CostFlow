@@ -59,6 +59,12 @@ USER_MODIFIED = "#E1BEE7"  # 紫：用户手动修改/补充过的任一单元�
 USER_EDITED = USER_MODIFIED  # 兼容别名
 USER_SUPPLEMENT = USER_MODIFIED  # 兼容别名(原绿"补充"→ 统一紫)
 
+# ── 本次导入/新增(浅黄, 持续到保存) ──────────────────────────────────────
+# 条27: 导入承包范围/工人/合同/科目释义后, 新增或更新的行就地标浅黄, 让 owner 一眼看到
+# 「这次进来了哪些行」, 持续到点「保存到本地」才清除(非定时)。流程视角数据源更新的新增行(R13)
+# 也复用此色(那处是瞬时~6秒)。刻意比 SUGGESTION(#FFF8E1)更暖, 与表尾/建议底色区分。
+IMPORTED_NEW = "#FFF6C8"
+
 # ── 成本汇总 / 表尾(结构色, 非数据格告警) ───────────────────────────────
 SUGGESTION = "#FFF8E1"  # 浅黄：系统建议 / 表尾合计底色
 UNCONFIRMED_BG = "#FCE8E6"  # 成本汇总「未确认/未识别」项目行底色
@@ -85,4 +91,5 @@ LEGEND: tuple[LegendEntry, ...] = (
     LegendEntry(WARN, "红·复核", "金额/数量/合计不一致，需复核"),
     LegendEntry(LEVEL_L1, "浅蓝·流程行", "流程行(原一级汇总行)"),
     LegendEntry(LEVEL_SUB, "绿·拆分行", "拆分项目行/拆分科目行"),
+    LegendEntry(IMPORTED_NEW, "浅黄·本次导入", "本次导入/新增的行，持续到保存"),
 )

@@ -137,20 +137,67 @@ class GridMixin:
             QMessageBox.information(self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。")
 
     def _v2_apply_import_flash(self, rows) -> None:
-        """R13: 把本次导入/更新「新增」的流程行就地标成浅黄(仅流程视角), 方便用户一眼看到新行。"""
-        flash = getattr(self, "_v2_flash_record_ids", None)
-        if not flash:
-            return
+        """把「本次导入/新增」的行就地标成浅黄, 方便用户一眼看到新行。两类标记:
+
+        - **R13 流程视角**: 数据源更新新增的流程行(按 record_id), 短暂(~6 秒)后自动清除。
+        - **条27 主数据视角**: 导入的供应商/科目释义/合同/工人行(按各自实体 id),
+          **持续到 owner 点「保存到本地」**(见 ``_v2_clear_imported_marks``)。
+
+        每个视角刷新都会调本方法; 无标记时是廉价 no-op。
+        """
         try:
+            from costflow.ui_colors import IMPORTED_NEW
             from costflow.views.grid_columns import ViewMode
 
-            if self._v2_view_mode != ViewMode.FLOW:
-                return
-            for r in rows or []:
-                if not getattr(r, "is_group", False) and getattr(r, "record_id", None) in flash:
-                    r.background = "#FFF6C8"  # 浅黄: 本次新增
+            mode = getattr(self, "_v2_view_mode", None)
+            # R13: 流程视角新增 record 行(瞬时)。
+            flash = getattr(self, "_v2_flash_record_ids", None)
+            if flash and mode == ViewMode.FLOW:
+                for r in rows or []:
+                    if not getattr(r, "is_group", False) and getattr(r, "record_id", None) in flash:
+                        r.background = IMPORTED_NEW
+            # 条27: 主数据视角导入/新增行(持续到保存)。各视角 → (标记scope, 行实体id 所在 raw_cells 键)。
+            store = getattr(self, "_v2_imported_ids", None)
+            if store:
+                spec = {
+                    ViewMode.SUPPLIER: ("vendor", "vendor_id"),
+                    ViewMode.COST_CODE_DICT: ("cost_code_dict", "code"),
+                    ViewMode.CONTRACT_LEDGER: ("contract_ledger", "contract_id"),
+                    ViewMode.WORKER_ROSTER: ("worker_roster", "worker_id"),
+                }.get(mode)
+                if spec:
+                    scope, key = spec
+                    marked = store.get(scope)
+                    if marked:
+                        for r in rows or []:
+                            rid = str((getattr(r, "raw_cells", None) or {}).get(key, "") or "")
+                            if rid and rid in marked:
+                                r.background = IMPORTED_NEW
         except Exception as e:  # noqa: BLE001
             print(f"_v2_apply_import_flash warning: {e}")
+
+    def _v2_mark_imported(self, scope: str, ids) -> None:
+        """条27: 记下某主数据视角本次导入/新增的实体 id; 渲染时标浅黄, 持续到保存。
+
+        ``scope`` ∈ {vendor, cost_code_dict, contract_ledger, worker_roster}; ``ids`` 为对应
+        视角行 ``raw_cells`` 里的实体 id(vendor_id / code / contract_id / worker_id)。"""
+        clean = {str(i) for i in (ids or []) if str(i or "").strip()}
+        if not clean:
+            return
+        store = getattr(self, "_v2_imported_ids", None)
+        if not isinstance(store, dict):
+            store = {}
+            self._v2_imported_ids = store
+        store.setdefault(str(scope), set()).update(clean)
+
+    def _v2_clear_imported_marks(self) -> None:
+        """条27: owner 点「保存到本地」后清除全部「本次导入」高亮并刷新当前网格。"""
+        if getattr(self, "_v2_imported_ids", None):
+            self._v2_imported_ids = {}
+            try:
+                self._v2_refresh_grid()
+            except Exception:
+                pass
 
     def _v2_set_import_flash(self, record_keys) -> None:
         """R13: 标记新增流程行(record_key→record_id), 流程视角短暂(~6秒)标色后自动清除。"""

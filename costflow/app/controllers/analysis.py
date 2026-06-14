@@ -1279,6 +1279,8 @@ class AnalysisMixin:
         # --- 保存及同步 ---
         if action_id == "save.local":
             self._v2_save_local()
+            if hasattr(self, "_v2_clear_imported_marks"):
+                self._v2_clear_imported_marks()  # 条27: 保存后清除「本次导入」高亮
             return
         if action_id == "sync.upload":
             self._cloud_sync_action(direction="upload")
@@ -1810,6 +1812,7 @@ class AnalysisMixin:
                 dao.soft_delete_contract("local", str(c["id"]))
         n = 0
         affected: set[str] = set()
+        touched_cids: list[str] = []  # 条27: 本次导入的合同 id
         for rec in rows:
             cat = classify_award_status(rec.get("award_status")) if has_award else "unknown"
             if has_award:
@@ -1847,7 +1850,10 @@ class AnalysisMixin:
                     project_id=s.project_id,
                     raw_json=json.dumps({"user_edited": False}),
                 )
+            touched_cids.append(str(cid))
             n += 1
+        if hasattr(self, "_v2_mark_imported"):
+            self._v2_mark_imported("contract_ledger", touched_cids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # 联动刷新(R10); 合同匹配缓存已在此置空, 下次 build 重匹配
         verb = "覆盖导入" if clicked is replace_btn else "追加"
         msg = f"{verb}完成: 合同 {n} 份。"
@@ -2030,38 +2036,49 @@ class AnalysisMixin:
             if vcol is None or scol is None:
                 return
         dao = MasterDataMirrorDAO(self._costflow_db)
-        by_name = {
-            str(v["vendor_name"] or "").strip().casefold(): str(v["vendor_id"])
+        # 条4: 旧版只精确匹配(几百行只进 25 个)。改为 精确 → 模糊(VendorIndex) → 都不中则自动新增供应商。
+        from costflow.db import _normalize_master_name
+        from costflow.project_map import Vendor
+        from costflow.services.vendor_scope_import import plan_vendor_scope_import
+
+        vendors = [
+            Vendor(vendor_id=str(v["vendor_id"]), name=str(v["vendor_name"] or ""))
             for v in dao.list_vendors("local")
-            if str(v["vendor_name"] or "").strip()
-        }
-        matched, unmatched = 0, []
+        ]
+        pairs: list[tuple[str, str]] = []
         for r in range(1, len(values)):
             row = values[r]
             vname = str(row[vcol]).strip() if vcol < len(row) and row[vcol] is not None else ""
             scope = str(row[scol]).strip() if scol < len(row) and row[scol] is not None else ""
-            if not vname or not scope:
-                continue
-            vid = by_name.get(vname.casefold())
-            if vid is None:
-                unmatched.append(vname)
-                continue
-            try:
-                dao.set_vendor_scope("local", vid, scope)
-                matched += 1
-            except Exception as e:  # noqa: BLE001
-                print(f"vendor scope import warning: {e}")
+            if vname and scope:
+                pairs.append((vname, scope))
+        plan = plan_vendor_scope_import(pairs, vendors, new_vendor_id=_normalize_master_name)
+        touched_vids: list[str] = []
+        try:
+            for vid, name in plan.new_vendors:
+                dao.upsert_vendor("local", vid, name, source="import")  # 条4: 自动新增供应商
+            for a in plan.assignments:
+                dao.set_vendor_scope("local", a.vendor_id, a.scope)
+                touched_vids.append(a.vendor_id)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "承包范围导入", f"写入失败:\n{e}")
+            return
+        if hasattr(self, "_v2_mark_imported"):
+            self._v2_mark_imported("vendor", touched_vids)  # 条27: 高亮新导入/新增行, 持续到保存
         if hasattr(self, "_v2_refresh_all_views"):
             try:
                 self._v2_refresh_all_views()
             except Exception:
                 pass
-        msg = f"承包范围导入完成: 匹配并更新 {matched} 个供应商。"
-        if unmatched:
-            uniq = list(dict.fromkeys(unmatched))
+        msg = (
+            f"承包范围导入完成: 精确匹配 {plan.n_exact} 个、模糊匹配 {plan.n_fuzzy} 个、"
+            f"自动新增供应商 {plan.n_new} 个。"
+        )
+        if plan.ambiguous:
+            uniq = list(dict.fromkeys(plan.ambiguous))
             preview = "、".join(uniq[:5])
             more = f" 等 {len(uniq)} 个" if len(uniq) > 5 else ""
-            msg += f"\n未匹配到系统供应商: {preview}{more}。"
+            msg += f"\n有多个相近供应商、无法确定(已跳过, 请手动核对): {preview}{more}。"
         QMessageBox.information(self, "承包范围导入", msg)
 
     def _v2_ledger_delete_selected(self) -> None:
@@ -2194,6 +2211,7 @@ class AnalysisMixin:
             existing.setdefault(key, str(r["id"]))
         index = getattr(self, "_costflow_cost_codes", None)
         added = updated = 0
+        touched_wids: list[str] = []
         try:
             for w in parsed:
                 code = w.scope_cost_code
@@ -2203,7 +2221,7 @@ class AnalysisMixin:
                         code = c
                 key = (w.worker_name.strip().lower(), w.labor_trade.strip().lower())
                 wid = existing.get(key)
-                dao.upsert(
+                wid_new = dao.upsert(
                     "local",
                     wid,
                     worker_name=w.worker_name,
@@ -2212,14 +2230,17 @@ class AnalysisMixin:
                     day_rate=w.day_rate,
                     hour_rate=w.hour_rate,
                 )
+                touched_wids.append(wid_new)
                 if wid:
                     updated += 1
                 else:
                     added += 1
-                    existing[key] = "imported"  # 同文件内重复姓名+工种第二条算更新
+                    existing[key] = wid_new  # 同文件内重复姓名+工种第二条→更新同一行(用真实 id)
         except Exception as e:
             QMessageBox.warning(self, "工人名单导入", f"导入失败：\n{e}")
             return
+        if hasattr(self, "_v2_mark_imported"):
+            self._v2_mark_imported("worker_roster", touched_wids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
         QMessageBox.information(
             self, "工人名单导入", f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
@@ -2997,6 +3018,25 @@ class AnalysisMixin:
                 shutil.copy2(path, target)
         except Exception as e:
             print(f"scope file backup copy warning: {e}")
+        # 条27: 标记本次导入涉及的科目码(排除被保护的手动行)→ 高亮到保存。
+        try:
+            manual_codes = {
+                str(r["code"])
+                for r in self._costflow_db.fetchall(
+                    "SELECT code FROM cloud_cost_code_dict WHERE org_id=? "
+                    "AND source='manual' AND COALESCE(is_deleted,0)=0",
+                    ("local",),
+                )
+            }
+            touched_codes = []
+            for e in parsed.ordered:
+                code = str(getattr(e, "code", "") or "").strip()
+                if code and code not in manual_codes:
+                    touched_codes.append(code)
+            if hasattr(self, "_v2_mark_imported"):
+                self._v2_mark_imported("cost_code_dict", touched_codes)
+        except Exception as e:  # noqa: BLE001
+            print(f"scope import flash warning: {e}")
         # 重建 index/SplitEngine + 失效缓存 + 刷新所有视图。
         self._v2_reload_cost_code_index()
         QMessageBox.information(
