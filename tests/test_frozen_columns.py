@@ -145,6 +145,42 @@ class FrozenColumnsTest(unittest.TestCase):
         self.g._on_frozen_section_resized(non_froz, 99, 0)  # 模拟隐藏触发的 size=0
         self.assertEqual(self.g.columnWidth(non_froz), 99)  # 主视图列宽不受影响
 
+    # ── 条7: 冻结时合计行也钉住冻结列(否则横滚后合计行错位, owner「合计跑到识别CostCode列下」)。──
+    def _set_footer(self):
+        from costflow.views.grid import GridRow
+
+        cols = self.g._model.columns()
+        vis = self.g._visible_logical_columns()
+        self.g.set_footer_row(
+            GridRow(
+                row_id="__totals__",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={cols[vis[0]].key: "合计", cols[vis[1]].key: "1.00"},
+            )
+        )
+        return vis
+
+    def test_frozen_footer_overlay_pins_frozen_columns(self):
+        vis = self._set_footer()
+        self.g.set_frozen_count(2)
+        ffv = self.g._frozen_footer_view
+        self.assertFalse(ffv.isHidden())  # 冻结+有合计行 → overlay 显示
+        self.assertFalse(ffv.isColumnHidden(vis[0]))  # 只显最左 2 个可见列
+        self.assertFalse(ffv.isColumnHidden(vis[1]))
+        self.assertTrue(ffv.isColumnHidden(vis[2]))
+
+    def test_frozen_footer_overlay_hidden_when_unfrozen(self):
+        self._set_footer()
+        self.g.set_frozen_count(2)
+        self.g.set_frozen_count(0)  # 取消冻结 → overlay 隐藏
+        self.assertTrue(self.g._frozen_footer_view.isHidden())
+
+    def test_frozen_footer_overlay_hidden_without_footer(self):
+        self.g.set_frozen_count(2)  # 冻结但没有合计行 → overlay 不显
+        self.assertTrue(self.g._frozen_footer_view.isHidden())
+
 
 if __name__ == "__main__":
     unittest.main()
