@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1174,6 +1174,7 @@ class Database:
         self._apply_v20()
         self._apply_v21()
         self._apply_v22()
+        self._apply_v23()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1454,6 +1455,35 @@ class Database:
                 )
             except Exception:
                 pass
+
+    def _apply_v23(self) -> None:
+        """v23 — 修复批 条23: 每项目「修改记录 + 恢复被删行」(复用既有 ``audit_log``, 不新建大表)。
+
+        守卫式 ALTER 给 ``audit_log`` 加: ``project_id``/``project_name``(按项目维度归档与查询)、
+        ``restored_at``/``restored_by``(某条删除记录被恢复的留痕)、``undo_audit_id``(restore 记录
+        指回它撤销的那条 delete 记录)。删除行的整行快照仍存进既有 ``payload_json``(不新增列)。
+        旧库 ALTER 后旧记录这些列为 NULL → 行为不变(向后兼容)。再建按项目查询的索引。"""
+        guarded = (
+            ("audit_log", "project_id", "TEXT"),
+            ("audit_log", "project_name", "TEXT"),
+            ("audit_log", "restored_at", "REAL"),
+            ("audit_log", "restored_by", "TEXT"),
+            ("audit_log", "undo_audit_id", "INTEGER"),
+        )
+        existing = set(self._table_columns("audit_log"))
+        for table, col, sql_type in guarded:
+            if col not in existing:
+                try:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+                except Exception:
+                    pass
+        try:
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_log_project "
+                "ON audit_log(project_id, created_at)"
+            )
+        except Exception:
+            pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -2246,6 +2276,16 @@ class MasterDataMirrorDAO:
                 (now, now, org_id, str(project_id or "").strip()),
             )
 
+    def restore_project(self, org_id: str, project_id: str) -> None:
+        """条23: 恢复被软删的标准项目(翻 is_deleted=0)。镜像 soft_delete_project。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_project_master SET is_deleted=0, deleted_at=NULL, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
+                (now, org_id, str(project_id or "").strip()),
+            )
+
     def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
             "SELECT vendor_id, vendor_name, normalized_vendor_name, source, "
@@ -2298,6 +2338,16 @@ class MasterDataMirrorDAO:
                 "UPDATE cloud_vendor_master SET is_deleted=1, deleted_at=?, "
                 "updated_at=?, revision=revision+1 WHERE org_id=? AND vendor_id=?",
                 (now, now, org_id, str(vendor_id or "").strip()),
+            )
+
+    def restore_vendor(self, org_id: str, vendor_id: str) -> None:
+        """条23: 恢复被软删的标准供应商(翻 is_deleted=0)。镜像 soft_delete_vendor。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_vendor_master SET is_deleted=0, deleted_at=NULL, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND vendor_id=?",
+                (now, org_id, str(vendor_id or "").strip()),
             )
 
     def vendor_scope_map(self, org_id: str) -> "Dict[str, str]":
@@ -2432,6 +2482,16 @@ class CostCodeDictDAO:
                 "UPDATE cloud_cost_code_dict SET is_deleted=1, deleted_at=?, "
                 "updated_at=?, revision=revision+1 WHERE org_id=? AND code=?",
                 (now, now, org_id, str(code or "").strip()),
+            )
+
+    def restore(self, org_id: str, code: str) -> None:
+        """条23: 恢复被软删的科目释义条目(翻 is_deleted=0)。镜像 soft_delete。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_cost_code_dict SET is_deleted=0, deleted_at=NULL, "
+                "updated_at=?, revision=revision+1 WHERE org_id=? AND code=?",
+                (now, org_id, str(code or "").strip()),
             )
 
     def seed_from_index(self, org_id: str, index: object) -> int:
@@ -2693,6 +2753,22 @@ class ContractLedgerDAO:
                 (now, now, org_id, str(line_id)),
             )
 
+    def restore_contract(self, org_id: str, contract_id: str) -> None:
+        """条23: 恢复被软删的合同(含其全部 Cost Code 明细, 级联翻 is_deleted=0)。
+        镜像 soft_delete_contract。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_contract_ledger SET is_deleted=0, deleted_at=NULL, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND id=?",
+                (now, org_id, str(contract_id)),
+            )
+            conn.execute(
+                "UPDATE cloud_contract_ledger_lines SET is_deleted=0, deleted_at=NULL, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND contract_id=?",
+                (now, org_id, str(contract_id)),
+            )
+
     def set_remark(self, org_id: str, contract_id: str, remark: str) -> None:
         """只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。
 
@@ -2840,6 +2916,16 @@ class WorkerRosterDAO:
                 "UPDATE cloud_worker_master SET is_deleted=1, deleted_at=?, updated_at=?, "
                 "revision=revision+1 WHERE org_id=? AND id=?",
                 (now, now, org_id, str(worker_id)),
+            )
+
+    def restore(self, org_id: str, worker_id: str) -> None:
+        """条23: 恢复被软删的工人(翻 is_deleted=0)。镜像 soft_delete。"""
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE cloud_worker_master SET is_deleted=0, deleted_at=NULL, updated_at=?, "
+                "revision=revision+1 WHERE org_id=? AND id=?",
+                (now, org_id, str(worker_id)),
             )
 
 
@@ -3460,14 +3546,17 @@ class AuditLogDAO:
         new_value: str = "",
         source_window: str = "",
         created_by: str = "",
+        project_id: str = "",
+        project_name: str = "",
         payload: Optional[Dict[str, object]] = None,
     ) -> int:
         cur = self.db.execute(
             """
             INSERT INTO audit_log(
                 entity_type, entity_key, field_key, old_value, new_value,
-                action, source_window, created_by, created_at, payload_json
-            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+                action, source_window, created_by, created_at, payload_json,
+                project_id, project_name
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 entity_type,
@@ -3480,6 +3569,8 @@ class AuditLogDAO:
                 created_by,
                 time.time(),
                 json.dumps(payload or {}, ensure_ascii=False, sort_keys=True),
+                project_id,
+                project_name,
             ),
         )
         return int(cur.lastrowid)
@@ -3503,6 +3594,152 @@ class AuditLogDAO:
         except json.JSONDecodeError:
             out["payload"] = {}
         return out
+
+
+class ChangeLogDAO:
+    """条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。
+
+    记每笔 增(insert)/改(modify)/删(delete)/恢复(restore), 支持按项目/全局查询、列出「已删
+    且未恢复」可恢复项、把某条删除标记为已恢复(写 ``restored_*`` + 追加一条 restore 记录经
+    ``undo_audit_id`` 指回)。**删除行的整行快照**存进 ``payload_json``(``log_delete(payload=…)``),
+    恢复落地(主数据翻 ``is_deleted=0`` / 拆分行 ``upsert_one`` is_user_modified=1)在控制器据此进行。
+
+    ``entity_type`` ∈ {project, vendor, cost_code, contract, worker, split_row}; 全局主数据
+    (供应商/科目释义/工人)无项目维度 → ``project_id=""``, 在弹窗「全局主数据」区展示。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+        self._audit = AuditLogDAO(db)
+
+    def log_insert(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        project_id: str = "",
+        project_name: str = "",
+        created_by: str = "",
+        source_window: str = "",
+        payload: Optional[Dict[str, object]] = None,
+    ) -> int:
+        return self._audit.append(
+            entity_type=entity_type,
+            entity_key=entity_key,
+            action="insert",
+            project_id=project_id,
+            project_name=project_name,
+            created_by=created_by,
+            source_window=source_window,
+            payload=payload,
+        )
+
+    def log_modify(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        field_key: str = "",
+        old_value: str = "",
+        new_value: str = "",
+        project_id: str = "",
+        project_name: str = "",
+        created_by: str = "",
+        source_window: str = "",
+    ) -> int:
+        return self._audit.append(
+            entity_type=entity_type,
+            entity_key=entity_key,
+            action="modify",
+            field_key=field_key,
+            old_value=old_value,
+            new_value=new_value,
+            project_id=project_id,
+            project_name=project_name,
+            created_by=created_by,
+            source_window=source_window,
+        )
+
+    def log_delete(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        project_id: str = "",
+        project_name: str = "",
+        created_by: str = "",
+        source_window: str = "",
+        payload: Optional[Dict[str, object]] = None,
+    ) -> int:
+        """记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。"""
+        return self._audit.append(
+            entity_type=entity_type,
+            entity_key=entity_key,
+            action="delete",
+            project_id=project_id,
+            project_name=project_name,
+            created_by=created_by,
+            source_window=source_window,
+            payload=payload,
+        )
+
+    def log_restore(self, audit_id: int, *, restored_by: str = "") -> int:
+        """把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录
+        经 ``undo_audit_id`` 指回它。返回新 restore 记录的 id。"""
+        rec = self.get(audit_id)
+        now = time.time()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE audit_log SET restored_at=?, restored_by=? WHERE id=?",
+                (now, restored_by, int(audit_id)),
+            )
+        new_id = self._audit.append(
+            entity_type=str((rec or {}).get("entity_type") or ""),
+            entity_key=str((rec or {}).get("entity_key") or ""),
+            action="restore",
+            project_id=str((rec or {}).get("project_id") or ""),
+            project_name=str((rec or {}).get("project_name") or ""),
+            created_by=restored_by,
+            payload={"undo_audit_id": int(audit_id)},
+        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE audit_log SET undo_audit_id=? WHERE id=?", (int(audit_id), int(new_id))
+            )
+        return new_id
+
+    def get(self, audit_id: int) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone("SELECT * FROM audit_log WHERE id=?", (int(audit_id),))
+        return AuditLogDAO._row_to_dict(row) if row is not None else None
+
+    def list_by_project(self, project_id: str, *, limit: int = 500) -> List[Dict[str, object]]:
+        rows = self.db.fetchall(
+            "SELECT * FROM audit_log WHERE project_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (str(project_id or ""), int(limit)),
+        )
+        return [AuditLogDAO._row_to_dict(r) for r in rows]
+
+    def list_global(self, *, limit: int = 500) -> List[Dict[str, object]]:
+        rows = self.db.fetchall(
+            "SELECT * FROM audit_log ORDER BY created_at DESC, id DESC LIMIT ?",
+            (int(limit),),
+        )
+        return [AuditLogDAO._row_to_dict(r) for r in rows]
+
+    def deleted_restorable(
+        self, *, project_id: Optional[str] = None, limit: int = 500
+    ) -> List[Dict[str, object]]:
+        """action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。
+        ``project_id=None`` 取全部; 传值则只取该项目(全局主数据传 "")。"""
+        sql = "SELECT * FROM audit_log WHERE action='delete' AND restored_at IS NULL"
+        params: List[object] = []
+        if project_id is not None:
+            sql += " AND project_id=?"
+            params.append(str(project_id))
+        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        params.append(int(limit))
+        rows = self.db.fetchall(sql, tuple(params))
+        return [AuditLogDAO._row_to_dict(r) for r in rows]
 
 
 class ConflictLogDAO:
