@@ -77,6 +77,105 @@ class MasterImportResult:
     vendors_updated: int = 0
 
 
+@dataclass(frozen=True)
+class MasterImportPreview:
+    """硬化 A3 导入前预览: 这次导入会「改动」多少已有数据(可能覆盖别人的修改)。
+
+    与 ``MasterImportResult`` 不同, 这里只数**内容真的会变**的行(改名 / replace 软删),
+    新增不算「覆盖风险」。``changed_*`` 是抽样给用户看的 (id, 旧值→新值)。"""
+
+    projects_added: int = 0
+    projects_changed: int = 0
+    projects_deleted: int = 0
+    vendors_added: int = 0
+    vendors_changed: int = 0
+    vendors_deleted: int = 0
+    changed_samples: tuple = ()  # ((kind, id, old, new), ...) 给确认弹窗展示
+
+    @property
+    def overwrites(self) -> int:
+        """会覆盖已有内容的行数(改动 + 软删)—— >0 才需要弹确认。"""
+        return (
+            self.projects_changed
+            + self.projects_deleted
+            + self.vendors_changed
+            + self.vendors_deleted
+        )
+
+
+def preview_master_import(
+    dao, org_id: str, project_index, vendor_index, *, mode: str = "merge"
+) -> MasterImportPreview:
+    """不写库, 只算这次导入相对**当前本地镜像**(调用方应先 pull 到最新云端)会改动哪些已有行。
+
+    与 ``import_master_indexes`` 同样跳过 ``source='manual'`` 的手动行(导入永不动它们)。
+    用于导入前给用户一个「会覆盖 N 行已有数据」的确认。"""
+
+    def _is_manual(row) -> bool:
+        try:
+            return (row["source"] or "") == "manual"
+        except (KeyError, IndexError, TypeError):
+            return False
+
+    samples: list = []
+
+    def _scan(existing_rows, incoming, id_attr, name_attr, id_col, name_col, kind):
+        manual = {str(r[id_col]).strip() for r in existing_rows if _is_manual(r)}
+        cur = {
+            str(r[id_col]).strip(): str(r[name_col] or "").strip()
+            for r in existing_rows
+            if not _is_manual(r)
+        }
+        incoming_ids = set()
+        added = changed = 0
+        for it in getattr(incoming, "all", []):
+            iid = str(getattr(it, id_attr)).strip()
+            iname = str(getattr(it, name_attr) or "").strip()
+            incoming_ids.add(iid)
+            if iid in manual:
+                continue
+            if iid not in cur:
+                added += 1
+            elif cur[iid] != iname:
+                changed += 1
+                if len(samples) < 50:
+                    samples.append((kind, iid, cur[iid], iname))
+        deleted = 0
+        if mode == "replace":
+            for rid, _name in cur.items():
+                if rid not in incoming_ids:
+                    deleted += 1
+        return added, changed, deleted
+
+    p_add, p_chg, p_del = _scan(
+        list(dao.list_projects(org_id)),
+        project_index,
+        "project_id",
+        "name",
+        "project_id",
+        "project_name",
+        "项目",
+    )
+    v_add, v_chg, v_del = _scan(
+        list(dao.list_vendors(org_id)),
+        vendor_index,
+        "vendor_id",
+        "name",
+        "vendor_id",
+        "vendor_name",
+        "供应商",
+    )
+    return MasterImportPreview(
+        projects_added=p_add,
+        projects_changed=p_chg,
+        projects_deleted=p_del,
+        vendors_added=v_add,
+        vendors_changed=v_chg,
+        vendors_deleted=v_del,
+        changed_samples=tuple(samples),
+    )
+
+
 def import_master_indexes(
     dao,
     org_id: str,

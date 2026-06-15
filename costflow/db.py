@@ -2316,6 +2316,10 @@ class MasterDataMirrorDAO:
     ) -> None:
         # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
         # 来源标记供 ④自动重识别 与 ⑤导入不覆盖手动行 使用 (第二批 base)。
+        # ★硬化 A3「导入不盖 NOW」: ON CONFLICT 末尾的 WHERE 让「内容没变」的 upsert 变成真·空操作
+        # —— 不再无脑 updated_at=now + revision+1。否则重导同一/旧文件会把每行盖成「最新」,
+        # 在 LWW 下越过别人较新的云端修改(owner 最担心的「陈旧导入悄悄覆盖」)。同理见 upsert_vendor /
+        # CostCodeDictDAO.upsert。注: IS NOT 是 SQLite 的 null 安全不等比较。
         now = str(time.time())
         pid = str(project_id or "").strip()
         name = str(project_name or "").strip()
@@ -2340,6 +2344,9 @@ class MasterDataMirrorDAO:
                     revision=cloud_project_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
+                WHERE cloud_project_master.project_name IS NOT excluded.project_name
+                   OR cloud_project_master.raw_json IS NOT excluded.raw_json
+                   OR COALESCE(cloud_project_master.is_deleted, 0) <> 0
                 """,
                 (org_id, pid, name, raw, source, now, now),
             )
@@ -2404,6 +2411,10 @@ class MasterDataMirrorDAO:
                     revision=cloud_vendor_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
+                WHERE cloud_vendor_master.vendor_name IS NOT excluded.vendor_name
+                   OR cloud_vendor_master.normalized_vendor_name IS NOT excluded.normalized_vendor_name
+                   OR cloud_vendor_master.raw_json IS NOT excluded.raw_json
+                   OR COALESCE(cloud_vendor_master.is_deleted, 0) <> 0
                 """,
                 (org_id, vid, name, normalized, raw, source, now, now),
             )
@@ -2547,6 +2558,13 @@ class CostCodeDictDAO:
                     revision=cloud_cost_code_dict.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
+                WHERE cloud_cost_code_dict.description IS NOT excluded.description
+                   OR cloud_cost_code_dict.desc_zh IS NOT excluded.desc_zh
+                   OR cloud_cost_code_dict.scope_en IS NOT excluded.scope_en
+                   OR cloud_cost_code_dict.scope_zh IS NOT excluded.scope_zh
+                   OR cloud_cost_code_dict.level IS NOT excluded.level
+                   OR cloud_cost_code_dict.sort_index IS NOT excluded.sort_index
+                   OR COALESCE(cloud_cost_code_dict.is_deleted, 0) <> 0
                 """,
                 (
                     org_id,

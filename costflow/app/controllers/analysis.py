@@ -2593,8 +2593,12 @@ class AnalysisMixin:
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         from costflow.db import MasterDataMirrorDAO
-        from costflow.master_data_sync import LOCAL_ORG_ID
-        from costflow.services.master_data_edit import import_master_from_excel
+        from costflow.master_data_sync import (
+            LOCAL_ORG_ID,
+            import_master_indexes,
+            preview_master_import,
+        )
+        from costflow.project_map import load_projects, load_vendors
 
         path, _ = QFileDialog.getOpenFileName(
             self, "选择主数据 Excel", "", "Excel (*.xlsx *.xlsm);;所有文件 (*.*)"
@@ -2615,16 +2619,33 @@ class AnalysisMixin:
         if clicked not in (merge_btn, replace_btn):
             return
         mode = "replace" if clicked is replace_btn else "merge"
+        # 先读文件 → 才能做「导入前预览」。
         try:
-            dao = MasterDataMirrorDAO(self._costflow_db)
-            _projects, _vendors, res = import_master_from_excel(dao, LOCAL_ORG_ID, path, mode)
+            projects = load_projects(path, "")
+            vendors = load_vendors(path, "")
         except Exception as e:  # pragma: no cover - defensive
-            QMessageBox.warning(self, "导入失败", f"导入出错：{e}")
+            QMessageBox.warning(self, "导入失败", f"读取 Excel 出错：{e}")
             return
-        if res is None:
+        if not projects.all and not vendors.all:
             QMessageBox.warning(
                 self, "导入失败", "未读到任何项目/供应商。请确认 Excel 含 Project / Vendor 工作表。"
             )
+            return
+        dao = MasterDataMirrorDAO(self._costflow_db)
+        # ★硬化 A3 导入前云端 diff 预览: 先尽力把本地镜像刷到最新云端(否则可能拿陈旧本地做对比),
+        # 再算这次导入会「覆盖」多少已有数据 → 有覆盖才弹确认, 让覆盖成为用户的有意识选择
+        # (owner 最担心的「陈旧导入悄悄盖掉别人的修改」)。
+        self._v2_pull_latest_before_import()
+        try:
+            preview = preview_master_import(dao, LOCAL_ORG_ID, projects, vendors, mode=mode)
+        except Exception:  # noqa: BLE001 — 预览失败不该拦住导入(降级为无预览)
+            preview = None
+        if preview is not None and not self._v2_confirm_master_overwrite(preview, mode):
+            return
+        try:
+            res = import_master_indexes(dao, LOCAL_ORG_ID, projects, vendors, mode=mode)
+        except Exception as e:  # pragma: no cover - defensive
+            QMessageBox.warning(self, "导入失败", f"导入出错：{e}")
             return
         # M4.1d: 覆盖式导入会软删旧行 → 整表入队(更新+tombstone 都同步)。
         self._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
@@ -2637,6 +2658,65 @@ class AnalysisMixin:
             f"供应商：新增 {res.vendors_added}，更新 {res.vendors_updated}，软删 {res.vendors_deleted}\n"
             "（重导同一文件时「新增」应为 0，仅「更新」）",
         )
+
+    def _v2_pull_latest_before_import(self) -> None:
+        """硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。
+
+        这样导入前预览是拿「最新云端」做对比, 不会因本地落后而漏报「会覆盖别人的修改」。"""
+        try:
+            cloud = getattr(self, "_costflow_cloud", None)
+            if cloud is None or not getattr(cloud, "is_configured", False):
+                return
+            if not getattr(cloud, "is_logged_in", False):
+                return
+            from PyQt6.QtCore import Qt as _Qt
+            from PyQt6.QtGui import QGuiApplication
+
+            from costflow.services.sync_engine import SyncEngine
+
+            QGuiApplication.setOverrideCursor(_Qt.CursorShape.WaitCursor)
+            try:
+                SyncEngine(cloud, self._costflow_db).pull()
+            finally:
+                QGuiApplication.restoreOverrideCursor()
+        except Exception as e:  # noqa: BLE001 — 刷新失败不该拦住导入
+            print(f"pre-import pull warning: {e}")
+
+    def _v2_confirm_master_overwrite(self, preview, mode: str) -> bool:
+        """硬化 A3: 导入会「覆盖已有数据」时弹确认; 没有覆盖(纯新增/无变化)则直接放行不打扰。
+
+        返回 True=继续导入, False=用户取消。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        if getattr(preview, "overwrites", 0) <= 0:
+            return True  # 只新增 / 没改动 → 无覆盖风险, 不打扰
+        lines = [
+            f"本次导入将改动 {preview.projects_changed + preview.vendors_changed} 行已有数据"
+            + (
+                f"、软删 {preview.projects_deleted + preview.vendors_deleted} 行"
+                if mode == "replace"
+                else ""
+            )
+            + "。",
+            "这些改动可能覆盖别人最近的修改。请确认后再继续。",
+        ]
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("导入前确认")
+        box.setText("\n".join(lines))
+        # 抽样清单(旧值 → 新值)放「详细信息」, 不挤主窗。
+        samples = getattr(preview, "changed_samples", ()) or ()
+        if samples:
+            detail = "\n".join(
+                f"[{kind}] {sid}: 「{old}」→「{new}」" for (kind, sid, old, new) in samples
+            )
+            if preview.projects_changed + preview.vendors_changed > len(samples):
+                detail += "\n…(仅显示前若干条)"
+            box.setDetailedText(detail)
+        go = box.addButton("继续导入", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        return box.clickedButton() is go
 
     def _v2_open_local_ai_settings(self):
         """打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。"""
