@@ -32,6 +32,20 @@ ACTION_EDIT_CONTRACTS = "edit_contracts"
 ACTION_GENERATE_REPORTS = "generate_reports"
 ACTION_EDIT_MAPPING = "edit_mapping"
 
+#: Phase 5 个性化: 只有这些「业务操作」可被 ``cloud_permission_rules`` 的 per-user 规则覆盖
+#: (allow 越权授予 / deny 单独禁用)。用户/权限/系统管理等敏感操作**绝不可经规则授予**——它们
+#: 始终只看基础角色(否则一条 allow 规则就能让访客管用户, 危险)。owner 决策: 3 基础角色 + 业务操作可个性化。
+RULE_OVERRIDABLE_ACTIONS = frozenset(
+    {
+        ACTION_VIEW,
+        ACTION_EDIT_BUSINESS,
+        ACTION_IMPORT_BUDGET,
+        ACTION_EDIT_CONTRACTS,
+        ACTION_GENERATE_REPORTS,
+        ACTION_EDIT_MAPPING,
+    }
+)
+
 
 @dataclass(frozen=True)
 class UserContext:
@@ -308,6 +322,25 @@ class PermissionService:
             return self._deny(user, action, scope, f"user status is {user.status}")
         if ROLE_SUPER_ADMIN in user.roles:
             return self._allow(user, action, scope, "super_admin has all permissions")
+        # Phase 5 个性化 per-user 规则层(仅作用于业务操作): 显式 deny 一票否决; 显式 allow 可越过
+        # 基础角色授权。无规则(默认)→ 完全回落到下面的基础角色矩阵, 行为与历史一致(守 test_redesign)。
+        if action in RULE_OVERRIDABLE_ACTIONS:
+            rule = self._rule_effect(user.user_id, action, scope)
+            if rule == "deny":
+                return self._deny(user, action, scope, "个性化权限规则: 已禁用该操作")
+            base = self._role_decision(user, action, scope)
+            if base.allowed or rule != "allow":
+                return base
+            return self._allow(user, action, scope, "个性化权限规则: 已单独授权该操作")
+        return self._role_decision(user, action, scope)
+
+    def _role_decision(
+        self,
+        user: UserContext,
+        action: str,
+        scope: Mapping[str, Any],
+    ) -> PermissionDecision:
+        """基础角色矩阵判定(不含 super_admin 直通 / 不含个性化规则层)。"""
         if action in {ACTION_REMOVE_SUPER_ADMIN, ACTION_MANAGE_SYSTEM_CONFIG}:
             return self._deny(user, action, scope, "only super_admin may perform this action")
         if ROLE_ADMIN in user.roles:
@@ -341,6 +374,165 @@ class PermissionService:
                 return self._allow(user, action, scope, "guest approved read-only scope")
             return self._deny(user, action, scope, "guest is read-only after approval")
         return self._deny(user, action, scope, "no role grants this action")
+
+    def _rule_effect(
+        self, user_id: str, action: str, scope: Mapping[str, Any]
+    ) -> str | None:
+        """该用户对该 action 的个性化规则效果: ``'deny'`` / ``'allow'`` / ``None``(无规则)。
+
+        适用规则 = 全局规则, 或 (项目级规则且 ``scope.project_id`` 匹配)。deny 优先于 allow。"""
+        project_id = str(scope.get("project_id") or "")
+        rows = self.db.fetchall(
+            """
+            SELECT scope_type, scope_value, effect FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type='user' AND subject_id=? AND action=? AND is_deleted=0
+            """,
+            (self.org_id, user_id, action),
+        )
+        effects: list[str] = []
+        for r in rows:
+            st = str(r["scope_type"] or "global")
+            sv = str(r["scope_value"] or "")
+            if st == "global" or (st == "project" and project_id and sv == project_id):
+                effects.append(str(r["effect"] or "allow"))
+        if not effects:
+            return None
+        return "deny" if "deny" in effects else "allow"
+
+    # ---- Phase 5 个性化权限规则 (cloud_permission_rules) ----
+    def set_permission_rule(
+        self,
+        *,
+        subject_id: str,
+        action: str,
+        effect: str = "allow",
+        scope_type: str = "global",
+        scope_value: str = "",
+        subject_type: str = "user",
+        updated_by: str = "local",
+    ) -> str:
+        """新增/更新一条个性化权限规则(按 主体×范围×操作 唯一: 已存在则原地改 effect, 否则新建)。
+
+        ``effect`` ∈ {allow, deny}。返回规则 id。写本地 + 入队同步(别机也照此判权)。"""
+        if effect not in ("allow", "deny"):
+            raise ValueError(f"effect must be allow/deny, got {effect!r}")
+        now = str(time.time())
+        existing = self.db.fetchone(
+            """
+            SELECT id FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type=? AND subject_id=? AND scope_type=?
+              AND COALESCE(scope_value,'')=? AND action=? AND is_deleted=0
+            """,
+            (self.org_id, subject_type, subject_id, scope_type, scope_value, action),
+        )
+        rid = str(existing["id"]) if existing else str(uuid.uuid4())
+        if existing:
+            self.db.execute(
+                "UPDATE cloud_permission_rules SET effect=?, updated_at=?, revision=revision+1, "
+                "is_deleted=0, deleted_at=NULL WHERE org_id=? AND id=?",
+                (effect, now, self.org_id, rid),
+            )
+        else:
+            self.db.execute(
+                """
+                INSERT INTO cloud_permission_rules(
+                    id, org_id, subject_type, subject_id, scope_type, scope_value,
+                    action, effect, created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                """,
+                (
+                    rid,
+                    self.org_id,
+                    subject_type,
+                    subject_id,
+                    scope_type,
+                    scope_value,
+                    action,
+                    effect,
+                    now,
+                    now,
+                ),
+            )
+        self.audit.append(
+            entity_type="permission_rule",
+            entity_key=rid,
+            action="set",
+            field_key=action,
+            new_value=effect,
+            created_by=updated_by,
+            source_window="permissions",
+        )
+        self.sync_queue.enqueue(
+            entity_type="permission_rule",
+            entity_key=rid,
+            action="upsert",
+            payload={"org_id": self.org_id, "id": rid},
+        )
+        return rid
+
+    def clear_permission_rule(
+        self,
+        *,
+        subject_id: str,
+        action: str,
+        scope_type: str = "global",
+        scope_value: str = "",
+        subject_type: str = "user",
+        updated_by: str = "local",
+    ) -> None:
+        """软删一条个性化规则(该用户该操作恢复为基础角色判定)。"""
+        now = str(time.time())
+        row = self.db.fetchone(
+            """
+            SELECT id FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type=? AND subject_id=? AND scope_type=?
+              AND COALESCE(scope_value,'')=? AND action=? AND is_deleted=0
+            """,
+            (self.org_id, subject_type, subject_id, scope_type, scope_value, action),
+        )
+        if not row:
+            return
+        rid = str(row["id"])
+        self.db.execute(
+            "UPDATE cloud_permission_rules SET is_deleted=1, deleted_at=?, updated_at=?, "
+            "revision=revision+1 WHERE org_id=? AND id=?",
+            (now, now, self.org_id, rid),
+        )
+        self.audit.append(
+            entity_type="permission_rule",
+            entity_key=rid,
+            action="clear",
+            field_key=action,
+            created_by=updated_by,
+            source_window="permissions",
+        )
+        self.sync_queue.enqueue(
+            entity_type="permission_rule",
+            entity_key=rid,
+            action="delete",
+            payload={"org_id": self.org_id, "id": rid},
+        )
+
+    def list_permission_rules(
+        self, subject_id: str, *, subject_type: str = "user"
+    ) -> list[dict[str, str]]:
+        """列某用户当前生效的个性化规则(供配权 UI 显示当前覆盖项)。"""
+        return [
+            {
+                "action": str(r["action"]),
+                "effect": str(r["effect"] or "allow"),
+                "scope_type": str(r["scope_type"] or "global"),
+                "scope_value": str(r["scope_value"] or ""),
+            }
+            for r in self.db.fetchall(
+                """
+                SELECT action, effect, scope_type, scope_value FROM cloud_permission_rules
+                WHERE org_id=? AND subject_type=? AND subject_id=? AND is_deleted=0
+                ORDER BY action
+                """,
+                (self.org_id, subject_type, subject_id),
+            )
+        ]
 
     def _check_project_permission(
         self,

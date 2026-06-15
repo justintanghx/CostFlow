@@ -15,6 +15,7 @@ from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -27,16 +28,20 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-# role code → friendly Chinese label (matches services/permissions.py roles)
+# role code → friendly Chinese label (matches services/permissions.py roles)。
+# owner 锁定 3 角色: 超级管理员 / 编制人(=special_editor, 可改全部业务数据) / 访客(只读)。
+# admin/editor 为历史角色 — 仍保留标签以便正确显示既有用户, 但不再供新分配(见 ASSIGNABLE_ROLES)。
 ROLE_LABELS = {
     "super_admin": "超级管理员",
     "admin": "管理员",
-    "special_editor": "特殊编辑",
+    "special_editor": "编制人",
     "editor": "编辑",
     "guest": "访客",
 }
-# Roles an admin can assign in the create / change-role pickers (order = pick order).
-ASSIGNABLE_ROLES = ["editor", "special_editor", "guest", "admin", "super_admin"]
+# Roles an admin can assign in the create / change-role pickers (order = pick order)。
+# owner 决策: 只给这 3 个 —— 编制人(默认/最常用) / 访客 / 超级管理员。个性化(给某人单独开关
+# 某项业务能力)走「权限个性化」面板写 cloud_permission_rules, 不在这里。
+ASSIGNABLE_ROLES = ["special_editor", "guest", "super_admin"]
 
 
 def role_label(code: str) -> str:
@@ -381,6 +386,89 @@ class AccountRequestsDialog(QDialog):
         self.refresh()
 
 
+# Phase 5c 可个性化的业务操作(action code, 友好中文)。敏感操作(管用户/权限/系统)不在此 —
+# 它们绝不可经个性化规则授予, 见 services/permissions.RULE_OVERRIDABLE_ACTIONS。
+CUSTOMIZABLE_ACTIONS = [
+    ("view", "查看数据"),
+    ("edit_business_data", "编辑业务数据"),
+    ("import_budget", "导入(预算 / 源数据等)"),
+    ("edit_contracts", "编辑合同台账"),
+    ("generate_reports", "生成报告"),
+    ("edit_mapping", "编辑识别 / 映射"),
+]
+
+
+class PermissionCustomizeDialog(QDialog):
+    """Phase 5c 权限个性化: 在基础角色之上, 给某用户单独开/关某项业务能力(写 cloud_permission_rules)。
+
+    每项业务操作三选一: 跟随角色(默认, 删规则) / 单独允许(allow 规则) / 单独禁止(deny 规则)。
+    规则写本地并入队同步, 别机据此判权。角色本身仍在「编辑资料」里改(走服务器), 这里只叠加个性化。
+    """
+
+    def __init__(self, user_id: str, username: str, db, parent=None):
+        super().__init__(parent)
+        from costflow.services.permissions import PermissionService
+
+        self.user_id = user_id
+        self.svc = PermissionService(db)
+        self._combos: dict[str, QComboBox] = {}
+        self.setWindowTitle(f"权限个性化 — {username}")
+        self.setMinimumWidth(420)
+        self._build_ui()
+        self._load()
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        tip = QLabel(
+            "在基础角色之上, 给该用户单独开 / 关某项业务能力。\n「跟随角色」= 不做个性化, 由角色决定。",
+            self,
+        )
+        tip.setStyleSheet("color:#5f6368;")
+        outer.addWidget(tip)
+        form = QFormLayout()
+        for action, label in CUSTOMIZABLE_ACTIONS:
+            cmb = QComboBox(self)
+            cmb.addItem("跟随角色", "")
+            cmb.addItem("单独允许", "allow")
+            cmb.addItem("单独禁止", "deny")
+            self._combos[action] = cmb
+            form.addRow(label + "：", cmb)
+        outer.addLayout(form)
+        btns = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel,
+            self,
+        )
+        btns.accepted.connect(self._save)
+        btns.rejected.connect(self.reject)
+        outer.addWidget(btns)
+
+    def _load(self) -> None:
+        current = {
+            r["action"]: r["effect"]
+            for r in self.svc.list_permission_rules(self.user_id)
+            if r["scope_type"] == "global"
+        }
+        for action, cmb in self._combos.items():
+            idx = cmb.findData(current.get(action, ""))
+            if idx >= 0:
+                cmb.setCurrentIndex(idx)
+
+    def _save(self) -> None:
+        try:
+            for action, cmb in self._combos.items():
+                eff = cmb.currentData()
+                if eff in ("allow", "deny"):
+                    self.svc.set_permission_rule(
+                        subject_id=self.user_id, action=action, effect=eff
+                    )
+                else:
+                    self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "权限个性化", f"保存失败：\n{e}")
+            return
+        self.accept()
+
+
 class UserManagementDialog(QDialog):
     """Admin window: list / create / reset-password / role / enable-disable."""
 
@@ -411,6 +499,9 @@ class UserManagementDialog(QDialog):
         self.btn_active = QPushButton("停用/启用", self)
         self.btn_active.clicked.connect(self._on_toggle_active)
         bar.addWidget(self.btn_active)
+        self.btn_perms = QPushButton("权限个性化…", self)
+        self.btn_perms.clicked.connect(self._on_customize_permissions)
+        bar.addWidget(self.btn_perms)
         self.btn_requests = QPushButton("账号申请…", self)
         self.btn_requests.clicked.connect(self._on_requests)
         bar.addWidget(self.btn_requests)
@@ -526,6 +617,19 @@ class UserManagementDialog(QDialog):
             QMessageBox.warning(self, "编辑资料", f"保存失败：\n{e}")
             return
         self.refresh()
+
+    def _on_customize_permissions(self) -> None:
+        u = self._selected()
+        if not u:
+            return
+        db = getattr(self._client, "db", None)
+        if db is None:
+            QMessageBox.information(self, "权限个性化", "本地数据库不可用，无法配置个性化权限。")
+            return
+        dlg = PermissionCustomizeDialog(
+            u["user_id"], u.get("username") or u["user_id"], db, self
+        )
+        dlg.exec()
 
     def _on_requests(self) -> None:
         dlg = AccountRequestsDialog(self._client, self)
