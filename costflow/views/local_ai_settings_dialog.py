@@ -99,7 +99,7 @@ class LocalAISettingsDialog(QDialog):
         cloud_title.setStyleSheet("font-weight:bold; color:#1a73e8;")
         outer.addWidget(cloud_title)
         self.chk_cloud_vision = QCheckBox(
-            "用云端 AI 视觉读小票（卷边/拍歪的照片比本地 OCR 准；需联网）", self
+            "用云端 AI 视觉读小票（登录后走服务器网关、团队共用；卷边照片更准）", self
         )
         self.chk_cloud_vision.setChecked(load_vision_source(self._db) in ("direct", "auto"))
         outer.addWidget(self.chk_cloud_vision)
@@ -111,8 +111,9 @@ class LocalAISettingsDialog(QDialog):
         kform.addRow("智谱 Key:", self.edt_zhipu_key)
         outer.addLayout(kform)
         cloud_note = QLabel(
-            "你的 Key 只存在你这台电脑、只供你自己测试——不会塞进分发给团队的软件。"
-            "将来给团队用会走服务器网关（Key 在服务器、不进客户端）。读小票仍由代码核对金额、求和=总额。"
+            "勾选后:登录用户自动走【服务器网关】(中心 Key 在服务器、每日限额、不进客户端)——团队共用。"
+            "下面的智谱 Key 可选,是本机直连备用(网关不可达/没登录时,也供你自测)。"
+            "读小票仍由代码核对金额、求和=总额。"
         )
         cloud_note.setWordWrap(True)
         cloud_note.setStyleSheet("color:#888; font-size:11px;")
@@ -168,7 +169,8 @@ class LocalAISettingsDialog(QDialog):
             key = self.edt_zhipu_key.text().strip()
             if key:
                 store_api_key(ZHIPU_KEY_NAME, key)
-            save_vision_source(self._db, "direct" if self.chk_cloud_vision.isChecked() else "off")
+            # auto = 登录走网关(团队/中心 key)优先, 不可达再退本机直连(智谱 key), 再退本地 OCR。
+            save_vision_source(self._db, "auto" if self.chk_cloud_vision.isChecked() else "off")
         except Exception as e:  # noqa: BLE001 — 设置保存失败不阻断关闭
             print(f"cloud vision settings save warning: {e}")
         super().accept()

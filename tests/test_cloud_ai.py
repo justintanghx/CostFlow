@@ -152,5 +152,41 @@ class VisionAdapterTest(unittest.TestCase):
         self.assertEqual(doc.line_items[0].trade, "电气")
 
 
+class GatewayTlsHealthUrlTest(unittest.TestCase):
+    """网关上线接入: 探活(免 token) + 钉死自签证书 + owner 默认地址。"""
+
+    def test_health_true_token_free(self):
+        tr = FakeTransport(200, '{"ok":true}')
+        c = GatewayClient("https://x:8443", token_provider=lambda: None, transport=tr)
+        self.assertTrue(c.health())  # 未登录也能探活
+        _m, _u, headers, _b = tr.calls[-1]
+        self.assertNotIn("Authorization", headers)  # health 不带 token 头
+
+    def test_health_false_when_unreachable(self):
+        def boom(method, url, headers, body):
+            raise GatewayUnavailable("down")
+
+        self.assertFalse(GatewayClient("https://x:8443", transport=boom).health())
+
+    def test_health_false_when_no_url(self):
+        self.assertFalse(GatewayClient("", transport=FakeTransport()).health())
+
+    def test_constructor_stores_ca_cert(self):
+        c = GatewayClient("https://x:8443", ca_cert="/path/ca.pem")
+        self.assertEqual(c._ca_cert, "/path/ca.pem")
+
+    def test_build_defaults_owner_url_and_pinned_cert(self):
+        from costflow.services.cloud_ai import (
+            DEFAULT_GATEWAY_URL,
+            _gateway_ca_pem,
+            build_gateway_client,
+        )
+
+        c = build_gateway_client(None)
+        self.assertEqual(c._url, DEFAULT_GATEWAY_URL)  # 缺省指 owner 服务器
+        self.assertIn("BEGIN CERTIFICATE", _gateway_ca_pem() or "")  # 自签证书 PEM 随包
+        self.assertEqual(c._ca_cert, _gateway_ca_pem())  # 默认钉死它
+
+
 if __name__ == "__main__":
     unittest.main()

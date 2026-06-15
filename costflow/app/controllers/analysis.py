@@ -2778,6 +2778,27 @@ class AnalysisMixin:
             )
 
     # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
+    def _v2_gateway_token_provider(self):
+        """返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。
+
+        缓存一个 CloudClient(它内部刷新会话); 每次回调取当前 token。取不到(未登录/异常)→ None →
+        网关 is_available()=False → vision_eye 自动退回本地。"""
+
+        def _get():
+            try:
+                client = getattr(self, "_v2_gw_cloud_client", None)
+                if client is None:
+                    from costflow.services.cloud import CloudClient
+
+                    client = CloudClient(self._costflow_db)
+                    client.restore_user_from_settings()
+                    self._v2_gw_cloud_client = client
+                return client._access_token() or None
+            except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理(退回本地)
+                return None
+
+        return _get
+
     def _v2_local_reconcile(self, *, context=None) -> None:
         """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
 
@@ -2843,12 +2864,14 @@ class AnalysisMixin:
             except Exception:  # noqa: BLE001
                 model_caller = None
         # 云视觉"眼睛"(可选): owner 在设置开了"云视觉读小票"→ 图片优先云端读(卷边照片更准),
-        # 失败/没配 → 退回本地 OCR。token_provider 留待网关上线后接(direct 模式用 owner key 不需 token)。
+        # 失败/没配/未登录 → 退回本地 OCR。网关已上线: 带登录 token 走网关(中心 key + 每日限额)。
         vision_eye = None
         try:
             from costflow.services.doc_intelligence.vision_eye import select_vision_eye
 
-            vision_eye = select_vision_eye(self._costflow_db)
+            vision_eye = select_vision_eye(
+                self._costflow_db, token_provider=self._v2_gateway_token_provider()
+            )
         except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
             print(f"vision eye select warning: {e}")
         from costflow.workers.doc_reconcile_worker import DocReconcileWorker
