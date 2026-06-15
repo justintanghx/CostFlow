@@ -159,21 +159,27 @@ class RedesignPhase1013Test(unittest.TestCase):
             ("editor", {ROLE_EDITOR}),
         ):
             self.create_user(user_id, roles)
-        service.set_project_permission(
-            ProjectPermission("editor", "P1", can_view=True, can_edit_profile=True)
-        )
-
         self.assertTrue(service.check("super", ACTION_MANAGE_SYSTEM_CONFIG).allowed)
         self.assertFalse(service.check("admin", ACTION_REMOVE_SUPER_ADMIN).allowed)
         self.assertFalse(service.check("admin", ACTION_MANAGE_SYSTEM_CONFIG).allowed)
         self.assertTrue(service.check("special", ACTION_EDIT_BUSINESS).allowed)
         self.assertFalse(service.check("special", ACTION_MANAGE_PERMISSIONS).allowed)
+
+        # 权限重做(owner 2026-06-16): 编辑者默认可编辑全部(无范围限制)。
+        self.assertTrue(
+            service.check("editor", ACTION_EDIT_BUSINESS, scope={"project_id": "P1"}).allowed
+        )
+        self.assertTrue(
+            service.check("editor", ACTION_EDIT_BUSINESS, scope={"project_id": "P2"}).allowed
+        )
+        # 给编辑者圈定可编辑范围 = 仅 P1 → P1 可改, 范围外 P2 只读。
+        service.set_edit_scope("editor", project_ids=["P1"])
         self.assertTrue(
             service.check("editor", ACTION_EDIT_BUSINESS, scope={"project_id": "P1"}).allowed
         )
         denied = service.check("editor", ACTION_EDIT_BUSINESS, scope={"project_id": "P2"})
         self.assertFalse(denied.allowed)
-        self.assertIn("lacks", denied.reason)
+        self.assertIn("只读", denied.reason)
 
     def test_phase10_guest_requires_approval_and_is_read_only(self):
         service = PermissionService(self.db)
@@ -407,9 +413,8 @@ class RedesignPhase1013Test(unittest.TestCase):
         self.assertTrue(scoped_cost_code.rows)
 
         self.create_user("editor", {ROLE_EDITOR})
-        PermissionService(self.db).set_project_permission(
-            ProjectPermission("editor", "P1", can_view=True, can_edit_profile=True)
-        )
+        # 权限重做: 编辑者圈定可编辑范围 = 仅 P1; Alice 名下含 P1+P3 → P3 范围外 → 整体不可编辑。
+        PermissionService(self.db).set_edit_scope("editor", project_ids=["P1"])
         denied = service.can_edit_scope("editor", Scope(SCOPE_COST_OWNER_KEY, "Alice"))
         self.assertFalse(denied.allowed)
 

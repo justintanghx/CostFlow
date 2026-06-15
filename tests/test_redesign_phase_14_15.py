@@ -187,18 +187,22 @@ class RedesignPhase1415Test(unittest.TestCase):
         self.assertFalse(denied.allowed)
 
         self.create_user("editor", {ROLE_EDITOR})
-        PermissionService(self.db).set_project_permission(
-            ProjectPermission("editor", "P1", can_view=True)
-        )
-        allowed = service.ai_analyze_selection(context, user_id="editor")
-        self.assertTrue(allowed.allowed)
+        # 权限重做(owner 2026-06-16): 查看「只读非隐藏」对编辑者始终放行(P1 / P2 都能 AI 分析)。
+        self.assertTrue(service.ai_analyze_selection(context, user_id="editor").allowed)
         p2_context = SelectionResolver().resolve(
             view_key="flow",
             rows=rows,
             selected_cells=[("2-L1", "flow_reason")],
         )
-        p2_denied = service.ai_analyze_selection(p2_context, user_id="editor")
-        self.assertFalse(p2_denied.allowed)
+        self.assertTrue(service.ai_analyze_selection(p2_context, user_id="editor").allowed)
+        # 但「写回」类编辑受可编辑范围约束: 圈定仅 P1 → P1 可写回翻译, 范围外 P2 只读。
+        PermissionService(self.db).set_edit_scope("editor", project_ids=["P1"])
+        self.assertTrue(
+            service.translate_selection(context, user_id="editor", write_back=True).allowed
+        )
+        self.assertFalse(
+            service.translate_selection(p2_context, user_id="editor", write_back=True).allowed
+        )
 
         actions = {
             action.action_id: action.allowed for action in service.available_actions(context)

@@ -13,14 +13,18 @@ from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -29,19 +33,20 @@ from PyQt6.QtWidgets import (
 )
 
 # role code → friendly Chinese label (matches services/permissions.py roles)。
-# owner 锁定 3 角色: 超级管理员 / 编制人(=special_editor, 可改全部业务数据) / 访客(只读)。
-# admin/editor 为历史角色 — 仍保留标签以便正确显示既有用户, 但不再供新分配(见 ASSIGNABLE_ROLES)。
+# owner 锁定 3 角色(2026-06-16): 超级管理员 / 编辑者(=editor, 默认可编辑全部, 可按项目/类型范围收窄) /
+# 访客(全只读)。admin/special_editor 为历史角色 — 引擎仍认(special_editor 与 editor 等同对待),
+# 保留标签以便正确显示既有用户, 但不再供新分配(见 ASSIGNABLE_ROLES)。
 ROLE_LABELS = {
     "super_admin": "超级管理员",
-    "admin": "管理员",
-    "special_editor": "编制人",
-    "editor": "编辑",
+    "admin": "管理员(旧)",
+    "special_editor": "编辑者(编制人·旧)",
+    "editor": "编辑者",
     "guest": "访客",
 }
 # Roles an admin can assign in the create / change-role pickers (order = pick order)。
-# owner 决策: 只给这 3 个 —— 编制人(默认/最常用) / 访客 / 超级管理员。个性化(给某人单独开关
-# 某项业务能力)走「权限个性化」面板写 cloud_permission_rules, 不在这里。
-ASSIGNABLE_ROLES = ["special_editor", "guest", "super_admin"]
+# owner 决策: 只给这 3 个 —— 编辑者(默认/最常用, 可编辑全部, 再按范围收) / 访客 / 超级管理员。
+# 范围(可编辑项目/类型)与导入分项控权走「权限配置」面板(PermissionCustomizeDialog), 不在这里。
+ASSIGNABLE_ROLES = ["editor", "guest", "super_admin"]
 
 
 def role_label(code: str) -> str:
@@ -386,54 +391,104 @@ class AccountRequestsDialog(QDialog):
         self.refresh()
 
 
-# Phase 5c 可个性化的业务操作(action code, 友好中文)。敏感操作(管用户/权限/系统)不在此 —
-# 它们绝不可经个性化规则授予, 见 services/permissions.RULE_OVERRIDABLE_ACTIONS。
-CUSTOMIZABLE_ACTIONS = [
-    ("view", "查看数据"),
-    ("edit_business_data", "编辑业务数据"),
-    ("import_budget", "导入(预算 / 源数据等)"),
-    ("edit_contracts", "编辑合同台账"),
-    ("generate_reports", "生成报告"),
-    ("edit_mapping", "编辑识别 / 映射"),
+# 权限重做(owner 2026-06-16): 可逐项控权的「导入」操作(action code, 友好中文)。勾 = 允许导入,
+# 取消勾 = 写一条 import_* 的 deny 规则把该项对该用户关掉。顺序 = 展示顺序。见 services/permissions
+# 的 IMPORT_ACTIONS。这些导入对应客户端各 _v2_import_* 入口(Step4 接线时逐处按对应 action 检查)。
+IMPORT_ACTION_LABELS = [
+    ("import_source_data", "源数据（Lark / Payment / Ramp）"),
+    ("import_cost_code_dict", "科目释义"),
+    ("import_project_master", "标准项目名称"),
+    ("import_vendor_master", "标准供应商库"),
+    ("import_project_area", "项目信息（面积表）"),
+    ("import_contract_scope", "承包范围表"),
+    ("import_contract_ledger", "合同台账"),
+    ("import_worker_roster", "工人名单"),
+    ("import_budget", "项目预算"),
 ]
 
 
 class PermissionCustomizeDialog(QDialog):
-    """Phase 5c 权限个性化: 在基础角色之上, 给某用户单独开/关某项业务能力(写 cloud_permission_rules)。
+    """权限配置(权限重做): 给「编辑者」圈定可编辑范围 + 逐项开关导入权限(写 cloud_permission_rules)。
 
-    每项业务操作三选一: 跟随角色(默认, 删规则) / 单独允许(allow 规则) / 单独禁止(deny 规则)。
-    规则写本地并入队同步, 别机据此判权。角色本身仍在「编辑资料」里改(走服务器), 这里只叠加个性化。
+    - **可编辑范围**: 勾选「可编辑项目」/「可编辑项目类型」。都不勾 = 可编辑全部(默认); 勾了则
+      只有勾中的项目 / 类型可编辑, 其余只读。查看不受限(任何人都能看全部)。
+    - **导入权限**: 每项导入一个勾(默认全勾 = 允许); 取消勾 = 该用户禁止该项导入。
+    规则写本地并入队同步, 别机据此判权。角色本身在「编辑资料…」里改(走服务器), 这里只叠加细粒度配置。
     """
 
     def __init__(self, user_id: str, username: str, db, parent=None):
         super().__init__(parent)
-        from costflow.services.permissions import PermissionService
+        from costflow.services.permissions import (
+            PermissionService,
+            distinct_project_types,
+            distinct_projects,
+        )
 
         self.user_id = user_id
         self.svc = PermissionService(db)
-        self._combos: dict[str, QComboBox] = {}
-        self.setWindowTitle(f"权限个性化 — {username}")
-        self.setMinimumWidth(420)
+        self._projects = distinct_projects(db)
+        self._types = distinct_project_types(db)
+        self._project_items: list[tuple[str, QListWidgetItem]] = []
+        self._type_items: list[tuple[str, QListWidgetItem]] = []
+        self._import_checks: dict[str, QCheckBox] = {}
+        self.setWindowTitle(f"权限配置 — {username}")
+        self.setMinimumSize(520, 560)
         self._build_ui()
         self._load()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        tip = QLabel(
-            "在基础角色之上, 给该用户单独开 / 关某项业务能力。\n「跟随角色」= 不做个性化, 由角色决定。",
+        roles = self.svc.user_context(self.user_id).roles
+        role_txt = "、".join(ROLE_LABELS.get(r, r) for r in sorted(roles)) or "（未分配，按访客处理）"
+        lbl_role = QLabel(f"当前角色：{role_txt}　（角色在「编辑资料…」里改）", self)
+        lbl_role.setStyleSheet("color:#5f6368;")
+        outer.addWidget(lbl_role)
+
+        scope_box = QGroupBox("可编辑范围（只对「编辑者」生效）", self)
+        sb = QVBoxLayout(scope_box)
+        note = QLabel(
+            "都不勾 = 可编辑全部项目；勾选后，只有勾中的项目 / 类型可编辑，其余只读。\n"
+            "查看不受限——任何人都能看全部。",
             self,
         )
-        tip.setStyleSheet("color:#5f6368;")
-        outer.addWidget(tip)
-        form = QFormLayout()
-        for action, label in CUSTOMIZABLE_ACTIONS:
-            cmb = QComboBox(self)
-            cmb.addItem("跟随角色", "")
-            cmb.addItem("单独允许", "allow")
-            cmb.addItem("单独禁止", "deny")
-            self._combos[action] = cmb
-            form.addRow(label + "：", cmb)
-        outer.addLayout(form)
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#5f6368;")
+        sb.addWidget(note)
+        lists = QHBoxLayout()
+        pcol = QVBoxLayout()
+        pcol.addWidget(QLabel("可编辑项目：", self))
+        self.lst_projects = QListWidget(self)
+        for pid, name in self._projects:
+            it = QListWidgetItem(name, self.lst_projects)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, pid)
+            self._project_items.append((pid, it))
+        pcol.addWidget(self.lst_projects)
+        lists.addLayout(pcol)
+        tcol = QVBoxLayout()
+        tcol.addWidget(QLabel("可编辑项目类型：", self))
+        self.lst_types = QListWidget(self)
+        for t in self._types:
+            it = QListWidgetItem(t, self.lst_types)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Unchecked)
+            it.setData(Qt.ItemDataRole.UserRole, t)
+            self._type_items.append((t, it))
+        tcol.addWidget(self.lst_types)
+        lists.addLayout(tcol)
+        sb.addLayout(lists)
+        outer.addWidget(scope_box)
+
+        imp_box = QGroupBox("导入权限（勾 = 允许该用户导入；不勾 = 禁止）", self)
+        ib = QVBoxLayout(imp_box)
+        for action, label in IMPORT_ACTION_LABELS:
+            chk = QCheckBox(label, self)
+            chk.setChecked(True)
+            self._import_checks[action] = chk
+            ib.addWidget(chk)
+        outer.addWidget(imp_box)
+
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel,
             self,
@@ -443,28 +498,37 @@ class PermissionCustomizeDialog(QDialog):
         outer.addWidget(btns)
 
     def _load(self) -> None:
-        current = {
+        scope = self.svc.list_edit_scope(self.user_id)
+        pset = set(scope["projects"])
+        tset = set(scope["types"])
+        for pid, it in self._project_items:
+            it.setCheckState(Qt.CheckState.Checked if pid in pset else Qt.CheckState.Unchecked)
+        for t, it in self._type_items:
+            it.setCheckState(Qt.CheckState.Checked if t in tset else Qt.CheckState.Unchecked)
+        rules = {
             r["action"]: r["effect"]
             for r in self.svc.list_permission_rules(self.user_id)
             if r["scope_type"] == "global"
         }
-        for action, cmb in self._combos.items():
-            idx = cmb.findData(current.get(action, ""))
-            if idx >= 0:
-                cmb.setCurrentIndex(idx)
+        for action, chk in self._import_checks.items():
+            chk.setChecked(rules.get(action) != "deny")
 
     def _save(self) -> None:
         try:
-            for action, cmb in self._combos.items():
-                eff = cmb.currentData()
-                if eff in ("allow", "deny"):
-                    self.svc.set_permission_rule(
-                        subject_id=self.user_id, action=action, effect=eff
-                    )
-                else:
+            projects = [
+                pid for pid, it in self._project_items if it.checkState() == Qt.CheckState.Checked
+            ]
+            types = [t for t, it in self._type_items if it.checkState() == Qt.CheckState.Checked]
+            self.svc.set_edit_scope(self.user_id, project_ids=projects, project_types=types)
+            for action, chk in self._import_checks.items():
+                if chk.isChecked():
                     self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
+                else:
+                    self.svc.set_permission_rule(
+                        subject_id=self.user_id, action=action, effect="deny"
+                    )
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "权限个性化", f"保存失败：\n{e}")
+            QMessageBox.warning(self, "权限配置", f"保存失败：\n{e}")
             return
         self.accept()
 

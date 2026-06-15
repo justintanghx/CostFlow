@@ -152,7 +152,7 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
     from costflow.views.user_management_dialog import UserManagementDialog, role_label
 
     assert role_label("super_admin") == "超级管理员"
-    assert role_label("editor") == "编辑"
+    assert role_label("editor") == "编辑者"
 
     class _FakeClient:
         is_configured = True
@@ -168,7 +168,7 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
         assert dlg.table.rowCount() == 2
         # Sorted by username: amy then bob.
         assert dlg.table.item(0, 0).text() == "amy"
-        assert dlg.table.item(0, 3).text() == "管理员"
+        assert dlg.table.item(0, 3).text() == "管理员(旧)"
         assert dlg.table.item(0, 4).text() == "已停用"
         assert dlg.table.item(1, 0).text() == "bob"
     finally:

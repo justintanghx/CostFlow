@@ -43,17 +43,58 @@ ACTION_EDIT_CONTRACTS = "edit_contracts"
 ACTION_GENERATE_REPORTS = "generate_reports"
 ACTION_EDIT_MAPPING = "edit_mapping"
 
+# 权限重做(owner 2026-06-16)「导入分项控权」: 每类源数据导入一个独立 action, 可对某编辑者
+# 单独关闭(写 import_* 的 deny 规则)。编辑者默认全部可导入(基础角色 allow), 管理员按需逐项收。
+ACTION_IMPORT_COST_CODE_DICT = "import_cost_code_dict"  # 科目释义
+ACTION_IMPORT_PROJECT_MASTER = "import_project_master"  # 标准项目名称
+ACTION_IMPORT_VENDOR_MASTER = "import_vendor_master"  # 标准供应商库
+ACTION_IMPORT_PROJECT_AREA = "import_project_area"  # 项目信息(面积表)
+ACTION_IMPORT_CONTRACT_SCOPE = "import_contract_scope"  # 承包范围表
+ACTION_IMPORT_CONTRACT_LEDGER = "import_contract_ledger"  # 合同台账
+ACTION_IMPORT_WORKER_ROSTER = "import_worker_roster"  # 工人名单
+ACTION_IMPORT_SOURCE_DATA = "import_source_data"  # 源数据(Lark/Payment/Ramp)
+
+#: 所有「导入」类操作(预算导入沿用历史 ``ACTION_IMPORT_BUDGET``)。编辑者默认允许, 可逐项 deny。
+IMPORT_ACTIONS = frozenset(
+    {
+        ACTION_IMPORT_BUDGET,
+        ACTION_IMPORT_COST_CODE_DICT,
+        ACTION_IMPORT_PROJECT_MASTER,
+        ACTION_IMPORT_VENDOR_MASTER,
+        ACTION_IMPORT_PROJECT_AREA,
+        ACTION_IMPORT_CONTRACT_SCOPE,
+        ACTION_IMPORT_CONTRACT_LEDGER,
+        ACTION_IMPORT_WORKER_ROSTER,
+        ACTION_IMPORT_SOURCE_DATA,
+    }
+)
+
+#: 「编辑范围」专用 action: 给编辑者圈定可编辑的项目 / 项目类型(allow 白名单)。**不进
+#: ``RULE_OVERRIDABLE_ACTIONS``**——它不走 ``check()`` 的规则覆盖层(那层管 deny 否决 / allow 越权),
+#: 而是被 :meth:`_editor_scope_decision` 直接读取做白名单判定: 有任一条则白名单化(范围外只读),
+#: 无则默认可编辑全部。
+ACTION_EDIT_SCOPE = "edit_scope"
+
+#: 「编辑者」语义的角色集: ``editor``(本批规范角色) 与历史 ``special_editor`` 等同对待
+#: (默认可编辑全部 + 可被 edit_scope 白名单收窄)。``admin`` 仍是更高的历史角色(另含管用户)。
+EDITOR_ROLES = frozenset({ROLE_EDITOR, ROLE_SPECIAL_EDITOR})
+
+#: 「可按项目 / 项目类型范围收窄」的编辑类操作(命中范围才放行, 范围外只读)。导入 / 报告**不在此**:
+#: 它们是全局操作, 由 import_* deny 规则单独控。
+SCOPED_EDIT_ACTIONS = frozenset({ACTION_EDIT_BUSINESS, ACTION_EDIT_CONTRACTS, ACTION_EDIT_MAPPING})
+
 #: Phase 5 个性化: 只有这些「业务操作」可被 ``cloud_permission_rules`` 的 per-user 规则覆盖
 #: (allow 越权授予 / deny 单独禁用)。用户/权限/系统管理等敏感操作**绝不可经规则授予**——它们
-#: 始终只看基础角色(否则一条 allow 规则就能让访客管用户, 危险)。owner 决策: 3 基础角色 + 业务操作可个性化。
+#: 始终只看基础角色(否则一条 allow 规则就能让访客管用户, 危险)。
+#: 权限重做(owner 2026-06-16): ``view`` 移出本集(查看「只读非隐藏」对所有活跃用户始终放行, 不可被规则关);
+#: 全部 import_* 纳入(各导入可被 deny 规则逐项关闭)。
 RULE_OVERRIDABLE_ACTIONS = frozenset(
     {
-        ACTION_VIEW,
         ACTION_EDIT_BUSINESS,
-        ACTION_IMPORT_BUDGET,
         ACTION_EDIT_CONTRACTS,
         ACTION_GENERATE_REPORTS,
         ACTION_EDIT_MAPPING,
+        *IMPORT_ACTIONS,
     }
 )
 
@@ -351,40 +392,98 @@ class PermissionService:
         action: str,
         scope: Mapping[str, Any],
     ) -> PermissionDecision:
-        """基础角色矩阵判定(不含 super_admin 直通 / 不含个性化规则层)。"""
+        """基础角色矩阵判定(不含 super_admin 直通 / 不含个性化规则层)。
+
+        权限重做(owner 2026-06-16): ``view``「只读非隐藏」对所有活跃用户始终放行; 编辑者
+        (``editor`` / 历史 ``special_editor``)默认可编辑全部, 可被 edit_scope 白名单按项目 /
+        类型收窄(范围外只读); 访客 = 看全部 + 不可编辑。"""
+        # 查看: 只读非隐藏 → 任何已登录(活跃)用户都能看全部(super_admin 已在 check() 直通)。
+        if action == ACTION_VIEW:
+            return self._allow(user, action, scope, "已登录用户可查看全部(只读非隐藏)")
         if action in {ACTION_REMOVE_SUPER_ADMIN, ACTION_MANAGE_SYSTEM_CONFIG}:
             return self._deny(user, action, scope, "only super_admin may perform this action")
         if ROLE_ADMIN in user.roles:
-            if action in {
-                ACTION_VIEW,
-                ACTION_EDIT_BUSINESS,
-                ACTION_MANAGE_USERS,
-                ACTION_MANAGE_PERMISSIONS,
-                ACTION_IMPORT_BUDGET,
-                ACTION_EDIT_CONTRACTS,
-                ACTION_GENERATE_REPORTS,
-                ACTION_EDIT_MAPPING,
-            }:
+            if (
+                action
+                in {
+                    ACTION_EDIT_BUSINESS,
+                    ACTION_MANAGE_USERS,
+                    ACTION_MANAGE_PERMISSIONS,
+                    ACTION_EDIT_CONTRACTS,
+                    ACTION_GENERATE_REPORTS,
+                    ACTION_EDIT_MAPPING,
+                }
+                or action in IMPORT_ACTIONS
+            ):
                 return self._allow(user, action, scope, "admin operational permission")
-        if ROLE_SPECIAL_EDITOR in user.roles:
-            if action in {
-                ACTION_VIEW,
-                ACTION_EDIT_BUSINESS,
-                ACTION_IMPORT_BUDGET,
-                ACTION_EDIT_CONTRACTS,
-                ACTION_GENERATE_REPORTS,
-                ACTION_EDIT_MAPPING,
-            }:
-                return self._allow(user, action, scope, "special_editor business permission")
-            return self._deny(user, action, scope, "special_editor cannot manage users or settings")
-        project_id = str(scope.get("project_id") or "")
-        if ROLE_EDITOR in user.roles:
-            return self._check_project_permission(user, action, scope, project_id)
+        # 编辑者(editor 或历史 special_editor): 导入 / 报告默认放行(可被 import_* deny 规则单独关);
+        # 编辑类操作(改业务 / 合同 / 识别映射)走「编辑范围白名单」(空 = 全部, 范围外只读)。
+        if user.roles & EDITOR_ROLES:
+            if action in IMPORT_ACTIONS or action == ACTION_GENERATE_REPORTS:
+                return self._allow(
+                    user, action, scope, "编辑者默认可导入 / 出报告(可被个性化规则单独关闭)"
+                )
+            if action in SCOPED_EDIT_ACTIONS:
+                return self._editor_scope_decision(user, action, scope)
+            return self._deny(user, action, scope, "编辑者不可管理用户 / 权限 / 系统")
         if ROLE_GUEST in user.roles:
-            if action == ACTION_VIEW and self._project_flag(user.user_id, project_id, "can_view"):
-                return self._allow(user, action, scope, "guest approved read-only scope")
-            return self._deny(user, action, scope, "guest is read-only after approval")
+            return self._deny(user, action, scope, "访客只读, 不能编辑 / 导入")
         return self._deny(user, action, scope, "no role grants this action")
+
+    def _editor_scope_decision(
+        self,
+        user: UserContext,
+        action: str,
+        scope: Mapping[str, Any],
+    ) -> PermissionDecision:
+        """编辑者的「编辑范围」判定(权限重做): 读其 ``edit_scope`` allow 白名单。
+
+        - 无任何 edit_scope 规则 → **默认可编辑全部**(向后兼容, owner 决策)。
+        - 有规则 → 白名单化: 改的项目命中「可编辑项目」, 或其类型命中「可编辑类型」才放行, 否则只读。
+        - 无项目上下文的全局 / 主数据编辑(scope 无 project_id / project_type)不受项目范围约束 ——
+          范围只管「项目级」数据(主数据导入另由 import_* 控)。"""
+        rows = self.db.fetchall(
+            """
+            SELECT scope_type, scope_value FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type='user' AND subject_id=? AND action=?
+              AND effect='allow' AND is_deleted=0
+            """,
+            (self.org_id, user.user_id, ACTION_EDIT_SCOPE),
+        )
+        if not rows:
+            return self._allow(user, action, scope, "编辑者默认可编辑全部(未设范围限制)")
+        allowed_projects = {
+            str(r["scope_value"])
+            for r in rows
+            if str(r["scope_type"]) == "project" and r["scope_value"]
+        }
+        allowed_types = {
+            str(r["scope_value"])
+            for r in rows
+            if str(r["scope_type"]) == "project_type" and r["scope_value"]
+        }
+        project_id = str(scope.get("project_id") or "")
+        project_type = str(scope.get("project_type") or "")
+        # 调用方常只给 project_id; 若按「类型」配过范围, 就地查该项目的类型补上, 使类型白名单也能命中。
+        if project_id and not project_type and allowed_types:
+            project_type = self._project_type_of(project_id)
+        if not project_id and not project_type:
+            return self._allow(user, action, scope, "全局 / 主数据编辑不受项目范围约束")
+        if project_id and project_id in allowed_projects:
+            return self._allow(user, action, scope, f"项目 {project_id} 在你的可编辑范围内")
+        if project_type and project_type in allowed_types:
+            return self._allow(user, action, scope, f"项目类型 {project_type} 在你的可编辑范围内")
+        return self._deny(user, action, scope, "该项目 / 类型不在你的可编辑范围(只读)")
+
+    def _project_type_of(self, project_id: str) -> str:
+        if not project_id:
+            return ""
+        row = self.db.fetchone(
+            "SELECT project_type FROM cloud_project_profile "
+            "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+            (self.org_id, project_id),
+        )
+        return str(row["project_type"]) if row and row["project_type"] else ""
 
     def _rule_effect(
         self, user_id: str, action: str, scope: Mapping[str, Any]
@@ -551,6 +650,75 @@ class PermissionService:
             )
         ]
 
+    # ---- 权限重做: 编辑者「编辑范围」白名单 (edit_scope allow 规则) ----
+    def set_edit_scope(
+        self,
+        user_id: str,
+        *,
+        project_ids: list[str] | None = None,
+        project_types: list[str] | None = None,
+        updated_by: str = "local",
+    ) -> None:
+        """重设某编辑者的「可编辑范围」= 给定项目集 ∪ 项目类型集(allow 白名单)。
+
+        空集合(都不传 / 传空)= 清空白名单 = 默认可编辑全部。内部用 ``edit_scope`` allow 规则表达,
+        只增删有变化的条目(各自入队同步, 别机一致)。"""
+        want_projects = {str(p) for p in (project_ids or ()) if str(p)}
+        want_types = {str(t) for t in (project_types or ()) if str(t)}
+        want = {("project", p) for p in want_projects} | {
+            ("project_type", t) for t in want_types
+        }
+        have = {
+            (str(r["scope_type"]), str(r["scope_value"] or ""))
+            for r in self.db.fetchall(
+                """
+                SELECT scope_type, scope_value FROM cloud_permission_rules
+                WHERE org_id=? AND subject_type='user' AND subject_id=? AND action=?
+                  AND effect='allow' AND is_deleted=0
+                """,
+                (self.org_id, user_id, ACTION_EDIT_SCOPE),
+            )
+        }
+        for st, sv in have - want:
+            self.clear_permission_rule(
+                subject_id=user_id,
+                action=ACTION_EDIT_SCOPE,
+                scope_type=st,
+                scope_value=sv,
+                updated_by=updated_by,
+            )
+        for st, sv in want - have:
+            self.set_permission_rule(
+                subject_id=user_id,
+                action=ACTION_EDIT_SCOPE,
+                effect="allow",
+                scope_type=st,
+                scope_value=sv,
+                updated_by=updated_by,
+            )
+
+    def list_edit_scope(self, user_id: str) -> dict[str, list[str]]:
+        """读某编辑者当前「可编辑范围」: ``{"projects": [...], "types": [...]}``(都空 = 可编辑全部)。"""
+        rows = self.db.fetchall(
+            """
+            SELECT scope_type, scope_value FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type='user' AND subject_id=? AND action=?
+              AND effect='allow' AND is_deleted=0
+            """,
+            (self.org_id, user_id, ACTION_EDIT_SCOPE),
+        )
+        projects = sorted(
+            str(r["scope_value"])
+            for r in rows
+            if str(r["scope_type"]) == "project" and r["scope_value"]
+        )
+        types = sorted(
+            str(r["scope_value"])
+            for r in rows
+            if str(r["scope_type"]) == "project_type" and r["scope_value"]
+        )
+        return {"projects": projects, "types": types}
+
     def _check_project_permission(
         self,
         user: UserContext,
@@ -610,6 +778,20 @@ def distinct_project_types(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[
         (org_id,),
     )
     return [str(r["project_type"]) for r in rows]
+
+
+def distinct_projects(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[tuple[str, str]]:
+    """当前所有项目的 ``(project_id, project_name)`` 列表(权限重做: 给配权界面「可编辑项目」多选)。
+
+    以 ``cloud_project_master`` 为准(项目名称是唯一索引, 见 project-name-sole-index), 排除软删,
+    按名称排序; 无名称的回退用 project_id 显示。"""
+    rows = db.fetchall(
+        "SELECT project_id, project_name FROM cloud_project_master "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0 "
+        "ORDER BY COALESCE(project_name, project_id)",
+        (org_id,),
+    )
+    return [(str(r["project_id"]), str(r["project_name"] or r["project_id"])) for r in rows]
 
 
 def _loads(payload: Any) -> dict[str, Any]:
