@@ -2135,12 +2135,12 @@ _成本报告图表渲染 —— 大改造III D-M2c。._
 | function | `_new_figure `(private)`` | 29 | 配置好中文字体的 Agg Figure; 缺 matplotlib 返回 None(调用方降级为空串)。 |
 | function | `_to_data_uri `(private)`` | 45 |  |
 | function | `_label `(private)`` | 52 |  |
-| function | `_fmt_amount `(private)`` | 57 | 柱顶金额标注用紧凑中文(亿/万), 短不挡图(条17)。 |
-| function | `_bar_value_labels `(private)`` | 68 | 在每根柱顶标注金额(条17: 让看报告的人一眼知道每期金额)。 |
-| function | `pie_png` | 78 | 按费用类别饼图; 全 0/空 → 空串。条9: 标题可定制(预算饼传"预算按费用类别构成")。 |
-| function | `bar_budget_vs_dynamic_png` | 102 | 本次 动态 vs 预算(一级科目双柱); 空 → 空串。 |
-| function | `bar_current_vs_previous_png` | 125 | 本次 vs 上次拍照 动态(一级科目双柱); 两侧并集; 空 → 空串。 |
-| function | `history_png` | 153 | 历次拍照动态柱 + 折线 + 预算横线; 柱超线标红(超预算)。空 → 空串。 |
+| function | `_fmt_amount `(private)`` | 57 | 柱顶金额标注: 美元紧凑式(K/M/B), 短不挡图(条17; 全美制单位·美元)。 |
+| function | `_bar_value_labels `(private)`` | 70 | 在每根柱顶标注金额(条17: 让看报告的人一眼知道每期金额)。 |
+| function | `pie_png` | 80 | 按费用类别饼图; 全 0/空 → 空串。条9: 标题可定制(预算饼传"预算按费用类别构成")。 |
+| function | `bar_budget_vs_dynamic_png` | 104 | 本次 动态 vs 预算(一级科目双柱); 空 → 空串。 |
+| function | `bar_current_vs_previous_png` | 127 | 本次 vs 上次拍照 动态(一级科目双柱); 两侧并集; 空 → 空串。 |
+| function | `history_png` | 155 | 历次拍照动态柱 + 折线 + 预算横线; 柱超线标红(超预算)。空 → 空串。 |
 
 ### `costflow/services/cost_report_data.py`
 
@@ -3714,12 +3714,12 @@ _成本报告复合控件 —— 大改造III D-M1b。._
 | method | `CostReportWidget.load_snapshots` | 181 | 填充左侧历次拍照列表。``snapshots`` = ``[{id,label,created_at,author,total_dynamic,project_name}]``, |
 | method | `CostReportWidget._rebuild_filter_options `(private)`` | 188 | 据当前全集刷新「项目 / 编制人」筛选下拉(保留用户已选, 失效则回「全部」)。req#2。 |
 | method | `CostReportWidget._apply_snap_filter `(private)`` | 216 | 按 检索框 + 项目/编制人筛选 + 排序 重建历次拍照列表(req#2)。 |
-| method | `CostReportWidget._on_snap_context_menu `(private)`` | 280 | 历次拍照右键菜单: 删除该拍照(req#19; 软删, 控制器确认后执行)。 |
-| method | `CostReportWidget.current_snapshot_id` | 296 |  |
-| method | `CostReportWidget.set_report_html` | 300 | 设置两子标签的报告正文(D-M2 调用)。空串保留占位。 |
-| method | `CostReportWidget.current_report_html` | 316 | 当前显示子标签的报告 HTML(供导出); 没有则空串。 |
-| method | `CostReportWidget.show_report_version` | 322 | 把某历次报告版本 HTML 显示到对应子标签并切过去(反馈6 回看)。 |
-| method | `CostReportWidget._on_snap_changed `(private)`` | 331 |  |
+| method | `CostReportWidget._on_snap_context_menu `(private)`` | 284 | 历次拍照右键菜单: 删除该拍照(req#19; 软删, 控制器确认后执行)。 |
+| method | `CostReportWidget.current_snapshot_id` | 300 |  |
+| method | `CostReportWidget.set_report_html` | 304 | 设置两子标签的报告正文(D-M2 调用)。空串保留占位。 |
+| method | `CostReportWidget.current_report_html` | 320 | 当前显示子标签的报告 HTML(供导出); 没有则空串。 |
+| method | `CostReportWidget.show_report_version` | 326 | 把某历次报告版本 HTML 显示到对应子标签并切过去(反馈6 回看)。 |
+| method | `CostReportWidget._on_snap_changed `(private)`` | 335 |  |
 
 ### `costflow/views/doc_analysis_dialog.py`
 

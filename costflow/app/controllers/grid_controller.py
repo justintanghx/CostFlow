@@ -1060,7 +1060,7 @@ class GridMixin:
             for r in rows:
                 head = str(r["label"] or "").strip() or _fmt_ts(r["created_at"])
                 label = (
-                    f"{head} · {_fmt_ts(r['created_at'])} · 动态¥"
+                    f"{head} · {_fmt_ts(r['created_at'])} · 动态 $"
                     f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
                 )
                 snaps.append({"id": str(r["id"]), "label": label})
