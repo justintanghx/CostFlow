@@ -19,19 +19,31 @@
 - 不在本引擎处理的 entity_type(如 `account_request`/`*_session` 走服务器 service_role 通道, 源数据
   `flow_transaction`/预算批次走后续子步的整批通道)→ **跳过且留在队列**, 计入 `skipped_unknown`。
 
-车道 B 的 pull(拉云端改动 + LWW 冲突)在后续子步加入; 本文件先把 push(抽干)做扎实并可单测。
+车道 B 的 pull(M4.2)= 各镜像表按 ``updated_at`` 拉远端新行 → **数值 LWW**(远端较新则覆盖本地,
+否则保留本地) → 若被覆盖的本地键仍在队列 ``pending``(本地脏未推)则记 ``conflict_log`` 提醒被覆盖者
+→ **每表水位线存 ``sync_state``, 取「已见最大远端 ts」**(R6: 绝不用本地墙钟, 防时钟偏移漏行)。
+``sync()`` = 先 push 后 pull。端到端跨机验证待服务器镜像表上线(M4.5); 本文件用 FakeCloud 单测固化契约。
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-from ..db import SyncQueueDAO
+from ..db import ConflictLogDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
 
 #: 同一条队列项试满几次仍失败就跳过(留队列, 不无限重试)。
 MAX_ATTEMPTS = 5
+
+
+def _to_float(v) -> float:
+    """把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。"""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -168,3 +180,163 @@ class SyncEngine:
         if canon is None:
             return None
         return {key: canon[key] for key in canon.keys()}
+
+    # ---- pull (车道 B 下行 + 车道 A 顺带) ----
+    def pull(
+        self,
+        *,
+        progress: Optional[Callable[[str], None]] = None,
+        limit: int = 500,
+    ) -> Dict[str, object]:
+        """把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。
+
+        未配置 / 未登录 → ``status='offline'`` 空转。``limit`` 透传给 cloud(每表上限)。"""
+        progress = progress or (lambda m: None)
+        result: Dict[str, object] = {
+            "status": "ok",
+            "applied": 0,
+            "conflicts": 0,
+            "skipped_stale": 0,
+            "cell_state": 0,
+        }
+        if not (self.cloud.is_configured and self.cloud.is_logged_in):
+            result["status"] = "offline"
+            return result
+
+        # 注册表顺序即「主表先于子表」(contract_ledger 在 lines 前), dict 保序。
+        for etype, mirror in MIRROR_ENTITIES.items():
+            try:
+                wm = self._pull_watermark(etype)
+                remote_rows = self.cloud.pull_rows(mirror.table, wm)
+            except Exception as e:  # noqa: BLE001 — 单表失败不连累其余
+                result.setdefault("errors", []).append(f"{etype}: {e}")  # type: ignore[attr-defined]
+                continue
+            if not remote_rows:
+                continue
+            pending = self._pending_keys(etype)
+            max_ts = wm
+            for remote in remote_rows:
+                rts = _to_float(remote.get("updated_at"))
+                if rts > max_ts:
+                    max_ts = rts
+                try:
+                    self._apply_remote(mirror, etype, remote, rts, pending, result)
+                except Exception as e:  # noqa: BLE001 — 单行失败不连累其余
+                    result.setdefault("errors", []).append(  # type: ignore[attr-defined]
+                        f"{etype} apply: {e}"
+                    )
+            # R6: 水位线 = 已见最大远端 ts(绝不用本地墙钟, 防时钟偏移漏行)。
+            self._set_pull_watermark(etype, max_ts)
+
+        # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。
+        try:
+            applied, conflicts = self.cloud.pull_remote_changes(progress=progress)
+            result["cell_state"] = applied
+            result["cell_state_conflicts"] = len(conflicts)
+        except Exception as e:  # noqa: BLE001
+            result["cell_state_error"] = str(e)
+
+        progress(
+            f"同步下行: 应用 {result['applied']} / 冲突 {result['conflicts']} / "
+            f"单元格 {result['cell_state']}。"
+        )
+        return result
+
+    def sync(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> Dict[str, Dict[str, object]]:
+        """一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。"""
+        push_res = self.push(progress=progress)
+        pull_res = self.pull(progress=progress)
+        return {"push": push_res, "pull": pull_res}
+
+    # ---- pull helpers ----
+    def _where(self, mirror: _Mirror) -> str:
+        return " AND ".join(f"{c}=?" for c in mirror.key_cols)
+
+    def _apply_remote(
+        self,
+        mirror: _Mirror,
+        etype: str,
+        remote: Dict[str, object],
+        rts: float,
+        pending: set,
+        result: Dict[str, object],
+    ) -> None:
+        """按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。"""
+        org_id = str(remote.get("org_id") or LOCAL_ORG_ID)
+        keyvals: List[object] = []
+        for c in mirror.key_cols:
+            v = remote.get(c)
+            if v is None:
+                return  # 主键不全 → 跳过这条
+            keyvals.append(v)
+        local = self.db.fetchone(
+            f"SELECT updated_at FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+            (org_id, *keyvals),
+        )
+        if local is not None:
+            lts = _to_float(local["updated_at"])
+            if rts <= lts:
+                result["skipped_stale"] = int(result["skipped_stale"]) + 1
+                return  # 本地更新或一样新 → 保留本地(LWW)
+            # 远端较新 → 远端赢; 若本地此键仍 pending(本地脏未推)→ 记冲突提醒被覆盖者。
+            ekey = ":".join(str(v) for v in keyvals)
+            if ekey in pending:
+                ConflictLogDAO(self.db).append(
+                    entity_type=etype,
+                    entity_key=ekey,
+                    field_key="",
+                    local_value="(本地待同步修改)",
+                    remote_value="(云端较新, 已按后写赢覆盖)",
+                    payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
+                )
+                result["conflicts"] = int(result["conflicts"]) + 1
+        self._write_remote(mirror, remote, org_id, keyvals)
+        result["applied"] = int(result["applied"]) + 1
+
+    def _write_remote(
+        self,
+        mirror: _Mirror,
+        remote: Dict[str, object],
+        org_id: str,
+        keyvals: List[object],
+    ) -> None:
+        """整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。
+
+        只取本地表真实存在的列(过滤掉远端可能多出的列, 防 schema 漂移报错)。"""
+        cols = {r["name"] for r in self.db.fetchall(f"PRAGMA table_info({mirror.table})")}
+        data = {k: v for k, v in remote.items() if k in cols}
+        if not data:
+            return
+        names = list(data)
+        with self.db.transaction() as conn:
+            conn.execute(
+                f"DELETE FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+                (org_id, *keyvals),
+            )
+            conn.execute(
+                f"INSERT INTO {mirror.table}({', '.join(names)}) "  # noqa: S608 — 列名来自本地 PRAGMA
+                f"VALUES({', '.join('?' for _ in names)})",
+                tuple(data[c] for c in names),
+            )
+
+    def _pending_keys(self, etype: str) -> set:
+        """该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。"""
+        rows = self.db.fetchall(
+            "SELECT entity_key FROM sync_queue WHERE entity_type=? AND status='pending'",
+            (etype,),
+        )
+        return {str(r["entity_key"]) for r in rows}
+
+    def _pull_watermark(self, etype: str) -> float:
+        row = self.db.fetchone(
+            "SELECT value FROM sync_state WHERE key=?", (f"pull_wm:{etype}",)
+        )
+        return _to_float(row["value"]) if row is not None else 0.0
+
+    def _set_pull_watermark(self, etype: str, ts: float) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO sync_state(key, value, updated_at) VALUES(?,?,?)",
+            (f"pull_wm:{etype}", str(ts), time.time()),
+        )

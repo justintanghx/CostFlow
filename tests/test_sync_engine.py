@@ -12,18 +12,20 @@ contract purely from the local DB + queue:
 
 from __future__ import annotations
 
-from costflow.db import SyncQueueDAO, open_db
+from costflow.db import ConflictLogDAO, SyncQueueDAO, open_db
 from costflow.services.sync_engine import MAX_ATTEMPTS, SyncEngine
 
 
 class _FakeCloud:
-    """Records PostgREST upserts instead of hitting a server."""
+    """Records PostgREST upserts and serves canned remote rows instead of hitting a server."""
 
-    def __init__(self, *, configured: bool = True, logged_in: bool = True):
+    def __init__(self, *, configured: bool = True, logged_in: bool = True, remote: dict = None):
         self.is_configured = configured
         self.is_logged_in = logged_in
         self.pushed: list[tuple[str, list[dict]]] = []
         self.cell_state_calls = 0
+        self.remote: dict = remote or {}  # table -> list[dict] (each dict has updated_at)
+        self.pull_remote_calls = 0
 
     def push_rows(self, table, rows):
         self.pushed.append((table, [dict(r) for r in rows]))
@@ -32,6 +34,17 @@ class _FakeCloud:
     def push_local_changes(self, progress=None):
         self.cell_state_calls += 1
         return 0
+
+    def pull_rows(self, table, since=0.0):
+        return [
+            dict(r)
+            for r in self.remote.get(table, [])
+            if float(r.get("updated_at") or 0) > float(since or 0)
+        ]
+
+    def pull_remote_changes(self, progress=None):
+        self.pull_remote_calls += 1
+        return (0, [])
 
 
 class _BoomCloud(_FakeCloud):
@@ -394,4 +407,192 @@ def test_enqueue_master_table_full_guards_unconfigured(tmp_path):
     w = _bind_full_helper(db, configured=False)
     w._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
     assert SyncQueueDAO(db).pending() == []
+    db.close()
+
+
+# --- M4.2: pull mirror tables (numeric LWW + conflict log + per-table watermark) -
+
+
+def _remote_profile(project_id="S0001", updated_at="5.0", **cols):
+    base = {
+        "org_id": "local",
+        "project_id": project_id,
+        "project_type": "改建",
+        "cost_owner": "Bob",
+        "created_at": "1.0",
+        "updated_at": updated_at,
+        "revision": 9,
+        "is_deleted": 0,
+    }
+    base.update(cols)
+    return base
+
+
+def test_pull_applies_brand_new_remote_row(tmp_path):
+    """本地没有的远端行 → 直接落地; 水位线推进到该行 ts。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(remote={"cloud_project_profile": [_remote_profile(updated_at="7.0")]})
+    res = SyncEngine(cloud, db).pull()
+    assert res["status"] == "ok" and res["applied"] == 1
+    row = db.fetchone(
+        "SELECT cost_owner, project_type FROM cloud_project_profile WHERE project_id='S0001'"
+    )
+    assert row["cost_owner"] == "Bob" and row["project_type"] == "改建"
+    wm = db.fetchone("SELECT value FROM sync_state WHERE key='pull_wm:project_profile'")
+    assert float(wm["value"]) == 7.0
+    db.close()
+
+
+def test_pull_lww_remote_newer_overwrites(tmp_path):
+    """远端较新 → 覆盖本地(后写赢)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="1.0")
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="9.0")]}
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1 and res["conflicts"] == 0
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Bob"  # 远端较新覆盖
+    db.close()
+
+
+def test_pull_lww_local_newer_kept(tmp_path):
+    """本地较新 → 保留本地, 远端被跳过(不回退)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="9.0")
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="2.0")]}
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 0 and res["skipped_stale"] == 1
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Amy"  # 本地较新保留
+    db.close()
+
+
+def test_pull_conflict_logged_when_local_dirty(tmp_path):
+    """远端覆盖一个仍 pending(本地脏未推)的键 → 记 conflict_log 提醒被覆盖者, 仍按后写赢覆盖。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="1.0")
+    SyncQueueDAO(db).enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001"},
+    )
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="9.0")]}
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1 and res["conflicts"] == 1
+    conflicts = ConflictLogDAO(db).unresolved()
+    assert len(conflicts) == 1
+    assert conflicts[0]["entity_type"] == "project_profile"
+    assert conflicts[0]["entity_key"] == "S0001"
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Bob"  # 后写赢
+    db.close()
+
+
+def test_pull_watermark_is_max_seen_not_wallclock(tmp_path):
+    """R6: 水位线取「已见最大远端 ts」(10 与 20 → 20.0), 绝不用本地墙钟(time.time()≫20)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(project_id="A", updated_at="10.0"),
+                _remote_profile(project_id="B", updated_at="20.0"),
+            ]
+        }
+    )
+    SyncEngine(cloud, db).pull()
+    wm = db.fetchone("SELECT value FROM sync_state WHERE key='pull_wm:project_profile'")
+    assert float(wm["value"]) == 20.0  # 已见最大, 不是 time.time()
+    db.close()
+
+
+def test_pull_soft_delete_travels_down(tmp_path):
+    """远端软删行(is_deleted=1)带 updated_at 被拉下 → 本地按 LWW 落地软删状态。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, updated_at="1.0", is_deleted=0)
+    cloud = _FakeCloud(
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(updated_at="9.0", is_deleted=1, deleted_at="9.0")
+            ]
+        }
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1
+    row = db.fetchone("SELECT is_deleted FROM cloud_project_profile WHERE project_id='S0001'")
+    assert int(row["is_deleted"]) == 1
+    db.close()
+
+
+def test_pull_multi_key_custom_cell_value(tmp_path):
+    """3 列逻辑主键(view/row/col)的镜像表也能正确拉取+落地。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        remote={
+            "cloud_custom_cell_values": [
+                {
+                    "org_id": "local",
+                    "view_key": "project_info",
+                    "row_key": "S0001",
+                    "column_key": "note",
+                    "value": "远端值",
+                    "created_at": "1.0",
+                    "updated_at": "5.0",
+                    "revision": 1,
+                    "is_deleted": 0,
+                }
+            ]
+        }
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1
+    row = db.fetchone(
+        "SELECT value FROM cloud_custom_cell_values WHERE view_key='project_info' "
+        "AND row_key='S0001' AND column_key='note'"
+    )
+    assert row["value"] == "远端值"
+    db.close()
+
+
+def test_pull_offline_noop(tmp_path):
+    """未登录 → status=offline, 不动本地, 不调 cell_state 下行。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(logged_in=False, remote={"cloud_project_profile": [_remote_profile()]})
+    res = SyncEngine(cloud, db).pull()
+    assert res["status"] == "offline" and cloud.pull_remote_calls == 0
+    assert db.fetchone("SELECT 1 FROM cloud_project_profile") is None
+    db.close()
+
+
+def test_pull_cell_state_lane_always_runs(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).pull()
+    assert cloud.pull_remote_calls == 1 and res["status"] == "ok"
+    db.close()
+
+
+def test_sync_pushes_then_pulls(tmp_path):
+    """sync() = 先 push 后 pull: 本地待推被抽干, 远端新行被拉下。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, project_id="L1", cost_owner="Local", updated_at="1.0")
+    SyncQueueDAO(db).enqueue(
+        entity_type="project_profile",
+        entity_key="L1",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "L1"},
+    )
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(project_id="R1", updated_at="5.0")]}
+    )
+    res = SyncEngine(cloud, db).sync()
+    assert res["push"]["pushed"] == 1  # 本地 L1 推上去
+    assert res["pull"]["applied"] == 1  # 远端 R1 拉下来
+    assert db.fetchone("SELECT 1 FROM cloud_project_profile WHERE project_id='R1'") is not None
     db.close()

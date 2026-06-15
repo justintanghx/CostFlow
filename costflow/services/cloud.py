@@ -718,3 +718,15 @@ class CloudClient:
         c = self._ensure_client()
         c.table(table).upsert(rows).execute()
         return len(rows)
+
+    def pull_rows(self, table: str, since: float = 0.0) -> List[Dict[str, object]]:
+        """拉某镜像表里 ``updated_at > since`` 的远端行(Phase 4 车道 B 下行)。
+
+        含软删行(``is_deleted=1`` 也带 ``updated_at`` → 会被拉到, 让本机据 LWW 应用软删)。
+        ``since`` 是水位线(数值); 服务器侧 ``updated_at`` 为数值列, PostgREST ``.gt`` 数值比较。
+        仅在已登录时调用; 返回行 dict 列表(空表 / 无更新 → ``[]``)。"""
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        rsp = c.table(table).select("*").gt("updated_at", since).execute()
+        return list(rsp.data or [])
