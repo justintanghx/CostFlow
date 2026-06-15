@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..db import Database
 
@@ -744,6 +744,33 @@ class CloudClient:
         # 重取边界行无害——_apply_remote 的数值 LWW(rts<=lts 跳过)让重放幂等。
         rsp = c.table(table).select("*").gte("updated_at", since).execute()
         return list(rsp.data or [])
+
+    def pull_rows_columns(
+        self, table: str, since: float = 0.0, columns: Iterable[str] = ("*",)
+    ) -> List[Dict[str, object]]:
+        """同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。
+
+        源数据整批表 ``payload_json`` 每行可达数 MB; 用 ``select(*)`` + ``.gte`` 水位线会把边界行的
+        大 blob 每个同步周期都重传一遍, 撑爆链路。故周期 pull 只取 ``content_hash`` 等元数据列判断
+        「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。"""
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        sel = ",".join(columns)
+        rsp = c.table(table).select(sel).gte("updated_at", since).execute()
+        return list(rsp.data or [])
+
+    def fetch_one(self, table: str, **eq: object) -> Optional[Dict[str, object]]:
+        """按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。"""
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        q = c.table(table).select("*")
+        for k, v in eq.items():
+            q = q.eq(k, v)
+        rsp = q.limit(1).execute()
+        data = list(rsp.data or [])
+        return data[0] if data else None
 
     def remote_count(self, table: str) -> int:
         """服务器某表的总行数(含软删 tombstone), 给「数据对账」比对本机用(硬化 C)。

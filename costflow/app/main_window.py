@@ -482,9 +482,27 @@ class MainWindow(
         finally:
             self._v2_refresh_conflict_badge()
 
-    def _v2_on_background_sync_finished(self, _result=None) -> None:
-        """后台定时同步结束后回到 UI 线程: 只刷新冲突角标(非阻塞, 不弹窗打扰)。"""
+    def _v2_on_background_sync_finished(self, result=None) -> None:
+        """后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。
+
+        M4.3: ``SyncEngine.pull`` 把别机导入的源数据整批替换进本地后, 会在结果里报 ``source_applied``
+        (变了哪几个源)。派生的拆分/识别此时已过时 → 在 UI 线程触发一次 ``load_default_excel``
+        (与本机导入后同款的「重拆 + 刷新」, 内部拆分走后台 worker, 不卡界面)。"""
         self._v2_refresh_conflict_badge()
+        try:
+            applied = (
+                (result.get("pull") or {}).get("source_applied")
+                if isinstance(result, dict)
+                else None
+            )
+            if applied and not getattr(self, "_v2_source_reload_in_progress", False):
+                self._v2_source_reload_in_progress = True
+                try:
+                    self.load_default_excel(startup=True, allow_during_refresh=True)
+                finally:
+                    self._v2_source_reload_in_progress = False
+        except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
+            print(f"M4.3 源数据重载警告: {e}")
 
     def _v2_show_reconcile(self) -> None:
         """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""

@@ -156,6 +156,17 @@ class SyncEngine:
                 self.queue.mark_failed(qid, str(e))
                 result["failed"] = int(result["failed"]) + 1
 
+        # M4.3 源数据整批同步: 检测各源(Speed/Payment/Ramp)是否变了, 变了就整批序列化推云。
+        try:
+            from .source_sync import SourceSyncService
+
+            src = SourceSyncService(
+                self.cloud, self.db, imported_by=str(getattr(self.cloud, "_user_id", "") or "local")
+            ).push()
+            result["source_pushed"] = src["pushed"]
+        except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
+            result["source_error"] = str(e)
+
         # 车道 A: cell_state 单元格水位线(沿用既有实现)。
         try:
             result["cell_state"] = self.cloud.push_local_changes(progress=progress)
@@ -250,6 +261,16 @@ class SyncEngine:
             #   绝不让某行 apply 失败却被水位线越过 → 该行永远 .gte 不到 → 永久漏行(审计 critical)。
             if not had_failure:
                 self._set_pull_watermark(etype, max_ts)
+
+        # M4.3 源数据整批同步: 拉云端整批, 某源内容变了就整批替换本地 flow_transactions。
+        # ``source_applied`` 非空 → 派生(拆分/识别)已过时, UI 线程据此触发一次「重拆 + 刷新」。
+        try:
+            from .source_sync import SourceSyncService
+
+            src = SourceSyncService(self.cloud, self.db).pull()
+            result["source_applied"] = src["applied"]
+        except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
+            result["source_error"] = str(e)
 
         # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。
         try:
