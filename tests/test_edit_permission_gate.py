@@ -64,6 +64,16 @@ def test_guard_edit_allows_local_blocks_guest(loaded_window):
     assert window._v2_guard_edit("编辑") is True
 
 
+def test_readonly_version_gate_blocks_even_local(loaded_window):
+    """硬化 A4: 版本过旧 → 即便是 local 超管也不能编辑(只读), 清除原因后恢复。"""
+    window = loaded_window
+    assert window._v2_guard_edit("编辑") is True  # 正常
+    window._costflow_readonly_reason = "当前版本 1.0.0，服务器要求至少 2.0.0。"
+    assert window._v2_guard_edit("编辑") is False  # 旧版只读, 一律拦下
+    window._costflow_readonly_reason = None
+    assert window._v2_guard_edit("编辑") is True  # 解除后恢复
+
+
 def test_guest_cannot_edit_flow_amount_through_cell_edit(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

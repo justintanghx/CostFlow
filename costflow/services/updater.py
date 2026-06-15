@@ -24,7 +24,7 @@ from typing import Mapping
 
 @dataclass(frozen=True)
 class UpdateInfo:
-    """一次更新检查的结论(供 UI 决定是否提示「发现新版, 一键更新」)。"""
+    """一次更新检查的结论(供 UI 决定是否提示「发现新版, 一键更新」/ 是否进入只读)。"""
 
     available: bool
     current_version: str
@@ -32,6 +32,10 @@ class UpdateInfo:
     url: str = ""
     sha256: str = ""
     notes: str = ""
+    #: 服务器要求的**最低可编辑版本**; 本机低于它 → ``supported=False`` → 客户端进入只读
+    #: (owner 决策: 旧版本除提醒更新外只能阅读)。清单没给 → 不强制(supported=True)。
+    min_supported_version: str = ""
+    supported: bool = True
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -54,21 +58,61 @@ def is_newer(candidate: str, current: str) -> bool:
     return a > b
 
 
-def check_for_update(manifest: Mapping[str, object], current_version: str) -> UpdateInfo:
-    """对比服务器 ``manifest`` 与当前版本, 给出是否有更新 + 下载信息。
+def is_supported(current: str, min_supported: str) -> bool:
+    """本机版本是否**达到**服务器要求的最低可编辑版本(``current >= min_supported``)。
 
-    ``manifest`` 缺 ``latest_version`` / 解析不出 → 安全降级为「无更新」(绝不误报让用户瞎下载)。"""
-    latest = str((manifest or {}).get("latest_version") or "").strip()
+    ``min_supported`` 为空 → 不强制(True): 没设最低版前绝不把任何人锁成只读。"""
+    floor = str(min_supported or "").strip()
+    if not floor:
+        return True
+    return not is_newer(floor, current)  # current >= floor ⇔ floor 不严格新于 current
+
+
+def check_for_update(manifest: Mapping[str, object], current_version: str) -> UpdateInfo:
+    """对比服务器 ``manifest`` 与当前版本, 给出是否有更新 + 下载信息 + 是否仍受支持(可编辑)。
+
+    ``manifest`` 缺 ``latest_version`` / 解析不出 → 安全降级为「无更新」(绝不误报让用户瞎下载)。
+    ``min_supported_version`` 缺失 → ``supported=True``(不锁只读)。"""
+    m = manifest or {}
+    latest = str(m.get("latest_version") or "").strip()
+    floor = str(m.get("min_supported_version") or "").strip()
+    supported = is_supported(current_version, floor)
     if not latest:
-        return UpdateInfo(False, current_version, current_version)
+        # 即使没有 latest, 也要尊重 min_supported(服务器可能只发了最低版要求)。
+        return UpdateInfo(
+            available=False,
+            current_version=current_version,
+            latest_version=current_version,
+            min_supported_version=floor,
+            supported=supported,
+        )
     return UpdateInfo(
         available=is_newer(latest, current_version),
         current_version=current_version,
         latest_version=latest,
-        url=str((manifest or {}).get("url") or ""),
-        sha256=str((manifest or {}).get("sha256") or "").strip().lower(),
-        notes=str((manifest or {}).get("notes") or ""),
+        url=str(m.get("url") or ""),
+        sha256=str(m.get("sha256") or "").strip().lower(),
+        notes=str(m.get("notes") or ""),
+        min_supported_version=floor,
+        supported=supported,
     )
+
+
+def fetch_manifest(url: str, *, timeout: float = 6.0, verify_tls: bool = True) -> dict:
+    """GET 服务器上的 ``manifest.json``(托管在 COS, 有效证书故默认校验 TLS)。
+
+    薄网络层, 失败抛异常由调用方吞掉(降级为「无更新/不锁只读」)。``url`` 为空 → 抛 ValueError。
+    httpx 延迟导入: 没装也不拖累纯逻辑离线单测。"""
+    u = str(url or "").strip()
+    if not u:
+        raise ValueError("manifest url 为空")
+    import httpx
+
+    with httpx.Client(timeout=timeout, verify=verify_tls) as client:
+        resp = client.get(u)
+        resp.raise_for_status()
+        data = resp.json()
+    return data if isinstance(data, dict) else {}
 
 
 def sha256_file(path: str, *, chunk: int = 1 << 20) -> str:

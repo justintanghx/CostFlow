@@ -117,6 +117,31 @@ class WorkbookMixin:
                     refresh_badge()
             except Exception as e:
                 print(f"conflict badge refresh warning: {e}")
+            # 硬化 A4: 后台检查更新 / 是否受支持(版本过旧→只读)。没配清单地址=静默不做。
+            # 测试环境不查(PYTEST_CURRENT_TEST), 不联网、不锁只读。
+            try:
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    from costflow import __version__ as _cf_version
+                    from costflow.services.update_checker import (
+                        UpdateCheckService,
+                        resolve_manifest_url,
+                    )
+
+                    url = resolve_manifest_url(self._costflow_db)
+                    if url:
+                        self._costflow_update_checker = UpdateCheckService(
+                            _cf_version, url, parent=self
+                        )
+                        on_ok = getattr(self, "_v2_on_update_check", None)
+                        on_err = getattr(self, "_v2_on_update_check_failed", None)
+                        if on_ok is not None:
+                            self._costflow_update_checker.checkFinished.connect(on_ok)
+                        if on_err is not None:
+                            self._costflow_update_checker.checkFailed.connect(on_err)
+                        self._costflow_update_checker.check_async()
+            except Exception as e:
+                print(f"update checker init warning: {e}")
+                self._costflow_update_checker = None
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService

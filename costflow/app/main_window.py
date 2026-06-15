@@ -174,6 +174,10 @@ class MainWindow(
         self._costflow_cache = None
         self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
         self._costflow_sync_driver = None  # SyncDriverService (Phase 4 M4.4), built in ensure_costflow
+        self._costflow_update_checker = None  # UpdateCheckService (硬化 A4), built in ensure_costflow
+        # 硬化 A4: 非空字符串 = 因软件版本过旧进入只读(只能看不能改); None = 正常可编辑。
+        self._costflow_readonly_reason = None
+        self._costflow_update_notified = False  # 「发现新版」只提醒一次
         # Phase 1 登录: 全应用「当前操作者」单一真相源(默认 local=离线超管, 兼容测试/单机/离线)
         self.session = SessionContext()
         self._costflow_cost_codes = None
@@ -286,6 +290,13 @@ class MainWindow(
         editor 的「按项目」细粒度放行留到 Phase 5(届时给本闸传 ``scope`` 细化),在那之前
         editor 走粗闸会被拦——这正是「多人同步上线前先把没权限的写入口堵住」的保守取舍。
         """
+        # ★硬化 A4 旧版本只读闸: 版本过旧时一切业务编辑都拦下(owner 决策: 旧版除提醒更新外只能阅读)。
+        # 用 __dict__.get 而非 getattr: 测试里的 stub window 未跑 __init__, 对未设属性 getattr 会触发
+        # Qt「super-class __init__ 未调用」RuntimeError(default 不生效); __dict__ 取值不碰 Qt 属性机制。
+        ro = self.__dict__.get("_costflow_readonly_reason")
+        if ro:
+            QMessageBox.warning(self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。")
+            return False
         if getattr(self, "_costflow_db", None) is None:
             return True
         try:
@@ -448,6 +459,47 @@ class MainWindow(
     def _v2_on_background_sync_finished(self, _result=None) -> None:
         """后台定时同步结束后回到 UI 线程: 只刷新冲突角标(非阻塞, 不弹窗打扰)。"""
         self._v2_refresh_conflict_badge()
+
+    def _v2_on_update_check(self, info) -> None:
+        """硬化 A4: 后台更新检查结果回 UI 线程。版本过旧 → 切只读 + 提示; 有新版 → 提醒一次。"""
+        try:
+            supported = getattr(info, "supported", True)
+            latest = getattr(info, "latest_version", "") or ""
+            current = getattr(info, "current_version", "") or ""
+            floor = getattr(info, "min_supported_version", "") or ""
+            available = getattr(info, "available", False)
+        except Exception:
+            return
+        if not supported:
+            self._costflow_readonly_reason = (
+                f"当前版本 {current}，服务器要求至少 {floor}。"
+            )
+            try:
+                self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·版本过旧）")
+            except Exception:
+                pass
+            QMessageBox.warning(
+                self,
+                "软件版本过旧",
+                f"您的软件版本（{current}）过旧，已低于服务器要求的最低版本（{floor}）。\n\n"
+                "已进入只读模式：可以查看，但无法编辑或保存。请更新到最新版后再使用。",
+            )
+            return
+        # 受支持: 解除可能存在的旧只读态(用户更新后重开/服务器降低门槛)。
+        self._costflow_readonly_reason = None
+        if available and not self._costflow_update_notified:
+            self._costflow_update_notified = True
+            notes = getattr(info, "notes", "") or ""
+            extra = f"\n\n更新内容：\n{notes}" if notes else ""
+            QMessageBox.information(
+                self,
+                "发现新版本",
+                f"发现新版本 {latest}（当前 {current}）。建议尽快更新。{extra}",
+            )
+
+    def _v2_on_update_check_failed(self, msg: str) -> None:
+        """更新检查失败(读不到清单/离线/没配地址)→ 安静降级, 绝不锁只读、不打扰。"""
+        print(f"update check skipped: {msg}")
 
     def _v2_user_management(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
