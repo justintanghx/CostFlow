@@ -463,18 +463,52 @@ class LoginGateDialog(QDialog):
 
 
 def _apply_session(window, user_id: str, username: str, *, offline: bool) -> None:
-    """Fill the window's SessionContext after a successful (online/offline) login."""
+    """Fill the window's SessionContext after a successful (online/offline) login.
+
+    也把 JWT 里的角色「桥接」进本地库(Phase 5 角色传播): 在线登录写一行 active 的 cloud_profiles
+    + 把该用户角色写进 cloud_user_roles —— 因为 ``PermissionService.check()`` 读的是**本地**这两张表。
+    没有这步, 登录后的非 ``local`` 用户在本机会被判成「没角色」→ 处处被拒。离线登录沿用上次在线
+    登录已存进本地的角色。"""
     sess = getattr(window, "session", None)
-    if sess is None:
-        return
+    if sess is not None:
+        try:
+            sess.apply_login(
+                user_id=user_id or "local",
+                username=username or "",
+                is_offline=offline,
+            )
+        except Exception as e:
+            print(f"apply session warning: {e}")
+    _seed_local_identity(window, user_id, username, offline=offline)
+
+
+def _seed_local_identity(window, user_id: str, username: str, *, offline: bool) -> None:
+    """把登录用户在本机标记为 active + 写入其角色, 让本地权限判定生效(见 ``_apply_session``)。"""
+    db = getattr(window, "_costflow_db", None)
+    uid = (user_id or "").strip()
+    if db is None or not uid or uid == "local":
+        return  # local 兜底用户无需(user_context 直接给 super_admin)
     try:
-        sess.apply_login(
-            user_id=user_id or "local",
-            username=username or "",
-            is_offline=offline,
+        import time as _t
+
+        from costflow.services.permissions import STATUS_ACTIVE, PermissionService
+
+        now = str(_t.time())
+        # 1) 本地标记该用户「在用(active)」—— user_context 要看 cloud_profiles.status。
+        db.execute(
+            "INSERT INTO cloud_profiles(user_id, org_id, display_name, status, created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "status=excluded.status, display_name=excluded.display_name, updated_at=excluded.updated_at",
+            (uid, "local", username or uid, STATUS_ACTIVE, now, now),
         )
+        # 2) 在线登录 → 用 JWT 里的角色刷新本地(管理员经 GoTrue 设的才是权威)。离线 → 不动, 沿用上次。
+        if not offline:
+            cloud = getattr(window, "_costflow_cloud", None)
+            role = cloud.current_role() if cloud is not None else ""
+            if role:
+                PermissionService(db).set_roles(uid, {role}, updated_by=uid)
     except Exception as e:
-        print(f"apply session warning: {e}")
+        print(f"seed local identity warning: {e}")
 
 
 def run_login_gate(window) -> bool:

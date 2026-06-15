@@ -193,6 +193,7 @@ class CloudClient:
         self._user_id: Optional[str] = None
         self._user_email: Optional[str] = None
         self._username: Optional[str] = None
+        self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
         self._configured = False
         self._load_config()
 
@@ -281,6 +282,8 @@ class CloudClient:
         if user and getattr(user, "id", None):
             self._user_id = user.id
             self._user_email = str(getattr(user, "email", "") or email or "")
+            # 角色由管理员经 GoTrue app_metadata.role 设定, 随登录 JWT 下发 → 客户端据此判权。
+            self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
             self._save_setting(CONFIG_KEYS["user_id"], user.id)
             self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
             return True
@@ -357,6 +360,11 @@ class CloudClient:
     def current_user_id(self) -> str:
         """User id of the logged-in user (empty string when logged out)."""
         return str(self._user_id or "")
+
+    def current_role(self) -> str:
+        """Role from the login JWT (``app_metadata.role``), e.g. ``super_admin`` / ``special_editor``
+        / ``guest``. Empty when logged out / offline / no role assigned (Phase 5 角色传播)。"""
+        return str(self._user_role or "")
 
     def change_password(self, current_password: str, new_password: str) -> bool:
         """Change the current user's OWN password (Phase 2 用户管理).
