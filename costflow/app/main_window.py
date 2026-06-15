@@ -354,6 +354,27 @@ class MainWindow(
         except Exception as e:
             print(f"_v2_enqueue_contract_sync warning: {e}")
 
+    def _v2_enqueue_master_table_full(self, entity_type: str, table: str, key_col: str) -> None:
+        """Phase 4 M4.1d: 批量导入(可能含「覆盖」软删旧行)后, 把整张镜像表所有行(含已软删的)整体入队。
+
+        覆盖式导入会软删 Excel 里没有的旧行 → 既要同步「更新/新增」也要同步「tombstone」。逐行
+        diff 繁琐易漏, 而主数据表行数少(≤数百)、导入是低频手动操作, 全量重推幂等无害, 故整表
+        入队最稳。``table``/``key_col`` 来自固定调用点(非用户输入)。仅在云端已配置时入队(同
+        ``_v2_enqueue_sync``)。
+        """
+        try:
+            cloud = getattr(self, "_costflow_cloud", None)
+            if cloud is None or not cloud.is_configured or self._costflow_db is None:
+                return
+            rows = self._costflow_db.fetchall(
+                f"SELECT {key_col} AS k FROM {table} WHERE org_id='local'"  # noqa: S608 — 固定 registry
+            )
+            for r in rows:
+                kv = str(r["k"])
+                self._v2_enqueue_sync(entity_type, kv, {"org_id": "local", key_col: kv})
+        except Exception as e:
+            print(f"_v2_enqueue_master_table_full warning: {e}")
+
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:
         try:

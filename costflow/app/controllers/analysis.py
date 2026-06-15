@@ -1650,6 +1650,9 @@ class AnalysisMixin:
         except Exception as e:
             QMessageBox.warning(self, title, f"新增失败：\n{e}")
             return
+        self._v2_enqueue_sync(  # M4.1d
+            "project_master", new_id, {"org_id": "local", "project_id": new_id}
+        )
         self._v2_after_master_data_changed()
 
     def _v2_master_delete_selected(self) -> None:
@@ -1717,6 +1720,9 @@ class AnalysisMixin:
             for i in ids:
                 if kind == "project":
                     dao.soft_delete_project(LOCAL_ORG_ID, i)
+                    self._v2_enqueue_sync(  # M4.1d: tombstone
+                        "project_master", i, {"org_id": "local", "project_id": i}
+                    )
                     self._v2_log_master_change(
                         "delete",
                         "project",
@@ -1727,6 +1733,9 @@ class AnalysisMixin:
                     )
                 else:
                     dao.soft_delete_vendor(LOCAL_ORG_ID, i)
+                    self._v2_enqueue_sync(  # M4.1d: tombstone
+                        "vendor_master", i, {"org_id": "local", "vendor_id": i}
+                    )
                     self._v2_log_master_change("delete", "vendor", i, label=labels.get(i, i))
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
@@ -1848,15 +1857,25 @@ class AnalysisMixin:
         try:
             if et == "project":
                 MasterDataMirrorDAO(self._costflow_db).restore_project(LOCAL_ORG_ID, key)
+                self._v2_enqueue_sync(  # M4.1d
+                    "project_master", key, {"org_id": "local", "project_id": key}
+                )
             elif et == "vendor":
                 MasterDataMirrorDAO(self._costflow_db).restore_vendor(LOCAL_ORG_ID, key)
+                self._v2_enqueue_sync(  # M4.1d
+                    "vendor_master", key, {"org_id": "local", "vendor_id": key}
+                )
             elif et == "cost_code":
                 CostCodeDictDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
+                self._v2_enqueue_sync(  # M4.1d
+                    "cost_code_dict", key, {"org_id": "local", "code": key}
+                )
             elif et == "contract":
                 ContractLedgerDAO(self._costflow_db).restore_contract(LOCAL_ORG_ID, key)
                 self._v2_enqueue_contract_sync(key)  # M4.1c: 恢复合同 → 同步头+明细
             elif et == "worker":
                 WorkerRosterDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
+                self._v2_enqueue_sync("worker_master", key, {"org_id": "local", "id": key})  # M4.1d
             elif et == "split_row":
                 payload = rec.get("payload") or {}
                 snap = payload.get("rows") or []
@@ -2180,6 +2199,7 @@ class AnalysisMixin:
         by_name = {nm.casefold(): pid for pid, nm in projects if nm}
         svc = ProjectProfileService(self._costflow_db)
         matched, unmatched = 0, []
+        touched_pids: list[str] = []
         for lot, fields in by_project.items():
             key = lot.casefold().strip()
             pid = by_name.get(key)
@@ -2197,6 +2217,9 @@ class AnalysisMixin:
                 except Exception as e:  # noqa: BLE001
                     print(f"area import field warning ({fk}): {e}")
             matched += 1
+            touched_pids.append(pid)
+        for pid in dict.fromkeys(touched_pids):  # M4.1d: 面积写入 project_profile → 入队
+            self._v2_enqueue_sync("project_profile", pid, {"org_id": "local", "project_id": pid})
         if hasattr(self, "_v2_refresh_all_views"):
             try:
                 self._v2_refresh_all_views()
@@ -2307,6 +2330,8 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "承包范围导入", f"写入失败:\n{e}")
             return
+        for vid in dict.fromkeys([v for v, _ in plan.new_vendors] + touched_vids):  # M4.1d
+            self._v2_enqueue_sync("vendor_master", vid, {"org_id": "local", "vendor_id": vid})
         if hasattr(self, "_v2_mark_imported"):
             self._v2_mark_imported("vendor", touched_vids)  # 条27: 高亮新导入/新增行, 持续到保存
         if hasattr(self, "_v2_refresh_all_views"):
@@ -2411,6 +2436,7 @@ class AnalysisMixin:
         try:
             for w in wids:
                 dao.soft_delete("local", w)
+                self._v2_enqueue_sync("worker_master", w, {"org_id": "local", "id": w})  # M4.1d
                 self._v2_log_master_change("delete", "worker", w, label=wlabels.get(w, w))  # 条23
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
@@ -2500,6 +2526,8 @@ class AnalysisMixin:
         except Exception as e:
             QMessageBox.warning(self, "工人名单导入", f"导入失败：\n{e}")
             return
+        for w in touched_wids:  # M4.1d
+            self._v2_enqueue_sync("worker_master", w, {"org_id": "local", "id": w})
         if hasattr(self, "_v2_mark_imported"):
             self._v2_mark_imported("worker_roster", touched_wids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
@@ -2598,6 +2626,9 @@ class AnalysisMixin:
                 self, "导入失败", "未读到任何项目/供应商。请确认 Excel 含 Project / Vendor 工作表。"
             )
             return
+        # M4.1d: 覆盖式导入会软删旧行 → 整表入队(更新+tombstone 都同步)。
+        self._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
+        self._v2_enqueue_master_table_full("vendor_master", "cloud_vendor_master", "vendor_id")
         self._v2_after_master_data_changed()
         QMessageBox.information(
             self,
@@ -3287,6 +3318,8 @@ class AnalysisMixin:
                 shutil.copy2(path, target)
         except Exception as e:
             print(f"scope file backup copy warning: {e}")
+        # M4.1d: 字典合并导入 → 整表入队(同步给别机; 单机/未登录不积压)。
+        self._v2_enqueue_master_table_full("cost_code_dict", "cloud_cost_code_dict", "code")
         # 条27: 标记本次导入涉及的科目码(排除被保护的手动行)→ 高亮到保存。
         try:
             manual_codes = {
@@ -3432,6 +3465,9 @@ class AnalysisMixin:
         try:
             for c in codes:
                 dao.soft_delete("local", c)
+                self._v2_enqueue_sync(  # M4.1d: tombstone
+                    "cost_code_dict", c, {"org_id": "local", "code": c}
+                )
                 self._v2_log_master_change("delete", "cost_code", c, label=c)  # 条23
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")

@@ -347,3 +347,51 @@ def test_enqueue_contract_sync_guards_unconfigured(tmp_path):
     w._v2_enqueue_contract_sync(cid)
     assert SyncQueueDAO(db).pending() == []
     db.close()
+
+
+# --- M4.1d: bulk-import full-table enqueue (updates + tombstones) ----------------
+
+
+def _bind_full_helper(db, configured=True):
+    from costflow.app.main_window import MainWindow
+
+    class _Win:
+        pass
+
+    w = _Win()
+    w._costflow_db = db
+    w._costflow_cloud = type("C", (), {"is_configured": configured})()
+    w._v2_enqueue_sync = MainWindow._v2_enqueue_sync.__get__(w, _Win)
+    w._v2_enqueue_master_table_full = MainWindow._v2_enqueue_master_table_full.__get__(w, _Win)
+    return w
+
+
+def test_enqueue_master_table_full_includes_deleted(tmp_path):
+    """批量导入收尾: 整表入队应含已软删行(覆盖导入的 tombstone 也要同步给别机)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, "
+        "updated_at, revision, is_deleted) VALUES('local','S1','A','1','1',1,0)"
+    )
+    db.execute(
+        "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, "
+        "updated_at, revision, is_deleted, deleted_at) VALUES('local','S2','B','1','1',2,1,'9')"
+    )
+    w = _bind_full_helper(db)
+    w._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
+    keys = {(p["entity_type"], p["entity_key"]) for p in SyncQueueDAO(db).pending()}
+    assert ("project_master", "S1") in keys
+    assert ("project_master", "S2") in keys  # 已软删行也入队
+    db.close()
+
+
+def test_enqueue_master_table_full_guards_unconfigured(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, "
+        "updated_at, revision, is_deleted) VALUES('local','S1','A','1','1',1,0)"
+    )
+    w = _bind_full_helper(db, configured=False)
+    w._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
+    assert SyncQueueDAO(db).pending() == []
+    db.close()
