@@ -744,3 +744,13 @@ class CloudClient:
         # 重取边界行无害——_apply_remote 的数值 LWW(rts<=lts 跳过)让重放幂等。
         rsp = c.table(table).select("*").gte("updated_at", since).execute()
         return list(rsp.data or [])
+
+    def remote_count(self, table: str) -> int:
+        """服务器某表的总行数(含软删 tombstone), 给「数据对账」比对本机用(硬化 C)。
+
+        ``count='exact'`` + ``limit(1)`` 只回总数不拉全表(兼容各版 supabase-py)。仅登录时调用。"""
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        rsp = c.table(table).select("*", count="exact").limit(1).execute()
+        return int(getattr(rsp, "count", None) or 0)

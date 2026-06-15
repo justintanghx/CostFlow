@@ -398,7 +398,7 @@ class MainWindow(
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
         try:
             is_admin = self._v2_is_admin_user()
-            for name in ("_v2_user_mgmt_action", "_v2_online_action"):
+            for name in ("_v2_user_mgmt_action", "_v2_online_action", "_v2_reconcile_action"):
                 act = getattr(self, name, None)
                 if act is not None:
                     act.setVisible(is_admin)
@@ -459,6 +459,25 @@ class MainWindow(
     def _v2_on_background_sync_finished(self, _result=None) -> None:
         """后台定时同步结束后回到 UI 线程: 只刷新冲突角标(非阻塞, 不弹窗打扰)。"""
         self._v2_refresh_conflict_badge()
+
+    def _v2_show_reconcile(self) -> None:
+        """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
+        cloud = getattr(self, "_costflow_cloud", None)
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        if cloud is None or not getattr(cloud, "is_configured", False):
+            QMessageBox.information(self, "数据对账", "尚未连接服务器，无法对账。")
+            return
+        if not getattr(cloud, "is_logged_in", False):
+            QMessageBox.information(self, "数据对账", "请先登录云端账号再对账。")
+            return
+        try:
+            from costflow.views.reconcile_dialog import ReconcileDialog
+
+            ReconcileDialog(cloud, db, parent=self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "数据对账", f"无法打开对账窗口：\n{e}")
 
     def _v2_on_update_check(self, info) -> None:
         """硬化 A4: 后台更新检查结果回 UI 线程。版本过旧 → 切只读 + 提示; 有新版 → 提醒一次。"""
@@ -1267,6 +1286,10 @@ class MainWindow(
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
         self._v2_conflict_action = account_menu.addAction(
             "同步冲突…", self._v2_show_conflict_inbox
+        )
+        # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
+        self._v2_reconcile_action = account_menu.addAction(
+            "数据对账…", self._v2_show_reconcile
         )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
