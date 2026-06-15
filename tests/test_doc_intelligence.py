@@ -110,10 +110,11 @@ class ExtractDocumentTest(unittest.TestCase):
         self.assertIsNone(res.document)
 
     def test_image_without_model_needs_model(self):
+        # F-M1: 既无 OCR 也无模型 → 仍 needs_model, 提示装 OCR 或启用本地 AI。
         res = extract_document("receipt.png")
         self.assertEqual(res.kind, SourceKind.IMAGE)
         self.assertTrue(res.needs_model)
-        self.assertIn("Ollama", res.error)
+        self.assertIn("OCR", res.error)
 
     def test_image_with_model_extracts_and_validates(self):
         def fake_model(prompt, image_path):

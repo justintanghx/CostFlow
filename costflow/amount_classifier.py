@@ -32,6 +32,8 @@ BASIS_RATIO = "分析计算拆分"
 BASIS_FLOW = "分析计算拆分"
 BASIS_AVERAGE = "平均拆分"
 BASIS_MANUAL = "人工拆分"
+# AI 读零售小票按工种把一票拆成多个 Cost Code(税费已按比例摊入各码)。用户须复核。
+BASIS_RECEIPT = "小票拆分"
 
 
 @dataclass

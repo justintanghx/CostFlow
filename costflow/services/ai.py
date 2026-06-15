@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -109,6 +110,33 @@ class AIAnalysisOptions:
 # Provider interface + implementations
 # ---------------------------------------------------------------------------
 
+def _is_local_host(url: str) -> bool:
+    """本地回环地址?(Ollama 默认 localhost:11434)。这些地址要**绕过系统代理**。
+
+    owner 机器把 HTTP_PROXY 设成 Clash(127.0.0.1:7890)且未排除 localhost → 不绕过的话, 本地
+    AI 调用会被路由进代理、连不上自己而卡死/失败(实测)。云端 API 仍走系统代理(可能需要它)。
+    """
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+
+
+# 国内 AI/翻译 API 域名: 应**直连**。owner 机器 Clash(翻墙)代理把国内域名也代理 → 连接被掐
+# (实测智谱 bigmodel.cn RemoteDisconnected)。这些走空代理直连; 国外 API(OpenAI/Anthropic 等)
+# 仍走系统代理(可能需翻墙)。
+_DOMESTIC_API_HOSTS = (
+    "bigmodel.cn",  # 智谱 GLM / GLM-4V 视觉
+    "aliyuncs.com",  # 阿里百炼 DashScope(dashscope.aliyuncs.com)
+    "tencentcloudapi.com",  # 腾讯云(机器翻译)
+    "deepseek.com",  # DeepSeek
+)
+
+
+def _is_domestic_api(url: str) -> bool:
+    """国内 AI/翻译 API?(应直连、绕过翻墙代理, 否则被 Clash 掐断)。"""
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return any(host == d or host.endswith("." + d) for d in _DOMESTIC_API_HOSTS)
+
+
 def _post_json(
     url: str,
     payload: Dict[str, Any],
@@ -125,8 +153,14 @@ def _post_json(
         },
         method="POST",
     )
+    # 本地 Ollama + 国内 AI/翻译 API 用空代理 opener(绕过系统代理: 国内域名走翻墙代理会被掐);
+    # 国外云端用默认 opener(尊重系统代理, 可能需翻墙)。
+    if _is_local_host(url) or _is_domestic_api(url):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    else:
+        opener = urllib.request.build_opener()
     try:
-        with urllib.request.urlopen(req, timeout=timeout or 120) as rsp:
+        with opener.open(req, timeout=timeout or 120) as rsp:
             text = rsp.read().decode("utf-8", errors="replace")
             return json.loads(text) if text else {}
     except urllib.error.HTTPError as e:

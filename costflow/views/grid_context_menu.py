@@ -18,6 +18,7 @@ from costflow.services.right_click_actions import (
     ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
+    ACTION_RECONCILE,
     ACTION_TRANSLATE,
     MenuAction,
 )
@@ -28,6 +29,7 @@ ACTION_LABELS_ZH = {
     ACTION_TRANSLATE: "翻译所选单元格",
     ACTION_DOWNLOAD: "下载所选行附件",
     ACTION_AI_ANALYZE: "AI 分析所选行…",
+    ACTION_RECONCILE: "本地核对所选行（OCR对账）…",
 }
 
 # 条 6(右键梳理): 「查看修改详情/公式来源」已并入「查看单元格历史」, 故标准块去掉 MODIFY_DETAILS;
@@ -35,6 +37,7 @@ ACTION_LABELS_ZH = {
 STANDARD_ACTION_ORDER = (
     ACTION_TRANSLATE,
     ACTION_AI_ANALYZE,
+    ACTION_RECONCILE,
 )
 
 

@@ -20,6 +20,7 @@ class LineItem:
     quantity: Optional[float] = None
     unit_price: Optional[float] = None
     amount: Optional[float] = None
+    trade: str = ""  # 云端 AI 逐行判的工种(中文, 如"电气"); 下游优先用它配码, 缺则关键词兜底
 
 
 @dataclass
@@ -82,9 +83,7 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
         if q is not None and p is not None and a is not None:
             checkable += 1
             if not _close(q * p, a):
-                issues.append(
-                    f"第{i + 1}行 数量×单价={q * p:,.2f} 与金额={a:,.2f} 不符"
-                )
+                issues.append(f"第{i + 1}行 数量×单价={q * p:,.2f} 与金额={a:,.2f} 不符")
     # ② 各行金额之和 vs total。
     amounts = [line_amount(it) for it in items]
     have = [a for a in amounts if a is not None]
@@ -93,18 +92,61 @@ def validate_document(doc: ExtractedDocument) -> ValidationResult:
     if computed_total is not None and total is not None:
         checkable += 1
         if not _close(computed_total, total):
-            issues.append(
-                f"各行合计={computed_total:,.2f} 与文档总额={total:,.2f} 不符"
-            )
+            issues.append(f"各行合计={computed_total:,.2f} 与文档总额={total:,.2f} 不符")
 
     if checkable == 0:
         # 没有可代码核对的算术项(模型只给了文字) → 中等置信, 提示人工复核。
         return ValidationResult(
-            ok=False, confidence=0.5, issues=["无可代码校验的金额项，建议人工复核"],
+            ok=False,
+            confidence=0.5,
+            issues=["无可代码校验的金额项，建议人工复核"],
             computed_total=computed_total,
         )
     confidence = max(0.0, 1.0 - 0.34 * len(issues))
     return ValidationResult(
-        ok=not issues, confidence=round(confidence, 2), issues=issues,
+        ok=not issues,
+        confidence=round(confidence, 2),
+        issues=issues,
         computed_total=computed_total,
     )
+
+
+# ---------------------------------------------------------------------------
+# 对账判定(F-M2/M4) —— 系统识别值 vs 文件/AI 推断值 的逐字段比对结果。
+# ---------------------------------------------------------------------------
+
+VERDICT_OK = "ok"  # ✅ 系统值与 AI 值一致
+VERDICT_WARN = "warn"  # ⚠️ 存疑/低置信, 需人看(不默认勾)
+VERDICT_MISMATCH = "mismatch"  # ❌ 明确不一致, AI 提议改(默认勾)
+VERDICT_MISSING = "missing"  # ▫ 系统没值而 AI 有提议(默认勾)
+
+
+@dataclass
+class ReconItem:
+    """一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。
+
+    ``field`` = 内部列键(如 sw_cost_code/sw_project_addr/sw_split_amount/payee);
+    ``label`` = 给人看的中文名; ``system_value`` = 系统当前识别值; ``ai_value`` = 文件/嵌入/模型
+    推断的建议值; ``verdict`` ∈ {ok,warn,mismatch,missing}; ``confidence`` 0..1;
+    ``writable`` = 是否允许勾选写回(白名单内才 True); ``checked`` = 默认是否勾上。
+    铁律: 写回只在 owner 勾选后发生; 金额等仍以代码/人工为准。"""
+
+    field: str = ""
+    label: str = ""
+    system_value: str = ""
+    ai_value: str = ""
+    verdict: str = VERDICT_OK
+    confidence: float = 1.0
+    reason: str = ""
+    writable: bool = False
+    checked: bool = False
+
+
+def recon_status(items: List["ReconItem"]) -> str:
+    """汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。"""
+    its = list(items or [])
+    if any(it.verdict == VERDICT_MISMATCH for it in its):
+        return VERDICT_MISMATCH
+    if any(it.verdict in (VERDICT_WARN, VERDICT_MISSING) for it in its):
+        return VERDICT_WARN
+    return VERDICT_OK

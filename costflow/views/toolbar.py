@@ -30,7 +30,14 @@ from typing import Optional
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QMenu, QPushButton, QSizePolicy, QToolButton, QWidget, QLabel, QFrame,
+    QHBoxLayout,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QToolButton,
+    QWidget,
+    QLabel,
+    QFrame,
 )
 
 
@@ -55,12 +62,15 @@ class TopToolbar(QWidget):
         self._last_counts = (0, 0, 0)  # 计数器最后值, 语言切换时按当前语言重排
 
         # ---- 自动更新数据库 ----
-        self.btn_auto_update = self._mk_menu_button("⟳ 自动更新 ▾", [
-            ("auto_update.speed_lark",   "Speed Lark"),
-            ("auto_update.ramp",         "Ramp"),
-            ("auto_update.payment_lark", "Payment Lark"),
-            ("auto_update.project",      "Project"),
-        ])
+        self.btn_auto_update = self._mk_menu_button(
+            "⟳ 自动更新 ▾",
+            [
+                ("auto_update.speed_lark", "Speed Lark"),
+                ("auto_update.ramp", "Ramp"),
+                ("auto_update.payment_lark", "Payment Lark"),
+                ("auto_update.project", "Project"),
+            ],
+        )
         layout.addWidget(self.btn_auto_update)
         self.btn_auto_update.setVisible(False)
 
@@ -69,7 +79,9 @@ class TopToolbar(QWidget):
         #      线上动态成本文件/飞书链接 已取消。原「手动导入」整组菜单移除, 仅留一个格式说明参考。 ----
         self.btn_import_help = QToolButton(self)
         self.btn_import_help.setText("⤓ 导入格式")
-        self.btn_import_help.setToolTip("各表导入已在对应视角内的导入按钮；这里仅查看导入文件的格式说明")
+        self.btn_import_help.setToolTip(
+            "各表导入已在对应视角内的导入按钮；这里仅查看导入文件的格式说明"
+        )
         self.btn_import_help.clicked.connect(
             lambda: self.triggered.emit("manual_import.format_help", {})
         )
@@ -78,24 +90,30 @@ class TopToolbar(QWidget):
         layout.addWidget(self.btn_import_help)
 
         # ---- 导出数据库 ----
-        self.btn_export = self._mk_menu_button("⤒ 导出 ▾", [
-            ("export.current.xlsx", "导出当前显示页面 (Excel)", "tb.export.current.xlsx"),
-            ("export.current.csv",  "导出当前显示页面 (CSV)", "tb.export.current.csv"),
-            None,
-            ("export.selected.xlsx", "导出选择项目 (Excel)", "tb.export.selected.xlsx"),
-            ("export.selected.csv",  "导出选择项目 (CSV)", "tb.export.selected.csv"),
-            None,
-            ("export.all.xlsx",      "导出所有项目 (Excel)", "tb.export.all.xlsx"),
-            ("export.all.csv",       "导出所有项目 (CSV)", "tb.export.all.csv"),
-        ])
+        self.btn_export = self._mk_menu_button(
+            "⤒ 导出 ▾",
+            [
+                ("export.current.xlsx", "导出当前显示页面 (Excel)", "tb.export.current.xlsx"),
+                ("export.current.csv", "导出当前显示页面 (CSV)", "tb.export.current.csv"),
+                None,
+                ("export.selected.xlsx", "导出选择项目 (Excel)", "tb.export.selected.xlsx"),
+                ("export.selected.csv", "导出选择项目 (CSV)", "tb.export.selected.csv"),
+                None,
+                ("export.all.xlsx", "导出所有项目 (Excel)", "tb.export.all.xlsx"),
+                ("export.all.csv", "导出所有项目 (CSV)", "tb.export.all.csv"),
+            ],
+        )
         layout.addWidget(self.btn_export)
 
         # ---- 保存及同步 ----
-        self.btn_save = self._mk_menu_button("◷ 保存/同步 ▾", [
-            ("save.local",  "保存至本地", "tb.save.local"),
-            ("sync.upload", "上传修改至云端", "tb.save.upload"),
-            ("sync.pull",   "从其他用户同步修改", "tb.save.pull"),
-        ])
+        self.btn_save = self._mk_menu_button(
+            "◷ 保存/同步 ▾",
+            [
+                ("save.local", "保存至本地", "tb.save.local"),
+                ("sync.upload", "上传修改至云端", "tb.save.upload"),
+                ("sync.pull", "从其他用户同步修改", "tb.save.pull"),
+            ],
+        )
         layout.addWidget(self.btn_save)
 
         # ---- 重算(owner): 怀疑数据不对时, 一键清缓存按当前数据重算所有视角 ----
@@ -116,7 +134,9 @@ class TopToolbar(QWidget):
         self.btn_view_cost_summary.setText("成本汇总")
         self.btn_view_cost_summary.setToolTip("跨项目大盘：按 Project 表汇总所有项目成本")
         self.btn_view_cost_summary.setAutoExclusive(True)
-        self.btn_view_cost_summary.clicked.connect(lambda: self.triggered.emit("view.cost_summary", {}))
+        self.btn_view_cost_summary.clicked.connect(
+            lambda: self.triggered.emit("view.cost_summary", {})
+        )
         layout.addWidget(self.btn_view_cost_summary)
 
         self.btn_view_project_info = QToolButton(self)
@@ -124,7 +144,9 @@ class TopToolbar(QWidget):
         self.btn_view_project_info.setText("项目信息")
         self.btn_view_project_info.setToolTip("Project master + profile 面积信息表")
         self.btn_view_project_info.setAutoExclusive(True)
-        self.btn_view_project_info.clicked.connect(lambda: self.triggered.emit("view.project_info", {}))
+        self.btn_view_project_info.clicked.connect(
+            lambda: self.triggered.emit("view.project_info", {})
+        )
         layout.addWidget(self.btn_view_project_info)
 
         self.btn_view_flow = QToolButton(self)
@@ -168,9 +190,10 @@ class TopToolbar(QWidget):
         self.btn_view_fee_category.setCheckable(True)
         self.btn_view_fee_category.setText("费用类别视角")
         self.btn_view_fee_category.setAutoExclusive(True)
-        self.btn_view_fee_category.clicked.connect(lambda: self.triggered.emit("view.fee_category", {}))
+        self.btn_view_fee_category.clicked.connect(
+            lambda: self.triggered.emit("view.fee_category", {})
+        )
         layout.addWidget(self.btn_view_fee_category)
-
 
         # owner 2026-06-07: 项目信息/供应商视角 = 可编辑主数据表, 这 3 个按钮只在这两视角显示。
         self.btn_master_add_row = QToolButton(self)
@@ -187,7 +210,9 @@ class TopToolbar(QWidget):
         layout.addWidget(self.btn_master_del_row)
         self.btn_master_import = QToolButton(self)
         self.btn_master_import.setText("从 Excel 导入…")
-        self.btn_master_import.setToolTip("从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商")
+        self.btn_master_import.setToolTip(
+            "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商"
+        )
         self.btn_master_import.clicked.connect(lambda: self.triggered.emit("master.import", {}))
         self.btn_master_import.setVisible(False)
         layout.addWidget(self.btn_master_import)
@@ -244,18 +269,30 @@ class TopToolbar(QWidget):
         self.btn_hide_splits.setChecked(False)
         split_menu = QMenu(self.btn_hide_splits)
         self._i18n_actions.append(
-            (split_menu.addAction("展示被拆分行", lambda: self.triggered.emit("splits.show", {})),
-             "tb.splits.show")
+            (
+                split_menu.addAction(
+                    "展示被拆分行", lambda: self.triggered.emit("splits.show", {})
+                ),
+                "tb.splits.show",
+            )
         )
         self._i18n_actions.append(
-            (split_menu.addAction("隐藏被拆分行", lambda: self.triggered.emit("splits.hide", {})),
-             "tb.splits.hide")
+            (
+                split_menu.addAction(
+                    "隐藏被拆分行", lambda: self.triggered.emit("splits.hide", {})
+                ),
+                "tb.splits.hide",
+            )
         )
         split_menu.addSeparator()
         self._i18n_actions.append(
-            (split_menu.addAction(
-                "打开当前项目所有被拆分行", lambda: self.triggered.emit("splits.open_parents", {})),
-             "tb.splits.open_parents")
+            (
+                split_menu.addAction(
+                    "打开当前项目所有被拆分行",
+                    lambda: self.triggered.emit("splits.open_parents", {}),
+                ),
+                "tb.splits.open_parents",
+            )
         )
         self.btn_hide_splits.setMenu(split_menu)
         self.btn_hide_splits.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -269,34 +306,67 @@ class TopToolbar(QWidget):
         self.btn_ai.setToolTip("AI 分析功能")
         ai_menu = QMenu(self.btn_ai)
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "分析当前筛选项目", lambda: self.triggered.emit("ai.analyze_filtered", {})),
-             "tb.ai.analyze_filtered")
+            (
+                ai_menu.addAction(
+                    "分析当前筛选项目", lambda: self.triggered.emit("ai.analyze_filtered", {})
+                ),
+                "tb.ai.analyze_filtered",
+            )
         )
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {})),
-             "tb.ai.settings")
+            (
+                ai_menu.addAction(
+                    "配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {})
+                ),
+                "tb.ai.settings",
+            )
         )
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "本地 AI 设置（Ollama）…", lambda: self.triggered.emit("ai.local_settings", {})),
-             "tb.ai.local_settings")
+            (
+                ai_menu.addAction(
+                    "本地 AI 设置（Ollama）…", lambda: self.triggered.emit("ai.local_settings", {})
+                ),
+                "tb.ai.local_settings",
+            )
         )
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "AI 对话框（问数据）", lambda: self.triggered.emit("ai.chat", {})),
-             "tb.ai.chat")
+            (
+                ai_menu.addAction(
+                    "AI 对话框（问数据）", lambda: self.triggered.emit("ai.chat", {})
+                ),
+                "tb.ai.chat",
+            )
         )
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "AI 识别文档…", lambda: self.triggered.emit("ai.doc_import", {})),
-             "tb.ai.doc_import")
+            (
+                ai_menu.addAction("AI 识别文档…", lambda: self.triggered.emit("ai.doc_import", {})),
+                "tb.ai.doc_import",
+            )
         )
         self._i18n_actions.append(
-            (ai_menu.addAction(
-                "本地 AI 复核识别（所选/低置信行）", lambda: self.triggered.emit("ai.local_review", {})),
-             "tb.ai.local_review")
+            (
+                ai_menu.addAction(
+                    "本地 AI 复核识别（所选/低置信行）",
+                    lambda: self.triggered.emit("ai.local_review", {}),
+                ),
+                "tb.ai.local_review",
+            )
+        )
+        self._i18n_actions.append(
+            (
+                ai_menu.addAction(
+                    "本地体检 / 附件搜索…", lambda: self.triggered.emit("ai.health_check", {})
+                ),
+                "tb.ai.health_check",
+            )
+        )
+        self._i18n_actions.append(
+            (
+                ai_menu.addAction(
+                    "文件翻译…", lambda: self.triggered.emit("ai.file_translate", {})
+                ),
+                "tb.ai.file_translate",
+            )
         )
         self.btn_ai.setMenu(ai_menu)
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)

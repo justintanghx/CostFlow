@@ -316,5 +316,84 @@ class SplitEngineTest(unittest.TestCase):
         self.assertEqual([r.project_name for r in leaves], ["906", "1585"])
 
 
+class ApplyReceiptSplitTest(unittest.TestCase):
+    """req1: AI 读零售小票 → 一键生成多条拆分科目行(★Σ拆分=流程额, owner 铁律)。"""
+
+    def _seed_single_project(self, eng, amount, project="560 Madrone"):
+        import costflow.amount_classifier as ac
+
+        eng.rebuild_record_structure(
+            1, [{"name": project, "pick": project, "codes": [("", amount, ac.BASIS_CALC, [])]}]
+        )
+
+    def test_codes_sum_exactly_no_remainder(self):
+        eng = make_engine(["26-00-0000", "22-00-0000", "09-30-0000"])
+        self._seed_single_project(eng, 945.18)
+        res = eng.apply_receipt_split(
+            1,
+            [("26-00-0000", 300.0), ("22-00-0000", 400.0), ("09-30-0000", 245.18)],
+            record=make_record(1, amount="945.18"),
+        )
+        self.assertTrue(res.ok)
+        self.assertEqual(res.remainder, 0.0)
+        leaves = _leaves(eng.rows_by_record[1])
+        self.assertEqual(len(leaves), 3)
+        self.assertEqual(round(sum(lf.split_amount for lf in leaves), 2), 945.18)
+        self.assertEqual(
+            {lf.cost_code for lf in leaves}, {"26-00-0000", "22-00-0000", "09-30-0000"}
+        )
+
+    def test_gap_adds_balancing_remainder_row(self):
+        # 各码合计 700 < 流程额 1000 → 自动补一条 300 的"待核对"空码余额行(求和=1000)。
+        eng = make_engine(["26-00-0000", "22-00-0000"])
+        self._seed_single_project(eng, 1000.0)
+        res = eng.apply_receipt_split(
+            1, [("26-00-0000", 400.0), ("22-00-0000", 300.0)], record=make_record(1, amount="1000")
+        )
+        self.assertTrue(res.ok)
+        self.assertEqual(res.remainder, 300.0)
+        leaves = _leaves(eng.rows_by_record[1])
+        self.assertEqual(len(leaves), 3)  # 2 码 + 1 余额行
+        self.assertEqual(round(sum(lf.split_amount for lf in leaves), 2), 1000.0)
+        empties = [lf for lf in leaves if not lf.cost_code]
+        self.assertEqual(len(empties), 1)
+        self.assertEqual(empties[0].split_amount, 300.0)
+
+    def test_multi_project_row_is_skipped(self):
+        import costflow.amount_classifier as ac
+
+        eng = make_engine([])
+        eng.rebuild_record_structure(
+            1,
+            [
+                {"name": "A", "pick": "A", "codes": [("x", 500.0, ac.BASIS_CALC, [])]},
+                {"name": "B", "pick": "B", "codes": [("y", 500.0, ac.BASIS_CALC, [])]},
+            ],
+        )
+        res = eng.apply_receipt_split(
+            1, [("c1", 600.0), ("c2", 400.0)], record=make_record(1, amount="1000")
+        )
+        self.assertFalse(res.ok)
+        self.assertIn("多个项目", res.reason)
+
+    def test_empty_codes_returns_not_ok(self):
+        eng = make_engine([])
+        res = eng.apply_receipt_split(1, [], record=make_record(1, amount="100"))
+        self.assertFalse(res.ok)
+
+    def test_all_rows_user_modified_and_receipt_basis(self):
+        import costflow.amount_classifier as ac
+
+        eng = make_engine(["26-00-0000", "22-00-0000"])
+        self._seed_single_project(eng, 700.0)
+        eng.apply_receipt_split(
+            1, [("26-00-0000", 400.0), ("22-00-0000", 300.0)], record=make_record(1, amount="700")
+        )
+        rows = eng.rows_by_record[1]
+        self.assertTrue(all(r.is_user_modified for r in rows))
+        coded = [r for r in _leaves(rows) if r.cost_code]
+        self.assertTrue(all(r.split_basis == ac.BASIS_RECEIPT for r in coded))
+
+
 if __name__ == "__main__":
     unittest.main()

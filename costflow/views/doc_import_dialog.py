@@ -40,8 +40,8 @@ def extraction_to_html(result) -> str:
         parts.append(f"<p style='color:#8a1f11'>⚠ {_esc(result.error)}</p>")
     if getattr(result, "needs_model", False):
         parts.append(
-            "<p style='color:#8a6d00'>该文件需本地 AI 识别。请到「AI ▾ → 本地 AI 设置」"
-            "安装/启用 Ollama + 模型后重试。</p>"
+            "<p style='color:#8a6d00'>该文件无文字层、且未启用识别。请安装 rapidocr-onnxruntime"
+            "(图片/扫描件 OCR), 或到「AI ▾ → 本地 AI 设置」启用本地 AI 后重试。</p>"
         )
     rows = getattr(result, "rows", None)
     if rows:
@@ -120,8 +120,8 @@ class DocImportDialog(QDialog):
     def _build_ui(self) -> None:
         v = QVBoxLayout(self)
         intro = QLabel(
-            "选择 发票/小票/合同/PDF/Excel 等文件，AI 抽成结构化数据；金额由软件代码核对，"
-            "低置信项会标红供人工复核。纯本地离线。"
+            "选择 发票/小票/合同/PDF/Excel 等文件 → 图片/扫描件由本机 OCR 读字、抽成结构化数据；"
+            "金额由软件代码核对，低置信项会标红供人工复核。纯本地离线，数据不出本机。"
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("color:#555;")

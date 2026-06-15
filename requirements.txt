@@ -18,6 +18,11 @@ rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
 keyring>=24.0                    # Securely store AI / Supabase API keys
 matplotlib>=3.8.0                # 付款视角柱线图 + 成本报告图表 (大改造III C)
 
+# --- Local AI / 文档智能 (大改造III F · 纯本机离线, 数据不出本机) ---
+rapidocr-onnxruntime>=1.2.3      # 纯 CPU PP-OCR: 读发票/小票/扫描件文字 (M1 "眼睛")
+pymupdf>=1.24.0                  # 无文字层扫描 PDF 栅格化 → 交 OCR
+fastembed>=0.4.0                 # 轻量 ONNX 嵌入(bge-small): 明细 ⟷ Cost Code 语义匹配 (M3 "轻量大脑")
+
 # --- Optional services (Phase 4) ---
 # Comment out if you don't use them.
 openai>=1.30.0                   # AI provider (default)

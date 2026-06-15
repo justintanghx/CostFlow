@@ -23,6 +23,7 @@ from .translate import TranslationResult, translate_text
 ACTION_TRANSLATE = "translate.selected_cells"
 ACTION_DOWNLOAD = "download.selected_rows"
 ACTION_AI_ANALYZE = "ai.analyze_selection"
+ACTION_RECONCILE = "reconcile.local_selection"
 ACTION_MODIFY_DETAILS = "details.modify"
 
 
@@ -109,13 +110,11 @@ class ActionResult:
 
 
 class Downloader(Protocol):
-    def download(self, requests: tuple[DownloadRequest, ...]) -> tuple[DownloadResult, ...]:
-        ...
+    def download(self, requests: tuple[DownloadRequest, ...]) -> tuple[DownloadResult, ...]: ...
 
 
 class AISelectionProvider(Protocol):
-    def analyze(self, payloads: tuple[Mapping[str, Any], ...]) -> Any:
-        ...
+    def analyze(self, payloads: tuple[Mapping[str, Any], ...]) -> Any: ...
 
 
 class SelectionResolver:
@@ -132,7 +131,9 @@ class SelectionResolver:
         selected_row_ids: list[str] | None = None,
         anchor: tuple[str, str] | None = None,
     ) -> SelectionContext:
-        rows_by_id = {str(_row_value(row, "row_id") or _row_value(row, "row_key")): row for row in rows}
+        rows_by_id = {
+            str(_row_value(row, "row_id") or _row_value(row, "row_key")): row for row in rows
+        }
         cell_keys: list[tuple[str, str]] = []
         cell_keys.extend(selected_cells or ())
         cell_keys.extend(ctrl_selected_cells or ())
@@ -200,7 +201,9 @@ class SelectionResolver:
             request_no=str(_trace_value(row, values, "request_no") or ""),
             project_id=str(_trace_value(row, values, "project_id", "summary_project_id") or ""),
             flow_url=str(_trace_value(row, values, "flow_url", "url") or ""),
-            attachment_count=str(_trace_value(row, values, "attachment_count", "flow_attachment_count") or ""),
+            attachment_count=str(
+                _trace_value(row, values, "attachment_count", "flow_attachment_count") or ""
+            ),
             values=values,
         )
 
@@ -230,11 +233,18 @@ class RightClickActionService:
         self.audit = AuditLogDAO(db)
         self.conflicts = ConflictLogDAO(db)
 
-    def available_actions(self, context: SelectionContext, *, user_id: str = "local") -> tuple[MenuAction, ...]:
+    def available_actions(
+        self, context: SelectionContext, *, user_id: str = "local"
+    ) -> tuple[MenuAction, ...]:
         return (
             self._menu_action(ACTION_TRANSLATE, "Translate selected cells", context, user_id),
             self._menu_action(ACTION_DOWNLOAD, "Download selected rows", context, user_id),
-            self._menu_action(ACTION_AI_ANALYZE, "AI analyze selected rows/cells", context, user_id),
+            self._menu_action(
+                ACTION_AI_ANALYZE, "AI analyze selected rows/cells", context, user_id
+            ),
+            self._menu_action(
+                ACTION_RECONCILE, "Local reconcile selected rows (OCR)", context, user_id
+            ),
             self._menu_action(ACTION_MODIFY_DETAILS, "Modify details", context, user_id),
         )
 
@@ -262,7 +272,9 @@ class RightClickActionService:
                 translated.provider,
             )
             if write_back:
-                self.cell_state.upsert(cell.record_id, cell.field_key, translated.text, source="user")
+                self.cell_state.upsert(
+                    cell.record_id, cell.field_key, translated.text, source="user"
+                )
             results.append(
                 TranslationCellResult(
                     cell=cell,
@@ -278,7 +290,9 @@ class RightClickActionService:
             payload={"translations": tuple(asdict(result) for result in results)},
         )
 
-    def download_selection(self, context: SelectionContext, *, user_id: str = "local") -> ActionResult:
+    def download_selection(
+        self, context: SelectionContext, *, user_id: str = "local"
+    ) -> ActionResult:
         decision = self._ensure_permission(context, user_id, ACTION_VIEW)
         if not decision.allowed:
             return ActionResult(ACTION_DOWNLOAD, False, decision.reason)
@@ -314,11 +328,15 @@ class RightClickActionService:
             },
         )
 
-    def ai_analyze_selection(self, context: SelectionContext, *, user_id: str = "local") -> ActionResult:
+    def ai_analyze_selection(
+        self, context: SelectionContext, *, user_id: str = "local"
+    ) -> ActionResult:
         decision = self._ensure_permission(context, user_id, ACTION_VIEW)
         if not decision.allowed:
             return ActionResult(ACTION_AI_ANALYZE, False, decision.reason)
-        payloads = tuple(_ai_payload(cell, context) for cell in (context.cells or _row_anchor_cells(context)))
+        payloads = tuple(
+            _ai_payload(cell, context) for cell in (context.cells or _row_anchor_cells(context))
+        )
         if self.ai_provider is None:
             return ActionResult(
                 ACTION_AI_ANALYZE,
@@ -385,9 +403,7 @@ class RightClickActionService:
     ) -> PermissionDecision:
         project_ids = tuple(
             dict.fromkeys(
-                item.project_id
-                for item in (*context.rows, *context.cells)
-                if item.project_id
+                item.project_id for item in (*context.rows, *context.cells) if item.project_id
             )
         )
         if not project_ids:

@@ -60,7 +60,10 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "en": "Each table imports from its own view; this only shows the file format guide.",
     },
     "tb.export": {"zh": "⤒ 导出 ▾", "en": "⤒ Export ▾"},
-    "tb.export.current.xlsx": {"zh": "导出当前显示页面 (Excel)", "en": "Export Current View (Excel)"},
+    "tb.export.current.xlsx": {
+        "zh": "导出当前显示页面 (Excel)",
+        "en": "Export Current View (Excel)",
+    },
     "tb.export.current.csv": {"zh": "导出当前显示页面 (CSV)", "en": "Export Current View (CSV)"},
     "tb.export.selected.xlsx": {"zh": "导出选择项目 (Excel)", "en": "Export Selected (Excel)"},
     "tb.export.selected.csv": {"zh": "导出选择项目 (CSV)", "en": "Export Selected (CSV)"},
@@ -111,6 +114,11 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "zh": "本地 AI 复核识别（所选/低置信行）",
         "en": "Local AI Recognition Review (selected / low-confidence)",
     },
+    "tb.ai.health_check": {
+        "zh": "本地体检 / 附件搜索…",
+        "en": "Local Health Check / Search…",
+    },
+    "tb.ai.file_translate": {"zh": "文件翻译…", "en": "Translate File…"},
     "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
     "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
     "tb.master.add_row.tip": {

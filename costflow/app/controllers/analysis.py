@@ -1456,6 +1456,12 @@ class AnalysisMixin:
         if action_id == "ai.local_review":
             self._v2_local_ai_review()
             return
+        if action_id == "ai.health_check":
+            self._v2_open_health_check()
+            return
+        if action_id == "ai.file_translate":
+            self._v2_open_file_translate()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -2613,19 +2619,21 @@ class AnalysisMixin:
             QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
 
     def _v2_doc_extractor(self):
-        """造文档抽取器 ``callable(path)->ExtractionResult``: 启用本地 AI 则带 model_caller(图片/数字
-        文档走模型), 否则只处理结构化文件 + 提示需模型。大改造III F-M1③。"""
+        """造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机),
+        模型(若启用本地 AI)只把文字组织成结构, 缺则规则抽取; 金额一律代码核对。大改造III F-M1③。"""
         from costflow.services import local_ai
-        from costflow.services.doc_intelligence import extract_document
+        from costflow.services.doc_intelligence import extract_document, get_default_ocr_provider
 
         cfg = local_ai.load_config(self._costflow_db)
         model_caller = None
         if cfg.get("enabled"):
             provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
             model_caller = local_ai.make_model_caller(provider)
+        # F-M1: 图片/扫描件由 RapidOCR 当"眼睛"读字(本机多模态跑不动), 模型只组织语言。
+        ocr_provider = get_default_ocr_provider()
 
         def _extract(path):
-            return extract_document(path, model_caller=model_caller)
+            return extract_document(path, model_caller=model_caller, ocr_provider=ocr_provider)
 
         return _extract
 
@@ -2769,6 +2777,242 @@ class AnalysisMixin:
                 self, "本地 AI 复核", f"已应用 {applied} 条，跳过 {skipped} 条。"
             )
 
+    # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
+    def _v2_local_reconcile(self, *, context=None) -> None:
+        """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
+
+        OCR/嵌入较慢 → 后台 DocReconcileWorker; 附件缺则可仅做金额/拆分数学体检。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        if getattr(self, "_v2_reconcile_worker", None) is not None:
+            QMessageBox.information(self, "本地核对", "已有核对任务在运行，请稍候。")
+            return
+        recs = self._v2_selected_records()
+        if not recs and context is not None:
+            ids = [int(getattr(r, "record_id", -1)) for r in getattr(context, "rows", [])]
+            recs = [self._record_by_id(r) for r in dict.fromkeys(i for i in ids if i >= 0)]
+            recs = [r for r in recs if r is not None]
+        if not recs:
+            QMessageBox.information(self, "本地核对", "请先在网格里选中要核对的行。")
+            return
+        limit = 20
+        if len(recs) > limit:
+            if (
+                QMessageBox.question(
+                    self,
+                    "本地核对",
+                    f"选中 {len(recs)} 行，OCR 较慢，只核对前 {limit} 行？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            recs = recs[:limit]
+        from costflow.db import DownloadsIndexDAO
+
+        di = DownloadsIndexDAO(self._costflow_db) if self._costflow_db is not None else None
+        jobs, labels, with_file = [], {}, 0
+        for rec in recs:
+            rid = rec.record_id
+            path = di.first_existing_path(rid) if di is not None else None
+            if path:
+                with_file += 1
+            jobs.append(
+                {"record_id": rid, "system": self._v2_reconcile_system_dict(rec), "path": path}
+            )
+            labels[rid] = str(rec.get("request_no") or rec.get("payee") or rid)[:20]
+        if with_file == 0 and (
+            QMessageBox.question(
+                self,
+                "本地核对",
+                "所选行都没有已下载的附件。要不要只做「金额/拆分数学体检」(不读文件)？\n"
+                "（或先右键『下载所选行附件』, 下载后再核对。）",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        from costflow.services import local_ai
+
+        cfg = local_ai.load_config(self._costflow_db)
+        model_caller = None
+        if cfg.get("enabled"):
+            try:
+                provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
+                model_caller = local_ai.make_model_caller(provider)
+            except Exception:  # noqa: BLE001
+                model_caller = None
+        # 云视觉"眼睛"(可选): owner 在设置开了"云视觉读小票"→ 图片优先云端读(卷边照片更准),
+        # 失败/没配 → 退回本地 OCR。token_provider 留待网关上线后接(direct 模式用 owner key 不需 token)。
+        vision_eye = None
+        try:
+            from costflow.services.doc_intelligence.vision_eye import select_vision_eye
+
+            vision_eye = select_vision_eye(self._costflow_db)
+        except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
+            print(f"vision eye select warning: {e}")
+        from costflow.workers.doc_reconcile_worker import DocReconcileWorker
+
+        worker = DocReconcileWorker(
+            jobs,
+            db=self._costflow_db,
+            cost_code_index=getattr(self, "_costflow_cost_codes", None),
+            model_caller=model_caller,
+            vision_eye=vision_eye,
+            parent=self,
+        )
+        worker.finished_ok.connect(
+            lambda reviews, lbls=labels: self._v2_on_reconcile_done(reviews, lbls)
+        )
+        worker.failed.connect(self._v2_on_reconcile_failed)
+        self._v2_reconcile_worker = worker
+        eye_note = "云视觉读图 + 本地对账" if vision_eye is not None else "本地 OCR + 语义，较慢"
+        QMessageBox.information(
+            self, "本地核对", f"正在核对 {len(jobs)} 行（{eye_note}，完成后弹出结果）。"
+        )
+        worker.start()
+
+    def _v2_reconcile_system_dict(self, rec) -> dict:
+        """从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。"""
+        proj = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+        return {
+            "amount": rec.get("amount"),
+            "payee": rec.get("payee"),
+            "project_name": proj,
+            "project_addr": proj,
+            "cost_code": rec.get("sw_cost_code"),
+        }
+
+    def _v2_on_reconcile_done(self, reviews, labels) -> None:
+        self._v2_reconcile_worker = None
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.views.doc_review_dialog import DocReviewDialog
+
+        reviews = list(reviews or [])
+        if not reviews:
+            QMessageBox.information(self, "本地核对", "没有可核对的结果。")
+            return
+        dlg = DocReviewDialog(self, reviews=reviews, labels=labels)
+        dlg.exec()
+        if getattr(dlg, "_applied", False):
+            self._v2_apply_reconcile_items(dlg.checked_items())
+            self._v2_apply_receipt_splits(dlg.receipt_splits_to_generate())
+
+    def _v2_on_reconcile_failed(self, msg) -> None:
+        self._v2_reconcile_worker = None
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.warning(self, "本地核对", f"核对失败：\n{msg}")
+
+    def _v2_apply_reconcile_items(self, checked) -> None:
+        from types import SimpleNamespace
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        sugg = [
+            SimpleNamespace(row_id=str(rid), column=it.field, new_value=it.ai_value)
+            for (rid, it) in (checked or [])
+        ]
+        if not sugg:
+            QMessageBox.information(self, "本地核对", "没有勾选任何要写回的项。")
+            return
+        applied, skipped = self._v2_apply_ai_suggestions(sugg)
+        QMessageBox.information(
+            self, "本地核对", f"已写回 {applied} 项（跳过 {skipped} 项）。紫色标记、可撤销。"
+        )
+
+    def _v2_apply_receipt_splits(self, items) -> None:
+        """req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分,
+        全量替换持久化 + 记调整日志(可撤销)。跨多项目/无码的行跳过并提示原因。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        items = list(items or [])
+        if not items:
+            return
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None or not hasattr(eng, "apply_receipt_split"):
+            return
+        done, skipped, msgs = 0, 0, []
+        for rid, pairs in items:
+            rec = self._record_by_id(rid)
+            try:
+                res = eng.apply_receipt_split(rid, pairs, record=rec)
+            except Exception as e:  # noqa: BLE001
+                skipped += 1
+                msgs.append(f"行{rid}: {e}")
+                continue
+            if not getattr(res, "ok", False):
+                skipped += 1
+                if getattr(res, "reason", ""):
+                    msgs.append(f"行{rid}: {res.reason}")
+                continue
+            self._v2_replace_record_rows([rid])
+            self._v2_log_adjustment(
+                record_id=rid,
+                row_id=f"{rid}-L1",
+                column_key="receipt_split",
+                original_value="",
+                old_value="",
+                new_value=f"{res.leaf_count}行",
+                action="receipt_split",
+            )
+            done += 1
+        if done:
+            self._v2_refresh_grid()
+        tail = ("\n" + "\n".join(msgs)) if msgs else ""
+        QMessageBox.information(
+            self,
+            "一键生成拆分行",
+            f"已为 {done} 行生成拆分科目行（紫色标记、可撤销）。跳过 {skipped} 行。{tail}",
+        )
+
+    def _v2_open_health_check(self) -> None:
+        """AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            from costflow.db import OcrTextCacheDAO
+            from costflow.services.doc_intelligence.anomaly import scan_anomalies, sort_findings
+            from costflow.views.health_check_dialog import HealthCheckDialog
+
+            recs = list(getattr(self, "_costflow_records", []) or [])
+            if getattr(self, "_v2_filtered_ids", None) is not None:
+                recs = [r for r in recs if r.record_id in self._v2_filtered_ids]
+            rows = [
+                {
+                    "record_id": r.record_id,
+                    "payee": r.get("payee"),
+                    "amount": r.get("amount"),
+                    "attachment_count": r.get("attachment_count"),
+                }
+                for r in recs
+            ]
+            findings = sort_findings(scan_anomalies(rows))
+            dao = OcrTextCacheDAO(self._costflow_db) if self._costflow_db is not None else None
+            search_fn = (lambda q: dao.search(q)) if dao is not None else None
+            HealthCheckDialog(self, findings=findings, search_fn=search_fn).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "本地体检", f"打开失败：\n{e}")
+
+    def _v2_open_file_translate(self) -> None:
+        """AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            from costflow.services.doc_intelligence import get_default_ocr_provider
+            from costflow.services.translate import translate_text
+            from costflow.views.file_translate_dialog import FileTranslateDialog
+
+            def translator(text, dst):
+                return translate_text(text, db=self._costflow_db, dst=dst).text
+
+            FileTranslateDialog(
+                self, translator=translator, ocr_provider=get_default_ocr_provider()
+            ).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "文件翻译", f"打开失败：\n{e}")
+
     def _v2_ai_chat_facts(self) -> dict:
         """把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。
 
@@ -2822,13 +3066,21 @@ class AnalysisMixin:
         from costflow.services import ai_chat, local_ai
 
         cfg = local_ai.load_config(self._costflow_db)
+        facts = self._v2_ai_chat_facts()
         if not cfg.get("enabled"):
-            dock.append_system(
-                "本地 AI 未启用。请在「AI ▾ → 本地 AI 设置」配置 Ollama 并勾选启用后再用。"
-            )
+            # F-M7: 没启用 Ollama 时, 常见统计题(超预算/合计…)仍用本地代码速答; 答不了再提示启用。
+            from costflow.services.local_query import answer_locally
+
+            direct = answer_locally(question, facts)
+            if direct:
+                dock.append_assistant(direct)
+            else:
+                dock.append_system(
+                    "本地 AI 未启用。常见统计问题（如「哪些科目超预算」「预算合计」）可直接问；"
+                    "更复杂的问答请在「AI ▾ → 本地 AI 设置」配置 Ollama 并启用。"
+                )
             return
         provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
-        facts = self._v2_ai_chat_facts()
         from costflow.views.ai_chat_dock import ChatWorker
 
         dock.set_busy(True)
