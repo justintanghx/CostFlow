@@ -427,7 +427,10 @@ class PersistenceMixin:
                 )
                 msg = f"已上传 {up} 个、下载 {down} 个修改。"
                 if conflicts:
-                    msg += f"\n冲突 {conflicts} 条已按后写赢处理(可在审阅查看被覆盖项)。"
+                    msg += (
+                        f"\n冲突 {conflicts} 条已按后写赢处理"
+                        "(可在「账户 ▾ → 同步冲突」里查看被覆盖项)。"
+                    )
                 QMessageBox.information(self, "同步完成", msg)
             else:  # pull / 其它 → 拉取
                 res = engine.pull()
@@ -435,13 +438,24 @@ class PersistenceMixin:
                 conflicts = int(res.get("conflicts", 0)) + int(res.get("cell_state_conflicts", 0))
                 msg = f"已同步 {applied} 个云端修改。"
                 if conflicts:
-                    msg += f"\n冲突 {conflicts} 条已按后写赢处理(可在审阅查看被覆盖项)。"
+                    msg += (
+                        f"\n冲突 {conflicts} 条已按后写赢处理"
+                        "(可在「账户 ▾ → 同步冲突」里查看被覆盖项)。"
+                    )
                 QMessageBox.information(self, "同步完成", msg)
         except Exception as e:
             import traceback
 
             traceback.print_exc()
             QMessageBox.warning(self, "云端同步", str(e))
+        finally:
+            # B4: 手动同步后刷新「同步冲突」角标(可能刚产生新的被覆盖记录)。
+            try:
+                refresh_badge = getattr(self, "_v2_refresh_conflict_badge", None)
+                if refresh_badge is not None:
+                    refresh_badge()
+            except Exception:
+                pass
 
     def _v2_persist_split_records(self, record_ids) -> None:
         """Persist edited split rows to the incremental split cache."""

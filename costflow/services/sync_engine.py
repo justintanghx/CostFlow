@@ -256,6 +256,28 @@ class SyncEngine:
             applied, conflicts = self.cloud.pull_remote_changes(progress=progress)
             result["cell_state"] = applied
             result["cell_state_conflicts"] = len(conflicts)
+            # ★B4 冲突收件箱: 车道 A 的冲突过去只计数就丢了(最热的 ~2.6 万格表, 两人改同一格时
+            #   本地保留自己的、云端较新的被无视)。这里落地到 conflict_log 让用户能在「同步冲突」里看到
+            #   「你这格和云端不一致」。去重: 同一格只留一条未处理记录(否则每 ~20 秒拉取重算会膨胀)。
+            clog = ConflictLogDAO(self.db)
+            for cf in conflicts:
+                ekey = f"{cf.record_id}:{cf.column}"
+                if clog.has_unresolved("cell_state", ekey):
+                    continue
+                clog.append(
+                    entity_type="cell_state",
+                    entity_key=ekey,
+                    field_key=cf.column,
+                    local_value=str(cf.local_value),
+                    remote_value=str(cf.remote_value),
+                    payload={
+                        "record_id": cf.record_id,
+                        "column": cf.column,
+                        "local_ts": cf.local_updated_at,
+                        "remote_ts": cf.remote_updated_at,
+                        "note": "本地保留了你的修改; 云端有一条更新的修改未被采用。",
+                    },
+                )
         except Exception as e:  # noqa: BLE001
             result["cell_state_error"] = str(e)
 
@@ -306,15 +328,17 @@ class SyncEngine:
             # 远端较新 → 远端赢; 若本地此键仍 pending(本地脏未推)→ 记冲突提醒被覆盖者。
             ekey = ":".join(str(v) for v in keyvals)
             if ekey in pending:
-                ConflictLogDAO(self.db).append(
-                    entity_type=etype,
-                    entity_key=ekey,
-                    field_key="",
-                    local_value="(本地待同步修改)",
-                    remote_value="(云端较新, 已按后写赢覆盖)",
-                    payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
-                )
-                result["conflicts"] = int(result["conflicts"]) + 1
+                clog = ConflictLogDAO(self.db)
+                if not clog.has_unresolved(etype, ekey):  # 去重: 同一键只留一条未处理
+                    clog.append(
+                        entity_type=etype,
+                        entity_key=ekey,
+                        field_key="",
+                        local_value="(本地待同步修改)",
+                        remote_value="(云端较新, 已按后写赢覆盖)",
+                        payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
+                    )
+                    result["conflicts"] = int(result["conflicts"]) + 1
         self._write_remote(mirror, remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
 

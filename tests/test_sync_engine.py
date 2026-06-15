@@ -719,3 +719,67 @@ def test_sync_pushes_then_pulls(tmp_path):
     assert res["pull"]["applied"] == 1  # 远端 R1 拉下来
     assert db.fetchone("SELECT 1 FROM cloud_project_profile WHERE project_id='R1'") is not None
     db.close()
+
+
+# ---------------------------------------------------------------------------
+# B4 冲突收件箱: 车道 A 冲突过去只计数就丢, 现在落地到 conflict_log(去重)。
+# ---------------------------------------------------------------------------
+
+
+class _ConflictCloud(_FakeCloud):
+    """pull_remote_changes 每次返回固定的一条车道 A 冲突(模拟两人改同一格)。"""
+
+    def pull_remote_changes(self, progress=None):
+        from costflow.services.cloud import SyncConflict
+
+        self.pull_remote_calls += 1
+        return (
+            0,
+            [
+                SyncConflict(
+                    record_id=42,
+                    column="amount",
+                    local_value="100",
+                    local_updated_at=5.0,
+                    remote_value="200",
+                    remote_updated_at=9.0,
+                )
+            ],
+        )
+
+
+def test_pull_persists_lane_a_conflict_to_inbox(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    res = SyncEngine(_ConflictCloud(), db).pull()
+    assert res["cell_state_conflicts"] == 1
+    rows = ConflictLogDAO(db).unresolved()
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["entity_type"] == "cell_state"
+    assert r["entity_key"] == "42:amount"
+    assert r["local_value"] == "100" and r["remote_value"] == "200"
+    db.close()
+
+
+def test_pull_dedupes_lane_a_conflict_across_pulls(tmp_path):
+    """同一格冲突每 ~20 秒拉取都会重算; 去重护栏保证收件箱只留一条未处理。"""
+    db = open_db(str(tmp_path / "t.db"))
+    eng = SyncEngine(_ConflictCloud(), db)
+    eng.pull()
+    eng.pull()
+    eng.pull()
+    assert ConflictLogDAO(db).unresolved_count() == 1
+    db.close()
+
+
+def test_resolved_lane_a_conflict_can_reappear(tmp_path):
+    """标记已处理后, 若该格仍与云端不一致(下次拉取又报)→ 允许重新出现一条新的未处理记录。"""
+    db = open_db(str(tmp_path / "t.db"))
+    clog = ConflictLogDAO(db)
+    eng = SyncEngine(_ConflictCloud(), db)
+    eng.pull()
+    clog.resolve_all(resolution="acknowledged", resolved_by="tester")
+    assert clog.unresolved_count() == 0
+    eng.pull()  # 仍不一致 → 再记一条
+    assert clog.unresolved_count() == 1
+    db.close()

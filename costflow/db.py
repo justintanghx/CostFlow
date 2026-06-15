@@ -3981,6 +3981,26 @@ class ConflictLogDAO:
         )
         return [self._row_to_dict(row) for row in rows]
 
+    def unresolved_count(self) -> int:
+        """未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。"""
+        row = self.db.fetchone(
+            "SELECT COUNT(*) AS n FROM conflict_log WHERE resolution IS NULL OR resolution=''"
+        )
+        return int(row["n"]) if row else 0
+
+    def has_unresolved(self, entity_type: str, entity_key: str) -> bool:
+        """该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算,
+        不去重会让 conflict_log 每 ~20 秒膨胀一行。一个键只保留一条未处理记录。"""
+        row = self.db.fetchone(
+            """
+            SELECT 1 FROM conflict_log
+            WHERE entity_type=? AND entity_key=? AND (resolution IS NULL OR resolution='')
+            LIMIT 1
+            """,
+            (entity_type, entity_key),
+        )
+        return row is not None
+
     def resolve(self, conflict_id: int, *, resolution: str, resolved_by: str) -> None:
         self.db.execute(
             """
@@ -3992,6 +4012,17 @@ class ConflictLogDAO:
             """,
             (resolution, resolved_by, time.time(), conflict_id),
         )
+
+    def resolve_all(self, *, resolution: str, resolved_by: str) -> int:
+        """一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。"""
+        cur = self.db.execute(
+            """
+            UPDATE conflict_log SET resolution=?, resolved_by=?, resolved_at=?
+            WHERE resolution IS NULL OR resolution=''
+            """,
+            (resolution, resolved_by, time.time()),
+        )
+        return int(cur.rowcount or 0)
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:

@@ -101,11 +101,22 @@ class WorkbookMixin:
                     self._costflow_sync_driver = SyncDriverService(
                         SyncEngine(cloud, self._costflow_db), parent=self
                     )
+                    # B4: 每次后台同步结束回 UI 线程刷新「同步冲突」角标(信号跨线程自动排队, 安全)。
+                    cb = getattr(self, "_v2_on_background_sync_finished", None)
+                    if cb is not None:
+                        self._costflow_sync_driver.syncFinished.connect(cb)
                     self._costflow_sync_driver.start()
                     self._costflow_sync_driver.sync_async()  # 开机先同步一次(工作线程, 不卡启动)
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None
+            # B4: 启动时先按本地 conflict_log 刷一次冲突角标(联网与否都刷)。
+            try:
+                refresh_badge = getattr(self, "_v2_refresh_conflict_badge", None)
+                if refresh_badge is not None:
+                    refresh_badge()
+            except Exception as e:
+                print(f"conflict badge refresh warning: {e}")
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService

@@ -393,6 +393,61 @@ class MainWindow(
                     act.setVisible(is_admin)
         except Exception:
             pass
+        self._v2_refresh_conflict_badge()
+
+    def _v2_conflict_count(self) -> int:
+        """未处理同步冲突条数(读本地 conflict_log; 出错/无库时为 0)。"""
+        try:
+            db = getattr(self, "_costflow_db", None)
+            if db is None:
+                return 0
+            from costflow.views.conflict_inbox_dialog import unresolved_conflict_count
+
+            return unresolved_conflict_count(db)
+        except Exception:
+            return 0
+
+    def _v2_refresh_conflict_badge(self) -> None:
+        """刷新账户按钮的「⚠」角标 + 同步冲突菜单项上的条数(有未处理冲突才显眼)。
+
+        启动时、每次后台同步结束、打开账户菜单时各刷一次。纯本地读, 不联网, 失败静默。"""
+        try:
+            n = self._v2_conflict_count()
+        except Exception:
+            n = 0
+        try:
+            act = getattr(self, "_v2_conflict_action", None)
+            if act is not None:
+                act.setText(f"同步冲突 ({n})…" if n else "同步冲突…")
+        except Exception:
+            pass
+        try:
+            btn = getattr(self, "_v2_account_btn", None)
+            if btn is not None:
+                btn.setText("账户 ⚠▾" if n else "账户 ▾")
+        except Exception:
+            pass
+
+    def _v2_show_conflict_inbox(self) -> None:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
+
+            who = "local"
+            sess = getattr(self, "session", None)
+            if sess is not None:
+                who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
+            ConflictInboxDialog(db, resolved_by=str(who), parent=self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "同步冲突", f"无法打开同步冲突窗口：\n{e}")
+        finally:
+            self._v2_refresh_conflict_badge()
+
+    def _v2_on_background_sync_finished(self, _result=None) -> None:
+        """后台定时同步结束后回到 UI 线程: 只刷新冲突角标(非阻塞, 不弹窗打扰)。"""
+        self._v2_refresh_conflict_badge()
 
     def _v2_user_management(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
@@ -1155,6 +1210,11 @@ class MainWindow(
         )
         self._v2_online_action = account_menu.addAction(
             "在线用户…", self._v2_online_sessions
+        )
+        account_menu.addSeparator()
+        # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
+        self._v2_conflict_action = account_menu.addAction(
+            "同步冲突…", self._v2_show_conflict_inbox
         )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
