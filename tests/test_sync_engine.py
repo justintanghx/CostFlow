@@ -36,10 +36,11 @@ class _FakeCloud:
         return 0
 
     def pull_rows(self, table, since=0.0):
+        # 镜像生产: .gte(>=) 语义(防边界 tie 漏行)。
         return [
             dict(r)
             for r in self.remote.get(table, [])
-            if float(r.get("updated_at") or 0) > float(since or 0)
+            if float(r.get("updated_at") or 0) >= float(since or 0)
         ]
 
     def pull_remote_changes(self, progress=None):
@@ -575,6 +576,90 @@ def test_pull_cell_state_lane_always_runs(tmp_path):
     cloud = _FakeCloud()
     res = SyncEngine(cloud, db).pull()
     assert cloud.pull_remote_calls == 1 and res["status"] == "ok"
+    db.close()
+
+
+def test_pull_leaves_watermark_when_a_row_fails_to_apply(tmp_path):
+    """硬审计 critical 修复: 某行 apply 失败 → 水位线**不推进** → 下次整表重拉, 绝不永久漏行。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(project_id="OK", updated_at="10.0"),
+                _remote_profile(project_id="BOOM", updated_at="20.0"),
+            ]
+        }
+    )
+
+    class _BoomEngine(SyncEngine):
+        def _apply_remote(self, mirror, etype, remote, rts, pending, result):
+            if remote.get("project_id") == "BOOM":
+                raise RuntimeError("boom apply")
+            return super()._apply_remote(mirror, etype, remote, rts, pending, result)
+
+    _BoomEngine(cloud, db).pull()
+    # 有行失败 → 水位线没推进(留在 0/无), 下次会重拉(包含 BOOM 行)。
+    wm = db.fetchone("SELECT value FROM sync_state WHERE key='pull_wm:project_profile'")
+    assert wm is None or float(wm["value"]) == 0.0
+    # 但 OK 行照样应用了(单行失败不连累其余)。
+    assert db.fetchone("SELECT 1 FROM cloud_project_profile WHERE project_id='OK'") is not None
+    db.close()
+
+
+def test_pull_gte_boundary_row_not_dropped(tmp_path):
+    """边界 tie: 新行与水位线 ts 相等, .gte 仍能取到(用 .gt 会永久漏)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(project_id="A", updated_at="5.0")]}
+    )
+    eng = SyncEngine(cloud, db)
+    eng.pull()  # 水位线 → 5.0
+    # 之后另一台机器写了 B, 也恰好 ts=5.0(批量共享 now 很常见)。
+    cloud.remote["cloud_project_profile"].append(_remote_profile(project_id="B", updated_at="5.0"))
+    eng.pull()
+    assert db.fetchone("SELECT 1 FROM cloud_project_profile WHERE project_id='B'") is not None
+    db.close()
+
+
+def test_lane_a_cell_state_watermark_is_max_remote_ts_not_wallclock(tmp_path):
+    """硬审计 critical 修复: cell_state(车道A) 水位线取「已见最大远端 ts」, 绝不用本地墙钟。"""
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client._user_id = "u1"  # is_logged_in
+    client._configured = True
+
+    class _Resp:
+        def __init__(self, data):
+            self.data = data
+
+    class _Q:
+        def __init__(self, rows):
+            self._rows, self._val = rows, 0.0
+
+        def select(self, *a):
+            return self
+
+        def gte(self, col, val):
+            self._val = float(val)
+            return self
+
+        def execute(self):
+            return _Resp([r for r in self._rows if float(r["updated_at"]) >= self._val])
+
+    class _C:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def table(self, name):
+            return _Q(self._rows)
+
+    client._client = _C([{"record_id": 1, "column": "x", "value": "v", "updated_at": 30.0}])
+    applied, conflicts = client.pull_remote_changes()
+    assert applied == 1
+    wm = float(client._setting(CONFIG_KEYS["last_pull"]) or 0.0)
+    assert wm == 30.0  # = 最大远端 ts, 不是 time.time()(那会是 ~1.7e9)
     db.close()
 
 

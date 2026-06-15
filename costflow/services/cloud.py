@@ -675,15 +675,20 @@ class CloudClient:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
         last = float(self._setting(CONFIG_KEYS["last_pull"]) or 0.0)
-        rsp = c.table("cell_state").select("*").gt("updated_at", last).execute()
+        # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
+        # 用 >= 重取边界行无害(下面 is_user_modified=0 守卫 + 幂等 upsert 重放安全)。
+        rsp = c.table("cell_state").select("*").gte("updated_at", last).execute()
         rows = rsp.data or []
         conflicts: List[SyncConflict] = []
         applied = 0
+        max_ts = last  # ★水位线取「已见最大远端 ts」, 绝不用本地墙钟(同 Lane B 的 R6, 防时钟偏移永久漏行)
         for r in rows:
             rid = int(r["record_id"])
             col = r["column"]
             remote_val = r.get("value") or ""
             remote_ts = float(r.get("updated_at") or 0.0)
+            if remote_ts > max_ts:
+                max_ts = remote_ts
             local = self.db.fetchone(
                 "SELECT value, updated_at, is_user_modified "
                 "FROM cell_state WHERE record_id=? AND column=?",
@@ -708,8 +713,7 @@ class CloudClient:
                 (rid, col, remote_val, "cloud", remote_ts),
             )
             applied += 1
-        now = time.time()
-        self._save_setting(CONFIG_KEYS["last_pull"], str(now))
+        self._save_setting(CONFIG_KEYS["last_pull"], str(max_ts))
         progress(f"同步：应用 {applied} 个云端修改，{len(conflicts)} 个冲突。")
         return applied, conflicts
 
@@ -736,5 +740,7 @@ class CloudClient:
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
-        rsp = c.table(table).select("*").gt("updated_at", since).execute()
+        # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
+        # 重取边界行无害——_apply_remote 的数值 LWW(rts<=lts 跳过)让重放幂等。
+        rsp = c.table(table).select("*").gte("updated_at", since).execute()
         return list(rsp.data or [])

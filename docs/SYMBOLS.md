@@ -1923,8 +1923,8 @@ _Supabase cloud sync + auth (item 13).._
 | method | `CloudClient.current_user_label` | 637 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
 | method | `CloudClient.push_local_changes` | 644 |  |
 | method | `CloudClient.pull_remote_changes` | 671 |  |
-| method | `CloudClient.push_rows` | 716 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
-| method | `CloudClient.pull_rows` | 730 | 拉某镜像表里 ``updated_at > since`` 的远端行(Phase 4 车道 B 下行)。 |
+| method | `CloudClient.push_rows` | 720 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
+| method | `CloudClient.pull_rows` | 734 | 拉某镜像表里 ``updated_at > since`` 的远端行(Phase 4 车道 B 下行)。 |
 
 ### `costflow/services/contract_ledger_import.py`
 
@@ -2769,13 +2769,13 @@ _统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干
 | method | `SyncEngine.push` | 98 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
 | method | `SyncEngine._canonical_row `(private)`` | 163 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
 | method | `SyncEngine.pull` | 187 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
-| method | `SyncEngine.sync` | 247 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
-| method | `SyncEngine._where `(private)`` | 256 |  |
-| method | `SyncEngine._apply_remote `(private)`` | 259 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
-| method | `SyncEngine._write_remote `(private)`` | 300 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
-| method | `SyncEngine._pending_keys `(private)`` | 326 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
-| method | `SyncEngine._pull_watermark `(private)`` | 334 |  |
-| method | `SyncEngine._set_pull_watermark `(private)`` | 340 |  |
+| method | `SyncEngine.sync` | 252 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
+| method | `SyncEngine._where `(private)`` | 261 |  |
+| method | `SyncEngine._apply_remote `(private)`` | 264 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
+| method | `SyncEngine._write_remote `(private)`` | 305 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
+| method | `SyncEngine._pending_keys `(private)`` | 331 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
+| method | `SyncEngine._pull_watermark `(private)`` | 339 |  |
+| method | `SyncEngine._set_pull_watermark `(private)`` | 345 |  |
 
 ### `costflow/services/translate.py`
 

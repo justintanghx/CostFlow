@@ -217,6 +217,7 @@ class SyncEngine:
                 continue
             pending = self._pending_keys(etype)
             max_ts = wm
+            had_failure = False
             for remote in remote_rows:
                 rts = _to_float(remote.get("updated_at"))
                 if rts > max_ts:
@@ -224,11 +225,15 @@ class SyncEngine:
                 try:
                     self._apply_remote(mirror, etype, remote, rts, pending, result)
                 except Exception as e:  # noqa: BLE001 — 单行失败不连累其余
+                    had_failure = True
                     result.setdefault("errors", []).append(  # type: ignore[attr-defined]
                         f"{etype} apply: {e}"
                     )
             # R6: 水位线 = 已见最大远端 ts(绝不用本地墙钟, 防时钟偏移漏行)。
-            self._set_pull_watermark(etype, max_ts)
+            # ★但只在本表全部行都成功应用时才推进——否则把水位线留在原处, 下次整表重拉,
+            #   绝不让某行 apply 失败却被水位线越过 → 该行永远 .gte 不到 → 永久漏行(审计 critical)。
+            if not had_failure:
+                self._set_pull_watermark(etype, max_ts)
 
         # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。
         try:
