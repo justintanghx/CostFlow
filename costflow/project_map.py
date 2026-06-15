@@ -32,6 +32,7 @@ import pandas as pd
 
 try:
     from rapidfuzz import fuzz, process as _rf_process
+
     _HAS_RAPIDFUZZ = True
 except ImportError:  # pragma: no cover - fallback
     _rf_process = None  # type: ignore
@@ -47,18 +48,32 @@ ID_CHILD_PATTERN = re.compile(r"^(S\d{4})-(\d{2})$", re.IGNORECASE)
 
 # Street-type tokens normalized to a single canonical suffix for matching.
 _STREET_SUFFIX_MAP = {
-    "drive": "dr", "drv": "dr", "dr": "dr",
-    "street": "st", "str": "st", "st": "st",
-    "avenue": "ave", "av": "ave", "ave": "ave",
-    "road": "rd", "rd": "rd",
-    "boulevard": "blvd", "blvd": "blvd",
-    "lane": "ln", "ln": "ln",
-    "court": "ct", "ct": "ct",
-    "place": "pl", "pl": "pl",
+    "drive": "dr",
+    "drv": "dr",
+    "dr": "dr",
+    "street": "st",
+    "str": "st",
+    "st": "st",
+    "avenue": "ave",
+    "av": "ave",
+    "ave": "ave",
+    "road": "rd",
+    "rd": "rd",
+    "boulevard": "blvd",
+    "blvd": "blvd",
+    "lane": "ln",
+    "ln": "ln",
+    "court": "ct",
+    "ct": "ct",
+    "place": "pl",
+    "pl": "pl",
     "way": "way",
-    "circle": "cir", "cir": "cir",
-    "terrace": "ter", "ter": "ter",
-    "parkway": "pkwy", "pkwy": "pkwy",
+    "circle": "cir",
+    "cir": "cir",
+    "terrace": "ter",
+    "ter": "ter",
+    "parkway": "pkwy",
+    "pkwy": "pkwy",
 }
 _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
 _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
@@ -68,13 +83,14 @@ _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
 # Data classes
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class Project:
     project_id: str
     name: str
-    door_number: str = ""          # leading numeric token in Name
+    door_number: str = ""  # leading numeric token in Name
     street_tokens: List[str] = field(default_factory=list)
-    is_parent: bool = True         # S0069-00 is parent; S0069-01 is child
+    is_parent: bool = True  # S0069-00 is parent; S0069-01 is child
     parent_id: Optional[str] = None  # for children, the parent project_id
 
     @property
@@ -84,10 +100,10 @@ class Project:
 
 @dataclass
 class ProjectMatch:
-    token: str                 # original input token
+    token: str  # original input token
     matched: Optional[Project]  # best parent project (after collapse)
     raw_match: Optional[Project] = None  # the actual matched project (may be child)
-    method: str = ""           # exact_id / exact_name / door / fuzzy / none
+    method: str = ""  # exact_id / exact_name / door / fuzzy / none
     score: float = 0.0
     ambiguous: List[Project] = field(default_factory=list)
 
@@ -141,6 +157,7 @@ class VendorResolution:
 # Loader
 # ---------------------------------------------------------------------------
 
+
 def _leading_number(text: str) -> str:
     m = re.match(r"^\s*(\d+[A-Za-z]?)\b", text or "")
     return m.group(1) if m else ""
@@ -183,8 +200,20 @@ def normalize_address_core(text: str) -> str:
     if not tokens:
         return ""
     stop_tokens = {
-        "apt", "apartment", "unit", "suite", "ste", "lot", "lots", "building",
-        "bldg", "phase", "labor", "material", "materials", "fee",
+        "apt",
+        "apartment",
+        "unit",
+        "suite",
+        "ste",
+        "lot",
+        "lots",
+        "building",
+        "bldg",
+        "phase",
+        "labor",
+        "material",
+        "materials",
+        "fee",
     }
     core: List[str] = []
     for tok in tokens:
@@ -212,13 +241,17 @@ def expanded_address_cores(text: str) -> List[str]:
     if len(tokens) < 3:
         return out
     suffix_idx = next(
-        (i for i, tok in enumerate(tokens) if tok in _STREET_SUFFIX_VALUES or tok in {"way", "cir", "ter", "pkwy"}),
+        (
+            i
+            for i, tok in enumerate(tokens)
+            if tok in _STREET_SUFFIX_VALUES or tok in {"way", "cir", "ter", "pkwy"}
+        ),
         -1,
     )
     if suffix_idx < 1:
         return out
-    street_tail = tokens[suffix_idx - 1:suffix_idx + 1]
-    leading = tokens[:suffix_idx - 1]
+    street_tail = tokens[suffix_idx - 1 : suffix_idx + 1]
+    leading = tokens[: suffix_idx - 1]
     doors = [tok for tok in leading if re.fullmatch(r"\d+[a-z]?", tok, re.IGNORECASE)]
     for door in doors:
         variant = " ".join([door] + street_tail).strip()
@@ -287,7 +320,9 @@ class ProjectIndex:
                 base_groups.setdefault(base, []).append(p)
         for base, items in base_groups.items():
             plain = next((p for p in items if (p.project_id or "").upper() == base), None)
-            parent00 = next((p for p in items if (p.project_id or "").upper() == f"{base}-00"), None)
+            parent00 = next(
+                (p for p in items if (p.project_id or "").upper() == f"{base}-00"), None
+            )
             self.parent_by_base[base] = plain or parent00 or items[0]
         # Door-number -> list of parent projects sharing that leading number.
         self.by_door: Dict[str, List[Project]] = {}
@@ -295,9 +330,7 @@ class ProjectIndex:
             if not p.is_parent:
                 continue
             doors = {
-                _door_number(core)
-                for core in expanded_address_cores(p.name)
-                if _door_number(core)
+                _door_number(core) for core in expanded_address_cores(p.name) if _door_number(core)
             }
             if p.door_number:
                 doors.add(p.door_number.lower())
@@ -316,9 +349,7 @@ class ProjectIndex:
             (f"{p.project_id} {p.name}".lower(), p) for p in self.all if p.is_parent
         ]
         self._norm_core_choices: List[Tuple[str, Project]] = [
-            (core, p)
-            for p in self.all if p.is_parent
-            for core in expanded_address_cores(p.name)
+            (core, p) for p in self.all if p.is_parent for core in expanded_address_cores(p.name)
         ]
         self._prefix_core_choices: List[Tuple[str, Project]] = [
             (address_prefix_core(core), p)
@@ -519,8 +550,10 @@ class ProjectResolver:
         ignores: Optional[Iterable[str]] = None,
     ):
         self.index = index or ProjectIndex([])
-        self.aliases = {str(k or "").strip().casefold(): str(v or "").strip()
-                        for k, v in (aliases or {}).items()}
+        self.aliases = {
+            str(k or "").strip().casefold(): str(v or "").strip()
+            for k, v in (aliases or {}).items()
+        }
         self.ignores = {str(v or "").strip().casefold() for v in (ignores or [])}
         self._cache: Dict[str, ProjectResolution] = {}
 
@@ -556,7 +589,9 @@ class ProjectResolver:
         elif match.matched:
             res = self._from_project(raw, match.matched, match.method, match.score, state)
         else:
-            res = ProjectResolution(raw_token=raw, state="unmatched", method=match.method, score=match.score)
+            res = ProjectResolution(
+                raw_token=raw, state="unmatched", method=match.method, score=match.score
+            )
         self._cache[cache_key] = res
         return res
 
@@ -611,7 +646,9 @@ class SplitProjectRecognition:
     needs_confirm: bool = True
 
 
-def recognize_split_project(resolver: "ProjectResolver", project_name: str) -> SplitProjectRecognition:
+def recognize_split_project(
+    resolver: "ProjectResolver", project_name: str
+) -> SplitProjectRecognition:
     """Recognize a 二级行's already-split project name against the master Project
     list.
 
@@ -630,19 +667,60 @@ def recognize_split_project(resolver: "ProjectResolver", project_name: str) -> S
 
 
 _VENDOR_STOP_WORDS = {
-    "the", "inc", "incorporated", "llc", "ltd", "co", "corp", "corporation",
-    "company", "limited", "services", "service", "group", "lot", "unit", "apt",
-    "suite", "ste",
+    "the",
+    "inc",
+    "incorporated",
+    "llc",
+    "ltd",
+    "co",
+    "corp",
+    "corporation",
+    "company",
+    "limited",
+    "services",
+    "service",
+    "group",
+    "lot",
+    "unit",
+    "apt",
+    "suite",
+    "ste",
 }
+
+
+def _near_token_overlap(words_a: set, words_b: set) -> int:
+    """近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。
+
+    取较短的一组词, 每个 token 在另一组里找**精确命中**或**高相似**(SequenceMatcher ≥ 0.86 且
+    两边长度都 ≥ 4)的对应(每个长名 token 最多用一次)。用于容忍单 token 的拼写小误差
+    (如 ``alcanje`` ↔ ``alcaje``), 而**不会**把姓氏不同的人凑成一对(如 ``guzman`` ↔ ``alcaje``
+    相似度远低于 0.86 → 不算)。短 token(<4) 不做模糊, 避免 ``li``↔``lu`` 这类误配。
+    """
+    short, long = (words_a, words_b) if len(words_a) <= len(words_b) else (words_b, words_a)
+    used: set = set()
+    count = 0
+    for t in short:
+        match = None
+        # 先找精确命中(优先), 再找高相似。
+        if t in long and t not in used:
+            match = t
+        else:
+            for u in long:
+                if u in used:
+                    continue
+                if len(t) >= 4 and len(u) >= 4 and SequenceMatcher(None, t, u).ratio() >= 0.86:
+                    match = u
+                    break
+        if match is not None:
+            used.add(match)
+            count += 1
+    return count
 
 
 def _vendor_profile(name: str) -> dict:
     raw = str(name or "").strip()
     folded = raw.casefold().replace("&", " and ")
-    words = [
-        w for w in re.split(r"[^0-9a-z]+", folded)
-        if w and w not in _VENDOR_STOP_WORDS
-    ]
+    words = [w for w in re.split(r"[^0-9a-z]+", folded) if w and w not in _VENDOR_STOP_WORDS]
     compact = "".join(words) or re.sub(r"[^0-9a-z]+", "", folded)
     return {
         "raw": raw,
@@ -659,7 +737,9 @@ class VendorIndex:
         self.all: List[Vendor] = list(vendors)
         self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
         self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
-        self._profiles: List[Tuple[dict, Vendor]] = [(_vendor_profile(v.name), v) for v in self.all if v.name]
+        self._profiles: List[Tuple[dict, Vendor]] = [
+            (_vendor_profile(v.name), v) for v in self.all if v.name
+        ]
 
     def resolve_one(self, raw_name: str) -> VendorResolution:
         raw = str(raw_name or "").strip()
@@ -671,7 +751,11 @@ class VendorIndex:
         folded = raw.casefold()
         if folded in self.by_name_lower:
             return self._wrap(raw, self.by_name_lower[folded], "exact_name", 1.0, "confirmed")
-        substring_hits = [v for v in self.all if folded and (folded in v.name.casefold() or v.name.casefold() in folded)]
+        substring_hits = [
+            v
+            for v in self.all
+            if folded and (folded in v.name.casefold() or v.name.casefold() in folded)
+        ]
         if len(substring_hits) == 1:
             return self._wrap(raw, substring_hits[0], "contains", 0.92, "confirmed")
         profile = _vendor_profile(raw)
@@ -684,7 +768,9 @@ class VendorIndex:
         if not scored:
             return VendorResolution(raw_name=raw, state="unmatched")
         if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.04:
-            return VendorResolution(raw_name=raw, state="ambiguous", method=scored[0][2], score=scored[0][0])
+            return VendorResolution(
+                raw_name=raw, state="ambiguous", method=scored[0][2], score=scored[0][0]
+            )
         score, vendor, method = scored[0]
         state = "confirmed" if score >= 0.93 else "suggested"
         return self._wrap(raw, vendor, method, score, state)
@@ -704,6 +790,17 @@ class VendorIndex:
             ratio = overlap / max(1, min(len(words_a), len(words_b)))
             if ratio >= 0.8 and min(len(words_a), len(words_b)) >= 2:
                 return ratio, "tokens"
+            # 加强识别(条11 后续·owner): 容忍单 token 拼写小误差 → 把"近似 token"也算进重叠。
+            # 成立条件(都满足才算, 标 0.90=suggested 黄底待复核, 不自动 confirmed):
+            #   ① 近似重叠 > 精确重叠(确实靠模糊才多认出来的);
+            #   ② 覆盖短名 ≥0.8(短名几乎全对上);
+            #   ③ 覆盖长名 ≥0.6(防止"短的通用名"被吞进"更长的不同公司名", 如 Floor and Decor
+            #      被错配进 Supereva Floors and Decor —— 长名里 Supereva 没对应 → 覆盖率低 → 拒)。
+            lo, hi = min(len(words_a), len(words_b)), max(len(words_a), len(words_b))
+            if lo >= 2:
+                near = _near_token_overlap(words_a, words_b)
+                if near > overlap and near / lo >= 0.8 and near / hi >= 0.6:
+                    return 0.90, "fuzzy_token"
         token_a = a.get("token_key", "")
         token_b = b.get("token_key", "")
         if token_a and token_b:
@@ -722,12 +819,38 @@ class VendorIndex:
         )
 
 
+# 模糊识别(fuzzy_token)永久排除标记(条11 后续·owner 2026-06-15 选「开启强化识别」)。
+# 这些是 owner/复核确认为**不同实体**、但拼写碰巧像、会被模糊误并的——按 token 命中即拦截
+# (覆盖其全部写法, 含 ZELLE 备注里的)。放代码里 = 不怕清库, 永久有效。需要再加直接扩这里。
+#   supereva       = Supereva Floors and Decor(承包商) ≠ Floor and Decor(零售连锁)
+#   geoengineering = GeoEngineering Consultants ≠ Calgeotech Engineering Consultants
+DEFAULT_FUZZY_BLOCK_TOKENS = frozenset({"supereva", "geoengineering"})
+
+
 class VendorResolver:
-    def __init__(self, index: Optional[VendorIndex], *, aliases: Optional[Dict[str, str]] = None):
+    def __init__(
+        self,
+        index: Optional[VendorIndex],
+        *,
+        aliases: Optional[Dict[str, str]] = None,
+        fuzzy_block_tokens: Optional[set] = None,
+    ):
         self.index = index or VendorIndex([])
-        self.aliases = {str(k or "").strip().casefold(): str(v or "").strip()
-                        for k, v in (aliases or {}).items()}
+        self.aliases = {
+            str(k or "").strip().casefold(): str(v or "").strip()
+            for k, v in (aliases or {}).items()
+        }
+        # 代码内置默认 + 调用方(设置)增量, 都小写。
+        self.fuzzy_block_tokens = set(DEFAULT_FUZZY_BLOCK_TOKENS) | {
+            str(t or "").strip().casefold()
+            for t in (fuzzy_block_tokens or ())
+            if str(t or "").strip()
+        }
         self._cache: Dict[str, VendorResolution] = {}
+
+    def _fuzzy_blocked(self, key: str) -> bool:
+        """raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。"""
+        return any(tok in key for tok in self.fuzzy_block_tokens)
 
     def resolve(self, raw_name: str) -> VendorResolution:
         raw = str(raw_name or "").strip()
@@ -742,6 +865,9 @@ class VendorResolver:
                 self._cache[key] = res
                 return res
         res = self.index.resolve_one(raw)
+        # 排除名单: 模糊命中(fuzzy_token)且名字含被拦标记 → 当作没认出(精确/缩写命中不受影响)。
+        if getattr(res, "method", "") == "fuzzy_token" and self._fuzzy_blocked(key):
+            res = VendorResolution(raw_name=raw, state="unmatched")
         self._cache[key] = res
         return res
 
@@ -749,6 +875,7 @@ class VendorResolver:
 # ---------------------------------------------------------------------------
 # Loading
 # ---------------------------------------------------------------------------
+
 
 def _resolve_column(df: pd.DataFrame, candidates: Sequence[str]) -> Optional[str]:
     cmap = {str(c).strip().casefold(): c for c in df.columns}
@@ -850,12 +977,29 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
         return VendorIndex([])
     if df.empty:
         return VendorIndex([])
-    col_id = _resolve_column(df, [
-        "Vendor ID", "VendorID", "ID", "供应商编号", "供应商ID", "Vendor No", "Vendor No.",
-    ])
-    col_name = _resolve_column(df, [
-        "Vendor Name", "Name", "Supplier Name", "供应商名称", "收款单位", "Vendor",
-    ])
+    col_id = _resolve_column(
+        df,
+        [
+            "Vendor ID",
+            "VendorID",
+            "ID",
+            "供应商编号",
+            "供应商ID",
+            "Vendor No",
+            "Vendor No.",
+        ],
+    )
+    col_name = _resolve_column(
+        df,
+        [
+            "Vendor Name",
+            "Name",
+            "Supplier Name",
+            "供应商名称",
+            "收款单位",
+            "Vendor",
+        ],
+    )
     if col_id is None and col_name is None:
         return VendorIndex([])
     vendors: List[Vendor] = []
@@ -876,6 +1020,7 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
 # ---------------------------------------------------------------------------
 # Convenience for the legacy resolver use-case (Lark&Ramp_total mapping)
 # ---------------------------------------------------------------------------
+
 
 def resolve_record_addresses(
     addr_text: str,

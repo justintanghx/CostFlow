@@ -148,6 +148,57 @@ class WorkerRosterViewTest(unittest.TestCase):
         self.assertEqual(float(wr.cells["wk_applied_amount"].replace(",", "")), 300.0)
 
 
+class WorkerCodeOverridesFlowCodeTest(unittest.TestCase):
+    """条11 后续(owner 2026-06-15): 收款单位是工人的流程, 工人工种码**覆盖**流程识别码
+    (因部分流程源头码本身就错)。多工种歧义→退回流程码; 非工人→不受影响。"""
+
+    class _SR:
+        def __init__(self, recognized, cost_code=""):
+            self.recognized_cost_code = recognized
+            self.cost_code = cost_code or recognized
+
+    def _rec_payee(self, name):
+        rec = _rec(1, name)
+        rec.derived["recognized_vendor_name"] = name  # 流程识别收款单位=标准名
+        return rec
+
+    def test_single_trade_worker_overrides_wrong_flow_code(self):
+        from costflow.views import presenter
+
+        presenter._set_worker_codes_map({"张三": ["06-11-0010"]})
+        try:
+            code = presenter._grouping_code_with_worker(
+                self._rec_payee("张三"), self._SR("09-91-0010")
+            )
+            self.assertEqual(code, "06-11-0010")  # 工人码覆盖流程的(可能错的)码
+        finally:
+            presenter._set_worker_codes_map({})
+
+    def test_multi_trade_worker_keeps_flow_code(self):
+        from costflow.views import presenter
+
+        presenter._set_worker_codes_map({"张三": ["06-11-0010", "09-91-0010"]})
+        try:
+            code = presenter._grouping_code_with_worker(
+                self._rec_payee("张三"), self._SR("02-40-0000")
+            )
+            self.assertEqual(code, "02-40-0000")  # 多工种歧义→退回流程识别码
+        finally:
+            presenter._set_worker_codes_map({})
+
+    def test_non_worker_flow_unaffected(self):
+        from costflow.views import presenter
+
+        presenter._set_worker_codes_map({"张三": ["06-11-0010"]})
+        try:
+            code = presenter._grouping_code_with_worker(
+                self._rec_payee("王五"), self._SR("09-91-0010")
+            )
+            self.assertEqual(code, "09-91-0010")  # 非工人收款单位→用流程识别码
+        finally:
+            presenter._set_worker_codes_map({})
+
+
 class WorkerRosterDAORecognizedNameTest(unittest.TestCase):
     """条11-3: 识别工人名称人工覆盖存 raw_json — 写入/保留/清除闭环。"""
 

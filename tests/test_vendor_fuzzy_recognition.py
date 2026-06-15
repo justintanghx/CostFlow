@@ -1,0 +1,82 @@
+"""修复批2·条11 后续(owner 2026-06-15「开启强化识别」): 供应商识别容忍单 token 拼写小误差,
+但不误并不同实体, 且精确匹配永远优先, 排除名单永久拦截已知误并。"""
+
+import unittest
+
+from costflow.project_map import Vendor, VendorIndex, VendorResolver
+
+
+def _idx(names):
+    return VendorIndex([Vendor(vendor_id=f"V{i}", name=n) for i, n in enumerate(names)])
+
+
+class VendorFuzzyMatchTest(unittest.TestCase):
+    def test_typo_in_one_token_matches_as_suggested(self):
+        # Alcanje ↔ Alcaje(差一字) + Juan Carlos 完全对上 → 模糊命中(suggested 黄底待复核)。
+        idx = _idx(["Juan Carlos Alcaje Miralles", "Some Other Vendor"])
+        r = idx.resolve_one("Juan Carlos Alcanje")
+        self.assertEqual(r.vendor_name, "Juan Carlos Alcaje Miralles")
+        self.assertEqual(r.method, "fuzzy_token")
+        self.assertEqual(r.state, "suggested")
+
+    def test_different_surname_not_matched(self):
+        # Guzman ≠ Alcaje/Miralles → 只 Juan Carlos 对上(2/3)→ 不匹配(不误并不同人)。
+        idx = _idx(["Juan Carlos Alcaje Miralles"])
+        r = idx.resolve_one("Juan Carlos Guzman")
+        self.assertEqual(r.vendor_id, "")
+        self.assertEqual(r.state, "unmatched")
+
+    def test_exact_name_wins_over_fuzzy(self):
+        # 同时存在 Armando Paz 与 Amando Paz Soriano → 精确匹配自己, 不会模糊到另一个人。
+        idx = _idx(["Armando Paz", "Amando Paz Soriano"])
+        r = idx.resolve_one("Armando Paz")
+        self.assertEqual(r.vendor_name, "Armando Paz")
+        self.assertEqual(r.method, "exact_name")
+
+    def test_short_tokens_not_fuzzed(self):
+        # 短 token(<4)不做模糊: Li/Lu 不算近似, 仅 Wang 对上(1/2)→ 不匹配。
+        idx = _idx(["Li Wang", "Other Co"])
+        r = idx.resolve_one("Lu Wang")
+        self.assertEqual(r.state, "unmatched")
+
+    def test_typo_in_company_token(self):
+        # Innovations ↔ Innovation + J N 对上 → 模糊命中。
+        idx = _idx(["J N CONSTRUCTION INNOVATION"])
+        r = idx.resolve_one("J N Innovations")
+        self.assertEqual(r.method, "fuzzy_token")
+
+
+class VendorFuzzyBlocklistTest(unittest.TestCase):
+    def test_default_blocklist_suppresses_supereva(self):
+        # Supereva Floors and Decor(承包商) 不该模糊到 Floor and Decor(零售) → 默认排除名单拦截。
+        idx = _idx(["Floor and Decor"])
+        r = VendorResolver(idx).resolve("Supereva Floors and Decor Inc")
+        self.assertEqual(r.state, "unmatched")
+        self.assertEqual(r.vendor_id, "")
+
+    def test_default_blocklist_suppresses_geoengineering(self):
+        idx = _idx(["Calgeotech Engineering Consultants, Inc."])
+        r = VendorResolver(idx).resolve("GeoEngineering Consultants, Inc.")
+        self.assertEqual(r.state, "unmatched")
+
+    def test_non_blocked_fuzzy_still_works_via_resolver(self):
+        idx = _idx(["Juan Carlos Alcaje Miralles"])
+        r = VendorResolver(idx).resolve("Juan Carlos Alcanje")
+        self.assertEqual(r.vendor_name, "Juan Carlos Alcaje Miralles")
+        self.assertEqual(r.method, "fuzzy_token")
+
+    def test_custom_block_token_added(self):
+        idx = _idx(["Juan Carlos Alcaje Miralles"])
+        r = VendorResolver(idx, fuzzy_block_tokens={"alcanje"}).resolve("Juan Carlos Alcanje")
+        self.assertEqual(r.state, "unmatched")
+
+    def test_blocklist_does_not_affect_exact(self):
+        # 排除名单只拦模糊; 若 Supereva 本身是供应商, 精确匹配不受影响。
+        idx = _idx(["Supereva Floors and Decor Inc"])
+        r = VendorResolver(idx).resolve("Supereva Floors and Decor Inc")
+        self.assertEqual(r.method, "exact_name")
+        self.assertEqual(r.state, "confirmed")
+
+
+if __name__ == "__main__":
+    unittest.main()

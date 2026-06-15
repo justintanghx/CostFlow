@@ -1391,11 +1391,10 @@ def _grouping_code(sr) -> str:
 
 
 def _grouping_code_with_worker(rec, sr) -> str:
-    """分组码, 但叶子无识别码且「识别收款单位是工人名单里的工人」时(R4), 用工人对应 Cost Code
-    (流程行自身码优先[此处为空] → 工人单码用 / 多码歧义则不补)。其余同 ``_grouping_code``。"""
-    recognized = getattr(sr, "recognized_cost_code", "") or ""
-    if recognized:
-        return recognized
+    """分组码: 「识别收款单位是工人名单里的工人」时, **工人工种码优先于流程自己识别的码**
+    (条11 后续·owner 2026-06-15: 部分流程源头选的 Cost Code 本身就错, 故付给工人的流程
+    一律以工人码为准)。工人单工种→用其码(覆盖流程码); 多工种→歧义无法自动选, 退回流程识别码。
+    非工人流程不受影响, 仍按流程识别码 → 原码。"""
     if _WORKER_CODES_BY_NAME and rec is not None:
         from costflow.services.worker_attribution import attribute_code
 
@@ -1403,7 +1402,11 @@ def _grouping_code_with_worker(rec, sr) -> str:
         if wcodes:
             code, _ambiguous = attribute_code("", wcodes)
             if code:
-                return code
+                return code  # 工人单工种码 → 覆盖流程码(owner: 工人码为准)
+            # 多工种歧义 → 落到下面用流程识别码
+    recognized = getattr(sr, "recognized_cost_code", "") or ""
+    if recognized:
+        return recognized
     return getattr(sr, "cost_code", "") or ""
 
 
