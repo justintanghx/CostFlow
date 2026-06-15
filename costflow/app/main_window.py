@@ -303,6 +303,29 @@ class MainWindow(
             return False
         return True
 
+    def _v2_enqueue_sync(self, entity_type: str, entity_key, payload: dict, *, action: str = "upsert") -> None:
+        """Phase 4 M4.1: 业务写入成功后, 往「待同步队列」排一条(联网时 SyncEngine 抽干推云)。
+
+        - ``payload`` 须含 ``org_id`` 与该实体的主键列(供抽干时重读本地权威整行)。
+        - **仅在云端已配置时入队**(单机/未配置/测试不积压, 见风险 R12)。改名等改主键的操作,
+          对「新主键」与「旧主键」各排一条即可——抽干按主键重读本地真实状态(旧的已软删→推 tombstone)。
+        - 入队失败只打印、**绝不连累本地写入**(本地优先, 同步是后台尽力而为)。
+        """
+        try:
+            cloud = getattr(self, "_costflow_cloud", None)
+            if cloud is None or not cloud.is_configured or self._costflow_db is None:
+                return
+            from costflow.db import SyncQueueDAO
+
+            SyncQueueDAO(self._costflow_db).enqueue(
+                entity_type=entity_type,
+                entity_key=str(entity_key),
+                action=action,
+                payload=payload,
+            )
+        except Exception as e:
+            print(f"_v2_enqueue_sync warning: {e}")
+
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:
         try:

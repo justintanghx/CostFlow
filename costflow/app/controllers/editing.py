@@ -511,6 +511,16 @@ class EditingMixin:
                     "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
                     (new_id, project_id),
                 )
+                # 改编号: 新编号 + 迁移后的面积资料一并排队同步(旧编号在下方按 project_id 排队=推软删 tombstone)。
+                self._v2_enqueue_sync(
+                    "project_master", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
+                )
+                self._v2_enqueue_sync(
+                    "project_profile", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
+                )
+                self._v2_enqueue_sync(
+                    "project_profile", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
+                )
             else:
                 self._v2_refresh_grid()
                 return
@@ -518,6 +528,9 @@ class EditingMixin:
             QMessageBox.warning(self, "项目信息表", f"保存标准项目失败：\n{e}")
             self._v2_refresh_grid()
             return
+        self._v2_enqueue_sync(
+            "project_master", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
+        )
         self._v2_after_master_data_changed()
 
     def _v2_save_vendor_master_field(self, row_id: str, col_key: str, old, new) -> None:
@@ -600,6 +613,9 @@ class EditingMixin:
                 dao.upsert_vendor(LOCAL_ORG_ID, new_id, cur_name)
                 if vendor_id:
                     dao.soft_delete_vendor(LOCAL_ORG_ID, vendor_id)
+                self._v2_enqueue_sync(
+                    "vendor_master", new_id, {"org_id": LOCAL_ORG_ID, "vendor_id": new_id}
+                )
             elif col_key == "vendor_scope_of_work":
                 # R3: 承包范围只改该供应商的 scope_of_work, 不动名称/编号。
                 if vendor_id:
@@ -611,6 +627,9 @@ class EditingMixin:
             QMessageBox.warning(self, "供应商视角", f"保存标准供应商失败：\n{e}")
             self._v2_refresh_grid()
             return
+        self._v2_enqueue_sync(
+            "vendor_master", vendor_id, {"org_id": LOCAL_ORG_ID, "vendor_id": vendor_id}
+        )
         self._v2_after_master_data_changed()
 
     def _v2_save_cost_code_dict_field(self, row_id: str, col_key: str, old, new) -> None:

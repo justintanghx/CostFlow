@@ -188,3 +188,81 @@ def test_cell_state_lane_always_runs(tmp_path):
     assert cloud.cell_state_calls == 1
     assert res["status"] == "ok"
     db.close()
+
+
+# --- M4.1: master-data entities (org-scoped + id-PK) ---------------------------
+
+
+def test_drains_project_master_org_scoped(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_master(org_id, project_id, project_name, "
+        "created_at, updated_at, revision, is_deleted) VALUES('local','S0001','100 Main',"
+        "'1.0','1.0',1,0)"
+    )
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="project_master",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert res["pushed"] == 1
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_project_master"
+    assert rows[0]["project_name"] == "100 Main"
+    db.close()
+
+
+def test_drains_worker_master_id_pk(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    # id-PK table: re-read still matches via "org_id=? AND id=?".
+    db.execute(
+        "INSERT INTO cloud_worker_master(id, org_id, worker_name, labor_trade, "
+        "created_at, updated_at, revision, is_deleted) VALUES('w1','local','张三','木工',"
+        "'1.0','1.0',1,0)"
+    )
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="worker_master",
+        entity_key="w1",
+        action="upsert",
+        payload={"org_id": "local", "id": "w1"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert res["pushed"] == 1
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_worker_master"
+    assert rows[0]["worker_name"] == "张三" and rows[0]["id"] == "w1"
+    db.close()
+
+
+def test_enqueue_helper_guards_on_configured(tmp_path):
+    """_v2_enqueue_sync only queues when the cloud is configured (single-machine/tests
+    never accumulate a queue, per risk R12)."""
+    from costflow.app.main_window import MainWindow
+
+    db = open_db(str(tmp_path / "t.db"))
+
+    class _Win:
+        pass
+
+    w = _Win()
+    w._costflow_db = db
+    w._v2_enqueue_sync = MainWindow._v2_enqueue_sync.__get__(w, _Win)
+    q = SyncQueueDAO(db)
+
+    # Unconfigured → no row queued.
+    w._costflow_cloud = type("C", (), {"is_configured": False})()
+    w._v2_enqueue_sync("project_master", "S1", {"org_id": "local", "project_id": "S1"})
+    assert q.pending() == []
+
+    # Configured → queued.
+    w._costflow_cloud = type("C", (), {"is_configured": True})()
+    w._v2_enqueue_sync("project_master", "S1", {"org_id": "local", "project_id": "S1"})
+    pend = q.pending()
+    assert len(pend) == 1 and pend[0]["entity_type"] == "project_master"
+    db.close()
