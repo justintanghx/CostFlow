@@ -17,6 +17,17 @@ ROLE_SPECIAL_EDITOR = "special_editor"
 ROLE_EDITOR = "editor"
 ROLE_GUEST = "guest"
 
+#: 权限重做(owner 2026-06-16): UI 只给管理员 3 个角色可选(超管/编辑/访客)。admin/special_editor
+#: 是历史遗留(引擎仍认, 不破老测), 新分配不再用; 见 plans 权限重做 + memory costflow-permission-redo。
+SURFACE_ROLES = (ROLE_SUPER_ADMIN, ROLE_EDITOR, ROLE_GUEST)
+ROLE_LABELS_ZH = {
+    ROLE_SUPER_ADMIN: "超级管理员",
+    ROLE_EDITOR: "编辑者",
+    ROLE_GUEST: "访客",
+    ROLE_ADMIN: "管理员(旧)",
+    ROLE_SPECIAL_EDITOR: "特殊编辑(旧)",
+}
+
 STATUS_PENDING = "pending"
 STATUS_ACTIVE = "active"
 STATUS_DISABLED = "disabled"
@@ -380,8 +391,10 @@ class PermissionService:
     ) -> str | None:
         """该用户对该 action 的个性化规则效果: ``'deny'`` / ``'allow'`` / ``None``(无规则)。
 
-        适用规则 = 全局规则, 或 (项目级规则且 ``scope.project_id`` 匹配)。deny 优先于 allow。"""
+        适用规则 = 全局规则, 或 (项目级规则且 ``scope.project_id`` 匹配), 或 (项目类型级规则且
+        ``scope.project_type`` 匹配, 权限重做新增——按项目类型授/禁)。deny 优先于 allow。"""
         project_id = str(scope.get("project_id") or "")
+        project_type = str(scope.get("project_type") or "")
         rows = self.db.fetchall(
             """
             SELECT scope_type, scope_value, effect FROM cloud_permission_rules
@@ -393,7 +406,11 @@ class PermissionService:
         for r in rows:
             st = str(r["scope_type"] or "global")
             sv = str(r["scope_value"] or "")
-            if st == "global" or (st == "project" and project_id and sv == project_id):
+            if (
+                st == "global"
+                or (st == "project" and project_id and sv == project_id)
+                or (st == "project_type" and project_type and sv == project_type)
+            ):
                 effects.append(str(r["effect"] or "allow"))
         if not effects:
             return None
@@ -579,6 +596,20 @@ class PermissionService:
         user: UserContext, action: str, scope: Mapping[str, Any], reason: str
     ) -> PermissionDecision:
         return PermissionDecision(False, reason, action, user.user_id, dict(scope))
+
+
+def distinct_project_types(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[str]:
+    """当前数据里出现过的「项目类型」去重列表(权限重做: 给配权界面动态填类型下拉)。
+
+    **动态读取**(owner 要求: 类型以后会不断变化, 绝不写死)——直接 SELECT DISTINCT
+    ``cloud_project_profile.project_type``, 排除空与软删。新增类型自动出现, 无需改代码。"""
+    rows = db.fetchall(
+        "SELECT DISTINCT project_type FROM cloud_project_profile "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0 AND COALESCE(project_type,'')<>'' "
+        "ORDER BY project_type",
+        (org_id,),
+    )
+    return [str(r["project_type"]) for r in rows]
 
 
 def _loads(payload: Any) -> dict[str, Any]:
