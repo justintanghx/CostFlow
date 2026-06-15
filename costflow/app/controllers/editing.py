@@ -384,6 +384,16 @@ class EditingMixin:
                     """,
                     (project_id, str(col_key), str(value or ""), now, now),
                 )
+                self._v2_enqueue_sync(
+                    "custom_cell_value",
+                    f"project_info:{project_id}:{col_key}",
+                    {
+                        "org_id": "local",
+                        "view_key": "project_info",
+                        "row_key": project_id,
+                        "column_key": str(col_key),
+                    },
+                )
             except Exception as e:
                 QMessageBox.warning(self, "项目信息表", f"保存自定义列失败：\n{e}")
             return
@@ -676,6 +686,7 @@ class EditingMixin:
                 QMessageBox.warning(self, "科目释义", f"新增科目释义失败：\n{e}")
                 self._v2_refresh_grid()
                 return
+            self._v2_enqueue_sync("cost_code_dict", new_code, {"org_id": "local", "code": new_code})
             self._v2_reload_cost_code_index()
             return
         cur = dao.get("local", code)
@@ -714,6 +725,9 @@ class EditingMixin:
                     source="manual",
                 )
                 dao.soft_delete("local", code)
+                self._v2_enqueue_sync(
+                    "cost_code_dict", new_code, {"org_id": "local", "code": new_code}
+                )
             else:
                 field = field_by_col.get(str(col_key or ""))
                 if not field:
@@ -731,6 +745,7 @@ class EditingMixin:
             QMessageBox.warning(self, "科目释义", f"保存科目释义失败：\n{e}")
             self._v2_refresh_grid()
             return
+        self._v2_enqueue_sync("cost_code_dict", code, {"org_id": "local", "code": code})
         self._v2_reload_cost_code_index()
 
     def _v2_save_contract_ledger_field(self, row_id: str, col_key: str, old, new) -> None:
@@ -1123,13 +1138,16 @@ class EditingMixin:
             if not (name or trade or code or recognized_override):
                 self._v2_refresh_grid()
                 return
-            dao.upsert(
+            saved_wid = dao.upsert(
                 "local",
                 (wid or None),
                 worker_name=name,
                 labor_trade=trade,
                 scope_cost_code=code,
                 recognized_name=recognized_override,
+            )
+            self._v2_enqueue_sync(
+                "worker_master", saved_wid, {"org_id": "local", "id": saved_wid}
             )
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox

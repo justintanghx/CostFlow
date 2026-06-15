@@ -240,6 +240,34 @@ def test_drains_worker_master_id_pk(tmp_path):
     db.close()
 
 
+def test_drains_custom_cell_value_multi_key(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    # 3-column logical key (view_key, row_key, column_key) — exercises the multi-col re-read.
+    db.execute(
+        "INSERT INTO cloud_custom_cell_values(org_id, view_key, row_key, column_key, value, "
+        "created_at, updated_at, revision, is_deleted) "
+        "VALUES('local','project_info','S0001','custom_note','hi','1.0','1.0',1,0)"
+    )
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="custom_cell_value",
+        entity_key="project_info:S0001:custom_note",
+        action="upsert",
+        payload={
+            "org_id": "local",
+            "view_key": "project_info",
+            "row_key": "S0001",
+            "column_key": "custom_note",
+        },
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert res["pushed"] == 1
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_custom_cell_values" and rows[0]["value"] == "hi"
+    db.close()
+
+
 def test_enqueue_helper_guards_on_configured(tmp_path):
     """_v2_enqueue_sync only queues when the cloud is configured (single-machine/tests
     never accumulate a queue, per risk R12)."""
