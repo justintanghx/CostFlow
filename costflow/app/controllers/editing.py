@@ -259,13 +259,48 @@ class EditingMixin:
         except Exception as e:
             print(f"lazy split precompute schedule warning: {e}")
 
+    def _v2_edit_scope_for_row(self, row_id, col_key=None) -> dict:
+        """权限重做 Step4: 解析被编辑行的项目上下文(供编辑范围闸按项目 / 类型判定)。
+
+        能确定单一项目的行(流程记录行 / 项目信息行 / 成本汇总行)→ 返回 ``{"project_id": pid}``;
+        主数据 / 全局行(供应商 / 科目字典 / 合同台账 / 工人 / 合同拆分行)无单一项目 → 返回 ``{}``
+        (引擎对「无项目上下文」不按范围限制, 与设计一致)。项目类型由引擎按 ``project_id`` 就地查,
+        无需在此带上。永不抛错(失败按「无上下文」处理, 绝不挡正常编辑)。"""
+        try:
+            rid = str(row_id or "")
+            if rid.startswith("project-info-"):
+                pid = rid.removeprefix("project-info-")
+                return {"project_id": pid} if pid else {}
+            if rid.startswith(
+                ("supplier-", "cost-code-dict-", "ledger-", "worker-", "contractsplit-", "contract-")
+            ):
+                return {}
+            if rid.startswith("summary-"):
+                pid = rid[len("summary-") :]
+                return {"project_id": pid} if pid and not pid.startswith("unconfirmed") else {}
+            record_id = self._v2_row_id_to_record_id(row_id)
+            if record_id is not None and record_id >= 0:
+                rec = self._record_by_id(record_id)
+                if rec is not None:
+                    if hasattr(rec, "get"):
+                        pid = rec.get("recognized_project_id") or rec.get("sw_project_addr") or ""
+                    else:
+                        pid = getattr(rec, "recognized_project_id", "") or getattr(
+                            rec, "sw_project_addr", ""
+                        )
+                    return {"project_id": str(pid)} if pid else {}
+        except Exception as e:
+            print(f"_v2_edit_scope_for_row warning: {e}")
+        return {}
+
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
         if self._v2_silent_undo:
             return
-        # Phase 1.5 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
-        # 这是粗闸(不传 scope); local/super_admin 放行, Phase 5 再按视角/项目细化 scope。
-        if not self._v2_guard_edit("编辑"):
+        # Phase 1.5 + 权限重做 Step4 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
+        # 传该行的项目上下文 scope → 编辑者的「编辑范围」按项目 / 类型生效(范围外只读);
+        # local/super_admin 永远放行; 主数据 / 全局行无项目上下文不受范围约束。
+        if not self._v2_guard_edit("编辑", scope=self._v2_edit_scope_for_row(row_id, col_key)):
             return
         if str(row_id or "").startswith("project-info-"):
             # 标准项目主数据列(编号/名称/是否为子行)走主数据写回 + 重识别; 其余(面积/profile)走 profile 服务。
@@ -2095,7 +2130,7 @@ class EditingMixin:
             print(f"_mirror_record_to_legacy error: {e}")
 
     def _v2_insert_split_child(self, parent_row_id: str) -> None:
-        if not self._v2_guard_edit("插入拆分行"):
+        if not self._v2_guard_edit("插入拆分行", scope=self._v2_edit_scope_for_row(parent_row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:
@@ -2121,7 +2156,7 @@ class EditingMixin:
         self._v2_refresh_grid()
 
     def _v2_delete_split_row(self, row_id: str) -> None:
-        if not self._v2_guard_edit("删除拆分行"):
+        if not self._v2_guard_edit("删除拆分行", scope=self._v2_edit_scope_for_row(row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)
         if eng is None:

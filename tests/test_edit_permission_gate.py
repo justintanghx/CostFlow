@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 
 from costflow.services.permissions import (
+    ROLE_EDITOR,
     ROLE_GUEST,
     ROLE_SPECIAL_EDITOR,
     STATUS_ACTIVE,
@@ -95,3 +96,51 @@ def test_guest_cannot_edit_flow_amount_through_cell_edit(loaded_window):
     window.session.reset_local()
     window._v2_on_cell_edited(target.row_id, "flow_amount", old_amount, "26500")
     assert record.get("amount") == "26500"
+
+
+def test_edit_scope_for_row_resolves_project_context(loaded_window):
+    """权限重做 Step4: 行 → 项目上下文解析(流程/项目信息/汇总有项目, 主数据/全局无)。"""
+    w = loaded_window
+    assert w._v2_edit_scope_for_row("project-info-S42") == {"project_id": "S42"}
+    assert w._v2_edit_scope_for_row("summary-P1") == {"project_id": "P1"}
+    assert w._v2_edit_scope_for_row("summary-unconfirmed:x") == {}
+    for rid in ("supplier-7", "ledger-9", "cost-code-dict-01-00", "worker-3", "contractsplit-c-0"):
+        assert w._v2_edit_scope_for_row(rid) == {}
+
+
+def test_guard_import_respects_per_import_deny(loaded_window):
+    """权限重做 Step4: 导入分项闸 —— local 放行; 编辑者默认可导入; 单项 deny 后只关那一项。"""
+    w = loaded_window
+    assert w._v2_guard_import("import_project_master", "x") is True  # local 超管
+    _make_user(w._costflow_db, "ed_imp", {ROLE_EDITOR})
+    w.session.apply_login(user_id="ed_imp", roles=(ROLE_EDITOR,))
+    assert w._v2_guard_import("import_project_master", "x") is True  # 编辑者默认允许
+    PermissionService(w._costflow_db).set_permission_rule(
+        subject_id="ed_imp", action="import_project_master", effect="deny"
+    )
+    assert w._v2_guard_import("import_project_master", "x") is False  # 该项被禁
+    assert w._v2_guard_import("import_cost_code_dict", "x") is True  # 其它导入不受影响
+    w.session.reset_local()
+
+
+def test_editor_scope_blocks_out_of_scope_flow_edit(loaded_window):
+    """权限重做 Step4: 编辑者改「范围外」项目的流程单元格 → 被拦; 范围内 → 可改。"""
+    w = loaded_window
+    _select_projects(w, ["100 Main St"])
+    target = next(r for r in w._v2_dyn_grid.grid_model().rows() if getattr(r, "record_id", -1) >= 0)
+    record = w._record_by_id(target.record_id)
+    old_amount = record.get("amount")
+    pid = str(record.get("recognized_project_id") or "")
+
+    _make_user(w._costflow_db, "ed_scope", {ROLE_EDITOR})
+    # 范围 = 某个别的项目(不含本记录所属项目)→ 范围外只读。
+    PermissionService(w._costflow_db).set_edit_scope("ed_scope", project_ids=["__OTHER__"])
+    w.session.apply_login(user_id="ed_scope", roles=(ROLE_EDITOR,))
+    w._v2_on_cell_edited(target.row_id, "flow_amount", old_amount, "111111")
+    assert record.get("amount") == old_amount  # 范围外 → 编辑被拦
+
+    if pid:  # 把范围改成本记录的项目 → 可改。
+        PermissionService(w._costflow_db).set_edit_scope("ed_scope", project_ids=[pid])
+        w._v2_on_cell_edited(target.row_id, "flow_amount", old_amount, "222222")
+        assert record.get("amount") == "222222"
+    w.session.reset_local()

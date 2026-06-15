@@ -1929,6 +1929,10 @@ class AnalysisMixin:
         合同头 → M1 识别管线自动按 项目×合同范围 拆分码。导入文件只含合同头。"""
         if self._costflow_db is None:
             return
+        from costflow.services.permissions import ACTION_IMPORT_CONTRACT_LEDGER
+
+        if not self._v2_guard_import(ACTION_IMPORT_CONTRACT_LEDGER, "合同台账导入"):
+            return
         import json
 
         from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
@@ -2126,6 +2130,10 @@ class AnalysisMixin:
         ProjectProfile 面积字段(地块/主屋/一层/二层/车库/ADU 面积)。识别不到列让用户匹配。"""
         if self._costflow_db is None:
             return
+        from costflow.services.permissions import ACTION_IMPORT_PROJECT_AREA
+
+        if not self._v2_guard_import(ACTION_IMPORT_PROJECT_AREA, "项目面积导入"):
+            return
         from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
         from costflow.db import MasterDataMirrorDAO
@@ -2236,6 +2244,10 @@ class AnalysisMixin:
         """供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配
         写 vendor scope_of_work。识别不到列让用户匹配。"""
         if self._costflow_db is None:
+            return
+        from costflow.services.permissions import ACTION_IMPORT_CONTRACT_SCOPE
+
+        if not self._v2_guard_import(ACTION_IMPORT_CONTRACT_SCOPE, "承包范围导入"):
             return
         from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
@@ -2448,6 +2460,10 @@ class AnalysisMixin:
         合并 upsert(已存在则更新, 不重复建行); 无 Cost Code 的按工种自动识别。仿科目释义/合同导入。"""
         if self._costflow_db is None:
             return
+        from costflow.services.permissions import ACTION_IMPORT_WORKER_ROSTER
+
+        if not self._v2_guard_import(ACTION_IMPORT_WORKER_ROSTER, "工人名单导入"):
+            return
         from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
         from costflow.db import WorkerRosterDAO
@@ -2590,6 +2606,17 @@ class AnalysisMixin:
                     return
         except Exception:
             pass
+        # 落到这里 = 导入「标准项目名称 + 标准供应商库」主数据(两者同批导入)。两项导入各自可控权,
+        # 任一被禁则整体拦下(权限重做 Step4)。
+        from costflow.services.permissions import (
+            ACTION_IMPORT_PROJECT_MASTER,
+            ACTION_IMPORT_VENDOR_MASTER,
+        )
+
+        if not self._v2_guard_import(ACTION_IMPORT_PROJECT_MASTER, "导入标准项目名称"):
+            return
+        if not self._v2_guard_import(ACTION_IMPORT_VENDOR_MASTER, "导入标准供应商库"):
+            return
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         from costflow.db import MasterDataMirrorDAO
@@ -3367,6 +3394,10 @@ class AnalysisMixin:
 
         if self._costflow_db is None:
             return
+        from costflow.services.permissions import ACTION_IMPORT_COST_CODE_DICT
+
+        if not self._v2_guard_import(ACTION_IMPORT_COST_CODE_DICT, "科目释义导入"):
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择科目释义文件",
@@ -3559,6 +3590,10 @@ class AnalysisMixin:
         → 弹窗确认匹配(可改/可不导入) → 逐个建版本(识别 Cost Code + 取汇总行金额) → 刷新工作簿。"""
         if self._costflow_db is None:
             return
+        from costflow.services.permissions import ACTION_IMPORT_BUDGET
+
+        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "项目预算导入"):
+            return
         import uuid
 
         from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
@@ -3664,6 +3699,10 @@ class AnalysisMixin:
         if self._costflow_db is None:
             QMessageBox.warning(self, "导入 Budget", "数据库未初始化，无法导入。")
             return
+        from costflow.services.permissions import ACTION_IMPORT_BUDGET
+
+        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "导入 Budget"):
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择 Budget 文件",
@@ -3732,6 +3771,10 @@ class AnalysisMixin:
         if self._costflow_db is None:
             QMessageBox.warning(self, "导入线上源文件", "数据库未初始化，无法导入。")
             return
+        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
+
+        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入线上源文件"):
+            return
         if source_key == SOURCE_RAMP:
             title = "选择 Ramp 导出文件"
             file_filter = (
@@ -3766,6 +3809,10 @@ class AnalysisMixin:
         if self._costflow_db is None:
             QMessageBox.warning(self, "导入线上动态成本", "数据库未初始化，无法导入。")
             return
+        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
+
+        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入线上动态成本"):
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择线上动态成本文件",
@@ -3779,6 +3826,10 @@ class AnalysisMixin:
     def _v2_import_external_cost_feishu(self) -> None:
         if self._costflow_db is None:
             QMessageBox.warning(self, "导入飞书数据源", "数据库未初始化，无法导入。")
+            return
+        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
+
+        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入飞书数据源"):
             return
         url, ok = QInputDialog.getText(
             self,

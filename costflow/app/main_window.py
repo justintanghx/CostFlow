@@ -315,6 +315,32 @@ class MainWindow(
             return False
         return True
 
+    def _v2_guard_import(self, action: str, title: str = "导入") -> bool:
+        """导入分项权限闸 (权限重做 Step4) —— 某类导入前先问「这个用户能导入这一项吗」。
+
+        与 :meth:`_v2_guard_edit` 同源(离线 / 未登录 / 测试落 ``local`` 超管放行; 旧版本只读拦下;
+        权限层报错保守拦下), 但检查的是**具体的 import_* 操作**(编辑者默认全部可导入, 管理员可在
+        「用户管理 → 权限配置」里对某用户单独 deny 某项导入)。``action`` 取 ``ACTION_IMPORT_*``。"""
+        ro = self.__dict__.get("_costflow_readonly_reason")
+        if ro:
+            QMessageBox.warning(
+                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再导入。"
+            )
+            return False
+        if getattr(self, "_costflow_db", None) is None:
+            return True
+        try:
+            from costflow.services.permissions import PermissionService
+
+            decision = PermissionService(self._costflow_db).check(self._current_user_id(), action)
+        except Exception as e:
+            QMessageBox.warning(self, title, f"权限检查失败：\n{e}")
+            return False
+        if not decision.allowed:
+            QMessageBox.warning(self, title, f"当前用户无该项导入权限：\n{decision.reason}")
+            return False
+        return True
+
     def _v2_enqueue_sync(self, entity_type: str, entity_key, payload: dict, *, action: str = "upsert") -> None:
         """Phase 4 M4.1: 业务写入成功后, 往「待同步队列」排一条(联网时 SyncEngine 抽干推云)。
 
