@@ -2374,9 +2374,9 @@ _云视觉"眼睛"(大改造III F·req1): 读小票/发票照片 → ``Extracted
 | method | `GatewayVisionEye.__init__ `(private)`` | 145 |  |
 | method | `GatewayVisionEye.is_available` | 148 |  |
 | method | `GatewayVisionEye.read_document` | 151 |  |
-| function | `load_vision_source` | 159 |  |
-| function | `save_vision_source` | 170 |  |
-| function | `select_vision_eye` | 181 | 据本地配置选云视觉眼睛; 选不出/不可用 → None(调用方退回本地 OCR)。 |
+| function | `load_vision_source` | 159 | 读小票用哪只眼睛。缺省 **auto** = 全自动、无需开关(owner 2026-06-15): 登录→走网关(团队中心 |
+| function | `save_vision_source` | 172 |  |
+| function | `select_vision_eye` | 183 | 据本地配置选云视觉眼睛; 选不出/不可用 → None(调用方退回本地 OCR)。 |
 
 ### `costflow/services/embed_browser.py`
 
@@ -3789,12 +3789,12 @@ _本地 AI 设置对话框(大改造III F-M1) —— 配 Ollama 地址/模型 + 
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `LocalAISettingsDialog` | 40 | 本地 AI(Ollama)设置: 地址 / 模型 / 检测 / 启用。 |
-| method | `LocalAISettingsDialog.__init__ `(private)`` | 43 |  |
-| method | `LocalAISettingsDialog._build_ui `(private)`` | 54 |  |
-| method | `LocalAISettingsDialog._on_detect `(private)`` | 129 |  |
-| method | `LocalAISettingsDialog.config` | 157 |  |
-| method | `LocalAISettingsDialog.accept` | 164 |  |
+| class | `LocalAISettingsDialog` | 34 | 本地 AI(Ollama)设置: 地址 / 模型 / 检测 / 启用。 |
+| method | `LocalAISettingsDialog.__init__ `(private)`` | 37 |  |
+| method | `LocalAISettingsDialog._build_ui `(private)`` | 48 |  |
+| method | `LocalAISettingsDialog._on_detect `(private)`` | 108 |  |
+| method | `LocalAISettingsDialog.config` | 136 |  |
+| method | `LocalAISettingsDialog.accept` | 143 |  |
 
 ### `costflow/views/metrics_header.py`
 

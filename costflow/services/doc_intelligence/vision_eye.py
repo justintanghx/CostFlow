@@ -157,14 +157,16 @@ class GatewayVisionEye:
 
 # ---- 配置存取 ----
 def load_vision_source(db) -> str:
+    """读小票用哪只眼睛。缺省 **auto** = 全自动、无需开关(owner 2026-06-15): 登录→走网关(团队中心
+    key), 否则→本机直连(zhipu key, 若配)→本地 OCR。没设置项的旧库也走 auto。"""
     if db is None:
-        return "off"
+        return "auto"
     try:
         from costflow.db import SettingsDAO
 
-        return str(SettingsDAO(db).get(SETTING_VISION_SOURCE, "off") or "off")
+        return str(SettingsDAO(db).get(SETTING_VISION_SOURCE, "auto") or "auto")
     except Exception:  # noqa: BLE001
-        return "off"
+        return "auto"
 
 
 def save_vision_source(db, source: str) -> None:
