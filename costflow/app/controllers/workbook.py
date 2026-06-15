@@ -85,6 +85,27 @@ class WorkbookMixin:
                 if reply == QMessageBox.StandardButton.Yes:
                     os.startfile(os.path.dirname(snap.path))
             self._costflow_cache.start()
+            # Phase 4 M4.4 — 同步驱动: 定时把本地改动推云 + 拉别机改动。仅在云端已配置 + 已登录时起
+            # (单机/离线/未登录/测试不起 → 不联网、不积压)。
+            try:
+                cloud = getattr(self, "_costflow_cloud", None)
+                if (
+                    cloud is not None
+                    and getattr(cloud, "is_configured", False)
+                    and getattr(cloud, "is_logged_in", False)
+                    and not os.environ.get("PYTEST_CURRENT_TEST")
+                ):
+                    from costflow.services.sync_driver import SyncDriverService
+                    from costflow.services.sync_engine import SyncEngine
+
+                    self._costflow_sync_driver = SyncDriverService(
+                        SyncEngine(cloud, self._costflow_db), parent=self
+                    )
+                    self._costflow_sync_driver.start()
+                    self._costflow_sync_driver.sync_async()  # 开机先同步一次(工作线程, 不卡启动)
+            except Exception as e:
+                print(f"sync driver init warning: {e}")
+                self._costflow_sync_driver = None
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService

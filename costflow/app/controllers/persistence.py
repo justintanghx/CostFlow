@@ -395,21 +395,47 @@ class PersistenceMixin:
                 # cancelled. The dialog already showed the appropriate hint.
                 return
 
-        # Perform the sync. For now we just show the result counts — a
-        # dedicated conflict-resolution UI ships in a later batch.
+        # Perform the sync via the unified SyncEngine (Phase 4 M4.4): besides the
+        # cell_state water-line (lane A) it also drains/pulls the cloud_* mirror
+        # tables (lane B). ``direction`` 仍支持 upload / pull, 并新增 sync(双向)。
         try:
+            from costflow.services.sync_engine import SyncEngine
+
+            engine = SyncEngine(client, self._costflow_db)
             if direction == "upload":
-                pushed = client.push_local_changes()
+                res = engine.push()
+                pushed = (
+                    int(res.get("pushed", 0))
+                    + int(res.get("deleted", 0))
+                    + int(res.get("cell_state", 0))
+                )
                 QMessageBox.information(
                     self,
                     "上传完成",
                     f"已推送 {pushed} 个修改到云端。" if pushed else "没有需要上传的修改。",
                 )
-            else:
-                applied, conflicts = client.pull_remote_changes()
+            elif direction == "sync":
+                res = engine.sync()
+                up = (
+                    int(res["push"].get("pushed", 0))
+                    + int(res["push"].get("deleted", 0))
+                    + int(res["push"].get("cell_state", 0))
+                )
+                down = int(res["pull"].get("applied", 0)) + int(res["pull"].get("cell_state", 0))
+                conflicts = int(res["pull"].get("conflicts", 0)) + int(
+                    res["pull"].get("cell_state_conflicts", 0)
+                )
+                msg = f"已上传 {up} 个、下载 {down} 个修改。"
+                if conflicts:
+                    msg += f"\n冲突 {conflicts} 条已按后写赢处理(可在审阅查看被覆盖项)。"
+                QMessageBox.information(self, "同步完成", msg)
+            else:  # pull / 其它 → 拉取
+                res = engine.pull()
+                applied = int(res.get("applied", 0)) + int(res.get("cell_state", 0))
+                conflicts = int(res.get("conflicts", 0)) + int(res.get("cell_state_conflicts", 0))
                 msg = f"已同步 {applied} 个云端修改。"
                 if conflicts:
-                    msg += f"\n冲突 {len(conflicts)} 条，请在审阅面板处理。"
+                    msg += f"\n冲突 {conflicts} 条已按后写赢处理(可在审阅查看被覆盖项)。"
                 QMessageBox.information(self, "同步完成", msg)
         except Exception as e:
             import traceback

@@ -1,0 +1,83 @@
+"""Phase 4 M4.4 同步驱动 —— 定时 + 开/关软件 触发 ``SyncEngine.sync()``, 全程在工作线程(不卡 UI)。
+
+# 大白话
+软件起来后, 每隔 ~20 秒自动「把我改的推上去 + 把别人改的拉下来」一次(离线优先底座 + 准实时, D6);
+关软件时再有界地推一把收尾。本地编辑始终瞬时生效, 这个间隔只影响「多久看到别人的改动」。
+
+# 设计要点
+- **仿 ``AutoCacheService``**: QTimer + 重入护栏(``_running``) + daemon 线程。
+- **工作线程跑同步, 绝不在 UI 线程**: 网络 I/O(PostgREST 推/拉)可能几百毫秒~数秒, 放 UI 线程会卡死界面。
+  ``Database`` 自带 ``RLock`` 线程安全(``check_same_thread=False``), 故工作线程里 SyncEngine 的读写与
+  UI 线程**串行化**, 无并发风险。
+- **关软件 = 有界 best-effort push(只推不拉)**: 在子线程跑并最多等 ``timeout`` 秒, 网络卡住也不拖住退出
+  (R5: 关机 push 卡死)。超时未完的 daemon 线程随进程退出被回收。
+- **未配置 / 未登录不建驱动**(由调用方 ``ensure_costflow`` 把关): 单机/离线/测试零影响。
+"""
+
+from __future__ import annotations
+
+import threading
+
+from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+
+#: 默认同步间隔(毫秒)。~20 秒 = D6 准实时底座(可调; 太短徒增服务器压力, 太长延迟大)。
+DEFAULT_INTERVAL_MS = 20_000
+
+#: 关软件收尾 push 的最长等待(秒)。超过即放手退出, 余下改动下次开机补传(队列幂等)。
+SHUTDOWN_PUSH_TIMEOUT_S = 3.0
+
+
+class SyncDriverService(QObject):
+    """定时 / 手动 / 关机 触发 ``SyncEngine.sync()`` 的后台驱动(工作线程执行)。"""
+
+    syncFinished = pyqtSignal(dict)  # 一次 sync() 的结果小结({"push": {...}, "pull": {...}})
+    syncFailed = pyqtSignal(str)  # 后台同步异常(只通知, 不弹错)
+
+    def __init__(self, engine, parent=None, *, interval_ms: int = DEFAULT_INTERVAL_MS):
+        super().__init__(parent)
+        self.engine = engine
+        self._lock = threading.RLock()
+        self._running = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(int(interval_ms))
+        self._timer.timeout.connect(self.sync_async)
+
+    # ---- lifecycle ----
+    def start(self) -> None:
+        self._timer.start()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    # ---- periodic / manual ----
+    def sync_async(self) -> None:
+        """非阻塞触发一次同步; 上一次还在跑就跳过(防重入堆积, 慢网下不雪崩)。"""
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._safe_sync, daemon=True).start()
+
+    def _safe_sync(self) -> None:
+        try:
+            res = self.engine.sync()
+            self.syncFinished.emit(res if isinstance(res, dict) else {})
+        except Exception as e:  # noqa: BLE001 — 后台尽力而为, 失败不连累 UI
+            self.syncFailed.emit(str(e))
+        finally:
+            with self._lock:
+                self._running = False
+
+    # ---- shutdown ----
+    def push_now_bounded(self, timeout: float = SHUTDOWN_PUSH_TIMEOUT_S) -> None:
+        """关软件收尾: 有界 best-effort push(只推不拉)。子线程跑, 最多等 ``timeout`` 秒,
+        网络卡住也不拖住退出(R5)。"""
+        t = threading.Thread(target=self._safe_push, daemon=True)
+        t.start()
+        t.join(max(0.0, float(timeout)))
+
+    def _safe_push(self) -> None:
+        try:
+            self.engine.push()
+        except Exception:  # noqa: BLE001 — 关机收尾, 吞掉一切异常
+            pass

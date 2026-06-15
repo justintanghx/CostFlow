@@ -173,6 +173,7 @@ class MainWindow(
         self._costflow_db = None
         self._costflow_cache = None
         self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
+        self._costflow_sync_driver = None  # SyncDriverService (Phase 4 M4.4), built in ensure_costflow
         # Phase 1 登录: 全应用「当前操作者」单一真相源(默认 local=离线超管, 兼容测试/单机/离线)
         self.session = SessionContext()
         self._costflow_cost_codes = None
@@ -603,6 +604,15 @@ class MainWindow(
     def closeEvent(self, event):
         try:
             self._v2_stop_presence()  # mark this session offline (best-effort)
+        except Exception:
+            pass
+        # Phase 4 M4.4: 关软件前停同步驱动 + 有界收尾 push(只推不拉, 网络卡住也不拖住退出, R5)。
+        # 放在缓存快照之前, 让未推的改动尽量上云; 推不完的下次开机补传(队列幂等)。
+        try:
+            driver = getattr(self, "_costflow_sync_driver", None)
+            if driver is not None:
+                driver.stop()
+                driver.push_now_bounded()
         except Exception:
             pass
         try:
