@@ -1,0 +1,190 @@
+"""Phase 4 统一同步引擎 —— 抽干 sync_queue 推到云端镜像表 (车道 B) + cell_state (车道 A)。
+
+These tests use a fake CloudClient (no network/server), so they pin the engine's
+contract purely from the local DB + queue:
+  * a **partial** queue payload still pushes the **full canonical row** (re-read from the
+    local mirror table) — never wiping columns the payload omitted;
+  * soft-deletes travel the same upsert channel with ``is_deleted=1`` (never a hard delete);
+  * unknown entity types and offline/logged-out runs leave the queue untouched;
+  * permanently-failing rows stop after MAX_ATTEMPTS; transient failures mark_failed + retry;
+  * the cell_state water-line lane (lane A) is always invoked.
+"""
+
+from __future__ import annotations
+
+from costflow.db import SyncQueueDAO, open_db
+from costflow.services.sync_engine import MAX_ATTEMPTS, SyncEngine
+
+
+class _FakeCloud:
+    """Records PostgREST upserts instead of hitting a server."""
+
+    def __init__(self, *, configured: bool = True, logged_in: bool = True):
+        self.is_configured = configured
+        self.is_logged_in = logged_in
+        self.pushed: list[tuple[str, list[dict]]] = []
+        self.cell_state_calls = 0
+
+    def push_rows(self, table, rows):
+        self.pushed.append((table, [dict(r) for r in rows]))
+        return len(rows)
+
+    def push_local_changes(self, progress=None):
+        self.cell_state_calls += 1
+        return 0
+
+
+class _BoomCloud(_FakeCloud):
+    def push_rows(self, table, rows):
+        raise RuntimeError("network down")
+
+
+def _seed_profile(db, project_id="S0001", **cols):
+    base = {
+        "org_id": "local",
+        "project_id": project_id,
+        "project_type": "新建",
+        "cost_owner": "Amy",
+        "created_at": "1.0",
+        "updated_at": "1.0",
+        "revision": 1,
+        "is_deleted": 0,
+    }
+    base.update(cols)
+    keys = ", ".join(base)
+    qs = ", ".join("?" for _ in base)
+    db.execute(f"INSERT INTO cloud_project_profile({keys}) VALUES({qs})", tuple(base.values()))
+
+
+def test_partial_payload_pushes_full_canonical_row(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", project_type="新建")
+    q = SyncQueueDAO(db)
+    # The real enqueue payload only carries the changed field — NOT the whole row.
+    q.enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001", "cost_owner": "Amy"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+
+    assert res["status"] == "ok"
+    assert res["pushed"] == 1 and res["failed"] == 0
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_project_profile"
+    # The full row is pushed — including project_type, which the payload never mentioned.
+    assert rows[0]["project_type"] == "新建"
+    assert rows[0]["cost_owner"] == "Amy"
+    assert rows[0]["project_id"] == "S0001"
+    # queue fully drained
+    assert q.pending() == []
+    db.close()
+
+
+def test_soft_delete_uses_same_upsert_channel(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_mapping(org_id, source_project_token, project_id, "
+        "is_deleted, deleted_at, created_at, updated_at, revision) "
+        "VALUES('local','tok-1','S0001',1,'9.0','1.0','9.0',2)"
+    )
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="project_mapping",
+        entity_key="tok-1",
+        action="delete",
+        payload={"org_id": "local", "source_project_token": "tok-1"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+
+    assert res["deleted"] == 1 and res["pushed"] == 0
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_project_mapping"
+    assert rows[0]["is_deleted"] == 1  # soft delete, not a hard DELETE
+    db.close()
+
+
+def test_unknown_entity_skipped_and_left_pending(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="account_request",  # handled by admin_service, not this engine
+        entity_key="r1",
+        action="upsert",
+        payload={"org_id": "local"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+
+    assert res["skipped_unknown"] == 1 and res["pushed"] == 0
+    assert cloud.pushed == []
+    assert len(q.pending()) == 1  # untouched — another channel will handle it
+    db.close()
+
+
+def test_noop_when_logged_out(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db)
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001"},
+    )
+    cloud = _FakeCloud(logged_in=False)
+    res = SyncEngine(cloud, db).push()
+
+    assert res["status"] == "offline"
+    assert cloud.pushed == [] and cloud.cell_state_calls == 0
+    assert len(q.pending()) == 1  # offline never touches the queue
+    db.close()
+
+
+def test_skips_after_max_attempts(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db)
+    q = SyncQueueDAO(db)
+    qid = q.enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001"},
+    )
+    db.execute("UPDATE sync_queue SET attempts=? WHERE id=?", (MAX_ATTEMPTS, qid))
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+
+    assert res["skipped_maxattempts"] == 1 and res["pushed"] == 0
+    assert cloud.pushed == []
+    db.close()
+
+
+def test_transient_failure_marks_failed_and_retries(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db)
+    q = SyncQueueDAO(db)
+    qid = q.enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001"},
+    )
+    res = SyncEngine(_BoomCloud(), db).push()
+
+    assert res["failed"] == 1 and res["pushed"] == 0
+    row = db.fetchone("SELECT attempts, status FROM sync_queue WHERE id=?", (qid,))
+    assert row["attempts"] == 1 and row["status"] == "pending"  # stays for next try
+    db.close()
+
+
+def test_cell_state_lane_always_runs(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert cloud.cell_state_calls == 1
+    assert res["status"] == "ok"
+    db.close()

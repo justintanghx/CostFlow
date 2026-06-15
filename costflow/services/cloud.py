@@ -704,3 +704,17 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["last_pull"], str(now))
         progress(f"同步：应用 {applied} 个云端修改，{len(conflicts)} 个冲突。")
         return applied, conflicts
+
+    def push_rows(self, table: str, rows: List[Dict[str, object]]) -> int:
+        """Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B).
+
+        ``rows`` 必须是完整行(含主键列): PostgREST upsert 按云表主键解决冲突, 缺列会被
+        写成 NULL/默认, 所以同步引擎重读"本地权威整行"再调本方法, 不直接塞队列里的部分 payload。
+        软删用 ``is_deleted=1`` 走同一通道(绝不硬删, 保历史)。仅在已登录时调用。"""
+        if not rows:
+            return 0
+        if not self.is_logged_in:
+            raise RuntimeError("请先登录云端账号")
+        c = self._ensure_client()
+        c.table(table).upsert(rows).execute()
+        return len(rows)
