@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,6 +21,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.ai import load_api_key, store_api_key
+from costflow.services.doc_intelligence.vision_eye import (
+    ZHIPU_KEY_NAME,
+    load_vision_source,
+    save_vision_source,
+)
 from costflow.services.local_ai import (
     DEFAULT_MODEL,
     INSTALL_HINT,
@@ -63,7 +70,7 @@ class LocalAISettingsDialog(QDialog):
         self.edt_base_url.setPlaceholderText(OLLAMA_DEFAULT_BASE)
         form.addRow(_lbl("服务地址:"), self.edt_base_url)
         self.edt_model = QLineEdit(str(cfg.get("model") or DEFAULT_MODEL), self)
-        self.edt_model.setPlaceholderText(_lbl("如 phi4 或 phi4-mini（4G 显存建议 mini）"))
+        self.edt_model.setPlaceholderText(_lbl("如 qwen2.5:3b（中文小模型，约 2GB）"))
         form.addRow(_lbl("模型名:"), self.edt_model)
         outer.addLayout(form)
 
@@ -82,6 +89,34 @@ class LocalAISettingsDialog(QDialog):
         self.chk_enabled = QCheckBox(_lbl("启用本地 AI（识别复核 / 文档导入 / 对话框）"), self)
         self.chk_enabled.setChecked(bool(cfg.get("enabled")))
         outer.addWidget(self.chk_enabled)
+
+        # --- 云视觉读小票(owner 自测; Key 存本机, 不分发) ---
+        sep = QFrame(self)
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color:#ddd;")
+        outer.addWidget(sep)
+        cloud_title = QLabel("☁ 云视觉读小票（读照片更准）", self)
+        cloud_title.setStyleSheet("font-weight:bold; color:#1a73e8;")
+        outer.addWidget(cloud_title)
+        self.chk_cloud_vision = QCheckBox(
+            "用云端 AI 视觉读小票（卷边/拍歪的照片比本地 OCR 准；需联网）", self
+        )
+        self.chk_cloud_vision.setChecked(load_vision_source(self._db) in ("direct", "auto"))
+        outer.addWidget(self.chk_cloud_vision)
+        kform = QFormLayout()
+        kform.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.edt_zhipu_key = QLineEdit(load_api_key(ZHIPU_KEY_NAME) or "", self)
+        self.edt_zhipu_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.edt_zhipu_key.setPlaceholderText("智谱 GLM-4V 的 API Key（在 bigmodel.cn 免费申请）")
+        kform.addRow("智谱 Key:", self.edt_zhipu_key)
+        outer.addLayout(kform)
+        cloud_note = QLabel(
+            "你的 Key 只存在你这台电脑、只供你自己测试——不会塞进分发给团队的软件。"
+            "将来给团队用会走服务器网关（Key 在服务器、不进客户端）。读小票仍由代码核对金额、求和=总额。"
+        )
+        cloud_note.setWordWrap(True)
+        cloud_note.setStyleSheet("color:#888; font-size:11px;")
+        outer.addWidget(cloud_note)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
@@ -128,4 +163,12 @@ class LocalAISettingsDialog(QDialog):
     def accept(self) -> None:
         cfg = self.config()
         save_config(self._db, enabled=cfg["enabled"], base_url=cfg["base_url"], model=cfg["model"])
+        # 云视觉读小票(owner 自测): 存 Key 到本机 keyring + 记开关(direct/off)。
+        try:
+            key = self.edt_zhipu_key.text().strip()
+            if key:
+                store_api_key(ZHIPU_KEY_NAME, key)
+            save_vision_source(self._db, "direct" if self.chk_cloud_vision.isChecked() else "off")
+        except Exception as e:  # noqa: BLE001 — 设置保存失败不阻断关闭
+            print(f"cloud vision settings save warning: {e}")
         super().accept()

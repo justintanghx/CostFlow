@@ -1,0 +1,6 @@
+# AI 网关依赖(纯调 API + 缓存 + 计数, 无任何 ML 库 → 内存 ~0.3G)
+fastapi==0.115.*
+uvicorn[standard]==0.32.*
+httpx==0.27.*
+psycopg[binary]==3.2.*
+psycopg_pool==3.2.*

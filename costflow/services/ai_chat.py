@@ -63,9 +63,22 @@ def answer(
     provider=None,
     model_caller: Optional[Callable[[List[dict]], str]] = None,
     history: Optional[Sequence[dict]] = None,
+    local_first: bool = True,
 ) -> str:
     """据结构化事实回答问题。``provider`` 走 ``provider.analyze(messages)``; 或注入 ``model_caller``
-    (messages->str)便于单测。两者皆无 → 返回提示(优雅降级, 不崩)。"""
+    (messages->str)便于单测。两者皆无 → 返回提示(优雅降级, 不崩)。
+
+    F-M7: ``local_first`` 时先用 ``local_query.answer_locally`` 纯代码答常见统计题(超预算/合计),
+    答得了就直接返回(免 LLM、不需 Ollama、更快更准); 答不了再交模型。"""
+    if local_first:
+        try:
+            from .local_query import answer_locally
+
+            direct = answer_locally(question, facts)
+            if direct:
+                return direct
+        except Exception:  # noqa: BLE001 — 本地速答失败就退回模型, 不影响
+            pass
     messages = build_messages(question, facts, history)
     caller = model_caller or (provider.analyze if provider is not None else None)
     if caller is None:

@@ -198,6 +198,18 @@ class RestructureResult:
     warnings: List[str] = field(default_factory=list)
 
 
+@dataclass
+class ReceiptSplitResult:
+    """一键小票拆分(req1)的结果: 成不成 / 生成几行 / 锚定总额 / 余额 / 失败原因。"""
+
+    record_id: int
+    ok: bool = False
+    leaf_count: int = 0
+    total: float = 0.0
+    remainder: float = 0.0
+    reason: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------
@@ -837,6 +849,69 @@ class SplitEngine:
             self.rebuild_record_structure(rid, branches)
             return RestructureResult(record_id=rid, changed=True)
         return RestructureResult(record_id=rid, changed=False)
+
+    def apply_receipt_split(
+        self,
+        record_id: int,
+        code_amounts,
+        *,
+        record=None,
+    ) -> "ReceiptSplitResult":
+        """req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。
+
+        ``code_amounts``: ``[(code, amount), ...]``(来自 ``TradeSplit.allocated_by_code``,
+        税费已按比例摊入各码 —— owner 选定口径)。本方法把它落成本流程下的 N 条拆分科目行。
+
+        ★owner 铁律: 各拆分求和必 = 总金额。引擎里"总金额"=本流程金额(split 必须聚合回流程额),
+        所以以**本流程金额为锚**: 各码求和与流程额的差(销售税未摊净/非材料/认不出/OCR 与录入差)
+        进**一条"待核对"余额行**(空码标黄, 交人工), 保证 Σ拆分 = 流程额恒成立。
+
+        本行跨多个项目时**不动**(返回 ok=False, 交人工手动拆), 单项目才一键拆(零售小票常单项目)。
+        """
+        rid = int(record_id)
+        pairs = [
+            (str(c or "").strip(), round(float(a or 0.0), 2)) for c, a in (code_amounts or [])
+        ]
+        pairs = [(c, a) for c, a in pairs if c]  # 丢掉空码(余额行下面单独补)
+        if not pairs:
+            return ReceiptSplitResult(rid, ok=False, reason="没有可用于拆分的 Cost Code")
+        leaves = self._record_leaf_rows(rid)
+        proj_keys = list(dict.fromkeys(self._kid_key(lf) for lf in leaves if lf.project_name))
+        if len(proj_keys) > 1:
+            return ReceiptSplitResult(
+                rid, ok=False, reason="本行涉及多个项目，未做一键小票拆分（请手动拆分）"
+            )
+        # 项目名 + 识别串(pick): 取现有叶子, 缺则退回 record 的项目字段。
+        if leaves:
+            base = leaves[0]
+            name = base.project_name or ""
+            pick = base.recognized_project_id or base.project_name or ""
+        elif record is not None:
+            name = str(record.get("sw_project_addr") or record.get("desc_project_addr") or "")
+            pick = name
+        else:
+            name = pick = ""
+        # 锚 = 本流程金额(优先 record.amount, 否则现有叶子合计)。
+        if record is not None:
+            anchor = round(ac._to_float(record.get("amount")), 2)
+        else:
+            anchor = round(sum(lf.split_amount for lf in leaves), 2)
+        assigned = round(sum(a for _c, a in pairs), 2)
+        if anchor <= 0:  # 不知道总额(无 record 无叶子) → 退回各码合计, 不造负数余额行
+            anchor = assigned
+        codes = [(c, a, ac.BASIS_RECEIPT, []) for c, a in pairs]
+        remainder = round(anchor - assigned, 2)
+        if abs(remainder) >= 0.01:
+            # 空码 → rebuild 里 _mark_unknown_cost_codes 自动标黄, 交人工核对/填码。
+            codes.append(("", remainder, "小票拆分·余额(待核)", ["amount_needs_user"]))
+        self.rebuild_record_structure(rid, [{"name": name, "pick": pick, "codes": codes}])
+        return ReceiptSplitResult(
+            rid,
+            ok=True,
+            leaf_count=len(codes),
+            total=anchor,
+            remainder=remainder if abs(remainder) >= 0.01 else 0.0,
+        )
 
     def reset_record_to_auto(self, record) -> List[SplitRow]:
         """返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。

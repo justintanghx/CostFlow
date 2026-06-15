@@ -2,17 +2,20 @@
 
 按三类分流取数 → 统一 ``ExtractedDocument`` → ``validate_document`` 代码校验:
   * 结构化(xlsx/csv): 直接读成行, **无需模型**;
-  * 数字文档(PDF/Word/txt): 抽文字层(pdfplumber/python-docx 缺则降级), 有本地模型则结构化;
-  * 图片/扫描: **必须**本地模型(Phi-4-mm OCR+理解); 无模型 → ``needs_model``, 不崩。
+  * 数字文档(PDF/Word/txt): 抽文字层(pdfplumber/python-docx 缺则降级), 有模型则结构化, 无则规则抽取;
+  * 图片/扫描: **OCR(RapidOCR)当眼睛读字**(F-M1 修复, 本机多模态跑不动) → 模型(若有)或规则
+    抽取结构; 无文字层扫描 PDF 经 pymupdf 栅格化后 OCR; 既无 OCR 又无模型 → ``needs_model``, 不崩。
 
 ``model_caller`` = ``Callable[[prompt, image_path|None], str]``(返回模型 JSON 文本), 由控制层用
 ``local_ai.build_local_provider`` 包一层注入; 本模块对它只做调用 + 解析, 便于 mock 单测。
-铁律: 模型只产「语言/结构」, 金额算术由 ``schema.validate_document`` 用代码核对。
+``ocr_provider`` = ``OcrProvider``(见 ``ocr.py``); 图片/扫描件先 OCR 出文字再交模型/规则。
+铁律: 模型只产「语言/结构」, OCR 只产「文字」, 金额算术由 ``schema.validate_document`` 用代码核对。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
@@ -39,6 +42,7 @@ class ExtractionResult:
     validation: Optional[ValidationResult] = None
     needs_model: bool = False  # 该文件需本地模型但未提供 → 提示装 Ollama
     error: str = ""
+    ocr_text: str = ""  # 图片/扫描件 OCR 出的整页文字(供缓存 + 全文搜索 M5)
 
 
 def _to_num(x):
@@ -101,6 +105,130 @@ def parse_model_json(text: str, *, source_path: str = "", raw_text: str = "") ->
     )
 
 
+# --- 规则抽取(无模型时的纯代码兜底, F-M1) ---
+# "像钱"的数额: $前缀整数 / 带千分位 / 两位小数(不匹配裸整数, 避开数量/年份等噪声)。
+_MONEY_RE = re.compile(r"\$\s?\d[\d,]*(?:\.\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2}")
+_DATE_RE = re.compile(r"\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b")
+_TOTAL_HINT = re.compile(
+    r"(grand total|total due|balance due|amount due|total|balance|合\s*计|总\s*计|总\s*额|应\s*付)",
+    re.I,
+)
+_SUBTOTAL_RE = re.compile(r"sub\s*total|小\s*计", re.I)
+# 付款/找零行(不是采购明细, 不计入 line_items, 否则与合计重复双计)。
+_PAYMENT_RE = re.compile(
+    r"credit|debit|\bcash\b|\bchange\b|tender|visa|master|amex|\bpaid\b|payment|找零|实付|现金|刷卡",
+    re.I,
+)
+# total 关键词行里这些不是真合计(节省/折扣/税/找零/件数), 排除以免把合计取成 0 或错值。
+_TOTAL_EXCLUDE = re.compile(
+    r"saving|discount|\btax\b|change|tender|item|qty|quantity|节省|折扣|找零", re.I
+)
+# 噪声行(零售小票常见): 退款额追踪/会员优惠/单价标/门店信息 —— 不是采购明细, 不计入 line_items。
+_NOISE_RE = re.compile(
+    r"max\s*refund|refund\s*value|pro\s*xtra|preferred\s*pric|instant\s*(vol\s*)?sav|"
+    r"member\s*statement|returns?\s*(require|reguire)|sales\s*receipt|store\s*#|salesperson|"
+    r"terminal|cashier|loyalty|rewards?\b|^\s*/\s*(each|piece|roll|ea|bag|box|ft|lb|gal)\b|"
+    r"\bsavings\b|节省|优惠|折扣",
+    re.I,
+)
+
+
+def _money_in(text: str) -> List[float]:
+    out: List[float] = []
+    for m in _MONEY_RE.finditer(str(text or "")):
+        v = _to_num(m.group(0))
+        if v is not None:
+            out.append(v)
+    return out
+
+
+def parse_text_document(text: str, *, source_path: str = "") -> ExtractedDocument:
+    """无模型时的规则抽取: 从 OCR/文字层文本启发式抽 vendor/date/currency/total/line_items。
+
+    诚实边界(回应 owner "一口价小票怎么拆"): 规则抽取是"够用的第一遍"; 金额仍由
+    ``validate_document`` 代码核对, 抽不准/一口价无明细的项在对账阶段会标⚠️交人确认。"""
+    raw = str(text or "")
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    # vendor: 前几行里第一条"像名字"(字母为主、非纯数字/日期)的行。
+    vendor = ""
+    for ln in lines[:6]:
+        if _DATE_RE.search(ln):
+            continue
+        letters = sum(c.isalpha() for c in ln)
+        if letters >= 3 and letters >= len(ln) * 0.4:
+            vendor = ln
+            break
+    # date: 全文第一个日期样式。
+    date = ""
+    for ln in lines:
+        m = _DATE_RE.search(ln)
+        if m:
+            date = m.group(1)
+            break
+    # currency
+    if "$" in raw or re.search(r"\bUSD\b", raw, re.I):
+        currency = "USD"
+    elif "¥" in raw or "￥" in raw or re.search(r"\b(CNY|RMB)\b", raw, re.I):
+        currency = "CNY"
+    else:
+        currency = ""
+    # total: 取"合计/total"关键词行(排除 subtotal/小计)的金额; 关键词行本身无金额则看下一行
+    # (竖排小票 "Total\n$33.23")。**找不到明确合计就留空, 绝不拿全文最大额瞎猜**(否则会抓到
+    # 订单号/电话号里的大数字, 真实票据实测教训)。
+    labeled: List[float] = []
+    for i, ln in enumerate(lines):
+        if not _TOTAL_HINT.search(ln) or _SUBTOTAL_RE.search(ln) or _TOTAL_EXCLUDE.search(ln):
+            continue
+        amts = _money_in(ln)
+        if not amts and i + 1 < len(lines):
+            amts = _money_in(lines[i + 1])
+        amts = [a for a in amts if a > 0]
+        if amts:
+            labeled.append(max(amts))
+    total = max(labeled) if labeled else None
+    # line_items: 行内既有描述又有金额 → 末尾金额当行额; 描述行(有字无钱)后紧跟纯金额行 → 配对
+    # (竖排小票 "Pacifico 18\n28.99")。合计/小计行不当明细。
+    items: List[LineItem] = []
+    n = len(lines)
+    i = 0
+    while i < n:
+        ln = lines[i]
+        if (
+            _TOTAL_HINT.search(ln)
+            or _SUBTOTAL_RE.search(ln)
+            or _PAYMENT_RE.search(ln)
+            or _NOISE_RE.search(ln)
+        ):
+            i += 1
+            continue
+        amts = _money_in(ln)
+        desc = _MONEY_RE.sub("", ln).strip(" .:-\t|")
+        desc_letters = sum(c.isalpha() for c in desc)
+        if amts and desc_letters >= 2:
+            items.append(LineItem(description=desc, amount=amts[-1]))
+            i += 1
+            continue
+        if not amts and desc_letters >= 2 and i + 1 < n:
+            nxt = lines[i + 1]
+            nxt_amts = _money_in(nxt)
+            nxt_desc = _MONEY_RE.sub("", nxt).strip(" .:-\t|")
+            if nxt_amts and sum(c.isalpha() for c in nxt_desc) <= 1 and not _TOTAL_HINT.search(nxt):
+                items.append(LineItem(description=desc, amount=nxt_amts[-1]))
+                i += 2
+                continue
+        i += 1
+    return ExtractedDocument(
+        doc_type="receipt",
+        vendor=vendor,
+        date=date,
+        currency=currency,
+        line_items=items,
+        total=total,
+        raw_text=raw,
+        source_path=source_path,
+    )
+
+
 def read_structured(path: str) -> list:
     """读 xlsx/csv 成行(list[list])。openpyxl/内置 csv; 缺库或读失败抛给上层。"""
     p = str(path or "")
@@ -148,8 +276,55 @@ def extract_with_model(
     return parse_model_json(raw, source_path=source_path, raw_text=text)
 
 
-def extract_document(path: str, *, model_caller: Optional[ModelCaller] = None) -> ExtractionResult:
-    """单文件 → ExtractionResult(三类分流)。结构化无需模型; 数字文档可选模型; 图片必须模型。"""
+def _structure_text(
+    text: str,
+    model_caller: Optional[ModelCaller],
+    *,
+    source_path: str = "",
+) -> ExtractedDocument:
+    """文字 → ExtractedDocument: 有模型走模型结构化(更准), 失败/无模型走规则抽取(纯代码)。"""
+    if model_caller is not None and str(text or "").strip():
+        try:
+            return extract_with_model(text, model_caller, source_path=source_path)
+        except Exception:  # noqa: BLE001 — 模型失败(没起/超时/乱答)降级到规则, 不让识别整体崩
+            pass
+    return parse_text_document(text, source_path=source_path)
+
+
+def _ocr_pdf_text(path: str, ocr_provider) -> str:
+    """无文字层扫描 PDF → pymupdf 栅格化各页 → OCR 拼成整篇文字(临时图用完即删)。"""
+    from .ocr import rasterize_pdf
+
+    texts: List[str] = []
+    for img in rasterize_pdf(path):
+        try:
+            texts.append(ocr_provider.ocr_image(img).text)
+        except Exception:  # noqa: BLE001 — 单页 OCR 失败跳过
+            pass
+        finally:
+            try:
+                os.remove(img)
+            except OSError:
+                pass
+    return "\n".join(texts)
+
+
+def extract_document(
+    path: str,
+    *,
+    model_caller: Optional[ModelCaller] = None,
+    ocr_provider=None,
+    vision_eye=None,
+) -> ExtractionResult:
+    """单文件 → ExtractionResult(三类分流)。
+
+    F-M1 修复: 图片/扫描件改由 ``ocr_provider``(RapidOCR)当**眼睛**读出文字, 再交模型(若有)
+    或规则抽取结构 —— 模型不再需要"看图"(本机多模态看不了)。结构化文件无需任何模型/OCR;
+    数字文档优先抽文字层, 无文字层(扫描 PDF)再走 OCR。``ocr_provider`` 缺省 None(优雅降级)。
+
+    ``vision_eye``(可选, 见 ``vision_eye.py``): owner 选了"云视觉读小票"时, **图片**优先交云端 AI
+    视觉读(卷边照片比本地 OCR 准); 云视觉失败 → 自动退回本地 OCR, **绝不中断**。
+    """
     kind = classify_source(path)
     if kind == SourceKind.STRUCTURED:
         try:
@@ -159,16 +334,42 @@ def extract_document(path: str, *, model_caller: Optional[ModelCaller] = None) -
         return ExtractionResult(kind=kind, rows=rows)
     if kind == SourceKind.DIGITAL_DOC:
         text = read_digital_text(path)
-        if model_caller is None:
+        if not str(text).strip() and ocr_provider is not None:
+            # 无文字层(扫描 PDF) → 栅格化后 OCR。
+            text = _ocr_pdf_text(path, ocr_provider)
+        if not str(text).strip() and model_caller is None:
             doc = ExtractedDocument(raw_text=text, source_path=path)
-            return ExtractionResult(kind=kind, document=doc, needs_model=True)
-        doc = extract_with_model(text, model_caller, source_path=path)
-        return ExtractionResult(kind=kind, document=doc, validation=validate_document(doc))
+            return ExtractionResult(kind=kind, document=doc, needs_model=True, ocr_text=text)
+        doc = _structure_text(text, model_caller, source_path=path)
+        return ExtractionResult(
+            kind=kind, document=doc, validation=validate_document(doc), ocr_text=text
+        )
     if kind == SourceKind.IMAGE:
-        if model_caller is None:
+        # owner 选了云视觉 → 图片优先交云端 AI 读(卷边照片更准); 失败则落回本地 OCR。
+        if vision_eye is not None and vision_eye.is_available():
+            try:
+                doc = vision_eye.read_document(path)
+                return ExtractionResult(
+                    kind=kind,
+                    document=doc,
+                    validation=validate_document(doc),
+                    ocr_text=str(getattr(doc, "raw_text", "") or ""),
+                )
+            except Exception as e:  # noqa: BLE001 — 云视觉失败 → 退回本地 OCR, 不中断
+                print(f"cloud vision failed, fallback to local OCR: {e}")
+        if ocr_provider is not None:
+            ocr = ocr_provider.ocr_image(path)
+            doc = _structure_text(ocr.text, model_caller, source_path=path)
             return ExtractionResult(
-                kind=kind, needs_model=True, error="图片/扫描件需本地 AI(Ollama + Phi-4-mm)识别"
+                kind=kind, document=doc, validation=validate_document(doc), ocr_text=ocr.text
             )
-        doc = extract_with_model("", model_caller, image_path=path, source_path=path)
-        return ExtractionResult(kind=kind, document=doc, validation=validate_document(doc))
+        if model_caller is not None:
+            # 退路: 没装 OCR 但有(真)多模态模型 → 老路让模型看图(本机 phi4 看不了, 接口保留)。
+            doc = extract_with_model("", model_caller, image_path=path, source_path=path)
+            return ExtractionResult(kind=kind, document=doc, validation=validate_document(doc))
+        return ExtractionResult(
+            kind=kind,
+            needs_model=True,
+            error="图片/扫描件需本地 OCR(RapidOCR)或多模态模型；请安装 rapidocr-onnxruntime 或启用本地 AI",
+        )
     return ExtractionResult(kind=kind, error="未知文件类型, 无法分流")
