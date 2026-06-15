@@ -119,6 +119,7 @@ class SyncEngine:
             return result
 
         pending = self.queue.pending(limit=limit)
+        seen_keys: set = set()  # B6: 同 (entity_type, entity_key) 只推一次(抽干总重读本地最新, 重推冗余)
         for row in pending:
             qid = int(row["id"])
             etype = str(row["entity_type"] or "")
@@ -129,7 +130,14 @@ class SyncEngine:
                 result["skipped_unknown"] = int(result["skipped_unknown"]) + 1
                 continue
             if attempts >= MAX_ATTEMPTS:
+                # B6: 毒丸项置 dead 离开 pending 扫描(否则永停 pending、改动永远推不出、无人知)。
+                self.queue.mark_dead(qid, "exceeded MAX_ATTEMPTS")
                 result["skipped_maxattempts"] = int(result["skipped_maxattempts"]) + 1
+                continue
+            dedupe_key = (etype, str(row["entity_key"] or ""))
+            if dedupe_key in seen_keys:
+                # 本周期已推过同键 → 销账这条冗余, 不再重推(抽干已带最新本地状态)。
+                self.queue.mark_done(qid)
                 continue
             try:
                 body = self._canonical_row(mirror, row)
@@ -139,6 +147,7 @@ class SyncEngine:
                     continue
                 self.cloud.push_rows(mirror.table, [body])
                 self.queue.mark_done(qid)
+                seen_keys.add(dedupe_key)
                 if int(body.get("is_deleted") or 0) == 1:
                     result["deleted"] = int(result["deleted"]) + 1
                 else:
@@ -152,6 +161,13 @@ class SyncEngine:
             result["cell_state"] = self.cloud.push_local_changes(progress=progress)
         except Exception as e:  # noqa: BLE001
             result["cell_state_error"] = str(e)
+
+        # B6: 顺手清掉早于 7 天的终态(done/dead)队列行, 防无界增长; dead 计数报警。
+        try:
+            self.queue.purge_terminal()
+            result["dead"] = self.queue.dead_count()
+        except Exception:  # noqa: BLE001
+            pass
 
         progress(
             f"同步上行: 推 {result['pushed']} / 删 {result['deleted']} / "

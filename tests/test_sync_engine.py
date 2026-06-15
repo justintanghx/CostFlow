@@ -174,6 +174,44 @@ def test_skips_after_max_attempts(tmp_path):
 
     assert res["skipped_maxattempts"] == 1 and res["pushed"] == 0
     assert cloud.pushed == []
+    # B6: 毒丸项置 dead, 离开 pending, 不再每周期重扫; dead_count 报警。
+    row = db.fetchone("SELECT status FROM sync_queue WHERE id=?", (qid,))
+    assert row["status"] == "dead"
+    assert q.pending() == [] and q.dead_count() == 1
+    db.close()
+
+
+def test_push_dedupes_same_key(tmp_path):
+    """同 (entity_type, entity_key) 多条 pending → 只推一次, 其余销账(抽干总读本地最新)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, project_id="S0001")
+    q = SyncQueueDAO(db)
+    for _ in range(3):  # 同一行排了 3 条
+        q.enqueue(
+            entity_type="project_profile",
+            entity_key="S0001",
+            action="upsert",
+            payload={"org_id": "local", "project_id": "S0001"},
+        )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert res["pushed"] == 1  # 只推一次
+    assert len(cloud.pushed) == 1
+    assert q.pending() == []  # 3 条都销账
+    db.close()
+
+
+def test_purge_terminal_drops_old_done_dead(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    q = SyncQueueDAO(db)
+    qid = q.enqueue(entity_type="x", entity_key="k", action="upsert", payload={})
+    q.mark_done(qid)
+    # 人为把它的 updated_at 调到 10 天前
+    db.execute(
+        "UPDATE sync_queue SET updated_at=updated_at-?, status='done' WHERE id=?", (10 * 86400, qid)
+    )
+    removed = q.purge_terminal(older_than_seconds=7 * 86400)
+    assert removed == 1
     db.close()
 
 

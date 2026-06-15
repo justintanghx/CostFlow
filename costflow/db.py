@@ -3689,6 +3689,30 @@ class SyncQueueDAO:
             (time.time(), queue_id),
         )
 
+    def mark_dead(self, queue_id: int, error: str = "") -> None:
+        """试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。
+
+        否则它永远停在 ``pending``, 每个同步周期被重扫、且它那条改动**永远同步不出去**还无人知晓。
+        置 dead 后离开 pending 扫描; ``dead_count`` 供管理面板报警, ``purge_terminal`` 定期清。"""
+        self.db.execute(
+            "UPDATE sync_queue SET status='dead', last_error=?, updated_at=? WHERE id=?",
+            (error, time.time(), queue_id),
+        )
+
+    def dead_count(self) -> int:
+        """卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。"""
+        row = self.db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE status='dead'")
+        return int(row["n"]) if row else 0
+
+    def purge_terminal(self, *, older_than_seconds: float = 7 * 24 * 3600) -> int:
+        """删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。"""
+        cutoff = time.time() - max(0.0, float(older_than_seconds))
+        cur = self.db.execute(
+            "DELETE FROM sync_queue WHERE status IN ('done','dead') AND updated_at < ?",
+            (cutoff,),
+        )
+        return int(cur.rowcount or 0)
+
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict[str, object]:
         out = {key: row[key] for key in row.keys()}
