@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # CostFlow 服务器自动备份 (硬化 D).
 #
-# 每小时 pg_dump 整个 postgres 库(含 public 业务镜像表 + auth 用户/密码)→ 本机目录,
-# hourly 保留 14 天, daily(每天首份)保留 60 天。原子写入(写完才改名, 防半截文件)。
+# 每 15 分钟 pg_dump 整个 postgres 库(含 public 业务镜像表 + auth 用户/密码)→ 本机目录,
+# hourly 目录保留 14 天(= 保留半个月, 约 1344 份), daily(每天首份)保留 60 天。原子写入
+# (写完才改名, 防半截文件)。15 分钟粒度 = owner 选的「WAL 秒级」的安全替代(不改 PG 配置/不重启,
+# 无 WAL 归档撑爆磁盘风险; 恢复精度 ~15 分钟, 且各机本地也存数据可补)。
 #
 # 安装(在服务器, 一次性):
 #   sudo install -m 755 backup.sh /opt/costflow/backup.sh
 #   sudo mkdir -p /opt/costflow/backups
-#   # /etc/cron.d/costflow-backup:  0 * * * * root /opt/costflow/backup.sh >> /opt/costflow/backup.log 2>&1
+#   # /etc/cron.d/costflow-backup:  */15 * * * * root /opt/costflow/backup.sh >> /opt/costflow/backup.log 2>&1
 #
 # 恢复(灾难时):
 #   gunzip 不需要(-Fc 已是压缩自定义格式); 进容器:
