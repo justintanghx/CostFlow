@@ -108,9 +108,29 @@ def scope_path(root=None):
 
 # ---- data (generated runtime data) -------------------------------------
 
+def appdata_base():
+    """出厂(frozen)版的数据根 —— 与安装目录**物理分家**(Phase 6: 自动更新只换代码, 永不碰数据)。
+
+    Windows = ``%APPDATA%\\CostFlow``; 其它系统 = ``~/.costflow``(开发兜底)。"""
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return os.path.join(appdata, "CostFlow")
+    return os.path.join(os.path.expanduser("~"), ".costflow")
+
+
 def data_dir(root=None):
-    """Canonical folder for generated runtime data (created on demand)."""
-    base = os.path.join(project_root(root), DATA_DIRNAME)
+    """Canonical folder for generated runtime data (created on demand)。
+
+    **出厂(frozen)版** → ``%APPDATA%\\CostFlow``: 数据(DB / state / 备份 / 日志)与安装目录分家,
+    自动更新替换安装目录代码时绝不动数据(Phase 6 / D11)。注意: 即便调用方传了 ``root``(app 一律传
+    安装目录 script_dir), frozen 下也忽略它走 %APPDATA% —— 否则数据会落在被更新覆盖的安装目录里。
+
+    **源码 / 开发(含各并行 worktree, 永不 frozen)** → ``<root>/data``: 显式 ``root`` 永远生效(隔离
+    测试 + 防多个 dev worktree 撞同一个 DB)。"""
+    if getattr(sys, "frozen", False):
+        base = appdata_base()
+    else:
+        base = os.path.join(project_root(root), DATA_DIRNAME)
     os.makedirs(base, exist_ok=True)
     return base
 
