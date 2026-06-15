@@ -294,3 +294,56 @@ def test_enqueue_helper_guards_on_configured(tmp_path):
     pend = q.pending()
     assert len(pend) == 1 and pend[0]["entity_type"] == "project_master"
     db.close()
+
+
+# --- M4.1c: contract ledger fans out head + all its lines -----------------------
+
+
+def _bind_contract_helper(db, configured=True):
+    """Bind ``_v2_enqueue_contract_sync`` (+ its ``_v2_enqueue_sync`` dependency) onto a bare
+    object, so the helper can be exercised without constructing a real MainWindow."""
+    from costflow.app.main_window import MainWindow
+
+    class _Win:
+        pass
+
+    w = _Win()
+    w._costflow_db = db
+    w._costflow_cloud = type("C", (), {"is_configured": configured})()
+    w._v2_enqueue_sync = MainWindow._v2_enqueue_sync.__get__(w, _Win)
+    w._v2_enqueue_contract_sync = MainWindow._v2_enqueue_contract_sync.__get__(w, _Win)
+    return w
+
+
+def test_enqueue_contract_sync_fans_out_to_lines(tmp_path):
+    """一条合同改动 → 入队合同头 + 它名下全部明细行(含已软删的, 为推 tombstone)。"""
+    from costflow.db import ContractLedgerDAO
+
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractLedgerDAO(db)
+    cid = dao.upsert_contract("local", contract_name="基础工程")
+    l1 = dao.upsert_line("local", cid, scope_cost_code="03-00", split_amount=100.0, project_id="P1")
+    l2 = dao.upsert_line("local", cid, scope_cost_code="04-00", split_amount=200.0, project_id="P1")
+    dao.soft_delete_line("local", l2)  # 软删的明细也要进队列(别机才知道删)
+
+    w = _bind_contract_helper(db)
+    w._v2_enqueue_contract_sync(cid)
+
+    pend = SyncQueueDAO(db).pending()
+    keys = {(p["entity_type"], p["entity_key"]) for p in pend}
+    assert ("contract_ledger", cid) in keys
+    assert ("contract_ledger_line", l1) in keys
+    assert ("contract_ledger_line", l2) in keys  # 软删行也入队
+    db.close()
+
+
+def test_enqueue_contract_sync_guards_unconfigured(tmp_path):
+    """未配置云端 → 合同同步整体空转, 不入队(单机零积压, R12)。"""
+    from costflow.db import ContractLedgerDAO
+
+    db = open_db(str(tmp_path / "t.db"))
+    cid = ContractLedgerDAO(db).upsert_contract("local", contract_name="X")
+    w = _bind_contract_helper(db, configured=False)
+    w._v2_enqueue_contract_sync(cid)
+    assert SyncQueueDAO(db).pending() == []
+    db.close()

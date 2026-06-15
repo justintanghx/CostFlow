@@ -326,6 +326,34 @@ class MainWindow(
         except Exception as e:
             print(f"_v2_enqueue_sync warning: {e}")
 
+    def _v2_enqueue_contract_sync(self, cid) -> None:
+        """Phase 4 M4.1c: 一条合同改动牵动「合同头 + 它名下全部明细行」, 一起入队(R7)。
+
+        合同的拆分明细随改名/范围/金额改动会**整体重建**(软删旧行 + upsert 新行), 若只入队
+        合同头, 别机就看不到明细的增删 → 孤行/漏删。故这里把合同头 + 该合同所有明细行 id
+        (**含已软删的**——软删行也要把 tombstone 推上云, 别机才知道删)各排一条; 抽干时按各自
+        主键重读本地权威整行。仅在云端已配置时入队(同 ``_v2_enqueue_sync``)。
+        """
+        try:
+            cid = str(cid or "").strip()
+            if not cid:
+                return
+            cloud = getattr(self, "_costflow_cloud", None)
+            if cloud is None or not cloud.is_configured or self._costflow_db is None:
+                return
+            self._v2_enqueue_sync("contract_ledger", cid, {"org_id": "local", "id": cid})
+            rows = self._costflow_db.fetchall(
+                "SELECT id FROM cloud_contract_ledger_lines WHERE org_id='local' AND contract_id=?",
+                (cid,),
+            )
+            for r in rows:
+                lid = str(r["id"])
+                self._v2_enqueue_sync(
+                    "contract_ledger_line", lid, {"org_id": "local", "id": lid}
+                )
+        except Exception as e:
+            print(f"_v2_enqueue_contract_sync warning: {e}")
+
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:
         try:

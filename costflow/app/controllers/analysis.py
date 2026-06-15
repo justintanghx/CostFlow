@@ -1854,6 +1854,7 @@ class AnalysisMixin:
                 CostCodeDictDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
             elif et == "contract":
                 ContractLedgerDAO(self._costflow_db).restore_contract(LOCAL_ORG_ID, key)
+                self._v2_enqueue_contract_sync(key)  # M4.1c: 恢复合同 → 同步头+明细
             elif et == "worker":
                 WorkerRosterDAO(self._costflow_db).restore(LOCAL_ORG_ID, key)
             elif et == "split_row":
@@ -1894,6 +1895,7 @@ class AnalysisMixin:
         new_cid = ContractLedgerDAO(self._costflow_db).upsert_contract("local", contract_name="")
         # 条 26: 记下刚新增的合同, 即便处于列筛选态也让它的行绕过筛选显示出来供编辑。
         self._v2_ledger_mark_just_added(new_cid)
+        self._v2_enqueue_contract_sync(new_cid)  # M4.1c
         self._v2_recalc_and_refresh()  # R10 → 刷新台账, 末尾出现空白行供编辑
         # 滚动到末尾让新空行可见。
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -2041,6 +2043,7 @@ class AnalysisMixin:
         if clicked is replace_btn:
             for c, _lines in dao.list_with_lines("local"):
                 dao.soft_delete_contract("local", str(c["id"]))
+                self._v2_enqueue_contract_sync(str(c["id"]))  # M4.1c: 覆盖导入软删旧合同 → 推 tombstone
         n = 0
         affected: set[str] = set()
         touched_cids: list[str] = []  # 条27: 本次导入的合同 id
@@ -2086,6 +2089,8 @@ class AnalysisMixin:
                 )
             touched_cids.append(str(cid))
             n += 1
+        for c in touched_cids:
+            self._v2_enqueue_contract_sync(c)  # M4.1c: 导入的合同 + 其明细一起入队
         if hasattr(self, "_v2_mark_imported"):
             self._v2_mark_imported("contract_ledger", touched_cids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # 联动刷新(R10); 合同匹配缓存已在此置空, 下次 build 重匹配
@@ -2357,6 +2362,7 @@ class AnalysisMixin:
         try:
             for c in cids:
                 dao.soft_delete_contract("local", c)
+                self._v2_enqueue_contract_sync(c)  # M4.1c: 删合同 → 推 tombstone(头+明细)
                 self._v2_log_master_change(  # 条23
                     "delete", "contract", c, project_id=cprojs.get(c, ""), label=clabels.get(c, c)
                 )

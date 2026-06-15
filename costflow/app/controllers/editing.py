@@ -867,6 +867,7 @@ class EditingMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "合同台账", f"保存合同台账失败：\n{e}")
+        self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
         # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
 
@@ -907,6 +908,7 @@ class EditingMixin:
             QMessageBox.warning(self, "合同台账", f"新增明细行失败：\n{e}")
             return
         self._v2_ledger_mark_just_added(cid)  # 条 26: 新明细行绕过当前列筛选显示
+        self._v2_enqueue_contract_sync(cid)  # M4.1c
         self._v2_recalc_and_refresh()
 
     def _v2_contract_area_by_project(self, pids) -> dict:
@@ -975,6 +977,7 @@ class EditingMixin:
             for cid in cids:
                 try:
                     self._v2_regenerate_contract_lines(cid)
+                    self._v2_enqueue_contract_sync(cid)  # M4.1c: 批量重识别后同步各合同明细
                     n += 1
                 except Exception as e:  # noqa: BLE001 — 单合同失败不影响其余
                     print(f"  contract rerecognize {cid} warning: {e}")
