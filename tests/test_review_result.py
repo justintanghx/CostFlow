@@ -15,10 +15,10 @@ from costflow.services.doc_intelligence.review_result import (
 
 
 class _Entry:
-    def __init__(self, code, desc_zh):
+    def __init__(self, code, description, desc_zh=""):
         self.code = code
-        self.desc_zh = desc_zh
-        self.description = desc_zh
+        self.description = description  # 英文 Description 列(owner 要显示这个)
+        self.desc_zh = desc_zh  # 中文描述列(英文缺才退它)
 
 
 class _Index:
@@ -91,16 +91,25 @@ def _hd_mapper():
 def _hd_index():
     return _Index(
         {
-            "26-00-0000": _Entry("26-00-0000", "电气工程"),
-            "22-00-0000": _Entry("22-00-0000", "给排水工程"),
+            "26-00-0000": _Entry("26-00-0000", "Electrical", "电气工程"),
+            "22-00-0000": _Entry("22-00-0000", "Plumbing", "给排水工程"),
         }
     )
 
 
 class DictLabelTest(unittest.TestCase):
-    def test_label_comes_from_dict_not_upstream(self):
+    def test_label_uses_english_description_from_dict(self):
         idx = _hd_index()
-        self.assertEqual(_dict_label(idx, "26-00-0000", "上游给的名字"), "26-00-0000 电气工程")
+        # owner: 显示英文 Description(12-30-0030 Cabinet Subcontractors 这种), 不是中文; 也覆盖上游名字。
+        self.assertEqual(_dict_label(idx, "26-00-0000", "上游给的名字"), "26-00-0000 Electrical")
+
+    def test_english_preferred_over_chinese(self):
+        idx = _Index({"12-30-0030": _Entry("12-30-0030", "Cabinet Subcontractors", "橱柜分包商")})
+        self.assertEqual(_dict_label(idx, "12-30-0030"), "12-30-0030 Cabinet Subcontractors")
+
+    def test_chinese_used_only_when_english_empty(self):
+        idx = _Index({"99-00-0000": _Entry("99-00-0000", "", "仅中文")})
+        self.assertEqual(_dict_label(idx, "99-00-0000"), "99-00-0000 仅中文")
 
     def test_code_missing_from_dict_is_flagged(self):
         idx = _hd_index()
@@ -121,8 +130,8 @@ class CostSplitFromDictTest(unittest.TestCase):
         )
         fa = r.files[0]
         labels = [lbl for lbl, _amt in fa.cost_splits]
-        self.assertIn("26-00-0000 电气工程", labels)  # 字典释义
-        self.assertIn("22-00-0000 给排水工程", labels)
+        self.assertIn("26-00-0000 Electrical", labels)  # 字典英文名
+        self.assertIn("22-00-0000 Plumbing", labels)
         self.assertFalse(any("旧名字" in lbl for lbl in labels))  # 旧/错名字被字典覆盖
 
     def test_5_sorted_by_amount_desc(self):
@@ -138,7 +147,7 @@ class CostSplitFromDictTest(unittest.TestCase):
         )
         codes = [t.ai_code for t in r.table if t.ai_code]
         self.assertTrue(all("（字典无此码）" not in c for c in codes))
-        self.assertIn("26-00-0000 电气工程", codes)
+        self.assertIn("26-00-0000 Electrical", codes)
 
 
 class FlowCompareTest(unittest.TestCase):
@@ -226,11 +235,11 @@ class AdvicePromptTest(unittest.TestCase):
             payee="HD",
             doc_type="采购小票",
             total=945.18,
-            cost_splits=[("26-00-0000 电气工程", 882.57)],
+            cost_splits=[("26-00-0000 Electrical", 882.57)],
         )
         p = advice_prompt(fa)
         self.assertIn("560 Madrone", p)
-        self.assertIn("26-00-0000 电气工程", p)
+        self.assertIn("26-00-0000 Electrical", p)
         self.assertIn("不要", p)  # 含"不要复述/编造"护栏
 
     def test_prompt_flags_receipt_mismatch(self):

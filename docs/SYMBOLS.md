@@ -2323,16 +2323,16 @@ _核对结果重做(owner 2026-06-15 详规) —— 数据层(纯逻辑, 可单�
 | --- | --- | --- | --- |
 | function | `_num `(private)`` | 24 |  |
 | function | `_same `(private)`` | 33 | 两个文本是否"算一致"(去空格、忽略大小写、子串互含)。 |
-| function | `_dict_label `(private)`` | 42 | 显示用标签 "code 释义" —— 释义铁保证取自科目释义字典(``index.get(code)``)。 |
-| class | `FileAnalysis` | 66 | 一. 单个附件文件的 AI 分析结果。 |
-| method | `FileAnalysis.receipts_sum` | 82 | (7) 各张小票金额合计(校验识别可信度用)。 |
-| method | `FileAnalysis.receipts_consistent` | 87 | (7) 各张小票合计是否≈文件金额。None=无小票/无总额, 无法判断。 |
-| class | `CompareRow` | 98 | 三. 表格一行(按 文件 × Cost Code)。第 9 列 adopt 在弹窗里是勾选框。 |
-| class | `ConsistencyRow` | 113 | 二. 一致性比对一项。 |
-| class | `ReviewResult` | 123 |  |
-| function | `_file_splits `(private)`` | 130 | 一个文件 → (cost_splits[(dict_label, amt)], names_by_code{code: [费用名]}, by_code{code: (label, amt)})。 |
-| function | `advice_prompt` | 156 | (6) 给网关 chat 的提示词(纯函数)。喂"代码已算好的事实", 让模型只组织语言、不算数。 |
-| function | `build_review_result` | 182 | 组装核对结果。 |
+| function | `_dict_label `(private)`` | 42 | 显示用标签 "code 英文名" —— 名字铁保证取自科目释义字典(``index.get(code)``)。 |
+| class | `FileAnalysis` | 67 | 一. 单个附件文件的 AI 分析结果。 |
+| method | `FileAnalysis.receipts_sum` | 83 | (7) 各张小票金额合计(校验识别可信度用)。 |
+| method | `FileAnalysis.receipts_consistent` | 88 | (7) 各张小票合计是否≈文件金额。None=无小票/无总额, 无法判断。 |
+| class | `CompareRow` | 99 | 三. 表格一行(按 文件 × Cost Code)。第 9 列 adopt 在弹窗里是勾选框。 |
+| class | `ConsistencyRow` | 114 | 二. 一致性比对一项。 |
+| class | `ReviewResult` | 124 |  |
+| function | `_file_splits `(private)`` | 131 | 一个文件 → (cost_splits[(dict_label, amt)], names_by_code{code: [费用名]}, by_code{code: (label, amt)})。 |
+| function | `advice_prompt` | 157 | (6) 给网关 chat 的提示词(纯函数)。喂"代码已算好的事实", 让模型只组织语言、不算数。 |
+| function | `build_review_result` | 183 | 组装核对结果。 |
 
 ### `costflow/services/doc_intelligence/schema.py`
 

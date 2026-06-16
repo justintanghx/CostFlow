@@ -40,12 +40,13 @@ def _same(a, b) -> bool:
 
 
 def _dict_label(index, code, fallback_desc: str = "") -> str:
-    """显示用标签 "code 释义" —— 释义铁保证取自科目释义字典(``index.get(code)``)。
+    """显示用标签 "code 英文名" —— 名字铁保证取自科目释义字典(``index.get(code)``)。
 
-    owner 2026-06-16: AI 成本科目必须来源于软件的科目释义。所以这里**现查字典**:
-      - 字典有此码 → ``code + 字典 desc_zh/description``;
+    owner 2026-06-16: AI 成本科目必须来源于软件的科目释义, **显示用英文 Description 列**
+    (如 ``12-30-0030 Cabinet Subcontractors``, 不是中文)。所以这里**现查字典**:
+      - 字典有此码 → ``code + 英文 description``(英文缺才退中文 desc_zh);
       - 字典无此码 → ``code（字典无此码）`` 明确标注(绝不冒充);
-      - 没传字典又有上游释义 → 退回 ``fallback_desc``(仍是字典经 trade_split 带来的);
+      - 没传字典又有上游名字 → 退回 ``fallback_desc``;
       - 都没有 → 只显码, 不编名字。
     """
     code = str(code or "").strip()
@@ -53,7 +54,7 @@ def _dict_label(index, code, fallback_desc: str = "") -> str:
         return ""
     ent = index.get(code) if index is not None else None
     if ent is not None:
-        desc = (getattr(ent, "desc_zh", "") or getattr(ent, "description", "") or "").strip()
+        desc = (getattr(ent, "description", "") or getattr(ent, "desc_zh", "") or "").strip()
         return f"{code} {desc}".strip()
     if index is not None:
         return f"{code}（字典无此码）"
