@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
@@ -160,39 +160,47 @@ class CloudLoginDialog(QDialog):
             QMessageBox.warning(self, "登录失败", "邮箱或密码不正确。")
 
 
+# 浅色「高级感」登录表单（大改造 Part1 Phase2）：白底漂浮卡片(#Gate 圆角+细边)，圆润浅灰
+# 输入框、绿色主按钮 + 绿色点缀。左白右深 → 与右侧深色看板形成对比(owner 要的「对比感」)。
 _GATE_QSS = """
-#Gate { background: #ffffff; }
-#Brand { font-size: 15px; font-weight: 600; color: #1c1c1e; }
-#ModeLink { border: none; background: transparent; color: #6e6e73; font-size: 13px; padding: 4px 6px; }
-#ModeLink:hover { color: #1c1c1e; }
-#Heading { font-size: 27px; font-weight: 600; color: #1c1c1e; }
-#Subtitle { font-size: 13px; color: #8a8a8e; }
-#Pill { background: #f3f3f6; border-radius: 23px; border: 1.5px solid #f3f3f6; }
-#PillIcon { font-size: 15px; color: #8a8a8e; }
-#PillEdit { background: transparent; border: none; font-size: 14px; color: #1c1c1e; }
-#Forgot { border: none; background: transparent; color: #0067c0; font-size: 12px; }
-#Forgot:hover { color: #0a4fa0; }
-#Primary { background: #1c1c1e; color: #ffffff; border: none; border-radius: 23px; font-size: 15px; font-weight: 600; }
-#Primary:hover { background: #34343a; }
-#Primary:pressed { background: #000000; }
-#Primary:disabled { background: #c7c7cc; color: #ffffff; }
-#Error { color: #d92d20; font-size: 13px; }
-#Hint { color: #8a8a8e; font-size: 12px; }
-QCheckBox { color: #5b5b60; font-size: 13px; spacing: 7px; }
+#Gate { background: #FFFFFF; border-radius: 24px; border: 1px solid #ECEFF3; }
+#Brand { font-size: 16px; font-weight: 700; color: #1C2430; }
+#ModeLink { border: none; background: transparent; color: #8A93A3; font-size: 13px; padding: 4px 6px; }
+#ModeLink:hover { color: #1C2430; }
+#Heading { font-size: 28px; font-weight: 700; color: #1C2430; }
+#Subtitle { font-size: 13px; color: #8A93A3; }
+#Pill { background: #F2F4F7; border-radius: 14px; border: 1.5px solid #E6EAF0; }
+#PillIcon { font-size: 15px; color: #9AA4B2; }
+#PillEdit { background: transparent; border: none; font-size: 14px; color: #1C2430; }
+#Forgot { border: none; background: transparent; color: #107C41; font-size: 12px; }
+#Forgot:hover { color: #0C5F32; }
+#Primary { background: #16A34A; color: #FFFFFF; border: none; border-radius: 14px; font-size: 15px; font-weight: 700; }
+#Primary:hover { background: #15924A; }
+#Primary:pressed { background: #0E7C3A; }
+#Primary:disabled { background: #CFE6D8; color: #FFFFFF; }
+#Error { color: #D92D20; font-size: 13px; }
+#Hint { color: #8A93A3; font-size: 12px; }
+QCheckBox { color: #4A5568; font-size: 13px; spacing: 7px; }
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid #C9D2DE; background: #FFFFFF; }
+QCheckBox::indicator:checked { background: #16A34A; border-color: #16A34A; }
 """
 
 
-class LoginGateDialog(QDialog):
-    """Startup login gate (Phase 1 登录) — modern 登录 ⇄ 注册 card.
+class LoginForm(QWidget):
+    """可复用的 登录 ⇄ 注册 表单 (Phase 1 登录) —— 现代 pill 卡片。
 
     Apple / Windows-11-flavoured: rounded pill inputs, a clean primary button and
     a 登录/注册 toggle. The server URL + anon key are **never** shown — they are
     baked into the build (see :meth:`CloudClient.ensure_default_config`). 登录
     defers to ``CloudClient.login_with_username``; 注册 files an account request to
-    the server (``CloudClient.submit_account_request``) for admin approval. Closing the
-    window / Esc rejects, and the caller (:func:`run_login_gate`) treats a
-    non-accepted result as "quit the program".
+    the server (``CloudClient.submit_account_request``) for admin approval.
+
+    抽成独立 ``QWidget`` 让旧的小弹窗 :class:`LoginGateDialog` 与新的整屏分栏
+    :class:`costflow.views.shell.login_window.LoginWindow` 复用同一套认证逻辑。
+    登录成功 / 选「离线进入」时发 :attr:`submitted`，由宿主接住 ``accept()``。
     """
+
+    submitted = pyqtSignal()
 
     def __init__(self, client, parent=None):
         super().__init__(parent)
@@ -200,9 +208,9 @@ class LoginGateDialog(QDialog):
         self._signup = False
         self.offline_login = False  # set True when the user picks "离线进入"
         self.setObjectName("Gate")
-        self.setWindowTitle("CostFlow")
-        self.setFixedWidth(400)
         self.setStyleSheet(_GATE_QSS)
+        self.setMinimumWidth(360)
+        self.setMaximumWidth(460)
         self._build_ui()
         self._set_mode(False)
 
@@ -244,7 +252,7 @@ class LoginGateDialog(QDialog):
                 header.addWidget(logo)
         except Exception:
             pass
-        brand = QLabel("CostFlow", self)
+        brand = QLabel("CostFlow_X", self)
         brand.setObjectName("Brand")
         header.addWidget(brand)
         header.addStretch(1)
@@ -305,7 +313,7 @@ class LoginGateDialog(QDialog):
     def _on_offline(self) -> None:
         """Enter offline as the remembered identity (explicit click, no password)."""
         self.offline_login = True
-        self.accept()
+        self.submitted.emit()
 
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
@@ -432,7 +440,7 @@ class LoginGateDialog(QDialog):
             return
         self.btn_login.setEnabled(True)
         if ok:
-            self.accept()
+            self.submitted.emit()
         else:
             self._error("用户名或密码不正确。")
 
@@ -460,6 +468,52 @@ class LoginGateDialog(QDialog):
             "你的账号申请已提交，请等待管理员审核开通。\n开通后用「用户名 + 初始密码」登录。",
         )
         self._set_mode(False)
+
+
+class LoginGateDialog(QDialog):
+    """登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。
+
+    保留此类及其公开属性（``edt_username`` / ``edt_password`` / ``chk_remember_pw`` /
+    ``btn_offline`` / ``offline_login`` / ``_on_offline``）是为了向后兼容既有调用方与
+    测试。整屏分栏登录见 :class:`costflow.views.shell.login_window.LoginWindow`
+    （同样复用 :class:`LoginForm`）。
+    """
+
+    def __init__(self, client, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Gate")
+        self.setWindowTitle("CostFlow")
+        self.setFixedWidth(400)
+        self.setStyleSheet(_GATE_QSS)
+        self.form = LoginForm(client, self)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.form)
+        self.form.submitted.connect(self.accept)
+
+    # ---- 向后兼容转发（既有调用方 / 测试读这些）----------------------------
+    @property
+    def offline_login(self) -> bool:
+        return self.form.offline_login
+
+    @property
+    def edt_username(self):
+        return self.form.edt_username
+
+    @property
+    def edt_password(self):
+        return self.form.edt_password
+
+    @property
+    def chk_remember_pw(self):
+        return self.form.chk_remember_pw
+
+    @property
+    def btn_offline(self):
+        return self.form.btn_offline
+
+    def _on_offline(self) -> None:
+        self.form._on_offline()
 
 
 def _apply_session(window, user_id: str, username: str, *, offline: bool) -> None:
@@ -530,7 +584,10 @@ def run_login_gate(window) -> bool:
     if cloud is None or not cloud.is_configured:
         return True  # offline single-machine — keep current behaviour
 
-    dlg = LoginGateDialog(cloud, parent=window)
+    # Phase 2 登录窗: 整屏左右分栏(左=LoginForm 表单, 右=仿真看板)。复用同一套认证逻辑。
+    from costflow.views.shell.login_window import LoginWindow
+
+    dlg = LoginWindow(cloud, parent=window)
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return False
     if getattr(dlg, "offline_login", False):
