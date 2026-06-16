@@ -81,7 +81,9 @@ class GatewayClient:
         self._transport = transport
         self._timeout = timeout
         self._verify_tls = verify_tls
-        self._ca_cert = ca_cert  # 钉死的自签证书 PEM(cadata): 只认这张 + 关 check_hostname(安全替代自签)
+        self._ca_cert = (
+            ca_cert  # 钉死的自签证书 PEM(cadata): 只认这张 + 关 check_hostname(安全替代自签)
+        )
 
     # ---- 可用性 ----
     def _token(self) -> Optional[str]:
@@ -197,7 +199,9 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
     receipt_classify/semantic_map/split_engine)。本适配器只搬 vendor/total/每行明细+金额, 不在
     这里算账。模型给的逐行 ``trade`` 暂随明细带回(供下游优先采用 AI 工种, 见后续接线)。
     """
-    from .doc_intelligence.extract import _NOISE_RE  # 退款追踪/会员价 等噪声行模式(与本地 OCR 同口径)
+    from .doc_intelligence.extract import (
+        _NOISE_RE,
+    )  # 退款追踪/会员价 等噪声行模式(与本地 OCR 同口径)
 
     result = (resp or {}).get("result") or resp or {}
     items: list[LineItem] = []
@@ -276,3 +280,30 @@ def build_gateway_client(
     """据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。"""
     kwargs.setdefault("ca_cert", _gateway_ca_pem())
     return GatewayClient(load_gateway_url(db), token_provider, **kwargs)
+
+
+def gateway_advice(client, prompt: str) -> str:
+    """(6) AI 管理建议: 调网关 ``/ai/chat`` 拿真建议(owner 2026-06-16 要真接入)。
+
+    系统提示锁定"资深造价工程师 + 简洁专业中文"; 事实由 ``review_result.advice_prompt`` 组好
+    (代码已算账, 模型只组织语言)。未登录 / 网关不可用 / 断网 / 额度满 / 出错 → 返回 ""
+    (静默留空, 绝不阻断核对主流程; 上层据空判定"未生成")。
+    """
+    prompt = str(prompt or "").strip()
+    if not prompt or client is None:
+        return ""
+    try:
+        if not client.is_available():
+            return ""
+        resp = client.chat(
+            [
+                {
+                    "role": "system",
+                    "content": "你是资深建筑造价工程师，给简洁、专业、可执行的中文管理建议。",
+                },
+                {"role": "user", "content": prompt},
+            ]
+        )
+    except Exception:  # noqa: BLE001 — 断网/未登录/额度满 → 静默留空, 不影响核对主流程
+        return ""
+    return str((resp or {}).get("reply") or "").strip()
