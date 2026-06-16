@@ -2934,6 +2934,8 @@ class AnalysisMixin:
 
         index = getattr(self, "_costflow_cost_codes", None)
         advice_provider = self._v2_gateway_advice_provider()
+        projects = self._v2_project_picklist()
+        cost_codes = self._v2_cost_code_picklist()
         for rr in with_doc:
             rid = getattr(rr, "record_id", -1)
             rec = self._record_by_id(rid)
@@ -2949,12 +2951,27 @@ class AnalysisMixin:
             except Exception as e:  # noqa: BLE001 — 单条组装失败不阻断其余
                 print(f"build review result failed rid={rid}: {e}")
                 continue
+            default_proj = ""
+            flow_total = None
+            if rec is not None:
+                default_proj = str(rec.get("sw_project_addr") or rec.get("desc_project_addr") or "")
+                try:
+                    flow_total = float(rec.get("amount"))
+                except (TypeError, ValueError):
+                    flow_total = None
             dlg = DocAnalysisDialog(
-                self, result=result, labels=labels, advice_provider=advice_provider
+                self,
+                result=result,
+                labels=labels,
+                advice_provider=advice_provider,
+                projects=projects,
+                cost_codes=cost_codes,
+                flow_total=flow_total,
+                default_project=default_proj,
             )
             dlg.exec()
             if dlg.applied:
-                self._v2_apply_adopted_rows(rid, dlg.checked_rows())
+                self._v2_apply_split_edit(rid, dlg.split_rows())
 
     def _v2_flow_dict(self, rec) -> dict:
         """流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。"""
@@ -2988,26 +3005,99 @@ class AnalysisMixin:
 
         return _provide
 
-    def _v2_apply_adopted_rows(self, rid, rows) -> None:
-        """采纳的对照行(CompareRow)→ (code, amount) → 复用 _v2_apply_receipt_splits(以流程额为锚、
-        Σ=总额、紫色、可撤销, 已测安全)。不另写财务代码。"""
-        from costflow.views.doc_analysis_dialog import _split_label
+    def _v2_project_picklist(self):
+        """[(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。"""
+        idx = getattr(self, "_costflow_projects", None)
+        out, seen = [], set()
+        for p in getattr(idx, "all", []) or []:
+            name = str(getattr(p, "name", "") or "").strip()
+            if name and name not in seen:
+                seen.add(name)
+                out.append((name, name))
+        return out
 
-        pairs = []
-        for row in rows or []:
-            code = _split_label(getattr(row, "ai_code", ""))[0]
-            amt = getattr(row, "ai_amount", None)
-            if code and amt is not None:
-                try:
-                    pairs.append((code, float(amt)))
-                except (TypeError, ValueError):
-                    pass
-        if not pairs:
-            from PyQt6.QtWidgets import QMessageBox
+    def _v2_cost_code_picklist(self):
+        """[(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。"""
+        idx = getattr(self, "_costflow_cost_codes", None)
+        out = []
+        for e in getattr(idx, "ordered", []) or []:
+            code = str(getattr(e, "code", "") or "").strip()
+            if code:
+                desc = str(getattr(e, "description", "") or getattr(e, "desc_zh", "") or "").strip()
+                out.append((code, desc))
+        return out
 
-            QMessageBox.information(self, "本地核对", "没有勾选任何要写回的项。")
+    def _v2_apply_split_edit(self, rid, rows) -> None:
+        """采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。
+
+        ★Σ拆分=流程总额已在弹窗保证(对不上点不了应用)。应用前**弹确认列出将删除的现有拆分行**
+        (手动改过的额外提醒)。多项目=多 branch 一并替换。复用 rebuild_record_structure(=auto_split
+        同构路径)+ _v2_replace_record_rows 持久化 + _v2_log_adjustment 记账(紫色/可撤销)。
+        """
+        from PyQt6.QtWidgets import QMessageBox
+
+        rows = [r for r in (rows or []) if r and r[2]]  # 有 Cost Code 的行
+        if not rows:
+            QMessageBox.information(
+                self, "本地核对", "没有可写回的拆分（请在「拆分编辑」里填项目/科目/金额）。"
+            )
             return
-        self._v2_apply_receipt_splits([(rid, pairs)])
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None or not hasattr(eng, "rebuild_record_structure"):
+            return
+        existing = []
+        try:
+            existing = list(eng._record_leaf_rows(int(rid)))
+        except Exception:  # noqa: BLE001
+            existing = []
+        lines = [
+            f"　{str(getattr(lf, 'project_name', '') or '?')}　"
+            f"{str(getattr(lf, 'cost_code', '') or '?')}　"
+            f"${float(getattr(lf, 'split_amount', 0) or 0):,.2f}"
+            for lf in existing
+        ]
+        user_edited = any(getattr(lf, "is_user_modified", False) for lf in existing)
+        body = (
+            f"将用你编辑的 {len(rows)} 条拆分，替换本流程现有的 {len(existing)} 条拆分行。\n\n"
+            "现有（将被删除）：\n" + ("\n".join(lines) if lines else "（无）")
+        )
+        if user_edited:
+            body += "\n\n⚠ 现有拆分里有手动修改过的行，替换会覆盖你的修改。"
+        if (
+            QMessageBox.question(
+                self,
+                "应用拆分（替换现有）",
+                body + "\n\n确定替换吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        groups: dict = {}
+        for _pid, pname, code, amount in rows:
+            groups.setdefault(str(pname or ""), []).append(
+                (str(code), round(float(amount), 2), "AI核对拆分", [])
+            )
+        branches = [{"name": pn, "pick": pn, "codes": cs} for pn, cs in groups.items()]
+        try:
+            eng.rebuild_record_structure(int(rid), branches)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "本地核对", f"写回失败：{e}")
+            return
+        self._v2_replace_record_rows([int(rid)])
+        self._v2_log_adjustment(
+            record_id=int(rid),
+            row_id=f"{rid}-L1",
+            column_key="ai_reconcile_split",
+            original_value="",
+            old_value=f"{len(existing)}行",
+            new_value=f"{len(rows)}行",
+            action="ai_reconcile_split",
+        )
+        self._v2_refresh_grid()
+        QMessageBox.information(
+            self, "本地核对", f"已替换为 {len(rows)} 条拆分（紫色标记、可撤销）。"
+        )
 
     def _v2_on_reconcile_failed(self, msg) -> None:
         self._v2_reconcile_worker = None
