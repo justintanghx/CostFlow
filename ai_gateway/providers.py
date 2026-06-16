@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 import httpx
 
-from . import config
+from . import config, store
 
 # 小票结构化抽取提示词(严格 JSON, 编排一致 —— 对应 owner 需求"每次返回编排一致")。
 VISION_PROMPT = (
@@ -75,14 +75,62 @@ async def _openai_chat(
 
 
 # --------------------------------------------------------------------------- #
-# 视觉适配器(读小票) —— 注意各家 image_url 格式不同(实测)
+# 运行时覆盖(超管在软件里改的): 供应商顺序 / 模型名 / key —— 读 runtime_config + provider_secrets。
+# 铁律: 取不到任何覆盖(表空 / DB 抖动)→ 原样回退 env 默认与硬编码模型 → 行为与改造前**完全一致**。
 # --------------------------------------------------------------------------- #
-async def _vision_glm(image_b64: str) -> dict:
-    """智谱 GLM-4V-Flash(免费)。image_url.url = 纯 base64(无 data: 前缀)。"""
+_DEFAULT_MODELS: dict[tuple[str, str], str] = {
+    ("vision", "glm"): "glm-4v-flash",
+    ("vision", "qwen"): "qwen-vl-max",
+    ("chat", "deepseek"): "deepseek-v4-flash",
+    ("chat", "glm"): "glm-4-flash",
+    ("chat", "qwen"): "qwen-plus",
+}
+# provider → env key 属性名(DB 没存该供应商 key 时回退 env)。tencent 双段密钥, 仅走 env。
+_ENV_KEY_ATTR = {"glm": "ZHIPU_API_KEY", "qwen": "DASHSCOPE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
+
+
+async def _runtime_cfg() -> dict:
+    """读运行时配置覆盖; 表不存在 / DB 抖动 → 空(全用 env 默认)。绝不因配置层抛错而断 AI。"""
+    try:
+        return await store.get_runtime_config()
+    except Exception:  # noqa: BLE001 — 配置读失败 = 用默认, 不连累调用
+        return {}
+
+
+def _eff_order(task: str, cfg: dict, default: list[str]) -> list[str]:
+    """该任务的供应商顺序: runtime_config 的 ``{task}_providers`` 覆盖 > env 默认。"""
+    raw = (cfg.get(f"{task}_providers") or "").strip()
+    return [p.strip() for p in raw.split(",") if p.strip()] if raw else list(default)
+
+
+def _eff_model(task: str, provider: str, cfg: dict) -> str:
+    """该 (任务, 供应商) 的模型名: runtime_config 的 ``{task}_{provider}_model`` 覆盖 > 硬编码默认。"""
+    return (cfg.get(f"{task}_{provider}_model") or "").strip() or _DEFAULT_MODELS.get(
+        (task, provider), ""
+    )
+
+
+async def _eff_key(provider: str) -> str:
+    """该供应商 key: 软件里存的(provider_secrets)覆盖 > env。读失败回退 env, 绝不外传。"""
+    try:
+        k = await store.get_provider_key(provider)
+    except Exception:  # noqa: BLE001
+        k = None
+    if k:
+        return k
+    attr = _ENV_KEY_ATTR.get(provider)
+    return getattr(config, attr, "") if attr else ""
+
+
+# --------------------------------------------------------------------------- #
+# 视觉适配器(读小票) —— 注意各家 image_url 格式不同(实测)。模型/key 由路由解析后传入。
+# --------------------------------------------------------------------------- #
+async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
+    """智谱 GLM-4V(免费)。image_url.url = 纯 base64(无 data: 前缀)。"""
     txt, _ = await _openai_chat(
         "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-        config.ZHIPU_API_KEY,
-        "glm-4v-flash",
+        key,
+        model,
         [
             {
                 "role": "user",
@@ -96,12 +144,12 @@ async def _vision_glm(image_b64: str) -> dict:
     return _extract_json(txt)
 
 
-async def _vision_qwen(image_b64: str) -> dict:
-    """阿里 Qwen-VL-Max(百炼免费额度)。image_url.url = data URI。"""
+async def _vision_qwen(image_b64: str, model: str, key: str) -> dict:
+    """阿里 Qwen-VL(百炼免费额度)。image_url.url = data URI。"""
     txt, _ = await _openai_chat(
         "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-        config.DASHSCOPE_API_KEY,
-        "qwen-vl-max",
+        key,
+        model,
         [
             {
                 "role": "user",
@@ -124,39 +172,30 @@ _VISION: dict[str, Callable] = {"glm": _vision_glm, "qwen": _vision_qwen}
 # --------------------------------------------------------------------------- #
 # 对话 / 文本翻译 适配器
 # --------------------------------------------------------------------------- #
-async def _chat_call(provider: str, messages: list) -> str:
-    if provider == "deepseek":
-        txt, _ = await _openai_chat(
-            "https://api.deepseek.com/v1/chat/completions",
-            config.DEEPSEEK_API_KEY,
-            "deepseek-v4-flash",
-            messages,
-        )
-    elif provider == "glm":
-        txt, _ = await _openai_chat(
-            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-            config.ZHIPU_API_KEY,
-            "glm-4-flash",
-            messages,
-        )
-    elif provider == "qwen":
-        txt, _ = await _openai_chat(
-            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-            config.DASHSCOPE_API_KEY,
-            "qwen-plus",
-            messages,
-        )
-    else:
+_CHAT_URL = {
+    "deepseek": "https://api.deepseek.com/v1/chat/completions",
+    "glm": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+}
+
+
+async def _chat_call(provider: str, messages: list, model: str, key: str) -> str:
+    url = _CHAT_URL.get(provider)
+    if url is None:
         raise ProviderError(f"unknown chat provider {provider}")
+    txt, _ = await _openai_chat(url, key, model, messages)
     return txt
 
 
 async def _translate_glm(text: str, target: str) -> str:
-    """LLM 兜底翻译(GLM/Qwen 文本)。腾讯翻译君不可用时走这条。"""
+    """LLM 兜底翻译(GLM 文本)。腾讯翻译君不可用时走这条。"""
     lang = "中文" if target == "zh" else "英文"
+    cfg = await _runtime_cfg()
     txt = await _chat_call(
         "glm",
         [{"role": "user", "content": f"把下面内容翻成{lang},只输出译文、不要解释:\n{text}"}],
+        _eff_model("chat", "glm", cfg),
+        await _eff_key("glm"),
     )
     return txt.strip()
 
@@ -232,14 +271,19 @@ async def _translate_tencent(text: str, target: str) -> str:
 # 路由(按 config 顺序故障切换; 视觉可"两家对答案")
 # --------------------------------------------------------------------------- #
 async def route_vision(image_b64: str) -> dict:
-    """读小票 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。"""
-    order = [p for p in config.VISION_PROVIDERS if p in _VISION]
+    """读小票 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。
+    供应商顺序/模型/key/对答案开关 可被软件里的 runtime_config + provider_secrets 覆盖(空则 env 默认)。"""
+    cfg = await _runtime_cfg()
+    order = [p for p in _eff_order("vision", cfg, config.VISION_PROVIDERS) if p in _VISION]
+    cross_raw = (cfg.get("vision_cross_check") or "").strip()
+    cross_on = cross_raw in ("1", "true", "True") if cross_raw else config.VISION_CROSS_CHECK
     errors = []
-    if config.VISION_CROSS_CHECK and len(order) >= 2:
+    if cross_on and len(order) >= 2:
         results = []
         for p in order[:2]:
             try:
-                results.append((p, await _VISION[p](image_b64)))
+                out = await _VISION[p](image_b64, _eff_model("vision", p, cfg), await _eff_key(p))
+                results.append((p, out))
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{p}:{e}")
         if results:
@@ -254,21 +298,20 @@ async def route_vision(image_b64: str) -> dict:
     else:
         for p in order:
             try:
-                return {
-                    "result": await _VISION[p](image_b64),
-                    "providers_used": [p],
-                    "agreement": None,
-                }
+                out = await _VISION[p](image_b64, _eff_model("vision", p, cfg), await _eff_key(p))
+                return {"result": out, "providers_used": [p], "agreement": None}
             except Exception as e:  # noqa: BLE001 — 切下一家
                 errors.append(f"{p}:{e}")
     raise ProviderError("all vision providers failed: " + "; ".join(errors))
 
 
 async def route_chat(messages: list) -> dict:
+    cfg = await _runtime_cfg()
     errors = []
-    for p in config.CHAT_PROVIDERS:
+    for p in _eff_order("chat", cfg, config.CHAT_PROVIDERS):
         try:
-            return {"reply": await _chat_call(p, messages), "provider": p}
+            reply = await _chat_call(p, messages, _eff_model("chat", p, cfg), await _eff_key(p))
+            return {"reply": reply, "provider": p}
         except Exception as e:  # noqa: BLE001
             errors.append(f"{p}:{e}")
     raise ProviderError("all chat providers failed: " + "; ".join(errors))
@@ -278,8 +321,9 @@ _TRANSLATE: dict[str, Callable] = {"tencent": _translate_tencent, "glm": _transl
 
 
 async def route_translate(text: str, target: str) -> dict:
+    cfg = await _runtime_cfg()
     errors = []
-    for p in config.TRANSLATE_PROVIDERS:
+    for p in _eff_order("translate", cfg, config.TRANSLATE_PROVIDERS):
         fn = _TRANSLATE.get(p)
         if fn is None:
             continue
