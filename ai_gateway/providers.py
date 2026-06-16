@@ -179,12 +179,52 @@ _CHAT_URL = {
 }
 
 
-async def _chat_call(provider: str, messages: list, model: str, key: str) -> str:
-    url = _CHAT_URL.get(provider)
-    if url is None:
-        raise ProviderError(f"unknown chat provider {provider}")
+def _resolve_chat_url(provider: str, cfg: dict) -> str:
+    """该供应商 chat 接口地址: 内置 > runtime_config 的 ``{provider}_base_url``(自定义供应商)。
+    → 超管在软件里加**任何 OpenAI 兼容**的新模型(填 代号+接口地址+key 即可), 网关无需改代码。"""
+    return _CHAT_URL.get(provider) or (cfg.get(f"{provider}_base_url") or "").strip()
+
+
+async def _chat_call(provider: str, messages: list, model: str, key: str, cfg: dict) -> str:
+    url = _resolve_chat_url(provider, cfg)
+    if not url:
+        raise ProviderError(f"unknown chat provider {provider}（缺接口地址）")
     txt, _ = await _openai_chat(url, key, model, messages)
     return txt
+
+
+async def _vision_openai(image_b64: str, model: str, key: str, url: str) -> dict:
+    """通用 OpenAI 兼容视觉适配器(自定义供应商): image_url = data URI(OpenAI 标准)。"""
+    txt, _ = await _openai_chat(
+        url,
+        key,
+        model,
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": VISION_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{image_b64}"},
+                    },
+                ],
+            }
+        ],
+    )
+    return _extract_json(txt)
+
+
+async def _call_vision(provider: str, image_b64: str, cfg: dict) -> dict:
+    """调一家视觉供应商: 内置(glm/qwen 各自图片格式) 或 自定义(OpenAI 兼容, 据 ``{p}_base_url``)。"""
+    model = _eff_model("vision", provider, cfg)
+    key = await _eff_key(provider)
+    if provider in _VISION:
+        return await _VISION[provider](image_b64, model, key)
+    url = (cfg.get(f"{provider}_base_url") or "").strip()
+    if not url:
+        raise ProviderError(f"unknown vision provider {provider}（缺接口地址）")
+    return await _vision_openai(image_b64, model, key, url)
 
 
 async def _translate_glm(text: str, target: str) -> str:
@@ -196,6 +236,7 @@ async def _translate_glm(text: str, target: str) -> str:
         [{"role": "user", "content": f"把下面内容翻成{lang},只输出译文、不要解释:\n{text}"}],
         _eff_model("chat", "glm", cfg),
         await _eff_key("glm"),
+        cfg,
     )
     return txt.strip()
 
@@ -274,7 +315,7 @@ async def route_vision(image_b64: str) -> dict:
     """读小票 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。
     供应商顺序/模型/key/对答案开关 可被软件里的 runtime_config + provider_secrets 覆盖(空则 env 默认)。"""
     cfg = await _runtime_cfg()
-    order = [p for p in _eff_order("vision", cfg, config.VISION_PROVIDERS) if p in _VISION]
+    order = _eff_order("vision", cfg, config.VISION_PROVIDERS)  # 含自定义供应商(_call_vision 据 base_url 调)
     cross_raw = (cfg.get("vision_cross_check") or "").strip()
     cross_on = cross_raw in ("1", "true", "True") if cross_raw else config.VISION_CROSS_CHECK
     errors = []
@@ -282,8 +323,7 @@ async def route_vision(image_b64: str) -> dict:
         results = []
         for p in order[:2]:
             try:
-                out = await _VISION[p](image_b64, _eff_model("vision", p, cfg), await _eff_key(p))
-                results.append((p, out))
+                results.append((p, await _call_vision(p, image_b64, cfg)))
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{p}:{e}")
         if results:
@@ -298,8 +338,11 @@ async def route_vision(image_b64: str) -> dict:
     else:
         for p in order:
             try:
-                out = await _VISION[p](image_b64, _eff_model("vision", p, cfg), await _eff_key(p))
-                return {"result": out, "providers_used": [p], "agreement": None}
+                return {
+                    "result": await _call_vision(p, image_b64, cfg),
+                    "providers_used": [p],
+                    "agreement": None,
+                }
             except Exception as e:  # noqa: BLE001 — 切下一家
                 errors.append(f"{p}:{e}")
     raise ProviderError("all vision providers failed: " + "; ".join(errors))
@@ -310,7 +353,7 @@ async def route_chat(messages: list) -> dict:
     errors = []
     for p in _eff_order("chat", cfg, config.CHAT_PROVIDERS):
         try:
-            reply = await _chat_call(p, messages, _eff_model("chat", p, cfg), await _eff_key(p))
+            reply = await _chat_call(p, messages, _eff_model("chat", p, cfg), await _eff_key(p), cfg)
             return {"reply": reply, "provider": p}
         except Exception as e:  # noqa: BLE001
             errors.append(f"{p}:{e}")

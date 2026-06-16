@@ -27,8 +27,8 @@ _TASKS = [
     ("chat", "AI 对话"),
     ("translate", "翻译（云端兜底；单元格翻译已走本地）"),
 ]
-# 软件里可设 key 的供应商(单段密钥; 腾讯翻译双段密钥仍在服务器 env)。
-_KEY_PROVIDERS = [("glm", "智谱 GLM"), ("qwen", "通义千问 Qwen"), ("deepseek", "DeepSeek")]
+# 内置常用供应商(总显示, 方便)。其它任何 OpenAI 兼容的模型可经「添加供应商」自助加(代号+接口地址+key)。
+_BUILTIN_PROVIDERS = [("glm", "智谱 GLM"), ("qwen", "通义千问 Qwen"), ("deepseek", "DeepSeek")]
 
 
 class AiGatewayAdminDialog(QDialog):
@@ -74,16 +74,15 @@ class AiGatewayAdminDialog(QDialog):
         layout.addWidget(gb_model)
 
         gb_key = QGroupBox("供应商 API Key（只存服务器，显示打码）", self)
-        kgrid = QGridLayout(gb_key)
-        for i, (prov, label) in enumerate(_KEY_PROVIDERS):
-            kgrid.addWidget(QLabel(label), i, 0)
-            st = QLabel("（加载中…）", self)
-            self._key_status[prov] = st
-            kgrid.addWidget(st, i, 1)
-            btn = QPushButton("设置 / 更换", self)
-            btn.setObjectName(f"set_key_{prov}")
-            btn.clicked.connect(lambda _checked=False, p=prov, n=label: self._on_set_key(p, n))
-            kgrid.addWidget(btn, i, 2)
+        kv = QVBoxLayout(gb_key)
+        self._key_rows = QWidget(self)
+        self._key_rows_layout = QVBoxLayout(self._key_rows)
+        self._key_rows_layout.setContentsMargins(0, 0, 0, 0)
+        kv.addWidget(self._key_rows)
+        add_btn = QPushButton("＋ 添加供应商（任何 OpenAI 兼容的模型）", self)
+        add_btn.setObjectName("add_provider")
+        add_btn.clicked.connect(self._on_add_provider)
+        kv.addWidget(add_btn)
         layout.addWidget(gb_key)
 
         self._default_label = QLabel("（加载中…）", self)
@@ -120,13 +119,16 @@ class AiGatewayAdminDialog(QDialog):
             first = (str(order or "").split(",")[0] or "").strip()
             model = conf.get(f"{task}_{first}_model") if first else ""
             self._model_edits[task].setText(str(model or ""))
+        base_urls = {
+            k[: -len("_base_url")]: v
+            for k, v in conf.items()
+            if k.endswith("_base_url") and str(v or "").strip()
+        }
         try:
             ks = (client.admin_key_status() or {}).get("providers") or {}
         except Exception:  # noqa: BLE001
             ks = {}
-        for prov, lbl in self._key_status.items():
-            masked = ks.get(prov)
-            lbl.setText(f"已设置 {masked}" if masked else "未设置")
+        self._refresh_key_rows(ks, base_urls)
         try:
             d = (client.admin_list_quota() or {}).get("defaults") or {}
             tasks = "+".join(d.get("tasks") or [])
@@ -136,6 +138,75 @@ class AiGatewayAdminDialog(QDialog):
             )
         except Exception:  # noqa: BLE001
             self._default_label.setText("")
+
+    def _refresh_key_rows(self, key_status: dict, base_urls: dict) -> None:
+        """按「内置常用 + 已设key + 已配接口地址」动态铺供应商行(自定义供应商也显出来)。"""
+        while self._key_rows_layout.count():
+            item = self._key_rows_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._key_status = {}
+        rows = list(_BUILTIN_PROVIDERS)
+        seen = {p for p, _ in rows}
+        for prov in sorted(set(key_status) | set(base_urls)):
+            if prov not in seen:
+                rows.append((prov, prov))  # 自定义供应商: 代号即名字
+                seen.add(prov)
+        for prov, label in rows:
+            row = QWidget(self._key_rows)
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            name = QLabel(label, row)
+            if prov in base_urls:
+                name.setToolTip(str(base_urls[prov]))
+            h.addWidget(name, 1)
+            masked = key_status.get(prov)
+            st = QLabel(f"已设置 {masked}" if masked else "未设置", row)
+            self._key_status[prov] = st
+            h.addWidget(st)
+            btn = QPushButton("设置 / 更换", row)
+            btn.setObjectName(f"set_key_{prov}")
+            btn.clicked.connect(lambda _c=False, p=prov, n=label: self._on_set_key(p, n))
+            h.addWidget(btn)
+            self._key_rows_layout.addWidget(row)
+
+    def _on_add_provider(self) -> None:
+        """加任何 OpenAI 兼容的新供应商: 填 代号 + 接口地址 + key → 存服务器。网关用通用方式调它。"""
+        if self._client is None:
+            return
+        pid, ok = QInputDialog.getText(
+            self, "添加供应商", "供应商代号（英文小写，随便起，如 kimi / minimax / openai）："
+        )
+        pid = str(pid or "").strip().lower()
+        if not ok or not pid:
+            return
+        url, ok = QInputDialog.getText(
+            self,
+            "添加供应商",
+            f"{pid} 的接口地址（OpenAI 兼容的 /chat/completions 完整网址）：",
+        )
+        url = str(url or "").strip()
+        if not ok or not url:
+            return
+        key, ok = QInputDialog.getText(
+            self, "添加供应商", f"{pid} 的 API Key：", QLineEdit.EchoMode.Password
+        )
+        key = str(key or "").strip()
+        if not ok or not key:
+            return
+        try:
+            self._client.admin_set_config(f"{pid}_base_url", url)
+            self._client.admin_set_key(pid, key)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "AI 设置", self._friendly_err(e))
+            return
+        QMessageBox.information(
+            self,
+            "AI 设置",
+            f"已添加供应商「{pid}」。\n要用它：把 {pid} 填进上面对应任务的「供应商顺序」即可。",
+        )
+        self._load()
 
     # ---- 保存 ----
     def _on_save_config(self) -> None:

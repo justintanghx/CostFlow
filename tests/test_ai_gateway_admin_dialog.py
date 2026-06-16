@@ -74,6 +74,48 @@ def test_set_key_calls_set_key(qapp, monkeypatch):
     assert ("glm", "sk-secret") in c.key_sets  # key 经端点送服务器(明文不入本地/不回显)
 
 
+def test_custom_provider_shows_up(qapp):
+    """自定义供应商(配了 base_url / 设了 key)也铺出来 → 不被锁死在内置 3 家。"""
+    from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+    class C(_FakeClient):
+        def admin_get_config(self):
+            return {
+                "config": {"kimi_base_url": "https://api.moonshot.cn/v1/chat/completions"},
+                "env_defaults": {
+                    "vision_providers": ["glm"],
+                    "chat_providers": ["deepseek"],
+                    "translate_providers": ["tencent"],
+                },
+            }
+
+        def admin_key_status(self):
+            return {"providers": {"kimi": "****zzzz"}}
+
+    dlg = AiGatewayAdminDialog(C())
+    assert "kimi" in dlg._key_status  # 自定义供应商出现
+    assert "****zzzz" in dlg._key_status["kimi"].text()
+    # 内置三家仍在(方便)。
+    assert {"glm", "qwen", "deepseek"} <= set(dlg._key_status)
+
+
+def test_add_provider_saves_base_url_and_key(qapp, monkeypatch):
+    """＋添加供应商: 填 代号+接口地址+key → 存 runtime_config base_url + provider_secrets key。"""
+    from PyQt6.QtWidgets import QInputDialog
+
+    from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+    answers = iter(
+        [("kimi", True), ("https://api.moonshot.cn/v1/chat/completions", True), ("sk-k", True)]
+    )
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: next(answers)))
+    c = _FakeClient()
+    dlg = AiGatewayAdminDialog(c)
+    dlg._on_add_provider()
+    assert ("kimi_base_url", "https://api.moonshot.cn/v1/chat/completions") in c.config_sets
+    assert ("kimi", "sk-k") in c.key_sets
+
+
 def test_no_client_does_not_crash(qapp):
     from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
 
