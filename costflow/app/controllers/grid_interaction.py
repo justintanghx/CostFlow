@@ -10,7 +10,6 @@ from costflow.services.right_click_actions import (
     ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
-    ACTION_RECONCILE,
     ACTION_TRANSLATE,
     SelectionResolver,
 )
@@ -131,14 +130,8 @@ class GridInteractionMixin:
                 seen.add(rec_id)
                 self._v2_download_single_row(rec_id)
         elif action_id == ACTION_AI_ANALYZE:
-            row_ids = [str(row.row_id) for row in context.rows if getattr(row, "row_id", "")]
-            if len(row_ids) == 1:
-                self._v2_prepare_ai_analysis(row_id=row_ids[0])
-            elif len(row_ids) > 1:
-                self._v2_prepare_ai_analysis(row_id=row_ids[0])
-            else:
-                self._v2_prepare_ai_analysis(row_id=row_id)
-        elif action_id == ACTION_RECONCILE:
+            # owner 2026-06-16: 「AI分析所选行」统一走新流程(读附件 → 对账 → 可编辑拆分弹窗 → 写回);
+            # 旧"无附件云端 LLM 分析"已退役; 重复的「本地核对所选行」入口已删。
             self._v2_local_reconcile(context=context)
         elif action_id == ACTION_MODIFY_DETAILS:
             self._v2_show_right_click_details(

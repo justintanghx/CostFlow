@@ -27,12 +27,16 @@ class LineItem:
 class ExtractedDocument:
     """模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。"""
 
-    doc_type: str = ""  # invoice / receipt / contract / statement / other
+    doc_type: str = ""  # 采购小票/发票/合同/报价单/其他(中文, AI 直接给; 旧: invoice/receipt/…)
     vendor: str = ""
+    project: str = ""  # 文件里读到的项目名称(看到才有, 没有留空)
     date: str = ""
     currency: str = ""
     line_items: List[LineItem] = field(default_factory=list)
     total: Optional[float] = None
+    # ★(7) 识别小票数量(照妖镜): 图中小票/发票张数 + 每张总金额。数量/金额不对 → 结果大概率不可信。
+    receipt_count: Optional[int] = None
+    receipts: List[float] = field(default_factory=list)
     raw_text: str = ""
     source_path: str = ""
 

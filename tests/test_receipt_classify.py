@@ -6,6 +6,7 @@ from costflow.services.doc_intelligence.receipt_classify import (
     TradeResult,
     classify_receipt,
     detect_trade,
+    split_by_leaf,
     split_by_trade,
 )
 from costflow.services.doc_intelligence.review import build_record_review
@@ -219,3 +220,119 @@ def test_split_unmapped_ai_trade_no_keyword_is_unmatched():
     split = split_by_trade(doc, FakeMapper())
     assert split.unmatched_amount == 20.0
     assert not split.by_code
+
+
+# --- split_by_leaf: 配到叶子码(限族 + 只材料 + 解释分 rough/finish), owner 2026-06-16 ---
+
+
+class _LeafEnt:
+    def __init__(self, code, en, zh, scope_en="", scope_zh=""):
+        self.code = code
+        self.description = en
+        self.desc_zh = zh
+        self.scope_en = scope_en
+        self.scope_zh = scope_zh
+
+
+class _LeafIndex:
+    def __init__(self, ents):
+        self.ordered = ents
+
+    def get(self, code):
+        return next((e for e in self.ordered if e.code == str(code)), None)
+
+
+class _LeafMapper:
+    def __init__(self, index):
+        self.index = index
+
+
+def _elec_index():
+    """假科目释义: 电气 rough/finish 的 材料/人工/分包 叶子 + 解释文本(分 rough/finish 的关键词)。"""
+    return _LeafIndex(
+        [
+            _LeafEnt("26-00-0000", "Electrical", "电气工程"),
+            _LeafEnt("26-05-0000", "Rough Electrical", "粗电气工程", "wiring conduit cable romex"),
+            _LeafEnt(
+                "26-05-0010",
+                "Rough Electrical Labor",
+                "粗电气人工",
+                "labor installing romex conduit cable",
+            ),
+            _LeafEnt(
+                "26-05-0020",
+                "Rough Electrical Materials",
+                "粗电气材料",
+                "cables romex conduit junction boxes panels breakers wire connectors",
+            ),
+            _LeafEnt(
+                "26-05-0030",
+                "Rough Electrical Subcontractors",
+                "粗电气分包",
+                "subcontractor rough electrical romex conduit",
+            ),
+            _LeafEnt(
+                "26-08-0020",
+                "Finish Electrical Materials",
+                "精细电气材料",
+                "light fixtures switches outlet plates ceiling fans decorative panel covers",
+            ),
+            _LeafEnt(
+                "22-05-0020",
+                "Rough Plumbing Materials",
+                "粗管道材料",
+                "pvc pipe fittings copper supply",
+            ),
+        ]
+    )
+
+
+def test_leaf_romex_to_rough_material_not_labor_or_sub():
+    # ROMEX/conduit 解释命中 rough; 采购小票 → 只配"材料"叶子, 排除 人工(-0010)/分包(-0030)。
+    doc = ExtractedDocument(
+        doc_type="采购小票",
+        total=100.0,
+        line_items=[LineItem(description="12-2 ROMEX WIRE CONDUIT", amount=100.0, trade="电气")],
+    )
+    split = split_by_leaf(doc, _LeafMapper(_elec_index()))
+    assert split.by_code == {"26-05-0020": 100.0}
+
+
+def test_leaf_outlet_to_finish_by_scope():
+    # 插座/开关/面板 在"精细电气"解释里 → 配到 finish 材料叶子(靠解释文本分 rough/finish)。
+    doc = ExtractedDocument(
+        doc_type="采购小票",
+        total=80.0,
+        line_items=[
+            LineItem(description="DECORA OUTLET PLATES SWITCHES", amount=80.0, trade="电气")
+        ],
+    )
+    split = split_by_leaf(doc, _LeafMapper(_elec_index()))
+    assert split.by_code == {"26-08-0020": 80.0}
+
+
+def test_leaf_family_lock_no_cross_trade():
+    # AI 判电气 → 只在 26 族配; 给个像水暖的明细但标电气 → 绝不串到 22(配不上 → 交人工)。
+    doc = ExtractedDocument(
+        doc_type="采购小票",
+        total=50.0,
+        line_items=[LineItem(description="PVC PIPE FITTING COPPER", amount=50.0, trade="电气")],
+    )
+    split = split_by_leaf(doc, _LeafMapper(_elec_index()))
+    assert "22-05-0020" not in split.by_code
+    assert split.unmatched_amount == 50.0
+
+
+def test_leaf_balances_to_total():
+    # 各拆分 + 税费差额 求和必须 = 总额(owner 铁律)。
+    doc = ExtractedDocument(
+        doc_type="采购小票",
+        total=200.0,
+        line_items=[
+            LineItem(description="ROMEX WIRE CONDUIT", amount=120.0, trade="电气"),
+            LineItem(description="DECORA OUTLET PLATES", amount=60.0, trade="电气"),
+        ],
+    )
+    split = split_by_leaf(doc, _LeafMapper(_elec_index()))
+    alloc = split.allocated_by_code()
+    assert round(sum(alloc.values()), 2) == 200.0

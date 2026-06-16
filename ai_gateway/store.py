@@ -40,11 +40,18 @@ CREATE INDEX IF NOT EXISTS result_cache_last_hit_idx ON ai_gateway.result_cache 
 """
 
 
+# 多 worker(uvicorn --workers 2)并发首启会同时跑 _DDL —— Postgres 的 CREATE TABLE IF NOT EXISTS
+# 并发建同名表/索引时可能撞("tuple concurrently updated"/duplicate)。用一个固定的事务级 advisory
+# 锁串行化: 第一个 worker 建表, 其余等锁后跑到的是幂等 no-op。修掉登录/服务器窗口报的"首启小竞态"。
+_DDL_LOCK_KEY = 0x41475744  # 任意固定键("AGWD")
+
+
 async def init() -> None:
     global _pool
     _pool = AsyncConnectionPool(config.AI_GW_DSN, min_size=1, max_size=8, open=False)
     await _pool.open()
-    async with _pool.connection() as con:
+    async with _pool.connection() as con, con.transaction():
+        await con.execute("SELECT pg_advisory_xact_lock(%s)", (_DDL_LOCK_KEY,))
         await con.execute(_DDL)
 
 

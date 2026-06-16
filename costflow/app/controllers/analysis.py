@@ -2987,6 +2987,27 @@ class AnalysisMixin:
             )
 
     # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
+    def _v2_gateway_token_provider(self):
+        """返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。
+
+        缓存一个 CloudClient(它内部刷新会话); 每次回调取当前 token。取不到(未登录/异常)→ None →
+        网关 is_available()=False → vision_eye 自动退回本地。"""
+
+        def _get():
+            try:
+                client = getattr(self, "_v2_gw_cloud_client", None)
+                if client is None:
+                    from costflow.services.cloud import CloudClient
+
+                    client = CloudClient(self._costflow_db)
+                    client.restore_user_from_settings()
+                    self._v2_gw_cloud_client = client
+                return client._access_token() or None
+            except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理(退回本地)
+                return None
+
+        return _get
+
     def _v2_local_reconcile(self, *, context=None) -> None:
         """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
 
@@ -3030,16 +3051,14 @@ class AnalysisMixin:
                 {"record_id": rid, "system": self._v2_reconcile_system_dict(rec), "path": path}
             )
             labels[rid] = str(rec.get("request_no") or rec.get("payee") or rid)[:20]
-        if with_file == 0 and (
-            QMessageBox.question(
+        if with_file == 0:
+            # owner 2026-06-16: 没下载附件 → 提醒下载, 不给空结果(读不到文件内容)。
+            QMessageBox.information(
                 self,
                 "本地核对",
-                "所选行都没有已下载的附件。要不要只做「金额/拆分数学体检」(不读文件)？\n"
-                "（或先右键『下载所选行附件』, 下载后再核对。）",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                "所选流程都还没有已下载的附件文件，读不到内容、核对结果会是空的。\n"
+                "请先右键『下载所选行附件』把文件下载到本地（或上传附件），下载后再核对。",
             )
-            != QMessageBox.StandardButton.Yes
-        ):
             return
         from costflow.services import local_ai
 
@@ -3052,12 +3071,14 @@ class AnalysisMixin:
             except Exception:  # noqa: BLE001
                 model_caller = None
         # 云视觉"眼睛"(可选): owner 在设置开了"云视觉读小票"→ 图片优先云端读(卷边照片更准),
-        # 失败/没配 → 退回本地 OCR。token_provider 留待网关上线后接(direct 模式用 owner key 不需 token)。
+        # 失败/没配/未登录 → 退回本地 OCR。网关已上线: 带登录 token 走网关(中心 key + 每日限额)。
         vision_eye = None
         try:
             from costflow.services.doc_intelligence.vision_eye import select_vision_eye
 
-            vision_eye = select_vision_eye(self._costflow_db)
+            vision_eye = select_vision_eye(
+                self._costflow_db, token_provider=self._v2_gateway_token_provider()
+            )
         except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
             print(f"vision eye select warning: {e}")
         from costflow.workers.doc_reconcile_worker import DocReconcileWorker
@@ -3093,20 +3114,199 @@ class AnalysisMixin:
         }
 
     def _v2_on_reconcile_done(self, reviews, labels) -> None:
+        """核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。"""
         self._v2_reconcile_worker = None
         from PyQt6.QtWidgets import QMessageBox
 
-        from costflow.views.doc_review_dialog import DocReviewDialog
-
         reviews = list(reviews or [])
-        if not reviews:
-            QMessageBox.information(self, "本地核对", "没有可核对的结果。")
+        with_doc = [r for r in reviews if getattr(r, "document", None) is not None]
+        no_doc = [r for r in reviews if getattr(r, "document", None) is None]
+        if not with_doc:
+            QMessageBox.information(
+                self,
+                "本地核对",
+                "这些流程还没读到附件内容（多半是没下载）。请先右键『下载所选行附件』下载后再核对，"
+                "否则结果会是空的。",
+            )
             return
-        dlg = DocReviewDialog(self, reviews=reviews, labels=labels)
-        dlg.exec()
-        if getattr(dlg, "_applied", False):
-            self._v2_apply_reconcile_items(dlg.checked_items())
-            self._v2_apply_receipt_splits(dlg.receipt_splits_to_generate())
+        if no_doc:
+            names = "、".join(
+                str(labels.get(getattr(r, "record_id", -1), getattr(r, "record_id", -1)))
+                for r in no_doc
+            )
+            QMessageBox.information(
+                self, "本地核对", f"以下流程没有已下载附件、本次跳过（请先下载再核对）：{names}"
+            )
+        from costflow.services.doc_intelligence.review_result import build_review_result
+        from costflow.services.doc_intelligence.semantic_map import SemanticMapper
+        from costflow.views.doc_analysis_dialog import DocAnalysisDialog
+
+        index = getattr(self, "_costflow_cost_codes", None)
+        advice_provider = self._v2_gateway_advice_provider()
+        projects = self._v2_project_picklist()
+        cost_codes = self._v2_cost_code_picklist()
+        for rr in with_doc:
+            rid = getattr(rr, "record_id", -1)
+            rec = self._record_by_id(rid)
+            mapper = SemanticMapper(index) if index is not None else None
+            try:
+                result = build_review_result(
+                    rid,
+                    files=[(getattr(rr, "file_name", "") or "附件", rr.document)],
+                    flow=self._v2_flow_dict(rec),
+                    index=index,
+                    mapper=mapper,
+                )
+            except Exception as e:  # noqa: BLE001 — 单条组装失败不阻断其余
+                print(f"build review result failed rid={rid}: {e}")
+                continue
+            default_proj = ""
+            flow_total = None
+            if rec is not None:
+                default_proj = str(rec.get("sw_project_addr") or rec.get("desc_project_addr") or "")
+                try:
+                    flow_total = float(rec.get("amount"))
+                except (TypeError, ValueError):
+                    flow_total = None
+            dlg = DocAnalysisDialog(
+                self,
+                result=result,
+                labels=labels,
+                advice_provider=advice_provider,
+                projects=projects,
+                cost_codes=cost_codes,
+                flow_total=flow_total,
+                default_project=default_proj,
+            )
+            dlg.exec()
+            if dlg.applied:
+                self._v2_apply_split_edit(rid, dlg.split_rows())
+
+    def _v2_flow_dict(self, rec) -> dict:
+        """流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。"""
+        if rec is None:
+            return {}
+        proj = rec.get("sw_project_addr") or rec.get("desc_project_addr")
+        code = rec.get("sw_cost_code")
+        amt = rec.get("amount")
+        return {
+            "payee": rec.get("payee"),
+            "project": proj,
+            "total": amt,
+            "splits": [(code, amt)] if code else [],
+        }
+
+    def _v2_gateway_advice_provider(self):
+        """(6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。"""
+        try:
+            from costflow.services.cloud_ai import build_gateway_client, gateway_advice
+            from costflow.services.doc_intelligence.review_result import advice_prompt
+
+            client = build_gateway_client(self._costflow_db, self._v2_gateway_token_provider())
+        except Exception:  # noqa: BLE001
+            return None
+
+        def _provide(fa):
+            try:
+                return gateway_advice(client, advice_prompt(fa))
+            except Exception:  # noqa: BLE001
+                return ""
+
+        return _provide
+
+    def _v2_project_picklist(self):
+        """[(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。"""
+        idx = getattr(self, "_costflow_projects", None)
+        out, seen = [], set()
+        for p in getattr(idx, "all", []) or []:
+            name = str(getattr(p, "name", "") or "").strip()
+            if name and name not in seen:
+                seen.add(name)
+                out.append((name, name))
+        return out
+
+    def _v2_cost_code_picklist(self):
+        """[(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。"""
+        idx = getattr(self, "_costflow_cost_codes", None)
+        out = []
+        for e in getattr(idx, "ordered", []) or []:
+            code = str(getattr(e, "code", "") or "").strip()
+            if code:
+                desc = str(getattr(e, "description", "") or getattr(e, "desc_zh", "") or "").strip()
+                out.append((code, desc))
+        return out
+
+    def _v2_apply_split_edit(self, rid, rows) -> None:
+        """采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。
+
+        ★Σ拆分=流程总额已在弹窗保证(对不上点不了应用)。应用前**弹确认列出将删除的现有拆分行**
+        (手动改过的额外提醒)。多项目=多 branch 一并替换。复用 rebuild_record_structure(=auto_split
+        同构路径)+ _v2_replace_record_rows 持久化 + _v2_log_adjustment 记账(紫色/可撤销)。
+        """
+        from PyQt6.QtWidgets import QMessageBox
+
+        rows = [r for r in (rows or []) if r and r[2]]  # 有 Cost Code 的行
+        if not rows:
+            QMessageBox.information(
+                self, "本地核对", "没有可写回的拆分（请在「拆分编辑」里填项目/科目/金额）。"
+            )
+            return
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None or not hasattr(eng, "rebuild_record_structure"):
+            return
+        existing = []
+        try:
+            existing = list(eng._record_leaf_rows(int(rid)))
+        except Exception:  # noqa: BLE001
+            existing = []
+        lines = [
+            f"　{str(getattr(lf, 'project_name', '') or '?')}　"
+            f"{str(getattr(lf, 'cost_code', '') or '?')}　"
+            f"${float(getattr(lf, 'split_amount', 0) or 0):,.2f}"
+            for lf in existing
+        ]
+        user_edited = any(getattr(lf, "is_user_modified", False) for lf in existing)
+        body = (
+            f"将用你编辑的 {len(rows)} 条拆分，替换本流程现有的 {len(existing)} 条拆分行。\n\n"
+            "现有（将被删除）：\n" + ("\n".join(lines) if lines else "（无）")
+        )
+        if user_edited:
+            body += "\n\n⚠ 现有拆分里有手动修改过的行，替换会覆盖你的修改。"
+        if (
+            QMessageBox.question(
+                self,
+                "应用拆分（替换现有）",
+                body + "\n\n确定替换吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        groups: dict = {}
+        for _pid, pname, code, amount in rows:
+            groups.setdefault(str(pname or ""), []).append(
+                (str(code), round(float(amount), 2), "AI核对拆分", [])
+            )
+        branches = [{"name": pn, "pick": pn, "codes": cs} for pn, cs in groups.items()]
+        try:
+            eng.rebuild_record_structure(int(rid), branches)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "本地核对", f"写回失败：{e}")
+            return
+        self._v2_replace_record_rows([int(rid)])
+        self._v2_log_adjustment(
+            record_id=int(rid),
+            row_id=f"{rid}-L1",
+            column_key="ai_reconcile_split",
+            original_value="",
+            old_value=f"{len(existing)}行",
+            new_value=f"{len(rows)}行",
+            action="ai_reconcile_split",
+        )
+        self._v2_refresh_grid()
+        QMessageBox.information(
+            self, "本地核对", f"已替换为 {len(rows)} 条拆分（紫色标记、可撤销）。"
+        )
 
     def _v2_on_reconcile_failed(self, msg) -> None:
         self._v2_reconcile_worker = None

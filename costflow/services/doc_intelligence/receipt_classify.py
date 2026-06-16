@@ -94,7 +94,15 @@ TRADE_KEYWORDS: Dict[str, List[str]] = {
     "roofing": ["shingle", "roofing", r"\bfelt\b", "underlayment", r"\bridge\b", "flashing"],
     "paint": ["paint", "primer", r"\bbrush\b", r"\broller\b", "sherwin", "behr", "enamel", "stain"],
     "insulation": ["insulation", r"\bbatt\b", "fiberglass", "foam board", "r-13", "r-19", "r-30"],
-    "concrete": ["concrete", "rebar", r"\bcement\b", "quikrete", "fast set", "fast-set", "post mix"],
+    "concrete": [
+        "concrete",
+        "rebar",
+        r"\bcement\b",
+        "quikrete",
+        "fast set",
+        "fast-set",
+        "post mix",
+    ],
     # 瓷砖/铺贴(放在 masonry 前: "versabond mortar" 这类平局归瓷砖, 因 versabond 是瓷砖薄贴砂浆)。
     "tile": [
         "schluter",
@@ -195,12 +203,63 @@ def _num(x):
 
 # 释义匹配停用词(英文常见 + 单位/颜色/通用施工词, 它们出现在太多释义里没区分度)。
 _STOP = {
-    "the", "and", "for", "with", "that", "this", "not", "are", "including", "include", "such",
-    "other", "costs", "cost", "material", "materials", "labor", "work", "works", "system",
-    "systems", "services", "service", "installation", "install", "related", "associated",
-    "project", "construction", "used", "using", "per", "white", "black", "gray", "grey", "brown",
-    "clear", "each", "piece", "roll", "pack", "set", "new", "standard", "type", "size", "inch",
-    "inches", "feet", "foot", "color", "colors", "finish", "finishes", "and/or", "etc",
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "not",
+    "are",
+    "including",
+    "include",
+    "such",
+    "other",
+    "costs",
+    "cost",
+    "material",
+    "materials",
+    "labor",
+    "work",
+    "works",
+    "system",
+    "systems",
+    "services",
+    "service",
+    "installation",
+    "install",
+    "related",
+    "associated",
+    "project",
+    "construction",
+    "used",
+    "using",
+    "per",
+    "white",
+    "black",
+    "gray",
+    "grey",
+    "brown",
+    "clear",
+    "each",
+    "piece",
+    "roll",
+    "pack",
+    "set",
+    "new",
+    "standard",
+    "type",
+    "size",
+    "inch",
+    "inches",
+    "feet",
+    "foot",
+    "color",
+    "colors",
+    "finish",
+    "finishes",
+    "and/or",
+    "etc",
 }
 _WORD_RE = re.compile(r"[a-z]{3,}|[一-鿿]{2,}")
 
@@ -208,6 +267,37 @@ _WORD_RE = re.compile(r"[a-z]{3,}|[一-鿿]{2,}")
 def _is_leaf(code: str) -> bool:
     parts = str(code or "").split("-")
     return len(parts) == 3 and parts[2] != "0000"
+
+
+def _leaf_kind(entry) -> str:
+    """叶子码是 材料/人工/分包/其它 哪种(按字典名字判, 命名一致)。
+
+    采购小票 100% 是材料(owner 2026-06-16) → 配码时只留 material + 父级, 排除 labor/sub。
+    """
+    name = (
+        f"{getattr(entry, 'description', '') or ''} {getattr(entry, 'desc_zh', '') or ''}".lower()
+    )
+    if "material" in name or "材料" in name:
+        return "material"
+    if "labor" in name or "人工" in name:
+        return "labor"
+    if "subcontract" in name or "分包" in name:
+        return "sub"
+    return "other"
+
+
+def _strip_zero_tail(code: str) -> str:
+    """去掉码尾部"全 0"段, 得到工种大族前缀: 26-00-0000→26, 09-90-0000→09-90, 07-24-0000→07-24。"""
+    parts = [p for p in str(code or "").split("-") if p != ""]
+    while len(parts) > 1 and set(parts[-1]) <= {"0"}:
+        parts.pop()
+    return "-".join(parts)
+
+
+def _family_prefix_for_trade(trade: str) -> str:
+    """工种 → 该工种在科目释义里的大族前缀(锁住范围, AI 判电气就只在 26 里配, 不串到别的工种)。"""
+    csi = TRADE_CSI.get(trade)
+    return _strip_zero_tail(csi) if csi else ""
 
 
 def _words(text: str) -> set:
@@ -241,23 +331,37 @@ class ScopeMatcher:
         n = len(self.entries) or 1
         self.idf = {w: math.log(1.0 + n / c) for w, c in df.items()}
 
-    def match(self, text: str, *, min_score: float = 2.0):
-        """一行明细 → (code, desc, score) 或 None(命中分不够 → 交人工)。"""
+    def match(self, text: str, *, min_score: float = 2.0, family_prefix=None, materials_only=False):
+        """一行明细 → (code, desc, score) 或 None(命中分不够 → 交人工)。
+
+        ``family_prefix``: 只在某工种大族里找(如 ``26`` 只配电气)→ **不串工种**(owner: 油漆别配到钢框架)。
+        ``materials_only``: 采购小票 100% 是材料(owner)→ **排除 人工/分包 叶子, 只留材料叶子 + 父级**;
+            rough/finish 由"明细比对科目释义解释文本"分(解释里界限写得很清楚, 如 Romex→粗、插座面板→精细)。
+        """
         toks = _words(text)
         if not toks:
             return None
         best_code, best_score, best_e = "", 0.0, None
         for e, words in self.entries:
+            code = str(e.code)
+            if family_prefix and not (
+                code == family_prefix or code.startswith(family_prefix + "-")
+            ):
+                continue
+            if materials_only and _is_leaf(code) and _leaf_kind(e) in ("labor", "sub"):
+                continue  # 小票不配人工/分包, 跳过
             common = toks & words
             if not common:
                 continue
             score = sum(self.idf.get(w, 0.0) for w in common)
-            if _is_leaf(e.code):
+            if _is_leaf(code):
                 score *= 1.15  # 偏好更具体的叶子码
+                if materials_only and _leaf_kind(e) == "material":
+                    score *= 1.2  # 小票再偏"材料"叶子
             if score > best_score:
-                best_code, best_score, best_e = e.code, score, e
+                best_code, best_score, best_e = code, score, e
         if best_code and best_score >= min_score:
-            return (best_code, best_e.desc_zh or best_e.description, round(best_score, 2))
+            return (best_code, best_e.description or best_e.desc_zh, round(best_score, 2))
         return None
 
 
@@ -317,7 +421,9 @@ class TradeSplit:
     code_trade: Dict[str, str] = field(default_factory=dict)
     misc_amount: float = 0.0  # 非材料(水/工具/垃圾袋)
     unmatched_amount: float = 0.0  # 认不出工种的行
-    lines: List[tuple] = field(default_factory=list)  # (desc, amount, 工种/'misc'/'unmatched', code)
+    lines: List[tuple] = field(
+        default_factory=list
+    )  # (desc, amount, 工种/'misc'/'unmatched', code)
     total: Optional[float] = None  # 票面总额(对账锚点); None = 票上没读到总额
     total_source: str = "document"  # document=票面读到 / sum=没读到退回各行合计
 
@@ -431,5 +537,66 @@ def split_by_trade(document, mapper) -> TradeSplit:
         res.total_source = "document"
     else:
         res.total = None  # 票上没读到总额 → anchor 退回各行合计, residual=0(并标注来源)
+        res.total_source = "sum"
+    return res
+
+
+def split_by_leaf(document, mapper) -> TradeSplit:
+    """逐行配到**最细的材料叶子码**(owner 2026-06-16: 科目释义有多细配多细)。
+
+    三步, 全本地(TF-IDF, 零 token):
+      ① **AI 工种锁大族** —— 判电气就只在 26 里配, 不串到别工种(治"油漆配到钢框架");
+      ② **采购小票只配"材料"叶子** —— 100% 是材料, 排除 人工/分包(治"电线配到分包商");
+      ③ **rough/finish 由明细比对科目释义"中英文解释"分** —— 解释里界限写得很清楚
+         (Romex/断路器→粗、插座面板/灯具→精细)。
+    配不准的留 unmatched **交人工**(不瞎配)。复用 TradeSplit(以票面总额为锚, 各拆分求和=总额)。
+    """
+    res = TradeSplit()
+    index = getattr(mapper, "index", None)
+    sm = getattr(mapper, "_scope_matcher", None)
+    if sm is None and index is not None:
+        sm = ScopeMatcher(index)
+        try:
+            mapper._scope_matcher = sm  # 缓存: 多文件分析不重复建 idf
+        except Exception:  # noqa: BLE001
+            pass
+    doc_type = str(getattr(document, "doc_type", "") or "").strip()
+    materials_only = doc_type in ("", "采购小票")  # 采购小票/未知 → 只配材料叶子
+    for it in getattr(document, "line_items", None) or []:
+        desc = str(getattr(it, "description", "") or "")
+        amt = _num(getattr(it, "amount", None)) or 0.0
+        if not desc:
+            continue
+        ai_trade = str(getattr(it, "trade", "") or "").strip()
+        if ai_trade == "非材料" or MISC_RE.search(desc):
+            res.misc_amount = round(res.misc_amount + amt, 2)
+            res.lines.append((desc, amt, "misc", ""))
+            continue
+        internal = CN_TRADE_TO_INTERNAL.get(ai_trade, "")
+        if not internal:
+            kw, hits, _ = detect_trade(desc)
+            internal = kw if (kw and hits >= 1) else ""
+        fam = _family_prefix_for_trade(internal) if internal else None
+        code = cdesc = ""
+        if sm is not None:
+            m = sm.match(
+                desc, min_score=1.5, family_prefix=fam or None, materials_only=materials_only
+            )
+            if m:
+                code, cdesc = m[0], m[1]
+        if code:
+            res.by_code[code] = round(res.by_code.get(code, 0.0) + amt, 2)
+            res.code_desc[code] = cdesc
+            res.code_trade[code] = internal or "leaf"
+            res.lines.append((desc, amt, internal or "leaf", code))
+        else:
+            res.unmatched_amount = round(res.unmatched_amount + amt, 2)
+            res.lines.append((desc, amt, "unmatched", ""))
+    doc_total = _num(getattr(document, "total", None))
+    if doc_total is not None:
+        res.total = round(doc_total, 2)
+        res.total_source = "document"
+    else:
+        res.total = None
         res.total_source = "sum"
     return res

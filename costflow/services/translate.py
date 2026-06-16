@@ -154,8 +154,78 @@ def _deepseek_chat_completion(
     return str(msg.get("content") or "")
 
 
+DEFAULT_LOCAL_TRANSLATION_MODEL = "maternion/hy-mt2:1.8b"  # Hy-MT2-1.8B 专做翻译, 纯本地/离线
+SETTING_LOCAL_MODEL = "translation.local_model"
+
+
+def _provider_hymt2_local(
+    text: str, src: str, dst: str, timeout: int, db: Optional[Database]
+) -> str:
+    """本地 Hy-MT2(Ollama)翻译 —— **纯本地、离线、免费**(owner: 只要本地不要云)。
+
+    ① 整格正好是造价词表里的词 → 直接返回译文(秒级、100% 准, 不调模型)。
+    ② 否则 Hy-MT2 翻译 + 把文本里出现的造价术语作"术语对照"注入提示词(钉死 mortar=砂浆 这类歧义)。
+    Ollama 没起/没装模型 → 抛 ``TranslationUnavailable`` 给清晰指引(不静默失败)。
+    """
+    from . import construction_glossary as gl
+    from . import local_ai
+    from .ai import _post_json
+
+    to_zh = dst in {"zh", "zh-CN", "cn", "中文", "简体中文"}
+    target = "Chinese" if to_zh else "English"
+    src_text = (text or "").strip()
+    if not src_text:
+        return ""
+    # ① 词表精确命中 → 秒级直返(单元格常是单个术语/列名)。
+    exact = gl.lookup_exact(src_text, to_zh=to_zh)
+    if exact:
+        return exact
+    # ② Hy-MT2 + 术语对照(官方提示词格式 + 推荐参数)。
+    # ★保持"简单提示词"(owner 反馈 + 实测): 含中文的格(如"【原因】he buy the gas")Hy-MT2 本身就把
+    #   英文翻成中文、保留中文/【】标签/数字(实测正确, 不像旧 DeepSeek 见中文就跳过)。**实测加"强制
+    #   翻译所有英文"这类强化指令反而让它漏译**(如把句尾"done"留着不翻) → 故不强化, 官方简单格式最稳。
+    prompt = f"Translate the following text into {target}, without additional explanation"
+    hint = gl.glossary_hint(src_text, to_zh=to_zh)
+    if hint:
+        prompt += f". Strictly use these terminology translations where they appear: {hint}"
+    prompt += f":\n\n{src_text}"
+
+    base = local_ai.OLLAMA_DEFAULT_BASE
+    try:
+        cfg = local_ai.load_config(db)
+        base = str((cfg or {}).get("base_url") or base)
+    except Exception:  # noqa: BLE001 — 取配置失败用默认 localhost
+        pass
+    model = _setting(db, SETTING_LOCAL_MODEL, DEFAULT_LOCAL_TRANSLATION_MODEL)
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "options": {
+            "temperature": 0.7,
+            "top_p": 0.6,
+            "top_k": 20,
+            "repeat_penalty": 1.05,
+            "num_predict": 2048,
+        },
+    }
+    try:
+        resp = _post_json(base.rstrip("/") + "/api/chat", payload, timeout=max(60, int(timeout or 60)))
+    except Exception as e:  # noqa: BLE001 — Ollama 没起/没装模型/超时 → 清晰指引
+        raise TranslationUnavailable(
+            "本地翻译未就绪：请确认 Ollama 正在运行，且已执行 "
+            f"`ollama pull {DEFAULT_LOCAL_TRANSLATION_MODEL}`。\n底层错误：{e}"
+        ) from e
+    out = str(((resp or {}).get("message") or {}).get("content") or "").strip()
+    if not out:
+        raise TranslationUnavailable("本地翻译返回空结果，请重试或检查模型。")
+    return out
+
+
+# owner 决策(2026-06-15): 单元格翻译**只用本地**(云仅这月免费, 不依赖)。云 DeepSeek provider
+# 保留在上面(_provider_deepseek)以备将来, 但不挂进 _PROVIDERS。
 _PROVIDERS: List[Tuple[str, Callable[[str, str, str, int, Optional[Database]], str]]] = [
-    ("deepseek.deepseek-v4-flash", _provider_deepseek),
+    ("hymt2-local", _provider_hymt2_local),
 ]
 
 
@@ -211,7 +281,7 @@ class Translator:
         # Item 22 fix — surface how many providers failed and which.
         msg = (
             f"翻译失败，已尝试 {', '.join(attempted)}。"
-            "请检查 DeepSeek API Key、模型权限和网络后重试。"
+            f"请确认本地 Ollama 正在运行、且已 `ollama pull {DEFAULT_LOCAL_TRANSLATION_MODEL}` 后重试。"
         )
         if last_err:
             msg += f"\n最后错误：{last_err}"

@@ -25,19 +25,16 @@ fonts; emoji ship with the OS.
 
 from __future__ import annotations
 
-from typing import Optional
-
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QIcon
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
+    QLabel,
     QMenu,
-    QPushButton,
     QSizePolicy,
     QToolButton,
     QWidget,
-    QLabel,
-    QFrame,
 )
 
 
@@ -305,22 +302,8 @@ class TopToolbar(QWidget):
         self.btn_ai.setText("✦ AI ▾")
         self.btn_ai.setToolTip("AI 分析功能")
         ai_menu = QMenu(self.btn_ai)
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "分析当前筛选项目", lambda: self.triggered.emit("ai.analyze_filtered", {})
-                ),
-                "tb.ai.analyze_filtered",
-            )
-        )
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "配置 AI 模型 / API Key…", lambda: self.triggered.emit("ai.settings", {})
-                ),
-                "tb.ai.settings",
-            )
-        )
+        # owner 2026-06-16: 旧"分析当前筛选项目"(无附件云端 LLM 分析)+ 其"配置 AI 模型/API Key"已退役
+        # (统一走右键「AI分析所选行」新流程, 用网关不用自配 key)。本地 AI 设置/对话框/识别文档保留。
         self._i18n_actions.append(
             (
                 ai_menu.addAction(
