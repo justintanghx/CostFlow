@@ -1284,20 +1284,20 @@ _Unified grid context menu, sort/filter channel wiring for MainWindow.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `GridInteractionMixin` | 25 | Standard right-click menu and multi-cell selection for all v2 grids. |
-| method | `GridInteractionMixin._v2_selection_context_from_grid `(private)`` | 28 | Build ``SelectionContext`` honoring current multi-cell / multi-row selection. |
-| method | `GridInteractionMixin._v2_right_click_service_actions_from_grid `(private)`` | 77 |  |
-| method | `GridInteractionMixin._v2_dispatch_right_click_action `(private)`` | 106 |  |
-| method | `GridInteractionMixin._v2_build_grid_context_menu `(private)`` | 152 |  |
-| method | `GridInteractionMixin._v2_dispatch_right_click_service_action `(private)`` | 207 |  |
-| method | `GridInteractionMixin._v2_show_standard_grid_context_menu `(private)`` | 224 | Unified PyQt right-click menu for main and scoped grids. |
-| method | `GridInteractionMixin._v2_show_cell_history `(private)`` | 279 | 打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。 |
-| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 304 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
-| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 323 | View-specific entries that sit below the standard service/clipboard block. |
-| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 521 | Phase 11+ — unified right-click menu for the main v2 grid. |
-| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 536 | Unified right-click menu for scoped workbench grids. |
-| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 549 | Show a readable summary of the active filter/sort channel. |
-| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 561 |  |
+| class | `GridInteractionMixin` | 24 | Standard right-click menu and multi-cell selection for all v2 grids. |
+| method | `GridInteractionMixin._v2_selection_context_from_grid `(private)`` | 27 | Build ``SelectionContext`` honoring current multi-cell / multi-row selection. |
+| method | `GridInteractionMixin._v2_right_click_service_actions_from_grid `(private)`` | 76 |  |
+| method | `GridInteractionMixin._v2_dispatch_right_click_action `(private)`` | 105 |  |
+| method | `GridInteractionMixin._v2_build_grid_context_menu `(private)`` | 145 |  |
+| method | `GridInteractionMixin._v2_dispatch_right_click_service_action `(private)`` | 200 |  |
+| method | `GridInteractionMixin._v2_show_standard_grid_context_menu `(private)`` | 217 | Unified PyQt right-click menu for main and scoped grids. |
+| method | `GridInteractionMixin._v2_show_cell_history `(private)`` | 272 | 打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。 |
+| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 297 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
+| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 316 | View-specific entries that sit below the standard service/clipboard block. |
+| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 514 | Phase 11+ — unified right-click menu for the main v2 grid. |
+| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 529 | Unified right-click menu for scoped workbench grids. |
+| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 542 | Show a readable summary of the active filter/sort channel. |
+| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 554 |  |
 
 ### `costflow/app/controllers/persistence.py`
 
@@ -2889,29 +2889,29 @@ _Unified right-click selection and action services for the UI redesign.._
 | class | `RightClickActionService` | 211 | Action registry and executor shared by future grid/view controllers. |
 | method | `RightClickActionService.__init__ `(private)`` | 214 |  |
 | method | `RightClickActionService.available_actions` | 236 |  |
-| method | `RightClickActionService.translate_selection` | 251 |  |
-| method | `RightClickActionService.download_selection` | 293 |  |
-| method | `RightClickActionService.ai_analyze_selection` | 331 |  |
-| method | `RightClickActionService.modify_details` | 353 |  |
-| method | `RightClickActionService._details_for_cell `(private)`` | 363 |  |
-| method | `RightClickActionService._menu_action `(private)`` | 391 |  |
-| method | `RightClickActionService._ensure_permission `(private)`` | 401 |  |
-| method | `RightClickActionService._translate `(private)`` | 417 |  |
-| function | `_row_value `(private)`` | 426 |  |
-| function | `_values `(private)`` | 435 |  |
-| function | `_raw_values `(private)`` | 440 |  |
-| function | `_field_keys `(private)`` | 445 |  |
-| function | `_record_id `(private)`` | 451 |  |
-| function | `_trace_value `(private)`` | 458 |  |
-| function | `_lineage_for `(private)`` | 471 |  |
-| function | `_row_anchor_cells `(private)`` | 483 |  |
-| function | `_ai_payload `(private)`` | 507 |  |
-| function | `_translation_cache_key `(private)`` | 521 |  |
-| function | `_link_hash `(private)`` | 526 |  |
-| function | `_audit_rows `(private)`` | 530 |  |
-| function | `_conflict_rows `(private)`` | 559 |  |
-| function | `_override_row `(private)`` | 573 |  |
-| function | `_json_row `(private)`` | 584 |  |
+| method | `RightClickActionService.translate_selection` | 248 |  |
+| method | `RightClickActionService.download_selection` | 290 |  |
+| method | `RightClickActionService.ai_analyze_selection` | 328 |  |
+| method | `RightClickActionService.modify_details` | 350 |  |
+| method | `RightClickActionService._details_for_cell `(private)`` | 360 |  |
+| method | `RightClickActionService._menu_action `(private)`` | 388 |  |
+| method | `RightClickActionService._ensure_permission `(private)`` | 398 |  |
+| method | `RightClickActionService._translate `(private)`` | 414 |  |
+| function | `_row_value `(private)`` | 423 |  |
+| function | `_values `(private)`` | 432 |  |
+| function | `_raw_values `(private)`` | 437 |  |
+| function | `_field_keys `(private)`` | 442 |  |
+| function | `_record_id `(private)`` | 448 |  |
+| function | `_trace_value `(private)`` | 455 |  |
+| function | `_lineage_for `(private)`` | 468 |  |
+| function | `_row_anchor_cells `(private)`` | 480 |  |
+| function | `_ai_payload `(private)`` | 504 |  |
+| function | `_translation_cache_key `(private)`` | 518 |  |
+| function | `_link_hash `(private)`` | 523 |  |
+| function | `_audit_rows `(private)`` | 527 |  |
+| function | `_conflict_rows `(private)`` | 556 |  |
+| function | `_override_row `(private)`` | 570 |  |
+| function | `_json_row `(private)`` | 581 |  |
 
 ### `costflow/services/scoped_views.py`
 
@@ -3816,11 +3816,11 @@ _Unified standard grid right-click menu (UI redesign §11.1 / §23).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `GridContextMenuSection` | 45 | A block of custom menu entries inserted after the standard service block. |
-| class | `GridContextMenuRequest` | 53 |  |
-| function | `populate_standard_grid_context_menu` | 64 | Fill *menu* with the redesign-standard action order. |
-| function | `build_grid_context_menu` | 112 | Build (do not exec) the standard grid context menu — useful for tests. |
-| function | `show_standard_grid_context_menu` | 119 |  |
+| class | `GridContextMenuSection` | 41 | A block of custom menu entries inserted after the standard service block. |
+| class | `GridContextMenuRequest` | 49 |  |
+| function | `populate_standard_grid_context_menu` | 60 | Fill *menu* with the redesign-standard action order. |
+| function | `build_grid_context_menu` | 108 | Build (do not exec) the standard grid context menu — useful for tests. |
+| function | `show_standard_grid_context_menu` | 115 |  |
 
 ### `costflow/views/health_check_dialog.py`
 
@@ -4289,14 +4289,14 @@ _Top toolbar with the 4 dropdown buttons + UX shortcuts (item 6).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `TopToolbar` | 44 |  |
-| method | `TopToolbar.__init__ `(private)`` | 47 |  |
-| method | `TopToolbar._mk_menu_button `(private)`` | 393 | entries: ``None``(分隔) 或 ``(action_id, label)`` 或 ``(action_id, label, i18n_key)``。 |
-| method | `TopToolbar._vline `(private)`` | 414 |  |
-| method | `TopToolbar.set_view_mode` | 421 |  |
-| method | `TopToolbar.set_counter` | 431 |  |
-| method | `TopToolbar.set_split_rows_hidden` | 441 | Mirror the split-row visibility toggle without re-emitting. |
-| method | `TopToolbar.retranslate` | 453 | 按当前语言重译顶部工具栏所有文字(req#4 E-M1)。主数据增删改导入按钮文案由控制器 |
+| class | `TopToolbar` | 41 |  |
+| method | `TopToolbar.__init__ `(private)`` | 44 |  |
+| method | `TopToolbar._mk_menu_button `(private)`` | 376 | entries: ``None``(分隔) 或 ``(action_id, label)`` 或 ``(action_id, label, i18n_key)``。 |
+| method | `TopToolbar._vline `(private)`` | 397 |  |
+| method | `TopToolbar.set_view_mode` | 404 |  |
+| method | `TopToolbar.set_counter` | 414 |  |
+| method | `TopToolbar.set_split_rows_hidden` | 424 | Mirror the split-row visibility toggle without re-emitting. |
+| method | `TopToolbar.retranslate` | 436 | 按当前语言重译顶部工具栏所有文字(req#4 E-M1)。主数据增删改导入按钮文案由控制器 |
 
 ### `costflow/views/user_management_dialog.py`
 

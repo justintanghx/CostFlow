@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import time
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Protocol
 
 from ..db import (
     AuditLogDAO,
@@ -241,9 +241,6 @@ class RightClickActionService:
             self._menu_action(ACTION_DOWNLOAD, "Download selected rows", context, user_id),
             self._menu_action(
                 ACTION_AI_ANALYZE, "AI analyze selected rows/cells", context, user_id
-            ),
-            self._menu_action(
-                ACTION_RECONCILE, "Local reconcile selected rows (OCR)", context, user_id
             ),
             self._menu_action(ACTION_MODIFY_DETAILS, "Modify details", context, user_id),
         )
@@ -519,7 +516,7 @@ def _ai_payload(cell: SelectionCell, context: SelectionContext) -> Mapping[str, 
 
 
 def _translation_cache_key(text: str, src: str = "auto", dst: str = "zh") -> str:
-    payload = f"{src}|{dst}|{text}".encode("utf-8")
+    payload = f"{src}|{dst}|{text}".encode()
     return hashlib.sha1(payload).hexdigest()
 
 
