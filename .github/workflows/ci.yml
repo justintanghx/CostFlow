@@ -35,7 +35,8 @@ jobs:
             libxcb-render-util0 \
             libxcb-shape0 \
             libxcb-xfixes0 \
-            libxcb-xinerama0
+            libxcb-xinerama0 \
+            xvfb
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -44,7 +45,12 @@ jobs:
         run: python -m compileall -q costflow tests CostFlow.py
 
       - name: Pytest
-        run: python -m pytest -q
+        # PyQt6 在 headless Linux 的 `offscreen` 平台插件上有已知段错误(exit 139)。改用 xvfb
+        # 提供一个真实的虚拟 X 屏幕 + `xcb` 平台 → 稳定。QT_QPA_PLATFORM=xcb 在此覆盖 job 级的
+        # offscreen(conftest 的 setdefault 因已设值而不再强制 offscreen)。
+        env:
+          QT_QPA_PLATFORM: xcb
+        run: xvfb-run -a python -m pytest -q
 
       - name: Ruff (tests/)
         run: |
