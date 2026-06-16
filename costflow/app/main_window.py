@@ -826,31 +826,11 @@ class MainWindow(
         return resolve_script_dir()
 
     def initUI(self):
-        # Item 20: tighter paddings/spacings, more vertical real-estate for the grid.
-        self.setStyleSheet("""
-            QMainWindow { background: #f3f3f3; }
-            QGroupBox { border: 1px solid #d0d7de; border-radius: 6px; margin-top: 4px; padding: 6px 8px; background: #ffffff; }
-            QPushButton { padding: 4px 10px; border-radius: 4px; background: #ffffff; border: 1px solid #d0d7de; color: #24292f; }
-            QPushButton:hover { background: #e9eef6; border-color: #b7c2cf; }
-            QPushButton:pressed { background: #d9e8fb; }
-            QPushButton:disabled { color: #8c959f; background: #f6f8fa; border-color: #d8dee4; }
-            QToolButton { padding: 4px 10px; border-radius: 4px; color: #24292f; }
-            QToolButton:hover { background: #e9eef6; }
-            QToolButton:checked { background: #dff0e6; color: #107c41; border: 1px solid #107c41; }
-            QLineEdit, QComboBox, QDateEdit { padding: 4px 6px; border: 1px solid #d0d7de; border-radius: 4px; background: white; selection-background-color: #c6e0b4; }
-            QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border: 1px solid #107c41; }
-            QMenu { background: #ffffff; border: 1px solid #d0d7de; padding: 4px; }
-            QMenu::item { padding: 6px 28px 6px 24px; border-radius: 3px; }
-            QMenu::item:selected { background: #e9eef6; color: #24292f; }
-            QMenu::separator { height: 1px; background: #eaeef2; margin: 4px 6px; }
-            QTableView { background: white; gridline-color: #d9d9d9; selection-background-color: #c6e0b4; selection-color: #111111; }
-            QHeaderView::section { background: #f8f9fa; border: 1px solid #d9d9d9; padding: 3px 6px; }
-            QTabWidget::pane { border: 1px solid #d0d7de; border-radius: 4px; background: #ffffff; }
-            QTabBar::tab { padding: 6px 14px; margin-right: 1px; border: none; background: transparent; color: #24292f; }
-            QTabBar::tab:hover { background: #e9eef6; border-radius: 4px; }
-            QTabBar::tab:selected { background: #ffffff; color: #107c41; border-bottom: 2px solid #107c41; font-weight: bold; }
-            QLabel { padding: 0px; }
-        """)
+        # 大改造 Part1 Phase1: 全局样式集中到 costflow.views.shell.theme（绿+黑+白令牌）。
+        # 单元格语义色仍由 ui_colors 独家定义（铁律），theme 只管 chrome。
+        from costflow.views.shell import theme as _shell_theme
+
+        self.setStyleSheet(_shell_theme.app_qss())
 
         central = QWidget()
         self.setCentralWidget(central)

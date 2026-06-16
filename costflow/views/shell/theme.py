@@ -1,0 +1,124 @@
+"""CostFlow 外壳主题 —— 绿 + 黑 + 白 设计令牌 + QSS（大改造 Part 1）。
+
+**唯一的「外壳 chrome」配色 / 字体来源**。窗口、按钮、菜单、工具条、表头、滚动条等
+非数据格元素的样式都从这里取。
+
+★★★ 边界（铁律）★★★
+  单元格「语义色」仍由 :mod:`costflow.ui_colors` 独家定义（紫=用户手改 / 黄=识别有误 /
+  灰=识别为空 / 红=复核 / 金=合计行 / 蓝=层级 …）。本模块 **绝不** 重定义或覆盖这些含义；
+  这里的绿只是「强调 / 选中 / 激活」chrome 色，与单元格语义无关。
+
+设计语言：绿 + 黑 + 白
+  * 绿 ``ACCENT`` = 强调 / 选中 / 激活 / 主行动（沿用品牌绿 #107C41）。
+  * 黑 ``INK`` / ``INK_BODY`` = 文字、深色主按钮、（可选）深色侧边栏。
+  * 白 ``SURFACE`` / ``CANVAS`` = 卡片背景 / 应用底。
+整体克制单色 + 绿点缀（参考 owner 给的 Atlassian / FreshCart / Peakfolio）。
+"""
+
+from __future__ import annotations
+
+# ── 绿（强调）────────────────────────────────────────────────────────────
+ACCENT = "#107C41"  # 强调 / 选中 / 激活 / CTA（品牌绿，沿用现状）
+ACCENT_HOVER = "#0E6E3A"  # 绿按下 / 深一档
+ACCENT_SOFT = "#DFF0E6"  # 选中 / 激活底（浅绿）
+
+# ── 黑（文字 / 主按钮 / 深色侧栏）─────────────────────────────────────────
+INK = "#1C1C1E"  # 文字最深 / 黑底主按钮
+INK_BODY = "#24292F"  # 正文文字
+INK_MUTED = "#5F6B7A"  # 次要文字 / 占位 / 表头标签
+
+# ── 白（背景 / 卡片）─────────────────────────────────────────────────────
+SURFACE = "#FFFFFF"  # 卡片 / 输入框 / 网格底
+CANVAS = "#F8FAFC"  # 应用底（冷白）
+RAISED = "#F6F8FA"  # 表头 / 工具条浅底
+HOVER = "#EEF1F4"  # 中性悬停
+LINE = "#E5E8EB"  # 描边 / 分隔
+LINE_STRONG = "#D0D7DE"  # 较重描边（输入框 / 按钮）
+
+# ── 网格（沿用现有绿系选择，保持既有观感不破坏）────────────────────────────
+SELECT_BG = "#C6E0B4"  # 选中底（浅绿）
+SELECT_FG = "#111111"  # 选中字
+GRID_LINE = "#D9D9D9"  # 网格线
+GRID_ALT = "#FBFBFB"  # 隔行底
+GRID_HOVER = "#EEF6EE"  # 悬停底（浅绿，沿用现值）
+
+# ── 滚动条 ───────────────────────────────────────────────────────────────
+SCROLL_HANDLE = "#C7CDD4"
+SCROLL_HANDLE_HOVER = "#AEB6BF"
+
+# ── 字体（本批用系统字体不打包；Win11 中英都干净）─────────────────────────
+FONT_STACK = '"Microsoft YaHei UI", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+
+
+def _scrollbars() -> str:
+    """现代细滚动条（圆角拇指、无两端箭头）——全局生效。"""
+    return f"""
+        QScrollBar:vertical {{ background: transparent; width: 12px; margin: 0; }}
+        QScrollBar::handle:vertical {{ background: {SCROLL_HANDLE}; border-radius: 6px; min-height: 30px; }}
+        QScrollBar::handle:vertical:hover {{ background: {SCROLL_HANDLE_HOVER}; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; background: none; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+        QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 0; }}
+        QScrollBar::handle:horizontal {{ background: {SCROLL_HANDLE}; border-radius: 6px; min-width: 30px; }}
+        QScrollBar::handle:horizontal:hover {{ background: {SCROLL_HANDLE_HOVER}; }}
+        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; background: none; }}
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
+    """
+
+
+def app_qss() -> str:
+    """主窗口全局样式（替代 ``main_window.initUI`` 里的内联字符串）。
+
+    沿用原有结构与绿强调；改：冷白底、更柔描边、圆角加大、系统字体、现代滚动条。
+    """
+    return f"""
+        QMainWindow, QDialog {{ background: {CANVAS}; }}
+        QWidget {{ font-family: {FONT_STACK}; color: {INK_BODY}; }}
+        QGroupBox {{ border: 1px solid {LINE}; border-radius: 8px; margin-top: 6px; padding: 8px 10px; background: {SURFACE}; }}
+        QPushButton {{ padding: 5px 12px; border-radius: 6px; background: {SURFACE}; border: 1px solid {LINE_STRONG}; color: {INK_BODY}; }}
+        QPushButton:hover {{ background: {HOVER}; border-color: {LINE_STRONG}; }}
+        QPushButton:pressed {{ background: {ACCENT_SOFT}; }}
+        QPushButton:disabled {{ color: #8C959F; background: {RAISED}; border-color: {LINE}; }}
+        QToolButton {{ padding: 5px 10px; border-radius: 6px; color: {INK_BODY}; }}
+        QToolButton:hover {{ background: {HOVER}; }}
+        QToolButton:checked {{ background: {ACCENT_SOFT}; color: {ACCENT}; border: 1px solid {ACCENT}; }}
+        QLineEdit, QComboBox, QDateEdit {{ padding: 5px 8px; border: 1px solid {LINE_STRONG}; border-radius: 6px; background: {SURFACE}; selection-background-color: {SELECT_BG}; }}
+        QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border: 1px solid {ACCENT}; }}
+        QMenu {{ background: {SURFACE}; border: 1px solid {LINE_STRONG}; border-radius: 8px; padding: 5px; }}
+        QMenu::item {{ padding: 6px 28px 6px 24px; border-radius: 4px; }}
+        QMenu::item:selected {{ background: {HOVER}; color: {INK_BODY}; }}
+        QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 6px; }}
+        QTableView {{ background: {SURFACE}; gridline-color: {GRID_LINE}; selection-background-color: {SELECT_BG}; selection-color: {SELECT_FG}; }}
+        QHeaderView::section {{ background: {RAISED}; border: none; border-right: 1px solid {LINE}; border-bottom: 1px solid {LINE}; padding: 4px 8px; color: {INK_MUTED}; font-weight: 600; }}
+        QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 8px; background: {SURFACE}; }}
+        QTabBar::tab {{ padding: 6px 14px; margin-right: 1px; border: none; background: transparent; color: {INK_BODY}; }}
+        QTabBar::tab:hover {{ background: {HOVER}; border-radius: 6px; }}
+        QTabBar::tab:selected {{ background: {SURFACE}; color: {ACCENT}; border-bottom: 2px solid {ACCENT}; font-weight: bold; }}
+        QLabel {{ padding: 0px; }}
+        {_scrollbars()}
+    """
+
+
+def grid_qss() -> str:
+    """主数据网格 :class:`costflow.views.grid.Grid` 的样式。
+
+    值与原内联样式等价（仅集中到主题）：白底、隔行、绿选择、绿选中描边。
+    表头自绘（``GroupedHeader.paintEvent``），故此处 ``QHeaderView::section`` 仅对
+    退化场景生效，保留以维持其它简单表的一致观感。
+    """
+    return f"""
+        Grid {{
+            background: {SURFACE};
+            alternate-background-color: {GRID_ALT};
+            gridline-color: {GRID_LINE};
+            selection-background-color: {SELECT_BG};
+            selection-color: {SELECT_FG};
+            border: 1px solid {LINE_STRONG};
+            border-radius: 6px;
+        }}
+        Grid::item {{ padding: 2px 4px; }}
+        Grid::item:hover {{ background: {GRID_HOVER}; }}
+        Grid::item:selected {{ background: {SELECT_BG}; color: {SELECT_FG}; border: 1px solid {ACCENT}; }}
+        QHeaderView::section {{ background: {RAISED}; border: 1px solid {GRID_LINE}; padding: 3px 6px; }}
+        {_scrollbars()}
+    """

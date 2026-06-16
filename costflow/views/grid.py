@@ -1058,34 +1058,10 @@ class Grid(QTableView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setAlternatingRowColors(True)
         self.setShowGrid(True)
-        self.setStyleSheet(
-            """
-            Grid {
-                background: #ffffff;
-                alternate-background-color: #fbfbfb;
-                gridline-color: #d9d9d9;
-                selection-background-color: #c6e0b4;
-                selection-color: #111111;
-                border: 1px solid #d0d7de;
-            }
-            Grid::item {
-                padding: 2px 4px;
-            }
-            Grid::item:hover {
-                background: #eef6ee;
-            }
-            Grid::item:selected {
-                background: #c6e0b4;
-                color: #111111;
-                border: 1px solid #107c41;
-            }
-            QHeaderView::section {
-                background: #f8f9fa;
-                border: 1px solid #d9d9d9;
-                padding: 3px 6px;
-            }
-            """
-        )
+        # 大改造 Part1 Phase1: 网格样式集中到 shell.theme（值与原内联等价 + 现代滚动条）。
+        from costflow.views.shell import theme as _shell_theme
+
+        self.setStyleSheet(_shell_theme.grid_qss())
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.setSortingEnabled(False)
         self.verticalHeader().setDefaultSectionSize(22)
