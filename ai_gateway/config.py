@@ -34,12 +34,20 @@ TENCENT_SECRET_ID = _env("TENCENT_SECRET_ID")
 TENCENT_SECRET_KEY = _env("TENCENT_SECRET_KEY")
 TENCENT_TMT_REGION = _env("TENCENT_TMT_REGION", "ap-guangzhou")
 
-# ---- 每用户每日限额(0 = 不限)。单位: translate=字符 / vision=张 / chat=次 ----
+# ---- 每用户每日「按任务」限额(0 = 不限)。单位: translate=字符 / vision=张 / chat=次 ----
+#      这是底层安全网(沿用), 与下面的「每用户日/月总次数」是两层, 谁先到都拦。
 DAILY_LIMIT = {
     "translate": _int("LIMIT_TRANSLATE", 50000),
     "vision": _int("LIMIT_VISION", 100),
     "chat": _int("LIMIT_CHAT", 200),
 }
+
+# ---- 每用户「云端 AI 调用」日/月**总次数**默认上限(0 = 不限)。owner 2026-06-16 要的主控制:
+#      只算花钱的云端任务(默认 vision+chat); **单元格翻译走本地模型不计**。
+#      这只是「全员默认值」, 可被 ai_gateway.user_quota 表里每人单独设的值覆盖(见 store.user_quota_*)。----
+USER_DAILY_CALL_LIMIT = _int("USER_DAILY_CALLS", 50)
+USER_MONTHLY_CALL_LIMIT = _int("USER_MONTHLY_CALLS", 500)
+QUOTA_TASKS = tuple(p for p in _env("QUOTA_TASKS", "vision,chat").split(",") if p)
 
 # ---- 供应商优先级(逗号分隔, 越前越先试; 坏一个自动切下一个) ----
 VISION_PROVIDERS = [p for p in _env("VISION_PROVIDERS", "glm,qwen").split(",") if p]

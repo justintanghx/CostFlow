@@ -37,8 +37,30 @@ async def _user(authorization: str) -> str:
         raise HTTPException(status_code=401, detail=str(e)) from e
 
 
+async def _enforce_user_quota(user_id: str) -> None:
+    """owner 2026-06-16: 每用户「云端 AI 调用」**日/月总次数**闸(扣费**前**判, 超→429)。
+
+    只算 ``config.QUOTA_TASKS``(默认 vision+chat 这些花钱的); 单元格翻译走本地模型、不经网关、不计。
+    上限 = 该用户单独设的(``user_quota`` 表) > 全员默认(``config.USER_*_CALL_LIMIT``); 0 = 不限。"""
+    d_lim, m_lim = await store.get_user_quota(user_id)
+    if d_lim is None:
+        d_lim = config.USER_DAILY_CALL_LIMIT
+    if m_lim is None:
+        m_lim = config.USER_MONTHLY_CALL_LIMIT
+    if not d_lim and not m_lim:
+        return  # 日月都 0 = 不限, 不必查用量
+    day, month = await store.quota_calls(user_id, config.QUOTA_TASKS)
+    if d_lim and day >= d_lim:
+        raise HTTPException(status_code=429, detail=f"AI 今日额度已用完（{day}/{d_lim} 次）")
+    if m_lim and month >= m_lim:
+        raise HTTPException(status_code=429, detail=f"AI 本月额度已用完（{month}/{m_lim} 次）")
+
+
 async def _charge(user_id: str, task: str, units: int) -> None:
-    """计入今日用量(原子);超限抛 429。缓存命中的请求不会走到这里。"""
+    """计入今日用量(原子);超限抛 429。缓存命中的请求不会走到这里(不计费/不占额度)。"""
+    # 每用户 日/月 总次数闸(仅云端计费任务); 在「按任务安全网」之上多一层 owner 主控。
+    if task in config.QUOTA_TASKS:
+        await _enforce_user_quota(user_id)
     limit = config.DAILY_LIMIT.get(task, 0)
     used = await store.bump(user_id, task, units)
     if limit and used > limit:
@@ -109,6 +131,18 @@ async def chat(req: Request, authorization: str = Header(default="")) -> dict:
 
 @app.get("/ai/usage")
 async def usage(authorization: str = Header(default="")) -> dict:
-    """客户端查"今日各任务用了多少 / 上限" → 给用户显示剩余额度。"""
+    """客户端查"今日各任务用了多少 / 上限" + **每用户 日/月 总额度** → 给用户显示剩余。"""
     uid = await _user(authorization)
-    return {"today": await store.usage_today(uid), "limits": config.DAILY_LIMIT}
+    d_lim, m_lim = await store.get_user_quota(uid)
+    day, month = await store.quota_calls(uid, config.QUOTA_TASKS)
+    return {
+        "today": await store.usage_today(uid),
+        "limits": config.DAILY_LIMIT,
+        "quota": {
+            "daily_used": day,
+            "daily_limit": config.USER_DAILY_CALL_LIMIT if d_lim is None else d_lim,
+            "monthly_used": month,
+            "monthly_limit": config.USER_MONTHLY_CALL_LIMIT if m_lim is None else m_lim,
+            "tasks": list(config.QUOTA_TASKS),
+        },
+    }
