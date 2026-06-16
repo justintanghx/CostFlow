@@ -105,6 +105,48 @@ class WorkerRosterViewTest(unittest.TestCase):
         blanks = [r for r in rows if r.row_id == "worker-"]
         self.assertEqual(len(blanks), 1)
 
+    def test_blank_trade_rows_dropped_when_real_exists(self):
+        # 条11 后续(owner 2026-06-15)去空行: 工人有真实工种行 + 历史空工种行 → 只显真实工种行。
+        workers = [
+            {"id": "b1", "worker_name": "周七", "labor_trade": "", "scope_cost_code": ""},
+            {
+                "id": "b2",
+                "worker_name": "周七",
+                "labor_trade": "框架工人",
+                "scope_cost_code": "06-11-0010",
+            },
+        ]
+        rows = self._rows([], workers)
+        wr = [r for r in rows if r.merge_group == "worker-person-周七"]
+        self.assertEqual(len(wr), 1)  # 一个工种 → 一行(空工种行被丢)
+        self.assertEqual(wr[0].cells.get("wk_trade"), "框架工人")
+
+    def test_worker_with_only_blank_trade_keeps_one_row(self):
+        # 全无工种 → 留一行(供填), 不消失。
+        workers = [{"id": "c1", "worker_name": "吴九", "labor_trade": "", "scope_cost_code": ""}]
+        rows = self._rows([], workers)
+        wr = [r for r in rows if r.merge_group == "worker-person-吴九"]
+        self.assertEqual(len(wr), 1)
+
+    def test_recognized_name_blank_when_unmatched_amount_still_by_name(self):
+        # 没注入 recognized_name(=对不上标准供应商) → 识别工人名称显示空(不冒充原名);
+        # 但已申请支付金额仍按原始姓名统计, 不漏钱。
+        workers = [
+            {
+                "id": "d1",
+                "worker_name": "张三",
+                "labor_trade": "木工",
+                "scope_cost_code": "06-11-0010",
+            }
+        ]
+        recs = [_rec(1, "张三", "100", sw_cost_code="06-11-0010")]
+        rows = self._rows(recs, workers)
+        wr = next(r for r in rows if r.raw_cells.get("worker_id") == "d1")
+        self.assertEqual(wr.cells.get("wk_recognized_name", ""), "")  # 显示空
+        self.assertEqual(
+            float(wr.cells["wk_applied_amount"].replace(",", "")), 100.0
+        )  # 仍按原名统计
+
     def test_applied_only_matches_exact_name(self):
         workers = [
             {

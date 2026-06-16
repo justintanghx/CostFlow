@@ -2610,6 +2610,18 @@ class AnalysisMixin:
                 else:
                     added += 1
                     existing[key] = wid_new  # 同文件内重复姓名+工种第二条→更新同一行(用真实 id)
+            # 条11 后续(owner 2026-06-15): 清掉历史导入残留的「空工种」行 —— 凡这次导入里拿到真实
+            # 工种的工人, 软删其名下 labor_trade 为空的旧行(工种列曾被丢留下的空行, 否则视角出现空行)。
+            named_with_trade = {
+                w.worker_name.strip().lower() for w in parsed if w.labor_trade.strip()
+            }
+            purged = 0
+            for r in dao.list("local"):
+                if str(r["labor_trade"] or "").strip():
+                    continue
+                if str(r["worker_name"] or "").strip().lower() in named_with_trade:
+                    dao.soft_delete("local", str(r["id"]))
+                    purged += 1
         except Exception as e:
             QMessageBox.warning(self, "工人名单导入", f"导入失败：\n{e}")
             return
@@ -2618,11 +2630,10 @@ class AnalysisMixin:
         if hasattr(self, "_v2_mark_imported"):
             self._v2_mark_imported("worker_roster", touched_wids)  # 条27: 高亮到保存
         self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
-        QMessageBox.information(
-            self,
-            "工人名单导入",
-            f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。",
-        )
+        msg = f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
+        if purged:
+            msg += f"\n清理历史空工种行 {purged} 条。"
+        QMessageBox.information(self, "工人名单导入", msg)
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
