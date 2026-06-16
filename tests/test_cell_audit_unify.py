@@ -1,0 +1,151 @@
+"""审计重做 Step1: 单元格改动并进统一审计账 audit_log(entity_type='cell')。
+
+- 上云后 audit_log 汇总各机对同一格(record_id=确定性哈希, 跨机一致)的改动 → 单元格历史显示**全员**。
+- 单元格改动算「数据改动」, 进主「修改记录」(kind='data'); 结构性拆分操作不并入。
+"""
+
+from __future__ import annotations
+
+from costflow.db import AuditLogDAO, ChangeLogDAO, open_db
+
+
+def _cell_payee_rows(db, record_id: str):
+    return [r for r in AuditLogDAO(db).for_entity("cell", record_id) if r["field_key"] == "payee"]
+
+
+def test_cell_history_aggregates_all_users(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    clog = ChangeLogDAO(db)
+    # 同一格 (record 7, payee) 被两人先后改: A→B(alice), B→C(bob)。
+    clog.log_modify(
+        entity_type="cell",
+        entity_key="7",
+        field_key="payee",
+        old_value="A",
+        new_value="B",
+        created_by="alice",
+        project_id="P1",
+    )
+    clog.log_modify(
+        entity_type="cell",
+        entity_key="7",
+        field_key="payee",
+        old_value="B",
+        new_value="C",
+        created_by="bob",
+        project_id="P1",
+    )
+    # 另一格不能串进来。
+    clog.log_modify(
+        entity_type="cell",
+        entity_key="7",
+        field_key="remark",
+        old_value="",
+        new_value="x",
+        created_by="alice",
+        project_id="P1",
+    )
+
+    rows = _cell_payee_rows(db, "7")
+    assert [r["created_by"] for r in rows] == ["alice", "bob"]  # 全员、时序(旧→新)
+    assert [r["new_value"] for r in rows] == ["B", "C"]
+    assert [r["old_value"] for r in rows] == ["A", "B"]  # 真审计链, 非钉死首值
+    # 单元格改动是「数据改动」→ 进主修改记录(kind='data'), 不进管理日志。
+    data = clog.list_global(kind="data")
+    assert any(r["entity_type"] == "cell" for r in data)
+    assert clog.list_by_project("P1", kind="data")  # 按项目也查得到
+    db.close()
+
+
+def test_log_adjustment_mirrors_cell_into_audit_log(main_window):
+    """控制器接线: ``_v2_log_adjustment`` 既写 adjustment_log, 也并进 audit_log; 视角/查看器一致。"""
+    mw = main_window
+    mw._v2_log_adjustment(
+        record_id=7,
+        row_id="7-L1",
+        column_key="payee",
+        original_value="A",
+        old_value="A",
+        new_value="B",
+    )
+    mw._v2_log_adjustment(
+        record_id=7,
+        row_id="7-L1",
+        column_key="payee",
+        original_value="A",
+        old_value="B",
+        new_value="C",
+    )
+    clog = ChangeLogDAO(mw._costflow_db)
+    cell_rows = [r for r in clog.list_global(kind="data") if r["entity_type"] == "cell"]
+    assert len(cell_rows) == 2
+
+    # 查看器按 (record_id, 列) 聚合, 旧→新链, 时序。
+    hist = mw._v2_cell_history_rows(7, "payee")
+    assert [(h["original_value"], h["new_value"]) for h in hist] == [("A", "B"), ("B", "C")]
+    assert hist[0]["user_name"]  # 有用户名(显示名/OS 账户)
+
+
+def test_structural_split_actions_not_mirrored(main_window):
+    """插入 / 收据拆分行有独立 ChangeLogDAO 记账, 不并入单元格审计账(避免噪声)。"""
+    mw = main_window
+    mw._v2_log_adjustment(
+        record_id=9,
+        row_id="9",
+        column_key="insert_split:9-L2",
+        original_value="",
+        old_value="",
+        new_value="9-L2",
+        action="insert_split",
+    )
+    mw._v2_log_adjustment(
+        record_id=9,
+        row_id="9-L1",
+        column_key="receipt_split",
+        original_value="",
+        old_value="",
+        new_value="3行",
+        action="receipt_split",
+    )
+    clog = ChangeLogDAO(mw._costflow_db)
+    assert [r for r in clog.list_global(kind="data") if r["entity_type"] == "cell"] == []
+
+
+def test_dialog_shows_view_and_readable_field(qapp):
+    """可读列(owner): 加「视角」列 + 字段显列中文名 + 类型含「单元格」。"""
+    from costflow.views.change_log_dialog import _COLUMNS, ChangeLogDialog, _field_label
+
+    rec = {
+        "id": 1,
+        "action": "modify",
+        "entity_type": "cell",
+        "entity_key": "7",
+        "field_key": "payee",
+        "old_value": "A",
+        "new_value": "B",
+        "created_by": "张三",
+        "source_window": "流程视角",
+        "project_id": "P1",
+        "project_name": "测试项目",
+        "created_at": 0,
+        "restored_at": None,
+    }
+    dlg = ChangeLogDialog([rec])
+    headers = [dlg.table.horizontalHeaderItem(c).text() for c in range(dlg.table.columnCount())]
+    assert "视角" in headers
+    assert dlg.table.item(0, _COLUMNS.index("视角")).text() == "流程视角"
+    assert dlg.table.item(0, _COLUMNS.index("字段")).text() == _field_label("payee")
+    assert "单元格" in dlg.table.item(0, _COLUMNS.index("类型")).text()
+
+
+def test_humanize_resolves_uid_to_display_name(main_window):
+    """created_by 是用户 UUID → 取 cloud_profiles.display_name(owner 抱怨"显原始UUID")。"""
+    mw = main_window
+    mw._costflow_db.execute(
+        "INSERT OR REPLACE INTO cloud_profiles(user_id, org_id, display_name, status) "
+        "VALUES(?,?,?,?)",
+        ("uid-123", "local", "李四", "approved"),
+    )
+    recs = [{"created_by": "uid-123", "project_id": "", "project_name": "", "entity_type": "cell"}]
+    out = mw._v2_humanize_change_records(recs)
+    assert out[0]["created_by"] == "李四"

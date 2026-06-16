@@ -143,6 +143,80 @@ class PersistenceMixin:
             )
         except Exception as e:
             print(f"adjustment log append warning: {e}")
+        # 审计重做(owner 2026-06-16): 单元格改动并进统一审计账 ``audit_log``(entity_type='cell')。
+        # 这样 ①「查看单元格历史」改为按 (record_id, 列) 聚合 → 上云后汇总**全员**对该格的改动;
+        # ②主「修改记录」与主数据增删改同表统一可读。结构性拆分操作(插入/收据拆分行)另有
+        # ChangeLogDAO 独立记账(且无单元格旧→新语义), 不重复并入。
+        self._v2_audit_cell_edit(
+            record_id=record_id,
+            row_id=row_id,
+            column_key=column_key,
+            old_value=old_value,
+            new_value=new_value,
+            action=action,
+        )
+
+    #: 结构性拆分操作的 action —— 它们没有「该格 旧→新」语义(用合成列键如 ``insert_split:<row>``),
+    #: 且各自经 ChangeLogDAO.log_delete / 拆分持久化记账, 不并入单元格审计账。
+    _STRUCTURAL_ADJUST_ACTIONS = frozenset({"insert_split", "receipt_split"})
+
+    def _v2_audit_cell_edit(
+        self,
+        *,
+        record_id,
+        row_id: str,
+        column_key: str,
+        old_value,
+        new_value,
+        action: str = "cell",
+    ) -> None:
+        """把一次单元格改动并进统一审计账 ``audit_log``(随 audit_log 上云、汇总全员)。
+
+        - ``entity_type='cell'`` + ``entity_key=str(record_id)``(record_id=record_key 确定性哈希,
+          跨机一致 → 各机对同一格的改动天然对得上) + ``field_key=列``。
+        - ``old_value → new_value`` 用**紧邻上一次**的值(真审计链 A→B→C), 不是钉死的首值。
+        - 带 ``project_id / project_name / source_window(视角)`` 供主「修改记录」可读展示与按项目过滤。
+        失败只打印不抛(绝不因记账失败阻断用户编辑)。"""
+        if self._costflow_db is None:
+            return
+        col = str(column_key or "")
+        if action in self._STRUCTURAL_ADJUST_ACTIONS or col.startswith("insert_split:") or not col:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            try:
+                scope = self._v2_edit_scope_for_row(row_id or str(record_id), col)
+            except Exception:
+                scope = {}
+            project_id = str((scope or {}).get("project_id", "") or "")
+            project_name = ""
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None and row_id:
+                r = getattr(eng, "all_rows", {}).get(row_id)
+                if r is not None:
+                    project_name = str(
+                        getattr(r, "recognized_project_name", "")
+                        or getattr(r, "project_name", "")
+                        or ""
+                    )
+            try:
+                view_label = self._v2_current_view_label()
+            except Exception:
+                view_label = ""
+            ChangeLogDAO(self._costflow_db).log_modify(
+                entity_type="cell",
+                entity_key=str(record_id),
+                field_key=col,
+                old_value="" if old_value is None else str(old_value),
+                new_value="" if new_value is None else str(new_value),
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+            )
+        except Exception as e:
+            print(f"audit cell edit warning: {e}")
 
     def _v2_open_cache_folder(self) -> None:
         cache = getattr(self, "_costflow_cache", None)

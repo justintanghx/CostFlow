@@ -23,15 +23,24 @@ from PyQt6.QtWidgets import (
 
 from costflow.services.i18n import label as _lbl  # 条28: 渲染期按当前语言翻译硬编码中文
 
-_COLUMNS = ("时间", "用户", "类型", "对象", "项目", "字段", "原值", "新值", "状态", "操作")
+#: 审计重做(owner 2026-06-16): 加「视角」列(用户在哪个视角改的) + 单元格统一并账后, 列尽量可读
+#: (字段显列中文名而非内部 key, 类型含「单元格」等)。「操作」保持末列(恢复按钮)。
+_COLUMNS = ("时间", "用户", "视角", "类型", "对象", "项目", "字段", "原值", "新值", "状态", "操作")
 _ACTION_ZH = {"insert": "新增", "modify": "修改", "delete": "删除", "restore": "恢复"}
 _ENTITY_ZH = {
     "project": "项目",
     "vendor": "供应商",
     "cost_code": "科目释义",
     "contract": "合同",
+    "contract_line": "合同明细",
     "worker": "工人",
     "split_row": "流程拆分行",
+    "cell": "单元格",
+    "project_profile": "项目信息",
+    "project_area": "项目面积",
+    "custom_cell": "自定义单元格",
+    "vendor_scope": "供应商范围",
+    "budget": "预算",
 }
 
 
@@ -42,6 +51,22 @@ def _fmt_ts(value) -> str:
         return datetime.fromtimestamp(float(value)).strftime("%Y-%m-%d %H:%M")
     except (TypeError, ValueError, OSError):
         return str(value or "")
+
+
+def _field_label(field_key: str) -> str:
+    """字段内部 key → 列中文名(单元格改动尤其需要), 取不到时回退原 key。"""
+    key = str(field_key or "")
+    if not key:
+        return ""
+    try:
+        from costflow.views.grid_columns import COLUMN_BY_KEY
+
+        col = COLUMN_BY_KEY.get(key)
+        if col is not None and getattr(col, "label", ""):
+            return str(col.label)
+    except Exception:
+        pass
+    return key
 
 
 class ChangeLogDialog(QDialog):
@@ -91,14 +116,17 @@ class ChangeLogDialog(QDialog):
                 or (rec.get("project_id") if rec.get("project_id") else "全局主数据")
             )
             entity = str(rec.get("entity_type") or "")
-            type_cell = f"{_lbl(_ACTION_ZH.get(action, action))}·{_lbl(_ENTITY_ZH.get(entity, entity))}"
+            type_cell = (
+                f"{_lbl(_ACTION_ZH.get(action, action))}·{_lbl(_ENTITY_ZH.get(entity, entity))}"
+            )
             values = (
                 _fmt_ts(rec.get("created_at")),
                 _lbl(str(rec.get("created_by") or "未知用户")),
+                _lbl(str(rec.get("source_window") or "")),
                 type_cell,
                 self._object_label(rec),
                 _lbl(project),
-                str(rec.get("field_key") or ""),
+                _field_label(rec.get("field_key")),
                 str(rec.get("old_value") or ""),
                 str(rec.get("new_value") or ""),
                 _lbl(status),

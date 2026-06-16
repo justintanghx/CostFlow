@@ -1787,6 +1787,45 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001 — 记录失败绝不阻断主操作
             print(f"_v2_log_master_change warning: {e}")
 
+    def _v2_humanize_change_records(self, records):
+        """审计重做(owner 2026-06-16): 把记录里的「内部 UUID」换成人看得懂的名字 —— ``created_by``
+        若是用户 UUID → 取 ``cloud_profiles.display_name``; ``project_name`` 为空但有 ``project_id``
+        → 补项目名。让「修改记录」不再显原始 UUID(owner 的主要抱怨)。永不抛错(失败原样显示)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None or not records:
+            return records
+        uid_map: dict[str, str] = {}
+        proj_map: dict[str, str] = {}
+        try:
+            for r in db.fetchall(
+                "SELECT user_id, display_name FROM cloud_profiles WHERE display_name IS NOT NULL"
+            ):
+                name = str(r["display_name"] or "").strip()
+                if name:
+                    uid_map[str(r["user_id"])] = name
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_humanize_change_records profiles warning: {e}")
+        try:
+            from costflow.db import MasterDataMirrorDAO
+            from costflow.master_data_sync import LOCAL_ORG_ID
+
+            for r in MasterDataMirrorDAO(db).list_projects(LOCAL_ORG_ID):
+                pid = str(r["project_id"])
+                pname = str(r["project_name"] or "").strip()
+                if pid and pname:
+                    proj_map[pid] = pname
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_humanize_change_records projects warning: {e}")
+        for rec in records:
+            who = str(rec.get("created_by") or "")
+            if who in uid_map:
+                rec["created_by"] = uid_map[who]
+            if not str(rec.get("project_name") or "").strip():
+                pid = str(rec.get("project_id") or "")
+                if pid in proj_map:
+                    rec["project_name"] = proj_map[pid]
+        return records
+
     def _v2_show_change_log(self, project_id=None) -> None:
         """条23: 打开「修改记录」对话框, 显示增/删/改 + 恢复被删行。
 
@@ -1804,6 +1843,7 @@ class AnalysisMixin:
             else:
                 records = dao.list_global(limit=500)
                 title = "修改记录"
+            records = self._v2_humanize_change_records(records)
             dlg = ChangeLogDialog(
                 records, title=title, on_restore=self._v2_restore_change, parent=self
             )
@@ -2072,7 +2112,9 @@ class AnalysisMixin:
         if clicked is replace_btn:
             for c, _lines in dao.list_with_lines("local"):
                 dao.soft_delete_contract("local", str(c["id"]))
-                self._v2_enqueue_contract_sync(str(c["id"]))  # M4.1c: 覆盖导入软删旧合同 → 推 tombstone
+                self._v2_enqueue_contract_sync(
+                    str(c["id"])
+                )  # M4.1c: 覆盖导入软删旧合同 → 推 tombstone
         n = 0
         affected: set[str] = set()
         touched_cids: list[str] = []  # 条27: 本次导入的合同 id

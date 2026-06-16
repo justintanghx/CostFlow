@@ -3878,6 +3878,26 @@ class AuditLogDAO:
         return out
 
 
+#: 审计重做(owner 2026-06-16): 「数据改动」类 entity_type —— 主「修改记录」只显这些(改格子 /
+#: 增删行 / 主数据增删改 / 改项目信息)。其余(user_role / permission_rule / user_project_permission /
+#: account_request 等权限·角色·系统管理操作)归「管理日志」另开一页, 不糊普通用户的眼。
+DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
+    "project",
+    "vendor",
+    "cost_code",
+    "contract",
+    "contract_line",
+    "worker",
+    "split_row",
+    "cell",
+    "project_profile",
+    "project_area",
+    "custom_cell",
+    "vendor_scope",
+    "budget",
+)
+
+
 class ChangeLogDAO:
     """条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。
 
@@ -3994,17 +4014,35 @@ class ChangeLogDAO:
         row = self.db.fetchone("SELECT * FROM audit_log WHERE id=?", (int(audit_id),))
         return AuditLogDAO._row_to_dict(row) if row is not None else None
 
-    def list_by_project(self, project_id: str, *, limit: int = 500) -> List[Dict[str, object]]:
+    @staticmethod
+    def _kind_clause(kind: str) -> "tuple[str, list]":
+        """``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。
+
+        ``data`` = 只数据改动(主修改记录默认); ``admin`` = 只管理操作(权限/角色等, 管理日志);
+        ``all`` = 不过滤。列名/值来自固定 registry, 拼进 SQL 安全。"""
+        if kind == "all":
+            return "", []
+        placeholders = ",".join("?" for _ in DATA_AUDIT_ENTITY_TYPES)
+        op = "IN" if kind == "data" else "NOT IN"
+        return f" AND entity_type {op} ({placeholders})", list(DATA_AUDIT_ENTITY_TYPES)
+
+    def list_by_project(
+        self, project_id: str, *, limit: int = 500, kind: str = "data"
+    ) -> List[Dict[str, object]]:
+        clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
-            "SELECT * FROM audit_log WHERE project_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
-            (str(project_id or ""), int(limit)),
+            f"SELECT * FROM audit_log WHERE project_id=?{clause} "  # noqa: S608 — registry 值
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (str(project_id or ""), *params, int(limit)),
         )
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 
-    def list_global(self, *, limit: int = 500) -> List[Dict[str, object]]:
+    def list_global(self, *, limit: int = 500, kind: str = "data") -> List[Dict[str, object]]:
+        clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
-            "SELECT * FROM audit_log ORDER BY created_at DESC, id DESC LIMIT ?",
-            (int(limit),),
+            f"SELECT * FROM audit_log WHERE 1=1{clause} "  # noqa: S608 — registry 值
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, int(limit)),
         )
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 
