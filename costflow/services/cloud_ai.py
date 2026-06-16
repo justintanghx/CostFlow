@@ -50,6 +50,10 @@ class GatewayQuotaError(GatewayError):
     """429: 今日该任务额度用完 → 调用方提示明日再用 / 退回本地。"""
 
 
+class GatewayForbidden(GatewayError):
+    """403: 非超级管理员调了 /ai/admin/* → 调用方提示需要超管权限。"""
+
+
 def _num(x) -> Optional[float]:
     if x is None or x == "":
         return None
@@ -119,6 +123,8 @@ class GatewayClient:
             return json.loads(text) if text else {}
         if status == 401:
             raise GatewayAuthError("登录已失效，请重新登录后再用云端 AI。")
+        if status == 403:
+            raise GatewayForbidden("需要超级管理员权限才能管理 AI 设置。")
         if status == 429:
             raise GatewayQuotaError(_quota_message(text))
         raise GatewayError(f"网关返回 HTTP {status}: {text[:300]}")
@@ -163,6 +169,46 @@ class GatewayClient:
     def usage(self) -> dict:
         """今日各任务用量 / 上限 → {today:{...}, limits:{...}}(给"今日还剩多少"显示)。"""
         return self._get("/ai/usage")
+
+    # ---- 超级管理员: 额度 / 模型配置 / key(全经网关 super-admin 端点; 非超管 → GatewayForbidden) ----
+    def admin_list_quota(self) -> dict:
+        """列出所有设过额度的用户 + 全员默认 → {users:[…], defaults:{daily,monthly,tasks}}。"""
+        return self._get("/ai/admin/quota")
+
+    def admin_get_quota(self, user_id: str) -> dict:
+        """某用户额度 + 今日/本月已用 → {daily_limit,monthly_limit,daily_used,monthly_used,default_*}。"""
+        return self._get(f"/ai/admin/quota/{user_id}")
+
+    def admin_set_quota(
+        self, user_id: str, daily_limit: Optional[int], monthly_limit: Optional[int]
+    ) -> dict:
+        """设某用户 日/月 上限(None=用全员默认 / 0=不限 / >0=上限)。"""
+        return self._post(
+            f"/ai/admin/quota/{user_id}",
+            {"daily_limit": daily_limit, "monthly_limit": monthly_limit},
+        )
+
+    def admin_get_config(self) -> dict:
+        """运行时配置(供应商/模型选择)+ env 默认 → {config:{…}, env_defaults:{…}}。"""
+        return self._get("/ai/admin/config")
+
+    def admin_set_config(self, key: str, value: str) -> dict:
+        """设一项 供应商/模型 配置(如 vision_providers / chat_glm_model)。"""
+        return self._post("/ai/admin/config", {"key": str(key or ""), "value": str(value or "")})
+
+    def admin_key_status(self) -> dict:
+        """各供应商 key 状态(**只回打码 ****后4位**, 绝无明文)→ {providers:{glm:'****1234',…}}。"""
+        return self._get("/ai/admin/keys")
+
+    def admin_set_key(self, provider: str, api_key: str) -> dict:
+        """存某供应商 API key(走 HTTPS 只送服务器存; 网关不回显)。"""
+        return self._post(
+            "/ai/admin/key", {"provider": str(provider or ""), "api_key": str(api_key or "")}
+        )
+
+    def admin_usage(self, user_id: str) -> dict:
+        """某用户今日各任务 + 日/月已用次数(给管理界面看)。"""
+        return self._get(f"/ai/admin/usage/{user_id}")
 
 
 def _quota_message(text: str) -> str:
