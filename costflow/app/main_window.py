@@ -4690,28 +4690,33 @@ class MainWindow(
             self._ensure_deepseek_translation_config()
 
     def show_about(self):
+        # 「软件信息」内容(中英双版)集中在 costflow.about_content; 语言跟随界面 EN/中 切换
+        # (对话框模态, 按打开时的语言取词——切语言后重开即见对应语言)。版本号随 schema 走。
+        from PyQt6.QtWidgets import QTextBrowser
+
+        from costflow.about_content import about_html
+        from costflow.services import i18n
+
+        try:
+            from costflow.db import SCHEMA_VERSION
+
+            version_label = f"V{int(SCHEMA_VERSION)}"
+        except Exception:
+            version_label = "V26"
+        is_en = i18n.is_english()
+
         dialog = QDialog(self)
-        dialog.setWindowTitle("软件信息")
-        dialog.resize(520, 360)
+        dialog.setWindowTitle(i18n.t("about.title", "软件信息"))
+        dialog.resize(660, 700)
         layout = QVBoxLayout(dialog)
-        info = QLabel(
-            "软件名称：Lark&Ramp数据中心\n"
-            "当前版本：v2.0\n"
-            "发布时间：2026-05-14\n"
-            "创建人：tanghuaixin\n\n"
-            "主要功能：\n"
-            "1. 后台获取并导入 Lark/Ramp 动态数据。\n"
-            "2. 支持门牌号、数据源、流程状态、组合条件和表头二次筛选。\n"
-            "3. 支持成本代码归类、小计汇总、动态金额统计、复制和导出 Excel/CSV。\n"
-            "4. 支持 Ctrl+F 检索、右键翻译、打开流程链接、单行/批量下载 Lark 附件。\n"
-            "5. 支持列显示隐藏、独立窗口查看、下载暂停/继续/取消与失败重试。\n\n"
-            "提示：Ramp 文件请到 Ramp 官网批量下载。"
-        )
-        info.setWordWrap(True)
-        layout.addWidget(info)
+
+        view = QTextBrowser(dialog)
+        view.setOpenExternalLinks(False)
+        view.setHtml(about_html(is_en, version_label))
+        layout.addWidget(view)
+
         actions = QHBoxLayout()
-        # 条 14: 软件信息里的「格式说明」按钮已移除。
-        btn_close = QPushButton("关闭")
+        btn_close = QPushButton(i18n.t("about.close", "关闭"))
         actions.addStretch()
         actions.addWidget(btn_close)
         layout.addLayout(actions)

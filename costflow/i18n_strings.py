@@ -48,6 +48,9 @@ COMMON: Dict[str, Dict[str, str]] = {
         "zh": "切换界面语言（中 / English）",
         "en": "Switch UI language (中 / English)",
     },
+    # 「软件信息」对话框: 标题 + 关闭按钮(正文中英内容在 costflow.about_content)。
+    "about.title": {"zh": "软件信息", "en": "About"},
+    "about.close": {"zh": "关闭", "en": "Close"},
 }
 
 
