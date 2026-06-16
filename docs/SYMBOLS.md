@@ -1315,12 +1315,12 @@ _Unified grid context menu, sort/filter channel wiring for MainWindow.._
 | method | `GridInteractionMixin._v2_show_standard_grid_context_menu `(private)`` | 224 | Unified PyQt right-click menu for main and scoped grids. |
 | method | `GridInteractionMixin._v2_show_cell_history `(private)`` | 279 | 打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。 |
 | method | `GridInteractionMixin._v2_cell_history_rows `(private)`` | 305 | 该单元格 (record_id, 列) 的全员修改时间线(旧→新), 取自统一审计账 audit_log。 |
-| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 344 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
-| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 363 | View-specific entries that sit below the standard service/clipboard block. |
-| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 572 | Phase 11+ — unified right-click menu for the main v2 grid. |
-| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 587 | Unified right-click menu for scoped workbench grids. |
-| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 600 | Show a readable summary of the active filter/sort channel. |
-| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 612 |  |
+| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 355 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
+| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 374 | View-specific entries that sit below the standard service/clipboard block. |
+| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 583 | Phase 11+ — unified right-click menu for the main v2 grid. |
+| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 598 | Unified right-click menu for scoped workbench grids. |
+| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 611 | Show a readable summary of the active filter/sort channel. |
+| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 623 |  |
 
 ### `costflow/app/controllers/persistence.py`
 

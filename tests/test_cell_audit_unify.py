@@ -151,6 +151,26 @@ def test_humanize_resolves_uid_to_display_name(main_window):
     assert out[0]["created_by"] == "李四"
 
 
+def test_cell_history_falls_back_to_legacy_adjustment_log(main_window):
+    """Step1 之前的单元格历史只在旧表 adjustment_log → audit_log 无此格时回退取旧表(历史不消失)。"""
+    from costflow.db import AdjustmentLogDAO
+
+    mw = main_window
+    AdjustmentLogDAO(mw._costflow_db).append(
+        record_id=42,
+        row_id="42-L1",
+        column_key="payee",
+        original_value="X",
+        old_value="X",
+        new_value="Y",
+        user_name="老王",
+    )
+    hist = mw._v2_cell_history_rows(42, "payee")  # audit_log 里没有 record 42 → 回退
+    assert len(hist) == 1
+    assert hist[0]["new_value"] == "Y"
+    assert hist[0]["user_name"] == "老王"
+
+
 def test_admin_log_separate_page(main_window, monkeypatch):
     """审计重做 Step3: 「管理日志」只显管理操作(kind='admin'), 不混数据改动; 不带恢复。"""
     import costflow.views.change_log_dialog as cld

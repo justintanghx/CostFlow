@@ -339,6 +339,17 @@ class GridInteractionMixin:
                     "new_value": str(r.get("new_value") or ""),
                 }
             )
+        if not out:
+            # 兼容回退: 审计重做 Step1 之前的单元格历史只在旧表 adjustment_log(本地本人)。新表
+            # audit_log 没有这格的记录(=该格只在升级前改过)时回退取旧表, 不让历史"凭空消失"。
+            # 升级后再改一次即写入 audit_log → 之后走全员聚合路径(out 非空, 不再回退)。
+            try:
+                from costflow.db import AdjustmentLogDAO
+
+                legacy = AdjustmentLogDAO(db).for_cell(record_id, col_key)
+                return list(legacy)
+            except Exception as e:
+                print(f"_v2_cell_history_rows legacy fallback warning: {e}")
         return out
 
     def _v2_cell_details_text(self, row_id: str, col_key: str, *, grid=None) -> str:
