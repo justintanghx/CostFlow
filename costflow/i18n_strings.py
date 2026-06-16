@@ -108,7 +108,6 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
     "tb.ai.analyze_filtered": {"zh": "分析当前筛选项目", "en": "Analyze Filtered Projects"},
     "tb.ai.settings": {"zh": "配置 AI 模型 / API Key…", "en": "Configure AI Model / API Key…"},
     "tb.ai.local_settings": {"zh": "本地 AI 设置（Ollama）…", "en": "Local AI Settings (Ollama)…"},
-    "tb.ai.chat": {"zh": "AI 对话框（问数据）", "en": "AI Chat (ask the data)"},
     "tb.ai.doc_import": {"zh": "AI 识别文档…", "en": "AI Document Recognition…"},
     "tb.ai.local_review": {
         "zh": "本地 AI 复核识别（所选/低置信行）",
@@ -489,7 +488,7 @@ UI_LABELS: Dict[str, str] = {
     "如 phi4 或 phi4-mini（4G 显存建议 mini）": "e.g. phi4 or phi4-mini (mini for 4GB VRAM)",
     "🔍 检测": "🔍 Detect",
     "尚未检测。": "Not detected yet.",
-    "启用本地 AI（识别复核 / 文档导入 / 对话框）": "Enable Local AI (recognition review / doc import / chat)",
+    "启用本地 AI（识别复核 / 文档导入）": "Enable Local AI (recognition review / doc import)",
     # 云端登录
     "云端同步登录": "Cloud Sync Login",
     "登录后可将本地修改上传至云端，或拉取其他用户的修改。\n数据通过 Supabase 同步（仅同步 cell_state / split_rows / contracts / budgets）。": "After login you can upload local changes or pull others' changes.\nData syncs via Supabase (only cell_state / split_rows / contracts / budgets).",

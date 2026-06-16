@@ -217,7 +217,9 @@ class TopToolbar(QWidget):
         self.btn_master_changelog = QToolButton(self)
         self.btn_master_changelog.setText("查看修改记录…")
         self.btn_master_changelog.setToolTip("查看增/删/改记录，并可恢复被删除的行(条23)")
-        self.btn_master_changelog.clicked.connect(lambda: self.triggered.emit("master.changelog", {}))
+        self.btn_master_changelog.clicked.connect(
+            lambda: self.triggered.emit("master.changelog", {})
+        )
         self.btn_master_changelog.setVisible(False)
         layout.addWidget(self.btn_master_changelog)
 
@@ -310,14 +312,6 @@ class TopToolbar(QWidget):
                     "本地 AI 设置（Ollama）…", lambda: self.triggered.emit("ai.local_settings", {})
                 ),
                 "tb.ai.local_settings",
-            )
-        )
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "AI 对话框（问数据）", lambda: self.triggered.emit("ai.chat", {})
-                ),
-                "tb.ai.chat",
             )
         )
         self._i18n_actions.append(

@@ -77,10 +77,12 @@ class LocalAISettingsDialog(QDialog):
 
         self.lbl_status = QLabel(_lbl("尚未检测。"), self)
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color:#5f6368; padding:6px; background:#F6F8FA; border-radius:4px;")
+        self.lbl_status.setStyleSheet(
+            "color:#5f6368; padding:6px; background:#F6F8FA; border-radius:4px;"
+        )
         outer.addWidget(self.lbl_status)
 
-        self.chk_enabled = QCheckBox(_lbl("启用本地 AI（识别复核 / 文档导入 / 对话框）"), self)
+        self.chk_enabled = QCheckBox(_lbl("启用本地 AI（识别复核 / 文档导入）"), self)
         self.chk_enabled.setChecked(bool(cfg.get("enabled")))
         outer.addWidget(self.chk_enabled)
 
@@ -126,8 +128,7 @@ class LocalAISettingsDialog(QDialog):
             )
         else:
             self.lbl_status.setText(
-                f"⚠ 已连接，但未找到模型「{model}」。已安装：{models}\n"
-                f"请运行：ollama pull {model}"
+                f"⚠ 已连接，但未找到模型「{model}」。已安装：{models}\n请运行：ollama pull {model}"
             )
             self.lbl_status.setStyleSheet(
                 "color:#8a6d00; padding:6px; background:#FEF7E0; border-radius:4px;"

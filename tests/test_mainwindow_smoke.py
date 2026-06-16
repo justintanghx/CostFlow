@@ -50,18 +50,9 @@ def test_construct_main_window(main_window):
 
 
 def test_local_ai_wiring_end_to_end(main_window):
-    # 大改造III F: 本地AI 接线冒烟(不需真装 Ollama)——AI对话框 dock 创建 + 事实助手 + 文档抽取器。
+    # 大改造III F: 本地AI 接线冒烟(不需真装 Ollama)——文档抽取器走结构化文件。
     win = main_window
-    # ① AI 对话框 dock 首次创建(offscreen 用 isHidden 判, isVisible 受未 show 的窗口影响)。
-    assert getattr(win, "_v2_ai_chat_dock", None) is None
-    win._v2_toggle_ai_chat_dock()
-    dock = win._v2_ai_chat_dock
-    assert dock is not None
-    assert not dock.isHidden()  # 首次创建即显示
-    # ② 结构化事实助手返回 dict(无数据也不崩)。
-    facts = win._v2_ai_chat_facts()
-    assert isinstance(facts, dict)
-    # ③ 文档抽取器: 未启用本地AI → 仍能处理结构化文件(无需模型)。
+    # 文档抽取器: 未启用本地AI → 仍能处理结构化文件(无需模型)。
     extractor = win._v2_doc_extractor()
     import tempfile
 
@@ -75,7 +66,7 @@ def test_local_ai_wiring_end_to_end(main_window):
     res = extractor(path)
     assert res.kind == SourceKind.STRUCTURED
     assert res.rows[0] == ["Code", "Amt"]
-    # ④ 选中行助手在无选中时返回空列表(不崩)。
+    # 选中行助手在无选中时返回空列表(不崩)。
     assert win._v2_selected_records() == []
 
 
