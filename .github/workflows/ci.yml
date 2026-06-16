@@ -44,22 +44,17 @@ jobs:
         run: python -m compileall -q costflow tests CostFlow.py
 
       - name: Pytest
-        # headless Linux 上 exit 139 = SIGSEGV。已知机制(见根因): 测试**全部 passed 之后**,
-        # 解释器 / Qt teardown 段错误把进程退出码变成 139(本机 Windows 亦如此, 0 failed 也照崩)。
-        # 故按「有没有真失败」判绿, 而非进程退出码: 出现 "N failed" / "N error" 或根本没跑出 "N passed"
-        # 才算红(真失败绝不掩盖), 仅容忍「全过之后」的 teardown 段错误。PYTHONFAULTHANDLER=1 仍会把
-        # 崩溃堆栈打进日志便于排查。
+        # headless Linux(及本机)在测试**全部跑完之后**, 解释器 / Qt / C 扩展(pymupdf 等)在关闭阶段
+        # 段错误("Current thread (most recent call first):" 后无 Python 帧 = 空栈 = 崩在 C 层 teardown,
+        # 非任何测试内): 把进程退出码污染成 139, 还可能因 stdout 块缓冲未 flush 丢掉 "N passed" 汇总行。
+        # 故用 pytest 结构化报告 report.xml(session 结束即写、早于 teardown 崩溃、不受缓冲影响)判绿,
+        # 见 scripts/ci_check_pytest.py: 有 failures / errors 或报告缺失(没跑完)→ 红; 真失败绝不掩盖。
         run: |
           set +e
-          python -m pytest -q > pytest_out.txt 2>&1
-          status=$?
+          python -m pytest -q --junit-xml=report.xml > pytest_out.txt 2>&1
           set -e
           tail -25 pytest_out.txt
-          if grep -qE "[0-9]+ (failed|error)" pytest_out.txt || ! grep -qE "[0-9]+ passed" pytest_out.txt; then
-            echo "::error::真实测试失败或未跑完(见上方输出)"
-            exit 1
-          fi
-          echo "✅ 测试全过 (pytest 进程退出码=$status; 跑完后的 teardown 段错误已容忍)"
+          python scripts/ci_check_pytest.py report.xml
 
       - name: Ruff (tests/)
         run: |
