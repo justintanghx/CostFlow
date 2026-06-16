@@ -61,6 +61,7 @@ from costflow.app.controllers import (
     FilteringMixin,
     GridInteractionMixin,
     GridMixin,
+    NavigationMixin,
     PersistenceMixin,
     ProjectResolutionMixin,
     RefreshMixin,
@@ -120,6 +121,7 @@ class MainWindow(
     WorkbookMixin,
     RefreshMixin,
     DownloadMixin,
+    NavigationMixin,
     QMainWindow,
 ):
     NO_DOOR_VALUE = "__NO_DOOR__"
@@ -834,7 +836,16 @@ class MainWindow(
 
         central = QWidget()
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
+        # 大改造 Part1 Phase3: 外层 = [左侧主侧边栏 | 数据列]。后续所有控件仍加进 ``root``
+        # (= 数据列的纵向布局), 故下方既有装配代码无需改动。
+        shell_h = QHBoxLayout(central)
+        shell_h.setContentsMargins(0, 0, 0, 0)
+        shell_h.setSpacing(0)
+        self._v2_primary_sidebar = self._nav_build_sidebar()
+        shell_h.addWidget(self._v2_primary_sidebar)
+        data_col = QWidget(central)
+        shell_h.addWidget(data_col, 1)
+        root = QVBoxLayout(data_col)
         root.setContentsMargins(6, 4, 6, 4)
         root.setSpacing(4)
 
@@ -937,8 +948,10 @@ class MainWindow(
         top.addWidget(self.ramp_refresh_progress)
         top.addWidget(self.btn_info)
         root.addLayout(top)
+        # Phase3: 横排「常用视角」栏由左侧主侧边栏取代。仍构建它(供 _v2_home_view_buttons 状态
+        # 同步 / 语言按钮存活)但不入布局、隐藏; 清理阶段(Phase6)再决定删除。
         self._v2_home_view_bar = self._build_v2_home_view_bar()
-        root.addWidget(self._v2_home_view_bar, 0)
+        self._v2_home_view_bar.setVisible(False)
 
         self.btn_auto_excel.clicked.connect(self.load_default_excel)
         self.btn_refresh_lark_data.clicked.connect(self.ask_manual_data_refresh)
@@ -1561,6 +1574,19 @@ class MainWindow(
         self.budget_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.data_panel = data_widget
         root.addWidget(data_widget, 1)
+
+        # 大改造 Part1 Phase3: 顶部菜单栏(全局操作) + 右上角账户/软件信息。账户按钮
+        # (_v2_account_btn) 与软件信息(btn_info) 已在前面建好, build_top_menu_bar 会把它们
+        # 移到菜单栏右上角 corner(从原工具条/状态条移出)。零新逻辑: 动作 action_id 不变。
+        try:
+            from costflow.views.shell.top_menu_bar import build_top_menu_bar
+
+            self.setMenuBar(build_top_menu_bar(self))
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            print(f"top menu bar init failed: {e}")
 
         self.download_box = QGroupBox()
         download_layout = QGridLayout(self.download_box)
