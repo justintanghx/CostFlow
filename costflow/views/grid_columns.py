@@ -184,7 +184,7 @@ GROUPS: List[GridGroup] = [
     GridGroup(
         G_CC_PAYMENT,
         "付款信息",
-        visible_modes={ViewMode.COST_CODE},
+        visible_modes=set(),  # owner 2026-06-15「删掉」: 科目视角付款 5 列移除 → 该大类带退役
         bg="#E2F2EF",
         fg="#0F4C46",
         collapse_total_key="paid_total",
@@ -825,6 +825,9 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     # ----- 付款比例栏 -----
+    # owner 2026-06-15「删掉」: 这 5 列(累计已付款/比例 + 剩余未付款/比例 + 是否超付)是**合同付款进度**,
+    # 只在已退役的「合约视角」(ViewMode.CONTRACT)里填得出数; 科目视角按 Cost Code 汇总, 行不对应单个合同
+    # → 永远空、没用 → 从科目视角移除(仅留给退役的 CONTRACT, 不影响合同台账/其它视角)。
     GridColumn(
         "paid_total",
         "累计已付款",
@@ -833,7 +836,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=120,
         is_amount=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.CONTRACT},
     ),
     GridColumn(
         "paid_ratio",
@@ -843,7 +846,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=120,
         is_percent=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.CONTRACT},
     ),
     # ----- 剩余未付款栏 -----
     GridColumn(
@@ -854,7 +857,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=120,
         is_amount=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.CONTRACT},
     ),
     GridColumn(
         "remain_ratio",
@@ -864,7 +867,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=120,
         is_percent=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.CONTRACT},
     ),
     GridColumn(
         "over_paid",
@@ -872,7 +875,7 @@ COLUMNS: List[GridColumn] = [
         G_REMAIN,
         editable=False,
         width=80,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.CONTRACT},
     ),
     # ----- 下载信息栏 (also FLOW) -----
     GridColumn(
@@ -1879,7 +1882,7 @@ COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
             "subject_contract_amount",
         ],
     ),
-    (G_CC_PAYMENT, ["paid_total", "paid_ratio", "remain_amount", "remain_ratio", "over_paid"]),
+    # owner 2026-06-15「删掉」: 科目视角不再有「付款信息」大类(5 列对应单合同, 科目按码汇总填不出数)。
     (
         G_CC_FLOW,
         [

@@ -3977,16 +3977,16 @@ _Column definitions for the dynamic-cost grid (item 8 + 项目 6 + 项目 8).._
 | class | `GridColumn` | 111 |  |
 | method | `GridColumn.visible_in` | 130 |  |
 | method | `GridColumn.__post_init__ `(private)`` | 133 |  |
-| function | `group_member_keys` | 1912 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
-| function | `view_has_column_levels` | 1994 | 该视图是否启用横向「列级别」outline(左上角竖排列按钮)。 |
-| function | `column_level_keys` | 1999 | 某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。 |
-| function | `cost_code_column_level_keys` | 2015 | COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。 |
-| function | `_group_collapse_keep_key `(private)`` | 2037 | 折叠时该组要保留可见的「代表列」键(item4)。 |
-| function | `apply_group_toggle` | 2052 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
-| function | `collapsed_total_label` | 2088 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
-| function | `visible_columns` | 2101 |  |
-| function | `visible_groups` | 2133 |  |
-| function | `column_span_for_group` | 2139 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
+| function | `group_member_keys` | 1915 | 该视角下属于 ``group_id`` 的全部列 key(含当前被隐藏的), 供 +/- 折叠/展开取成员。 |
+| function | `view_has_column_levels` | 1997 | 该视图是否启用横向「列级别」outline(左上角竖排列按钮)。 |
+| function | `column_level_keys` | 2002 | 某视图第 ``level`` 级横向 outline 应显示的列 key 集合(恒含该视图身份列)。 |
+| function | `cost_code_column_level_keys` | 2018 | COST_CODE 视角列级别(保留兼容旧调用/测试; = column_level_keys(COST_CODE, ...))。 |
+| function | `_group_collapse_keep_key `(private)`` | 2040 | 折叠时该组要保留可见的「代表列」键(item4)。 |
+| function | `apply_group_toggle` | 2055 | Excel 列组折叠/展开的纯逻辑（动态成本大改造 II, R5; item4 收成合计列）。 |
+| function | `collapsed_total_label` | 2091 | 折叠态下该组「代表列」显示「合计」(item4 横向折叠收成合计列); 其余列/未折叠原样。 |
+| function | `visible_columns` | 2104 |  |
+| function | `visible_groups` | 2136 |  |
+| function | `column_span_for_group` | 2142 | Return (start_idx, span) for a group within ``cols``. (0,0) if absent. |
 
 ### `costflow/views/grid_context_menu.py`
 
