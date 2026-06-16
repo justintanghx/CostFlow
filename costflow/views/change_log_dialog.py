@@ -26,7 +26,19 @@ from costflow.services.i18n import label as _lbl  # 条28: 渲染期按当前语
 #: 审计重做(owner 2026-06-16): 加「视角」列(用户在哪个视角改的) + 单元格统一并账后, 列尽量可读
 #: (字段显列中文名而非内部 key, 类型含「单元格」等)。「操作」保持末列(恢复按钮)。
 _COLUMNS = ("时间", "用户", "视角", "类型", "对象", "项目", "字段", "原值", "新值", "状态", "操作")
-_ACTION_ZH = {"insert": "新增", "modify": "修改", "delete": "删除", "restore": "恢复"}
+_ACTION_ZH = {
+    "insert": "新增",
+    "modify": "修改",
+    "delete": "删除",
+    "restore": "恢复",
+    # 管理日志(权限/角色/账号)动作。
+    "set": "设置",
+    "set_roles": "设角色",
+    "upsert": "设置",
+    "approve": "批准",
+    "submit": "提交",
+    "clear": "清除",
+}
 _ENTITY_ZH = {
     "project": "项目",
     "vendor": "供应商",
@@ -41,6 +53,11 @@ _ENTITY_ZH = {
     "custom_cell": "自定义单元格",
     "vendor_scope": "供应商范围",
     "budget": "预算",
+    # 管理日志(另开一页, 仅管理员)的实体类型。
+    "user_role": "用户角色",
+    "permission_rule": "权限规则",
+    "user_project_permission": "项目权限",
+    "account_request": "账号申请",
 }
 
 

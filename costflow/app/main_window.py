@@ -424,7 +424,12 @@ class MainWindow(
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
         try:
             is_admin = self._v2_is_admin_user()
-            for name in ("_v2_user_mgmt_action", "_v2_online_action", "_v2_reconcile_action"):
+            for name in (
+                "_v2_user_mgmt_action",
+                "_v2_online_action",
+                "_v2_reconcile_action",
+                "_v2_admin_log_action",
+            ):
                 act = getattr(self, name, None)
                 if act is not None:
                     act.setVisible(is_admin)
@@ -1325,6 +1330,11 @@ class MainWindow(
         )
         self._v2_online_action = account_menu.addAction(
             "在线用户…", self._v2_online_sessions
+        )
+        # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
+        # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
+        self._v2_admin_log_action = account_menu.addAction(
+            "管理日志…", self._v2_show_admin_log
         )
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。

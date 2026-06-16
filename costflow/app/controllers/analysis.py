@@ -1853,6 +1853,29 @@ class AnalysisMixin:
 
             QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
 
+    def _v2_show_admin_log(self) -> None:
+        """审计重做 Step3: 打开「管理日志」—— 只显权限/角色/账号等**管理操作**(kind='admin'),
+        与数据改动「修改记录」分离, 不糊普通用户的眼。仅管理员可见/可开(菜单已隐藏, 这里再兜底)。
+        管理操作不是「可恢复的数据行」→ 不带恢复按钮(on_restore=None)。"""
+        if self._costflow_db is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        try:
+            if hasattr(self, "_v2_is_admin_user") and not self._v2_is_admin_user():
+                QMessageBox.information(self, "管理日志", "仅管理员可查看管理日志。")
+                return
+            from costflow.db import ChangeLogDAO
+            from costflow.views.change_log_dialog import ChangeLogDialog
+
+            records = ChangeLogDAO(self._costflow_db).list_global(limit=500, kind="admin")
+            records = self._v2_humanize_change_records(records)
+            ChangeLogDialog(
+                records, title="管理日志", on_restore=None, parent=self
+            ).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "管理日志", f"打开失败：\n{e}")
+
     def _v2_restore_change(self, audit_id: int) -> None:
         """条23: 恢复某条「删除」记录对应的行。主数据=翻 is_deleted=0(项目/供应商先复核名称唯一性,
         防覆盖当前不同数据—项目名唯一索引铁律); 恢复后 log_restore 留痕 + 刷新对应视角。"""

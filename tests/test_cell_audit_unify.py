@@ -149,3 +149,55 @@ def test_humanize_resolves_uid_to_display_name(main_window):
     recs = [{"created_by": "uid-123", "project_id": "", "project_name": "", "entity_type": "cell"}]
     out = mw._v2_humanize_change_records(recs)
     assert out[0]["created_by"] == "李四"
+
+
+def test_admin_log_separate_page(main_window, monkeypatch):
+    """审计重做 Step3: 「管理日志」只显管理操作(kind='admin'), 不混数据改动; 不带恢复。"""
+    import costflow.views.change_log_dialog as cld
+    from costflow.db import AuditLogDAO, ChangeLogDAO
+
+    mw = main_window
+    ChangeLogDAO(mw._costflow_db).log_modify(
+        entity_type="cell", entity_key="7", field_key="payee", new_value="B", project_id="P1"
+    )
+    AuditLogDAO(mw._costflow_db).append(
+        entity_type="permission_rule", entity_key="r1", action="set", new_value="deny"
+    )
+    captured: dict = {}
+
+    class _FakeDlg:
+        def __init__(self, records, **kw):
+            captured["records"] = list(records)
+            captured["title"] = kw.get("title")
+            captured["on_restore"] = kw.get("on_restore")
+
+        def exec(self):
+            return 0
+
+    monkeypatch.setattr(cld, "ChangeLogDialog", _FakeDlg)
+    mw._v2_show_admin_log()
+    ents = {r["entity_type"] for r in captured["records"]}
+    assert "permission_rule" in ents  # 管理操作进管理日志
+    assert "cell" not in ents  # 数据改动不混进来
+    assert captured["title"] == "管理日志"
+    assert captured["on_restore"] is None  # 管理操作不是可恢复的数据行
+
+
+def test_admin_log_blocked_for_non_admin(main_window, monkeypatch):
+    """管理日志仅管理员可开(菜单已隐藏, 方法再兜底)。"""
+    import costflow.views.change_log_dialog as cld
+
+    mw = main_window
+    opened: list = []
+
+    class _FakeDlg:
+        def __init__(self, *a, **k):
+            opened.append(1)
+
+        def exec(self):
+            return 0
+
+    monkeypatch.setattr(cld, "ChangeLogDialog", _FakeDlg)
+    monkeypatch.setattr(mw, "_v2_is_admin_user", lambda: False)
+    mw._v2_show_admin_log()
+    assert opened == []  # 非管理员不打开
