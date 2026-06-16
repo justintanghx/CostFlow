@@ -3166,6 +3166,13 @@ class AnalysisMixin:
                 new_value=f"{res.leaf_count}行",
                 action="receipt_split",
             )
+            # 审计(owner 2026-06-16): AI 拍照拆分=新增行 → 进统一「修改记录」(谁=点 AI 的登录用户)。
+            self._v2_log_row_insert(
+                record_id=rid,
+                row_id=f"{rid}-L1",
+                kind="拍照拆分行",
+                note=f"AI 拍照拆成 {res.leaf_count} 行",
+            )
             done += 1
         if done:
             self._v2_refresh_grid()

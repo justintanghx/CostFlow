@@ -151,6 +151,17 @@ def test_humanize_resolves_uid_to_display_name(main_window):
     assert out[0]["created_by"] == "李四"
 
 
+def test_row_insert_logged_to_change_log(main_window):
+    """新增行(手动插入 / AI 拍照拆分)→ 进统一「修改记录」(split_row·insert), 记当前用户(谁点谁负责)。"""
+    mw = main_window
+    mw._v2_log_row_insert(record_id=5, row_id="5-L1", kind="拍照拆分行", note="AI 拍照拆成 3 行")
+    data = ChangeLogDAO(mw._costflow_db).list_global(kind="data")
+    inserts = [r for r in data if r["entity_type"] == "split_row" and r["action"] == "insert"]
+    assert len(inserts) == 1
+    assert inserts[0]["created_by"]  # 有人名 = 点击者(登录用户/OS 账户)
+    assert (inserts[0].get("payload") or {}).get("label") == "拍照拆分行"
+
+
 def test_cell_history_falls_back_to_legacy_adjustment_log(main_window):
     """Step1 之前的单元格历史只在旧表 adjustment_log → audit_log 无此格时回退取旧表(历史不消失)。"""
     from costflow.db import AdjustmentLogDAO

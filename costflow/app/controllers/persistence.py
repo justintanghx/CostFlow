@@ -218,6 +218,50 @@ class PersistenceMixin:
         except Exception as e:
             print(f"audit cell edit warning: {e}")
 
+    def _v2_log_row_insert(
+        self, *, record_id, row_id: str, kind: str = "拆分行", note: str = ""
+    ) -> None:
+        """审计(owner 2026-06-16): 把**新增行**(手动插入拆分行 / AI 拍照拆分)记进统一「修改记录」。
+
+        进 ChangeLogDAO.log_insert(entity_type='split_row', action='insert') → 在修改记录里显示
+        「新增·流程拆分行」, ``created_by`` = 当前登录用户(=点击/点 AI 的人, owner 要的"谁点谁负责")。
+        带 project_id/项目名/视角; 随审计账上云汇总全员。失败只打印不抛(绝不阻断插行)。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            try:
+                scope = self._v2_edit_scope_for_row(row_id or str(record_id))
+            except Exception:
+                scope = {}
+            project_id = str((scope or {}).get("project_id", "") or "")
+            project_name = ""
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None and row_id:
+                r = getattr(eng, "all_rows", {}).get(row_id)
+                if r is not None:
+                    project_name = str(
+                        getattr(r, "recognized_project_name", "")
+                        or getattr(r, "project_name", "")
+                        or ""
+                    )
+            try:
+                view_label = self._v2_current_view_label()
+            except Exception:
+                view_label = ""
+            ChangeLogDAO(self._costflow_db).log_insert(
+                entity_type="split_row",
+                entity_key=str(row_id or record_id),
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+                payload={"label": kind, "note": note},
+            )
+        except Exception as e:
+            print(f"_v2_log_row_insert warning: {e}")
+
     def _v2_open_cache_folder(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
