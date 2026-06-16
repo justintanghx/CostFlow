@@ -424,7 +424,12 @@ class MainWindow(
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
         try:
             is_admin = self._v2_is_admin_user()
-            for name in ("_v2_user_mgmt_action", "_v2_online_action", "_v2_reconcile_action"):
+            for name in (
+                "_v2_user_mgmt_action",
+                "_v2_online_action",
+                "_v2_reconcile_action",
+                "_v2_ai_settings_action",
+            ):
                 act = getattr(self, name, None)
                 if act is not None:
                     act.setVisible(is_admin)
@@ -574,6 +579,24 @@ class MainWindow(
         from costflow.views.user_management_dialog import UserManagementDialog
 
         UserManagementDialog(client, parent=self).exec()
+
+    def _v2_ai_gateway_admin(self) -> None:
+        """超管「AI 设置」: 换供应商/模型 + 输入各家 key(只存服务器/打码) + 看默认额度。
+
+        经网关 super-admin 端点; 客户端只挡个大概(显隐), 服务器再按 super_admin 校验(非超管回 403)。"""
+        from costflow.services.cloud_ai import build_gateway_client, load_gateway_url
+
+        if not load_gateway_url(self._costflow_db):
+            QMessageBox.information(
+                self, "AI 设置", "尚未配置 AI 网关地址（请先在设置里填网关地址）。"
+            )
+            return
+        cloud = getattr(self, "_costflow_cloud", None)
+        token_provider = (lambda: cloud._access_token()) if cloud is not None else None
+        client = build_gateway_client(self._costflow_db, token_provider)
+        from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+        AiGatewayAdminDialog(client, parent=self).exec()
 
     def _v2_online_sessions(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
@@ -1325,6 +1348,10 @@ class MainWindow(
         )
         self._v2_online_action = account_menu.addAction(
             "在线用户…", self._v2_online_sessions
+        )
+        # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
+        self._v2_ai_settings_action = account_menu.addAction(
+            "AI 设置…", self._v2_ai_gateway_admin
         )
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
