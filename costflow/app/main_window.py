@@ -576,9 +576,13 @@ class MainWindow(
                 self, "用户管理", "尚未连接服务器，无法管理用户。"
             )
             return
+        from costflow.services.cloud_ai import build_gateway_client, load_gateway_url
         from costflow.views.user_management_dialog import UserManagementDialog
 
-        UserManagementDialog(client, parent=self).exec()
+        gw = None
+        if load_gateway_url(self._costflow_db):
+            gw = build_gateway_client(self._costflow_db, lambda: client._access_token())
+        UserManagementDialog(client, parent=self, gateway_client=gw).exec()
 
     def _v2_ai_gateway_admin(self) -> None:
         """超管「AI 设置」: 换供应商/模型 + 输入各家 key(只存服务器/打码) + 看默认额度。

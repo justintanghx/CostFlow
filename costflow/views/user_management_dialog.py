@@ -538,9 +538,10 @@ class UserManagementDialog(QDialog):
 
     COLS = ["用户名", "姓名", "部门", "角色", "状态", "最近登录"]
 
-    def __init__(self, client, parent=None):
+    def __init__(self, client, parent=None, *, gateway_client=None):
         super().__init__(parent)
         self._client = client
+        self._gateway = gateway_client  # GatewayClient(可空): 设每用户 AI 额度用
         self._rows: list[dict] = []
         self.setWindowTitle("用户管理")
         self.setMinimumSize(680, 420)
@@ -566,6 +567,9 @@ class UserManagementDialog(QDialog):
         self.btn_perms = QPushButton("权限个性化…", self)
         self.btn_perms.clicked.connect(self._on_customize_permissions)
         bar.addWidget(self.btn_perms)
+        self.btn_ai_quota = QPushButton("AI 额度…", self)
+        self.btn_ai_quota.clicked.connect(self._on_ai_quota)
+        bar.addWidget(self.btn_ai_quota)
         self.btn_requests = QPushButton("账号申请…", self)
         self.btn_requests.clicked.connect(self._on_requests)
         bar.addWidget(self.btn_requests)
@@ -694,6 +698,22 @@ class UserManagementDialog(QDialog):
             u["user_id"], u.get("username") or u["user_id"], db, self
         )
         dlg.exec()
+
+    def _on_ai_quota(self) -> None:
+        u = self._selected()
+        if not u:
+            return
+        if self._gateway is None:
+            QMessageBox.information(self, "AI 额度", "未配置 AI 网关，无法设置 AI 额度。")
+            return
+        from costflow.views.ai_quota_dialog import AiQuotaDialog
+
+        AiQuotaDialog(
+            self._gateway,
+            u["user_id"],
+            u.get("display_name") or u.get("username") or u["user_id"],
+            parent=self,
+        ).exec()
 
     def _on_requests(self) -> None:
         dlg = AccountRequestsDialog(self._client, self)
