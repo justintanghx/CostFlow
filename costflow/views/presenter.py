@@ -912,6 +912,11 @@ def build_footer_row(
             elif view_mode == ViewMode.FLOW:
                 if row.is_group:
                     continue
+            elif view_mode == ViewMode.FEE_CATEGORY:
+                # 费用类别: 合计只加「明细码」叶子行, 跳过类别小计行(fee-{category}, is_group);
+                # 否则类别小计(=Σ其明细)与明细行重复相加 → 合计翻倍(owner 2026-06-17 报障)。
+                if row.is_group:
+                    continue
             elif view_mode == ViewMode.CONTRACT:
                 if not row.is_group and key in {
                     "contract_planned",
