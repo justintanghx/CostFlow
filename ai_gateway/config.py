@@ -23,6 +23,10 @@ def _int(name: str, default: int) -> int:
 GOTRUE_URL = _env("GOTRUE_URL", "http://kong:8000/auth/v1").rstrip("/")
 SUPABASE_ANON_KEY = _env("SUPABASE_ANON_KEY")
 
+# ---- 超级管理员 bootstrap(第一个 owner 的 user_id, 逗号分隔): 即使 app_metadata.role 还没写
+#      也按 super_admin 算。与 admin_service 的 ADMIN_USER_IDS 同义, 给网关 super-admin 端点用。----
+ADMIN_USER_IDS = [x for x in _env("ADMIN_USER_IDS", "").split(",") if x.strip()]
+
 # ---- 数据库(受限角色 ai_gw, 只能碰 ai_gateway schema 两张表) ----
 AI_GW_DSN = _env("AI_GW_DSN")  # postgresql://ai_gw:***@db:5432/postgres?...search_path=ai_gateway
 

@@ -49,5 +49,34 @@ async def verify(token: str) -> str:
     return uid
 
 
+async def verify_admin(token: str) -> str:
+    """验 token 且要求**超级管理员** → 返回 user_id; 否则抛 AuthError。
+
+    超管判定 = GoTrue ``/user`` 回的 ``app_metadata.role == 'super_admin'`` 或 user_id 在
+    ``config.ADMIN_USER_IDS``(bootstrap, 第一个 owner)。给网关 super-admin 端点(改额度/模型/key)用。
+    不缓存(管理动作少且要实时角色); 仍只用 anon key 调 GoTrue, 零主密钥。"""
+    token = (token or "").strip()
+    if not token:
+        raise AuthError("missing token")
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(
+                f"{config.GOTRUE_URL}/user",
+                headers={"Authorization": f"Bearer {token}", "apikey": config.SUPABASE_ANON_KEY},
+            )
+    except httpx.HTTPError as e:
+        raise AuthError(f"auth backend unreachable: {e}") from e
+    if r.status_code != 200:
+        raise AuthError(f"token rejected ({r.status_code})")
+    user = r.json() or {}
+    uid = str(user.get("id") or "")
+    if not uid:
+        raise AuthError("no user id in /user response")
+    role = str((user.get("app_metadata") or {}).get("role") or "")
+    if role != "super_admin" and uid not in config.ADMIN_USER_IDS:
+        raise AuthError("super admin required")
+    return uid
+
+
 def _exp_from_jwt(token: str) -> float | None:  # 预留: 若以后想按 JWT exp 精准缓存
     return None

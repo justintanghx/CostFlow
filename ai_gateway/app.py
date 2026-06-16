@@ -13,6 +13,7 @@ import hashlib
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel
 
 from . import auth, config, providers, store
 
@@ -35,6 +36,18 @@ async def _user(authorization: str) -> str:
         return await auth.verify(authorization.split(" ", 1)[1])
     except auth.AuthError as e:
         raise HTTPException(status_code=401, detail=str(e)) from e
+
+
+async def _admin(authorization: str) -> str:
+    """Bearer token → **超级管理员** user_id;非超管 403、token 无效 401。给 /ai/admin/* 用。"""
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="missing bearer token")
+    try:
+        return await auth.verify_admin(authorization.split(" ", 1)[1])
+    except auth.AuthError as e:
+        msg = str(e)
+        code = 403 if "super admin" in msg else 401
+        raise HTTPException(status_code=code, detail=msg) from e
 
 
 async def _enforce_user_quota(user_id: str) -> None:
@@ -145,4 +158,115 @@ async def usage(authorization: str = Header(default="")) -> dict:
             "monthly_limit": config.USER_MONTHLY_CALL_LIMIT if m_lim is None else m_lim,
             "tasks": list(config.QUOTA_TASKS),
         },
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 超级管理员端点(/ai/admin/*) —— owner 2026-06-16: 软件里设额度 / 换模型 / 存 key。
+# 全部经 _admin 闸(仅 super_admin); 配额/配置/key 都在受限 ai_gateway schema, 客户端只经此读写,
+# 经 PostgREST 根本够不着; key 只存不回明文(查只回打码)。
+# --------------------------------------------------------------------------- #
+class QuotaBody(BaseModel):
+    daily_limit: int | None = None  # NULL=用默认 / 0=不限 / >0=上限
+    monthly_limit: int | None = None
+
+
+class ConfigBody(BaseModel):
+    key: str
+    value: str
+
+
+class KeyBody(BaseModel):
+    provider: str
+    api_key: str
+
+
+@app.get("/ai/admin/quota")
+async def admin_list_quota(authorization: str = Header(default="")) -> dict:
+    await _admin(authorization)
+    return {
+        "users": await store.list_user_quota(),
+        "defaults": {
+            "daily": config.USER_DAILY_CALL_LIMIT,
+            "monthly": config.USER_MONTHLY_CALL_LIMIT,
+            "tasks": list(config.QUOTA_TASKS),
+        },
+    }
+
+
+@app.get("/ai/admin/quota/{user_id}")
+async def admin_get_quota(user_id: str, authorization: str = Header(default="")) -> dict:
+    await _admin(authorization)
+    d, m = await store.get_user_quota(user_id)
+    day, month = await store.quota_calls(user_id, config.QUOTA_TASKS)
+    return {
+        "user_id": user_id,
+        "daily_limit": d,
+        "monthly_limit": m,
+        "daily_used": day,
+        "monthly_used": month,
+        "default_daily": config.USER_DAILY_CALL_LIMIT,
+        "default_monthly": config.USER_MONTHLY_CALL_LIMIT,
+    }
+
+
+@app.post("/ai/admin/quota/{user_id}")
+async def admin_set_quota(
+    user_id: str, body: QuotaBody, authorization: str = Header(default="")
+) -> dict:
+    admin_uid = await _admin(authorization)
+    await store.set_user_quota(user_id, body.daily_limit, body.monthly_limit, admin_uid)
+    return {"ok": True}
+
+
+@app.get("/ai/admin/config")
+async def admin_get_config(authorization: str = Header(default="")) -> dict:
+    await _admin(authorization)
+    return {
+        "config": await store.get_runtime_config(),
+        "env_defaults": {
+            "vision_providers": config.VISION_PROVIDERS,
+            "chat_providers": config.CHAT_PROVIDERS,
+            "translate_providers": config.TRANSLATE_PROVIDERS,
+        },
+    }
+
+
+@app.post("/ai/admin/config")
+async def admin_set_config(body: ConfigBody, authorization: str = Header(default="")) -> dict:
+    admin_uid = await _admin(authorization)
+    key = (body.key or "").strip()
+    if not key or len(key) > 64:
+        raise HTTPException(status_code=400, detail="bad config key")
+    await store.set_runtime_config(key, body.value or "", admin_uid)
+    return {"ok": True}
+
+
+@app.get("/ai/admin/keys")
+async def admin_key_status(authorization: str = Header(default="")) -> dict:
+    """各供应商 key 是否已设 + 打码尾号(**绝不含明文**)。"""
+    await _admin(authorization)
+    return {"providers": await store.provider_key_status()}
+
+
+@app.post("/ai/admin/key")
+async def admin_set_key(body: KeyBody, authorization: str = Header(default="")) -> dict:
+    admin_uid = await _admin(authorization)
+    provider = (body.provider or "").strip()
+    api_key = (body.api_key or "").strip()
+    if not provider or len(provider) > 32 or not api_key:
+        raise HTTPException(status_code=400, detail="bad provider or empty key")
+    await store.set_provider_key(provider, api_key, admin_uid)
+    return {"ok": True}  # 不回 key
+
+
+@app.get("/ai/admin/usage/{user_id}")
+async def admin_usage(user_id: str, authorization: str = Header(default="")) -> dict:
+    await _admin(authorization)
+    day, month = await store.quota_calls(user_id, config.QUOTA_TASKS)
+    return {
+        "user_id": user_id,
+        "today": await store.usage_today(user_id),
+        "daily_used": day,
+        "monthly_used": month,
     }
