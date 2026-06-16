@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from .. import ui_colors
 from ..cost_rollup import budget_leaf_codes, hierarchy_rollup
 from ..services.outline import classify_cost_code_level
 from ..services.payment_timeline import MonthlyPaymentTimeline
@@ -103,7 +104,9 @@ def build_payment_rows(
     rolled = hierarchy_rollup(own, columns=mkeys + [PAID, DYN])  # 含父级(祖先)层级小计行
 
     def _desc(code: str) -> str:
-        return desc_by_code.get(code, "") or str((amounts_by_code.get(code) or {}).get("desc") or "")
+        return desc_by_code.get(code, "") or str(
+            (amounts_by_code.get(code) or {}).get("desc") or ""
+        )
 
     rows: list[GridRow] = []
     for code in sorted(rolled):  # 码零填充 → 字典序即层级树序(父先于子)
@@ -127,6 +130,8 @@ def build_payment_rows(
                 level=0,
                 cells=cells,
                 cost_code_level=lvl,
+                # 与科目视角一致: 按 Cost Code 层级上清爽底色(L1深/L2中/L3浅, 共享调色板)。
+                background=ui_colors.COST_CODE_LEVEL_BG.get(lvl, "#FFFFFF"),
             )
         )
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。

@@ -737,7 +737,7 @@ _CostFlow 单元格「颜色设计语言」——全应用唯一颜色来源 + �
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `LegendEntry` | 80 |  |
+| class | `LegendEntry` | 84 |  |
 
 ### `costflow/unit_loader.py`
 
@@ -4174,11 +4174,11 @@ _付款视角(需求1)的列/行构建 —— 大改造III C1b。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `is_payment_total_row` | 25 | 该行是否付款视角底部合计行(供 widget 加粗渲染)。条18。 |
-| function | `_fmt_amount `(private)`` | 30 | 金额显示: 0/空 → 空串(稀疏表更干净), 否则千分位两位小数。 |
-| function | `month_column_key` | 39 |  |
-| function | `build_payment_columns` | 43 | 静态信息列(含预算/动态成本, 走科目口径) + 每个月一列(动态)。 |
-| function | `build_payment_rows` | 59 | 逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。 |
+| function | `is_payment_total_row` | 26 | 该行是否付款视角底部合计行(供 widget 加粗渲染)。条18。 |
+| function | `_fmt_amount `(private)`` | 31 | 金额显示: 0/空 → 空串(稀疏表更干净), 否则千分位两位小数。 |
+| function | `month_column_key` | 40 |  |
+| function | `build_payment_columns` | 44 | 静态信息列(含预算/动态成本, 走科目口径) + 每个月一列(动态)。 |
+| function | `build_payment_rows` | 60 | 逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。 |
 
 ### `costflow/views/payment_widget.py`
 
@@ -4190,15 +4190,15 @@ _付款视角复合控件 —— 大改造III C1d。._
 | class | `PaymentViewWidget` | 51 | 付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。 |
 | method | `PaymentViewWidget.__init__ `(private)`` | 59 |  |
 | method | `PaymentViewWidget.retranslate` | 93 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
-| method | `PaymentViewWidget.current_granularity` | 113 |  |
-| method | `PaymentViewWidget.summary_text` | 116 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
-| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 133 |  |
-| method | `PaymentViewWidget.tab_labels` | 136 |  |
-| method | `PaymentViewWidget._on_jump_clicked `(private)`` | 139 | 条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。 |
-| method | `PaymentViewWidget.load` | 163 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
-| method | `PaymentViewWidget._make_tab `(private)`` | 209 |  |
-| method | `PaymentViewWidget._make_table `(private)`` | 223 |  |
-| method | `PaymentViewWidget.export_sheets` | 279 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
+| method | `PaymentViewWidget.current_granularity` | 117 |  |
+| method | `PaymentViewWidget.summary_text` | 120 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
+| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 137 |  |
+| method | `PaymentViewWidget.tab_labels` | 140 |  |
+| method | `PaymentViewWidget._on_jump_clicked `(private)`` | 143 | 条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。 |
+| method | `PaymentViewWidget.load` | 167 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
+| method | `PaymentViewWidget._make_tab `(private)`` | 215 |  |
+| method | `PaymentViewWidget._make_table `(private)`` | 229 |  |
+| method | `PaymentViewWidget.export_sheets` | 291 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/presenter.py`
 

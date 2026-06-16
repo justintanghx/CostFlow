@@ -107,8 +107,12 @@ class PaymentViewWidget(QWidget):
         # 图随表重绘(标题/图例已 i18n) → 重新 load 当前数据让图带新语言。
         timelines, desc, names = self._loaded
         if timelines:
-            self.load(timelines, desc_by_code=desc, project_names=names,
-                      amounts_by_project=self._amounts_by_project)
+            self.load(
+                timelines,
+                desc_by_code=desc,
+                project_names=names,
+                amounts_by_project=self._amounts_by_project,
+            )
 
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"
@@ -189,7 +193,9 @@ class PaymentViewWidget(QWidget):
             return
         merged = merge_timelines(timelines, granularity=self.current_granularity())
         merged_amounts = _merge_amounts(self._amounts_by_project)
-        self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab"))
+        self._tabs.addTab(
+            self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab")
+        )
         items = list(timelines.items())
         for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)
@@ -240,6 +246,9 @@ class PaymentViewWidget(QWidget):
         total_bg = QBrush(QColor("#eef2f7"))  # 条18: 底部合计行浅灰底 + 加粗
         for r, row in enumerate(rows):
             is_total = is_payment_total_row(row)
+            # owner 2026-06-15: 上表配色与科目视角一致——按 Cost Code 层级上底色(GridRow.background)。
+            _bg = getattr(row, "background", None)
+            row_bg = QBrush(QColor(_bg)) if _bg and _bg != "#FFFFFF" else None
             for c, col in enumerate(cols):
                 item = QStandardItem(str(row.cells.get(col.key, "")))
                 item.setEditable(False)
@@ -250,11 +259,14 @@ class PaymentViewWidget(QWidget):
                     f.setBold(True)
                     item.setFont(f)
                     item.setBackground(total_bg)
+                elif row_bg is not None:
+                    item.setBackground(row_bg)
                 model.setItem(r, c, item)
         view = QTableView(self)
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色)。
         attach_excel_column_filter(view, model)
-        view.setAlternatingRowColors(True)
+        # 按层级底色后不再要斑马纹(否则与层级色相互干扰), 与科目视角一致。
+        view.setAlternatingRowColors(False)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
         view.verticalHeader().setVisible(True)  # 显示行号列给左上角「行」折叠格子腾位 Stage2c
@@ -284,9 +296,13 @@ class PaymentViewWidget(QWidget):
         if not timelines:
             return []
 
-        def _sheet(name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None) -> ExportSheet:
+        def _sheet(
+            name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None
+        ) -> ExportSheet:
             cols = build_payment_columns(timeline.months)
-            rows = build_payment_rows(timeline, desc, amounts, getattr(self, "_combined_by_code", None))
+            rows = build_payment_rows(
+                timeline, desc, amounts, getattr(self, "_combined_by_code", None)
+            )
             ecols = [
                 ExportColumn(
                     c.key,

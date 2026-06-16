@@ -46,6 +46,10 @@ LEVEL_SUB = "#C8E6C9"  # 二级 + 三级（拆分子行）：淡绿。
 LEVEL_L2 = LEVEL_SUB  # 兼容别名
 LEVEL_L3 = LEVEL_SUB  # 兼容别名
 
+# 科目视角(大改造III Step C)的清爽层级底色: 一级深、二级中、三级浅(蓝系)。
+# 单一来源 —— presenter(科目视角)与 payment_widget(付款视角上表)共用, 保证两处颜色一致。
+COST_CODE_LEVEL_BG = {1: "#BFD2EA", 2: "#DBE7F3", 3: "#F1F6FB"}
+
 # ── 复核 / 异常（红）──────────────────────────────────────────────────
 WARN = "#FFCDD2"  # 金额/数量/合计不一致、平均分配、未知 Cost Code 等需复核
 
@@ -85,7 +89,9 @@ class LegendEntry:
 
 # 颜色图例（设计语言）。excel_header_menu 的「颜色筛选」标签、文档都从这里取。
 LEGEND: tuple[LegendEntry, ...] = (
-    LegendEntry(RECOGNITION_UNMATCHED, "黄·识别有误", "识别项目/收款单位无法对应标准库(或多义)，需确认"),
+    LegendEntry(
+        RECOGNITION_UNMATCHED, "黄·识别有误", "识别项目/收款单位无法对应标准库(或多义)，需确认"
+    ),
     LegendEntry(RECOGNITION_EMPTY, "灰·识别为空", "识别项目/收款单位为空"),
     LegendEntry(USER_MODIFIED, "紫·已修改", "用户手动修改/补充过的单元格"),
     LegendEntry(WARN, "红·复核", "金额/数量/合计不一致，需复核"),

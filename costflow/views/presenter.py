@@ -1508,7 +1508,7 @@ def _build_flow_cost_code_view(
 # Step C 配色(owner 2026-06-13: 商务办公色系, 参考 Win11 Fluent / Apple / Google, 稳重且
 # 一/二/三级一眼可分)。蓝灰单色阶, 明度分明: L1 中蓝(最重)→ L2 浅蓝 → L3 极浅近白。
 # 叶子(L3)行最浅, 便于读其下大量数字; 流程行白底(由 _populate 决定)→ 与 L3 小计行又分得开。
-_COST_CODE_LEVEL_BG = {1: "#BFD2EA", 2: "#DBE7F3", 3: "#F1F6FB"}
+_COST_CODE_LEVEL_BG = ui_colors.COST_CODE_LEVEL_BG  # 单一来源(付款视角上表共用, 保证两处颜色一致)
 _COST_CODE_DETAIL_BG = "#F5F6F8"  # 旧预算明细子节底色; Step 2 起明细移右键弹窗, 已不再用
 
 

@@ -92,6 +92,16 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(total.cells[month_column_key("24M5")], "250.00")  # 200 + 50
         self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
 
+    def test_rows_use_subject_view_level_colors(self):
+        # owner 2026-06-15: 付款上表配色与科目视角一致(共享 ui_colors.COST_CODE_LEVEL_BG)。
+        from costflow import ui_colors
+
+        rows = build_payment_rows(self._timeline(), {"06-11-0010": "钢筋"})
+        by = self._by_token(rows)
+        self.assertEqual(by["06-00-0000"].background, ui_colors.COST_CODE_LEVEL_BG[1])
+        self.assertEqual(by["06-11-0000"].background, ui_colors.COST_CODE_LEVEL_BG[2])
+        self.assertEqual(by["06-11-0010"].background, ui_colors.COST_CODE_LEVEL_BG[3])
+
     def test_code_column_indented_and_combined(self):
         # item6: Code 列显 combined「code␠英文描述」; 层级缩进显出树形。
         rows = build_payment_rows(
