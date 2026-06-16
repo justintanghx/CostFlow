@@ -143,6 +143,192 @@ class PersistenceMixin:
             )
         except Exception as e:
             print(f"adjustment log append warning: {e}")
+        # 审计重做(owner 2026-06-16): 单元格改动并进统一审计账 ``audit_log``(entity_type='cell')。
+        # 这样 ①「查看单元格历史」改为按 (record_id, 列) 聚合 → 上云后汇总**全员**对该格的改动;
+        # ②主「修改记录」与主数据增删改同表统一可读。结构性拆分操作(插入/收据拆分行)另有
+        # ChangeLogDAO 独立记账(且无单元格旧→新语义), 不重复并入。
+        self._v2_audit_cell_edit(
+            record_id=record_id,
+            row_id=row_id,
+            column_key=column_key,
+            old_value=old_value,
+            new_value=new_value,
+            action=action,
+        )
+
+    #: 结构性拆分操作的 action —— 它们没有「该格 旧→新」语义(用合成列键如 ``insert_split:<row>``),
+    #: 各自经 ChangeLogDAO / 拆分持久化记账, 不并入**单元格**审计账(避免糊成一条不可读的 cell 改动)。
+    #: ``ai_reconcile_split`` = AI 编辑拆分弹窗「应用(替换)」, 由 ``_v2_log_split_replace`` 专门记可读一笔。
+    _STRUCTURAL_ADJUST_ACTIONS = frozenset({"insert_split", "receipt_split", "ai_reconcile_split"})
+
+    def _v2_audit_cell_edit(
+        self,
+        *,
+        record_id,
+        row_id: str,
+        column_key: str,
+        old_value,
+        new_value,
+        action: str = "cell",
+    ) -> None:
+        """把一次单元格改动并进统一审计账 ``audit_log``(随 audit_log 上云、汇总全员)。
+
+        - ``entity_type='cell'`` + ``entity_key=str(record_id)``(record_id=record_key 确定性哈希,
+          跨机一致 → 各机对同一格的改动天然对得上) + ``field_key=列``。
+        - ``old_value → new_value`` 用**紧邻上一次**的值(真审计链 A→B→C), 不是钉死的首值。
+        - 带 ``project_id / project_name / source_window(视角)`` 供主「修改记录」可读展示与按项目过滤。
+        失败只打印不抛(绝不因记账失败阻断用户编辑)。"""
+        if self._costflow_db is None:
+            return
+        col = str(column_key or "")
+        if action in self._STRUCTURAL_ADJUST_ACTIONS or col.startswith("insert_split:") or not col:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            try:
+                scope = self._v2_edit_scope_for_row(row_id or str(record_id), col)
+            except Exception:
+                scope = {}
+            project_id = str((scope or {}).get("project_id", "") or "")
+            project_name = ""
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None and row_id:
+                r = getattr(eng, "all_rows", {}).get(row_id)
+                if r is not None:
+                    project_name = str(
+                        getattr(r, "recognized_project_name", "")
+                        or getattr(r, "project_name", "")
+                        or ""
+                    )
+            try:
+                view_label = self._v2_current_view_label()
+            except Exception:
+                view_label = ""
+            ChangeLogDAO(self._costflow_db).log_modify(
+                entity_type="cell",
+                entity_key=str(record_id),
+                field_key=col,
+                old_value="" if old_value is None else str(old_value),
+                new_value="" if new_value is None else str(new_value),
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+            )
+        except Exception as e:
+            print(f"audit cell edit warning: {e}")
+
+    def _v2_log_row_insert(
+        self, *, record_id, row_id: str, kind: str = "拆分行", note: str = ""
+    ) -> None:
+        """审计(owner 2026-06-16): 把**新增行**(手动插入拆分行 / AI 拍照拆分)记进统一「修改记录」。
+
+        进 ChangeLogDAO.log_insert(entity_type='split_row', action='insert') → 在修改记录里显示
+        「新增·流程拆分行」, ``created_by`` = 当前登录用户(=点击/点 AI 的人, owner 要的"谁点谁负责")。
+        带 project_id/项目名/视角; 随审计账上云汇总全员。失败只打印不抛(绝不阻断插行)。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            try:
+                scope = self._v2_edit_scope_for_row(row_id or str(record_id))
+            except Exception:
+                scope = {}
+            project_id = str((scope or {}).get("project_id", "") or "")
+            project_name = ""
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None and row_id:
+                r = getattr(eng, "all_rows", {}).get(row_id)
+                if r is not None:
+                    project_name = str(
+                        getattr(r, "recognized_project_name", "")
+                        or getattr(r, "project_name", "")
+                        or ""
+                    )
+            try:
+                view_label = self._v2_current_view_label()
+            except Exception:
+                view_label = ""
+            ChangeLogDAO(self._costflow_db).log_insert(
+                entity_type="split_row",
+                entity_key=str(row_id or record_id),
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+                payload={"label": kind, "note": note},
+            )
+        except Exception as e:
+            print(f"_v2_log_row_insert warning: {e}")
+
+    def _v2_log_split_replace(self, record_id, deleted_leaves, new_rows) -> None:
+        """审计(owner 2026-06-16): AI 编辑拆分弹窗「应用(替换)」=删旧拆分→换新 → 进统一「修改记录」
+        **可读一笔**(不再是糊成 "ai_reconcile_split: N行→M行" 的不可读单元格改动)。
+
+        进 ChangeLogDAO.log_modify(entity_type='split_row', field_key='替换拆分'): ``old_value`` 逐行列出
+        **被删的具体拆分**(项目/科目/金额, 手动改过的标 ⚠), ``new_value`` 列出**换成的拆分** →
+        修改记录里"谁、什么时候、删了哪几行、换成哪几行"一目了然。``created_by`` = 当前登录用户(点的人)。
+        失败只打印不抛(绝不阻断写回)。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            def _fmt_leaf(lf) -> str:
+                try:
+                    amt = float(getattr(lf, "split_amount", 0) or 0)
+                except (TypeError, ValueError):
+                    amt = 0.0
+                mark = " ⚠手动" if getattr(lf, "is_user_modified", False) else ""
+                proj = str(getattr(lf, "project_name", "") or "?")
+                code = str(getattr(lf, "cost_code", "") or "?")
+                return f"{proj} / {code} / ${amt:,.2f}{mark}"
+
+            def _fmt_new(r) -> str:
+                pname = str((r[1] if len(r) > 1 else "") or "?")
+                code = str((r[2] if len(r) > 2 else "") or "?")
+                try:
+                    amt = float(r[3]) if len(r) > 3 else 0.0
+                except (TypeError, ValueError):
+                    amt = 0.0
+                return f"{pname} / {code} / ${amt:,.2f}"
+
+            old_desc = "；".join(_fmt_leaf(lf) for lf in (deleted_leaves or [])) or "（无）"
+            new_desc = "；".join(_fmt_new(r) for r in (new_rows or [])) or "（无）"
+            try:
+                scope = self._v2_edit_scope_for_row(f"{record_id}-L1")
+            except Exception:
+                scope = {}
+            project_id = str((scope or {}).get("project_id", "") or "")
+            project_name = ""
+            eng = getattr(self, "_costflow_split_engine", None)
+            if eng is not None:
+                r0 = getattr(eng, "all_rows", {}).get(f"{record_id}-L1")
+                if r0 is not None:
+                    project_name = str(
+                        getattr(r0, "recognized_project_name", "")
+                        or getattr(r0, "project_name", "")
+                        or ""
+                    )
+            try:
+                view_label = self._v2_current_view_label()
+            except Exception:
+                view_label = ""
+            ChangeLogDAO(self._costflow_db).log_modify(
+                entity_type="split_row",
+                entity_key=str(record_id),
+                field_key="替换拆分",
+                old_value=old_desc,
+                new_value=new_desc,
+                project_id=project_id,
+                project_name=project_name,
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+            )
+        except Exception as e:
+            print(f"_v2_log_split_replace warning: {e}")
 
     def _v2_open_cache_folder(self) -> None:
         cache = getattr(self, "_costflow_cache", None)

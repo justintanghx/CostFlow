@@ -11,6 +11,7 @@ from costflow.services.cloud_ai import (
     GatewayClient,
     GatewayQuotaError,
     GatewayUnavailable,
+    gateway_advice,
     gateway_vision_to_document,
 )
 
@@ -108,7 +109,7 @@ class VisionAdapterTest(unittest.TestCase):
         doc = gateway_vision_to_document(resp, source_path="x.png")
         self.assertEqual(doc.vendor, "Home Depot")
         self.assertEqual(doc.total, 945.18)
-        self.assertEqual(doc.doc_type, "receipt")
+        self.assertEqual(doc.doc_type, "采购小票")  # 缺 doc_type → 缺省采购小票(中文)
         self.assertEqual(doc.source_path, "x.png")
         self.assertEqual([li.description for li in doc.line_items], ["BREAKER 20A", "PVC PIPE"])
         self.assertEqual(doc.line_items[1].amount, 8.0)
@@ -150,6 +151,89 @@ class VisionAdapterTest(unittest.TestCase):
         }
         doc = gateway_vision_to_document(resp)
         self.assertEqual(doc.line_items[0].trade, "电气")
+
+    def test_carries_receipt_count_type_project(self):
+        # ★(7) 识别小票数量 + 每张金额 + 文件类型 + 项目 随结果带回(照妖镜)。
+        resp = {
+            "result": {
+                "doc_type": "采购小票",
+                "vendor": "HD",
+                "project": "560 Madrone",
+                "total": 945.18,
+                "receipt_count": 14,
+                "receipts": [49.97, "143.58", 199.94],  # 含字符串数字 → 归一
+                "line_items": [],
+            }
+        }
+        doc = gateway_vision_to_document(resp)
+        self.assertEqual(doc.doc_type, "采购小票")
+        self.assertEqual(doc.project, "560 Madrone")
+        self.assertEqual(doc.receipt_count, 14)
+        self.assertEqual(doc.receipts, [49.97, 143.58, 199.94])
+
+    def test_receipt_count_defaults_to_len(self):
+        doc = gateway_vision_to_document({"result": {"vendor": "X", "receipts": [10.0, 20.0]}})
+        self.assertEqual(doc.receipt_count, 2)
+
+
+class GatewayTlsHealthUrlTest(unittest.TestCase):
+    """网关上线接入: 探活(免 token) + 钉死自签证书 + owner 默认地址。"""
+
+    def test_health_true_token_free(self):
+        tr = FakeTransport(200, '{"ok":true}')
+        c = GatewayClient("https://x:8443", token_provider=lambda: None, transport=tr)
+        self.assertTrue(c.health())  # 未登录也能探活
+        _m, _u, headers, _b = tr.calls[-1]
+        self.assertNotIn("Authorization", headers)  # health 不带 token 头
+
+    def test_health_false_when_unreachable(self):
+        def boom(method, url, headers, body):
+            raise GatewayUnavailable("down")
+
+        self.assertFalse(GatewayClient("https://x:8443", transport=boom).health())
+
+    def test_health_false_when_no_url(self):
+        self.assertFalse(GatewayClient("", transport=FakeTransport()).health())
+
+    def test_constructor_stores_ca_cert(self):
+        c = GatewayClient("https://x:8443", ca_cert="/path/ca.pem")
+        self.assertEqual(c._ca_cert, "/path/ca.pem")
+
+    def test_build_defaults_owner_url_and_pinned_cert(self):
+        from costflow.services.cloud_ai import (
+            DEFAULT_GATEWAY_URL,
+            _gateway_ca_pem,
+            build_gateway_client,
+        )
+
+        c = build_gateway_client(None)
+        self.assertEqual(c._url, DEFAULT_GATEWAY_URL)  # 缺省指 owner 服务器
+        self.assertIn("BEGIN CERTIFICATE", _gateway_ca_pem() or "")  # 自签证书 PEM 随包
+        self.assertEqual(c._ca_cert, _gateway_ca_pem())  # 默认钉死它
+
+
+class GatewayAdviceTest(unittest.TestCase):
+    """(6) AI 管理建议: 接网关 /ai/chat; 未登录/出错 → 静默留空(不阻断核对)。"""
+
+    def test_returns_reply_when_available(self):
+        t = FakeTransport(200, json.dumps({"reply": "建议：核对合同台账。", "provider": "glm"}))
+        c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
+        self.assertEqual(gateway_advice(c, "事实…"), "建议：核对合同台账。")
+        self.assertTrue(t.calls[-1][1].endswith("/ai/chat"))
+
+    def test_blank_when_not_logged_in(self):
+        c = GatewayClient("https://gw.example", lambda: None, transport=FakeTransport())
+        self.assertEqual(gateway_advice(c, "事实…"), "")  # 没 token → 不可用 → 空
+
+    def test_blank_on_error(self):
+        t = FakeTransport(500, '{"detail":"boom"}')
+        c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
+        self.assertEqual(gateway_advice(c, "事实…"), "")  # 网关炸 → 吞掉 → 空
+
+    def test_blank_on_empty_prompt_or_no_client(self):
+        self.assertEqual(gateway_advice(None, "x"), "")
+        c = GatewayClient("https://gw.example", lambda: "tok", transport=FakeTransport())
+        self.assertEqual(gateway_advice(c, "  "), "")  # 空提示 → 不调网关
 
 
 if __name__ == "__main__":

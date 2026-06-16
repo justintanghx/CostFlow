@@ -78,11 +78,18 @@ def payment_chart_widget(
     bars = None
     if months:
         bars = ax.bar(
-            x, totals, color=_BAR_COLOR, width=0.6,
+            x,
+            totals,
+            color=_BAR_COLOR,
+            width=0.6,
             label=t("wd.payment.chart_legend_bar").format(p=period_label),
         )
         ax.plot(
-            x, totals, color=_LINE_COLOR, marker="o", linewidth=1.6,
+            x,
+            totals,
+            color=_LINE_COLOR,
+            marker="o",
+            linewidth=1.6,
             label=t("wd.payment.chart_legend_line"),
         )
         ax.set_xticks(x)
@@ -124,7 +131,7 @@ def payment_chart_widget(
                 else:
                     bars[idx].set_color(_BAR_HOVER_COLOR)
                     annot.xy = (idx, totals[idx])
-                    annot.set_text(f"{months[idx]}\n¥{totals[idx]:,.2f}")
+                    annot.set_text(f"{months[idx]}\n${totals[idx]:,.2f}")
                     annot.set_visible(True)
                 canvas.draw_idle()
             except Exception:  # pragma: no cover — 交互异常不应影响展示

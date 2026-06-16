@@ -361,12 +361,19 @@ class GridMixin:
         except Exception as e:  # noqa: BLE001 — 预算/动态取数失败不应中断付款表
             print(f"payment view amounts warning: {e}")
             amounts_by_project = {}
+        # owner 2026-06-15: 上表与科目视角口径一致——传整套科目释义的码(字典顺序), 没金额的码也排上。
+        all_codes = [
+            str(getattr(e, "code", ""))
+            for e in (getattr(idx, "ordered", []) or [])
+            if getattr(e, "code", "")
+        ]
         pv.load(
             timelines,
             desc_by_code=desc_by_code,
             project_names=project_names,
             amounts_by_project=amounts_by_project,
             combined_by_code=combined_by_code,
+            all_codes=all_codes,
         )
         # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
         try:
@@ -1060,7 +1067,7 @@ class GridMixin:
             for r in rows:
                 head = str(r["label"] or "").strip() or _fmt_ts(r["created_at"])
                 label = (
-                    f"{head} · {_fmt_ts(r['created_at'])} · 动态¥"
+                    f"{head} · {_fmt_ts(r['created_at'])} · 动态 $"
                     f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
                 )
                 snaps.append({"id": str(r["id"]), "label": label})
@@ -1497,7 +1504,9 @@ class GridMixin:
                 if hasattr(self, "_v2_cost_summary_filter_for_presenter"):
                     filters = self._v2_cost_summary_filter_for_presenter()
                 rows = (
-                    build_cost_summary_rows(self._costflow_db, filters=filters, user_id=self._current_user_id())
+                    build_cost_summary_rows(
+                        self._costflow_db, filters=filters, user_id=self._current_user_id()
+                    )
                     if self._costflow_db is not None
                     else []
                 )
@@ -1865,7 +1874,9 @@ class GridMixin:
 
     def _v2_worker_recognized_name(self, worker_row: dict) -> str:
         """识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的
-        VendorIndex** 归一到标准供应商名; 匹配不到→用原始姓名(至少能精确对上同名流程)。"""
+        VendorIndex** 归一到**标准供应商名**; **匹配不到→返回空**(owner 2026-06-15: 识别工人名称
+        必须是供应商视角里真实存在的标准名, 对不上就留空待人工在下拉里选, 绝不拿原始姓名冒充
+        「识别名」)。已申请支付金额的匹配仍会在 presenter 里回退原始姓名, 故留空不影响统计。"""
         from costflow.db import WorkerRosterDAO
 
         override = WorkerRosterDAO.recognized_name_of(worker_row)
@@ -1882,7 +1893,7 @@ class GridMixin:
                     return str(res.vendor_name).strip()
             except Exception as e:
                 print(f"_v2_worker_recognized_name warning: {e}")
-        return name
+        return ""  # 对不上标准供应商 → 留空(待人工选), 不回退原始姓名
 
     def _v2_load_worker_roster(self) -> list:
         """工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。

@@ -66,18 +66,14 @@ class _Mirror:
 MIRROR_ENTITIES: Dict[str, _Mirror] = {
     # 视角内编辑(已有入队点, M4.0)
     "project_profile": _Mirror("cloud_project_profile", ("project_id",)),
-    "project_cost_override": _Mirror(
-        "cloud_project_cost_overrides", ("project_id", "field_key")
-    ),
+    "project_cost_override": _Mirror("cloud_project_cost_overrides", ("project_id", "field_key")),
     "project_mapping": _Mirror("cloud_project_mapping", ("source_project_token",)),
     # 标准主数据编辑(M4.1 起逐步接入入队点)
     "project_master": _Mirror("cloud_project_master", ("project_id",)),
     "vendor_master": _Mirror("cloud_vendor_master", ("vendor_id",)),
     "vendor_mapping": _Mirror("cloud_vendor_mapping", ("raw_vendor_name",)),
     "cost_code_dict": _Mirror("cloud_cost_code_dict", ("code",)),
-    "custom_cell_value": _Mirror(
-        "cloud_custom_cell_values", ("view_key", "row_key", "column_key")
-    ),
+    "custom_cell_value": _Mirror("cloud_custom_cell_values", ("view_key", "row_key", "column_key")),
     "contract_ledger": _Mirror("cloud_contract_ledger", ("id",)),
     "contract_ledger_line": _Mirror("cloud_contract_ledger_lines", ("id",)),
     "worker_master": _Mirror("cloud_worker_master", ("id",)),
@@ -119,7 +115,9 @@ class SyncEngine:
             return result
 
         pending = self.queue.pending(limit=limit)
-        seen_keys: set = set()  # B6: 同 (entity_type, entity_key) 只推一次(抽干总重读本地最新, 重推冗余)
+        seen_keys: set = (
+            set()
+        )  # B6: 同 (entity_type, entity_key) 只推一次(抽干总重读本地最新, 重推冗余)
         for row in pending:
             qid = int(row["id"])
             etype = str(row["entity_type"] or "")
@@ -167,6 +165,14 @@ class SyncEngine:
         except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
             result["source_error"] = str(e)
 
+        # 审计重做 Step2: 把本机新产生的审计行(修改记录/管理日志/单元格历史)追加推到云端。
+        try:
+            from .audit_sync import AuditSyncService
+
+            result["audit_pushed"] = AuditSyncService(self.cloud, self.db).push()["pushed"]
+        except Exception as e:  # noqa: BLE001 — 审计同步失败不连累其余车道
+            result["audit_error"] = str(e)
+
         # 车道 A: cell_state 单元格水位线(沿用既有实现)。
         try:
             result["cell_state"] = self.cloud.push_local_changes(progress=progress)
@@ -187,7 +193,9 @@ class SyncEngine:
         return result
 
     # ---- helpers ----
-    def _canonical_row(self, mirror: _Mirror, row: Dict[str, object]) -> Optional[Dict[str, object]]:
+    def _canonical_row(
+        self, mirror: _Mirror, row: Dict[str, object]
+    ) -> Optional[Dict[str, object]]:
         """按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。
 
         取不到主键值 / 本地行已不存在 → 返回 ``None`` (调用方据此销账)。"""
@@ -271,6 +279,16 @@ class SyncEngine:
             result["source_applied"] = src["applied"]
         except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
             result["source_error"] = str(e)
+
+        # 审计重做 Step2: 拉云端审计行, 按 uid 去重追加(各机汇总全员的改动 + 单元格历史)。
+        try:
+            from .audit_sync import AuditSyncService
+
+            au = AuditSyncService(self.cloud, self.db).pull()
+            result["audit_inserted"] = au["inserted"]
+            result["audit_restored"] = au["restored"]
+        except Exception as e:  # noqa: BLE001 — 审计同步失败不连累其余
+            result["audit_error"] = str(e)
 
         # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。
         try:
@@ -398,9 +416,7 @@ class SyncEngine:
         return {str(r["entity_key"]) for r in rows}
 
     def _pull_watermark(self, etype: str) -> float:
-        row = self.db.fetchone(
-            "SELECT value FROM sync_state WHERE key=?", (f"pull_wm:{etype}",)
-        )
+        row = self.db.fetchone("SELECT value FROM sync_state WHERE key=?", (f"pull_wm:{etype}",))
         return _to_float(row["value"]) if row is not None else 0.0
 
     def _set_pull_watermark(self, etype: str, ts: float) -> None:

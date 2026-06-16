@@ -10,7 +10,6 @@ from costflow.services.right_click_actions import (
     ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
-    ACTION_RECONCILE,
     ACTION_TRANSLATE,
     SelectionResolver,
 )
@@ -131,14 +130,8 @@ class GridInteractionMixin:
                 seen.add(rec_id)
                 self._v2_download_single_row(rec_id)
         elif action_id == ACTION_AI_ANALYZE:
-            row_ids = [str(row.row_id) for row in context.rows if getattr(row, "row_id", "")]
-            if len(row_ids) == 1:
-                self._v2_prepare_ai_analysis(row_id=row_ids[0])
-            elif len(row_ids) > 1:
-                self._v2_prepare_ai_analysis(row_id=row_ids[0])
-            else:
-                self._v2_prepare_ai_analysis(row_id=row_id)
-        elif action_id == ACTION_RECONCILE:
+            # owner 2026-06-16: 「AI分析所选行」统一走新流程(读附件 → 对账 → 可编辑拆分弹窗 → 写回);
+            # 旧"无附件云端 LLM 分析"已退役; 重复的「本地核对所选行」入口已删。
             self._v2_local_reconcile(context=context)
         elif action_id == ACTION_MODIFY_DETAILS:
             self._v2_show_right_click_details(
@@ -287,11 +280,12 @@ class GridInteractionMixin:
         if db is None:
             return
         try:
-            from costflow.db import AdjustmentLogDAO
             from costflow.views.cell_history_dialog import CellHistoryDialog
             from costflow.views.grid_columns import COLUMN_BY_KEY
 
-            history = AdjustmentLogDAO(db).for_cell(record_id, col_key)
+            # 审计重做(owner 2026-06-16): 读统一审计账 audit_log(entity_type='cell'), 按
+            # (record_id, 列) 聚合 → 上云后显示该格**所有人**的修改历史(不再只看本地本人)。
+            history = self._v2_cell_history_rows(record_id, col_key)
             col = COLUMN_BY_KEY.get(col_key)
             label = col.label if col is not None else col_key
             details_text = self._v2_cell_details_text(row_id or "", col_key, grid=grid)
@@ -300,6 +294,56 @@ class GridInteractionMixin:
             ).exec()
         except Exception as e:
             print(f"_v2_show_cell_history warning: {e}")
+
+    def _v2_cell_history_rows(self, record_id: int, col_key: str) -> list:
+        """该单元格 (record_id, 列) 的全员修改时间线(旧→新), 取自统一审计账 audit_log。
+
+        适配成 CellHistoryDialog 期望的键(时间 / 用户 / 原值 / 新值)。上云后 audit_log 汇总各机
+        对同一格(record_id=确定性哈希, 跨机一致)的改动 → 自动呈现所有用户的历史。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return []
+        try:
+            from datetime import datetime, timedelta
+
+            from costflow.db import AuditLogDAO
+
+            rows = AuditLogDAO(db).for_entity("cell", str(record_id))
+        except Exception as e:
+            print(f"_v2_cell_history_rows warning: {e}")
+            return []
+        out: list[dict] = []
+        for r in rows:
+            if str(r.get("field_key") or "") != str(col_key or ""):
+                continue
+            ts = r.get("created_at")
+            when = ""
+            try:
+                if ts:
+                    bj = datetime.utcfromtimestamp(float(ts)) + timedelta(hours=8)
+                    when = bj.strftime("%Y/%m/%d %H:%M")
+            except Exception:
+                when = ""
+            out.append(
+                {
+                    "adjusted_date": when,
+                    "user_name": str(r.get("created_by") or "未知用户"),
+                    "original_value": str(r.get("old_value") or ""),
+                    "new_value": str(r.get("new_value") or ""),
+                }
+            )
+        if not out:
+            # 兼容回退: 审计重做 Step1 之前的单元格历史只在旧表 adjustment_log(本地本人)。新表
+            # audit_log 没有这格的记录(=该格只在升级前改过)时回退取旧表, 不让历史"凭空消失"。
+            # 升级后再改一次即写入 audit_log → 之后走全员聚合路径(out 非空, 不再回退)。
+            try:
+                from costflow.db import AdjustmentLogDAO
+
+                legacy = AdjustmentLogDAO(db).for_cell(record_id, col_key)
+                return list(legacy)
+            except Exception as e:
+                print(f"_v2_cell_history_rows legacy fallback warning: {e}")
+        return out
 
     def _v2_cell_details_text(self, row_id: str, col_key: str, *, grid=None) -> str:
         """条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。"""
@@ -328,8 +372,16 @@ class GridInteractionMixin:
             # 条 6: 「调整项目映射」整功能退役(现按识别项目名称统计, 不再需要项目映射)。
             summary_actions.extend(
                 [
-                    ("跳转到该项目科目明细", lambda: self._v2_open_cost_summary_project(row_id), True),
-                    ("在独立窗口打开该项目", lambda: self._v2_open_scoped_project_window(row_id), True),
+                    (
+                        "跳转到该项目科目明细",
+                        lambda: self._v2_open_cost_summary_project(row_id),
+                        True,
+                    ),
+                    (
+                        "在独立窗口打开该项目",
+                        lambda: self._v2_open_scoped_project_window(row_id),
+                        True,
+                    ),
                 ]
             )
         if summary_actions:
@@ -363,7 +415,10 @@ class GridInteractionMixin:
         try:
             from costflow.views.grid_columns import ViewMode
 
-            _download_ok = getattr(self, "_v2_view_mode", None) in (ViewMode.FLOW, ViewMode.COST_CODE)
+            _download_ok = getattr(self, "_v2_view_mode", None) in (
+                ViewMode.FLOW,
+                ViewMode.COST_CODE,
+            )
         except Exception:
             _download_ok = False
         if rec_id >= 0 and _download_ok:

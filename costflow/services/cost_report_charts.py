@@ -55,14 +55,16 @@ def _label(l1_agg: dict, l1: str) -> str:
 
 
 def _fmt_amount(v: float) -> str:
-    """柱顶金额标注用紧凑中文(亿/万), 短不挡图(条17)。"""
+    """柱顶金额标注: 美元紧凑式(K/M/B), 短不挡图(条17; 全美制单位·美元)。"""
     v = float(v or 0.0)
     a = abs(v)
-    if a >= 1e8:
-        return f"{v / 1e8:.2f}亿"
-    if a >= 1e4:
-        return f"{v / 1e4:.1f}万"
-    return f"{v:.0f}"
+    if a >= 1e9:
+        return f"${v / 1e9:.2f}B"
+    if a >= 1e6:
+        return f"${v / 1e6:.2f}M"
+    if a >= 1e3:
+        return f"${v / 1e3:.1f}K"
+    return f"${v:.0f}"
 
 
 def _bar_value_labels(ax, xs, values, *, color="#202124") -> None:

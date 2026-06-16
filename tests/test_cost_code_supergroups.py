@@ -29,7 +29,8 @@ G_CC_BUDGET = "cc_budget_band"
 G_CC_DYNAMIC = "cc_dynamic_band"
 G_CC_PAYMENT = "cc_payment_band"
 G_CC_FLOW = "cc_flow_band"
-BANDS = [G_CC_SUBJECT, G_CC_BUDGET, G_CC_DYNAMIC, G_CC_PAYMENT, G_CC_FLOW]
+# owner 2026-06-15「删掉」: 科目视角移除「付款信息」大类(5 列对应单合同, 科目按码汇总填不出数) → 4 大类。
+BANDS = [G_CC_SUBJECT, G_CC_BUDGET, G_CC_DYNAMIC, G_CC_FLOW]
 
 
 class FiveSuperGroupsTest(unittest.TestCase):
@@ -64,10 +65,11 @@ class FiveSuperGroupsTest(unittest.TestCase):
         ):
             self.assertEqual(by_key[k].group_id, G_CC_DYNAMIC, k)
 
-    def test_payment_info_group(self):
+    def test_payment_columns_removed_from_cost_code(self):
+        # owner 2026-06-15「删掉」: 累计已付款/比例/剩余未付款/比例/是否超付 从科目视角移除(原本空)。
         by_key = {c.key: c for c in visible_columns(ViewMode.COST_CODE)}
         for k in ("paid_total", "paid_ratio", "remain_amount", "remain_ratio", "over_paid"):
-            self.assertEqual(by_key[k].group_id, G_CC_PAYMENT, k)
+            self.assertNotIn(k, by_key, k)
 
     def test_flow_info_group(self):
         # 归属合同/识别码 + 流程明细 + 下载 → 流程信息(剩余)。
@@ -127,7 +129,6 @@ class SuperGroupCollapseTest(unittest.TestCase):
         self.assertIsNone(GROUP_BY_ID[G_CC_SUBJECT].collapse_total_key)
         self.assertEqual(GROUP_BY_ID[G_CC_BUDGET].collapse_total_key, "bg_amount")
         self.assertEqual(GROUP_BY_ID[G_CC_DYNAMIC].collapse_total_key, "subject_dynamic_cost")
-        self.assertEqual(GROUP_BY_ID[G_CC_PAYMENT].collapse_total_key, "paid_total")
         self.assertEqual(GROUP_BY_ID[G_CC_FLOW].collapse_total_key, "split_amount")
 
     def test_group_member_keys_dynamic(self):
@@ -142,11 +143,9 @@ class SuperGroupCollapseTest(unittest.TestCase):
         self.assertIn("bg_item", hidden)
         self.assertEqual(collapsed, {G_CC_BUDGET})
 
-    def test_collapse_payment_keeps_paid_total(self):
-        keys = group_member_keys(G_CC_PAYMENT, ViewMode.COST_CODE)
-        hidden, _c, _m = apply_group_toggle(G_CC_PAYMENT, keys, set(), set(), {})
-        self.assertNotIn("paid_total", hidden)
-        self.assertIn("over_paid", hidden)
+    def test_payment_band_has_no_cost_code_members(self):
+        # owner 2026-06-15「删掉」: 科目视角「付款信息」大类已退役 → 无成员列。
+        self.assertEqual(group_member_keys(G_CC_PAYMENT, ViewMode.COST_CODE), [])
 
 
 if __name__ == "__main__":

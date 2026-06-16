@@ -2153,6 +2153,10 @@ class EditingMixin:
             new_value=new_row.row_id,
             action="insert_split",
         )
+        # 审计(owner 2026-06-16): 手动新增拆分行 → 进统一「修改记录」(谁=当前登录用户)。
+        self._v2_log_row_insert(
+            record_id=new_row.record_id, row_id=new_row.row_id, kind="拆分行"
+        )
         self._v2_refresh_grid()
 
     def _v2_delete_split_row(self, row_id: str) -> None:

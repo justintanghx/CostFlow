@@ -78,12 +78,16 @@ class GatewayClient:
         transport: Optional[Transport] = None,
         timeout: int = 60,
         verify_tls: bool = True,
+        ca_cert: Optional[str] = None,
     ):
         self._url = str(gateway_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
         self._transport = transport
         self._timeout = timeout
         self._verify_tls = verify_tls
+        self._ca_cert = (
+            ca_cert  # 钉死的自签证书 PEM(cadata): 只认这张 + 关 check_hostname(安全替代自签)
+        )
 
     # ---- 可用性 ----
     def _token(self) -> Optional[str]:
@@ -106,8 +110,13 @@ class GatewayClient:
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         # 网关是**远端**地址 → 尊重系统代理(与 services.ai 云端路径一致; 本地回环才绕过代理)。
         ctx = None
-        if url.lower().startswith("https") and not self._verify_tls:
-            ctx = ssl._create_unverified_context()  # owner 自签网关(dev)时用; 默认仍校验
+        if url.lower().startswith("https"):
+            if self._ca_cert:
+                # 钉死 owner 自签网关证书(安全): 只信这一张; 证书 CN=localhost 非 IP → 关 check_hostname。
+                ctx = ssl.create_default_context(cadata=self._ca_cert)
+                ctx.check_hostname = False
+            elif not self._verify_tls:
+                ctx = ssl._create_unverified_context()  # 跳过校验(不安全, 仅 dev 兜底)
         handlers = [urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else []
         opener = urllib.request.build_opener(*handlers)
         try:
@@ -149,6 +158,16 @@ class GatewayClient:
         headers = {"Authorization": f"Bearer {token}"}
         status, text = self._raw_request("GET", self._url + path, headers=headers, body=None)
         return self._handle(status, text)
+
+    def health(self) -> bool:
+        """网关探活(GET /ai/health, 无需登录)。可达且 200 → True; 否则 False。"""
+        if not self._url:
+            return False
+        try:
+            status, _ = self._raw_request("GET", self._url + "/ai/health", headers={}, body=None)
+            return status == 200
+        except GatewayUnavailable:
+            return False
 
     # ---- 端点 ----
     def vision(self, image_bytes: bytes) -> dict:
@@ -226,7 +245,9 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
     receipt_classify/semantic_map/split_engine)。本适配器只搬 vendor/total/每行明细+金额, 不在
     这里算账。模型给的逐行 ``trade`` 暂随明细带回(供下游优先采用 AI 工种, 见后续接线)。
     """
-    from .doc_intelligence.extract import _NOISE_RE  # 退款追踪/会员价 等噪声行模式(与本地 OCR 同口径)
+    from .doc_intelligence.extract import (
+        _NOISE_RE,
+    )  # 退款追踪/会员价 等噪声行模式(与本地 OCR 同口径)
 
     result = (resp or {}).get("result") or resp or {}
     items: list[LineItem] = []
@@ -245,26 +266,50 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
                 trade=str(li.get("trade") or "").strip(),
             )
         )
+    receipts = [v for v in (_num(x) for x in (result.get("receipts") or [])) if v is not None]
+    try:
+        rc = result.get("receipt_count")
+        receipt_count = int(rc) if rc not in (None, "") else (len(receipts) or None)
+    except (TypeError, ValueError):
+        receipt_count = len(receipts) or None
     return ExtractedDocument(
-        doc_type="receipt",
+        doc_type=str(result.get("doc_type") or "采购小票").strip(),
         vendor=str(result.get("vendor") or "").strip(),
+        project=str(result.get("project") or "").strip(),
         line_items=items,
         total=_num(result.get("total")),
+        receipt_count=receipt_count,
+        receipts=receipts,
         raw_text=str(result.get("note") or "").strip(),
         source_path=source_path,
     )
 
 
 # ---- 配置存取(SettingsDAO; 本窗口自管的网关地址键) ----
+# owner 部署: IP 访问 + 自签证书(不备案 → 长期自签)。默认指向 owner 服务器, 设置里可改。
+DEFAULT_GATEWAY_URL = "https://124.223.205.189:8443"
+
+
+def _gateway_ca_pem() -> Optional[str]:
+    """钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。"""
+    try:
+        from .gateway_ca import GATEWAY_CA_PEM
+
+        return GATEWAY_CA_PEM or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def load_gateway_url(db) -> str:
+    """网关地址: 设置里有就用设置, 否则用 owner 部署的默认服务器。"""
     if db is None:
-        return ""
+        return DEFAULT_GATEWAY_URL
     try:
         from costflow.db import SettingsDAO
 
-        return str(SettingsDAO(db).get(SETTING_GATEWAY_URL, "") or "")
+        return str(SettingsDAO(db).get(SETTING_GATEWAY_URL, "") or DEFAULT_GATEWAY_URL)
     except Exception:  # noqa: BLE001
-        return ""
+        return DEFAULT_GATEWAY_URL
 
 
 def save_gateway_url(db, url: str) -> None:
@@ -278,5 +323,33 @@ def save_gateway_url(db, url: str) -> None:
 def build_gateway_client(
     db, token_provider: Optional[Callable[[], Optional[str]]] = None, **kwargs
 ) -> GatewayClient:
-    """据本地配置(网关地址)+ 注入的 token_provider 造客户端。地址空 → is_available()=False 退回本地。"""
+    """据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。"""
+    kwargs.setdefault("ca_cert", _gateway_ca_pem())
     return GatewayClient(load_gateway_url(db), token_provider, **kwargs)
+
+
+def gateway_advice(client, prompt: str) -> str:
+    """(6) AI 管理建议: 调网关 ``/ai/chat`` 拿真建议(owner 2026-06-16 要真接入)。
+
+    系统提示锁定"资深造价工程师 + 简洁专业中文"; 事实由 ``review_result.advice_prompt`` 组好
+    (代码已算账, 模型只组织语言)。未登录 / 网关不可用 / 断网 / 额度满 / 出错 → 返回 ""
+    (静默留空, 绝不阻断核对主流程; 上层据空判定"未生成")。
+    """
+    prompt = str(prompt or "").strip()
+    if not prompt or client is None:
+        return ""
+    try:
+        if not client.is_available():
+            return ""
+        resp = client.chat(
+            [
+                {
+                    "role": "system",
+                    "content": "你是资深建筑造价工程师，给简洁、专业、可执行的中文管理建议。",
+                },
+                {"role": "user", "content": prompt},
+            ]
+        )
+    except Exception:  # noqa: BLE001 — 断网/未登录/额度满 → 静默留空, 不影响核对主流程
+        return ""
+    return str((resp or {}).get("reply") or "").strip()

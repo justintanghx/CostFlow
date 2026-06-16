@@ -32,13 +32,14 @@ import os
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1164,6 +1165,7 @@ class Database:
         self._apply_v23()
         self._apply_v24()
         self._apply_v25()
+        self._apply_v26()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1603,6 +1605,35 @@ class Database:
             );
             """
         )
+
+    def _apply_v26(self) -> None:
+        """v26 — 审计重做 Step2(上云): 给 ``audit_log`` 加 ``uid``(全局唯一键) + ``synced``(同步标记)。
+
+        ``audit_log.id`` 此前是本地 autoincrement(非全局唯一)→ 跨机汇总需一个稳定全局键: 新增
+        ``uid``(写入时生成 uuid4.hex)。``synced``: 0=本机新产生待推 / 1=已推或从云端拉来(不回推)。
+        守卫式 ALTER + 索引(uid 唯一[多 NULL 与旧行兼容]、synced 选 push 集、created_at 拉取/3 月裁剪)。
+        旧库旧行 ``uid`` 暂为 NULL → 首次 push 时惰性补 uid(见 ``services.audit_sync``)。``synced``
+        带默认 0(非「NOT NULL 无默认」, 不破 test_redesign_phase_14_15)。纯增量、随每次开库幂等自愈。"""
+        guarded = (
+            ("audit_log", "uid", "TEXT"),
+            ("audit_log", "synced", "INTEGER NOT NULL DEFAULT 0"),
+        )
+        existing = set(self._table_columns("audit_log"))
+        for table, col, sql_type in guarded:
+            if col not in existing:
+                try:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {sql_type}")
+                except Exception:
+                    pass
+        for idx_sql in (
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_log_uid ON audit_log(uid)",
+            "CREATE INDEX IF NOT EXISTS idx_audit_log_synced ON audit_log(synced)",
+            "CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at)",
+        ):
+            try:
+                self._conn.execute(idx_sql)
+            except Exception:
+                pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -3837,8 +3868,8 @@ class AuditLogDAO:
             INSERT INTO audit_log(
                 entity_type, entity_key, field_key, old_value, new_value,
                 action, source_window, created_by, created_at, payload_json,
-                project_id, project_name
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                project_id, project_name, uid, synced
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0)
             """,
             (
                 entity_type,
@@ -3853,6 +3884,8 @@ class AuditLogDAO:
                 json.dumps(payload or {}, ensure_ascii=False, sort_keys=True),
                 project_id,
                 project_name,
+                # 审计重做 Step2: 写入即生成全局唯一键(跨机汇总的 dedup 键); synced=0=待推。
+                uuid.uuid4().hex,
             ),
         )
         return int(cur.lastrowid)
@@ -3876,6 +3909,26 @@ class AuditLogDAO:
         except json.JSONDecodeError:
             out["payload"] = {}
         return out
+
+
+#: 审计重做(owner 2026-06-16): 「数据改动」类 entity_type —— 主「修改记录」只显这些(改格子 /
+#: 增删行 / 主数据增删改 / 改项目信息)。其余(user_role / permission_rule / user_project_permission /
+#: account_request 等权限·角色·系统管理操作)归「管理日志」另开一页, 不糊普通用户的眼。
+DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
+    "project",
+    "vendor",
+    "cost_code",
+    "contract",
+    "contract_line",
+    "worker",
+    "split_row",
+    "cell",
+    "project_profile",
+    "project_area",
+    "custom_cell",
+    "vendor_scope",
+    "budget",
+)
 
 
 class ChangeLogDAO:
@@ -3971,8 +4024,10 @@ class ChangeLogDAO:
         rec = self.get(audit_id)
         now = time.time()
         with self.db.transaction() as conn:
+            # 审计重做 Step2: 顺带把这条删除记录置 synced=0 → 下次 push 带 restored_at 再上云,
+            # 让别机也看到「已恢复」(audit_sync.pull 对已存在 uid 只补 restored_at, 不覆盖原值)。
             conn.execute(
-                "UPDATE audit_log SET restored_at=?, restored_by=? WHERE id=?",
+                "UPDATE audit_log SET restored_at=?, restored_by=?, synced=0 WHERE id=?",
                 (now, restored_by, int(audit_id)),
             )
         new_id = self._audit.append(
@@ -3994,17 +4049,35 @@ class ChangeLogDAO:
         row = self.db.fetchone("SELECT * FROM audit_log WHERE id=?", (int(audit_id),))
         return AuditLogDAO._row_to_dict(row) if row is not None else None
 
-    def list_by_project(self, project_id: str, *, limit: int = 500) -> List[Dict[str, object]]:
+    @staticmethod
+    def _kind_clause(kind: str) -> "tuple[str, list]":
+        """``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。
+
+        ``data`` = 只数据改动(主修改记录默认); ``admin`` = 只管理操作(权限/角色等, 管理日志);
+        ``all`` = 不过滤。列名/值来自固定 registry, 拼进 SQL 安全。"""
+        if kind == "all":
+            return "", []
+        placeholders = ",".join("?" for _ in DATA_AUDIT_ENTITY_TYPES)
+        op = "IN" if kind == "data" else "NOT IN"
+        return f" AND entity_type {op} ({placeholders})", list(DATA_AUDIT_ENTITY_TYPES)
+
+    def list_by_project(
+        self, project_id: str, *, limit: int = 500, kind: str = "data"
+    ) -> List[Dict[str, object]]:
+        clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
-            "SELECT * FROM audit_log WHERE project_id=? ORDER BY created_at DESC, id DESC LIMIT ?",
-            (str(project_id or ""), int(limit)),
+            f"SELECT * FROM audit_log WHERE project_id=?{clause} "  # noqa: S608 — registry 值
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (str(project_id or ""), *params, int(limit)),
         )
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 
-    def list_global(self, *, limit: int = 500) -> List[Dict[str, object]]:
+    def list_global(self, *, limit: int = 500, kind: str = "data") -> List[Dict[str, object]]:
+        clause, params = self._kind_clause(kind)
         rows = self.db.fetchall(
-            "SELECT * FROM audit_log ORDER BY created_at DESC, id DESC LIMIT ?",
-            (int(limit),),
+            f"SELECT * FROM audit_log WHERE 1=1{clause} "  # noqa: S608 — registry 值
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, int(limit)),
         )
         return [AuditLogDAO._row_to_dict(r) for r in rows]
 

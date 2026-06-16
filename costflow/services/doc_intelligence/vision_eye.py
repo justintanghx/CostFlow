@@ -66,12 +66,15 @@ GLM_VISION_MODEL = "glm-4v-flash"  # 免费多模态; owner 可在设置改
 
 # 小票结构化抽取提示词(与网关 providers.VISION_PROMPT 同口径: 只输出 JSON, 含逐行工种)。
 VISION_PROMPT = (
-    "你是工程造价助手。这是一张采购小票/发票。仔细看图读出票面, 只输出 JSON(不要解释文字):\n"
-    '{"vendor":"收款单位","total":票面总额数字,'
+    "你是工程造价助手。这是采购小票/发票/合同/报价单等文件照片。仔细看图读出, 只输出 JSON(不要解释文字):\n"
+    '{"doc_type":"采购小票/发票/合同/报价单/其他","vendor":"收款单位","project":"项目名称(看到才填,没有留空)",'
+    '"receipt_count":图中小票或发票张数(整数),"receipts":[每张的总金额数字],'
+    '"total":所有票面合计数字,'
     '"line_items":[{"desc":"商品原文","amount":金额数字,"trade":"工种"}],'
     '"by_trade":{"工种":该工种金额合计},"note":"读不清/不确定处"}\n'
     "工种从这些选: 电气/水暖/瓷砖/油漆涂料/砌体/木作框架/抹灰/屋面/保温/门窗/五金杂项/非材料(水工具袋)/不确定。\n"
-    "要求: 金额准确; 各 amount 之和应≈total(差额=税费); 看不清就在 note 说明, 别瞎编。"
+    "★多张小票时: receipt_count 写张数, receipts 列每张总金额(几张列几个), total=所有票合计; 单张则 receipt_count=1。\n"
+    "要求: 金额准确; 看不清就在 note 说明, 别瞎编。"
 )
 
 # SettingsDAO 键: 云视觉来源(off/direct/gateway/auto)。缺省 off = 维持本地 OCR, 零回归。
@@ -157,14 +160,16 @@ class GatewayVisionEye:
 
 # ---- 配置存取 ----
 def load_vision_source(db) -> str:
+    """读小票用哪只眼睛。缺省 **auto** = 全自动、无需开关(owner 2026-06-15): 登录→走网关(团队中心
+    key), 否则→本机直连(zhipu key, 若配)→本地 OCR。没设置项的旧库也走 auto。"""
     if db is None:
-        return "off"
+        return "auto"
     try:
         from costflow.db import SettingsDAO
 
-        return str(SettingsDAO(db).get(SETTING_VISION_SOURCE, "off") or "off")
+        return str(SettingsDAO(db).get(SETTING_VISION_SOURCE, "auto") or "auto")
     except Exception:  # noqa: BLE001
-        return "off"
+        return "auto"
 
 
 def save_vision_source(db, source: str) -> None:

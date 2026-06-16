@@ -90,6 +90,10 @@ class DocReconcileWorker(QThread):
                     except Exception as e:  # noqa: BLE001 — 单行抽取失败转 math-only, 不中断整批
                         print(f"reconcile extract failed rid={rid}: {e}")
                 review = build_record_review(rid, job.get("system") or {}, document, mapper)
+                if path:
+                    import os
+
+                    review.file_name = os.path.basename(path)
                 results.append(review)
                 self.progress.emit(i, total, f"已完成 {i}/{total}")
             self.finished_ok.emit(results)

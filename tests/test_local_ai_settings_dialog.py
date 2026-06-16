@@ -1,4 +1,4 @@
-"""大改造III F: 本地 AI 设置对话框 —— 含"云视觉读小票"段 的构建冒烟(offscreen Qt, db=None)。"""
+"""大改造III F: 本地 AI 设置对话框 构建冒烟(offscreen Qt, db=None)。读小票已改全自动、无开关。"""
 
 import unittest
 
@@ -15,15 +15,13 @@ def _fake_checker(base, **_kw):
 
 
 class LocalAISettingsDialogSmoke(unittest.TestCase):
-    def test_builds_with_cloud_vision_section(self):
+    def test_builds_ollama_config_no_vision_controls(self):
         dlg = LocalAISettingsDialog(None, db=None, checker=_fake_checker)
         self.addCleanup(dlg.deleteLater)
-        # 新增的"云视觉读小票"控件都在
-        self.assertTrue(hasattr(dlg, "chk_cloud_vision"))
-        self.assertTrue(hasattr(dlg, "edt_zhipu_key"))
-        # db=None → 云视觉来源 off → 不勾
-        self.assertFalse(dlg.chk_cloud_vision.isChecked())
-        # 本地 AI 配置仍正常返回(没被新段破坏)
+        # 读小票改全自动 → 不再有云视觉开关 / 智谱 Key 控件
+        self.assertFalse(hasattr(dlg, "chk_cloud_vision"))
+        self.assertFalse(hasattr(dlg, "edt_zhipu_key"))
+        # 本地 AI(Ollama)配置仍正常
         cfg = dlg.config()
         self.assertIn("base_url", cfg)
         self.assertIn("model", cfg)

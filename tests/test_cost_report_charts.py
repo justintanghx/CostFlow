@@ -3,6 +3,7 @@
 import unittest
 
 from costflow.services.cost_report_charts import (
+    _fmt_amount,
     bar_budget_vs_dynamic_png,
     bar_current_vs_previous_png,
     history_png,
@@ -19,6 +20,26 @@ except Exception:
 
 def _is_png_uri(s: str) -> bool:
     return isinstance(s, str) and s.startswith("data:image/png;base64,") and len(s) > 100
+
+
+class FmtAmountUSDTest(unittest.TestCase):
+    """金额标注一律美元(美制单位), 紧凑式 $K/$M/$B; 不再出现人民币 ¥ 或中文 万/亿。"""
+
+    def test_usd_compact_format(self):
+        self.assertEqual(_fmt_amount(63422.28), "$63.4K")
+        self.assertEqual(_fmt_amount(1_234_567), "$1.23M")
+        self.assertEqual(_fmt_amount(2_500_000_000), "$2.50B")
+        self.assertEqual(_fmt_amount(850), "$850")
+        self.assertEqual(_fmt_amount(0), "$0")
+
+    def test_no_rmb_or_chinese_scale(self):
+        for v in (63422.28, 1_234_567, 2_500_000_000, 850):
+            s = _fmt_amount(v)
+            self.assertNotIn("¥", s)
+            self.assertNotIn("￥", s)
+            self.assertNotIn("万", s)
+            self.assertNotIn("亿", s)
+            self.assertTrue(s.startswith("$"), s)
 
 
 class ChartsTest(unittest.TestCase):

@@ -216,8 +216,12 @@ class CostReportWidget(QWidget):
     def _apply_snap_filter(self) -> None:
         """按 检索框 + 项目/编制人筛选 + 排序 重建历次拍照列表(req#2)。"""
         query = str(self._search.text() or "").strip().casefold()
-        want_proj = self._filter_project.currentText() if self._filter_project.currentIndex() > 0 else ""
-        want_author = self._filter_author.currentText() if self._filter_author.currentIndex() > 0 else ""
+        want_proj = (
+            self._filter_project.currentText() if self._filter_project.currentIndex() > 0 else ""
+        )
+        want_author = (
+            self._filter_author.currentText() if self._filter_author.currentIndex() > 0 else ""
+        )
 
         def _num(x) -> float:
             try:
@@ -237,7 +241,7 @@ class CostReportWidget(QWidget):
             head = label or _fmt_ts(s.get("created_at"))
             proj = str(s.get("project_name") or "")
             who = str(s.get("author") or "")
-            sub = f"{proj} · 动态¥{_fmt_amount(s.get('total_dynamic'))}"
+            sub = f"{proj} · 动态 ${_fmt_amount(s.get('total_dynamic'))}"
             text = f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}"
             if query and query not in text.casefold():
                 continue

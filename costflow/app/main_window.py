@@ -429,6 +429,7 @@ class MainWindow(
                 "_v2_online_action",
                 "_v2_reconcile_action",
                 "_v2_ai_settings_action",
+                "_v2_admin_log_action",
             ):
                 act = getattr(self, name, None)
                 if act is not None:
@@ -1356,6 +1357,11 @@ class MainWindow(
         # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
         self._v2_ai_settings_action = account_menu.addAction(
             "AI 设置…", self._v2_ai_gateway_admin
+        )
+        # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
+        # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
+        self._v2_admin_log_action = account_menu.addAction(
+            "管理日志…", self._v2_show_admin_log
         )
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。

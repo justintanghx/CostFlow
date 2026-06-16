@@ -1508,7 +1508,7 @@ def _build_flow_cost_code_view(
 # Step C 配色(owner 2026-06-13: 商务办公色系, 参考 Win11 Fluent / Apple / Google, 稳重且
 # 一/二/三级一眼可分)。蓝灰单色阶, 明度分明: L1 中蓝(最重)→ L2 浅蓝 → L3 极浅近白。
 # 叶子(L3)行最浅, 便于读其下大量数字; 流程行白底(由 _populate 决定)→ 与 L3 小计行又分得开。
-_COST_CODE_LEVEL_BG = {1: "#BFD2EA", 2: "#DBE7F3", 3: "#F1F6FB"}
+_COST_CODE_LEVEL_BG = ui_colors.COST_CODE_LEVEL_BG  # 单一来源(付款视角上表共用, 保证两处颜色一致)
 _COST_CODE_DETAIL_BG = "#F5F6F8"  # 旧预算明细子节底色; Step 2 起明细移右键弹窗, 已不再用
 
 
@@ -2409,17 +2409,22 @@ def _build_worker_roster_view(
     拆分额合计(双方都归一到标准供应商, 故非标准原名也能对上)。末尾附空白「新增工人」行
     (worker_id="")供逐格新建。"""
 
-    def _wk_recog(w: dict) -> str:
-        # 识别工人名称: 控制器注入(归一标准供应商); 缺省回退原始姓名(纯 presenter 单测也安全)。
+    def _wk_display(w: dict) -> str:
+        # 识别工人名称(显示): 控制器注入(归一到标准供应商); 对不上标准供应商→空(待人工在下拉选,
+        # 不拿原始姓名冒充识别名 —— owner 2026-06-15)。
+        return str(w.get("recognized_name") or "")
+
+    def _wk_match_key(w: dict) -> str:
+        # 金额匹配键: 识别名优先; 缺则回退原始姓名(未识别到供应商的工人仍按原名统计, 不漏钱)。
         return str(w.get("recognized_name") or w.get("worker_name") or "")
 
-    # 1) 每位工人的已申请支付金额: 按**识别工人名称**匹配流程「识别收款单位」(双方都已归一)。
-    name_keys = {_norm_name(_wk_recog(w)) for w in worker_rows if _wk_recog(w)}
-    applied_by_recog: Dict[str, float] = {}
+    # 1) 每位工人的已申请支付金额: 按匹配键 == 流程「识别收款单位」累加。
+    name_keys = {_norm_name(_wk_match_key(w)) for w in worker_rows if _wk_match_key(w)}
+    applied_by_key: Dict[str, float] = {}
     for rec, sr in cost_rollup.leaf_items(flat):
         payee = _norm_name(_recognized_payee_name(rec))
         if payee and payee in name_keys:
-            applied_by_recog[payee] = applied_by_recog.get(payee, 0.0) + _to_float(
+            applied_by_key[payee] = applied_by_key.get(payee, 0.0) + _to_float(
                 getattr(sr, "split_amount", 0.0)
             )
 
@@ -2437,9 +2442,13 @@ def _build_worker_roster_view(
     shared = {"wk_name", "wk_recognized_name", "wk_applied_amount"}
     for nk in by_name_order:
         group_rows = by_name[nk]
+        # 条11 后续(owner 2026-06-15)去空行: 该工人有真实工种行→只显真实工种行(丢掉历史导入残留的
+        # 空工种行, 即工种列曾被丢留下的空行); 全无工种→留一行供填。结果: 1 工种 1 行, 2 工种 2 行, 无空行。
+        real = [w for w in group_rows if str(w.get("labor_trade") or "").strip()]
+        group_rows = real if real else group_rows[:1]
         merge = f"worker-person-{nk}"
-        recog = _wk_recog(group_rows[0])
-        applied = applied_by_recog.get(_norm_name(recog), 0.0)
+        display = _wk_display(group_rows[0])
+        applied = applied_by_key.get(_norm_name(_wk_match_key(group_rows[0])), 0.0)
         for i, w in enumerate(group_rows):
             wid = str(w.get("id") or "")
             row = GridRow(
@@ -2452,7 +2461,7 @@ def _build_worker_roster_view(
             )
             if i == 0:
                 row.cells["wk_name"] = str(w.get("worker_name") or "")
-                row.cells["wk_recognized_name"] = recog
+                row.cells["wk_recognized_name"] = display
                 row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
                 row.cell_bold.add("wk_name")
             row.cells["wk_trade"] = str(w.get("labor_trade") or "")

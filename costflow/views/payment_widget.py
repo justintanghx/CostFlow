@@ -85,6 +85,8 @@ class PaymentViewWidget(QWidget):
         # 最近一次 load 的数据(供「所见即所得」导出复用)。
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
         self._amounts_by_project: dict = {}
+        self._combined_by_code: dict = {}  # {code: "码␠英文描述"}; retranslate 重载时保留
+        self._all_codes: list = []  # 整套科目释义的码(字典顺序), 上表按此排全套科目(科目视角口径)
         # 大改造III Stage2c: 各表左上角只加「行」折叠(列由现有 月/周/半月/季度 粒度管, owner)。
         self._payment_row_level = 4  # 行层级(全展开默认), 重 load/切粒度时保持
         self._payment_corners: list = []  # 保活 TableOutlineCorner
@@ -107,8 +109,12 @@ class PaymentViewWidget(QWidget):
         # 图随表重绘(标题/图例已 i18n) → 重新 load 当前数据让图带新语言。
         timelines, desc, names = self._loaded
         if timelines:
-            self.load(timelines, desc_by_code=desc, project_names=names,
-                      amounts_by_project=self._amounts_by_project)
+            self.load(
+                timelines,
+                desc_by_code=desc,
+                project_names=names,
+                amounts_by_project=self._amounts_by_project,
+            )
 
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"
@@ -168,18 +174,24 @@ class PaymentViewWidget(QWidget):
         project_names: dict[str, str] | None = None,
         amounts_by_project: dict[str, dict] | None = None,
         combined_by_code: dict[str, str] | None = None,
+        all_codes: list[str] | None = None,
     ) -> None:
         """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。
 
         ``amounts_by_project`` = ``{project_id: {code: {budget,dynamic,desc}}}``(科目口径),
         给每标签的预算/动态成本列; 汇总标签按码跨项目相加。
         ``combined_by_code`` = ``{code: "code␠英文描述"}``(item6): Code 列显 combined, 与科目视角一致。
+        ``all_codes`` = 整套科目释义的码(字典顺序): 上表按此排全套科目(没金额的也显示空), 与科目视角口径一致。
+        owner 2026-06-15。``combined_by_code``/``all_codes`` 缺省(如切语言 retranslate 重载)时保留上次值。
         """
         from costflow.services.i18n import t
 
         self._loaded = (timelines, desc_by_code or {}, project_names or {})
         self._amounts_by_project = amounts_by_project or {}
-        self._combined_by_code = combined_by_code or {}
+        if combined_by_code is not None:
+            self._combined_by_code = combined_by_code
+        if all_codes is not None:
+            self._all_codes = all_codes
         self._payment_corners = []  # 重建标签前清掉旧角落控件(防累积)
         self._tabs.clear()
         if not timelines:
@@ -189,7 +201,9 @@ class PaymentViewWidget(QWidget):
             return
         merged = merge_timelines(timelines, granularity=self.current_granularity())
         merged_amounts = _merge_amounts(self._amounts_by_project)
-        self._tabs.addTab(self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab"))
+        self._tabs.addTab(
+            self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab")
+        )
         items = list(timelines.items())
         for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)
@@ -228,7 +242,11 @@ class PaymentViewWidget(QWidget):
     ) -> QTableView:
         cols = build_payment_columns(timeline.months)
         rows = build_payment_rows(
-            timeline, desc_by_code, amounts_by_code, getattr(self, "_combined_by_code", None)
+            timeline,
+            desc_by_code,
+            amounts_by_code,
+            getattr(self, "_combined_by_code", None),
+            getattr(self, "_all_codes", None),  # 整套科目释义口径(与科目视角一致)
         )
         model = QStandardItemModel(len(rows), len(cols), self)
         from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译
@@ -240,6 +258,9 @@ class PaymentViewWidget(QWidget):
         total_bg = QBrush(QColor("#eef2f7"))  # 条18: 底部合计行浅灰底 + 加粗
         for r, row in enumerate(rows):
             is_total = is_payment_total_row(row)
+            # owner 2026-06-15: 上表配色与科目视角一致——按 Cost Code 层级上底色(GridRow.background)。
+            _bg = getattr(row, "background", None)
+            row_bg = QBrush(QColor(_bg)) if _bg and _bg != "#FFFFFF" else None
             for c, col in enumerate(cols):
                 item = QStandardItem(str(row.cells.get(col.key, "")))
                 item.setEditable(False)
@@ -250,11 +271,14 @@ class PaymentViewWidget(QWidget):
                     f.setBold(True)
                     item.setFont(f)
                     item.setBackground(total_bg)
+                elif row_bg is not None:
+                    item.setBackground(row_bg)
                 model.setItem(r, c, item)
         view = QTableView(self)
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色)。
         attach_excel_column_filter(view, model)
-        view.setAlternatingRowColors(True)
+        # 按层级底色后不再要斑马纹(否则与层级色相互干扰), 与科目视角一致。
+        view.setAlternatingRowColors(False)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
         view.verticalHeader().setVisible(True)  # 显示行号列给左上角「行」折叠格子腾位 Stage2c
@@ -284,9 +308,17 @@ class PaymentViewWidget(QWidget):
         if not timelines:
             return []
 
-        def _sheet(name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None) -> ExportSheet:
+        def _sheet(
+            name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None
+        ) -> ExportSheet:
             cols = build_payment_columns(timeline.months)
-            rows = build_payment_rows(timeline, desc, amounts, getattr(self, "_combined_by_code", None))
+            rows = build_payment_rows(
+                timeline,
+                desc,
+                amounts,
+                getattr(self, "_combined_by_code", None),
+                getattr(self, "_all_codes", None),
+            )
             ecols = [
                 ExportColumn(
                     c.key,
