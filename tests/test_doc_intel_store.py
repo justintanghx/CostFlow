@@ -9,6 +9,7 @@ from __future__ import annotations
 import struct
 
 from costflow.db import (
+    SCHEMA_VERSION,
     CostCodeEmbeddingDAO,
     Database,
     KnowledgeBaseDAO,
@@ -39,11 +40,16 @@ def test_v25_tables_exist_and_migration_idempotent(tmp_path):
         "knowledge_base_entries",
     ):
         assert t in names
-    assert db.fetchone("SELECT value FROM schema_meta WHERE key='version'")["value"] == "25"
+    # v25 四表存在; 版本随 SCHEMA_VERSION 走(v26 起又加了 audit_log uid/synced, 不影响这四表)。
+    assert db.fetchone("SELECT value FROM schema_meta WHERE key='version'")["value"] == str(
+        SCHEMA_VERSION
+    )
     db.close()
     # 重开同一文件 → _ensure_current_schema 再跑一遍, 必须幂等不报错。
     db2 = Database(str(tmp_path / "t.db"))
-    assert db2.fetchone("SELECT value FROM schema_meta WHERE key='version'")["value"] == "25"
+    assert db2.fetchone("SELECT value FROM schema_meta WHERE key='version'")["value"] == str(
+        SCHEMA_VERSION
+    )
     db2.close()
 
 
