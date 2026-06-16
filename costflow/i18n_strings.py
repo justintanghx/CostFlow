@@ -153,6 +153,13 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
 # 列名 / 分组名(E-M2): 已硬编码在 grid_columns.py 158 处, 按**中文原文 → 英文**反查翻译,
 # 渲染期 grid 用 i18n.label() 转换, 免改列定义。英译初稿待 owner 过目。
 COLUMN_LABELS: Dict[str, str] = {
+    # 无流程成本视角 (off-process cost)
+    "无流程成本": "Off-Process Cost",
+    "费用所属Cost Code": "Cost Code",
+    "费用金额": "Amount",
+    "费用事项": "Cost Item",
+    "费用描述": "Cost Description",
+    "支付时间": "Payment Date",
     "ADU面积求和": "ADU Area Sum",
     "中文描述": "Description (CN)",
     "主合同/变更合同": "Main / Change Contract",

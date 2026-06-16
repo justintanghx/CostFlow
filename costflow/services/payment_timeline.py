@@ -104,11 +104,16 @@ def aggregate_monthly_payments(
     project_ids: set[str] | None = None,
     record_keys: set[str] | None = None,
     granularity: str = "month",
+    off_process_rows: "list[dict] | None" = None,
 ) -> dict[str, MonthlyPaymentTimeline]:
     """按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。
 
     ``project_ids`` 限定项目; ``record_keys`` 限定流程(用当前筛选的流程 record_key 集合, 让付款
     视角随项目筛选缩小范围)。两者皆 None = 全部。``granularity`` = 月/周/半月/季度(时间轴粒度)。
+
+    ``off_process_rows``: 「无流程成本」行(dict: ``pid``/``code``/``amount``/``pay_date``, 调用方只传
+    计入动态=是的)。它们不在 ``split_rows`` 表里(从不持久化), 故在此按支付时间(YYYYMMDD)同样分月计入,
+    让付款视角把无流程成本算进对应月份。``record_keys`` 不作用于它们(显式补行); 但仍尊重 ``project_ids``。
     """
     flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
     split_rows = db.fetchall(
@@ -138,6 +143,20 @@ def aggregate_monthly_payments(
         mk = period_key(d, granularity)
         acc.setdefault(pid, {}).setdefault(code, {})
         acc[pid][code][mk] = acc[pid][code].get(mk, 0.0) + _to_float(r["split_amount"])
+        proj_dates.setdefault(pid, set()).add(d)
+
+    # 无流程成本(off-process): 显式补行, 按支付时间同样分月计入(不受 record_keys 限制)。
+    for opr in off_process_rows or []:
+        pid = str(opr.get("pid") or "")
+        if not pid or (project_ids is not None and pid not in project_ids):
+            continue
+        d = parse_payment_date(opr.get("pay_date", ""))
+        if d is None:
+            continue
+        code = str(opr.get("code") or "").strip() or UNRECOGNIZED_CODE
+        mk = period_key(d, granularity)
+        acc.setdefault(pid, {}).setdefault(code, {})
+        acc[pid][code][mk] = acc[pid][code].get(mk, 0.0) + _to_float(opr.get("amount"))
         proj_dates.setdefault(pid, set()).add(d)
 
     out: dict[str, MonthlyPaymentTimeline] = {}

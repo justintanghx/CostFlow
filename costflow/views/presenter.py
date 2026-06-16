@@ -241,6 +241,67 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     return rows
 
 
+_OFF_PROCESS_GRID_KEYS = (
+    "op_project",
+    "op_cost_code",
+    "op_amount",
+    "op_cost_item",
+    "op_cost_desc",
+    "op_payee",
+    "op_pay_date",
+    "op_include_dynamic",
+)
+
+
+def build_off_process_rows(db) -> List[GridRow]:
+    """无流程成本视角行(``cloud_off_process_cost``)。每行一条可编辑记录 + 末尾空「新增」行。
+
+    项目/Cost Code/收款单位显示为可读值(下拉单选编辑); 是否计入动态默认「是」。手动录入没走
+    Lark/Ramp 流程、但确实发生的费用 → 经控制器合成虚拟流程拆分计入动态成本。"""
+    from costflow.db import OffProcessCostDAO
+
+    rows: List[GridRow] = []
+    if db is None:
+        return rows
+    for r in OffProcessCostDAO(db).list("local"):
+        oid = str(r["id"] or "")
+        row = GridRow(
+            row_id=f"offproc-{oid}",
+            record_id=-1,
+            level=0,
+            is_group=False,
+            background="#FFFFFF",
+        )
+        row.cells["op_project"] = str(r["project_name"] or "")
+        row.cells["op_cost_code"] = str(r["cost_code"] or "")
+        row.cells["op_amount"] = str(r["amount"] or "")
+        row.cells["op_cost_item"] = str(r["cost_item"] or "")
+        row.cells["op_cost_desc"] = str(r["cost_desc"] or "")
+        row.cells["op_payee"] = str(r["payee"] or "")
+        row.cells["op_pay_date"] = str(r["pay_date"] or "")
+        row.cells["op_include_dynamic"] = "否" if str(r["include_in_dynamic"] or "").strip() == "否" else "是"
+        row.editable_override.update(_OFF_PROCESS_GRID_KEYS)
+        row.raw_cells.update({"off_process_id": oid, "view_key": "off_process_cost"})
+        rows.append(row)
+    # 末尾空白「新增无流程成本」行(id="")——在此行直接录入即新建一条。
+    blank = GridRow(
+        row_id="offproc-",
+        record_id=-1,
+        level=0,
+        is_group=False,
+        background="#FFFFFF",
+    )
+    for k in _OFF_PROCESS_GRID_KEYS:
+        blank.cells[k] = "是" if k == "op_include_dynamic" else ""
+    blank.editable_override.update(_OFF_PROCESS_GRID_KEYS)
+    blank.raw_cells.update(
+        {"off_process_id": "", "view_key": "off_process_cost", "is_blank_add": True}
+    )
+    blank.tooltips["op_project"] = "在此行直接录入即新增一条无流程成本(支付时间填 8 位 YYYYMMDD)。"
+    rows.append(blank)
+    return rows
+
+
 def contract_project_ids(contract) -> List[str]:
     """合同头多选的项目清单(R1)。优先 ``raw_json['project_ids']``, 回退单 ``project_id``。"""
     import json

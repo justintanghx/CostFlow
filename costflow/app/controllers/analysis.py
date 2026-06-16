@@ -81,6 +81,7 @@ class AnalysisMixin:
             ("project_budget", "项目预算", "view.project_budget"),
             ("flow", "流程视角", "view.flow"),
             ("contract_ledger", "合同台账", "view.contract_ledger"),
+            ("off_process_cost", "无流程成本", "view.off_process_cost"),
             ("worker_roster", "工人名单", "view.worker_roster"),
             ("cost_code", "科目视角", "view.cost_code"),
             ("supplier", "供应商视角", "view.supplier"),
@@ -1359,6 +1360,9 @@ class AnalysisMixin:
         if action_id == "view.contract_ledger" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.CONTRACT_LEDGER)
             return
+        if action_id == "view.off_process_cost" and ViewMode is not None:
+            self._v2_on_view_mode_changed(ViewMode.OFF_PROCESS_COST)
+            return
         if action_id == "view.worker_roster" and ViewMode is not None:
             self._v2_on_view_mode_changed(ViewMode.WORKER_ROSTER)
             return
@@ -1594,6 +1598,8 @@ class AnalysisMixin:
                 return "contract_ledger"
             if self._v2_view_mode == ViewMode.WORKER_ROSTER:
                 return "worker"
+            if self._v2_view_mode == ViewMode.OFF_PROCESS_COST:
+                return "off_process"
         except Exception:
             pass
         return None
@@ -1614,6 +1620,9 @@ class AnalysisMixin:
             return
         if kind == "worker":
             self._v2_worker_add_row()
+            return
+        if kind == "off_process":
+            self._v2_scroll_to_add_row()  # 末尾空白行直接录入, 不弹窗
             return
         if kind == "vendor":
             self._v2_scroll_to_add_row()  # 条8: 末尾空白行直接编辑, 不弹窗
@@ -1671,6 +1680,9 @@ class AnalysisMixin:
             return
         if kind == "worker":
             self._v2_worker_delete_selected()
+            return
+        if kind == "off_process":
+            self._v2_off_process_delete_selected()
             return
         if kind is None or self._costflow_db is None or self._v2_dyn_grid is None:
             return
@@ -2521,6 +2533,52 @@ class AnalysisMixin:
             return
         self._v2_recalc_and_refresh()  # R10
 
+    def _v2_off_process_delete_selected(self) -> None:
+        """删除当前选中的无流程成本行(软删)。删除后该行的动态成本贡献自动从各视角消失
+        (合成行每次刷新从 DAO 重建, soft_delete 后 list() 不再含它 → 不再注入)。"""
+        if self._costflow_db is None or self._v2_dyn_grid is None:
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import OffProcessCostDAO
+
+        model = self._v2_dyn_grid.grid_model()
+        all_rows = model.rows() if model is not None else []
+        sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
+        oids: list[str] = []
+        olabels: dict[str, str] = {}
+        oprojects: dict[str, str] = {}
+        for i in sel:
+            if 0 <= i < len(all_rows):
+                r = all_rows[i]
+                oid = str(r.raw_cells.get("off_process_id") or "")
+                if oid:
+                    oids.append(oid)
+                    olabels[oid] = str(r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid)
+                    oprojects[oid] = str(r.cells.get("op_project") or "")
+        oids = [o for o in dict.fromkeys(oids) if o]
+        if not oids:
+            QMessageBox.information(self, "删除选中行", "请先选中要删除的无流程成本行。")
+            return
+        if (
+            QMessageBox.question(self, "删除选中行", f"确认删除 {len(oids)} 条无流程成本？")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dao = OffProcessCostDAO(self._costflow_db)
+        try:
+            for o in oids:
+                dao.soft_delete("local", o)
+                self._v2_enqueue_sync("off_process_cost", o, {"org_id": "local", "id": o})
+                self._v2_log_master_change(
+                    "delete", "off_process_cost", o,
+                    project_id=oprojects.get(o, ""), label=olabels.get(o, o),
+                )
+        except Exception as e:
+            QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
+            return
+        self._v2_recalc_and_refresh()
+
     def _v2_import_worker_roster(self) -> None:
         """工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种
         合并 upsert(已存在则更新, 不重复建行); 无 Cost Code 的按工种自动识别。仿科目释义/合同导入。"""
@@ -2630,6 +2688,137 @@ class AnalysisMixin:
             msg += f"\n清理历史空工种行 {purged} 条。"
         QMessageBox.information(self, "工人名单导入", msg)
 
+    def _v2_import_off_process_cost(self) -> None:
+        """无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。
+
+        owner 2026-06-16: 导入由用户选择匹配列。项目/收款单位/Cost Code 解析回 id/裸码; 计入动态
+        默认「是」。新行高亮到保存; 接审计 + 同步(整表覆盖含软删 tombstone)。"""
+        if self._costflow_db is None:
+            return
+        from costflow.services.permissions import ACTION_IMPORT_OFF_PROCESS_COST
+
+        if not self._v2_guard_import(ACTION_IMPORT_OFF_PROCESS_COST, "无流程成本导入"):
+            return
+        from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+        from costflow.db import OffProcessCostDAO
+        from costflow.services.excel_safe_read import safe_load_workbook
+        from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择无流程成本 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
+        )
+        if not path:
+            return
+        try:
+            wb = safe_load_workbook(path, data_only=True)
+        except Exception as e:
+            QMessageBox.warning(self, "无流程成本导入", f"无法打开 Excel:\n{e}")
+            return
+        names = wb.sheetnames
+        if not names:
+            QMessageBox.information(self, "无流程成本导入", "工作簿没有工作表。")
+            return
+        if len(names) == 1:
+            sheet_name = names[0]
+        else:
+            sheet_name, ok = QInputDialog.getItem(
+                self, "选择工作表", "请选择无流程成本所在工作表:", names, 0, False
+            )
+            if not ok:
+                return
+        ws = wb[sheet_name]
+        values = [[c.value for c in row] for row in ws.iter_rows()]
+        if len(values) < 2:
+            QMessageBox.information(self, "无流程成本导入", "工作表没有数据行。")
+            return
+        header = [str(v or "").strip() for v in values[0]]
+        src_cols = [h for h in header if h]
+        # 由用户挑各列匹配哪个字段(owner: 导入由用户选择匹配列)。
+        targets = [
+            TargetSpec("project_name", "项目名称", required=True),
+            TargetSpec("cost_code", "费用所属Cost Code", required=True),
+            TargetSpec("amount", "费用金额", required=True),
+            TargetSpec("pay_date", "支付时间", required=True, hint="8 位 YYYYMMDD"),
+            TargetSpec("payee", "收款单位"),
+            TargetSpec("cost_item", "费用事项"),
+            TargetSpec("cost_desc", "费用描述"),
+        ]
+        dlg = ColumnMappingDialog(src_cols, targets, title="无流程成本 列匹配", parent=self)
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+        sel = dlg.selection()  # {target_key: source_column_name}
+        col_idx = {k: header.index(v) for k, v in sel.items() if v and v in header}
+
+        def _cell(row, key):
+            i = col_idx.get(key)
+            if i is None or i >= len(row):
+                return ""
+            return str(row[i] if row[i] is not None else "").strip()
+
+        resolver = self._v2_project_resolver()
+        vres = self._v2_vendor_resolver()
+        idx = getattr(self, "_costflow_cost_codes", None)
+        dao = OffProcessCostDAO(self._costflow_db)
+        added = 0
+        bad_date = 0
+        touched: list[str] = []
+        for row in values[1:]:
+            pname = _cell(row, "project_name")
+            code_raw = _cell(row, "cost_code")
+            amount = _cell(row, "amount")
+            if not (pname or code_raw or amount):
+                continue  # 整行空, 跳过
+            pid = ""
+            if resolver and pname:
+                res = resolver.resolve_token(pname)
+                pid = getattr(res, "project_id", "") or ""
+                pname = getattr(res, "project_name", "") or pname
+            code = code_raw
+            if idx is not None and code_raw:
+                ent = idx.get(code_raw)
+                if ent is not None:
+                    code = ent.code
+            payee = _cell(row, "payee")
+            vid = ""
+            if vres and payee:
+                vr = vres.resolve_one(payee)
+                vid = getattr(vr, "vendor_id", "") or ""
+                payee = getattr(vr, "vendor_name", "") or payee
+            pay_date = _cell(row, "pay_date")
+            if pay_date and len(pay_date) >= 8 and pay_date[:8].isdigit():
+                pay_date = pay_date[:8]
+            elif pay_date:
+                bad_date += 1
+            oid = dao.upsert(
+                "local",
+                "",
+                project_id=pid,
+                project_name=pname,
+                cost_code=code,
+                amount=amount,
+                cost_item=_cell(row, "cost_item"),
+                cost_desc=_cell(row, "cost_desc"),
+                vendor_id=vid,
+                payee=payee,
+                pay_date=pay_date,
+                include_in_dynamic="是",
+            )
+            self._v2_enqueue_sync("off_process_cost", oid, {"org_id": "local", "id": oid})
+            self._v2_log_master_change(
+                "insert", "off_process_cost", oid, project_id=pid, label=(payee or pname or oid)
+            )
+            touched.append(oid)
+            added += 1
+        self._v2_enqueue_master_table_full("off_process_cost", "cloud_off_process_cost", "id")
+        if hasattr(self, "_v2_mark_imported"):
+            self._v2_mark_imported("off_process", touched)
+        self._v2_recalc_and_refresh()
+        msg = f"导入完成：新增 {added} 条无流程成本。"
+        if bad_date:
+            msg += f"\n其中 {bad_date} 条支付时间非 8 位 YYYYMMDD(已照原样导入, 但不会进付款视角分月, 请在表里更正)。"
+        QMessageBox.information(self, "无流程成本导入", msg)
+
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
         if self._costflow_db is None:
@@ -2647,6 +2836,9 @@ class AnalysisMixin:
                 return
             if self._v2_view_mode == ViewMode.WORKER_ROSTER:
                 self._v2_import_worker_roster()
+                return
+            if self._v2_view_mode == ViewMode.OFF_PROCESS_COST:
+                self._v2_import_off_process_cost()
                 return
             if self._v2_view_mode == ViewMode.PROJECT_INFO:
                 from PyQt6.QtWidgets import QMessageBox as _QMB

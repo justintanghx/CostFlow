@@ -146,6 +146,10 @@ class SplitRow:
     # Volatile metadata (not persisted):
     is_synthetic: bool = False  # True for the unsplit primary row
     split_dim: str = ""  # "project" | "cost_code" | "both" | "none"
+    # 无流程成本(off-process cost): True 表示这是从「无流程成本」表合成的虚拟拆分行(不是 Lark/Ramp
+    # 流程数据)。用于在 流程视角 / 合同匹配 / 拆分缓存持久化 处把它滤掉(它本就没有流程, 也无合同,
+    # 也不该被写进 split_rows 表——每次从 OffProcessCostDAO 重建)。别复用 is_synthetic(那是未拆分主行)。
+    is_off_process: bool = False
 
     @property
     def background(self) -> str:

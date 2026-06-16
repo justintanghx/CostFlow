@@ -166,6 +166,7 @@ class GridMixin:
                     ViewMode.COST_CODE_DICT: ("cost_code_dict", "code"),
                     ViewMode.CONTRACT_LEDGER: ("contract_ledger", "contract_id"),
                     ViewMode.WORKER_ROSTER: ("worker_roster", "worker_id"),
+                    ViewMode.OFF_PROCESS_COST: ("off_process", "off_process_id"),
                 }.get(mode)
                 if spec:
                     scope, key = spec
@@ -328,8 +329,24 @@ class GridMixin:
                 recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
         record_keys = {str(getattr(r, "record_key", "") or "") for r in recs} - {""}
         granularity = pv.current_granularity() if hasattr(pv, "current_granularity") else "month"
+        # 无流程成本(计入动态=是)按支付时间分月补进付款视角(组合全景, 不受流程筛选限制)。
+        from costflow.services.off_process_cost import normalised_in_dynamic
+
+        opc_rows = [
+            {
+                "pid": str(r.get("project_id") or ""),
+                "code": str(r.get("cost_code") or ""),
+                "amount": r.get("amount"),
+                "pay_date": str(r.get("pay_date") or ""),
+            }
+            for r in self._v2_off_process_rows()
+            if normalised_in_dynamic(r.get("include_in_dynamic")) == "是"
+        ]
         timelines = aggregate_monthly_payments(
-            db, record_keys=record_keys or None, granularity=granularity
+            db,
+            record_keys=record_keys or None,
+            granularity=granularity,
+            off_process_rows=opc_rows,
         )
         # 「科目中文描述」列要中文(desc_zh), 缺中文才退英文(与科目视角 cc_desc_zh 同口径); 修
         # owner 验收: 付款视角该列显示了英文(Allowances…)。req#2。
@@ -485,6 +502,68 @@ class GridMixin:
             print(f"_v2_metrics_contract_inputs warning: {e}")
         return out
 
+    # ---- 无流程成本(off-process cost)注入 -------------------------------------
+    def _v2_off_process_rows(self) -> list:
+        """当前(未软删)「无流程成本」表行 (dict 列表)。库缺失/出错回退空。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return []
+        try:
+            from costflow.db import OffProcessCostDAO
+
+            return OffProcessCostDAO(db).list("local")
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_off_process_rows warning: {e}")
+            return []
+
+    def _v2_off_process_record_ids(self) -> set:
+        """当前注入引擎的无流程成本合成 record_id 集合(供合同匹配/缓存持久化排除用)。"""
+        return set(getattr(self, "_v2_off_process_rids", None) or set())
+
+    def _v2_inject_off_process(self, records):
+        """把「无流程成本」表合成为虚拟 Record + 叶子 SplitRow 注入拆分引擎, 返回
+        ``records + 合成 records``(供 build_rows / subject_amounts 一并消费)。
+
+        幂等且自愈删除: 每次先清掉上轮注入的合成行(引擎里删除的行即消失), 再注入当前 DAO 行。
+        合成行带 ``is_off_process`` 标记, 由 流程视角 / 合同匹配 / 拆分缓存持久化 各自排除。"""
+        engine = self._costflow_split_engine
+        base = list(records or [])
+        if engine is None:
+            return base
+        try:
+            from costflow.services.off_process_cost import (
+                build_off_process_synthetics,
+                normalised_in_dynamic,
+            )
+
+            # 清上轮(防删除/改动后的旧合成行残留在引擎里)。
+            for rid in getattr(self, "_v2_off_process_rids", None) or set():
+                engine.rows_by_record.pop(rid, None)
+            for row_id in getattr(self, "_v2_off_process_row_ids", None) or set():
+                engine.all_rows.pop(row_id, None)
+            # 只注入「是否计入动态=是」的行: 否 的行不计入任何视角(与真实流程标「否」一致 —— 科目/供应商
+            # 自带 in-dynamic 闸, 但工人/费用类别视角不闸, 故在源头过滤, 保证 否 在五视角全不计)。
+            # 否 的行仍显示在「无流程成本」视角本表(用户在那里改回是)。
+            rows_yes = [
+                r for r in self._v2_off_process_rows() if normalised_in_dynamic(r.get("include_in_dynamic")) == "是"
+            ]
+            syn_records, syn_splits = build_off_process_synthetics(rows_yes)
+            by_rid: dict = {}
+            row_ids: set = set()
+            for sr in syn_splits:
+                by_rid.setdefault(sr.record_id, []).append(sr)
+                row_ids.add(sr.row_id)
+            for rid, srs in by_rid.items():
+                engine.rows_by_record[rid] = srs
+                for sr in srs:
+                    engine.all_rows[sr.row_id] = sr
+            self._v2_off_process_rids = {rec.record_id for rec in syn_records}
+            self._v2_off_process_row_ids = row_ids
+            return base + syn_records
+        except Exception as e:  # noqa: BLE001 — 注入失败不阻断主表渲染
+            print(f"_v2_inject_off_process warning: {e}")
+            return base
+
     def _v2_subject_amounts_by_project(self, records) -> dict:
         """每个项目(按 split.recognized_project_id)的科目口径逐码金额。
 
@@ -498,6 +577,8 @@ class GridMixin:
         cost_codes = self._costflow_cost_codes
         if engine is None or cost_codes is None:
             return out
+        # 无流程成本注入(付款/指标的预算+动态列据此口径) → 这些列含无流程成本。
+        records = self._v2_inject_off_process(records)
         self._v2_ensure_splits_for_records(records)
         contracts_by_row = self._v2_build_contracts_by_row(engine, records)
         budgets = self._v2_load_budgets()
@@ -1308,6 +1389,7 @@ class GridMixin:
                 build_cost_code_dict_rows,
                 build_cost_summary_rows,
                 build_footer_row,
+                build_off_process_rows,
                 build_project_info_rows,
                 build_rows,
             )
@@ -1452,6 +1534,34 @@ class GridMixin:
                 self._v2_update_grid_summary_bar(records, rows)
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText(f"科目释义：共 {len(rows):,} 条科目。")
+                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+                return
+            if getattr(self._v2_view_mode, "value", "") == "off_process_cost":
+                rows = (
+                    build_off_process_rows(self._costflow_db)
+                    if self._costflow_db is not None
+                    else []
+                )
+                self._v2_base_grid_rows = list(rows)
+                rows = self._v2_apply_header_filters_to_rows(rows)
+                mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+                frozen_count = int(
+                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+                )
+                self._v2_dyn_grid.apply_state(
+                    rows=rows,
+                    footer=None,
+                    mode=self._v2_view_mode,
+                    hidden_keys=self._v2_hidden_keys,
+                    frozen_count=frozen_count,
+                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
+                )
+                self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+                self._v2_update_header_markers()
+                self._v2_update_grid_summary_bar(records, rows)
+                if hasattr(self, "lbl_table_hint"):
+                    real = sum(1 for r in rows if not r.raw_cells.get("is_blank_add"))
+                    self.lbl_table_hint.setText(f"无流程成本：共 {real:,} 条。")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if getattr(self._v2_view_mode, "value", "") == "contract_ledger":
@@ -1618,6 +1728,16 @@ class GridMixin:
             if split_engine is None or cost_codes is None:
                 self._v2_dyn_grid.set_rows([])
                 return
+            # 无流程成本注入: 科目/供应商/费用类别/工人名单 视角把「无流程成本」表算进动态成本
+            # (合成虚拟流程行)。流程视角/成本汇总 不注入(流程视角=真实流程; 合成行带 is_off_process
+            # 标记, 合同匹配/拆分缓存持久化 各自排除)。
+            if getattr(self._v2_view_mode, "value", "") in (
+                "cost_code",
+                "supplier",
+                "fee_category",
+                "worker_roster",
+            ):
+                records = self._v2_inject_off_process(records)
             t0 = time.perf_counter()
             self._v2_ensure_splits_for_records(records)
             self._v2_perf("v2_refresh.ensure_splits", t0, records=len(records))
@@ -1977,6 +2097,7 @@ class GridMixin:
                 ViewMode.COST_CODE_DICT: ("＋新增科目", "－删除选中科目", True),
                 ViewMode.CONTRACT_LEDGER: ("＋新增合同", "－删除选中合同", True),
                 ViewMode.WORKER_ROSTER: ("＋新增工人", "－删除选中工人", True),
+                ViewMode.OFF_PROCESS_COST: ("＋新增无流程成本", "－删除选中行", True),
             }.get(self._v2_view_mode)
             # 导入按钮文案/提示按视角上下文化(让 owner 一眼看懂这是导入「什么」)。
             imp_label = {
@@ -1997,6 +2118,10 @@ class GridMixin:
                     "导入工人名单…",
                     "从 Excel 批量导入工人名单(列含 工人姓名/工种/日薪/时薪/Cost Code); "
                     "按姓名+工种合并, 工种自动识别 Cost Code",
+                ),
+                ViewMode.OFF_PROCESS_COST: (
+                    "导入无流程成本…",
+                    "从 Excel 批量导入无流程成本(由你选择各列匹配哪个字段)",
                 ),
             }.get(self._v2_view_mode)
         except Exception:

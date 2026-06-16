@@ -52,6 +52,7 @@ ACTION_IMPORT_PROJECT_AREA = "import_project_area"  # 项目信息(面积表)
 ACTION_IMPORT_CONTRACT_SCOPE = "import_contract_scope"  # 承包范围表
 ACTION_IMPORT_CONTRACT_LEDGER = "import_contract_ledger"  # 合同台账
 ACTION_IMPORT_WORKER_ROSTER = "import_worker_roster"  # 工人名单
+ACTION_IMPORT_OFF_PROCESS_COST = "import_off_process_cost"  # 无流程成本
 ACTION_IMPORT_SOURCE_DATA = "import_source_data"  # 源数据(Lark/Payment/Ramp)
 
 #: 所有「导入」类操作(预算导入沿用历史 ``ACTION_IMPORT_BUDGET``)。编辑者默认允许, 可逐项 deny。
@@ -65,6 +66,7 @@ IMPORT_ACTIONS = frozenset(
         ACTION_IMPORT_CONTRACT_SCOPE,
         ACTION_IMPORT_CONTRACT_LEDGER,
         ACTION_IMPORT_WORKER_ROSTER,
+        ACTION_IMPORT_OFF_PROCESS_COST,
         ACTION_IMPORT_SOURCE_DATA,
     }
 )

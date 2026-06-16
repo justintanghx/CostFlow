@@ -334,6 +334,18 @@ class EditingMixin:
         if str(row_id or "").startswith("worker-"):
             self._v2_save_worker_roster_field(row_id, col_key, old, new)
             return
+        if str(row_id or "").startswith("offproc-"):
+            self._v2_save_off_process_field(row_id, col_key, old, new)
+            return
+        # 科目视角里「无流程成本」合成行(row_id="OFFPROC:<id>-L0"): 改是否计入动态 → 路由回本表
+        # (不写 cell_state, 否则合成时被表字段覆盖、改了等于没改)。其余列在本表(无流程成本视角)改。
+        from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
+
+        if str(row_id or "").startswith(OFF_PROCESS_KEY_PREFIX):
+            if str(col_key) == "include_in_dynamic":
+                oid = str(row_id).removeprefix(OFF_PROCESS_KEY_PREFIX).removesuffix("-L0")
+                self._v2_save_off_process_field(f"offproc-{oid}", "op_include_dynamic", old, new)
+            return
         if str(col_key) == "attributed_contract":
             self._v2_save_attributed_contract(row_id, new)
             return
@@ -1192,6 +1204,105 @@ class EditingMixin:
 
             QMessageBox.warning(self, "工人名单", f"保存工人名单失败：\n{e}")
         # R10: 工人 Cost Code 改动影响科目视角 R4 归位 → 重算刷新所有视角。
+        self._v2_recalc_and_refresh()
+
+    def _v2_save_off_process_field(self, row_id: str, col_key: str, old, new) -> None:
+        """编辑无流程成本单元格(``row_id`` = ``offproc-{id}``, id 空=尾部「新增」行→新建)。
+
+        项目/Cost Code/收款单位是下拉单选 → 解析回 id(项目/供应商)或裸码(Cost Code)随名一起存;
+        支付时间校验 8 位 YYYYMMDD(不合格弹窗拒绝, 还原)。保存=三件一起: 写 DAO + 入同步队列 + 记审计。
+        改动后重算刷新 → 科目/供应商/费用类别/付款/工人 即时跟随(删除/改否同理由刷新自愈)。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.db import OffProcessCostDAO
+        from costflow.services.off_process_cost import normalised_in_dynamic
+        from costflow.services.payment_timeline import parse_payment_date
+
+        if self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        oid = str(row_id or "").removeprefix("offproc-").strip()
+        val = "" if new is None else str(new).strip()
+        dao = OffProcessCostDAO(self._costflow_db)
+        cur = dao.get("local", oid) if oid else None
+
+        def _f(key, default=""):
+            return str(cur[key] or "") if cur is not None else default
+
+        fields = {
+            "project_id": _f("project_id"),
+            "project_name": _f("project_name"),
+            "cost_code": _f("cost_code"),
+            "amount": _f("amount"),
+            "cost_item": _f("cost_item"),
+            "cost_desc": _f("cost_desc"),
+            "vendor_id": _f("vendor_id"),
+            "payee": _f("payee"),
+            "pay_date": _f("pay_date"),
+            "include_in_dynamic": _f("include_in_dynamic") or "是",
+        }
+        try:
+            if col_key == "op_project":
+                fields["project_name"] = val
+                resolver = self._v2_project_resolver()
+                res = resolver.resolve_token(val) if (resolver and val) else None
+                fields["project_id"] = getattr(res, "project_id", "") if res else ""
+                if res and getattr(res, "project_name", ""):
+                    fields["project_name"] = res.project_name
+            elif col_key == "op_cost_code":
+                idx = getattr(self, "_costflow_cost_codes", None)
+                ent = idx.get(val) if (idx is not None and val) else None
+                fields["cost_code"] = ent.code if ent is not None else val
+            elif col_key == "op_payee":
+                fields["payee"] = val
+                vres = self._v2_vendor_resolver()
+                r = vres.resolve_one(val) if (vres and val) else None
+                fields["vendor_id"] = getattr(r, "vendor_id", "") if r else ""
+                if r and getattr(r, "vendor_name", ""):
+                    fields["payee"] = r.vendor_name
+            elif col_key == "op_amount":
+                fields["amount"] = val
+            elif col_key == "op_cost_item":
+                fields["cost_item"] = val
+            elif col_key == "op_cost_desc":
+                fields["cost_desc"] = val
+            elif col_key == "op_pay_date":
+                if val and parse_payment_date(val) is None:
+                    QMessageBox.warning(
+                        self, "无流程成本",
+                        "支付时间必须是 8 位 YYYYMMDD(如 20241015)。付款视角按它分月取数。",
+                    )
+                    self._v2_refresh_grid()  # 还原非法输入
+                    return
+                fields["pay_date"] = val
+            elif col_key == "op_include_dynamic":
+                fields["include_in_dynamic"] = normalised_in_dynamic(val)
+            else:
+                self._v2_refresh_grid()
+                return
+            # 新建(空 id)且整行仍空 → 不创建空记录。
+            if not oid and not any(
+                fields[k] for k in ("project_name", "cost_code", "amount", "cost_item", "cost_desc", "payee", "pay_date")
+            ):
+                self._v2_refresh_grid()
+                return
+            saved = dao.upsert("local", (oid or None), **fields)
+            self._v2_enqueue_sync("off_process_cost", saved, {"org_id": "local", "id": saved})
+            self._v2_log_master_change(
+                "modify" if oid else "insert",
+                "off_process_cost",
+                saved,
+                project_id=fields.get("project_id", ""),
+                field_key=col_key,
+                old_value=("" if old is None else str(old)),
+                new_value=val,
+                label=fields.get("cost_item") or fields.get("payee") or "无流程成本",
+            )
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "无流程成本", f"保存无流程成本失败：\n{e}")
+            self._v2_refresh_grid()
+            return
+        # 改动影响动态成本 → 重算刷新所有视角(科目/供应商/费用类别/付款/工人即时跟随)。
         self._v2_recalc_and_refresh()
 
     def _v2_save_attributed_contract(self, row_id, value) -> None:

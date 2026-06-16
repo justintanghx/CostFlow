@@ -40,6 +40,7 @@ class ViewMode(str, Enum):
     WORKER_ROSTER = "worker_roster"  # 工人名单 (动态成本大改造 II, R2)
     PAYMENT = "payment"  # 付款视角 (按月时间轴表 + 柱线图, 大改造III C)
     COST_REPORT = "cost_report"  # 成本报告 (拍照对比 + 后评估, 大改造III D, 独立 widget)
+    OFF_PROCESS_COST = "off_process_cost"  # 无流程成本 (手动录入没走流程的费用, 计入动态成本)
 
 
 # Group ids
@@ -83,6 +84,7 @@ G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"  # 科目释义字典栏
 G_LEDGER = "ledger_band"  # 合同台账栏 (动态成本大改造 M3)
 G_WORKER = "worker_band"  # 工人名单栏 (动态成本大改造 II, R2)
+G_OFF_PROCESS = "off_process_band"  # 无流程成本栏
 
 # 兼容旧导入（部分 presenter 代码仍引用）。新代码全部走上面的 G_* 常量。
 G_DYNAMIC = G_DYN_CODE
@@ -358,6 +360,13 @@ GROUPS: List[GridGroup] = [
     ),
     GridGroup(
         G_WORKER, "工人名单", visible_modes={ViewMode.WORKER_ROSTER}, bg="#E2F2EF", fg="#0F4C46"
+    ),
+    GridGroup(
+        G_OFF_PROCESS,
+        "无流程成本",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+        bg="#F3E8F7",
+        fg="#5B2A86",
     ),
 ]
 
@@ -1673,6 +1682,82 @@ COLUMNS: List[GridColumn] = [
         width=150,
         is_amount=True,
         visible_modes={ViewMode.WORKER_ROSTER},
+    ),
+    # ----- 无流程成本视角 (手动录入没走流程的费用, 计入动态成本) -----
+    # 项目/Cost Code/收款单位 = 与科目视角识别单元格同款下拉单选(projects/cost_codes/vendors)。
+    # 支付时间 = 8 位 YYYYMMDD(付款视角按它分月, 保存处校验)。是否计入动态默认「是」, 改「否」即从
+    # 科目/供应商/费用类别/付款/工人 全部排除(但仍显示在本表, 可在此改回是)。
+    GridColumn(
+        "op_project",
+        "项目名称",
+        G_OFF_PROCESS,
+        editable=True,
+        width=200,
+        dropdown="projects",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_cost_code",
+        "费用所属Cost Code",
+        G_OFF_PROCESS,
+        editable=True,
+        width=220,
+        dropdown="cost_codes",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_amount",
+        "费用金额",
+        G_OFF_PROCESS,
+        editable=True,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_cost_item",
+        "费用事项",
+        G_OFF_PROCESS,
+        editable=True,
+        width=180,
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_cost_desc",
+        "费用描述",
+        G_OFF_PROCESS,
+        editable=True,
+        width=220,
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_payee",
+        "收款单位",
+        G_OFF_PROCESS,
+        editable=True,
+        width=180,
+        dropdown="vendors",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_pay_date",
+        "支付时间",
+        G_OFF_PROCESS,
+        editable=True,
+        width=120,
+        align="center",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
+        "op_include_dynamic",
+        "是否计入动态",
+        G_OFF_PROCESS,
+        editable=True,
+        width=110,
+        align="center",
+        dropdown="yes_no",
+        visible_modes={ViewMode.OFF_PROCESS_COST},
     ),
     # ----- 跨项目成本汇总视角 -----
     GridColumn(

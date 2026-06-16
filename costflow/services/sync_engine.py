@@ -77,6 +77,7 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "contract_ledger": _Mirror("cloud_contract_ledger", ("id",)),
     "contract_ledger_line": _Mirror("cloud_contract_ledger_lines", ("id",)),
     "worker_master": _Mirror("cloud_worker_master", ("id",)),
+    "off_process_cost": _Mirror("cloud_off_process_cost", ("id",)),
     # 个性化权限规则(Phase 5): 别机也按同一套规则判权 → 走镜像同步。
     "permission_rule": _Mirror("cloud_permission_rules", ("id",)),
 }

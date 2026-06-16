@@ -587,6 +587,10 @@ class SplitCacheService:
             return cur.rowcount or 0
 
     def _insert_split_row(self, conn, r: SplitRow, record_key: str = "") -> None:
+        # 无流程成本合成行绝不持久化到 split_rows: 它每次刷新从 OffProcessCostDAO 重建(删除即消失),
+        # 写进缓存表会变成“假流程拆分”被当真实数据 hydrate、还会随 split 缓存版本 bump 漏删。
+        if getattr(r, "is_off_process", False):
+            return
         conn.execute(
             """
             INSERT OR REPLACE INTO split_rows(

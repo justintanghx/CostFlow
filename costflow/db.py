@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1166,6 +1166,7 @@ class Database:
         self._apply_v24()
         self._apply_v25()
         self._apply_v26()
+        self._apply_v27()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1634,6 +1635,36 @@ class Database:
                 self._conn.execute(idx_sql)
             except Exception:
                 pass
+
+    def _apply_v27(self) -> None:
+        """v27 — 新增主数据表 无流程成本(cloud_off_process_cost)。纯增量、CREATE IF NOT EXISTS, 幂等。
+
+        记录“费用确实发生但没走 Lark/Ramp 线上流程”的成本。每行被合成为一条虚拟流程拆分,
+        计入动态成本(默认 include_in_dynamic="是", 用户可改"否")。scaffold_table.py 生成。"""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_off_process_cost (
+                id             TEXT PRIMARY KEY,
+                org_id         TEXT,
+                project_name   TEXT,
+                cost_code      TEXT,
+                amount         TEXT,
+                cost_item      TEXT,
+                cost_desc      TEXT,
+                vendor_id      TEXT,
+                payee          TEXT,
+                pay_date       TEXT,
+                include_in_dynamic TEXT,
+                project_id     TEXT,
+                created_at     TEXT,
+                updated_at     TEXT,
+                revision       INTEGER NOT NULL DEFAULT 1,
+                is_deleted     INTEGER NOT NULL DEFAULT 0,
+                deleted_at     TEXT,
+                raw_json       TEXT
+            );
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -3206,6 +3237,101 @@ class WorkerRosterDAO:
             )
 
 
+class OffProcessCostDAO:
+    """无流程成本 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构:
+    org_id + id 主键、软删(is_deleted)、revision、raw_json、时间戳 TEXT(epoch 串)。
+
+    记录“费用确实发生但没走 Lark/Ramp 线上流程”的成本; 每行被合成为一条虚拟流程拆分计入动态成本。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def list(self, org_id: str, include_deleted: bool = False) -> list:
+        sql = "SELECT * FROM cloud_off_process_cost WHERE org_id=?"
+        if not include_deleted:
+            sql += " AND is_deleted=0"
+        return self.db.fetchall(sql + " ORDER BY id", (org_id,))
+
+    def get(self, org_id: str, id: str):
+        return self.db.fetchone(
+            "SELECT * FROM cloud_off_process_cost WHERE org_id=? AND id=?", (org_id, id)
+        )
+
+    def upsert(
+        self,
+        org_id: str,
+        id: str = "",
+        *,
+        project_name=None,
+        cost_code=None,
+        amount=None,
+        cost_item=None,
+        cost_desc=None,
+        vendor_id=None,
+        payee=None,
+        pay_date=None,
+        include_in_dynamic=None,
+        project_id=None,
+        raw_json=None,
+    ) -> str:
+        kid = id or uuid.uuid4().hex
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO cloud_off_process_cost (id, org_id, project_name, cost_code, amount, cost_item, cost_desc, vendor_id, payee, pay_date, include_in_dynamic, project_id, created_at, updated_at, revision, is_deleted, raw_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                        project_name=excluded.project_name,
+                        cost_code=excluded.cost_code,
+                        amount=excluded.amount,
+                        cost_item=excluded.cost_item,
+                        cost_desc=excluded.cost_desc,
+                        vendor_id=excluded.vendor_id,
+                        payee=excluded.payee,
+                        pay_date=excluded.pay_date,
+                        include_in_dynamic=excluded.include_in_dynamic,
+                        project_id=excluded.project_id,
+                        updated_at=excluded.updated_at,
+                        revision=cloud_off_process_cost.revision+1,
+                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_off_process_cost.raw_json END""",
+                (
+                    kid,
+                    org_id,
+                    project_name,
+                    cost_code,
+                    amount,
+                    cost_item,
+                    cost_desc,
+                    vendor_id,
+                    payee,
+                    pay_date,
+                    include_in_dynamic,
+                    project_id,
+                    now,
+                    now,
+                    1,
+                    0,
+                    json.dumps(raw_json or {}, ensure_ascii=False),
+                ),
+            )
+        return kid
+
+    def soft_delete(self, org_id: str, id: str) -> None:
+        self.db.execute(
+            "UPDATE cloud_off_process_cost SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1 "
+            "WHERE org_id=? AND id=?",
+            (str(time.time()), str(time.time()), org_id, id),
+        )
+
+    def restore(self, org_id: str, id: str) -> None:
+        self.db.execute(
+            "UPDATE cloud_off_process_cost SET is_deleted=0, deleted_at=NULL, updated_at=?, revision=revision+1 "
+            "WHERE org_id=? AND id=?",
+            (str(time.time()), org_id, id),
+        )
+
+
 class FilterSynonymDAO:
     """组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。
 
@@ -3928,6 +4054,7 @@ DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
     "custom_cell",
     "vendor_scope",
     "budget",
+    "off_process_cost",
 )
 
 

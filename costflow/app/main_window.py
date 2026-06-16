@@ -2137,6 +2137,9 @@ class MainWindow(
             for sr in (getattr(split_engine, "all_rows", {}) or {}).values():
                 if getattr(sr, "level", None) not in (0, 3):
                     continue
+                # 无流程成本合成行无合同, 不参与合同匹配(否则虚增科目视角的合同范围/合同金额)。
+                if getattr(sr, "is_off_process", False):
+                    continue
                 rec = rec_by_id.get(getattr(sr, "record_id", None))
                 derived = (getattr(rec, "derived", None) or {}) if rec is not None else {}
                 vendor = str(
