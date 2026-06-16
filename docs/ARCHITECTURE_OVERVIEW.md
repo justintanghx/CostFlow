@@ -3,7 +3,7 @@
 > 本文是给人（和接力的 AI 助手）看的**高层架构地图**。逐符号 / 逐模块的权威细节在自动生成的
 > [`SYMBOLS.md`](SYMBOLS.md) 与 [`DEVELOPMENT.md`](DEVELOPMENT.md)（改 `costflow/` 后跑
 > `python scripts/gen_docs.py` 刷新）。质量门：`python -m pytest -q`。
-> 最近更新：2026-06-07（两层拆分模型 + 四视图字面去重改造落地后）。
+> 最近更新：2026-06-17（新增「无流程成本」视角 = 手动录入没走 Lark/Ramp 流程的费用、合成虚拟流程计入动态成本）。
 
 ---
 
@@ -11,7 +11,8 @@
 
 CostFlow 是一个 **PyQt6 Windows 桌面程序**，用于建筑工程的成本 / 付款数据分析。它把从飞书
 （Lark）、Ramp、Payment Lark 导出的流水，规整、拆分、识别项目 / 供应商，再用多个视角（成本汇总、
-项目信息、供应商、合约、科目……）展示和编辑。
+项目信息、供应商、合约、科目……）展示和编辑。除线上流程外，用户还可在「**无流程成本**」视角手动
+录入没走流程、但确实发生的费用（合成虚拟流程一并计入动态成本，见 §6）。
 
 发行形态是「带库 exe」——数据存在随程序分发的 SQLite 库里，正常不会为空。
 
@@ -130,7 +131,7 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 ## 6. 视角（ViewMode）
 
 视角（`ViewMode` 枚举，`toolbar.py` / `app/controllers/analysis.py` 切换）：成本汇总 / 项目信息 / 流程 /
-科目 / 供应商 / 指标 / 费用类别 / 科目释义字典 / 项目预算 / **合同台账** / 工人名单 / 付款 / 成本报告
+科目 / 供应商 / 指标 / 费用类别 / 科目释义字典 / 项目预算 / **合同台账** / **无流程成本** / 工人名单 / 付款 / 成本报告
 （大改造 II/III 陆续新增；旧「合约」已被「合同台账」`cloud_contract_ledger` 取代）。
 
 - **科目视角（COST_CODE，2026-06-12 整体重做）**：`presenter._build_cost_code_view`。顶部 **5 大类合并表头**
@@ -150,8 +151,18 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
   （`Record.derived.recognized_vendor_*`）归桶。流程金额 = 去重流程额、流程拆分金额 = 叶子拆分额。
   `services/analysis_views._build_supplier_view_uncached`（旧式 header+明细）仅供「独立作用域工作台」弹窗 ——
   本应与主视角同一逻辑（历史重复代码，待统一）。
-- **合约视角**：`contract_engine.py` + `contracts` / `contract_rows` 表（与已删的「合同台账」
-  `cloud_contract_ledger` 是两套独立系统）。
+- **无流程成本视角（OFF_PROCESS_COST，2026-06-17 新增；位于「合同台账」右侧）**：= 可编辑表
+  `cloud_off_process_cost`（`OffProcessCostDAO`，schema v27），录入**没走 Lark/Ramp 流程、但确实发生**的费用
+  （项目 / 费用所属 Cost Code / 收款单位 用与科目视角识别格同款下拉单选；金额 / 事项 / 描述 / 8 位支付时间 /
+  是否计入动态[默认是]）。`presenter.build_off_process_rows` 渲染（含末尾空白新增行）；增删行 + 单元格编辑
+  + Excel 用户选列匹配导入（`analysis._v2_import_off_process_cost` + `ColumnMappingDialog`），全程接修改记录 /
+  云端同步 / 权限。**关键机制**：`services/off_process_cost.build_off_process_synthetics` 把每行合成**一条虚拟流程
+  Record + 一条 level-0 叶子 SplitRow**（`record_key="OFFPROC:"+id`，`recognized_*` 直接赋值绕过模糊识别，
+  带 `is_off_process` 标记）；控制器 `_v2_inject_off_process` 在刷新前注入引擎 + records → **科目 / 供应商 /
+  费用类别 / 工人**（内存 flat 路径）与**付款**（`aggregate_monthly_payments` 的 `off_process_rows` 参，按支付时间
+  分月）都计入动态成本。只注入「计入动态=是」的行（改否即从五视角全不计、仍在本表可改回）。**护栏**：合成行
+  **不进流程视角、不参与合同匹配、绝不持久化到 `split_rows`**（每次从 DAO 重建 → 删行即各视角自动消失，
+  split 缓存版本 bump 不丢）。
 - **科目释义视角（2026-06-08 新增）**：= `cloud_cost_code_dict` 的可编辑表（5 列），放「费用类别」右侧、走单 Grid。
   行内改 / 新增行 / 删除行 / Excel 合并导入（`editing._v2_save_cost_code_dict_field`、
   `analysis._v2_dict_add_row` / `_v2_dict_delete_selected` / `_v2_import_scope_file`）。**全局唯一**科目字典。
