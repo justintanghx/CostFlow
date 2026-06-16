@@ -35,6 +35,8 @@ class RecordReview:
     sections: dict = field(
         default_factory=dict
     )  # 6 段文字(identity/cost_code/amount/metric/advice)
+    document: object = None  # ExtractedDocument|None: AI 读出的文档(给新核对结果弹窗用; 无附件=None)
+    file_name: str = ""  # 附件文件名(新弹窗"一、文件分析"标题; worker 据 path 填)
 
 
 def _dominant_proposal(mapping: MappingResult):
@@ -223,4 +225,5 @@ def build_record_review(record_id, system: dict, document=None, mapper=None) -> 
         mapping=mapping,
         status=recon_status(items),
         sections=_sections(system, document, items, mapping),
+        document=document,
     )
