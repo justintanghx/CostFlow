@@ -145,6 +145,43 @@ class FrozenColumnsTest(unittest.TestCase):
         self.g._on_frozen_section_resized(non_froz, 99, 0)  # 模拟隐藏触发的 size=0
         self.assertEqual(self.g.columnWidth(non_froz), 99)  # 主视图列宽不受影响
 
+    # ── owner 2026-06-16「切视角/调列宽/横滚 偶尔错乱, 要 Excel 那样顺滑」: 横滚 z-order 自愈 +
+    #    延后核对(布局定型后再摆正), 不再「切完视角第一眼错位」。──
+    def test_hscroll_reraises_frozen_overlay(self):
+        self.g.set_frozen_count(2)
+        self.assertFalse(self.g._frozen_view.isHidden())
+        called = []
+        self.g._frozen_view.raise_ = lambda: called.append(True)
+        self.g._on_hscroll(40)  # 横滚 → 把冻结 overlay 重提到最上(永远盖住主视图最左列)
+        self.assertTrue(called)
+
+    def test_hscroll_noop_when_not_frozen(self):
+        called = []
+        self.g._frozen_view.raise_ = lambda: called.append(True)
+        self.g._on_hscroll(40)  # 未冻结 → 不动 overlay
+        self.assertFalse(called)
+
+    def test_deferred_reconcile_realigns_after_width_drift(self):
+        self.g.set_frozen_count(2)
+        c0 = self._froz()[0]
+        main_w = self.g.columnWidth(c0)
+        # 制造 overlay 列宽 ≠ 主视图(屏蔽镜像) = 切视角/调列宽时序错位的等价态。
+        self.g._frozen_header.blockSignals(True)
+        self.g._frozen_view.setColumnWidth(c0, 12)
+        self.g._frozen_header.blockSignals(False)
+        self.assertNotEqual(self.g._frozen_view.columnWidth(c0), main_w)
+        self.g._reconcile_frozen_overlays()  # 延后核对落地 → 一次摆正
+        self.assertEqual(self.g._frozen_view.columnWidth(c0), main_w)
+
+    def test_schedule_frozen_reconcile_dedupes(self):
+        self.g._frozen_reconcile_pending = False
+        self.g._schedule_frozen_reconcile()
+        self.assertTrue(self.g._frozen_reconcile_pending)  # 排队一次
+        self.g._schedule_frozen_reconcile()  # 重复调用不重复排队
+        self.assertTrue(self.g._frozen_reconcile_pending)
+        self.g._reconcile_frozen_overlays()  # 落地后清标志, 可再排队
+        self.assertFalse(self.g._frozen_reconcile_pending)
+
     # ── 条7: 冻结时合计行也钉住冻结列(否则横滚后合计行错位, owner「合计跑到识别CostCode列下」)。──
     def _set_footer(self):
         from costflow.views.grid import GridRow

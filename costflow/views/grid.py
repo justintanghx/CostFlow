@@ -32,6 +32,7 @@ from PyQt6.QtCore import (
     QRect,
     QSize,
     Qt,
+    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
@@ -1113,6 +1114,9 @@ class Grid(QTableView):
         # vertical scroll in lockstep with the main view. The user activates
         # this via Grid.set_frozen_count() from the toolbar.
         self._frozen_count: int = 0
+        # 冻结 overlay 「延后核对」去重标志: 切视角/换列集/列宽批量变化后, 把核对推迟到本轮 Qt
+        # 布局结束再做一次, 避免读到尚未定型的列宽 → overlay 错位(owner 报「偶尔错乱」的时序根因)。
+        self._frozen_reconcile_pending = False
         self._frozen_view = QTableView(self)
         self._frozen_view.setModel(self._model)
         self._frozen_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1197,6 +1201,10 @@ class Grid(QTableView):
         self.horizontalScrollBar().valueChanged.connect(
             self._footer_view.horizontalScrollBar().setValue
         )
+        # ★冻结列横滚自愈(owner 报「横滚时偶尔错乱」): 横滚不改列宽, 但主视图重绘后冻结 overlay
+        # 可能被盖住/层级丢失。每次横滚把冻结 overlay(及合计冻结 overlay)重新提到最上, 永远盖住
+        # 主视图最左列。只重提层级, 不重建列(省 per-pixel 开销)。
+        self.horizontalScrollBar().valueChanged.connect(self._on_hscroll)
         self.verticalScrollBar().rangeChanged.connect(lambda *_: self._update_footer_geometry())
 
         # 条7(owner 定): 冻结列时合计行也要把冻结列钉在最左, 否则横滚后合计行与主表冻结列错位
@@ -1241,6 +1249,7 @@ class Grid(QTableView):
         self._apply_spans()
         self._sync_frozen_view()
         self._update_footer_geometry()
+        self._schedule_frozen_reconcile()  # 新视角列宽定型后再核对一次冻结区
 
     def set_matrix_columns(
         self,
@@ -1291,6 +1300,7 @@ class Grid(QTableView):
         self._sync_frozen_view()
         self._update_footer_geometry()
         self._apply_outline_visibility()
+        self._schedule_frozen_reconcile()  # 行/行高定型后再核对一次冻结区
         print(
             f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
         )
@@ -1442,6 +1452,7 @@ class Grid(QTableView):
         self._update_corner_geometry()
         self._update_footer_geometry()
         self._sync_frozen_view()
+        self._schedule_frozen_reconcile()  # 换列集后列宽重排 → 延后核对冻结区贴合
 
     # ---- 左上角格子: 行/列 级别 用户交互 + 持久化 (按视图记) -----------------------
     def _on_corner_row_level(self, n: int) -> None:
@@ -1797,6 +1808,9 @@ class Grid(QTableView):
             return
         self._frozen_count = n
         self._sync_frozen_view()
+        # 视角切换由控制器在 set_view_mode 之后调本方法恢复冻结数 → 此刻列宽可能还没定型,
+        # 延后再核对一次, 摆正(横滚/调列宽前就对齐, 不再「切完视角第一眼错位」)。
+        self._schedule_frozen_reconcile()
 
     def frozen_count(self) -> int:
         return self._frozen_count
@@ -1813,6 +1827,40 @@ class Grid(QTableView):
         n = sum(1 for i in self._visible_logical_columns() if i <= cur)
         self.set_frozen_count(n)
         return self._frozen_count
+
+    def _on_hscroll(self, _value: int) -> None:
+        """横滚时把冻结 overlay 重新提到最上(z-order 自愈), 保证它永远盖在主视图最左列之上。
+
+        横滚不改变列宽 → 不需重建列/几何, 只重提层级, per-pixel 横滚也很轻。"""
+        if self._frozen_count <= 0:
+            return
+        if not self._frozen_view.isHidden():
+            self._frozen_view.raise_()
+        ffv = getattr(self, "_frozen_footer_view", None)
+        if ffv is not None and not ffv.isHidden():
+            ffv.raise_()
+
+    def _schedule_frozen_reconcile(self) -> None:
+        """把冻结 overlay 的完整核对推迟到本轮 Qt 布局结束后再做一次(去重避免重复排队)。
+
+        ★切视角 / 换列集 / 列宽批量变化(自动调宽、伸缩)时, 立即核对会读到「尚未定型」的列宽,
+        overlay 就按错的宽度摆 → 直到下次交互才纠正(owner 报「切视角/调列宽偶尔错乱」的时序根因)。
+        延后到事件循环空闲(singleShot 0)再核对, 此时 Qt 已完成布局, 列宽是最终值, 一次摆正。"""
+        if self._frozen_reconcile_pending:
+            return
+        self._frozen_reconcile_pending = True
+        QTimer.singleShot(0, self._reconcile_frozen_overlays)
+
+    def _reconcile_frozen_overlays(self) -> None:
+        """延后核对的落地: 用主视图当前**真实**列宽/行高重新对齐冻结 overlay 与合计带。"""
+        self._frozen_reconcile_pending = False
+        try:
+            if self._frozen_count > 0:
+                self._sync_frozen_view()
+            self._update_footer_geometry()
+        except RuntimeError:
+            # 延后回调可能在控件已销毁后才触发(测试/关闭期), 底层 C++ 对象没了 → 安全忽略。
+            pass
 
     # ---- copy / paste ----------------------------------------------------
     def copy_selection(self) -> None:
@@ -1992,6 +2040,8 @@ class Grid(QTableView):
         self._footer_view.setColumnWidth(logical_index, new_size)
         self._update_frozen_geometry()
         self._update_footer_geometry()
+        # 自动调宽/伸缩会连发多列 resize 信号, 单次立即核对可能落在中途态; 延后一次最终核对兜底。
+        self._schedule_frozen_reconcile()
 
     def _on_frozen_section_resized(self, logical_index: int, _old: int, new_size: int) -> None:
         """用户在冻结区(overlay)拖动列分隔线时, 把列宽同步回主视图(及 footer), 保持三视图一致。
@@ -2016,6 +2066,8 @@ class Grid(QTableView):
         self._update_frozen_geometry()
         self._update_footer_geometry()
         self._update_corner_geometry()  # Step4/5: 重定位左上角格子控件
+        # 窗口/分隔条拖动后, Qt 可能继续微调列宽(伸缩列); 延后核对兜底, 冻结区始终贴合。
+        self._schedule_frozen_reconcile()
 
     def _update_footer_geometry(self) -> None:
         if not getattr(self, "_footer_view", None) or not self._footer_model.rowCount():
