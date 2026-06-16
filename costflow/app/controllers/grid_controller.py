@@ -361,12 +361,19 @@ class GridMixin:
         except Exception as e:  # noqa: BLE001 — 预算/动态取数失败不应中断付款表
             print(f"payment view amounts warning: {e}")
             amounts_by_project = {}
+        # owner 2026-06-15: 上表与科目视角口径一致——传整套科目释义的码(字典顺序), 没金额的码也排上。
+        all_codes = [
+            str(getattr(e, "code", ""))
+            for e in (getattr(idx, "ordered", []) or [])
+            if getattr(e, "code", "")
+        ]
         pv.load(
             timelines,
             desc_by_code=desc_by_code,
             project_names=project_names,
             amounts_by_project=amounts_by_project,
             combined_by_code=combined_by_code,
+            all_codes=all_codes,
         )
         # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
         try:

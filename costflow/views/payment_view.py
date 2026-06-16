@@ -62,6 +62,7 @@ def build_payment_rows(
     desc_by_code: dict[str, str] | None = None,
     amounts_by_code: dict[str, dict] | None = None,
     combined_by_code: dict[str, str] | None = None,
+    all_codes: list[str] | None = None,
 ) -> list[GridRow]:
     """逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。
 
@@ -108,9 +109,18 @@ def build_payment_rows(
             (amounts_by_code.get(code) or {}).get("desc") or ""
         )
 
+    # owner 2026-06-15: 与科目视角口径一致 —— 排**整套科目释义**(all_codes, 字典顺序), 没金额的码也
+    # 显示(空); 字典里没有的码(非标/未识别)按码序接在后面(= 科目视角 iter_order)。all_codes 缺省时
+    # 退回旧行为(只排有数据的码), 保证纯函数单测/无字典场景不破。
+    if all_codes:
+        dict_order = [str(c) for c in all_codes]
+        dict_set = set(dict_order)
+        iter_codes = dict_order + sorted(c for c in rolled if c not in dict_set)
+    else:
+        iter_codes = sorted(rolled)  # 码零填充 → 字典序即层级树序(父先于子)
     rows: list[GridRow] = []
-    for code in sorted(rolled):  # 码零填充 → 字典序即层级树序(父先于子)
-        vals = rolled[code]
+    for code in iter_codes:
+        vals = rolled.get(code, {})
         lvl = classify_cost_code_level(code)
         indent = "  " * (lvl - 1) if lvl > 1 else ""  # 按层级缩进显出树形
         cells = {

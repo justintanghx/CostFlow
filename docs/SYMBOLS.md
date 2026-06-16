@@ -1013,67 +1013,67 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_worker_add_row `(private)`` | 2482 | 条8: 工人名单改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白「新增工人」行, |
 | method | `AnalysisMixin._v2_worker_delete_selected `(private)`` | 2489 | 删除当前选中的工人行(软删)。 |
 | method | `AnalysisMixin._v2_import_worker_roster `(private)`` | 2529 | 工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种 |
-| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2627 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
-| method | `AnalysisMixin._v2_pull_latest_before_import `(private)`` | 2760 | 硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。 |
-| method | `AnalysisMixin._v2_confirm_master_overwrite `(private)`` | 2783 | 硬化 A3: 导入会「覆盖已有数据」时弹确认; 没有覆盖(纯新增/无变化)则直接放行不打扰。 |
-| method | `AnalysisMixin._v2_open_local_ai_settings `(private)`` | 2819 | 打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。 |
-| method | `AnalysisMixin._v2_doc_extractor `(private)`` | 2830 | 造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机), |
-| method | `AnalysisMixin._v2_open_doc_import `(private)`` | 2849 | 打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。 |
-| method | `AnalysisMixin._v2_selected_records `(private)`` | 2860 | 当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。 |
-| method | `AnalysisMixin._v2_local_ai_review `(private)`` | 2882 | 本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 → |
-| method | `AnalysisMixin._v2_on_local_review_done `(private)`` | 2955 |  |
-| method | `AnalysisMixin._v2_gateway_token_provider `(private)`` | 2990 | 返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。 |
-| method | `AnalysisMixin._v2_local_reconcile `(private)`` | 3011 | req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。 |
-| method | `AnalysisMixin._v2_reconcile_system_dict `(private)`` | 3105 | 从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。 |
-| method | `AnalysisMixin._v2_on_reconcile_done `(private)`` | 3116 | 核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。 |
-| method | `AnalysisMixin._v2_flow_dict `(private)`` | 3185 | 流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。 |
-| method | `AnalysisMixin._v2_gateway_advice_provider `(private)`` | 3199 | (6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。 |
-| method | `AnalysisMixin._v2_project_picklist `(private)`` | 3217 | [(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。 |
-| method | `AnalysisMixin._v2_cost_code_picklist `(private)`` | 3228 | [(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。 |
-| method | `AnalysisMixin._v2_apply_split_edit `(private)`` | 3239 | 采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。 |
-| method | `AnalysisMixin._v2_on_reconcile_failed `(private)`` | 3311 |  |
-| method | `AnalysisMixin._v2_apply_reconcile_items `(private)`` | 3317 |  |
-| method | `AnalysisMixin._v2_apply_receipt_splits `(private)`` | 3334 | req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分, |
-| method | `AnalysisMixin._v2_open_health_check `(private)`` | 3386 | AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。 |
-| method | `AnalysisMixin._v2_open_file_translate `(private)`` | 3414 | AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。 |
-| method | `AnalysisMixin._v2_ai_chat_facts `(private)`` | 3432 | 把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。 |
-| method | `AnalysisMixin._v2_toggle_ai_chat_dock `(private)`` | 3461 | 显示/隐藏 AI 对话框 dock(大改造III F-M1, 决策13)。首次创建并接线。 |
-| method | `AnalysisMixin._v2_on_ai_chat_question `(private)`` | 3477 | 对话框提问 → 据当前结构化事实 + 本地 provider 回答(后台线程, 不冻界面)。 |
-| method | `AnalysisMixin._open_ai_settings `(private)`` | 3514 |  |
-| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 3555 | Start AI analysis for a single row or the current filtered set. |
-| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 3640 |  |
-| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 3699 |  |
-| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 3724 |  |
-| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 3736 |  |
-| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 3744 |  |
-| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 3779 |  |
-| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 3786 |  |
-| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 3794 |  |
-| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 3801 |  |
-| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 3844 |  |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 3878 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 3910 | 导入「科目释义」Excel。 |
-| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4000 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
-| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4068 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
-| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4073 | 软删除当前选中的科目释义行。 |
-| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4112 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4217 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4294 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4332 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4350 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 4395 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4433 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4448 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4452 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4456 |  |
-| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4470 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
-| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4582 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4607 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4613 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4624 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4639 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 4644 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 4659 |  |
+| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2638 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
+| method | `AnalysisMixin._v2_pull_latest_before_import `(private)`` | 2771 | 硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。 |
+| method | `AnalysisMixin._v2_confirm_master_overwrite `(private)`` | 2794 | 硬化 A3: 导入会「覆盖已有数据」时弹确认; 没有覆盖(纯新增/无变化)则直接放行不打扰。 |
+| method | `AnalysisMixin._v2_open_local_ai_settings `(private)`` | 2830 | 打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。 |
+| method | `AnalysisMixin._v2_doc_extractor `(private)`` | 2841 | 造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机), |
+| method | `AnalysisMixin._v2_open_doc_import `(private)`` | 2860 | 打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。 |
+| method | `AnalysisMixin._v2_selected_records `(private)`` | 2871 | 当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。 |
+| method | `AnalysisMixin._v2_local_ai_review `(private)`` | 2893 | 本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 → |
+| method | `AnalysisMixin._v2_on_local_review_done `(private)`` | 2966 |  |
+| method | `AnalysisMixin._v2_gateway_token_provider `(private)`` | 3001 | 返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。 |
+| method | `AnalysisMixin._v2_local_reconcile `(private)`` | 3022 | req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。 |
+| method | `AnalysisMixin._v2_reconcile_system_dict `(private)`` | 3116 | 从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。 |
+| method | `AnalysisMixin._v2_on_reconcile_done `(private)`` | 3127 | 核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。 |
+| method | `AnalysisMixin._v2_flow_dict `(private)`` | 3196 | 流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。 |
+| method | `AnalysisMixin._v2_gateway_advice_provider `(private)`` | 3210 | (6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。 |
+| method | `AnalysisMixin._v2_project_picklist `(private)`` | 3228 | [(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。 |
+| method | `AnalysisMixin._v2_cost_code_picklist `(private)`` | 3239 | [(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。 |
+| method | `AnalysisMixin._v2_apply_split_edit `(private)`` | 3250 | 采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。 |
+| method | `AnalysisMixin._v2_on_reconcile_failed `(private)`` | 3322 |  |
+| method | `AnalysisMixin._v2_apply_reconcile_items `(private)`` | 3328 |  |
+| method | `AnalysisMixin._v2_apply_receipt_splits `(private)`` | 3345 | req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分, |
+| method | `AnalysisMixin._v2_open_health_check `(private)`` | 3397 | AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。 |
+| method | `AnalysisMixin._v2_open_file_translate `(private)`` | 3425 | AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。 |
+| method | `AnalysisMixin._v2_ai_chat_facts `(private)`` | 3443 | 把当前筛选范围的成本数据整理成给 AI 的结构化事实(科目口径, 与各视角数字一致)。 |
+| method | `AnalysisMixin._v2_toggle_ai_chat_dock `(private)`` | 3472 | 显示/隐藏 AI 对话框 dock(大改造III F-M1, 决策13)。首次创建并接线。 |
+| method | `AnalysisMixin._v2_on_ai_chat_question `(private)`` | 3488 | 对话框提问 → 据当前结构化事实 + 本地 provider 回答(后台线程, 不冻界面)。 |
+| method | `AnalysisMixin._open_ai_settings `(private)`` | 3525 |  |
+| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 3566 | Start AI analysis for a single row or the current filtered set. |
+| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 3651 |  |
+| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 3710 |  |
+| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 3735 |  |
+| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 3747 |  |
+| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 3755 |  |
+| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 3790 |  |
+| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 3797 |  |
+| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 3805 |  |
+| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 3812 |  |
+| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 3855 |  |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 3889 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 3921 | 导入「科目释义」Excel。 |
+| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4011 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
+| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4079 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
+| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4084 | 软删除当前选中的科目释义行。 |
+| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4123 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4228 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4305 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4343 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4361 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 4406 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4444 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4459 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4463 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4467 |  |
+| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4481 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
+| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4593 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4618 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4624 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4635 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4650 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 4655 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 4670 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 
@@ -1246,65 +1246,65 @@ _Grid rendering, matrix mode and column-state behavior for the main window.._
 | method | `GridMixin._v2_project_budgets_for_records `(private)`` | 253 | 科目视角(cost_code)按当前筛选 records 涉及的项目, 取项目预算工作簿按码预算 |
 | method | `GridMixin._v2_budget_grand_total_for_records `(private)`` | 289 | 科目视角合计行的预算 = 锚定各涉及项目预算表「合计行金额」(=Excel 总额, 权威)之和。 |
 | method | `GridMixin._v2_load_payment_view `(private)`` | 314 | 付款视角: 按当前筛选的流程聚合按月支付额, 装载复合控件(汇总+各项目子标签)。大改造III C1e。 |
-| method | `GridMixin._v2_metrics_areas_and_names `(private)`` | 377 | 全项目的面积口径(project_info_values) + 中文名 —— **每个项目一条**(铁律: 项目名称是 |
-| method | `GridMixin._v2_metrics_name_to_pid `(private)`` | 403 | {规范化项目名 → 项目身份(pid)}。合同台账项目文本是项目名/地址 → 按名解析到唯一身份 |
-| method | `GridMixin._v2_metrics_contract_inputs `(private)`` | 415 | 合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。 |
-| method | `GridMixin._v2_subject_amounts_by_project `(private)`` | 481 | 每个项目(按 split.recognized_project_id)的科目口径逐码金额。 |
-| method | `GridMixin._v2_load_metrics_view `(private)`` | 511 | 指标分析: 建面/基准/合同三子标签, 按项目 scoped 走科目口径金额 ÷ 面积。大改造III C2g。 |
-| method | `GridMixin._v2_on_metrics_edited `(private)`` | 606 | 指标分析可编辑列回写(大改造III C2h): 合同备注↔合同台账双向同步; 基准指标改选→持久化重算。 |
-| method | `GridMixin._v2_current_author `(private)`` | 635 | 拍照人/编制人 = 登录用户(决策19; Phase 1 走 SessionContext), 兜底系统用户名 getpass。 |
-| method | `GridMixin._v2_load_cost_report_view `(private)`` | 647 | 成本报告: 列全部历次拍照(最新在前)喂左侧列表。大改造III D-M1c。 |
-| method | `GridMixin._v2_on_cost_report_capture `(private)`` | 672 | 点「拍照」: 浮层选项目(搜索/单多选/按类型/经办人筛选) → 每个选中项目各拍一张完整定格 |
-| method | `GridMixin._v2_capture_one_snapshot `(private)`` | 728 | 给单个项目生成并存一张完整定格成本快照(反馈5 多选各拍一张的单元)。 |
-| method | `GridMixin._v2_cost_code_l1_names `(private)`` | 763 | 一级科目码(aa-00-0000)→ 中文名(当前字典, 仅报告标签非金额, 不破坏快照定格)。 |
-| method | `GridMixin._v2_build_cost_report `(private)`` | 775 | 为给定项目装配完整动态成本报告 dict(每项目: 选中/最新快照 + 上一次 + 历次序列)。 |
-| method | `GridMixin._v2_on_cost_report_delete_snapshot `(private)`` | 843 | 右键删除某历次拍照(req#19): 确认 → 软删(不可变只软删, 决策3) → 刷新列表。 |
-| method | `GridMixin._v2_on_cost_report_snapshot_selected `(private)`` | 873 | 选中某历史快照 → 渲染该项目完整动态成本报告(D-M2d: 五节+嵌图+上期对比+历次趋势)。 |
-| method | `GridMixin._v2_on_cost_report_generate `(private)`` | 945 | 点「生成报告」: 弹多项目勾选窗(决策29) → 各取最新快照合并一份 → 渲染。大改造III D-M2e。 |
-| method | `GridMixin._v2_pick_report_versions `(private)`` | 1034 | item1: 弹「分析版本选择」窗, 每项目挑 本次/上次对比 动态快照。 |
-| method | `GridMixin._v2_report_title `(private)`` | 1073 | 报告标题(反馈6): 单项目=「XX项目 X年X月第X周动态成本报告 / XX项目成本后评估报告」; |
-| method | `GridMixin._v2_persist_report_versions `(private)`` | 1085 | 把刚生成的 动态/后评估 报告各存一条版本(缓存+云端同步表)。反馈6。 |
-| method | `GridMixin._v2_on_cost_report_export `(private)`` | 1123 | 导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。 |
-| method | `GridMixin._v2_on_cost_report_history `(private)`` | 1153 | 点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。 |
-| method | `GridMixin._v2_refresh_grid `(private)`` | 1218 | Rebuild GridRow payloads via presenter and push to the new Grid. |
-| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1767 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
-| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1819 |  |
-| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1834 |  |
-| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1838 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
-| method | `GridMixin._v2_update_split_page_button `(private)`` | 1852 | 条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。 |
-| method | `GridMixin._v2_worker_recognized_name `(private)`` | 1866 | 识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的 |
-| method | `GridMixin._v2_load_worker_roster `(private)`` | 1887 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
-| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1905 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
-| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1920 | {识别工人名称 → [Cost Code…]} 供 R4/条11-3 科目·费用类别按工人补码。仅这些视角时查库(表小)。 |
-| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1951 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
-| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 2019 |  |
-| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 2036 |  |
-| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 2042 |  |
-| method | `GridMixin._v2_column_keys_for_group `(private)`` | 2046 |  |
-| method | `GridMixin._v2_current_column_group_id `(private)`` | 2057 |  |
-| method | `GridMixin._v2_on_group_toggle `(private)`` | 2071 | 处理 Excel 风格列组 +/- 折叠/展开。 |
-| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 2115 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
-| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 2150 |  |
-| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 2157 |  |
-| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 2176 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
-| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 2196 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。 |
-| method | `GridMixin._v2_freeze_at_current `(private)`` | 2207 |  |
-| method | `GridMixin._v2_unfreeze `(private)`` | 2215 |  |
-| method | `GridMixin._v2_toggle_freeze `(private)`` | 2223 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
-| method | `GridMixin._v2_update_freeze_status `(private)`` | 2232 |  |
-| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 2244 |  |
-| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 2252 |  |
-| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 2258 |  |
-| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 2269 |  |
-| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 2278 |  |
-| method | `GridMixin._v2_open_column_dialog `(private)`` | 2287 | Open the column-show/hide dialog (Batch B4). |
-| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 2309 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 2350 | Disable project-info edits in the PyQt grid when permissions deny them. |
-| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2404 |  |
-| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2445 |  |
-| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2497 |  |
-| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2503 | Persist v2 hidden-column set to the costflow cache JSON. |
-| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2538 |  |
+| method | `GridMixin._v2_metrics_areas_and_names `(private)`` | 384 | 全项目的面积口径(project_info_values) + 中文名 —— **每个项目一条**(铁律: 项目名称是 |
+| method | `GridMixin._v2_metrics_name_to_pid `(private)`` | 410 | {规范化项目名 → 项目身份(pid)}。合同台账项目文本是项目名/地址 → 按名解析到唯一身份 |
+| method | `GridMixin._v2_metrics_contract_inputs `(private)`` | 422 | 合同台账 → contract_unit_rates 入参(每合同 + 明细行带项目/码/拆分额)。大改造III C2g。 |
+| method | `GridMixin._v2_subject_amounts_by_project `(private)`` | 488 | 每个项目(按 split.recognized_project_id)的科目口径逐码金额。 |
+| method | `GridMixin._v2_load_metrics_view `(private)`` | 518 | 指标分析: 建面/基准/合同三子标签, 按项目 scoped 走科目口径金额 ÷ 面积。大改造III C2g。 |
+| method | `GridMixin._v2_on_metrics_edited `(private)`` | 613 | 指标分析可编辑列回写(大改造III C2h): 合同备注↔合同台账双向同步; 基准指标改选→持久化重算。 |
+| method | `GridMixin._v2_current_author `(private)`` | 642 | 拍照人/编制人 = 登录用户(决策19; Phase 1 走 SessionContext), 兜底系统用户名 getpass。 |
+| method | `GridMixin._v2_load_cost_report_view `(private)`` | 654 | 成本报告: 列全部历次拍照(最新在前)喂左侧列表。大改造III D-M1c。 |
+| method | `GridMixin._v2_on_cost_report_capture `(private)`` | 679 | 点「拍照」: 浮层选项目(搜索/单多选/按类型/经办人筛选) → 每个选中项目各拍一张完整定格 |
+| method | `GridMixin._v2_capture_one_snapshot `(private)`` | 735 | 给单个项目生成并存一张完整定格成本快照(反馈5 多选各拍一张的单元)。 |
+| method | `GridMixin._v2_cost_code_l1_names `(private)`` | 770 | 一级科目码(aa-00-0000)→ 中文名(当前字典, 仅报告标签非金额, 不破坏快照定格)。 |
+| method | `GridMixin._v2_build_cost_report `(private)`` | 782 | 为给定项目装配完整动态成本报告 dict(每项目: 选中/最新快照 + 上一次 + 历次序列)。 |
+| method | `GridMixin._v2_on_cost_report_delete_snapshot `(private)`` | 850 | 右键删除某历次拍照(req#19): 确认 → 软删(不可变只软删, 决策3) → 刷新列表。 |
+| method | `GridMixin._v2_on_cost_report_snapshot_selected `(private)`` | 880 | 选中某历史快照 → 渲染该项目完整动态成本报告(D-M2d: 五节+嵌图+上期对比+历次趋势)。 |
+| method | `GridMixin._v2_on_cost_report_generate `(private)`` | 952 | 点「生成报告」: 弹多项目勾选窗(决策29) → 各取最新快照合并一份 → 渲染。大改造III D-M2e。 |
+| method | `GridMixin._v2_pick_report_versions `(private)`` | 1041 | item1: 弹「分析版本选择」窗, 每项目挑 本次/上次对比 动态快照。 |
+| method | `GridMixin._v2_report_title `(private)`` | 1080 | 报告标题(反馈6): 单项目=「XX项目 X年X月第X周动态成本报告 / XX项目成本后评估报告」; |
+| method | `GridMixin._v2_persist_report_versions `(private)`` | 1092 | 把刚生成的 动态/后评估 报告各存一条版本(缓存+云端同步表)。反馈6。 |
+| method | `GridMixin._v2_on_cost_report_export `(private)`` | 1130 | 导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。 |
+| method | `GridMixin._v2_on_cost_report_history `(private)`` | 1160 | 点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。 |
+| method | `GridMixin._v2_refresh_grid `(private)`` | 1225 | Rebuild GridRow payloads via presenter and push to the new Grid. |
+| method | `GridMixin._v2_on_view_mode_changed `(private)`` | 1776 | Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a |
+| method | `GridMixin._v2_update_flow_group_cost_button `(private)`` | 1828 |  |
+| method | `GridMixin._v2_on_flow_group_cost_toggled `(private)`` | 1843 |  |
+| method | `GridMixin._v2_update_hide_columns_button `(private)`` | 1847 | 「一键隐藏非关键列」按钮已被「列显示」按钮取代(条 11); 此处保持安全 no-op |
+| method | `GridMixin._v2_update_split_page_button `(private)`` | 1861 | 条 7: 「拆分页面」按钮只在流程视角和科目视角显示, 其余视角隐藏。 |
+| method | `GridMixin._v2_worker_recognized_name `(private)`` | 1875 | 识别工人名称(条11-3): 人工覆盖(raw_json)优先; 否则把工人姓名按**同识别收款单位的 |
+| method | `GridMixin._v2_load_worker_roster `(private)`` | 1898 | 工人名单视角的工人主数据(R2)。仅该视角时查库, 其余视角返回空(免无谓加载)。 |
+| method | `GridMixin._v2_vendor_scope_by_id `(private)`` | 1916 | {vendor_id → 承包范围} 供供应商视角(R3)。仅该视角时查库。 |
+| method | `GridMixin._v2_worker_codes_by_name `(private)`` | 1931 | {识别工人名称 → [Cost Code…]} 供 R4/条11-3 科目·费用类别按工人补码。仅这些视角时查库(表小)。 |
+| method | `GridMixin._v2_update_master_edit_buttons `(private)`` | 1962 | 主数据编辑按钮(新增/删除/从Excel导入)只在可编辑主数据视角显示, 且按视角给出 |
+| method | `GridMixin._v2_update_metric_mode_button `(private)`` | 2030 |  |
+| method | `GridMixin._v2_on_metric_mode_toggled `(private)`` | 2047 |  |
+| method | `GridMixin._v2_update_subject_group_buttons `(private)`` | 2053 |  |
+| method | `GridMixin._v2_column_keys_for_group `(private)`` | 2057 |  |
+| method | `GridMixin._v2_current_column_group_id `(private)`` | 2068 |  |
+| method | `GridMixin._v2_on_group_toggle `(private)`` | 2082 | 处理 Excel 风格列组 +/- 折叠/展开。 |
+| method | `GridMixin._v2_apply_grid_column_state_only `(private)`` | 2126 | Apply hidden/frozen/collapsed column state without rebuilding rows. |
+| method | `GridMixin._v2_collapsed_groups_for_mode `(private)`` | 2161 |  |
+| method | `GridMixin._v2_persist_collapsed_groups `(private)`` | 2168 |  |
+| method | `GridMixin._v2_wire_cost_code_levels `(private)`` | 2187 | 加载上次各视图的 行/列 级别 + 用户自定义列集(右键配置), 并给主网格接持久化钩子。 |
+| method | `GridMixin._v2_persist_cost_code_levels `(private)`` | 2207 | 用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。 |
+| method | `GridMixin._v2_freeze_at_current `(private)`` | 2218 |  |
+| method | `GridMixin._v2_unfreeze `(private)`` | 2226 |  |
+| method | `GridMixin._v2_toggle_freeze `(private)`` | 2234 | 条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。 |
+| method | `GridMixin._v2_update_freeze_status `(private)`` | 2243 |  |
+| method | `GridMixin._v2_apply_frozen_count_for_mode `(private)`` | 2255 |  |
+| method | `GridMixin._v2_remember_frozen_count_for_mode `(private)`` | 2263 |  |
+| method | `GridMixin._v2_persist_frozen_counts `(private)`` | 2269 |  |
+| method | `GridMixin._v2_remember_header_state_for_mode `(private)`` | 2280 |  |
+| method | `GridMixin._v2_load_header_state_for_mode `(private)`` | 2289 |  |
+| method | `GridMixin._v2_open_column_dialog `(private)`` | 2298 | Open the column-show/hide dialog (Batch B4). |
+| method | `GridMixin._v2_apply_cost_summary_ui_permissions `(private)`` | 2320 | Disable cost-summary edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_apply_project_info_ui_permissions `(private)`` | 2361 | Disable project-info edits in the PyQt grid when permissions deny them. |
+| method | `GridMixin._v2_default_hidden_keys_for_mode `(private)`` | 2415 |  |
+| method | `GridMixin._v2_hidden_keys_for_mode `(private)`` | 2456 |  |
+| method | `GridMixin._v2_remember_hidden_keys_for_mode `(private)`` | 2508 |  |
+| method | `GridMixin._v2_persist_hidden_keys `(private)`` | 2514 | Persist v2 hidden-column set to the costflow cache JSON. |
+| method | `GridMixin._v2_adjust_project_mapping `(private)`` | 2549 |  |
 
 ### `costflow/app/controllers/grid_interaction.py`
 
@@ -4189,16 +4189,16 @@ _付款视角复合控件 —— 大改造III C1d。._
 | function | `_merge_amounts `(private)`` | 38 | 跨项目把科目口径金额按 Cost Code 相加(汇总标签的预算/动态成本列)。 |
 | class | `PaymentViewWidget` | 51 | 付款视角: 汇总 + 各项目子标签, 每标签 = 按月表 + 柱线图; 顶部可切时间粒度。 |
 | method | `PaymentViewWidget.__init__ `(private)`` | 59 |  |
-| method | `PaymentViewWidget.retranslate` | 93 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
-| method | `PaymentViewWidget.current_granularity` | 117 |  |
-| method | `PaymentViewWidget.summary_text` | 120 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
-| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 137 |  |
-| method | `PaymentViewWidget.tab_labels` | 140 |  |
-| method | `PaymentViewWidget._on_jump_clicked `(private)`` | 143 | 条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。 |
-| method | `PaymentViewWidget.load` | 167 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
-| method | `PaymentViewWidget._make_tab `(private)`` | 215 |  |
-| method | `PaymentViewWidget._make_table `(private)`` | 229 |  |
-| method | `PaymentViewWidget.export_sheets` | 291 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
+| method | `PaymentViewWidget.retranslate` | 95 | 语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。 |
+| method | `PaymentViewWidget.current_granularity` | 119 |  |
+| method | `PaymentViewWidget.summary_text` | 122 | 底部「当前展示」状态文案(付款视角自己的口径, 替代误导性的「流程 0」)。 |
+| method | `PaymentViewWidget._on_granularity_changed `(private)`` | 139 |  |
+| method | `PaymentViewWidget.tab_labels` | 142 |  |
+| method | `PaymentViewWidget._on_jump_clicked `(private)`` | 145 | 条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。 |
+| method | `PaymentViewWidget.load` | 169 | 用 {project_id: 时间轴} 重建所有标签(汇总在最前)。 |
+| method | `PaymentViewWidget._make_tab `(private)`` | 223 |  |
+| method | `PaymentViewWidget._make_table `(private)`` | 237 |  |
+| method | `PaymentViewWidget.export_sheets` | 303 | 把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。 |
 
 ### `costflow/views/presenter.py`
 
@@ -4248,25 +4248,25 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_recognized_payee_name `(private)`` | 2387 | 一条流程的「识别收款单位」名: 冻结识别名(rec.derived) → 回退原始 payee。 |
 | function | `_norm_name `(private)`` | 2396 |  |
 | function | `_build_worker_roster_view `(private)`` | 2400 | 工人名单视角（动态成本大改造 II, R2）。 |
-| function | `_supplier_project_name `(private)`` | 2471 |  |
-| function | `_supplier_project_summary `(private)`` | 2478 |  |
-| function | `_supplier_profile `(private)`` | 2519 | Build a normalized supplier-name profile used for automatic grouping. |
-| function | `_supplier_profiles_match `(private)`` | 2540 |  |
-| function | `_supplier_display_name `(private)`` | 2574 |  |
-| function | `_normalise_scope_code `(private)`` | 2594 |  |
-| function | `_contract_split_amounts_by_code `(private)`` | 2599 |  |
-| function | `_uncontracted_split_amounts_by_code `(private)`` | 2619 |  |
-| function | `_parent_codes `(private)`` | 2635 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
-| function | `_budget_contrib_rows `(private)`` | 2651 | 预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown`` |
-| function | `_code_budget_own `(private)`` | 2698 | 该码自己的预算金额。 |
-| function | `_cc_strict_under `(private)`` | 2715 | ``code`` 是否是 ``parent`` 的**严格下级**(在其分部/段内、且不等于它本身)。 |
-| function | `_cc_under `(private)`` | 2729 | 非严格: ``code`` 在 ``parent`` 之下**或等于它本身**。判断「是否仍属于 P」。 |
-| function | `_crossfence_budget_adjustments `(private)`` | 2734 | owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后, |
-| function | `_budget_amount_for_code `(private)`` | 2776 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
-| function | `subject_amounts_for_code` | 2801 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 2839 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 2903 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 3025 |  |
+| function | `_supplier_project_name `(private)`` | 2480 |  |
+| function | `_supplier_project_summary `(private)`` | 2487 |  |
+| function | `_supplier_profile `(private)`` | 2528 | Build a normalized supplier-name profile used for automatic grouping. |
+| function | `_supplier_profiles_match `(private)`` | 2549 |  |
+| function | `_supplier_display_name `(private)`` | 2583 |  |
+| function | `_normalise_scope_code `(private)`` | 2603 |  |
+| function | `_contract_split_amounts_by_code `(private)`` | 2608 |  |
+| function | `_uncontracted_split_amounts_by_code `(private)`` | 2628 |  |
+| function | `_parent_codes `(private)`` | 2644 | 有下级的 Cost Code(父码)集合, 供费用类别叶子去重(R8): 一级码若有任何二/三级子 → |
+| function | `_budget_contrib_rows `(private)`` | 2660 | 预算求和「计入行」: 把该码的行按「科目行」(预算表里 Cost Code 单元格非空、``is_breakdown`` |
+| function | `_code_budget_own `(private)`` | 2707 | 该码自己的预算金额。 |
+| function | `_cc_strict_under `(private)`` | 2724 | ``code`` 是否是 ``parent`` 的**严格下级**(在其分部/段内、且不等于它本身)。 |
+| function | `_cc_under `(private)`` | 2738 | 非严格: ``code`` 在 ``parent`` 之下**或等于它本身**。判断「是否仍属于 P」。 |
+| function | `_crossfence_budget_adjustments `(private)`` | 2743 | owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后, |
+| function | `_budget_amount_for_code `(private)`` | 2785 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
+| function | `subject_amounts_for_code` | 2810 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
+| function | `subject_amounts_by_code` | 2848 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 2912 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 3034 |  |
 
 ### `costflow/views/project_filter.py`
 
