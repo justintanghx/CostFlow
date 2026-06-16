@@ -216,11 +216,20 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
                 trade=str(li.get("trade") or "").strip(),
             )
         )
+    receipts = [v for v in (_num(x) for x in (result.get("receipts") or [])) if v is not None]
+    try:
+        rc = result.get("receipt_count")
+        receipt_count = int(rc) if rc not in (None, "") else (len(receipts) or None)
+    except (TypeError, ValueError):
+        receipt_count = len(receipts) or None
     return ExtractedDocument(
-        doc_type="receipt",
+        doc_type=str(result.get("doc_type") or "采购小票").strip(),
         vendor=str(result.get("vendor") or "").strip(),
+        project=str(result.get("project") or "").strip(),
         line_items=items,
         total=_num(result.get("total")),
+        receipt_count=receipt_count,
+        receipts=receipts,
         raw_text=str(result.get("note") or "").strip(),
         source_path=source_path,
     )

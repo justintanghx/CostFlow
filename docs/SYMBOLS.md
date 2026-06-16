@@ -1998,10 +1998,10 @@ _客户端 → AI 网关 调用层(大改造III F·req1/5)。._
 | method | `GatewayClient.usage` | 180 | 今日各任务用量 / 上限 → {today:{...}, limits:{...}}(给"今日还剩多少"显示)。 |
 | function | `_quota_message `(private)`` | 185 |  |
 | function | `gateway_vision_to_document` | 193 | 网关视觉结果 → doc_intelligence 的 ``ExtractedDocument``(接进既有代码流水线)。 |
-| function | `_gateway_ca_pem `(private)`` | 234 | 钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。 |
-| function | `load_gateway_url` | 244 | 网关地址: 设置里有就用设置, 否则用 owner 部署的默认服务器。 |
-| function | `save_gateway_url` | 256 |  |
-| function | `build_gateway_client` | 264 | 据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。 |
+| function | `_gateway_ca_pem `(private)`` | 243 | 钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。 |
+| function | `load_gateway_url` | 253 | 网关地址: 设置里有就用设置, 否则用 owner 部署的默认服务器。 |
+| function | `save_gateway_url` | 265 |  |
+| function | `build_gateway_client` | 273 | 据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。 |
 
 ### `costflow/services/construction_glossary.py`
 
@@ -2322,13 +2322,13 @@ _文档智能 —— 统一结构化 schema + **代码做算术**校验(大改�
 | --- | --- | --- | --- |
 | class | `LineItem` | 18 |  |
 | class | `ExtractedDocument` | 27 | 模型/解析抽出的统一文档结构(发票/小票/合同等)。金额字段都是数值或 None。 |
-| class | `ValidationResult` | 41 |  |
-| function | `_close `(private)`` | 48 |  |
-| function | `_num `(private)`` | 52 |  |
-| function | `line_amount` | 61 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
-| function | `validate_document` | 72 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
-| class | `ReconItem` | 125 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
-| function | `recon_status` | 145 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
+| class | `ValidationResult` | 45 |  |
+| function | `_close `(private)`` | 52 |  |
+| function | `_num `(private)`` | 56 |  |
+| function | `line_amount` | 65 | 该行的权威金额: 有 amount 用 amount; 否则 quantity×unit_price; 都缺 → None。 |
+| function | `validate_document` | 76 | **代码做算术**校验抽取结果: ① 每行 quantity×unit_price ?= amount ② 各行金额之和 ?= total。 |
+| class | `ReconItem` | 129 | 一行某字段的对账结果(供 req1 审阅弹窗: 左=系统值 / 中=AI提议值 / 右=勾选)。 |
+| function | `recon_status` | 149 | 汇总一组 ReconItem 的总体状态: 有 mismatch→mismatch; 有 warn/missing→warn; 否则 ok。 |
 
 ### `costflow/services/doc_intelligence/semantic_map.py`
 
@@ -2364,19 +2364,19 @@ _云视觉"眼睛"(大改造III F·req1): 读小票/发票照片 → ``Extracted
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `_parse_vision_content `(private)`` | 36 | 解析 GLM 视觉返回 JSON; **容忍截断**(glm-4v-flash 输出上限 1024 token, 长票会截)。 |
-| function | `_default_poster `(private)`` | 83 | 默认 HTTP POST(复用 services.ai 的 _post_json: 含云端走系统代理/本地绕代理逻辑)。 |
-| function | `_read_b64 `(private)`` | 90 |  |
-| class | `DirectVisionEye` | 95 | owner 自测: 直连智谱 GLM-4V(key 存本机 keyring)。``poster`` 可注入便于单测。 |
-| method | `DirectVisionEye.__init__ `(private)`` | 98 |  |
-| method | `DirectVisionEye.is_available` | 113 |  |
-| method | `DirectVisionEye.read_document` | 116 |  |
-| class | `GatewayVisionEye` | 142 | 团队分发: 走 AI 网关(cloud_ai.GatewayClient, 带登录 token; key 在服务器)。 |
-| method | `GatewayVisionEye.__init__ `(private)`` | 145 |  |
-| method | `GatewayVisionEye.is_available` | 148 |  |
-| method | `GatewayVisionEye.read_document` | 151 |  |
-| function | `load_vision_source` | 159 | 读小票用哪只眼睛。缺省 **auto** = 全自动、无需开关(owner 2026-06-15): 登录→走网关(团队中心 |
-| function | `save_vision_source` | 172 |  |
-| function | `select_vision_eye` | 183 | 据本地配置选云视觉眼睛; 选不出/不可用 → None(调用方退回本地 OCR)。 |
+| function | `_default_poster `(private)`` | 86 | 默认 HTTP POST(复用 services.ai 的 _post_json: 含云端走系统代理/本地绕代理逻辑)。 |
+| function | `_read_b64 `(private)`` | 93 |  |
+| class | `DirectVisionEye` | 98 | owner 自测: 直连智谱 GLM-4V(key 存本机 keyring)。``poster`` 可注入便于单测。 |
+| method | `DirectVisionEye.__init__ `(private)`` | 101 |  |
+| method | `DirectVisionEye.is_available` | 116 |  |
+| method | `DirectVisionEye.read_document` | 119 |  |
+| class | `GatewayVisionEye` | 145 | 团队分发: 走 AI 网关(cloud_ai.GatewayClient, 带登录 token; key 在服务器)。 |
+| method | `GatewayVisionEye.__init__ `(private)`` | 148 |  |
+| method | `GatewayVisionEye.is_available` | 151 |  |
+| method | `GatewayVisionEye.read_document` | 154 |  |
+| function | `load_vision_source` | 162 | 读小票用哪只眼睛。缺省 **auto** = 全自动、无需开关(owner 2026-06-15): 登录→走网关(团队中心 |
+| function | `save_vision_source` | 175 |  |
+| function | `select_vision_eye` | 186 | 据本地配置选云视觉眼睛; 选不出/不可用 → None(调用方退回本地 OCR)。 |
 
 ### `costflow/services/embed_browser.py`
 

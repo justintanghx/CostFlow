@@ -108,7 +108,7 @@ class VisionAdapterTest(unittest.TestCase):
         doc = gateway_vision_to_document(resp, source_path="x.png")
         self.assertEqual(doc.vendor, "Home Depot")
         self.assertEqual(doc.total, 945.18)
-        self.assertEqual(doc.doc_type, "receipt")
+        self.assertEqual(doc.doc_type, "采购小票")  # 缺 doc_type → 缺省采购小票(中文)
         self.assertEqual(doc.source_path, "x.png")
         self.assertEqual([li.description for li in doc.line_items], ["BREAKER 20A", "PVC PIPE"])
         self.assertEqual(doc.line_items[1].amount, 8.0)
@@ -150,6 +150,29 @@ class VisionAdapterTest(unittest.TestCase):
         }
         doc = gateway_vision_to_document(resp)
         self.assertEqual(doc.line_items[0].trade, "电气")
+
+    def test_carries_receipt_count_type_project(self):
+        # ★(7) 识别小票数量 + 每张金额 + 文件类型 + 项目 随结果带回(照妖镜)。
+        resp = {
+            "result": {
+                "doc_type": "采购小票",
+                "vendor": "HD",
+                "project": "560 Madrone",
+                "total": 945.18,
+                "receipt_count": 14,
+                "receipts": [49.97, "143.58", 199.94],  # 含字符串数字 → 归一
+                "line_items": [],
+            }
+        }
+        doc = gateway_vision_to_document(resp)
+        self.assertEqual(doc.doc_type, "采购小票")
+        self.assertEqual(doc.project, "560 Madrone")
+        self.assertEqual(doc.receipt_count, 14)
+        self.assertEqual(doc.receipts, [49.97, 143.58, 199.94])
+
+    def test_receipt_count_defaults_to_len(self):
+        doc = gateway_vision_to_document({"result": {"vendor": "X", "receipts": [10.0, 20.0]}})
+        self.assertEqual(doc.receipt_count, 2)
 
 
 class GatewayTlsHealthUrlTest(unittest.TestCase):
