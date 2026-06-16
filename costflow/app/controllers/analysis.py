@@ -3314,6 +3314,9 @@ class AnalysisMixin:
             new_value=f"{len(rows)}行",
             action="ai_reconcile_split",
         )
+        # 审计(owner 2026-06-16): 替换拆分=删旧→换新 → 进统一「修改记录」可读一笔(删了哪几行/换成哪几行/
+        # 谁/手动改过标⚠), 取代上面那条糊成单元格的 "ai_reconcile_split"(已从单元格审计账排除)。
+        self._v2_log_split_replace(int(rid), existing, rows)
         self._v2_refresh_grid()
         QMessageBox.information(
             self, "本地核对", f"已替换为 {len(rows)} 条拆分（紫色标记、可撤销）。"
