@@ -139,7 +139,8 @@ def _file_splits(doc, mapper, index):
             mapping = mapper.map_document(doc)
         except Exception:  # noqa: BLE001 — 映射失败不阻断
             mapping = None
-    ts = getattr(mapping, "trade_split", None)
+    # 优先叶子码拆分(owner: 细码); 缺则退大类拆分(也兼容旧的假 mapper 单测)。
+    ts = getattr(mapping, "leaf_split", None) or getattr(mapping, "trade_split", None)
     splits, names_by_code, by_code = [], {}, {}
     if ts is not None and getattr(ts, "by_code", None):
         alloc = ts.allocated_by_code()

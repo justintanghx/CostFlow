@@ -120,7 +120,10 @@ class MappingResult:
     unmatched_amount: float = 0.0
     total: Optional[float] = None
     receipt_trade: object = None  # TradeResult|None: 整票工种判定(逐行配不准的零售小票兜底)
-    trade_split: object = None  # TradeSplit|None: 多工种逐行拆分(税费摊入各码 → 求和=总额)
+    trade_split: object = None  # TradeSplit|None: 大类码拆分(工种→CSI大类; 旧路径/req1 用)
+    leaf_split: object = (
+        None  # TradeSplit|None: 叶子码拆分(工种锁族+只材料+解释分rough/finish; 新核对结果用)
+    )
 
 
 def _num(x) -> Optional[float]:
@@ -292,4 +295,11 @@ class SemanticMapper:
             res.trade_split = split_by_trade(document, self)
         except Exception:  # noqa: BLE001 — 拆分失败不影响逐行/整票结果
             res.trade_split = None
+        # 叶子码拆分(owner 2026-06-16 细码): 工种锁族 + 采购小票只材料 + 解释分 rough/finish。
+        try:
+            from .receipt_classify import split_by_leaf
+
+            res.leaf_split = split_by_leaf(document, self)
+        except Exception:  # noqa: BLE001 — 叶子拆分失败退回大类(trade_split)
+            res.leaf_split = None
         return res
