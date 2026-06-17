@@ -652,10 +652,12 @@ class PersistenceMixin:
         excel_path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", "")
         if not excel_path:
             return
+        ids = list(dict.fromkeys(record_ids or []))
         try:
-            cache.update_for_records(excel_path, engine, list(dict.fromkeys(record_ids or [])))
+            cache.update_for_records(excel_path, engine, ids)
         except Exception as e:
             print(f"split cache update warning: {e}")
+        self._v2_enqueue_split_rows(ids)  # v28: 持久化后把这些 record 的手动拆分行入队上云
 
     def _v2_replace_record_rows(self, record_ids) -> None:
         """全量替换若干 record 的拆分行(删该 record 全部再插)。识别重构/撤销/返回初始 用——
@@ -664,7 +666,36 @@ class PersistenceMixin:
         engine = getattr(self, "_costflow_split_engine", None)
         if cache is None or engine is None:
             return
+        ids = list(dict.fromkeys(record_ids or []))
         try:
-            cache.replace_record_rows(engine, list(dict.fromkeys(record_ids or [])))
+            cache.replace_record_rows(engine, ids)
         except Exception as e:
             print(f"split cache replace warning: {e}")
+        self._v2_enqueue_split_rows(ids)  # v28: 同上
+
+    def _v2_enqueue_split_rows(self, record_ids) -> None:
+        """v28 全量上云 Part 2: 把给定 record 的**手动**拆分行(is_user_modified=1, 含软删 tombstone)
+        按 row_id 入队上云。自动行(is_user_modified=0)不入队 —— 它们在别机由同源数据重算, 无需同步。
+
+        实际推送由 SyncEngine 走 ``_canonical_row`` 在 push 时重读该 row_id 的**当前**整行(含 is_deleted),
+        故本方法只管把 row_id 排进队列, 删除/恢复造成的 is_deleted 变化在 push 时自然带上。
+        cloud 未配置时 ``_v2_enqueue_sync`` 空转, 单机零影响。"""
+        db = getattr(self, "_costflow_db", None)
+        enq = getattr(self, "_v2_enqueue_sync", None)
+        if db is None or enq is None:
+            return
+        ids = [int(r) for r in dict.fromkeys(record_ids or []) if r is not None]
+        if not ids:
+            return
+        try:
+            ph = ",".join("?" for _ in ids)
+            rows = db.fetchall(
+                f"SELECT row_id FROM split_rows WHERE org_id='local' AND is_user_modified=1 "
+                f"AND record_id IN ({ph})",  # noqa: S608 — 占位符参数化
+                tuple(ids),
+            )
+            for r in rows:
+                rid = str(r["row_id"])
+                enq("split_row", rid, {"org_id": "local", "row_id": rid})
+        except Exception as e:  # noqa: BLE001 — 入队失败不阻断本地编辑
+            print(f"_v2_enqueue_split_rows warning: {e}")

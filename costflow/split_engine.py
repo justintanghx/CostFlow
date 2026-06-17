@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -1211,8 +1212,10 @@ class SplitEngine:
             parent.is_synthetic = False
             parent.is_user_modified = True
             parent.split_dim = parent.split_dim or "manual"
-        idx = self._next_child_index(parent.record_id, "L3")
-        row_id = f"{parent.record_id}-L3-{idx}"
+        # v28 手动行上云: row_id 用 uuid 后缀(不用本机递增计数器), 保证跨机全局唯一——
+        # 否则 A、B 两机各插第一条都得 "{rec}-L3-0", pull 时撞 split_rows 的 row_id 主键。
+        # (_next_child_index/_row_suffix_int 的 max-scan 会跳过非整数后缀, hex 后缀无害。)
+        row_id = f"{parent.record_id}-L3-{uuid.uuid4().hex[:8]}"
         level = 3
         new_row = SplitRow(
             row_id=row_id,

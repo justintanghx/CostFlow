@@ -591,6 +591,10 @@ class SplitCacheService:
         # 写进缓存表会变成“假流程拆分”被当真实数据 hydrate、还会随 split 缓存版本 bump 漏删。
         if getattr(r, "is_off_process", False):
             return
+        # v28 手动行同步: 持久化总带 org_id='local' + is_deleted=0(写回引擎当前行=未删态)。
+        # 软删 tombstone(is_deleted=1)只由删除流程的独立 UPDATE 打、且不在引擎里, 故永不经此路径被重置;
+        # 恢复时该行重回引擎→经此写回 is_deleted=0(=取消 tombstone), 正合期望。同步键=row_id(新增行 uuid
+        # 后缀全局唯一, 编辑的自动行 row_id 各机一致), 无需 sync_uid。
         conn.execute(
             """
             INSERT OR REPLACE INTO split_rows(
@@ -598,8 +602,9 @@ class SplitCacheService:
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
                 recognized_project_id, recognized_project_state, recognized_project_name,
-                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                org_id, is_deleted
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 r.row_id,
@@ -621,6 +626,8 @@ class SplitCacheService:
                 r.recognized_cost_code or "",
                 r.recognized_cost_code_state or "",
                 r.recognized_cost_code_desc or "",
+                "local",
+                0,
             ),
         )
 

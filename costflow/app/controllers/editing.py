@@ -2320,10 +2320,27 @@ class EditingMixin:
                 )
             except Exception as e:  # noqa: BLE001 \u2014 \u8bb0\u5f55\u5931\u8d25\u4e0d\u963b\u65ad\u5220\u9664
                 print(f"split delete changelog warning: {e}")
+        deleted_ids = [str(d.get("row_id")) for d in (snapshot or []) if d.get("row_id")]
         warnings = eng.delete_row(row_id)
         for w in warnings:
             QMessageBox.warning(self, "\u5220\u9664\u62c6\u5206\u884c", w)
         self._v2_persist_split_records([record_id])
+        # v28 \u5168\u91cf\u4e0a\u4e91 Part 2: \u624b\u52a8\u884c\u6539\u300c\u8f6f\u5220\u9664\u300d(tombstone)\u624d\u80fd\u628a\u5220\u9664\u540c\u6b65\u5230\u522b\u673a\u3002\u88ab\u5220\u5b50\u6811\u91cc**\u624b\u52a8\u884c**
+        # (is_user_modified=1, \u7ecf\u4e0a\u9762 persist \u540e\u4ecd\u7559\u5728 DB)\u6807 is_deleted=1; \u81ea\u52a8\u540e\u4ee3\u5df2\u88ab update_for_records
+        # \u786c\u5220(\u5b83\u4eec\u5728\u522b\u673a\u7531\u540c\u6e90\u91cd\u7b97)\u3002hydrate \u8df3\u8fc7 tombstone(\u89c1 SplitRowDAO.all_rows/for_record), \u6545\u4e0d\u518d\u663e\u793a\u3002
+        if deleted_ids and getattr(self, "_costflow_db", None) is not None:
+            try:
+                import time as _t
+
+                ph = ",".join("?" for _ in deleted_ids)
+                self._costflow_db.execute(
+                    f"UPDATE split_rows SET is_deleted=1, revision=revision+1, updated_at=? "
+                    f"WHERE org_id='local' AND is_user_modified=1 AND row_id IN ({ph})",  # noqa: S608
+                    (str(_t.time()), *deleted_ids),
+                )
+                self._v2_enqueue_split_rows([record_id])  # tombstone \u4ee5\u6700\u65b0\u6001\u518d\u5165\u961f\u4e0a\u4e91
+            except Exception as e:  # noqa: BLE001 \u2014 \u8f6f\u5220/\u5165\u961f\u5931\u8d25\u4e0d\u963b\u65ad\u672c\u5730\u5220\u9664
+                print(f"split soft-delete sync warning: {e}")
         if parent_row_id:
             self._v2_log_adjustment(
                 record_id=record_id,

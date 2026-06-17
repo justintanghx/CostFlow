@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1167,6 +1167,7 @@ class Database:
         self._apply_v25()
         self._apply_v26()
         self._apply_v27()
+        self._apply_v28()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1666,6 +1667,46 @@ class Database:
             """
         )
 
+    def _apply_v28(self) -> None:
+        """v28 — 让「用户手动改过的拆分行」(is_user_modified=1) 能上云同步。
+
+        给 ``split_rows`` 加镜像同步所需列(纯增量、守卫式 ALTER, 幂等):
+          * ``org_id``  —— 镜像引擎 _canonical_row/_write_remote 必带 org_id 过滤; 旧行回填 'local'。
+          * ``revision`` —— 写入计数(辅助, LWW 实际按 updated_at)。
+          * ``is_deleted`` —— 手动行改「软删除」(tombstone)才能把删除同步到别机; hydrate 跳过它。
+        同步主键 = ``row_id``(MIRROR_ENTITIES['split_row'].key_cols=('row_id',))。手动**新增**行的 row_id 用
+        uuid 后缀(见 split_engine.insert_child)→ 跨机全局唯一; **编辑**的自动行 row_id 在各机一致(同源算出)
+        → 同一逻辑行同键, LWW 正确收敛。故无需额外 sync_uid。split_rows 本身即本地镜像表(服务器同名 split_rows),
+        不另建 cloud_split_rows。"""
+        cols = set(self._table_columns("split_rows"))
+        if not cols:
+            return  # 极早期空库, 由 CREATE TABLE 建好后续 open 再补
+        guarded = (
+            ("org_id", "TEXT"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
+        )
+        added_org = "org_id" not in cols
+        for name, sql_type in guarded:
+            if name not in cols:
+                try:
+                    self._conn.execute(f"ALTER TABLE split_rows ADD COLUMN {name} {sql_type}")
+                except Exception:
+                    pass
+        if added_org:  # 旧行回填(仅首次加列时)
+            try:
+                self._conn.execute(
+                    "UPDATE split_rows SET org_id='local' WHERE org_id IS NULL OR org_id=''"
+                )
+            except Exception:
+                pass
+        try:
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_split_rows_sync ON split_rows(org_id, updated_at)"
+            )
+        except Exception:
+            pass
+
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
         for name, sql_type in FLOW_RECOGNITION_COLUMNS.items():
@@ -1863,6 +1904,7 @@ class SplitRowDAO:
                 "DELETE FROM split_rows WHERE record_id=? AND is_user_modified=0", (record_id,)
             )
             for r in rows:
+                # v28 同步: 总带 org_id='local' + is_deleted=0; 同步键=row_id, 无需 sync_uid。
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO split_rows(
@@ -1870,8 +1912,9 @@ class SplitRowDAO:
                         project_name, cost_code, split_amount, split_basis,
                         warning_flags, is_user_modified, updated_at,
                         recognized_project_id, recognized_project_state, recognized_project_name,
-                        recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                        org_id, is_deleted
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         r["row_id"],
@@ -1892,10 +1935,14 @@ class SplitRowDAO:
                         r.get("recognized_cost_code") or "",
                         r.get("recognized_cost_code_state") or "",
                         r.get("recognized_cost_code_desc") or "",
+                        "local",
+                        0,
                     ),
                 )
 
     def upsert_one(self, row: Dict) -> None:
+        # v28 同步: 总带 org_id='local' + is_deleted=0(写回=未删态; tombstone 由删除流程独立 UPDATE 打,
+        # 不经此路径)。同步键=row_id, 无需 sync_uid。
         self.db.execute(
             """
             INSERT OR REPLACE INTO split_rows(
@@ -1903,8 +1950,9 @@ class SplitRowDAO:
                 project_name, cost_code, split_amount, split_basis,
                 warning_flags, is_user_modified, updated_at,
                 recognized_project_id, recognized_project_state, recognized_project_name,
-                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                recognized_cost_code, recognized_cost_code_state, recognized_cost_code_desc,
+                org_id, is_deleted
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 row["row_id"],
@@ -1925,6 +1973,8 @@ class SplitRowDAO:
                 row.get("recognized_cost_code") or "",
                 row.get("recognized_cost_code_state") or "",
                 row.get("recognized_cost_code_desc") or "",
+                "local",
+                0,
             ),
         )
 
@@ -1934,13 +1984,17 @@ class SplitRowDAO:
         )
 
     def for_record(self, record_id: int) -> List[sqlite3.Row]:
+        # v28: 软删 tombstone(is_deleted=1)不进引擎/视图(它只为把删除同步到别机而保留)。
         return self.db.fetchall(
-            "SELECT * FROM split_rows WHERE record_id=? ORDER BY sort_order",
+            "SELECT * FROM split_rows WHERE record_id=? AND COALESCE(is_deleted,0)=0 ORDER BY sort_order",
             (record_id,),
         )
 
     def all_rows(self) -> List[sqlite3.Row]:
-        return self.db.fetchall("SELECT * FROM split_rows ORDER BY record_id, sort_order")
+        # v28: hydrate/读取一律排除软删 tombstone(is_deleted=1)。
+        return self.db.fetchall(
+            "SELECT * FROM split_rows WHERE COALESCE(is_deleted,0)=0 ORDER BY record_id, sort_order"
+        )
 
 
 class DownloadsIndexDAO:
