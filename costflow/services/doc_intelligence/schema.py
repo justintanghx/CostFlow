@@ -21,6 +21,10 @@ class LineItem:
     unit_price: Optional[float] = None
     amount: Optional[float] = None
     trade: str = ""  # 云端 AI 逐行判的工种(中文, 如"电气"); 下游优先用它配码, 缺则关键词兜底
+    # ★AI 按「科目释义」直接配到的 Cost Code(owner 2026-06-18: 字典就 277 码, 整本交 AI 对号)。
+    # 已经过**代码核验**(必在科目释义字典里, 否则丢弃留空); 下游 split 优先用它, 缺/断网退本地匹配。
+    cost_code: str = ""
+    code_source: str = ""  # 配码来源: ai_dict(AI对释义) / 空(待下游本地匹配)
 
 
 @dataclass
@@ -39,6 +43,9 @@ class ExtractedDocument:
     receipts: List[float] = field(default_factory=list)
     raw_text: str = ""
     source_path: str = ""
+    # 本次"读取方式"(给用户看的铁证): 「云端 AI 视觉」/「本地 OCR(云端未启用)」/「本地 OCR(云端失败:…)」
+    # /「本地文字层」/「结构化直读」。owner 屡问"到底走没走云端" → 让结果弹窗直接写明, 不再靠猜。
+    read_source: str = ""
 
 
 @dataclass

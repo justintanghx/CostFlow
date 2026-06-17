@@ -501,6 +501,7 @@ def split_by_trade(document, mapper) -> TradeSplit:
     """
     res = TradeSplit()
     trade_codes = _resolve_trade_codes(mapper)
+    index = getattr(mapper, "index", None)
     for it in getattr(document, "line_items", None) or []:
         desc = str(getattr(it, "description", "") or "")
         amt = _num(getattr(it, "amount", None)) or 0.0
@@ -511,6 +512,16 @@ def split_by_trade(document, mapper) -> TradeSplit:
         if ai_trade == "非材料" or MISC_RE.search(desc):
             res.misc_amount = round(res.misc_amount + amt, 2)
             res.lines.append((desc, amt, "misc", ""))
+            continue
+        # ★AI 已按科目释义直接配到码(已核验在字典) → 原样采用, 不再走本地工种映射。
+        ai_code = str(getattr(it, "cost_code", "") or "").strip()
+        ent = index.get(ai_code) if (ai_code and index is not None) else None
+        if ent is not None:
+            cd = getattr(ent, "description", "") or getattr(ent, "desc_zh", "")
+            res.by_code[ai_code] = round(res.by_code.get(ai_code, 0.0) + amt, 2)
+            res.code_desc[ai_code] = cd
+            res.code_trade[ai_code] = "ai_dict"
+            res.lines.append((desc, amt, "ai_dict", ai_code))
             continue
         code = cdesc = basis = ""
         # ★优先用 AI 判的工种(中文→内部键, 它语义比关键词强); 没有/认不出 → 退回关键词判。
@@ -571,6 +582,16 @@ def split_by_leaf(document, mapper) -> TradeSplit:
         if ai_trade == "非材料" or MISC_RE.search(desc):
             res.misc_amount = round(res.misc_amount + amt, 2)
             res.lines.append((desc, amt, "misc", ""))
+            continue
+        # ★AI 已按科目释义直接配到码(已核验在字典) → 原样采用, 跳过本地工种锁族 + TF-IDF。
+        ai_code = str(getattr(it, "cost_code", "") or "").strip()
+        ent = index.get(ai_code) if (ai_code and index is not None) else None
+        if ent is not None:
+            cd = getattr(ent, "description", "") or getattr(ent, "desc_zh", "")
+            res.by_code[ai_code] = round(res.by_code.get(ai_code, 0.0) + amt, 2)
+            res.code_desc[ai_code] = cd
+            res.code_trade[ai_code] = "ai_dict"
+            res.lines.append((desc, amt, "ai_dict", ai_code))
             continue
         internal = CN_TRADE_TO_INTERNAL.get(ai_trade, "")
         if not internal:
