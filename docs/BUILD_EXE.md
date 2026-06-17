@@ -5,29 +5,42 @@
 
 ## 0. 已就绪（代码层，已合入分支）
 - **依赖自检跳过冻结态** `bootstrap.install_requirements()`：EXE 里不再 pip 安装（`sys.frozen` 守卫）。
-- **数据/代码物理分家** `paths.default_db_path()`：冻结版数据写 `%APPDATA%\CostFlow`，与安装目录分开
+- **数据/代码物理分家** `paths.data_dir()`：冻结版数据写 `%APPDATA%\CostFlow`，与安装目录分开
   → 自动更新只换安装目录代码，**永不碰用户数据**。
 - **版本锁（旧版只读）** + **后台更新检查**：已实现（`updater.py` / `update_checker.py` /
   `_v2_guard_edit` 的 `_costflow_readonly_reason` 闸 / `_v2_on_update_check` 弹「发现新版」/「版本过旧→只读」）。
   清单地址 `update.manifest_url` 默认空=关闭；你在服务器配好 COS 放 `manifest.json` 后填入即生效。
 - **翻译** 走本地 Ollama 模型 `maternion/hy-mt2:1.8b`（需在发布机 `ollama pull`）+ 云端 AI 网关兜底；
   **不把 GB 模型打进 EXE**（它是 Ollama 模型，不是 Python 包）。
+- **全量 app 中英 i18n**：`services/uitext.install_global_ui_translation()` 在 `main()` 建 QApplication 后
+  装一层全局挂钩，让 `QMessageBox/窗口标题/标签/按钮/动作/工具提示` 落地前都过 `i18n.label()` 反查英文；
+  词条表 `i18n_strings.py`（手工 + 930 条自动收割）。**零风险**：中文界面或未登记串原样直通。
 
-## 1. 构建 EXE（在你这台 Windows 机器跑）
+## 1. 构建 EXE（在你这台 Windows 机器跑） ✅ 已实测通过
+> **已在本机（Python 3.14.4 / PyInstaller 6.21）实际构建成功并自检通过**，产物
+> `dist\CostFlow\CostFlow.exe`（one-folder，约 573 MB，含 PyQt6/pandas/xlwings/playwright 等）。
+> 你只需双击运行验证；要重建时：
 ```powershell
 pip install pyinstaller
 pyinstaller CostFlow.spec --noconfirm
 # 产物: dist\CostFlow\CostFlow.exe（one-folder，_internal 放代码）
 ```
-`CostFlow.spec` 已写好（one-folder，便于增量更新；含 assets；排除 tests）。
+`CostFlow.spec` 已硬化（one-folder；含 assets + xlwings 数据；补 keyring/win32 动态后端隐藏导入；
+保留 playwright/xlwings；排除 tests）。
 
-**可能要处理的点（PyInstaller 通病，逐个看报错补）：**
-- `xlwings`（Excel COM 导出/导入）：若发布机/用户用不到 COM 导出，可在 spec `excludes` 加 `xlwings` 瘦身；
-  要用则装好 Excel + 保留。
-- `playwright`（Lark/Ramp 抓取的浏览器内核）：内核 ~150MB 要 `playwright install chromium` 单独装；
-  若 EXE 发布后用手动录入、暂不抓 Lark，可 `excludes` 去掉，日后再加。
-- 缺 `hiddenimports` 报 `ModuleNotFoundError`：按报错把模块名加进 spec 的 `hiddenimports`。
-- 首次 `dist\CostFlow\CostFlow.exe` 双击启动验证：能开窗、能登录、能录一条数据、翻译/AI 能调通。
+**冻结自检（无需开窗即可验证打包完整性）：**
+```powershell
+dist\CostFlow\CostFlow.exe --self-test dist\CostFlow\_selftest.txt
+# 看 _selftest.txt 末行是否 SELFTEST_OK：逐个 import 重型/原生依赖 + 建离屏 QApplication + 装 i18n 挂钩。
+```
+本机已验证：所有 import OK / QApplication OK / i18n hook OK / `SELFTEST_OK`。
+
+**仍可能要处理的点（换机/重装环境时）：**
+- `playwright` 浏览器内核 ~150MB **不在包里**（它不是 Python 包），用 Lark/Ramp 抓取前需
+  `playwright install chromium`（本机已装，故本机 EXE 直接能抓）；分发给别的机器要带上或让对方装。
+- `xlwings` 需运行机装有 Excel（COM 导出/导入）。
+- 缺 `hiddenimports` 报 `ModuleNotFoundError`：按报错把模块名加进 spec 的 `hiddenimports`（已预补常见的）。
+- GUI 实跑验证：双击 `CostFlow.exe` → 能开窗、能登录、能录一条数据、翻译/AI 能调通。
 
 ## 2. 发布前清空数据（从空开始）
 - **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：在 OrcaTerm 整行粘贴

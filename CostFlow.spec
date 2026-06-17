@@ -10,18 +10,41 @@
 #
 # 构建: pip install pyinstaller ; pyinstaller CostFlow.spec --noconfirm
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = [
     ("costflow/assets", "costflow/assets"),  # 徽标等资源
 ]
+# xlwings 自带 Excel 加载项(.xlam)等数据文件; hook 通常会收, 这里再兜底一次免漏。
+try:
+    datas += collect_data_files("xlwings")
+except Exception:
+    pass
 
 hiddenimports = []
 hiddenimports += collect_submodules("costflow")  # 动态导入的控制器/服务都收进来
-hiddenimports += ["httpx", "openpyxl", "keyring", "keyring.backends"]
+# keyring 在 Windows 上动态选后端(win32 凭据库); 这些子模块/原生依赖 PyInstaller 静态分析常漏。
+hiddenimports += collect_submodules("keyring.backends")
+hiddenimports += [
+    "httpx",
+    "openpyxl",
+    "et_xmlfile",
+    "keyring",
+    "keyring.backends.Windows",
+    "win32ctypes.pywin32",
+    "win32ctypes.core",
+    "win32cred",
+    "win32timezone",
+    "dateutil",
+    "pandas",
+    "numpy",
+]
+# PyQt6 / pandas / numpy / xlwings / playwright 的插件与原生件由各自 PyInstaller hook 自动收;
+# 上面只补 hook 容易漏的动态后端(keyring/win32)。
 
-# 体积优化: 不打包测试 / 开发库 / 已分家的数据库。
-excludes = ["pytest", "_pytest", "tests", "ruff", "pandas.tests"]
+# 体积优化: 不打包测试 / 开发库 / 已分家的数据库。playwright / xlwings 是 owner 要用的
+# (Lark/Ramp 抓取 + Excel COM 导出), 浏览器内核留在本机不打进包, 故不 exclude。
+excludes = ["pytest", "_pytest", "tests", "ruff", "pandas.tests", "numpy.tests"]
 
 a = Analysis(
     ["CostFlow.py"],

@@ -4801,6 +4801,15 @@ def main():
         QApplicationClass = QApplication
     app = QApplicationClass(sys.argv)
     app.setStyle("Fusion")
+    # 全量 app i18n: 安装全局界面英译挂钩(QMessageBox/标题/标签/按钮/动作/工具提示经 i18n.label()
+    # 反查英文)。零风险——中文界面或未登记串原样返回, 仅英文界面命中已登记中文才换英文。必须在
+    # 建任何窗口前装好, 让后续一切控件文本落地都过这层。详见 services/uitext.py。
+    try:
+        from costflow.services.uitext import install_global_ui_translation
+
+        install_global_ui_translation()
+    except Exception as e:  # noqa: BLE001
+        print(f"global ui i18n hook warning: {e}")
     # Phase6 字体整体设计(owner): 全局企业级字体(Segoe UI Variable + 雅黑回退), 让原生
     # 菜单/对话框/表头也统一(不只 QSS 命中的控件)。
     try:

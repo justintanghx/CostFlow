@@ -217,6 +217,14 @@ class AnalysisMixin:
                     w.retranslate()
                 except Exception as e:  # noqa: BLE001
                     print(f"{attr} retranslate warning: {e}")
+        # 全量 app i18n: 兜底遍历所有顶层窗口/对话框/持久控件, 据挂钩存下的原文双向重译
+        # (上面是逐一重设主窗 chrome; 这步覆盖一切经全局挂钩落地过的文本)。详见 services/uitext.py。
+        try:
+            from costflow.services.uitext import retranslate_tree
+
+            retranslate_tree()
+        except Exception as e:  # noqa: BLE001
+            print(f"retranslate_tree warning: {e}")
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):
