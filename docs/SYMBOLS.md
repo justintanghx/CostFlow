@@ -3772,16 +3772,16 @@ _核对结果弹窗(大改造III F·核对结果重做, owner 2026-06-15/16 详�
 | method | `DocAnalysisDialog.__init__ `(private)`` | 154 |  |
 | method | `DocAnalysisDialog._build `(private)`` | 183 |  |
 | method | `DocAnalysisDialog._add_file_block `(private)`` | 234 |  |
-| method | `DocAnalysisDialog._add_advice_block `(private)`` | 275 |  |
-| method | `DocAnalysisDialog._add_receipts_block `(private)`` | 306 |  |
-| method | `DocAnalysisDialog._add_consistency_table `(private)`` | 342 |  |
-| method | `DocAnalysisDialog._add_split_editor `(private)`` | 358 |  |
-| method | `DocAnalysisDialog._add_split_row `(private)`` | 385 |  |
-| method | `DocAnalysisDialog._remove_split_row `(private)`` | 408 |  |
-| method | `DocAnalysisDialog._recompute `(private)`` | 416 |  |
-| method | `DocAnalysisDialog._on_apply `(private)`` | 446 |  |
-| method | `DocAnalysisDialog.split_rows` | 450 | 编辑后的拆分 [(project_pid, project_name, code, amount), …](供控制器替换写回)。 |
-| method | `DocAnalysisDialog.applied` | 462 |  |
+| method | `DocAnalysisDialog._add_advice_block `(private)`` | 285 |  |
+| method | `DocAnalysisDialog._add_receipts_block `(private)`` | 316 |  |
+| method | `DocAnalysisDialog._add_consistency_table `(private)`` | 352 |  |
+| method | `DocAnalysisDialog._add_split_editor `(private)`` | 368 |  |
+| method | `DocAnalysisDialog._add_split_row `(private)`` | 395 |  |
+| method | `DocAnalysisDialog._remove_split_row `(private)`` | 418 |  |
+| method | `DocAnalysisDialog._recompute `(private)`` | 426 |  |
+| method | `DocAnalysisDialog._on_apply `(private)`` | 456 |  |
+| method | `DocAnalysisDialog.split_rows` | 460 | 编辑后的拆分 [(project_pid, project_name, code, amount), …](供控制器替换写回)。 |
+| method | `DocAnalysisDialog.applied` | 472 |  |
 
 ### `costflow/views/doc_import_dialog.py`
 

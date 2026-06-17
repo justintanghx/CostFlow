@@ -235,11 +235,25 @@ class DocAnalysisDialog(QDialog):
         name = QLabel(f"文件：{getattr(fa, 'file_name', '')}")
         name.setStyleSheet("font-size:12px; color:#374151; font-weight:600; margin-top:4px;")
         self._body.addWidget(name)
-        info = QTableWidget(5, 2)
+        # 「读取方式」单独一整行: 自动换行 + 可选中复制 + 配色(云端=绿 / 本地或失败=红)。表格单元格
+        # 装不下长错误、又不让拉宽/悬停(owner 反馈)→ 直接全宽铺开, 完整错误(如 502 详情)一眼可见、可复制。
+        rs = str(getattr(fa, "read_source", "") or "（未知）")
+        rs_lbl = QLabel(f"读取方式：{rs}")
+        rs_lbl.setWordWrap(True)
+        rs_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        rs_lbl.setStyleSheet(
+            "font-size:12px; padding:6px; border-radius:4px; margin:2px 0; "
+            + (
+                "color:#047857; background:#ECFDF5;"
+                if rs.startswith("云端")
+                else "color:#8a1f11; background:#FDECEA;"
+            )
+        )
+        self._body.addWidget(rs_lbl)
+        info = QTableWidget(4, 2)
         info.setHorizontalHeaderLabels(["项目", "值"])
         for r, (k, v) in enumerate(
             [
-                ("读取方式", getattr(fa, "read_source", "") or "（未知）"),  # 铁证: 云端 还是 本地
                 ("项目名称", getattr(fa, "project", "") or "—"),
                 ("收款单位", getattr(fa, "payee", "") or "—"),
                 ("文件类型", getattr(fa, "doc_type", "") or "—"),
@@ -247,11 +261,7 @@ class DocAnalysisDialog(QDialog):
             ]
         ):
             info.setItem(r, 0, _readonly_item(k))
-            vit = _readonly_item(v)
-            vit.setToolTip(str(v))  # 悬停看完整值(读取方式的"云端失败:…"错误常被列宽截断)
-            info.setItem(r, 1, vit)
-        info.setWordWrap(True)
-        info.resizeRowsToContents()
+            info.setItem(r, 1, _readonly_item(v))
         _fit_table(info)
         self._body.addWidget(info)
 
