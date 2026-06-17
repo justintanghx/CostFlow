@@ -953,6 +953,66 @@ class GridDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self._provider = provider or (lambda key, row: [])
 
+    def paint(self, painter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        """大改造 Part1 Phase6: 指定只读列把文本渲染成 状态徽章 / 进度条(premium)。
+
+        铁律: 单元格有语义背景色(紫/黄/红/金…)或选中态时, 一律走默认绘制——语义/选区永远优先,
+        徽章/进度条只在「干净」的指定列上画。
+        """
+        try:
+            from costflow.views import grid_delegates as _gd
+
+            model = index.model()
+            cols = getattr(model, "_cols", None)
+            rows_ = getattr(model, "_rows", None)
+            if (
+                cols is not None
+                and rows_ is not None
+                and 0 <= index.column() < len(cols)
+                and 0 <= index.row() < len(rows_)
+            ):
+                key = cols[index.column()].key
+                if key in _gd.BADGE_KEYS or key in _gd.PROGRESS_KEYS:
+                    r = rows_[index.row()]
+                    selected = bool(option.state & QStyle.StateFlag.State_Selected)
+                    # 铁律: 仅当该格有【单元格级】语义色(紫=人工改 / 黄=识别误…)或选中/重试时
+                    # 才让默认绘制接管; 行级底色(白/层级色)不算语义, 徽章画在其上即可。
+                    per_cell = bool(r.cell_backgrounds.get(key))
+                    retry = r.row_id in getattr(model, "_retry_rows", set())
+                    if not selected and not per_cell and not retry:
+                        text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+                        if self._paint_premium(painter, option, index, key, text, _gd):
+                            return
+        except Exception:
+            pass  # 任何异常都退回默认绘制, 绝不影响表格可用
+        super().paint(painter, option, index)
+
+    def _paint_premium(self, painter, option, index, key, text, gd) -> bool:
+        """画徽章/进度条; 返回是否已画(False=走默认)。先用 style 画底(去文字), 再画图元。"""
+        if key in gd.PROGRESS_KEYS:
+            frac = gd.parse_ratio(text)
+            if frac is None:
+                return False
+        else:
+            if gd.badge_palette_for(key, text) is None:
+                return False
+        # 用 style 画单元格底(含交替行底), 但清掉默认文字, 再画图元。
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        widget = opt.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, widget)
+        from PyQt6.QtCore import QRectF
+
+        rect = QRectF(option.rect)
+        if key in gd.PROGRESS_KEYS:
+            gd.draw_progress(painter, rect, gd.parse_ratio(text), text)
+        else:
+            bg, fg = gd.badge_palette_for(key, text)
+            gd.draw_badge(painter, rect, text, bg, fg)
+        return True
+
     def createEditor(self, parent, option: QStyleOptionViewItem, index: QModelIndex):
         model: GridModel = index.model()  # type: ignore
         col = model._cols[index.column()]
