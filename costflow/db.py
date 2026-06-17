@@ -27,6 +27,7 @@ helpers below so callers never write raw SQL.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import sqlite3
@@ -91,6 +92,14 @@ MASTER_SOURCE_COLUMNS = {
     "cloud_project_master": {"source": "TEXT"},
     "cloud_vendor_master": {"source": "TEXT"},
 }
+
+
+def _epoch(value) -> float:
+    """把以字符串存的时间戳(``str(time.time())``)安全解析成数值供 LWW/排序比较; 无法解析→0。"""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +230,16 @@ class Database:
             "INSERT OR REPLACE INTO schema_meta(key, value) VALUES('version', ?)",
             (str(SCHEMA_VERSION),),
         )
+        # 同步硬化 Phase B: 一次性把存量主数据(合同/明细/工人/无流程成本)收敛到「确定性
+        # 内容标识」(治跨机重复, 见 _dedup_stable_ids_once)。守卫存 schema_meta、跑完置位、
+        # 幂等可重跑。整步单事务: 失败整体回滚(守卫不置位)→ 下次开库重试, 绝不留半截、不拦启动。
+        try:
+            self._dedup_stable_ids_once()
+        except Exception as e:  # noqa: BLE001 — 一次性去重失败不拦应用启动, 下次开库自动重试
+            try:
+                print(f"[sync] dedup_stable_ids deferred: {e}")
+            except Exception:
+                pass
 
     def _apply_v1(self) -> None:
         cur = self._conn
@@ -1738,6 +1757,303 @@ class Database:
             return [row["name"] for row in self._conn.execute(f"PRAGMA table_info({table_name})")]
         except Exception:
             return []
+
+    # ---- 同步硬化 Phase B: 存量去重迁移(一次性, MDM 黄金记录收敛) ------------------
+    #: 守卫键(schema_meta): 置位后不再重跑(算法本身亦幂等, 守卫只为省事+留痕)。
+    _DEDUP_GUARD = "dedup_stable_ids_v1"
+    #: 幸存行这些列由迁移统一改写(身份键/审计列), 不参与「字段级 survivorship 补全」。
+    _DEDUP_OVERRIDE_COLS = frozenset(
+        {"id", "created_at", "updated_at", "revision", "is_deleted", "deleted_at", "org_id"}
+    )
+
+    def _dedup_target_id(self, table: str, rec: Dict[str, object]) -> str:
+        """按表算一行的「确定性内容标识」(身份元组只在 schema.py 一处定义, 此处转发)。
+
+        身份全空 → 返回 ""(调用方据此**跳过不动**, 避免多条空行撞到同一常量 id)。"""
+        if table == "cloud_contract_ledger":
+            return contract_stable_id(
+                rec.get("project_id"),
+                rec.get("contract_name"),
+                rec.get("vendor_name"),
+                rec.get("contract_amount"),
+            )
+        if table == "cloud_contract_ledger_lines":
+            return contract_line_stable_id(
+                rec.get("contract_id"),
+                rec.get("scope_cost_code"),
+                rec.get("split_amount"),
+                rec.get("project_id"),
+            )
+        if table == "cloud_worker_master":
+            return worker_stable_id(rec.get("worker_name"), rec.get("labor_trade"))
+        if table == "cloud_off_process_cost":
+            return off_process_stable_id(
+                rec.get("project_id"),
+                rec.get("cost_code"),
+                rec.get("amount"),
+                rec.get("pay_date"),
+                rec.get("payee"),
+            )
+        return ""
+
+    def _dedup_enqueue(self, conn, etype: str, org_id, key, action: str) -> None:
+        """把一条改动(幸存 upsert / 旧 id 墓碑 / 重指行)排进 ``sync_queue`` 待推。
+
+        payload 只带主键(``id`` 或 override 的 ``row_id``)+ ``org_id``; push 时按键从本地
+        镜像表重读权威整行(含 is_deleted)再推, 故墓碑也会被正确地以 is_deleted=1 推上云。"""
+        key_field = "row_id" if etype == "contract_row_override" else "id"
+        payload = json.dumps(
+            {"org_id": org_id, key_field: str(key)}, ensure_ascii=False, sort_keys=True
+        )
+        ts = time.time()
+        conn.execute(
+            "INSERT INTO sync_queue(entity_type, entity_key, action, payload_json, status, "
+            "attempts, created_at, updated_at) VALUES(?,?,?,?,'pending',0,?,?)",
+            (etype, str(key), action, payload, ts, ts),
+        )
+
+    def _dedup_one_table(self, conn, table: str, etype: str, stats: Dict[str, object]) -> Dict[str, str]:
+        """把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。
+
+        每组(同 org_id+target_id): 取 LWW(updated_at 最新)内容写到 ``id=target_id`` 的幸存行
+        (created_at 取组内最早, revision 取组内最大+1), 其余旧 id 打软删墓碑。幸存 + 各墓碑都入队。
+        组内仅一行且 id 已等于 target → 已归一, 跳过(幂等)。身份全空(target="")→ 整行不动。"""
+        cols = self._table_columns(table)
+        if not cols or "id" not in cols:
+            return {}
+        raw = conn.execute(
+            f"SELECT * FROM {table} WHERE COALESCE(is_deleted,0)=0"  # noqa: S608 — 固定表名
+        ).fetchall()
+        groups: Dict[tuple, List[Dict[str, object]]] = {}
+        for row in raw:
+            rec = {c: row[c] for c in cols}
+            tid = self._dedup_target_id(table, rec)
+            if not tid:
+                continue  # 身份全空 → 留原 id 不动
+            org = rec.get("org_id")
+            groups.setdefault((str(org), tid), []).append(rec)
+
+        id_map: Dict[str, str] = {}
+        now = str(time.time())
+        survivors = tombstoned = 0
+        active_before = len(raw)
+        for (_org, tid), grp in groups.items():
+            if len(grp) == 1 and str(grp[0]["id"]) == tid:
+                continue  # 已归一, 无操作
+            # 幸存基线 = LWW(updated_at 最新, 平手按 revision/id 稳定排序取头)。
+            ordered = sorted(
+                grp,
+                key=lambda r: (_epoch(r.get("updated_at")), int(r.get("revision") or 0), str(r["id"])),
+                reverse=True,
+            )
+            survivor = ordered[0]
+            earliest = min(grp, key=lambda r: _epoch(r.get("created_at")))
+            max_rev = max(int(r.get("revision") or 0) for r in grp)
+            data = dict(survivor)
+            # 字段级 survivorship(MDM「最完整记录存活」): 幸存某业务列若为空, 用组内其它行(按新→旧)的
+            # 首个非空值补全 → 绝不因 LWW 恰好挑了较空的副本而丢掉另一副本已填的 signed_date/remark 等。
+            # 身份键列(项目/合同名/供应商/金额)组内本就相同, 不受影响; 故只补全非身份的描述/日期类字段。
+            for col in cols:
+                if col in self._DEDUP_OVERRIDE_COLS:
+                    continue
+                cur = data.get(col)
+                if cur is None or (isinstance(cur, str) and not cur.strip()):
+                    for other in ordered[1:]:
+                        v = other.get(col)
+                        if v is not None and not (isinstance(v, str) and not v.strip()):
+                            data[col] = v
+                            break
+            data["id"] = tid
+            data["created_at"] = earliest.get("created_at") or survivor.get("created_at") or now
+            data["updated_at"] = now
+            data["revision"] = max_rev + 1
+            data["is_deleted"] = 0
+            if "deleted_at" in data:
+                data["deleted_at"] = None
+            # 幸存行整行落到 id=target_id(REPLACE: target 已存在则覆盖, 不存在则新增; 无 FK 级联)。
+            conn.execute(
+                f"INSERT OR REPLACE INTO {table}({', '.join(cols)}) "  # noqa: S608 — 列名来自 PRAGMA
+                f"VALUES({', '.join('?' for _ in cols)})",
+                tuple(data.get(c) for c in cols),
+            )
+            self._dedup_enqueue(conn, etype, survivor.get("org_id"), tid, "upsert")
+            survivors += 1
+            for r in grp:
+                rid = str(r["id"])
+                if rid == tid:
+                    continue  # 幸存自身(若它本就是 target)不墓碑
+                conn.execute(
+                    f"UPDATE {table} SET is_deleted=1, deleted_at=?, updated_at=?, "  # noqa: S608
+                    f"revision=revision+1 WHERE id=?",
+                    (now, now, rid),
+                )
+                self._dedup_enqueue(conn, etype, r.get("org_id"), rid, "delete")
+                id_map[rid] = tid
+                tombstoned += 1
+        stats[f"{table}.active_before"] = active_before
+        stats[f"{table}.survivors_written"] = survivors
+        stats[f"{table}.tombstoned"] = tombstoned
+        # 实数 = 操作后真实活行数(幸存写到 target 是新行, 不能用 before-tombstoned 推算)。
+        stats[f"{table}.active_after"] = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE COALESCE(is_deleted,0)=0"  # noqa: S608 — 固定表名
+        ).fetchone()[0]
+        return id_map
+
+    def _dedup_repoint_contract_children(
+        self, conn, id_map: Dict[str, str], stats: Dict[str, object]
+    ) -> None:
+        """合同旧 id 收敛后, 把子表外键从旧 id 重指到幸存 id(先重指、后跑明细去重)。
+
+        ① ``cloud_contract_ledger_lines.contract_id``(活行); ② ``cloud_contract_row_overrides``
+        的 ``contract_ids_json`` 数组逐 id 改写并去重。重指行均入队待推。"""
+        if not id_map:
+            stats["lines_repointed"] = 0
+            stats["overrides_repointed"] = 0
+            return
+        now = str(time.time())
+        relinked = 0
+        for old, new in id_map.items():
+            affected = conn.execute(
+                "SELECT id, org_id FROM cloud_contract_ledger_lines "
+                "WHERE contract_id=? AND COALESCE(is_deleted,0)=0",
+                (old,),
+            ).fetchall()
+            if not affected:
+                continue
+            conn.execute(
+                "UPDATE cloud_contract_ledger_lines SET contract_id=?, updated_at=?, "
+                "revision=revision+1 WHERE contract_id=? AND COALESCE(is_deleted,0)=0",
+                (new, now, old),
+            )
+            for ln in affected:
+                self._dedup_enqueue(conn, "contract_ledger_line", ln["org_id"], ln["id"], "upsert")
+                relinked += 1
+        stats["lines_repointed"] = relinked
+
+        ov_repointed = 0
+        try:
+            ov_rows = conn.execute(
+                "SELECT org_id, row_id, contract_ids_json FROM cloud_contract_row_overrides "
+                "WHERE COALESCE(is_deleted,0)=0"
+            ).fetchall()
+        except Exception:
+            ov_rows = []
+        for ov in ov_rows:
+            try:
+                ids = [str(i) for i in (json.loads(ov["contract_ids_json"] or "[]") or [])]
+            except (ValueError, TypeError):
+                continue
+            mapped = [id_map.get(i, i) for i in ids]
+            seen: set = set()
+            deduped = [x for x in mapped if not (x in seen or seen.add(x))]
+            if deduped != ids:
+                conn.execute(
+                    "UPDATE cloud_contract_row_overrides SET contract_ids_json=?, updated_at=?, "
+                    "revision=revision+1 WHERE org_id=? AND row_id=?",
+                    (json.dumps(deduped), now, ov["org_id"], ov["row_id"]),
+                )
+                self._dedup_enqueue(
+                    conn, "contract_row_override", ov["org_id"], ov["row_id"], "upsert"
+                )
+                ov_repointed += 1
+        stats["overrides_repointed"] = ov_repointed
+
+    def _dedup_stable_ids_once(self, *, force: bool = False) -> Dict[str, object]:
+        """一次性把存量主数据收敛到「确定性内容标识」(MDM 黄金记录去重), 根治跨机重复。
+
+        根因: 合同/明细/工人/无流程成本 的历史行主键是导入时随机 uuid → 同一逻辑记录在多台机
+        各得不同 id → 同步互相当成新行 → 跨机重复(owner 实测合同台账翻倍)。Phase A 已让**新**写入
+        用确定性 id; 本迁移把**存量**也归一: 每活行按内容算 target_id → 同组取 LWW 写到 id=target
+        → 重指子表外键 → 旧 id 打软删墓碑 → 幸存+墓碑+重指 全部入 sync_queue。推云端后别机拉到墓碑即
+        隐藏旧重复、拉到 target 行即收敛 → 全网同一份; 日后各机重导同一文件也算出同 target → 不再重复。
+
+        - **表序 合同→(重指子表)→明细→工人→无流程**: 明细 target 依赖 contract_id, 故先把合同 id
+          定下并重指, 再算明细 target。
+        - **单事务**: 任一步抛错整体回滚, 守卫不置位 → 下次开库重试, 绝不留半截。
+        - **幂等可重跑**: 已归一(组内一行且 id==target)跳过; 守卫 ``schema_meta`` 跑完置位。
+          ``force=True`` 供 演练/测试 重跑(忽略守卫)。
+        - **保守、绝不误并**: 只合「自然键(项目+供应商+合同名+金额 等)完全相同」的真重复, 不做模糊匹配。
+        """
+        if not force:
+            guard = self._conn.execute(
+                "SELECT value FROM schema_meta WHERE key=?", (self._DEDUP_GUARD,)
+            ).fetchone()
+            if guard is not None:
+                return {"status": "skipped", "reason": "already-done"}
+        # 先只读判断是否真有活儿(任一表有活行 id≠其内容 target)。无活儿(空库/新装/已归一)→ 直接置位
+        # 返回, 不备份不动数据 —— 故测试/全新库零副作用、幂等重跑零开销。
+        if not self._dedup_work_pending():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES(?, 'done')",
+                (self._DEDUP_GUARD,),
+            )
+            return {"status": "ok", "reason": "nothing-to-do"}
+        # B1 安全网: 真正动手前先在线 backup() 一份(WAL 安全), 可一键回退。备份失败则中止迁移
+        # (宁可不迁移也不在无备份下动财务数据), 留待下次开库重试。
+        backup_path = self._backup_before_dedup()
+        stats: Dict[str, object] = {"status": "ok", "backup": backup_path}
+        with self.transaction() as conn:
+            id_map = self._dedup_one_table(
+                conn, "cloud_contract_ledger", "contract_ledger", stats
+            )
+            self._dedup_repoint_contract_children(conn, id_map, stats)
+            self._dedup_one_table(
+                conn, "cloud_contract_ledger_lines", "contract_ledger_line", stats
+            )
+            self._dedup_one_table(conn, "cloud_worker_master", "worker_master", stats)
+            self._dedup_one_table(conn, "cloud_off_process_cost", "off_process_cost", stats)
+            conn.execute(
+                "INSERT OR REPLACE INTO schema_meta(key, value) VALUES(?, 'done')",
+                (self._DEDUP_GUARD,),
+            )
+        if backup_path:
+            try:
+                print(f"[sync] 存量去重前已备份数据库: {backup_path}")
+            except Exception:
+                pass
+        return stats
+
+    def _dedup_work_pending(self) -> bool:
+        """只读快检: 四表里是否存在「活行 id ≠ 其内容 target」(即需归一/去重的行)。
+
+        命中即返回(不全表扫完)。全 False = 空库/全新装/已归一 → 迁移无需动手、不必备份。"""
+        for table in (
+            "cloud_contract_ledger",
+            "cloud_contract_ledger_lines",
+            "cloud_worker_master",
+            "cloud_off_process_cost",
+        ):
+            cols = self._table_columns(table)
+            if not cols or "id" not in cols:
+                continue
+            for row in self._conn.execute(
+                f"SELECT * FROM {table} WHERE COALESCE(is_deleted,0)=0"  # noqa: S608 — 固定表名
+            ):
+                rec = {c: row[c] for c in cols}
+                tid = self._dedup_target_id(table, rec)
+                if tid and str(rec["id"]) != tid:
+                    return True
+        return False
+
+    def _backup_before_dedup(self) -> Optional[str]:
+        """去重前用 SQLite 在线 ``backup()`` API(WAL 安全, 非裸 copy)备份到带时间戳的 .bak 文件。
+
+        返回备份路径(``:memory:``/无路径库 → None, 跳过)。已存在本轮 .bak 则不重复备份(失败重试场景)。
+        备份抛错 → 向上传播中止迁移(无备份不动财务数据)。回退: 关 app, 用该 .bak 覆盖回 costflow.db。"""
+        if not self.path or self.path == ":memory:":
+            return None
+        existing = glob.glob(f"{self.path}.bak_before_dedup_*")
+        if existing:
+            return existing[0]  # 上次迁移已备份(可能事务回滚重试中), 不再重复占盘
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dest = f"{self.path}.bak_before_dedup_{ts}"
+        dst = sqlite3.connect(dest)
+        try:
+            with dst:
+                self._conn.backup(dst)
+        finally:
+            dst.close()
+        return dest
 
 
 # ---------------------------------------------------------------------------
