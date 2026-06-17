@@ -7,8 +7,9 @@
 - **识别文档**：把发票 / 小票 / 合同 / 扫描件里的金额、供应商、日期等抽成结构化数据（图片/扫描件用本机 **RapidOCR** 读字，纯 CPU 几秒钟）。
 - **本地核对所选行**（流程/科目视角右键「本地核对所选行（OCR对账）…」）：读这一行的附件 → OCR → 把**文件里的值**和**系统识别值**逐项比对（项目 / 收款单位 / Cost Code / 金额 / 拆分），并用**嵌入模型**把发票明细语义对到 Cost Code 提议拆分 → 弹窗「左=系统识别值 / 中=AI分析值 / 右=勾选」，勾选即写回本行（紫色、可撤销）。
 - **识别复核**：对软件没识别准的 Cost Code / 收款单位做二次复核。
+- **AI 按科目释义配码**（登录云端后，owner 2026-06-18）：读小票走云端 AI 视觉认字 + 读金额，再把**整本科目释义字典**（本库 277 码，含释义）交云端 AI 逐行对应 Cost Code（如 "CEM-TECH CONCRETE"→03 混凝土）。软件代码会**逐一核验**每个码确实在你的字典里（AI 编不出假码），金额仍由代码按码求和。断网 / 未登录自动退回下面的本地嵌入匹配。
 
-**铁律：算术由软件代码做，AI 只负责"看懂文字、组织语言"。** 每张发票的小计/合计都由代码重新核对，对不上会标「待人工复核」，不会盲信模型的数字。
+**铁律：读数字 = AI，算数字 = 代码。** AI 只负责"看懂文字、对释义挑码"——配 Cost Code 时它只能从你字典里**挑已有的码**，代码核验真伪；金额由 AI 视觉读、由**代码按码求和**。每张发票的小计/合计都由代码重新核对，对不上会标「待人工复核」，不盲信模型算术。
 
 ## 二、安装步骤
 
@@ -75,7 +76,8 @@ pip install -r requirements.txt
   - `extract.py`（三类分流 + 规则抽取 `parse_text_document`；图片走 OCR→文字→模型/规则，模型不再看图）；
   - `schema.py`（固定 schema + **代码做算术**校验 + `ReconItem`）；
   - `reconcile.py`（系统识别值 vs 文件抽取值 逐项对账，纯代码）；
-  - `semantic_map.py`（fastembed 嵌入：明细→Cost Code 语义映射 + 按码提议拆分；`recognition_bridge.py` 字面层）；
+  - `ai_cost_match.py`（**登录云端时优先**：整本科目释义字典[277码]→ 网关 `/ai/chat` 逐行配 Cost Code；`parse_match_reply` 逐码核验必在字典[拒幻觉假码]，金额不经此步、由代码求和；纯逻辑可单测，吃 `chat_fn` 注入）；
+  - `semantic_map.py`（fastembed 嵌入 + `receipt_classify.py` TF-IDF：明细→Cost Code 的**本地兜底**映射 + 按码提议拆分；`recognition_bridge.py` 字面层。`split_by_leaf`/`split_by_trade` 优先用 `ai_cost_match` 已核验的 `LineItem.cost_code`，缺则走这里）；
   - `review.py`（组装 6 段复核包 `RecordReview`）。
 - `costflow/services/local_ai.py`（Ollama 健康检查 / provider / 配置 / model_caller，可选小模型只做组织语言/兜底）。
 - UI：`costflow/views/doc_review_dialog.py`（左系统/中AI/右勾选 审阅弹窗）、`costflow/workers/doc_reconcile_worker.py`（后台 OCR+对账）；写回复用控制器 `_v2_apply_ai_suggestions`（白名单 + 紫色 + 撤销）。
