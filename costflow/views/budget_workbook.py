@@ -93,7 +93,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.tabs.tabBar().customContextMenuRequested.connect(self._on_tab_menu)
         layout.addWidget(self.tabs, 1)
 
+        # UI 重构 Part1·Phase5b: 动态成本级联范围。None=全局(显全部项目标签);
+        # set 一个 project_id 集 → reload 只显范围内项目的预算标签。
+        self._scope_pids = None
         self.reload()
+
+    def set_project_scope(self, pids) -> None:
+        """设置动态成本级联范围(只显这些项目的预算标签); None/空 → 全局显全部。"""
+        self._scope_pids = set(pids) if pids else None
 
     # ---- data access ----
     def _db(self):
@@ -142,6 +149,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 fm = QFontMetrics(self.tabs.font())
                 for tab in dao.list_tabs(LOCAL_ORG):
                     pid = str(tab["project_id"])
+                    if self._scope_pids is not None and pid not in self._scope_pids:
+                        continue  # Phase5b: 级联范围外的项目预算标签不显
                     cur = dao.current_for_project(LOCAL_ORG, pid)
                     sheet = BudgetSheetWidget(
                         parse_version_row(cur), parent=self,

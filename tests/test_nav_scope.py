@@ -228,5 +228,115 @@ class NavClearScopeTest(unittest.TestCase):
         self.assertEqual(stub._v2_summary_display_filter["project_types"], set())
 
 
+# --------------------------------------------------------------------------
+# 端到端: 真 MainWindow(loaded_window 含合成数据), 验证级联范围真正缩了流程视角记录,
+# 而不只是改了筛选状态(Phase4 缺口 → Phase5a 修复的根因)。
+# --------------------------------------------------------------------------
+
+
+# 合成数据(conftest)的三个项目地址 = 项目身份(项目名称是唯一索引)。project_id 范围
+# 直接按地址解析(无需 profile), set_confirmed_names 按地址匹配记录。
+_E2E_ADDR = "100 Main St"  # 该地址下有 2 条记录(REQ-001 + PAY-001)
+
+
+def test_scoped_flow_narrows_filtered_ids_e2e(loaded_window):
+    w = loaded_window
+    all_ids = {r.record_id for r in w._costflow_records}
+    assert len(all_ids) >= 3  # 合成数据共 5 条、跨 3 个项目
+
+    # 全局基线: 流程视角不缩范围。
+    w._nav_apply(None, "flow")
+    # 下钻到单个项目。
+    w._nav_apply_scoped(Scope("project_id", _E2E_ADDR), "flow")
+    scoped = w._v2_filtered_ids
+    # ★关键: Phase4 这里仍是 None/陈旧(范围没生效); Phase5a 后必是「重算出的集合」。
+    assert scoped is not None
+    assert isinstance(scoped, set)
+    assert scoped.issubset(all_ids)
+    # 真的缩了(该项目记录数 < 全量)。
+    assert 0 < len(scoped) < len(all_ids)
+
+
+def test_metrics_stays_global_after_scoped_flow_e2e(loaded_window):
+    """先下钻流程缩了范围, 再点指标分析 → filtered_ids 必回到 None(指标永远全局)。"""
+    w = loaded_window
+    w._nav_apply_scoped(Scope("project_id", _E2E_ADDR), "flow")  # 缩范围
+    w._nav_apply_scoped(Scope("project_id", _E2E_ADDR), "metrics")  # 指标: 应清范围
+    assert w._v2_filtered_ids is None
+
+
+def test_global_supplier_clears_stale_scope_e2e(loaded_window):
+    """下钻流程缩范围后, 点全局「供应商名单」(全公司) → filtered_ids 必清成 None。"""
+    w = loaded_window
+    w._nav_apply_scoped(Scope("project_id", _E2E_ADDR), "flow")  # 缩范围
+    w._nav_apply(None, "supplier")  # 全局供应商名单(项目信息展开项)
+    assert w._v2_filtered_ids is None
+
+
+# --------------------------------------------------------------------------
+# 端到端: 项目预算工作簿按级联范围只显范围内项目标签(Phase5b)。
+# --------------------------------------------------------------------------
+
+
+def _seed_budget_tab(db, pid):
+    from costflow.db import ProjectBudgetVersionDAO
+
+    ProjectBudgetVersionDAO(db).add_version(
+        "local",
+        pid,
+        {
+            "version_id": f"v-{pid}",
+            "imported_at": "100",
+            "imported_by": "t",
+            "budget_amount": 1000.0,
+            "source_file_name": "b.xlsx",
+            "source_sheet_name": "A",
+            "header_row_number": 1,
+            "summary_row_index": 1,
+            "original_columns": ["Cost Code", "Amount"],
+            "snapshot": {
+                "values": [["Cost Code", "Amount"], ["04-42-0010", "1000"]],
+                "styles": {},
+                "merges": [],
+                "col_widths": [12.0, 12.0],
+                "freeze_row": 1,
+                "freeze_col": 0,
+                "outline": [0, 0],
+                "n_rows": 2,
+                "n_cols": 2,
+            },
+            "column_label_map": {"0": "cost_code", "1": "budget"},
+            "recognized": {},
+        },
+    )
+
+
+def test_budget_workbook_scope_filters_tabs(qapp, tmp_path):
+    from costflow.db import Database
+    from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+    db = Database(str(tmp_path / "b.db"))
+    try:
+        _seed_budget_tab(db, "PID_A")
+        _seed_budget_tab(db, "PID_B")
+
+        class _Win:
+            _costflow_db = db
+            _costflow_cost_codes = None
+
+        wb = ProjectBudgetWorkbookWidget(window=_Win())
+        # 全局: 汇总表 + 两个项目标签 = 3。
+        wb.set_project_scope(None)
+        wb.reload()
+        assert wb.tabs.count() == 3
+        # 范围只含 PID_A: 汇总表 + 1 个项目标签 = 2。
+        wb.set_project_scope({"PID_A"})
+        wb.reload()
+        assert wb.tabs.count() == 2
+        wb.deleteLater()
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

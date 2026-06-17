@@ -749,6 +749,12 @@ class GridMixin:
 
         _areas, names_by_project = self._v2_metrics_areas_and_names()
         rows = CostSnapshotDAO(db).list_snapshots("local")
+        # Phase5b: 成本报告按动态成本级联范围只列范围内项目的历次拍照(全局=全部)。
+        nav_scope = getattr(self, "_nav_scope", None)
+        if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids"):
+            scope_ids = self._nav_resolve_project_ids(nav_scope)
+            if scope_ids:
+                rows = [r for r in rows if str(r["project_id"] or "") in scope_ids]
         snaps = [
             {
                 "id": str(r["id"]),
@@ -1325,6 +1331,15 @@ class GridMixin:
                 is_budget = False
             wb = getattr(self, "_v2_budget_workbook", None)
             if is_budget and wb is not None:
+                # Phase5b: 项目预算按动态成本级联范围只显范围内项目标签(全局=全部)。
+                if hasattr(wb, "set_project_scope"):
+                    nav_scope = getattr(self, "_nav_scope", None)
+                    scope_pids = (
+                        self._nav_resolve_project_ids(nav_scope)
+                        if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids")
+                        else None
+                    )
+                    wb.set_project_scope(scope_pids or None)
                 stack.setCurrentWidget(wb)
                 try:
                     wb.reload()
