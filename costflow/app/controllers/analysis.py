@@ -3196,7 +3196,22 @@ class AnalysisMixin:
         def _get():
             try:
                 cloud = getattr(self, "_costflow_cloud", None)
-                return (cloud._access_token() if cloud is not None else "") or None
+                if cloud is None:
+                    return None
+                tok = cloud._access_token() or ""
+                if tok:
+                    return tok
+                # ★离线「记住密码」会话: 心跳靠 session_id 仍显示「在线」, 但**没有实时 JWT** →
+                #   _access_token() 空 → 网关认证失败 → 云视觉用不了(owner 明明在线却恒走本地的真因)。
+                #   用记住的密码静默在线登录一次, 建立 live session 拿到令牌(同 change_password 的手法)。
+                try:
+                    pw = cloud.remembered_password()
+                except Exception:  # noqa: BLE001
+                    pw = None
+                email = getattr(cloud, "_user_email", "") or ""
+                if pw and email and cloud.login(email, pw):
+                    return cloud._access_token() or None
+                return None
             except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理(退回本地)
                 return None
 

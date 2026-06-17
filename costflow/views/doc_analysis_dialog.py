@@ -235,10 +235,11 @@ class DocAnalysisDialog(QDialog):
         name = QLabel(f"文件：{getattr(fa, 'file_name', '')}")
         name.setStyleSheet("font-size:12px; color:#374151; font-weight:600; margin-top:4px;")
         self._body.addWidget(name)
-        info = QTableWidget(4, 2)
+        info = QTableWidget(5, 2)
         info.setHorizontalHeaderLabels(["项目", "值"])
         for r, (k, v) in enumerate(
             [
+                ("读取方式", getattr(fa, "read_source", "") or "（未知）"),  # 铁证: 云端 还是 本地
                 ("项目名称", getattr(fa, "project", "") or "—"),
                 ("收款单位", getattr(fa, "payee", "") or "—"),
                 ("文件类型", getattr(fa, "doc_type", "") or "—"),

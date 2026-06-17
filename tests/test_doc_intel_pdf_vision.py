@@ -52,6 +52,7 @@ def test_pdf_routes_to_cloud_vision_and_merges(tmp_path, monkeypatch):
     assert res.document.vendor == "HOME DEPOT"  # 首页供应商
     assert [li.description for li in res.document.line_items] == ["Paint", "Brush"]  # 跨页合并
     assert res.document.total == 60.0  # 末页合计
+    assert res.document.read_source == "云端 AI 视觉"  # 读取方式打标=云端(铁证)
     assert not any(os.path.isfile(i) for i in imgs)  # 临时图已清掉
 
 
@@ -75,3 +76,18 @@ def test_merge_single_or_empty():
     assert _merge_vision_pages([d]) is d  # 单页原样返回
     assert _merge_vision_pages([]) is None
     assert _merge_vision_pages([None]) is None
+
+
+def test_image_no_cloud_tags_local_reason(tmp_path):
+    """没云视觉时图片走本地 OCR, 且 read_source 写明原因(owner 要"读取方式"铁证, 不再靠猜)。"""
+
+    class _Ocr:
+        def ocr_image(self, p):
+            class _R:
+                text = "Some Store\nTOTAL $5.00"
+
+            return _R()
+
+    res = extract_document(_img(tmp_path, "r.png"), ocr_provider=_Ocr(), vision_eye=None)
+    assert res.document.read_source.startswith("本地 OCR")
+    assert "云端未启用" in res.document.read_source

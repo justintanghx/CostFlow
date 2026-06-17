@@ -78,6 +78,9 @@ class FileAnalysis:
     advice: str = ""  # (6) 网关 /ai/chat 真生成(注入); 空=未登录或未接
     receipt_count: Optional[int] = None  # (7)
     receipt_amounts: List[float] = field(default_factory=list)  # (7)
+    read_source: str = (
+        ""  # 本次读取方式(云端 AI/本地+原因) —— 给用户看的铁证, owner 屡问"走没走云端"
+    )
 
     @property
     def receipts_sum(self) -> float:
@@ -216,6 +219,7 @@ def build_review_result(
             receipt_count=getattr(doc, "receipt_count", None),
             receipt_amounts=list(getattr(doc, "receipts", []) or []),
             advice="",
+            read_source=str(getattr(doc, "read_source", "") or ""),
         )
         if advice_provider is not None:
             try:

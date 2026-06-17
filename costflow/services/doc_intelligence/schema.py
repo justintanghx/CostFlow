@@ -39,6 +39,9 @@ class ExtractedDocument:
     receipts: List[float] = field(default_factory=list)
     raw_text: str = ""
     source_path: str = ""
+    # 本次"读取方式"(给用户看的铁证): 「云端 AI 视觉」/「本地 OCR(云端未启用)」/「本地 OCR(云端失败:…)」
+    # /「本地文字层」/「结构化直读」。owner 屡问"到底走没走云端" → 让结果弹窗直接写明, 不再靠猜。
+    read_source: str = ""
 
 
 @dataclass

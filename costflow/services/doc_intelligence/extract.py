@@ -385,38 +385,45 @@ def extract_document(
         # 会把干净文字也解析成一锅粥(把 "/ each $12.76" 单价行当商品、供应商取成 "Customer Receipt"、
         # 合计抓不到)。PDF 先栅格化再**逐页**交云视觉; 失败/没配/没登录 → 自动落回原文字层/OCR/规则,
         # 绝不中断。docx/txt 非视觉文档仍走文字层。
-        if (
-            vision_eye is not None
-            and str(path).lower().endswith(".pdf")
-            and vision_eye.is_available()
-        ):
+        vis_note = ""
+        is_pdf = str(path).lower().endswith(".pdf")
+        if vision_eye is not None and is_pdf and vision_eye.is_available():
             try:
                 doc = _vision_read_pdf(path, vision_eye)
                 if doc is not None:
+                    doc.read_source = "云端 AI 视觉"
                     return ExtractionResult(
                         kind=kind,
                         document=doc,
                         validation=validate_document(doc),
                         ocr_text=str(getattr(doc, "raw_text", "") or ""),
                     )
+                vis_note = "云端无结果"
             except Exception as e:  # noqa: BLE001 — 云视觉整体失败 → 落回本地文字层/OCR
+                vis_note = f"云端失败:{e}"
                 print(f"cloud vision (pdf) failed, fallback to local: {e}")
+        elif is_pdf:
+            vis_note = "云端未启用(未登录或未配置云视觉)"
         text = read_digital_text(path)
         if not str(text).strip() and ocr_provider is not None:
             # 无文字层(扫描 PDF) → 栅格化后 OCR。
             text = _ocr_pdf_text(path, ocr_provider)
         if not str(text).strip() and model_caller is None:
             doc = ExtractedDocument(raw_text=text, source_path=path)
+            doc.read_source = f"读不到内容（{vis_note}）" if vis_note else "读不到内容"
             return ExtractionResult(kind=kind, document=doc, needs_model=True, ocr_text=text)
         doc = _structure_text(text, model_caller, source_path=path)
+        doc.read_source = f"本地文字层/OCR（{vis_note}）" if vis_note else "本地文字层"
         return ExtractionResult(
             kind=kind, document=doc, validation=validate_document(doc), ocr_text=text
         )
     if kind == SourceKind.IMAGE:
         # owner 选了云视觉 → 图片优先交云端 AI 读(卷边照片更准); 失败则落回本地 OCR。
+        vis_note = ""  # 没走云端的原因 → 写进 read_source 给用户看, 不再让人猜
         if vision_eye is not None and vision_eye.is_available():
             try:
                 doc = vision_eye.read_document(path)
+                doc.read_source = "云端 AI 视觉"
                 return ExtractionResult(
                     kind=kind,
                     document=doc,
@@ -424,16 +431,21 @@ def extract_document(
                     ocr_text=str(getattr(doc, "raw_text", "") or ""),
                 )
             except Exception as e:  # noqa: BLE001 — 云视觉失败 → 退回本地 OCR, 不中断
+                vis_note = f"云端失败:{e}"
                 print(f"cloud vision failed, fallback to local OCR: {e}")
+        else:
+            vis_note = "云端未启用(未登录或未配置云视觉)"
         if ocr_provider is not None:
             ocr = ocr_provider.ocr_image(path)
             doc = _structure_text(ocr.text, model_caller, source_path=path)
+            doc.read_source = f"本地 OCR（{vis_note}）" if vis_note else "本地 OCR"
             return ExtractionResult(
                 kind=kind, document=doc, validation=validate_document(doc), ocr_text=ocr.text
             )
         if model_caller is not None:
             # 退路: 没装 OCR 但有(真)多模态模型 → 老路让模型看图(本机 phi4 看不了, 接口保留)。
             doc = extract_with_model("", model_caller, image_path=path, source_path=path)
+            doc.read_source = "本地模型看图"
             return ExtractionResult(kind=kind, document=doc, validation=validate_document(doc))
         return ExtractionResult(
             kind=kind,
