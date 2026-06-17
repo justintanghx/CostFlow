@@ -934,20 +934,27 @@ class MainWindow(
         )
         # 条 14: 「自动读取 Lark&Ramp 动态数据」按钮已移除(它只是从本地库重载已下载数据,
         # 并非联网; 启动仍内部调 load_default_excel 自动载入)。保留对象供 set_loading_state 引用。
-        top.addWidget(self.btn_refresh_lark_data)
-        top.addWidget(self.lbl_excel_status, 1)
-        top.addWidget(self.lbl_source_meta_status)
-        top.addWidget(self.lbl_lark_refresh_status)
-        top.addWidget(self.lark_refresh_progress)
-        top.addWidget(self.lbl_speed_refresh_status)
-        top.addWidget(self.speed_refresh_progress)
-        top.addWidget(self.lbl_payment_refresh_status)
-        top.addWidget(self.payment_refresh_progress)
-        top.addWidget(self.lbl_ramp_refresh_status)
-        top.addWidget(self.btn_ramp_manual_done)
-        top.addWidget(self.ramp_refresh_progress)
-        top.addWidget(self.btn_info)
-        root.addLayout(top)
+        # 大改造 Part1 Phase3b: 刷新进度 / 数据状态 移到窗口底部状态栏(数据区上方不再占一行)。
+        from PyQt6.QtWidgets import QStatusBar
+
+        self._v2_status_bar = QStatusBar(self)
+        self.setStatusBar(self._v2_status_bar)
+        self.btn_refresh_lark_data.setVisible(False)  # 已在「数据」菜单, 状态栏不重复
+        self._v2_status_bar.addWidget(self.lbl_excel_status, 1)
+        for _w in (
+            self.lbl_lark_refresh_status,
+            self.lark_refresh_progress,
+            self.lbl_speed_refresh_status,
+            self.speed_refresh_progress,
+            self.lbl_payment_refresh_status,
+            self.payment_refresh_progress,
+            self.lbl_ramp_refresh_status,
+            self.btn_ramp_manual_done,
+            self.ramp_refresh_progress,
+        ):
+            self._v2_status_bar.addWidget(_w)
+        self._v2_status_bar.addPermanentWidget(self.lbl_source_meta_status)
+        # btn_info → 菜单栏右上角 corner(build_top_menu_bar 移走), 不入状态栏。``top`` 不再使用。
         # Phase3: 横排「常用视角」栏由左侧主侧边栏取代。仍构建它(供 _v2_home_view_buttons 状态
         # 同步 / 语言按钮存活)但不入布局、隐藏; 清理阶段(Phase6)再决定删除。
         self._v2_home_view_bar = self._build_v2_home_view_bar()
@@ -988,6 +995,9 @@ class MainWindow(
             self.function_panel.toggled.connect(self.adjust_controls_splitter_height)
             self.controls_layout.addWidget(self.function_panel)
         root.addWidget(controls, 0)
+        # Phase3b: 旧 Ribbon(项目+数据源/组合筛选/下载)默认隐藏 → 数据区只剩一条细工具条。
+        # 数据源已进「数据」菜单; 组合筛选/批量下载 经「工具」菜单开关(_v2_toggle_legacy_panels)按需召出。
+        controls.setVisible(False)
 
         self.filter_tab = QWidget()
         self.filter_tab_layout = QVBoxLayout(self.filter_tab)
@@ -1168,9 +1178,9 @@ class MainWindow(
         )
         self.lbl_table_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
-        toolbar.addWidget(self.lbl_table_hint)
-        toolbar.addStretch()
-        data_layout.addLayout(toolbar)
+        # Phase3b: 提示移到底部状态栏(灰色不抢眼); toolbar 不单独入布局, 下面与 grid_bar 合并成一条。
+        self.lbl_table_hint.setStyleSheet("color:#8a93a3;")
+        self._v2_status_bar.addPermanentWidget(self.lbl_table_hint)
         self.lbl_summary.setVisible(False)
 
         # 条 10: 「科目释义与预算」那行 7 个在线表格按钮已按 owner 要求整行移除。
@@ -1330,7 +1340,7 @@ class MainWindow(
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
 
-        grid_bar.addStretch()
+        # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
         self._v2_account_btn = QToolButton(self)
         self._v2_account_btn.setText("账户 ▾")
@@ -1370,7 +1380,15 @@ class MainWindow(
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
         self._v2_account_btn.setMenu(account_menu)
         grid_bar.addWidget(self._v2_account_btn)
-        data_layout.addLayout(grid_bar)
+        # Phase3b: 网格控件(grid_bar: 冻结/列/筛选排序/cache) + 显示工具条(toolbar: 查找/行高/
+        # 撤销重做/导入格式) 合并成数据区上方「一条细工具条」。账户▾ 随后被菜单栏移到右上角 corner。
+        ctx_toolbar = QHBoxLayout()
+        ctx_toolbar.setContentsMargins(0, 0, 0, 0)
+        ctx_toolbar.setSpacing(8)
+        ctx_toolbar.addLayout(grid_bar)
+        ctx_toolbar.addLayout(toolbar)
+        ctx_toolbar.addStretch(1)
+        data_layout.addLayout(ctx_toolbar)
         # Compat shims so existing code that references the old radio /
         # button attributes keeps working. The TopToolbar drives the
         # actual UI; these objects just track / mirror state.

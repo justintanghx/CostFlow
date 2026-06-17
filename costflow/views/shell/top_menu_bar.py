@@ -99,6 +99,12 @@ def build_top_menu_bar(window) -> QMenuBar:
     add(sub_split, _t("tb.splits.open_parents", "打开当前项目所有被拆分行"), "splits.open_parents")
     m_tools.addSeparator()
     add(m_tools, _t("common.translate_cell", "翻译当前单元格"), "translate.cell")
+    m_tools.addSeparator()
+    add_call(
+        m_tools,
+        _t("menu.legacy_panels", "组合筛选 / 批量下载面板（开关）"),
+        "_v2_toggle_legacy_panels",
+    )
 
     # ---- AI ----------------------------------------------------------------
     m_ai = mb.addMenu(_t("menu.ai", "AI"))

@@ -84,3 +84,13 @@ class NavigationMixin:
                 grid._schedule_frozen_reconcile()
             except Exception as e:  # noqa: BLE001
                 print(f"_nav_nudge_grid_reconcile warning: {e}")
+
+    def _v2_toggle_legacy_panels(self) -> None:
+        """开关旧功能面板(项目+数据源 / 组合筛选 / 批量下载)。
+
+        Phase3b: 旧 Ribbon 默认隐藏让数据区只剩一条细工具条; 用户经「工具」菜单点此按需召出
+        (再点收起)。组合筛选 / 批量下载等功能由此暂存可达, 后续阶段再各归其位。
+        """
+        c = getattr(self, "controls_container", None)
+        if c is not None:
+            c.setVisible(not c.isVisible())
