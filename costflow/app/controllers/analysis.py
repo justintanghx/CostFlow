@@ -2548,7 +2548,9 @@ class AnalysisMixin:
                 oid = str(r.raw_cells.get("off_process_id") or "")
                 if oid:
                     oids.append(oid)
-                    olabels[oid] = str(r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid)
+                    olabels[oid] = str(
+                        r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid
+                    )
                     oprojects[oid] = str(r.cells.get("op_project") or "")
         oids = [o for o in dict.fromkeys(oids) if o]
         if not oids:
@@ -2565,8 +2567,11 @@ class AnalysisMixin:
                 dao.soft_delete("local", o)
                 self._v2_enqueue_sync("off_process_cost", o, {"org_id": "local", "id": o})
                 self._v2_log_master_change(
-                    "delete", "off_process_cost", o,
-                    project_id=oprojects.get(o, ""), label=olabels.get(o, o),
+                    "delete",
+                    "off_process_cost",
+                    o,
+                    project_id=oprojects.get(o, ""),
+                    label=olabels.get(o, o),
                 )
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
@@ -3204,8 +3209,10 @@ class AnalysisMixin:
         """找这条流程已下载的附件路径(供 AI 分析读取)。
 
         owner 报「明明下载了却说没下载」根因: 网格右键「下载此行附件」走 legacy 下载器(DownloadWorker),
-        它把文件存进 ``build_task_dir(save_dir, rec)`` 文件夹, **但不写 downloads_index 表**; 而本地核对
-        原来只查那张表 → 永远说没下载。这里加兜底: 索引查不到就直接扫真实下载文件夹(并回填索引自愈)。
+        它把文件存进 ``build_task_dir(save_dir, 下载器同款 legacy dict)`` 文件夹, **但不写 downloads_index
+        表**; 而本地核对原来只查那张表 → 永远说没下载。这里加兜底: 索引查不到就**用下载器同款 legacy dict
+        + save_mode** 复算出同一个文件夹去扫(早先 bug 是直接拿 v2 Record 算, process_id 取不到→文件夹名
+        对不上→永远扫不到), 找不到再宽松扫 save_dir 下名字含本行单号的子文件夹; 命中即回填索引自愈。
         查不到一律返回 None(与原行为一致, 不引入回归)。"""
         import os
 
@@ -3220,28 +3227,49 @@ class AnalysisMixin:
                 pass
         # ② 兜底: 扫真实下载文件夹(legacy 下载器存这里但不写索引)。
         base = getattr(self, "save_dir", "") or ""
-        if not base:
+        if not base or not os.path.isdir(base):
             return None
+
+        def _first_file(folder):
+            try:
+                if folder and os.path.isdir(folder):
+                    for n in sorted(os.listdir(folder)):
+                        fp = os.path.join(folder, n)
+                        if os.path.isfile(fp):
+                            return fp
+            except OSError:
+                pass
+            return None
+
+        found = None
         try:
             from costflow.text_utils import build_task_dir
 
-            folder = build_task_dir(base, rec)
-            if folder and os.path.isdir(folder):
-                files = [
-                    os.path.join(folder, n)
-                    for n in sorted(os.listdir(folder))
-                    if os.path.isfile(os.path.join(folder, n))
-                ]
-                if files:
-                    if di is not None and rid is not None:
-                        try:
-                            di.mark_downloaded(rid, "", files[0])  # 自愈: 回填索引, 下次直接命中
-                        except Exception:  # noqa: BLE001
-                            pass
-                    return files[0]
+            # ★关键: 用下载器**同款** legacy dict 复算文件夹(下载就是用它存的, 同样输入→同一文件夹)。
+            legacy = self._record_to_legacy_dict(rec)
+            try:
+                legacy["save_mode"] = self.cmb_save_mode.currentData()
+            except Exception:  # noqa: BLE001 — 无该控件就让 build_task_dir 走默认(命名子文件夹)
+                pass
+            found = _first_file(build_task_dir(base, legacy))
+            # 宽松兜底: save_mode/命名有出入时, 扫 base 下名字含本行单号的子文件夹。
+            if not found:
+                token = str(legacy.get("process_id") or legacy.get("request_no") or "").strip()
+                if token:
+                    for n in sorted(os.listdir(base)):
+                        sub = os.path.join(base, n)
+                        if os.path.isdir(sub) and token in n:
+                            found = _first_file(sub)
+                            if found:
+                                break
         except Exception as e:  # noqa: BLE001 — 扫描失败按"没下载"处理, 不阻断
             print(f"attachment folder scan warning rid={rid}: {e}")
-        return None
+        if found and di is not None and rid is not None:
+            try:
+                di.mark_downloaded(rid, "", found)  # 自愈: 回填索引, 下次直接命中
+            except Exception:  # noqa: BLE001
+                pass
+        return found
 
     def _v2_local_reconcile(self, *, context=None) -> None:
         """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
