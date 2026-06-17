@@ -106,7 +106,10 @@ class WorkbookMixin:
                     if cb is not None:
                         self._costflow_sync_driver.syncFinished.connect(cb)
                     self._costflow_sync_driver.start()
-                    self._costflow_sync_driver.sync_async()  # 开机先同步一次(工作线程, 不卡启动)
+                    # 开机自动「与云端对齐」(工作线程, 不卡启动): 先轻量对账各表行数, 有不一致才跑一次
+                    # 安全补齐(拉云端独有 + 推本地独有), 都一致则只做普通增量 sync。这样「打开软件=自动对齐」,
+                    # 不用人点「一键全量补齐」按钮(按钮保留作手动体检/兜底)。之后每 ~20 秒的定时同步仍走增量。
+                    self._costflow_sync_driver.converge_async()
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None

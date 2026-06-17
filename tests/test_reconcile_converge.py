@@ -39,6 +39,9 @@ class _FakeCloud:
     def pull_remote_changes(self, progress=None):
         return (0, [])
 
+    def remote_count(self, table):
+        return len(self.remote.get(table, []))
+
 
 def _add_local_worker(db, wid="w1", name="张三"):
     db.execute(
@@ -133,6 +136,40 @@ def test_converge_does_not_repush_rows_on_both_sides(tmp_path):
     db.close()
 
 
+def test_reconcile_local_count_split_rows_only_manual(tmp_path):
+    # 对账只数「该上云的」拆分行(手动 is_user_modified=1); 自动行各机重算不上云, 不算进对账,
+    # 否则本机数万自动行 vs 云端永远对不上 = 假红灯。
+    from costflow.db import SplitRowDAO
+    from costflow.services.reconcile import _local_count
+
+    db = open_db(str(tmp_path / "t.db"))
+    SplitRowDAO(db).upsert_one(
+        {
+            "row_id": "m1",
+            "record_id": 1,
+            "level": 3,
+            "sort_order": 0,
+            "cost_code": "x",
+            "split_amount": 1.0,
+            "is_user_modified": 1,
+        }
+    )
+    for i in range(5):
+        SplitRowDAO(db).upsert_one(
+            {
+                "row_id": f"a{i}",
+                "record_id": 1,
+                "level": 3,
+                "sort_order": i + 1,
+                "cost_code": "x",
+                "split_amount": 1.0,
+                "is_user_modified": 0,
+            }
+        )
+    assert _local_count(db, "split_rows") == 1  # 只数手动行, 5 条自动行不算
+    db.close()
+
+
 def test_enqueue_missing_only_pushes_manual_split_rows(tmp_path):
     # 铁律: split_rows 只同步用户手改行(is_user_modified=1); 自动拆分行各机重算、绝不上云。
     # 补缺口同样只补手动行。
@@ -167,4 +204,38 @@ def test_enqueue_missing_only_pushes_manual_split_rows(tmp_path):
         for r in db.fetchall("SELECT entity_key FROM sync_queue WHERE entity_type='split_row'")
     }
     assert keys == {"r-man"}  # 只手动行入队, 自动行 r-auto 不入队
+    db.close()
+
+
+def test_converge_if_needed_offline_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud()
+    cloud.is_logged_in = False
+    res = SyncEngine(cloud, db).converge_if_needed()
+    assert res.get("status") == "offline"
+    db.close()
+
+
+def test_converge_if_needed_aligned_skips_converge(tmp_path):
+    # 本机与云端都为空 → 各表行数一致 → 只做普通增量 sync, 不跑补齐(轻量)。
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).converge_if_needed()
+    assert res.get("status") == "aligned" and res.get("converged") is False
+    # 没有任何镜像行被推(对齐时不补缺)。
+    assert all(table != "cloud_worker_master" for table, _rows in cloud.pushed)
+    db.close()
+
+
+def test_converge_if_needed_mismatch_triggers_converge(tmp_path):
+    # 本机有 w1、云端没有 → 行数对不上 → 自动跑安全补齐, 把 w1 推上去。
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_worker(db, "w1")
+    cloud = _FakeCloud()  # 云端空 → worker_master 1 vs 0 对不上
+    res = SyncEngine(cloud, db).converge_if_needed()
+    assert res.get("status") == "converged" and res.get("converged") is True
+    pushed_worker_ids = {
+        row["id"] for table, rows in cloud.pushed if table == "cloud_worker_master" for row in rows
+    }
+    assert "w1" in pushed_worker_ids
     db.close()

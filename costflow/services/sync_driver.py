@@ -68,6 +68,25 @@ class SyncDriverService(QObject):
             with self._lock:
                 self._running = False
 
+    def converge_async(self) -> None:
+        """非阻塞触发一次「开机自动对齐」(对账 + 按需安全补齐, 见 ``SyncEngine.converge_if_needed``)。
+        用于开机/登录后让数据自动与云端对齐, 不用人点按钮。与 ``sync_async`` 共用重入护栏, 上次没跑完就跳过。"""
+        with self._lock:
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._safe_converge, daemon=True).start()
+
+    def _safe_converge(self) -> None:
+        try:
+            res = self.engine.converge_if_needed()
+            self.syncFinished.emit(res if isinstance(res, dict) else {})
+        except Exception as e:  # noqa: BLE001 — 后台尽力而为, 失败不连累 UI
+            self.syncFailed.emit(str(e))
+        finally:
+            with self._lock:
+                self._running = False
+
     # ---- shutdown ----
     def push_now_bounded(self, timeout: float = SHUTDOWN_PUSH_TIMEOUT_S) -> None:
         """关软件收尾: 有界 best-effort push(只推不拉)。子线程跑, 最多等 ``timeout`` 秒,

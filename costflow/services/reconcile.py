@@ -38,8 +38,16 @@ class TableReconcile:
         return self.local - self.remote
 
 
+#: 只有「该上云的子集」才参与对账的表 → 否则本机的不上云行 vs 云端永远对不上(假红灯)。
+#: split_rows 铁律: 只有用户**手动改过的**行(is_user_modified=1)同步; 自动拆分行各机由同源重算、绝不上云。
+_LOCAL_COUNT_FILTER = {
+    "split_rows": "WHERE is_user_modified=1",
+}
+
+
 def _local_count(db, table: str) -> int:
-    row = db.fetchone(f"SELECT COUNT(*) AS n FROM {table}")  # noqa: S608 — 表名来自固定白名单
+    where = _LOCAL_COUNT_FILTER.get(table, "")
+    row = db.fetchone(f"SELECT COUNT(*) AS n FROM {table} {where}")  # noqa: S608 — 片段来自固定白名单
     return int(row["n"]) if row else 0
 
 

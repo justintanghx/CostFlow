@@ -429,6 +429,42 @@ class SyncEngine:
                 tuple(data[c] for c in names),
             )
 
+    def converge_if_needed(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> Dict[str, object]:
+        """开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做
+        普通增量 sync。让「打开软件 = 自动对齐」, 用户无需点「一键全量补齐」按钮; 已对齐时只付增量 sync 的
+        轻量代价(不做全量重拉)。返回里始终带 ``pull`` 键, 供后台同步完成回调判断是否需要重载视图。
+
+        未登录/未配置 → 空转。对账本身失败(如某表云端缺失)不拦正常同步 → 退回普通 sync。"""
+        if not (
+            getattr(self.cloud, "is_configured", False)
+            and getattr(self.cloud, "is_logged_in", False)
+        ):
+            return {"status": "offline"}
+        progress = progress or (lambda m: None)
+        try:
+            from .reconcile import reconcile, summarize  # 延迟导入避免与 reconcile 循环依赖
+
+            results = reconcile(self.cloud, self.db, progress=progress)
+            _ok, bad = summarize(results)
+        except Exception as e:  # noqa: BLE001 — 对账失败不该拦住正常同步
+            res = self.sync(progress=progress)
+            return {"status": "reconcile_failed", "error": str(e), "converged": False, **res}
+        if bad == 0:
+            # 已对齐: 只做普通增量 sync(把刚发生的改动推/拉一下), 不做全量重拉。
+            res = self.sync(progress=progress)
+            return {"status": "aligned", "converged": False, **res}
+        # 有表对不上: 跑一次安全补齐(只补缺口, 绝不覆盖两边都有的行)。统一暴露 ``pull`` 键。
+        cres = self.reconcile_and_converge(progress=progress)
+        return {
+            "status": "converged",
+            "converged": True,
+            "enqueued_missing": cres.get("enqueued_missing", 0),
+            "push": cres.get("push", {}),
+            "pull": cres.get("pulled_first", {}),
+        }
+
     def _pending_keys(self, etype: str) -> set:
         """该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。"""
         rows = self.db.fetchall(
