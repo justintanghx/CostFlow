@@ -1462,23 +1462,23 @@ _Workbook loading and v2-state initialization for the main window.._
 | class | `WorkbookMixin` | 28 | Default/selected workbook load, v2 pipeline wiring and split precompute. |
 | method | `WorkbookMixin.ensure_db_only` | 31 | Open just the SQLite DB + build the cloud client — no heavy warm-up. |
 | method | `WorkbookMixin.ensure_costflow` | 59 | Initialise the costflow package state on first use (item 10 + 14). |
-| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 221 |  |
-| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 228 |  |
-| method | `WorkbookMixin.load_default_excel` | 253 |  |
-| method | `WorkbookMixin.select_excel_file` | 276 |  |
-| method | `WorkbookMixin.load_excel` | 286 |  |
-| method | `WorkbookMixin.set_loading_state` | 301 |  |
-| method | `WorkbookMixin.on_excel_loaded` | 315 |  |
-| method | `WorkbookMixin.on_excel_failed` | 343 |  |
-| method | `WorkbookMixin._v2_load_workbook `(private)`` | 354 | Kick off the new costflow pipeline on a QThread (Batch A1). |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 366 | Receiver for ``LarkProLoadWorker.loaded``. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 461 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 472 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 545 |  |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 555 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 562 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 595 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 611 |  |
+| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 222 |  |
+| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 229 |  |
+| method | `WorkbookMixin.load_default_excel` | 254 |  |
+| method | `WorkbookMixin.select_excel_file` | 277 |  |
+| method | `WorkbookMixin.load_excel` | 287 |  |
+| method | `WorkbookMixin.set_loading_state` | 302 |  |
+| method | `WorkbookMixin.on_excel_loaded` | 316 |  |
+| method | `WorkbookMixin.on_excel_failed` | 344 |  |
+| method | `WorkbookMixin._v2_load_workbook `(private)`` | 355 | Kick off the new costflow pipeline on a QThread (Batch A1). |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 367 | Receiver for ``LarkProLoadWorker.loaded``. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 462 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 473 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 546 |  |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 556 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 563 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 596 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 612 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 

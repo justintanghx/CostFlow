@@ -106,13 +106,14 @@ class WorkbookMixin:
                     if cb is not None:
                         self._costflow_sync_driver.syncFinished.connect(cb)
                     self._costflow_sync_driver.start()
-                    # 开机先增量同步一次(工作线程, 不卡启动)。
-                    # ⚠ 暂时**回退**到增量 sync(不再开机自动全量对齐 converge_async): 发现 contract_ledger/
-                    # contract_ledger_lines/worker_master 等表的 id 是导入时随机 uuid4(db.py:2954/3021/3212),
-                    # 同一条记录在两台机各得不同 id → 按 id 同步时跨机**重复**(owner 见合同台账翻倍)。全量对齐会
-                    # 每次开机重拉云端、把这些不同 id 的同一记录又加一遍, 放大重复。**待「稳定标识(内容派生 id)
-                    # + 去重迁移」修好后再开回 converge_async**。详见 [[costflow-sync-hardening-plan]] Phase 0.5。
-                    self._costflow_sync_driver.sync_async()
+                    # 开机自动与云端对齐(工作线程, 不卡启动): converge_if_needed 先轻量对账, 不一致才安全补齐。
+                    # ✅ 同步硬化 Phase C1: 重新开回 converge_async(2026-06-18)。当初急停回退 sync_async 是因
+                    # contract/worker 等表用随机 uuid 主键 → 跨机重复, 全量对齐会放大重复。现根因已治:
+                    #   Phase A 确定性内容 id(schema.contract_stable_id 等) + Phase B 存量去重迁移
+                    #   + reconcile_and_converge 全量 pull 后**内置再去重**(_dedup_stable_ids_once force)→
+                    #   全量对齐不再净增重复、反而顺带把云端旧重复收敛。故开回安全, 且让「打开软件=自动对齐+
+                    #   自动收云端重复」, 无需人点「一键全量补齐」。详见 [[costflow-sync-hardening-plan]] Phase C。
+                    self._costflow_sync_driver.converge_async()
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None
