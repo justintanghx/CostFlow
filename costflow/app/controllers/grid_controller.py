@@ -329,7 +329,7 @@ class GridMixin:
                 recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
         record_keys = {str(getattr(r, "record_key", "") or "") for r in recs} - {""}
         granularity = pv.current_granularity() if hasattr(pv, "current_granularity") else "month"
-        # 无流程成本(计入动态=是)按支付时间分月补进付款视角(组合全景, 不受流程筛选限制)。
+        # 无流程成本(计入动态=是)按支付时间分月补进付款视角。
         from costflow.services.off_process_cost import normalised_in_dynamic
 
         opc_rows = [
@@ -342,6 +342,13 @@ class GridMixin:
             for r in self._v2_off_process_rows()
             if normalised_in_dynamic(r.get("include_in_dynamic")) == "是"
         ]
+        # Phase5(owner 2026-06-17): 付款视角跟随动态成本级联范围。流程付款已经 _v2_filtered_ids
+        # 缩过(record_keys); 无流程付款这里按范围项目 id 裁。全局(_nav_scope=None)时不裁。
+        nav_scope = getattr(self, "_nav_scope", None)
+        if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids"):
+            scope_ids = self._nav_resolve_project_ids(nav_scope)
+            if scope_ids:
+                opc_rows = [r for r in opc_rows if str(r["pid"]) in scope_ids]
         timelines = aggregate_monthly_payments(
             db,
             record_keys=record_keys or None,
@@ -1431,6 +1438,7 @@ class GridMixin:
                     else []
                 )
                 self._v2_apply_project_info_ui_permissions(rows)
+                rows = self._nav_filter_master_rows(rows, "project_info")  # Phase5: 接范围
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
                 mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -1542,6 +1550,7 @@ class GridMixin:
                     if self._costflow_db is not None
                     else []
                 )
+                rows = self._nav_filter_master_rows(rows, "off_process_cost")  # Phase5: 接范围
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
                 mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -1574,6 +1583,7 @@ class GridMixin:
                     if self._costflow_db is not None
                     else []
                 )
+                rows = self._nav_filter_master_rows(rows, "contract_ledger")  # Phase5: 接范围
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
                 mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))

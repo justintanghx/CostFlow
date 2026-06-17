@@ -223,36 +223,129 @@ class NavigationMixin:
         except Exception:
             pass
 
-    def _nav_apply_scoped(self, scope, view_mode: str, sub_mode: str = "") -> None:
-        """按选定范围(scope)展示某视角。Phase4: 记录范围 + 用项目筛选钩子驱动按记录的视角。
+    # 主数据视角(项目信息/合同台账/无流程付款): 按 _nav_filter_master_rows + _nav_scope 缩范围,
+    # 不依赖按记录的 _v2_filtered_ids(它们的行由 build_*_rows 直接产, 不走 record 过滤)。
+    _NAV_MASTER_VIEWS = frozenset({"project_info", "contract_ledger", "off_process_cost"})
 
-        指标分析(metrics)始终全局; 其余按 scope 缩小。主数据/预算/成本报告的范围精修留 Phase5。
+    def _nav_apply_scoped(self, scope, view_mode: str, sub_mode: str = "") -> None:
+        """按选定范围(scope)展示某视角(动态成本级联)。Phase5: 各视角按其口径真正接范围。
+
+        - 按记录视角(流程/科目/供应商/费用类别/工人/付款): set_confirmed_names + **立即重算
+          _v2_filtered_ids**(否则范围只改了筛选状态、根本没作用到视图); 付款视角自动跟随
+          (它读 filtered_ids), 无流程成本另按 pid 裁(见 _v2_load_payment_view)。
+        - 成本汇总: 走专属展示过滤(按类型/经办人/项目维度)。
+        - 主数据(项目信息/合同台账/无流程付款): 走 _nav_filter_master_rows + _nav_scope。
+        - 指标分析: 永远全局(组合全景), 即便从级联进入也不缩(owner 2026-06-14/06-17 拍板)。
         """
         self._nav_scope = scope
         self._nav_sub_mode = sub_mode
         pf = getattr(self, "_v2_project_filter", None)
-        if view_mode == "metrics":  # 指标分析: 全局(组合全景)
-            if pf is not None and hasattr(pf, "clear"):
-                try:
-                    pf.clear()
-                except Exception:
-                    pass
-        elif scope is not None and pf is not None and hasattr(pf, "set_confirmed_names"):
-            ids = self._nav_resolve_project_ids(scope)
-            names = self._nav_project_names()
-            sel = [names.get(p, p) for p in ids]
-            try:
-                pf.set_confirmed_names(sel, emit=False)
-            except Exception as e:  # noqa: BLE001
-                print(f"_nav_apply_scoped filter warning: {e}")
-        # 防 _v2_handle_project_filter_change 强切流程
+        # 防 set_confirmed_names / apply_filters 触发 _v2_handle_project_filter_change 强切流程。
         self._v2_suppress_project_default_view = True
         try:
-            self._v2_on_toolbar_action(f"view.{view_mode}", {})
+            if view_mode == "metrics":
+                # 指标分析: 全局。清范围过滤 + filtered_ids=None(全量), 再切视角。
+                if pf is not None and hasattr(pf, "clear"):
+                    try:
+                        pf.clear()
+                    except Exception:
+                        pass
+                self._v2_filtered_ids = None
+                self._v2_on_toolbar_action("view.metrics", {})
+            elif view_mode == "cost_summary":
+                # 成本汇总: 先切视角, 再按范围走专属展示过滤(内部刷新)。
+                self._v2_on_toolbar_action("view.cost_summary", {})
+                self._nav_apply_summary_scope(scope)
+            elif scope is not None and view_mode in self._NAV_MASTER_VIEWS:
+                # 主数据: _nav_scope 已设, 切视角时 _nav_filter_master_rows 自动缩行。
+                self._v2_on_toolbar_action(f"view.{view_mode}", {})
+            elif scope is not None and pf is not None and hasattr(pf, "set_confirmed_names"):
+                ids = self._nav_resolve_project_ids(scope)
+                names = self._nav_project_names()
+                sel = [names.get(p, p) for p in ids]
+                try:
+                    pf.set_confirmed_names(sel, emit=False)
+                    # ★关键: set_confirmed_names 只改筛选状态, 必须重算 _v2_filtered_ids,
+                    # 范围才真正作用到按记录的视角(Phase4 漏了这步 → 范围形同虚设)。
+                    if hasattr(self, "_v2_apply_filters"):
+                        self._v2_apply_filters(immediate=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"_nav_apply_scoped filter warning: {e}")
+                self._v2_on_toolbar_action(f"view.{view_mode}", {})
+            else:
+                # scope is None 或无项目筛选: 直接切视角。
+                self._v2_on_toolbar_action(f"view.{view_mode}", {})
         finally:
             self._v2_suppress_project_default_view = False
         self._nav_update_header(view_mode)
         self._nav_animate_content()
+
+    def _nav_apply_summary_scope(self, scope) -> None:
+        """成本汇总按范围展示: scope_type → _v2_apply_summary_display_filter 对应维度。"""
+        if scope is None:
+            if hasattr(self, "_v2_clear_summary_display_filter"):
+                try:
+                    self._v2_clear_summary_display_filter()
+                except Exception:
+                    pass
+            return
+        st = getattr(scope, "scope_type", "")
+        keys = set(scope.keys())
+        kwargs: dict = {}
+        if st == "project_type":
+            kwargs["project_types"] = keys
+        elif st == "cost_owner":
+            kwargs["cost_owners"] = keys
+        elif st == "project_id":
+            kwargs["project_ids"] = keys
+        if kwargs and hasattr(self, "_v2_apply_summary_display_filter"):
+            try:
+                self._v2_apply_summary_display_filter(**kwargs)
+            except Exception as e:  # noqa: BLE001
+                print(f"_nav_apply_summary_scope warning: {e}")
+
+    def _nav_filter_master_rows(self, rows, view_mode: str):
+        """主数据视角(项目信息/合同台账/无流程付款)按当前范围(_nav_scope)缩小行。
+
+        全局(_nav_scope is None)→ 逐字返回原行(零改动)。仅级联下钻时生效:
+        - 项目信息: 行 ``raw_cells['project_id']`` ∈ 范围项目 id。
+        - 无流程付款: 行 ``cells['op_project']``(项目名) ∈ 范围项目名; 末尾「新增」空行恒留。
+        - 合同台账: 按合同块(contract_id)整体保留——块内任一行项目命中即留整块(合同跨多
+          项目, 且块内 span 竖向合并不能逐行裁)。
+        合计行(build_footer_row)在此过滤后的行上算 → 合计随范围动态(铁律: 合计=过滤后行)。
+        """
+        scope = getattr(self, "_nav_scope", None)
+        if scope is None:
+            return rows
+        ids = self._nav_resolve_project_ids(scope)
+        if not ids:
+            return rows  # 范围解析不出 → 不过滤(显全量胜过显空)
+        names = self._nav_project_names()
+        scope_names = {names.get(i, i) for i in ids}
+        if view_mode == "project_info":
+            return [r for r in rows if str(r.raw_cells.get("project_id", "")) in ids]
+        if view_mode == "off_process_cost":
+            return [
+                r
+                for r in rows
+                if r.raw_cells.get("is_blank_add")
+                or str(r.cells.get("op_project", "")) in scope_names
+            ]
+        if view_mode == "contract_ledger":
+            keep: set = set()
+            for r in rows:
+                cid = str(r.raw_cells.get("contract_id", ""))
+                if not cid:
+                    continue
+                pid = str(r.raw_cells.get("split_project_raw", "")).strip()
+                if pid and pid in ids:
+                    keep.add(cid)
+                    continue
+                praw = r.raw_cells.get("projects_raw", "")
+                if praw and any(p.strip() in ids for p in str(praw).split("|")):
+                    keep.add(cid)
+            return [r for r in rows if str(r.raw_cells.get("contract_id", "")) in keep]
+        return rows
 
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
         """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。"""
@@ -341,9 +434,26 @@ class NavigationMixin:
             print(f"_nav_animate_content warning: {e}")
 
     def _nav_clear_scope_filter(self) -> None:
-        """全局：清空项目范围过滤（Phase3 无范围，留作 Phase4 扩展点）。"""
-        # Phase4：scope!=None 时这里改成 set_confirmed_names(scope 解析出的项目名)。
-        return
+        """全局(scope=None): 清掉所有范围过滤, 让按记录的视角显全量(全公司)。
+
+        ★关键: 直接把 ``_v2_filtered_ids`` 置 None(全量)。否则从「级联范围」切回「全局」项
+        (项目信息 → 供应商名单 / 工人名单 = 全公司)会残留上一个范围的 filtered_ids → 只显局部。
+        成本汇总展示过滤就地置空(不在此刷新, 由随后的视角切换统一刷新一次)。
+        """
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None and hasattr(pf, "clear"):
+            try:
+                pf.clear()
+            except Exception:
+                pass
+        self._v2_filtered_ids = None
+        if hasattr(self, "_v2_summary_display_filter"):
+            self._v2_summary_display_filter = {
+                "cost_owners": set(),
+                "project_types": set(),
+                "project_ids": set(),
+            }
+            self._v2_cost_summary_cache = None
 
     def _nav_nudge_grid_reconcile(self) -> None:
         grid = getattr(self, "_v2_dyn_grid", None)
