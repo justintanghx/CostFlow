@@ -81,6 +81,9 @@ class FileAnalysis:
     read_source: str = (
         ""  # 本次读取方式(云端 AI/本地+原因) —— 给用户看的铁证, owner 屡问"走没走云端"
     )
+    # (8) AI 原样读到的明细行(透视, owner 2026-06-18 要"看清它到底读出了啥"):
+    #     [(描述, 金额, 配到的码+释义 or "", 来源: "AI 对释义"/"本地匹配"/"未识别"/"非材料")]
+    raw_lines: List[tuple] = field(default_factory=list)
 
     @property
     def receipts_sum(self) -> float:
@@ -131,10 +134,45 @@ class ReviewResult:
     table: List[CompareRow] = field(default_factory=list)  # 三
 
 
-def _file_splits(doc, mapper, index):
-    """一个文件 → (cost_splits[(dict_label, amt)], names_by_code{code: [费用名]}, by_code{code: (label, amt)})。
+# 拆分依据(split line 的 basis) → 给人看的"来源"标签(透视用)。
+_SOURCE_LABEL = {
+    "ai_dict": "AI 对释义",
+    "misc": "非材料",
+    "unmatched": "未识别",
+}
 
-    码经 AI 判工种得出, 但**显示释义一律现查科目释义字典**(``index``), 与字典对齐。
+
+def _source_label(basis: str) -> str:
+    b = str(basis or "").strip()
+    if b in _SOURCE_LABEL:
+        return _SOURCE_LABEL[b]
+    return "本地匹配" if b else ""
+
+
+def _raw_lines(ts, doc, index) -> List[tuple]:
+    """(8) AI 原样读到的明细行透视: [(描述, 金额, 码+释义 or "", 来源)]。
+
+    优先用拆分结果的逐行 ``lines``(含最终码 + basis); 缺则退回文档 ``line_items``(只有描述/金额)。
+    """
+    out: List[tuple] = []
+    lines = getattr(ts, "lines", None) if ts is not None else None
+    if lines:
+        for desc, amt, basis, code in lines:
+            label = _dict_label(index, code) if code else ""
+            out.append((str(desc), amt, label, _source_label(basis)))
+        return out
+    for it in getattr(doc, "line_items", None) or []:
+        code = str(getattr(it, "cost_code", "") or "").strip()
+        label = _dict_label(index, code) if code else ""
+        src = _source_label(getattr(it, "code_source", "")) if code else ""
+        out.append((str(getattr(it, "description", "") or ""), getattr(it, "amount", None), label, src))
+    return out
+
+
+def _file_splits(doc, mapper, index):
+    """一个文件 → (cost_splits[(dict_label, amt)], names_by_code{code: [费用名]}, by_code{code: (label, amt)}, raw_lines)。
+
+    码经 AI 对释义/本地匹配得出, 但**显示释义一律现查科目释义字典**(``index``), 与字典对齐。
     """
     mapping = None
     if doc is not None and mapper is not None:
@@ -155,7 +193,7 @@ def _file_splits(doc, mapper, index):
         for desc, amt, _basis, code in getattr(ts, "lines", []) or []:
             if code:
                 names_by_code.setdefault(code, []).append(str(desc))
-    return splits, names_by_code, by_code
+    return splits, names_by_code, by_code, _raw_lines(ts, doc, index)
 
 
 def advice_prompt(fa: FileAnalysis) -> str:
@@ -207,7 +245,7 @@ def build_review_result(
     analyses: List[FileAnalysis] = []
     table: List[CompareRow] = []
     for fname, doc in files or []:
-        splits, names_by_code, by_code = _file_splits(doc, mapper, index)
+        splits, names_by_code, by_code, raw_lines = _file_splits(doc, mapper, index)
         ai_total = _num(getattr(doc, "total", None))
         fa = FileAnalysis(
             file_name=fname,
@@ -220,6 +258,7 @@ def build_review_result(
             receipt_amounts=list(getattr(doc, "receipts", []) or []),
             advice="",
             read_source=str(getattr(doc, "read_source", "") or ""),
+            raw_lines=raw_lines,
         )
         if advice_provider is not None:
             try:

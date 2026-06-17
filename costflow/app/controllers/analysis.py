@@ -3379,6 +3379,7 @@ class AnalysisMixin:
             cost_code_index=getattr(self, "_costflow_cost_codes", None),
             model_caller=model_caller,
             vision_eye=vision_eye,
+            code_matcher=self._v2_gateway_code_matcher(),
             parent=self,
         )
         worker.finished_ok.connect(
@@ -3503,6 +3504,21 @@ class AnalysisMixin:
                 return ""
 
         return _provide
+
+    def _v2_gateway_code_matcher(self):
+        """AI 按「科目释义」配码的 chat_fn(owner 2026-06-18): 把全本 277 码字典交云端 AI 逐行对号。
+
+        复用建议同款网关 /ai/chat 通路; 未登录 / 网关不可用 / 断网 → None → worker 退回本地 TF-IDF/
+        嵌入匹配。返回的码由 ``ai_cost_match`` 逐一核验"必在科目释义字典里"(防幻觉假码), 金额仍代码算。
+        """
+        try:
+            from costflow.services.cloud_ai import build_gateway_client
+            from costflow.services.doc_intelligence.ai_cost_match import make_gateway_chat_fn
+
+            client = build_gateway_client(self._costflow_db, self._v2_gateway_token_provider())
+            return make_gateway_chat_fn(client)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _v2_project_picklist(self):
         """[(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。"""
