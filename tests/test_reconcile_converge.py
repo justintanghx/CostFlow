@@ -1,0 +1,133 @@
+"""同步硬化 第一步 (2026-06-17): 数据对账「一键全量补齐」(reconcile & converge)。
+
+owner: 增量同步只传「改动」, 同步开通前/没接上的**存量**数据永远对不上(对账亮红灯)。本步把对账从
+「只量差异」升级成「安全补缺口」: ① 全量 pull 把云端独有的拉下来(LWW 不覆盖本地更新的); ② 只把
+「云端仍没有」的本地行上推(纯新增)。**绝不**用可能陈旧的本地行覆盖两边都有的云端行。
+
+契约: ①reset_all_pull_watermarks 清零水位线; ②enqueue_missing_local_rows 只推云端缺的、跳过两边都有的;
+③reconcile_and_converge 离线空转; ④端到端: 本地独有→推上去 / 云端独有→拉下来 / 两边都有→不重推。
+"""
+
+from __future__ import annotations
+
+from costflow.db import open_db
+from costflow.master_data_sync import LOCAL_ORG_ID
+from costflow.services.sync_engine import MIRROR_ENTITIES, SyncEngine
+
+
+class _FakeCloud:
+    def __init__(self, remote=None):
+        self.is_configured = True
+        self.is_logged_in = True
+        self.pushed: list = []
+        self.remote = remote or {}
+
+    def push_rows(self, table, rows):
+        self.pushed.append((table, [dict(r) for r in rows]))
+        return len(rows)
+
+    def push_local_changes(self, progress=None):
+        return 0
+
+    def pull_rows(self, table, since=0.0):
+        return [
+            dict(r)
+            for r in self.remote.get(table, [])
+            if float(r.get("updated_at") or 0) >= float(since or 0)
+        ]
+
+    def pull_remote_changes(self, progress=None):
+        return (0, [])
+
+
+def _add_local_worker(db, wid="w1", name="张三"):
+    db.execute(
+        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "VALUES(?,?,?,?,1,0)",
+        (wid, LOCAL_ORG_ID, name, "100.0"),
+    )
+
+
+def _remote_worker(wid="w9", name="李四", ts="200.0"):
+    return {
+        "id": wid,
+        "org_id": LOCAL_ORG_ID,
+        "worker_name": name,
+        "updated_at": ts,
+        "revision": 1,
+        "is_deleted": 0,
+    }
+
+
+def test_reset_all_pull_watermarks_zeroes_them(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    eng = SyncEngine(_FakeCloud(), db)
+    eng._set_pull_watermark("worker_master", 555.0)
+    eng.reset_all_pull_watermarks()
+    assert eng._pull_watermark("worker_master") == 0.0
+    # 覆盖所有镜像实体, 不只一个。
+    for etype in MIRROR_ENTITIES:
+        assert eng._pull_watermark(etype) == 0.0
+    db.close()
+
+
+def test_enqueue_missing_pushes_cloud_absent_rows(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_worker(db, "w1")
+    eng = SyncEngine(_FakeCloud(), db)  # 云端空 → w1 是云端缺的
+    n = eng.enqueue_missing_local_rows()
+    assert n == 1
+    rows = db.fetchall("SELECT entity_type, entity_key FROM sync_queue")
+    assert any(r["entity_type"] == "worker_master" and r["entity_key"] == "w1" for r in rows)
+    db.close()
+
+
+def test_enqueue_missing_skips_rows_present_on_both(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_worker(db, "w1")
+    # 云端也有 w1 → 不该入队(避免用可能陈旧的本地覆盖)。
+    eng = SyncEngine(_FakeCloud({"cloud_worker_master": [_remote_worker("w1")]}), db)
+    n = eng.enqueue_missing_local_rows()
+    assert n == 0
+    rows = db.fetchall("SELECT COUNT(*) AS c FROM sync_queue WHERE entity_type='worker_master'")
+    assert rows[0]["c"] == 0
+    db.close()
+
+
+def test_converge_offline_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud()
+    cloud.is_logged_in = False
+    res = SyncEngine(cloud, db).reconcile_and_converge()
+    assert res.get("status") == "offline"
+    db.close()
+
+
+def test_converge_pushes_local_only_and_pulls_cloud_only(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_worker(db, "w1", "张三")  # 本地独有
+    cloud = _FakeCloud({"cloud_worker_master": [_remote_worker("w9", "李四")]})  # 云端独有
+    res = SyncEngine(cloud, db).reconcile_and_converge()
+    assert res.get("status") == "ok"
+    # 本地独有的 w1 被推上去。
+    pushed_worker_ids = {
+        row["id"] for table, rows in cloud.pushed if table == "cloud_worker_master" for row in rows
+    }
+    assert "w1" in pushed_worker_ids
+    # 云端独有的 w9 被拉下来。
+    local_ids = {r["id"] for r in db.fetchall("SELECT id FROM cloud_worker_master")}
+    assert "w9" in local_ids and "w1" in local_ids
+    db.close()
+
+
+def test_converge_does_not_repush_rows_on_both_sides(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_worker(db, "w1")
+    # 两边都有 w1 → 不该被重推(无陈旧覆盖)。
+    cloud = _FakeCloud({"cloud_worker_master": [_remote_worker("w1")]})
+    SyncEngine(cloud, db).reconcile_and_converge()
+    pushed_worker_ids = {
+        row["id"] for table, rows in cloud.pushed if table == "cloud_worker_master" for row in rows
+    }
+    assert "w1" not in pushed_worker_ids
+    db.close()

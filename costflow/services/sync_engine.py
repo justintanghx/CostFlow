@@ -446,3 +446,74 @@ class SyncEngine:
             "INSERT OR REPLACE INTO sync_state(key, value, updated_at) VALUES(?,?,?)",
             (f"pull_wm:{etype}", str(ts), time.time()),
         )
+
+    # ---- 状态对齐(reconcile & converge): 数据对账「一键全量补齐」(同步硬化 第一步) ----
+    # owner 2026-06-17: 增量同步只传「改动」, 同步开通前/没接上的**存量**数据会永远对不上(对账亮红灯)。
+    # 这是把「数据对账(只量差异)」升级成「量完安全补齐」的第一步, **纯客户端、不改服务器**:
+    #   ① 重置水位线 + 全量 pull —— 把「云端有、本机没有」的行拉下来(走既有 LWW, **绝不**覆盖本地更新的行)。
+    #   ② 只把「云端仍没有」的本地行入队上推 —— 纯补缺口, **绝不**用可能陈旧的本地行去覆盖两边都有的云端行
+    #      (这正是 owner 最担心的「旧机器悄悄盖掉新数据」, 本步从设计上避免)。
+    # 「两边都有但内容不同」的并发冲突 = 留给后续「版本号乐观锁(OCC)」阶段处理; 本步只做安全补缺口。
+    def reset_all_pull_watermarks(self) -> None:
+        """把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。"""
+        for etype in MIRROR_ENTITIES:
+            self._set_pull_watermark(etype, 0.0)
+
+    def enqueue_missing_local_rows(self, *, progress: Optional[Callable[[str], None]] = None) -> int:
+        """把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。
+
+        逐表: 取云端该表全部行的主键集合, 凡本地有、云端键不在其中 → 入队上推。某表云端不存在/网络错
+        只跳过该表, 不连累其余。"""
+        progress = progress or (lambda m: None)
+        n = 0
+        for etype, mirror in MIRROR_ENTITIES.items():
+            progress(f"核对 {mirror.table} …")
+            try:
+                remote = self.cloud.pull_rows(mirror.table, 0.0)
+            except Exception:  # noqa: BLE001 — 云端无此表/网络问题 → 跳过该表
+                continue
+            remote_keys = {tuple(str(r.get(k)) for k in mirror.key_cols) for r in remote}
+            local = self.db.fetchall(
+                f"SELECT * FROM {mirror.table} WHERE org_id=?",  # noqa: S608 — 表名来自固定 registry
+                (LOCAL_ORG_ID,),
+            )
+            for r in local:
+                key = tuple(str(r[k]) for k in mirror.key_cols)
+                if key in remote_keys:
+                    continue  # 两边都有 → 不强推(避免陈旧覆盖)
+                self.queue.enqueue(
+                    entity_type=etype,
+                    entity_key=":".join(key),
+                    action="upsert",
+                    payload={"org_id": LOCAL_ORG_ID, **{k: r[k] for k in mirror.key_cols}},
+                )
+                n += 1
+        return n
+
+    def reconcile_and_converge(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> Dict[str, object]:
+        """数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。
+
+        未配置 / 未登录 → 空转返回 ``status='offline'``。"""
+        progress = progress or (lambda m: None)
+        if not (
+            getattr(self.cloud, "is_configured", False)
+            and getattr(self.cloud, "is_logged_in", False)
+        ):
+            return {"status": "offline"}
+        # ① 先把云端独有的行拉下来(全量重取, LWW 不覆盖本地更新的)。
+        progress("拉取云端数据 …")
+        self.reset_all_pull_watermarks()
+        pull_res = self.pull(progress=progress)
+        # ② 再把云端仍缺的本地行入队上推(纯补缺)。
+        progress("核对本地独有数据 …")
+        enqueued = self.enqueue_missing_local_rows(progress=progress)
+        progress("上传本地缺失数据 …")
+        push_res = self.push(progress=progress)
+        return {
+            "status": "ok",
+            "pulled_first": pull_res,
+            "enqueued_missing": enqueued,
+            "push": push_res,
+        }
