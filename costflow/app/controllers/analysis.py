@@ -1451,12 +1451,6 @@ class AnalysisMixin:
         if action_id == "ai.local_settings":
             self._v2_open_local_ai_settings()
             return
-        if action_id == "ai.doc_import":
-            self._v2_open_doc_import()
-            return
-        if action_id == "ai.local_review":
-            self._v2_local_ai_review()
-            return
         if action_id == "ai.health_check":
             self._v2_open_health_check()
             return
@@ -3206,6 +3200,49 @@ class AnalysisMixin:
 
         return _get
 
+    def _v2_attachment_path_for(self, rec, di=None):
+        """找这条流程已下载的附件路径(供 AI 分析读取)。
+
+        owner 报「明明下载了却说没下载」根因: 网格右键「下载此行附件」走 legacy 下载器(DownloadWorker),
+        它把文件存进 ``build_task_dir(save_dir, rec)`` 文件夹, **但不写 downloads_index 表**; 而本地核对
+        原来只查那张表 → 永远说没下载。这里加兜底: 索引查不到就直接扫真实下载文件夹(并回填索引自愈)。
+        查不到一律返回 None(与原行为一致, 不引入回归)。"""
+        import os
+
+        rid = getattr(rec, "record_id", None)
+        # ① 下载索引(ACTION_DOWNLOAD 适配器路径会写这张表)。
+        if di is not None and rid is not None:
+            try:
+                p = di.first_existing_path(rid)
+                if p:
+                    return p
+            except Exception:  # noqa: BLE001
+                pass
+        # ② 兜底: 扫真实下载文件夹(legacy 下载器存这里但不写索引)。
+        base = getattr(self, "save_dir", "") or ""
+        if not base:
+            return None
+        try:
+            from costflow.text_utils import build_task_dir
+
+            folder = build_task_dir(base, rec)
+            if folder and os.path.isdir(folder):
+                files = [
+                    os.path.join(folder, n)
+                    for n in sorted(os.listdir(folder))
+                    if os.path.isfile(os.path.join(folder, n))
+                ]
+                if files:
+                    if di is not None and rid is not None:
+                        try:
+                            di.mark_downloaded(rid, "", files[0])  # 自愈: 回填索引, 下次直接命中
+                        except Exception:  # noqa: BLE001
+                            pass
+                    return files[0]
+        except Exception as e:  # noqa: BLE001 — 扫描失败按"没下载"处理, 不阻断
+            print(f"attachment folder scan warning rid={rid}: {e}")
+        return None
+
     def _v2_local_reconcile(self, *, context=None) -> None:
         """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
 
@@ -3242,7 +3279,7 @@ class AnalysisMixin:
         jobs, labels, with_file = [], {}, 0
         for rec in recs:
             rid = rec.record_id
-            path = di.first_existing_path(rid) if di is not None else None
+            path = self._v2_attachment_path_for(rec, di)
             if path:
                 with_file += 1
             jobs.append(

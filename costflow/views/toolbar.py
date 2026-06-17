@@ -316,21 +316,6 @@ class TopToolbar(QWidget):
         )
         self._i18n_actions.append(
             (
-                ai_menu.addAction("AI 识别文档…", lambda: self.triggered.emit("ai.doc_import", {})),
-                "tb.ai.doc_import",
-            )
-        )
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "本地 AI 复核识别（所选/低置信行）",
-                    lambda: self.triggered.emit("ai.local_review", {}),
-                ),
-                "tb.ai.local_review",
-            )
-        )
-        self._i18n_actions.append(
-            (
                 ai_menu.addAction(
                     "本地体检 / 附件搜索…", lambda: self.triggered.emit("ai.health_check", {})
                 ),
@@ -349,12 +334,7 @@ class TopToolbar(QWidget):
         self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(self.btn_ai)
 
-        self.btn_translate = QToolButton(self)
-        self.btn_translate.setText("⇄ 翻译")
-        self.btn_translate.setToolTip("翻译当前选中的单元格")
-        self.btn_translate.clicked.connect(lambda: self.triggered.emit("translate.cell", {}))
-        layout.addWidget(self.btn_translate)
-
+        # 单元格翻译：统一走右键菜单「翻译所选单元格」(本地 Hy-MT2)，工具栏不再重复放按钮。
         # 项目 7 — 「在线表格 ▾」按钮已迁移到「科目释义与预算」栏，
         # 这里不再保留，避免顶栏元素过密。
         layout.addStretch(1)
@@ -452,7 +432,6 @@ class TopToolbar(QWidget):
             (self.btn_columns, "tb.columns", "tb.columns.tip"),
             (self.btn_hide_splits, "tb.splits", "tb.splits.tip"),
             (self.btn_ai, "tb.ai", "tb.ai.tip"),
-            (self.btn_translate, "tb.translate", "common.translate_cell"),
         ]
         for widget, text_key, tip_key in pairs:
             widget.setText(t(text_key))
