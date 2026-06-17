@@ -2163,6 +2163,8 @@ class AnalysisMixin:
                 affected.add(pname)
             scope = rec.get("scope") or ""
             amount = resolve_amount(rec)  # owner #7 Final Price 优先
+            # 不传 contract_id → upsert_contract 按内容(项目+范围+供应商+金额)算**确定性** id:
+            # 重导同一份合同表 / 别台机各自导入 → 算出同 id → ON CONFLICT UPSERT 到同一行, 不再生成孪生(幂等)。
             cid = dao.upsert_contract(
                 "local",
                 contract_name=scope,

@@ -302,6 +302,67 @@ class ContractLedgerDAOTest(unittest.TestCase):
         autos = [ln for ln in after if str(ln["id"]) != lid]
         self.assertTrue(all(abs(float(ln["split_amount"]) - 200.0) < 0.01 for ln in autos))
 
+    # ---- 稳定标识 / 跨机去重 (2026-06-18) ----------------------------------
+    def test_create_same_contract_twice_is_idempotent_one_row(self):
+        # 同内容合同创建两次(都不传 id)→ 确定性 id 相同 → 第二次 UPSERT 到同行, 不生成孪生。
+        # 这是「多台机各自导入同一份合同」不再翻倍的根基。
+        cid1 = self.dao.upsert_contract(
+            "local",
+            contract_name="Framing",
+            vendor_name="Acme",
+            contract_amount=6200,
+            project_id="S0014",
+        )
+        cid2 = self.dao.upsert_contract(
+            "local",
+            contract_name="Framing",
+            vendor_name="Acme",
+            contract_amount=6200,
+            project_id="S0014",
+        )
+        self.assertEqual(cid1, cid2)
+        self.assertEqual(len(self.dao.list_contracts("local")), 1)
+
+    def test_edit_contract_keeps_same_id_frozen(self):
+        # 编辑(回传原 id)→ 号冻结、原地更新金额, 不新增行(引用不断链)。
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Framing",
+            vendor_name="Acme",
+            contract_amount=6200,
+            project_id="S0014",
+        )
+        cid2 = self.dao.upsert_contract(
+            "local",
+            cid,
+            contract_name="Framing",
+            vendor_name="Acme",
+            contract_amount=9999,
+            project_id="S0014",
+        )
+        self.assertEqual(cid, cid2)
+        rows = self.dao.list_contracts("local")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(float(rows[0]["contract_amount"]), 9999.0)
+
+    def test_blank_contracts_each_get_unique_id(self):
+        # 身份全空(新建空白合同)→ stable_id 返 "" → 走 uuid 护栏 → 两个空合同是两行, 不撞成一条。
+        a = self.dao.upsert_contract("local", contract_name="")
+        b = self.dao.upsert_contract("local", contract_name="")
+        self.assertNotEqual(a, b)
+        self.assertEqual(len(self.dao.list_contracts("local")), 2)
+
+    def test_different_amount_is_different_contract(self):
+        # owner 口径: 金额不同 = 另一份合同 → 不同 id → 两行(保守, 绝不误并不同合同)。
+        a = self.dao.upsert_contract(
+            "local", contract_name="Framing", vendor_name="Acme", contract_amount=6200
+        )
+        b = self.dao.upsert_contract(
+            "local", contract_name="Framing", vendor_name="Acme", contract_amount=8000
+        )
+        self.assertNotEqual(a, b)
+        self.assertEqual(len(self.dao.list_contracts("local")), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

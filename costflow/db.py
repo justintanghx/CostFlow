@@ -38,6 +38,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
+from .schema import (
+    contract_line_stable_id,
+    contract_stable_id,
+    off_process_stable_id,
+    worker_stable_id,
+)
+
 DB_FILENAME = "costflow.db"
 SCHEMA_VERSION = 28
 
@@ -2951,7 +2958,13 @@ class ContractLedgerDAO:
         import uuid
 
         now = str(time.time())
-        cid = str(contract_id or "").strip() or uuid.uuid4().hex
+        # id 仅在「首次创建(未传 contract_id)」时按内容算确定性标识 → 同一合同各机算出同 id、同步天然去重;
+        # 编辑都回传原 contract_id(见 editing.py)故号冻结。身份全空(新建空白合同)→ stable_id 返 "" → 退回 uuid4。
+        cid = (
+            str(contract_id or "").strip()
+            or contract_stable_id(project_id, contract_name, vendor_name, contract_amount)
+            or uuid.uuid4().hex
+        )
         amount = None if contract_amount is None else float(contract_amount)
         # raw_json 留给 M1 存合同头多选项目清单(project_ids)等扩展; None=不改既有值。
         keep_raw = raw_json is None
@@ -3018,7 +3031,12 @@ class ContractLedgerDAO:
         import uuid
 
         now = str(time.time())
-        lid = str(line_id or "").strip() or uuid.uuid4().hex
+        # 首次创建按内容算确定性标识(父合同 id+科目+拆分额+项目); 编辑回传原 line_id 故冻结; 全空退回 uuid4。
+        lid = (
+            str(line_id or "").strip()
+            or contract_line_stable_id(str(contract_id), scope_cost_code, split_amount, project_id)
+            or uuid.uuid4().hex
+        )
         amount = None if split_amount is None else float(split_amount)
         keep_raw = raw_json is None
         raw = "" if raw_json is None else str(raw_json)
@@ -3209,7 +3227,12 @@ class WorkerRosterDAO:
         import uuid
 
         now = str(time.time())
-        wid = str(worker_id or "").strip() or uuid.uuid4().hex
+        # 首次创建按内容算确定性标识(姓名+工种, 与导入认重口径一致); 编辑回传原 worker_id 故冻结; 全空退回 uuid4。
+        wid = (
+            str(worker_id or "").strip()
+            or worker_stable_id(worker_name, labor_trade)
+            or uuid.uuid4().hex
+        )
         keep_raw = recognized_name is None
         raw = (
             ""
@@ -3329,7 +3352,12 @@ class OffProcessCostDAO:
         project_id=None,
         raw_json=None,
     ) -> str:
-        kid = id or uuid.uuid4().hex
+        # 首次创建按内容算确定性标识; 编辑回传原 id 故冻结; 全空退回 uuid4。
+        kid = (
+            str(id or "").strip()
+            or off_process_stable_id(project_id, cost_code, amount, pay_date, payee)
+            or uuid.uuid4().hex
+        )
         now = str(time.time())
         with self.db.transaction() as conn:
             conn.execute(
