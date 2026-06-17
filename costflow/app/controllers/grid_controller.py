@@ -1320,6 +1320,10 @@ class GridMixin:
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
             return
+        # Phase6: 指标卡条默认隐藏, 仅成本汇总在下方生成路径里重新显示。
+        _strip = getattr(self, "_v2_metric_strip", None)
+        if _strip is not None:
+            _strip.setVisible(False)
         # 项目预算视角用独立工作簿 widget(QStackedWidget 切页), 不走单 Grid。
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
@@ -1896,6 +1900,7 @@ class GridMixin:
             t0 = time.perf_counter()
             self._v2_update_header_markers()
             self._v2_update_grid_summary_bar(records, rows)
+            self._v2_update_metric_strip(rows, footer)  # Phase6: 成本汇总 KPI 卡条
             self._v2_perf("v2_refresh.post_apply", t0)
             # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
             print(

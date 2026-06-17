@@ -1428,6 +1428,16 @@ class MainWindow(
         ctx_widget.setObjectName("CtxToolbar")  # Phase3c premium: 药丸式按钮
         ctx_widget.setLayout(ctx_toolbar)
         data_layout.addWidget(ctx_widget)
+        # Phase6 指标卡条(FreshCart 式): 仅成本汇总顶部显示一排 KPI 卡, 默认隐藏。
+        try:
+            from costflow.views.shell.metric_cards import MetricCardStrip
+
+            self._v2_metric_strip = MetricCardStrip(data_widget)
+            self._v2_metric_strip.setVisible(False)
+            data_layout.addWidget(self._v2_metric_strip)
+        except Exception as e:
+            print(f"metric strip init warning: {e}")
+            self._v2_metric_strip = None
         # Compat shims so existing code that references the old radio /
         # button attributes keeps working. The TopToolbar drives the
         # actual UI; these objects just track / mirror state.
@@ -4063,6 +4073,57 @@ class MainWindow(
             return False
         bar.setText(text)
         return True
+
+    def _v2_update_metric_strip(self, rows=None, footer=None):
+        """Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。
+
+        非成本汇总视角 → 隐藏。项目数 = 非分组/非空白行数。金额从 footer 的对应列解析(去 $ 和逗号)。
+        """
+        strip = getattr(self, "_v2_metric_strip", None)
+        if strip is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            is_summary = self._v2_view_mode == ViewMode.COST_SUMMARY
+        except Exception:
+            is_summary = False
+        if not is_summary or footer is None:
+            strip.setVisible(False)
+            return
+        from costflow.views.shell import theme
+
+        def _num(key: str) -> float:
+            s = str((footer.cells.get(key) if footer is not None else "") or "")
+            s = s.replace("$", "").replace(",", "").replace(" ", "").strip()
+            try:
+                return float(s)
+            except ValueError:
+                return 0.0
+
+        def _money(v: float) -> str:
+            return f"${v:,.0f}"
+
+        n_proj = sum(
+            1
+            for r in (rows or [])
+            if not getattr(r, "is_group", False)
+            and not (getattr(r, "raw_cells", {}) or {}).get("is_blank_add")
+        )
+        cards = [
+            ("项目数", f"{n_proj:,}", theme.ACCENT),
+            ("预算合计", _money(_num("summary_budget_amount")), "#2F6FED"),
+            ("动态成本", _money(_num("summary_dynamic_cost")), "#16A34A"),
+            ("已发生", _money(_num("summary_incurred_cost")), "#0E9F8E"),
+            ("待发生", _money(_num("summary_pending_cost")), "#D9941F"),
+            ("累计已付", _money(_num("summary_paid_amount")), "#6366F1"),
+        ]
+        try:
+            strip.set_cards(cards)
+            strip.setVisible(True)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_update_metric_strip warning: {e}")
+            strip.setVisible(False)
 
     def _v2_update_grid_summary_bar(self, records=None, rows=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
