@@ -297,8 +297,48 @@ class DownloadMixin:
             "系统检测到您尚未登录飞书。\n\n请在刚刚弹出的浏览器窗口中完成登录，程序会自动识别并继续执行接下来的下载任务。",
         )
 
+    def _v2_record_downloaded_files(self) -> None:
+        """下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。
+
+        owner 决策(A, 2026-06-17): 让「AI 分析此行 / 打开下载文件夹」永远取到**最新一次**下载的文件,
+        哪怕同一流程先后下到不同保存目录也对 —— 按主键 ``(record_id, link_hash)`` 覆盖成最新路径+时间,
+        ``DownloadsIndexDAO.first_existing_path`` 按时间倒序取最新仍存在的那份。用任务自己的 dict 复算
+        文件夹(与下载存盘**同一个** ``build_task_dir``), 扫到文件即记。整段吞异常: 记账失败绝不影响下载。"""
+        worker = getattr(self, "worker", None)
+        if worker is None or getattr(self, "_costflow_db", None) is None:
+            return
+        try:
+            from costflow.db import DownloadsIndexDAO
+            from costflow.services.right_click_actions import _link_hash
+
+            di = DownloadsIndexDAO(self._costflow_db)
+            base = getattr(worker, "save_base_dir", "") or ""
+            for task in getattr(worker, "task_data", []) or []:
+                try:
+                    rid = task.get("record_id")
+                    if rid is None:
+                        continue
+                    folder = build_task_dir(base, task)
+                    if not folder or not os.path.isdir(folder):
+                        continue
+                    newest, newest_m = None, -1.0
+                    for n in os.listdir(folder):
+                        fp = os.path.join(folder, n)
+                        if os.path.isfile(fp):
+                            m = os.path.getmtime(fp)
+                            if m > newest_m:
+                                newest, newest_m = fp, m
+                    if newest:
+                        di.mark_downloaded(int(rid), _link_hash(task.get("link") or ""), newest)
+                except Exception:  # noqa: BLE001 — 单条记账失败不影响其它任务/下载流程
+                    continue
+        except Exception as e:  # noqa: BLE001
+            print(f"record downloaded files warning: {e}")
+
     def on_download_finished(self):
         self.download_active = False
+        # owner(A): 下载成功 → 回填 downloads_index, AI 分析此行/打开文件夹永远取最新那份(多地址也对)。
+        self._v2_record_downloaded_files()
         if self.failed_task_list and self.auto_retries_current < self.MAX_AUTO_RETRIES:
             # Item 16: exponential back-off (5s / 15s / 60s / 300s).
             delay_idx = min(self.auto_retries_current, len(self.AUTO_RETRY_DELAYS_MS) - 1)
