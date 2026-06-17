@@ -1396,13 +1396,18 @@ def _leaf_split_assignments(
         split_rows = db.fetchall(
             f"""
             SELECT * FROM split_rows
-            WHERE record_id IN ({placeholders})
+            WHERE record_id IN ({placeholders}) AND COALESCE(is_deleted,0)=0
             ORDER BY record_id ASC, sort_order ASC
             """,
             sorted(record_ids),
         )
     else:
-        split_rows = db.fetchall("SELECT * FROM split_rows ORDER BY record_id ASC, sort_order ASC")
+        # 逐视图体检(Phase 5): 排除软删 tombstone(手动删除的拆分行), 与引擎 hydrate 同口径,
+        # 否则成本汇总按项目的叶子金额会把已删拆分行算进去 → 项目动态成本虚高。
+        split_rows = db.fetchall(
+            "SELECT * FROM split_rows WHERE COALESCE(is_deleted,0)=0 "
+            "ORDER BY record_id ASC, sort_order ASC"
+        )
     parent_ids = {str(row["parent_row_id"]) for row in split_rows if row["parent_row_id"]}
     flow_by_record_id = _flow_rows_by_record_id(db)
     mappings = _project_mappings(db, org_id)

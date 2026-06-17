@@ -1986,18 +1986,18 @@ _Unified presenter / view cache with revision-based invalidation.._
 | --- | --- | --- | --- |
 | function | `_table_exists `(private)`` | 17 |  |
 | function | `_presenter_namespace_revision `(private)`` | 25 | Extra revision tokens so presenter caches invalidate on non-flow edits. |
-| class | `CacheKey` | 45 |  |
-| method | `CacheKey.storage_key` | 49 |  |
-| class | `CacheCoordinator` | 53 | Process-local LRU + SQLite-backed materialized presenter payloads. |
-| method | `CacheCoordinator.__init__ `(private)`` | 56 |  |
-| method | `CacheCoordinator._ensure_table `(private)`` | 64 |  |
-| method | `CacheCoordinator.current_revision` | 83 |  |
-| method | `CacheCoordinator.get` | 94 |  |
-| method | `CacheCoordinator.invalidate` | 133 |  |
-| method | `CacheCoordinator.warm` | 144 |  |
-| method | `CacheCoordinator._trim_memory `(private)`` | 155 |  |
-| function | `serialize_presented_view` | 163 | JSON snapshot for cost-summary style views (rows as dicts). |
-| function | `deserialize_presented_view` | 182 | Restore a cost-summary ``PresentedView`` from JSON. |
+| class | `CacheKey` | 54 |  |
+| method | `CacheKey.storage_key` | 58 |  |
+| class | `CacheCoordinator` | 62 | Process-local LRU + SQLite-backed materialized presenter payloads. |
+| method | `CacheCoordinator.__init__ `(private)`` | 65 |  |
+| method | `CacheCoordinator._ensure_table `(private)`` | 73 |  |
+| method | `CacheCoordinator.current_revision` | 92 |  |
+| method | `CacheCoordinator.get` | 103 |  |
+| method | `CacheCoordinator.invalidate` | 142 |  |
+| method | `CacheCoordinator.warm` | 153 |  |
+| method | `CacheCoordinator._trim_memory `(private)`` | 164 |  |
+| function | `serialize_presented_view` | 172 | JSON snapshot for cost-summary style views (rows as dicts). |
+| function | `deserialize_presented_view` | 191 | Restore a cost-summary ``PresentedView`` from JSON. |
 
 ### `costflow/services/cloud.py`
 
@@ -2723,7 +2723,7 @@ _付款视角(需求1)按月支付金额聚合 —— 大改造III Batch C 数�
 | function | `month_range` | 86 | 逐月标签(向后兼容包装, = period_range month)。 |
 | class | `MonthlyPaymentTimeline` | 92 | 单项目的按月支付时间轴。 |
 | function | `aggregate_monthly_payments` | 101 | 按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。 |
-| function | `merge_timelines` | 173 | 把多项目时间轴并成一张「汇总」时间轴: 周期取全体并集(连续), 各 Cost Code 跨项目逐周期相加。 |
+| function | `merge_timelines` | 175 | 把多项目时间轴并成一张「汇总」时间轴: 周期取全体并集(连续), 各 Cost Code 跨项目逐周期相加。 |
 
 ### `costflow/services/permissions.py`
 
@@ -2919,24 +2919,24 @@ _Project-level presenters and edit services for the UI redesign.._
 | function | `_cost_summary_cache_key `(private)`` | 1354 |  |
 | function | `_record_ids_for_projects `(private)`` | 1368 |  |
 | function | `_leaf_split_assignments `(private)`` | 1387 |  |
-| function | `_include_in_dynamic_overrides `(private)`` | 1422 | record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。 |
-| function | `_row_str `(private)`` | 1434 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 1442 |  |
-| function | `_unconfirmed_assignment `(private)`` | 1573 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 1595 |  |
-| function | `_project_mappings `(private)`` | 1604 |  |
-| function | `_projects_by_name `(private)`` | 1617 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1631 |  |
-| function | `_source_tokens_from_flow `(private)`` | 1662 |  |
-| function | `_token_flow_stats `(private)`` | 1679 |  |
-| function | `_project_info_lineage `(private)`` | 1692 |  |
-| function | `_metric_or_none `(private)`` | 1715 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 1720 |  |
-| function | `_to_float `(private)`` | 1730 |  |
-| function | `_number_or_none `(private)`` | 1744 |  |
-| function | `_to_int `(private)`` | 1750 |  |
-| function | `_clean_token `(private)`` | 1757 |  |
-| function | `_stringify `(private)`` | 1761 |  |
+| function | `_include_in_dynamic_overrides `(private)`` | 1427 | record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。 |
+| function | `_row_str `(private)`` | 1439 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 1447 |  |
+| function | `_unconfirmed_assignment `(private)`` | 1578 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 1600 |  |
+| function | `_project_mappings `(private)`` | 1609 |  |
+| function | `_projects_by_name `(private)`` | 1622 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1636 |  |
+| function | `_source_tokens_from_flow `(private)`` | 1667 |  |
+| function | `_token_flow_stats `(private)`` | 1684 |  |
+| function | `_project_info_lineage `(private)`` | 1697 |  |
+| function | `_metric_or_none `(private)`` | 1720 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 1725 |  |
+| function | `_to_float `(private)`` | 1735 |  |
+| function | `_number_or_none `(private)`` | 1749 |  |
+| function | `_to_int `(private)`` | 1755 |  |
+| function | `_clean_token `(private)`` | 1762 |  |
+| function | `_stringify `(private)`` | 1766 |  |
 
 ### `costflow/services/recognition_review.py`
 

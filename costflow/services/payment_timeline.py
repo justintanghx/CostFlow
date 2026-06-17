@@ -116,9 +116,11 @@ def aggregate_monthly_payments(
     让付款视角把无流程成本算进对应月份。``record_keys`` 不作用于它们(显式补行); 但仍尊重 ``project_ids``。
     """
     flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
+    # 逐视图体检(Phase 5): 排除软删 tombstone(is_deleted=1, 手动删除的拆分行), 与引擎 hydrate 同口径
+    # (db.py SplitRowDAO), 否则被删的拆分行仍会被算进付款时间轴 → 月度金额虚高。
     split_rows = db.fetchall(
         "SELECT row_id, parent_row_id, recognized_cost_code, recognized_project_id, "
-        "split_amount, record_key FROM split_rows"
+        "split_amount, record_key FROM split_rows WHERE COALESCE(is_deleted,0)=0"
     )
     parent_ids = {str(r["parent_row_id"]) for r in split_rows if r["parent_row_id"]}
 

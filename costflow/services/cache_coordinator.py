@@ -38,6 +38,15 @@ def _presenter_namespace_revision(db: Database, namespace: str) -> str:
             parts.append(f"{table}:{int(row['n'] or 0)}:{row['mx']}")
         else:
             parts.append(f"{table}:0:0")
+    # split_rows: 成本汇总「按项目的叶子金额」直接来自拆分行。手动增/删/改拆分行(软删 tombstone
+    # 也 bump updated_at, 见 editing.py)只动 split_rows、不动上面那几张表 → 不纳入指纹则成本汇总
+    # 缓存不失效、改完看不到(逐视图体检 Phase 5: 软删墓碑排除后更需此项, 否则读旧缓存仍含被删行)。
+    # 不按 org_id 过滤(自动行 org_id 可能为空); 自动重拆已随源指纹失效, 无额外抖动。
+    if _table_exists(db, "split_rows"):
+        row = db.fetchone("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM split_rows")
+        parts.append(f"split_rows:{int(row['n'] or 0) if row else 0}:{row['mx'] if row else 0}")
+    else:
+        parts.append("split_rows:0:0")
     return "|".join(parts)
 
 

@@ -246,6 +246,16 @@ class ProjectViewsTest(unittest.TestCase):
         )
         self.assertNotIn("2-L1", row.lineage["summary_paid_amount"].included_split_row_ids)
 
+    def test_cost_summary_excludes_tombstoned_split_rows(self):
+        # 逐视图体检(Phase 5): 手动软删的拆分行(is_deleted=1)不该再被成本汇总按项目的叶子金额算进去。
+        self.seed_cost_summary_data()
+        self.assertEqual(self.cost_summary_row("P1").values["summary_paid_amount"], 600)
+        # 软删一条叶子 1-L1(100) —— 仿真实软删(editing.py 会 bump updated_at, 使成本汇总缓存失效)。
+        self.db.execute("UPDATE split_rows SET is_deleted=1, updated_at='999' WHERE row_id='1-L1'")
+        row = self.cost_summary_row("P1")
+        self.assertEqual(row.values["summary_paid_amount"], 500)  # 排除被软删的 100
+        self.assertNotIn("1-L1", row.lineage["summary_paid_amount"].included_split_row_ids)
+
     def test_pending_cost_override_updates_formula_and_audit_log(self):
         self.seed_cost_summary_data()
         service = ProjectProfileService(self.db)

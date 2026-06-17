@@ -151,6 +151,19 @@ class PaymentTimelineAggTest(unittest.TestCase):
         self._seed()
         self.assertEqual(aggregate_monthly_payments(self.db, project_ids={"PX"}), {})
 
+    def test_tombstoned_split_excluded(self):
+        # 逐视图体检(Phase 5): 手动软删的拆分行(is_deleted=1)不该再被付款时间轴算进去。
+        self._seed()
+        self.db.execute(
+            "INSERT INTO split_rows(row_id, record_id, record_key, parent_row_id, level, "
+            "sort_order, recognized_cost_code, recognized_project_id, split_amount, updated_at, "
+            "is_deleted) VALUES('F1-DEL', ?, 'F1', NULL, 0, 9, '06-11-0010', 'P1', 5000, 1, 1)",
+            (record_id_for_key("F1"),),
+        )
+        tl = aggregate_monthly_payments(self.db)["P1"]
+        # 仍是 300(100+200), 不含被软删的 5000。
+        self.assertEqual(tl.code_total["06-11-0010"], 300.0)
+
     def test_quarter_granularity_buckets(self):
         self._seed()
         out = aggregate_monthly_payments(self.db, granularity="quarter")
