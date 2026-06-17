@@ -74,6 +74,41 @@ def build_cost_snapshot(
     }
 
 
+def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
+    """成本后评估「独立选预算版本」(全量上云批 2026-06-17): 用所选预算版本的逐码预算替换快照里
+    定格的预算, **动态成本侧(已发生/动态/费用类别)仍取快照本身**。返回新 dict(不改原快照)。
+
+    ``budget_amounts`` = ``{code: {budget, has_budget, desc, fee_category}}``——即
+    ``presenter.subject_amounts_by_code`` 对「所选预算版本 + 空 flat」的输出(仅取预算侧, 与科目视角
+    同口径含父子去重)。codes = 快照码 ∪ 预算码: 预算侧取 budget_amounts, 已发生/动态取快照(缺则 0)。"""
+    snap = dict(snapshot or {})
+    by_code = {c.get("code"): dict(c) for c in (snapshot or {}).get("codes", []) or []}
+    bmap = budget_amounts or {}
+    codes_out: list = []
+    tot_budget = tot_incurred = tot_dynamic = 0.0
+    for code in sorted(set(by_code) | set(bmap)):
+        c = dict(by_code.get(code) or {"code": code, "incurred": 0.0, "dynamic": 0.0})
+        b = bmap.get(code) or {}
+        c["code"] = code
+        c["budget"] = _f(b.get("budget"))
+        c["has_budget"] = bool(b.get("has_budget")) if code in bmap else False
+        if not c.get("desc"):
+            c["desc"] = str(b.get("desc") or "")
+        if not c.get("fee_category"):
+            c["fee_category"] = str(b.get("fee_category") or "")
+        codes_out.append(c)
+        tot_budget += _f(c.get("budget"))
+        tot_incurred += _f(c.get("incurred"))
+        tot_dynamic += _f(c.get("dynamic"))
+    snap["codes"] = codes_out
+    snap["totals"] = {
+        "budget": round(tot_budget, 2),
+        "incurred": round(tot_incurred, 2),
+        "dynamic": round(tot_dynamic, 2),
+    }
+    return snap
+
+
 def snapshot_overrun_rows(snapshot: dict) -> list:
     """成本预警(决策 21): 返回快照里 动态成本 > 预算 的码行(超支), 按超支额降序。
 

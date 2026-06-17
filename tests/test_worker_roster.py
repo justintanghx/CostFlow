@@ -290,5 +290,34 @@ class WorkerRosterDAORecognizedNameTest(unittest.TestCase):
         self.assertEqual(WorkerRosterDAO.recognized_name_of({"raw_json": "not-json"}), "")
 
 
+class WorkerStableIdTest(unittest.TestCase):
+    """同步硬化·稳定标识 (2026-06-18): 工人 id 改为按「姓名+工种」算确定性标识(各机收敛)。"""
+
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = Database(self.db_path)
+        self.dao = WorkerRosterDAO(self.db)
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def test_same_worker_created_twice_is_idempotent(self):
+        # 同工人(姓名+工种)创建两次, 大小写不敏感 → 确定性 id 相同 → 一行(多台机各自导入不翻倍)。
+        a = self.dao.upsert("local", None, worker_name="John Doe", labor_trade="Framing")
+        b = self.dao.upsert("local", None, worker_name="john doe", labor_trade="framing")
+        self.assertEqual(a, b)
+        self.assertEqual(self.dao.count("local"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

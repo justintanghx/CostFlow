@@ -106,7 +106,14 @@ class WorkbookMixin:
                     if cb is not None:
                         self._costflow_sync_driver.syncFinished.connect(cb)
                     self._costflow_sync_driver.start()
-                    self._costflow_sync_driver.sync_async()  # 开机先同步一次(工作线程, 不卡启动)
+                    # 开机自动与云端对齐(工作线程, 不卡启动): converge_if_needed 先轻量对账, 不一致才安全补齐。
+                    # ✅ 同步硬化 Phase C1: 重新开回 converge_async(2026-06-18)。当初急停回退 sync_async 是因
+                    # contract/worker 等表用随机 uuid 主键 → 跨机重复, 全量对齐会放大重复。现根因已治:
+                    #   Phase A 确定性内容 id(schema.contract_stable_id 等) + Phase B 存量去重迁移
+                    #   + reconcile_and_converge 全量 pull 后**内置再去重**(_dedup_stable_ids_once force)→
+                    #   全量对齐不再净增重复、反而顺带把云端旧重复收敛。故开回安全, 且让「打开软件=自动对齐+
+                    #   自动收云端重复」, 无需人点「一键全量补齐」。详见 [[costflow-sync-hardening-plan]] Phase C。
+                    self._costflow_sync_driver.converge_async()
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None
@@ -167,7 +174,7 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"restore hidden_columns failed: {e}")
             try:
-                frozen_by_mode = self._costflow_cache.get_user_pref("frozen_columns_by_mode", None)
+                frozen_by_mode = self._v2_display_pref_get("frozen_columns_by_mode", None)
                 if isinstance(frozen_by_mode, dict):
                     self._v2_frozen_count_by_mode = {
                         str(k): max(0, int(v or 0)) for k, v in frozen_by_mode.items()
@@ -175,9 +182,7 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"restore frozen_columns_by_mode failed: {e}")
             try:
-                collapsed_by_mode = self._costflow_cache.get_user_pref(
-                    "collapsed_groups_by_mode", None
-                )
+                collapsed_by_mode = self._v2_display_pref_get("collapsed_groups_by_mode", None)
                 if isinstance(collapsed_by_mode, dict):
                     self._v2_collapsed_groups_by_mode = {
                         str(k): set(v or []) for k, v in collapsed_by_mode.items()
@@ -186,7 +191,7 @@ class WorkbookMixin:
                 print(f"restore collapsed_groups_by_mode failed: {e}")
             try:
                 # R5/R15: 恢复「折叠隐藏了哪些列」, 重开后展开能精确恢复(配合 _v2_on_group_toggle)。
-                chid_by_mode = self._costflow_cache.get_user_pref("collapse_hidden_by_mode", None)
+                chid_by_mode = self._v2_display_pref_get("collapse_hidden_by_mode", None)
                 if isinstance(chid_by_mode, dict):
                     self._v2_collapse_hidden_by_mode = {
                         str(k): {str(g): set(s or []) for g, s in (v or {}).items()}

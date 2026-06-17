@@ -35,6 +35,7 @@ _TABLE_LABELS = {
     "cloud_contract_ledger_lines": "合同明细",
     "cloud_worker_master": "工人名单",
     "cloud_permission_rules": "权限规则",
+    "split_rows": "拆分行(仅手动)",
     "cell_state": "单元格修改",
 }
 
@@ -66,6 +67,13 @@ class ReconcileDialog(QDialog):
 
         bar = QHBoxLayout()
         bar.addStretch(1)
+        conv = QPushButton("一键全量补齐", self)
+        conv.setToolTip(
+            "把『本机有、云端没有』的数据安全补传上云, 并把『云端有、本机没有』的拉下来。\n"
+            "只补缺口, 不会用本机覆盖两边都有的行。"
+        )
+        conv.clicked.connect(self.converge)
+        bar.addWidget(conv)
         btn = QPushButton("重新对账", self)
         btn.clicked.connect(self.refresh)
         bar.addWidget(btn)
@@ -118,9 +126,49 @@ class ReconcileDialog(QDialog):
             self.lbl_status.setStyleSheet("color:#188038;")
         else:
             self.lbl_status.setText(
-                f"❌ {bad} 张表对不上（{ok} 张一致）。先点「同步」再对账；仍红请告知管理员。"
+                f"❌ {bad} 张表对不上（{ok} 张一致）。点「一键全量补齐」补上, 或告知管理员。"
             )
             self.lbl_status.setStyleSheet("color:#c5221f;")
+
+    def converge(self) -> None:
+        """一键全量补齐: 安全双向补缺口(本机独有的推上去 / 云端独有的拉下来), 不覆盖两边都有的行。
+
+        这是「状态对齐」的第一步: 专治存量数据(同步开通前/没接上的)导致的对账红灯。"""
+        confirm = QMessageBox.question(
+            self,
+            "一键全量补齐",
+            "将把『本机有、云端没有』的数据安全补传到云端, 并把『云端有、本机没有』的拉下来。\n"
+            "只补缺口, 不会用本机覆盖两边都有的行。可能需要一会儿, 期间请勿关闭软件。\n\n现在开始？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            from costflow.services.sync_engine import SyncEngine
+
+            def _progress(msg: str) -> None:
+                self.lbl_status.setText(msg)
+                QGuiApplication.processEvents()
+
+            res = SyncEngine(self._cloud, self._db).reconcile_and_converge(progress=_progress)
+        except Exception as e:  # noqa: BLE001 — 补齐失败友好提示, 不崩溃
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "一键全量补齐", f"补齐出错：\n{e}")
+            return
+        QGuiApplication.restoreOverrideCursor()
+        if res.get("status") == "offline":
+            QMessageBox.information(self, "一键全量补齐", "尚未登录云端账号，无法补齐。")
+            return
+        up = int((res.get("push") or {}).get("pushed", 0))
+        down = int((res.get("pulled_first") or {}).get("applied", 0))
+        QMessageBox.information(
+            self,
+            "一键全量补齐",
+            f"已上传 {up} 条、下载 {down} 条。下面自动重新对账确认。",
+        )
+        self.refresh()
 
 
 __all__ = ["ReconcileDialog"]

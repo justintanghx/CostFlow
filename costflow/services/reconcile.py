@@ -5,8 +5,10 @@
 同步表的行数, 和云端同表的行数比一比。**对得上=放心; 对不上=红灯**, 提示你先点同步、或哪张表
 出了问题。纯只读, 不改任何数据。
 
-注: 比的是「总行数(含软删 tombstone)」。完整双向同步后两边行集应一致, 故总数应相等; 数不上多半是
-还没拉全(先点同步再对账)或真分叉。深一层的「同数不同内容」校验(逐表内容指纹)需服务器函数, 列为后续。
+注: 比的是「**有效行数**(只数 is_deleted=0, 排除软删 tombstone)」。这样才稳健 —— 各机软删的东西不同、
+存量去重(Phase B)会产生大量本机墓碑、服务器保留期到期会清掉云端旧墓碑, 若把墓碑计入两边迟早对不上。
+只数「当前有效行」= 用户真正关心的活数据, 与界面展示口径一致。深一层「同数不同内容」(逐表内容指纹)需
+服务器函数, 列为后续。
 """
 
 from __future__ import annotations
@@ -38,8 +40,35 @@ class TableReconcile:
         return self.local - self.remote
 
 
+#: 「该上云的子集」额外过滤(裸条件, 不带 WHERE)→ 否则本机不上云的行 vs 云端永远对不上(假红灯)。
+#: split_rows 铁律: 只有用户**手动改过的**行(is_user_modified=1)同步; 自动拆分行各机由同源重算、绝不上云。
+_LOCAL_COUNT_FILTER = {
+    "split_rows": "is_user_modified=1",
+}
+
+
+def _has_is_deleted(db, table: str) -> bool:
+    try:
+        return "is_deleted" in db._table_columns(table)
+    except Exception:
+        return False
+
+
+def _count_clauses(db, table: str) -> List[str]:
+    """该表参与对账的过滤条件: 排除软删 tombstone(有该列才加) + 该上云子集额外条件。"""
+    clauses: List[str] = []
+    if _has_is_deleted(db, table):
+        clauses.append("COALESCE(is_deleted,0)=0")
+    extra = _LOCAL_COUNT_FILTER.get(table)
+    if extra:
+        clauses.append(extra)
+    return clauses
+
+
 def _local_count(db, table: str) -> int:
-    row = db.fetchone(f"SELECT COUNT(*) AS n FROM {table}")  # noqa: S608 — 表名来自固定白名单
+    clauses = _count_clauses(db, table)
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    row = db.fetchone(f"SELECT COUNT(*) AS n FROM {table} {where}")  # noqa: S608 — 片段来自固定白名单
     return int(row["n"]) if row else 0
 
 
@@ -65,7 +94,8 @@ def reconcile(
             out.append(TableReconcile(t, 0, 0, error=f"本地: {e}"))
             continue
         try:
-            remote = cloud.remote_count(t)
+            # 云端同口径: 也只数有效行(排除墓碑), 否则本机已排墓碑、云端含墓碑 → 永远对不上。
+            remote = cloud.remote_count(t, exclude_deleted=_has_is_deleted(db, t))
         except Exception as e:  # noqa: BLE001 — 云端表缺失/网络
             out.append(TableReconcile(t, local, 0, error=f"云端: {e}"))
             continue

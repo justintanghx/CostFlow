@@ -14,7 +14,7 @@ class _FakeCloud:
         self.is_logged_in = logged_in
         self._counts = counts
 
-    def remote_count(self, table):
+    def remote_count(self, table, *, exclude_deleted=False):
         v = self._counts.get(table)
         if isinstance(v, Exception):
             raise v
@@ -47,15 +47,19 @@ def test_reconcile_match_and_mismatch(tmp_path):
     db.close()
 
 
-def test_reconcile_counts_include_tombstones(tmp_path):
-    """软删后本机行还在(is_deleted=1), 计入总数; 与云端(同样保留 tombstone)应一致。"""
+def test_reconcile_excludes_tombstones(tmp_path):
+    """对账只数**有效行**(is_deleted=0): 软删的行不计入 → 墓碑不会把本机数字虚高(两边同口径)。
+
+    新口径(硬化 C 修正): 各机软删的东西不同、存量去重会产生大量本机墓碑、服务器保留期会清云端旧墓碑,
+    若把墓碑计入两边迟早对不上。只数当前有效行 = 用户真正关心的活数据。"""
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project("local", "S1", "A", source="import")
-    dao.soft_delete_project("local", "S1")  # 仍是 1 行(is_deleted=1)
-    cloud = _FakeCloud({"cloud_project_master": 1})
+    dao.upsert_project("local", "S2", "B", source="import")  # 本机 2 活
+    dao.soft_delete_project("local", "S1")  # 软删 1 → 有效 1(墓碑不计)
+    cloud = _FakeCloud({"cloud_project_master": 1})  # 云端有效 1
     res = reconcile(cloud, db, tables=("cloud_project_master",))
-    assert res[0].match is True and res[0].local == 1
+    assert res[0].local == 1 and res[0].match is True
     db.close()
 
 

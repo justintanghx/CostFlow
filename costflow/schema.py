@@ -125,6 +125,77 @@ def record_id_for_key(record_key: str) -> int:
         return 0
     return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1
 
+
+# ── 确定性内容标识 (主数据管理 MDM 稳定自然键) ─────────────────────────────────
+# 合同/工人/无流程成本等表原本主键 = 导入时随机 uuid4 → 同一条记录在多台机各得不同 id
+# → 同步按 id 比对互相当成新行 → 跨机重复。改成「由记录内容算出的确定性 hex 标识」: 同一逻辑
+# 记录在每台机算出**同一个** id → 幂等 upsert/同步天然去重。id 创建时定、之后冻结(编辑不重算,
+# 见各 DAO 仅在未传 id 时调用)。返回 32 位 hex, 与 uuid4().hex 同形。复用 ``_record_key_part``
+# 做文本规范化(trim/折叠空白/casefold), 与 contract_matching/worker 认重口径一致。
+
+
+def _norm_amount(value) -> str:
+    """金额规范化(各机必须算出同一字符串): None/空 → ""; 否则去千分位逗号后定点两位
+    (``6200`` / ``6200.0`` / ``"6,200"`` → ``"6200.00"``)。无法解析则退回文本规范化。"""
+    if value is None:
+        return ""
+    s = str(value).strip().replace(",", "")
+    if not s:
+        return ""
+    try:
+        return f"{float(s):.2f}"
+    except (TypeError, ValueError):
+        return _record_key_part(s)
+
+
+def stable_hex_id(domain: str, *parts: str) -> str:
+    """从业务字段算确定性 32 位 hex 标识。``domain`` 区隔实体类型(合同/工人…绝不互撞),
+    字段间用单元分隔符 ``\\x1f`` 防 ``"a"+"b"`` 与 ``"ab"`` 碰撞。各机同内容 → 同 id。"""
+    joined = "\x1f".join([domain, *(str(p) for p in parts)])
+    return hashlib.sha1(joined.encode("utf-8")).hexdigest()[:32]
+
+
+def contract_stable_id(project_id, contract_name, vendor_name, contract_amount) -> str:
+    """合同确定性标识 = 项目 + 合同名称 + 供应商 + 金额(规范化)。身份全空 → 返回 ""
+    (调用方退回 uuid4, 避免多个新建空白合同撞同一常量 id)。"""
+    parts = [
+        _record_key_part(project_id),
+        _record_key_part(contract_name),
+        _record_key_part(vendor_name),
+        _norm_amount(contract_amount),
+    ]
+    return stable_hex_id("contract", *parts) if any(parts) else ""
+
+
+def contract_line_stable_id(contract_id, scope_cost_code, split_amount, project_id) -> str:
+    """合同明细行确定性标识 = 父合同 id + 科目 + 拆分金额 + 项目。"""
+    parts = [
+        _record_key_part(contract_id),
+        _record_key_part(scope_cost_code),
+        _norm_amount(split_amount),
+        _record_key_part(project_id),
+    ]
+    return stable_hex_id("contract_line", *parts) if any(parts) else ""
+
+
+def worker_stable_id(worker_name, labor_trade) -> str:
+    """工人确定性标识 = 姓名 + 工种(与导入认重 analysis.py 小写口径一致)。"""
+    parts = [_record_key_part(worker_name), _record_key_part(labor_trade)]
+    return stable_hex_id("worker", *parts) if any(parts) else ""
+
+
+def off_process_stable_id(project_id, cost_code, amount, pay_date, payee) -> str:
+    """无流程成本确定性标识 = 项目 + 科目 + 金额 + 付款时间 + 收款单位。"""
+    parts = [
+        _record_key_part(project_id),
+        _record_key_part(cost_code),
+        _norm_amount(amount),
+        _record_key_part(pay_date),
+        _record_key_part(payee),
+    ]
+    return stable_hex_id("off_process", *parts) if any(parts) else ""
+
+
 # Lark flow-type categories per user spec (item 1.⑦).
 SPEED_LARK_LABEL = "Speed Lark"
 RAMP_LABEL = "Ramp"

@@ -80,6 +80,24 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "off_process_cost": _Mirror("cloud_off_process_cost", ("id",)),
     # 个性化权限规则(Phase 5): 别机也按同一套规则判权 → 走镜像同步。
     "permission_rule": _Mirror("cloud_permission_rules", ("id",)),
+    # 全量上云 Part 1(2026-06-17): 之前漏同步的用户数据 —— 预算工作簿/动态拍照/成本报告/
+    # 合同人工归属/自定义列/列偏好/筛选词/用户·项目权限。均已带 org_id/updated_at/revision/is_deleted。
+    "budget_version": _Mirror("cloud_project_budget_versions", ("project_id", "version_id")),
+    "budget_tab": _Mirror("cloud_project_budget_tabs", ("project_id",)),
+    "budget_import_batch": _Mirror("cloud_budget_import_batches", ("id",)),
+    "budget_row": _Mirror("cloud_budget_rows", ("id",)),
+    "cost_snapshot": _Mirror("cloud_cost_snapshots", ("id",)),
+    "report_version": _Mirror("cloud_report_versions", ("id",)),
+    "contract_row_override": _Mirror("cloud_contract_row_overrides", ("row_id",)),
+    "custom_column": _Mirror("cloud_custom_columns", ("view_key", "column_key")),
+    "user_column_pref": _Mirror("cloud_user_column_preferences", ("user_id", "view_key")),
+    "filter_synonym": _Mirror("cloud_filter_synonyms", ("id",)),
+    "user_project_perm": _Mirror("cloud_user_project_permissions", ("user_id", "project_id")),
+    # 全量上云 Part 2(2026-06-17): 用户**手动改过的**拆分行(is_user_modified=1)。本地表 split_rows 即镜像表
+    # (服务器同名 split_rows, 只收手动行)。同步键 = row_id: 新增手动行的 row_id 用 uuid 后缀(跨机唯一),
+    # 编辑的自动行 row_id 各机一致(同源算出)→ 同一逻辑行同键, LWW 正确收敛。只有手动行(is_user_modified=1)
+    # 才入队; 自动行不入队(别机由同源重算)。删除走软删 is_deleted=1。
+    "split_row": _Mirror("split_rows", ("row_id",)),
 }
 
 
@@ -381,6 +399,9 @@ class SyncEngine:
                     result["conflicts"] = int(result["conflicts"]) + 1
         self._write_remote(mirror, remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
+        # v28: 手动拆分行被拉下来 → 计数, UI 线程据此重水合引擎 + 刷新(否则别机改动要重启才见)。
+        if mirror.table == "split_rows":
+            result["split_applied"] = int(result.get("split_applied", 0)) + 1
 
     def _write_remote(
         self,
@@ -408,6 +429,42 @@ class SyncEngine:
                 tuple(data[c] for c in names),
             )
 
+    def converge_if_needed(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> Dict[str, object]:
+        """开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做
+        普通增量 sync。让「打开软件 = 自动对齐」, 用户无需点「一键全量补齐」按钮; 已对齐时只付增量 sync 的
+        轻量代价(不做全量重拉)。返回里始终带 ``pull`` 键, 供后台同步完成回调判断是否需要重载视图。
+
+        未登录/未配置 → 空转。对账本身失败(如某表云端缺失)不拦正常同步 → 退回普通 sync。"""
+        if not (
+            getattr(self.cloud, "is_configured", False)
+            and getattr(self.cloud, "is_logged_in", False)
+        ):
+            return {"status": "offline"}
+        progress = progress or (lambda m: None)
+        try:
+            from .reconcile import reconcile, summarize  # 延迟导入避免与 reconcile 循环依赖
+
+            results = reconcile(self.cloud, self.db, progress=progress)
+            _ok, bad = summarize(results)
+        except Exception as e:  # noqa: BLE001 — 对账失败不该拦住正常同步
+            res = self.sync(progress=progress)
+            return {"status": "reconcile_failed", "error": str(e), "converged": False, **res}
+        if bad == 0:
+            # 已对齐: 只做普通增量 sync(把刚发生的改动推/拉一下), 不做全量重拉。
+            res = self.sync(progress=progress)
+            return {"status": "aligned", "converged": False, **res}
+        # 有表对不上: 跑一次安全补齐(只补缺口, 绝不覆盖两边都有的行)。统一暴露 ``pull`` 键。
+        cres = self.reconcile_and_converge(progress=progress)
+        return {
+            "status": "converged",
+            "converged": True,
+            "enqueued_missing": cres.get("enqueued_missing", 0),
+            "push": cres.get("push", {}),
+            "pull": cres.get("pulled_first", {}),
+        }
+
     def _pending_keys(self, etype: str) -> set:
         """该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。"""
         rows = self.db.fetchall(
@@ -425,3 +482,100 @@ class SyncEngine:
             "INSERT OR REPLACE INTO sync_state(key, value, updated_at) VALUES(?,?,?)",
             (f"pull_wm:{etype}", str(ts), time.time()),
         )
+
+    # ---- 状态对齐(reconcile & converge): 数据对账「一键全量补齐」(同步硬化 第一步) ----
+    # owner 2026-06-17: 增量同步只传「改动」, 同步开通前/没接上的**存量**数据会永远对不上(对账亮红灯)。
+    # 这是把「数据对账(只量差异)」升级成「量完安全补齐」的第一步, **纯客户端、不改服务器**:
+    #   ① 重置水位线 + 全量 pull —— 把「云端有、本机没有」的行拉下来(走既有 LWW, **绝不**覆盖本地更新的行)。
+    #   ② 只把「云端仍没有」的本地行入队上推 —— 纯补缺口, **绝不**用可能陈旧的本地行去覆盖两边都有的云端行
+    #      (这正是 owner 最担心的「旧机器悄悄盖掉新数据」, 本步从设计上避免)。
+    # 「两边都有但内容不同」的并发冲突 = 留给后续「版本号乐观锁(OCC)」阶段处理; 本步只做安全补缺口。
+    def reset_all_pull_watermarks(self) -> None:
+        """把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。"""
+        for etype in MIRROR_ENTITIES:
+            self._set_pull_watermark(etype, 0.0)
+
+    def enqueue_missing_local_rows(self, *, progress: Optional[Callable[[str], None]] = None) -> int:
+        """把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。
+
+        逐表: 取云端该表全部行的主键集合, 凡本地有、云端键不在其中 → 入队上推。某表云端不存在/网络错
+        只跳过该表, 不连累其余。"""
+        progress = progress or (lambda m: None)
+        n = 0
+        for etype, mirror in MIRROR_ENTITIES.items():
+            progress(f"核对 {mirror.table} …")
+            try:
+                remote = self.cloud.pull_rows(mirror.table, 0.0)
+            except Exception:  # noqa: BLE001 — 云端无此表/网络问题 → 跳过该表
+                continue
+            remote_keys = {tuple(str(r.get(k)) for k in mirror.key_cols) for r in remote}
+            # split_rows 铁律: 只有用户**手动改过的**行(is_user_modified=1)才同步; 自动拆分行各机由
+            # 同源重算、绝不上云(见 Part2)。补缺口同样只补手动行, 否则会把自动行误推上云。
+            extra = " AND is_user_modified=1" if etype == "split_row" else ""
+            local = self.db.fetchall(
+                f"SELECT * FROM {mirror.table} WHERE org_id=?{extra}",  # noqa: S608 — 片段来自固定 registry
+                (LOCAL_ORG_ID,),
+            )
+            for r in local:
+                key = tuple(str(r[k]) for k in mirror.key_cols)
+                if key in remote_keys:
+                    continue  # 两边都有 → 不强推(避免陈旧覆盖)
+                self.queue.enqueue(
+                    entity_type=etype,
+                    entity_key=":".join(key),
+                    action="upsert",
+                    payload={"org_id": LOCAL_ORG_ID, **{k: r[k] for k in mirror.key_cols}},
+                )
+                n += 1
+        return n
+
+    def reconcile_and_converge(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> Dict[str, object]:
+        """数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。
+
+        未配置 / 未登录 → 空转返回 ``status='offline'``。"""
+        progress = progress or (lambda m: None)
+        if not (
+            getattr(self.cloud, "is_configured", False)
+            and getattr(self.cloud, "is_logged_in", False)
+        ):
+            return {"status": "offline"}
+        # ① 先把云端独有的行拉下来(全量重取, LWW 不覆盖本地更新的)。
+        progress("拉取云端数据 …")
+        self.reset_all_pull_watermarks()
+        pull_res = self.pull(progress=progress)
+        # ①.5 存量去重收云端: 全量 pull 会把**别机**遗留的随机 id 行拉成本地活行(本机之前没见过、
+        #      故没法墓碑它们)。这里立即用确定性内容标识把本地(= 全网并集)再归一一次: 同一逻辑记录写到
+        #      同一 target、所有随机 id 打墓碑并入队 → 上推阶段就把云端的旧重复一并收敛。客户端做精确归一
+        #      (复用 Phase A 的 _norm_*), 免去在服务器重写哈希的高风险 SQL。force 绕过一次性守卫; 内部按
+        #      「有活儿才动」+ 仅首次备份, 无重复行时空转。失败不拦补齐。
+        try:
+            dedup_res = self.db._dedup_stable_ids_once(force=True)
+        except Exception as e:  # noqa: BLE001 — 去重失败不拦正常补齐
+            dedup_res = {"status": "error", "error": str(e)}
+        # ② 再把云端仍缺的本地行入队上推(纯补缺)。
+        progress("核对本地独有数据 …")
+        enqueued = self.enqueue_missing_local_rows(progress=progress)
+        # 反复抽干队列直到清空: 单次 push 上限 200, 而存量补传可能上千条 → 一次 push 推不完。
+        # 每轮推不动(失败/无 pending)即停, 绝不死循环。
+        progress("上传本地缺失数据 …")
+        pushed_total = 0
+        deleted_total = 0
+        last: Dict[str, object] = {}
+        for _ in range(1000):  # 硬上限防极端情况死循环(1000×200=20万行, 远超实际)
+            last = self.push(progress=progress)
+            moved = int(last.get("pushed", 0)) + int(last.get("deleted", 0))
+            pushed_total += int(last.get("pushed", 0))
+            deleted_total += int(last.get("deleted", 0))
+            row = self.db.fetchone("SELECT COUNT(*) AS c FROM sync_queue WHERE status='pending'")
+            remaining = int(row["c"]) if row else 0
+            if remaining == 0 or moved == 0:
+                break
+        return {
+            "status": "ok",
+            "pulled_first": pull_res,
+            "dedup": dedup_res,
+            "enqueued_missing": enqueued,
+            "push": {**last, "pushed": pushed_total, "deleted": deleted_total},
+        }

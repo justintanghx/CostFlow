@@ -504,11 +504,11 @@ class MainWindow(
         (与本机导入后同款的「重拆 + 刷新」, 内部拆分走后台 worker, 不卡界面)。"""
         self._v2_refresh_conflict_badge()
         try:
-            applied = (
-                (result.get("pull") or {}).get("source_applied")
-                if isinstance(result, dict)
-                else None
-            )
+            pull = (result.get("pull") or {}) if isinstance(result, dict) else {}
+            # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
+            # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
+            # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
+            applied = pull.get("source_applied") or pull.get("split_applied")
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
                 self._v2_source_reload_in_progress = True
                 try:
