@@ -247,7 +247,11 @@ class DocAnalysisDialog(QDialog):
             ]
         ):
             info.setItem(r, 0, _readonly_item(k))
-            info.setItem(r, 1, _readonly_item(v))
+            vit = _readonly_item(v)
+            vit.setToolTip(str(v))  # 悬停看完整值(读取方式的"云端失败:…"错误常被列宽截断)
+            info.setItem(r, 1, vit)
+        info.setWordWrap(True)
+        info.resizeRowsToContents()
         _fit_table(info)
         self._body.addWidget(info)
 
