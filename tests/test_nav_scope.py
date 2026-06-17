@@ -338,5 +338,152 @@ def test_budget_workbook_scope_filters_tabs(qapp, tmp_path):
         db.close()
 
 
+# --------------------------------------------------------------------------
+# #6: 级联各层级范围匹配 —— 第二层级(汇总)= 类型/经办人范围; 末端(项目)= project_id 范围。
+# --------------------------------------------------------------------------
+
+
+class NavCascadeLevelTest(unittest.TestCase):
+    def _stub(self):
+        s = _NavStub()
+        s._narrow_calls = []
+        s._nav_open_narrow_menu = lambda scope, label: s._narrow_calls.append((scope, label))
+        return s
+
+    def test_summary_uses_project_type_branch(self):
+        s = self._stub()
+        s._nav_branch = ("project_type", "ADU")
+        s._nav_secondary_summary()
+        scope, label = s._narrow_calls[-1]
+        self.assertEqual(scope.scope_type, "project_type")
+        self.assertEqual(scope.keys(), ("ADU",))
+        self.assertEqual(label, "ADU汇总")
+
+    def test_summary_uses_cost_owner_branch(self):
+        s = self._stub()
+        s._nav_branch = ("cost_owner", "汤怀鑫")
+        s._nav_secondary_summary()
+        scope, _ = s._narrow_calls[-1]
+        self.assertEqual(scope.scope_type, "cost_owner")
+        self.assertEqual(scope.keys(), ("汤怀鑫",))
+
+    def test_project_row_uses_project_id_scope(self):
+        s = self._stub()
+        s._names = {"P1": "甲项目"}
+        s._nav_secondary_project("P1")
+        scope, label = s._narrow_calls[-1]
+        self.assertEqual(scope.scope_type, "project_id")
+        self.assertEqual(scope.keys(), ("P1",))
+        self.assertEqual(label, "甲项目")
+
+
+# --------------------------------------------------------------------------
+# #1: 选末端视角 → 自动收起 + 记住级联; 再展开 → 恢复级联高亮; 切全局 → 忘记。
+# --------------------------------------------------------------------------
+
+
+class _FakeSidebar:
+    def __init__(self):
+        self._collapsed = False
+
+    def is_collapsed(self):
+        return self._collapsed
+
+    def set_collapsed(self, c):
+        self._collapsed = c
+
+
+class _FakeSec:
+    def __init__(self):
+        self._projects = [("P1", "甲")]
+        self._active = "__summary__"
+        self.shown = True
+        self.active_key = None
+
+    def show_scope(self, st, sk, projects):
+        self._st = (st, sk)
+        self._projects = list(projects)
+
+    def set_active_key(self, k):
+        self.active_key = k
+
+    def show(self):
+        self.shown = True
+
+    def raise_(self):
+        pass
+
+    def hide(self):
+        self.shown = False
+
+    def isHidden(self):
+        return not self.shown
+
+
+class _FakeNarrow:
+    def __init__(self):
+        self.label = ""
+        self.active = None
+        self.shown = True
+
+    def set_scope_label(self, t):
+        self.label = t
+
+    def set_active_view(self, vm, sm):
+        self.active = (vm, sm)
+
+    def show(self):
+        self.shown = True
+
+    def raise_(self):
+        pass
+
+    def hide(self):
+        self.shown = False
+
+    def isHidden(self):
+        return not self.shown
+
+
+class NavCascadeRestoreTest(unittest.TestCase):
+    def _stub(self):
+        s = _NavStub(scope_ids={"P1"}, names={"P1": "甲"})
+        s._nav_branch = ("project_type", "ADU")
+        s._nav_narrow_label = "ADU汇总"
+        sec, nm, sb = _FakeSec(), _FakeNarrow(), _FakeSidebar()
+        s._v2_second_sidebar = sec
+        s._v2_narrow_menu = nm
+        s._nav_ensure_secondary = lambda: sec
+        s._nav_ensure_narrow = lambda: nm
+        s._nav_position_overlays = lambda: None
+        s._v2_primary_sidebar = sb
+        s._nav_pending_scope = Scope("project_type", "ADU")
+        return s, sec, nm, sb
+
+    def test_choose_view_remembers_and_collapses(self):
+        s, sec, nm, sb = self._stub()
+        s._nav_narrow_view_chosen("flow", "")
+        self.assertTrue(sb.is_collapsed())  # 自动收起第一侧边栏
+        self.assertIsNotNone(s._nav_active_cascade)  # 记住级联
+        self.assertTrue(sec.isHidden())  # 浮层收起
+        self.assertEqual(s._nav_active_cascade["view_mode"], "flow")
+
+    def test_expand_restores_cascade_highlight(self):
+        s, sec, nm, sb = self._stub()
+        s._nav_narrow_view_chosen("payment", "")
+        s._nav_on_sidebar_collapsed(False)  # 模拟展开第一侧边栏
+        self.assertTrue(sec.shown)  # 第二侧栏恢复
+        self.assertTrue(nm.shown)  # 窄菜单恢复
+        self.assertEqual(nm.active, ("payment", ""))  # 高亮上次视角
+        self.assertEqual(sec.active_key, "__summary__")  # 高亮上次汇总/项目行
+
+    def test_global_nav_forgets_cascade(self):
+        s, sec, nm, sb = self._stub()
+        s._nav_narrow_view_chosen("flow", "")
+        s._nav_apply(None, "project_info")  # 点全局项目信息 → 忘记
+        s._nav_on_sidebar_collapsed(False)  # 展开不应恢复
+        self.assertIsNone(s._nav_active_cascade)
+
+
 if __name__ == "__main__":
     unittest.main()

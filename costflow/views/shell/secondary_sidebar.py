@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 
 from costflow.views.shell.sidebar_icons import make_icon
 
-WIDTH = 210
+WIDTH = 186  # 逐级变窄: 第一(210) > 第二(186) > 窄菜单(164)
 _ICON = "#8A94A6"
 _AVAIL = WIDTH - 24 - 22 - 14  # 文字可用宽度(去内边距/图标)
 
@@ -123,6 +123,11 @@ class SecondarySidebar(QFrame):
         btn.clicked.connect(lambda _=False, k=key: self._on_row(k))
         self._buttons[key] = btn
         return btn
+
+    def set_active_key(self, key: str) -> None:
+        """恢复高亮(体验感#1: 展开侧边栏重开级联时, 高亮上次选中的汇总/项目行)。"""
+        self._active = key
+        self._refresh_active()
 
     def _on_row(self, key: str) -> None:
         self._active = key

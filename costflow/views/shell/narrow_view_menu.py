@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayou
 
 from costflow.views.shell.sidebar_icons import make_icon
 
-WIDTH = 176
+WIDTH = 164  # 逐级变窄: 第一(210) > 第二(186) > 窄菜单(164)
 
 # (view_mode, label, sub_mode, icon)
 NARROW_VIEWS = (
@@ -76,6 +76,17 @@ class NarrowViewMenu(QFrame):
 
     def set_scope_label(self, text: str) -> None:
         self.lbl_scope.setText(text)
+
+    def set_active_view(self, view_mode: str, sub_mode: str) -> None:
+        """恢复高亮(体验感#1: 展开侧边栏重开级联时, 高亮上次选中的视角), 不发信号。"""
+        key = f"{view_mode}:{sub_mode}"
+        self._active = key
+        for btn, k, icon in self._rows:
+            on = k == key
+            btn.setProperty("active", "true" if on else "false")
+            btn.setIcon(make_icon(icon, "#FFFFFF" if on else _ICON, 20))
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def _on_click(self, view_mode: str, sub: str, key: str) -> None:
         self._active = key

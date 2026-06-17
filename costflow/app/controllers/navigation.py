@@ -39,11 +39,13 @@ class NavigationMixin:
         from costflow.views.shell.primary_sidebar import PrimarySidebar
 
         self._nav_scope = None  # None=全局；Phase4 起可为 services.scoped_views.Scope
+        self._nav_active_cascade = None  # 体验感#1: 记住当前末端级联(展开侧边栏直接回到窄菜单)
         sb = PrimarySidebar(self, dark=True, collapsed=True)
         sb.primaryActivated.connect(self._nav_on_primary)
         sb.dynamicBranchRequested.connect(self._nav_on_dynamic_branch)
         sb.scopeChosen.connect(self._nav_on_scope_chosen)
         sb.collapsedChanged.connect(self._nav_on_sidebar_collapsed)
+        sb.widthChanged.connect(self._nav_position_overlays)  # bug#3: 浮层紧贴右边跟随(无空档)
         self._v2_sidebar = sb
         self._nav_refresh_user()
         return sb
@@ -173,6 +175,7 @@ class NavigationMixin:
         nm = self._nav_ensure_narrow()
         nm.set_scope_label(label)
         self._nav_pending_scope = scope
+        self._nav_narrow_label = label
         nm.show()
         nm.raise_()
         self._nav_position_overlays()
@@ -189,8 +192,47 @@ class NavigationMixin:
 
     def _nav_narrow_view_chosen(self, view_mode: str, sub_mode: str) -> None:
         scope = getattr(self, "_nav_pending_scope", None)
+        # 体验感#1: 记住当前末端级联状态, 供「再展开第一侧边栏直接回到此窄菜单」快速切同层级视角。
+        sec = getattr(self, "_v2_second_sidebar", None)
+        self._nav_active_cascade = {
+            "branch": getattr(self, "_nav_branch", ("project_type", "")),
+            "projects": list(getattr(sec, "_projects", []) or []) if sec is not None else [],
+            "secondary_key": getattr(sec, "_active", "") if sec is not None else "",
+            "narrow_label": getattr(self, "_nav_narrow_label", ""),
+            "scope": scope,
+            "view_mode": view_mode,
+            "sub_mode": sub_mode,
+        }
         self._nav_apply_scoped(scope, view_mode, sub_mode)
         self._nav_close_overlays()
+        # 选了末端视角 → 自动收起第一侧边栏(数据区最大化); 再展开会回到此窄菜单。
+        sb = getattr(self, "_v2_primary_sidebar", None)
+        if sb is not None and hasattr(sb, "set_collapsed") and not sb.is_collapsed():
+            sb.set_collapsed(True)
+
+    def _nav_restore_cascade(self) -> None:
+        """体验感#1: 展开第一侧边栏时, 直接重开「当前末端」的第二侧栏+窄菜单(高亮当前选择),
+        让用户在同一范围下快速切换同层级的其它视角, 不用从头逐级下钻。"""
+        c = getattr(self, "_nav_active_cascade", None)
+        if not c:
+            return
+        st, sk = c["branch"]
+        sec = self._nav_ensure_secondary()
+        sec.show_scope(st, sk, c["projects"])
+        if hasattr(sec, "set_active_key"):
+            sec.set_active_key(c["secondary_key"])
+        self._nav_branch = (st, sk)
+        sec.show()
+        sec.raise_()
+        nm = self._nav_ensure_narrow()
+        nm.set_scope_label(c["narrow_label"])
+        if hasattr(nm, "set_active_view"):
+            nm.set_active_view(c["view_mode"], c["sub_mode"])
+        self._nav_pending_scope = c["scope"]
+        self._nav_narrow_label = c["narrow_label"]
+        nm.show()
+        nm.raise_()
+        self._nav_position_overlays()
 
     def _nav_close_overlays(self) -> None:
         for attr in ("_v2_second_sidebar", "_v2_narrow_menu"):
@@ -348,14 +390,20 @@ class NavigationMixin:
         return rows
 
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
-        """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。"""
+        """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。
+
+        体验感#1: 展开第一侧边栏且记着「当前末端级联」时, 直接回到该窄菜单(快速切同层级视角)。
+        """
         self._nav_nudge_grid_reconcile()
+        if not collapsed and getattr(self, "_nav_active_cascade", None):
+            self._nav_restore_cascade()
 
     # ---- 唯一入口 --------------------------------------------------------
     def _nav_apply(self, scope, view_mode: str) -> None:
         """选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。"""
         self._nav_scope = scope
-        # 点全局直达项 → 收起动态成本级联浮层。
+        # 点全局直达项 → 收起动态成本级联浮层 + 忘记末端级联(展开侧边栏不再回到旧窄菜单)。
+        self._nav_active_cascade = None
         if hasattr(self, "_nav_close_overlays"):
             self._nav_close_overlays()
         # 全局：清掉范围过滤。

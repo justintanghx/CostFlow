@@ -30,8 +30,8 @@ from PyQt6.QtWidgets import (
 from costflow.views.shell import theme
 from costflow.views.shell.sidebar_icons import avatar_pixmap, logo_pixmap, make_icon
 
-COLLAPSED_W = 74
-EXPANDED_W = 250
+COLLAPSED_W = 66
+EXPANDED_W = 210  # owner: 第一侧边栏窄一点, 别占太多窗口
 _ROW_H = 46
 
 # (key, label, icon, i18n_key, kind, children)
@@ -109,6 +109,7 @@ class PrimarySidebar(QWidget):
     dynamicBranchRequested = pyqtSignal(str)  # 'project_type' | 'cost_owner' (请求填动态列表)
     scopeChosen = pyqtSignal(str, str)  # (scope_type, scope_key) 例: ('project_type','SFH')
     collapsedChanged = pyqtSignal(bool)
+    widthChanged = pyqtSignal()  # 收/展宽度动画每帧发一次 → 让级联浮层紧贴右边跟随(无空档)
 
     def __init__(self, parent=None, *, dark: bool = True, collapsed: bool = True):
         super().__init__(parent)
@@ -335,7 +336,12 @@ class PrimarySidebar(QWidget):
         anim.setEndValue(target)
         anim.setDuration(160)
         anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        anim.valueChanged.connect(lambda v: self.setFixedWidth(int(v)))
+
+        def _step(v):
+            self.setFixedWidth(int(v))
+            self.widthChanged.emit()  # 每帧通知级联浮层跟随(紧贴右边, 不留空档)
+
+        anim.valueChanged.connect(_step)
         anim.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
         self._anim = anim
 
