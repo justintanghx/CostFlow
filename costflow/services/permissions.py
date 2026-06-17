@@ -335,6 +335,16 @@ class PermissionService:
             created_by=updated_by,
             source_window="permissions",
         )
+        self.sync_queue.enqueue(  # 全量上云: 用户·项目权限镜像同步(多机一致判权)
+            entity_type="user_project_perm",
+            entity_key=f"{permission.user_id}:{permission.project_id}",
+            action="upsert",
+            payload={
+                "org_id": self.org_id,
+                "user_id": permission.user_id,
+                "project_id": permission.project_id,
+            },
+        )
 
     def user_context(self, user_id: str) -> UserContext:
         profile = self.db.fetchone(

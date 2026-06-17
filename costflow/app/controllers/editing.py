@@ -1335,6 +1335,9 @@ class EditingMixin:
                     ov.clear("local", str(row_id))
         except Exception as e:
             print(f"_v2_save_attributed_contract warning: {e}")
+        self._v2_enqueue_sync(  # 全量上云: 合同人工归属覆盖镜像同步(增改/清空[软删]都同步)
+            "contract_row_override", str(row_id), {"org_id": "local", "row_id": str(row_id)}
+        )
         self._v2_refresh_grid()
 
     def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:

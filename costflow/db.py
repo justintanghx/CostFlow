@@ -3585,6 +3585,31 @@ class ProjectBudgetVersionDAO:
 
     def __init__(self, db: "Database"):
         self.db = db
+        self.sync_queue = SyncQueueDAO(db)  # 全量上云: 预算版本/标签镜像同步
+
+    def _enqueue_project(self, org_id: str, project_id: str) -> None:
+        """把该项目全部预算版本行 + 标签行入队镜像同步(导入/编辑/设当前/删标签 都调,
+        因 set_current 等会改多行 is_current → 整项目重入队最稳)。云端未配置时队列照排, 联网后抽干。"""
+        try:
+            for r in self.db.fetchall(
+                "SELECT version_id FROM cloud_project_budget_versions WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ):
+                vid = str(r["version_id"])
+                self.sync_queue.enqueue(
+                    entity_type="budget_version",
+                    entity_key=f"{project_id}:{vid}",
+                    action="upsert",
+                    payload={"org_id": org_id, "project_id": project_id, "version_id": vid},
+                )
+            self.sync_queue.enqueue(
+                entity_type="budget_tab",
+                entity_key=str(project_id),
+                action="upsert",
+                payload={"org_id": org_id, "project_id": project_id},
+            )
+        except Exception as e:  # noqa: BLE001 — 入队失败不连累本地写入
+            print(f"ProjectBudgetVersionDAO enqueue warning: {e}")
 
     def list_tabs(self, org_id: str) -> List[sqlite3.Row]:
         return self.db.fetchall(
@@ -3705,6 +3730,7 @@ class ProjectBudgetVersionDAO:
                         "WHERE org_id=? AND project_id=?",
                         (str(alias), org_id, project_id),
                     )
+        self._enqueue_project(org_id, project_id)
         return str(v["version_id"])
 
     def set_current(self, org_id: str, project_id: str, version_id: str) -> bool:
@@ -3733,6 +3759,7 @@ class ProjectBudgetVersionDAO:
                 "revision=revision+1 WHERE org_id=? AND project_id=? AND version_id=?",
                 (now, org_id, project_id, version_id),
             )
+        self._enqueue_project(org_id, project_id)
         return True
 
     def update_current(
@@ -3785,6 +3812,7 @@ class ProjectBudgetVersionDAO:
                 "WHERE org_id=? AND project_id=? AND version_id=?",
                 params,
             )
+        self._enqueue_project(org_id, project_id)
         return True
 
     def soft_delete_tab(self, org_id: str, project_id: str) -> None:
@@ -3796,6 +3824,7 @@ class ProjectBudgetVersionDAO:
                 "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
                 (now, now, org_id, project_id),
             )
+        self._enqueue_project(org_id, project_id)
 
     def restore_tab(self, org_id: str, project_id: str) -> None:
         """Un-hide a previously soft-deleted tab (all its versions are intact)."""
@@ -3806,6 +3835,7 @@ class ProjectBudgetVersionDAO:
                 "updated_at=?, revision=revision+1 WHERE org_id=? AND project_id=?",
                 (now, org_id, project_id),
             )
+        self._enqueue_project(org_id, project_id)
 
     def deleted_tabs(self, org_id: str) -> List[sqlite3.Row]:
         """Soft-deleted tabs (for the「恢复已删标签」picker)."""
@@ -3866,6 +3896,8 @@ class ProjectBudgetVersionDAO:
                 "WHERE org_id=? AND project_id=?",
                 (new_project_id, str(new_alias or ""), now, org_id, project_id),
             )
+        # 移动后的目标项目重入队(旧项目本就空; 罕见操作, 别机旧 pid 残留交全量重推自愈)。
+        self._enqueue_project(org_id, new_project_id)
         return True
 
 

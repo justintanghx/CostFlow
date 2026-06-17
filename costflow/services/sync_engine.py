@@ -80,6 +80,19 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "off_process_cost": _Mirror("cloud_off_process_cost", ("id",)),
     # 个性化权限规则(Phase 5): 别机也按同一套规则判权 → 走镜像同步。
     "permission_rule": _Mirror("cloud_permission_rules", ("id",)),
+    # 全量上云 Part 1(2026-06-17): 之前漏同步的用户数据 —— 预算工作簿/动态拍照/成本报告/
+    # 合同人工归属/自定义列/列偏好/筛选词/用户·项目权限。均已带 org_id/updated_at/revision/is_deleted。
+    "budget_version": _Mirror("cloud_project_budget_versions", ("project_id", "version_id")),
+    "budget_tab": _Mirror("cloud_project_budget_tabs", ("project_id",)),
+    "budget_import_batch": _Mirror("cloud_budget_import_batches", ("id",)),
+    "budget_row": _Mirror("cloud_budget_rows", ("id",)),
+    "cost_snapshot": _Mirror("cloud_cost_snapshots", ("id",)),
+    "report_version": _Mirror("cloud_report_versions", ("id",)),
+    "contract_row_override": _Mirror("cloud_contract_row_overrides", ("row_id",)),
+    "custom_column": _Mirror("cloud_custom_columns", ("view_key", "column_key")),
+    "user_column_pref": _Mirror("cloud_user_column_preferences", ("user_id", "view_key")),
+    "filter_synonym": _Mirror("cloud_filter_synonyms", ("id",)),
+    "user_project_perm": _Mirror("cloud_user_project_permissions", ("user_id", "project_id")),
 }
 
 

@@ -291,6 +291,17 @@ class ProjectBudgetImportService:
             action="upsert",
             payload={"org_id": self.org_id, "id": batch_id, "rows_imported": imported_rows},
         )
+        # 全量上云: 该批所有预算行也入队(整批 push; 镜像同步)。
+        for r in self.db.fetchall(
+            "SELECT id FROM cloud_budget_rows WHERE org_id=? AND import_batch_id=?",
+            (self.org_id, batch_id),
+        ):
+            self.sync_queue.enqueue(
+                entity_type="budget_row",
+                entity_key=str(r["id"]),
+                action="upsert",
+                payload={"org_id": self.org_id, "id": str(r["id"])},
+            )
         return BudgetImportResult(batch_id=batch_id, rows_imported=imported_rows, preview=preview)
 
     def _match_project(self, sheet_name: str, *, single_project_id: str) -> BudgetProjectMatch:

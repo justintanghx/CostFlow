@@ -5,6 +5,7 @@ import unittest
 from costflow.services.cost_snapshot import (
     build_cost_snapshot,
     compare_snapshots,
+    patch_snapshot_budget,
     snapshot_overrun_rows,
 )
 
@@ -127,6 +128,55 @@ class CompareSnapshotsTest(unittest.TestCase):
         self.assertEqual(cmp["by_code"][0]["dynamic_prev"], 0.0)
         self.assertEqual(cmp["by_code"][0]["delta"], 100.0)
         self.assertEqual(cmp["totals"]["delta"], 100.0)
+
+
+class PatchSnapshotBudgetTest(unittest.TestCase):
+    """后评估独立选预算版本: 用所选版本逐码预算覆盖快照预算, 动态侧不变(全量上云批)。"""
+
+    def test_budget_replaced_dynamic_kept(self):
+        snap = build_cost_snapshot("P1", "x", _amounts())  # 预算 100/50/0, 动态 100/70/30
+        # 所选预算版本: 06-11-0010 预算改 999, 33-70-0000 改 0, 新增 07-21-0020 预算 200。
+        budget_amounts = {
+            "06-11-0010": {
+                "budget": 999.0,
+                "has_budget": True,
+                "desc": "钢筋",
+                "fee_category": "材料费",
+            },
+            "33-70-0000": {
+                "budget": 0.0,
+                "has_budget": False,
+                "desc": "电气",
+                "fee_category": "材料费",
+            },
+            "07-21-0020": {
+                "budget": 200.0,
+                "has_budget": True,
+                "desc": "保温",
+                "fee_category": "材料费",
+            },
+        }
+        patched = patch_snapshot_budget(snap, budget_amounts)
+        by = {c["code"]: c for c in patched["codes"]}
+        # 预算按所选版本; 动态/已发生仍取快照。
+        self.assertEqual(by["06-11-0010"]["budget"], 999.0)
+        self.assertEqual(by["06-11-0010"]["dynamic"], 100.0)  # 动态不变
+        self.assertEqual(by["33-70-0000"]["budget"], 0.0)
+        self.assertEqual(by["33-70-0000"]["dynamic"], 70.0)
+        # 预算独有码(快照没有)也并入, 动态=0。
+        self.assertEqual(by["07-21-0020"]["budget"], 200.0)
+        self.assertEqual(by["07-21-0020"]["dynamic"], 0.0)
+        # totals: 预算=999+0+0+200=1199; 动态=快照原值 200(100+70+30)。
+        self.assertEqual(patched["totals"]["budget"], 1199.0)
+        self.assertEqual(patched["totals"]["dynamic"], 200.0)
+        # 原快照不被改(返回新 dict)。
+        self.assertEqual(snap["totals"]["budget"], 150.0)
+
+    def test_empty_budget_amounts_zeroes_budget_keeps_dynamic(self):
+        snap = build_cost_snapshot("P1", "x", _amounts())
+        patched = patch_snapshot_budget(snap, {})
+        self.assertEqual(patched["totals"]["budget"], 0.0)  # 所选版本无预算 → 预算清零
+        self.assertEqual(patched["totals"]["dynamic"], 200.0)  # 动态不变
 
 
 if __name__ == "__main__":

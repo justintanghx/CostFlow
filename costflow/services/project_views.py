@@ -685,6 +685,7 @@ class ColumnPreferenceService:
     def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
         self.db = db
         self.org_id = org_id
+        self.sync_queue = SyncQueueDAO(db)  # 全量上云: 列偏好镜像同步
 
     def set_hidden_columns(self, user_id: str, view_key: str, hidden_columns: Iterable[str]) -> None:
         prefs = self.view_preferences(user_id, view_key)
@@ -734,6 +735,12 @@ class ColumnPreferenceService:
             """,
             (self.org_id, user_id, view_key, blob, now, now),
         )
+        self.sync_queue.enqueue(
+            entity_type="user_column_pref",
+            entity_key=f"{user_id}:{view_key}",
+            action="upsert",
+            payload={"org_id": self.org_id, "user_id": user_id, "view_key": view_key},
+        )
 
     def header_channel(self, user_id: str, view_key: str) -> tuple[dict, dict]:
         prefs = self.view_preferences(user_id, view_key)
@@ -777,6 +784,15 @@ class CustomColumnService:
         self.db = db
         self.org_id = org_id
         self.audit = AuditLogDAO(db)
+        self.sync_queue = SyncQueueDAO(db)  # 全量上云: 自定义列定义镜像同步
+
+    def _enqueue_custom_column(self, view_key: str, column_key: str) -> None:
+        self.sync_queue.enqueue(
+            entity_type="custom_column",
+            entity_key=f"{view_key}:{column_key}",
+            action="upsert",
+            payload={"org_id": self.org_id, "view_key": view_key, "column_key": column_key},
+        )
 
     def add_column(
         self,
@@ -828,6 +844,7 @@ class CustomColumnService:
             source_window=view_key,
             created_by=created_by,
         )
+        self._enqueue_custom_column(view_key, column_key)
 
     def soft_delete_column(self, view_key: str, column_key: str, *, user_id: str = "local") -> None:
         if column_key in fixed_columns_for_view(view_key):
@@ -862,6 +879,7 @@ class CustomColumnService:
             source_window=view_key,
             created_by=user_id,
         )
+        self._enqueue_custom_column(view_key, column_key)
 
     def list_columns(self, view_key: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
         where_deleted = "" if include_deleted else "AND is_deleted=0"

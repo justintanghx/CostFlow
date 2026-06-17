@@ -4586,8 +4586,11 @@ class AnalysisMixin:
             print(f"_v2_load_budgets warning: {e}")
             return {}
 
-    def _v2_load_project_budgets_by_code(self, project_ids) -> dict:
+    def _v2_load_project_budgets_by_code(self, project_ids, version_override=None) -> dict:
         """从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。
+
+        ``version_override``(全量上云批: 后评估独立选预算版本): 给定 version_id 则取该指定版本
+        (``get_version``)而非当前版本——用于成本后评估报告按所选预算版本现算。仅对单项目调用有意义。
 
         返回 ``{裸码: [行dict,...]}``；每行 = item/description/quantity/unit/unit_price/budget/
         remark/project_id。逐选中项目取当前版本(``ProjectBudgetVersionDAO.current_for_project``)→
@@ -4616,8 +4619,11 @@ class AnalysisMixin:
             idx = getattr(self, "_costflow_cost_codes", None)
             dao = ProjectBudgetVersionDAO(self._costflow_db)
             for pid in project_ids or []:
-                ver = dao.current_for_project("local", str(pid))
-                if ver is None:
+                if version_override:
+                    ver = dao.get_version("local", str(pid), str(version_override))
+                else:
+                    ver = dao.current_for_project("local", str(pid))
+                if ver is None or int(ver["is_deleted"] or 0):
                     continue
                 try:
                     grid = json.loads(ver["snapshot_json"] or "{}")

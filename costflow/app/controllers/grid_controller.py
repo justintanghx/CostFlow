@@ -837,7 +837,7 @@ class GridMixin:
             author,
             str(time.time()),
         )
-        CostSnapshotDAO(db).create_snapshot(
+        sid = CostSnapshotDAO(db).create_snapshot(
             "local",
             project_id=pid,
             snapshot_json=json.dumps(snap, ensure_ascii=False),
@@ -847,6 +847,7 @@ class GridMixin:
             total_budget=snap["totals"]["budget"],
             total_dynamic=snap["totals"]["dynamic"],
         )
+        self._v2_enqueue_sync("cost_snapshot", sid, {"org_id": "local", "id": sid})  # 全量上云
 
     def _v2_cost_code_l1_names(self) -> dict:
         """一级科目码(aa-00-0000)→ 中文名(当前字典, 仅报告标签非金额, 不破坏快照定格)。"""
@@ -860,12 +861,16 @@ class GridMixin:
                 out[code] = getattr(e, "description", "") or ""
         return out
 
-    def _v2_build_cost_report(self, project_ids, overrides=None):
+    def _v2_build_cost_report(self, project_ids, overrides=None, for_post_eval=False):
         """为给定项目装配完整动态成本报告 dict(每项目: 选中/最新快照 + 上一次 + 历次序列)。
 
         ``project_ids`` = 要并入一份报告的项目(决策 29 多项目合并); 默认每项目取其最新快照为本次、
-        次新为上次、全部为历次趋势。``overrides``(item1) = ``{pid: {"current": id, "previous": id_or_""}}``
-        让用户显式选「本次/上次对比」快照版本(不必总用最新)。返回 ``render_dynamic_report_html`` 的入参。"""
+        次新为上次、全部为历次趋势。``overrides``(item1) = ``{pid: {"current": id, "previous": id_or_"",
+        "budget_version_id": id_or_""}}`` 让用户显式选「本次/上次对比」快照 + 「预算版本」。
+
+        ``for_post_eval``(全量上云批): True 时, 若该项目选了 ``budget_version_id``, 用该预算版本的逐码
+        预算**覆盖快照里定格的预算**(动态成本侧仍取所选快照)——成本后评估报告专用; 动态成本报告
+        (for_post_eval=False)维持快照内定格预算。返回 ``render_*_report_html`` 的入参。"""
         import json
         import time as _time
 
@@ -913,9 +918,14 @@ class GridMixin:
                 }
                 for r in rows
             ]
+            cur_snap = _load(cur_row)
+            if for_post_eval:
+                bvid = str(ov.get("budget_version_id") or "")
+                if bvid:
+                    cur_snap = self._v2_patch_snapshot_budget_for_version(str(pid), bvid, cur_snap)
             projects.append(
                 {
-                    "snapshot": _load(cur_row),
+                    "snapshot": cur_snap,
                     "previous": _load(prev_row) if prev_row is not None else None,
                     "history": history,
                     "desc_by_l1": desc_by_l1,
@@ -927,6 +937,34 @@ class GridMixin:
             "generated_at": _fmt_ts(str(_time.time())),
             "projects": projects,
         }
+
+    def _v2_patch_snapshot_budget_for_version(self, pid, version_id, snapshot):
+        """用所选预算版本(subject 口径)的逐码预算覆盖快照预算(后评估专用), 动态侧不变。"""
+        try:
+            from costflow.services.cost_snapshot import patch_snapshot_budget
+            from costflow.views.presenter import subject_amounts_by_code
+
+            cost_codes = getattr(self, "_costflow_cost_codes", None)
+            if cost_codes is None:
+                return snapshot
+            budgets_p = self._v2_load_project_budgets_by_code({pid}, version_override=version_id)
+            # 空 flat → 只算预算侧(已发生/动态取快照, 不在此重算); 与科目视角预算口径一致(父子去重)。
+            amounts = subject_amounts_by_code(
+                [], cost_codes, {}, budgets_p, self._v2_load_budgets(), {}
+            )
+            budget_amounts = {
+                code: {
+                    "budget": a.get("budget"),
+                    "has_budget": a.get("has_budget"),
+                    "desc": a.get("desc"),
+                    "fee_category": a.get("fee_category"),
+                }
+                for code, a in (amounts or {}).items()
+            }
+            return patch_snapshot_budget(snapshot, budget_amounts)
+        except Exception as e:  # noqa: BLE001 — 失败退回快照定格预算
+            print(f"_v2_patch_snapshot_budget_for_version warning: {e}")
+            return snapshot
 
     def _v2_on_cost_report_delete_snapshot(self, snapshot_id):
         """右键删除某历次拍照(req#19): 确认 → 软删(不可变只软删, 决策3) → 刷新列表。"""
@@ -954,6 +992,9 @@ class GridMixin:
             return
         try:
             dao.soft_delete_snapshot("local", str(snapshot_id))
+            self._v2_enqueue_sync(  # 全量上云: 删除(软删 tombstone)也同步
+                "cost_snapshot", str(snapshot_id), {"org_id": "local", "id": str(snapshot_id)}
+            )
         except Exception as e:  # noqa: BLE001
             print(f"_v2_on_cost_report_delete_snapshot warning: {e}")
         self._v2_load_cost_report_view()
@@ -1102,7 +1143,10 @@ class GridMixin:
             dyn_title = self._v2_report_title(chosen_names, "dynamic")
             report["title"] = dyn_title  # 封面 H1 = XX项目X年X月第X周动态成本报告
             dynamic_html = render_dynamic_report_html(report)
-            post_html = render_post_eval_html(report)
+            # 后评估: 预算按所选「预算版本」现算(独立于快照定格的预算); 动态成本报告维持定格预算。
+            post_report = self._v2_build_cost_report(chosen, overrides=overrides, for_post_eval=True)
+            post_report["title"] = self._v2_report_title(chosen_names, "post_eval")
+            post_html = render_post_eval_html(post_report)
             rw.set_report_html(dynamic_html=dynamic_html, post_html=post_html)
             # 反馈6: 历次报告自动缓存 + 上传云端(cloud_report_versions 即同步表): 标题/时间/版本/编制人。
             self._v2_persist_report_versions(
@@ -1126,7 +1170,7 @@ class GridMixin:
         某项目只有 1 张快照也照常出窗(本次=它, 上次对比=无)。"""
         from PyQt6.QtWidgets import QDialog
 
-        from costflow.db import CostSnapshotDAO
+        from costflow.db import CostSnapshotDAO, ProjectBudgetVersionDAO
         from costflow.views.cost_report_widget import _fmt_amount, _fmt_ts
         from costflow.views.report_version_dialog import ReportVersionDialog
 
@@ -1134,6 +1178,7 @@ class GridMixin:
         if db is None:
             return {}
         dao = CostSnapshotDAO(db)
+        bdao = ProjectBudgetVersionDAO(db)
 
         def _ts(r):
             try:
@@ -1152,7 +1197,23 @@ class GridMixin:
                     f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
                 )
                 snaps.append({"id": str(r["id"]), "label": label})
-            projects.append({"pid": str(pid), "name": names.get(pid, pid), "snapshots": snaps})
+            # 预算版本(最新在前; 默认=最新)。owner: 后评估可独立选预算版本。
+            bvers = []
+            for bv in bdao.history_for_project("local", str(pid)):
+                tag = " · 当前" if int(bv["is_current"] or 0) else ""
+                blabel = (
+                    f"{_fmt_ts(bv['imported_at'])} · 预算 ${_fmt_amount(bv['budget_amount'])} · "
+                    f"{str(bv['imported_by'] or '')}{tag}"
+                )
+                bvers.append({"id": str(bv["version_id"]), "label": blabel})
+            projects.append(
+                {
+                    "pid": str(pid),
+                    "name": names.get(pid, pid),
+                    "snapshots": snaps,
+                    "budget_versions": bvers,
+                }
+            )
         dlg = ReportVersionDialog(projects, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
@@ -1185,7 +1246,7 @@ class GridMixin:
             scope = "multi" if len(project_ids) > 1 else "project"
             key = ",".join(str(p) for p in project_ids)
             extra = {"project_ids": [str(p) for p in project_ids]}
-            dao.create_version(
+            rid_dyn = dao.create_version(
                 "local",
                 report_type="dynamic",
                 title=dyn_title,
@@ -1195,7 +1256,7 @@ class GridMixin:
                 scope_key=key,
                 extra=extra,
             )
-            dao.create_version(
+            rid_post = dao.create_version(
                 "local",
                 report_type="post_eval",
                 title=post_title,
@@ -1205,6 +1266,11 @@ class GridMixin:
                 scope_key=key,
                 extra=extra,
             )
+            for rid in (rid_dyn, rid_post):  # 全量上云: 报告整份(HTML)同步, 可别机回看
+                if rid:
+                    self._v2_enqueue_sync(
+                        "report_version", str(rid), {"org_id": "local", "id": str(rid)}
+                    )
         except Exception as e:  # noqa: BLE001 — 缓存失败不影响报告展示
             print(f"_v2_persist_report_versions warning: {e}")
 
