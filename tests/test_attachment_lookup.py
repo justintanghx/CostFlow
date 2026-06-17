@@ -61,3 +61,28 @@ def test_none_when_no_save_dir(loaded_window):
     )
     if rec is not None:
         assert window._v2_attachment_path_for(rec, None) is None
+
+
+def test_open_row_folder_opens_attachment_dir(loaded_window, tmp_path, monkeypatch):
+    """「打开下载文件夹」修复: v2 record_id 是哈希不是 all_records 下标(旧码恒静默 return → 点了没反应)。
+    修后按 id 取记录 + 复用找附件逻辑 → 打开文件所在目录。"""
+    import subprocess
+
+    window = loaded_window
+    rec = _a_record_with_request_no(window)
+    assert rec is not None
+    base = str(tmp_path / "dl")
+    os.makedirs(base)
+    window.save_dir = base
+    legacy = window._record_to_legacy_dict(rec)
+    try:
+        legacy["save_mode"] = window.cmb_save_mode.currentData()
+    except Exception:  # noqa: BLE001
+        pass
+    folder = build_task_dir(base, legacy)
+    _put_file(folder)
+    opened = []
+    monkeypatch.setattr(os, "startfile", lambda p: opened.append(p), raising=False)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: opened.append(a[0]), raising=False)
+    window._v2_open_row_folder(rec.record_id)
+    assert opened and opened[0] == folder

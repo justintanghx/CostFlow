@@ -54,28 +54,53 @@ class DownloadMixin:
             QMessageBox.warning(self, "下载", f"无法启动下载:\n{e}")
 
     def _v2_open_row_folder(self, record_id: int) -> None:
-        """Right-click "打开下载文件夹" — opens the per-task download dir if exists."""
-        if record_id < 0 or record_id >= len(self.all_records):
-            return
-        rec = self.all_records[record_id].copy()
-        try:
-            # Reuse the same builder the downloader uses so the path matches.
-            import subprocess
-            from os.path import isdir
+        """右键「打开下载文件夹」—— 打开该行附件所在的文件夹。
 
-            if not self.save_dir:
-                QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
-                return
-            rec["save_mode"] = self.cmb_save_mode.currentData()
-            folder = build_task_dir(self.save_dir, rec)
-            if folder and isdir(folder):
-                if os.name == "nt":
-                    os.startfile(folder)
+        旧 bug(同「下载此行附件 / AI 分析此行」一族, 早先只修了下载没修这里): v2 的 ``record_id`` 是
+        record_key 的 63-bit 哈希、**不是 all_records 的下标** → ``record_id >= len(self.all_records)``
+        恒真 → 静默 return → **点了没反应**。修: 按 id 取真实 Record; 复用「AI 分析此行」同一套找附件
+        逻辑(先查 downloads_index 取最新、再扫下载文件夹), 打开文件所在目录; 没扫到具体文件再用下载器
+        同款 dict 复算该行下载目录兜底。"""
+        rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
+        if rec is None:
+            QMessageBox.information(self, "打开文件夹", "未找到该行对应的流程数据。")
+            return
+        try:
+            import subprocess
+
+            di = None
+            if getattr(self, "_costflow_db", None) is not None:
+                from costflow.db import DownloadsIndexDAO
+
+                di = DownloadsIndexDAO(self._costflow_db)
+            # 先用与「AI 分析此行」同一套逻辑找到附件文件, 取其所在目录(最可靠, 且跟着最新一次下载)。
+            path = self._v2_attachment_path_for(rec, di)
+            folder = os.path.dirname(path) if path else None
+            # 兜底: 没扫到文件, 也试着用下载器同款 dict 复算该行下载目录(可能是空文件夹)。
+            if not folder:
+                base = getattr(self, "save_dir", "") or ""
+                if base:
+                    legacy = self._record_to_legacy_dict(rec)
+                    try:
+                        legacy["save_mode"] = self.cmb_save_mode.currentData()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    cand = build_task_dir(base, legacy)
+                    if cand and os.path.isdir(cand):
+                        folder = cand
+            if not folder or not os.path.isdir(folder):
+                if not getattr(self, "save_dir", ""):
+                    QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
                 else:
-                    subprocess.Popen(["xdg-open", folder])
+                    QMessageBox.information(
+                        self, "打开文件夹", "该流程的下载文件夹不存在或尚未下载。"
+                    )
+                return
+            if os.name == "nt":
+                os.startfile(folder)
             else:
-                QMessageBox.information(self, "打开文件夹", "下载文件夹不存在或尚未下载。")
-        except Exception as e:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "打开文件夹", f"无法打开:\n{e}")
 
     def select_directory(self):

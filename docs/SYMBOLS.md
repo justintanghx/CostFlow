@@ -1101,37 +1101,37 @@ _Download workflow + legacy-table bridge for the main window.._
 | class | `DownloadMixin` | 28 | Attachment download orchestration and legacy-table row bridging. |
 | method | `DownloadMixin._record_to_legacy_dict `(private)`` | 31 | Map a costflow ``Record`` to the legacy dict shape expected by |
 | method | `DownloadMixin._v2_download_single_row `(private)`` | 39 | Right-click "下载此行附件" — delegate to the legacy single-row downloader. |
-| method | `DownloadMixin._v2_open_row_folder `(private)`` | 56 | Right-click "打开下载文件夹" — opens the per-task download dir if exists. |
-| method | `DownloadMixin.select_directory` | 81 |  |
-| method | `DownloadMixin.check_ready` | 89 |  |
-| method | `DownloadMixin._download_source_records `(private)`` | 103 |  |
-| method | `DownloadMixin._v2_download_records_from_grid `(private)`` | 108 |  |
-| method | `DownloadMixin.build_worker_data` | 130 |  |
-| method | `DownloadMixin.connect_download_worker` | 142 |  |
-| method | `DownloadMixin.prepare_download_ui` | 152 |  |
-| method | `DownloadMixin.start_download_initial` | 187 |  |
-| method | `DownloadMixin.start_download` | 191 |  |
-| method | `DownloadMixin.download_single_record` | 207 |  |
-| method | `DownloadMixin.pause_download` | 249 |  |
-| method | `DownloadMixin.resume_download` | 256 |  |
-| method | `DownloadMixin.cancel_download` | 262 |  |
-| method | `DownloadMixin.confirm_cancel_for_refilter` | 281 |  |
-| method | `DownloadMixin.show_login_warning` | 293 |  |
-| method | `DownloadMixin._v2_record_downloaded_files `(private)`` | 300 | 下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。 |
-| method | `DownloadMixin.on_download_finished` | 338 |  |
-| method | `DownloadMixin.auto_execute_retry` | 373 |  |
-| method | `DownloadMixin.retry_failed_tasks` | 381 |  |
-| method | `DownloadMixin.open_link` | 434 |  |
-| method | `DownloadMixin.open_task_folder` | 444 |  |
-| method | `DownloadMixin.update_row_status` | 459 |  |
-| method | `DownloadMixin.update_row_file_count` | 478 |  |
-| method | `DownloadMixin.update_row_actual_count` | 485 |  |
-| method | `DownloadMixin.update_row_validation` | 492 |  |
-| method | `DownloadMixin.update_row_progress` | 498 |  |
-| method | `DownloadMixin._update_v2_download_status `(private)`` | 505 |  |
-| method | `DownloadMixin._v2_refresh_download_cells `(private)`` | 528 |  |
-| method | `DownloadMixin.update_global_dash` | 559 |  |
-| method | `DownloadMixin.format_seconds` | 581 |  |
+| method | `DownloadMixin._v2_open_row_folder `(private)`` | 56 | 右键「打开下载文件夹」—— 打开该行附件所在的文件夹。 |
+| method | `DownloadMixin.select_directory` | 106 |  |
+| method | `DownloadMixin.check_ready` | 114 |  |
+| method | `DownloadMixin._download_source_records `(private)`` | 128 |  |
+| method | `DownloadMixin._v2_download_records_from_grid `(private)`` | 133 |  |
+| method | `DownloadMixin.build_worker_data` | 155 |  |
+| method | `DownloadMixin.connect_download_worker` | 167 |  |
+| method | `DownloadMixin.prepare_download_ui` | 177 |  |
+| method | `DownloadMixin.start_download_initial` | 212 |  |
+| method | `DownloadMixin.start_download` | 216 |  |
+| method | `DownloadMixin.download_single_record` | 232 |  |
+| method | `DownloadMixin.pause_download` | 274 |  |
+| method | `DownloadMixin.resume_download` | 281 |  |
+| method | `DownloadMixin.cancel_download` | 287 |  |
+| method | `DownloadMixin.confirm_cancel_for_refilter` | 306 |  |
+| method | `DownloadMixin.show_login_warning` | 318 |  |
+| method | `DownloadMixin._v2_record_downloaded_files `(private)`` | 325 | 下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。 |
+| method | `DownloadMixin.on_download_finished` | 363 |  |
+| method | `DownloadMixin.auto_execute_retry` | 398 |  |
+| method | `DownloadMixin.retry_failed_tasks` | 406 |  |
+| method | `DownloadMixin.open_link` | 459 |  |
+| method | `DownloadMixin.open_task_folder` | 469 |  |
+| method | `DownloadMixin.update_row_status` | 484 |  |
+| method | `DownloadMixin.update_row_file_count` | 503 |  |
+| method | `DownloadMixin.update_row_actual_count` | 510 |  |
+| method | `DownloadMixin.update_row_validation` | 517 |  |
+| method | `DownloadMixin.update_row_progress` | 523 |  |
+| method | `DownloadMixin._update_v2_download_status `(private)`` | 530 |  |
+| method | `DownloadMixin._v2_refresh_download_cells `(private)`` | 553 |  |
+| method | `DownloadMixin.update_global_dash` | 584 |  |
+| method | `DownloadMixin.format_seconds` | 606 |  |
 
 ### `costflow/app/controllers/editing.py`
 
