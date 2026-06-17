@@ -12,6 +12,16 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButto
 
 from costflow.views.shell.sidebar_icons import make_icon
 
+
+def _t(key: str, default: str) -> str:
+    try:
+        from costflow.services.i18n import t
+
+        return t(key, default)
+    except Exception:
+        return default
+
+
 WIDTH = 164  # 逐级变窄: 第一(210) > 第二(186) > 窄菜单(164)
 
 # (view_mode, label, sub_mode, icon)
@@ -73,11 +83,13 @@ class NarrowViewMenu(QFrame):
             btn = QToolButton(self)
             btn.setObjectName("NvItem")
             btn.setProperty("active", "false")
-            btn.setText(label)
+            tkey = f"cost_report.{sub}" if view_mode == "cost_report" else f"view.{view_mode}"
+            tlabel = _t(tkey, label)  # 跟随中/EN(view.* / cost_report.* 词条已注册)
+            btn.setText(tlabel)
             btn.setIcon(make_icon(icon, _ICON, 20))
             btn.setIconSize(QSize(20, 20))
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            btn.setToolTip(label)
+            btn.setToolTip(tlabel)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFixedHeight(34)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)

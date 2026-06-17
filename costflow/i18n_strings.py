@@ -603,9 +603,50 @@ WIDGETS: Dict[str, Dict[str, str]] = {
 }
 
 
+# 外壳 / 导航(UI 重构 Part1: 顶部菜单栏 + 左侧侧边栏 + 级联)。zh 与外壳代码默认值一致。
+SHELL: Dict[str, Dict[str, str]] = {
+    "view.off_process_cost": {"zh": "无流程付款", "en": "Off-process Payments"},
+    # 顶部菜单栏(top_menu_bar / top_bar)。
+    "menu.data": {"zh": "数据", "en": "Data"},
+    "menu.auto_update": {"zh": "自动更新数据源", "en": "Auto-update Sources"},
+    "menu.refresh_source": {"zh": "从 Lark/Ramp 更新数据源", "en": "Refresh from Lark/Ramp"},
+    "menu.auto_excel": {"zh": "自动读取 Lark&Ramp 动态数据", "en": "Auto-load Lark&Ramp Data"},
+    "menu.select_excel": {"zh": "选择 Excel 文件…", "en": "Choose Excel File…"},
+    "menu.import_help": {"zh": "导入格式说明…", "en": "Import Format Help…"},
+    "menu.export": {"zh": "导出", "en": "Export"},
+    "menu.export.cur_xlsx": {"zh": "导出当前显示页 (Excel)", "en": "Export Current Page (Excel)"},
+    "menu.export.cur_csv": {"zh": "导出当前显示页 (CSV)", "en": "Export Current Page (CSV)"},
+    "menu.export.sel_xlsx": {"zh": "导出选择项目 (Excel)", "en": "Export Selected (Excel)"},
+    "menu.export.sel_csv": {"zh": "导出选择项目 (CSV)", "en": "Export Selected (CSV)"},
+    "menu.export.all_xlsx": {"zh": "导出所有项目 (Excel)", "en": "Export All Projects (Excel)"},
+    "menu.export.all_csv": {"zh": "导出所有项目 (CSV)", "en": "Export All Projects (CSV)"},
+    "menu.save": {"zh": "保存/同步", "en": "Save / Sync"},
+    "menu.tools": {"zh": "工具", "en": "Tools"},
+    "menu.splits": {"zh": "被拆分行", "en": "Split Rows"},
+    "menu.legacy_panels": {
+        "zh": "组合筛选 / 批量下载面板（开关）",
+        "en": "Filter / Batch-download Panels (toggle)",
+    },
+    "menu.ai": {"zh": "AI", "en": "AI"},
+    "menu.language": {"zh": "中 / EN", "en": "中 / EN"},
+    # 左侧侧边栏 / 级联(primary_sidebar / navigation / secondary / narrow)。
+    "nav.section": {"zh": "导航", "en": "Navigation"},
+    "nav.expand": {"zh": "展开", "en": "Expand"},
+    "nav.collapse": {"zh": "收起", "en": "Collapse"},
+    "nav.dynamic_cost": {"zh": "动态成本", "en": "Dynamic Cost"},
+    "nav.project_type": {"zh": "项目类型", "en": "Project Type"},
+    "nav.cost_owner": {"zh": "成本经办人", "en": "Cost Owner"},
+    "nav.supplier_list": {"zh": "供应商名单", "en": "Supplier List"},
+    "nav.worker_list": {"zh": "工人名单", "en": "Worker List"},
+    "nav.search_project": {"zh": "搜索项目…", "en": "Search projects…"},
+    "cost_report.dynamic": {"zh": "成本报告·动态报告", "en": "Cost Report · Dynamic"},
+    "cost_report.post_eval": {"zh": "成本报告·后评估", "en": "Cost Report · Post-eval"},
+}
+
+
 def all_strings() -> Dict[str, Dict[str, str]]:
     merged: Dict[str, Dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS):
+    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS, SHELL):
         merged.update(section)
     return merged
 

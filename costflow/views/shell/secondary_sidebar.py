@@ -24,6 +24,16 @@ from PyQt6.QtWidgets import (
 
 from costflow.views.shell.sidebar_icons import make_icon
 
+
+def _t(key: str, default: str) -> str:
+    try:
+        from costflow.services.i18n import t
+
+        return t(key, default)
+    except Exception:
+        return default
+
+
 WIDTH = 186  # 逐级变窄: 第一(210) > 第二(186) > 窄菜单(164)
 _ICON = "#8A94A6"
 _AVAIL = WIDTH - 24 - 22 - 14  # 文字可用宽度(去内边距/图标)
@@ -54,14 +64,14 @@ class SecondarySidebar(QFrame):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(4)
-        self.lbl_kind = QLabel("项目类型", self)
+        self.lbl_kind = QLabel(_t("nav.project_type", "项目类型"), self)
         self.lbl_kind.setObjectName("SecKind")
         top.addWidget(self.lbl_kind)
         top.addStretch(1)
         self.btn_collapse = QToolButton(self)
         self.btn_collapse.setObjectName("SecCollapse")
         self.btn_collapse.setText("«")
-        self.btn_collapse.setToolTip("收起")
+        self.btn_collapse.setToolTip(_t("nav.collapse", "收起"))
         self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_collapse.setFixedSize(22, 22)
         self.btn_collapse.clicked.connect(self.collapseRequested.emit)
@@ -72,7 +82,7 @@ class SecondarySidebar(QFrame):
         v.addWidget(self.lbl_scope)
         self.search = QLineEdit(self)
         self.search.setObjectName("SecSearch")
-        self.search.setPlaceholderText("搜索项目…")
+        self.search.setPlaceholderText(_t("nav.search_project", "搜索项目…"))
         self.search.textChanged.connect(self._apply_filter)
         v.addWidget(self.search)
 
@@ -94,7 +104,11 @@ class SecondarySidebar(QFrame):
     def show_scope(self, scope_type: str, scope_key: str, projects: list[tuple[str, str]]) -> None:
         self._scope_key = scope_key
         self._projects = list(projects)
-        self.lbl_kind.setText("项目类型" if scope_type == "project_type" else "成本经办人")
+        self.lbl_kind.setText(
+            _t("nav.project_type", "项目类型")
+            if scope_type == "project_type"
+            else _t("nav.cost_owner", "成本经办人")
+        )
         self.lbl_scope.setText(scope_key)
         self.search.clear()
         self._active = ""
