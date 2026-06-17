@@ -3185,21 +3185,18 @@ class AnalysisMixin:
 
     # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
     def _v2_gateway_token_provider(self):
-        """返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。
+        """返回 ()->token 回调: 取**当前登录主客户端**的 Supabase access_token(给 AI 网关鉴权;
+        未登录/离线/异常 → None → 网关 is_available()=False → vision_eye 自动退回本地)。
 
-        缓存一个 CloudClient(它内部刷新会话); 每次回调取当前 token。取不到(未登录/异常)→ None →
-        网关 is_available()=False → vision_eye 自动退回本地。"""
+        ★修(2026-06-17, owner 明明登录了云视觉却恒走本地): 旧实现新建一个一次性 CloudClient + 调
+        ``restore_user_from_settings()`` —— 但它**只恢复 user_id/email/username、不建立 live session**,
+        于是 ``_access_token()`` 恒空 → 网关令牌恒 None → 即便已登录, 云视觉也永远拿不到 token、退回
+        本地。改为**复用 app 已登录的 ``_costflow_cloud``**(在线心跳/同步都用它, 确有 live token)。"""
 
         def _get():
             try:
-                client = getattr(self, "_v2_gw_cloud_client", None)
-                if client is None:
-                    from costflow.services.cloud import CloudClient
-
-                    client = CloudClient(self._costflow_db)
-                    client.restore_user_from_settings()
-                    self._v2_gw_cloud_client = client
-                return client._access_token() or None
+                cloud = getattr(self, "_costflow_cloud", None)
+                return (cloud._access_token() if cloud is not None else "") or None
             except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理(退回本地)
                 return None
 
@@ -3344,6 +3341,21 @@ class AnalysisMixin:
             )
         except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
             print(f"vision eye select warning: {e}")
+        # owner(2026-06-17): 读取小票/发票要走云端 AI。云端没就绪还闷头用本地 → 出垃圾且用户不自知
+        # (收款单位/明细常错)。挑明: 没选上云视觉(未登录 / 未配 key)就先问、让用户决定, 不再静默本地。
+        if vision_eye is None:
+            choice = QMessageBox.question(
+                self,
+                "云端 AI 未就绪",
+                "AI 读取小票/发票本应走云端, 但现在没就绪 —— 多半是「没登录账号」"
+                "(登录后由服务器用团队 key 读, 准得多), 或没配置云视觉。\n\n"
+                "本地读取小票照片很不准(收款单位/明细常错, 就是你刚看到的那种)。\n\n"
+                "建议先登录账号再来分析。仍要用本地凑合读吗?(结果可能要手工大改)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
         from costflow.workers.doc_reconcile_worker import DocReconcileWorker
 
         worker = DocReconcileWorker(
