@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout
 
 from costflow.views.shell.sidebar_icons import make_icon
 
@@ -36,6 +36,7 @@ _ICON = "#8A94A6"
 
 class NarrowViewMenu(QFrame):
     viewChosen = pyqtSignal(str, str)  # (view_mode, sub_mode)
+    collapseRequested = pyqtSignal()  # « 收起按钮 → 控制器关掉本窄菜单(回到第二侧栏)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -51,10 +52,22 @@ class NarrowViewMenu(QFrame):
         v = QVBoxLayout(self)
         v.setContentsMargins(10, 14, 10, 12)
         v.setSpacing(2)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(4)
         self.lbl_scope = QLabel("", self)
         self.lbl_scope.setObjectName("NvScope")
         self.lbl_scope.setWordWrap(True)
-        v.addWidget(self.lbl_scope)
+        top.addWidget(self.lbl_scope, 1)
+        self.btn_collapse = QToolButton(self)
+        self.btn_collapse.setObjectName("NvCollapse")
+        self.btn_collapse.setText("«")
+        self.btn_collapse.setToolTip("收起")
+        self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_collapse.setFixedSize(22, 22)
+        self.btn_collapse.clicked.connect(self.collapseRequested.emit)
+        top.addWidget(self.btn_collapse, 0, Qt.AlignmentFlag.AlignTop)
+        v.addLayout(top)
         v.addSpacing(4)
         for view_mode, label, sub, icon in NARROW_VIEWS:
             btn = QToolButton(self)
@@ -105,6 +118,9 @@ class NarrowViewMenu(QFrame):
                               border-radius: 16px; }
             #NvScope { color: #6E7889; font-size: 11px; font-weight: 600; letter-spacing: 1px;
                        padding-left: 6px; background: transparent; }
+            #NvCollapse { border: none; background: transparent; color: #8A94A6;
+                          font-size: 15px; border-radius: 11px; }
+            #NvCollapse:hover { background: #20283A; color: #F4F7FB; }
             #NvItem { border: none; background: transparent; color: #C3CCDA; text-align: left;
                       padding-left: 10px; border-radius: 10px; font-size: 12.5px; }
             #NvItem:hover { background: #20283A; }

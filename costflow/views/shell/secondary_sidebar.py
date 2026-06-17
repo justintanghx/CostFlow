@@ -12,6 +12,7 @@ from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics
 from PyQt6.QtWidgets import (
     QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QScrollArea,
@@ -31,6 +32,7 @@ _AVAIL = WIDTH - 24 - 22 - 14  # 文字可用宽度(去内边距/图标)
 class SecondarySidebar(QFrame):
     summarySelected = pyqtSignal()
     projectSelected = pyqtSignal(str)  # project_id
+    collapseRequested = pyqtSignal()  # « 收起按钮 → 控制器关掉本级(及右侧窄菜单)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -49,9 +51,22 @@ class SecondarySidebar(QFrame):
         v = QVBoxLayout(self)
         v.setContentsMargins(12, 14, 12, 12)
         v.setSpacing(8)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(4)
         self.lbl_kind = QLabel("项目类型", self)
         self.lbl_kind.setObjectName("SecKind")
-        v.addWidget(self.lbl_kind)
+        top.addWidget(self.lbl_kind)
+        top.addStretch(1)
+        self.btn_collapse = QToolButton(self)
+        self.btn_collapse.setObjectName("SecCollapse")
+        self.btn_collapse.setText("«")
+        self.btn_collapse.setToolTip("收起")
+        self.btn_collapse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_collapse.setFixedSize(22, 22)
+        self.btn_collapse.clicked.connect(self.collapseRequested.emit)
+        top.addWidget(self.btn_collapse)
+        v.addLayout(top)
         self.lbl_scope = QLabel("", self)
         self.lbl_scope.setObjectName("SecScope")
         v.addWidget(self.lbl_scope)
@@ -153,6 +168,9 @@ class SecondarySidebar(QFrame):
                                 border-radius: 16px; }
             #SecondarySidebar QLabel { background: transparent; }
             #SecKind { color: #5C677A; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+            #SecCollapse { border: none; background: transparent; color: #8A94A6;
+                           font-size: 15px; border-radius: 11px; }
+            #SecCollapse:hover { background: #20283A; color: #F4F7FB; }
             #SecScope { color: #F4F7FB; font-size: 17px; font-weight: 700; }
             #SecSearch { background: #1B2130; border: 1px solid #2A3346; border-radius: 9px;
                          padding: 6px 10px; color: #E7ECF3; font-size: 12.5px; }

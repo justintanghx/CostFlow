@@ -156,8 +156,20 @@ class NavigationMixin:
             sec = SecondarySidebar(self.centralWidget())
             sec.summarySelected.connect(self._nav_secondary_summary)
             sec.projectSelected.connect(self._nav_secondary_project)
+            sec.collapseRequested.connect(self._nav_collapse_secondary)
             self._v2_second_sidebar = sec
         return sec
+
+    def _nav_collapse_secondary(self) -> None:
+        """«(第二侧栏): 关掉整条级联(第二+窄菜单)回到第一侧栏, 并忘记末端级联(展开不再恢复)。"""
+        self._nav_active_cascade = None
+        self._nav_close_overlays()
+
+    def _nav_collapse_narrow(self) -> None:
+        """«(窄菜单): 只关窄菜单, 保留第二侧栏(可重选项目/汇总)。"""
+        nm = getattr(self, "_v2_narrow_menu", None)
+        if nm is not None:
+            nm.hide()
 
     def _nav_secondary_summary(self) -> None:
         from costflow.services.scoped_views import Scope
@@ -187,6 +199,7 @@ class NavigationMixin:
 
             nm = NarrowViewMenu(self.centralWidget())
             nm.viewChosen.connect(self._nav_narrow_view_chosen)
+            nm.collapseRequested.connect(self._nav_collapse_narrow)
             self._v2_narrow_menu = nm
         return nm
 

@@ -219,5 +219,36 @@ class FrozenColumnsTest(unittest.TestCase):
         self.assertTrue(self.g._frozen_footer_view.isHidden())
 
 
+class FrozenScrollModeTest(unittest.TestCase):
+    """冻结列「空的断开列」根治(owner 2026-06-18): 横滚必须 per-pixel。
+
+    旧默认 ScrollPerItem(整列跳) → 横滚/切视角后某列正好半压在冻结 overlay 右缘下 → 露出半截
+    「空的断开列」、分组带糊白。改 per-pixel(与纵向、与 Qt 官方冻结列范式一致)主内容平滑滑动,
+    overlay 右缘永远接续完整列。合计带横滚按主视图 px 跟随, 故也必须 per-pixel。
+    """
+
+    def test_scroll_modes_are_per_pixel(self):
+        from PyQt6.QtWidgets import QAbstractItemView
+
+        g = Grid()
+        ppx = QAbstractItemView.ScrollMode.ScrollPerPixel
+        self.assertEqual(g.horizontalScrollMode(), ppx)  # ★主视图横滚 per-pixel(根治断开列)
+        self.assertEqual(g.verticalScrollMode(), ppx)
+        self.assertEqual(g._footer_view.horizontalScrollMode(), ppx)  # 合计带同 px 跟随
+
+    def test_footer_hscroll_tracks_main_in_pixels(self):
+        g = Grid()
+        g.set_view_mode(ViewMode.COST_CODE)
+        g.set_rows(_cc_rows())
+        g.horizontalScrollBar().setValue(80)
+        # 同为 px → 合计带横滚值 == 主视图(不会被当 item 过滚错位)。
+        self.assertEqual(g._footer_view.horizontalScrollBar().value(), 80)
+
+    def test_frozen_overlay_vheader_default_matches_main(self):
+        # 防御性: 冻结 overlay 纵向表头默认行高与主视图一致(22), 杜绝未显式定高的行漂移。
+        g = Grid()
+        self.assertEqual(g._frozen_view.verticalHeader().defaultSectionSize(), 22)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1163,6 +1163,13 @@ class Grid(QTableView):
         self._frozen_view.setAlternatingRowColors(True)
         self._frozen_view.setEditTriggers(self.editTriggers())
         self._frozen_view.verticalHeader().hide()
+        # ★冻结列错乱根治(2026-06-18, 多代理调查): 冻结 overlay 纵向表头从未设默认行高, 停在 Qt
+        # 默认 30px, 而主视图是 22px(上方 1127)。平时靠 _sync_frozen_view 逐行强制对齐, 但它的
+        # 行高镜像循环带 `if not hidden:` 守卫 → 在 sync 时处于隐藏态的行(科目视角 default_collapsed
+        # 子节首屏即隐藏 / 先冻结后展开)展开后回落到 30 而非 22 → 每行差 8px 累计纵向漂移 → 冻结的
+        # 前 2 列(恰是竖向合并列)整体下移、行对不齐、合并块文字串位。设默认 22 与主视图一致, 任何
+        # 「未显式定高」的冻结行都回落到 22, 漂移根除。只动 overlay 默认值, 别视角零变化。
+        self._frozen_view.verticalHeader().setDefaultSectionSize(22)
         self._frozen_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._frozen_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._frozen_view.setStyleSheet(
@@ -1177,6 +1184,13 @@ class Grid(QTableView):
         self._frozen_header.groupToggleRequested.connect(self.groupToggleRequested)
         self._frozen_view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        # ★冻结列「空的断开列」根治(2026-06-18, owner 报「切视角/横滚时冻结列旁冒出空的断开列、
+        # 与旁边内容割裂」, 普通 opus 修 3-4 次未中——历次都在改列宽/几何, 真凶是横滚【模式】):
+        # 横向原为默认 ScrollPerItem(整列跳)→ 横滚后某列正好半压在冻结 overlay 右缘下 → 露出半截
+        # 空列、分组带糊成空白。改 per-pixel(与纵向一致、与 Qt 官方冻结列范式一致)→ 主内容平滑
+        # 滑动, overlay 右缘永远接续完整列, 断开列消失。合计 overlay 横滚按主视图 px 跟随, 故 footer
+        # 也必须 per-pixel(见下方 _footer_view), 否则 setValue(px) 会被当 item 过滚错位。
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._frozen_view.hide()
         # Keep vertical scroll, sort indicator, and section resize in sync.
         self.verticalScrollBar().valueChanged.connect(
@@ -1224,6 +1238,8 @@ class Grid(QTableView):
         self._footer_view.setModel(self._footer_model)
         self._footer_view.verticalHeader().hide()
         self._footer_view.horizontalHeader().hide()
+        # 合计带横滚值跟随主视图(px)→ 必须同为 per-pixel, 否则按 item 过滚, 合计列与主列错位。
+        self._footer_view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self._footer_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._footer_view.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._footer_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

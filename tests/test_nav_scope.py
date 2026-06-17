@@ -484,6 +484,22 @@ class NavCascadeRestoreTest(unittest.TestCase):
         s._nav_on_sidebar_collapsed(False)  # 展开不应恢复
         self.assertIsNone(s._nav_active_cascade)
 
+    def test_collapse_narrow_hides_only_narrow(self):
+        # «(窄菜单): 只关窄菜单, 第二侧栏保留(owner: 第二/三栏要能各自缩回)。
+        s, sec, nm, sb = self._stub()
+        s._nav_collapse_narrow()
+        self.assertFalse(nm.shown)
+        self.assertTrue(sec.shown)
+
+    def test_collapse_secondary_closes_all_and_forgets(self):
+        # «(第二侧栏): 关整条级联 + 忘记末端(展开不再恢复)。
+        s, sec, nm, sb = self._stub()
+        s._nav_active_cascade = {"branch": ("project_type", "ADU")}
+        s._nav_collapse_secondary()
+        self.assertFalse(sec.shown)
+        self.assertFalse(nm.shown)
+        self.assertIsNone(s._nav_active_cascade)
+
 
 if __name__ == "__main__":
     unittest.main()
