@@ -24,6 +24,16 @@ class _FakeCloud:
 
     def push_rows(self, table, rows):
         self.pushed.append((table, [dict(r) for r in rows]))
+        # 真实地把推上来的行 upsert 进远端镜像(按 id)→ 可断言云端最终收敛(墓碑/幸存都落地)。
+        store = self.remote.setdefault(table, [])
+        for r in rows:
+            rid = r.get("id")
+            for i, ex in enumerate(store):
+                if ex.get("id") == rid:
+                    store[i] = dict(r)
+                    break
+            else:
+                store.append(dict(r))
         return len(rows)
 
     def push_local_changes(self, progress=None):
@@ -39,8 +49,11 @@ class _FakeCloud:
     def pull_remote_changes(self, progress=None):
         return (0, [])
 
-    def remote_count(self, table):
-        return len(self.remote.get(table, []))
+    def remote_count(self, table, *, exclude_deleted=False):
+        rows = self.remote.get(table, [])
+        if exclude_deleted:
+            return sum(1 for r in rows if int(r.get("is_deleted") or 0) == 0)
+        return len(rows)
 
 
 def _add_local_worker(db, wid="w1", name="张三"):
@@ -124,15 +137,19 @@ def test_converge_pushes_local_only_and_pulls_cloud_only(tmp_path):
 
 
 def test_converge_does_not_repush_rows_on_both_sides(tmp_path):
+    # 两边都有、且 id 已是确定性 target 的行(去重不动它)→ 不该被重推(无陈旧覆盖)。
+    # 用确定性 id 隔离「补缺口不重推」这个契约, 避免与「随机 id 归一」纠缠。
+    from costflow.schema import worker_stable_id
+
+    wid = worker_stable_id("张三", None)
     db = open_db(str(tmp_path / "t.db"))
-    _add_local_worker(db, "w1")
-    # 两边都有 w1 → 不该被重推(无陈旧覆盖)。
-    cloud = _FakeCloud({"cloud_worker_master": [_remote_worker("w1")]})
+    _add_local_worker(db, wid, "张三")
+    cloud = _FakeCloud({"cloud_worker_master": [_remote_worker(wid, "张三")]})
     SyncEngine(cloud, db).reconcile_and_converge()
     pushed_worker_ids = {
         row["id"] for table, rows in cloud.pushed if table == "cloud_worker_master" for row in rows
     }
-    assert "w1" not in pushed_worker_ids
+    assert wid not in pushed_worker_ids
     db.close()
 
 
@@ -224,6 +241,107 @@ def test_converge_if_needed_aligned_skips_converge(tmp_path):
     assert res.get("status") == "aligned" and res.get("converged") is False
     # 没有任何镜像行被推(对齐时不补缺)。
     assert all(table != "cloud_worker_master" for table, _rows in cloud.pushed)
+    db.close()
+
+
+def _remote_worker_full(wid, name="张三", trade="Framing", ts="100.0"):
+    return {
+        "id": wid,
+        "org_id": LOCAL_ORG_ID,
+        "worker_name": name,
+        "labor_trade": trade,
+        "updated_at": ts,
+        "revision": 1,
+        "is_deleted": 0,
+    }
+
+
+def test_converge_dedups_cloud_duplicates_end_to_end(tmp_path):
+    # 同步硬化 Phase B 收云端: 云端有 3 条同内容、不同随机 id 的工人(别机历史遗留), 本机原本没有。
+    # 「一键全量补齐」应: 全量 pull 拉下 3 条 → 客户端按确定性标识归一(1 幸存 target + 3 墓碑)→ 推回
+    # → 云端有效行收敛成 1。证明跨机重复能纯客户端收干净, 无需服务器 SQL。
+    from costflow.schema import worker_stable_id
+
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        {
+            "cloud_worker_master": [
+                _remote_worker_full("rand1"),
+                _remote_worker_full("rand2"),
+                _remote_worker_full("rand3"),
+            ]
+        }
+    )
+    res = SyncEngine(cloud, db).reconcile_and_converge()
+    assert res.get("status") == "ok"
+    target = worker_stable_id("张三", "Framing")
+    # 本机: 仅 1 条有效工人, id == 确定性 target。
+    local_active = db.fetchall("SELECT id FROM cloud_worker_master WHERE COALESCE(is_deleted,0)=0")
+    assert [r["id"] for r in local_active] == [target]
+    # 云端: 有效行(is_deleted=0)收敛成 1 = target; 3 个随机 id 已成墓碑。
+    assert cloud.remote_count("cloud_worker_master", exclude_deleted=True) == 1
+    active_remote = [
+        r for r in cloud.remote["cloud_worker_master"] if int(r.get("is_deleted") or 0) == 0
+    ]
+    assert [r["id"] for r in active_remote] == [target]
+    tombstoned = [
+        r["id"] for r in cloud.remote["cloud_worker_master"] if int(r.get("is_deleted") or 0) == 1
+    ]
+    assert set(tombstoned) == {"rand1", "rand2", "rand3"}
+    db.close()
+
+
+def test_converge_dedups_cloud_contracts_with_lines_end_to_end(tmp_path):
+    # owner 实际数据形态: 云端有 2 份同内容、不同随机 id 的合同(各挂一条同额明细), 本机原本没有。
+    # 「一键全量补齐」应把云端合同收敛成 1(确定性 target) + 明细重指并收敛成 1, 无孤儿。
+    from costflow.schema import contract_stable_id
+
+    def rc(cid):
+        return {
+            "id": cid,
+            "org_id": LOCAL_ORG_ID,
+            "contract_name": "Framing",
+            "vendor_name": "Acme",
+            "contract_amount": 77000,
+            "project_id": "S1",
+            "updated_at": "100.0",
+            "revision": 1,
+            "is_deleted": 0,
+        }
+
+    def rl(lid, cid):
+        return {
+            "id": lid,
+            "org_id": LOCAL_ORG_ID,
+            "contract_id": cid,
+            "scope_cost_code": "06-11",
+            "split_amount": 77000,
+            "project_id": "S1",
+            "updated_at": "100.0",
+            "revision": 1,
+            "is_deleted": 0,
+        }
+
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        {
+            "cloud_contract_ledger": [rc("c1"), rc("c2")],
+            "cloud_contract_ledger_lines": [rl("l1", "c1"), rl("l2", "c2")],
+        }
+    )
+    SyncEngine(cloud, db).reconcile_and_converge()
+    ct = contract_stable_id("S1", "Framing", "Acme", 77000)
+    # 云端合同: 有效行收敛成 1 = target。
+    assert cloud.remote_count("cloud_contract_ledger", exclude_deleted=True) == 1
+    active_c = [
+        r for r in cloud.remote["cloud_contract_ledger"] if int(r.get("is_deleted") or 0) == 0
+    ]
+    assert [r["id"] for r in active_c] == [ct]
+    # 云端明细: 有效行收敛成 1, contract_id 重指到幸存合同(无孤儿)。
+    active_l = [
+        r for r in cloud.remote["cloud_contract_ledger_lines"] if int(r.get("is_deleted") or 0) == 0
+    ]
+    assert len(active_l) == 1 and active_l[0]["contract_id"] == ct
     db.close()
 
 

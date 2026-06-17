@@ -545,6 +545,15 @@ class SyncEngine:
         progress("拉取云端数据 …")
         self.reset_all_pull_watermarks()
         pull_res = self.pull(progress=progress)
+        # ①.5 存量去重收云端: 全量 pull 会把**别机**遗留的随机 id 行拉成本地活行(本机之前没见过、
+        #      故没法墓碑它们)。这里立即用确定性内容标识把本地(= 全网并集)再归一一次: 同一逻辑记录写到
+        #      同一 target、所有随机 id 打墓碑并入队 → 上推阶段就把云端的旧重复一并收敛。客户端做精确归一
+        #      (复用 Phase A 的 _norm_*), 免去在服务器重写哈希的高风险 SQL。force 绕过一次性守卫; 内部按
+        #      「有活儿才动」+ 仅首次备份, 无重复行时空转。失败不拦补齐。
+        try:
+            dedup_res = self.db._dedup_stable_ids_once(force=True)
+        except Exception as e:  # noqa: BLE001 — 去重失败不拦正常补齐
+            dedup_res = {"status": "error", "error": str(e)}
         # ② 再把云端仍缺的本地行入队上推(纯补缺)。
         progress("核对本地独有数据 …")
         enqueued = self.enqueue_missing_local_rows(progress=progress)
@@ -566,6 +575,7 @@ class SyncEngine:
         return {
             "status": "ok",
             "pulled_first": pull_res,
+            "dedup": dedup_res,
             "enqueued_missing": enqueued,
             "push": {**last, "pushed": pushed_total, "deleted": deleted_total},
         }

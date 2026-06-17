@@ -772,12 +772,17 @@ class CloudClient:
         data = list(rsp.data or [])
         return data[0] if data else None
 
-    def remote_count(self, table: str) -> int:
-        """服务器某表的总行数(含软删 tombstone), 给「数据对账」比对本机用(硬化 C)。
+    def remote_count(self, table: str, *, exclude_deleted: bool = False) -> int:
+        """服务器某表行数, 给「数据对账」比对本机用(硬化 C)。
 
+        ``exclude_deleted=True`` → 只数有效行(``is_deleted=0``, 排除软删 tombstone), 与本机同口径
+        (镜像表 is_deleted NOT NULL DEFAULT 0, 故 eq(0) 无 NULL 漏数之虞); cell_state 等无此列的表传 False。
         ``count='exact'`` + ``limit(1)`` 只回总数不拉全表(兼容各版 supabase-py)。仅登录时调用。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
-        rsp = c.table(table).select("*", count="exact").limit(1).execute()
+        q = c.table(table).select("*", count="exact")
+        if exclude_deleted:
+            q = q.eq("is_deleted", 0)
+        rsp = q.limit(1).execute()
         return int(getattr(rsp, "count", None) or 0)
