@@ -1,19 +1,22 @@
-"""左侧主导航侧边栏（大改造 Part1 Phase3）。
+"""左侧主导航侧边栏（大改造 Part1 Phase3 / Phase3c 高级感重做 + 项目信息可展开）。
 
-可收起的图标栏（默认收起=只显图标；展开=图标+文字）。6 个主项：
-成本汇总 / 项目信息 / 项目预算 / 动态成本 / 指标分析 / 科目释义。
+参考国际 B 端后台(WareTrack / Tenx / art-design-pro)的克制高级风:
+品牌块 + 分区标签 + **圆角绿色渐变激活药丸** + 底部账号块 + 充裕留白。
+默认收起=只图标; 展开=图标+文字。
 
-* 5 个直达项点击 → ``primaryActivated(view_mode)``（控制器据此走全局视角）。
-* 「动态成本」是可展开分支 → 内联露出「项目类型 / 成本经办人」；点其一发
-  ``dynamicBranchRequested(scope_type)``（Phase4 接二级侧边栏 + 窄菜单）。
+导航树(NAV_TREE):
+* "view"         → 直达全局视角(成本汇总/项目预算/指标分析/科目释义)。
+* "view_group"   → 点了直达视角 + 在下面展开子项(项目信息 → 供应商名单 / 工人名单, 全公司全局)。
+* "branch_group" → 仅展开(动态成本 → 项目类型 / 成本经办人, 发范围分支信号)。
+子项 child_kind: "view"(直达全局视角) / "branch"(范围分支)。
 
-纯视图，不含业务逻辑。配色走 :mod:`costflow.views.shell.theme` 令牌；支持
-浅色 / 深色两版（owner 在 Phase3 二选一）。
+信号: ``primaryActivated(view_mode)`` / ``dynamicBranchRequested(scope_type)`` /
+``collapsedChanged(bool)``。切视角的淡入动画在内容区做(NavigationMixin)。
 """
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QSize, Qt, QVariantAnimation, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -25,24 +28,40 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.views.shell import theme
-from costflow.views.shell.sidebar_icons import chevron, make_icon
+from costflow.views.shell.sidebar_icons import avatar_pixmap, logo_pixmap, make_icon
 
-COLLAPSED_W = 60
-EXPANDED_W = 212
-_ROW_H = 42
+COLLAPSED_W = 74
+EXPANDED_W = 250
+_ROW_H = 46
 
-# (mode_value, 中文默认label, icon_kind, i18n_key)
-PRIMARY_ITEMS = (
-    ("cost_summary", "成本汇总", "summary", "view.cost_summary"),
-    ("project_info", "项目信息", "project", "view.project_info"),
-    ("project_budget", "项目预算", "budget", "view.project_budget"),
-    ("__dynamic__", "动态成本", "dynamic", "nav.dynamic_cost"),
-    ("metrics", "指标分析", "metrics", "view.metrics"),
-    ("cost_code_dict", "科目释义", "dict", "view.cost_code_dict"),
-)
-DYNAMIC_CHILDREN = (
-    ("project_type", "项目类型", "type", "nav.project_type"),
-    ("cost_owner", "成本经办人", "owner", "nav.cost_owner"),
+# (key, label, icon, i18n_key, kind, children)
+NAV_TREE = (
+    ("cost_summary", "成本汇总", "summary", "view.cost_summary", "view", ()),
+    (
+        "project_info",
+        "项目信息",
+        "project",
+        "view.project_info",
+        "view_group",
+        (
+            ("supplier", "供应商名单", "vendor", "nav.supplier_list", "view"),
+            ("worker_roster", "工人名单", "worker", "nav.worker_list", "view"),
+        ),
+    ),
+    ("project_budget", "项目预算", "budget", "view.project_budget", "view", ()),
+    (
+        "__dynamic__",
+        "动态成本",
+        "dynamic",
+        "nav.dynamic_cost",
+        "branch_group",
+        (
+            ("project_type", "项目类型", "type", "nav.project_type", "branch"),
+            ("cost_owner", "成本经办人", "owner", "nav.cost_owner", "branch"),
+        ),
+    ),
+    ("metrics", "指标分析", "metrics", "view.metrics", "view", ()),
+    ("cost_code_dict", "科目释义", "dict", "view.cost_code_dict", "view", ()),
 )
 
 
@@ -56,46 +75,57 @@ def _t(key: str, default: str) -> str:
 
 
 class _Palette:
-    """浅色 / 深色两版侧边栏配色（均在「绿+黑+白」体系内）。"""
-
     def __init__(self, dark: bool):
         if dark:
-            self.bg = "#131C2E"
-            self.border = "#1F2B43"
-            self.text = "#C7D2E0"
-            self.text_muted = "#8293A8"
-            self.icon = "#8293A8"
-            self.hover = "#1C2841"
-            self.active_bg = "#16351F"
-            self.active_text = "#34D27B"
-            self.active_icon = "#34D27B"
+            self.bg = "#0F1115"
+            self.border = "#1B1F27"
+            self.brand = "#F4F7FB"
+            self.section = "#5C677A"
+            self.text = "#C3CCDA"
+            self.text_muted = "#7C879A"
+            self.icon = "#8A94A6"
+            self.hover = "#191D26"
+            self.profile_name = "#E7ECF3"
+            self.profile_sub = "#6E7889"
+            self.profile_bg = "#171B23"
+            self.avatar_bg = "#10301E"
         else:
             self.bg = theme.SURFACE
             self.border = theme.LINE
-            self.text = theme.INK_BODY
+            self.brand = theme.INK
+            self.section = "#9AA4B2"
+            self.text = "#3A4453"
             self.text_muted = theme.INK_MUTED
-            self.icon = "#6B7888"
+            self.icon = "#7E8896"
             self.hover = theme.HOVER
-            self.active_bg = theme.ACCENT_SOFT
-            self.active_text = theme.ACCENT
-            self.active_icon = theme.ACCENT
+            self.profile_name = theme.INK_BODY
+            self.profile_sub = theme.INK_MUTED
+            self.profile_bg = "#F4F6FA"
+            self.avatar_bg = "#E4EAF2"
 
 
 class PrimarySidebar(QWidget):
-    primaryActivated = pyqtSignal(str)  # view_mode
-    dynamicBranchRequested = pyqtSignal(str)  # 'project_type' | 'cost_owner'
+    primaryActivated = pyqtSignal(str)
+    dynamicBranchRequested = pyqtSignal(str)
     collapsedChanged = pyqtSignal(bool)
 
-    def __init__(self, parent=None, *, dark: bool = False, collapsed: bool = True):
+    def __init__(self, parent=None, *, dark: bool = True, collapsed: bool = True):
         super().__init__(parent)
         self.setObjectName("PrimarySidebar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._dark = dark
         self._pal = _Palette(dark)
         self._collapsed = collapsed
-        self._active_key = ""  # 当前高亮的 mode/branch key
-        self._dynamic_open = False
+        self._active_key = ""
+        self._user_name = "用户"
+        self._user_sub = "CostFlow_X"
         self._buttons: dict[str, QToolButton] = {}
         self._icon_kind: dict[str, str] = {}
+        self._label_map: dict[str, str] = {}
+        self._item_kind: dict[str, str] = {}  # 顶层项 kind
+        self._child_kind: dict[str, str] = {}  # 子项 kind
+        self._group_children: dict[str, list[str]] = {}  # 组 → 子项 keys
+        self._expanded: set[str] = set()  # 当前展开的组
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setFixedWidth(COLLAPSED_W if collapsed else EXPANDED_W)
         self._build()
@@ -105,75 +135,118 @@ class PrimarySidebar(QWidget):
     # ---- 构建 -------------------------------------------------------------
     def _build(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 10, 8, 10)
-        root.setSpacing(4)
+        root.setContentsMargins(12, 14, 12, 12)
+        root.setSpacing(2)
 
-        # 顶部：折叠/展开按钮（汉堡）
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(2, 0, 0, 0)
+        brand.setSpacing(10)
+        self.lbl_logo = QLabel(self)
+        self.lbl_logo.setPixmap(logo_pixmap(30))
+        self.lbl_logo.setFixedSize(30, 30)
+        brand.addWidget(self.lbl_logo)
+        self.lbl_brand = QLabel("CostFlow_X", self)
+        self.lbl_brand.setObjectName("NavBrand")
+        brand.addWidget(self.lbl_brand)
+        brand.addStretch(1)
         self.btn_toggle = QToolButton(self)
         self.btn_toggle.setObjectName("NavToggle")
-        self.btn_toggle.setText("☰")
-        self.btn_toggle.setCursor(self.cursor())
+        self.btn_toggle.setFixedSize(26, 26)
+        self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.clicked.connect(self.toggle)
-        self.btn_toggle.setFixedHeight(_ROW_H - 6)
-        top.addWidget(self.btn_toggle)
-        top.addStretch(1)
-        root.addLayout(top)
+        brand.addWidget(self.btn_toggle)
+        root.addLayout(brand)
+        root.addSpacing(12)
 
-        sep = QFrame(self)
-        sep.setObjectName("NavSep")
-        sep.setFixedHeight(1)
-        root.addWidget(sep)
-        root.addSpacing(4)
+        self.lbl_section = QLabel(_t("nav.section", "导航"), self)
+        self.lbl_section.setObjectName("NavSection")
+        root.addWidget(self.lbl_section)
+        root.addSpacing(2)
 
-        # 主项
-        for mode_value, label, kind, key in PRIMARY_ITEMS:
-            btn = self._make_item(mode_value, label, kind, key)
+        for key, label, kind, i18n_key, item_kind, children in NAV_TREE:
+            self._item_kind[key] = item_kind
+            btn = self._make_item(key, label, kind, i18n_key)
             root.addWidget(btn)
-            if mode_value == "__dynamic__":
-                # 动态成本的两个子项（项目类型 / 成本经办人），默认隐藏，缩进
-                self._dynamic_child_btns = []
-                for ck_mode, clabel, ckind, ckey in DYNAMIC_CHILDREN:
-                    cbtn = self._make_item(f"branch:{ck_mode}", clabel, ckind, ckey, child=True)
+            if children:
+                self._group_children[key] = []
+                for ckey, clabel, cicon, cikey, ckind in children:
+                    cbtn = self._make_item(ckey, clabel, cicon, cikey, child=True)
                     cbtn.setVisible(False)
                     root.addWidget(cbtn)
-                    self._dynamic_child_btns.append(cbtn)
+                    self._group_children[key].append(ckey)
+                    self._child_kind[ckey] = ckind
         root.addStretch(1)
 
-    def _make_item(
-        self, key: str, label: str, kind: str, i18n_key: str, *, child: bool = False
-    ) -> QToolButton:
+        self.profile = QFrame(self)
+        self.profile.setObjectName("NavProfile")
+        pv = QHBoxLayout(self.profile)
+        pv.setContentsMargins(8, 7, 8, 7)
+        pv.setSpacing(9)
+        self.lbl_avatar = QLabel(self.profile)
+        self.lbl_avatar.setFixedSize(34, 34)
+        pv.addWidget(self.lbl_avatar)
+        name_box = QVBoxLayout()
+        name_box.setContentsMargins(0, 0, 0, 0)
+        name_box.setSpacing(0)
+        self.lbl_user = QLabel(self._user_name, self.profile)
+        self.lbl_user.setObjectName("NavUser")
+        self.lbl_user_sub = QLabel(self._user_sub, self.profile)
+        self.lbl_user_sub.setObjectName("NavUserSub")
+        name_box.addWidget(self.lbl_user)
+        name_box.addWidget(self.lbl_user_sub)
+        pv.addLayout(name_box, 1)
+        root.addWidget(self.profile)
+        self._refresh_avatar()
+
+    def _make_item(self, key, label, icon_kind, i18n_key, *, child=False):
         btn = QToolButton(self)
         btn.setObjectName("NavChild" if child else "NavItem")
-        btn.setProperty("i18nKey", i18n_key)
-        btn.setProperty("navKey", key)
-        btn.setCheckable(False)
-        btn.setFixedHeight(_ROW_H - (6 if child else 0))
+        btn.setProperty("active", "false")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFixedHeight(_ROW_H - (8 if child else 0))
         btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self._icon_kind[key] = kind
+        self._icon_kind[key] = icon_kind
+        self._label_map[key] = _t(i18n_key, label)
         btn.clicked.connect(lambda _=False, k=key: self._on_item_clicked(k))
         self._buttons[key] = btn
         return btn
 
     # ---- 交互 -------------------------------------------------------------
     def _on_item_clicked(self, key: str) -> None:
-        if key == "__dynamic__":
+        kind = self._item_kind.get(key)
+        if kind == "branch_group":  # 动态成本: 仅展开
             if self._collapsed:
                 self.set_collapsed(False)
-            self._dynamic_open = not self._dynamic_open
-            for b in getattr(self, "_dynamic_child_btns", []):
-                b.setVisible(self._dynamic_open and not self._collapsed)
-            self._refresh_active_styles()
+            self._toggle_group(key)
             return
-        if key.startswith("branch:"):
-            scope_type = key.split(":", 1)[1]
+        if kind == "view_group":  # 项目信息: 直达视角 + 展开子项
+            if self._collapsed:
+                self.set_collapsed(False)
             self.set_active(key)
-            self.dynamicBranchRequested.emit(scope_type)
+            self.primaryActivated.emit(key)
+            self._toggle_group(key)
             return
-        # 普通视角项（全局）
+        # 子项 / 普通 view
+        if self._child_kind.get(key) == "branch":  # 项目类型 / 成本经办人
+            self.set_active(key)
+            self.dynamicBranchRequested.emit(key)
+            return
+        # 直达全局视角(成本汇总/项目预算/指标分析/科目释义 + 供应商名单/工人名单)
         self.set_active(key)
         self.primaryActivated.emit(key)
+
+    def _toggle_group(self, key: str) -> None:
+        if key in self._expanded:
+            self._expanded.discard(key)
+        else:
+            self._expanded.add(key)
+        self._sync_children_visibility()
+
+    def _sync_children_visibility(self) -> None:
+        for gkey, ckeys in self._group_children.items():
+            show = (gkey in self._expanded) and not self._collapsed
+            for ck in ckeys:
+                self._buttons[ck].setVisible(show)
 
     def set_active(self, key: str) -> None:
         self._active_key = key
@@ -187,9 +260,8 @@ class PrimarySidebar(QWidget):
             return
         self._collapsed = collapsed
         if collapsed:
-            self._dynamic_open = False
-            for b in getattr(self, "_dynamic_child_btns", []):
-                b.setVisible(False)
+            self._expanded.clear()
+            self._sync_children_visibility()
         self._animate_width(COLLAPSED_W if collapsed else EXPANDED_W)
         self._sync_labels()
         self.collapsedChanged.emit(collapsed)
@@ -198,7 +270,7 @@ class PrimarySidebar(QWidget):
         anim = QVariantAnimation(self)
         anim.setStartValue(self.width())
         anim.setEndValue(target)
-        anim.setDuration(150)
+        anim.setDuration(160)
         anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
         anim.valueChanged.connect(lambda v: self.setFixedWidth(int(v)))
         anim.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
@@ -206,9 +278,6 @@ class PrimarySidebar(QWidget):
 
     # ---- 外观 -------------------------------------------------------------
     def _sync_labels(self) -> None:
-        """收起=只显图标居中；展开=图标+文字。"""
-        from PyQt6.QtCore import Qt
-
         style = (
             Qt.ToolButtonStyle.ToolButtonIconOnly
             if self._collapsed
@@ -216,68 +285,89 @@ class PrimarySidebar(QWidget):
         )
         for key, btn in self._buttons.items():
             btn.setToolButtonStyle(style)
-            full = self._default_label(key)  # 中文默认 + i18n
+            full = self._label_map.get(key, "")
             btn.setText("" if self._collapsed else full)
-            btn.setToolTip(full)  # 收起态悬停可见完整名
-        self.btn_toggle.setToolTip(_t("nav.expand" if self._collapsed else "nav.collapse", "展开/收起"))
+            btn.setToolTip(full)
+        show_text = not self._collapsed
+        self.lbl_brand.setVisible(show_text)
+        self.lbl_section.setVisible(show_text)
+        self.lbl_user.setVisible(show_text)
+        self.lbl_user_sub.setVisible(show_text)
+        self.btn_toggle.setText("»" if self._collapsed else "«")
+        self.btn_toggle.setToolTip(_t("nav.expand", "展开") if self._collapsed else _t("nav.collapse", "收起"))
         self._refresh_icons()
-
-    def _default_label(self, key: str) -> str:
-        for mode_value, label, _kind, i18n_key in PRIMARY_ITEMS:
-            if mode_value == key:
-                return _t(i18n_key, label)
-        for ck_mode, clabel, _ckind, ckey in DYNAMIC_CHILDREN:
-            if f"branch:{ck_mode}" == key:
-                return _t(ckey, clabel)
-        return ""
 
     def _refresh_icons(self) -> None:
         for key, btn in self._buttons.items():
-            kind = self._icon_kind.get(key, "")
             active = key == self._active_key
-            color = self._pal.active_icon if active else self._pal.icon
-            btn.setIcon(make_icon(kind, color, 22))
-            from PyQt6.QtCore import QSize
-
+            color = "#FFFFFF" if active else self._pal.icon
+            btn.setIcon(make_icon(self._icon_kind.get(key, ""), color, 22))
             btn.setIconSize(QSize(22, 22))
 
     def _refresh_active_styles(self) -> None:
         for key, btn in self._buttons.items():
-            active = key == self._active_key
-            btn.setProperty("active", "true" if active else "false")
+            btn.setProperty("active", "true" if key == self._active_key else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
         self._refresh_icons()
 
+    def _refresh_avatar(self) -> None:
+        initials = (self._user_name or "U").strip()[:2]
+        self.lbl_avatar.setPixmap(
+            avatar_pixmap(initials, 34, bg=self._pal.avatar_bg, fg=theme.ACCENT, ring=theme.ACCENT)
+        )
+
     def _apply_style(self) -> None:
-        pal = self._pal
+        p = self._pal
         self.setStyleSheet(
             f"""
-            #PrimarySidebar {{ background: {pal.bg}; border-right: 1px solid {pal.border}; }}
-            #NavSep {{ background: {pal.border}; border: none; }}
-            #NavToggle {{ border: none; background: transparent; color: {pal.text_muted};
-                          font-size: 18px; border-radius: 8px; padding: 0 8px; }}
-            #NavToggle:hover {{ background: {pal.hover}; color: {pal.text}; }}
-            #NavItem, #NavChild {{ border: none; background: transparent; color: {pal.text};
-                          text-align: left; padding-left: 10px; border-radius: 8px;
-                          font-size: 13px; }}
-            #NavChild {{ color: {pal.text_muted}; padding-left: 26px; font-size: 12px; }}
-            #NavItem:hover, #NavChild:hover {{ background: {pal.hover}; }}
+            #PrimarySidebar {{ background: {p.bg}; border-right: 1px solid {p.border}; }}
+            #PrimarySidebar QLabel {{ background: transparent; }}
+            #NavBrand {{ color: {p.brand}; font-size: 15px; font-weight: 700; background: transparent; }}
+            #NavToggle {{ border: none; background: transparent; color: {p.text_muted};
+                          font-size: 15px; border-radius: 13px; }}
+            #NavToggle:hover {{ background: {p.hover}; color: {p.brand}; }}
+            #NavSection {{ color: {p.section}; font-size: 11px; font-weight: 600;
+                           letter-spacing: 1px; padding-left: 6px; background: transparent; }}
+            #NavItem, #NavChild {{ border: none; background: transparent; color: {p.text};
+                          text-align: left; padding-left: 12px; border-radius: 11px; font-size: 13.5px; }}
+            #NavChild {{ color: {p.text_muted}; padding-left: 30px; font-size: 12.5px; }}
+            #NavItem:hover, #NavChild:hover {{ background: {p.hover}; }}
             #NavItem[active="true"], #NavChild[active="true"] {{
-                          background: {pal.active_bg}; color: {pal.active_text};
-                          border-left: 3px solid {pal.active_text}; font-weight: 600; }}
+                          color: #FFFFFF; font-weight: 600;
+                          background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                              stop:0 #1FA052, stop:1 #16833E); }}
+            #NavProfile {{ background: {p.profile_bg}; border-radius: 12px; }}
+            #NavProfile:hover {{ background: {p.hover}; }}
+            #NavUser {{ color: {p.profile_name}; font-size: 13px; font-weight: 600; }}
+            #NavUserSub {{ color: {p.profile_sub}; font-size: 11px; }}
             """
         )
 
     # ---- 公开 -------------------------------------------------------------
+    def set_user(self, name: str, sub: str = "") -> None:
+        self._user_name = name or "用户"
+        if sub:
+            self._user_sub = sub
+        self.lbl_user.setText(self._user_name)
+        self.lbl_user_sub.setText(self._user_sub)
+        self._refresh_avatar()
+
     def set_dark(self, dark: bool) -> None:
         self._dark = dark
         self._pal = _Palette(dark)
         self._apply_style()
         self._refresh_active_styles()
+        self._refresh_avatar()
+        self._sync_labels()
 
     def is_collapsed(self) -> bool:
         return self._collapsed
 
     def retranslate(self) -> None:
+        # 重建标签映射(语言切换)。
+        for key, label, _kind, i18n_key, _ik, children in NAV_TREE:
+            self._label_map[key] = _t(i18n_key, label)
+            for ckey, clabel, _ci, cikey, _ck in children:
+                self._label_map[ckey] = _t(cikey, clabel)
         self._sync_labels()

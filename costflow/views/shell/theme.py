@@ -29,11 +29,19 @@ INK_MUTED = "#5F6B7A"  # 次要文字 / 占位 / 表头标签
 
 # ── 白（背景 / 卡片）─────────────────────────────────────────────────────
 SURFACE = "#FFFFFF"  # 卡片 / 输入框 / 网格底
-CANVAS = "#F8FAFC"  # 应用底（冷白）
+CANVAS = "#EEF1F6"  # 应用底（冷灰画布，白卡片浮其上 → 大厂卡片感）
 RAISED = "#F6F8FA"  # 表头 / 工具条浅底
 HOVER = "#EEF1F4"  # 中性悬停
-LINE = "#E5E8EB"  # 描边 / 分隔
-LINE_STRONG = "#D0D7DE"  # 较重描边（输入框 / 按钮）
+LINE = "#E6E8EE"  # 描边 / 分隔（更柔）
+LINE_SOFT = "#EEF0F4"  # 极淡分隔（卡内行/列线）
+LINE_STRONG = "#D6DBE4"  # 较重描边（输入框 / 按钮）
+
+# ── premium 令牌（卡片 / 间距 / 字阶，参考 Linear/Stripe 克制风）──────────
+CARD_RADIUS = 14  # 卡片圆角
+GAP = 16  # 卡片外留白（画布与卡之间）
+PAD = 16  # 卡片内边距
+TITLE = 18  # 内容标题字号
+SUBTITLE = 12  # 副标题字号
 
 # ── 网格（沿用现有绿系选择，保持既有观感不破坏）────────────────────────────
 SELECT_BG = "#C6E0B4"  # 选中底（浅绿）
@@ -95,6 +103,18 @@ def app_qss() -> str:
         QTabBar::tab:hover {{ background: {HOVER}; border-radius: 6px; }}
         QTabBar::tab:selected {{ background: {SURFACE}; color: {ACCENT}; border-bottom: 2px solid {ACCENT}; font-weight: bold; }}
         QLabel {{ padding: 0px; }}
+        #DataCol {{ background: {CANVAS}; }}
+        #DataCard {{ background: {SURFACE}; border: 1px solid {LINE}; border-radius: {CARD_RADIUS}px; }}
+        #ContentTitle {{ color: {INK}; font-size: {TITLE}px; font-weight: 700; background: transparent; }}
+        #ContentSubtitle {{ color: {INK_MUTED}; font-size: {SUBTITLE}px; background: transparent; }}
+        #CtxToolbar {{ background: transparent; }}
+        #CtxToolbar QPushButton, #CtxToolbar QToolButton {{
+            padding: 5px 12px; border-radius: 8px; background: {RAISED};
+            border: 1px solid transparent; color: {INK_BODY}; font-size: 12.5px; }}
+        #CtxToolbar QPushButton:hover, #CtxToolbar QToolButton:hover {{ background: {HOVER}; }}
+        #CtxToolbar QPushButton:checked, #CtxToolbar QToolButton:checked {{
+            background: {ACCENT_SOFT}; color: {ACCENT}; border: 1px solid {ACCENT}; }}
+        #CtxToolbar QLabel {{ color: {INK_MUTED}; font-size: 12px; background: transparent; }}
         {_scrollbars()}
     """
 
@@ -113,10 +133,9 @@ def grid_qss() -> str:
             gridline-color: {GRID_LINE};
             selection-background-color: {SELECT_BG};
             selection-color: {SELECT_FG};
-            border: 1px solid {LINE_STRONG};
-            border-radius: 6px;
+            border: none;
         }}
-        Grid::item {{ padding: 2px 4px; }}
+        Grid::item {{ padding: 3px 6px; }}
         Grid::item:hover {{ background: {GRID_HOVER}; }}
         Grid::item:selected {{ background: {SELECT_BG}; color: {SELECT_FG}; border: 1px solid {ACCENT}; }}
         QHeaderView::section {{ background: {RAISED}; border: 1px solid {GRID_LINE}; padding: 3px 6px; }}

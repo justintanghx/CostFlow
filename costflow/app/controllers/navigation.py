@@ -12,6 +12,24 @@
 
 from __future__ import annotations
 
+# 视角 → (内容页眉标题, 副标题)。premium 卡片式数据区的页眉文案。
+_VIEW_HEADER = {
+    "cost_summary": ("成本汇总", "跨项目成本大盘"),
+    "project_info": ("项目信息", "项目主数据与面积信息"),
+    "project_budget": ("项目预算", "各项目预算工作簿"),
+    "cost_code": ("科目视角", "按 Cost Code 的动态成本"),
+    "contract_ledger": ("合同台账", "合同与变更台账"),
+    "flow": ("流程视角", "Lark / Ramp 流程明细"),
+    "off_process_cost": ("无流程成本", "未走流程的费用录入"),
+    "supplier": ("供应商视角", "按供应商汇总"),
+    "fee_category": ("费用类别视角", "人工 / 材料 / 分包 / 其他"),
+    "metrics": ("指标分析", "单方 / 单价指标"),
+    "payment": ("付款视角", "付款时间线与节奏"),
+    "cost_report": ("成本报告", "动态成本报告 / 成本后评估"),
+    "worker_roster": ("工人名单", "工人与工时"),
+    "cost_code_dict": ("科目释义", "Cost Code 释义字典"),
+}
+
 
 class NavigationMixin:
     """左侧导航 + 范围状态机（Phase3：全局）。"""
@@ -26,7 +44,29 @@ class NavigationMixin:
         sb.dynamicBranchRequested.connect(self._nav_on_dynamic_branch)
         sb.collapsedChanged.connect(self._nav_on_sidebar_collapsed)
         self._v2_sidebar = sb
+        self._nav_refresh_user()
         return sb
+
+    def _nav_refresh_user(self) -> None:
+        """把当前登录身份(姓名 + 角色)填进侧边栏底部账号块。"""
+        sb = getattr(self, "_v2_sidebar", None)
+        if sb is None:
+            return
+        name, sub = "本机用户", "CostFlow_X"
+        sess = getattr(self, "session", None)
+        if sess is not None:
+            label = getattr(sess, "label", "") or getattr(sess, "username", "") or ""
+            if label and label != "local":
+                name = str(label)
+            roles = getattr(sess, "roles", ()) or ()
+            if roles:
+                from costflow.services.permissions import ROLE_LABELS_ZH
+
+                sub = " · ".join(ROLE_LABELS_ZH.get(str(r), str(r)) for r in roles)
+        try:
+            sb.set_user(name, sub)
+        except Exception:
+            pass
 
     # ---- 侧边栏信号 -------------------------------------------------------
     def _nav_on_primary(self, view_mode: str) -> None:
@@ -71,6 +111,65 @@ class NavigationMixin:
                 sb.set_active(view_mode)
             except Exception:
                 pass
+        # 更新内容页眉(标题 + 副标题)。
+        self._nav_update_header(view_mode)
+        # 内容区淡入(轻动效, 切视角/标签有「滑入」观感)。
+        self._nav_animate_content()
+
+    def _nav_update_header(self, view_mode: str) -> None:
+        """根据当前视角设置卡片式数据区的页眉标题 + 副标题(随范围补充)。"""
+        title_lbl = getattr(self, "_v2_content_title", None)
+        sub_lbl = getattr(self, "_v2_content_subtitle", None)
+        if title_lbl is None:
+            return
+        title, sub = _VIEW_HEADER.get(view_mode, (view_mode, ""))
+        # 有范围时副标题补上范围信息(Phase4 起 scope 非空)。
+        scope = getattr(self, "_nav_scope", None)
+        if scope is not None:
+            try:
+                keys = "、".join(scope.keys())
+                sub = f"{sub} · 范围：{keys}" if sub else f"范围：{keys}"
+            except Exception:
+                pass
+        try:
+            from costflow.services.i18n import t
+
+            title = t(f"view.{view_mode}", title)
+        except Exception:
+            pass
+        title_lbl.setText(title)
+        if sub_lbl is not None:
+            sub_lbl.setText(sub)
+
+    def _nav_animate_content(self) -> None:
+        """视角切换时给中央内容区一个快速淡入 —— 高级感的「切换动画」。
+
+        作用在中央 QStackedWidget 容器上(整体快照淡入), 不直接碰网格 viewport;
+        ~190ms 后移除效果, 网格恢复正常渲染。测试/离屏渲染下跳过(取干净末态)。
+        """
+        import os
+
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        stack = getattr(self, "_v2_center_stack", None)
+        if stack is None:
+            return
+        try:
+            from PyQt6.QtCore import QEasingCurve, QPropertyAnimation
+            from PyQt6.QtWidgets import QGraphicsOpacityEffect
+
+            eff = QGraphicsOpacityEffect(stack)
+            stack.setGraphicsEffect(eff)
+            a = QPropertyAnimation(eff, b"opacity", stack)
+            a.setDuration(190)
+            a.setStartValue(0.3)
+            a.setEndValue(1.0)
+            a.setEasingCurve(QEasingCurve.Type.OutCubic)
+            a.finished.connect(lambda: stack.setGraphicsEffect(None))
+            a.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+            self._nav_content_anim = a
+        except Exception as e:  # noqa: BLE001
+            print(f"_nav_animate_content warning: {e}")
 
     def _nav_clear_scope_filter(self) -> None:
         """全局：清空项目范围过滤（Phase3 无范围，留作 Phase4 扩展点）。"""

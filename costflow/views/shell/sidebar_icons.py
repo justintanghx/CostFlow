@@ -7,7 +7,18 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 
 
 def make_icon(kind: str, color: str, size: int = 22) -> QIcon:
@@ -124,6 +135,23 @@ def _draw_owner(p: QPainter, r: QRectF) -> None:
     p.drawPath(body)
 
 
+def _draw_vendor(p: QPainter, r: QRectF) -> None:
+    """供应商：购物袋。"""
+    body = QRectF(r.x() + r.width() * 0.16, r.y() + r.height() * 0.34, r.width() * 0.68, r.height() * 0.58)
+    p.drawRoundedRect(body, 2.5, 2.5)
+    handle = QRectF(r.x() + r.width() * 0.3, r.y() + r.height() * 0.1, r.width() * 0.4, r.height() * 0.46)
+    p.drawArc(handle, 0, 180 * 16)
+
+
+def _draw_worker(p: QPainter, r: QRectF) -> None:
+    """工人：安全帽。"""
+    dome = QRectF(r.x() + r.width() * 0.2, r.y() + r.height() * 0.26, r.width() * 0.6, r.height() * 0.62)
+    p.drawArc(dome, 0, 180 * 16)
+    brim = r.center().y() + r.height() * 0.13
+    p.drawLine(QPointF(r.x() + r.width() * 0.1, brim), QPointF(r.right() - r.width() * 0.1, brim))
+    p.drawLine(QPointF(r.center().x(), r.y() + r.height() * 0.16), QPointF(r.center().x(), r.y() + r.height() * 0.26))
+
+
 def _draw_dot(p: QPainter, r: QRectF) -> None:
     p.drawEllipse(r.center(), 2.0, 2.0)
 
@@ -150,6 +178,62 @@ def chevron(color: str, size: int = 14, *, down: bool = False) -> QIcon:
     return QIcon(pm)
 
 
+def logo_pixmap(size: int = 32) -> QPixmap:
+    """品牌徽标：绿色渐变圆角方块 + 白色「流」折线标记。"""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    r = QRectF(1, 1, size - 2, size - 2)
+    path = QPainterPath()
+    path.addRoundedRect(r, size * 0.28, size * 0.28)
+    grad = QLinearGradient(r.topLeft(), r.bottomRight())
+    grad.setColorAt(0.0, QColor("#22C55E"))
+    grad.setColorAt(1.0, QColor("#0E7C3A"))
+    p.fillPath(path, QBrush(grad))
+    pen = QPen(QColor("#FFFFFF"))
+    pen.setWidthF(size * 0.085)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    m = size * 0.3
+    p.drawPolyline(
+        QPolygonF(
+            [
+                QPointF(m, size * 0.62),
+                QPointF(size * 0.43, size * 0.44),
+                QPointF(size * 0.57, size * 0.56),
+                QPointF(size - m, size * 0.36),
+            ]
+        )
+    )
+    p.end()
+    return pm
+
+
+def avatar_pixmap(initials: str, size: int = 34, *, bg: str = "#1E2A44", fg: str = "#9FB3CC", ring: str = "") -> QPixmap:
+    """圆形头像占位：底色圆 + 居中缩写文字（可选描边环）。"""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    r = QRectF(1, 1, size - 2, size - 2)
+    p.setBrush(QBrush(QColor(bg)))
+    if ring:
+        pen = QPen(QColor(ring))
+        pen.setWidthF(1.6)
+        p.setPen(pen)
+    else:
+        p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(r)
+    p.setPen(QColor(fg))
+    f = QFont("Segoe UI", int(size * 0.36), QFont.Weight.DemiBold)
+    p.setFont(f)
+    p.drawText(pm.rect(), int(Qt.AlignmentFlag.AlignCenter), (initials or "?")[:2].upper())
+    p.end()
+    return pm
+
+
 _DRAWERS = {
     "summary": _draw_summary,
     "project": _draw_project,
@@ -159,4 +243,6 @@ _DRAWERS = {
     "dict": _draw_dict,
     "type": _draw_type,
     "owner": _draw_owner,
+    "vendor": _draw_vendor,
+    "worker": _draw_worker,
 }

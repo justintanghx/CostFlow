@@ -211,7 +211,7 @@ class GroupedHeader(QHeaderView):
         h = self.height()
         row_h = h // 2
         base_font = self.font()
-        painter.fillRect(self.viewport().rect(), QColor("#FAFBFC"))
+        painter.fillRect(self.viewport().rect(), QColor("#F4F6F9"))
 
         # ---- 第二行(leaf 列名): 逐列独立, 无合并 → 不存在覆盖问题。
         painter.setFont(_bold_font(base_font, 9))
@@ -223,11 +223,11 @@ class GroupedHeader(QHeaderView):
                 continue
             leaf_rect = QRect(x, row_h, w, h - row_h)
             marked = col.key in self._marked_keys
-            painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#FFFFFF"))
-            painter.setPen(QColor("#7A4F00") if marked else QColor("#263238"))
+            painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#F4F6F9"))
+            painter.setPen(QColor("#7A4F00") if marked else QColor("#475467"))
             # item4: 该列是已折叠类别的「代表列」时, 第二行列名改显「合计」(横向折叠收成合计列)。
             self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
-            painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#B0BEC5")))
+            painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
 
         # ---- 第一行(group band): 按 top-group 合并跨度, 每段只画一次类别名 + 折叠图标。

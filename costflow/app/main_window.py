@@ -843,11 +843,13 @@ class MainWindow(
         shell_h.setSpacing(0)
         self._v2_primary_sidebar = self._nav_build_sidebar()
         shell_h.addWidget(self._v2_primary_sidebar)
-        data_col = QWidget(central)
+        from costflow.views.shell.canvas_area import CanvasArea
+
+        data_col = CanvasArea(central)  # Phase3c premium: 浅灰画布 + 手绘卡片柔和阴影
         shell_h.addWidget(data_col, 1)
         root = QVBoxLayout(data_col)
-        root.setContentsMargins(6, 4, 6, 4)
-        root.setSpacing(4)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(8)
 
         # Batch B1: costflow TopToolbar with the 4 dropdown buttons + view
         # toggle + undo/redo + columns dialog + hide-splits + AI / translate.
@@ -1124,8 +1126,21 @@ class MainWindow(
         self.combo_tab_layout.addStretch()
 
         data_widget = QWidget()
+        data_widget.setObjectName("DataCard")  # Phase3c premium: 白色圆角卡片(描边), 浮在画布上
         data_layout = QVBoxLayout(data_widget)
-        data_layout.setContentsMargins(0, 0, 0, 0)
+        data_layout.setContentsMargins(16, 12, 16, 14)
+        data_layout.setSpacing(8)
+        # 内容页眉: 当前视角标题 + 副标题(随视角变化, 见 _nav_update_header)。
+        self._v2_content_title = QLabel("成本汇总", data_widget)
+        self._v2_content_title.setObjectName("ContentTitle")
+        self._v2_content_subtitle = QLabel("跨项目成本大盘", data_widget)
+        self._v2_content_subtitle.setObjectName("ContentSubtitle")
+        _hdr = QVBoxLayout()
+        _hdr.setContentsMargins(2, 0, 0, 0)
+        _hdr.setSpacing(1)
+        _hdr.addWidget(self._v2_content_title)
+        _hdr.addWidget(self._v2_content_subtitle)
+        data_layout.addLayout(_hdr)
         toolbar = QHBoxLayout()
         self.btn_columns = QPushButton("数据列显示/隐藏")
         self.btn_group_cost = QPushButton("按成本代码归类展示")
@@ -1383,12 +1398,15 @@ class MainWindow(
         # Phase3b: 网格控件(grid_bar: 冻结/列/筛选排序/cache) + 显示工具条(toolbar: 查找/行高/
         # 撤销重做/导入格式) 合并成数据区上方「一条细工具条」。账户▾ 随后被菜单栏移到右上角 corner。
         ctx_toolbar = QHBoxLayout()
-        ctx_toolbar.setContentsMargins(0, 0, 0, 0)
-        ctx_toolbar.setSpacing(8)
+        ctx_toolbar.setContentsMargins(0, 0, 0, 2)
+        ctx_toolbar.setSpacing(6)
         ctx_toolbar.addLayout(grid_bar)
         ctx_toolbar.addLayout(toolbar)
         ctx_toolbar.addStretch(1)
-        data_layout.addLayout(ctx_toolbar)
+        ctx_widget = QWidget()
+        ctx_widget.setObjectName("CtxToolbar")  # Phase3c premium: 药丸式按钮
+        ctx_widget.setLayout(ctx_toolbar)
+        data_layout.addWidget(ctx_widget)
         # Compat shims so existing code that references the old radio /
         # button attributes keeps working. The TopToolbar drives the
         # actual UI; these objects just track / mirror state.
@@ -1592,6 +1610,7 @@ class MainWindow(
         self.budget_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.data_panel = data_widget
         root.addWidget(data_widget, 1)
+        data_col.set_card(data_widget)  # 让画布在卡片几何后绘柔和阴影
 
         # 大改造 Part1 Phase3: 顶部菜单栏(全局操作) + 右上角账户/软件信息。账户按钮
         # (_v2_account_btn) 与软件信息(btn_info) 已在前面建好, build_top_menu_bar 会把它们
