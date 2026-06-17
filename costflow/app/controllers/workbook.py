@@ -106,10 +106,13 @@ class WorkbookMixin:
                     if cb is not None:
                         self._costflow_sync_driver.syncFinished.connect(cb)
                     self._costflow_sync_driver.start()
-                    # 开机自动「与云端对齐」(工作线程, 不卡启动): 先轻量对账各表行数, 有不一致才跑一次
-                    # 安全补齐(拉云端独有 + 推本地独有), 都一致则只做普通增量 sync。这样「打开软件=自动对齐」,
-                    # 不用人点「一键全量补齐」按钮(按钮保留作手动体检/兜底)。之后每 ~20 秒的定时同步仍走增量。
-                    self._costflow_sync_driver.converge_async()
+                    # 开机先增量同步一次(工作线程, 不卡启动)。
+                    # ⚠ 暂时**回退**到增量 sync(不再开机自动全量对齐 converge_async): 发现 contract_ledger/
+                    # contract_ledger_lines/worker_master 等表的 id 是导入时随机 uuid4(db.py:2954/3021/3212),
+                    # 同一条记录在两台机各得不同 id → 按 id 同步时跨机**重复**(owner 见合同台账翻倍)。全量对齐会
+                    # 每次开机重拉云端、把这些不同 id 的同一记录又加一遍, 放大重复。**待「稳定标识(内容派生 id)
+                    # + 去重迁移」修好后再开回 converge_async**。详见 [[costflow-sync-hardening-plan]] Phase 0.5。
+                    self._costflow_sync_driver.sync_async()
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None
