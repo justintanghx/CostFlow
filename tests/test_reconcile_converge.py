@@ -131,3 +131,40 @@ def test_converge_does_not_repush_rows_on_both_sides(tmp_path):
     }
     assert "w1" not in pushed_worker_ids
     db.close()
+
+
+def test_enqueue_missing_only_pushes_manual_split_rows(tmp_path):
+    # 铁律: split_rows 只同步用户手改行(is_user_modified=1); 自动拆分行各机重算、绝不上云。
+    # 补缺口同样只补手动行。
+    from costflow.db import SplitRowDAO
+
+    db = open_db(str(tmp_path / "t.db"))
+    SplitRowDAO(db).upsert_one(
+        {
+            "row_id": "r-man",
+            "record_id": 1,
+            "level": 3,
+            "sort_order": 0,
+            "cost_code": "06-11-0010",
+            "split_amount": 1.0,
+            "is_user_modified": 1,
+        }
+    )
+    SplitRowDAO(db).upsert_one(
+        {
+            "row_id": "r-auto",
+            "record_id": 1,
+            "level": 3,
+            "sort_order": 1,
+            "cost_code": "06-11-0010",
+            "split_amount": 2.0,
+            "is_user_modified": 0,
+        }
+    )
+    SyncEngine(_FakeCloud(), db).enqueue_missing_local_rows()  # 云端空
+    keys = {
+        r["entity_key"]
+        for r in db.fetchall("SELECT entity_key FROM sync_queue WHERE entity_type='split_row'")
+    }
+    assert keys == {"r-man"}  # 只手动行入队, 自动行 r-auto 不入队
+    db.close()

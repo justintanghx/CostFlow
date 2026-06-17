@@ -3188,7 +3188,7 @@ _统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干
 | method | `SyncEngine._set_pull_watermark `(private)`` | 444 |  |
 | method | `SyncEngine.reset_all_pull_watermarks` | 457 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
 | method | `SyncEngine.enqueue_missing_local_rows` | 462 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
-| method | `SyncEngine.reconcile_and_converge` | 493 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
+| method | `SyncEngine.reconcile_and_converge` | 496 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
 
 ### `costflow/services/translate.py`
 

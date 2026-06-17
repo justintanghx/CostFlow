@@ -473,8 +473,11 @@ class SyncEngine:
             except Exception:  # noqa: BLE001 — 云端无此表/网络问题 → 跳过该表
                 continue
             remote_keys = {tuple(str(r.get(k)) for k in mirror.key_cols) for r in remote}
+            # split_rows 铁律: 只有用户**手动改过的**行(is_user_modified=1)才同步; 自动拆分行各机由
+            # 同源重算、绝不上云(见 Part2)。补缺口同样只补手动行, 否则会把自动行误推上云。
+            extra = " AND is_user_modified=1" if etype == "split_row" else ""
             local = self.db.fetchall(
-                f"SELECT * FROM {mirror.table} WHERE org_id=?",  # noqa: S608 — 表名来自固定 registry
+                f"SELECT * FROM {mirror.table} WHERE org_id=?{extra}",  # noqa: S608 — 片段来自固定 registry
                 (LOCAL_ORG_ID,),
             )
             for r in local:
@@ -509,11 +512,24 @@ class SyncEngine:
         # ② 再把云端仍缺的本地行入队上推(纯补缺)。
         progress("核对本地独有数据 …")
         enqueued = self.enqueue_missing_local_rows(progress=progress)
+        # 反复抽干队列直到清空: 单次 push 上限 200, 而存量补传可能上千条 → 一次 push 推不完。
+        # 每轮推不动(失败/无 pending)即停, 绝不死循环。
         progress("上传本地缺失数据 …")
-        push_res = self.push(progress=progress)
+        pushed_total = 0
+        deleted_total = 0
+        last: Dict[str, object] = {}
+        for _ in range(1000):  # 硬上限防极端情况死循环(1000×200=20万行, 远超实际)
+            last = self.push(progress=progress)
+            moved = int(last.get("pushed", 0)) + int(last.get("deleted", 0))
+            pushed_total += int(last.get("pushed", 0))
+            deleted_total += int(last.get("deleted", 0))
+            row = self.db.fetchone("SELECT COUNT(*) AS c FROM sync_queue WHERE status='pending'")
+            remaining = int(row["c"]) if row else 0
+            if remaining == 0 or moved == 0:
+                break
         return {
             "status": "ok",
             "pulled_first": pull_res,
             "enqueued_missing": enqueued,
-            "push": push_res,
+            "push": {**last, "pushed": pushed_total, "deleted": deleted_total},
         }
