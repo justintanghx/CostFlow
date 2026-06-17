@@ -89,7 +89,11 @@ _DEFAULT_MODELS: dict[tuple[str, str], str] = {
     ("chat", "qwen"): "qwen-plus",
 }
 # provider → env key 属性名(DB 没存该供应商 key 时回退 env)。tencent 双段密钥, 仅走 env。
-_ENV_KEY_ATTR = {"glm": "ZHIPU_API_KEY", "qwen": "DASHSCOPE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
+_ENV_KEY_ATTR = {
+    "glm": "ZHIPU_API_KEY",
+    "qwen": "DASHSCOPE_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+}
 
 
 async def _runtime_cfg() -> dict:
@@ -127,7 +131,12 @@ async def _eff_key(provider: str) -> str:
 
 # --------------------------------------------------------------------------- #
 # 视觉适配器(读小票) —— 注意各家 image_url 格式不同(实测)。模型/key 由路由解析后传入。
+# ★视觉输出上限: 智谱 GLM-4V **硬限 max_tokens∈[1,1024]**(超了报 400 code 1210), 故视觉一律用 1024;
+#   客户端按页栅格化、每次只发一页, 一页小票的结构化 JSON(十几条明细)远在 1024 内, 够用。
 # --------------------------------------------------------------------------- #
+_VISION_MAX_TOKENS = 1024
+
+
 async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
     """智谱 GLM-4V(免费)。image_url.url = 纯 base64(无 data: 前缀)。"""
     txt, _ = await _openai_chat(
@@ -143,6 +152,7 @@ async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
                 ],
             }
         ],
+        max_tokens=_VISION_MAX_TOKENS,
     )
     return _extract_json(txt)
 
@@ -165,6 +175,7 @@ async def _vision_qwen(image_b64: str, model: str, key: str) -> dict:
                 ],
             }
         ],
+        max_tokens=_VISION_MAX_TOKENS,
     )
     return _extract_json(txt)
 
@@ -214,6 +225,7 @@ async def _vision_openai(image_b64: str, model: str, key: str, url: str) -> dict
                 ],
             }
         ],
+        max_tokens=_VISION_MAX_TOKENS,
     )
     return _extract_json(txt)
 
@@ -318,7 +330,9 @@ async def route_vision(image_b64: str) -> dict:
     """读小票 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。
     供应商顺序/模型/key/对答案开关 可被软件里的 runtime_config + provider_secrets 覆盖(空则 env 默认)。"""
     cfg = await _runtime_cfg()
-    order = _eff_order("vision", cfg, config.VISION_PROVIDERS)  # 含自定义供应商(_call_vision 据 base_url 调)
+    order = _eff_order(
+        "vision", cfg, config.VISION_PROVIDERS
+    )  # 含自定义供应商(_call_vision 据 base_url 调)
     cross_raw = (cfg.get("vision_cross_check") or "").strip()
     cross_on = cross_raw in ("1", "true", "True") if cross_raw else config.VISION_CROSS_CHECK
     errors = []
@@ -356,7 +370,9 @@ async def route_chat(messages: list) -> dict:
     errors = []
     for p in _eff_order("chat", cfg, config.CHAT_PROVIDERS):
         try:
-            reply = await _chat_call(p, messages, _eff_model("chat", p, cfg), await _eff_key(p), cfg)
+            reply = await _chat_call(
+                p, messages, _eff_model("chat", p, cfg), await _eff_key(p), cfg
+            )
             return {"reply": reply, "provider": p}
         except Exception as e:  # noqa: BLE001
             errors.append(f"{p}:{e}")
