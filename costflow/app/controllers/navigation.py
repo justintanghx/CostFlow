@@ -245,16 +245,19 @@ class NavigationMixin:
         sb = getattr(self, "_v2_primary_sidebar", None)
         if central is None or sb is None:
             return
-        h = sb.height() or central.height()  # 与第一侧边栏高度一致
-        x = sb.geometry().right() + 1
+        # 与浮起的第一侧边栏对齐: 同样的顶/高, 之间留 8px 间距 → 一排浮起圆角面板。
+        geo = sb.geometry()
+        top = geo.top()
+        h = sb.height() or central.height()
+        x = geo.right() + 8
         sec = getattr(self, "_v2_second_sidebar", None)
         if sec is not None and not sec.isHidden():  # 已 show 即定位(不依赖窗口在屏)
-            sec.setGeometry(x, 0, sec.width(), h)
+            sec.setGeometry(x, top, sec.width(), h)
             sec.raise_()
-            x = sec.geometry().right() + 1
+            x = sec.geometry().right() + 8
         nm = getattr(self, "_v2_narrow_menu", None)
         if nm is not None and not nm.isHidden():
-            nm.setGeometry(x, 0, nm.width(), h)
+            nm.setGeometry(x, top, nm.width(), h)
             nm.raise_()
 
     def resizeEvent(self, event):  # type: ignore[override]

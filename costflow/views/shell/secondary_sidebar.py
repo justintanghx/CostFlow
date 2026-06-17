@@ -149,7 +149,8 @@ class SecondarySidebar(QFrame):
     def _apply_style(self) -> None:
         self.setStyleSheet(
             """
-            #SecondarySidebar { background: #12151B; border-right: 1px solid #1F2533; }
+            #SecondarySidebar { background: #12151B; border: 1px solid #1F2533;
+                                border-radius: 16px; }
             #SecondarySidebar QLabel { background: transparent; }
             #SecKind { color: #5C677A; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
             #SecScope { color: #F4F7FB; font-size: 17px; font-weight: 700; }

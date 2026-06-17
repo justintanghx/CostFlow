@@ -207,6 +207,75 @@ def _draw_report(p: QPainter, r: QRectF) -> None:
         p.drawLine(QPointF(x, base), QPointF(x, base - doc.height() * heights[i]))
 
 
+def _draw_data(p: QPainter, r: QRectF) -> None:
+    """数据：数据库圆柱。"""
+    ew = r.width()
+    eh = r.height() * 0.26
+    top = QRectF(r.x(), r.y(), ew, eh)
+    p.drawEllipse(top)
+    p.drawLine(QPointF(r.x(), r.y() + eh / 2), QPointF(r.x(), r.bottom() - eh / 2))
+    p.drawLine(QPointF(r.right(), r.y() + eh / 2), QPointF(r.right(), r.bottom() - eh / 2))
+    p.drawArc(QRectF(r.x(), r.bottom() - eh, ew, eh), 180 * 16, 180 * 16)
+    p.drawArc(QRectF(r.x(), r.center().y() - eh / 2, ew, eh), 180 * 16, 180 * 16)
+
+
+def _draw_export(p: QPainter, r: QRectF) -> None:
+    """导出：向上的箭头 + 托盘。"""
+    cx = r.center().x()
+    p.drawLine(QPointF(cx, r.y()), QPointF(cx, r.center().y() + r.height() * 0.08))
+    d = r.width() * 0.2
+    p.drawLine(QPointF(cx, r.y()), QPointF(cx - d, r.y() + d))
+    p.drawLine(QPointF(cx, r.y()), QPointF(cx + d, r.y() + d))
+    tray = r.bottom() - r.height() * 0.14
+    p.drawLine(QPointF(r.x(), tray), QPointF(r.x(), r.bottom()))
+    p.drawLine(QPointF(r.right(), tray), QPointF(r.right(), r.bottom()))
+    p.drawLine(QPointF(r.x(), r.bottom()), QPointF(r.right(), r.bottom()))
+
+
+def _draw_save(p: QPainter, r: QRectF) -> None:
+    """保存/同步：云 + 双向箭头。"""
+    cloud = QRectF(r.x(), r.y() + r.height() * 0.1, r.width(), r.height() * 0.5)
+    p.drawArc(cloud, 20 * 16, 140 * 16)
+    p.drawArc(QRectF(r.x() + r.width() * 0.4, r.y(), r.width() * 0.6, r.height() * 0.5), 0, 180 * 16)
+    p.drawLine(QPointF(r.x(), r.center().y() + r.height() * 0.1), QPointF(r.right(), r.center().y() + r.height() * 0.1))
+    y = r.bottom() - r.height() * 0.04
+    p.drawLine(QPointF(r.x() + r.width() * 0.3, r.center().y() + r.height() * 0.22), QPointF(r.right() - r.width() * 0.3, y - r.height() * 0.16))
+
+
+def _draw_tools(p: QPainter, r: QRectF) -> None:
+    """工具：扳手。"""
+    p.drawLine(QPointF(r.x() + r.width() * 0.28, r.bottom() - r.height() * 0.28),
+               QPointF(r.right() - r.width() * 0.3, r.y() + r.height() * 0.3))
+    head = QRectF(r.x() + r.width() * 0.5, r.y() + r.height() * 0.04, r.width() * 0.44, r.height() * 0.44)
+    p.drawArc(head, -30 * 16, 300 * 16)
+    foot = QRectF(r.x() + r.width() * 0.04, r.bottom() - r.height() * 0.46, r.width() * 0.34, r.height() * 0.34)
+    p.drawEllipse(foot)
+
+
+def _draw_ai(p: QPainter, r: QRectF) -> None:
+    """AI：四角星火花。"""
+    cx, cy = r.center().x(), r.center().y()
+    big = r.width() * 0.42
+    path = QPainterPath()
+    path.moveTo(cx, cy - big)
+    path.cubicTo(QPointF(cx + big * 0.16, cy - big * 0.16), QPointF(cx + big * 0.16, cy - big * 0.16), QPointF(cx + big, cy))
+    path.cubicTo(QPointF(cx + big * 0.16, cy + big * 0.16), QPointF(cx + big * 0.16, cy + big * 0.16), QPointF(cx, cy + big))
+    path.cubicTo(QPointF(cx - big * 0.16, cy + big * 0.16), QPointF(cx - big * 0.16, cy + big * 0.16), QPointF(cx - big, cy))
+    path.cubicTo(QPointF(cx - big * 0.16, cy - big * 0.16), QPointF(cx - big * 0.16, cy - big * 0.16), QPointF(cx, cy - big))
+    p.drawPath(path)
+    s = r.width() * 0.16
+    p.drawLine(QPointF(r.right() - s, r.y() + s * 0.4), QPointF(r.right() - s, r.y() + s * 1.6))
+    p.drawLine(QPointF(r.right() - s * 1.6, r.y() + s), QPointF(r.right() - s * 0.4, r.y() + s))
+
+
+def _draw_globe(p: QPainter, r: QRectF) -> None:
+    """语言：地球。"""
+    p.drawEllipse(r)
+    p.drawArc(QRectF(r.x() + r.width() * 0.28, r.y(), r.width() * 0.44, r.height()), 90 * 16, 180 * 16)
+    p.drawArc(QRectF(r.x() + r.width() * 0.28, r.y(), r.width() * 0.44, r.height()), -90 * 16, 180 * 16)
+    p.drawLine(QPointF(r.x(), r.center().y()), QPointF(r.right(), r.center().y()))
+
+
 def _draw_dot(p: QPainter, r: QRectF) -> None:
     p.drawEllipse(r.center(), 2.0, 2.0)
 
@@ -266,6 +335,33 @@ def logo_pixmap(size: int = 32) -> QPixmap:
     return pm
 
 
+def avatar_icon_pixmap(size: int = 32) -> QPixmap:
+    """符合软件风格的圆形头像图标：绿色渐变圆（同品牌徽标）+ 白色人形剪影，不显文字。"""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    r = QRectF(1, 1, size - 2, size - 2)
+    grad = QLinearGradient(r.topLeft(), r.bottomRight())
+    grad.setColorAt(0.0, QColor("#22C55E"))
+    grad.setColorAt(1.0, QColor("#0E7C3A"))
+    p.setBrush(QBrush(grad))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(r)
+    clip = QPainterPath()
+    clip.addEllipse(r)
+    p.setClipPath(clip)  # 人形剪影裁进圆内
+    p.setBrush(QColor("#FFFFFF"))
+    head_r = size * 0.155
+    p.drawEllipse(QPointF(size / 2.0, size * 0.40), head_r, head_r)
+    sh = QRectF(size * 0.24, size * 0.58, size * 0.52, size * 0.46)
+    body = QPainterPath()
+    body.addRoundedRect(sh, size * 0.24, size * 0.24)
+    p.drawPath(body)
+    p.end()
+    return pm
+
+
 def avatar_pixmap(initials: str, size: int = 34, *, bg: str = "#1E2A44", fg: str = "#9FB3CC", ring: str = "") -> QPixmap:
     """圆形头像占位：底色圆 + 居中缩写文字（可选描边环）。"""
     pm = QPixmap(size, size)
@@ -304,4 +400,10 @@ _DRAWERS = {
     "flow": _draw_flow,
     "payment": _draw_payment,
     "report": _draw_report,
+    "data": _draw_data,
+    "export": _draw_export,
+    "save": _draw_save,
+    "tools": _draw_tools,
+    "ai": _draw_ai,
+    "globe": _draw_globe,
 }

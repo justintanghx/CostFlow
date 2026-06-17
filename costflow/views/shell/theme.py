@@ -54,8 +54,45 @@ GRID_HOVER = "#EEF6EE"  # 悬停底（浅绿，沿用现值）
 SCROLL_HANDLE = "#C7CDD4"
 SCROLL_HANDLE_HOVER = "#AEB6BF"
 
-# ── 字体（本批用系统字体不打包；Win11 中英都干净）─────────────────────────
-FONT_STACK = '"Microsoft YaHei UI", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif'
+# ── 字体（大公司字体风格；不打包字体，优先取各平台最现代的企业级无衬线）──────────
+# Latin 先取 Win11 现代字 Segoe UI Variable / Segoe UI（微软全线产品同款，"大厂感"），
+# 缺则 Inter；CJK 落到 Microsoft YaHei UI / PingFang SC / 思源黑体。Qt6 按 setFamilies
+# 逐字回退：英文数字走 Segoe（更挺拔克制），中文走雅黑（干净商务）。
+FONT_FAMILIES = (
+    "Segoe UI Variable Text",
+    "Segoe UI Variable",
+    "Segoe UI",
+    "Inter",
+    "Microsoft YaHei UI",
+    "PingFang SC",
+    "Source Han Sans SC",
+    "Noto Sans CJK SC",
+    "Microsoft YaHei",
+)
+FONT_STACK = ", ".join(f'"{f}"' for f in FONT_FAMILIES) + ", sans-serif"
+
+
+def base_font(point_size: int = 9):
+    """全局基准字体（大公司风格无衬线 + 抗锯齿），供 ``apply_global_font`` 用。"""
+    from PyQt6.QtGui import QFont
+
+    f = QFont()
+    f.setFamilies(list(FONT_FAMILIES))
+    f.setPointSize(point_size)
+    try:
+        f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        f.setHintingPreference(QFont.HintingPreference.PreferDefaultHinting)
+    except Exception:
+        pass
+    return f
+
+
+def apply_global_font(app, point_size: int = 9) -> None:
+    """给 QApplication 设全局字体，让所有控件（含原生菜单/对话框/表头）统一企业级字体。"""
+    try:
+        app.setFont(base_font(point_size))
+    except Exception as e:  # noqa: BLE001
+        print(f"apply_global_font warning: {e}")
 
 
 def _scrollbars() -> str:

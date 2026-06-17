@@ -36,11 +36,12 @@ def _menu_qss() -> str:
     """
 
 
-def build_top_menu_bar(window) -> QMenuBar:
-    """构建并返回主窗口顶部 ``QMenuBar``（动作复用现有 action_id / 方法）。"""
-    mb = QMenuBar(window)
-    mb.setObjectName("ShellMenuBar")
-    mb.setStyleSheet(_menu_qss())
+def build_menus(window, parent) -> list:
+    """构建 5 个下拉菜单（数据/导出/保存同步/工具/AI），返回 ``[(label, icon_kind, QMenu)]``。
+
+    动作复用现有 ``action_id`` / 方法（零新逻辑）。供顶部菜单栏 **与** 自定义深色顶栏共用,
+    保证两者动作完全一致。
+    """
 
     def emit(aid: str):
         return lambda _checked=False, x=aid: window._v2_on_toolbar_action(x, {})
@@ -60,7 +61,7 @@ def build_top_menu_bar(window) -> QMenuBar:
         return a
 
     # ---- 数据 --------------------------------------------------------------
-    m_data = mb.addMenu(_t("menu.data", "数据"))
+    m_data = QMenu(_t("menu.data", "数据"), parent)
     sub_auto = m_data.addMenu(_t("menu.auto_update", "自动更新数据源"))
     add(sub_auto, "Speed Lark", "auto_update.speed_lark")
     add(sub_auto, "Ramp", "auto_update.ramp")
@@ -73,7 +74,7 @@ def build_top_menu_bar(window) -> QMenuBar:
     add(m_data, _t("menu.import_help", "导入格式说明…"), "manual_import.format_help")
 
     # ---- 导出 --------------------------------------------------------------
-    m_exp = mb.addMenu(_t("menu.export", "导出"))
+    m_exp = QMenu(_t("menu.export", "导出"), parent)
     add(m_exp, _t("menu.export.cur_xlsx", "导出当前显示页 (Excel)"), "export.current.xlsx")
     add(m_exp, _t("menu.export.cur_csv", "导出当前显示页 (CSV)"), "export.current.csv")
     m_exp.addSeparator()
@@ -84,13 +85,13 @@ def build_top_menu_bar(window) -> QMenuBar:
     add(m_exp, _t("menu.export.all_csv", "导出所有项目 (CSV)"), "export.all.csv")
 
     # ---- 保存 / 同步 -------------------------------------------------------
-    m_save = mb.addMenu(_t("menu.save", "保存/同步"))
+    m_save = QMenu(_t("menu.save", "保存/同步"), parent)
     add(m_save, _t("tb.save.local", "保存至本地"), "save.local")
     add(m_save, _t("tb.save.upload", "上传修改至云端"), "sync.upload")
     add(m_save, _t("tb.save.pull", "从其他用户同步修改"), "sync.pull")
 
     # ---- 工具 --------------------------------------------------------------
-    m_tools = mb.addMenu(_t("menu.tools", "工具"))
+    m_tools = QMenu(_t("menu.tools", "工具"), parent)
     add(m_tools, _t("tb.recalc", "重算…"), "edit.recalc")
     add(m_tools, _t("tb.columns", "列显示/隐藏…"), "columns.toggle")
     sub_split = m_tools.addMenu(_t("menu.splits", "被拆分行"))
@@ -107,21 +108,37 @@ def build_top_menu_bar(window) -> QMenuBar:
     )
 
     # ---- AI ----------------------------------------------------------------
-    m_ai = mb.addMenu(_t("menu.ai", "AI"))
+    m_ai = QMenu(_t("menu.ai", "AI"), parent)
     add(m_ai, _t("tb.ai.local_settings", "本地 AI 设置（Ollama）…"), "ai.local_settings")
     add(m_ai, _t("tb.ai.doc_import", "AI 识别文档…"), "ai.doc_import")
     add(m_ai, _t("tb.ai.local_review", "本地 AI 复核识别（所选/低置信行）"), "ai.local_review")
     add(m_ai, _t("tb.ai.health_check", "本地体检 / 附件搜索…"), "ai.health_check")
     add(m_ai, _t("tb.ai.file_translate", "文件翻译…"), "ai.file_translate")
 
-    # ---- 语言切换（顶层动作）----------------------------------------------
+    return [
+        (_t("menu.data", "数据"), "data", m_data),
+        (_t("menu.export", "导出"), "export", m_exp),
+        (_t("menu.save", "保存/同步"), "save", m_save),
+        (_t("menu.tools", "工具"), "tools", m_tools),
+        (_t("menu.ai", "AI"), "ai", m_ai),
+    ]
+
+
+def build_top_menu_bar(window) -> QMenuBar:
+    """构建并返回主窗口顶部 ``QMenuBar``（保留为后备；主壳用 :func:`top_bar.build_top_bar`）。"""
+    mb = QMenuBar(window)
+    mb.setObjectName("ShellMenuBar")
+    mb.setStyleSheet(_menu_qss())
+    for label, _icon, menu in build_menus(window, mb):
+        menu.setTitle(label)
+        mb.addMenu(menu)
+
     a_lang = QAction(_t("menu.language", "中 / EN"), mb)
     fn_lang = getattr(window, "_v2_toggle_language", None)
     if fn_lang is not None:
         a_lang.triggered.connect(lambda _checked=False, f=fn_lang: f())
     mb.addAction(a_lang)
 
-    # ---- 右上角：账户 + 软件信息（复用已建按钮）---------------------------
     corner = QWidget(mb)
     ch = QHBoxLayout(corner)
     ch.setContentsMargins(0, 0, 6, 0)

@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.views.shell import theme
-from costflow.views.shell.sidebar_icons import avatar_pixmap, logo_pixmap, make_icon
+from costflow.views.shell.sidebar_icons import avatar_icon_pixmap, logo_pixmap, make_icon
 
 COLLAPSED_W = 66
 EXPANDED_W = 210  # owner: 第一侧边栏窄一点, 别占太多窗口
@@ -381,16 +381,15 @@ class PrimarySidebar(QWidget):
         self._refresh_icons()
 
     def _refresh_avatar(self) -> None:
-        initials = (self._user_name or "U").strip()[:2]
-        self.lbl_avatar.setPixmap(
-            avatar_pixmap(initials, 34, bg=self._pal.avatar_bg, fg=theme.ACCENT, ring=theme.ACCENT)
-        )
+        # 用设计的人形头像图标(绿圆+白剪影, 同品牌徽标), 不显文字缩写(owner)。
+        self.lbl_avatar.setPixmap(avatar_icon_pixmap(34))
 
     def _apply_style(self) -> None:
         p = self._pal
         self.setStyleSheet(
             f"""
-            #PrimarySidebar {{ background: {p.bg}; border-right: 1px solid {p.border}; }}
+            #PrimarySidebar {{ background: {p.bg}; border: 1px solid {p.border};
+                          border-radius: 18px; }}
             #PrimarySidebar QLabel {{ background: transparent; }}
             #NavBrand {{ color: {p.brand}; font-size: 15px; font-weight: 700; background: transparent; }}
             #NavToggle {{ border: none; background: transparent; color: {p.text_muted};

@@ -839,8 +839,11 @@ class MainWindow(
         # 大改造 Part1 Phase3: 外层 = [左侧主侧边栏 | 数据列]。后续所有控件仍加进 ``root``
         # (= 数据列的纵向布局), 故下方既有装配代码无需改动。
         shell_h = QHBoxLayout(central)
-        shell_h.setContentsMargins(0, 0, 0, 0)
-        shell_h.setSpacing(0)
+        # Phase6 视觉统一(owner: FreshCart 式浮起圆角面板): 第一侧边栏带间距浮在画布上(左/上/下
+        # 留白 + 与数据区之间留白); 右=0 让数据区贴窗右(数据卡片自带内边距)。数据区底色=画布,
+        # 故其侧的留白无缝。级联浮层(第二/窄菜单)也据此对齐浮起。
+        shell_h.setContentsMargins(10, 10, 0, 10)
+        shell_h.setSpacing(10)
         self._v2_primary_sidebar = self._nav_build_sidebar()
         shell_h.addWidget(self._v2_primary_sidebar)
         from costflow.views.shell.canvas_area import CanvasArea
@@ -876,7 +879,8 @@ class MainWindow(
         self.btn_excel_help = QPushButton(_lbl("格式说明"))
         self.btn_info = QPushButton(_lbl("软件信息"))
         self.lbl_excel_status = QLabel("尚未导入 Excel")
-        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        # 闲置态用柔和灰(非刺眼红); 成功/失败的动态着色在加载流程里仍会覆盖。
+        self.lbl_excel_status.setStyleSheet("color: #8A94A6; font-weight: 600;")
         self.lbl_source_meta_status = QLabel("上次更新：暂无记录")
         self.lbl_source_meta_status.setStyleSheet("color: #5f6368;")
         self.lbl_lark_refresh_status = QLabel("Lark: 空闲")
@@ -941,6 +945,23 @@ class MainWindow(
 
         self._v2_status_bar = QStatusBar(self)
         self.setStatusBar(self._v2_status_bar)
+        # Phase6 视觉统一(owner: 底部状态栏别突兀): 干净的卡片式底栏——白底 + 顶部细分隔线,
+        # 去掉默认 item 之间的竖分隔与右下尺寸抓手, 进度条做成细圆角绿条, 文字统一柔和灰。
+        self._v2_status_bar.setSizeGripEnabled(False)
+        self._v2_status_bar.setStyleSheet(
+            f"""
+            QStatusBar {{ background: {_shell_theme.SURFACE};
+                          border-top: 1px solid {_shell_theme.LINE}; }}
+            QStatusBar::item {{ border: none; }}
+            QStatusBar QLabel {{ color: {_shell_theme.INK_MUTED}; font-size: 12px; padding: 0 4px; }}
+            QStatusBar QProgressBar {{ border: none; background: {_shell_theme.RAISED};
+                          border-radius: 5px; max-height: 10px; max-width: 120px;
+                          text-align: center; color: {_shell_theme.INK_MUTED}; font-size: 10px; }}
+            QStatusBar QProgressBar::chunk {{ background: {_shell_theme.ACCENT};
+                          border-radius: 5px; }}
+            QStatusBar QPushButton {{ padding: 3px 9px; font-size: 11px; }}
+            """
+        )
         self.btn_refresh_lark_data.setVisible(False)  # 已在「数据」菜单, 状态栏不重复
         self._v2_status_bar.addWidget(self.lbl_excel_status, 1)
         for _w in (
@@ -1564,11 +1585,9 @@ class MainWindow(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self._v2_grid_summary_bar.setStyleSheet(
-            "font-size: 13px; font-weight: 600; color: #0f5132; "
-            "background: #e9f5ee; border: 1px solid #b7dfc4; "
-            "border-radius: 4px; padding: 6px 10px;"
+            "font-size: 13px; font-weight: 600; color: #0f5132; background: transparent;"
         )
-        data_layout.addWidget(self._v2_grid_summary_bar)
+        # owner: 与下方「选区」合并成一条底栏, 此处不单独入布局(见 _v2_bottom_bar)。
 
         # Batch A5: undo/redo stack for cell edits. The TopToolbar buttons
         # are toggled via the canUndoChanged / canRedoChanged signals.
@@ -1588,11 +1607,24 @@ class MainWindow(
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self._v2_undo_stack.redo)
 
         self.lbl_selection_stats = QLabel("选区：金额数量0 合计0.00 平均0.00")
-        self.lbl_selection_stats.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.lbl_selection_stats.setStyleSheet(
-            "font-size: 13px; font-weight: bold; color: #188038; padding: 4px;"
+        self.lbl_selection_stats.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        data_layout.addWidget(self.lbl_selection_stats)
+        self.lbl_selection_stats.setStyleSheet(
+            "font-size: 13px; font-weight: bold; color: #188038; background: transparent;"
+        )
+        # owner: 把「当前展示…」与「选区…」合并成一条底栏(左=当前展示 / 右=选区), 视觉更统一。
+        self._v2_bottom_bar = QWidget(data_widget)
+        self._v2_bottom_bar.setObjectName("v2_bottom_bar")
+        self._v2_bottom_bar.setStyleSheet(
+            "#v2_bottom_bar { background: #e9f5ee; border: 1px solid #b7dfc4; border-radius: 8px; }"
+        )
+        _bb = QHBoxLayout(self._v2_bottom_bar)
+        _bb.setContentsMargins(12, 5, 12, 5)
+        _bb.setSpacing(14)
+        _bb.addWidget(self._v2_grid_summary_bar, 1)
+        _bb.addWidget(self.lbl_selection_stats, 0)
+        data_layout.addWidget(self._v2_bottom_bar)
         # 条 16: 底部「高级功能」提示条已按 owner 要求移除。
         self.budget_box = QGroupBox()
         budget_layout = QHBoxLayout(self.budget_box)
@@ -1612,18 +1644,20 @@ class MainWindow(
         root.addWidget(data_widget, 1)
         data_col.set_card(data_widget)  # 让画布在卡片几何后绘柔和阴影
 
-        # 大改造 Part1 Phase3: 顶部菜单栏(全局操作) + 右上角账户/软件信息。账户按钮
-        # (_v2_account_btn) 与软件信息(btn_info) 已在前面建好, build_top_menu_bar 会把它们
-        # 移到菜单栏右上角 corner(从原工具条/状态条移出)。零新逻辑: 动作 action_id 不变。
+        # 大改造 Part1 Phase3/Phase6: 顶部菜单栏(全局操作) + 右上角账户/软件信息。
+        # Phase6 视觉统一: 用与侧边栏同系的【深色磨玻璃顶栏】(setMenuWidget)替代白色 QMenuBar,
+        # 消除「侧栏深 / 菜单栏白」的割裂; 菜单做成 图标+文字 按钮, 悬停放大上浮(Apple-dock 感)。
+        # 账户(_v2_account_btn)/软件信息(btn_info) 已在前面建好, 顶栏把它们移到右侧并深色化。
+        # 零新逻辑: 动作 action_id 完全不变(与 build_top_menu_bar 共用 build_menus)。
         try:
-            from costflow.views.shell.top_menu_bar import build_top_menu_bar
+            from costflow.views.shell.top_bar import build_top_bar
 
-            self.setMenuBar(build_top_menu_bar(self))
+            self.setMenuWidget(build_top_bar(self))
         except Exception as e:
             import traceback
 
             traceback.print_exc()
-            print(f"top menu bar init failed: {e}")
+            print(f"top bar init failed: {e}")
 
         self.download_box = QGroupBox()
         download_layout = QGridLayout(self.download_box)
@@ -4074,8 +4108,6 @@ class MainWindow(
 
             split_total = 0.0
             seen_row_ids = set()
-            payers = set()
-            payees = set()
             visible_row_ids = {r.row_id for r in visible_rows}
             engine = getattr(self, "_costflow_split_engine", None)
             parent_row_ids = set()
@@ -4089,16 +4121,12 @@ class MainWindow(
                 if r.row_id in seen_row_ids:
                     continue
                 seen_row_ids.add(r.row_id)
-                payers.add(r.cells.get("payer", ""))
-                payees.add(r.cells.get("payee", ""))
                 if r.row_id in parent_row_ids:
                     continue
                 try:
                     split_total += float(r.raw_cells.get("split_amount") or 0.0)
                 except (TypeError, ValueError):
                     pass
-            payers.discard("")
-            payees.discard("")
 
             download_note = ""
             if getattr(self, "download_active", False):
@@ -4122,7 +4150,6 @@ class MainWindow(
                 download_note = f" | 本次下载 {progress} 成功{success} 失败{failed} 跳过{skipped}"
             self._v2_grid_summary_bar.setText(
                 f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
-                f"付款人 {len(payers):,} 收款人 {len(payees):,} | "
                 f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}{download_note}"
             )
         except Exception as e:
@@ -4784,6 +4811,14 @@ def main():
         QApplicationClass = QApplication
     app = QApplicationClass(sys.argv)
     app.setStyle("Fusion")
+    # Phase6 字体整体设计(owner): 全局企业级字体(Segoe UI Variable + 雅黑回退), 让原生
+    # 菜单/对话框/表头也统一(不只 QSS 命中的控件)。
+    try:
+        from costflow.views.shell import theme as _shell_theme
+
+        _shell_theme.apply_global_font(app)
+    except Exception as e:
+        print(f"global font warning: {e}")
     window = MainWindow()
     # Phase 1 登录: open the DB and run the login gate BEFORE showing the window.
     # No-op offline / when the server is unconfigured / under pytest — see

@@ -101,7 +101,8 @@ class NarrowViewMenu(QFrame):
     def _apply_style(self) -> None:
         self.setStyleSheet(
             """
-            #NarrowViewMenu { background: #15181F; border-right: 1px solid #232A3A; }
+            #NarrowViewMenu { background: #15181F; border: 1px solid #232A3A;
+                              border-radius: 16px; }
             #NvScope { color: #6E7889; font-size: 11px; font-weight: 600; letter-spacing: 1px;
                        padding-left: 6px; background: transparent; }
             #NvItem { border: none; background: transparent; color: #C3CCDA; text-align: left;
