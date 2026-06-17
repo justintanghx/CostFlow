@@ -33,6 +33,10 @@ def _is_installed(module_name: str) -> bool:
 
 
 def install_requirements():
+    # 打包成 EXE(PyInstaller)后依赖已随包: ``sys.executable`` 是 EXE 不是 python 解释器,
+    # 再走 ``-m pip install`` 会失败/卡住。冻结态直接跳过自检(发布 EXE 不联网装依赖)。
+    if getattr(sys, "frozen", False):
+        return
     print("正在进行环境自检...")
     required_packages = {
         "PyQt6": "PyQt6",
