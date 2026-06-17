@@ -1451,12 +1451,6 @@ class AnalysisMixin:
         if action_id == "ai.local_settings":
             self._v2_open_local_ai_settings()
             return
-        if action_id == "ai.doc_import":
-            self._v2_open_doc_import()
-            return
-        if action_id == "ai.local_review":
-            self._v2_local_ai_review()
-            return
         if action_id == "ai.health_check":
             self._v2_open_health_check()
             return
@@ -2554,7 +2548,9 @@ class AnalysisMixin:
                 oid = str(r.raw_cells.get("off_process_id") or "")
                 if oid:
                     oids.append(oid)
-                    olabels[oid] = str(r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid)
+                    olabels[oid] = str(
+                        r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid
+                    )
                     oprojects[oid] = str(r.cells.get("op_project") or "")
         oids = [o for o in dict.fromkeys(oids) if o]
         if not oids:
@@ -2571,8 +2567,11 @@ class AnalysisMixin:
                 dao.soft_delete("local", o)
                 self._v2_enqueue_sync("off_process_cost", o, {"org_id": "local", "id": o})
                 self._v2_log_master_change(
-                    "delete", "off_process_cost", o,
-                    project_id=oprojects.get(o, ""), label=olabels.get(o, o),
+                    "delete",
+                    "off_process_cost",
+                    o,
+                    project_id=oprojects.get(o, ""),
+                    label=olabels.get(o, o),
                 )
         except Exception as e:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
@@ -3186,25 +3185,103 @@ class AnalysisMixin:
 
     # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
     def _v2_gateway_token_provider(self):
-        """返回 ()->token 回调: 取当前登录的 Supabase access_token(给 AI 网关鉴权; 未登录→None)。
+        """返回 ()->token 回调: 取**当前登录主客户端**的 Supabase access_token(给 AI 网关鉴权;
+        未登录/离线/异常 → None → 网关 is_available()=False → vision_eye 自动退回本地)。
 
-        缓存一个 CloudClient(它内部刷新会话); 每次回调取当前 token。取不到(未登录/异常)→ None →
-        网关 is_available()=False → vision_eye 自动退回本地。"""
+        ★修(2026-06-17, owner 明明登录了云视觉却恒走本地): 旧实现新建一个一次性 CloudClient + 调
+        ``restore_user_from_settings()`` —— 但它**只恢复 user_id/email/username、不建立 live session**,
+        于是 ``_access_token()`` 恒空 → 网关令牌恒 None → 即便已登录, 云视觉也永远拿不到 token、退回
+        本地。改为**复用 app 已登录的 ``_costflow_cloud``**(在线心跳/同步都用它, 确有 live token)。"""
 
         def _get():
             try:
-                client = getattr(self, "_v2_gw_cloud_client", None)
-                if client is None:
-                    from costflow.services.cloud import CloudClient
-
-                    client = CloudClient(self._costflow_db)
-                    client.restore_user_from_settings()
-                    self._v2_gw_cloud_client = client
-                return client._access_token() or None
+                cloud = getattr(self, "_costflow_cloud", None)
+                if cloud is None:
+                    return None
+                tok = cloud._access_token() or ""
+                if tok:
+                    return tok
+                # ★离线「记住密码」会话: 心跳靠 session_id 仍显示「在线」, 但**没有实时 JWT** →
+                #   _access_token() 空 → 网关认证失败 → 云视觉用不了(owner 明明在线却恒走本地的真因)。
+                #   用记住的密码静默在线登录一次, 建立 live session 拿到令牌(同 change_password 的手法)。
+                try:
+                    pw = cloud.remembered_password()
+                except Exception:  # noqa: BLE001
+                    pw = None
+                email = getattr(cloud, "_user_email", "") or ""
+                if pw and email and cloud.login(email, pw):
+                    return cloud._access_token() or None
+                return None
             except Exception:  # noqa: BLE001 — 取 token 失败按未登录处理(退回本地)
                 return None
 
         return _get
+
+    def _v2_attachment_path_for(self, rec, di=None):
+        """找这条流程已下载的附件路径(供 AI 分析读取)。
+
+        owner 报「明明下载了却说没下载」根因: 网格右键「下载此行附件」走 legacy 下载器(DownloadWorker),
+        它把文件存进 ``build_task_dir(save_dir, 下载器同款 legacy dict)`` 文件夹, **但不写 downloads_index
+        表**; 而本地核对原来只查那张表 → 永远说没下载。这里加兜底: 索引查不到就**用下载器同款 legacy dict
+        + save_mode** 复算出同一个文件夹去扫(早先 bug 是直接拿 v2 Record 算, process_id 取不到→文件夹名
+        对不上→永远扫不到), 找不到再宽松扫 save_dir 下名字含本行单号的子文件夹; 命中即回填索引自愈。
+        查不到一律返回 None(与原行为一致, 不引入回归)。"""
+        import os
+
+        rid = getattr(rec, "record_id", None)
+        # ① 下载索引(ACTION_DOWNLOAD 适配器路径会写这张表)。
+        if di is not None and rid is not None:
+            try:
+                p = di.first_existing_path(rid)
+                if p:
+                    return p
+            except Exception:  # noqa: BLE001
+                pass
+        # ② 兜底: 扫真实下载文件夹(legacy 下载器存这里但不写索引)。
+        base = getattr(self, "save_dir", "") or ""
+        if not base or not os.path.isdir(base):
+            return None
+
+        def _first_file(folder):
+            try:
+                if folder and os.path.isdir(folder):
+                    for n in sorted(os.listdir(folder)):
+                        fp = os.path.join(folder, n)
+                        if os.path.isfile(fp):
+                            return fp
+            except OSError:
+                pass
+            return None
+
+        found = None
+        try:
+            from costflow.text_utils import build_task_dir
+
+            # ★关键: 用下载器**同款** legacy dict 复算文件夹(下载就是用它存的, 同样输入→同一文件夹)。
+            legacy = self._record_to_legacy_dict(rec)
+            try:
+                legacy["save_mode"] = self.cmb_save_mode.currentData()
+            except Exception:  # noqa: BLE001 — 无该控件就让 build_task_dir 走默认(命名子文件夹)
+                pass
+            found = _first_file(build_task_dir(base, legacy))
+            # 宽松兜底: save_mode/命名有出入时, 扫 base 下名字含本行单号的子文件夹。
+            if not found:
+                token = str(legacy.get("process_id") or legacy.get("request_no") or "").strip()
+                if token:
+                    for n in sorted(os.listdir(base)):
+                        sub = os.path.join(base, n)
+                        if os.path.isdir(sub) and token in n:
+                            found = _first_file(sub)
+                            if found:
+                                break
+        except Exception as e:  # noqa: BLE001 — 扫描失败按"没下载"处理, 不阻断
+            print(f"attachment folder scan warning rid={rid}: {e}")
+        if found and di is not None and rid is not None:
+            try:
+                di.mark_downloaded(rid, "", found)  # 自愈: 回填索引, 下次直接命中
+            except Exception:  # noqa: BLE001
+                pass
+        return found
 
     def _v2_local_reconcile(self, *, context=None) -> None:
         """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
@@ -3242,7 +3319,7 @@ class AnalysisMixin:
         jobs, labels, with_file = [], {}, 0
         for rec in recs:
             rid = rec.record_id
-            path = di.first_existing_path(rid) if di is not None else None
+            path = self._v2_attachment_path_for(rec, di)
             if path:
                 with_file += 1
             jobs.append(
@@ -3279,6 +3356,21 @@ class AnalysisMixin:
             )
         except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
             print(f"vision eye select warning: {e}")
+        # owner(2026-06-17): 读取小票/发票要走云端 AI。云端没就绪还闷头用本地 → 出垃圾且用户不自知
+        # (收款单位/明细常错)。挑明: 没选上云视觉(未登录 / 未配 key)就先问、让用户决定, 不再静默本地。
+        if vision_eye is None:
+            choice = QMessageBox.question(
+                self,
+                "云端 AI 未就绪",
+                "AI 读取小票/发票本应走云端, 但现在没就绪 —— 多半是「没登录账号」"
+                "(登录后由服务器用团队 key 读, 准得多), 或没配置云视觉。\n\n"
+                "本地读取小票照片很不准(收款单位/明细常错, 就是你刚看到的那种)。\n\n"
+                "建议先登录账号再来分析。仍要用本地凑合读吗?(结果可能要手工大改)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
         from costflow.workers.doc_reconcile_worker import DocReconcileWorker
 
         worker = DocReconcileWorker(
@@ -3287,6 +3379,7 @@ class AnalysisMixin:
             cost_code_index=getattr(self, "_costflow_cost_codes", None),
             model_caller=model_caller,
             vision_eye=vision_eye,
+            code_matcher=self._v2_gateway_code_matcher(),
             parent=self,
         )
         worker.finished_ok.connect(
@@ -3411,6 +3504,21 @@ class AnalysisMixin:
                 return ""
 
         return _provide
+
+    def _v2_gateway_code_matcher(self):
+        """AI 按「科目释义」配码的 chat_fn(owner 2026-06-18): 把全本 277 码字典交云端 AI 逐行对号。
+
+        复用建议同款网关 /ai/chat 通路; 未登录 / 网关不可用 / 断网 → None → worker 退回本地 TF-IDF/
+        嵌入匹配。返回的码由 ``ai_cost_match`` 逐一核验"必在科目释义字典里"(防幻觉假码), 金额仍代码算。
+        """
+        try:
+            from costflow.services.cloud_ai import build_gateway_client
+            from costflow.services.doc_intelligence.ai_cost_match import make_gateway_chat_fn
+
+            client = build_gateway_client(self._costflow_db, self._v2_gateway_token_provider())
+            return make_gateway_chat_fn(client)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _v2_project_picklist(self):
         """[(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。"""

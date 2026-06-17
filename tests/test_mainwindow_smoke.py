@@ -93,6 +93,22 @@ def test_language_toggle_retranslates_view_bar(main_window):
     set_language("zh")
 
 
+def test_gateway_token_provider_uses_live_logged_in_client(main_window):
+    """★修(2026-06-17): AI 网关 token 取自**已登录的** _costflow_cloud(有 live session),
+    不再新建一次性 client + restore_user_from_settings(那只恢复身份串、拿不到 token →
+    明明登录了云视觉也恒退回本地 OCR)。"""
+    win = main_window
+
+    class _Cloud:
+        def _access_token(self):
+            return "tok-xyz"
+
+    win._costflow_cloud = _Cloud()
+    assert win._v2_gateway_token_provider()() == "tok-xyz"
+    win._costflow_cloud = None  # 无客户端/未登录 → None(网关不可用 → 自动退本地)
+    assert win._v2_gateway_token_provider()() is None
+
+
 def test_load_populates_records_and_legacy_bridge(loaded_window):
     window = loaded_window
     # Five synthetic rows, all with a non-empty Request No., should load.

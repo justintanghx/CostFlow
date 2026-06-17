@@ -175,8 +175,12 @@ class MainWindow(
         self._costflow_db = None
         self._costflow_cache = None
         self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
-        self._costflow_sync_driver = None  # SyncDriverService (Phase 4 M4.4), built in ensure_costflow
-        self._costflow_update_checker = None  # UpdateCheckService (硬化 A4), built in ensure_costflow
+        self._costflow_sync_driver = (
+            None  # SyncDriverService (Phase 4 M4.4), built in ensure_costflow
+        )
+        self._costflow_update_checker = (
+            None  # UpdateCheckService (硬化 A4), built in ensure_costflow
+        )
         # 硬化 A4: 非空字符串 = 因软件版本过旧进入只读(只能看不能改); None = 正常可编辑。
         self._costflow_readonly_reason = None
         self._costflow_update_notified = False  # 「发现新版」只提醒一次
@@ -297,7 +301,9 @@ class MainWindow(
         # Qt「super-class __init__ 未调用」RuntimeError(default 不生效); __dict__ 取值不碰 Qt 属性机制。
         ro = self.__dict__.get("_costflow_readonly_reason")
         if ro:
-            QMessageBox.warning(self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。")
+            QMessageBox.warning(
+                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。"
+            )
             return False
         if getattr(self, "_costflow_db", None) is None:
             return True
@@ -343,7 +349,9 @@ class MainWindow(
             return False
         return True
 
-    def _v2_enqueue_sync(self, entity_type: str, entity_key, payload: dict, *, action: str = "upsert") -> None:
+    def _v2_enqueue_sync(
+        self, entity_type: str, entity_key, payload: dict, *, action: str = "upsert"
+    ) -> None:
         """Phase 4 M4.1: 业务写入成功后, 往「待同步队列」排一条(联网时 SyncEngine 抽干推云)。
 
         - ``payload`` 须含 ``org_id`` 与该实体的主键列(供抽干时重读本地权威整行)。
@@ -388,9 +396,7 @@ class MainWindow(
             )
             for r in rows:
                 lid = str(r["id"])
-                self._v2_enqueue_sync(
-                    "contract_ledger_line", lid, {"org_id": "local", "id": lid}
-                )
+                self._v2_enqueue_sync("contract_ledger_line", lid, {"org_id": "local", "id": lid})
         except Exception as e:
             print(f"_v2_enqueue_contract_sync warning: {e}")
 
@@ -542,9 +548,7 @@ class MainWindow(
         except Exception:
             return
         if not supported:
-            self._costflow_readonly_reason = (
-                f"当前版本 {current}，服务器要求至少 {floor}。"
-            )
+            self._costflow_readonly_reason = f"当前版本 {current}，服务器要求至少 {floor}。"
             try:
                 self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·版本过旧）")
             except Exception:
@@ -575,9 +579,7 @@ class MainWindow(
     def _v2_user_management(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
         if client is None or not client.is_configured:
-            QMessageBox.information(
-                self, "用户管理", "尚未连接服务器，无法管理用户。"
-            )
+            QMessageBox.information(self, "用户管理", "尚未连接服务器，无法管理用户。")
             return
         from costflow.services.cloud_ai import build_gateway_client, load_gateway_url
         from costflow.views.user_management_dialog import UserManagementDialog
@@ -704,9 +706,7 @@ class MainWindow(
 
     def _v2_logout(self) -> None:
         if (
-            QMessageBox.question(
-                self, "退出登录", "退出后需要重新登录才能继续使用。确定退出吗？"
-            )
+            QMessageBox.question(self, "退出登录", "退出后需要重新登录才能继续使用。确定退出吗？")
             != QMessageBox.StandardButton.Yes
         ):
             return
@@ -1097,9 +1097,7 @@ class MainWindow(
             self._v2_project_filter = ProjectFilterWidget(self)
             self._v2_project_filter.setMinimumHeight(300)
             self._v2_project_filter.filterChanged.connect(self._v2_apply_filters)
-            self._v2_project_filter.listExpandChanged.connect(
-                self._v2_on_project_filter_expand
-            )
+            self._v2_project_filter.listExpandChanged.connect(self._v2_on_project_filter_expand)
             self.filter_tab_layout.addWidget(QLabel("项目筛选"))
             self.filter_tab_layout.addWidget(self._v2_project_filter, 1)
         except Exception as e:
@@ -1283,7 +1281,9 @@ class MainWindow(
         # 筛选 / 排序 状态：只读摘要标签。
         self._v2_filter_status = QLabel("筛选：无")
         self._v2_filter_status.setStyleSheet("color:#5f6368;")
-        self._v2_filter_status.setToolTip("当前视角活跃筛选摘要。点「筛选/排序 ▾」查看完整条件或清空。")
+        self._v2_filter_status.setToolTip(
+            "当前视角活跃筛选摘要。点「筛选/排序 ▾」查看完整条件或清空。"
+        )
         grid_bar.addWidget(self._v2_filter_status)
         self._v2_sort_status = QLabel("排序：无")
         self._v2_sort_status.setStyleSheet("color:#5f6368;")
@@ -1313,7 +1313,9 @@ class MainWindow(
         _filter_menu.addSeparator()
         self._v2_menu_i18n.append(
             (
-                _filter_menu.addAction(_t("menu.clear_all_filters"), self._v2_clear_all_view_filters),
+                _filter_menu.addAction(
+                    _t("menu.clear_all_filters"), self._v2_clear_all_view_filters
+                ),
                 "menu.clear_all_filters",
             )
         )
@@ -1365,11 +1367,16 @@ class MainWindow(
         )
         cache_menu.addSeparator()
         self._v2_menu_i18n.append(
-            (cache_menu.addAction(_t("menu.open_cache"), self._v2_open_cache_folder), "menu.open_cache")
+            (
+                cache_menu.addAction(_t("menu.open_cache"), self._v2_open_cache_folder),
+                "menu.open_cache",
+            )
         )
         self._v2_menu_i18n.append(
             (
-                cache_menu.addAction(_t("menu.protected_cells"), self._v2_show_protected_cells_dialog),
+                cache_menu.addAction(
+                    _t("menu.protected_cells"), self._v2_show_protected_cells_dialog
+                ),
                 "menu.protected_cells",
             )
         )
@@ -1387,30 +1394,18 @@ class MainWindow(
         account_menu.addSeparator()
         account_menu.addAction("修改密码…", self._v2_change_password)
         # 用户管理 / 在线用户 仅管理员可见(在 aboutToShow 里按角色显隐)。
-        self._v2_user_mgmt_action = account_menu.addAction(
-            "用户管理…", self._v2_user_management
-        )
-        self._v2_online_action = account_menu.addAction(
-            "在线用户…", self._v2_online_sessions
-        )
+        self._v2_user_mgmt_action = account_menu.addAction("用户管理…", self._v2_user_management)
+        self._v2_online_action = account_menu.addAction("在线用户…", self._v2_online_sessions)
         # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
-        self._v2_ai_settings_action = account_menu.addAction(
-            "AI 设置…", self._v2_ai_gateway_admin
-        )
+        self._v2_ai_settings_action = account_menu.addAction("AI 设置…", self._v2_ai_gateway_admin)
         # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
         # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
-        self._v2_admin_log_action = account_menu.addAction(
-            "管理日志…", self._v2_show_admin_log
-        )
+        self._v2_admin_log_action = account_menu.addAction("管理日志…", self._v2_show_admin_log)
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
-        self._v2_conflict_action = account_menu.addAction(
-            "同步冲突…", self._v2_show_conflict_inbox
-        )
+        self._v2_conflict_action = account_menu.addAction("同步冲突…", self._v2_show_conflict_inbox)
         # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
-        self._v2_reconcile_action = account_menu.addAction(
-            "数据对账…", self._v2_show_reconcile
-        )
+        self._v2_reconcile_action = account_menu.addAction("数据对账…", self._v2_show_reconcile)
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
@@ -1561,9 +1556,7 @@ class MainWindow(
                 self._v2_cost_report_widget.report_requested.connect(
                     self._v2_on_cost_report_generate
                 )
-                self._v2_cost_report_widget.export_requested.connect(
-                    self._v2_on_cost_report_export
-                )
+                self._v2_cost_report_widget.export_requested.connect(self._v2_on_cost_report_export)
                 self._v2_cost_report_widget.history_requested.connect(
                     self._v2_on_cost_report_history
                 )
@@ -2116,7 +2109,9 @@ class MainWindow(
     # Phase 5 — Contract engine bridge for the presenter
     # ------------------------------------------------------------------
 
-    def _v2_build_contracts_by_row(self, split_engine, records=None, hide_split_row_ids=None) -> dict:
+    def _v2_build_contracts_by_row(
+        self, split_engine, records=None, hide_split_row_ids=None
+    ) -> dict:
         """Return a ``row_id -> contract dict`` mapping the presenter accepts.
 
         Each contract dict has keys consumed by ``presenter._populate``:
@@ -3030,9 +3025,7 @@ class MainWindow(
             names = [t.strip() for t in cell.split("|") if t.strip()]
             contracts = lookup_contracts_by_name(self._costflow_db, names)
             if not contracts:
-                QMessageBox.information(
-                    self, "查看合同", "该单元格没有对应的合同台账记录。"
-                )
+                QMessageBox.information(self, "查看合同", "该单元格没有对应的合同台账记录。")
                 return
             ContractViewDialog(contracts, parent=self).exec()
         except Exception as e:  # noqa: BLE001
@@ -3058,9 +3051,7 @@ class MainWindow(
                     desc = str(row.cells.get("cc_desc") or "")
                     break
             if not detail:
-                QMessageBox.information(
-                    self, "预算明细", "该 Cost Code 没有项目预算工作簿明细。"
-                )
+                QMessageBox.information(self, "预算明细", "该 Cost Code 没有项目预算工作簿明细。")
                 return
             BudgetDetailDialog(code, desc, detail, parent=self).exec()
         except Exception as e:  # noqa: BLE001
@@ -3540,9 +3531,7 @@ class MainWindow(
                 return str(getattr(s, "cost_code", "") or "")
 
             prow = [r for r in rows if getattr(r, "row_id", "") == parent.row_id]
-            crow = sorted(
-                (r for r in rows if getattr(r, "row_id", "") != parent.row_id), key=_cc
-            )
+            crow = sorted((r for r in rows if getattr(r, "row_id", "") != parent.row_id), key=_cc)
             for r in prow:
                 r.cost_code_level = 1
             for r in crow:
@@ -3611,9 +3600,7 @@ class MainWindow(
             needle = str(text or "").strip().lower()
             model = grid.grid_model()
             for i, r in enumerate(model.rows()):
-                hit = not needle or any(
-                    needle in str(v).lower() for v in (r.cells or {}).values()
-                )
+                hit = not needle or any(needle in str(v).lower() for v in (r.cells or {}).values())
                 grid.setRowHidden(i, not hit)
 
         def _update_sum() -> None:
@@ -4730,8 +4717,6 @@ class MainWindow(
         if not items:
             QMessageBox.information(self, "翻译", "所选单元格没有可翻译内容。")
             return
-        if not self._ensure_deepseek_translation_config():
-            return
         if self._translation_worker is not None and self._translation_worker.isRunning():
             return
         worker = TranslationWorker(
@@ -4744,65 +4729,11 @@ class MainWindow(
         worker.finished.connect(lambda: setattr(self, "_translation_worker", None))
         worker.start()
 
-    def _ensure_deepseek_translation_config(self):
-        try:
-            from costflow.services.translate import (
-                load_translation_api_key,
-                store_translation_api_key,
-            )
-
-            if load_translation_api_key():
-                return True
-        except Exception:
-            load_translation_api_key = None
-            store_translation_api_key = None
-        msg = QMessageBox(self)
-        msg.setWindowTitle("翻译设置")
-        msg.setIcon(QMessageBox.Icon.Warning)
-        msg.setText("翻译专用 DeepSeek API Key 未配置。")
-        msg.setInformativeText("翻译功能与 AI 数据分析使用独立配置；请为右键翻译单独保存 API Key。")
-        settings_button = msg.addButton("保存翻译 Key", QMessageBox.ButtonRole.ActionRole)
-        msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
-        msg.exec()
-        if msg.clickedButton() == settings_button:
-            key, ok = QInputDialog.getText(
-                self,
-                "翻译 API Key",
-                "请输入翻译专用 DeepSeek API Key：",
-                QLineEdit.EchoMode.Password,
-            )
-            if not ok or not clean_text(key):
-                return False
-            try:
-                if store_translation_api_key is None:
-                    from costflow.services.translate import (
-                        load_translation_api_key as _load_key,
-                    )
-                    from costflow.services.translate import (
-                        store_translation_api_key as _store_key,
-                    )
-
-                    _store_key(clean_text(key))
-                else:
-                    store_translation_api_key(clean_text(key))
-                    _load_key = load_translation_api_key
-                if not _load_key():
-                    raise RuntimeError(
-                        "Key 已提交保存，但无法从系统 keyring 读取，请检查 Windows 凭据管理器或 keyring 后端。"
-                    )
-                return True
-            except Exception as e:
-                QMessageBox.warning(self, "翻译设置", f"保存翻译 API Key 失败：\n{e}")
-                return False
-        return False
-
     def _on_translation_finished(self, translated, source_text, item_count):
         msg = QMessageBox(self)
         msg.setWindowTitle("翻译结果")
         msg.setText(translated)
-        msg.setDetailedText(
-            f"原文（{item_count} 个单元格，DeepSeek deepseek-v4-flash）：\n{source_text}"
-        )
+        msg.setDetailedText(f"原文（{item_count} 个单元格，本地模型 Hy-MT2）：\n{source_text}")
         copy_button = msg.addButton("复制译文", QMessageBox.ButtonRole.ActionRole)
         msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
@@ -4814,14 +4745,12 @@ class MainWindow(
         msg.setWindowTitle("翻译失败")
         msg.setIcon(QMessageBox.Icon.Warning)
         msg.setText(str(error))
-        msg.setInformativeText("请检查翻译专用 DeepSeek API Key、模型权限和网络状态。")
-        settings_button = None
-        if "API Key" in str(error) or "未配置" in str(error):
-            settings_button = msg.addButton("保存翻译 Key", QMessageBox.ButtonRole.ActionRole)
+        msg.setInformativeText(
+            "单元格翻译走本机本地模型（Hy-MT2），无需联网或 API Key。请确认：\n"
+            "① 已安装并启动 Ollama；② 已运行 ollama pull maternion/hy-mt2:1.8b。"
+        )
         msg.addButton("关闭", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
-        if settings_button is not None and msg.clickedButton() == settings_button:
-            self._ensure_deepseek_translation_config()
 
     def show_about(self):
         # 「软件信息」内容(中英双版)集中在 costflow.about_content; 语言跟随界面 EN/中 切换

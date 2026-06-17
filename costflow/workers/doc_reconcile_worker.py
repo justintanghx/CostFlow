@@ -26,6 +26,7 @@ class DocReconcileWorker(QThread):
         model_caller=None,
         embed_model=None,
         vision_eye=None,
+        code_matcher=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -37,6 +38,9 @@ class DocReconcileWorker(QThread):
         self.model_caller = model_caller
         self.embed_model = embed_model
         self.vision_eye = vision_eye  # 云视觉眼睛(可选): 图片优先云端读, 失败退本地 OCR
+        # AI 按科目释义配码的 chat_fn(owner 2026-06-18): None → 走本地 TF-IDF/嵌入匹配。在本后台线程
+        # 调用(网络), 不冻结 UI; 失败/未登录静默退本地。
+        self.code_matcher = code_matcher
         self._abort = False
 
     def request_abort(self):
@@ -87,6 +91,24 @@ class DocReconcileWorker(QThread):
                         document = res.document
                         if self.db is not None and getattr(res, "ocr_text", ""):
                             self._cache_ocr(rid, path, res.ocr_text)
+                        # ★AI 按「科目释义」逐行配码(已核验在字典里); 未登录/断网/失败 → 不动各行,
+                        #   下游 split 退回本地 TF-IDF/嵌入匹配(优雅降级)。
+                        if (
+                            document is not None
+                            and self.code_matcher is not None
+                            and self.cost_code_index is not None
+                        ):
+                            try:
+                                from costflow.services.doc_intelligence.ai_cost_match import (
+                                    annotate_document_codes,
+                                )
+
+                                n, tot = annotate_document_codes(
+                                    document, self.cost_code_index, self.code_matcher
+                                )
+                                print(f"ai code match rid={rid}: {n}/{tot} 行按释义配中")
+                            except Exception as e:  # noqa: BLE001 — 配码失败不阻断, 退本地
+                                print(f"ai code match failed rid={rid}: {e}")
                     except Exception as e:  # noqa: BLE001 — 单行抽取失败转 math-only, 不中断整批
                         print(f"reconcile extract failed rid={rid}: {e}")
                 review = build_record_review(rid, job.get("system") or {}, document, mapper)

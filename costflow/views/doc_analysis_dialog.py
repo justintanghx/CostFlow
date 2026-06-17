@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -235,6 +236,21 @@ class DocAnalysisDialog(QDialog):
         name = QLabel(f"文件：{getattr(fa, 'file_name', '')}")
         name.setStyleSheet("font-size:12px; color:#374151; font-weight:600; margin-top:4px;")
         self._body.addWidget(name)
+        # 「读取方式」单独一整行: 自动换行 + 可选中复制 + 配色(云端=绿 / 本地或失败=红)。表格单元格
+        # 装不下长错误、又不让拉宽/悬停(owner 反馈)→ 直接全宽铺开, 完整错误(如 502 详情)一眼可见、可复制。
+        rs = str(getattr(fa, "read_source", "") or "（未知）")
+        rs_lbl = QLabel(f"读取方式：{rs}")
+        rs_lbl.setWordWrap(True)
+        rs_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        rs_lbl.setStyleSheet(
+            "font-size:12px; padding:6px; border-radius:4px; margin:2px 0; "
+            + (
+                "color:#047857; background:#ECFDF5;"
+                if rs.startswith("云端")
+                else "color:#8a1f11; background:#FDECEA;"
+            )
+        )
+        self._body.addWidget(rs_lbl)
         info = QTableWidget(4, 2)
         info.setHorizontalHeaderLabels(["项目", "值"])
         for r, (k, v) in enumerate(
@@ -264,8 +280,54 @@ class DocAnalysisDialog(QDialog):
         _fit_table(st)
         self._body.addWidget(st)
 
+        self._add_raw_lines_block(fa)
         self._add_advice_block(fa)
         self._add_receipts_block(fa)
+
+    def _add_raw_lines_block(self, fa):
+        """(8) AI 读到的明细行透视(owner 2026-06-18): 逐行 商品 + 金额 → 配到的码 + 来源。
+
+        让 owner 一眼看清"AI 到底读出了什么、每行配到哪个码、是 AI 对释义还是本地兜底还是没认出"。
+        可选中复制、描述自动换行(owner 反馈: 表格要能看清/能选)。
+        """
+        raw = list(getattr(fa, "raw_lines", []) or [])
+        if not raw:
+            return
+        cap = QLabel("AI 读到的明细行（逐行：读出的商品 + 金额 → 配到的成本科目；“未识别”交人工填）")
+        cap.setStyleSheet("font-size:12px; color:#6b7280; margin-top:6px;")
+        self._body.addWidget(cap)
+        t = QTableWidget(len(raw), 4)
+        t.setHorizontalHeaderLabels(["明细描述", "金额", "配到的成本科目", "来源"])
+        t.setWordWrap(True)
+        for r, (desc, amt, label, src) in enumerate(raw):
+            t.setItem(r, 0, _readonly_item(desc))
+            t.setItem(r, 1, _readonly_item(_money(amt), align_right=True))
+            t.setItem(r, 2, _readonly_item(label or "—"))
+            src_item = _readonly_item(src or "—")
+            if src == "AI 对释义":
+                src_item.setForeground(QColor("#047857"))  # 绿: AI 按释义配中
+            elif src == "未识别":
+                src_item.setForeground(QColor("#b45309"))  # 琥珀: 交人工
+            t.setItem(r, 3, src_item)
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        t.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)  # owner: 要能选中看/复制
+        hh = t.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)  # 描述占大头
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        t.resizeRowsToContents()
+        h = hh.height() + 2
+        for r in range(t.rowCount()):
+            h += t.rowHeight(r) or 26
+        if h + 2 > 300:  # 行多 → 限高 + 给滚动条(否则弹窗无限长)
+            t.setFixedHeight(300)
+            t.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        else:
+            t.setFixedHeight(h + 2)
+            t.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._body.addWidget(t)
 
     def _add_advice_block(self, fa):
         row = QHBoxLayout()

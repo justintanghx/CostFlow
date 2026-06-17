@@ -111,11 +111,6 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
     "tb.ai.analyze_filtered": {"zh": "分析当前筛选项目", "en": "Analyze Filtered Projects"},
     "tb.ai.settings": {"zh": "配置 AI 模型 / API Key…", "en": "Configure AI Model / API Key…"},
     "tb.ai.local_settings": {"zh": "本地 AI 设置（Ollama）…", "en": "Local AI Settings (Ollama)…"},
-    "tb.ai.doc_import": {"zh": "AI 识别文档…", "en": "AI Document Recognition…"},
-    "tb.ai.local_review": {
-        "zh": "本地 AI 复核识别（所选/低置信行）",
-        "en": "Local AI Recognition Review (selected / low-confidence)",
-    },
     "tb.ai.health_check": {
         "zh": "本地体检 / 附件搜索…",
         "en": "Local Health Check / Search…",

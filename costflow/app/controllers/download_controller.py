@@ -54,28 +54,53 @@ class DownloadMixin:
             QMessageBox.warning(self, "下载", f"无法启动下载:\n{e}")
 
     def _v2_open_row_folder(self, record_id: int) -> None:
-        """Right-click "打开下载文件夹" — opens the per-task download dir if exists."""
-        if record_id < 0 or record_id >= len(self.all_records):
-            return
-        rec = self.all_records[record_id].copy()
-        try:
-            # Reuse the same builder the downloader uses so the path matches.
-            import subprocess
-            from os.path import isdir
+        """右键「打开下载文件夹」—— 打开该行附件所在的文件夹。
 
-            if not self.save_dir:
-                QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
-                return
-            rec["save_mode"] = self.cmb_save_mode.currentData()
-            folder = build_task_dir(self.save_dir, rec)
-            if folder and isdir(folder):
-                if os.name == "nt":
-                    os.startfile(folder)
+        旧 bug(同「下载此行附件 / AI 分析此行」一族, 早先只修了下载没修这里): v2 的 ``record_id`` 是
+        record_key 的 63-bit 哈希、**不是 all_records 的下标** → ``record_id >= len(self.all_records)``
+        恒真 → 静默 return → **点了没反应**。修: 按 id 取真实 Record; 复用「AI 分析此行」同一套找附件
+        逻辑(先查 downloads_index 取最新、再扫下载文件夹), 打开文件所在目录; 没扫到具体文件再用下载器
+        同款 dict 复算该行下载目录兜底。"""
+        rec = self._record_by_id(record_id) if hasattr(self, "_record_by_id") else None
+        if rec is None:
+            QMessageBox.information(self, "打开文件夹", "未找到该行对应的流程数据。")
+            return
+        try:
+            import subprocess
+
+            di = None
+            if getattr(self, "_costflow_db", None) is not None:
+                from costflow.db import DownloadsIndexDAO
+
+                di = DownloadsIndexDAO(self._costflow_db)
+            # 先用与「AI 分析此行」同一套逻辑找到附件文件, 取其所在目录(最可靠, 且跟着最新一次下载)。
+            path = self._v2_attachment_path_for(rec, di)
+            folder = os.path.dirname(path) if path else None
+            # 兜底: 没扫到文件, 也试着用下载器同款 dict 复算该行下载目录(可能是空文件夹)。
+            if not folder:
+                base = getattr(self, "save_dir", "") or ""
+                if base:
+                    legacy = self._record_to_legacy_dict(rec)
+                    try:
+                        legacy["save_mode"] = self.cmb_save_mode.currentData()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    cand = build_task_dir(base, legacy)
+                    if cand and os.path.isdir(cand):
+                        folder = cand
+            if not folder or not os.path.isdir(folder):
+                if not getattr(self, "save_dir", ""):
+                    QMessageBox.information(self, "打开文件夹", "请先选择文件保存主目录。")
                 else:
-                    subprocess.Popen(["xdg-open", folder])
+                    QMessageBox.information(
+                        self, "打开文件夹", "该流程的下载文件夹不存在或尚未下载。"
+                    )
+                return
+            if os.name == "nt":
+                os.startfile(folder)
             else:
-                QMessageBox.information(self, "打开文件夹", "下载文件夹不存在或尚未下载。")
-        except Exception as e:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "打开文件夹", f"无法打开:\n{e}")
 
     def select_directory(self):
@@ -297,8 +322,48 @@ class DownloadMixin:
             "系统检测到您尚未登录飞书。\n\n请在刚刚弹出的浏览器窗口中完成登录，程序会自动识别并继续执行接下来的下载任务。",
         )
 
+    def _v2_record_downloaded_files(self) -> None:
+        """下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。
+
+        owner 决策(A, 2026-06-17): 让「AI 分析此行 / 打开下载文件夹」永远取到**最新一次**下载的文件,
+        哪怕同一流程先后下到不同保存目录也对 —— 按主键 ``(record_id, link_hash)`` 覆盖成最新路径+时间,
+        ``DownloadsIndexDAO.first_existing_path`` 按时间倒序取最新仍存在的那份。用任务自己的 dict 复算
+        文件夹(与下载存盘**同一个** ``build_task_dir``), 扫到文件即记。整段吞异常: 记账失败绝不影响下载。"""
+        worker = getattr(self, "worker", None)
+        if worker is None or getattr(self, "_costflow_db", None) is None:
+            return
+        try:
+            from costflow.db import DownloadsIndexDAO
+            from costflow.services.right_click_actions import _link_hash
+
+            di = DownloadsIndexDAO(self._costflow_db)
+            base = getattr(worker, "save_base_dir", "") or ""
+            for task in getattr(worker, "task_data", []) or []:
+                try:
+                    rid = task.get("record_id")
+                    if rid is None:
+                        continue
+                    folder = build_task_dir(base, task)
+                    if not folder or not os.path.isdir(folder):
+                        continue
+                    newest, newest_m = None, -1.0
+                    for n in os.listdir(folder):
+                        fp = os.path.join(folder, n)
+                        if os.path.isfile(fp):
+                            m = os.path.getmtime(fp)
+                            if m > newest_m:
+                                newest, newest_m = fp, m
+                    if newest:
+                        di.mark_downloaded(int(rid), _link_hash(task.get("link") or ""), newest)
+                except Exception:  # noqa: BLE001 — 单条记账失败不影响其它任务/下载流程
+                    continue
+        except Exception as e:  # noqa: BLE001
+            print(f"record downloaded files warning: {e}")
+
     def on_download_finished(self):
         self.download_active = False
+        # owner(A): 下载成功 → 回填 downloads_index, AI 分析此行/打开文件夹永远取最新那份(多地址也对)。
+        self._v2_record_downloaded_files()
         if self.failed_task_list and self.auto_retries_current < self.MAX_AUTO_RETRIES:
             # Item 16: exponential back-off (5s / 15s / 60s / 300s).
             delay_idx = min(self.auto_retries_current, len(self.AUTO_RETRY_DELAYS_MS) - 1)

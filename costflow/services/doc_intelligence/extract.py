@@ -309,6 +309,54 @@ def _ocr_pdf_text(path: str, ocr_provider) -> str:
     return "\n".join(texts)
 
 
+def _merge_vision_pages(docs) -> Optional[ExtractedDocument]:
+    """多页 PDF 逐页云视觉结果 → 合并成一个 ``ExtractedDocument``: 明细跨页拼接; 合计取最大(多页小票
+    合计常在末页、也是最大那个); 头部字段(供应商/项目/日期/币种/类型)首页优先、空则后页补。单页直返。"""
+    docs = [d for d in docs if d is not None]
+    if not docs:
+        return None
+    base = docs[0]
+    if len(docs) == 1:
+        return base
+    items: list = []
+    for d in docs:
+        items.extend(getattr(d, "line_items", []) or [])
+    base.line_items = items
+    totals = [getattr(d, "total", None) for d in docs if getattr(d, "total", None) is not None]
+    if totals:
+        base.total = max(totals)
+    for attr in ("vendor", "project", "date", "currency", "doc_type"):
+        if not getattr(base, attr, ""):
+            for d in docs[1:]:
+                v = getattr(d, attr, "")
+                if v:
+                    setattr(base, attr, v)
+                    break
+    base.raw_text = "\n".join(str(getattr(d, "raw_text", "") or "") for d in docs)
+    return base
+
+
+def _vision_read_pdf(path: str, vision_eye) -> Optional[ExtractedDocument]:
+    """PDF → 栅格化各页 → **逐页交云视觉**读 → 合并。临时图用完即删; 失败/无结果 → None(上层落回本地)。"""
+    from .ocr import rasterize_pdf
+
+    imgs = list(rasterize_pdf(path))
+    docs = []
+    try:
+        for img in imgs:
+            try:
+                docs.append(vision_eye.read_document(img))
+            except Exception as e:  # noqa: BLE001 — 单页云视觉失败跳过, 其它页照读
+                print(f"cloud vision page failed: {e}")
+    finally:
+        for img in imgs:
+            try:
+                os.remove(img)
+            except OSError:
+                pass
+    return _merge_vision_pages(docs)
+
+
 def extract_document(
     path: str,
     *,
@@ -333,22 +381,49 @@ def extract_document(
             return ExtractionResult(kind=kind, error=f"读结构化文件失败: {e}")
         return ExtractionResult(kind=kind, rows=rows)
     if kind == SourceKind.DIGITAL_DOC:
+        # owner 决策(2026-06-17): 小票/发票"读取"优先走云端 AI 视觉 —— 本地规则解析对真实小票太脆,
+        # 会把干净文字也解析成一锅粥(把 "/ each $12.76" 单价行当商品、供应商取成 "Customer Receipt"、
+        # 合计抓不到)。PDF 先栅格化再**逐页**交云视觉; 失败/没配/没登录 → 自动落回原文字层/OCR/规则,
+        # 绝不中断。docx/txt 非视觉文档仍走文字层。
+        vis_note = ""
+        is_pdf = str(path).lower().endswith(".pdf")
+        if vision_eye is not None and is_pdf and vision_eye.is_available():
+            try:
+                doc = _vision_read_pdf(path, vision_eye)
+                if doc is not None:
+                    doc.read_source = "云端 AI 视觉"
+                    return ExtractionResult(
+                        kind=kind,
+                        document=doc,
+                        validation=validate_document(doc),
+                        ocr_text=str(getattr(doc, "raw_text", "") or ""),
+                    )
+                vis_note = "云端无结果"
+            except Exception as e:  # noqa: BLE001 — 云视觉整体失败 → 落回本地文字层/OCR
+                vis_note = f"云端失败:{e}"
+                print(f"cloud vision (pdf) failed, fallback to local: {e}")
+        elif is_pdf:
+            vis_note = "云端未启用(未登录或未配置云视觉)"
         text = read_digital_text(path)
         if not str(text).strip() and ocr_provider is not None:
             # 无文字层(扫描 PDF) → 栅格化后 OCR。
             text = _ocr_pdf_text(path, ocr_provider)
         if not str(text).strip() and model_caller is None:
             doc = ExtractedDocument(raw_text=text, source_path=path)
+            doc.read_source = f"读不到内容（{vis_note}）" if vis_note else "读不到内容"
             return ExtractionResult(kind=kind, document=doc, needs_model=True, ocr_text=text)
         doc = _structure_text(text, model_caller, source_path=path)
+        doc.read_source = f"本地文字层/OCR（{vis_note}）" if vis_note else "本地文字层"
         return ExtractionResult(
             kind=kind, document=doc, validation=validate_document(doc), ocr_text=text
         )
     if kind == SourceKind.IMAGE:
         # owner 选了云视觉 → 图片优先交云端 AI 读(卷边照片更准); 失败则落回本地 OCR。
+        vis_note = ""  # 没走云端的原因 → 写进 read_source 给用户看, 不再让人猜
         if vision_eye is not None and vision_eye.is_available():
             try:
                 doc = vision_eye.read_document(path)
+                doc.read_source = "云端 AI 视觉"
                 return ExtractionResult(
                     kind=kind,
                     document=doc,
@@ -356,16 +431,21 @@ def extract_document(
                     ocr_text=str(getattr(doc, "raw_text", "") or ""),
                 )
             except Exception as e:  # noqa: BLE001 — 云视觉失败 → 退回本地 OCR, 不中断
+                vis_note = f"云端失败:{e}"
                 print(f"cloud vision failed, fallback to local OCR: {e}")
+        else:
+            vis_note = "云端未启用(未登录或未配置云视觉)"
         if ocr_provider is not None:
             ocr = ocr_provider.ocr_image(path)
             doc = _structure_text(ocr.text, model_caller, source_path=path)
+            doc.read_source = f"本地 OCR（{vis_note}）" if vis_note else "本地 OCR"
             return ExtractionResult(
                 kind=kind, document=doc, validation=validate_document(doc), ocr_text=ocr.text
             )
         if model_caller is not None:
             # 退路: 没装 OCR 但有(真)多模态模型 → 老路让模型看图(本机 phi4 看不了, 接口保留)。
             doc = extract_with_model("", model_caller, image_path=path, source_path=path)
+            doc.read_source = "本地模型看图"
             return ExtractionResult(kind=kind, document=doc, validation=validate_document(doc))
         return ExtractionResult(
             kind=kind,
