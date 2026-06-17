@@ -152,6 +152,61 @@ def _draw_worker(p: QPainter, r: QRectF) -> None:
     p.drawLine(QPointF(r.center().x(), r.y() + r.height() * 0.16), QPointF(r.center().x(), r.y() + r.height() * 0.26))
 
 
+def _draw_contract(p: QPainter, r: QRectF) -> None:
+    """合同台账：带签名线的文件。"""
+    doc = QRectF(r.x() + r.width() * 0.16, r.y(), r.width() * 0.68, r.height())
+    p.drawRoundedRect(doc, 2.5, 2.5)
+    for f in (0.28, 0.46):
+        y = doc.y() + doc.height() * f
+        p.drawLine(QPointF(doc.x() + 5, y), QPointF(doc.right() - 5, y))
+    # 签名波浪
+    yy = doc.y() + doc.height() * 0.72
+    path = QPainterPath()
+    path.moveTo(doc.x() + 5, yy)
+    path.cubicTo(
+        QPointF(doc.x() + doc.width() * 0.3, yy - 5),
+        QPointF(doc.x() + doc.width() * 0.5, yy + 5),
+        QPointF(doc.right() - 5, yy - 2),
+    )
+    p.drawPath(path)
+
+
+def _draw_flow(p: QPainter, r: QRectF) -> None:
+    """流程视角：连接的节点。"""
+    rad = r.width() * 0.12
+    a = QPointF(r.x() + rad, r.y() + rad)
+    b = QPointF(r.right() - rad, r.center().y())
+    c = QPointF(r.x() + rad, r.bottom() - rad)
+    p.drawLine(a, b)
+    p.drawLine(c, b)
+    for pt in (a, b, c):
+        p.drawEllipse(pt, rad, rad)
+
+
+def _draw_payment(p: QPainter, r: QRectF) -> None:
+    """付款：银行卡。"""
+    card = QRectF(r.x() + r.width() * 0.08, r.y() + r.height() * 0.2, r.width() * 0.84, r.height() * 0.6)
+    p.drawRoundedRect(card, 2.5, 2.5)
+    p.drawLine(QPointF(card.x(), card.y() + card.height() * 0.32), QPointF(card.right(), card.y() + card.height() * 0.32))
+    p.drawLine(
+        QPointF(card.x() + 4, card.bottom() - 4),
+        QPointF(card.x() + card.width() * 0.4, card.bottom() - 4),
+    )
+
+
+def _draw_report(p: QPainter, r: QRectF) -> None:
+    """成本报告：带柱图的文件。"""
+    doc = QRectF(r.x() + r.width() * 0.16, r.y(), r.width() * 0.68, r.height())
+    p.drawRoundedRect(doc, 2.5, 2.5)
+    base = doc.bottom() - doc.height() * 0.2
+    heights = (0.28, 0.46, 0.36)
+    n = 3
+    gap = (doc.width() - 10) / (n * 2)
+    for i in range(n):
+        x = doc.x() + 5 + gap * (i * 2 + 0.5)
+        p.drawLine(QPointF(x, base), QPointF(x, base - doc.height() * heights[i]))
+
+
 def _draw_dot(p: QPainter, r: QRectF) -> None:
     p.drawEllipse(r.center(), 2.0, 2.0)
 
@@ -245,4 +300,8 @@ _DRAWERS = {
     "owner": _draw_owner,
     "vendor": _draw_vendor,
     "worker": _draw_worker,
+    "contract": _draw_contract,
+    "flow": _draw_flow,
+    "payment": _draw_payment,
+    "report": _draw_report,
 }

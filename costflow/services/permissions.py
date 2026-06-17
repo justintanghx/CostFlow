@@ -782,6 +782,20 @@ def distinct_project_types(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[
     return [str(r["project_type"]) for r in rows]
 
 
+def distinct_cost_owners(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[str]:
+    """当前数据里出现过的「成本经办人」去重列表(大改造UI Part1 Phase4: 动态成本级联用)。
+
+    与 :func:`distinct_project_types` 同款 —— **动态读取** ``cloud_project_profile.cost_owner``,
+    排除空与软删, 排序; 新增经办人自动出现, 绝不写死。"""
+    rows = db.fetchall(
+        "SELECT DISTINCT cost_owner FROM cloud_project_profile "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0 AND COALESCE(cost_owner,'')<>'' "
+        "ORDER BY cost_owner",
+        (org_id,),
+    )
+    return [str(r["cost_owner"]) for r in rows]
+
+
 def distinct_projects(db: Database, *, org_id: str = LOCAL_ORG_ID) -> list[tuple[str, str]]:
     """当前所有项目的 ``(project_id, project_name)`` 列表(权限重做: 给配权界面「可编辑项目」多选)。
 

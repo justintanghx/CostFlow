@@ -106,7 +106,8 @@ class _Palette:
 
 class PrimarySidebar(QWidget):
     primaryActivated = pyqtSignal(str)
-    dynamicBranchRequested = pyqtSignal(str)
+    dynamicBranchRequested = pyqtSignal(str)  # 'project_type' | 'cost_owner' (请求填动态列表)
+    scopeChosen = pyqtSignal(str, str)  # (scope_type, scope_key) 例: ('project_type','SFH')
     collapsedChanged = pyqtSignal(bool)
 
     def __init__(self, parent=None, *, dark: bool = True, collapsed: bool = True):
@@ -126,6 +127,11 @@ class PrimarySidebar(QWidget):
         self._child_kind: dict[str, str] = {}  # 子项 kind
         self._group_children: dict[str, list[str]] = {}  # 组 → 子项 keys
         self._expanded: set[str] = set()  # 当前展开的组
+        # 动态成本分支(项目类型/成本经办人)下的动态范围列表(SFH.../汤怀鑫...)。
+        self._scope_box: dict[str, QWidget] = {}  # scope_type → 容器
+        self._scope_vbox: dict[str, QVBoxLayout] = {}  # scope_type → 容器内布局
+        self._scope_open: set[str] = set()  # 当前展开的分支(scope_type)
+        self._scope_btns: dict[str, list[QToolButton]] = {}  # scope_type → 范围按钮
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setFixedWidth(COLLAPSED_W if collapsed else EXPANDED_W)
         self._build()
@@ -175,6 +181,17 @@ class PrimarySidebar(QWidget):
                     root.addWidget(cbtn)
                     self._group_children[key].append(ckey)
                     self._child_kind[ckey] = ckind
+                    if ckind == "branch":
+                        # 分支(项目类型/成本经办人)下放一个动态范围列表容器(SFH.../汤怀鑫...)。
+                        box = QWidget(self)
+                        bv = QVBoxLayout(box)
+                        bv.setContentsMargins(0, 0, 0, 0)
+                        bv.setSpacing(2)
+                        box.setVisible(False)
+                        root.addWidget(box)
+                        self._scope_box[ckey] = box
+                        self._scope_vbox[ckey] = bv
+                        self._scope_btns[ckey] = []
         root.addStretch(1)
 
         self.profile = QFrame(self)
@@ -227,13 +244,57 @@ class PrimarySidebar(QWidget):
             self._toggle_group(key)
             return
         # 子项 / 普通 view
-        if self._child_kind.get(key) == "branch":  # 项目类型 / 成本经办人
+        if self._child_kind.get(key) == "branch":  # 项目类型 / 成本经办人 → 展开动态范围列表
             self.set_active(key)
-            self.dynamicBranchRequested.emit(key)
+            if key in self._scope_open:
+                self._scope_open.discard(key)
+            else:
+                self._scope_open.add(key)
+                self.dynamicBranchRequested.emit(key)  # 让控制器填充范围按钮
+            self._sync_scope_visibility()
             return
         # 直达全局视角(成本汇总/项目预算/指标分析/科目释义 + 供应商名单/工人名单)
         self.set_active(key)
         self.primaryActivated.emit(key)
+
+    def _sync_scope_visibility(self) -> None:
+        for stype, box in self._scope_box.items():
+            box.setVisible((stype in self._scope_open) and not self._collapsed)
+
+    def set_scope_items(self, scope_type: str, items) -> None:
+        """填充某分支(项目类型/成本经办人)下的动态范围按钮。``items=[(scope_key, label)]``。"""
+        bv = self._scope_vbox.get(scope_type)
+        if bv is None:
+            return
+        for b in self._scope_btns.get(scope_type, []):
+            b.setParent(None)
+            b.deleteLater()
+        self._scope_btns[scope_type] = []
+        for scope_key, label in items:
+            btn = QToolButton(self)
+            btn.setObjectName("NavScope")
+            btn.setProperty("active", "false")
+            btn.setProperty("scopeKey", scope_key)
+            btn.setText(label)
+            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFixedHeight(_ROW_H - 14)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.clicked.connect(
+                lambda _=False, st=scope_type, sk=scope_key: self._on_scope_clicked(st, sk)
+            )
+            bv.addWidget(btn)
+            self._scope_btns[scope_type].append(btn)
+        self._sync_scope_visibility()
+
+    def _on_scope_clicked(self, scope_type: str, scope_key: str) -> None:
+        for st, btns in self._scope_btns.items():
+            for b in btns:
+                is_active = (st == scope_type) and (b.property("scopeKey") == scope_key)
+                b.setProperty("active", "true" if is_active else "false")
+                b.style().unpolish(b)
+                b.style().polish(b)
+        self.scopeChosen.emit(scope_type, scope_key)
 
     def _toggle_group(self, key: str) -> None:
         if key in self._expanded:
@@ -261,7 +322,9 @@ class PrimarySidebar(QWidget):
         self._collapsed = collapsed
         if collapsed:
             self._expanded.clear()
+            self._scope_open.clear()
             self._sync_children_visibility()
+            self._sync_scope_visibility()
         self._animate_width(COLLAPSED_W if collapsed else EXPANDED_W)
         self._sync_labels()
         self.collapsedChanged.emit(collapsed)
@@ -335,6 +398,12 @@ class PrimarySidebar(QWidget):
             #NavItem:hover, #NavChild:hover {{ background: {p.hover}; }}
             #NavItem[active="true"], #NavChild[active="true"] {{
                           color: #FFFFFF; font-weight: 600;
+                          background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                              stop:0 #1FA052, stop:1 #16833E); }}
+            #NavScope {{ border: none; background: transparent; color: {p.text_muted};
+                          padding: 0 8px 0 48px; border-radius: 9px; font-size: 12px; }}
+            #NavScope:hover {{ background: {p.hover}; color: {p.text}; }}
+            #NavScope[active="true"] {{ color: #FFFFFF; font-weight: 600;
                           background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                               stop:0 #1FA052, stop:1 #16833E); }}
             #NavProfile {{ background: {p.profile_bg}; border-radius: 12px; }}

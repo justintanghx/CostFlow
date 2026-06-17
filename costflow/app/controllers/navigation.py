@@ -42,6 +42,7 @@ class NavigationMixin:
         sb = PrimarySidebar(self, dark=True, collapsed=True)
         sb.primaryActivated.connect(self._nav_on_primary)
         sb.dynamicBranchRequested.connect(self._nav_on_dynamic_branch)
+        sb.scopeChosen.connect(self._nav_on_scope_chosen)
         sb.collapsedChanged.connect(self._nav_on_sidebar_collapsed)
         self._v2_sidebar = sb
         self._nav_refresh_user()
@@ -74,19 +75,184 @@ class NavigationMixin:
         self._nav_apply(None, view_mode)
 
     def _nav_on_dynamic_branch(self, scope_type: str) -> None:
-        """动态成本 → 项目类型 / 成本经办人。Phase4 接二级侧边栏 + 窄菜单。"""
-        # Phase3 占位：先不弹二级侧栏；给用户一个温和提示，避免“点了没反应”。
+        """动态成本 → 项目类型 / 成本经办人: 从项目信息数据去重填充动态范围列表(SFH.../汤怀鑫...)。"""
+        sb = getattr(self, "_v2_sidebar", None)
+        db = getattr(self, "_costflow_db", None)
+        if sb is None or db is None:
+            return
         try:
-            from PyQt6.QtWidgets import QMessageBox
-
-            label = "项目类型" if scope_type == "project_type" else "成本经办人"
-            QMessageBox.information(
-                self,
-                "动态成本",
-                f"「{label}」级联导航将在下一步接入（二级侧边栏 + 视角窄菜单）。",
+            from costflow.services.permissions import (
+                distinct_cost_owners,
+                distinct_project_types,
             )
+
+            keys = (
+                distinct_project_types(db)
+                if scope_type == "project_type"
+                else distinct_cost_owners(db)
+            )
+            sb.set_scope_items(scope_type, [(k, k) for k in keys])
         except Exception as e:  # noqa: BLE001
-            print(f"_nav_on_dynamic_branch stub warning: {e}")
+            print(f"_nav_on_dynamic_branch warning: {e}")
+
+    def _nav_on_scope_chosen(self, scope_type: str, scope_key: str) -> None:
+        """选定具体类型/经办人(SFH / 汤怀鑫) → 弹第二侧边栏(该范围的项目列表)。"""
+        self._nav_open_secondary(scope_type, scope_key)
+
+    # ---- 第二侧边栏 + 窄菜单(动态成本级联) -------------------------------
+    def _nav_project_names(self) -> dict:
+        """{project_id: project_name}(项目名称是唯一索引)。"""
+        cache = getattr(self, "_nav_pid_names_cache", None)
+        if cache is not None:
+            return cache
+        names: dict[str, str] = {}
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.services.permissions import distinct_projects
+
+                names = {pid: name for pid, name in distinct_projects(db)}
+            except Exception as e:  # noqa: BLE001
+                print(f"_nav_project_names warning: {e}")
+        self._nav_pid_names_cache = names
+        return names
+
+    def _nav_resolve_project_ids(self, scope) -> set:
+        db = getattr(self, "_costflow_db", None)
+        if db is None or scope is None:
+            return set()
+        try:
+            from costflow.services.scoped_views import ScopedViewService
+
+            return ScopedViewService(db).project_ids_for_scope(scope)
+        except Exception as e:  # noqa: BLE001
+            print(f"_nav_resolve_project_ids warning: {e}")
+            return set()
+
+    def _nav_open_secondary(self, scope_type: str, scope_key: str) -> None:
+        from costflow.services.scoped_views import Scope
+
+        scope = Scope(scope_type, scope_key)
+        ids = self._nav_resolve_project_ids(scope)
+        names = self._nav_project_names()
+        projects = sorted(((p, names.get(p, p)) for p in ids), key=lambda x: x[0])
+        sec = self._nav_ensure_secondary()
+        sec.show_scope(scope_type, scope_key, projects)
+        self._nav_branch = (scope_type, scope_key)
+        nm = getattr(self, "_v2_narrow_menu", None)
+        if nm is not None:
+            nm.hide()
+        sec.show()
+        sec.raise_()
+        self._nav_position_overlays()
+
+    def _nav_ensure_secondary(self):
+        sec = getattr(self, "_v2_second_sidebar", None)
+        if sec is None:
+            from costflow.views.shell.secondary_sidebar import SecondarySidebar
+
+            sec = SecondarySidebar(self.centralWidget())
+            sec.summarySelected.connect(self._nav_secondary_summary)
+            sec.projectSelected.connect(self._nav_secondary_project)
+            self._v2_second_sidebar = sec
+        return sec
+
+    def _nav_secondary_summary(self) -> None:
+        from costflow.services.scoped_views import Scope
+
+        st, sk = getattr(self, "_nav_branch", ("project_type", ""))
+        self._nav_open_narrow_menu(Scope(st, sk), f"{sk}汇总")
+
+    def _nav_secondary_project(self, pid: str) -> None:
+        from costflow.services.scoped_views import Scope
+
+        name = self._nav_project_names().get(pid, pid)
+        self._nav_open_narrow_menu(Scope("project_id", pid), name)
+
+    def _nav_open_narrow_menu(self, scope, label: str) -> None:
+        nm = self._nav_ensure_narrow()
+        nm.set_scope_label(label)
+        self._nav_pending_scope = scope
+        nm.show()
+        nm.raise_()
+        self._nav_position_overlays()
+
+    def _nav_ensure_narrow(self):
+        nm = getattr(self, "_v2_narrow_menu", None)
+        if nm is None:
+            from costflow.views.shell.narrow_view_menu import NarrowViewMenu
+
+            nm = NarrowViewMenu(self.centralWidget())
+            nm.viewChosen.connect(self._nav_narrow_view_chosen)
+            self._v2_narrow_menu = nm
+        return nm
+
+    def _nav_narrow_view_chosen(self, view_mode: str, sub_mode: str) -> None:
+        scope = getattr(self, "_nav_pending_scope", None)
+        self._nav_apply_scoped(scope, view_mode, sub_mode)
+        self._nav_close_overlays()
+
+    def _nav_close_overlays(self) -> None:
+        for attr in ("_v2_second_sidebar", "_v2_narrow_menu"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                w.hide()
+
+    def _nav_position_overlays(self) -> None:
+        central = self.centralWidget()
+        sb = getattr(self, "_v2_primary_sidebar", None)
+        if central is None or sb is None:
+            return
+        h = sb.height() or central.height()  # 与第一侧边栏高度一致
+        x = sb.geometry().right() + 1
+        sec = getattr(self, "_v2_second_sidebar", None)
+        if sec is not None and not sec.isHidden():  # 已 show 即定位(不依赖窗口在屏)
+            sec.setGeometry(x, 0, sec.width(), h)
+            sec.raise_()
+            x = sec.geometry().right() + 1
+        nm = getattr(self, "_v2_narrow_menu", None)
+        if nm is not None and not nm.isHidden():
+            nm.setGeometry(x, 0, nm.width(), h)
+            nm.raise_()
+
+    def resizeEvent(self, event):  # type: ignore[override]
+        """窗口尺寸变化时, 让动态成本级联浮层跟随重定位(高度与第一侧边栏一致)。"""
+        super().resizeEvent(event)
+        try:
+            self._nav_position_overlays()
+        except Exception:
+            pass
+
+    def _nav_apply_scoped(self, scope, view_mode: str, sub_mode: str = "") -> None:
+        """按选定范围(scope)展示某视角。Phase4: 记录范围 + 用项目筛选钩子驱动按记录的视角。
+
+        指标分析(metrics)始终全局; 其余按 scope 缩小。主数据/预算/成本报告的范围精修留 Phase5。
+        """
+        self._nav_scope = scope
+        self._nav_sub_mode = sub_mode
+        pf = getattr(self, "_v2_project_filter", None)
+        if view_mode == "metrics":  # 指标分析: 全局(组合全景)
+            if pf is not None and hasattr(pf, "clear"):
+                try:
+                    pf.clear()
+                except Exception:
+                    pass
+        elif scope is not None and pf is not None and hasattr(pf, "set_confirmed_names"):
+            ids = self._nav_resolve_project_ids(scope)
+            names = self._nav_project_names()
+            sel = [names.get(p, p) for p in ids]
+            try:
+                pf.set_confirmed_names(sel, emit=False)
+            except Exception as e:  # noqa: BLE001
+                print(f"_nav_apply_scoped filter warning: {e}")
+        # 防 _v2_handle_project_filter_change 强切流程
+        self._v2_suppress_project_default_view = True
+        try:
+            self._v2_on_toolbar_action(f"view.{view_mode}", {})
+        finally:
+            self._v2_suppress_project_default_view = False
+        self._nav_update_header(view_mode)
+        self._nav_animate_content()
 
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
         """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。"""
@@ -94,9 +260,12 @@ class NavigationMixin:
 
     # ---- 唯一入口 --------------------------------------------------------
     def _nav_apply(self, scope, view_mode: str) -> None:
-        """选范围 + 选视角 → 驱动既有刷新。Phase3 只处理全局（scope=None）。"""
+        """选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。"""
         self._nav_scope = scope
-        # 全局：清掉范围过滤（Phase4 在此按 scope 设项目筛选）。
+        # 点全局直达项 → 收起动态成本级联浮层。
+        if hasattr(self, "_nav_close_overlays"):
+            self._nav_close_overlays()
+        # 全局：清掉范围过滤。
         if scope is None:
             self._nav_clear_scope_filter()
         # 走既有视角切换路径（action_id 与现有按钮完全一致）。
