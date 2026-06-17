@@ -317,6 +317,16 @@ def load_flow_transactions(
         flag_override = overrides.get((rid, INCLUDE_IN_DYNAMIC_COL))
         if flag_override is not None:
             derived[INCLUDE_IN_DYNAMIC_COL] = flag_override
+        # 全量上云 Part3-A: 用户**手动改的识别收款单位**(cell_state, 跨机同步)覆盖自动识别。
+        # 编辑时已解析好 id+name 一并存进 cell_state, 这里直接套用(无需重解析), state 标 user(冻结)。
+        vid_ov = overrides.get((rid, "recognized_vendor_id"))
+        vname_ov = overrides.get((rid, "recognized_vendor_name"))
+        if vid_ov is not None or vname_ov is not None:
+            if vid_ov is not None:
+                derived["recognized_vendor_id"] = vid_ov
+            if vname_ov is not None:
+                derived["recognized_vendor_name"] = vname_ov
+            derived["recognized_vendor_state"] = "user"
 
         records.append(
             Record(

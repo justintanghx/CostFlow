@@ -167,7 +167,7 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"restore hidden_columns failed: {e}")
             try:
-                frozen_by_mode = self._costflow_cache.get_user_pref("frozen_columns_by_mode", None)
+                frozen_by_mode = self._v2_display_pref_get("frozen_columns_by_mode", None)
                 if isinstance(frozen_by_mode, dict):
                     self._v2_frozen_count_by_mode = {
                         str(k): max(0, int(v or 0)) for k, v in frozen_by_mode.items()
@@ -175,9 +175,7 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"restore frozen_columns_by_mode failed: {e}")
             try:
-                collapsed_by_mode = self._costflow_cache.get_user_pref(
-                    "collapsed_groups_by_mode", None
-                )
+                collapsed_by_mode = self._v2_display_pref_get("collapsed_groups_by_mode", None)
                 if isinstance(collapsed_by_mode, dict):
                     self._v2_collapsed_groups_by_mode = {
                         str(k): set(v or []) for k, v in collapsed_by_mode.items()
@@ -186,7 +184,7 @@ class WorkbookMixin:
                 print(f"restore collapsed_groups_by_mode failed: {e}")
             try:
                 # R5/R15: 恢复「折叠隐藏了哪些列」, 重开后展开能精确恢复(配合 _v2_on_group_toggle)。
-                chid_by_mode = self._costflow_cache.get_user_pref("collapse_hidden_by_mode", None)
+                chid_by_mode = self._v2_display_pref_get("collapse_hidden_by_mode", None)
                 if isinstance(chid_by_mode, dict):
                     self._v2_collapse_hidden_by_mode = {
                         str(k): {str(g): set(s or []) for g, s in (v or {}).items()}

@@ -2358,19 +2358,17 @@ class GridMixin:
 
     def _v2_persist_collapsed_groups(self) -> None:
         try:
-            if self._costflow_cache is None:
-                return
             payload = {
                 k: sorted(list(v or set()))
                 for k, v in (getattr(self, "_v2_collapsed_groups_by_mode", {}) or {}).items()
             }
-            self._costflow_cache.set_user_pref("collapsed_groups_by_mode", payload)
+            self._v2_display_pref_set("collapsed_groups_by_mode", payload)
             # R5/R15: 同时持久化「折叠隐藏了哪些列」, 重开后展开才能精确恢复(不动手动隐藏列)。
             chid = {
                 k: {g: sorted(list(s or set())) for g, s in (v or {}).items()}
                 for k, v in (getattr(self, "_v2_collapse_hidden_by_mode", {}) or {}).items()
             }
-            self._costflow_cache.set_user_pref("collapse_hidden_by_mode", chid)
+            self._v2_display_pref_set("collapse_hidden_by_mode", chid)
         except Exception as e:
             print(f"_v2_persist_collapsed_groups warning: {e}")
 
@@ -2382,27 +2380,22 @@ class GridMixin:
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is None:
             return
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is not None:
-            try:
-                levels = cache.get_user_pref("outline_levels_by_view", None)
-                col_sets = cache.get_user_pref("outline_col_sets_by_view", None)
-                grid.set_levels_state(
-                    levels if isinstance(levels, dict) else None,
-                    col_sets if isinstance(col_sets, dict) else None,
-                )
-            except Exception as e:
-                print(f"_v2_wire_cost_code_levels load warning: {e}")
+        try:
+            levels = self._v2_display_pref_get("outline_levels_by_view", None)
+            col_sets = self._v2_display_pref_get("outline_col_sets_by_view", None)
+            grid.set_levels_state(
+                levels if isinstance(levels, dict) else None,
+                col_sets if isinstance(col_sets, dict) else None,
+            )
+        except Exception as e:
+            print(f"_v2_wire_cost_code_levels load warning: {e}")
         grid.set_level_persist_callback(self._v2_persist_cost_code_levels)
 
     def _v2_persist_cost_code_levels(self, levels_by_mode, col_sets_by_mode) -> None:
-        """用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app 恢复)。"""
-        cache = getattr(self, "_costflow_cache", None)
-        if cache is None:
-            return
+        """用户点左上角行/列按钮或改列集配置时, 存各视图最新 级别+列集(重开 app/换机 恢复)。"""
         try:
-            cache.set_user_pref("outline_levels_by_view", dict(levels_by_mode or {}))
-            cache.set_user_pref("outline_col_sets_by_view", dict(col_sets_by_mode or {}))
+            self._v2_display_pref_set("outline_levels_by_view", dict(levels_by_mode or {}))
+            self._v2_display_pref_set("outline_col_sets_by_view", dict(col_sets_by_mode or {}))
         except Exception as e:
             print(f"_v2_persist_cost_code_levels warning: {e}")
 
@@ -2459,14 +2452,64 @@ class GridMixin:
 
     def _v2_persist_frozen_counts(self) -> None:
         try:
-            if self._costflow_cache is not None:
-                self._v2_remember_frozen_count_for_mode()
-                self._costflow_cache.set_user_pref(
-                    "frozen_columns_by_mode",
-                    {k: int(v or 0) for k, v in (self._v2_frozen_count_by_mode or {}).items()},
-                )
+            self._v2_remember_frozen_count_for_mode()
+            self._v2_display_pref_set(
+                "frozen_columns_by_mode",
+                {k: int(v or 0) for k, v in (self._v2_frozen_count_by_mode or {}).items()},
+            )
         except Exception as e:
             print(f"_v2_persist_frozen_counts warning: {e}")
+
+    # ---- 全量上云 Part3-B: 视图显示偏好(冻结/折叠/大纲级别/列集)上云同步 ----
+    # owner 2026-06-17:「所有数据都要上云能多机同步」。这些「怎么看」的偏好原本只存本机 JSON
+    # (AutoCacheService.set_user_pref), 换机看不到。复用既有的 cloud_user_column_preferences 同步通路
+    # (entity=user_column_pref): 用固定哨兵 view_key="__display_prefs__" + user_id="local"(与已同步的
+    # 隐藏列 set_hidden_columns 同口径——org 内共享、不依赖登录态)存一份偏好 blob。本地缓存照旧写
+    # (即时/离线 + 云端不可用兜底), 云端镜像为叠加; get 优先读云端镜像(别机改过会先 pull 进本地镜像表)。
+    _DISPLAY_PREFS_VIEW_KEY = "__display_prefs__"
+
+    def _v2_display_pref_set(self, key: str, value) -> None:
+        """存一条视图显示偏好: 本地缓存(即时/离线兜底) + 云端镜像(跨机同步)。"""
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is not None:
+            try:
+                cache.set_user_pref(key, value)
+            except Exception as e:
+                print(f"_v2_display_pref_set local warning: {e}")
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.services.project_views import ColumnPreferenceService
+
+            svc = ColumnPreferenceService(db)
+            prefs = dict(svc.view_preferences("local", self._DISPLAY_PREFS_VIEW_KEY))
+            prefs[key] = value
+            svc.set_view_preferences("local", self._DISPLAY_PREFS_VIEW_KEY, prefs)
+        except Exception as e:
+            print(f"_v2_display_pref_set cloud warning: {e}")
+
+    def _v2_display_pref_get(self, key: str, default=None):
+        """读一条视图显示偏好: 优先云端镜像(别机改过先 pull 进本地镜像表), 取不到再回退本地缓存。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.services.project_views import ColumnPreferenceService
+
+                prefs = ColumnPreferenceService(db).view_preferences(
+                    "local", self._DISPLAY_PREFS_VIEW_KEY
+                )
+                if key in prefs:
+                    return prefs[key]
+            except Exception as e:
+                print(f"_v2_display_pref_get cloud warning: {e}")
+        cache = getattr(self, "_costflow_cache", None)
+        if cache is not None:
+            try:
+                return cache.get_user_pref(key, default)
+            except Exception as e:
+                print(f"_v2_display_pref_get local warning: {e}")
+        return default
 
     def _v2_remember_header_state_for_mode(self) -> None:
         if self._v2_view_mode is None:

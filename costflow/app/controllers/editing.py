@@ -1781,6 +1781,20 @@ class EditingMixin:
                 )
         except Exception as e:
             print(f"_v2_set_recognized_vendor persist warning: {e}")
+        # 全量上云 Part3-A: 识别收款单位是 per-flow 识别(record 级), 存在 flow_transactions 的识别列里,
+        # 而那些列不上云(源数据只同步原始列, 识别本地重算)。把**手动改的**识别供应商额外写进 cell_state
+        # (record_id, recognized_vendor_id/name) —— cell_state 走车道A同步且 source='user' 即 is_user_modified=1。
+        # loader 加载时若有该覆盖则盖过自动识别(见 loader.py)。已解析好 id+name, 别机直接套用无需重解析。
+        try:
+            from costflow.db import CellStateDAO
+
+            record_id = int(getattr(rec, "record_id", -1) or -1)
+            if record_id > 0 and self._costflow_db is not None:
+                dao = CellStateDAO(self._costflow_db)
+                dao.upsert(record_id, "recognized_vendor_id", vid)
+                dao.upsert(record_id, "recognized_vendor_name", vname)
+        except Exception as e:
+            print(f"_v2_set_recognized_vendor cell_state sync warning: {e}")
 
     def _v2_open_current_project_split_parents(self) -> None:
         """Open a live editable window for split parent rows in current filters."""

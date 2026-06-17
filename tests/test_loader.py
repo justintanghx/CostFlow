@@ -262,6 +262,94 @@ class LoaderHelperTest(unittest.TestCase):
         self.assertEqual(derived["recognized_vendor_name"], "ABC Construction")
         self.assertEqual(derived["recognized_vendor_state"], "confirmed")
 
+    def test_vendor_recognition_override_from_cell_state_wins(self):
+        # 全量上云 Part3-A: 识别收款单位是 record 级识别, 存在 flow_transactions 的识别列里, 而那些列不上云
+        # (源数据只同步原始列)。用户**手动改的**识别供应商额外写进 cell_state(recognized_vendor_id/name),
+        # cell_state 走车道A同步。loader 加载时该覆盖盖过自动识别, 并把 state 标 user(冻结, 不再被重识别)。
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(os.path.join(tmp, "state.db"))
+            try:
+                dao = FlowTransactionDAO(db)
+                dao.replace_source(
+                    "ramp",
+                    [
+                        {
+                            "record_key": "ramp:1",
+                            "source_key": "ramp",
+                            "source_row": 1,
+                            "request_no": "20260531",
+                            "amount": "300",
+                            "imported_at": 1,
+                            "updated_at": 1,
+                        }
+                    ],
+                )
+                # 自动识别落到 ABC。
+                dao.update_vendor_recognition(
+                    "ramp:1",
+                    vendor_id="V001",
+                    vendor_name="ABC Construction",
+                    state="confirmed",
+                    method="exact_name",
+                    score=1.0,
+                )
+                # 用户手动改成另一标准供应商(编辑时已解析好 id+name 一并入 cell_state)。
+                rid = record_id_for_key("ramp:1")
+                CellStateDAO(db).upsert(rid, "recognized_vendor_id", "V999", source="user")
+                CellStateDAO(db).upsert(
+                    rid, "recognized_vendor_name", "Manual Vendor Co", source="user"
+                )
+                result = load_flow_transactions(db)
+            finally:
+                db.close()
+
+        derived = result.records[0].derived
+        self.assertEqual(derived["recognized_vendor_id"], "V999")
+        self.assertEqual(derived["recognized_vendor_name"], "Manual Vendor Co")
+        self.assertEqual(derived["recognized_vendor_state"], "user")
+
+    def test_vendor_recognition_override_can_clear_to_freeform_name(self):
+        # 用户输入的名字不匹配任何标准供应商 → 存字面名、id 空; loader 套用后 id 为空、名为字面值。
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(os.path.join(tmp, "state.db"))
+            try:
+                dao = FlowTransactionDAO(db)
+                dao.replace_source(
+                    "ramp",
+                    [
+                        {
+                            "record_key": "ramp:1",
+                            "source_key": "ramp",
+                            "source_row": 1,
+                            "request_no": "20260531",
+                            "amount": "300",
+                            "imported_at": 1,
+                            "updated_at": 1,
+                        }
+                    ],
+                )
+                dao.update_vendor_recognition(
+                    "ramp:1",
+                    vendor_id="V001",
+                    vendor_name="ABC Construction",
+                    state="confirmed",
+                    method="exact_name",
+                    score=1.0,
+                )
+                rid = record_id_for_key("ramp:1")
+                CellStateDAO(db).upsert(rid, "recognized_vendor_id", "", source="user")
+                CellStateDAO(db).upsert(
+                    rid, "recognized_vendor_name", "Some Freeform Guy", source="user"
+                )
+                result = load_flow_transactions(db)
+            finally:
+                db.close()
+
+        derived = result.records[0].derived
+        self.assertEqual(derived["recognized_vendor_id"], "")
+        self.assertEqual(derived["recognized_vendor_name"], "Some Freeform Guy")
+        self.assertEqual(derived["recognized_vendor_state"], "user")
+
     def test_stable_record_id_helpers(self):
         # No record_key → fall back to source_row, then to the load index.
         self.assertEqual(stable_record_id_from_flow_row({"source_row": 42}, fallback_index=0), 42)
