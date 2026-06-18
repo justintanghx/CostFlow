@@ -453,7 +453,15 @@ class NavigationMixin:
         scope = getattr(self, "_nav_scope", None)
         if scope is not None:
             try:
-                keys = "、".join(scope.keys())
+                raw_keys = list(scope.keys())
+                # #13(owner 2026-06-18): 单项目范围显**项目名称**而非编号(范围：899 N 19th St…,
+                # 不是 范围：S0248)。仅 project_id 维度映射成名; 经办人/项目类型维度本就是可读名, 不动。
+                if getattr(scope, "scope_type", "") == "project_id":
+                    names = self._nav_project_names()
+                    disp = [names.get(k, k) or k for k in raw_keys]
+                else:
+                    disp = raw_keys
+                keys = "、".join(disp)
                 sub = f"{sub} · 范围：{keys}" if sub else f"范围：{keys}"
             except Exception:
                 pass

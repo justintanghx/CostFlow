@@ -560,6 +560,10 @@ class MainWindow(
             self._v2_sync_status_active = False
         try:
             pull = (result.get("pull") or {}) if isinstance(result, dict) else {}
+            # D3(#8 收尾): 云端同步拉到新主数据(applied>0, 含 cloud_project_master 的项目名)→ 让导航/
+            # 标题的项目名缓存失效, 下次取即显最新名字(名字本就在, 失效=刷新即显, 零风险)。
+            if pull.get("applied") or pull.get("source_applied") or pull.get("split_applied"):
+                self._nav_pid_names_cache = None
             # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
@@ -974,6 +978,38 @@ class MainWindow(
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
     def closeEvent(self, event):
+        # D2(#15, owner 2026-06-18): 点右上角叉不直接关 —— 先弹确认; 若有未推云端的改动, 明确告知,
+        # 让用户别误关丢了「还没上传」的改动。pytest 下不弹(conftest 会调 close 收尾, 不能卡住)。
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            pending = 0
+            try:
+                db = getattr(self, "_costflow_db", None)
+                if db is not None:
+                    row = db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE status='pending'")
+                    pending = int(row["n"] if row else 0)
+            except Exception:
+                pending = 0
+            if pending > 0:
+                msg = (
+                    f"还有 {pending} 条本地改动尚未上传云端。\n"
+                    "关闭时会尽力上传一次; 若此刻网络不通, 余下的会在下次开机自动补传(不会丢)。\n\n"
+                    "确定要关闭吗？"
+                )
+            else:
+                msg = "改动均已上传云端。确定要关闭 CostFlow 吗？"
+            try:
+                reply = QMessageBox.question(
+                    self,
+                    "关闭确认",
+                    msg,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+            except Exception:
+                reply = QMessageBox.StandardButton.Yes  # 弹窗异常不该挡住关闭
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         try:
             self._v2_stop_presence()  # mark this session offline (best-effort)
         except Exception:
