@@ -165,6 +165,15 @@ class WorkbookMixin:
                     ensure_translation_model_async(on_done=_on_provision_done)
             except Exception as e:
                 print(f"translation model provision warning: {e}")
+            # 彻底免装 Ollama(owner 2026-06-18): 有附带运行时则开机后台预热内置引擎, 让首次翻译不等。
+            # 无附带(开发态/用户已自装 Ollama)自动跳过; 测试不做。详见 services/ollama_runtime。
+            try:
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    from costflow.services.ollama_runtime import warm_engine_async
+
+                    warm_engine_async()
+            except Exception as e:
+                print(f"ollama warm warning: {e}")
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService

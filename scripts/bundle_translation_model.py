@@ -18,6 +18,12 @@ import os
 import shutil
 import sys
 
+# 防 Windows GBK 控制台/重定向文件对 ✓→· 等非 GBK 符号 UnicodeEncodeError(打包流水线里崩过)。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 DEFAULT_MODEL = "maternion/hy-mt2:1.8b"
 DEFAULT_TARGET = os.path.join("dist", "CostFlow", "translation_model")
 

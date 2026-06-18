@@ -57,11 +57,20 @@ python scripts/bundle_translation_model.py dist\CostFlow\translation_model
 - **开机自动**后台把附带模型移植进用户的 `~/.ollama/models`（已就绪/开发态自动跳过，纯文件拷贝免下载）；
 - 也可手动点 **AI 菜单 →「安装本地翻译模型（已附带·免下载）」**（`services/model_provision`）。
 
+**★ 彻底免装 Ollama（owner 2026-06-18）**：连 Ollama 引擎也打进包 —— 用户**什么都不用装**。
+```powershell
+# 在装了 Ollama + 拉了模型的机器上跑一次，把 CPU 引擎(~70MB)收进 dist：
+python scripts/bundle_ollama.py dist\CostFlow\ollama_runtime
+# 只拷 ollama.exe + lib\ollama 的 CPU 件，跳过 cuda/rocm/vulkan(~3GB GPU 件不要)。
+```
+运行时 `services/ollama_runtime`：优先用系统已跑的 Ollama（若用户自己装了且有模型），否则**拉起内置引擎**
+（私有端口 11435 + `OLLAMA_MODELS` 指向附带的 `translation_model`，模型直接可用、无需移植），翻译照常。
+关软件时自动关掉内置引擎进程。**本机已端到端验证**：CPU-only 70MB 子集翻 “Invoice Number”→“发票编号”。
+
 注意：
-- 用户机器**仍需安装 Ollama 并启动**（这是既有设计）；本功能只消灭「漫长下载」，模型可在装 Ollama
-  前就预置好，装完即见。
-- 体积换免下载：dist 因此 +1.13 GB（owner 已认可）。分发产物时把 `translation_model` 一并带上。
-- 模型权重再分发的许可由 owner 把关（团队内部使用）。
+- 体积：dist = 代码 + `translation_model`(~1.13GB 模型) + `ollama_runtime`(~70MB 引擎)。分发产物三者都带上
+  （安装程序已包含；绿色版要发整个 `dist\CostFlow`）。
+- 模型权重 / Ollama(MIT) 再分发的许可由 owner 把关（团队内部使用）。
 
 ## 2. 发布前清空数据（从空开始）
 - **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：在 OrcaTerm 整行粘贴
@@ -76,16 +85,26 @@ python scripts/bundle_translation_model.py dist\CostFlow\translation_model
   镜像 `_internal` + 换 `CostFlow.exe` → 重启）。**只换几十 MB 代码**，**不重下 1GB 翻译模型、不碰用户数据**
   （模型在 `translation_model`、数据在 `%APPDATA%\CostFlow`，都不动）。
 
-**每次发版（owner 三步）**：
+**每次发版放到你的 COS（轻量对象存储，你当初就为这个买的）——三步**：
 ```powershell
-# 1) 重新构建 EXE（见 1.）→ 重新打模型（见 1.5）→ 打更新包:
-python scripts/make_update_package.py 2.1.0 dist\CostFlow release_out --url https://你的服务器/costflow/CostFlow-2.1.0.zip --notes "修了X"
-# → release_out\CostFlow-2.1.0.zip（只含代码，几十 MB）+ release_out\manifest.json（含 sha256）
+# 1) 重建 EXE(见1.)+打模型(见1.5)+打引擎(见1.5) 后，打更新包(只含代码，几十MB):
+#    --url 填 zip 在 COS 上的最终下载地址(桶域名见 COS 控制台 → 桶 → 概览 → 访问域名):
+python scripts/make_update_package.py 2.1.0 dist\CostFlow release_out --url https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/CostFlow-2.1.0.zip --notes "修了X"
+# → release_out\CostFlow-2.1.0.zip + release_out\manifest.json（含真实 sha256）
 ```
-2. 把 `CostFlow-2.1.0.zip` + `manifest.json` 上传到**你现有的服务器**（腾讯云轻量静态目录即可，无需另开 COS）；
-   确认 manifest.json 里的 `url` 是 zip 的真实下载地址。
-3. 第一次让客户端知道清单地址：软件里 **工具 → 检查更新…**（超管首次会让你填 `manifest.json` 地址，存下后永久生效）；
-   或给所有人预设环境变量 `COSTFLOW_MANIFEST_URL`。之后用户开软件就会后台检查、有新版弹「是否立即更新」。
+2. **上传到 COS**（二选一）：
+   - **最省事·网页**：腾讯云控制台 → 对象存储 → 选你的桶 → 新建文件夹 `costflow` → 把 `CostFlow-2.1.0.zip`
+     和 `manifest.json` 拖进去 → 选中两个文件设 **“公共读私有写”**（或对象级权限=公有读）。
+   - **一条命令**（需先 `pip install coscmd` 并 `coscmd config` 填好密钥/桶/地域，密钥见下方 CAM）：
+     `coscmd upload -r release_out/ /costflow/`
+3. **让客户端知道地址**（一次）：软件 **工具 → 检查更新…** → 超管首次粘贴 `manifest.json` 的 COS 地址
+   （`https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/manifest.json`）→ 存下后永久生效；
+   或给所有人预设环境变量 `COSTFLOW_MANIFEST_URL`。之后用户开软件即后台检查、有新版弹「是否立即更新」。
+
+**只给“传更新包”的受限密钥（CAM，不碰代码、几步点选）**：腾讯云控制台 → 访问管理 CAM → 用户 → 新建
+**子用户**（编程访问，得到 SecretId/SecretKey）→ 给它**单独授权**一个自定义策略：只允许对**这一个桶的
+`costflow/*` 路径** `cos:PutObject`/`cos:GetObject`（别给账号全权限）。把这对密钥填进 `coscmd config`。
+> 桶可设“静态网站/公有读”让用户能下载更新包；写入只走这把受限子密钥。
 
 > 可选：在 manifest 里设 `min_supported_version`，低于它的旧版自动进只读（只能看不能改）。
 

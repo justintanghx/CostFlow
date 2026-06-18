@@ -932,6 +932,13 @@ class MainWindow(
                 self._costflow_cache.stop()
         except Exception:
             pass
+        # 关掉内置 Ollama 翻译引擎(若拉起过)，避免遗留后台进程。
+        try:
+            from costflow.services.ollama_runtime import stop_engine
+
+            stop_engine()
+        except Exception:
+            pass
         super().closeEvent(event)
 
     def script_dir(self):

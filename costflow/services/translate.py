@@ -200,6 +200,14 @@ def _provider_hymt2_local(
     except Exception:  # noqa: BLE001 — 取配置失败用默认 localhost
         pass
     model = _setting(db, SETTING_LOCAL_MODEL, DEFAULT_LOCAL_TRANSLATION_MODEL)
+    # 彻底免装 Ollama(owner 2026-06-18): 优先系统 Ollama(已跑且有模型), 否则拉起**内置引擎**
+    # (随软件附带的 ollama.exe + 模型仓库, 私有端口)。详见 services/ollama_runtime。
+    try:
+        from . import ollama_runtime
+
+        base = ollama_runtime.ensure_engine(base, model)
+    except Exception:  # noqa: BLE001 — 内置引擎不可用则维持原 base(系统 Ollama / 失败给清晰指引)
+        pass
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],

@@ -47,6 +47,8 @@ Source: "dist\CostFlow\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\CostFlow\_internal\*"; DestDir: "{app}\_internal"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; 翻译模型(随软件附带, 免下载) —— 不压缩(gguf 本就压不动, 省时间)。
 Source: "dist\CostFlow\translation_model\*"; DestDir: "{app}\translation_model"; Flags: recursesubdirs createallsubdirs ignoreversion nocompression
+; 内置 Ollama 翻译引擎(CPU, ~70MB) —— 用户彻底不用装 Ollama。
+Source: "dist\CostFlow\ollama_runtime\*"; DestDir: "{app}\ollama_runtime"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
