@@ -370,6 +370,23 @@ def build_contract_ledger_rows(
                 pass
         return raw
 
+    def _project_id(token: str) -> str:
+        # #17(owner 2026-06-18): 台账库里项目以**地址串**存(如 "560 Madrone Ave…" = S0042 的项目名),
+        # 而项目级范围过滤(navigation._nav_filter_master_rows)拿的是项目**编码**集合(如 {"S0042"})。
+        # 这里把地址串解析成规范项目编码再写进 raw_cells(split_project_raw/projects_raw, 仅该过滤点读),
+        # 否则 "地址" 永远 in 不了 {"S0042"} → 项目级合同台账恒空。解析不出(未识别)→ 回退原串。
+        raw = str(token or "").strip()
+        if not raw:
+            return ""
+        if project_resolver is not None:
+            try:
+                pid = getattr(project_resolver.resolve_token(raw), "project_id", "")
+                if pid:
+                    return str(pid)
+            except Exception:
+                pass
+        return raw
+
     header_keys = {
         "led_seq",
         "led_projects",
@@ -416,7 +433,8 @@ def build_contract_ledger_rows(
                 merge_group=merge,
             )
             row.cells["led_split_project"] = _project_display(pid)
-            row.raw_cells["split_project_raw"] = pid
+            # #17: 存解析后的项目编码(供项目级范围过滤匹配 {"S0042"}); 显示列仍用项目名(上一行)。
+            row.raw_cells["split_project_raw"] = _project_id(pid)
             # 拆分项目 仅在同项目码行间合并。
             row.span_overrides["led_split_project"] = f"ledproj-{cid}-{pidx}"
             if line is not None:
@@ -459,7 +477,8 @@ def build_contract_ledger_rows(
         first = block_rows[0]
         first.cells["led_seq"] = str(seq)
         first.cells["led_projects"] = " | ".join(_project_display(p) for p in projects)
-        first.raw_cells["projects_raw"] = " | ".join(projects)
+        # #17: 头行多项目也存解析后编码(过滤分支按 "|" 切分逐个比对范围集合)。
+        first.raw_cells["projects_raw"] = " | ".join(_project_id(p) for p in projects)
         first.cells["led_scope"] = str(contract["contract_name"] or "")
         first.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
         try:

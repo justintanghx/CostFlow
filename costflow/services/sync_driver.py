@@ -30,6 +30,7 @@ SHUTDOWN_PUSH_TIMEOUT_S = 3.0
 class SyncDriverService(QObject):
     """定时 / 手动 / 关机 触发 ``SyncEngine.sync()`` 的后台驱动(工作线程执行)。"""
 
+    syncStarted = pyqtSignal()  # 开机自动对齐(converge)开始 —— 供 UI 显示「正在从云端同步…」提示(A2)
     syncFinished = pyqtSignal(dict)  # 一次 sync() 的结果小结({"push": {...}, "pull": {...}})
     syncFailed = pyqtSignal(str)  # 后台同步异常(只通知, 不弹错)
 
@@ -78,6 +79,9 @@ class SyncDriverService(QObject):
         threading.Thread(target=self._safe_converge, daemon=True).start()
 
     def _safe_converge(self) -> None:
+        # A2(#11/#12): 开机对齐是「拉全套」的重活(新机首次可能拉 3 万流程+4 万拆分, 要时间),
+        # 先发 syncStarted 让 UI 显示「正在从云端同步数据…」, 用户不会误以为没数据。
+        self.syncStarted.emit()
         try:
             res = self.engine.converge_if_needed()
             self.syncFinished.emit(res if isinstance(res, dict) else {})

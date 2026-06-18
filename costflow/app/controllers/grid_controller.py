@@ -365,13 +365,18 @@ class GridMixin:
         ]
         # Phase5(owner 2026-06-17): 付款视角跟随动态成本级联范围。流程付款已经 _v2_filtered_ids
         # 缩过(record_keys); 无流程付款这里按范围项目 id 裁。全局(_nav_scope=None)时不裁。
+        # #9(owner 2026-06-18): 仅缩 record_keys 不够 —— 一条流程的拆分行可能识别到**别的项目**, 且
+        # 付款视角加载时 _v2_filtered_ids 未必是项目范围 → 时间轴会混入范围外项目。故把范围项目 id 同时
+        # 作为 project_ids 传给聚合(双重过滤, 按 recognized_project_id 钉死)。全局(scope_ids=None)→不裁。
         nav_scope = getattr(self, "_nav_scope", None)
+        scope_ids = None
         if nav_scope is not None and hasattr(self, "_nav_resolve_project_ids"):
-            scope_ids = self._nav_resolve_project_ids(nav_scope)
+            scope_ids = self._nav_resolve_project_ids(nav_scope) or None
             if scope_ids:
                 opc_rows = [r for r in opc_rows if str(r["pid"]) in scope_ids]
         timelines = aggregate_monthly_payments(
             db,
+            project_ids=set(scope_ids) if scope_ids else None,
             record_keys=record_keys or None,
             granularity=granularity,
             off_process_rows=opc_rows,

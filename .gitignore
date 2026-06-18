@@ -21,6 +21,10 @@ _modelcopy_log.txt
 .ruff_cache/
 .codegraph/
 
+# Pytest / CI 运行产物(本地判绿用, 别提交)
+report.xml
+pytest_out.txt
+
 # Generated runtime data (NEVER commit) — see costflow/paths.py
 data/
 

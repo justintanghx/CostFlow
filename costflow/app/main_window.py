@@ -497,6 +497,53 @@ class MainWindow(
         finally:
             self._v2_refresh_conflict_badge()
 
+    def _v2_source_data_fingerprint(self) -> str:
+        """C0(owner 2026-06-18「云端没变也频繁后台导入卡顿」): 派生源数据的廉价内容指纹。
+
+        = 各源 ``flow_transactions`` 的 (行数:最大updated_at) + 手动拆分行(is_user_modified=1)的
+        (行数:最大updated_at)。**任何真实内容变化**(新增/改/删一行, 或某行被改时 updated_at 自增)
+        都会让指纹变; 同步把**相同**的行又写一遍(开机 converge 全量重拉 / 别机 ping-pong)则指纹不变。
+        后台同步完成据此判断「要不要真重导」: 指纹没变 = 跳过重导(不卡 UI); 一变立即重导(正确>快)。
+        取不到 → 返回 ``""``(与上次非空指纹不同 → 照常重导, 宁可多导不可漏)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return ""
+        try:
+            parts = []
+            for r in db.fetchall(
+                "SELECT source_key, COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS m "
+                "FROM flow_transactions GROUP BY source_key ORDER BY source_key"
+            ):
+                parts.append(f"{r['source_key']}:{r['n']}:{r['m']}")
+            sr = db.fetchone(
+                "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),0) AS m "
+                "FROM split_rows WHERE is_user_modified=1"
+            )
+            parts.append(f"split:{(sr['n'] if sr else 0)}:{(sr['m'] if sr else 0)}")
+            return "|".join(parts)
+        except Exception:
+            return ""
+
+    def _v2_on_background_sync_started(self) -> None:
+        """A2(#11/#12): 开机自动对齐(converge)开始 → 状态栏提示「正在从云端同步数据…」。
+
+        新机首次要拉 3 万流程+4 万拆分, 期间界面是空的; 给个明确提示, 用户不会误以为「没数据/没同步」。
+        提示在 ``_v2_on_background_sync_finished`` 里清除(同步完成即换成结果或清空)。"""
+        try:
+            self.statusBar().showMessage("正在从云端同步数据…（首次较久，请稍候）", 0)
+            self._v2_sync_status_active = True
+        except Exception:
+            pass
+
+    def _v2_on_background_sync_failed(self, _msg: str = "") -> None:
+        """A2: 后台同步/对齐失败也要清掉「正在从云端同步…」提示(否则卡在屏上)。"""
+        if getattr(self, "_v2_sync_status_active", False):
+            try:
+                self.statusBar().clearMessage()
+            except Exception:
+                pass
+            self._v2_sync_status_active = False
+
     def _v2_on_background_sync_finished(self, result=None) -> None:
         """后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。
 
@@ -504,6 +551,13 @@ class MainWindow(
         (变了哪几个源)。派生的拆分/识别此时已过时 → 在 UI 线程触发一次 ``load_default_excel``
         (与本机导入后同款的「重拆 + 刷新」, 内部拆分走后台 worker, 不卡界面)。"""
         self._v2_refresh_conflict_badge()
+        # A2: 清掉「正在从云端同步…」提示(若曾显示)。
+        if getattr(self, "_v2_sync_status_active", False):
+            try:
+                self.statusBar().clearMessage()
+            except Exception:
+                pass
+            self._v2_sync_status_active = False
         try:
             pull = (result.get("pull") or {}) if isinstance(result, dict) else {}
             # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
@@ -511,9 +565,17 @@ class MainWindow(
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
             applied = pull.get("source_applied") or pull.get("split_applied")
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
+                # C0: 同步虽报「应用了行」, 但若派生源数据指纹与「已加载」的完全一致(典型: 开机 converge
+                # 全量重拉把同样的行又写一遍 / 别机 ping-pong 回写相同内容)→ 跳过重导, 不卡 UI。
+                # 指纹一变(真有新增/改/删)立即重导显示最新(正确>快)。首次(prev=None)照常重导。
+                fp = self._v2_source_data_fingerprint()
+                prev = getattr(self, "_v2_loaded_source_fingerprint", None)
+                if prev is not None and fp == prev:
+                    return  # 内容没变 → 不重导(角标已刷、同步提示已清)
                 self._v2_source_reload_in_progress = True
                 try:
                     self.load_default_excel(startup=True, allow_during_refresh=True)
+                    self._v2_loaded_source_fingerprint = self._v2_source_data_fingerprint()
                 finally:
                     self._v2_source_reload_in_progress = False
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新

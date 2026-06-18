@@ -151,13 +151,14 @@ def test_update_check_service_no_url_is_noop(qapp):
 
 def test_resolve_manifest_url_precedence(tmp_path, monkeypatch):
     from costflow.db import SettingsDAO, open_db
-    from costflow.services.update_checker import resolve_manifest_url
+    from costflow.services.update_checker import DEFAULT_MANIFEST_URL, resolve_manifest_url
 
     db = open_db(str(tmp_path / "t.db"))
     monkeypatch.delenv("COSTFLOW_MANIFEST_URL", raising=False)
-    assert resolve_manifest_url(db) == ""  # 默认空
+    # 发布版把 COS 清单地址烤进默认值(分发副本开机自动查更新)→ 没配任何东西时退回该默认, 不再是空。
+    assert resolve_manifest_url(db) == DEFAULT_MANIFEST_URL  # 默认 = 烤进的 COS 地址
     SettingsDAO(db).set("update.manifest_url", "https://setting/m.json")
-    assert resolve_manifest_url(db) == "https://setting/m.json"  # 设置项
+    assert resolve_manifest_url(db) == "https://setting/m.json"  # 设置项 > 默认
     monkeypatch.setenv("COSTFLOW_MANIFEST_URL", "https://env/m.json")
     assert resolve_manifest_url(db) == "https://env/m.json"  # 环境变量优先
     db.close()

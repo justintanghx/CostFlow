@@ -105,6 +105,14 @@ class WorkbookMixin:
                     cb = getattr(self, "_v2_on_background_sync_finished", None)
                     if cb is not None:
                         self._costflow_sync_driver.syncFinished.connect(cb)
+                    # A2: 开机对齐开始 → 状态栏提示「正在从云端同步…」(跨线程信号自动排队回 UI 线程)。
+                    cb_start = getattr(self, "_v2_on_background_sync_started", None)
+                    if cb_start is not None:
+                        self._costflow_sync_driver.syncStarted.connect(cb_start)
+                    # A2: 同步失败也要清提示, 否则卡屏上。
+                    cb_fail = getattr(self, "_v2_on_background_sync_failed", None)
+                    if cb_fail is not None:
+                        self._costflow_sync_driver.syncFailed.connect(cb_fail)
                     self._costflow_sync_driver.start()
                     # 开机自动与云端对齐(工作线程, 不卡启动): converge_if_needed 先轻量对账, 不一致才安全补齐。
                     # ✅ 同步硬化 Phase C1: 重新开回 converge_async(2026-06-18)。当初急停回退 sync_async 是因
@@ -346,6 +354,13 @@ class WorkbookMixin:
                 self.update_ramp_refresh_stage("正在展示数据", 98)
         self.excel_path = path
         self.all_records = records
+        # C0: 记录「此刻已加载的源数据指纹」, 供后台同步完成判断「要不要真重导」(指纹没变就跳过, 不卡 UI)。
+        fp_fn = getattr(self, "_v2_source_data_fingerprint", None)
+        if fp_fn is not None:
+            try:
+                self._v2_loaded_source_fingerprint = fp_fn()
+            except Exception:
+                pass
         self.failed_task_list = []
         self.column_filters = {}
         self.refresh_header_filter_styles()

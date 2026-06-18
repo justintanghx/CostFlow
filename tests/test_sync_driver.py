@@ -16,6 +16,7 @@ class _FakeEngine:
     def __init__(self):
         self.sync_calls = 0
         self.push_calls = 0
+        self.converge_calls = 0
 
     def sync(self):
         self.sync_calls += 1
@@ -24,6 +25,33 @@ class _FakeEngine:
     def push(self):
         self.push_calls += 1
         return {}
+
+    def converge_if_needed(self):
+        self.converge_calls += 1
+        return {"status": "aligned", "pull": {}}
+
+
+def test_safe_converge_emits_started_before_finished(qapp):
+    """A2: 开机对齐(converge)开始先发 syncStarted(UI 据此显示「正在从云端同步…」), 完成发 syncFinished。"""
+    eng = _FakeEngine()
+    drv = SyncDriverService(eng, interval_ms=100_000)
+    events: list = []
+    drv.syncStarted.connect(lambda: events.append("started"))
+    drv.syncFinished.connect(lambda _res: events.append("finished"))
+    drv._safe_converge()  # 同步直跑便于断言
+    assert eng.converge_calls == 1
+    assert events == ["started", "finished"]  # started 必须在 finished 之前
+    assert drv._running is False
+
+
+def test_safe_sync_does_not_emit_started(qapp):
+    """A2: 每 20 秒的普通增量 sync 不发 syncStarted(避免状态栏每 20 秒闪一下)。"""
+    eng = _FakeEngine()
+    drv = SyncDriverService(eng, interval_ms=100_000)
+    started: list = []
+    drv.syncStarted.connect(lambda: started.append(1))
+    drv._safe_sync()
+    assert started == []
 
 
 def test_safe_sync_invokes_engine_and_resets_running(qapp):

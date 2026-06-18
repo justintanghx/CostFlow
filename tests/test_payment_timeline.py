@@ -151,6 +151,41 @@ class PaymentTimelineAggTest(unittest.TestCase):
         self._seed()
         self.assertEqual(aggregate_monthly_payments(self.db, project_ids={"PX"}), {})
 
+    def test_project_ids_filters_cross_project_splits_within_same_record(self):
+        # #9(owner 2026-06-18): 同一条流程(record_key)的拆分行可能识别到**不同项目**。仅按 record_keys
+        # 缩范围时, 范围外项目仍会混进付款时间轴 → 付款视角"没真按项目过滤"。必须同时按 project_ids
+        # (recognized_project_id)钉死。本测固化: 这正是 _v2_load_payment_view 现在补传 project_ids 的原因。
+        FlowTransactionDAO(self.db).replace_source(
+            "speed_lark",
+            [
+                {
+                    "record_key": "FX",
+                    "source_key": "speed_lark",
+                    "source_row": 1,
+                    "request_no": "20240415-RX",
+                    "flow_type": "Speed Lark",
+                    "status": "Approved",
+                    "imported_at": 1,
+                    "updated_at": 1,
+                }
+            ],
+        )
+        for row_id, pid, amt in [("FX-L2-0", "P1", 100), ("FX-L2-1", "P2", 200)]:
+            self.db.execute(
+                "INSERT INTO split_rows(row_id, record_id, record_key, parent_row_id, level, "
+                "sort_order, recognized_cost_code, recognized_project_id, split_amount, updated_at) "
+                "VALUES(?,?,?,?,?,0,?,?,?,1)",
+                (row_id, record_id_for_key("FX"), "FX", None, 3, "06-11-0010", pid, amt),
+            )
+        rk = {"FX"}
+        # 只按 record_keys → 范围外 P2 泄漏进来。
+        self.assertEqual(set(aggregate_monthly_payments(self.db, record_keys=rk)), {"P1", "P2"})
+        # 加 project_ids={P1}(= B1 修复, 调用方补传)→ 只剩 P1。
+        self.assertEqual(
+            set(aggregate_monthly_payments(self.db, record_keys=rk, project_ids={"P1"})),
+            {"P1"},
+        )
+
     def test_tombstoned_split_excluded(self):
         # 逐视图体检(Phase 5): 手动软删的拆分行(is_deleted=1)不该再被付款时间轴算进去。
         self._seed()

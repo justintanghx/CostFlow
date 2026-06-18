@@ -358,6 +358,23 @@ class SyncEngine:
     def _where(self, mirror: _Mirror) -> str:
         return " AND ".join(f"{c}=?" for c in mirror.key_cols)
 
+    def _table_has_revision(self, table: str) -> bool:
+        """该镜像表是否有 ``revision`` 列(A3: 决定 pull 比较用 revision OCC 还是纯墙钟)。
+
+        多数镜像表都有 ``revision INTEGER NOT NULL DEFAULT 1``; 但 ``split_rows`` 没有 → 退回墙钟。
+        结果缓存, 避免每行都 PRAGMA。"""
+        cache = getattr(self, "_rev_col_cache", None)
+        if cache is None:
+            cache = {}
+            self._rev_col_cache = cache
+        if table not in cache:
+            try:
+                cols = {r["name"] for r in self.db.fetchall(f"PRAGMA table_info({table})")}
+            except Exception:  # noqa: BLE001 — 取不到列就当没有 revision, 走墙钟兜底
+                cols = set()
+            cache[table] = "revision" in cols
+        return cache[table]
+
     def _apply_remote(
         self,
         mirror: _Mirror,
@@ -375,15 +392,27 @@ class SyncEngine:
             if v is None:
                 return  # 主键不全 → 跳过这条
             keyvals.append(v)
+        has_rev = self._table_has_revision(mirror.table)
+        sel = "updated_at, revision" if has_rev else "updated_at"
         local = self.db.fetchone(
-            f"SELECT updated_at FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+            f"SELECT {sel} FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
             (org_id, *keyvals),
         )
         if local is not None:
             lts = _to_float(local["updated_at"])
-            if rts <= lts:
+            # A3(2026-06-18, #14 同源加固): revision 主序 OCC 替纯墙钟 LWW。本地每次编辑/软删都
+            # ``revision=revision+1``(db.py 全线), 故「高 revision = 改得更多 = 该赢」; 仅 revision 相等
+            # (或无此列, 如 split_rows)才回退 ``updated_at`` 墙钟当 tiebreaker。平局(<=)仍本地赢。
+            # → 直接消灭「本地改得更多却被别机旧时钟的陈旧行覆盖」这一类墙钟偏差丢数据。
+            if has_rev:
+                lrev = int(local["revision"] or 0)
+                rrev = int(remote.get("revision") or 0)
+                remote_newer = (rrev > lrev) or (rrev == lrev and rts > lts)
+            else:
+                remote_newer = rts > lts
+            if not remote_newer:
                 result["skipped_stale"] = int(result["skipped_stale"]) + 1
-                return  # 本地更新或一样新 → 保留本地(LWW)
+                return  # 本地更新或一样新 → 保留本地(revision 优先, 墙钟兜底)
             # 远端较新 —— 但若本地此键仍 pending(用户刚改、还没推上去)→ **本地编辑优先, 绝不被远端覆盖**。
             # owner 2026-06-18 A1(修#14/#8/#13): 旧逻辑这里只记冲突却仍 _write_remote 盖掉本地, 导致
             # 「云端清空后多机同步, 陈旧/别机云端行(墙钟较新)悄悄吃掉用户刚改的项目名」。改为: pending

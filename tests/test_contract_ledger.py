@@ -165,7 +165,42 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(rows[0].raw_cells.get("scope_cost_code"), "03-31-0010")
         # 项目识别成主数据规范名(去掉 S0042 编码前缀)。
         self.assertEqual(rows[0].cells.get("led_split_project"), "560 Madrone Ave")
-        self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042  560 Madrone Ave")
+        # #17(owner 2026-06-18): raw_cells 存**解析后的项目编码**(供项目级范围过滤匹配 {"S0042"}),
+        # 不再存原始地址串; 显示列(上一行)仍是项目名。
+        self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042")
+
+    def test_build_rows_resolves_address_to_project_code_for_scope_filter(self):
+        # #17(owner 2026-06-18): 真实场景 —— 台账明细 project_id 存的是**纯地址串**(= S0042 的项目名),
+        # 而项目级范围过滤拿的是编码 {"S0042"}。修复后 build 把地址解析成编码存进 split_project_raw/
+        # projects_raw, 这样 'S0042' in {"S0042"} 命中, 项目级合同台账不再恒空。
+        from costflow.project_map import ProjectIndex, ProjectResolver, make_project
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        addr = "560 Madrone Ave, Sunnyvale, CA 94085"
+        cid = self.dao.upsert_contract("local", contract_name="基础合同", project_id=addr)
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=5000, project_id=addr
+        )
+        projects = ProjectIndex([make_project("S0042", addr)])
+        rows = build_contract_ledger_rows(self.db, project_resolver=ProjectResolver(projects))
+        self.assertEqual(rows[0].cells.get("led_split_project"), addr)  # 显示列仍是项目名(地址)
+        self.assertEqual(rows[0].raw_cells.get("split_project_raw"), "S0042")  # raw = 解析后编码
+        self.assertEqual(rows[0].raw_cells.get("projects_raw"), "S0042")  # 头行多项目同理
+
+    def test_build_rows_unresolved_address_falls_back_to_raw(self):
+        # #17 边界: 解析不出的地址(无对应主数据项目)→ 回退原串(项目范围下当未识别, 不显示, 合理)。
+        from costflow.project_map import ProjectIndex, ProjectResolver
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        addr = "999 Nowhere Rd"
+        cid = self.dao.upsert_contract("local", contract_name="孤儿合同", project_id=addr)
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100, project_id=addr
+        )
+        rows = build_contract_ledger_rows(
+            self.db, project_resolver=ProjectResolver(ProjectIndex([]))
+        )
+        self.assertEqual(rows[0].raw_cells.get("split_project_raw"), addr)  # 解析不出 → 回退原串
 
     def test_lookup_contracts_by_name_returns_head_and_lines(self):
         # 第二验收批·本批5: 右键「查看该笔合同」按合同范围(名)在台账查头+明细。

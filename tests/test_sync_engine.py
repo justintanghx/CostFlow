@@ -497,16 +497,73 @@ def test_pull_lww_remote_newer_overwrites(tmp_path):
 
 
 def test_pull_lww_local_newer_kept(tmp_path):
-    """本地较新 → 保留本地, 远端被跳过(不回退)。"""
+    """A3: revision 相等 → 回退 updated_at 墙钟当 tiebreaker; 本地墙钟较新 → 保留本地(不回退)。
+
+    (本地 rev=1/ts=9.0 vs 远端 rev=1/ts=2.0 → 同 revision, 本地墙钟新 → 留本地。)"""
     db = open_db(str(tmp_path / "t.db"))
-    _seed_profile(db, cost_owner="Amy", updated_at="9.0")
+    _seed_profile(db, cost_owner="Amy", updated_at="9.0")  # 本地 revision 默认 1
     cloud = _FakeCloud(
-        remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="2.0")]}
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(cost_owner="Bob", updated_at="2.0", revision=1)
+            ]
+        }
     )
     res = SyncEngine(cloud, db).pull()
     assert res["applied"] == 0 and res["skipped_stale"] == 1
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
-    assert row["cost_owner"] == "Amy"  # 本地较新保留
+    assert row["cost_owner"] == "Amy"  # 同 revision、本地墙钟较新 → 保留本地
+    db.close()
+
+
+def test_pull_a3_local_higher_revision_beats_remote_newer_wallclock(tmp_path):
+    """A3 核心: 本地 revision 更高(改得更多)→ 即便远端墙钟更新(别机时钟快)也保留本地。
+
+    这正是 owner 踩的「别机旧时钟的陈旧行吃掉本地刚改值」的反例: 本地 rev=5/ts=1.0(刚改、本机
+    时钟慢) vs 远端 rev=2/ts=9.0(改得少、别机时钟快) → 旧纯墙钟会让远端赢吃掉本地; A3 看 revision
+    本地 5>2 → 保留本地。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="1.0", revision=5)
+    cloud = _FakeCloud(
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(cost_owner="Bob", updated_at="9.0", revision=2)
+            ]
+        }
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 0 and res["skipped_stale"] == 1
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Amy"  # ★本地 revision 更高 → 不被别机旧时钟的陈旧行覆盖
+    db.close()
+
+
+def test_pull_a3_remote_higher_revision_wins_despite_older_wallclock(tmp_path):
+    """A3 对照: 远端 revision 更高 → 即便远端墙钟更旧也应用远端(远端改得更多, 该赢)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="9.0", revision=2)
+    cloud = _FakeCloud(
+        remote={
+            "cloud_project_profile": [
+                _remote_profile(cost_owner="Bob", updated_at="1.0", revision=5)
+            ]
+        }
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1 and res["skipped_stale"] == 0
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Bob"  # 远端 revision 更高 → 应用远端(墙钟更旧也不影响)
+    db.close()
+
+
+def test_a3_table_without_revision_falls_back_to_wallclock(tmp_path):
+    """A3 防御: 个别表/旧库未迁移没有 revision 列 → _table_has_revision=False, pull 退回墙钟比较,
+    绝不能因 SELECT revision 报错而让该表水位线永远卡住(否则每轮重拉 = 卡顿/漏行)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    eng = SyncEngine(_FakeCloud(), db)
+    assert eng._table_has_revision("cloud_project_profile") is True  # 有 revision → 走 OCC
+    db.execute("CREATE TABLE _norev(org_id TEXT, k TEXT, updated_at REAL)")  # 造一张无 revision 表
+    assert eng._table_has_revision("_norev") is False  # 无 revision → 退回墙钟, 不报错
     db.close()
 
 
