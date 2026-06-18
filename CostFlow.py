@@ -64,6 +64,10 @@ def _run_self_test(out_path: str) -> int:
         from costflow.services.uitext import install_global_ui_translation
 
         lines.append(f"i18n hook installed: {install_global_ui_translation()}")
+        # 确认自动更新地址已烤进这个打包件(分发件应能自查 COS 有没有新版)。
+        from costflow.services.update_checker import resolve_manifest_url
+
+        lines.append(f"manifest_url={resolve_manifest_url(None)}")
         lines.append("SELFTEST_OK")
     except Exception:  # noqa: BLE001
         ok = False
