@@ -415,7 +415,10 @@ class WorkbookMixin:
         """
         try:
             self._costflow_records = list(records)
-            self._v2_cost_summary_cache = None
+            # ★载入新数据(含云端同步真有变更后的重载)= 一切都变了。必须提升 data_gen + 清派生输入缓存,
+            # 否则按 gen 缓存的预算/合同/手改单元格仍是旧值 → 同步/导入后切视角显示旧数(违反「同步绝不滞后」)。
+            # 不动拆分缓存(随后 _maybe_start_split_precompute 自管)。
+            self._v2_bump_data_gen()
             self._costflow_cost_codes = cost_codes
             self._costflow_projects = projects
             self._costflow_vendors = vendors

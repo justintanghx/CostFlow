@@ -444,7 +444,8 @@ class ProjectResolutionMixin:
             data[str(raw_token or "").strip()] = str(project_id or "").strip()
             dao.set("project_aliases", _json.dumps(data, ensure_ascii=False))
             self._v2_project_alias_version += 1
-            self._v2_cost_summary_cache = None
+            # 别名变了 = 项目识别/名称变了。提升 data_gen + 清派生输入缓存(防切视角用旧缓存滞后)。
+            self._v2_bump_data_gen()
         except Exception as e:
             print(f"_v2_save_project_alias warning: {e}")
 

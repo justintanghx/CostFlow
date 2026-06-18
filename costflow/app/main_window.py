@@ -2918,7 +2918,8 @@ class MainWindow(
                     warnings.append(f"{token}: {e}")
             if warnings:
                 QMessageBox.warning(dlg, "恢复系统自动识别", "\n".join(warnings[:8]))
-            self._v2_cost_summary_cache = None
+            # 恢复自动识别 = 改了项目识别。提升 data_gen + 清派生输入缓存(防切视角滞后)。
+            self._v2_bump_data_gen()
             self._v2_refresh_grid()
 
         btn_unmatched.clicked.connect(lambda: _filter_items("unmatched"))
@@ -2956,8 +2957,8 @@ class MainWindow(
                 new_overrides,
             )
             self._v2_set_cost_summary_token_overrides(new_overrides)
-            # 失效缓存 + 刷新
-            self._v2_cost_summary_cache = None
+            # 改了项目映射覆盖 = 识别变了。提升 data_gen + 清派生输入缓存(防切视角滞后)+ 刷新。
+            self._v2_bump_data_gen()
             try:
                 self._v2_refresh_grid()
             except Exception as e:

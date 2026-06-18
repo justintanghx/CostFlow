@@ -1418,8 +1418,9 @@ class EditingMixin:
                 d = {}
                 rec.derived = d
             d[INCLUDE_IN_DYNAMIC_COL] = flag
-        # cell_state 不在成本汇总缓存指纹里 → 显式失效, 否则合计金额不更新。
-        self._v2_cost_summary_cache = None
+        # cell_state 改了「计入动态」→ 影响金额。提升 data_gen + 清派生输入缓存(否则切视角用旧 gen
+        # 缓存的预算/合同/手改单元格 → 滞后)。C1 防滞后铁律。
+        self._v2_bump_data_gen()
         try:
             from costflow.services.cache_coordinator import CacheCoordinator
 

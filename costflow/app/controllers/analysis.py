@@ -4345,7 +4345,9 @@ class AnalysisMixin:
                 self._v2_recognize_all_budgets()
             except Exception as e:
                 print(f"_v2_reload_cost_code_index budget rerecognize warning: {e}")
-        self._v2_cost_summary_cache = None
+        # 重载科目字典 + 重识别预算/合同 = 识别结果变了。提升 data_gen + 清派生输入缓存, 否则切视角
+        # 仍用旧 gen 缓存的预算/合同(滞后)。C1 防滞后。
+        self._v2_bump_data_gen()
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
         if hasattr(self, "_v2_refresh_all_views"):

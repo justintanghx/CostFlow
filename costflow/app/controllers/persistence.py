@@ -48,6 +48,18 @@ class PersistenceMixin:
             except Exception as e:
                 print(f"mark auto-cache dirty warning: {e}")
 
+    def _v2_bump_data_gen(self) -> None:
+        """数据改动后提升 ``_v2_db_generation`` + 清派生输入缓存(预算/合同/手改单元格等按 gen 缓存)。
+
+        C1 防滞后: 有些改动路径只清了成本汇总缓存却没提升 data_gen → 按 gen 缓存的 ``_v2_cached_refresh_input``
+        (预算/合同…)会**继续返回旧 gen 的陈旧值**, 即便重建也显示旧数(违反「编辑/同步/导入后绝不显旧数」)。
+        这些路径改走本助手。与 ``_v2_mark_db_dirty`` 的区别: **不**调 ``cache.mark_dirty()``(不把拆分缓存
+        标脏)——这些改动(计入动态开关/别名/字典/载入…)不改拆分行, 无需触发重拆。"""
+        self._v2_db_generation = int(getattr(self, "_v2_db_generation", 0)) + 1
+        self._v2_refresh_input_cache = {}
+        self._v2_contracts_by_row_cache = None
+        self._v2_cost_summary_cache = None
+
     def _v2_cached_refresh_input(self, key: str, loader):
         cache = getattr(self, "_v2_refresh_input_cache", None)
         if cache is None:
