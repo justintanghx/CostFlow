@@ -4258,6 +4258,7 @@ class MainWindow(
         if mode is None:
             return False
         text = None
+        cost_note = ""  # F2改(#18): 付款/指标也带 预算/已发生/待发生/动态(当前范围)。
         if mode == ViewMode.PAYMENT:
             pw = getattr(self, "_v2_payment_widget", None)
             if pw is not None:
@@ -4265,15 +4266,17 @@ class MainWindow(
                     text = pw.summary_text()
                 except Exception:
                     text = "当前展示：付款视角"
+            cost_note = self._v2_cost_totals_note()
         elif mode == ViewMode.METRICS:
             text = "当前展示：指标分析（建面单方 / 基准单方 / 合同单方）"
+            cost_note = self._v2_cost_totals_note()
         elif mode == ViewMode.COST_REPORT:
             text = "当前展示：成本报告（动态成本报告 / 成本后评估）"
         elif mode == ViewMode.PROJECT_BUDGET:
             text = "当前展示：项目预算工作簿"
         if text is None:
             return False
-        bar.setText(text)
+        bar.setText(text + cost_note)
         return True
 
     def _v2_update_metric_strip(self, rows=None, footer=None):
@@ -4326,6 +4329,58 @@ class MainWindow(
         except Exception as e:  # noqa: BLE001
             print(f"_v2_update_metric_strip warning: {e}")
             strip.setVisible(False)
+
+    def _v2_scope_cost_totals(self):
+        """F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态
+        4 个汇总数, 供底部「当前展示」状态栏。复用 CostSummaryPresenter(带缓存, 与成本汇总/科目视角同源,
+        重复调用走缓存不卡)。待发生/动态按合计口径与科目视角合计一致: 待发生=max(0,预算−已发生),
+        动态=已发生+待发生。取不到 → None(状态栏不显这 4 项)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        scope = getattr(self, "_nav_scope", None)
+        scope_ids = None
+        if scope is not None:
+            try:
+                scope_ids = self._nav_resolve_project_ids(scope) or None
+            except Exception:
+                scope_ids = None
+        try:
+            from costflow.services.project_views import CostSummaryPresenter
+
+            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+        except Exception:
+            return None
+
+        def _f(x):
+            try:
+                return float(str(x or 0).replace(",", ""))
+            except (TypeError, ValueError):
+                return 0.0
+
+        budget = incurred = 0.0
+        for r in getattr(view, "rows", ()) or ():
+            pid = str(getattr(r, "row_key", "") or "")
+            if scope_ids is not None and pid not in scope_ids:
+                continue
+            v = getattr(r, "values", None) or {}
+            budget += _f(v.get("summary_budget_amount"))
+            incurred += _f(v.get("summary_incurred_cost"))
+        unincurred = max(0.0, budget - incurred)
+        return budget, incurred, unincurred, incurred + unincurred
+
+    def _v2_cost_totals_note(self) -> str:
+        """状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。"""
+        try:
+            totals = self._v2_scope_cost_totals()
+        except Exception:
+            totals = None
+        if not totals:
+            return ""
+        b, i, u, d = totals
+        return (
+            f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
+        )
 
     def _v2_update_grid_summary_bar(self, records=None, rows=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
@@ -4413,7 +4468,8 @@ class MainWindow(
                 download_note = f" | 本次下载 {progress} 成功{success} 失败{failed} 跳过{skipped}"
             self._v2_grid_summary_bar.setText(
                 f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
-                f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}{download_note}"
+                f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}"
+                f"{self._v2_cost_totals_note()}{download_note}"
             )
         except Exception as e:
             print(f"_v2_update_grid_summary_bar warning: {e}")
