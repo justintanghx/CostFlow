@@ -111,5 +111,51 @@ class FeeCategoryFooterTest(unittest.TestCase):
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 600.0)
 
 
+class FeeCategoryFooterReconcileTest(unittest.TestCase):
+    """G3(owner 2026-06-18, 560/S0042 报障): 费用类别合计 待发生/动态 不再 Σ各码 own 致虚高,
+    改与科目视角同口径对账(待发生=max(0,预算总额−已发生), 动态=已发生+待发生), 两视角合计逐项一致。"""
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+        self.idx = _cc_index()
+        # 已发生落**父级** 06-11-0000(100); 预算挂**叶子** 06-11-0010(400)。
+        # 旧逻辑: 叶子待发生 own=400(那笔 100 没抵减)→ Σown=400 虚高。
+        self.recs = [_rec(70, "100", "06-11-0000")]
+        self.eng = SplitEngine(_proj(), self.idx)
+        for r in self.recs:
+            self.eng.auto_split(r)
+
+    def _footer(self, budget_grand_total=None):
+        rows = build_rows(
+            self.recs,
+            self.eng,
+            self.idx,
+            view_mode=ViewMode.FEE_CATEGORY,
+            project_resolver=ProjectResolver(_proj()),
+            project_budgets_by_code={"06-11-0010": [{"budget": "400"}]},
+        )
+        return build_footer_row(
+            rows,
+            visible_columns(ViewMode.FEE_CATEGORY),
+            ViewMode.FEE_CATEGORY,
+            budget_grand_total=budget_grand_total,
+        )
+
+    def test_unincurred_reconciled_not_sum_of_own(self):
+        footer = self._footer()
+        self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 100.0)
+        self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 400.0)
+        # max(0, 400 − 100) = 300, 不是 Σown 待发生 400(叶子拿不到父级已发生抵减时的虚高)。
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
+
+    def test_budget_anchored_to_grand_total_matches_subject(self):
+        # 传 budget_grand_total(Excel 权威合计)→ 费用类别预算合计锚定它(与科目同一源), 待发生据它对账。
+        footer = self._footer(budget_grand_total=1000.0)
+        self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 1000.0)
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 900.0)
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 1000.0)
+
+
 if __name__ == "__main__":
     unittest.main()

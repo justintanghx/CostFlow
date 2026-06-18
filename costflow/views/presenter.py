@@ -1019,6 +1019,33 @@ def build_footer_row(
         footer.cells["bg_amount"] = _fmt_amount(budget_grand_total)
         footer.cell_bold.add("bg_amount")
         footer.cell_fg["bg_amount"] = ui_colors.FOOTER_FG
+    if view_mode == ViewMode.FEE_CATEGORY and (
+        footer.cells.get("fee_incurred_dynamic_cost")
+        or footer.cells.get("fee_unincurred_dynamic_cost")
+    ):
+        # G3(owner 2026-06-18, 560/S0042 报障: 费用类别合计 待发生/动态 重复求和虚高, 且与科目不一致):
+        # 与科目视角同口径对账 —— 已发生 = Σ各码 own(合同口径, 上方按明细行合计, 不双计);
+        # 预算总额优先锚定 Excel 合计(与科目同一权威源), 无则 Σ叶子预算; 待发生 = max(0, 预算总额−已发生);
+        # 动态 = 已发生 + 待发生。这样费用类别合计与科目视角合计逐项一致, 不再各码独立算待发生加总虚高。
+        incurred = _to_float(footer.cells.get("fee_incurred_dynamic_cost"))
+        budget_total = (
+            budget_grand_total
+            if budget_grand_total is not None
+            else _to_float(footer.cells.get("fee_budget_amount"))
+        )
+        unincurred = max(0.0, budget_total - incurred)
+        if budget_grand_total is not None and "fee_budget_amount" in amount_keys:
+            footer.cells["fee_budget_amount"] = _fmt_amount(budget_total)  # 锚定 Excel 合计, 与科目一致
+        footer.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
+        footer.cells["fee_dynamic_cost"] = _fmt_amount(incurred + unincurred)
+        for _k in (
+            "fee_budget_amount",
+            "fee_incurred_dynamic_cost",
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+        ):
+            footer.cell_bold.add(_k)
+            footer.cell_fg[_k] = ui_colors.FOOTER_FG
     return footer
 
 
