@@ -54,6 +54,19 @@ def download_url(bucket: str, region: str, name: str) -> str:
     return f"https://{bucket}.cos.{region}.myqcloud.com/{PREFIX}/{name}"
 
 
+def coscmd_exe() -> str:
+    """解析 coscmd 可执行(很多机器它在 Python 的 Scripts 目录、不在 PATH 上)。"""
+    import shutil
+    import sysconfig
+
+    found = shutil.which("coscmd")
+    if found:
+        return found
+    scripts = sysconfig.get_path("scripts") or ""
+    cand = os.path.join(scripts, "coscmd.exe" if os.name == "nt" else "coscmd")
+    return cand if os.path.isfile(cand) else "coscmd"
+
+
 def run(cmd: list[str]) -> int:
     print("  $", " ".join(cmd))
     return subprocess.call(cmd)
@@ -121,20 +134,17 @@ def main(argv: list[str]) -> int:
         print(f"[dry-run] manifest 将在: {download_url(bucket, region, 'manifest.json')}")
         return 0
 
-    if not _has_coscmd():
-        print("[x] 没装 coscmd。先 `pip install coscmd` 并 `coscmd config ...`(见本文件头/§3)。")
-        return 1
-
+    cos = coscmd_exe()
     print("== 上传 COS ==")
     # manifest 最后传(先有包再有清单, 避免客户端拿到清单却下不到包)。
-    if run(["coscmd", "upload", zip_path, f"/{PREFIX}/"]):
-        print("[x] 更新包上传失败。")
+    if run([cos, "upload", zip_path, f"/{PREFIX}/"]):
+        print("[x] 更新包上传失败(确认已 coscmd config)。")
         return 3
     if a.with_installer:
         setup = os.path.join(OUT, f"CostFlow_X-Setup-{a.version}.exe")
         if os.path.isfile(setup):
-            run(["coscmd", "upload", setup, f"/{PREFIX}/"])
-    if run(["coscmd", "upload", manifest_path, f"/{PREFIX}/"]):
+            run([cos, "upload", setup, f"/{PREFIX}/"])
+    if run([cos, "upload", manifest_path, f"/{PREFIX}/"]):
         print("[x] 清单上传失败。")
         return 3
 
@@ -143,12 +153,6 @@ def main(argv: list[str]) -> int:
     )
     print("     用户开软件即后台检查、有新版弹「是否立即更新」。")
     return 0
-
-
-def _has_coscmd() -> bool:
-    import shutil
-
-    return shutil.which("coscmd") is not None
 
 
 if __name__ == "__main__":
