@@ -212,6 +212,21 @@ class ProjectViewsTest(unittest.TestCase):
             row for row in view.confirmed_rows if row.values["summary_project_id"] == project_id
         )
 
+    def test_budget_from_project_workbook_version_over_legacy_table(self):
+        # ★P1 财务单一口径(#5): 生产预算取自项目预算工作簿**当前版本**
+        # (cloud_project_budget_versions, 与科目视角合计行同源), 优先于遗留的 cloud_budget_rows。
+        # 实测真实库 cloud_budget_rows 恒空、预算全在工作簿 → 旧代码读空表致成本汇总/状态栏「预算」恒 0。
+        from costflow.db import ProjectBudgetVersionDAO
+
+        self.seed_cost_summary_data()  # P1 在 cloud_budget_rows 里 budget=1000(遗留)
+        # P1 同时导入预算工作簿版本 5000 → 工作簿优先, 成本汇总「预算」应显 5000 而非 1000。
+        ProjectBudgetVersionDAO(self.db).add_version(
+            "local", "P1", {"version_id": "V1", "budget_amount": 5000}
+        )
+        self.assertEqual(self.cost_summary_row("P1").values["summary_budget_amount"], 5000.0)
+        # P2 没有工作簿版本、也没 cloud_budget_rows → 预算 0(回退路径不乱填)。
+        self.assertEqual(self.cost_summary_row("P2").values["summary_budget_amount"], 0.0)
+
     def test_cost_summary_lists_all_projects_and_bottom_unconfirmed_rows(self):
         self.seed_cost_summary_data()
 

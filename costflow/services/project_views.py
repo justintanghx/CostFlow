@@ -1245,18 +1245,36 @@ def _profile_by_project(db: Database, org_id: str) -> dict[str, Mapping[str, Any
 
 
 def _budget_totals(db: Database, org_id: str) -> dict[str, float]:
-    return {
-        str(row["project_id"]): _to_float(row["amount"])
+    """每项目预算总额。★P1 财务单一口径(#5): 生产口径 = 项目预算工作簿**当前版本**的合计行金额
+    (``cloud_project_budget_versions.budget_amount``, is_current=1)——必须与科目视角合计行的预算源
+    (``analysis._v2_budget_grand_total`` → ``ProjectBudgetVersionDAO.current_for_project``)**同表同口径**,
+    否则成本汇总/底部状态栏的「预算」恒 0(历史 bug: 误读了**生产恒空**的 ``cloud_budget_rows``,
+    实测真实库该表 0 行、预算全在工作簿版本表)。没有工作簿版本的项目回退旧 ``cloud_budget_rows``
+    (兼容历史/测试数据), 故两条路并存、生产走工作簿。"""
+    out: dict[str, float] = {
+        str(row["project_id"]): _to_float(row["budget_amount"])
         for row in db.fetchall(
             """
-            SELECT project_id, SUM(COALESCE(budget_amount, 0)) AS amount
-            FROM cloud_budget_rows
-            WHERE org_id=? AND is_deleted=0
-            GROUP BY project_id
+            SELECT project_id, budget_amount
+            FROM cloud_project_budget_versions
+            WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted, 0)=0
             """,
             (org_id,),
         )
     }
+    for row in db.fetchall(
+        """
+        SELECT project_id, SUM(COALESCE(budget_amount, 0)) AS amount
+        FROM cloud_budget_rows
+        WHERE org_id=? AND is_deleted=0
+        GROUP BY project_id
+        """,
+        (org_id,),
+    ):
+        pid = str(row["project_id"])
+        if pid not in out:  # 工作簿没有该项目版本时才回退旧表
+            out[pid] = _to_float(row["amount"])
+    return out
 
 
 def _budget_ids(db: Database, org_id: str) -> dict[str, list[str]]:

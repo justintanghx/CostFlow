@@ -2037,18 +2037,18 @@ _Unified presenter / view cache with revision-based invalidation.._
 | --- | --- | --- | --- |
 | function | `_table_exists `(private)`` | 17 |  |
 | function | `_presenter_namespace_revision `(private)`` | 25 | Extra revision tokens so presenter caches invalidate on non-flow edits. |
-| class | `CacheKey` | 54 |  |
-| method | `CacheKey.storage_key` | 58 |  |
-| class | `CacheCoordinator` | 62 | Process-local LRU + SQLite-backed materialized presenter payloads. |
-| method | `CacheCoordinator.__init__ `(private)`` | 65 |  |
-| method | `CacheCoordinator._ensure_table `(private)`` | 73 |  |
-| method | `CacheCoordinator.current_revision` | 92 |  |
-| method | `CacheCoordinator.get` | 103 |  |
-| method | `CacheCoordinator.invalidate` | 142 |  |
-| method | `CacheCoordinator.warm` | 153 |  |
-| method | `CacheCoordinator._trim_memory `(private)`` | 164 |  |
-| function | `serialize_presented_view` | 172 | JSON snapshot for cost-summary style views (rows as dicts). |
-| function | `deserialize_presented_view` | 191 | Restore a cost-summary ``PresentedView`` from JSON. |
+| class | `CacheKey` | 63 |  |
+| method | `CacheKey.storage_key` | 67 |  |
+| class | `CacheCoordinator` | 71 | Process-local LRU + SQLite-backed materialized presenter payloads. |
+| method | `CacheCoordinator.__init__ `(private)`` | 74 |  |
+| method | `CacheCoordinator._ensure_table `(private)`` | 82 |  |
+| method | `CacheCoordinator.current_revision` | 101 |  |
+| method | `CacheCoordinator.get` | 112 |  |
+| method | `CacheCoordinator.invalidate` | 151 |  |
+| method | `CacheCoordinator.warm` | 162 |  |
+| method | `CacheCoordinator._trim_memory `(private)`` | 173 |  |
+| function | `serialize_presented_view` | 181 | JSON snapshot for cost-summary style views (rows as dicts). |
+| function | `deserialize_presented_view` | 200 | Restore a cost-summary ``PresentedView`` from JSON. |
 
 ### `costflow/services/cloud.py`
 
@@ -3009,34 +3009,34 @@ _Project-level presenters and edit services for the UI redesign.._
 | function | `_project_is_sub_row `(private)`` | 1197 | 项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定 |
 | function | `_project_master_rows `(private)`` | 1213 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
 | function | `_profile_by_project `(private)`` | 1234 |  |
-| function | `_budget_totals `(private)`` | 1247 |  |
-| function | `_budget_ids `(private)`` | 1262 |  |
-| function | `_signed_contract_totals `(private)`` | 1276 |  |
-| function | `_signed_contract_ids `(private)`` | 1291 |  |
-| function | `ui_analysis_overrides_by_project` | 1305 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
-| function | `_cost_overrides `(private)`` | 1335 |  |
-| function | `_legacy_contract_row_ids `(private)`` | 1350 |  |
-| function | `_cost_summary_cache_key `(private)`` | 1354 |  |
-| function | `_record_ids_for_projects `(private)`` | 1368 |  |
-| function | `_leaf_split_assignments `(private)`` | 1387 |  |
-| function | `_include_in_dynamic_overrides `(private)`` | 1427 | record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。 |
-| function | `_row_str `(private)`` | 1439 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 1447 |  |
-| function | `_unconfirmed_assignment `(private)`` | 1578 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 1600 |  |
-| function | `_project_mappings `(private)`` | 1609 |  |
-| function | `_projects_by_name `(private)`` | 1622 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1636 |  |
-| function | `_source_tokens_from_flow `(private)`` | 1667 |  |
-| function | `_token_flow_stats `(private)`` | 1684 |  |
-| function | `_project_info_lineage `(private)`` | 1697 |  |
-| function | `_metric_or_none `(private)`` | 1720 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 1725 |  |
-| function | `_to_float `(private)`` | 1735 |  |
-| function | `_number_or_none `(private)`` | 1749 |  |
-| function | `_to_int `(private)`` | 1755 |  |
-| function | `_clean_token `(private)`` | 1762 |  |
-| function | `_stringify `(private)`` | 1766 |  |
+| function | `_budget_totals `(private)`` | 1247 | 每项目预算总额。★P1 财务单一口径(#5): 生产口径 = 项目预算工作簿**当前版本**的合计行金额 |
+| function | `_budget_ids `(private)`` | 1280 |  |
+| function | `_signed_contract_totals `(private)`` | 1294 |  |
+| function | `_signed_contract_ids `(private)`` | 1309 |  |
+| function | `ui_analysis_overrides_by_project` | 1323 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
+| function | `_cost_overrides `(private)`` | 1353 |  |
+| function | `_legacy_contract_row_ids `(private)`` | 1368 |  |
+| function | `_cost_summary_cache_key `(private)`` | 1372 |  |
+| function | `_record_ids_for_projects `(private)`` | 1386 |  |
+| function | `_leaf_split_assignments `(private)`` | 1405 |  |
+| function | `_include_in_dynamic_overrides `(private)`` | 1445 | record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。 |
+| function | `_row_str `(private)`` | 1457 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 1465 |  |
+| function | `_unconfirmed_assignment `(private)`` | 1596 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 1618 |  |
+| function | `_project_mappings `(private)`` | 1627 |  |
+| function | `_projects_by_name `(private)`` | 1640 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1654 |  |
+| function | `_source_tokens_from_flow `(private)`` | 1685 |  |
+| function | `_token_flow_stats `(private)`` | 1702 |  |
+| function | `_project_info_lineage `(private)`` | 1715 |  |
+| function | `_metric_or_none `(private)`` | 1738 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 1743 |  |
+| function | `_to_float `(private)`` | 1753 |  |
+| function | `_number_or_none `(private)`` | 1767 |  |
+| function | `_to_int `(private)`` | 1773 |  |
+| function | `_clean_token `(private)`` | 1780 |  |
+| function | `_stringify `(private)`` | 1784 |  |
 
 ### `costflow/services/recognition_review.py`
 

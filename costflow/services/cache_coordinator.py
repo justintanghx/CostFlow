@@ -27,7 +27,16 @@ def _presenter_namespace_revision(db: Database, namespace: str) -> str:
     if namespace != "cost_summary":
         return ""
     parts: list[str] = []
-    for table in ("cloud_budget_rows", "cloud_external_costs", "cloud_cost_overrides"):
+    # ★P1 财务单一口径(#5): 成本汇总「预算」现取自项目预算工作簿当前版本
+    # (cloud_project_budget_versions, 见 project_views._budget_totals)。它必须进失效指纹, 否则
+    # ①导入/切换预算版本后成本汇总缓存不失效、看不到新预算(潜伏 bug); ②本次修预算源后旧缓存
+    # (budget=0)指纹不变会被继续返回。纳入后: 旧缓存因指纹多一段而 miss → 自动重算出正确预算。
+    for table in (
+        "cloud_budget_rows",
+        "cloud_project_budget_versions",
+        "cloud_external_costs",
+        "cloud_cost_overrides",
+    ):
         if not _table_exists(db, table):
             parts.append(f"{table}:0:0")
             continue
