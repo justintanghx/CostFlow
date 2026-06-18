@@ -106,6 +106,17 @@ python scripts/make_update_package.py 2.1.0 dist\CostFlow release_out --url http
 `costflow/*` 路径** `cos:PutObject`/`cos:GetObject`（别给账号全权限）。把这对密钥填进 `coscmd config`。
 > 桶可设“静态网站/公有读”让用户能下载更新包；写入只走这把受限子密钥。
 
+**★ 一条命令发布（推荐）`scripts/release_to_cos.py`**：一次性 `pip install coscmd` +
+`coscmd config -a <SecretId> -s <SecretKey> -b <桶名-APPID> -r <地域>`（密钥只存本机 `~/.cos.conf`，
+不进库）。之后每次发版：
+```powershell
+python scripts/release_to_cos.py 2.1.0 --notes "修了X" --rebuild      # 重建+打包+上传 COS
+# 想顺带传安装程序给新用户下载: 加 --with-installer ; 想先本地看不上传: 加 --dry-run
+```
+脚本自动: 重建 EXE+模型+引擎 → 打更新包(只含代码) → coscmd 传 COS → 打印 manifest 地址。
+**更新包大小 ≈ 240MB**（含打包的 Python 运行时 + PyQt6/pandas 等第三方库；这些很少变，每次仍全量重传——
+真正“按文件差量只传变动”是更深一层优化，暂未做）；但**不含 1GB 模型 / 不碰用户数据**，比整包/重装小得多。
+
 > 可选：在 manifest 里设 `min_supported_version`，低于它的旧版自动进只读（只能看不能改）。
 
 ## 4. 打成安装程序（一个 setup.exe）—— ✅ 已就绪（Inno Setup）

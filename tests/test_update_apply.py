@@ -57,14 +57,30 @@ def test_download_and_apply_rejects_missing_url_or_sha():
         ua.download_and_apply(_Info(url="http://x/y.zip", sha256=""))
 
 
-def _load_make_update_package():
-    path = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "scripts", "make_update_package.py"
-    )
-    spec = importlib.util.spec_from_file_location("make_update_package", path)
+def _load_scripts_module(name: str):
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "scripts", f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _load_make_update_package():
+    return _load_scripts_module("make_update_package")
+
+
+def test_release_to_cos_download_url_and_resolve(monkeypatch):
+    rel = _load_scripts_module("release_to_cos")
+    assert (
+        rel.download_url("costflow-1300000000", "ap-shanghai", "CostFlow-2.1.0.zip")
+        == "https://costflow-1300000000.cos.ap-shanghai.myqcloud.com/costflow/CostFlow-2.1.0.zip"
+    )
+    # 环境变量回退(无 ~/.cos.conf / 无 --bucket 时)。
+    monkeypatch.setenv("COS_BUCKET", "b-123")
+    monkeypatch.setenv("COS_REGION", "ap-guangzhou")
+    monkeypatch.setattr(rel, "_cos_conf", lambda: {})
+    args = type("A", (), {"bucket": "", "region": ""})()
+    assert rel.resolve_bucket_region(args) == ("b-123", "ap-guangzhou")
 
 
 def test_make_update_package_excludes_model(tmp_path):

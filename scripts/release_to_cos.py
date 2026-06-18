@@ -1,0 +1,159 @@
+"""一条命令发布一个版本到 COS —— 打更新包 + (可选)重建 + 上传 COS + 给出 manifest 地址。
+
+owner 2026-06-18: 「以后修复 bug / 更新直接自动上传到云端，或你来上传」。本脚本把发布做成一条命令:
+  打更新包(只含代码) → 用 coscmd 传到 COS → 客户端开软件即收到「发现新版, 是否更新」。
+
+**密钥不进本脚本/不进库**: 用 ``coscmd config`` 一次性把 CAM 受限子密钥存到 ``~/.cos.conf``(本机),
+本脚本只调用 coscmd 上传, 自己只读 bucket/region(非密钥, 用于拼下载地址)。
+
+一次性准备(owner, 约 3 分钟):
+  1. 腾讯云 CAM 建「只能传更新包」的受限子用户, 得到 SecretId/SecretKey(见 docs/BUILD_EXE §3)。
+  2. pip install coscmd ; coscmd config -a <SecretId> -s <SecretKey> -b <桶名-APPID> -r <地域>
+以后每次发布:
+  python scripts/release_to_cos.py 2.1.0 --notes "修了X" [--rebuild] [--with-installer]
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 同目录 import make_update_package
+import make_update_package as mup  # noqa: E402
+
+DIST = os.path.join("dist", "CostFlow")
+OUT = "release_out"
+PREFIX = "costflow"  # COS 上的目录
+
+
+def _cos_conf() -> dict:
+    """读 coscmd 的 ~/.cos.conf 取 bucket/region(拼下载地址用; 不读密钥)。"""
+    path = os.path.join(os.path.expanduser("~"), ".cos.conf")
+    if not os.path.isfile(path):
+        return {}
+    cp = configparser.ConfigParser()
+    try:
+        cp.read(path, encoding="utf-8")
+        sec = cp["common"] if cp.has_section("common") else {}
+        return {"bucket": sec.get("bucket", ""), "region": sec.get("region", "")}
+    except Exception:
+        return {}
+
+
+def resolve_bucket_region(args) -> tuple[str, str]:
+    conf = _cos_conf()
+    bucket = args.bucket or os.environ.get("COS_BUCKET") or conf.get("bucket", "")
+    region = args.region or os.environ.get("COS_REGION") or conf.get("region", "")
+    return bucket, region
+
+
+def download_url(bucket: str, region: str, name: str) -> str:
+    return f"https://{bucket}.cos.{region}.myqcloud.com/{PREFIX}/{name}"
+
+
+def run(cmd: list[str]) -> int:
+    print("  $", " ".join(cmd))
+    return subprocess.call(cmd)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="一条命令发布到 COS")
+    ap.add_argument("version")
+    ap.add_argument("--notes", default="")
+    ap.add_argument("--min", dest="min_supported", default="")
+    ap.add_argument("--bucket", default="", help="桶名-APPID(默认读 ~/.cos.conf 或 COS_BUCKET)")
+    ap.add_argument(
+        "--region", default="", help="地域如 ap-shanghai(默认读 ~/.cos.conf 或 COS_REGION)"
+    )
+    ap.add_argument("--rebuild", action="store_true", help="先重建 EXE + 打模型 + 打引擎")
+    ap.add_argument(
+        "--with-installer", action="store_true", help="同时上传 setup.exe(给新用户下载)"
+    )
+    ap.add_argument("--dry-run", action="store_true", help="只打包不上传(本地验证)")
+    a = ap.parse_args(argv[1:])
+
+    bucket, region = resolve_bucket_region(a)
+    if not bucket or not region:
+        print(
+            "[x] 缺 bucket/region。先 `coscmd config -b <桶名-APPID> -r <地域> ...` 或传 --bucket/--region。"
+        )
+        return 1
+
+    zip_name = f"CostFlow-{a.version}.zip"
+    url = download_url(bucket, region, zip_name)
+    print(f"版本 {a.version} → 下载地址 {url}")
+
+    if a.rebuild:
+        print("== 重建 EXE + 模型 + 引擎 ==")
+        if run(
+            [
+                sys.executable,
+                "-m",
+                "PyInstaller",
+                "CostFlow.spec",
+                "--noconfirm",
+                "--log-level",
+                "WARN",
+            ]
+        ):
+            return 2
+        if run(
+            [
+                sys.executable,
+                "scripts/bundle_translation_model.py",
+                os.path.join(DIST, "translation_model"),
+            ]
+        ):
+            return 2
+        if run([sys.executable, "scripts/bundle_ollama.py", os.path.join(DIST, "ollama_runtime")]):
+            return 2
+
+    print("== 打更新包 + manifest ==")
+    mup.build_package(a.version, DIST, OUT, url=url, min_supported=a.min_supported, notes=a.notes)
+    zip_path = os.path.join(OUT, zip_name)
+    manifest_path = os.path.join(OUT, "manifest.json")
+
+    if a.dry_run:
+        print("[dry-run] 已打包, 跳过上传。")
+        print(f"[dry-run] manifest 将在: {download_url(bucket, region, 'manifest.json')}")
+        return 0
+
+    if not _has_coscmd():
+        print("[x] 没装 coscmd。先 `pip install coscmd` 并 `coscmd config ...`(见本文件头/§3)。")
+        return 1
+
+    print("== 上传 COS ==")
+    # manifest 最后传(先有包再有清单, 避免客户端拿到清单却下不到包)。
+    if run(["coscmd", "upload", zip_path, f"/{PREFIX}/"]):
+        print("[x] 更新包上传失败。")
+        return 3
+    if a.with_installer:
+        setup = os.path.join(OUT, f"CostFlow_X-Setup-{a.version}.exe")
+        if os.path.isfile(setup):
+            run(["coscmd", "upload", setup, f"/{PREFIX}/"])
+    if run(["coscmd", "upload", manifest_path, f"/{PREFIX}/"]):
+        print("[x] 清单上传失败。")
+        return 3
+
+    print(
+        f"[ok] 发布完成。清单地址(填进软件「检查更新…」): {download_url(bucket, region, 'manifest.json')}"
+    )
+    print("     用户开软件即后台检查、有新版弹「是否立即更新」。")
+    return 0
+
+
+def _has_coscmd() -> bool:
+    import shutil
+
+    return shutil.which("coscmd") is not None
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    raise SystemExit(main(sys.argv))
