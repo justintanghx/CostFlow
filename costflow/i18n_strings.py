@@ -120,6 +120,7 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "zh": "安装本地翻译模型（已附带·免下载）",
         "en": "Install Local Translation Model (bundled · no download)",
     },
+    "tb.update.check": {"zh": "检查更新…", "en": "Check for Updates…"},
     "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
     "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
     "tb.master.add_row.tip": {

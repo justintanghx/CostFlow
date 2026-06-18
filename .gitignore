@@ -8,6 +8,13 @@ venv/
 *.egg-info/
 dist/
 build/
+release_out/
+
+# 临时构建日志 / 脚手架(打包/装包过程产物, 别提交)
+_build_log.txt
+_rebuild_log.txt
+_installer_log.txt
+_modelcopy_log.txt
 
 # Tooling caches
 .pytest_cache/

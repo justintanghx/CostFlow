@@ -1468,6 +1468,9 @@ class AnalysisMixin:
         if action_id == "ai.install_translation_model":
             self._v2_install_local_translation_model()
             return
+        if action_id == "update.check":
+            self._v2_manual_check_update()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return

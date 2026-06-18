@@ -69,13 +69,33 @@ python scripts/bundle_translation_model.py dist\CostFlow\translation_model
 - **本地**：EXE 不打包任何数据库；首次运行在 `%APPDATA%\CostFlow` 自建空库。你**自己机器**上若有旧
   `%APPDATA%\CostFlow`（开发期遗留），发布前删掉该文件夹即可真正从空开始。
 
-## 3. 自动增量更新（需你的服务器放更新包，尚未端到端做）
-就绪：版本比较 / 清单解析 / sha256 校验 / 旧版只读 / 启动后台检查 + 弹窗（全在 `updater.py`）。
-**待做（需 COS + 打包产物，建议正式发布时单独一批）**：
-1. 每次发版把 `dist\CostFlow` 打成 `CostFlow-<版本>.zip`，连同 `manifest.json`
-   （`{latest_version, url, sha256, min_supported_version, notes}`）上传到你的对象存储/服务器。
-2. 在软件设置或服务器配置里把 `update.manifest_url` 填成该 `manifest.json` 地址。
-3. 写「下载→校验→替换安装目录代码→重启」的更新器入口（`updater.py` 已备纯逻辑，差这层副作用编排
-   + 一个在主程序退出后换文件再拉起的小助手 exe）。
-做完后：用户开软件→后台读清单→有新版弹「一键更新」→下增量包换代码重启，**不重下整包、不碰数据**；
-旧版低于 `min_supported_version` 自动只读。
+## 3. 自动增量更新 —— ✅ 客户端已接完，差服务器放包
+**客户端已全做完**（`updater.py` 纯逻辑 + `update_apply.py` 副作用层 + `update_checker.UpdateDownloadWorker`
++ 主窗「发现新版→是否立即更新」弹窗 + 工具菜单「检查更新…」+ 旧版只读）：
+- 一键更新流程：下载更新包 zip → 校验 sha256 → 解压 → 起 PowerShell 小助手（等本程序退出 → robocopy
+  镜像 `_internal` + 换 `CostFlow.exe` → 重启）。**只换几十 MB 代码**，**不重下 1GB 翻译模型、不碰用户数据**
+  （模型在 `translation_model`、数据在 `%APPDATA%\CostFlow`，都不动）。
+
+**每次发版（owner 三步）**：
+```powershell
+# 1) 重新构建 EXE（见 1.）→ 重新打模型（见 1.5）→ 打更新包:
+python scripts/make_update_package.py 2.1.0 dist\CostFlow release_out --url https://你的服务器/costflow/CostFlow-2.1.0.zip --notes "修了X"
+# → release_out\CostFlow-2.1.0.zip（只含代码，几十 MB）+ release_out\manifest.json（含 sha256）
+```
+2. 把 `CostFlow-2.1.0.zip` + `manifest.json` 上传到**你现有的服务器**（腾讯云轻量静态目录即可，无需另开 COS）；
+   确认 manifest.json 里的 `url` 是 zip 的真实下载地址。
+3. 第一次让客户端知道清单地址：软件里 **工具 → 检查更新…**（超管首次会让你填 `manifest.json` 地址，存下后永久生效）；
+   或给所有人预设环境变量 `COSTFLOW_MANIFEST_URL`。之后用户开软件就会后台检查、有新版弹「是否立即更新」。
+
+> 可选：在 manifest 里设 `min_supported_version`，低于它的旧版自动进只读（只能看不能改）。
+
+## 4. 打成安装程序（一个 setup.exe）—— ✅ 已就绪（Inno Setup）
+`CostFlow.iss` 已写好。装好 Inno Setup 6 后构建：
+```powershell
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" CostFlow.iss
+# 产物: release_out\CostFlow_X-Setup-2.0.0.exe（含整个 dist\CostFlow: exe + _internal + 翻译模型）
+```
+特性：**每用户安装**到 `%LOCALAPPDATA%\Programs\CostFlow`（无需管理员；自动更新换码也不需要管理员）、
+建开始菜单/桌面快捷方式、带卸载、安装器图标=绿色徽标、用户数据（`%APPDATA%\CostFlow`）卸载不删。
+**对外发布发这个 setup.exe 即可**（一个文件，双击安装），不必再让对方收整个文件夹。
+> 向导文案目前是英文（Inno 默认未带简体中文语言包）；要中文向导可后续加 `ChineseSimplified.isl`。

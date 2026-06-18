@@ -108,6 +108,8 @@ def build_menus(window, parent) -> list:
         _t("menu.legacy_panels", "组合筛选 / 批量下载面板（开关）"),
         "_v2_toggle_legacy_panels",
     )
+    m_tools.addSeparator()
+    add(m_tools, _t("tb.update.check", "检查更新…"), "update.check")
 
     # ---- AI ----------------------------------------------------------------
     m_ai = QMenu(_t("menu.ai", "AI"), parent)

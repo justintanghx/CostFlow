@@ -47,7 +47,9 @@ class UpdateCheckService(QObject):
     checkFinished = pyqtSignal(object)  # updater.UpdateInfo
     checkFailed = pyqtSignal(str)
 
-    def __init__(self, current_version: str, manifest_url: str, parent=None, *, verify_tls: bool = True):
+    def __init__(
+        self, current_version: str, manifest_url: str, parent=None, *, verify_tls: bool = True
+    ):
         super().__init__(parent)
         self._current = str(current_version or "0")
         self._url = str(manifest_url or "").strip()
@@ -68,4 +70,41 @@ class UpdateCheckService(QObject):
             self.checkFailed.emit(str(e))
 
 
-__all__ = ["UpdateCheckService", "resolve_manifest_url", "DEFAULT_MANIFEST_URL"]
+class UpdateDownloadWorker(QObject):
+    """一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。
+
+    ``finished`` 带助手脚本路径(成功): UI 收到后应**立即退出程序**让助手换码重启。
+    """
+
+    progress = pyqtSignal(int, int)  # done, total(bytes)
+    finished = pyqtSignal(str)  # 助手脚本路径
+    failed = pyqtSignal(str)
+
+    def __init__(self, info, parent=None, *, verify_tls: bool = True):
+        super().__init__(parent)
+        self._info = info
+        self._verify_tls = verify_tls
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            from .update_apply import download_and_apply
+
+            path = download_and_apply(
+                self._info,
+                on_progress=lambda d, t: self.progress.emit(int(d), int(t)),
+                verify_tls=self._verify_tls,
+            )
+            self.finished.emit(path)
+        except Exception as e:  # noqa: BLE001 — 失败回 UI 提示, 不退出
+            self.failed.emit(str(e))
+
+
+__all__ = [
+    "UpdateCheckService",
+    "UpdateDownloadWorker",
+    "resolve_manifest_url",
+    "DEFAULT_MANIFEST_URL",
+]

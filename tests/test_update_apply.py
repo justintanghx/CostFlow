@@ -1,0 +1,95 @@
+"""自动增量更新(services/update_apply + scripts/make_update_package)单测。
+
+只测**可离线、无副作用**的部分: 助手脚本生成 / zip 解压 / 更新包打包(排除模型) / 缺地址即拒。
+真正的下载/换码/重启依赖真实发布包 + owner 服务器, 端到端在发布时验证。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import zipfile
+from dataclasses import dataclass
+
+import pytest
+
+from costflow.services import update_apply as ua
+
+
+@dataclass
+class _Info:
+    url: str = ""
+    sha256: str = ""
+
+
+def test_build_swap_script_has_key_steps():
+    s = ua.build_swap_script(
+        1234, r"C:\tmp\pkg", r"C:\Program Files\CostFlow", "CostFlow.exe", r"C:\tmp\u.log"
+    )
+    assert "Wait-Process -Id 1234" in s
+    assert "robocopy" in s and "_internal" in s
+    assert "CostFlow.exe" in s
+    assert "Start-Process" in s  # 重启
+    assert "Remove-Item" in s  # 自清理
+    # 绝不提及模型/用户数据目录。
+    assert "translation_model" not in s
+
+
+def test_extract_zip_roundtrip(tmp_path):
+    src = tmp_path / "src"
+    (src / "_internal").mkdir(parents=True)
+    (src / "CostFlow.exe").write_bytes(b"EXE")
+    (src / "_internal" / "a.pyc").write_bytes(b"CODE")
+    zpath = tmp_path / "pkg.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.write(src / "CostFlow.exe", "CostFlow.exe")
+        z.write(src / "_internal" / "a.pyc", "_internal/a.pyc")
+    out = tmp_path / "out"
+    ua.extract_zip(str(zpath), str(out))
+    assert (out / "CostFlow.exe").is_file()
+    assert (out / "_internal" / "a.pyc").is_file()
+
+
+def test_download_and_apply_rejects_missing_url_or_sha():
+    with pytest.raises(RuntimeError):
+        ua.download_and_apply(_Info(url="", sha256=""))
+    with pytest.raises(RuntimeError):
+        ua.download_and_apply(_Info(url="http://x/y.zip", sha256=""))
+
+
+def _load_make_update_package():
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "scripts", "make_update_package.py"
+    )
+    spec = importlib.util.spec_from_file_location("make_update_package", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_make_update_package_excludes_model(tmp_path):
+    mup = _load_make_update_package()
+    dist = tmp_path / "CostFlow"
+    (dist / "_internal").mkdir(parents=True)
+    (dist / "CostFlow.exe").write_bytes(b"EXEBYTES")
+    (dist / "_internal" / "base.pyc").write_bytes(b"x" * 100)
+    # 这两个必须被排除出更新包(模型不变、自检产物无关)。
+    (dist / "translation_model").mkdir()
+    (dist / "translation_model" / "blob").write_bytes(b"y" * 5000)
+    (dist / "_selftest.txt").write_text("ok")
+
+    out = tmp_path / "rel"
+    manifest = mup.build_package("2.1.0", str(dist), str(out), url="http://srv/CostFlow-2.1.0.zip")
+    zip_path = out / "CostFlow-2.1.0.zip"
+    assert zip_path.is_file()
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+    assert "CostFlow.exe" in names
+    assert any(n.replace("\\", "/").startswith("_internal/") for n in names)
+    assert not any("translation_model" in n for n in names)  # 模型不进更新包
+    assert manifest["latest_version"] == "2.1.0"
+    assert len(manifest["sha256"]) == 64
+    # manifest 的 sha256 必须等于 zip 的真实 sha256(供客户端校验)。
+    from costflow.services.updater import sha256_file
+
+    assert manifest["sha256"] == sha256_file(str(zip_path))

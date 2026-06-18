@@ -567,15 +567,124 @@ class MainWindow(
             self._costflow_update_notified = True
             notes = getattr(info, "notes", "") or ""
             extra = f"\n\n更新内容：\n{notes}" if notes else ""
-            QMessageBox.information(
+            reply = QMessageBox.question(
                 self,
                 "发现新版本",
-                f"发现新版本 {latest}（当前 {current}）。建议尽快更新。{extra}",
+                f"发现新版本 {latest}（当前 {current}）。是否立即更新？\n"
+                "（只下载更新的代码，约几十 MB；不会重下翻译模型，也不会动你的数据。"
+                "更新完成后软件会自动重启。）" + extra,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
+            if reply == QMessageBox.StandardButton.Yes:
+                self._v2_start_update_download(info)
 
     def _v2_on_update_check_failed(self, msg: str) -> None:
         """更新检查失败(读不到清单/离线/没配地址)→ 安静降级, 绝不锁只读、不打扰。"""
         print(f"update check skipped: {msg}")
+
+    def _v2_start_update_download(self, info) -> None:
+        """一键更新: 下载更新包→校验→换码→重启(Phase 6)。仅打包(冻结)版可用。"""
+        import sys as _sys
+
+        from PyQt6.QtWidgets import QProgressDialog
+
+        if not getattr(_sys, "frozen", False):
+            QMessageBox.information(
+                self,
+                "自动更新",
+                "自动更新仅在打包版（EXE）中可用；当前是源码运行。",
+            )
+            return
+        from costflow.services.update_checker import UpdateDownloadWorker
+
+        dlg = QProgressDialog("正在下载更新…", "取消", 0, 100, self)
+        dlg.setWindowTitle("软件更新")
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+
+        worker = UpdateDownloadWorker(info, self)
+        self._costflow_update_worker = worker  # 保活, 防被 GC
+
+        def on_progress(done: int, total: int) -> None:
+            if total > 0:
+                dlg.setMaximum(100)
+                dlg.setValue(int(done * 100 / total))
+                dlg.setLabelText(f"正在下载更新… {done // (1 << 20)} / {total // (1 << 20)} MB")
+            else:
+                dlg.setMaximum(0)  # 不确定进度
+
+        def on_finished(_path: str) -> None:
+            dlg.close()
+            QMessageBox.information(
+                self,
+                "软件更新",
+                "更新已下载并校验完成。软件将关闭并自动完成更新后重启。",
+            )
+            from PyQt6.QtWidgets import QApplication
+
+            QApplication.quit()  # 退出 → 助手在旧进程结束后换码并重启
+
+        def on_failed(msg: str) -> None:
+            dlg.close()
+            QMessageBox.warning(self, "软件更新失败", f"更新未完成：\n{msg}")
+
+        worker.progress.connect(on_progress)
+        worker.finished.connect(on_finished)
+        worker.failed.connect(on_failed)
+        dlg.canceled.connect(dlg.close)  # 取消只关进度框(下载在后台线程, 尽力而为)
+        worker.start()
+
+    def _v2_manual_check_update(self) -> None:
+        """手动「检查更新…」: 取清单地址(超管可现场填并存)→ 后台检查 → 复用 _v2_on_update_check。"""
+        from costflow import __version__ as _ver
+        from costflow.services.update_checker import UpdateCheckService, resolve_manifest_url
+
+        url = resolve_manifest_url(self._costflow_db)
+        if not url:
+            is_admin = False
+            try:
+                is_admin = bool(self._v2_is_admin_user())
+            except Exception:
+                is_admin = False
+            if not is_admin:
+                QMessageBox.information(
+                    self, "检查更新", "尚未配置更新服务器地址。请联系管理员设置。"
+                )
+                return
+            from PyQt6.QtWidgets import QInputDialog
+
+            text, ok = QInputDialog.getText(
+                self,
+                "检查更新",
+                "请输入更新清单地址（manifest.json，放在你服务器上的）：",
+            )
+            if not ok or not str(text).strip():
+                return
+            url = str(text).strip()
+            try:
+                from costflow.db import SettingsDAO
+
+                SettingsDAO(self._costflow_db).set("update.manifest_url", url)
+            except Exception as e:  # noqa: BLE001
+                print(f"save manifest url warning: {e}")
+
+        self._costflow_update_notified = False  # 允许再次弹「发现新版」
+        svc = UpdateCheckService(str(_ver), url, parent=self)
+        svc.checkFinished.connect(self._v2_on_update_check)
+        svc.checkFinished.connect(
+            lambda info: (
+                None
+                if getattr(info, "available", False)
+                else QMessageBox.information(self, "检查更新", "已是最新版本（或服务器暂无更新）。")
+            )
+        )
+        svc.checkFailed.connect(
+            lambda m: QMessageBox.information(self, "检查更新", f"无法读取更新信息：\n{m}")
+        )
+        self._costflow_manual_update_checker = svc  # 保活
+        svc.check_async()
 
     def _v2_user_management(self) -> None:
         client = getattr(self, "_costflow_cloud", None)
