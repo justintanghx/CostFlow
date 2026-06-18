@@ -1082,6 +1082,56 @@ class EditingMixin:
                 print(f"  budget rerecognize {pid} warning: {e}")
         return n
 
+    def _v2_recognize_all_workers(self) -> int:
+        """重算(#3, owner 2026-06-18): 用当前科目释义字典批量重识别**工人名单**的 Cost Code(工种→码)。
+
+        旧重算只重识别了预算/合同/流程拆分, **唯独漏了工人名单**(代码里没有这一步)→ 工人视角的
+        「工人对应 Cost Code」直接读 ``worker_master.scope_cost_code``, 空就一直空, 重算也不填(owner 报障
+        「工人名单重算后 Cost Code 还是空白」)。
+
+        ★只补**空白**码, 已有码(手改或导入自带)一律不动——与导入口径(``analysis`` 工人导入: ``if not code``)
+        完全一致, 绝不覆盖用户手改(工人表没有「手改」标记字段, 故以"非空即保留"安全兜底)。返回新填的行数。"""
+        db = getattr(self, "_costflow_db", None)
+        index = getattr(self, "_costflow_cost_codes", None)
+        if db is None or index is None:
+            return 0
+        try:
+            from costflow.db import WorkerRosterDAO
+            from costflow.services.worker_trade_codes import recognize_worker_code
+
+            dao = WorkerRosterDAO(db)
+            rows = dao.list("local")
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_recognize_all_workers list warning: {e}")
+            return 0
+        changed = 0
+        for r in rows:
+            if str(r["scope_cost_code"] or "").strip():
+                continue  # 已有码 → 保留(可能是手改/导入自带), 只补空白
+            trade = str(r["labor_trade"] or "").strip()
+            if not trade:
+                continue
+            try:
+                code = recognize_worker_code(trade, index)
+            except Exception:  # noqa: BLE001 — 单行识别失败不影响其余
+                code = ""
+            if not code:
+                continue
+            try:
+                dao.upsert(
+                    "local",
+                    str(r["id"]),
+                    worker_name=str(r["worker_name"] or ""),
+                    labor_trade=str(r["labor_trade"] or ""),
+                    scope_cost_code=code,
+                    day_rate=r["day_rate"],
+                    hour_rate=r["hour_rate"],
+                )
+                changed += 1
+            except Exception as e:  # noqa: BLE001
+                print(f"  worker rerecognize {r['id']} warning: {e}")
+        return changed
+
     def _v2_regenerate_contract_lines(self, cid: str) -> None:
         """按 项目×合同范围识别码 重建一份合同的明细(R1)。
 

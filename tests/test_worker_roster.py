@@ -319,5 +319,43 @@ class WorkerStableIdTest(unittest.TestCase):
         self.assertEqual(self.dao.count("local"), 1)
 
 
+class RecognizeAllWorkersOnRecalcTest(unittest.TestCase):
+    """#3(owner 2026-06-18): 重算补上工人名单 Cost Code 重识别——只补空白码, 不覆盖已有/手改。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.db = Database(os.path.join(self.tmp, "t.db"))
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_fills_blank_codes_only(self):
+        from costflow.app.controllers.editing import EditingMixin
+
+        dao = WorkerRosterDAO(self.db)
+        # A: 可识别工种(框架)、码空 → 应被补 06-11-0010
+        a = dao.upsert(
+            "local", None, worker_name="张三", labor_trade="框架工人", scope_cost_code=""
+        )
+        # B: 同样工种但已有码(手改/导入自带)→ 一律不动
+        b = dao.upsert(
+            "local", None, worker_name="李四", labor_trade="框架工人", scope_cost_code="09-91-0010"
+        )
+        # C: 识别不出的工种、码空 → 保持空(不乱填)
+        c = dao.upsert(
+            "local", None, worker_name="王五", labor_trade="火星工种", scope_cost_code=""
+        )
+
+        stub = type("S", (), {})()
+        stub._costflow_db = self.db
+        stub._costflow_cost_codes = _cc_index()
+        changed = EditingMixin._v2_recognize_all_workers(stub)
+
+        self.assertEqual(changed, 1)  # 只补了 A
+        self.assertEqual(dao.get("local", a)["scope_cost_code"], "06-11-0010")
+        self.assertEqual(dao.get("local", b)["scope_cost_code"], "09-91-0010")  # 手填的保留
+        self.assertEqual(dao.get("local", c)["scope_cost_code"], "")  # 识别不出, 保持空
+
+
 if __name__ == "__main__":
     unittest.main()

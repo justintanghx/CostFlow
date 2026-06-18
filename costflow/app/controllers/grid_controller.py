@@ -81,7 +81,11 @@ class GridMixin:
         # item4/5: 快速重算也用当前字典重识别预算 + 合同范围(让识别修复落到 existing 数据; 否则识别
         # 冻结在导入时, 重算不动它)。owner 验收: 合同单方/合同台账识别错(Plastering→Planting 等)修
         # 在 recognize_contract_scope, 须重识别合同才生效; 合同/预算各 2-3 百条, 秒级, 不重拆流程。
-        for fn in ("_v2_recognize_all_budgets", "_v2_recognize_all_contract_scopes"):
+        for fn in (
+            "_v2_recognize_all_budgets",
+            "_v2_recognize_all_contract_scopes",
+            "_v2_recognize_all_workers",  # #3: 重算补上工人名单 Cost Code 重识别(只补空白码)
+        ):
             if hasattr(self, fn):
                 try:
                     getattr(self, fn)()
@@ -110,7 +114,7 @@ class GridMixin:
             self,
             "重算",
             "已按当前数据重新计算并刷新所有视角"
-            f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围；手改的已保留）。",
+            f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围 + 工人名单；手改的已保留）。",
         )
 
     def _v2_force_resplit(self) -> None:
@@ -132,7 +136,11 @@ class GridMixin:
             QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
             return
         # item4/5/10: 完整重新识别也用当前字典重识别预算 + 合同(预算/合同识别不在流程重拆里)。
-        for fn in ("_v2_recognize_all_budgets", "_v2_recognize_all_contract_scopes"):
+        for fn in (
+            "_v2_recognize_all_budgets",
+            "_v2_recognize_all_contract_scopes",
+            "_v2_recognize_all_workers",  # #3: 重算补上工人名单 Cost Code 重识别(只补空白码)
+        ):
             if hasattr(self, fn):
                 try:
                     getattr(self, fn)()
@@ -1738,9 +1746,18 @@ class GridMixin:
                 filters = None
                 if hasattr(self, "_v2_cost_summary_filter_for_presenter"):
                     filters = self._v2_cost_summary_filter_for_presenter()
+                # #11(owner 2026-06-18): 选 SFH 等「项目类型/成本经办人」汇总时, **不带未确认散名行**——
+                # 散名行(识别不出对应项目)没有项目类型/经办人, 会绕过类型筛选漏入, 显示成「非 SFH 项目」。
+                # 仅在按类型/经办人范围时剔除; 全局/按项目编码范围不变(那些场景散名行本就该显示)。
+                include_unconfirmed = not (
+                    filters is not None and (filters.project_types or filters.cost_owners)
+                )
                 rows = (
                     build_cost_summary_rows(
-                        self._costflow_db, filters=filters, user_id=self._current_user_id()
+                        self._costflow_db,
+                        filters=filters,
+                        user_id=self._current_user_id(),
+                        include_unconfirmed=include_unconfirmed,
                     )
                     if self._costflow_db is not None
                     else []

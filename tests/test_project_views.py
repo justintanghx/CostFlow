@@ -212,6 +212,22 @@ class ProjectViewsTest(unittest.TestCase):
             row for row in view.confirmed_rows if row.values["summary_project_id"] == project_id
         )
 
+    def test_include_unconfirmed_false_drops_token_rows(self):
+        # #11(owner 2026-06-18): 选 SFH 等类型汇总却出现非 SFH 项目 = 未确认散名行绕过类型筛选漏入。
+        # 修法=grid_controller 按类型/经办人筛选时传 include_unconfirmed=False。这里验证机制: 关掉后
+        # 散名行(summary_project_id 为空)确实不再出现。
+        self.seed_cost_summary_data()
+        with_unconf = CostSummaryPresenter(self.db).build_view(include_unconfirmed=True)
+        without_unconf = CostSummaryPresenter(self.db).build_view(include_unconfirmed=False)
+        unconf_with = [
+            r for r in with_unconf.rows if not str(r.values.get("summary_project_id") or "")
+        ]
+        unconf_without = [
+            r for r in without_unconf.rows if not str(r.values.get("summary_project_id") or "")
+        ]
+        self.assertTrue(unconf_with)  # 默认(全局)含散名行
+        self.assertFalse(unconf_without)  # 类型/经办人筛选场景关掉 → 无散名行
+
     def test_budget_from_project_workbook_version_over_legacy_table(self):
         # ★P1 财务单一口径(#5): 生产预算取自项目预算工作簿**当前版本**
         # (cloud_project_budget_versions, 与科目视角合计行同源), 优先于遗留的 cloud_budget_rows。
