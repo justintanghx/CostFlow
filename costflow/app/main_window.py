@@ -4378,9 +4378,7 @@ class MainWindow(
         if not totals:
             return ""
         b, i, u, d = totals
-        return (
-            f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
-        )
+        return f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
 
     def _v2_update_grid_summary_bar(self, records=None, rows=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:

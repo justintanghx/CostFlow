@@ -940,36 +940,36 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._v2_update_metric_strip `(private)`` | 4282 | Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。 |
 | method | `MainWindow._v2_scope_cost_totals `(private)`` | 4333 | F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态 |
 | method | `MainWindow._v2_cost_totals_note `(private)`` | 4372 | 状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。 |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 4385 |  |
-| method | `MainWindow.update_data_stats` | 4477 |  |
-| method | `MainWindow.update_selection_stats` | 4542 |  |
-| method | `MainWindow.selection_stats_text` | 4547 |  |
-| method | `MainWindow.show_column_menu` | 4567 |  |
-| method | `MainWindow.toggle_cost_grouping` | 4578 |  |
-| method | `MainWindow.record_at_model_row` | 4585 |  |
-| method | `MainWindow.open_scope_excel` | 4593 |  |
-| method | `MainWindow.show_header_menu` | 4600 |  |
-| method | `MainWindow.sort_table_by_column` | 4637 |  |
-| method | `MainWindow.clear_sort_for_column` | 4645 |  |
-| method | `MainWindow.clear_all_sorts` | 4651 |  |
-| method | `MainWindow.refresh_sort_indicators` | 4656 |  |
-| method | `MainWindow.show_header_filter_dialog` | 4673 |  |
-| method | `MainWindow.column_filter_is_active` | 4698 |  |
-| method | `MainWindow.handle_table_double_click` | 4707 |  |
-| method | `MainWindow.show_table_context_menu` | 4716 |  |
-| method | `MainWindow.copy_selection` | 4748 |  |
-| method | `MainWindow.copy_selection_from_table` | 4751 |  |
-| method | `MainWindow._v2_current_view_label `(private)`` | 4772 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
-| method | `MainWindow.export_data` | 4793 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 4884 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 4937 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 4961 |  |
-| method | `MainWindow.translate_cell_text` | 4981 |  |
-| method | `MainWindow.translate_cell_texts` | 4984 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 5003 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 5014 |  |
-| method | `MainWindow.show_about` | 5026 |  |
-| function | `main` | 5062 |  |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 4383 |  |
+| method | `MainWindow.update_data_stats` | 4475 |  |
+| method | `MainWindow.update_selection_stats` | 4540 |  |
+| method | `MainWindow.selection_stats_text` | 4545 |  |
+| method | `MainWindow.show_column_menu` | 4565 |  |
+| method | `MainWindow.toggle_cost_grouping` | 4576 |  |
+| method | `MainWindow.record_at_model_row` | 4583 |  |
+| method | `MainWindow.open_scope_excel` | 4591 |  |
+| method | `MainWindow.show_header_menu` | 4598 |  |
+| method | `MainWindow.sort_table_by_column` | 4635 |  |
+| method | `MainWindow.clear_sort_for_column` | 4643 |  |
+| method | `MainWindow.clear_all_sorts` | 4649 |  |
+| method | `MainWindow.refresh_sort_indicators` | 4654 |  |
+| method | `MainWindow.show_header_filter_dialog` | 4671 |  |
+| method | `MainWindow.column_filter_is_active` | 4696 |  |
+| method | `MainWindow.handle_table_double_click` | 4705 |  |
+| method | `MainWindow.show_table_context_menu` | 4714 |  |
+| method | `MainWindow.copy_selection` | 4746 |  |
+| method | `MainWindow.copy_selection_from_table` | 4749 |  |
+| method | `MainWindow._v2_current_view_label `(private)`` | 4770 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
+| method | `MainWindow.export_data` | 4791 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 4882 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 4935 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 4959 |  |
+| method | `MainWindow.translate_cell_text` | 4979 |  |
+| method | `MainWindow.translate_cell_texts` | 4982 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 5001 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 5012 |  |
+| method | `MainWindow.show_about` | 5024 |  |
+| function | `main` | 5060 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 

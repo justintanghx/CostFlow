@@ -60,7 +60,8 @@ class ColumnLevelKeysTest(unittest.TestCase):
         k2 = cost_code_column_level_keys(2)
         k3 = cost_code_column_level_keys(3)
         self.assertTrue(k1 < k2 < k3)  # 严格递增包含
-        self.assertEqual((len(k1), len(k2), len(k3)), (9, 11, 18))
+        # G2(owner 2026-06-18): L1 加了「预算超支」subject_budget_overrun → 各级 +1: (9,11,18)→(10,12,19)。
+        self.assertEqual((len(k1), len(k2), len(k3)), (10, 12, 19))
 
     def test_level1_owner_spec(self):
         k1 = cost_code_column_level_keys(1)
@@ -105,8 +106,8 @@ class ColumnLevelKeysTest(unittest.TestCase):
     def test_custom_override(self):
         custom = {1: ["bg_amount"]}  # 故意不含 cc_code → 应被强制补上
         self.assertEqual(cost_code_column_level_keys(1, custom), {"cc_code", "bg_amount"})
-        # 未覆盖的级别仍用出厂默认
-        self.assertEqual(len(cost_code_column_level_keys(2, custom)), 11)
+        # 未覆盖的级别仍用出厂默认(G2 加预算超支后 L2 = 12)。
+        self.assertEqual(len(cost_code_column_level_keys(2, custom)), 12)
 
 
 class CornerControlGridTest(unittest.TestCase):
