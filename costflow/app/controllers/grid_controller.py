@@ -427,6 +427,11 @@ class GridMixin:
             for e in (getattr(idx, "ordered", []) or [])
             if getattr(e, "code", "")
         ]
+        # #7: 各项目预算工作簿合计(=Excel 权威总额, 与科目视角 footer 同源), 给付款合计「预算」列用,
+        # 使付款动态 = max(已发生总, 预算总) 与科目动态完全一致(非标/归并预算项目 Σ叶子 ≠ Excel 合计)。
+        budget_total_by_project = {
+            str(pid): self._v2_budget_grand_total({str(pid)}) for pid in timelines
+        }
         pv.load(
             timelines,
             desc_by_code=desc_by_code,
@@ -434,6 +439,7 @@ class GridMixin:
             amounts_by_project=amounts_by_project,
             combined_by_code=combined_by_code,
             all_codes=all_codes,
+            budget_total_by_project=budget_total_by_project,
         )
         # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
         try:

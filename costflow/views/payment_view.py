@@ -67,6 +67,7 @@ def build_payment_rows(
     amounts_by_code: dict[str, dict] | None = None,
     combined_by_code: dict[str, str] | None = None,
     all_codes: list[str] | None = None,
+    budget_total: float | None = None,
 ) -> list[GridRow]:
     """逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。
 
@@ -151,11 +152,15 @@ def build_payment_rows(
         )
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
         leaves = budget_leaf_codes(budget_own)
-        _tot_budget = sum(budget_own[c] for c in leaves)
-        # #7(owner 2026-06-18, 560 报障: 付款动态≠科目): 合计动态原为 Σ各码 max(已发生,预算)(逐码取大
-        # 相加, 系统性偏大)。改为**总额级**对账 = 已发生总 + max(0, 预算总−已发生总) = max(已发生总, 预算总),
+        # #7(owner 2026-06-18, 560 报障: 付款动态≠科目): ①合计预算优先用**项目预算工作簿合计**
+        # (budget_total, 与科目 footer 同一权威锚, 由控制层传入); 缺省退回叶子去重和——否则非标/归并
+        # 预算项目 Σ叶子 ≠ Excel 合计, 付款动态与科目对不上。②合计动态原为 Σ各码 max(已发生,预算)(逐码
+        # 取大相加, 系统性偏大), 改为**总额级** = 已发生总 + max(0, 预算总−已发生总) = max(已发生总, 预算总),
         # 与科目/费用类别合计行(presenter.build_footer_row)同一算法 → 同项目付款动态与科目完全一致。
         # 已发生总 = Σ各码 own 已发生(amounts_by_code[c]["incurred"], 科目口径单一来源)。
+        _tot_budget = (
+            budget_total if budget_total is not None else sum(budget_own[c] for c in leaves)
+        )
         _tot_incurred = sum(
             float((amounts_by_code.get(c) or {}).get("incurred") or 0.0) for c in own
         )
