@@ -11,6 +11,7 @@ from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
 from costflow.split_engine import SplitEngine
+from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.views.presenter import build_footer_row, build_rows, set_contract_match_context
 
@@ -112,6 +113,58 @@ class FooterCostCodeDedupTest(unittest.TestCase):
         }
         footer = self._footer(pbc)
         self.assertEqual(_amt(footer.cells["bg_amount"]), 600.0)
+
+
+class FooterUnincurredReconcileTest(unittest.TestCase):
+    """#10(owner 2026-06-18, 899 报障: 待发生 53.3万 > 预算 28.46万 = 不可能): 合计行待发生应
+    = max(0, 预算总额 − 已发生总额), 而非 Σ各码 own 待发生(预算挂叶子、已发生按识别落父级时,
+    叶子的「预算−已发生」抵不到那笔父级已发生 → Σown 虚高甚至超预算总额)。"""
+
+    def _mkrow(self, rid, inc, uninc, bg):
+        r = GridRow(row_id=rid, record_id=-1, level=0, is_group=True)
+        r.raw_cells["__footer_own"] = {
+            "subject_incurred_dynamic_cost": inc,
+            "subject_unincurred_dynamic_cost": uninc,
+            "bg_amount": bg,
+        }
+        r.cells["subject_incurred_dynamic_cost"] = f"{inc:.2f}"
+        r.cells["subject_unincurred_dynamic_cost"] = f"{uninc:.2f}"
+        r.cells["bg_amount"] = f"{bg:.2f}"
+        return r
+
+    def test_footer_unincurred_is_budget_minus_incurred(self):
+        # 父级 06-11-0000 已发生 100(识别落父级); 叶子 06-11-0010 预算 400、自身无已发生 → own待发生 400。
+        # 旧逻辑 footer 待发生 = Σown = 0+400 = 400(那笔 100 已发生没抵减叶子预算 → 虚高)。
+        # 修复后 = max(0, 预算总额 400 − 已发生 100) = 300; 动态 = 100 + 300 = 400。
+        rows = [
+            self._mkrow("cc-06-11-0000", 100.0, 0.0, 0.0),
+            self._mkrow("cc-06-11-0010", 0.0, 400.0, 400.0),
+        ]
+        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 100.0)
+        self.assertEqual(_amt(footer.cells["bg_amount"]), 400.0)
+        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 400.0)
+
+    def test_footer_unincurred_anchored_to_budget_grand_total(self):
+        # 无表头筛选时控制器传 budget_grand_total(Excel 权威合计)→ 待发生按它对账。
+        # 复刻 899: 预算 284606 / 已发生 174052 → 待发生 110554(owner 期望 ~11万), 动态 = 284606。
+        rows = [self._mkrow("cc-A", 174052.0, 0.0, 0.0)]
+        footer = build_footer_row(
+            rows,
+            visible_columns(ViewMode.COST_CODE),
+            ViewMode.COST_CODE,
+            budget_grand_total=284606.0,
+        )
+        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 110554.0)
+        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 284606.0)
+
+    def test_footer_overbudget_clamps_unincurred_to_zero(self):
+        # 已发生 > 预算 → 待发生 0(不为负), 动态 = 已发生(不凭空缩到预算)。
+        rows = [self._mkrow("cc-A", 500.0, 0.0, 300.0)]
+        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
+        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 500.0)
 
 
 if __name__ == "__main__":

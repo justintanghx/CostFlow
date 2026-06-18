@@ -984,14 +984,31 @@ def build_footer_row(
         footer.cells.get("subject_incurred_dynamic_cost")
         or footer.cells.get("subject_unincurred_dynamic_cost")
     ):
-        # 动态成本大改造 M7: 合计行 已发生=各码已发生(合同口径, 上方按小计行合计)之和、
-        # 待发生=各码待发生之和、动态成本=两者和。空台账时各码已发生=该码无合同叶子拆分,
-        # 与旧"split 合计"一致(零回归); 有合同时按合同口径汇总, 与各码口径自洽。
+        # 合计行 已发生 = 各码 own 已发生(合同口径)之和(上方按小计行合计, 与各码口径自洽)。
+        # #10(owner 2026-06-18, 899 报障: 待发生 53.3万 > 预算 28.46万 = 不可能): 合计行「待发生」原为
+        # Σ各码 own 待发生; 但预算挂叶子码、已发生却按识别落到父级码时, 叶子的(预算−已发生)抵不到那笔
+        # 父级已发生 → 各码独立算的待发生加总虚高(甚至超预算总额)。改为按**合计口径**与预算总额对账:
+        # 待发生 = max(0, 预算总额 − 已发生), 动态 = 已发生 + 待发生(= max(已发生, 预算))。与 owner 口径
+        # 「待发生≈预算−已发生」一致, 且保证待发生 ≤ 预算总额。预算总额优先用锚定的 Excel 合计(权威),
+        # 无则用各码 own 预算(budget_leaf 去重)之和。空台账(预算总额=0)→ 待发生=0, 动态=已发生(零回归)。
         incurred = _to_float(footer.cells.get("subject_incurred_dynamic_cost"))
-        unincurred = _to_float(footer.cells.get("subject_unincurred_dynamic_cost"))
+        budget_total = (
+            budget_grand_total
+            if budget_grand_total is not None
+            else _to_float(footer.cells.get("bg_amount"))
+        )
+        unincurred = max(0.0, budget_total - incurred)
+        footer.cells["subject_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
         footer.cells["subject_dynamic_cost"] = _fmt_amount(incurred + unincurred)
-        footer.cell_bold.update({"subject_incurred_dynamic_cost", "subject_dynamic_cost"})
+        footer.cell_bold.update(
+            {
+                "subject_incurred_dynamic_cost",
+                "subject_unincurred_dynamic_cost",
+                "subject_dynamic_cost",
+            }
+        )
         footer.cell_fg["subject_incurred_dynamic_cost"] = ui_colors.FOOTER_FG
+        footer.cell_fg["subject_unincurred_dynamic_cost"] = ui_colors.FOOTER_FG
         footer.cell_fg["subject_dynamic_cost"] = ui_colors.FOOTER_FG
     if (
         view_mode == ViewMode.COST_CODE
