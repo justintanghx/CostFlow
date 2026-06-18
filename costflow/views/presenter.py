@@ -873,6 +873,12 @@ def build_footer_row(
     逐码 own 求和(只统计可见子集)。"""
     if not rows:
         return None
+
+    # #4(owner 2026-06-18): 合计行有数据的列即便净额为 0 也显 0.00(不留空白), 便于核对(尤其预算超支
+    # 列)。明细行仍用 _fmt_amount(0 留空)不变 —— 只 footer 合计单元格走 _ff。
+    def _ff(v) -> str:
+        return _fmt_amount(v, zero_blank=False)
+
     amount_keys = {
         getattr(c, "key", "")
         for c in columns
@@ -977,7 +983,7 @@ def build_footer_row(
             total += _to_float(text)
             has_value = True
         if has_value:
-            footer.cells[key] = _fmt_amount(total)
+            footer.cells[key] = _ff(total)
             footer.cell_bold.add(key)
             footer.cell_fg[key] = ui_colors.FOOTER_FG
     if view_mode == ViewMode.COST_CODE and (
@@ -998,10 +1004,10 @@ def build_footer_row(
             else _to_float(footer.cells.get("bg_amount"))
         )
         unincurred = max(0.0, budget_total - incurred)
-        footer.cells["subject_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
-        footer.cells["subject_dynamic_cost"] = _fmt_amount(incurred + unincurred)
+        footer.cells["subject_unincurred_dynamic_cost"] = _ff(unincurred)
+        footer.cells["subject_dynamic_cost"] = _ff(incurred + unincurred)
         # G2: 合计 预算超支 = 合计动态 − 合计预算(按对账后的合计值算, 不是 Σ各码超支, 防像 B2 那样重复算)。
-        footer.cells["subject_budget_overrun"] = _fmt_amount((incurred + unincurred) - budget_total)
+        footer.cells["subject_budget_overrun"] = _ff((incurred + unincurred) - budget_total)
         footer.cell_bold.update(
             {
                 "subject_incurred_dynamic_cost",
@@ -1020,7 +1026,7 @@ def build_footer_row(
         and "bg_amount" in amount_keys
     ):
         # owner 2026-06-13「求和身份证」: 科目视角预算合计锚定 Excel 合计行金额(权威), 覆盖逐码累加。
-        footer.cells["bg_amount"] = _fmt_amount(budget_grand_total)
+        footer.cells["bg_amount"] = _ff(budget_grand_total)
         footer.cell_bold.add("bg_amount")
         footer.cell_fg["bg_amount"] = ui_colors.FOOTER_FG
     if view_mode == ViewMode.FEE_CATEGORY and (
@@ -1039,11 +1045,11 @@ def build_footer_row(
         )
         unincurred = max(0.0, budget_total - incurred)
         if budget_grand_total is not None and "fee_budget_amount" in amount_keys:
-            footer.cells["fee_budget_amount"] = _fmt_amount(budget_total)  # 锚定 Excel 合计, 与科目一致
-        footer.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
-        footer.cells["fee_dynamic_cost"] = _fmt_amount(incurred + unincurred)
+            footer.cells["fee_budget_amount"] = _ff(budget_total)  # 锚定 Excel 合计, 与科目一致
+        footer.cells["fee_unincurred_dynamic_cost"] = _ff(unincurred)
+        footer.cells["fee_dynamic_cost"] = _ff(incurred + unincurred)
         # G2: 合计 预算超支 = 合计动态 − 合计预算(对账后合计值, 非 Σ各码)。
-        footer.cells["fee_budget_overrun"] = _fmt_amount((incurred + unincurred) - budget_total)
+        footer.cells["fee_budget_overrun"] = _ff((incurred + unincurred) - budget_total)
         for _k in (
             "fee_budget_amount",
             "fee_incurred_dynamic_cost",
@@ -1352,13 +1358,15 @@ def _compose_attachment(rec: Record) -> str:
     return "无"
 
 
-def _fmt_amount(v) -> str:
+def _fmt_amount(v, zero_blank: bool = True) -> str:
     try:
         f = float(v)
     except (TypeError, ValueError):
         return str(v or "")
     if not f:
-        return ""
+        # #4(owner 2026-06-18): 明细行 0 留空白(默认, 防满屏 0.00 污染); 合计行传 zero_blank=False
+        # 让有数据列的 0 合计显 0.00(尤其预算超支), 便于核对。
+        return "" if zero_blank else "0.00"
     return f"{f:,.2f}"
 
 

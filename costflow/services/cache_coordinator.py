@@ -31,11 +31,17 @@ def _presenter_namespace_revision(db: Database, namespace: str) -> str:
     # (cloud_project_budget_versions, 见 project_views._budget_totals)。它必须进失效指纹, 否则
     # ①导入/切换预算版本后成本汇总缓存不失效、看不到新预算(潜伏 bug); ②本次修预算源后旧缓存
     # (budget=0)指纹不变会被继续返回。纳入后: 旧缓存因指纹多一段而 miss → 自动重算出正确预算。
+    # P1 财务单一口径(#5/#7): 成本汇总「已发生」改用**承诺口径**(project_views._commitment_incurred_by_project,
+    # 复用合同台账匹配)→ 它依赖合同台账(头/明细)+ 人工归属覆盖, 这三张表必须进失效指纹, 否则改了
+    # 合同台账后成本汇总/状态栏的已发生不刷新(看不到新数)。
     for table in (
         "cloud_budget_rows",
         "cloud_project_budget_versions",
         "cloud_external_costs",
         "cloud_cost_overrides",
+        "cloud_contract_ledger",
+        "cloud_contract_ledger_lines",
+        "cloud_contract_row_overrides",
     ):
         if not _table_exists(db, table):
             parts.append(f"{table}:0:0")

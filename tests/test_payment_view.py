@@ -152,27 +152,34 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(by["06-11-0000"].cells["pay_code"], "  06-11-0000")
 
     def test_budget_dynamic_columns_from_amounts(self):
+        # #7(超预算码): 已发生 6000 > 预算 5000 → 动态 = max(已发生, 预算) = 6000(口径自洽)。
         amounts = {
-            "06-11-0010": {"budget": 5000.0, "dynamic": 4200.0, "desc": "钢筋(口径)"},
+            "06-11-0010": {
+                "budget": 5000.0,
+                "incurred": 6000.0,
+                "dynamic": 6000.0,
+                "desc": "钢筋(口径)",
+            },
         }
         rows = build_payment_rows(self._timeline(), {}, amounts)
         by = self._by_token(rows)
         leaf = by["06-11-0010"]
         self.assertEqual(leaf.cells["pay_budget"], "5,000.00")
-        self.assertEqual(leaf.cells["pay_dynamic"], "4,200.00")
+        self.assertEqual(leaf.cells["pay_dynamic"], "6,000.00")
         # desc 缺主映射时回退科目口径 desc。
         self.assertEqual(leaf.cells["pay_desc"], "钢筋(口径)")
         # 动态成本卷到父级(L1/L2 = Σ 子级); 预算 own 不卷 → 父级预算空。
-        self.assertEqual(by["06-11-0000"].cells["pay_dynamic"], "4,200.00")
-        self.assertEqual(by["06-00-0000"].cells["pay_dynamic"], "4,200.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_dynamic"], "6,000.00")
+        self.assertEqual(by["06-00-0000"].cells["pay_dynamic"], "6,000.00")
         self.assertEqual(by["06-11-0000"].cells["pay_budget"], "")
         # 无口径金额的码 → 预算/动态列空。
         self.assertEqual(by["33-70-0000"].cells["pay_budget"], "")
         self.assertEqual(by["33-70-0000"].cells["pay_dynamic"], "")
-        # 合计行: 预算 = 叶子去重和(此处单叶 5000), 动态 = Σ own 动态。
+        # #7 合计行: 预算 = 叶子去重和(单叶 5000); 动态 = **总额级** Σ已发生 + max(0,Σ预算−Σ已发生)
+        # = 6000 + max(0, 5000−6000) = 6000(= max(已发生总, 预算总), 与科目 footer 同口径, 不逐码相加)。
         total = by["合计"]
         self.assertEqual(total.cells["pay_budget"], "5,000.00")
-        self.assertEqual(total.cells["pay_dynamic"], "4,200.00")
+        self.assertEqual(total.cells["pay_dynamic"], "6,000.00")
 
 
 if __name__ == "__main__":

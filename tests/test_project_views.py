@@ -265,11 +265,14 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(values["summary_paid_amount"], 600)
         self.assertEqual(values["uncontracted_direct_payment_amount"], 300)
         self.assertEqual(values["signed_contract_amount"], 200)
-        self.assertEqual(values["summary_incurred_cost"], 500)
-        self.assertEqual(values["summary_pending_cost"], 500)
-        self.assertEqual(values["summary_dynamic_cost"], 1000)
+        # P1 财务单一口径(#5): 已发生改用**承诺口径**(复用合同台账 match)。本 seed 的 cloud_contract_ledger
+        # 没有明细行(lines) → 没有码命中 → 全部叶子算"无合同付款", 承诺口径已发生 = Σ P1 取数叶子
+        # (100+200+300)=600(旧"签约200+未签300"=500 已退役为 lineage 展示)。
+        self.assertEqual(values["summary_incurred_cost"], 600)
+        self.assertEqual(values["summary_pending_cost"], 400)  # max(0, 预算1000 − 已发生600)
+        self.assertEqual(values["summary_dynamic_cost"], 1000)  # 600 + 400 = max(600,1000)
         self.assertEqual(values["summary_budget_overrun"], 0)
-        self.assertEqual(values["summary_remaining_payment"], 400)
+        self.assertEqual(values["summary_remaining_payment"], 400)  # 动态1000 − 已付600
         self.assertAlmostEqual(values["summary_paid_dynamic_ratio"], 0.6)
         self.assertEqual(
             set(row.lineage["summary_paid_amount"].included_split_row_ids),
@@ -301,8 +304,9 @@ class ProjectViewsTest(unittest.TestCase):
 
         self.assertEqual(row.values["summary_pending_cost"], 700)
         self.assertEqual(row.values["summary_pending_cost_note"], "risk")
-        self.assertEqual(row.values["summary_dynamic_cost"], 1200)
-        self.assertEqual(row.values["summary_budget_overrun"], 200)
+        # 承诺口径已发生 600 + 待发生覆盖 700 = 动态 1300; 超支 = max(0, 1300 − 预算 1000) = 300。
+        self.assertEqual(row.values["summary_dynamic_cost"], 1300)
+        self.assertEqual(row.values["summary_budget_overrun"], 300)
         self.assertEqual(audits[-1]["new_value"], "700")
 
     def test_cost_summary_filters_can_be_combined_and_cleared(self):

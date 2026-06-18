@@ -320,9 +320,11 @@ class GridMixin:
         """科目视角合计行的预算 = 锚定各涉及项目预算表「合计行金额」(=Excel 总额, 权威)之和。
 
         ★只在**无表头筛选**时锚定(全量看项目 → 合计=Excel); 有表头筛选时返回 0 → build_footer_row
-        退回逐码 own 求和(只统计可见子集, 与动态等列一致)。非科目视角返回 0(其它视角不接工作簿预算)。
+        退回逐码 own 求和(只统计可见子集, 与动态等列一致)。
+        #12(owner 2026-06-18): **费用类别视角也锚定**同一工作簿总额(原来非 cost_code 直接返 0 →
+        费用类别合计预算/待发生空、其余三列塌成一个数)。两者同项目集、同权威总额。其它视角仍返 0。
         项目集与 :meth:`_v2_project_budgets_for_records` 同口径(可见叶子 recognized_project_id)。"""
-        if getattr(self._v2_view_mode, "value", "") != "cost_code":
+        if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
             return 0.0
         mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
         if (getattr(self, "_v2_header_filters_by_mode", {}) or {}).get(mode_key):

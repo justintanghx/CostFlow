@@ -25,7 +25,10 @@ VIEW_PROJECT_INFO = "project_info"
 FIELD_OVERRIDE_PENDING_COST = "override_pending_cost"
 FIELD_OVERRIDE_PENDING_COST_NOTE = "override_pending_cost_note"
 
-CONFIRMED_PROJECT_STATES = {"confirmed", "suggested", "manual_override"}
+# P1 财务单一口径(#5): 加 'user' —— 用户**手动确认**的识别(state='user', 见 split_engine 手改识别)
+# 本就应计入成本汇总, 旧集合漏了它 → 成本汇总把这些手动确认叶子当未确认丢掉, 已发生比科目视角少一截
+# (真实库 S0042 实测恰差这一笔)。科目视角不按确认状态过滤, 加 'user' 后两边叶子集对齐。
+CONFIRMED_PROJECT_STATES = {"confirmed", "suggested", "manual_override", "user"}
 PROFILE_EDITABLE_FIELDS = {
     "project_type",
     "cost_owner",
@@ -300,6 +303,11 @@ class CostSummaryPresenter:
                 key = assignment.source_token or "(blank)"
                 unconfirmed.setdefault(key, []).append(assignment)
 
+        # P1 财务单一口径(#5/#7): 逐项目算**承诺口径已发生**(复用上面已按 计入动态+已确认 过滤好的
+        # assignments_by_project), 传给 _summary_row 替换旧"签约+未签直付"口径, 使成本汇总/状态栏与科目一致。
+        commitment_incurred = _commitment_incurred_by_project(
+            self.db, self.org_id, assignments_by_project
+        )
         rows: list[PresentedRow] = []
         for project in projects:
             project_id = str(project["project_id"])
@@ -314,6 +322,7 @@ class CostSummaryPresenter:
                 assignments_by_project.get(project_id, []),
                 contract_row_ids,
                 ui_row_overrides=ui_overrides_by_project.get(project_id, {}),
+                commitment_incurred=commitment_incurred.get(project_id),
             )
             if filters.matches(values):
                 rows.append(
@@ -351,6 +360,7 @@ class CostSummaryPresenter:
         contract_row_ids: set[str],
         *,
         ui_row_overrides: Mapping[str, str] | None = None,
+        commitment_incurred: float | None = None,
     ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
         project_id = str(project["project_id"])
         ui_row_overrides = ui_row_overrides or {}
@@ -363,7 +373,14 @@ class CostSummaryPresenter:
             sum(item.amount for item in assignments if item.row_id not in contract_row_ids),
             2,
         )
-        incurred_cost = round(signed_contract_amount + uncontracted, 2)
+        # P1 财务单一口径(#5/#7): 已发生改用**承诺口径**(=科目视角同源, 复用 match_contracts +
+        # contract_incurred_amount), 替代旧的"签约额+未签直付"——两者结构不同(科目=每合同每码取大、
+        # 成本汇总=总额级两项相加), 致同项目已发生 成本汇总 ≠ 科目。commitment_incurred=None 时回退旧
+        # 口径(测试 fixture / 无台账场景零回归)。signed_contract_amount/uncontracted 仅留作 lineage 展示。
+        if commitment_incurred is not None:
+            incurred_cost = round(commitment_incurred, 2)
+        else:
+            incurred_cost = round(signed_contract_amount + uncontracted, 2)
         default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
         pending_override = overrides.get(FIELD_OVERRIDE_PENDING_COST)
         pending_note_override = overrides.get(FIELD_OVERRIDE_PENDING_COST_NOTE)
@@ -1439,6 +1456,104 @@ def _leaf_split_assignments(
         assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
         out.append(assignment)
     out.extend(_flow_unconfirmed_without_split_rows(db, split_rows, project_ids))
+    return out
+
+
+class _BucketLeaf:
+    """contract_incurred_amount 只读 row_id/split_amount/parent_row_id 的轻量叶子(纯 DB 无引擎)。"""
+
+    __slots__ = ("row_id", "split_amount", "parent_row_id")
+
+    def __init__(self, row_id: str, amount: float):
+        self.row_id = row_id
+        self.split_amount = amount
+        self.parent_row_id = None
+
+
+def _commitment_incurred_by_project(
+    db: Database,
+    org_id: str,
+    assignments_by_project: Mapping[str, list[LeafSplitAssignment]],
+) -> dict[str, float]:
+    """承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。
+
+    与**科目视角字面一致**的已发生: 复用 ``contract_matching.match_contracts`` +
+    ``cost_rollup.contract_incurred_amount``(科目视角同两个纯函数), 绝不在此复制简化匹配(防双轨漂移)。
+    承诺口径 = 每(合同,码) ``max(台账承诺额, Σ流程实付)`` + 无合同付款。叶子/合同/覆盖的构造照抄
+    ``main_window._v2_compute_contract_match`` 的字段映射, 只是从 DB 取(无 SplitEngine)。
+
+    ``assignments_by_project`` = 调用方(``_build_view_uncached``)已按「计入动态 + 已确认」过滤好的每项目
+    取数叶子 → 整桶喂 contract_incurred_amount(无流程合成行不参与合同匹配, 落"无合同付款"=uncontracted,
+    与科目视角一致)。返回 ``{project_id: 已发生}``。
+    """
+    from costflow.cost_rollup import contract_incurred_amount
+    from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
+    from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+    from costflow.services.off_process_cost import is_off_process_key
+
+    # 1) 合同匹配输入 = 全部取数叶子(level∈(0,3)、非他人 parent、未删、**非无流程合成行**), 与
+    #    _v2_compute_contract_match 同口径(它从 engine.all_rows level∈(0,3) + 跳过 is_off_process)。
+    rows = db.fetchall(
+        "SELECT row_id, record_id, parent_row_id, level, sort_order, record_key, "
+        "split_amount, cost_code, recognized_cost_code, recognized_project_name "
+        "FROM split_rows WHERE COALESCE(is_deleted,0)=0 AND level IN (0,3) "
+        "ORDER BY record_id ASC, sort_order ASC"
+    )
+    parent_ids = {str(r["parent_row_id"]) for r in rows if r["parent_row_id"]}
+    flow_vd: dict[str, tuple[str, str]] = {}
+    for f in db.fetchall(
+        "SELECT record_key, payee, recognized_vendor_name, desc_details, desc_reason "
+        "FROM flow_transactions"
+    ):
+        vendor = str(f["recognized_vendor_name"] or "") or str(f["payee"] or "")
+        detail = " ".join(str(f[k] or "") for k in ("desc_details", "desc_reason"))
+        flow_vd[str(f["record_key"] or "")] = (vendor, detail)
+    leaves: list[LeafKey] = []
+    for r in rows:
+        rid = str(r["row_id"])
+        rkey = str(r["record_key"] or "")
+        if rid in parent_ids or is_off_process_key(rkey):
+            continue
+        vendor, detail = flow_vd.get(rkey, ("", ""))
+        leaves.append(
+            LeafKey(
+                row_id=rid,
+                code=str(r["recognized_cost_code"] or "") or str(r["cost_code"] or ""),
+                project=str(r["recognized_project_name"] or ""),
+                vendor=vendor,
+                amount=_to_float(r["split_amount"]),
+                detail=detail,
+            )
+        )
+    # 2) 合同台账 + 人工归属覆盖(纯 DB DAO)。台账 project_id 已是规范项目名, 与叶子 recognized_project_name
+    #    同口径(主窗 _canon_project 对本数据是 no-op), 直接用。
+    contracts: list[LedgerContract] = []
+    for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
+        contracts.append(
+            LedgerContract(
+                contract_id=str(c["id"]),
+                name=str(c["contract_name"] or ""),
+                vendor=str(c["vendor_name"] or ""),
+                project=str(c["project_id"] or ""),
+                amount=_to_float(c["contract_amount"]),
+                signed_date=str(c["signed_date"] or ""),
+                contract_method=str(
+                    (c["contracting_method"] if "contracting_method" in c.keys() else "") or ""
+                ),
+                lines=[
+                    (str(ln["scope_cost_code"] or ""), _to_float(ln["split_amount"]))
+                    for ln in lines
+                ],
+            )
+        )
+    overrides = ContractRowOverrideDAO(db).all_overrides(org_id)
+    contracts_by_row = match_contracts(leaves, contracts, overrides).contracts_by_row
+
+    # 3) 每项目把其(计入动态、已确认)叶子整桶喂 contract_incurred_amount → 承诺口径已发生。
+    out: dict[str, float] = {}
+    for pid, items in assignments_by_project.items():
+        bucket = [(None, _BucketLeaf(it.row_id, it.amount)) for it in items]
+        out[str(pid)] = contract_incurred_amount(bucket, contracts_by_row)
     return out
 
 
