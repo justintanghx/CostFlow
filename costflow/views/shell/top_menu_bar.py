@@ -68,7 +68,9 @@ def build_menus(window, parent) -> list:
     add(sub_auto, "Payment Lark", "auto_update.payment_lark")
     add(sub_auto, "Project", "auto_update.project")
     m_data.addSeparator()
-    add_call(m_data, _t("menu.refresh_source", "从 Lark/Ramp 更新数据源"), "ask_manual_data_refresh")
+    add_call(
+        m_data, _t("menu.refresh_source", "从 Lark/Ramp 更新数据源"), "ask_manual_data_refresh"
+    )
     add_call(m_data, _t("menu.auto_excel", "自动读取 Lark&Ramp 动态数据"), "load_default_excel")
     add_call(m_data, _t("menu.select_excel", "选择 Excel 文件…"), "select_excel_file")
     add(m_data, _t("menu.import_help", "导入格式说明…"), "manual_import.format_help")
@@ -114,6 +116,11 @@ def build_menus(window, parent) -> list:
     add(m_ai, _t("tb.ai.local_review", "本地 AI 复核识别（所选/低置信行）"), "ai.local_review")
     add(m_ai, _t("tb.ai.health_check", "本地体检 / 附件搜索…"), "ai.health_check")
     add(m_ai, _t("tb.ai.file_translate", "文件翻译…"), "ai.file_translate")
+    add(
+        m_ai,
+        _t("tb.ai.install_translation_model", "安装本地翻译模型（已附带·免下载）"),
+        "ai.install_translation_model",
+    )
 
     return [
         (_t("menu.data", "数据"), "data", m_data),

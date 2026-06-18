@@ -1465,6 +1465,9 @@ class AnalysisMixin:
         if action_id == "ai.file_translate":
             self._v2_open_file_translate()
             return
+        if action_id == "ai.install_translation_model":
+            self._v2_install_local_translation_model()
+            return
         if action_id == "translate.cell":
             self._v2_translate_selected_cells()
             return
@@ -3033,6 +3036,46 @@ class AnalysisMixin:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
+
+    def _v2_install_local_translation_model(self):
+        """把「随软件附带」的本地翻译模型移植进 Ollama 仓库(纯本地文件拷贝, 免下载)。
+
+        owner 2026-06-18: 模型随软件发, 用户不必单独 `ollama pull`(1GB 下载很慢)。开发态/未附带
+        模型时给清晰提示。详见 services/model_provision。"""
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services import model_provision as mp
+
+        if mp.bundle_dir() is None:
+            QMessageBox.information(
+                self,
+                "本地翻译模型",
+                "当前程序未附带本地翻译模型（开发态运行时如此）。\n"
+                "正式发布的 EXE 会附带模型，无需单独下载。\n\n"
+                f"如需手动获取，可运行：ollama pull {mp.DEFAULT_MODEL}",
+            )
+            return
+        try:
+            result = mp.provision()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "本地翻译模型", f"安装失败：\n{e}")
+            return
+        status = result.get("status")
+        if status == "provisioned":
+            QMessageBox.information(
+                self,
+                "本地翻译模型",
+                "本地翻译模型已从附带文件安装完成（未走网络下载）。\n"
+                "请确认已安装并启动 Ollama，即可使用单元格/文件翻译。",
+            )
+        elif status == "present":
+            QMessageBox.information(self, "本地翻译模型", "本地翻译模型已就绪，无需重复安装。")
+        elif status == "no_bundle":
+            QMessageBox.information(self, "本地翻译模型", "当前程序未附带本地翻译模型。")
+        else:
+            QMessageBox.warning(
+                self, "本地翻译模型", f"安装未完成：{result.get('detail') or status}"
+            )
 
     def _v2_doc_extractor(self):
         """造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机),

@@ -42,6 +42,27 @@ dist\CostFlow\CostFlow.exe --self-test dist\CostFlow\_selftest.txt
 - 缺 `hiddenimports` 报 `ModuleNotFoundError`：按报错把模块名加进 spec 的 `hiddenimports`（已预补常见的）。
 - GUI 实跑验证：双击 `CostFlow.exe` → 能开窗、能登录、能录一条数据、翻译/AI 能调通。
 
+## 1.5 附带本地翻译模型（让用户免下载 1GB）✅ 已就绪
+> owner 诉求：翻译模型随软件发，用户不必单独 `ollama pull`（1GB 下载很慢）。
+> **做法**：把本机 Ollama 里的模型（manifest + blob）镜像进安装目录，运行时再「移植」进
+> 用户机器的 Ollama 仓库（**纯本地文件拷贝，零下载**，模型行为与 `ollama pull` 完全一致）。
+
+构建完 EXE 后，在**有该模型**的机器上跑一次，把模型打进 dist：
+```powershell
+# 需先 ollama pull maternion/hy-mt2:1.8b（本机已有）
+python scripts/bundle_translation_model.py dist\CostFlow\translation_model
+# → dist\CostFlow\translation_model\{MODELS.json, manifests\..., blobs\sha256-...}（约 1.13 GB）
+```
+本机已执行：模型已打进 `dist\CostFlow\translation_model`。运行时：
+- **开机自动**后台把附带模型移植进用户的 `~/.ollama/models`（已就绪/开发态自动跳过，纯文件拷贝免下载）；
+- 也可手动点 **AI 菜单 →「安装本地翻译模型（已附带·免下载）」**（`services/model_provision`）。
+
+注意：
+- 用户机器**仍需安装 Ollama 并启动**（这是既有设计）；本功能只消灭「漫长下载」，模型可在装 Ollama
+  前就预置好，装完即见。
+- 体积换免下载：dist 因此 +1.13 GB（owner 已认可）。分发产物时把 `translation_model` 一并带上。
+- 模型权重再分发的许可由 owner 把关（团队内部使用）。
+
 ## 2. 发布前清空数据（从空开始）
 - **云端**（不可逆；保留登录账号，只清 `public.cloud_*` 数据镜像表）：在 OrcaTerm 整行粘贴
   `scripts/release_wipe_cloud.sql` 对应的 base64 一行（见交付报告里给的那条）。

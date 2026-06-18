@@ -128,7 +128,8 @@ class MainWindow(
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Lark&Ramp数据中心")
+        # 产品名(与「软件信息」about_content.APP_NAME 一致); 旧名「Lark&Ramp数据中心」已退役。
+        self.setWindowTitle("CostFlow_X")
         self.resize(1600, 900)
         self.setMinimumSize(980, 620)
         self.save_dir = ""

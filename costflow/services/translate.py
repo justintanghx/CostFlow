@@ -43,6 +43,7 @@ def store_translation_api_key(key: str) -> None:
     """Store the translation-only DeepSeek key, separate from AI analysis."""
     try:
         import keyring
+
         keyring.set_password(TRANSLATION_KEYRING_SERVICE, TRANSLATION_KEY_NAME, key or "")
     except Exception as e:
         log.warning("translation keyring write failed: %s", e)
@@ -52,6 +53,7 @@ def store_translation_api_key(key: str) -> None:
 def load_translation_api_key() -> Optional[str]:
     try:
         import keyring
+
         return keyring.get_password(TRANSLATION_KEYRING_SERVICE, TRANSLATION_KEY_NAME)
     except Exception:
         return None
@@ -69,6 +71,7 @@ def _setting(db: Optional[Database], key: str, default: str) -> str:
 # ---------------------------------------------------------------------------
 # Provider wrappers — each returns the translated string or raises.
 # ---------------------------------------------------------------------------
+
 
 def _provider_deepseek(text: str, src: str, dst: str, timeout: int, db: Optional[Database]) -> str:
     api_key = load_translation_api_key()
@@ -210,11 +213,14 @@ def _provider_hymt2_local(
         },
     }
     try:
-        resp = _post_json(base.rstrip("/") + "/api/chat", payload, timeout=max(60, int(timeout or 60)))
+        resp = _post_json(
+            base.rstrip("/") + "/api/chat", payload, timeout=max(60, int(timeout or 60))
+        )
     except Exception as e:  # noqa: BLE001 — Ollama 没起/没装模型/超时 → 清晰指引
         raise TranslationUnavailable(
-            "本地翻译未就绪：请确认 Ollama 正在运行，且已执行 "
-            f"`ollama pull {DEFAULT_LOCAL_TRANSLATION_MODEL}`。\n底层错误：{e}"
+            "本地翻译未就绪：请确认已安装并启动 Ollama。\n"
+            "翻译模型已随软件附带（无需下载）——可点 AI 菜单 →「安装本地翻译模型（已附带·免下载）」；"
+            f"或手动 `ollama pull {DEFAULT_LOCAL_TRANSLATION_MODEL}`。\n底层错误：{e}"
         ) from e
     out = str(((resp or {}).get("message") or {}).get("content") or "").strip()
     if not out:
@@ -233,9 +239,11 @@ _PROVIDERS: List[Tuple[str, Callable[[str, str, str, int, Optional[Database]], s
 # Public API
 # ---------------------------------------------------------------------------
 
+
 class Translator:
-    def __init__(self, db: Optional[Database] = None,
-                 src: str = "auto", dst: str = "zh", timeout: int = 15):
+    def __init__(
+        self, db: Optional[Database] = None, src: str = "auto", dst: str = "zh", timeout: int = 15
+    ):
         self.cache = TranslationCacheDAO(db) if db is not None else None
         self.db = db
         self.src = src
@@ -281,7 +289,8 @@ class Translator:
         # Item 22 fix — surface how many providers failed and which.
         msg = (
             f"翻译失败，已尝试 {', '.join(attempted)}。"
-            f"请确认本地 Ollama 正在运行、且已 `ollama pull {DEFAULT_LOCAL_TRANSLATION_MODEL}` 后重试。"
+            "请确认本地 Ollama 正在运行；翻译模型已随软件附带（无需下载），"
+            "可点 AI 菜单 →「安装本地翻译模型（已附带·免下载）」后重试。"
         )
         if last_err:
             msg += f"\n最后错误：{last_err}"

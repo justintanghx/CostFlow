@@ -71,7 +71,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=False,  # GUI 程序, 不弹黑窗
-    icon="costflow/assets/logo.png",
+    icon="costflow/assets/logo.ico",  # 绿色「流」徽标(多尺寸 ICO; 由 scripts/make_logo.py 生成)
 )
 coll = COLLECT(
     exe,

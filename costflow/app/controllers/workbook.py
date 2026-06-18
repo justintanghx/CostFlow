@@ -149,6 +149,22 @@ class WorkbookMixin:
             except Exception as e:
                 print(f"update checker init warning: {e}")
                 self._costflow_update_checker = None
+            # owner 2026-06-18: 本地翻译模型随软件附带 → 开机后台把附带模型「移植」进用户的 Ollama
+            # 仓库(纯本地文件拷贝, 免 1GB 下载)。未附带(开发态)/已就绪则自动跳过。测试环境不做。
+            # 回调跑在后台线程, 只 print 不碰 UI(Qt 控件须主线程)。详见 services/model_provision。
+            try:
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    from costflow.services.model_provision import ensure_translation_model_async
+
+                    def _on_provision_done(result):
+                        if result.get("provisioned"):
+                            print(f"[translation model] provisioned: {result['provisioned']}")
+                        elif result.get("status") == "error":
+                            print(f"[translation model] provision error: {result.get('detail')}")
+
+                    ensure_translation_model_async(on_done=_on_provision_done)
+            except Exception as e:
+                print(f"translation model provision warning: {e}")
             # Phase 1.5 — persistent split-row cache service.
             try:
                 from costflow.services.split_cache import SplitCacheService
@@ -515,9 +531,7 @@ class WorkbookMixin:
             # 先显示)。跳过含用户手改行的记录(与 clear_auto_rows/_v2_force_resplit 同一冻结
             # 规则——手改行整记录保留, 不被自动重拆覆盖)。
             frozen = cache.user_modified_record_ids()
-            missing = [
-                r for r in records if int(getattr(r, "record_id", 0) or 0) not in frozen
-            ]
+            missing = [r for r in records if int(getattr(r, "record_id", 0) or 0) not in frozen]
         if not missing:
             return False
 

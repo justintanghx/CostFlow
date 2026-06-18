@@ -116,6 +116,10 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "en": "Local Health Check / Search…",
     },
     "tb.ai.file_translate": {"zh": "文件翻译…", "en": "Translate File…"},
+    "tb.ai.install_translation_model": {
+        "zh": "安装本地翻译模型（已附带·免下载）",
+        "en": "Install Local Translation Model (bundled · no download)",
+    },
     "tb.translate": {"zh": "⇄ 翻译", "en": "⇄ Translate"},
     "tb.master.add_row": {"zh": "新增行", "en": "Add Row"},
     "tb.master.add_row.tip": {
@@ -689,7 +693,6 @@ HARVESTED_LABELS: Dict[str, str] = {
     "Excel 文件，至少包含以下列（列名变体支持）：": "Excel file must contain at least the following columns (column name variants supported):",
     "Final 为空时用它": "Use this when Final is empty",
     "Lark / Ramp 流程明细": "Lark / Ramp workflow details",
-    "Lark&Ramp数据中心": "Lark&Ramp Data Center",
     "Lark: 本次跳过": "Lark: Skipped this time",
     "Lark: 空闲": "Lark: Idle",
     "Name（项目名称 / 地址）": "Name (Project Name / Address)",
