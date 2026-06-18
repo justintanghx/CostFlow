@@ -510,8 +510,10 @@ def test_pull_lww_local_newer_kept(tmp_path):
     db.close()
 
 
-def test_pull_conflict_logged_when_local_dirty(tmp_path):
-    """远端覆盖一个仍 pending(本地脏未推)的键 → 记 conflict_log 提醒被覆盖者, 仍按后写赢覆盖。"""
+def test_pull_protects_local_pending_edit(tmp_path):
+    """A1(owner 2026-06-18, 修#14/#8/#13): 远端较新, 但本地此键仍 pending(用户刚改未推)→
+    **保留本地、绝不覆盖**(用户改动 > 旧云端值), 记一条提醒, 稍后由 push 把本地推上覆盖云端。
+    旧逻辑在此会"后写赢"盖掉本地 pending 编辑 → 云端清空+多机时吃掉用户刚改的项目名。"""
     db = open_db(str(tmp_path / "t.db"))
     _seed_profile(db, cost_owner="Amy", updated_at="1.0")
     SyncQueueDAO(db).enqueue(
@@ -524,13 +526,28 @@ def test_pull_conflict_logged_when_local_dirty(tmp_path):
         remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="9.0")]}
     )
     res = SyncEngine(cloud, db).pull()
-    assert res["applied"] == 1 and res["conflicts"] == 1
+    assert res["applied"] == 0  # 远端没被应用(本地 pending 受保护)
+    assert res["protected_local"] == 1 and res["conflicts"] == 1
     conflicts = ConflictLogDAO(db).unresolved()
     assert len(conflicts) == 1
     assert conflicts[0]["entity_type"] == "project_profile"
     assert conflicts[0]["entity_key"] == "S0001"
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
-    assert row["cost_owner"] == "Bob"  # 后写赢
+    assert row["cost_owner"] == "Amy"  # ★本地 pending 编辑被保留, 没被云端覆盖
+    db.close()
+
+
+def test_pull_overwrites_local_when_not_pending(tmp_path):
+    """对照: 本地此键**不在** pending(本地已与云端同步、无未推改动)→ 远端较新仍正常后写赢覆盖。"""
+    db = open_db(str(tmp_path / "t.db"))
+    _seed_profile(db, cost_owner="Amy", updated_at="1.0")  # 不入队 = 无未推改动
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="9.0")]}
+    )
+    res = SyncEngine(cloud, db).pull()
+    assert res["applied"] == 1 and res["protected_local"] == 0
+    row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
+    assert row["cost_owner"] == "Bob"  # 无本地未推改动 → 远端较新正常覆盖
     db.close()
 
 

@@ -253,6 +253,7 @@ class SyncEngine:
             "applied": 0,
             "conflicts": 0,
             "skipped_stale": 0,
+            "protected_local": 0,  # A1: 本地 pending 编辑被保护(未被远端覆盖)的条数
             "cell_state": 0,
         }
         if not (self.cloud.is_configured and self.cloud.is_logged_in):
@@ -383,7 +384,10 @@ class SyncEngine:
             if rts <= lts:
                 result["skipped_stale"] = int(result["skipped_stale"]) + 1
                 return  # 本地更新或一样新 → 保留本地(LWW)
-            # 远端较新 → 远端赢; 若本地此键仍 pending(本地脏未推)→ 记冲突提醒被覆盖者。
+            # 远端较新 —— 但若本地此键仍 pending(用户刚改、还没推上去)→ **本地编辑优先, 绝不被远端覆盖**。
+            # owner 2026-06-18 A1(修#14/#8/#13): 旧逻辑这里只记冲突却仍 _write_remote 盖掉本地, 导致
+            # 「云端清空后多机同步, 陈旧/别机云端行(墙钟较新)悄悄吃掉用户刚改的项目名」。改为: pending
+            # 键保留本地、不覆盖, 让它稍后推送上云端成为真相(落实「用户改动 > 旧云端值」)。
             ekey = ":".join(str(v) for v in keyvals)
             if ekey in pending:
                 clog = ConflictLogDAO(self.db)
@@ -392,11 +396,13 @@ class SyncEngine:
                         entity_type=etype,
                         entity_key=ekey,
                         field_key="",
-                        local_value="(本地待同步修改)",
-                        remote_value="(云端较新, 已按后写赢覆盖)",
+                        local_value="(本地待同步修改·已保留)",
+                        remote_value="(云端较新, 但本地有未推改动→保留本地, 稍后推送覆盖云端)",
                         payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
                     )
                     result["conflicts"] = int(result["conflicts"]) + 1
+                result["protected_local"] = int(result.get("protected_local", 0)) + 1
+                return  # ★不覆盖本地 pending 编辑(用户刚改的赢)
         self._write_remote(mirror, remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
         # v28: 手动拆分行被拉下来 → 计数, UI 线程据此重水合引擎 + 刷新(否则别机改动要重启才见)。
@@ -495,7 +501,9 @@ class SyncEngine:
         for etype in MIRROR_ENTITIES:
             self._set_pull_watermark(etype, 0.0)
 
-    def enqueue_missing_local_rows(self, *, progress: Optional[Callable[[str], None]] = None) -> int:
+    def enqueue_missing_local_rows(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> int:
         """把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。
 
         逐表: 取云端该表全部行的主键集合, 凡本地有、云端键不在其中 → 入队上推。某表云端不存在/网络错
