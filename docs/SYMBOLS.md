@@ -3355,15 +3355,15 @@ _硬化 A4 自动更新检查 —— 启动后台问一下服务器「有没有�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `resolve_manifest_url` | 27 | 取清单地址: 环境变量 COSTFLOW_MANIFEST_URL > 设置 update.manifest_url > 默认。 |
-| class | `UpdateCheckService` | 44 | 后台检查更新 / 受支持状态; 结果用信号回 UI 线程(自动排队, 安全)。 |
-| method | `UpdateCheckService.__init__ `(private)`` | 50 |  |
-| method | `UpdateCheckService.check_async` | 58 | 非阻塞触发一次检查; 没配清单地址直接静默不做(不锁只读、不提醒)。 |
-| method | `UpdateCheckService._safe_check `(private)`` | 64 |  |
-| class | `UpdateDownloadWorker` | 73 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
-| method | `UpdateDownloadWorker.__init__ `(private)`` | 83 |  |
-| method | `UpdateDownloadWorker.start` | 88 |  |
-| method | `UpdateDownloadWorker._run `(private)`` | 91 |  |
+| function | `resolve_manifest_url` | 28 | 取清单地址: 环境变量 COSTFLOW_MANIFEST_URL > 设置 update.manifest_url > 默认。 |
+| class | `UpdateCheckService` | 45 | 后台检查更新 / 受支持状态; 结果用信号回 UI 线程(自动排队, 安全)。 |
+| method | `UpdateCheckService.__init__ `(private)`` | 51 |  |
+| method | `UpdateCheckService.check_async` | 59 | 非阻塞触发一次检查; 没配清单地址直接静默不做(不锁只读、不提醒)。 |
+| method | `UpdateCheckService._safe_check `(private)`` | 65 |  |
+| class | `UpdateDownloadWorker` | 74 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
+| method | `UpdateDownloadWorker.__init__ `(private)`` | 84 |  |
+| method | `UpdateDownloadWorker.start` | 89 |  |
+| method | `UpdateDownloadWorker._run `(private)`` | 92 |  |
 
 ### `costflow/services/updater.py`
 

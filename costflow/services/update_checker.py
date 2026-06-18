@@ -19,9 +19,10 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from .updater import check_for_update, fetch_manifest
 
-#: 清单地址来源优先级: 环境变量 > 设置项 ``update.manifest_url`` > 此默认值(空=关闭)。
-#: COS 上线后把默认值或设置填成 ``https://<bucket>.cos.../manifest.json``。
-DEFAULT_MANIFEST_URL = ""
+#: 清单地址来源优先级: 环境变量 COSTFLOW_MANIFEST_URL > 设置项 ``update.manifest_url`` > 此默认值。
+#: owner 的自建 COS(腾讯云轻量对象存储, 桶 costflow-1443255891 @ ap-shanghai); 烤进默认值 →
+#: 所有分发出去的副本开机即自动查 COS 有没有新版(没清单则静默无操作, 有新版才弹一键更新)。
+DEFAULT_MANIFEST_URL = "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/manifest.json"
 
 
 def resolve_manifest_url(db=None) -> str:
