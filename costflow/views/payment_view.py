@@ -48,6 +48,10 @@ def build_payment_columns(months: list[str]) -> list[GridColumn]:
         GridColumn("pay_desc", "科目中文描述", G_PAY_INFO, width=200),
         GridColumn("pay_budget", "预算金额", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_dynamic", "动态成本", G_PAY_INFO, is_amount=True, align="right", width=110),
+        # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号)。
+        GridColumn(
+            "pay_overrun", "预算超支", G_PAY_INFO, is_amount=True, align="right", width=110
+        ),
         GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=110),
     ]
     for m in months:
@@ -129,6 +133,7 @@ def build_payment_rows(
             "pay_desc": _desc(code),
             "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
             "pay_dynamic": _fmt_amount(vals.get(DYN, 0.0)),
+            "pay_overrun": _fmt_amount(vals.get(DYN, 0.0) - budget_own.get(code, 0.0)),  # G2
             "pay_paid": _fmt_amount(vals.get(PAID, 0.0)),
         }
         for m in months:
@@ -146,11 +151,15 @@ def build_payment_rows(
         )
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
         leaves = budget_leaf_codes(budget_own)
+        _tot_budget = sum(budget_own[c] for c in leaves)
+        _tot_dynamic = sum(d.get(DYN, 0.0) for d in own.values())
         total_cells = {
             "pay_code": "合计",
             "pay_desc": "",
-            "pay_budget": _fmt_amount(sum(budget_own[c] for c in leaves)),
-            "pay_dynamic": _fmt_amount(sum(d.get(DYN, 0.0) for d in own.values())),
+            "pay_budget": _fmt_amount(_tot_budget),
+            "pay_dynamic": _fmt_amount(_tot_dynamic),
+            # G2: 合计 预算超支 = 合计动态 − 合计预算(各自已去重, 不重复算)。
+            "pay_overrun": _fmt_amount(_tot_dynamic - _tot_budget),
             "pay_paid": _fmt_amount(sum(d.get(PAID, 0.0) for d in own.values())),
         }
         for mk in mkeys:

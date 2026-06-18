@@ -1000,16 +1000,20 @@ def build_footer_row(
         unincurred = max(0.0, budget_total - incurred)
         footer.cells["subject_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
         footer.cells["subject_dynamic_cost"] = _fmt_amount(incurred + unincurred)
+        # G2: 合计 预算超支 = 合计动态 − 合计预算(按对账后的合计值算, 不是 Σ各码超支, 防像 B2 那样重复算)。
+        footer.cells["subject_budget_overrun"] = _fmt_amount((incurred + unincurred) - budget_total)
         footer.cell_bold.update(
             {
                 "subject_incurred_dynamic_cost",
                 "subject_unincurred_dynamic_cost",
                 "subject_dynamic_cost",
+                "subject_budget_overrun",
             }
         )
         footer.cell_fg["subject_incurred_dynamic_cost"] = ui_colors.FOOTER_FG
         footer.cell_fg["subject_unincurred_dynamic_cost"] = ui_colors.FOOTER_FG
         footer.cell_fg["subject_dynamic_cost"] = ui_colors.FOOTER_FG
+        footer.cell_fg["subject_budget_overrun"] = ui_colors.FOOTER_FG
     if (
         view_mode == ViewMode.COST_CODE
         and budget_grand_total is not None
@@ -1038,11 +1042,14 @@ def build_footer_row(
             footer.cells["fee_budget_amount"] = _fmt_amount(budget_total)  # 锚定 Excel 合计, 与科目一致
         footer.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(unincurred)
         footer.cells["fee_dynamic_cost"] = _fmt_amount(incurred + unincurred)
+        # G2: 合计 预算超支 = 合计动态 − 合计预算(对账后合计值, 非 Σ各码)。
+        footer.cells["fee_budget_overrun"] = _fmt_amount((incurred + unincurred) - budget_total)
         for _k in (
             "fee_budget_amount",
             "fee_incurred_dynamic_cost",
             "fee_unincurred_dynamic_cost",
             "fee_dynamic_cost",
+            "fee_budget_overrun",
         ):
             footer.cell_bold.add(_k)
             footer.cell_fg[_k] = ui_colors.FOOTER_FG
@@ -1826,6 +1833,8 @@ def _build_cost_code_view(
         )
         dynamic_total = incurred + (unincurred if unincurred is not None else 0.0)
         header.cells["subject_dynamic_cost"] = _fmt_amount(dynamic_total)
+        # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号, 结余显负数)。
+        header.cells["subject_budget_overrun"] = _fmt_amount(dynamic_total - budget_amount)
         # 合同金额 (R6): 小计行显该码(含 rollup 子码)拆分承诺额合计 Σ承诺; footer 仍按 __footer_own。
         _contract_amt = sum(_CONTRACT_AMOUNT_BY_CODE.get(k, 0.0) for k in rollup_keys)
         header.cells["subject_contract_amount"] = (
@@ -1919,6 +1928,7 @@ def _build_cost_code_view(
             "subject_incurred_dynamic_cost",
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
+            "subject_budget_overrun",
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)
@@ -3128,6 +3138,8 @@ def _build_fee_category_view(
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
         row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(bucket["unincurred"], 2))
         row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
+        # G2: 预算超支 = 动态 − 预算(带符号)。
+        row.cells["fee_budget_overrun"] = _fmt_amount(round(bucket["dynamic"] - bucket["budget"], 2))
         row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
         row.cell_bold.update(
             {
@@ -3155,6 +3167,9 @@ def _build_fee_category_view(
             detail.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(item["incurred"], 2))
             detail.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(item["unincurred"], 2))
             detail.cells["fee_dynamic_cost"] = _fmt_amount(round(item["dynamic"], 2))
+            detail.cells["fee_budget_overrun"] = _fmt_amount(
+                round(item["dynamic"] - item["budget"], 2)
+            )
             detail.raw_cells["fee_cc_code"] = item["code"]
             out.append(detail)
     return out

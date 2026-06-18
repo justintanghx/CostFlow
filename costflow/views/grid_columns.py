@@ -499,6 +499,17 @@ COLUMNS: List[GridColumn] = [
         width=180,
         visible_modes={ViewMode.COST_CODE},
     ),
+    # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号, 结余显负数)。
+    GridColumn(
+        "subject_budget_overrun",
+        "预算超支",
+        G_SUBJECT_DYNAMIC,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
     # 合同范围 (动态成本大改造 II, R1 改名自「合同名称」/R6: 动态成本右侧, 该 Cost Code
     # 涉及的合同范围按序 | 拼接; M4 在其右侧加「合同金额」列 subject_contract_amount)。
     # 合同范围 (Task#45 owner 2026-06-13): 每合同紧凑 2 行 —— 第1行 合同范围+合同金额(合同总额),
@@ -1136,6 +1147,17 @@ COLUMNS: List[GridColumn] = [
         editable=False,
         align="right",
         width=130,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
+    # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号)。
+    GridColumn(
+        "fee_budget_overrun",
+        "预算超支",
+        G_FEE_DYNAMIC,
+        editable=False,
+        align="right",
+        width=120,
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
     ),
@@ -1963,6 +1985,7 @@ COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
             "subject_incurred_dynamic_cost",
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
+            "subject_budget_overrun",
             "subject_contract_names",
             "subject_contract_amount",
         ],
@@ -2020,6 +2043,7 @@ _CC_COL_L1 = [
     "subject_dynamic_cost",
     "subject_incurred_dynamic_cost",
     "subject_unincurred_dynamic_cost",
+    "subject_budget_overrun",
     "flow_detail",
     "split_amount",
     "request_no",
@@ -2058,6 +2082,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
             "fee_dynamic_cost",
             "fee_incurred_dynamic_cost",
             "fee_unincurred_dynamic_cost",
+            "fee_budget_overrun",
         ],
         3: [
             "fee_category",
@@ -2066,6 +2091,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
             "fee_dynamic_cost",
             "fee_incurred_dynamic_cost",
             "fee_unincurred_dynamic_cost",
+            "fee_budget_overrun",
             "fee_cc_desc_zh",
             "fee_notes",
         ],

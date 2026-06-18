@@ -145,6 +145,8 @@ class FooterUnincurredReconcileTest(unittest.TestCase):
         self.assertEqual(_amt(footer.cells["bg_amount"]), 400.0)
         self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 300.0)
         self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 400.0)
+        # G2: 预算超支 = 合计动态 − 合计预算 = 400 − 400 = 0(未超支)。
+        self.assertEqual(_amt(footer.cells["subject_budget_overrun"]), 0.0)
 
     def test_footer_unincurred_anchored_to_budget_grand_total(self):
         # 无表头筛选时控制器传 budget_grand_total(Excel 权威合计)→ 待发生按它对账。
@@ -165,6 +167,8 @@ class FooterUnincurredReconcileTest(unittest.TestCase):
         footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
         self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 0.0)
         self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 500.0)
+        # G2: 已发生500 > 预算300 → 预算超支 = 500 − 300 = 200。
+        self.assertEqual(_amt(footer.cells["subject_budget_overrun"]), 200.0)
 
 
 if __name__ == "__main__":

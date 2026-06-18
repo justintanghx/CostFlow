@@ -21,6 +21,7 @@ class PaymentColumnsTest(unittest.TestCase):
                 "pay_desc",
                 "pay_budget",
                 "pay_dynamic",
+                "pay_overrun",
                 "pay_paid",
                 "pay_m_24M4",
                 "pay_m_24M5",
@@ -91,6 +92,19 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(total.cells[month_column_key("24M4")], "100.00")  # 100 + 0
         self.assertEqual(total.cells[month_column_key("24M5")], "250.00")  # 200 + 50
         self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
+
+    def test_pay_overrun_is_dynamic_minus_budget(self):
+        # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号, 结余显负数); 合计不重复算。
+        amounts = {
+            "06-11-0010": {"budget": 1000.0, "dynamic": 1200.0, "desc": "钢筋"},  # 超支 200
+            "33-70-0000": {"budget": 500.0, "dynamic": 300.0, "desc": "电"},  # 结余 -200
+        }
+        rows = build_payment_rows(self._timeline(), amounts_by_code=amounts)
+        by = self._by_token(rows)
+        self.assertEqual(by["06-11-0010"].cells["pay_overrun"], "200.00")  # 1200-1000
+        self.assertEqual(by["33-70-0000"].cells["pay_overrun"], "-200.00")  # 300-500, 结余显负
+        # 合计超支 = 合计动态(Σown 1500) − 合计预算(叶子去重和 1500) = 0。
+        self.assertIn(by["合计"].cells["pay_overrun"], ("", "0.00"))
 
     def test_all_codes_shows_full_dict_including_empty(self):
         # owner 2026-06-15: 传整套科目释义(all_codes) → 没金额的码也排上(空), 与科目视角口径一致。

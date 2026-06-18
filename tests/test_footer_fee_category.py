@@ -148,6 +148,8 @@ class FeeCategoryFooterReconcileTest(unittest.TestCase):
         # max(0, 400 − 100) = 300, 不是 Σown 待发生 400(叶子拿不到父级已发生抵减时的虚高)。
         self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
         self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
+        # G2: 预算超支 = 动态400 − 预算400 = 0(未超支)。
+        self.assertEqual(_amt(footer.cells["fee_budget_overrun"]), 0.0)
 
     def test_budget_anchored_to_grand_total_matches_subject(self):
         # 传 budget_grand_total(Excel 权威合计)→ 费用类别预算合计锚定它(与科目同一源), 待发生据它对账。
