@@ -87,9 +87,30 @@ class GridMixin:
                     getattr(self, fn)()
                 except Exception as e:  # noqa: BLE001
                     print(f"_v2_force_recalc {fn} warning: {e}")
+        # #6 真重算(owner 2026-06-18): 用当前科目释义字典就地重识别所有流程叶子行的 Cost Code(跳过手改)
+        # → 工人/科目/费用类别 视角的识别 Cost Code 随之刷新。旧快速重算不做这步, 故工人识别CostCode 恒空、
+        # 重算无效(只有重导字典才更新)。秒级、不重拆。
+        flows_changed = 0
+        try:
+            engine = getattr(self, "_costflow_split_engine", None)
+            db = getattr(self, "_costflow_db", None)
+            if engine is not None and db is not None and hasattr(engine, "re_recognize_flows"):
+                from costflow.cost_code import load_cost_codes_from_db
+
+                self._costflow_cost_codes = load_cost_codes_from_db(db)
+                engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
+                records_by_id = {
+                    rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
+                }
+                flows_changed = engine.re_recognize_flows(records_by_id)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_force_recalc re_recognize_flows warning: {e}")
         self._v2_refresh_all_views()
         QMessageBox.information(
-            self, "重算", "已按当前数据重新计算并刷新所有视角（含预算 + 合同范围重识别）。"
+            self,
+            "重算",
+            "已按当前数据重新计算并刷新所有视角"
+            f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围；手改的已保留）。",
         )
 
     def _v2_force_resplit(self) -> None:
@@ -552,7 +573,9 @@ class GridMixin:
             # 自带 in-dynamic 闸, 但工人/费用类别视角不闸, 故在源头过滤, 保证 否 在五视角全不计)。
             # 否 的行仍显示在「无流程成本」视角本表(用户在那里改回是)。
             rows_yes = [
-                r for r in self._v2_off_process_rows() if normalised_in_dynamic(r.get("include_in_dynamic")) == "是"
+                r
+                for r in self._v2_off_process_rows()
+                if normalised_in_dynamic(r.get("include_in_dynamic")) == "是"
             ]
             syn_records, syn_splits = build_off_process_synthetics(rows_yes)
             by_rid: dict = {}
@@ -1157,7 +1180,9 @@ class GridMixin:
             report["title"] = dyn_title  # 封面 H1 = XX项目X年X月第X周动态成本报告
             dynamic_html = render_dynamic_report_html(report)
             # 后评估: 预算按所选「预算版本」现算(独立于快照定格的预算); 动态成本报告维持定格预算。
-            post_report = self._v2_build_cost_report(chosen, overrides=overrides, for_post_eval=True)
+            post_report = self._v2_build_cost_report(
+                chosen, overrides=overrides, for_post_eval=True
+            )
             post_report["title"] = self._v2_report_title(chosen_names, "post_eval")
             post_html = render_post_eval_html(post_report)
             rw.set_report_html(dynamic_html=dynamic_html, post_html=post_html)

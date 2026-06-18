@@ -73,7 +73,7 @@ def _strip_labour_prefix(segment: str) -> str:
     has no such prefix (e.g. the segment already IS a clean project name)."""
     s = (segment or "").strip()
     m = _LABOUR_AT_PREFIX.match(s)
-    return s[m.end():].strip() if m else s
+    return s[m.end() :].strip() if m else s
 
 
 def _strip_labour_phrases(segment: str) -> str:
@@ -278,8 +278,7 @@ class SplitEngine:
         detail = ""
         if record is not None:
             detail = " ".join(
-                str(record.get(k) or "")
-                for k in ("desc_details", "desc_reason", "desc_project")
+                str(record.get(k) or "") for k in ("desc_details", "desc_reason", "desc_project")
             )
         code, desc_zh, state = recognize_split_cost_code(
             row.cost_code, detail, self.cost_code_index
@@ -287,6 +286,31 @@ class SplitEngine:
         row.recognized_cost_code = code
         row.recognized_cost_code_desc = desc_zh
         row.recognized_cost_code_state = state
+
+    def re_recognize_flows(self, records_by_id=None) -> int:
+        """用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。
+
+        owner 2026-06-18 #6「真重算」: 旧「快速重算」只刷派生缓存、**不重识别流程** → 工人/科目/费用类别
+        视角的识别 Cost Code 不更新(只有重导科目释义重建引擎才更新, owner 误以为「重算是假的」)。
+        本方法对现存拆分行用当前字典就地重识别, 秒级生效、无需重拆/重开软件。
+
+        **跳过手改行**(``is_user_modified`` 或 ``recognized_cost_code_state=='user'``, 沿用编辑安全阀,
+        绝不覆盖人工识别/人工改的 Cost Code)。``records_by_id`` = ``{record_id: record}`` 供模糊兜底
+        取流程详情(缺则只按裸码识别)。返回改动行数。"""
+        records_by_id = records_by_id or {}
+        changed = 0
+        for rid, rows in self.rows_by_record.items():
+            record = records_by_id.get(rid)
+            for row in rows:
+                if row.level not in (0, 3):
+                    continue
+                if row.is_user_modified or row.recognized_cost_code_state == "user":
+                    continue  # 手改/人工识别 冻结, 不覆盖
+                before = row.recognized_cost_code
+                self._recognize_cost_code_row(row, record)
+                if row.recognized_cost_code != before:
+                    changed += 1
+        return changed
 
     def set_recognized_project(self, row_id: str, name: str) -> Optional["SplitRow"]:
         """人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。
@@ -657,11 +681,11 @@ class SplitEngine:
 
     def _apply_l1_projects(self, l1: SplitRow, names: List[str], record=None) -> RestructureResult:
         """流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)：
-          选 1 → 合并回无需拆分行(L0)、拆分金额=流程金额。
-          选 ≥2 → 与当前拆分项目行集对账(经 rebuild_record_structure 落地)：
-            有移除 → 流程总额在新项目集上重新平均分(项目内按现有科目集等分) + 标红。
-            仅新增且原全为"分析计算" → 保留原科目明细金额、新增项目=0 元 + 标红待填。
-            否则(任一平均) → 全部重新平均分 + 标红。
+        选 1 → 合并回无需拆分行(L0)、拆分金额=流程金额。
+        选 ≥2 → 与当前拆分项目行集对账(经 rebuild_record_structure 落地)：
+          有移除 → 流程总额在新项目集上重新平均分(项目内按现有科目集等分) + 标红。
+          仅新增且原全为"分析计算" → 保留原科目明细金额、新增项目=0 元 + 标红待填。
+          否则(任一平均) → 全部重新平均分 + 标红。
         """
         rid = l1.record_id
         resolved = self._resolve_picks_for_l1(names)
@@ -682,7 +706,14 @@ class SplitEngine:
                 else round(sum(c.split_amount for c in leaves), 2)
             )
             self.rebuild_record_structure(
-                rid, [{"name": cname, "pick": pick, "codes": [(self._l1_shared_code(l1), total, "", [])]}]
+                rid,
+                [
+                    {
+                        "name": cname,
+                        "pick": pick,
+                        "codes": [(self._l1_shared_code(l1), total, "", [])],
+                    }
+                ],
             )
             return RestructureResult(record_id=rid, changed=True)
 
@@ -730,7 +761,14 @@ class SplitEngine:
                         {
                             "name": cname,
                             "pick": pick,
-                            "codes": [(self._l1_shared_code(l1), 0.0, ac.BASIS_CALC, ["amount_needs_user"])],
+                            "codes": [
+                                (
+                                    self._l1_shared_code(l1),
+                                    0.0,
+                                    ac.BASIS_CALC,
+                                    ["amount_needs_user"],
+                                )
+                            ],
                         }
                     )
         self.rebuild_record_structure(rid, branches)
@@ -751,11 +789,11 @@ class SplitEngine:
 
     def apply_cost_codes(self, row_id: str, codes, record=None) -> RestructureResult:
         """两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。
-          - 拆分科目行(L3): 单选改本行成本码; 多选 → 本叶子所属项目按新科目集平均分成多条
-            拆分科目行(标红), 其它项目不变。
-          - 无需拆分行(L0): 单选 → 原地改码; 多选 → 展开为 流程行 + N 条拆分科目行
-            (同项目, 流程金额平均分 + 标红)。
-          - (遗留)拆分项目行(L2): 沿用旧路径处理本项目科目集。
+        - 拆分科目行(L3): 单选改本行成本码; 多选 → 本叶子所属项目按新科目集平均分成多条
+          拆分科目行(标红), 其它项目不变。
+        - 无需拆分行(L0): 单选 → 原地改码; 多选 → 展开为 流程行 + N 条拆分科目行
+          (同项目, 流程金额平均分 + 标红)。
+        - (遗留)拆分项目行(L2): 沿用旧路径处理本项目科目集。
         """
         row = self.all_rows.get(row_id)
         if row is None:
@@ -842,7 +880,12 @@ class SplitEngine:
                                 "name": l2.project_name,
                                 "pick": pick,
                                 "codes": [
-                                    (code_list[j], cas[j], ac.BASIS_AVERAGE, ["amount_assumed_average"])
+                                    (
+                                        code_list[j],
+                                        cas[j],
+                                        ac.BASIS_AVERAGE,
+                                        ["amount_assumed_average"],
+                                    )
                                     for j in range(len(code_list))
                                 ],
                             }
@@ -874,9 +917,7 @@ class SplitEngine:
         本行跨多个项目时**不动**(返回 ok=False, 交人工手动拆), 单项目才一键拆(零售小票常单项目)。
         """
         rid = int(record_id)
-        pairs = [
-            (str(c or "").strip(), round(float(a or 0.0), 2)) for c, a in (code_amounts or [])
-        ]
+        pairs = [(str(c or "").strip(), round(float(a or 0.0), 2)) for c, a in (code_amounts or [])]
         pairs = [(c, a) for c, a in pairs if c]  # 丢掉空码(余额行下面单独补)
         if not pairs:
             return ReceiptSplitResult(rid, ok=False, reason="没有可用于拆分的 Cost Code")
@@ -1153,7 +1194,11 @@ class SplitEngine:
                 for i, p in enumerate(projects):
                     amt, basis, note = amts[i]
                     _add_leaf(
-                        p, merged_code, amt, basis, note,
+                        p,
+                        merged_code,
+                        amt,
+                        basis,
+                        note,
                         extra_flags=("cost_code_count_mismatch",),
                     )
         else:
@@ -1171,7 +1216,9 @@ class SplitEngine:
         leaves = [c for c in children if c.level == 3]
         l1.split_amount = round(sum(c.split_amount for c in leaves), 2)
         l1.split_basis = next((c.split_basis for c in leaves), "")
-        l1.project_name = " | ".join(dict.fromkeys(c.project_name for c in leaves if c.project_name))
+        l1.project_name = " | ".join(
+            dict.fromkeys(c.project_name for c in leaves if c.project_name)
+        )
         l1.cost_code = " | ".join(dict.fromkeys(c.cost_code for c in leaves if c.cost_code))
         self._install(record.record_id, children)
         return children
@@ -1355,9 +1402,13 @@ class SplitEngine:
         # 手工 split amount edit
         if column == "split_amount":
             # 方案甲: 小计行(有子行的流程行/拆分项目行)金额=子行之和, 不可直接改。
-            if any(r.parent_row_id == row.row_id for r in self.rows_by_record.get(row.record_id, [])):
+            if any(
+                r.parent_row_id == row.row_id for r in self.rows_by_record.get(row.record_id, [])
+            ):
                 out.append(
-                    Propagation(op="warn", message="该行是小计行(金额=其子行之和), 请改其子行金额。")
+                    Propagation(
+                        op="warn", message="该行是小计行(金额=其子行之和), 请改其子行金额。"
+                    )
                 )
                 return out
             try:
