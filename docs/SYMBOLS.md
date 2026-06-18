@@ -4704,32 +4704,32 @@ _左侧主导航侧边栏（大改造 Part1 Phase3 / Phase3c 高级感重做 + �
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_t `(private)`` | 71 |  |
-| class | `_Palette `(private)`` | 80 |  |
-| method | `_Palette.__init__ `(private)`` | 81 |  |
-| class | `PrimarySidebar` | 110 |  |
-| method | `PrimarySidebar.__init__ `(private)`` | 117 |  |
-| method | `PrimarySidebar._build `(private)`` | 146 |  |
-| method | `PrimarySidebar._make_item `(private)`` | 222 |  |
-| method | `PrimarySidebar._on_item_clicked `(private)`` | 236 |  |
-| method | `PrimarySidebar._sync_scope_visibility `(private)`` | 264 |  |
-| method | `PrimarySidebar.set_scope_items` | 268 | 填充某分支(项目类型/成本经办人)下的动态范围按钮。``items=[(scope_key, label)]``。 |
-| method | `PrimarySidebar._on_scope_clicked `(private)`` | 294 |  |
-| method | `PrimarySidebar._toggle_group `(private)`` | 303 |  |
-| method | `PrimarySidebar._sync_children_visibility `(private)`` | 310 |  |
-| method | `PrimarySidebar.set_active` | 316 |  |
-| method | `PrimarySidebar.toggle` | 320 |  |
-| method | `PrimarySidebar.set_collapsed` | 323 |  |
-| method | `PrimarySidebar._animate_width `(private)`` | 336 |  |
-| method | `PrimarySidebar._sync_labels `(private)`` | 352 |  |
-| method | `PrimarySidebar._refresh_icons `(private)`` | 374 |  |
-| method | `PrimarySidebar._refresh_active_styles `(private)`` | 381 |  |
-| method | `PrimarySidebar._refresh_avatar `(private)`` | 388 |  |
-| method | `PrimarySidebar._apply_style `(private)`` | 392 |  |
-| method | `PrimarySidebar.set_user` | 427 |  |
-| method | `PrimarySidebar.set_dark` | 435 |  |
-| method | `PrimarySidebar.is_collapsed` | 443 |  |
-| method | `PrimarySidebar.retranslate` | 446 |  |
+| function | `_t `(private)`` | 72 |  |
+| class | `_Palette `(private)`` | 81 |  |
+| method | `_Palette.__init__ `(private)`` | 82 |  |
+| class | `PrimarySidebar` | 111 |  |
+| method | `PrimarySidebar.__init__ `(private)`` | 118 |  |
+| method | `PrimarySidebar._build `(private)`` | 147 |  |
+| method | `PrimarySidebar._make_item `(private)`` | 223 |  |
+| method | `PrimarySidebar._on_item_clicked `(private)`` | 237 |  |
+| method | `PrimarySidebar._sync_scope_visibility `(private)`` | 265 |  |
+| method | `PrimarySidebar.set_scope_items` | 269 | 填充某分支(项目类型/成本经办人)下的动态范围按钮。``items=[(scope_key, label)]``。 |
+| method | `PrimarySidebar._on_scope_clicked `(private)`` | 295 |  |
+| method | `PrimarySidebar._toggle_group `(private)`` | 304 |  |
+| method | `PrimarySidebar._sync_children_visibility `(private)`` | 311 |  |
+| method | `PrimarySidebar.set_active` | 317 |  |
+| method | `PrimarySidebar.toggle` | 321 |  |
+| method | `PrimarySidebar.set_collapsed` | 324 |  |
+| method | `PrimarySidebar._animate_width `(private)`` | 337 |  |
+| method | `PrimarySidebar._sync_labels `(private)`` | 353 |  |
+| method | `PrimarySidebar._refresh_icons `(private)`` | 375 |  |
+| method | `PrimarySidebar._refresh_active_styles `(private)`` | 382 |  |
+| method | `PrimarySidebar._refresh_avatar `(private)`` | 389 |  |
+| method | `PrimarySidebar._apply_style `(private)`` | 393 |  |
+| method | `PrimarySidebar.set_user` | 428 |  |
+| method | `PrimarySidebar.set_dark` | 436 |  |
+| method | `PrimarySidebar.is_collapsed` | 444 |  |
+| method | `PrimarySidebar.retranslate` | 447 |  |
 
 ### `costflow/views/shell/secondary_sidebar.py`
 

@@ -46,12 +46,13 @@ NAV_TREE = (
         (
             ("supplier", "供应商名单", "vendor", "nav.supplier_list", "view"),
             ("worker_roster", "工人名单", "worker", "nav.worker_list", "view"),
-            # owner 2026-06-18: 工人名单下加「合同台账(全部合同, 全局)」+「流程查询(所有流程, 含未识别项目)」。
+            # owner 2026-06-18: 工人名单下加「合同台账(全部合同, 全局)」。
             ("contract_ledger", "合同台账", "contract", "nav.contract_ledger", "view"),
-            ("flow", "流程查询", "flow", "nav.flow_query", "view"),
         ),
     ),
     ("project_budget", "项目预算", "budget", "view.project_budget", "view", ()),
+    # owner 2026-06-18(#2): 「流程查询(所有流程, 含未识别项目)」独立成顶层按钮, 放项目预算下、动态成本上。
+    ("flow", "流程查询", "flow", "nav.flow_query", "view", ()),
     (
         "__dynamic__",
         "动态成本",
