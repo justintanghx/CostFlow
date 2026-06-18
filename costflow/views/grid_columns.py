@@ -81,6 +81,7 @@ G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
 G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(主屋+ADU/主屋/ADU), 置于明细前
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
+G_PROJECT_INFO_COST = "project_info_cost_band"  # #18: 项目级 预算/动态/已发生/待发生(成本汇总口径)
 G_COST_CODE_DICT = "cost_code_dict_band"  # 科目释义字典栏
 G_LEDGER = "ledger_band"  # 合同台账栏 (动态成本大改造 M3)
 G_WORKER = "worker_band"  # 工人名单栏 (动态成本大改造 II, R2)
@@ -326,6 +327,14 @@ GROUPS: List[GridGroup] = [
         visible_modes={ViewMode.PROJECT_INFO},
         bg="#E2F2EF",
         fg="#0F4C46",
+    ),
+    GridGroup(
+        G_PROJECT_INFO_COST,
+        "成本汇总",
+        visible_modes={ViewMode.PROJECT_INFO},
+        bg="#E3EFE0",
+        fg="#2E5331",
+        collapse_total_key="project_info_dynamic_cost",
     ),
     GridGroup(
         G_PROJECT_INFO_SUMMARY,
@@ -1258,6 +1267,51 @@ COLUMNS: List[GridColumn] = [
         width=140,
         visible_modes={ViewMode.PROJECT_INFO},
         field_key="plot_area",
+    ),
+    # #18(owner 2026-06-18): 项目层级显示 预算/动态/已发生/待发生(成本汇总同口径, 只读)。
+    GridColumn(
+        "project_info_budget_amount",
+        "预算金额",
+        G_PROJECT_INFO_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        is_amount=True,
+        field_key="project_info_budget_amount",
+    ),
+    GridColumn(
+        "project_info_incurred_cost",
+        "已发生成本",
+        G_PROJECT_INFO_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        is_amount=True,
+        field_key="project_info_incurred_cost",
+    ),
+    GridColumn(
+        "project_info_unincurred_cost",
+        "待发生成本",
+        G_PROJECT_INFO_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        is_amount=True,
+        field_key="project_info_unincurred_cost",
+    ),
+    GridColumn(
+        "project_info_dynamic_cost",
+        "动态成本",
+        G_PROJECT_INFO_COST,
+        editable=False,
+        align="right",
+        width=130,
+        visible_modes={ViewMode.PROJECT_INFO},
+        is_amount=True,
+        field_key="project_info_dynamic_cost",
     ),
     # owner R12: 面积求和(主屋+ADU / 主屋 / ADU)移到明细前。
     GridColumn(

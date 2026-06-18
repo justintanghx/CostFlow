@@ -125,11 +125,40 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
 # ---------------------------------------------------------------------------
 
 
-def build_project_info_rows(db) -> List[GridRow]:
-    """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid."""
+def _project_cost_totals(db) -> dict:
+    """#18: 每项目 预算/已发生/待发生/动态 —— 复用「成本汇总」视角同口径(同 CostSummaryPresenter,
+    带缓存), 保证项目信息表这 4 列与成本汇总视角数字一一致(待发生=max(0,预算−已发生), 动态=两者和)。
+    返回 ``{project_id: {budget, incurred, unincurred, dynamic}}``; 取不到 → 空(对应单元格留空)。"""
+    from costflow.services.project_views import CostSummaryPresenter
+
+    out: dict = {}
+    if db is None:
+        return out
+    try:
+        view = CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+    except Exception:
+        return out
+    for r in getattr(view, "rows", ()) or ():
+        v = getattr(r, "values", None) or {}
+        out[str(getattr(r, "row_key", "") or "")] = {
+            "budget": _to_float(v.get("summary_budget_amount")),
+            "incurred": _to_float(v.get("summary_incurred_cost")),
+            "unincurred": _to_float(v.get("summary_pending_cost")),
+            "dynamic": _to_float(v.get("summary_dynamic_cost")),
+        }
+    return out
+
+
+def build_project_info_rows(db, cost_by_project: Optional[dict] = None) -> List[GridRow]:
+    """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid.
+
+    ``cost_by_project`` (#18): 每项目成本汇总 4 列(预算/已发生/待发生/动态)。None → 自行按
+    成本汇总口径算一遍(带缓存, 与成本汇总视角同源不会重复算)。"""
     from costflow.services.project_views import ProjectInfoPresenter
 
     view = ProjectInfoPresenter(db).build_view()
+    if cost_by_project is None:
+        cost_by_project = _project_cost_totals(db)
     custom_columns = list(view.custom_columns or ())
     hidden_columns = tuple(view.hidden_columns or ())
     custom_values = {
@@ -158,6 +187,13 @@ def build_project_info_rows(db) -> List[GridRow]:
                 row.cells[grid_key] = _fmt_amount(value)
             else:
                 row.cells[grid_key] = "" if value is None else str(value)
+        # #18: 成本汇总 4 列(预算/已发生/待发生/动态)。只读; 子行(无成本汇总条目)留空。
+        _ct = (cost_by_project or {}).get(project_id)
+        if _ct:
+            row.cells["project_info_budget_amount"] = _fmt_amount(_ct.get("budget"))
+            row.cells["project_info_incurred_cost"] = _fmt_amount(_ct.get("incurred"))
+            row.cells["project_info_unincurred_cost"] = _fmt_amount(_ct.get("unincurred"))
+            row.cells["project_info_dynamic_cost"] = _fmt_amount(_ct.get("dynamic"))
         for custom_col in custom_columns:
             column_key = str(custom_col.get("column_key") or "")
             if not column_key:
