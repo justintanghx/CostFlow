@@ -73,15 +73,23 @@ def build_swap_script(
     log = log_path.replace("'", "''")
     return f"""$ErrorActionPreference = 'Continue'
 Start-Transcript -Path '{log}' -Force | Out-Null
-try {{ Wait-Process -Id {int(pid)} -Timeout 90 -ErrorAction SilentlyContinue }} catch {{}}
-Start-Sleep -Milliseconds 800
+Write-Output "[update] start pid={int(pid)} staging='{staging}' install='{install}'"
+# 等旧进程退出(给它机会自己干净退); 最多等 60 秒。
+try {{ Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue }} catch {{}}
+# ★兜底(修 owner 2026-06-18 报障: 更新后没换码也没重启): 旧进程没退干净时会**锁住** _internal 里
+# 已加载的 .pyd → robocopy 替换不了, 换码静默失败。这里强杀残留旧进程, 释放文件锁后再换码。
+Stop-Process -Id {int(pid)} -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 1500
 # 镜像新代码 _internal(/MIR: 多删少补, 完整替换代码目录; 退出码 <8 = 成功)。
-robocopy '{staging}\\{PACKAGE_INTERNAL}' '{install}\\{PACKAGE_INTERNAL}' /MIR /NFL /NDL /NJH /NJS /R:3 /W:1 | Out-Null
-if ($LASTEXITCODE -ge 8) {{ Write-Output "robocopy failed: $LASTEXITCODE" }}
+robocopy '{staging}\\{PACKAGE_INTERNAL}' '{install}\\{PACKAGE_INTERNAL}' /MIR /NFL /NDL /NJH /NJS /R:5 /W:2 | Out-Null
+$rc = $LASTEXITCODE
+if ($rc -ge 8) {{ Write-Output "[update] robocopy FAILED rc=$rc(代码可能没换全)" }} else {{ Write-Output "[update] robocopy ok rc=$rc" }}
 # 覆盖主程序 exe。
 Copy-Item -LiteralPath '{staging}\\{exe}' -Destination '{install}\\{exe}' -Force -ErrorAction SilentlyContinue
+if ($?) {{ Write-Output "[update] exe replaced" }} else {{ Write-Output "[update] exe replace FAILED" }}
 # 重新拉起。
 Start-Process -FilePath '{install}\\{exe}'
+Write-Output "[update] relaunched"
 # 自清理: 删临时区 + 本脚本。
 Remove-Item -LiteralPath '{staging}' -Recurse -Force -ErrorAction SilentlyContinue
 Stop-Transcript | Out-Null
@@ -99,12 +107,31 @@ def stage_and_relaunch(
     ps_path = os.path.join(tmp, "costflow_apply_update.ps1")
     with open(ps_path, "w", encoding="utf-8") as fh:
         fh.write(build_swap_script(pid, staging_dir, install_dir, exe_name, log_path))
+    # 落一个「已编排」标记: 即便 PowerShell 助手没起来, 也能据此确认 stage_and_relaunch 跑到了哪步
+    # (修 owner 2026-06-18 报障的诊断抓手)。
+    try:
+        with open(os.path.join(tmp, "costflow_update_staged.txt"), "w", encoding="utf-8") as mf:
+            mf.write(f"pid={pid}\nstaging={staging_dir}\ninstall={install_dir}\nps={ps_path}\n")
+    except Exception:
+        pass
+    # 解析 powershell 全路径(打包/无控制台进程下 PATH 可能取不到 → 用 System32 绝对路径更稳)。
+    powershell = os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"),
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+    )
+    if not os.path.isfile(powershell):
+        powershell = "powershell"
     detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
     )
+    # ★窗口程序(无控制台)里 sys.stdin/out/err 为 None → 不显式给 DEVNULL, Popen 可能拿不到有效句柄
+    # 导致助手起不来(owner 报障"关了不重启"的疑因之一)。这里把三个标准流都指到 DEVNULL。
     subprocess.Popen(
         [
-            "powershell",
+            powershell,
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
@@ -115,6 +142,9 @@ def stage_and_relaunch(
         ],
         creationflags=detached,
         close_fds=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     return ps_path
 

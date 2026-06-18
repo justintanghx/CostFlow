@@ -3351,10 +3351,10 @@ _Phase 6 自动增量更新 —— 下载 / 解压 / 换码 / 重启(副作用�
 | function | `download_package` | 29 | 流式下载更新包到 ``dest_path``(大包不进内存); ``on_progress(done,total)`` 可选。 |
 | function | `extract_zip` | 54 | 解压更新包到 ``dest_dir``(更新包根应含 ``<exe>`` 与 ``_internal/``)。 |
 | function | `build_swap_script` | 62 | 生成「换码 + 重启」PowerShell 助手脚本文本(纯字符串, 可单测)。 |
-| function | `stage_and_relaunch` | 92 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
-| function | `current_install_dir` | 122 | 打包(冻结)版的安装目录 = exe 所在目录。 |
-| function | `current_exe_name` | 127 |  |
-| function | `download_and_apply` | 131 | 编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。 |
+| function | `stage_and_relaunch` | 100 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
+| function | `current_install_dir` | 152 | 打包(冻结)版的安装目录 = exe 所在目录。 |
+| function | `current_exe_name` | 157 |  |
+| function | `download_and_apply` | 161 | 编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。 |
 
 ### `costflow/services/update_checker.py`
 
