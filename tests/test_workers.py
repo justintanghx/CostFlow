@@ -143,6 +143,33 @@ def test_split_worker_bad_record_does_not_halt(qapp):
     assert finished and finished[0][1] == cache.row_count
 
 
+def test_split_worker_skips_record_user_modified_midrun(qapp):
+    """★#19 数据安全: 后台重拆运行期间被用户手改的记录, 工人必须跳过、绝不用自动结果覆盖。
+
+    复现 owner 报障: 软件卡(=后台全量重拆在跑)→ 用户改了某条记录的拆分行 → 切视角回来改动没了。
+    根因=工人启动时拍的冻结快照不含运行期间新手改的记录。修法=每条重拆前实时复查 is_user_modified。
+    """
+
+    class _UserRow:
+        is_user_modified = True
+
+    class _GuardEngine(_FakeEngine):
+        def __init__(self):
+            super().__init__()
+            # record 2 在工人启动后被用户手改(引擎里它当前的行带 is_user_modified=True)。
+            self.rows_by_record[2] = [_UserRow()]
+
+    engine = _GuardEngine()
+    cache = _FakeCache(row_count=5)
+    records = [_FakeRecord(1), _FakeRecord(2), _FakeRecord(3)]
+    worker = SplitPrecomputeWorker(records, engine, cache, "wb", "fp", batch_size=1)
+    worker.run()
+
+    # record 2 被跳过(未进 auto_split), 用户手改行原样保留; 1/3 照常重拆。
+    assert engine.split_ids == [1, 3]
+    assert isinstance(engine.rows_by_record[2][0], _UserRow)
+
+
 def _fake_ai_module(provider=object()):
     mod = types.ModuleType("costflow.services.ai")
 

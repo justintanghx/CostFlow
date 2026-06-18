@@ -55,6 +55,22 @@ class SplitPrecomputeWorker(QThread):
     def request_abort(self):
         self._abort = True
 
+    def _record_is_user_modified_now(self, rec) -> bool:
+        """★数据安全(#19 离线丢改动根治): 后台重拆**启动后**, 用户随时可能正好手改了某条记录的
+        拆分行。启动时拍的"冻结快照"(``user_modified_record_ids``)不含它, 所以这条仍在待重拆列表里。
+        若照旧自动重拆就会把用户刚改的行**覆盖**掉(切视角后显示成自动结果 = 改动丢失)。
+
+        这里在真正重拆每一条**之前**, 对引擎里这条记录的当前行**实时**复查 ``is_user_modified``——
+        只要有一行是用户手改的, 就跳过这条、绝不用自动结果覆盖。纯本地竞态, 与联不联网无关。
+        (读引擎 dict/list 在 CPython GIL 下是原子的; 读到旧/新列表都安全: 读到含手改的新行即跳过。)
+        """
+        try:
+            rid = getattr(rec, "record_id", None)
+            rows = self._engine.rows_by_record.get(rid)
+            return bool(rows) and any(getattr(r, "is_user_modified", False) for r in rows)
+        except Exception:
+            return False
+
     def run(self):
         try:
             total = len(self._records)
@@ -64,10 +80,17 @@ class SplitPrecomputeWorker(QThread):
 
             # First pass — auto_split with progress emission every batch_size
             t_split = time.perf_counter()
+            skipped_user = 0
             for i, rec in enumerate(self._records, 1):
                 if self._abort:
                     self.failed.emit("用户取消")
                     return
+                # ★见 _record_is_user_modified_now: 跳过运行期间被用户手改的记录, 防覆盖丢数据。
+                if self._record_is_user_modified_now(rec):
+                    skipped_user += 1
+                    if i % self._batch_size == 0 or i == total:
+                        self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
+                    continue
                 try:
                     self._engine.auto_split(rec)
                 except Exception as inner:
@@ -84,7 +107,7 @@ class SplitPrecomputeWorker(QThread):
                     self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
             print(
                 f"[perf] split_worker.split {(time.perf_counter() - t_split) * 1000:.0f}ms "
-                f"records={total}"
+                f"records={total} skipped_user_modified={skipped_user}"
             )
 
             # Second pass — persist (split_cache 内部分批事务+让锁, 不再长时间锁死 UI)
