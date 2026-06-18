@@ -41,6 +41,7 @@ class PersistenceMixin:
         if contracts:
             self._v2_contracts_by_row_cache = None
         self._v2_cost_summary_cache = None
+        self._v2_grid_rows_cache = {}  # C1: 每视角 base-rows 缓存(sig 已含 data_gen, 此处显式清兜底)
         cache = getattr(self, "_costflow_cache", None)
         if cache is not None and hasattr(cache, "mark_dirty"):
             try:
@@ -59,6 +60,7 @@ class PersistenceMixin:
         self._v2_refresh_input_cache = {}
         self._v2_contracts_by_row_cache = None
         self._v2_cost_summary_cache = None
+        self._v2_grid_rows_cache = {}  # C1: 每视角 base-rows 缓存(sig 已含 data_gen, 此处显式清兜底)
 
     def _v2_cached_refresh_input(self, key: str, loader):
         cache = getattr(self, "_v2_refresh_input_cache", None)

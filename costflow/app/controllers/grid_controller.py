@@ -1428,6 +1428,48 @@ class GridMixin:
         v.addWidget(lst)
         dlg.exec()
 
+    def _v2_grid_content_fp(self) -> str:
+        """C1 双保险: flow_transactions + split_rows 的「行数 + max(updated_at)」**现查**指纹(廉价、
+        不走任何缓存)。即便某改动路径漏 bump data_gen, 只要这两张高频表(本地编辑/云端同步最常动的)
+        变了, 指纹就变 → 缓存自动失效重建。一条 SQL 一个来回。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return ""
+        try:
+            row = db.fetchone(
+                "SELECT "
+                "(SELECT COUNT(*) FROM flow_transactions) AS fn, "
+                "(SELECT COALESCE(MAX(updated_at),0) FROM flow_transactions) AS fm, "
+                "(SELECT COUNT(*) FROM split_rows) AS sn, "
+                "(SELECT COALESCE(MAX(updated_at),0) FROM split_rows) AS sm"
+            )
+            if row is None:
+                return ""
+            return f"{row['fn']}:{row['fm']}:{row['sn']}:{row['sm']}"
+        except Exception:
+            return ""
+
+    def _v2_grid_cache_signature(self, records, hide_split_ids):
+        """C1 每视角 base-rows 缓存的命中签名 —— 含**一切影响 base rows 的输入**, over-key 求安全:
+        签名一致 = 数据/范围/视角态确实全没变 → 复用 base rows 必正确; 任一不同 → 重建。
+
+        铁律(owner 正确>快): 宁可多重建, 绝不命中陈旧。``hide_split_ids`` 用 frozenset **精确**比对
+        (不哈希, 杜绝碰撞导致的陈旧命中); records 用 行数+id和 指纹(与现成本汇总缓存同口径)。"""
+        recs = list(records or [])
+        hide = hide_split_ids or set()
+        return (
+            int(getattr(self, "_v2_db_generation", 0)),  # 数据改动(已补齐 6 处漏 bump)
+            self._v2_grid_content_fp(),  # 双保险: flow+split 内容指纹
+            len(recs),
+            sum(int(getattr(r, "record_id", 0) or 0) for r in recs),  # 范围/筛选后的记录集
+            frozenset(str(x) for x in hide),  # 项目级隐藏叶子(精确比对)
+            bool(getattr(self, "_v2_flow_group_by_cost_code", False)),  # 流程视角分组态
+            str(getattr(self, "_v2_metric_mode", "unit_price")),
+            int(getattr(self, "_v2_project_alias_version", 0)),  # 别名→项目名
+            bool(getattr(self, "_v2_hide_split_rows", False)),  # 隐藏拆分行开关
+            repr(getattr(self, "_nav_scope", None)),  # 导航级联范围
+        )
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -1942,9 +1984,22 @@ class GridMixin:
                     tuple(sorted(self._v2_load_summary_project_filter(), key=str.casefold)),
                     tuple(sorted((self._v2_get_cost_summary_token_overrides() or {}).items())),
                 )
-            cached = getattr(self, "_v2_cost_summary_cache", None)
-            if is_cost_summary and cached and cached.get("key") == cache_key:
-                rows = list(cached.get("rows") or [])
+            # C1 切视角秒回: 成本汇总沿用其专用 key(含复杂筛选); 其它 build_rows 视角(流程/科目/费用
+            # 类别/供应商/合同)用通用 base-rows 缓存, sig 一致=数据/范围/视角态确实没变 → 复用 base rows、
+            # 跳过 build_rows(几万行重建)。sig over-key + 内容指纹双保险 → 绝不命中陈旧(owner 正确>快)。
+            view_val = getattr(self._v2_view_mode, "value", "")
+            grid_sig = (
+                None if is_cost_summary else self._v2_grid_cache_signature(records, hide_split_ids)
+            )
+            cs_cache = getattr(self, "_v2_cost_summary_cache", None)
+            gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
+            gr_entry = None if is_cost_summary else gr_cache.get(view_val)
+            if is_cost_summary and cs_cache and cs_cache.get("key") == cache_key:
+                rows = list(cs_cache.get("rows") or [])
+            elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
+                rows = list(gr_entry.get("rows") or [])
+                gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
+                gr_cache[view_val] = gr_entry
             else:
                 t0 = time.perf_counter()
                 rows = build_rows(
@@ -1981,6 +2036,17 @@ class GridMixin:
                 )
                 if is_cost_summary:
                     self._v2_cost_summary_cache = {"key": cache_key, "rows": list(rows)}
+                elif grid_sig is not None:
+                    gc_store = getattr(self, "_v2_grid_rows_cache", None)
+                    if gc_store is None:
+                        gc_store = {}
+                        self._v2_grid_rows_cache = gc_store
+                    gc_store.pop(view_val, None)  # 重插到末尾(LRU)
+                    gc_store[view_val] = {"sig": grid_sig, "rows": list(rows)}
+                    # 限内存: 只留最近 3 个视角的 base-rows(切视角秒回够用; FLOW 视角约 4 万行较占内存),
+                    # 超出淘汰最久没切的。
+                    while len(gc_store) > 3:
+                        gc_store.pop(next(iter(gc_store)))
             if is_cost_summary:
                 rows = self._v2_filter_cost_summary_rows(rows)
             self._v2_base_grid_rows = list(rows)
