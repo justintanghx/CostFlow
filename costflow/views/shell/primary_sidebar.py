@@ -46,6 +46,9 @@ NAV_TREE = (
         (
             ("supplier", "供应商名单", "vendor", "nav.supplier_list", "view"),
             ("worker_roster", "工人名单", "worker", "nav.worker_list", "view"),
+            # owner 2026-06-18: 工人名单下加「合同台账(全部合同, 全局)」+「流程查询(所有流程, 含未识别项目)」。
+            ("contract_ledger", "合同台账", "contract", "nav.contract_ledger", "view"),
+            ("flow", "流程查询", "flow", "nav.flow_query", "view"),
         ),
     ),
     ("project_budget", "项目预算", "budget", "view.project_budget", "view", ()),
@@ -363,7 +366,9 @@ class PrimarySidebar(QWidget):
         self.lbl_user.setVisible(show_text)
         self.lbl_user_sub.setVisible(show_text)
         self.btn_toggle.setText("»" if self._collapsed else "«")
-        self.btn_toggle.setToolTip(_t("nav.expand", "展开") if self._collapsed else _t("nav.collapse", "收起"))
+        self.btn_toggle.setToolTip(
+            _t("nav.expand", "展开") if self._collapsed else _t("nav.collapse", "收起")
+        )
         self._refresh_icons()
 
     def _refresh_icons(self) -> None:

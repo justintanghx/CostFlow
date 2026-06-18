@@ -643,6 +643,8 @@ SHELL: Dict[str, Dict[str, str]] = {
     "nav.cost_owner": {"zh": "成本经办人", "en": "Cost Owner"},
     "nav.supplier_list": {"zh": "供应商名单", "en": "Supplier List"},
     "nav.worker_list": {"zh": "工人名单", "en": "Worker List"},
+    "nav.contract_ledger": {"zh": "合同台账", "en": "Contract Ledger"},
+    "nav.flow_query": {"zh": "流程查询", "en": "Flow Query"},
     "nav.search_project": {"zh": "搜索项目…", "en": "Search projects…"},
     "cost_report.dynamic": {"zh": "成本报告·动态报告", "en": "Cost Report · Dynamic"},
     "cost_report.post_eval": {"zh": "成本报告·后评估", "en": "Cost Report · Post-eval"},

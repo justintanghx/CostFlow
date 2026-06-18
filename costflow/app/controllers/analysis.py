@@ -1576,6 +1576,9 @@ class AnalysisMixin:
         标记 DB 脏 → 用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
+        # #8(owner 2026-06-18): 改了项目名后, 让左侧导航的项目名缓存失效→下次开侧栏读到新名称
+        # （原 _nav_pid_names_cache 建好后从不刷新, 导致新填的项目名不重开软件不显示）。
+        self._nav_pid_names_cache = None
         self._v2_rerecognize_after_master_change()
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()

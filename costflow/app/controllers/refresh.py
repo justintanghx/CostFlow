@@ -49,7 +49,26 @@ class RefreshMixin:
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
 
     def ask_initial_lark_refresh(self):
-        """Startup data-refresh prompt (Batch B2: costflow.StartupDialog)."""
+        """Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。
+
+        owner 2026-06-18: 开机不要再自动弹这个「启动检查/导入」窗。默认**静默加载已有数据**,
+        要更新数据源走「数据 → 从 Lark/Ramp 更新数据源」菜单(ask_manual_data_refresh)。
+        想开回自动弹: 设置 ``startup.show_initial_refresh_dialog`` = "1"。"""
+        try:
+            from costflow.db import SettingsDAO
+
+            show = (
+                SettingsDAO(self._costflow_db).get("startup.show_initial_refresh_dialog", "0")
+                == "1"
+            )
+        except Exception:
+            show = False
+        if not show:
+            try:
+                self.load_default_excel(startup=True)  # 静默加载已有数据, 不弹窗
+            except Exception as e:  # noqa: BLE001
+                print(f"startup silent load warning: {e}")
+            return
         try:
             from costflow.views.startup_dialog import StartupDialog
 
@@ -604,7 +623,9 @@ class RefreshMixin:
                     new_keys = self._r13_all_flow_keys() - before
                     if new_keys:
                         projs = self._r13_projects_for_keys(new_keys)
-                        label_text = f"{updated} 数据源已更新：新增 {len(new_keys)} 条，正在自动刷新"
+                        label_text = (
+                            f"{updated} 数据源已更新：新增 {len(new_keys)} 条，正在自动刷新"
+                        )
                         tip = format_ingest_summary("本次更新", len(new_keys), len(new_keys), projs)
                         if hasattr(self, "_v2_set_import_flash"):
                             self._v2_set_import_flash(new_keys)  # R13: 流程视角短暂标色新增行
@@ -613,4 +634,3 @@ class RefreshMixin:
             self.lbl_excel_status.setText(label_text)
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
             self.lbl_excel_status.setToolTip(tip)
-
