@@ -4816,7 +4816,7 @@ _CostFlow 外壳主题 —— 绿 + 黑 + 白 设计令牌 + QSS（大改造 Par
 | function | `apply_global_font` | 90 | 给 QApplication 设全局字体，让所有控件（含原生菜单/对话框/表头）统一企业级字体。 |
 | function | `_scrollbars `(private)`` | 98 | 现代细滚动条（圆角拇指、无两端箭头）——全局生效。 |
 | function | `app_qss` | 114 | 主窗口全局样式（替代 ``main_window.initUI`` 里的内联字符串）。 |
-| function | `grid_qss` | 159 | 主数据网格 :class:`costflow.views.grid.Grid` 的样式。 |
+| function | `grid_qss` | 160 | 主数据网格 :class:`costflow.views.grid.Grid` 的样式。 |
 
 ### `costflow/views/shell/top_bar.py`
 

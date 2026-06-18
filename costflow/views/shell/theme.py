@@ -133,6 +133,7 @@ def app_qss() -> str:
         QMenu::item {{ padding: 6px 28px 6px 24px; border-radius: 4px; }}
         QMenu::item:selected {{ background: {HOVER}; color: {INK_BODY}; }}
         QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 6px; }}
+        QToolTip {{ background: {SURFACE}; color: {INK_BODY}; border: 1px solid {LINE_STRONG}; border-radius: 6px; padding: 5px 8px; font-family: {FONT_STACK}; }}
         QTableView {{ background: {SURFACE}; gridline-color: {GRID_LINE}; selection-background-color: {SELECT_BG}; selection-color: {SELECT_FG}; }}
         QHeaderView::section {{ background: {RAISED}; border: none; border-right: 1px solid {LINE}; border-bottom: 1px solid {LINE}; padding: 4px 8px; color: {INK_MUTED}; font-weight: 600; }}
         QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 8px; background: {SURFACE}; }}
