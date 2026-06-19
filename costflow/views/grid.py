@@ -167,6 +167,9 @@ class GroupedHeader(QHeaderView):
         self._columns: List[GridColumn] = list(columns)
         self._marked_keys: Set[str] = set()
         self._collapsed_groups: Set[str] = set()
+        # 单控件冻结(owner 2026-06-20): 要钉在最左、不随横滚的可见逻辑列索引(前 N 个)。空=未冻结。
+        # paintEvent 末尾在固定 x 把这几列表头原地重画; logicalIndexAt 把冻结带内的点击映射回这几列。
+        self._frozen_cols: List[int] = []
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -187,6 +190,40 @@ class GroupedHeader(QHeaderView):
     def set_collapsed_groups(self, group_ids: Set[str]) -> None:
         self._collapsed_groups = set(group_ids or ())
         self.viewport().update()
+
+    def set_frozen_cols(self, cols: Sequence[int]) -> None:
+        """设要冻结的可见逻辑列(前 N 个), 表头在固定 x 原地重画这几列。空=取消冻结。"""
+        new = [int(c) for c in (cols or [])]
+        if new != self._frozen_cols:
+            self._frozen_cols = new
+            self.viewport().update()
+
+    def _frozen_x_by_col(self) -> Dict[int, int]:
+        """冻结列 → 其在冻结带内的固定 x(从 0 累加 sectionSize)。"""
+        out: Dict[int, int] = {}
+        x = 0
+        for c in self._frozen_cols:
+            out[c] = x
+            x += self.sectionSize(c)
+        return out
+
+    def _frozen_width(self) -> int:
+        return sum(self.sectionSize(c) for c in self._frozen_cols)
+
+    def logicalIndexAt(self, *args) -> int:  # type: ignore[override]
+        """命中测试: 落在冻结带(固定最左 N 列)内的点映射回对应冻结列, 而非下方滚走的列。
+
+        这样横滚后点冻结列表头(列菜单 / 组折叠)仍命中用户看到的那一列(否则命中被滚到该位置的别列)。"""
+        if args and self._frozen_cols and self.orientation() == Qt.Orientation.Horizontal:
+            arg0 = args[0]
+            x = arg0.x() if hasattr(arg0, "x") else int(arg0)
+            fw = self._frozen_width()
+            if 0 <= x < fw:
+                x_by = self._frozen_x_by_col()
+                for c in self._frozen_cols:
+                    if x_by[c] <= x < x_by[c] + self.sectionSize(c):
+                        return c
+        return super().logicalIndexAt(*args)
 
     def sizeHint(self) -> QSize:
         s = super().sizeHint()
@@ -256,7 +293,80 @@ class GroupedHeader(QHeaderView):
                     painter, icon_rect, gid in self._collapsed_groups, top_fg
                 )
             idx = end + 1
+        self._paint_frozen_region(painter)
         painter.end()
+
+    def _paint_frozen_region(self, painter: QPainter) -> None:
+        """把冻结列表头在固定最左 x 原地重画(单控件冻结): 盖住横滚后滚走的表头, 与主体冻结列对齐。"""
+        cols = self._frozen_cols
+        if not cols:
+            return
+        h = self.height()
+        row_h = h // 2
+        base_font = self.font()
+        x_by = self._frozen_x_by_col()
+        frozen_w = self._frozen_width()
+        if frozen_w <= 0:
+            return
+        painter.fillRect(QRect(0, 0, frozen_w, h), QColor("#F4F6F9"))
+        # 第二行(leaf 列名)。
+        painter.setFont(_bold_font(base_font, 9))
+        for c in cols:
+            if not (0 <= c < len(self._columns)):
+                continue
+            w = self.sectionSize(c)
+            if w <= 0:
+                continue
+            col = self._columns[c]
+            leaf_rect = QRect(x_by[c], row_h, w, h - row_h)
+            marked = col.key in self._marked_keys
+            painter.fillRect(leaf_rect, QColor("#FFF2CC") if marked else QColor("#F4F6F9"))
+            painter.setPen(QColor("#7A4F00") if marked else QColor("#475467"))
+            self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
+            painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
+            painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
+        # 第一行(group band): 冻结列内按 top-group 连续段合并, 每段画一次。
+        painter.setFont(_bold_font(base_font, 11))
+        i = 0
+        while i < len(cols):
+            c0 = cols[i]
+            if not (0 <= c0 < len(self._columns)):
+                i += 1
+                continue
+            gid = self._top_group_id(c0)
+            j = i
+            while (
+                j + 1 < len(cols)
+                and cols[j + 1] == cols[j] + 1
+                and 0 <= cols[j + 1] < len(self._columns)
+                and self._top_group_id(cols[j + 1]) == gid
+            ):
+                j += 1
+            x0 = x_by[c0]
+            w = sum(self.sectionSize(cols[k]) for k in range(i, j + 1))
+            run_rect = QRect(x0, 0, w, row_h)
+            top = _resolve_group(gid)
+            top_bg = QColor(top.bg) if top and getattr(top, "bg", "") else QColor("#DCE7F7")
+            top_fg = QColor(top.fg) if top and getattr(top, "fg", "") else QColor("#1A3A6C")
+            painter.fillRect(run_rect, top_bg)
+            painter.setPen(QPen(QColor("#B0BEC5")))
+            painter.drawRect(run_rect.adjusted(0, 0, -1, -1))
+            if top:
+                painter.setPen(top_fg)
+                icon_rect = self._group_icon_rect(run_rect)
+                label_rect = run_rect.adjusted(icon_rect.width() + 6, 0, -4, 0)
+                self._draw_label(painter, label_rect, top.label)
+                self._draw_group_toggle_icon(
+                    painter, icon_rect, gid in self._collapsed_groups, top_fg
+                )
+            i = j + 1
+        painter.fillRect(QRect(frozen_w - 1, 0, 2, h), QColor(FROZEN_DIVIDER_COLOR))
+
+    def _section_viewport_x(self, section: int) -> int:
+        """该 section 在 viewport 中的左 x: 冻结列用固定 x(不随横滚), 其余用 sectionViewportPosition。"""
+        if section in self._frozen_cols:
+            return self._frozen_x_by_col().get(section, self.sectionViewportPosition(section))
+        return self.sectionViewportPosition(section)
 
     def _leaf_label_for(self, col: GridColumn) -> str:
         """item4: 折叠态下该组「代表列」的第二行列名改显「合计」, 其余原样。"""
@@ -324,7 +434,7 @@ class GroupedHeader(QHeaderView):
                 if group and group.parent_group:
                     top = _resolve_group(group.parent_group) or group
                 if top is not None and pos.y() < self.height() // 2:
-                    section_x = self.sectionViewportPosition(section)
+                    section_x = self._section_viewport_x(section)
                     section_w = self.sectionSize(section)
                     section_rect = QRect(section_x, 0, section_w, self.height())
                     top_rect = QRect(section_rect.x(), 0, section_rect.width(), self.height() // 2)
@@ -395,7 +505,7 @@ class GroupedHeader(QHeaderView):
             if not self._belongs(i_right + 1, group_id):
                 break
             i_right += 1
-        x = self.sectionViewportPosition(i_left)
+        x = self._section_viewport_x(i_left)
         w = sum(self.sectionSize(j) for j in range(i_left, i_right + 1))
         return QRect(x, base_rect.y(), w, base_rect.height())
 
@@ -1068,6 +1178,18 @@ class GridDelegate(QStyledItemDelegate):
     def updateEditorGeometry(
         self, editor, option: QStyleOptionViewItem, index: QModelIndex
     ) -> None:
+        # 单控件冻结: 编辑冻结列时, 单元格的"自然" rect 已随横滚移到左侧屏外 → 改用固定冻结 rect,
+        # 让编辑器落在用户看到的固定冻结位置上(与原地绘制对齐)。
+        view = self.parent()
+        fr = getattr(view, "frozen_cell_rect", None)
+        if callable(fr):
+            try:
+                fixed = fr(index)
+            except Exception:
+                fixed = None
+            if fixed is not None:
+                option = QStyleOptionViewItem(option)
+                option.rect = fixed
         if isinstance(editor, (FilterDropdownEditor, MultiFilterDropdownEditor)):
             r = option.rect
             w = max(editor._list.minimumWidth() + 8, r.width())
@@ -1083,6 +1205,135 @@ class GridDelegate(QStyledItemDelegate):
 # 科目视角左上角 Excel 式双向大纲级别控件: 抽到 views/outline_corner.py 与独立表格共用。
 # ---------------------------------------------------------------------------
 _OutlineCornerControl = OutlineCornerControl  # 兼容别名(主网格内部仍用此名)
+
+
+# ---------------------------------------------------------------------------
+# 冻结列 —— 单控件「原地绘制」(owner 2026-06-20, 替代历代「双表叠加」)
+# ---------------------------------------------------------------------------
+# 旧方案: 在主表上叠一个第二个 QTableView 显示冻结列, 靠手工同步两者的列宽/行高/表头高/横滚/
+# z-order。两套独立几何只要任一环节 1px 对不齐就露出「白裂缝」(已反复 7-8 次)。
+# 新方案(AG Grid 同款思路): 只有**一个**表格。横滚后, 在**同一个 viewport** 上把最左 N 个冻结列
+# 用表格自己的 delegate **原地重画一遍**(固定 x, 不随横滚移动), 盖住下方滚走的内容。只有一套坐标系
+# → 接缝由构造消除, 不可能再裂。命中测试/编辑器几何另行映射到固定位置(见 Grid.indexAt/scrollTo +
+# GridDelegate.updateEditorGeometry)。
+
+FROZEN_DIVIDER_COLOR = "#107c41"  # 冻结区右缘竖线(品牌绿, 与旧 overlay 同色)
+
+
+def paint_frozen_columns(
+    view: QTableView,
+    frozen_cols: Sequence[int],
+    x_start: int,
+    *,
+    draw_divider: bool = True,
+) -> None:
+    """在 ``view`` 的 viewport 上把 ``frozen_cols``(可见逻辑列索引)**原地**(固定 x, 不随横滚)重画。
+
+    复用 ``view.itemDelegate()`` 逐格绘制, 故底色/语义色/选中态/合并块与主体完全一致。竖向合并(科目
+    块)用 ``visualRect`` 取整块矩形, 仅在「块顶行」绘制、被合并覆盖的行跳过。横向合并按 visualRect 宽度,
+    跨出冻结区则裁到冻结右缘。绘制前先用底色铺满冻结带, 盖住下方滚走的内容(消除裂缝)。"""
+    model = view.model()
+    if model is None:
+        return
+    cols = [c for c in frozen_cols if c is not None and c >= 0]
+    if not cols:
+        return
+    widths = [max(0, view.columnWidth(c)) for c in cols]
+    total_w = sum(widths)
+    if total_w <= 0:
+        return
+    vp = view.viewport()
+    painter = QPainter(vp)
+    # 1) 先用控件底色铺满冻结带 → 盖住下方已滚走的内容(白裂缝的"裂"就在这条带上, 这里整条盖死)。
+    painter.fillRect(QRect(x_start, 0, total_w, vp.height()), view.palette().base())
+    row_count = model.rowCount()
+    if row_count > 0:
+        delegate = view.itemDelegate()
+        sel = view.selectionModel()
+        cur = view.currentIndex()
+        active = view.hasFocus()
+        alt = view.alternatingRowColors()
+        first = view.rowAt(0)
+        if first < 0:
+            first = 0
+        last = view.rowAt(max(0, vp.height() - 1))
+        if last < 0:
+            last = row_count - 1
+        # x 偏移(逻辑列 → 冻结带内固定 x)。
+        x_by_col = {}
+        _x = x_start
+        for ci, c in enumerate(cols):
+            x_by_col[c] = _x
+            _x += widths[ci]
+        for r in range(first, min(last + 1, row_count)):
+            if view.isRowHidden(r):
+                continue
+            row_top = view.rowViewportPosition(r)
+            row_h = view.rowHeight(r)
+            for ci, c in enumerate(cols):
+                idx = model.index(r, c)
+                vr = view.visualRect(idx)  # 含合并: 任意被合并格都返回整块(原点)矩形
+                # 竖向合并: 若整块顶部 < 本行顶部, 说明本行是被上方块覆盖的行 → 跳过(原点行已画整块)。
+                if vr.top() < row_top - 1:
+                    continue
+                cell_h = vr.height() if vr.height() > 0 else row_h
+                # 横向合并(罕见于冻结列): 用 visualRect 宽度, 但裁到冻结右缘不外溢。
+                cell_w = vr.width() if vr.width() > 0 else widths[ci]
+                max_w = (x_start + total_w) - x_by_col[c]
+                if cell_w > max_w:
+                    cell_w = max_w
+                opt = QStyleOptionViewItem()
+                opt.initFrom(view)
+                opt.rect = QRect(x_by_col[c], row_top, cell_w, cell_h)
+                state = QStyle.StateFlag.State_Enabled
+                if active:
+                    state |= QStyle.StateFlag.State_Active
+                if alt and (r % 2 == 1):
+                    opt.features |= QStyleOptionViewItem.ViewItemFeature.Alternate
+                if sel is not None and sel.isSelected(idx):
+                    state |= QStyle.StateFlag.State_Selected
+                if active and cur.isValid() and cur.row() == r and cur.column() == c:
+                    state |= QStyle.StateFlag.State_HasFocus
+                opt.state = state
+                # delegate.paint 内部 initStyleOption 会按 index 填 文本/底色/对齐/字体, 只保留我们设的
+                # rect/state → 冻结格与主体逐像素一致。
+                delegate.paint(painter, opt, idx)
+    if draw_divider:
+        painter.fillRect(
+            QRect(x_start + total_w - 1, 0, 2, vp.height()), QColor(FROZEN_DIVIDER_COLOR)
+        )
+    painter.end()
+
+
+class _FrozenPaintTableView(QTableView):
+    """会把最左 N 列**原地绘制**的 QTableView(单控件冻结)。用于合计行专属 footer 条:
+
+    footer 自己滚动跟随主体横滚, 但它的冻结列要钉在最左 → 同主体一样在 paintEvent 里原地重画, 不再
+    用第二个 overlay(``_frozen_footer_view``)。``frozen_provider`` 回调返回当前要冻结的可见逻辑列。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._frozen_provider: Optional[Callable[[], Sequence[int]]] = None
+
+    def set_frozen_provider(self, fn: Optional[Callable[[], Sequence[int]]]) -> None:
+        self._frozen_provider = fn
+
+    def paintEvent(self, event):  # type: ignore[override]
+        super().paintEvent(event)
+        if self._frozen_provider is None:
+            return
+        try:
+            cols = list(self._frozen_provider() or [])
+        except Exception:
+            cols = []
+        if cols:
+            # 画在 viewport 上 → 列 0 起点恒为 viewport-local x=0(纵表头是独立控件, footer 已隐藏它)。
+            paint_frozen_columns(self, cols, 0)
+
+    def scrollContentsBy(self, dx, dy):  # type: ignore[override]
+        super().scrollContentsBy(dx, dy)
+        if dx and self._frozen_provider is not None:
+            self.viewport().update()  # 横滚后整刷, 冻结带重画在固定位置(否则随内容滚走)。
 
 
 # ---------------------------------------------------------------------------
@@ -1234,7 +1485,11 @@ class Grid(QTableView):
         self._in_update_geometries = False
         self._footer_model = GridModel(self)
         self._footer_model.set_view_mode(self._model._mode, self._model._hidden_keys)
-        self._footer_view = QTableView(self)
+        # 单控件冻结(owner 2026-06-20): 合计行条用会「原地绘制冻结列」的子类, 退役 _frozen_footer_view 叠加。
+        self._footer_view = _FrozenPaintTableView(self)
+        self._footer_view.set_frozen_provider(
+            lambda: self._frozen_logical_columns() if self._frozen_count > 0 else []
+        )
         self._footer_view.setModel(self._footer_model)
         self._footer_view.verticalHeader().hide()
         self._footer_view.horizontalHeader().hide()
@@ -1853,16 +2108,87 @@ class Grid(QTableView):
 
     # ---- freeze API -------------------------------------------------------
     def set_frozen_count(self, n: int) -> None:
-        """Freeze the first ``n`` leaf columns on the left. Pass 0 to unfreeze."""
+        """Freeze the first ``n`` visible leaf columns on the left. Pass 0 to unfreeze.
+
+        单控件原地绘制(owner 2026-06-20): 不再有第二个 overlay 表格——冻结列在 paintEvent 里以固定 x
+        重画。本方法只更新冻结数 + 表头冻结列 + 触发重绘, 无几何同步, 故再无「白裂缝」。"""
         total = len(self._model.columns())
         n = max(0, min(n, total))
-        if n == self._frozen_count:
-            return
         self._frozen_count = n
-        self._sync_frozen_view()
-        # 视角切换由控制器在 set_view_mode 之后调本方法恢复冻结数 → 此刻列宽可能还没定型,
-        # 延后再核对一次, 摆正(横滚/调列宽前就对齐, 不再「切完视角第一眼错位」)。
-        self._schedule_frozen_reconcile()
+        self._refresh_frozen()
+
+    def _refresh_frozen(self) -> None:
+        """按当前冻结数 + 可见列, 更新表头冻结列并触发主体/合计行重绘。退役的旧 overlay 永久隐藏。"""
+        cols = self._frozen_logical_columns() if self._frozen_count > 0 else []
+        try:
+            self._header.set_frozen_cols(cols)
+        except RuntimeError:
+            return
+        # 退役旧叠加层(单控件方案不用): 永久隐藏, 残留连接因隐藏而无害(安全回退留存)。
+        try:
+            self._frozen_view.hide()
+            ffv = getattr(self, "_frozen_footer_view", None)
+            if ffv is not None:
+                ffv.hide()
+        except RuntimeError:
+            pass
+        self.viewport().update()
+        fv = getattr(self, "_footer_view", None)
+        if fv is not None:
+            try:
+                fv.viewport().update()
+            except RuntimeError:
+                pass
+
+    def paintEvent(self, event):  # type: ignore[override]
+        super().paintEvent(event)
+        # 单控件冻结: 主体绘制后, 把最左 N 个冻结列在固定 x 原地重画(盖住横滚后滚走的内容, 无裂缝)。
+        if self._frozen_count > 0:
+            cols = self._frozen_logical_columns()
+            if cols and len(cols) < len(self._visible_logical_columns()):
+                paint_frozen_columns(self, cols, 0)
+
+    def scrollContentsBy(self, dx, dy):  # type: ignore[override]
+        super().scrollContentsBy(dx, dy)
+        if dx and self._frozen_count > 0:
+            self.viewport().update()  # 横滚后整刷, 冻结列重画在固定位置(否则随内容滚走)。
+
+    def indexAt(self, point):  # type: ignore[override]
+        """命中测试: 落在固定冻结带内的点映射回对应冻结单元格(否则会命中被滚到该位置的别列)。"""
+        if self._frozen_count > 0:
+            cols = self._frozen_logical_columns()
+            if cols and len(cols) < len(self._visible_logical_columns()):
+                x = 0
+                fw = sum(self.columnWidth(c) for c in cols)
+                if 0 <= point.x() < fw:
+                    r = self.rowAt(point.y())
+                    if r >= 0:
+                        for c in cols:
+                            w = self.columnWidth(c)
+                            if x <= point.x() < x + w:
+                                return self._model.index(r, c)
+                            x += w
+        return super().indexAt(point)
+
+    def frozen_cell_rect(self, index) -> Optional[QRect]:
+        """冻结列单元格的**固定**(viewport 坐标, 不随横滚)矩形; 非冻结列返回 ``None``。供编辑器定位。"""
+        if self._frozen_count <= 0 or not index.isValid():
+            return None
+        cols = self._frozen_logical_columns()
+        c = index.column()
+        if c not in cols or len(cols) >= len(self._visible_logical_columns()):
+            return None
+        x = 0
+        for cc in cols:
+            if cc == c:
+                break
+            x += self.columnWidth(cc)
+        return QRect(
+            x,
+            self.rowViewportPosition(index.row()),
+            self.columnWidth(c),
+            self.rowHeight(index.row()),
+        )
 
     def frozen_count(self) -> int:
         return self._frozen_count
@@ -2029,62 +2355,21 @@ class Grid(QTableView):
         return self._visible_logical_columns()[: max(0, self._frozen_count)]
 
     def _sync_frozen_view(self) -> None:
-        """把冻结 overlay 同步成「主视图最左 N 个可见列」(Excel 式冻结), 列宽/行高/行隐藏对齐。
+        """单控件冻结(owner 2026-06-20): 旧「同步第二个 overlay」改为更新表头冻结列 + 触发原地重绘。
 
-        ★绝不再 setColumnHidden(i, False) 反隐藏主视图(旧 bug: 冻结会清掉列集/隐藏列)。
-        overlay 只显示要冻结的那几列、其余一律隐藏(不管主视图状态)。任何列可见性变化后都要重调本函数。"""
-        vis = self._visible_logical_columns()
-        froz = vis[: max(0, self._frozen_count)]
-        if not froz or len(froz) >= len(vis):
-            self._frozen_view.hide()  # 没冻结/冻结了全部可见列(无可滚动列)→ 不显 overlay
-            self._update_frozen_footer_geometry()  # 同步隐藏合计行冻结 overlay
-            return
-        froz_set = set(froz)
-        for i in range(len(self._model.columns())):
-            self._frozen_view.setColumnHidden(i, i not in froz_set)
-            if i in froz_set:
-                self._frozen_view.setColumnWidth(i, self.columnWidth(i))
-        for row in range(self._model.rowCount()):
-            hidden = self.isRowHidden(row)
-            self._frozen_view.setRowHidden(row, hidden)
-            if not hidden:
-                self._frozen_view.setRowHeight(row, self.rowHeight(row))
-        self._update_frozen_geometry()
-        if self._frozen_view.width() <= 0:
-            self._frozen_view.hide()
-            self._update_frozen_footer_geometry()
-            return
-        self._frozen_view.show()
-        self._frozen_view.raise_()
-        self._update_frozen_footer_geometry()
+        历代 callers(set_view_mode 后恢复 / showEvent 总保险 / 延后核对)继续调本名, 行为换成单控件刷新。"""
+        self._refresh_frozen()
 
     def _update_frozen_geometry(self) -> None:
+        # 单控件: 无第二个 overlay 的几何可摆。仅确保表头冻结列与当前可见列一致 + 触发重绘
+        # (列宽/列集/折叠变化后自愈), 由 paintEvent 原地把冻结列画在固定位置。
         if self._frozen_count <= 0:
             return
-        froz = self._frozen_logical_columns()
-        # ★自愈(owner 报「冻结列错乱」第3次): 每次重定位都强制 overlay 各冻结列宽 = 主视图当前列宽,
-        # 杜绝「overlay 内容宽 ≠ 几何宽」——只要有任一列宽变化漏了同步(改列宽/换列集/切视图/初次
-        # 布局时序), 这里都把它纠正回来, 冻结列永远与主视图严丝合缝、主列不会从冻结区右侧冒出来。
-        # 同时只显示这几列、其余隐藏(防止 overlay 漏出非冻结列)。
-        froz_set = set(froz)
-        for i in range(len(self._model.columns())):
-            want_hidden = i not in froz_set
-            if self._frozen_view.isColumnHidden(i) != want_hidden:
-                self._frozen_view.setColumnHidden(i, want_hidden)
-            if not want_hidden and self._frozen_view.columnWidth(i) != self.columnWidth(i):
-                self._frozen_view.setColumnWidth(i, self.columnWidth(i))
-        width = sum(self.columnWidth(i) for i in froz)
-        if width <= 0:
-            self._frozen_view.hide()
+        try:
+            self._header.set_frozen_cols(self._frozen_logical_columns())
+        except RuntimeError:
             return
-        # Account for vertical header on the left of the main view.
-        x = self.verticalHeader().width() + self.frameWidth()
-        y = self.frameWidth()
-        h = self.viewport().height() + self.horizontalHeader().height()
-        self._frozen_view.setGeometry(x, y, width, h)
-        # overlay 必须盖在主视图最左列之上(切视图/刷新后偶有 z-order 丢失 → 冻结区透出主列)。
-        if not self._frozen_view.isHidden():
-            self._frozen_view.raise_()
+        self.viewport().update()
 
     def _on_section_resized(self, logical_index: int, _old: int, new_size: int) -> None:
         # Mirror column widths into the frozen view and refresh its width.
@@ -2192,9 +2477,16 @@ class Grid(QTableView):
         ffv.raise_()
 
     def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):  # type: ignore[override]
-        # When the user navigates with arrow keys past frozen columns, avoid
-        # scrolling the main view "under" the frozen overlay.
-        if self._frozen_count > 0 and index.column() < self._frozen_count:
+        # 冻结列恒在最左可见 → 定位到冻结列时只纵向滚动, 横向保持不动(避免把主体横滚到冻结列"之下",
+        # 也让方向键能在冻结列上正常上下翻行)。
+        if (
+            self._frozen_count > 0
+            and index.isValid()
+            and index.column() in self._frozen_logical_columns()
+        ):
+            h = self.horizontalScrollBar().value()
+            super().scrollTo(index, hint)
+            self.horizontalScrollBar().setValue(h)
             return
         super().scrollTo(index, hint)
 

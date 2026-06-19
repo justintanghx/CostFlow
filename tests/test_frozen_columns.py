@@ -1,17 +1,23 @@
-"""大改造III: 冻结列 Excel 化根治。
+"""冻结列「单控件原地绘制」(owner 2026-06-20): 退役历代「双表叠加」, 改为**同一个表格**里把最左
+N 个可见列在 paintEvent 固定 x 重画 → 没有第二个控件的几何要同步 → 「白裂缝」由构造消除(此前反复
+7-8 次都是两套独立几何 1px 对不齐)。
 
-owner 报障: 科目视角冻结左侧 1 列, 冻结区却显示中间的列(待发生成本/流程详情), 且冻结后
-列集/隐藏列被清掉。根因 = ①_sync_frozen_view 里 setColumnHidden(i,False) 反隐藏全部主列;
-②冻结按逻辑列 0..n-1 而非「可见列」取, 隐藏/列集后冒出中间列。
-修法(Excel 语义): 冻结左侧 N 列 = 前 N 个「可见」列; overlay 只显这几列; 绝不反隐藏主视图;
-任何列可见性变化后重 _sync_frozen_view。
+本测试守护单控件不变量(headless 可断言):
+- 表头冻结列 = 最左 N 个**可见**列(隐藏/列集后不冒中间列);
+- 命中测试把固定冻结带内的点映射回正确冻结格——**横滚后仍命中用户看到的那一列**(关键: 原地绘制后,
+  屏幕该处下方其实是滚走的别列, 不映射就点错);
+- 冻结格的编辑器矩形固定在最左、不随横滚漂移;
+- 取消冻结清空; 冻结不反隐藏/不清零主列。
+另含一个离屏渲染冒烟: 冻结区右缘的品牌绿分隔线确实被画出(= 冻结区原地绘制生效)。
 """
 
 import unittest
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QPoint
+from PyQt6.QtGui import QColor, QImage
+from PyQt6.QtWidgets import QAbstractItemView, QApplication
 
-from costflow.views.grid import Grid, GridRow
+from costflow.views.grid import FROZEN_DIVIDER_COLOR, Grid, GridRow
 from costflow.views.grid_columns import ViewMode
 
 _app = QApplication.instance() or QApplication([])
@@ -44,210 +50,153 @@ def _visible_keys(g):
     return [cols[i].key for i in range(len(cols)) if not g.isColumnHidden(i)]
 
 
-def _frozen_visible_keys(g):
-    cols = g._model.columns()
-    return [cols[i].key for i in range(len(cols)) if not g._frozen_view.isColumnHidden(i)]
-
-
-class FrozenColumnsTest(unittest.TestCase):
+class FrozenSingleControlTest(unittest.TestCase):
     def setUp(self):
         self.g = Grid()
         self.g.set_view_mode(ViewMode.COST_CODE)
         self.g.set_rows(_cc_rows())
-        self.g.apply_column_level(3)  # 列集 3: 隐藏一部分列, 留 ~18 列
+        self.g.apply_column_level(3)  # 列集 3: 隐藏一部分列, 留若干列
+        # 给所有可见列一个较宽固定宽 → 必定可横向滚动(才测得到「横滚后冻结」)。
+        for i in self.g._visible_logical_columns():
+            self.g.setColumnWidth(i, 140)
+        self.g.resize(560, 220)
+        self.g.show()
+        _app.processEvents()
+
+    def tearDown(self):
+        self.g.close()
+        self.g.deleteLater()
+        _app.processEvents()
+
+    def _scroll_to_right(self):
+        bar = self.g.horizontalScrollBar()
+        bar.setValue(bar.maximum())
+        _app.processEvents()
+
+    # ── 单控件不变量 ──────────────────────────────────────────────────────
+    def test_header_frozen_cols_are_leftmost_visible(self):
+        self.g.set_frozen_count(2)
+        vis = self.g._visible_logical_columns()
+        self.assertEqual(self.g._header._frozen_cols, vis[:2])  # 最左 2 个可见列
 
     def test_freeze_does_not_unhide_main_columns(self):
         before = _visible_keys(self.g)
         self.g.set_frozen_count(1)
-        after = _visible_keys(self.g)
-        self.assertEqual(before, after)  # ★旧 bug: 冻结把主视图反隐藏成全部列
+        self.assertEqual(_visible_keys(self.g), before)  # 冻结绝不反隐藏主列
 
-    def test_frozen_overlay_is_leftmost_n_visible(self):
+    def test_freeze_does_not_zero_columns(self):
+        vis = self.g._visible_logical_columns()
+        before = [self.g.columnWidth(i) for i in vis]
         self.g.set_frozen_count(2)
-        self.assertEqual(_frozen_visible_keys(self.g), _visible_keys(self.g)[:2])
+        self.assertEqual([self.g.columnWidth(i) for i in vis], before)  # 不清零任何列宽
 
-    def test_no_middle_columns_in_frozen(self):
-        self.g.set_frozen_count(1)
-        froz = _frozen_visible_keys(self.g)
-        self.assertEqual(len(froz), 1)
-        self.assertEqual(froz[0], _visible_keys(self.g)[0])  # 最左列, 不是中间列
+    def test_freeze_at_current_counts_visible_not_logical(self):
+        vis = self.g._visible_logical_columns()
+        self.g.setCurrentIndex(self.g._model.index(0, vis[2]))
+        self.assertEqual(self.g.freeze_at_current(), 3)  # 按可见列计数
+
+    def test_unfreeze_clears(self):
+        self.g.set_frozen_count(2)
+        self.g.set_frozen_count(0)
+        self.assertEqual(self.g._frozen_count, 0)
+        self.assertEqual(self.g._header._frozen_cols, [])
 
     def test_frozen_survives_apply_state_refresh(self):
         self.g.set_frozen_count(2)
         self.g.apply_state(rows=_cc_rows(), mode=ViewMode.COST_CODE, frozen_count=2)
-        # ★旧 bug: 刷新后 overlay 冒出全部列; 修后仍恰好最左 2 个可见列。
-        self.assertEqual(_frozen_visible_keys(self.g), _visible_keys(self.g)[:2])
-
-    def test_freeze_at_current_counts_visible_not_logical(self):
         vis = self.g._visible_logical_columns()
-        # 选中第 3 个「可见」列(其逻辑索引可能远大于 2, 因前面有列集隐藏的列)。
-        self.g.setCurrentIndex(self.g._model.index(0, vis[2]))
-        self.assertEqual(self.g.freeze_at_current(), 3)  # 冻结数 = 可见列计数, 不是逻辑列+1
+        self.assertEqual(self.g._header._frozen_cols, vis[:2])
 
-    def test_freeze_zero_hides_overlay(self):
-        self.g.set_frozen_count(2)
-        self.g.set_frozen_count(0)
-        self.assertTrue(self.g._frozen_view.isHidden())
-
-    # ── owner 报「冻结列错乱」第3次: overlay 列宽 ≠ 主视图列宽 → 主列从冻结区冒出。守住三处自愈。 ──
-    def _froz(self):
-        return self.g._frozen_logical_columns()
-
-    def test_overlay_widths_match_main_after_main_resize(self):
-        self.g.set_frozen_count(2)
-        c0 = self._froz()[0]
-        self.g.setColumnWidth(c0, 333)  # 改主视图某冻结列宽
-        # overlay 该列宽 + 几何宽都要跟上(否则错位)。
-        self.assertEqual(self.g._frozen_view.columnWidth(c0), 333)
-        geo_w = self.g._frozen_view.geometry().width()
-        self.assertEqual(geo_w, sum(self.g.columnWidth(i) for i in self._froz()))
-
-    def test_update_geometry_self_heals_width_drift(self):
-        self.g.set_frozen_count(2)
-        c0 = self._froz()[0]
-        main_w = self.g.columnWidth(c0)
-        # 模拟「漏同步」: 直接把 overlay 该列改窄但不让它回写主视图(blockSignals 屏蔽镜像),
-        # 制造 overlay 列宽 ≠ 主视图列宽 的错位态。
-        self.g._frozen_header.blockSignals(True)
-        self.g._frozen_view.setColumnWidth(c0, 12)
-        self.g._frozen_header.blockSignals(False)
-        self.assertNotEqual(self.g._frozen_view.columnWidth(c0), main_w)  # 确已错位
-        self.g._update_frozen_geometry()  # 自愈: 强制 overlay 列宽 = 主视图列宽
-        self.assertEqual(self.g._frozen_view.columnWidth(c0), main_w)
-
-    def test_frozen_header_resize_mirrors_to_main(self):
-        self.g.set_frozen_count(2)
-        c0 = self._froz()[0]
-        # 用户拖冻结区(overlay)列分隔线 → 主视图列宽同步, 两边一致。
-        self.g._on_frozen_section_resized(c0, self.g.columnWidth(c0), 277)
-        self.assertEqual(self.g.columnWidth(c0), 277)
-        self.assertEqual(self.g._frozen_view.columnWidth(c0), 277)
-
-    def test_freeze_does_not_zero_main_columns(self):
-        """owner「冻结后右边整片空白」根治: 冻结不得把非冻结列宽清零(主视图仍可横向滚动)。
-
-        根因(本批回归): overlay 隐藏非冻结列发 sectionResized(idx,old,0), 镜像回主把主列宽清零。"""
+    def test_frozen_cell_rect_fixed_under_hscroll(self):
         vis = self.g._visible_logical_columns()
-        self.assertGreater(len(vis), 3)
-        for i in vis:  # 给所有可见列一个非零宽, 模拟真实数据态
-            self.g.setColumnWidth(i, 120)
-        before = [self.g.columnWidth(i) for i in vis]
         self.g.set_frozen_count(2)
-        after = [self.g.columnWidth(i) for i in vis]
-        self.assertEqual(before, after)  # ★非冻结列宽不得被清零
-        self.assertTrue(all(self.g.columnWidth(i) > 0 for i in vis[2:]))
+        idx0 = self.g._model.index(0, vis[0])
+        r0 = self.g.frozen_cell_rect(idx0)
+        self.assertIsNotNone(r0)
+        self.assertEqual(r0.left(), 0)  # 最左冻结列固定从 x=0 起
+        self._scroll_to_right()
+        r1 = self.g.frozen_cell_rect(idx0)
+        self.assertEqual(r1.left(), 0)  # 横滚后冻结格 x 不变(原地)
+        # 对照: 非冻结列的 visualRect 横滚后 x 变(确有横滚发生)。
+        non = self.g._model.index(0, vis[3])
+        self.assertIsNone(self.g.frozen_cell_rect(non))  # 非冻结列无固定 rect
 
-    def test_frozen_header_size0_not_mirrored(self):
-        # 隐藏非冻结列时 overlay 发 sectionResized(idx,old,0); 该 0 绝不能镜像回主视图。
-        self.g.set_frozen_count(2)
-        non_froz = self.g._visible_logical_columns()[3]
-        self.g.setColumnWidth(non_froz, 99)
-        self.g._on_frozen_section_resized(non_froz, 99, 0)  # 模拟隐藏触发的 size=0
-        self.assertEqual(self.g.columnWidth(non_froz), 99)  # 主视图列宽不受影响
-
-    # ── owner 2026-06-16「切视角/调列宽/横滚 偶尔错乱, 要 Excel 那样顺滑」: 横滚 z-order 自愈 +
-    #    延后核对(布局定型后再摆正), 不再「切完视角第一眼错位」。──
-    def test_hscroll_reraises_frozen_overlay(self):
-        self.g.set_frozen_count(2)
-        self.assertFalse(self.g._frozen_view.isHidden())
-        called = []
-        self.g._frozen_view.raise_ = lambda: called.append(True)
-        self.g._on_hscroll(40)  # 横滚 → 把冻结 overlay 重提到最上(永远盖住主视图最左列)
-        self.assertTrue(called)
-
-    def test_hscroll_noop_when_not_frozen(self):
-        called = []
-        self.g._frozen_view.raise_ = lambda: called.append(True)
-        self.g._on_hscroll(40)  # 未冻结 → 不动 overlay
-        self.assertFalse(called)
-
-    def test_deferred_reconcile_realigns_after_width_drift(self):
-        self.g.set_frozen_count(2)
-        c0 = self._froz()[0]
-        main_w = self.g.columnWidth(c0)
-        # 制造 overlay 列宽 ≠ 主视图(屏蔽镜像) = 切视角/调列宽时序错位的等价态。
-        self.g._frozen_header.blockSignals(True)
-        self.g._frozen_view.setColumnWidth(c0, 12)
-        self.g._frozen_header.blockSignals(False)
-        self.assertNotEqual(self.g._frozen_view.columnWidth(c0), main_w)
-        self.g._reconcile_frozen_overlays()  # 延后核对落地 → 一次摆正
-        self.assertEqual(self.g._frozen_view.columnWidth(c0), main_w)
-
-    def test_schedule_frozen_reconcile_dedupes(self):
-        self.g._frozen_reconcile_pending = False
-        self.g._schedule_frozen_reconcile()
-        self.assertTrue(self.g._frozen_reconcile_pending)  # 排队一次
-        self.g._schedule_frozen_reconcile()  # 重复调用不重复排队
-        self.assertTrue(self.g._frozen_reconcile_pending)
-        self.g._reconcile_frozen_overlays()  # 落地后清标志, 可再排队
-        self.assertFalse(self.g._frozen_reconcile_pending)
-
-    # ── 条7: 冻结时合计行也钉住冻结列(否则横滚后合计行错位, owner「合计跑到识别CostCode列下」)。──
-    def _set_footer(self):
-        from costflow.views.grid import GridRow
-
-        cols = self.g._model.columns()
+    def test_indexat_maps_frozen_strip_after_scroll(self):
         vis = self.g._visible_logical_columns()
-        self.g.set_footer_row(
-            GridRow(
-                row_id="__totals__",
-                record_id=-1,
-                level=0,
-                is_group=True,
-                cells={cols[vis[0]].key: "合计", cols[vis[1]].key: "1.00"},
-            )
-        )
-        return vis
-
-    def test_frozen_footer_overlay_pins_frozen_columns(self):
-        vis = self._set_footer()
         self.g.set_frozen_count(2)
-        ffv = self.g._frozen_footer_view
-        self.assertFalse(ffv.isHidden())  # 冻结+有合计行 → overlay 显示
-        self.assertFalse(ffv.isColumnHidden(vis[0]))  # 只显最左 2 个可见列
-        self.assertFalse(ffv.isColumnHidden(vis[1]))
-        self.assertTrue(ffv.isColumnHidden(vis[2]))
+        self._scroll_to_right()
+        w0 = self.g.columnWidth(vis[0])
+        y = self.g.rowViewportPosition(0) + 3
+        ix = self.g.indexAt(QPoint(max(1, w0 // 2), y))
+        self.assertTrue(ix.isValid())
+        # ★关键: 命中最左冻结列(用户看到的), 而非被滚到该屏幕位置的别列。
+        self.assertEqual(ix.column(), vis[0])
+        self.assertEqual(ix.row(), 0)
 
-    def test_frozen_footer_overlay_hidden_when_unfrozen(self):
-        self._set_footer()
+    def test_render_paints_frozen_divider(self):
         self.g.set_frozen_count(2)
-        self.g.set_frozen_count(0)  # 取消冻结 → overlay 隐藏
-        self.assertTrue(self.g._frozen_footer_view.isHidden())
+        self._scroll_to_right()
+        vp = self.g.viewport()
+        if vp.width() <= 0 or vp.height() <= 0:
+            self.skipTest("offscreen viewport has no size")
+        img = QImage(vp.size(), QImage.Format.Format_ARGB32)
+        img.fill(0xFFFFFFFF)
+        vp.render(img)
+        fw = sum(self.g.columnWidth(c) for c in self.g._frozen_logical_columns())
+        target = QColor(FROZEN_DIVIDER_COLOR)
+        found = False
+        for x in (fw - 2, fw - 1, fw):
+            if not (0 <= x < img.width()):
+                continue
+            for y in range(0, min(img.height(), 80)):
+                c = QColor(img.pixel(x, y))
+                if (
+                    abs(c.red() - target.red()) < 50
+                    and abs(c.green() - target.green()) < 50
+                    and abs(c.blue() - target.blue()) < 50
+                ):
+                    found = True
+                    break
+            if found:
+                break
+        self.assertTrue(found, "冻结区右缘绿色分隔线未画出 → 冻结区可能没原地绘制")
 
-    def test_frozen_footer_overlay_hidden_without_footer(self):
-        self.g.set_frozen_count(2)  # 冻结但没有合计行 → overlay 不显
-        self.assertTrue(self.g._frozen_footer_view.isHidden())
+
+class FrozenFooterTest(unittest.TestCase):
+    """合计行条用 _FrozenPaintTableView 原地画冻结列(退役 _frozen_footer_view 叠加)。"""
+
+    def _grid(self):
+        g = Grid()
+        g.set_view_mode(ViewMode.COST_CODE)
+        g.set_rows(_cc_rows())
+        return g
+
+    def test_footer_provider_returns_leftmost_when_frozen(self):
+        g = self._grid()
+        g.set_frozen_count(2)
+        self.assertEqual(list(g._footer_view._frozen_provider()), g._frozen_logical_columns())
+
+    def test_footer_provider_empty_when_unfrozen(self):
+        g = self._grid()
+        self.assertEqual(list(g._footer_view._frozen_provider()), [])
 
 
 class FrozenScrollModeTest(unittest.TestCase):
-    """冻结列「空的断开列」根治(owner 2026-06-18): 横滚必须 per-pixel。
-
-    旧默认 ScrollPerItem(整列跳) → 横滚/切视角后某列正好半压在冻结 overlay 右缘下 → 露出半截
-    「空的断开列」、分组带糊白。改 per-pixel(与纵向、与 Qt 官方冻结列范式一致)主内容平滑滑动,
-    overlay 右缘永远接续完整列。合计带横滚按主视图 px 跟随, 故也必须 per-pixel。
-    """
+    """横滚 per-pixel(根治「半截断开列」), 合计带同 px 跟随。单控件下仍保留这两条几何前提。"""
 
     def test_scroll_modes_are_per_pixel(self):
-        from PyQt6.QtWidgets import QAbstractItemView
-
         g = Grid()
         ppx = QAbstractItemView.ScrollMode.ScrollPerPixel
-        self.assertEqual(g.horizontalScrollMode(), ppx)  # ★主视图横滚 per-pixel(根治断开列)
+        self.assertEqual(g.horizontalScrollMode(), ppx)
         self.assertEqual(g.verticalScrollMode(), ppx)
-        self.assertEqual(g._footer_view.horizontalScrollMode(), ppx)  # 合计带同 px 跟随
+        self.assertEqual(g._footer_view.horizontalScrollMode(), ppx)
 
     def test_footer_hscroll_tracks_main_in_pixels(self):
         g = Grid()
         g.set_view_mode(ViewMode.COST_CODE)
         g.set_rows(_cc_rows())
         g.horizontalScrollBar().setValue(80)
-        # 同为 px → 合计带横滚值 == 主视图(不会被当 item 过滚错位)。
         self.assertEqual(g._footer_view.horizontalScrollBar().value(), 80)
-
-    def test_frozen_overlay_vheader_default_matches_main(self):
-        # 防御性: 冻结 overlay 纵向表头默认行高与主视图一致(22), 杜绝未显式定高的行漂移。
-        g = Grid()
-        self.assertEqual(g._frozen_view.verticalHeader().defaultSectionSize(), 22)
 
 
 if __name__ == "__main__":
