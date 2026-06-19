@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QStyle,
     QTableView,
     QToolButton,
     QVBoxLayout,
@@ -64,6 +65,18 @@ class CheckableComboBox(QComboBox):
         self.setEditable(True)
         self.lineEdit().setReadOnly(line_edit_read_only)
         self.lineEdit().setPlaceholderText(placeholder)
+        # #20(owner 2026-06-18): 下拉筛选框「一键清空」——已选时行尾出现 ✕, 点一下清掉全部勾选,
+        # 不用再展开逐个取消。已选项本就显示在框里(refresh_text)。
+        clear_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_LineEditClearButton)
+        self._clear_action = self.lineEdit().addAction(
+            clear_icon, QLineEdit.ActionPosition.TrailingPosition
+        )
+        self._clear_action.setToolTip(_lbl("清空所选"))
+        self._clear_action.triggered.connect(self._on_clear_all)
+        self._clear_action.setVisible(False)
+
+    def _on_clear_all(self):
+        self.set_all_checked(False)
 
     def add_check_item(self, text, data=None, checked=False):
         item = QStandardItem(text)
@@ -141,6 +154,9 @@ class CheckableComboBox(QComboBox):
         else:
             display = f"已选择 {len(texts)} 项"
         self.lineEdit().setText(display)
+        # #20: 有勾选才显示「清空」✕(setup 阶段 add_check_item 也会调到这里, 故 guard)。
+        if getattr(self, "_clear_action", None) is not None:
+            self._clear_action.setVisible(bool(texts))
 
 
 class CheckListWidget(QListWidget):

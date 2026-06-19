@@ -204,12 +204,15 @@ class PaymentViewWidget(QWidget):
             placeholder.setStyleSheet("color:#9aa0a6; padding:16px;")
             self._tabs.addTab(placeholder, t("view.payment"))
             return
-        merged = merge_timelines(timelines, granularity=self.current_granularity())
-        merged_amounts = _merge_amounts(self._amounts_by_project)
-        self._tabs.addTab(
-            self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab")
-        )
         items = list(timelines.items())
+        # #8(owner 2026-06-18): 单项目时去掉「汇总」标签——只有一个项目无可汇总, 汇总=该项目本身, 标签冗余。
+        # 多项目才加汇总标签(跨项目按码相加)。
+        if len(items) > 1:
+            merged = merge_timelines(timelines, granularity=self.current_granularity())
+            merged_amounts = _merge_amounts(self._amounts_by_project)
+            self._tabs.addTab(
+                self._make_tab(merged, desc_by_code, merged_amounts), t("wd.payment.summary_tab")
+            )
         for pid, tl in items[: self.MAX_PROJECT_TABS]:
             label = (project_names or {}).get(pid, pid)
             self._tabs.addTab(

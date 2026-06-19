@@ -96,6 +96,19 @@ class CostCodeDictTest(unittest.TestCase):
         self.assertEqual(dao.count("local"), 0)
         self.assertEqual([e.code for e in load_cost_codes_from_db(self.db).ordered], [])
 
+    def test_dict_rows_sorted_by_cost_code(self):
+        # #18(owner 2026-06-18): 新增科目按 Cost Code 自动排序——presenter 构建时按规范化码排序,
+        # 不论 DAO 插入(sort_index 追加末尾)顺序; 末尾空白「新增行」永远置底。
+        from costflow.views.presenter import build_cost_code_dict_rows
+
+        dao = CostCodeDictDAO(self.db)
+        for code in ["10-00-0000", "02-00-0000", "06-11-0010", "06-09-0000"]:
+            dao.upsert("local", code, description=code)  # 乱序插入(sort_index 顺序=插入序)
+        rows = build_cost_code_dict_rows(self.db)
+        codes = [r.cells["ccd_code"] for r in rows]
+        self.assertEqual(codes[-1], "")  # 空白新增行置底
+        self.assertEqual(codes[:-1], ["02-00-0000", "06-09-0000", "06-11-0010", "10-00-0000"])
+
 
 if __name__ == "__main__":
     unittest.main()

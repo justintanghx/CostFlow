@@ -194,11 +194,18 @@ def build_cost_code_dict_rows(db) -> List[GridRow]:
     tinted by Cost Code level (一级/二级/三级) via the shared LEVEL_BG palette so the
     view reads like the 科目代码栏."""
     from costflow.db import CostCodeDictDAO
+    from costflow.services.cost_code_utils import normalise_cost_code
 
     rows: List[GridRow] = []
     if db is None:
         return rows
-    for r in CostCodeDictDAO(db).list("local"):
+    # #18(owner 2026-06-18): 新增科目按 Cost Code 自动排序——不依赖 sort_index(新行追加在末尾),
+    # 而是按规范化 Cost Code(段位零填充, "06-11-0010")排序, 新增码一存即落到正确位置。
+    entries = sorted(
+        CostCodeDictDAO(db).list("local"),
+        key=lambda r: normalise_cost_code(str(r["code"] or "")),
+    )
+    for r in entries:
         code = str(r["code"] or "")
         try:
             level = int(r["level"])

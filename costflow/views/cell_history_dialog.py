@@ -53,9 +53,12 @@ class CellHistoryDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("cell_history_dialog")
         self.setWindowTitle(_lbl("单元格历史"))
-        self.resize(640, 480)
+        self.resize(760, 560)
 
         layout = QVBoxLayout(self)
+        # #9(owner 2026-06-18): 单元格点开内容「挤成一坨」→ 加大窗口/留白, 详情框自动换行、够高、可读。
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         title = _lbl("该单元格的修改历史") + (f"（{column_label}）" if column_label else "")
         layout.addWidget(QLabel(title))
 
@@ -66,7 +69,13 @@ class CellHistoryDialog(QDialog):
             detail_box.setObjectName("cell_history_details")
             detail_box.setReadOnly(True)
             detail_box.setPlainText(details_text)
-            detail_box.setMaximumHeight(150)
+            # #9: 自动按宽换行 + 充裕高度 + 内边距, 长文本不再挤成一坨(原 150px 限死)。
+            detail_box.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+            detail_box.setMinimumHeight(120)
+            detail_box.setMaximumHeight(280)
+            detail_box.setStyleSheet(
+                "QPlainTextEdit#cell_history_details { padding: 10px; }"
+            )
             layout.addWidget(detail_box)
 
         table = QTableWidget(0, len(_COLUMNS), self)

@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QEasingCurve, QSize, Qt, QVariantAnimation, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -137,6 +137,14 @@ class PrimarySidebar(QWidget):
         self._scope_vbox: dict[str, QVBoxLayout] = {}  # scope_type → 容器内布局
         self._scope_open: set[str] = set()  # 当前展开的分支(scope_type)
         self._scope_btns: dict[str, list[QToolButton]] = {}  # scope_type → 范围按钮
+        # #13(owner 2026-06-18): 收起态悬停自动展开, 离开自动收起。区分「悬停临时展开」与「用户点切换
+        # 按钮钉住展开」——钉住态不被悬停离开收起。_pinned = 用户显式展开(点切换按钮)的意图。
+        self._hover_expanded = False
+        self._pinned = not collapsed
+        self._collapse_timer = QTimer(self)
+        self._collapse_timer.setSingleShot(True)
+        self._collapse_timer.setInterval(220)  # 防边界抖动: 短暂离开不立刻收
+        self._collapse_timer.timeout.connect(self._hover_collapse_check)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.setFixedWidth(COLLAPSED_W if collapsed else EXPANDED_W)
         self._build()
@@ -188,10 +196,12 @@ class PrimarySidebar(QWidget):
                     self._child_kind[ckey] = ckind
                     if ckind == "branch":
                         # 分支(项目类型/成本经办人)下放一个动态范围列表容器(SFH.../汤怀鑫...)。
+                        # #14(owner 2026-06-18): 三级值原先挤作一团 → 容器加上下留白 + 行间距, 分清层级。
                         box = QWidget(self)
+                        box.setObjectName("NavScopeBox")
                         bv = QVBoxLayout(box)
-                        bv.setContentsMargins(0, 0, 0, 0)
-                        bv.setSpacing(2)
+                        bv.setContentsMargins(0, 2, 0, 6)
+                        bv.setSpacing(4)
                         box.setVisible(False)
                         root.addWidget(box)
                         self._scope_box[ckey] = box
@@ -283,7 +293,7 @@ class PrimarySidebar(QWidget):
             btn.setText(label)
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFixedHeight(_ROW_H - 14)
+            btn.setFixedHeight(_ROW_H - 11)  # #14: 34px, 比原 32 略高, 行不挤
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(
                 lambda _=False, st=scope_type, sk=scope_key: self._on_scope_clicked(st, sk)
@@ -320,6 +330,28 @@ class PrimarySidebar(QWidget):
 
     def toggle(self) -> None:
         self.set_collapsed(not self._collapsed)
+        # 用户显式点切换按钮 → 记住钉住意图(展开=钉住、收起=取消钉住), 清掉悬停展开态。
+        self._pinned = not self._collapsed
+        self._hover_expanded = False
+
+    # ---- #13 悬停自动展开 -------------------------------------------------
+    def enterEvent(self, event):  # noqa: N802 — Qt 事件名
+        if self._collapsed and not self._pinned:
+            self._collapse_timer.stop()
+            self._hover_expanded = True
+            self.set_collapsed(False)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802 — Qt 事件名
+        if self._hover_expanded and not self._pinned:
+            self._collapse_timer.start()  # 防抖后再判定是否真离开
+        super().leaveEvent(event)
+
+    def _hover_collapse_check(self) -> None:
+        # 悬停展开(非钉住)且鼠标确已离开 → 收起。钉住态/鼠标仍在上面 → 不动。
+        if self._hover_expanded and not self._pinned and not self.underMouse():
+            self._hover_expanded = False
+            self.set_collapsed(True)
 
     def set_collapsed(self, collapsed: bool) -> None:
         if collapsed == self._collapsed:
@@ -411,8 +443,10 @@ class PrimarySidebar(QWidget):
                           color: #FFFFFF; font-weight: 600;
                           background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                               stop:0 #1FA052, stop:1 #16833E); }}
+            #NavScopeBox {{ background: transparent; }}
             #NavScope {{ border: none; background: transparent; color: {p.text_muted};
-                          padding: 0 8px 0 48px; border-radius: 9px; font-size: 12px; }}
+                          text-align: left; padding: 3px 8px 3px 44px; border-radius: 9px;
+                          font-size: 12.5px; }}
             #NavScope:hover {{ background: {p.hover}; color: {p.text}; }}
             #NavScope[active="true"] {{ color: #FFFFFF; font-weight: 600;
                           background: qlineargradient(x1:0, y1:0, x2:1, y2:1,

@@ -54,6 +54,13 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({"P1": _p1(), "P2": _p2()}, project_names={"P1": "项目一", "P2": "项目二"})
         self.assertEqual(w.tab_labels(), ["汇总", "项目一", "项目二"])
 
+    def test_single_project_drops_summary_tab(self):
+        # #8(owner 2026-06-18): 单项目无可汇总 → 不显「汇总」标签, 直接只显示该项目。
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1()}, project_names={"P1": "项目一"})
+        self.assertEqual(w.tab_labels(), ["项目一"])
+
     def test_empty_shows_placeholder(self):
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)
