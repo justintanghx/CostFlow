@@ -705,6 +705,11 @@ class GridMixin:
             pid: rollup_subject_amounts(own, desc_by_code) for pid, own in per_project_own.items()
         }
         project_order = sorted(per_project_amounts, key=lambda p: names_by_project.get(p, p))
+        # #16a(owner 2026-06-19): 指标分析默认全部项目, 但可经「筛选范围」按钮按项目类型/成本经办人/
+        # 批量项目缩范围(_v2_metrics_scope_pids; None=全部)。只筛建面/基准矩阵的项目列 + 合同单方。
+        scope_pids = getattr(self, "_v2_metrics_scope_pids", None)
+        if scope_pids is not None:
+            project_order = [p for p in project_order if p in scope_pids]
         per_project_building = {
             pid: area_unit_rates_for_project(amounts, areas_by_project.get(pid) or {})
             for pid, amounts in per_project_amounts.items()
@@ -730,9 +735,17 @@ class GridMixin:
             code_list=code_list,
             combined_by_code=combined_by_code,
         )
+        contract_inputs = self._v2_metrics_contract_inputs()
+        if scope_pids is not None:  # #16a: 合同单方也按范围筛(命中 scope 项目的合同)。
+            contract_inputs = [
+                c
+                for c in contract_inputs
+                if str(c.get("fallback_project_id") or "") in scope_pids
+                or any(str(ln.get("project_id") or "") in scope_pids for ln in (c.get("lines") or []))
+            ]
         contract = build_contract_table(
             contract_unit_rates(
-                self._v2_metrics_contract_inputs(),
+                contract_inputs,
                 areas_by_project,
                 names_by_project,
                 desc_by_code,
@@ -741,6 +754,120 @@ class GridMixin:
             )
         )
         mw.load(building, benchmark, contract)
+
+    # ---- #16a 指标分析范围筛选(默认全部, 可按项目类型/成本经办人/批量项目缩) ---------------
+    def _v2_update_metrics_scope_button(self) -> None:
+        """指标分析工具条「筛选范围」按钮: 仅指标视图显示, 文案反映当前范围(全部/N 个项目)。"""
+        btn = getattr(self, "_v2_metrics_scope_btn", None)
+        if btn is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            is_metrics = self._v2_view_mode == ViewMode.METRICS
+        except Exception:
+            is_metrics = False
+        btn.setVisible(is_metrics)
+        pids = getattr(self, "_v2_metrics_scope_pids", None)
+        if pids is None:
+            btn.setText("筛选范围：全部 ▾")
+            btn.setStyleSheet("")
+        else:
+            btn.setText(f"筛选范围：{len(pids)} 个项目 ▾")
+            btn.setStyleSheet("color: #1a73e8; font-weight: bold;")
+
+    def _v2_open_metrics_scope_menu(self) -> None:
+        from PyQt6.QtWidgets import QMenu
+
+        menu = QMenu(self)
+        menu.addAction(
+            "按项目类型…", lambda: self._v2_pick_metrics_scope("project_type", "按项目类型筛选")
+        )
+        menu.addAction(
+            "按成本经办人…", lambda: self._v2_pick_metrics_scope("cost_owner", "按成本经办人筛选")
+        )
+        menu.addAction(
+            "批量选择项目…", lambda: self._v2_pick_metrics_scope("project_id", "批量选择项目")
+        )
+        menu.addSeparator()
+        menu.addAction("显示全部项目", self._v2_clear_metrics_scope)
+        btn = getattr(self, "_v2_metrics_scope_btn", None)
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _v2_clear_metrics_scope(self) -> None:
+        self._v2_metrics_scope_pids = None
+        self._v2_update_metrics_scope_button()
+        self._v2_load_metrics_view()
+
+    def _v2_pick_metrics_scope(self, dimension: str, title: str) -> None:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        if dimension == "project_id":
+            names = self._nav_project_names()
+            candidates = [(pid, names.get(pid, pid)) for pid in sorted(names, key=lambda p: names.get(p, p))]
+        else:
+            col = "project_type" if dimension == "project_type" else "cost_owner"
+            rows = db.fetchall(
+                f"SELECT DISTINCT {col} AS v FROM cloud_project_profile "
+                f"WHERE org_id='local' AND COALESCE(is_deleted,0)=0 AND COALESCE({col},'')<>'' "
+                f"ORDER BY {col}"
+            )
+            candidates = [(str(r["v"]), str(r["v"])) for r in rows]
+        if not candidates:
+            QMessageBox.information(self, title, "当前没有可选择的值。")
+            return
+        chosen = self._v2_metrics_checklist_dialog(title, candidates)
+        if not chosen:
+            return
+        if dimension == "project_id":
+            pids = set(chosen)
+        else:
+            from costflow.services.scoped_views import Scope, ScopedViewService
+
+            scope = Scope(dimension, chosen[0], tuple(chosen))
+            pids = ScopedViewService(db).project_ids_for_scope(scope)
+        if not pids:
+            QMessageBox.information(self, title, "所选范围下没有项目。")
+            return
+        self._v2_metrics_scope_pids = pids
+        self._v2_update_metrics_scope_button()
+        self._v2_load_metrics_view()
+
+    def _v2_metrics_checklist_dialog(self, title: str, candidates):
+        """通用多选勾选对话框: ``candidates=[(key, label)]`` → 返回选中的 key 列表(取消=None)。"""
+        from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.resize(420, 520)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("勾选一个或多个（不选=取消）：", dlg))
+        lst = QListWidget(dlg)
+        for key, label in candidates:
+            it = QListWidgetItem(label, lst)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Unchecked)
+        lay.addWidget(lst, 1)
+        bar = QHBoxLayout()
+        bar.addStretch()
+        b_cancel = QPushButton("取消", dlg)
+        b_ok = QPushButton("应用", dlg)
+        b_ok.setStyleSheet("font-weight:bold;")
+        bar.addWidget(b_cancel)
+        bar.addWidget(b_ok)
+        lay.addLayout(bar)
+        b_cancel.clicked.connect(dlg.reject)
+        b_ok.clicked.connect(dlg.accept)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return [
+            str(lst.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(lst.count())
+            if lst.item(i).checkState() == Qt.CheckState.Checked
+        ]
 
     def _v2_on_metrics_edited(self, kind, ident, col_key, new_value):
         """指标分析可编辑列回写(大改造III C2h): 合同备注↔合同台账双向同步; 基准指标改选→持久化重算。"""
@@ -2154,6 +2281,7 @@ class GridMixin:
             self._v2_update_metric_mode_button()
             self._v2_update_subject_group_buttons()
             self._v2_update_master_edit_buttons()
+            self._v2_update_metrics_scope_button()  # #16a: 仅指标视图显示「筛选范围」按钮
             # #16b: 切到栈页视图(指标/付款/预算/报告)时立即同步禁用冻结按钮(refresh 对这些视图提前
             # return, 不会走到冻结状态更新)→ 防在指标分析点冻结操作隐藏主 grid 致错乱。
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())

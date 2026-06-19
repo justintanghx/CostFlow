@@ -106,3 +106,28 @@ def test_freeze_button_routing_by_view(main_window):
         assert win._v2_freeze_target() is None, vm
         win._v2_update_freeze_status(0)
         assert not win._v2_freeze_btn.isEnabled(), vm
+
+
+# ── #16a 指标分析「筛选范围」按钮(默认全部, 可缩) ────────────────────────
+def test_metrics_scope_button_visibility_and_text(main_window):
+    from costflow.views.grid_columns import ViewMode
+
+    win = main_window
+    assert win._v2_metrics_scope_pids is None  # 默认全部
+    # 非指标视图 → 按钮隐藏。
+    win._v2_view_mode = ViewMode.FLOW
+    win._v2_update_metrics_scope_button()
+    assert win._v2_metrics_scope_btn.isHidden()
+    # 指标视图 → 显示, 文案「全部」。
+    win._v2_view_mode = ViewMode.METRICS
+    win._v2_update_metrics_scope_button()
+    assert not win._v2_metrics_scope_btn.isHidden()
+    assert "全部" in win._v2_metrics_scope_btn.text()
+    # 设范围 → 文案反映项目数。
+    win._v2_metrics_scope_pids = {"P1", "P2"}
+    win._v2_update_metrics_scope_button()
+    assert "2 个项目" in win._v2_metrics_scope_btn.text()
+    # 清除 → 回全部(且不崩, 即便无数据 _v2_load_metrics_view 早返回)。
+    win._v2_clear_metrics_scope()
+    assert win._v2_metrics_scope_pids is None
+    assert "全部" in win._v2_metrics_scope_btn.text()

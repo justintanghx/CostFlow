@@ -284,6 +284,30 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         self.assertEqual(w.toggle_freeze_current(), 0)
         self.assertEqual(w._frozen_by_kind["building"], 0)
 
+    def test_header_click_opens_filter_menu(self):
+        # #16c(owner 2026-06-19): 指标分析「列头筛选/排序点不动」诊断锁——点列头必须弹出筛选菜单。
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QDialog
+
+        from costflow.views import excel_header_menu
+
+        calls = []
+
+        def fake_exec(self_dlg):
+            calls.append(1)
+            return QDialog.DialogCode.Rejected
+
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(*_tables())
+        for kind in ("building", "benchmark", "contract"):
+            calls.clear()
+            view = w.table_view(kind)
+            with patch.object(excel_header_menu.ExcelHeaderMenu, "exec", fake_exec):
+                view.horizontalHeader().sectionClicked.emit(0)
+            self.assertEqual(calls, [1], f"{kind} 点列头未弹筛选菜单")
+
     def test_freeze_count_persists_across_measure_mode_rebuild(self):
         # #16: 切「预算/动态/全部」会重建表 → 冻结列数须自动重套(各子标签记忆)。
         w = MetricsViewWidget()

@@ -1572,6 +1572,15 @@ class MainWindow(
         self._v2_freeze_btn.clicked.connect(self._v2_toggle_freeze)
         grid_bar.addWidget(self._v2_freeze_btn)
         grid_bar.addSpacing(16)
+        # #16a: 指标分析专属「筛选范围」按钮(默认全部, 可按项目类型/成本经办人/批量项目缩)。
+        self._v2_metrics_scope_pids = None  # None = 全部项目
+        self._v2_metrics_scope_btn = QPushButton("筛选范围：全部 ▾")
+        self._v2_metrics_scope_btn.setToolTip(
+            "指标分析专属：默认显示全部项目；可按项目类型 / 成本经办人 / 批量项目缩小范围"
+        )
+        self._v2_metrics_scope_btn.clicked.connect(self._v2_open_metrics_scope_menu)
+        self._v2_metrics_scope_btn.setVisible(False)
+        grid_bar.addWidget(self._v2_metrics_scope_btn)
         self._v2_flow_group_cost_btn = QPushButton("按成本科目展示")
         self._v2_flow_group_cost_btn.setCheckable(True)
         self._v2_flow_group_cost_btn.setToolTip(
