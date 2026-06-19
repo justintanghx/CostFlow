@@ -134,6 +134,18 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({})
         self.assertEqual(w.export_sheets(), [])
 
+    def test_export_sheets_include_chart_image(self):
+        # owner 2026-06-19: 付款视角的柱状+折线图是「重中之重」, 导出必须带上(渲染成 PNG 嵌入)。
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1(), "P2": _p2()})
+        sheets = w.export_sheets()
+        # 每个 sheet(汇总 + 各项目)都带至少一张图。
+        self.assertTrue(all(len(s.images) >= 1 for s in sheets), [len(s.images) for s in sheets])
+        png, _anchor = sheets[0].images[0]
+        self.assertIsInstance(png, (bytes, bytearray))
+        self.assertEqual(bytes(png[:4]), b"\x89PNG")  # 是 PNG
+
     def test_granularity_combo_defaults_month_and_emits(self):
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)

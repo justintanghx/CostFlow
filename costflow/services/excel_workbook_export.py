@@ -63,6 +63,8 @@ class ExportSheet:
     # 每个数据行的 Excel 大纲层级(0=无, 1/2/3=科目层级) 与是否折叠隐藏。
     outline_levels: list[int] = field(default_factory=list)
     collapsed_rows: list[bool] = field(default_factory=list)
+    # 嵌入图片: [(png_bytes, anchor_cell)], 如付款视角的柱状+折线图(渲染成 PNG 钉在表下方)。
+    images: list[tuple[bytes, str]] = field(default_factory=list)
 
 
 _HEADER_FILL = "DCE7F7"
@@ -126,6 +128,19 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
             ws.merge_cells(start_row=r1 + 2, start_column=c1 + 1, end_row=r2 + 2, end_column=c2 + 1)
         except Exception:
             continue
+
+    # 嵌入图片(付款柱状+折线图等): 钉在指定锚点单元格。
+    for png_bytes, anchor in getattr(sheet, "images", None) or []:
+        if not png_bytes:
+            continue
+        try:
+            import io
+
+            from openpyxl.drawing.image import Image as _XLImage
+
+            ws.add_image(_XLImage(io.BytesIO(png_bytes)), anchor)
+        except Exception:
+            continue  # openpyxl/Pillow 缺失或图片异常 → 跳过图片, 不毁整表
 
     # 冻结表头。
     fr = max(0, int(sheet.freeze_header_rows or 0))

@@ -5291,6 +5291,7 @@ class MainWindow(
             merges=getattr(src, "merges", []),
             outline_levels=getattr(src, "outline_levels", []),
             collapsed_rows=getattr(src, "collapsed_rows", []),
+            images=getattr(src, "images", []),  # 柱状+折线图(随表带出)
         )
 
     def _v2_export_pick_columns(self, grid_views):

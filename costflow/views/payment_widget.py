@@ -345,7 +345,19 @@ class PaymentViewWidget(QWidget):
                 for c in cols
             ]
             erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
-            return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+            sheet = ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+            # 付款视角的「重中之重」= 柱状+折线图(owner 2026-06-19): 渲染成 PNG 钉在表下方一起导出。
+            try:
+                from .payment_chart import payment_chart_png
+
+                png = payment_chart_png(timeline, self.current_granularity())
+                if png:
+                    sheet.images.append((png, f"A{len(erows) + 3}"))
+            except Exception as e:  # noqa: BLE001 — 图渲染失败不毁表
+                from .payment_chart import log as _plog
+
+                _plog.info("付款导出图表跳过: %s", e)
+            return sheet
 
         merged_amounts = _merge_amounts(self._amounts_by_project)
         merged_tl = merge_timelines(timelines, granularity=self.current_granularity())
