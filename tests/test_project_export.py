@@ -60,6 +60,28 @@ def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
     win._v2_view_mode = saved
 
 
+def test_export_write_retries_when_file_locked(main_window, monkeypatch, tmp_path):
+    # owner 2026-06-19 实测根因: 目标 Excel 被占用(在 Excel 里开着)→ PermissionError。
+    # 锁: 同名被占用时自动加 (1) 后缀写出, 不让一个锁住的文件毁掉整次导出。
+    import costflow.services.excel_workbook_export as ewe
+
+    win = main_window
+    calls = []
+
+    def fake_export_views(sheets, path):
+        import os
+
+        calls.append(os.path.basename(path))
+        if os.path.basename(path) == "P_proj.xlsx":  # 首个名字「被占用」
+            raise PermissionError(13, "Permission denied")
+        # 换名后成功
+
+    monkeypatch.setattr(ewe, "export_views", fake_export_views)
+    fname = win._v2_export_write_workbook([], str(tmp_path), "P_proj")
+    assert fname == "P_proj(1).xlsx"  # 占用 → 换 (1)
+    assert calls == ["P_proj.xlsx", "P_proj(1).xlsx"]
+
+
 def test_export_capture_and_restore_roundtrip(loaded_window):
     # ★所见即所得导出会临时切视角/范围渲染; 完后必须把 live 状态完整还原(否则导出后界面错乱)。
     from costflow.views.grid_columns import ViewMode

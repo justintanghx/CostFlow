@@ -5100,12 +5100,17 @@ class MainWindow(
                         except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
                             _record_err(f"{name}({pid})", e)
                     if sheets:
-                        fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
+                        base = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}"
                         try:
-                            export_views(sheets, os.path.join(out_dir, fname))
-                            written.append(fname)
+                            written.append(self._v2_export_write_workbook(sheets, out_dir, base))
+                        except PermissionError as e:
+                            _record_err(
+                                f"写文件 {base}.xlsx 无写入权限——多半是同名 Excel 正开着, "
+                                f"或目录是只读/OneDrive 同步中。请关掉已打开的 Excel、或换个普通文件夹",
+                                e,
+                            )
                         except Exception as e:  # noqa: BLE001 — 写盘失败(openpyxl): 单独记, 别误归视角
-                            _record_err(f"写文件 {fname}", e)
+                            _record_err(f"写文件 {base}.xlsx", e)
                 except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
                     _record_err(f"项目 {pid}", e)
         finally:
@@ -5127,6 +5132,24 @@ class MainWindow(
                 + more
                 + "\n\n完整日志：logs\\error_*.log（把上面的错误发我即可定位）。",
             )
+
+    def _v2_export_write_workbook(self, sheets, out_dir, base):
+        """写一个项目的多-sheet xlsx; 同名文件被占用(多半在 Excel 里开着)→ 自动加 (1)/(2)… 后缀重试,
+        不让一个锁住的文件毁掉整次导出。返回实际写出的文件名。全失败(如目录只读)→ 抛 PermissionError。"""
+        import os
+
+        from costflow.services.excel_workbook_export import export_views
+
+        last = None
+        for i in range(20):
+            fname = f"{base}.xlsx" if i == 0 else f"{base}({i}).xlsx"
+            try:
+                export_views(sheets, os.path.join(out_dir, fname))
+                return fname
+            except PermissionError as e:  # 同名被占用 → 换名再试
+                last = e
+                continue
+        raise last or PermissionError("write failed")
 
     # ---- #15 导出: live grid 驱动(所见即所得)的范围/视角/列控制 + 状态保存还原 ----
     def _v2_export_capture_state(self):
