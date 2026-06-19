@@ -755,6 +755,135 @@ class GridMixin:
         )
         mw.load(building, benchmark, contract)
 
+    # ---- #15 增量2: 单项目财务视角导出(科目/流程/供应商/费用类别)---------------------------
+    def _v2_export_hide_ids_for_project(self, records, project_id) -> set:
+        """该项目导出时要隐藏的拆分行 id: 这些 records 里 recognized_project_id != pid 的叶子(及空父)。
+
+        复用与项目筛选完全相同的 ``compute_leaf_hide_ids`` + ``project_recognition_row`` → 导出口径与
+        界面「筛到该项目」逐叶子一致(一条流程拆给多项目时, 该项目文件只含该项目的叶子)。"""
+        from costflow.cost_rollup import project_recognition_row
+        from costflow.services.project_filter_logic import compute_leaf_hide_ids
+
+        eng = self._costflow_split_engine
+        if eng is None:
+            return set()
+        pid = str(project_id)
+
+        def keep_leaf(sr):
+            prow = project_recognition_row(sr, eng)
+            return str(getattr(prow, "recognized_project_id", "") or "") == pid
+
+        rows = []
+        for rec in records or []:
+            rows.extend(eng.rows_by_record.get(rec.record_id) or [])
+        try:
+            return compute_leaf_hide_ids(rows, keep_leaf)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_export_hide_ids_for_project warning: {e}")
+            return set()
+
+    def _v2_build_rows_for_export(self, view_mode, project_id):
+        """按单项目构建某视角的 ``GridRow``(+ 合计行), 供 #15 导出。
+
+        复用 ``_v2_refresh_grid`` 完全相同的 context 装配(contracts/budgets/overrides/resolver…, 全是
+        project-independent), 只换: records(scope 到该项目)+ view_mode + hide_ids(隐藏别项目叶子)。
+        临时切 ``self._v2_view_mode`` 让按 view_mode 分支的 context 助手(项目预算等)取对, 完后还原,
+        **不刷新 live 视图**(纯离屏装配)。"""
+        from costflow.views.presenter import build_rows
+
+        engine = self._costflow_split_engine
+        cost_codes = self._costflow_cost_codes
+        if engine is None or cost_codes is None:
+            return []
+        pid = str(project_id)
+        mode_val = getattr(view_mode, "value", "")
+        saved_mode = self._v2_view_mode
+        try:
+            self._v2_view_mode = view_mode
+            records = list(getattr(self, "_costflow_records", []) or [])
+            if mode_val in ("cost_code", "supplier", "fee_category", "worker_roster"):
+                records = self._v2_inject_off_process(records)
+            self._v2_ensure_splits_for_records(records)
+
+            def _has_pid_leaf(rec):
+                for sr in engine.rows_by_record.get(rec.record_id, []) or []:
+                    if str(getattr(sr, "recognized_project_id", "") or "") == pid:
+                        return True
+                return False
+
+            scoped = [r for r in records if _has_pid_leaf(r)]
+            hide_ids = self._v2_export_hide_ids_for_project(scoped, pid)
+            contracts_by_row = self._v2_build_contracts_by_row(
+                engine, scoped, hide_split_row_ids=hide_ids
+            )
+            rows = build_rows(
+                scoped,
+                engine,
+                cost_codes,
+                view_mode=view_mode,
+                contracts_by_row=contracts_by_row,
+                budgets=self._v2_load_budgets(),
+                external_costs=self._v2_load_external_costs(),
+                download_status=getattr(self, "_v2_download_status_by_record", {}),
+                hide_split_row_ids=hide_ids,
+                flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                user_modified_cells=self._v2_user_modified_cells(),
+                adjustment_logs=self._v2_adjustment_logs(),
+                analysis_overrides=self._v2_analysis_overrides(),
+                metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                project_resolver=self._v2_project_resolver(),
+                vendor_resolver=self._v2_vendor_resolver(),
+                cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
+                project_budgets_by_code=self._v2_project_budgets_for_records(
+                    scoped, hide_split_row_ids=hide_ids
+                ),
+                worker_roster=self._v2_load_worker_roster(),
+                worker_codes_by_name=self._v2_worker_codes_by_name(),
+                vendor_scope_by_id=self._v2_vendor_scope_by_id(),
+            )
+            # 合计行(所见即所得, 与 live 视图同口径)。
+            try:
+                from costflow.views.grid_columns import visible_columns
+                from costflow.views.presenter import build_footer_row
+
+                hidden = self._v2_hidden_keys_for_mode(view_mode)
+                footer = build_footer_row(
+                    rows,
+                    visible_columns(view_mode, hidden),
+                    view_mode,
+                    budget_grand_total=self._v2_budget_grand_total_for_records(
+                        scoped, hide_split_row_ids=hide_ids
+                    ),
+                )
+                if footer is not None:
+                    rows = list(rows) + [footer]
+            except Exception as e:  # noqa: BLE001 — 合计行失败不连累数据行
+                print(f"export footer warning ({pid}/{mode_val}): {e}")
+            return rows
+        finally:
+            self._v2_view_mode = saved_mode
+
+    def _v2_export_financial_view_sheets(self, project_id):
+        """#15 增量2: 单项目 科目/流程/供应商/费用类别 视角 sheet 列表(所见即所得 + 合计行)。"""
+        from costflow.services.project_export import grid_rows_to_export_sheet
+        from costflow.views.grid_columns import ViewMode, visible_columns
+
+        specs = [
+            (ViewMode.COST_CODE, "科目视角"),
+            (ViewMode.FLOW, "流程视角"),
+            (ViewMode.SUPPLIER, "供应商视角"),
+            (ViewMode.FEE_CATEGORY, "费用类别视角"),
+        ]
+        out = []
+        for vm, name in specs:
+            try:
+                rows = self._v2_build_rows_for_export(vm, project_id)
+                cols = visible_columns(vm, self._v2_hidden_keys_for_mode(vm))
+                out.append(grid_rows_to_export_sheet(rows, cols, name))
+            except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本导出
+                print(f"export {name} sheet warning ({project_id}): {e}")
+        return out
+
     # ---- #16a 指标分析范围筛选(默认全部, 可按项目类型/成本经办人/批量项目缩) ---------------
     def _v2_update_metrics_scope_button(self) -> None:
         """指标分析工具条「筛选范围」按钮: 仅指标视图显示, 文案反映当前范围(全部/N 个项目)。"""

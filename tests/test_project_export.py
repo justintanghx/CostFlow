@@ -119,3 +119,55 @@ def test_export_menu_routes_to_hierarchy_not_new_button(main_window, monkeypatch
 
     assert calls["hier"] == ["selected", "all"]
     assert calls["data"] == ["excel"]  # 仅「当前显示页」走原导出; CSV 选择项目不导
+
+
+def _any_recognized_pid(window):
+    eng = window._costflow_split_engine
+    for rows in (getattr(eng, "rows_by_record", {}) or {}).values():
+        for sr in rows:
+            pid = str(getattr(sr, "recognized_project_id", "") or "")
+            if pid:
+                return pid
+    return "NO_SUCH_PID"
+
+
+def test_financial_view_export_scopes_and_restores_view_mode(loaded_window):
+    # #15 增量2: 单项目财务视角导出——离屏装配不改 live view_mode, 产出 4 张 ExportSheet。
+    from costflow.services.excel_workbook_export import ExportSheet
+    from costflow.views.grid_columns import ViewMode
+
+    win = loaded_window
+    pid = _any_recognized_pid(win)
+    saved = win._v2_view_mode
+
+    rows = win._v2_build_rows_for_export(ViewMode.COST_CODE, pid)
+    assert win._v2_view_mode == saved  # ★离屏装配后 live 视角必须还原
+    assert isinstance(rows, list)
+
+    sheets = win._v2_export_financial_view_sheets(pid)
+    assert [s.name for s in sheets] == ["科目视角", "流程视角", "供应商视角", "费用类别视角"]
+    assert all(isinstance(s, ExportSheet) for s in sheets)
+
+
+def test_export_hide_ids_keeps_only_target_project_leaves(loaded_window):
+    # scope 正确性: hide_ids 恰好隐藏「别项目叶子」, 留下的叶子识别项目全 == 目标 pid。
+    win = loaded_window
+    eng = win._costflow_split_engine
+    pid = _any_recognized_pid(win)
+    if pid == "NO_SUCH_PID":
+        return  # 合成库无识别项目 → 跳过(真实库验)
+    records = [
+        r
+        for r in (win._costflow_records or [])
+        if any(
+            str(getattr(sr, "recognized_project_id", "") or "") == pid
+            for sr in eng.rows_by_record.get(r.record_id, []) or []
+        )
+    ]
+    hide = win._v2_export_hide_ids_for_project(records, pid)
+    # 所有「未隐藏的取数叶子」识别项目都应是目标 pid(别项目叶子已进 hide)。
+    for rec in records:
+        for sr in eng.rows_by_record.get(rec.record_id, []) or []:
+            rpid = str(getattr(sr, "recognized_project_id", "") or "")
+            if rpid and rpid != pid and getattr(sr, "row_id", None) is not None:
+                assert sr.row_id in hide, f"别项目叶子 {sr.row_id}({rpid}) 应被隐藏"
