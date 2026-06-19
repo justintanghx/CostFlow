@@ -5065,6 +5065,13 @@ class MainWindow(
                             sheets.append(self._v2_dyn_grid.export_snapshot(name))
                         except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
                             print(f"export {name} ({pid}) warning: {e}")
+                    # 付款视角(独立栈页, 所见即所得=用付款控件自身导出; scope 已设)。
+                    try:
+                        pay = self._v2_export_payment_sheet()
+                        if pay is not None:
+                            sheets.append(pay)
+                    except Exception as e:  # noqa: BLE001
+                        print(f"export 付款视角 ({pid}) warning: {e}")
                     if sheets:
                         fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
                         export_views(sheets, os.path.join(out_dir, fname))
@@ -5137,6 +5144,38 @@ class MainWindow(
             drop_columns or set()
         )
         self._v2_refresh_grid()
+
+    def _v2_export_payment_sheet(self):
+        """付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身
+        ``export_sheets()`` 导出。单项目→取该项目 sheet(非汇总), 重命名「付款视角」。无数据返回 None。"""
+        from costflow.services.excel_workbook_export import ExportSheet
+        from costflow.views.grid_columns import ViewMode
+
+        pw = getattr(self, "_v2_payment_widget", None)
+        if pw is None:
+            return None
+        self._v2_view_mode = ViewMode.PAYMENT
+        self._v2_refresh_grid()  # PAYMENT 分支 → _v2_load_payment_view(已 scope 到该项目)
+        try:
+            from costflow.views.payment_widget import SUMMARY_TAB_LABEL
+
+            sheets = pw.export_sheets()
+        except Exception as e:  # noqa: BLE001
+            print(f"payment export_sheets warning: {e}")
+            return None
+        if not sheets:
+            return None
+        proj = [s for s in sheets if s.name != SUMMARY_TAB_LABEL] or sheets
+        src = proj[-1]
+        return ExportSheet(
+            name="付款视角",
+            columns=src.columns,
+            rows=src.rows,
+            freeze_header_rows=getattr(src, "freeze_header_rows", 1),
+            merges=getattr(src, "merges", []),
+            outline_levels=getattr(src, "outline_levels", []),
+            collapsed_rows=getattr(src, "collapsed_rows", []),
+        )
 
     def _v2_export_pick_columns(self, grid_views):
         """owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。
