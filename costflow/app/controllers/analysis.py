@@ -1489,6 +1489,25 @@ class AnalysisMixin:
 
         print(f"unknown toolbar action: {action_id} payload={payload}")
 
+    def _v2_reload_master_indexes(self) -> None:
+        """轻量: 用最新主数据重建 项目/供应商 索引(resolver / presenter 名字映射、供应商主数据视图行
+        都从这取)。**即时**跑(很便宜, 只 load_*_from_db)→ 主数据视图新增/改名/删除即现; 重活(重识别
+        未识别的流程叶子)另由防抖的 :meth:`_v2_rerecognize_after_master_change` 做(C2)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.master_data_sync import load_projects_from_db, load_vendors_from_db
+
+            self._costflow_projects = load_projects_from_db(db)
+            self._costflow_vendors = load_vendors_from_db(db)
+            engine = getattr(self, "_costflow_split_engine", None)
+            if engine is not None:
+                engine.project_index = self._costflow_projects
+                engine._project_resolver = None
+        except Exception as e:  # noqa: BLE001 — 索引重建失败不应中断保存
+            print(f"_v2_reload_master_indexes warning: {e}")
+
     def _v2_rerecognize_after_master_change(self) -> None:
         """第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。
 
@@ -1505,24 +1524,17 @@ class AnalysisMixin:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             from costflow.db import FlowTransactionDAO
-            from costflow.master_data_sync import (
-                load_projects_from_db,
-                load_vendors_from_db,
-                rerecognize_unmatched_vendors,
-            )
+            from costflow.master_data_sync import rerecognize_unmatched_vendors
 
-            # 1) 用最新主数据重建索引(resolver / presenter 名字映射都从这里取)。
-            new_projects = load_projects_from_db(db)
-            new_vendors = load_vendors_from_db(db)
-            self._costflow_projects = new_projects
-            self._costflow_vendors = new_vendors
+            # 1) 用最新主数据重建索引(轻量; _v2_after_master_data_changed 已即时跑过一次让视图即现, 这里
+            #    确保用最新索引重识别)。
+            self._v2_reload_master_indexes()
+            new_vendors = self._costflow_vendors
 
-            # 2) 项目侧: 换引擎 index + 清 resolver 缓存 → 重识别未识别叶子 → 增量持久化。
+            # 2) 项目侧(重活): 重识别未识别叶子 → 增量持久化(故本方法防抖跑)。
             engine = getattr(self, "_costflow_split_engine", None)
             changed_pids = []
             if engine is not None:
-                engine.project_index = new_projects
-                engine._project_resolver = None
                 changed_pids = engine.rerecognize_unmatched()
                 if changed_pids:
                     self._v2_persist_split_records(changed_pids)
@@ -1573,13 +1585,42 @@ class AnalysisMixin:
 
     def _v2_after_master_data_changed(self) -> None:
         """主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾:
-        标记 DB 脏 → 用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""
+        标记 DB 脏 → (防抖)用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
-        # #8(owner 2026-06-18): 改了项目名后, 让左侧导航的项目名缓存失效→下次开侧栏读到新名称
-        # （原 _nav_pid_names_cache 建好后从不刷新, 导致新填的项目名不重开软件不显示）。
+        # #8(owner 2026-06-18): 改了项目名后, 让左侧导航的项目名缓存失效→下次开侧栏读到新名称。
         self._nav_pid_names_cache = None
-        self._v2_rerecognize_after_master_change()
+        # 主数据改动本身(新增/改名/删除)**即时**生效: 先轻量重建主数据索引(供应商/项目视图的行从这取),
+        # 再刷新当前视图 → 新行 materialize / 改名即现(主数据视图行数少, build_rows 快 + C1 缓存)。
+        self._v2_reload_master_indexes()
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+        # C2(项目信息编辑卡, owner 2026-06-18): 但「用新主数据重识别**未识别的流程叶子**」是重活(扫全库 +
+        # 重算筛选)。原来每次编辑都同步跑(WaitCursor 几秒)→ 逐次编辑都卡。改为**防抖**: 连续编辑只在停手
+        # ~350ms 后跑一次重识别 + 再刷新。★编辑已即时落盘 + 上面已即时刷, 重识别延后绝不丢数据(同 #19 铁律)。
+        self._v2_schedule_rerecognize()
+
+    def _v2_schedule_rerecognize(self, delay_ms: int = 350) -> None:
+        """防抖调度主数据改动后的重识别+刷新——连续编辑合并成一次, 杜绝逐字卡顿。"""
+        try:
+            from PyQt6.QtCore import QTimer
+        except Exception:  # 无 Qt(极少) → 直接同步跑, 不丢功能
+            self._v2_run_scheduled_rerecognize()
+            return
+        t = getattr(self, "_v2_rerecognize_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._v2_run_scheduled_rerecognize)
+            self._v2_rerecognize_timer = t
+        t.start(int(delay_ms))
+
+    def _v2_run_scheduled_rerecognize(self) -> None:
+        """防抖到点: 跑一次重识别 + 刷新(测试无事件循环时可直接调本方法模拟到点)。"""
+        try:
+            self._v2_rerecognize_after_master_change()
+        except Exception as e:  # noqa: BLE001 — 重识别失败不应中断
+            print(f"scheduled rerecognize warning: {e}")
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
 

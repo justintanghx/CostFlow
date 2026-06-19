@@ -55,6 +55,9 @@ def test_recognized_vendor_empty_shows_label(loaded_window, sample_projects):
     # 收款单位为空 + 无识别 → 显示「空收款单位」。
     rec.effective["payee"] = ""
     rec.derived = {}
+    # 本测试直接改内存 rec(绕过会 bump data_gen 的编辑/识别路径)→ 显式清 C1 每视角缓存,
+    # 模拟真实改动后的重建(真实路径靠 data_gen/内容指纹自动失效, 见 test_grid_rows_cache)。
+    window._v2_grid_rows_cache = {}
     window._v2_refresh_all_views()
     main = _row(window, target.row_id)
     assert main is not None
@@ -70,6 +73,7 @@ def test_recognized_vendor_unmatched_shows_original_payee(loaded_window, sample_
     rec = window._record_by_id(target.record_id)
     rec.effective["payee"] = "Some Raw Payee"
     rec.derived = {}  # 无识别结果(未匹配)
+    window._v2_grid_rows_cache = {}  # 直接改内存 rec → 显式清 C1 缓存模拟真实改动后的重建(同上)
     window._v2_refresh_all_views()
     # 找不到标准供应商 → 显示原收款单位名。
     assert _row(window, target.row_id).cells.get("recognized_vendor_name") == "Some Raw Payee"
