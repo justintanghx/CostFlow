@@ -144,9 +144,19 @@ def test_financial_view_export_scopes_and_restores_view_mode(loaded_window):
     assert win._v2_view_mode == saved  # ★离屏装配后 live 视角必须还原
     assert isinstance(rows, list)
 
-    sheets = win._v2_export_financial_view_sheets(pid)
-    assert [s.name for s in sheets] == ["科目视角", "流程视角", "供应商视角", "费用类别视角"]
+    sheets = win._v2_export_project_view_sheets(pid, "测试项目")
+    # owner 2026-06-19 顺序(增量4 的 项目预算/付款/成本报告 暂缺)。
+    assert [s.name for s in sheets] == [
+        "科目视角",
+        "合同台账",
+        "流程视角",
+        "无流程付款",
+        "供应商视角",
+        "费用类别视角",
+        "工人名单",
+    ]
     assert all(isinstance(s, ExportSheet) for s in sheets)
+    assert win._v2_view_mode == saved  # 主数据视角的 _nav_scope 临时切也须还原
 
 
 def test_export_hide_ids_keeps_only_target_project_leaves(loaded_window):

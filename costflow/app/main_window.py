@@ -5025,9 +5025,9 @@ class MainWindow(
         written = []
         for pid in pids:
             try:
-                sheets = build_project_sheets(db, pid, summary)
-                # 增量2: 科目/流程/供应商/费用类别 财务视角(单项目, 含合计行)。
-                sheets.extend(self._v2_export_financial_view_sheets(pid))
+                sheets = build_project_sheets(db, pid, summary)  # 全项目汇总 + 成本汇总 + 项目信息
+                # 各视角 sheet(科目/合同台账/流程/无流程付款/供应商/费用类别/工人名单; owner 顺序)。
+                sheets.extend(self._v2_export_project_view_sheets(pid, names.get(pid, pid)))
                 fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
                 export_views(sheets, os.path.join(out_dir, fname))
                 written.append(fname)

@@ -863,25 +863,65 @@ class GridMixin:
         finally:
             self._v2_view_mode = saved_mode
 
-    def _v2_export_financial_view_sheets(self, project_id):
-        """#15 增量2: 单项目 科目/流程/供应商/费用类别 视角 sheet 列表(所见即所得 + 合计行)。"""
+    def _v2_export_build_rows_sheet(self, view_mode, project_id, name):
+        """单项目 build_rows 视角(科目/流程/供应商/费用类别/工人名单)→ ExportSheet(所见即所得+合计行)。"""
         from costflow.services.project_export import grid_rows_to_export_sheet
-        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.grid_columns import visible_columns
 
-        specs = [
-            (ViewMode.COST_CODE, "科目视角"),
-            (ViewMode.FLOW, "流程视角"),
-            (ViewMode.SUPPLIER, "供应商视角"),
-            (ViewMode.FEE_CATEGORY, "费用类别视角"),
-        ]
+        rows = self._v2_build_rows_for_export(view_mode, project_id)
+        cols = visible_columns(view_mode, self._v2_hidden_keys_for_mode(view_mode))
+        return grid_rows_to_export_sheet(rows, cols, name)
+
+    def _v2_export_master_view_sheet(self, view_key, project_id, name):
+        """单项目主数据视角(无流程付款/合同台账)→ ExportSheet。复用界面项目级过滤
+        ``_nav_filter_master_rows``(临时把 _nav_scope 设成该项目 → 与界面「筛到该项目」逐行一致),
+        完后还原, 不扰 live。去掉末尾「新增/插入」空行(那是编辑用, 不该进导出)。"""
+        from costflow.services.project_export import grid_rows_to_export_sheet
+        from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_contract_ledger_rows, build_off_process_rows
+
+        db = self._costflow_db
+        saved_scope = getattr(self, "_nav_scope", None)
+        try:
+            self._nav_scope = Scope(SCOPE_PROJECT_ID_KEY, str(project_id))
+            if view_key == "off_process_cost":
+                rows = self._nav_filter_master_rows(build_off_process_rows(db), "off_process_cost")
+                vm = ViewMode.OFF_PROCESS_COST
+            else:
+                rows = build_contract_ledger_rows(
+                    db,
+                    cost_codes=self._costflow_cost_codes,
+                    project_resolver=self._v2_project_resolver(),
+                )
+                rows = self._nav_filter_master_rows(rows, "contract_ledger")
+                vm = ViewMode.CONTRACT_LEDGER
+            rows = [r for r in rows if not (getattr(r, "raw_cells", {}) or {}).get("is_blank_add")]
+            return grid_rows_to_export_sheet(rows, visible_columns(vm), name)
+        finally:
+            self._nav_scope = saved_scope
+
+    def _v2_export_project_view_sheets(self, project_id, project_name):
+        """#15: 单项目各视角 sheet(owner 2026-06-19 顺序; 增量4 的 项目预算/付款/成本报告 暂缺)。"""
+        from costflow.views.grid_columns import ViewMode
+
         out = []
-        for vm, name in specs:
+
+        def _add(fn, *a):
             try:
-                rows = self._v2_build_rows_for_export(vm, project_id)
-                cols = visible_columns(vm, self._v2_hidden_keys_for_mode(vm))
-                out.append(grid_rows_to_export_sheet(rows, cols, name))
+                s = fn(*a)
+                if s is not None:
+                    out.append(s)
             except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本导出
-                print(f"export {name} sheet warning ({project_id}): {e}")
+                print(f"export sheet warning ({project_id}): {e}")
+
+        _add(self._v2_export_build_rows_sheet, ViewMode.COST_CODE, project_id, "科目视角")
+        _add(self._v2_export_master_view_sheet, "contract_ledger", project_id, "合同台账")
+        _add(self._v2_export_build_rows_sheet, ViewMode.FLOW, project_id, "流程视角")
+        _add(self._v2_export_master_view_sheet, "off_process_cost", project_id, "无流程付款")
+        _add(self._v2_export_build_rows_sheet, ViewMode.SUPPLIER, project_id, "供应商视角")
+        _add(self._v2_export_build_rows_sheet, ViewMode.FEE_CATEGORY, project_id, "费用类别视角")
+        _add(self._v2_export_build_rows_sheet, ViewMode.WORKER_ROSTER, project_id, "工人名单")
         return out
 
     # ---- #16a 指标分析范围筛选(默认全部, 可按项目类型/成本经办人/批量项目缩) ---------------
