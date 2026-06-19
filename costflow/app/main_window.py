@@ -5058,6 +5058,12 @@ class MainWindow(
             return
 
         saved = self._v2_export_capture_state()
+        # ★导出期间先清掉主表格的冻结列(还原时按原视角重应用)。否则离屏驱动主表格切视角时, 冻结叠加层
+        # (第二个表格)会被反复 churn 乱 → 白色裂缝 + 可能令 export_snapshot/写盘失败(owner 报障根因)。
+        try:
+            self._v2_dyn_grid.set_frozen_count(0)
+        except Exception:
+            pass
         written = []
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -5126,8 +5132,21 @@ class MainWindow(
             if pf is not None:
                 pf.set_confirmed_names(saved.get("names") or [], emit=False)
             self._v2_apply_filters(immediate=True)
-            if saved.get("view") is not None:
-                self._v2_on_view_mode_changed(saved["view"])
+            view = saved.get("view")
+            if view is not None:
+                # 强制按原视角重渲染(不靠 _v2_on_view_mode_changed 同 mode 提前 return), 再重应用该视角
+                # 冻结列 → 导出前是冻着的、导出后原样冻回, 用户全程无感。
+                self._v2_view_mode = view
+                self._v2_hidden_keys = self._v2_hidden_keys_for_mode(view)
+                try:
+                    self._v2_load_header_state_for_mode(view)
+                except Exception:
+                    pass
+                self._v2_refresh_grid()
+                try:
+                    self._v2_apply_frozen_count_for_mode()
+                except Exception:
+                    pass
         except Exception as e:  # noqa: BLE001 — 还原失败不应崩溃(已导完)
             print(f"export restore warning: {e}")
 

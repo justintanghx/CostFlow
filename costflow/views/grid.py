@@ -2118,6 +2118,16 @@ class Grid(QTableView):
         self._update_frozen_geometry()
         self._update_footer_geometry()
         self._update_corner_geometry()  # Step4/5: 重定位左上角格子控件
+
+    def showEvent(self, event):  # type: ignore[override]
+        super().showEvent(event)
+        # ★冻结列总保险(owner 2026-06-19, 反复白裂缝): 每次本表格重新显示都**立即**强制重对齐冻结叠加层。
+        # 任何代码路径(栈页来回切 / 导出驱动 / 隐藏期被改动)若漏了同步、留下白裂缝, 一回到本表格即纠正。
+        if self._frozen_count > 0:
+            try:
+                self._sync_frozen_view()
+            except RuntimeError:
+                pass
         # 窗口/分隔条拖动后, Qt 可能继续微调列宽(伸缩列); 延后核对兜底, 冻结区始终贴合。
         self._schedule_frozen_reconcile()
 
