@@ -53,6 +53,18 @@ class ExportCell:
 
 
 @dataclass
+class ExportChart:
+    """原生 Excel 柱状+折线组合图(从写入工作表的数据块生成, 非图片——Excel 里可编辑/缩放)。
+
+    付款视角的「每月支付额」就用它: ``categories``=期间(月/周/季), ``values``=每期总额; 柱显量、线显势。"""
+
+    title: str
+    categories: list  # X 轴(期间)
+    values: list  # 每期数值(柱与线同源, 与界面 matplotlib 图同口径)
+    value_title: str = "每期支付额"  # 数值列标题(图例/数据块表头)
+
+
+@dataclass
 class ExportSheet:
     name: str
     columns: list[ExportColumn]
@@ -63,8 +75,8 @@ class ExportSheet:
     # 每个数据行的 Excel 大纲层级(0=无, 1/2/3=科目层级) 与是否折叠隐藏。
     outline_levels: list[int] = field(default_factory=list)
     collapsed_rows: list[bool] = field(default_factory=list)
-    # 嵌入图片: [(png_bytes, anchor_cell)], 如付款视角的柱状+折线图(渲染成 PNG 钉在表下方)。
-    images: list[tuple[bytes, str]] = field(default_factory=list)
+    # 原生 Excel 图(柱状+折线), 如付款视角的每月支付额图。从写入表的数据块生成, 非图片。
+    charts: list = field(default_factory=list)  # list[ExportChart]
 
 
 _HEADER_FILL = "DCE7F7"
@@ -129,18 +141,8 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
         except Exception:
             continue
 
-    # 嵌入图片(付款柱状+折线图等): 钉在指定锚点单元格。
-    for png_bytes, anchor in getattr(sheet, "images", None) or []:
-        if not png_bytes:
-            continue
-        try:
-            import io
-
-            from openpyxl.drawing.image import Image as _XLImage
-
-            ws.add_image(_XLImage(io.BytesIO(png_bytes)), anchor)
-        except Exception:
-            continue  # openpyxl/Pillow 缺失或图片异常 → 跳过图片, 不毁整表
+    # 原生 Excel 柱状+折线图(付款视角每月支付额): 在表下方写数据块, 再据其生成 Excel 自带的图(可编辑)。
+    _write_native_charts(ws, sheet, ncols)
 
     # 冻结表头。
     fr = max(0, int(sheet.freeze_header_rows or 0))
@@ -148,6 +150,54 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
         ws.freeze_panes = f"A{fr + 1}"
     # 大纲方框显示在上方(与界面"开关行在父级"一致)。
     ws.sheet_properties.outlinePr.summaryBelow = False
+
+
+def _write_native_charts(ws, sheet: ExportSheet, ncols: int) -> None:
+    """据 ``sheet.charts`` 在表右侧写「期间|数值」数据块, 再生成**原生 Excel 柱状+折线组合图**(钉在表
+    下方)。是 Excel 自带的图(可在 Excel 里编辑/改样式/缩放), 不是图片。"""
+    charts = getattr(sheet, "charts", None) or []
+    if not charts:
+        return
+    try:
+        from openpyxl.chart import BarChart, LineChart, Reference
+    except Exception:
+        return
+    data_col0 = ncols + 2  # 数据块放主表右侧(隔一列), 不挤主表
+    chart_row = 1 + len(sheet.rows) + 3  # 图锚在表下方
+    for ci, ch in enumerate(charts):
+        cats = list(getattr(ch, "categories", None) or [])
+        vals = list(getattr(ch, "values", None) or [])
+        if not cats:
+            continue
+        cat_col = data_col0 + ci * 3  # 多图各占一组数据列
+        val_col = cat_col + 1
+        ws.cell(row=1, column=cat_col, value="期间")
+        ws.cell(row=1, column=val_col, value=getattr(ch, "value_title", "") or "金额")
+        for i in range(len(cats)):
+            ws.cell(row=2 + i, column=cat_col, value=cats[i])
+            ws.cell(row=2 + i, column=val_col, value=(vals[i] if i < len(vals) else None))
+        last = 1 + len(cats)
+        data = Reference(ws, min_col=val_col, min_row=1, max_row=last)
+        cref = Reference(ws, min_col=cat_col, min_row=2, max_row=last)
+        bar = BarChart()
+        bar.type = "col"
+        bar.title = getattr(ch, "title", "") or ""
+        bar.add_data(data, titles_from_data=True)
+        bar.set_categories(cref)
+        line = LineChart()
+        line.add_data(data, titles_from_data=True)
+        line.set_categories(cref)
+        try:
+            bar += line  # 折线叠加到柱状(组合图: 柱显量、线显势, 同界面)
+        except Exception:
+            pass
+        bar.height = 7.5
+        bar.width = 16
+        try:
+            ws.add_chart(bar, f"A{chart_row}")
+        except Exception:
+            continue
+        chart_row += 16  # 下一个图在更下方
 
 
 def export_views(sheets: list[ExportSheet], path: str) -> str:

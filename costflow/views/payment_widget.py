@@ -314,7 +314,12 @@ class PaymentViewWidget(QWidget):
 
     def export_sheets(self) -> list:
         """把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。"""
-        from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+        from ..services.excel_workbook_export import (
+            ExportCell,
+            ExportChart,
+            ExportColumn,
+            ExportSheet,
+        )
 
         timelines, desc, names = self._loaded
         if not timelines:
@@ -346,14 +351,24 @@ class PaymentViewWidget(QWidget):
             ]
             erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
             sheet = ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
-            # 付款视角的「重中之重」= 柱状+折线图(owner 2026-06-19): 渲染成 PNG 钉在表下方一起导出。
+            # 付款视角的「重中之重」= 柱状+折线图(owner 2026-06-19): 用**原生 Excel 图**(从每月支付额数据
+            # 生成 Excel 自带的组合图, 可编辑/缩放), 不再是渲染图片。
             try:
-                from .payment_chart import payment_chart_png
+                from ..services.i18n import t
+                from .payment_chart import monthly_totals
 
-                png = payment_chart_png(timeline, self.current_granularity())
-                if png:
-                    sheet.images.append((png, f"A{len(erows) + 3}"))
-            except Exception as e:  # noqa: BLE001 — 图渲染失败不毁表
+                months, totals = monthly_totals(timeline)
+                if months:
+                    period = t(f"gran.{self.current_granularity()}", "月")
+                    sheet.charts.append(
+                        ExportChart(
+                            title=t("wd.payment.chart_title").format(p=period),
+                            categories=months,
+                            values=totals,
+                            value_title=t("wd.payment.chart_legend_bar").format(p=period),
+                        )
+                    )
+            except Exception as e:  # noqa: BLE001 — 图生成失败不毁表
                 from .payment_chart import log as _plog
 
                 _plog.info("付款导出图表跳过: %s", e)

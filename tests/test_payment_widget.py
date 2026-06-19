@@ -134,17 +134,34 @@ class PaymentWidgetTest(unittest.TestCase):
         w.load({})
         self.assertEqual(w.export_sheets(), [])
 
-    def test_export_sheets_include_chart_image(self):
-        # owner 2026-06-19: 付款视角的柱状+折线图是「重中之重」, 导出必须带上(渲染成 PNG 嵌入)。
+    def test_export_sheets_include_native_chart(self):
+        # owner 2026-06-19: 付款柱状+折线图是「重中之重」, 导出用**原生 Excel 图**(从数据生成, 非图片)。
         w = PaymentViewWidget()
         self.addCleanup(w.deleteLater)
         w.load({"P1": _p1(), "P2": _p2()})
         sheets = w.export_sheets()
-        # 每个 sheet(汇总 + 各项目)都带至少一张图。
-        self.assertTrue(all(len(s.images) >= 1 for s in sheets), [len(s.images) for s in sheets])
-        png, _anchor = sheets[0].images[0]
-        self.assertIsInstance(png, (bytes, bytearray))
-        self.assertEqual(bytes(png[:4]), b"\x89PNG")  # 是 PNG
+        self.assertTrue(all(len(s.charts) >= 1 for s in sheets), [len(s.charts) for s in sheets])
+        ch = sheets[0].charts[0]
+        self.assertTrue(ch.categories)  # 期间(月份)
+        self.assertEqual(len(ch.categories), len(ch.values))  # 每期一个值
+
+    def test_export_native_chart_writes_to_xlsx(self):
+        # 端到端: 原生图写进 .xlsx 后, openpyxl 读回该 sheet 里确实有图对象。
+        import os
+        import tempfile
+
+        from openpyxl import load_workbook
+
+        from costflow.services.excel_workbook_export import export_views
+
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load({"P1": _p1()})  # 单项目
+        path = os.path.join(tempfile.mkdtemp(), "pay.xlsx")
+        export_views(w.export_sheets(), path)
+        wb = load_workbook(path)
+        ws = wb[wb.sheetnames[-1]]
+        self.assertGreaterEqual(len(getattr(ws, "_charts", [])), 1)  # 原生图在
 
     def test_granularity_combo_defaults_month_and_emits(self):
         w = PaymentViewWidget()

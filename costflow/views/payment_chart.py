@@ -91,30 +91,6 @@ def _build_payment_figure(timeline: MonthlyPaymentTimeline, granularity: str):
     return fig, ax, bars, months, totals
 
 
-def payment_chart_png(
-    timeline: MonthlyPaymentTimeline, granularity: str = "month", dpi: int = 150
-) -> bytes | None:
-    """把付款柱状+折线图渲染成 **PNG bytes**(供导出嵌入 Excel, 所见即所得同款图)。
-
-    离屏(Agg 画布), 不依赖 Qt; 缺 matplotlib / 无月份数据 → ``None``。owner 2026-06-19: 付款视角
-    的图是「重中之重」, 导出必须带上。"""
-    fig, _ax, _bars, months, _totals = _build_payment_figure(timeline, granularity)
-    if fig is None or not months:
-        return None
-    try:
-        import io
-
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
-
-        FigureCanvasAgg(fig)  # 给离屏 figure 装 Agg 画布(不动全局后端, 不影响界面的 QtAgg 图)
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-        return buf.getvalue()
-    except Exception as e:  # noqa: BLE001 — 渲染失败不应毁掉整个导出
-        log.info("付款图表导出 PNG 失败: %s", e)
-        return None
-
-
 def payment_chart_widget(
     timeline: MonthlyPaymentTimeline,
     parent: QWidget | None = None,
