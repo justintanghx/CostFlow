@@ -99,3 +99,23 @@ def test_export_writes_multisheet_workbook(loaded_window, tmp_path):
     assert wb.sheetnames[0] == "全项目汇总"  # 第一个 sheet = 全项目汇总
     assert "成本汇总" in wb.sheetnames
     assert "项目信息" in wb.sheetnames
+
+
+def test_export_menu_routes_to_hierarchy_not_new_button(main_window, monkeypatch):
+    # owner 2026-06-19: 复用现有「导出」菜单(导出选择项目/所有项目), 不新建按钮。
+    # 锁: 选择/所有 项目(Excel)→ 层级导出; 当前显示页 → 原 export_data; 选择项目 CSV → 只提示不导。
+    import costflow.app.controllers.analysis as analysis_mod
+
+    win = main_window
+    calls = {"hier": [], "data": []}
+    monkeypatch.setattr(win, "_v2_export_project_hierarchy", lambda m: calls["hier"].append(m))
+    monkeypatch.setattr(win, "export_data", lambda m: calls["data"].append(m))
+    monkeypatch.setattr(analysis_mod.QMessageBox, "information", lambda *a, **k: None)
+
+    win._v2_on_toolbar_action("export.selected.xlsx", {})
+    win._v2_on_toolbar_action("export.all.xlsx", {})
+    win._v2_on_toolbar_action("export.current.xlsx", {})
+    win._v2_on_toolbar_action("export.selected.csv", {})  # CSV 多 sheet 不支持 → 只提示
+
+    assert calls["hier"] == ["selected", "all"]
+    assert calls["data"] == ["excel"]  # 仅「当前显示页」走原导出; CSV 选择项目不导

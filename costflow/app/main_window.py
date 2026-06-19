@@ -1502,12 +1502,6 @@ class MainWindow(
         self.btn_group_cost = QPushButton("按成本代码归类展示")
         self.btn_export_excel = QPushButton("导出 Excel")
         self.btn_export_csv = QPushButton("导出 CSV")
-        # #15(owner 2026-06-19): 导出项目层级表——每个选中项目一个多-sheet Excel(全项目汇总 + 各视角)。
-        self.btn_export_projects = QPushButton("导出项目层级表 ▾")
-        self.btn_export_projects.setToolTip(
-            "把项目从总到分导出成 Excel：每个项目一个文件(多 sheet)，第一个 sheet 是全项目汇总。\n"
-            "可导「当前筛选的项目」或「批量选择项目」。"
-        )
         self.btn_find = QPushButton("Ctrl+F 检索")
         self.btn_detach_table = QPushButton("单独窗口查看")
         # 条 9: 自动调整行高 / 返回默认行高 合并为一个切换按钮(默认 / 自动)。
@@ -1538,7 +1532,6 @@ class MainWindow(
         toolbar.addWidget(self.btn_group_cost)
         toolbar.addWidget(self.btn_export_excel)
         toolbar.addWidget(self.btn_export_csv)
-        toolbar.addWidget(self.btn_export_projects)
         toolbar.addWidget(self.btn_find)
         toolbar.addWidget(self.btn_row_height)
         toolbar.addWidget(self.btn_undo_tb)
@@ -2090,7 +2083,6 @@ class MainWindow(
         self.btn_group_cost.clicked.connect(self.toggle_cost_grouping)
         self.btn_export_excel.clicked.connect(lambda: self.export_data("excel"))
         self.btn_export_csv.clicked.connect(lambda: self.export_data("csv"))
-        self.btn_export_projects.clicked.connect(self._v2_open_export_projects_menu)
         self.btn_find.clicked.connect(self.show_search_dialog)
         self.btn_detach_table.clicked.connect(self.show_detached_table)
         # 条 9: 行高切换按钮(btn_row_height)已在创建时绑定 _toggle_row_height。
@@ -4932,17 +4924,6 @@ class MainWindow(
             mode = ""
         return labels.get(mode, "数据")
 
-    def _v2_open_export_projects_menu(self):
-        """#15: 「导出项目层级表 ▾」按钮 → 弹「当前筛选的项目 / 批量选择项目」菜单。"""
-        from PyQt6.QtWidgets import QMenu
-
-        menu = QMenu(self)
-        menu.addAction("当前筛选的项目…", lambda: self._v2_export_project_hierarchy("current"))
-        menu.addAction("批量选择项目…", lambda: self._v2_export_project_hierarchy("batch"))
-        btn = getattr(self, "btn_export_projects", None)
-        if btn is not None:
-            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
-
     def _v2_export_project_profiles_for_picker(self, names):
         """[{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。"""
         db = getattr(self, "_costflow_db", None)
@@ -4966,40 +4947,54 @@ class MainWindow(
         return out
 
     def _v2_export_resolve_pids(self, mode, names):
-        """解析要导出的项目: current=项目筛选定的(名称→pid 反查); batch=弹 ProjectPickerDialog 多选。"""
-        if mode == "current":
-            pf = getattr(self, "_v2_project_filter", None)
-            selected = set()
-            if pf is not None:
-                try:
-                    selected = set(getattr(pf.state(), "selected_names", None) or [])
-                except Exception:
-                    selected = set()
-            name_to_pid = {v: k for k, v in names.items()}  # 名称是唯一索引
-            chosen = {name_to_pid.get(n, n) for n in selected}
-            chosen = {p for p in chosen if p in names}
-            if not chosen:
-                QMessageBox.information(
-                    self,
-                    "导出项目层级表",
-                    "当前没有筛选具体项目。请先在左侧筛选要导出的项目，或改用「批量选择项目」。",
-                )
+        """解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目);
+        'all'=全部项目(多则二次确认, 防误导出几百个文件)。"""
+        if mode == "all":
+            pids = sorted(names.keys())
+            if not pids:
+                QMessageBox.information(self, "导出所有项目", "当前没有项目可导出。")
                 return []
-            return sorted(chosen)
+            if len(pids) > 20:
+                reply = QMessageBox.question(
+                    self,
+                    "导出所有项目",
+                    f"将为全部 {len(pids)} 个项目各生成一个 Excel 文件，确定继续？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return []
+            return pids
+        # selected: 弹选择器(默认勾上当前项目筛选选中的项目)。
         from costflow.views.project_picker_dialog import ProjectPickerDialog
 
+        preselect = set()
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None:
+            try:
+                sel_names = set(getattr(pf.state(), "selected_names", None) or [])
+                name_to_pid = {v: k for k, v in names.items()}  # 项目名是唯一索引
+                preselect = {name_to_pid.get(n, n) for n in sel_names} & set(names)
+            except Exception:
+                preselect = set()
         dlg = ProjectPickerDialog(
             self._v2_export_project_profiles_for_picker(names),
             multi=True,
-            title="批量选择要导出的项目",
+            title="选择要导出的项目",
             parent=self,
         )
+        try:
+            if preselect and hasattr(dlg, "set_checked"):
+                dlg.set_checked(preselect)
+        except Exception:
+            pass
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return []
         return [p for p in dlg.selected_ids() if p in names]
 
     def _v2_export_project_hierarchy(self, mode):
-        """#15: 每个选中项目导出一个多-sheet Excel(全项目汇总 + 各视角)。mode='current'|'batch'。"""
+        """#15: 每个选中项目导出一个多-sheet Excel(全项目汇总 + 各视角)。mode='selected'|'all'。
+
+        接现有「导出」菜单的「导出选择项目 (Excel)」/「导出所有项目 (Excel)」(非新建按钮)。"""
         import os
 
         db = getattr(self, "_costflow_db", None)

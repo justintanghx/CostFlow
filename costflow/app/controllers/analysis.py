@@ -1331,10 +1331,24 @@ class AnalysisMixin:
                 self.show_excel_requirements()  # 兜底
             return
 
-        # --- 导出数据库 ---
+        # --- 导出 ---
         if action_id.startswith("export."):
             mode = "excel" if action_id.endswith(".xlsx") else "csv"
-            self.export_data(mode)
+            # #15(owner 2026-06-19): 「导出选择项目/所有项目」= 每个项目一个多-sheet Excel(全项目汇总 +
+            # 各视角)。CSV 不支持多 sheet → 提示改用 Excel。「导出当前显示页」仍走原 export_data(所见即所得)。
+            if action_id.startswith("export.selected") or action_id.startswith("export.all"):
+                if mode == "csv":
+                    QMessageBox.information(
+                        self,
+                        "导出项目层级表",
+                        "「按项目导出」是多 sheet 的 Excel 文件，CSV 不支持多 sheet。\n请改用 Excel。",
+                    )
+                    return
+                self._v2_export_project_hierarchy(
+                    "selected" if action_id.startswith("export.selected") else "all"
+                )
+                return
+            self.export_data(mode)  # 导出当前显示页(所见即所得)
             return
 
         # --- 保存及同步 ---
