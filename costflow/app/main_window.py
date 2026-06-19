@@ -1502,6 +1502,12 @@ class MainWindow(
         self.btn_group_cost = QPushButton("按成本代码归类展示")
         self.btn_export_excel = QPushButton("导出 Excel")
         self.btn_export_csv = QPushButton("导出 CSV")
+        # #15(owner 2026-06-19): 导出项目层级表——每个选中项目一个多-sheet Excel(全项目汇总 + 各视角)。
+        self.btn_export_projects = QPushButton("导出项目层级表 ▾")
+        self.btn_export_projects.setToolTip(
+            "把项目从总到分导出成 Excel：每个项目一个文件(多 sheet)，第一个 sheet 是全项目汇总。\n"
+            "可导「当前筛选的项目」或「批量选择项目」。"
+        )
         self.btn_find = QPushButton("Ctrl+F 检索")
         self.btn_detach_table = QPushButton("单独窗口查看")
         # 条 9: 自动调整行高 / 返回默认行高 合并为一个切换按钮(默认 / 自动)。
@@ -1532,6 +1538,7 @@ class MainWindow(
         toolbar.addWidget(self.btn_group_cost)
         toolbar.addWidget(self.btn_export_excel)
         toolbar.addWidget(self.btn_export_csv)
+        toolbar.addWidget(self.btn_export_projects)
         toolbar.addWidget(self.btn_find)
         toolbar.addWidget(self.btn_row_height)
         toolbar.addWidget(self.btn_undo_tb)
@@ -2083,6 +2090,7 @@ class MainWindow(
         self.btn_group_cost.clicked.connect(self.toggle_cost_grouping)
         self.btn_export_excel.clicked.connect(lambda: self.export_data("excel"))
         self.btn_export_csv.clicked.connect(lambda: self.export_data("csv"))
+        self.btn_export_projects.clicked.connect(self._v2_open_export_projects_menu)
         self.btn_find.clicked.connect(self.show_search_dialog)
         self.btn_detach_table.clicked.connect(self.show_detached_table)
         # 条 9: 行高切换按钮(btn_row_height)已在创建时绑定 _toggle_row_height。
@@ -4923,6 +4931,119 @@ class MainWindow(
         except AttributeError:
             mode = ""
         return labels.get(mode, "数据")
+
+    def _v2_open_export_projects_menu(self):
+        """#15: 「导出项目层级表 ▾」按钮 → 弹「当前筛选的项目 / 批量选择项目」菜单。"""
+        from PyQt6.QtWidgets import QMenu
+
+        menu = QMenu(self)
+        menu.addAction("当前筛选的项目…", lambda: self._v2_export_project_hierarchy("current"))
+        menu.addAction("批量选择项目…", lambda: self._v2_export_project_hierarchy("batch"))
+        btn = getattr(self, "btn_export_projects", None)
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _v2_export_project_profiles_for_picker(self, names):
+        """[{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。"""
+        db = getattr(self, "_costflow_db", None)
+        prof = {}
+        if db is not None:
+            try:
+                for r in db.fetchall(
+                    "SELECT project_id, project_type, cost_owner FROM cloud_project_profile "
+                    "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+                ):
+                    prof[str(r["project_id"])] = (
+                        str(r["project_type"] or ""),
+                        str(r["cost_owner"] or ""),
+                    )
+            except Exception as e:  # noqa: BLE001 — 取不到 profile 不阻断, 退到只有名字
+                print(f"export picker profiles warning: {e}")
+        out = []
+        for pid, name in sorted(names.items(), key=lambda kv: str(kv[1])):
+            pt, co = prof.get(pid, ("", ""))
+            out.append({"pid": pid, "name": name, "project_type": pt, "cost_owner": co})
+        return out
+
+    def _v2_export_resolve_pids(self, mode, names):
+        """解析要导出的项目: current=项目筛选定的(名称→pid 反查); batch=弹 ProjectPickerDialog 多选。"""
+        if mode == "current":
+            pf = getattr(self, "_v2_project_filter", None)
+            selected = set()
+            if pf is not None:
+                try:
+                    selected = set(getattr(pf.state(), "selected_names", None) or [])
+                except Exception:
+                    selected = set()
+            name_to_pid = {v: k for k, v in names.items()}  # 名称是唯一索引
+            chosen = {name_to_pid.get(n, n) for n in selected}
+            chosen = {p for p in chosen if p in names}
+            if not chosen:
+                QMessageBox.information(
+                    self,
+                    "导出项目层级表",
+                    "当前没有筛选具体项目。请先在左侧筛选要导出的项目，或改用「批量选择项目」。",
+                )
+                return []
+            return sorted(chosen)
+        from costflow.views.project_picker_dialog import ProjectPickerDialog
+
+        dlg = ProjectPickerDialog(
+            self._v2_export_project_profiles_for_picker(names),
+            multi=True,
+            title="批量选择要导出的项目",
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return []
+        return [p for p in dlg.selected_ids() if p in names]
+
+    def _v2_export_project_hierarchy(self, mode):
+        """#15: 每个选中项目导出一个多-sheet Excel(全项目汇总 + 各视角)。mode='current'|'batch'。"""
+        import os
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            QMessageBox.information(self, "导出项目层级表", "数据库未初始化。")
+            return
+        names = self._nav_project_names()  # {pid: name}
+        pids = self._v2_export_resolve_pids(mode, names)
+        if not pids:
+            return
+        out_dir = QFileDialog.getExistingDirectory(
+            self, "选择导出目录（每个项目一个 Excel 文件）", self.script_dir()
+        )
+        if not out_dir:
+            return
+        from costflow.services.excel_workbook_export import export_views
+        from costflow.services.project_export import (
+            build_all_projects_summary_sheet,
+            build_project_sheets,
+            safe_filename,
+        )
+
+        try:
+            summary = build_all_projects_summary_sheet(db, pids)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "导出项目层级表", f"生成「全项目汇总」失败：\n{e}")
+            return
+        written = []
+        for pid in pids:
+            try:
+                sheets = build_project_sheets(db, pid, summary)
+                fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
+                export_views(sheets, os.path.join(out_dir, fname))
+                written.append(fname)
+            except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
+                print(f"export project {pid} warning: {e}")
+        if written:
+            QMessageBox.information(
+                self,
+                "导出完成",
+                f"已导出 {len(written)} 个项目文件到：\n{out_dir}",
+            )
+        else:
+            QMessageBox.warning(self, "导出项目层级表", "没有成功导出任何项目文件。")
 
     def export_data(self, mode):
         # 付款视角(大改造III C, req6): 当前是付款视角 → 导出复合控件各标签为多 sheet 带样式工作簿。
