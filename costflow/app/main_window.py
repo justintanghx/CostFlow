@@ -4991,56 +4991,205 @@ class MainWindow(
             return []
         return [p for p in dlg.selected_ids() if p in names]
 
-    def _v2_export_project_hierarchy(self, mode):
-        """#15: 每个选中项目导出一个多-sheet Excel(全项目汇总 + 各视角)。mode='selected'|'all'。
+    # owner 2026-06-19: 导出 grid 视角(所见即所得 export_snapshot)的顺序。项目预算/付款/成本报告是
+    # 独立栈页(非主 grid), 留后续增量。
+    _V2_EXPORT_GRID_VIEWS = (
+        ("cost_summary", "成本汇总"),
+        ("project_info", "项目信息"),
+        ("cost_code", "科目视角"),
+        ("contract_ledger", "合同台账"),
+        ("flow", "流程视角"),
+        ("off_process_cost", "无流程付款"),
+        ("supplier", "供应商视角"),
+        ("fee_category", "费用类别视角"),
+        ("worker_roster", "工人名单"),
+    )
 
-        接现有「导出」菜单的「导出选择项目 (Excel)」/「导出所有项目 (Excel)」(非新建按钮)。"""
+    def _v2_export_grid_view_specs(self):
+        from costflow.views.grid_columns import ViewMode
+
+        out = []
+        for val, name in self._V2_EXPORT_GRID_VIEWS:
+            try:
+                out.append((ViewMode(val), name))
+            except Exception:
+                pass
+        return out
+
+    def _v2_export_project_hierarchy(self, mode):
+        """#15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'|'all'。
+
+        owner 2026-06-19: 必须与「导出当前显示页」完全一致(真实合并单元格/样式/折叠都要)。做法 = 把
+        live grid scope 到每个项目、逐视角渲染, 再 ``self._v2_dyn_grid.export_snapshot()``——与「导出
+        当前页」**完全同一路径**。同步驱动(不 processEvents)→ 用户看不到中间切换, 完后 finally 还原原
+        视角/范围。接现有「导出」菜单(非新建按钮)。"""
         import os
 
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication
+
+        from costflow.services.excel_workbook_export import export_views
+        from costflow.services.project_export import safe_filename
+
         db = getattr(self, "_costflow_db", None)
-        if db is None:
-            QMessageBox.information(self, "导出项目层级表", "数据库未初始化。")
+        if db is None or self._v2_dyn_grid is None:
+            QMessageBox.information(self, "导出项目层级表", "数据未就绪。")
             return
         names = self._nav_project_names()  # {pid: name}
         pids = self._v2_export_resolve_pids(mode, names)
         if not pids:
+            return
+        grid_views = self._v2_export_grid_view_specs()
+        # owner #4: 导出前让用户按视角取消勾选不想要的列(默认全选)→ {view_value: set(去掉的列)} 或 None(取消)。
+        drop_cols = self._v2_export_pick_columns(grid_views)
+        if drop_cols is None:
             return
         out_dir = QFileDialog.getExistingDirectory(
             self, "选择导出目录（每个项目一个 Excel 文件）", self.script_dir()
         )
         if not out_dir:
             return
-        from costflow.services.excel_workbook_export import export_views
-        from costflow.services.project_export import (
-            build_all_projects_summary_sheet,
-            build_project_sheets,
-            safe_filename,
-        )
 
-        try:
-            summary = build_all_projects_summary_sheet(db, pids)
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "导出项目层级表", f"生成「全项目汇总」失败：\n{e}")
-            return
+        saved = self._v2_export_capture_state()
         written = []
-        for pid in pids:
-            try:
-                sheets = build_project_sheets(db, pid, summary)  # 全项目汇总 + 成本汇总 + 项目信息
-                # 各视角 sheet(科目/合同台账/流程/无流程付款/供应商/费用类别/工人名单; owner 顺序)。
-                sheets.extend(self._v2_export_project_view_sheets(pid, names.get(pid, pid)))
-                fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
-                export_views(sheets, os.path.join(out_dir, fname))
-                written.append(fname)
-            except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
-                print(f"export project {pid} warning: {e}")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for pid in pids:
+                try:
+                    self._v2_export_scope_to_project(pid, names.get(pid, pid))
+                    sheets = []
+                    for vm, name in grid_views:
+                        try:
+                            drop = drop_cols.get(getattr(vm, "value", ""), set())
+                            self._v2_export_render_view(vm, drop)
+                            sheets.append(self._v2_dyn_grid.export_snapshot(name))
+                        except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
+                            print(f"export {name} ({pid}) warning: {e}")
+                    if sheets:
+                        fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
+                        export_views(sheets, os.path.join(out_dir, fname))
+                        written.append(fname)
+                except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
+                    print(f"export project {pid} warning: {e}")
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._v2_export_restore_state(saved)
         if written:
             QMessageBox.information(
-                self,
-                "导出完成",
-                f"已导出 {len(written)} 个项目文件到：\n{out_dir}",
+                self, "导出完成", f"已导出 {len(written)} 个项目文件到：\n{out_dir}"
             )
         else:
             QMessageBox.warning(self, "导出项目层级表", "没有成功导出任何项目文件。")
+
+    # ---- #15 导出: live grid 驱动(所见即所得)的范围/视角/列控制 + 状态保存还原 ----
+    def _v2_export_capture_state(self):
+        pf = getattr(self, "_v2_project_filter", None)
+        return {
+            "view": self._v2_view_mode,
+            "nav_scope": getattr(self, "_nav_scope", None),
+            "names": sorted(pf.state().selected_names) if pf is not None else [],
+            "suppress": getattr(self, "_v2_suppress_project_default_view", False),
+            "summary_filter": getattr(self, "_v2_summary_display_filter", None),
+        }
+
+    def _v2_export_restore_state(self, saved):
+        self._v2_suppress_project_default_view = saved.get("suppress", False)
+        self._nav_scope = saved.get("nav_scope")
+        self._v2_summary_display_filter = saved.get("summary_filter")
+        pf = getattr(self, "_v2_project_filter", None)
+        try:
+            if pf is not None:
+                pf.set_confirmed_names(saved.get("names") or [], emit=False)
+            self._v2_apply_filters(immediate=True)
+            if saved.get("view") is not None:
+                self._v2_on_view_mode_changed(saved["view"])
+        except Exception as e:  # noqa: BLE001 — 还原失败不应崩溃(已导完)
+            print(f"export restore warning: {e}")
+
+    def _v2_export_scope_to_project(self, pid, name):
+        """把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。"""
+        from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
+
+        self._v2_suppress_project_default_view = True  # 防项目筛选变化强切流程视角
+        self._nav_scope = Scope(SCOPE_PROJECT_ID_KEY, str(pid))
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None and hasattr(pf, "set_confirmed_names"):
+            pf.set_confirmed_names([name], emit=False)
+        if hasattr(self, "_v2_apply_summary_display_filter"):
+            try:
+                self._v2_apply_summary_display_filter(project_ids={str(pid)}, persist=False)
+            except Exception:
+                pass
+        try:
+            self._v2_apply_filters(immediate=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"export scope warning ({pid}): {e}")
+
+    def _v2_export_render_view(self, view_mode, drop_columns):
+        """切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角
+        导出时额外隐藏的列(owner #4 取消勾选的); grid 按可见列自动重算合并 → 导出含正确合并。"""
+        self._v2_view_mode = view_mode
+        try:
+            self._v2_load_header_state_for_mode(view_mode)
+        except Exception:
+            pass
+        self._v2_hidden_keys = set(self._v2_hidden_keys_for_mode(view_mode)) | set(
+            drop_columns or set()
+        )
+        self._v2_refresh_grid()
+
+    def _v2_export_pick_columns(self, grid_views):
+        """owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。
+
+        返回 ``{view_value: set(取消勾选的列 key)}``; 用户取消对话框 → ``None``。"""
+        from PyQt6.QtWidgets import (
+            QCheckBox,
+            QDialog,
+            QDialogButtonBox,
+            QLabel,
+            QScrollArea,
+            QVBoxLayout,
+            QWidget,
+        )
+
+        from costflow.views.grid_columns import visible_columns
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("选择要导出的列")
+        dlg.resize(460, 600)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("不想要的列可取消勾选（默认全选）。按视角分组："))
+        scroll = QScrollArea(dlg)
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        boxes = {}  # (view_value, col_key) -> QCheckBox
+        for vm, name in grid_views:
+            header = QLabel(f"【{name}】")
+            header.setStyleSheet("font-weight:bold; color:#107c41; margin-top:6px;")
+            il.addWidget(header)
+            for c in visible_columns(vm):
+                cb = QCheckBox(str(getattr(c, "label", "") or getattr(c, "key", "")))
+                cb.setChecked(True)
+                il.addWidget(cb)
+                boxes[(getattr(vm, "value", ""), str(getattr(c, "key", "")))] = cb
+        il.addStretch(1)
+        scroll.setWidget(inner)
+        lay.addWidget(scroll, 1)
+        bb = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=dlg,
+        )
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        drop = {}
+        for (view_value, key), cb in boxes.items():
+            if not cb.isChecked():
+                drop.setdefault(view_value, set()).add(key)
+        return drop
 
     def export_data(self, mode):
         # 付款视角(大改造III C, req6): 当前是付款视角 → 导出复合控件各标签为多 sheet 带样式工作簿。
