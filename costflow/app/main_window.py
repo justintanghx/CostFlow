@@ -5064,7 +5064,18 @@ class MainWindow(
             self._v2_dyn_grid.set_frozen_count(0)
         except Exception:
             pass
+        from costflow.services.error_guard import log_exception
+
         written = []
+        errors = []  # 收集真实错误(写日志 + 失败时弹给 owner 看, 不再只 print 到看不见的 stdout)。
+
+        def _record_err(where, exc):
+            try:
+                log_exception(exc, context=f"导出 {where}")
+            except Exception:
+                pass
+            errors.append(f"{where}：{type(exc).__name__}: {exc}")
+
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             for pid in pids:
@@ -5087,22 +5098,35 @@ class MainWindow(
                                 if s is not None:
                                     sheets.append(s)
                         except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
-                            print(f"export {name} ({pid}) warning: {e}")
+                            _record_err(f"{name}({pid})", e)
                     if sheets:
                         fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
-                        export_views(sheets, os.path.join(out_dir, fname))
-                        written.append(fname)
+                        try:
+                            export_views(sheets, os.path.join(out_dir, fname))
+                            written.append(fname)
+                        except Exception as e:  # noqa: BLE001 — 写盘失败(openpyxl): 单独记, 别误归视角
+                            _record_err(f"写文件 {fname}", e)
                 except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
-                    print(f"export project {pid} warning: {e}")
+                    _record_err(f"项目 {pid}", e)
         finally:
             QApplication.restoreOverrideCursor()
             self._v2_export_restore_state(saved)
         if written:
-            QMessageBox.information(
-                self, "导出完成", f"已导出 {len(written)} 个项目文件到：\n{out_dir}"
-            )
+            tip = f"已导出 {len(written)} 个项目文件到：\n{out_dir}"
+            if errors:
+                tip += f"\n\n（{len(errors)} 个 sheet/项目有问题，详见 logs\\error_*.log）"
+            QMessageBox.information(self, "导出完成", tip)
         else:
-            QMessageBox.warning(self, "导出项目层级表", "没有成功导出任何项目文件。")
+            detail = "\n".join(errors[:6]) if errors else "（未捕获到具体错误）"
+            more = f"\n…另有 {len(errors) - 6} 条" if len(errors) > 6 else ""
+            QMessageBox.warning(
+                self,
+                "导出项目层级表",
+                "没有成功导出任何项目文件。具体原因：\n\n"
+                + detail
+                + more
+                + "\n\n完整日志：logs\\error_*.log（把上面的错误发我即可定位）。",
+            )
 
     # ---- #15 导出: live grid 驱动(所见即所得)的范围/视角/列控制 + 状态保存还原 ----
     def _v2_export_capture_state(self):

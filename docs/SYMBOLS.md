@@ -967,23 +967,23 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._v2_export_resolve_pids `(private)`` | 4949 | 解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目); |
 | method | `MainWindow._v2_export_grid_view_specs `(private)`` | 5010 | 供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。 |
 | method | `MainWindow._v2_export_project_hierarchy `(private)`` | 5024 | #15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'\|'all'。 |
-| method | `MainWindow._v2_export_capture_state `(private)`` | 5108 |  |
-| method | `MainWindow._v2_export_restore_state `(private)`` | 5120 |  |
-| method | `MainWindow._v2_export_scope_to_project `(private)`` | 5153 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
-| method | `MainWindow._v2_export_render_view `(private)`` | 5172 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
-| method | `MainWindow._v2_export_budget_sheet `(private)`` | 5185 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
-| method | `MainWindow._v2_export_payment_sheet `(private)`` | 5217 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
-| method | `MainWindow._v2_export_pick_columns `(private)`` | 5249 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
-| method | `MainWindow.export_data` | 5302 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 5393 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 5446 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 5470 |  |
-| method | `MainWindow.translate_cell_text` | 5490 |  |
-| method | `MainWindow.translate_cell_texts` | 5493 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 5512 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 5523 |  |
-| method | `MainWindow.show_about` | 5535 |  |
-| function | `main` | 5571 |  |
+| method | `MainWindow._v2_export_capture_state `(private)`` | 5132 |  |
+| method | `MainWindow._v2_export_restore_state `(private)`` | 5144 |  |
+| method | `MainWindow._v2_export_scope_to_project `(private)`` | 5177 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
+| method | `MainWindow._v2_export_render_view `(private)`` | 5196 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
+| method | `MainWindow._v2_export_budget_sheet `(private)`` | 5209 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
+| method | `MainWindow._v2_export_payment_sheet `(private)`` | 5241 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
+| method | `MainWindow._v2_export_pick_columns `(private)`` | 5273 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
+| method | `MainWindow.export_data` | 5326 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 5417 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 5470 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 5494 |  |
+| method | `MainWindow.translate_cell_text` | 5514 |  |
+| method | `MainWindow.translate_cell_texts` | 5517 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 5536 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 5547 |  |
+| method | `MainWindow.show_about` | 5559 |  |
+| function | `main` | 5595 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
