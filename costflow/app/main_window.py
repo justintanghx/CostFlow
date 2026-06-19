@@ -656,6 +656,26 @@ class MainWindow(
             # 标题的项目名缓存失效, 下次取即显最新名字(名字本就在, 失效=刷新即显, 零风险)。
             if pull.get("applied") or pull.get("source_applied") or pull.get("split_applied"):
                 self._nav_pid_names_cache = None
+            # C3+ Stage A(信息数据网络): 主数据(供应商/项目/科目/合同/预算/工人)**同步下来**时, 沿依赖链
+            # 传播重识别 → 关闭「别机改主数据, 本机流程仍显旧识别直到重启」的同步滞后 bug(owner #3 红线)。
+            # 按各类指纹比对, 变了哪类传播哪类(防抖)。首次(开机后第一次同步)只记基线不传播。
+            # ★先于源重拆探测+调度: 这样即便源是 ping-pong 回写(指纹没变, 下方提前 return)主数据传播也不漏。
+            master_changed: set = set()
+            had_master_baseline = False
+            try:
+                cur_m = self._v2_master_data_fingerprints()
+                prev_m = getattr(self, "_v2_loaded_master_fingerprints", None)
+                if prev_m is None:
+                    self._v2_loaded_master_fingerprints = cur_m  # 首次只记基线、不传播
+                else:
+                    had_master_baseline = True
+                    master_changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
+                    if master_changed:
+                        self._v2_loaded_master_fingerprints = cur_m
+                        self._v2_schedule_master_propagation(master_changed)
+            except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
+                print(f"master propagation detect warning: {e}")
+
             # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
@@ -667,28 +687,23 @@ class MainWindow(
                 fp = self._v2_source_data_fingerprint()
                 prev = getattr(self, "_v2_loaded_source_fingerprint", None)
                 if prev is not None and fp == prev:
-                    return  # 内容没变 → 不重导(角标已刷、同步提示已清)
+                    return  # 内容没变 → 不重导(角标已刷、同步提示已清、主数据传播已在上方调度)
+                # C3+ Stage B(信息数据网络): 仅当本次同步是「源流程内容变化」且**未改动识别输入主数据**
+                # (项目/供应商/科目字典)、且已有主数据基线时, 设提示 → 只重拆变化来源的记录(未变来源的拆分
+                # 与全量逐字节相同)。识别输入也变了 / 首次同步无基线 → 不设提示 → 退回全量重拆(全量用当前
+                # 索引重识别, 不滞后)。提示由 _maybe_start_split_precompute 读后即清(一次性消费)。
+                src_applied = [s for s in (pull.get("source_applied") or []) if s]
+                recog_inputs = {"project", "vendor", "cost_code_dict"}
+                if src_applied and had_master_baseline and not (master_changed & recog_inputs):
+                    self._v2_sync_changed_sources = set(src_applied)
+                else:
+                    self._v2_sync_changed_sources = None
                 self._v2_source_reload_in_progress = True
                 try:
                     self.load_default_excel(startup=True, allow_during_refresh=True)
                     self._v2_loaded_source_fingerprint = self._v2_source_data_fingerprint()
                 finally:
                     self._v2_source_reload_in_progress = False
-            # C3+ Stage A(信息数据网络): 主数据(供应商/项目/科目/合同/预算/工人)**同步下来**时, 沿依赖链
-            # 传播重识别 → 关闭「别机改主数据, 本机流程仍显旧识别直到重启」的同步滞后 bug(owner #3 红线)。
-            # 按各类指纹比对, 变了哪类传播哪类(防抖)。首次(开机后第一次同步)只记基线不传播。
-            try:
-                cur_m = self._v2_master_data_fingerprints()
-                prev_m = getattr(self, "_v2_loaded_master_fingerprints", None)
-                if prev_m is None:
-                    self._v2_loaded_master_fingerprints = cur_m
-                else:
-                    changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
-                    if changed:
-                        self._v2_loaded_master_fingerprints = cur_m
-                        self._v2_schedule_master_propagation(changed)
-            except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
-                print(f"master propagation detect warning: {e}")
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
             print(f"M4.3 源数据重载警告: {e}")
 

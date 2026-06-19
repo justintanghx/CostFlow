@@ -566,7 +566,13 @@ class WorkbookMixin:
             # 先显示)。跳过含用户手改行的记录(与 clear_auto_rows/_v2_force_resplit 同一冻结
             # 规则——手改行整记录保留, 不被自动重拆覆盖)。
             frozen = cache.user_modified_record_ids()
-            missing = [r for r in records if int(getattr(r, "record_id", 0) or 0) not in frozen]
+            # C3+ Stage B(信息数据网络): 若本次过期来自「源流程同步」且只改了某几个源(且识别输入未变),
+            # 只重拆变化来源的记录——其余源内容逐字节未变, 拆分与全量重拆相同, 无需重拆。否则全量。
+            scoped = self._v2_scope_resplit_to_synced_sources(cache, excel_path, records, frozen)
+            if scoped is not None:
+                missing = scoped
+            else:
+                missing = [r for r in records if int(getattr(r, "record_id", 0) or 0) not in frozen]
         if not missing:
             return False
 
@@ -591,6 +597,56 @@ class WorkbookMixin:
         self._show_split_precompute_status(len(missing), len(records))
         worker.start()
         return True
+
+    def _v2_scope_resplit_to_synced_sources(self, cache, excel_path, records, frozen):
+        """C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。
+
+        仅当满足全部安全条件才窄化, 否则返回 ``None``(调用方退回全量重拆, 绝不漏算/滞后):
+          1. ``_v2_sync_changed_sources`` 由同步钩子设置(本次过期确实来自源流程同步), 且非空。读后即清,
+             一次性消费——后续无关重拆(本机编辑/算法升级)绝不误用旧提示。
+          2. 过期**仅由源内容变化**引起(算法版本与科目字典指纹都未变, ``staleness_is_source_content_only``)。
+        满足则只重拆「变化来源现有记录(含新增)∩ 非冻结」; 未变来源的记录拆分逐字节等同全量, 跳过即可。
+        识别输入(项目/供应商/字典)若在本次同步也变了, 同步钩子不会设置提示 → 这里自然走全量。
+        """
+        sources = getattr(self, "_v2_sync_changed_sources", None)
+        # 一次性消费: 无论是否采纳都清掉, 防止泄漏到后续无关的重拆决策。
+        self._v2_sync_changed_sources = None
+        if not sources:
+            return None
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        try:
+            from costflow.services.split_cache import (
+                record_ids_for_sources,
+                staleness_is_source_content_only,
+            )
+
+            cached_fp = cache.cached_fingerprint(excel_path)
+            current_fp = getattr(self, "_costflow_split_fingerprint", "") or ""
+            if not staleness_is_source_content_only(cached_fp, current_fp):
+                return None  # 算法升级 / 字典变更 → 任意记录都可能变 → 全量
+            changed_ids = record_ids_for_sources(db, sources)
+        except Exception as e:  # noqa: BLE001 — 窄化判定失败 → 安全退回全量
+            print(f"Stage B scope-resplit fallback to full: {e}")
+            return None
+        if not changed_ids:
+            # 变化来源在本机已无对应行(整源被删空)→ 没有要重拆的记录; 孤儿由 finalize 清理。
+            return []
+        scoped = [
+            r
+            for r in records
+            if int(getattr(r, "record_id", 0) or 0) in changed_ids
+            and int(getattr(r, "record_id", 0) or 0) not in frozen
+        ]
+        try:
+            print(
+                f"split cache: Stage B scoped re-split to sources {sorted(sources)} → "
+                f"{len(scoped):,} / {len(records):,} records"
+            )
+        except Exception:
+            pass
+        return scoped
 
     def _show_split_precompute_status(self, missing_count: int, total_count: int) -> None:
         try:

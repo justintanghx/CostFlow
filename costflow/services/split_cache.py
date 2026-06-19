@@ -327,6 +327,49 @@ def invalidate_split_rows_for_record_keys(db: Database, record_keys: Iterable[st
         return int(cur.rowcount or 0)
 
 
+def record_ids_for_sources(db: Database, source_keys: Iterable[str]) -> set[int]:
+    """C3+ Stage B(信息数据网络): 给定变化的来源(source_key), 返回这些来源现有流程行的 ``record_id`` 集。
+
+    源流程数据同步下来时 ``source_applied`` 精确告诉我们「变了哪几个源」。只有这些源的记录的拆分
+    可能变化——其余源的流程内容逐字节未变, 拆分(及烘焙其中的识别)与全量重拆完全相同, 故无需重拆。
+    据此把后台重拆的 ``missing`` 集从「全部非冻结记录」窄化到「变化来源的记录」(含新增行)。
+    """
+    keys = [str(k).strip() for k in source_keys if str(k).strip()]
+    if not keys or not _table_exists(db, "flow_transactions"):
+        return set()
+    placeholders = ",".join("?" for _ in keys)
+    out: set[int] = set()
+    for row in db.fetchall(
+        f"SELECT record_key FROM flow_transactions WHERE source_key IN ({placeholders})",
+        keys,
+    ):
+        rk = str(row["record_key"] or "").strip()
+        if not rk:
+            continue
+        rid = record_id_for_key(rk)
+        if rid > 0:
+            out.add(rid)
+    return out
+
+
+def staleness_is_source_content_only(cached_fp: str, current_fp: str) -> bool:
+    """C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。
+
+    SQLite 拆分指纹 = ``version|sqlite|flow_count|imported_mx|fp_hash|dict_fp``。只有当新旧指纹的
+    **算法版本(version)与科目字典(dict_fp)都相同**, 过期才纯粹来自源行的增删改——此时未变来源的拆分
+    与全量重拆逐字节相同, 窄化重拆安全。版本一变(app 升级换了拆分规则)或字典一变(Cost Code 识别输入
+    变了, 可能影响任意记录)→ 必须全量重拆, 返回 False(退回原行为, 绝不漏算/滞后, owner #3)。
+    """
+    cached = str(cached_fp or "").split("|")
+    current = str(current_fp or "").split("|")
+    # 两者都须是 sqlite 形态且字段齐全(6 段); 任一不是 → 不能证明安全 → False。
+    if len(cached) < 6 or len(current) < 6:
+        return False
+    if cached[1] != "sqlite" or current[1] != "sqlite":
+        return False
+    return cached[0] == current[0] and cached[5] == current[5]
+
+
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
@@ -372,6 +415,11 @@ class SplitCacheService:
 
     def is_fresh(self, excel_path: str) -> bool:
         return self.status(excel_path).fresh
+
+    def cached_fingerprint(self, excel_path: str) -> str:
+        """已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。"""
+        entry = self._meta.get(excel_path)
+        return str(entry["fingerprint"]) if entry else ""
 
     def persisted_row_count(self) -> int:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM split_rows")

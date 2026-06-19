@@ -1,0 +1,189 @@
+"""C3+ Stage B(信息数据网络): 源流程同步只重拆「变化来源」的记录。
+
+owner #3 红线 = 正确(永远最新)> 快。Stage B 的优化**必须**逐字节等价全量重拆: 当同步只改了某几个
+源、且识别输入(项目/供应商/科目字典)与拆分算法版本都没变时, 未变来源的流程内容逐字节未变, 其拆分
+(及烘焙其中的识别)与全量重拆完全相同 → 只重拆变化来源, 跳过其余, 结果不变、不滞后。
+
+本测试锁:
+  ① ``record_ids_for_sources`` 精确返回「变化来源」现有行的 record_id(不含其它源)。
+  ② ``staleness_is_source_content_only`` 仅在算法版本+字典指纹都相同(过期纯来自源内容)时放行;
+     版本升级 / 字典变更 / 非 sqlite 形态 → 一律 False(退回全量, 绝不漏算)。
+  ③ 同步钩子仅在「源内容变 + 未改识别输入主数据 + 已有主数据基线」时才设窄化提示, 否则全量。
+  ④ ``_v2_scope_resplit_to_synced_sources`` 只重拆变化来源记录, 一次性消费提示, 安全条件不满足退回全量。
+"""
+
+from __future__ import annotations
+
+import types
+
+from costflow.schema import record_id_for_key
+from costflow.services.split_cache import (
+    record_ids_for_sources,
+    staleness_is_source_content_only,
+)
+
+
+def _insert_flow(db, record_key: str, source_key: str, ts: float = 1.0) -> None:
+    db.execute(
+        "INSERT INTO flow_transactions(record_key, source_key, imported_at, updated_at) "
+        "VALUES(?,?,?,?)",
+        (record_key, source_key, ts, ts),
+    )
+
+
+# ── ① record_ids_for_sources: 精确范围 ──────────────────────────────────────
+def test_record_ids_for_sources_scopes_to_changed_sources(main_window):
+    db = main_window._costflow_db
+    _insert_flow(db, "speed::1", "speed")
+    _insert_flow(db, "speed::2", "speed")
+    _insert_flow(db, "ramp::1", "ramp")
+
+    ids = record_ids_for_sources(db, ["speed"])
+    assert ids == {record_id_for_key("speed::1"), record_id_for_key("speed::2")}
+    assert record_id_for_key("ramp::1") not in ids  # 没变的源不在范围内
+
+    both = record_ids_for_sources(db, ["speed", "ramp"])
+    assert record_id_for_key("ramp::1") in both
+    assert record_ids_for_sources(db, []) == set()  # 空 → 空
+
+
+# ── ② staleness_is_source_content_only: 安全闸 ──────────────────────────────
+def test_staleness_source_content_only_guard():
+    base = "split-rules-v17|sqlite|100|5.0|10|3:9"
+    # 只有源字段(行数/导入时间/源指纹)不同, 版本+字典相同 → 纯源内容变化 → 放行窄化。
+    src_only = "split-rules-v17|sqlite|120|7.0|12|3:9"
+    assert staleness_is_source_content_only(base, src_only) is True
+
+    # 算法版本变(app 升级换了拆分规则)→ 任意记录都可能变 → 必须全量。
+    assert staleness_is_source_content_only(base, "split-rules-v18|sqlite|100|5.0|10|3:9") is False
+    # 科目字典指纹变(Cost Code 识别输入变)→ 任意记录识别都可能变 → 必须全量。
+    assert staleness_is_source_content_only(base, "split-rules-v17|sqlite|100|5.0|10|4:11") is False
+    # 非 sqlite 形态(文件指纹)/ 空 → 不能证明安全 → False。
+    assert staleness_is_source_content_only(base, "split-rules-v17|123|456|abcdef") is False
+    assert staleness_is_source_content_only("", base) is False
+
+
+# ── ③ 同步钩子: 只在识别输入未变时设窄化提示 ──────────────────────────────
+def _arm_sync_window(window, monkeypatch):
+    """让 _v2_on_background_sync_finished 走到源重拆分支而不真重载: 捕获 load_default_excel。"""
+    calls: list = []
+    monkeypatch.setattr(
+        type(window), "load_default_excel", lambda self, **k: calls.append(1), raising=False
+    )
+    monkeypatch.setattr(window, "_v2_refresh_conflict_badge", lambda *a, **k: None)
+    monkeypatch.setattr(window, "_v2_schedule_master_propagation", lambda *a, **k: None)
+    # 强制走重载路径(源指纹「未加载」→ 不提前 return)。
+    window._v2_loaded_source_fingerprint = None
+    return calls
+
+
+def _set_master_baseline(window):
+    types_ = ("project", "vendor", "cost_code_dict", "contract", "budget", "worker")
+    window._v2_loaded_master_fingerprints = {et: f"{et}0" for et in types_}
+
+
+def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, monkeypatch):
+    win = main_window
+    calls = _arm_sync_window(win, monkeypatch)
+    _set_master_baseline(win)
+    # 别机只改了「合同」(不是识别输入)+ 改了 speed 源数据。
+    changed = dict(win._v2_loaded_master_fingerprints)
+    changed["contract"] = "contractX"
+    monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
+
+    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
+    assert calls == [1]  # 触发了重载
+    # 识别输入(项目/供应商/字典)没变 → 设窄化提示, 只重拆 speed。
+    assert win._v2_sync_changed_sources == {"speed"}
+
+
+def test_sync_no_hint_when_recognition_input_master_changed(main_window, monkeypatch):
+    win = main_window
+    _arm_sync_window(win, monkeypatch)
+    _set_master_baseline(win)
+    # 别机改了「供应商」(识别输入)+ 改了 speed 源 → 未变来源的识别也可能变 → 必须全量。
+    changed = dict(win._v2_loaded_master_fingerprints)
+    changed["vendor"] = "vendorX"
+    monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
+
+    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
+    assert win._v2_sync_changed_sources is None  # 退回全量重拆
+
+
+def test_sync_no_hint_on_first_sync_without_baseline(main_window, monkeypatch):
+    win = main_window
+    _arm_sync_window(win, monkeypatch)
+    win._v2_loaded_master_fingerprints = None  # 首次同步, 无基线
+    monkeypatch.setattr(
+        win,
+        "_v2_master_data_fingerprints",
+        lambda: {et: f"{et}0" for et in ("project", "vendor", "cost_code_dict")},
+    )
+    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
+    assert win._v2_sync_changed_sources is None  # 无基线无法判定 → 保守全量
+
+
+# ── ④ _v2_scope_resplit_to_synced_sources: 窄化 + 一次性消费 + 安全退回 ──────
+class _FakeCache:
+    def __init__(self, cached_fp: str):
+        self._fp = cached_fp
+
+    def cached_fingerprint(self, _path: str) -> str:
+        return self._fp
+
+
+def _records(*record_keys):
+    return [types.SimpleNamespace(record_id=record_id_for_key(rk)) for rk in record_keys]
+
+
+def test_scope_resplit_narrows_to_changed_source_and_consumes_hint(main_window):
+    win = main_window
+    db = win._costflow_db
+    _insert_flow(db, "speed::1", "speed")
+    _insert_flow(db, "speed::2", "speed")
+    _insert_flow(db, "ramp::1", "ramp")
+    records = _records("speed::1", "speed::2", "ramp::1")
+
+    # 当前与已落盘指纹只差源字段(纯源内容变化)→ 允许窄化。
+    win._costflow_split_fingerprint = "split-rules-v17|sqlite|3|9.0|9|0"
+    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0")
+    win._v2_sync_changed_sources = {"speed"}
+
+    scoped = win._v2_scope_resplit_to_synced_sources(
+        cache, "SQLite:flow_transactions", records, set()
+    )
+    rids = {r.record_id for r in scoped}
+    assert rids == {record_id_for_key("speed::1"), record_id_for_key("speed::2")}
+    assert record_id_for_key("ramp::1") not in rids  # 没变的源不重拆
+
+    # 提示一次性消费: 第二次调用没有提示 → 返回 None(调用方退回全量)。
+    assert win._v2_sync_changed_sources is None
+    assert win._v2_scope_resplit_to_synced_sources(cache, "x", records, set()) is None
+
+
+def test_scope_resplit_excludes_frozen_user_modified(main_window):
+    win = main_window
+    db = win._costflow_db
+    _insert_flow(db, "speed::1", "speed")
+    _insert_flow(db, "speed::2", "speed")
+    records = _records("speed::1", "speed::2")
+    win._costflow_split_fingerprint = "split-rules-v17|sqlite|2|9.0|9|0"
+    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0")
+    win._v2_sync_changed_sources = {"speed"}
+
+    frozen = {record_id_for_key("speed::1")}  # 手改行整记录冻结, 绝不被自动重拆覆盖
+    scoped = win._v2_scope_resplit_to_synced_sources(cache, "x", records, frozen)
+    assert {r.record_id for r in scoped} == {record_id_for_key("speed::2")}
+
+
+def test_scope_resplit_falls_back_to_full_on_version_bump(main_window):
+    win = main_window
+    db = win._costflow_db
+    _insert_flow(db, "speed::1", "speed")
+    records = _records("speed::1")
+    # 算法版本变 → 不是纯源内容变化 → 必须全量(返回 None)。
+    win._costflow_split_fingerprint = "split-rules-v18|sqlite|1|9.0|9|0"
+    cache = _FakeCache("split-rules-v17|sqlite|1|5.0|7|0")
+    win._v2_sync_changed_sources = {"speed"}
+    assert win._v2_scope_resplit_to_synced_sources(cache, "x", records, set()) is None
+    assert win._v2_sync_changed_sources is None  # 即便退回也已消费提示
