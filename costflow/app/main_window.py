@@ -4991,25 +4991,30 @@ class MainWindow(
             return []
         return [p for p in dlg.selected_ids() if p in names]
 
-    # owner 2026-06-19: 导出 grid 视角(所见即所得 export_snapshot)的顺序。项目预算/付款/成本报告是
-    # 独立栈页(非主 grid), 留后续增量。
-    _V2_EXPORT_GRID_VIEWS = (
-        ("cost_summary", "成本汇总"),
-        ("project_info", "项目信息"),
-        ("cost_code", "科目视角"),
-        ("contract_ledger", "合同台账"),
-        ("flow", "流程视角"),
-        ("off_process_cost", "无流程付款"),
-        ("supplier", "供应商视角"),
-        ("fee_category", "费用类别视角"),
-        ("worker_roster", "工人名单"),
+    # owner 2026-06-19 指定顺序 + kind: grid=主表格(export_snapshot 所见即所得) / budget=项目预算工作簿 /
+    # payment=付款控件。成本报告 owner 决定**跳过**(富文本非表格, 不进 Excel)。
+    _V2_EXPORT_VIEWS = (
+        ("grid", "cost_summary", "成本汇总"),
+        ("grid", "project_info", "项目信息"),
+        ("budget", "", "项目预算"),
+        ("grid", "cost_code", "科目视角"),
+        ("grid", "contract_ledger", "合同台账"),
+        ("grid", "flow", "流程视角"),
+        ("grid", "off_process_cost", "无流程付款"),
+        ("grid", "supplier", "供应商视角"),
+        ("grid", "fee_category", "费用类别视角"),
+        ("payment", "", "付款视角"),
+        ("grid", "worker_roster", "工人名单"),
     )
 
     def _v2_export_grid_view_specs(self):
+        """供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。"""
         from costflow.views.grid_columns import ViewMode
 
         out = []
-        for val, name in self._V2_EXPORT_GRID_VIEWS:
+        for kind, val, name in self._V2_EXPORT_VIEWS:
+            if kind != "grid":
+                continue
             try:
                 out.append((ViewMode(val), name))
             except Exception:
@@ -5039,6 +5044,8 @@ class MainWindow(
         pids = self._v2_export_resolve_pids(mode, names)
         if not pids:
             return
+        from costflow.views.grid_columns import ViewMode
+
         grid_views = self._v2_export_grid_view_specs()
         # owner #4: 导出前让用户按视角取消勾选不想要的列(默认全选)→ {view_value: set(去掉的列)} 或 None(取消)。
         drop_cols = self._v2_export_pick_columns(grid_views)
@@ -5058,20 +5065,23 @@ class MainWindow(
                 try:
                     self._v2_export_scope_to_project(pid, names.get(pid, pid))
                     sheets = []
-                    for vm, name in grid_views:
+                    for kind, view_val, name in self._V2_EXPORT_VIEWS:
                         try:
-                            drop = drop_cols.get(getattr(vm, "value", ""), set())
-                            self._v2_export_render_view(vm, drop)
-                            sheets.append(self._v2_dyn_grid.export_snapshot(name))
+                            if kind == "grid":
+                                self._v2_export_render_view(
+                                    ViewMode(view_val), drop_cols.get(view_val, set())
+                                )
+                                sheets.append(self._v2_dyn_grid.export_snapshot(name))
+                            elif kind == "budget":
+                                s = self._v2_export_budget_sheet(pid)
+                                if s is not None:
+                                    sheets.append(s)
+                            elif kind == "payment":
+                                s = self._v2_export_payment_sheet()
+                                if s is not None:
+                                    sheets.append(s)
                         except Exception as e:  # noqa: BLE001 — 单 sheet 失败不连累整本
                             print(f"export {name} ({pid}) warning: {e}")
-                    # 付款视角(独立栈页, 所见即所得=用付款控件自身导出; scope 已设)。
-                    try:
-                        pay = self._v2_export_payment_sheet()
-                        if pay is not None:
-                            sheets.append(pay)
-                    except Exception as e:  # noqa: BLE001
-                        print(f"export 付款视角 ({pid}) warning: {e}")
                     if sheets:
                         fname = f"{safe_filename(pid)}_{safe_filename(names.get(pid, pid))}.xlsx"
                         export_views(sheets, os.path.join(out_dir, fname))
@@ -5091,12 +5101,14 @@ class MainWindow(
     # ---- #15 导出: live grid 驱动(所见即所得)的范围/视角/列控制 + 状态保存还原 ----
     def _v2_export_capture_state(self):
         pf = getattr(self, "_v2_project_filter", None)
+        bw = getattr(self, "_v2_budget_workbook", None)
         return {
             "view": self._v2_view_mode,
             "nav_scope": getattr(self, "_nav_scope", None),
             "names": sorted(pf.state().selected_names) if pf is not None else [],
             "suppress": getattr(self, "_v2_suppress_project_default_view", False),
             "summary_filter": getattr(self, "_v2_summary_display_filter", None),
+            "budget_scope": getattr(bw, "_scope_pids", None) if bw is not None else None,
         }
 
     def _v2_export_restore_state(self, saved):
@@ -5104,6 +5116,12 @@ class MainWindow(
         self._nav_scope = saved.get("nav_scope")
         self._v2_summary_display_filter = saved.get("summary_filter")
         pf = getattr(self, "_v2_project_filter", None)
+        bw = getattr(self, "_v2_budget_workbook", None)
+        if bw is not None and hasattr(bw, "set_project_scope"):
+            try:
+                bw.set_project_scope(saved.get("budget_scope"))  # 还原预算工作簿范围
+            except Exception:
+                pass
         try:
             if pf is not None:
                 pf.set_confirmed_names(saved.get("names") or [], emit=False)
@@ -5144,6 +5162,38 @@ class MainWindow(
             drop_columns or set()
         )
         self._v2_refresh_grid()
+
+    def _v2_export_budget_sheet(self, pid):
+        """项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget
+        的 QTableView, 含合并/样式)做通用快照。该项目无预算 → None。"""
+        from costflow.services.project_export import qtableview_to_export_sheet
+        from costflow.views.budget_sheet import BudgetSheetWidget
+
+        bw = getattr(self, "_v2_budget_workbook", None)
+        if bw is None:
+            return None
+        try:
+            bw.set_project_scope({str(pid)})
+            bw.reload()
+        except Exception as e:  # noqa: BLE001
+            print(f"budget export scope warning ({pid}): {e}")
+            return None
+        tabs = getattr(bw, "tabs", None)
+        if tabs is None:
+            return None
+        sheet_w = tabs.currentWidget()
+        if not isinstance(sheet_w, BudgetSheetWidget):  # 跳过 summary tab, 找首个预算表
+            sheet_w = next(
+                (
+                    tabs.widget(i)
+                    for i in range(tabs.count())
+                    if isinstance(tabs.widget(i), BudgetSheetWidget)
+                ),
+                None,
+            )
+        if sheet_w is None:
+            return None  # 该项目无导入预算
+        return qtableview_to_export_sheet(getattr(sheet_w, "table", None), "项目预算")
 
     def _v2_export_payment_sheet(self):
         """付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身

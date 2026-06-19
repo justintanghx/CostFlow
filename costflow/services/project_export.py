@@ -18,3 +18,67 @@ def safe_filename(name: str) -> str:
     """项目名 → 安全文件名片段(去 Windows 非法字符, 截断)。"""
     cleaned = re.sub(r'[\\/:*?"<>|]+', "_", str(name or "").strip())
     return (cleaned or "项目")[:80]
+
+
+def qtableview_to_export_sheet(view, name: str):
+    """通用「任意 QTableView 当前所见 → ExportSheet」(含真实合并)。用于项目预算等非主-grid 的表格视图,
+    取得与 ``Grid.export_snapshot`` 同样的所见即所得效果(读 model.data 各 role + view 的实际 span)。"""
+    from PyQt6.QtCore import Qt
+
+    from .excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+
+    model = view.model() if view is not None else None
+    if model is None:
+        return None
+    nrows, ncols = model.rowCount(), model.columnCount()
+    if ncols == 0:
+        return None
+
+    def _hex(brush):
+        if brush is None:
+            return None
+        try:
+            return brush.color().name()
+        except AttributeError:
+            try:
+                return brush.name()
+            except AttributeError:
+                return None
+
+    out_cols = []
+    for c in range(ncols):
+        label = model.headerData(c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+        width = view.columnWidth(c) or 90
+        out_cols.append(
+            ExportColumn(
+                key=f"c{c}",
+                label="" if label is None else str(label),
+                width_chars=max(4.0, round(width / 7.0, 1)),
+                align="left",
+            )
+        )
+    out_rows, merges, covered = [], [], set()
+    for r in range(nrows):
+        cells = []
+        for c in range(ncols):
+            idx = model.index(r, c)
+            val = model.data(idx, Qt.ItemDataRole.DisplayRole)
+            font = model.data(idx, Qt.ItemDataRole.FontRole)
+            cells.append(
+                ExportCell(
+                    value="" if val is None else val,
+                    bg=_hex(model.data(idx, Qt.ItemDataRole.BackgroundRole)),
+                    fg=_hex(model.data(idx, Qt.ItemDataRole.ForegroundRole)),
+                    bold=bool(font.bold()) if font is not None else False,
+                )
+            )
+            if (r, c) not in covered:  # 只在真左上角记一次合并(钳到表范围)
+                rs, cs = view.rowSpan(r, c), view.columnSpan(r, c)
+                if rs > 1 or cs > 1:
+                    merges.append((r, c, min(r + rs - 1, nrows - 1), min(c + cs - 1, ncols - 1)))
+                    for rr in range(r, r + rs):
+                        for cc in range(c, c + cs):
+                            if (rr, cc) != (r, c):
+                                covered.add((rr, cc))
+        out_rows.append(cells)
+    return ExportSheet(name=name, columns=out_cols, rows=out_rows, freeze_header_rows=1, merges=merges)
