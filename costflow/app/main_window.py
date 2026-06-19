@@ -524,6 +524,98 @@ class MainWindow(
         except Exception:
             return ""
 
+    # 各类主数据 → 其镜像表(同步下来变更检测用)。
+    _V2_MASTER_TABLES = {
+        "project": ("cloud_project_master", "cloud_project_profile"),
+        "vendor": ("cloud_vendor_master", "cloud_vendor_mapping"),
+        "cost_code_dict": ("cloud_cost_code_dict",),
+        "contract": (
+            "cloud_contract_ledger",
+            "cloud_contract_ledger_lines",
+            "cloud_contract_row_overrides",
+        ),
+        "budget": ("cloud_project_budget_versions",),
+        "worker": ("cloud_worker_master",),
+    }
+
+    def _v2_master_data_fingerprints(self) -> dict:
+        """C3+ Stage A(信息数据网络): 每类主数据的廉价内容指纹(count:max(updated_at))。
+
+        供后台同步完成后判断「哪类主数据变了」→ 沿依赖链传播重识别, 关闭「别机改主数据(供应商/项目/科目/
+        合同/预算/工人), 本机流程仍显旧识别直到重启」的同步滞后 bug(owner #3 红线)。取不到 → 空(与上次不同
+        → 照常传播, 宁可多传不可漏)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return {}
+        out = {}
+        for etype, tbls in self._V2_MASTER_TABLES.items():
+            parts = []
+            for t in tbls:
+                try:
+                    r = db.fetchone(
+                        f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS m FROM {t}"
+                    )
+                    parts.append(f"{t}:{r['n']}:{r['m']}" if r else f"{t}:0:")
+                except Exception:
+                    parts.append(f"{t}:err")
+            out[etype] = "|".join(parts)
+        return out
+
+    def _v2_schedule_master_propagation(self, entity_types) -> None:
+        """C3+ Stage A: 防抖调度「主数据变更 → 沿依赖链传播重识别」(累积类型, 停手 ~400ms 跑一次)。"""
+        pending = getattr(self, "_v2_pending_master_propagation", None)
+        if pending is None:
+            pending = set()
+            self._v2_pending_master_propagation = pending
+        pending.update(entity_types or ())
+        if not pending:
+            return
+        try:
+            from PyQt6.QtCore import QTimer
+        except Exception:  # 无 Qt → 直接同步跑
+            self._v2_run_master_propagation()
+            return
+        t = getattr(self, "_v2_master_propagation_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._v2_run_master_propagation)
+            self._v2_master_propagation_timer = t
+        t.start(400)
+
+    def _v2_run_master_propagation(self) -> None:
+        """防抖到点: 沿依赖链重算受影响的识别/匹配/rollup。**复用与「重算」完全相同的现成函数**, 故传播结果
+        == 全量重算(对照校验等于, 绝不滞后/算错); 手改行沿用 #19 护栏不被覆盖。跑完更新主数据指纹防重复传播。
+
+        Stage A 保守: 按变化的主数据类型沿其依赖链全量重识别(项目/供应商/科目→重识别未识别流程; 合同/预算/工人
+        →重算聚合)。Stage C 再按具体变化点收窄受影响集。"""
+        types = set(getattr(self, "_v2_pending_master_propagation", None) or ())
+        self._v2_pending_master_propagation = set()
+        if not types:
+            return
+        try:
+            # 科目字典变 → 重识别 码/合同/预算/工人(_v2_reload_cost_code_index 内部都做)。
+            if "cost_code_dict" in types and hasattr(self, "_v2_reload_cost_code_index"):
+                self._v2_reload_cost_code_index()
+            # 项目/供应商变 → 重建索引 + 重识别未识别流程/供应商(C2 的方法, 沿依赖链到合同/成本汇总)。
+            if (types & {"project", "vendor"}) and hasattr(
+                self, "_v2_rerecognize_after_master_change"
+            ):
+                self._v2_rerecognize_after_master_change()
+            # 合同/预算/工人变 → 重算聚合(合同匹配/预算/工人码在 build 时现算, 经 _v2_mark_db_dirty 失效)。
+            if (types & {"contract", "budget", "worker"}) and hasattr(
+                self, "_v2_recalc_and_refresh"
+            ):
+                self._v2_recalc_and_refresh()
+        except Exception as e:  # noqa: BLE001 — 传播失败不应中断
+            print(f"_v2_run_master_propagation warning: {e}")
+        try:
+            self._v2_loaded_master_fingerprints = self._v2_master_data_fingerprints()
+        except Exception:
+            pass
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+
     def _v2_on_background_sync_started(self) -> None:
         """A2(#11/#12): 开机自动对齐(converge)开始 → 状态栏提示「正在从云端同步数据…」。
 
@@ -582,6 +674,21 @@ class MainWindow(
                     self._v2_loaded_source_fingerprint = self._v2_source_data_fingerprint()
                 finally:
                     self._v2_source_reload_in_progress = False
+            # C3+ Stage A(信息数据网络): 主数据(供应商/项目/科目/合同/预算/工人)**同步下来**时, 沿依赖链
+            # 传播重识别 → 关闭「别机改主数据, 本机流程仍显旧识别直到重启」的同步滞后 bug(owner #3 红线)。
+            # 按各类指纹比对, 变了哪类传播哪类(防抖)。首次(开机后第一次同步)只记基线不传播。
+            try:
+                cur_m = self._v2_master_data_fingerprints()
+                prev_m = getattr(self, "_v2_loaded_master_fingerprints", None)
+                if prev_m is None:
+                    self._v2_loaded_master_fingerprints = cur_m
+                else:
+                    changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
+                    if changed:
+                        self._v2_loaded_master_fingerprints = cur_m
+                        self._v2_schedule_master_propagation(changed)
+            except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
+                print(f"master propagation detect warning: {e}")
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
             print(f"M4.3 源数据重载警告: {e}")
 

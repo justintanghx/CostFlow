@@ -361,6 +361,14 @@ class WorkbookMixin:
                 self._v2_loaded_source_fingerprint = fp_fn()
             except Exception:
                 pass
+        # C3+ Stage A(信息数据网络): 记录主数据指纹基线, 供后台同步判断「哪类主数据变了」→ 传播重识别
+        # (载入时识别本就最新, 故基线即此刻状态; 之后同步带来的主数据变更据此触发沿依赖链传播)。
+        mfp_fn = getattr(self, "_v2_master_data_fingerprints", None)
+        if mfp_fn is not None:
+            try:
+                self._v2_loaded_master_fingerprints = mfp_fn()
+            except Exception:
+                pass
         self.failed_task_list = []
         self.column_filters = {}
         self.refresh_header_filter_styles()
