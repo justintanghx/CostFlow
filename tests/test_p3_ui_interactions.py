@@ -80,28 +80,29 @@ def test_checkable_combo_clear_hidden_when_nothing_checked():
         c.deleteLater()
 
 
-# ── #16b 冻结列在指标分析(栈页视图)止血 ──────────────────────────────────
-def test_freeze_button_disabled_and_noop_in_stacked_views(main_window):
+# ── #16b 冻结按钮 view-aware: 指标分析路由到自带冻结; 付款/预算/报告禁用; 主 grid 视图照旧 ──
+def test_freeze_button_routing_by_view(main_window):
     from costflow.views.grid_columns import ViewMode
 
     win = main_window
-    # 主 grid 视图(流程/科目/供应商)→ 冻结可用。
+    # 主 grid 视图(流程/科目/供应商)→ 冻结作用于主 grid。
     win._v2_view_mode = ViewMode.FLOW
-    assert win._v2_view_uses_main_grid()
-    # 栈页视图(指标/付款/预算/报告)→ 不走主 grid。
-    for vm in (ViewMode.METRICS, ViewMode.PAYMENT, ViewMode.PROJECT_BUDGET, ViewMode.COST_REPORT):
-        win._v2_view_mode = vm
-        assert not win._v2_view_uses_main_grid(), vm
-
-    # 指标分析: 冻结按钮禁用 + 点冻结 no-op(不动隐藏的主 grid, 根除「错乱/取消后列消失」)。
-    win._v2_view_mode = ViewMode.METRICS
-    win._v2_update_freeze_status(0)
-    assert not win._v2_freeze_btn.isEnabled()
-    before = win._v2_dyn_grid.frozen_count()
-    win._v2_toggle_freeze()
-    assert win._v2_dyn_grid.frozen_count() == before  # 没被改动
-
-    # 切回主 grid 视图 → 冻结按钮恢复可用。
-    win._v2_view_mode = ViewMode.FLOW
+    assert win._v2_freeze_target() == "grid"
     win._v2_update_freeze_status(0)
     assert win._v2_freeze_btn.isEnabled()
+
+    # 指标分析 → 路由到指标分析自带冻结(按钮可用), 且绝不动主 grid。
+    win._v2_view_mode = ViewMode.METRICS
+    assert win._v2_freeze_target() == "metrics"
+    win._v2_update_freeze_status(0)
+    assert win._v2_freeze_btn.isEnabled()
+    before = win._v2_dyn_grid.frozen_count()
+    win._v2_toggle_freeze()  # 走指标分析冻结, 不碰主 grid
+    assert win._v2_dyn_grid.frozen_count() == before
+
+    # 付款/项目预算/成本报告 → 无冻结概念 → 按钮禁用(止血: 不操作隐藏的主 grid)。
+    for vm in (ViewMode.PAYMENT, ViewMode.PROJECT_BUDGET, ViewMode.COST_REPORT):
+        win._v2_view_mode = vm
+        assert win._v2_freeze_target() is None, vm
+        win._v2_update_freeze_status(0)
+        assert not win._v2_freeze_btn.isEnabled(), vm

@@ -259,6 +259,46 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         bi = next(i for i, c in enumerate(benchmark.columns) if c.key == "mx_benchmark")
         self.assertFalse(model.item(last, bi).isEditable())  # 合计行可编辑列也锁
 
+    def test_freeze_columns_per_tab_independent(self):
+        # #16(owner 2026-06-18): 指标分析各子标签独立冻结列(Excel 式), 切换/重建后记忆保持。
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(*_tables())
+        w._tabs.setCurrentIndex(0)
+        self.assertEqual(w.current_kind(), "building")
+        self.assertEqual(w.frozen_count_current(), 0)
+        # 选中第 1 列 → 冻结到当前列 = 前 1 列(钉住科目列)。
+        view = w.table_view("building")
+        view.setCurrentIndex(view.model().index(0, 0))
+        self.assertEqual(w.toggle_freeze_current(), 1)
+        self.assertEqual(w.frozen_count_current(), 1)
+        self.assertEqual(w._frozen_by_kind["building"], 1)
+        # 切到基准单方 → 独立, 未冻结。
+        w._tabs.setCurrentIndex(1)
+        self.assertEqual(w.current_kind(), "benchmark")
+        self.assertEqual(w.frozen_count_current(), 0)
+        # 回建面单方 → 记忆仍冻结 1 列。
+        w._tabs.setCurrentIndex(0)
+        self.assertEqual(w.frozen_count_current(), 1)
+        # 再点 = 取消冻结。
+        self.assertEqual(w.toggle_freeze_current(), 0)
+        self.assertEqual(w._frozen_by_kind["building"], 0)
+
+    def test_freeze_count_persists_across_measure_mode_rebuild(self):
+        # #16: 切「预算/动态/全部」会重建表 → 冻结列数须自动重套(各子标签记忆)。
+        w = MetricsViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(*_tables())
+        w._tabs.setCurrentIndex(0)
+        view = w.table_view("building")
+        view.setCurrentIndex(view.model().index(0, 0))
+        self.assertEqual(w.toggle_freeze_current(), 1)
+        # 切换计量模式 → 重建内层表; 新表的冻结控制器经 singleShot(0) 重套到 1 列(等布局定型)。
+        w._apply_measure_mode("building", "budget")
+        self.assertEqual(w._frozen_by_kind["building"], 1)
+        _app.processEvents()  # 让 QTimer.singleShot(0) 重套冻结的回调跑掉
+        self.assertEqual(w.frozen_count_current(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2556,9 +2556,7 @@ class GridMixin:
     def _v2_view_uses_main_grid(self) -> bool:
         """当前视角是否走主 grid(self._v2_dyn_grid)。
 
-        指标分析/付款/项目预算/成本报告走 QStackedWidget 独立栈页(各自的复合控件), 主 grid 此时隐藏。
-        #16b(owner 2026-06-18): 这些视图里「冻结列」按钮无意义且会操作隐藏的主 grid → 冻结列数对不上、
-        界面错乱、取消后列消失。判据用于禁用冻结按钮 + 冻结动作 no-op, 根除该 bug。"""
+        指标分析/付款/项目预算/成本报告走 QStackedWidget 独立栈页(各自的复合控件), 主 grid 此时隐藏。"""
         try:
             from costflow.views.grid_columns import ViewMode
 
@@ -2572,8 +2570,24 @@ class GridMixin:
         except Exception:
             return True
 
+    def _v2_freeze_target(self):
+        """冻结按钮当前作用对象: 'grid'(主表格视图) / 'metrics'(指标分析自带冻结) / None(本视图不支持)。
+
+        #16(owner 2026-06-18): 指标分析有自己的「冻结左 N 列」overlay(metrics_widget), 各子标签独立。
+        付款/预算/报告无冻结概念 → None(按钮禁用)。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode == ViewMode.METRICS and getattr(
+                self, "_v2_metrics_widget", None
+            ) is not None:
+                return "metrics"
+        except Exception:
+            pass
+        return "grid" if self._v2_view_uses_main_grid() else None
+
     def _v2_freeze_at_current(self):
-        if self._v2_dyn_grid is None or not self._v2_view_uses_main_grid():
+        if self._v2_dyn_grid is None or self._v2_freeze_target() != "grid":
             return
         n = self._v2_dyn_grid.freeze_at_current()
         self._v2_remember_frozen_count_for_mode()
@@ -2581,7 +2595,7 @@ class GridMixin:
         self._v2_update_freeze_status(n)
 
     def _v2_unfreeze(self):
-        if self._v2_dyn_grid is None or not self._v2_view_uses_main_grid():
+        if self._v2_dyn_grid is None or self._v2_freeze_target() != "grid":
             return
         self._v2_dyn_grid.set_frozen_count(0)
         self._v2_remember_frozen_count_for_mode()
@@ -2590,7 +2604,13 @@ class GridMixin:
 
     def _v2_toggle_freeze(self):
         """条 3: 一个按钮切换冻结/取消冻结。已冻结(>0 列)则取消, 否则冻结到当前列。"""
-        if self._v2_dyn_grid is None or not self._v2_view_uses_main_grid():
+        target = self._v2_freeze_target()
+        if target == "metrics":
+            mw = getattr(self, "_v2_metrics_widget", None)
+            if mw is not None:
+                self._v2_update_freeze_status(mw.toggle_freeze_current())
+            return
+        if target != "grid" or self._v2_dyn_grid is None:
             return
         if self._v2_dyn_grid.frozen_count() > 0:
             self._v2_unfreeze()
@@ -2602,14 +2622,19 @@ class GridMixin:
         btn = getattr(self, "_v2_freeze_btn", None)
         if btn is None:
             return
-        # #16b: 栈页视图(指标/付款/预算/报告)无主 grid → 禁用冻结按钮, 防错乱。
-        if not self._v2_view_uses_main_grid():
+        target = self._v2_freeze_target()
+        # #16b: 付款/预算/报告无主 grid 且无自带冻结 → 禁用冻结按钮, 防错乱。
+        if target is None:
             btn.setEnabled(False)
             btn.setText("冻结到当前列")
             btn.setStyleSheet("")
             btn.setToolTip("本视图不支持冻结列")
             return
         btn.setEnabled(True)
+        if target == "metrics":
+            # 指标分析: 文案随当前子标签自己的冻结状态(各子标签独立)。
+            mw = getattr(self, "_v2_metrics_widget", None)
+            n = mw.frozen_count_current() if mw is not None else 0
         btn.setToolTip("把表格当前选中列以左的所有列固定在左侧不随横向滚动；已冻结时点此取消冻结")
         if n <= 0:
             btn.setText("冻结到当前列")

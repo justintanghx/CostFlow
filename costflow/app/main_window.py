@@ -1873,6 +1873,10 @@ class MainWindow(
                 self._v2_metrics_widget.contractProcessesRequested.connect(
                     self._v2_show_contract_processes
                 )
+                # #16: 指标分析冻结状态变化(切子标签/冻结/取消)→ 刷新工具条「冻结」按钮文案。
+                self._v2_metrics_widget.freezeStateChanged.connect(
+                    lambda: self._v2_update_freeze_status(0)
+                )
                 self._v2_center_stack.addWidget(self._v2_metrics_widget)
             except Exception as e:
                 print(f"metrics view init warning: {e}")

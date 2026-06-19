@@ -71,6 +71,8 @@ class MetricsViewWidget(QWidget):
     edited = pyqtSignal(str, dict, str, str)
     # 条 5: 合同单方表右键「打开该合同涉及流程」→ 把 contract_id 抛给控制器(它调 _v2_show_contract_processes)。
     contractProcessesRequested = pyqtSignal(str)
+    # #16: 冻结状态变化(切子标签/冻结/取消)→ 控制器据此刷新工具条「冻结」按钮文案。
+    freezeStateChanged = pyqtSignal()
 
     TAB_BUILDING = "建面单方"
     TAB_BENCHMARK = "基准单方"
@@ -91,6 +93,11 @@ class MetricsViewWidget(QWidget):
         # 大改造III Stage2b: 建面/基准 左上角只加「行」折叠(列由现有 预算/动态/全部 管, owner)。
         self._metric_row_level = 4  # 行层级(全展开默认); 切换列模式重建视图时保持
         self._metric_corners: dict = {}  # 保活 TableOutlineCorner(kind → ctl)
+        # #16(owner 2026-06-18): 每子标签各记自己的冻结列数(Excel 式), 重建视图后重新套用。
+        self._frozen_by_kind: dict[str, int] = {}
+        self._frozen_ctls: dict = {}  # kind → 当前 FrozenColumns(随视图重建替换)
+        # 切子标签 → 通知外部(控制器)更新冻结按钮文案为该 tab 的冻结状态。
+        self._tabs.currentChanged.connect(lambda _i: self.freezeStateChanged.emit())
 
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
@@ -376,7 +383,39 @@ class MetricsViewWidget(QWidget):
             ctl.set_levels(self._metric_row_level, 4)
             ctl.reapply()
             self._metric_corners[kind] = ctl  # 保活(否则被回收)
+        # #16: 给本表装「冻结左 N 列」overlay, 重建后重新套用该子标签记住的冻结列数(延后到布局定型)。
+        from PyQt6.QtCore import QTimer
+
+        from .frozen_columns import FrozenColumns
+
+        fc = FrozenColumns(view)
+        self._frozen_ctls[kind] = fc
+        n = int(self._frozen_by_kind.get(kind, 0) or 0)
+        if n > 0:
+            QTimer.singleShot(0, lambda f=fc, nn=n: f.set_frozen_count(nn))
         return view
+
+    # ---- #16 冻结列(Excel 式, 各子标签独立) -----------------------------
+    def current_kind(self) -> str:
+        return {0: "building", 1: "benchmark", 2: "contract"}.get(self._tabs.currentIndex(), "")
+
+    def frozen_count_current(self) -> int:
+        fc = self._frozen_ctls.get(self.current_kind())
+        return fc.frozen_count() if fc is not None else 0
+
+    def toggle_freeze_current(self) -> int:
+        """切换当前子标签的冻结: 已冻结(>0)→取消; 否则冻结到当前选中列(含)。返回冻结后列数。"""
+        kind = self.current_kind()
+        fc = self._frozen_ctls.get(kind)
+        if fc is None:
+            return 0
+        if fc.frozen_count() > 0:
+            fc.set_frozen_count(0)
+        else:
+            fc.freeze_at_current()
+        self._frozen_by_kind[kind] = fc.frozen_count()  # 记住, 重建后重套
+        self.freezeStateChanged.emit()
+        return fc.frozen_count()
 
     def _on_contract_context_menu(self, view, pos) -> None:
         """条 5: 合同单方表右键「打开该合同涉及流程…」(一行=一合同, 一合同可涉多科目)。"""
