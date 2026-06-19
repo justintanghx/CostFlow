@@ -68,6 +68,7 @@ def build_payment_rows(
     combined_by_code: dict[str, str] | None = None,
     all_codes: list[str] | None = None,
     budget_total: float | None = None,
+    incurred_total: float | None = None,
 ) -> list[GridRow]:
     """逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。
 
@@ -157,12 +158,16 @@ def build_payment_rows(
         # 预算项目 Σ叶子 ≠ Excel 合计, 付款动态与科目对不上。②合计动态原为 Σ各码 max(已发生,预算)(逐码
         # 取大相加, 系统性偏大), 改为**总额级** = 已发生总 + max(0, 预算总−已发生总) = max(已发生总, 预算总),
         # 与科目/费用类别合计行(presenter.build_footer_row)同一算法 → 同项目付款动态与科目完全一致。
-        # 已发生总 = Σ各码 own 已发生(amounts_by_code[c]["incurred"], 科目口径单一来源)。
+        # 已发生总 = 范围级承诺口径(incurred_total, 与状态栏/科目 footer 同源, owner 2026-06-20 P1 唯一
+        # 口径)优先; 缺省退回 Σ各码 own 已发生(amounts_by_code[c]["incurred"])。逐码相加会漏未识别码、
+        # 合同跨码时虚高, 故合计直接锚定整项目桶 → 付款合计与科目/费用类别/状态栏字面一致。
         _tot_budget = (
             budget_total if budget_total is not None else sum(budget_own[c] for c in leaves)
         )
-        _tot_incurred = sum(
-            float((amounts_by_code.get(c) or {}).get("incurred") or 0.0) for c in own
+        _tot_incurred = (
+            incurred_total
+            if incurred_total is not None
+            else sum(float((amounts_by_code.get(c) or {}).get("incurred") or 0.0) for c in own)
         )
         _tot_dynamic = _tot_incurred + max(0.0, _tot_budget - _tot_incurred)
         total_cells = {

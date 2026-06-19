@@ -343,6 +343,64 @@ class GridMixin:
                     pids.add(pid)
         return self._v2_budget_grand_total(pids) if pids else 0.0
 
+    def _v2_canonical_incurred_by_project(self) -> dict:
+        """每项目「承诺口径已发生」(P1 财务唯一口径, owner 2026-06-20)。
+
+        与底部「当前展示」状态栏、成本汇总视角**完全同源**——直接取 ``CostSummaryPresenter``(带缓存,
+        承诺口径 = 每合同每码 max(台账, 实付) + 无合同付款, **整项目桶算一次**)。供各视角合计行 + 付款
+        视角锚定, 使合计行 == 状态栏 by construction; 逐码相加会漏未识别码/合同跨码取大虚高, 故不逐码加。
+        返回 ``{project_id: 已发生}``。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return {}
+        try:
+            from costflow.services.project_views import CostSummaryPresenter
+
+            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
+            print(f"_v2_canonical_incurred_by_project warning: {e}")
+            return {}
+
+        def _f(x):
+            try:
+                return float(str(x or 0).replace(",", ""))
+            except (TypeError, ValueError):
+                return 0.0
+
+        out: dict = {}
+        for r in getattr(view, "rows", ()) or ():
+            pid = str(getattr(r, "row_key", "") or "")
+            if pid:
+                out[pid] = _f((getattr(r, "values", None) or {}).get("summary_incurred_cost"))
+        return out
+
+    def _v2_incurred_grand_total_for_records(self, records, hide_split_row_ids=None):
+        """科目/费用类别合计行「已发生」锚 = 涉及项目承诺口径已发生之和(与状态栏同源, P1 唯一口径)。
+
+        ★只在**无表头筛选**时锚定(全量看项目 → 合计=承诺口径); 有表头筛选返回 ``None`` → build_footer_row
+        退回逐码 own 求和(只统计可见子集)。项目集与 :meth:`_v2_budget_grand_total_for_records` 同口径。"""
+        if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
+            return None
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        if (getattr(self, "_v2_header_filters_by_mode", {}) or {}).get(mode_key):
+            return None
+        engine = self._costflow_split_engine
+        if engine is None:
+            return None
+        hide = hide_split_row_ids or set()
+        pids = set()
+        for rec in records or []:
+            for sr in engine.rows_by_record.get(rec.record_id, []) or []:
+                if hide and getattr(sr, "row_id", None) in hide:
+                    continue
+                pid = str(getattr(sr, "recognized_project_id", "") or "")
+                if pid:
+                    pids.add(pid)
+        if not pids:
+            return None
+        by_pid = self._v2_canonical_incurred_by_project()
+        return round(sum(by_pid.get(pid, 0.0) for pid in pids), 2)
+
     def _v2_load_payment_view(self, records=None):
         """付款视角: 按当前筛选的流程聚合按月支付额, 装载复合控件(汇总+各项目子标签)。大改造III C1e。"""
         from costflow.services.payment_timeline import aggregate_monthly_payments
@@ -432,6 +490,11 @@ class GridMixin:
         budget_total_by_project = {
             str(pid): self._v2_budget_grand_total({str(pid)}) for pid in timelines
         }
+        # #P1(owner 2026-06-20): 付款合计「已发生」锚 = 承诺口径(与状态栏/科目同源), 逐项目取。
+        _canon_incurred = self._v2_canonical_incurred_by_project()
+        incurred_total_by_project = {
+            str(pid): _canon_incurred.get(str(pid), 0.0) for pid in timelines
+        }
         pv.load(
             timelines,
             desc_by_code=desc_by_code,
@@ -440,6 +503,7 @@ class GridMixin:
             combined_by_code=combined_by_code,
             all_codes=all_codes,
             budget_total_by_project=budget_total_by_project,
+            incurred_total_by_project=incurred_total_by_project,
         )
         # 底部「当前展示」改用付款视角自己的汇总(切粒度也随之刷新)。大改造III 反馈2。
         try:
@@ -2181,13 +2245,22 @@ class GridMixin:
             try:
                 from costflow.views.grid_columns import visible_columns
 
+                _budget_anchor = self._v2_budget_grand_total_for_records(
+                    records, hide_split_row_ids=hide_split_ids
+                )
+                _incurred_anchor = self._v2_incurred_grand_total_for_records(
+                    records, hide_split_row_ids=hide_split_ids
+                )
+                # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
+                # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
+                _mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+                self._v2_footer_anchor = (_mode_key0, _budget_anchor, _incurred_anchor)
                 footer = build_footer_row(
                     rows,
                     visible_columns(self._v2_view_mode, self._v2_hidden_keys),
                     self._v2_view_mode,
-                    budget_grand_total=self._v2_budget_grand_total_for_records(
-                        records, hide_split_row_ids=hide_split_ids
-                    ),
+                    budget_grand_total=_budget_anchor,
+                    incurred_grand_total=_incurred_anchor,
                 )
             except Exception as e:
                 print(f"footer build warning: {e}")
@@ -2613,7 +2686,20 @@ class GridMixin:
                 (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
             )
             cols = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
-            footer = build_footer_row(rows, cols, self._v2_view_mode)
+            # P1 唯一口径(owner 2026-06-20): 复用上次整刷新缓存的锚值(预算+承诺口径已发生), 使「仅改列」
+            # 后科目/费用类别合计行仍 == 状态栏。仅当缓存与当前视角匹配才用(数据/范围/筛选未变 → 锚有效)。
+            _anchor = getattr(self, "_v2_footer_anchor", None)
+            if _anchor and _anchor[0] == mode_key:
+                _budget_a, _incurred_a = _anchor[1], _anchor[2]
+            else:
+                _budget_a = _incurred_a = None
+            footer = build_footer_row(
+                rows,
+                cols,
+                self._v2_view_mode,
+                budget_grand_total=_budget_a,
+                incurred_grand_total=_incurred_a,
+            )
             start = time.perf_counter()
             self._v2_dyn_grid.apply_state(
                 rows=rows,

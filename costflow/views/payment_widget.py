@@ -86,6 +86,7 @@ class PaymentViewWidget(QWidget):
         self._loaded: tuple[dict, dict, dict] = ({}, {}, {})
         self._amounts_by_project: dict = {}
         self._budget_total_by_project: dict = {}  # {pid: 项目预算工作簿合计(锚)}, 付款合计预算与科目同源
+        self._incurred_total_by_project: dict = {}  # {pid: 承诺口径已发生(锚)}, 付款合计已发生与状态栏同源
         self._combined_by_code: dict = {}  # {code: "码␠英文描述"}; retranslate 重载时保留
         self._all_codes: list = []  # 整套科目释义的码(字典顺序), 上表按此排全套科目(科目视角口径)
         # 大改造III Stage2c: 各表左上角只加「行」折叠(列由现有 月/周/半月/季度 粒度管, owner)。
@@ -116,6 +117,7 @@ class PaymentViewWidget(QWidget):
                 project_names=names,
                 amounts_by_project=self._amounts_by_project,
                 budget_total_by_project=self._budget_total_by_project,
+                incurred_total_by_project=self._incurred_total_by_project,
             )
 
     def current_granularity(self) -> str:
@@ -178,6 +180,7 @@ class PaymentViewWidget(QWidget):
         combined_by_code: dict[str, str] | None = None,
         all_codes: list[str] | None = None,
         budget_total_by_project: dict[str, float] | None = None,
+        incurred_total_by_project: dict[str, float] | None = None,
     ) -> None:
         """用 {project_id: 时间轴} 重建所有标签(汇总在最前)。
 
@@ -193,6 +196,8 @@ class PaymentViewWidget(QWidget):
         self._amounts_by_project = amounts_by_project or {}
         if budget_total_by_project is not None:
             self._budget_total_by_project = budget_total_by_project
+        if incurred_total_by_project is not None:
+            self._incurred_total_by_project = incurred_total_by_project
         if combined_by_code is not None:
             self._combined_by_code = combined_by_code
         if all_codes is not None:
@@ -251,7 +256,12 @@ class PaymentViewWidget(QWidget):
         cols = build_payment_columns(timeline.months)
         # 付款合计预算用项目预算工作簿合计(锚, 与科目 footer 同源); 汇总标签的合并时间轴查不到 pid →
         # None 退回叶子去重和。
-        budget_total = self._budget_total_by_project.get(getattr(timeline, "project_id", "") or "")
+        _pid = getattr(timeline, "project_id", "") or ""
+        budget_total = self._budget_total_by_project.get(_pid)
+        # 已发生锚 = 该项目承诺口径(与状态栏/科目同源); 汇总标签(合并时间轴无 pid)→ 各项目之和。
+        incurred_total = self._incurred_total_by_project.get(_pid)
+        if incurred_total is None and not _pid and self._incurred_total_by_project:
+            incurred_total = sum(self._incurred_total_by_project.values())
         rows = build_payment_rows(
             timeline,
             desc_by_code,
@@ -259,6 +269,7 @@ class PaymentViewWidget(QWidget):
             getattr(self, "_combined_by_code", None),
             getattr(self, "_all_codes", None),  # 整套科目释义口径(与科目视角一致)
             budget_total=budget_total,
+            incurred_total=incurred_total,
         )
         model = QStandardItemModel(len(rows), len(cols), self)
         from costflow.services.i18n import label as _lbl  # 条28: 列名随语言翻译

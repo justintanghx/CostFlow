@@ -871,13 +871,21 @@ def build_footer_row(
     columns: Sequence[object],
     view_mode: ViewMode,
     budget_grand_total: Optional[float] = None,
+    incurred_grand_total: Optional[float] = None,
 ) -> Optional[GridRow]:
     """Build a footer total from the rows currently visible in the grid.
 
     ``budget_grand_total`` (owner 2026-06-13「求和身份证」, 仅科目视角无表头筛选时由控制器传入):
     科目视角预算合计 = 锚定预算表「合计行金额」(=Excel 总额, 权威), 覆盖逐码累加值——归并到上级码
     的非标预算/尾部加价在分部层级之外, 逐码求和凑不出 Excel 总额。``None``(有筛选/别视角)→ 维持
-    逐码 own 求和(只统计可见子集)。"""
+    逐码 own 求和(只统计可见子集)。
+
+    ``incurred_grand_total`` (P1 财务唯一口径, owner 2026-06-20): 范围级**承诺口径已发生**, 与底部
+    「当前展示」状态栏完全同源(``CostSummaryPresenter`` 整项目桶, 见 grid_controller
+    ``_v2_incurred_grand_total_for_records``)。不为 ``None`` 时, 科目/费用类别合计行的「已发生」直接
+    用它(而非逐码行加总), 使**合计行 == 状态栏 by construction**——杜绝两条求和路径漂移(逐码路径会
+    ①丢未识别/空码叶子, ②合同跨多码时 max(承诺,实付) 逐码相加虚高)。``None``(有表头筛选/别视角)→
+    维持逐码求和统计可见子集。待发生/动态/超支仍按合计口径与预算总额对账(不变)。"""
     if not rows:
         return None
 
@@ -996,15 +1004,23 @@ def build_footer_row(
     if view_mode == ViewMode.COST_CODE and (
         footer.cells.get("subject_incurred_dynamic_cost")
         or footer.cells.get("subject_unincurred_dynamic_cost")
+        or incurred_grand_total is not None
     ):
-        # 合计行 已发生 = 各码 own 已发生(合同口径)之和(上方按小计行合计, 与各码口径自洽)。
+        # 合计行 已发生 = 范围级承诺口径(incurred_grand_total, 与状态栏同源)优先; 无则各码 own 已发生
+        # (合同口径)之和。P1 财务唯一口径(owner 2026-06-20): 整项目桶算的承诺已发生与逐码相加可能不等
+        # (逐码丢未识别码叶子 + 合同跨码 max 虚高), 故合计直接锚定整项目桶 → 与状态栏字面一致。
         # #10(owner 2026-06-18, 899 报障: 待发生 53.3万 > 预算 28.46万 = 不可能): 合计行「待发生」原为
         # Σ各码 own 待发生; 但预算挂叶子码、已发生却按识别落到父级码时, 叶子的(预算−已发生)抵不到那笔
         # 父级已发生 → 各码独立算的待发生加总虚高(甚至超预算总额)。改为按**合计口径**与预算总额对账:
         # 待发生 = max(0, 预算总额 − 已发生), 动态 = 已发生 + 待发生(= max(已发生, 预算))。与 owner 口径
         # 「待发生≈预算−已发生」一致, 且保证待发生 ≤ 预算总额。预算总额优先用锚定的 Excel 合计(权威),
         # 无则用各码 own 预算(budget_leaf 去重)之和。空台账(预算总额=0)→ 待发生=0, 动态=已发生(零回归)。
-        incurred = _to_float(footer.cells.get("subject_incurred_dynamic_cost"))
+        incurred = (
+            incurred_grand_total
+            if incurred_grand_total is not None
+            else _to_float(footer.cells.get("subject_incurred_dynamic_cost"))
+        )
+        footer.cells["subject_incurred_dynamic_cost"] = _ff(incurred)
         budget_total = (
             budget_grand_total
             if budget_grand_total is not None
@@ -1039,12 +1055,20 @@ def build_footer_row(
     if view_mode == ViewMode.FEE_CATEGORY and (
         footer.cells.get("fee_incurred_dynamic_cost")
         or footer.cells.get("fee_unincurred_dynamic_cost")
+        or incurred_grand_total is not None
     ):
         # G3(owner 2026-06-18, 560/S0042 报障: 费用类别合计 待发生/动态 重复求和虚高, 且与科目不一致):
-        # 与科目视角同口径对账 —— 已发生 = Σ各码 own(合同口径, 上方按明细行合计, 不双计);
+        # 与科目视角同口径对账 —— 已发生 优先用范围级承诺口径(incurred_grand_total, 与状态栏/科目同源),
+        # 无则 Σ各码 own(合同口径, 上方按明细行合计, 不双计)。P1 唯一口径(owner 2026-06-20): 费用类别
+        # 逐码路径会丢未识别/空码叶子(真实库 S0042 漏 2.2 万), 故合计直接锚定整项目桶 → 与状态栏字面一致。
         # 预算总额优先锚定 Excel 合计(与科目同一权威源), 无则 Σ叶子预算; 待发生 = max(0, 预算总额−已发生);
         # 动态 = 已发生 + 待发生。这样费用类别合计与科目视角合计逐项一致, 不再各码独立算待发生加总虚高。
-        incurred = _to_float(footer.cells.get("fee_incurred_dynamic_cost"))
+        incurred = (
+            incurred_grand_total
+            if incurred_grand_total is not None
+            else _to_float(footer.cells.get("fee_incurred_dynamic_cost"))
+        )
+        footer.cells["fee_incurred_dynamic_cost"] = _ff(incurred)
         budget_total = (
             budget_grand_total
             if budget_grand_total is not None
@@ -3019,7 +3043,7 @@ def subject_amounts_by_code(
     时加入(避免空父级灌一堆 0)。预算用 ``budget_leaf_codes`` 去重: 段小计预算码 budget 置 0,
     最细预算码计其 own; 故 Σ budget 不双计(消费方如报告 totals/aggregate_by_l1 即得权威总额)。
     """
-    grouped, _ = _group_flat_by_cost_code(flat, cost_codes)
+    grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
     parents = _parent_codes(cost_codes)
     own_budget_by_code = {
         e.code: _budget_amount_for_code(e.code, e, project_budgets_by_code, budgets)[0]
@@ -3031,10 +3055,14 @@ def subject_amounts_by_code(
     # 在此一次性算好挂到每码, 供成本报告拍照定格(报告饼图按费用类别构成, 大改造III D-M2)。
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     out: Dict[str, dict] = {}
-    for ent in cost_codes.ordered:
-        code = ent.code
-        if not code:
+    # owner 2026-06-20(P1 数据错误): 按 iter_order(字典码 + 未识别/空码 extras)迭代, 与科目/费用类别
+    # 视角同口径 → 未识别码/无码叶子的金额不再从付款/指标/报告消失(extras 有数据才出, 无预算)。
+    seen: Set[str] = set()
+    for code in iter_order:
+        if not code or code in seen:
             continue
+        seen.add(code)
+        ent = cost_codes.get(code)
         ded_budget = own_budget_by_code.get(code, 0.0) if code in budget_leaves else 0.0
         budget, incurred, unincurred, dynamic, has_budget = subject_amounts_for_code(
             code,
@@ -3046,18 +3074,19 @@ def subject_amounts_by_code(
             analysis_overrides,
             budget_override=ded_budget,
         )
-        # 叶子码一律保留(零回归); 父级码仅在有自己的数据/预算时才加(不灌空父级)。
-        if code in parents and not (budget or incurred or unincurred or dynamic):
+        # 叶子码一律保留(零回归); 父级码 / 未识别 extras 仅在有自己的数据/预算时才加(不灌空)。
+        if (code in parents or ent is None) and not (budget or incurred or unincurred or dynamic):
             continue
+        _desc = ent.description if ent else ""
         out[code] = {
             "budget": budget,
             "incurred": incurred,
             "unincurred": unincurred,
             "dynamic": dynamic,
             "has_budget": has_budget,
-            "desc": ent.description,
+            "desc": _desc,
             "fee_category": classify_fee_category(
-                code, ent.description, contract_by_code.get(code, 0.0)
+                code, _desc, contract_by_code.get(code, 0.0)
             ),
         }
     return out
@@ -3080,7 +3109,7 @@ def _build_fee_category_view(
     owner 2026-06-12 求和修复: **不再跳过父级码**——挂在一/二级的取数行(已发生/动态)也要计入
     (旧版跳过父级 → 真实库 94 个挂父级的码数据被丢)。预算用 ``budget_leaf_codes`` 去重:
     最细层级预算码计其预算, 段小计预算码计 0(防小计与明细翻倍), 故各码不重复、合计正确。"""
-    grouped, _order = _group_flat_by_cost_code(flat, cost_codes)
+    grouped, iter_order = _group_flat_by_cost_code(flat, cost_codes)
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     own_budget_by_code = {
         ent.code: _budget_amount_for_code(ent.code, ent, project_budgets_by_code, budgets)[0]
@@ -3100,9 +3129,16 @@ def _build_fee_category_view(
         for category in FEE_CATEGORIES
     }
 
-    for ent in cost_codes.ordered:
-        code = ent.code
-        # 预算去重: 段小计预算码计 0, 最细预算码计其 own 预算; 防小计与明细重复。
+    # owner 2026-06-20(P1 数据错误根治): 按 iter_order(= 字典码 ordered + 未识别/空码 extras)迭代,
+    # 与科目视角 _build_cost_code_view 完全同口径 → 未识别码/无码叶子不再从费用类别消失(真实库 S0042
+    # 原把这类叶子整桶丢掉 → 合计漏 2.2 万)。它们无字典项(ent=None)、无预算, 归入「其他费用」。
+    seen_codes: Set[str] = set()
+    for code in iter_order:
+        if code in seen_codes:
+            continue
+        seen_codes.add(code)
+        ent = cost_codes.get(code)
+        # 预算去重: 段小计预算码计 0, 最细预算码计其 own 预算; 防小计与明细重复(extras 不在字典→0)。
         ded_budget = own_budget_by_code.get(code, 0.0) if code in budget_leaves else 0.0
         budget_amount, incurred, unincurred, dynamic, _has = subject_amounts_for_code(
             code,
@@ -3116,7 +3152,8 @@ def _build_fee_category_view(
         )
         if not (budget_amount or incurred or unincurred or dynamic):
             continue  # 金额全空的行默认隐藏
-        category = classify_fee_category(code, ent.description, contract_by_code.get(code, 0.0))
+        _desc = ent.description if ent else ""
+        category = classify_fee_category(code, _desc, contract_by_code.get(code, 0.0))
         bucket = buckets[category]
         bucket["budget"] += budget_amount
         bucket["incurred"] += incurred
@@ -3127,7 +3164,7 @@ def _build_fee_category_view(
             {
                 "code": code,
                 "combined": ent.combined if ent else code,
-                "desc_zh": ent.desc_zh,
+                "desc_zh": ent.desc_zh if ent else "",
                 "budget": budget_amount,
                 "incurred": incurred,
                 "unincurred": unincurred,
