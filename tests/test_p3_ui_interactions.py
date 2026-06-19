@@ -78,3 +78,30 @@ def test_checkable_combo_clear_hidden_when_nothing_checked():
         assert not c._clear_action.isVisible()  # 无勾选 → 不显示清空
     finally:
         c.deleteLater()
+
+
+# ── #16b 冻结列在指标分析(栈页视图)止血 ──────────────────────────────────
+def test_freeze_button_disabled_and_noop_in_stacked_views(main_window):
+    from costflow.views.grid_columns import ViewMode
+
+    win = main_window
+    # 主 grid 视图(流程/科目/供应商)→ 冻结可用。
+    win._v2_view_mode = ViewMode.FLOW
+    assert win._v2_view_uses_main_grid()
+    # 栈页视图(指标/付款/预算/报告)→ 不走主 grid。
+    for vm in (ViewMode.METRICS, ViewMode.PAYMENT, ViewMode.PROJECT_BUDGET, ViewMode.COST_REPORT):
+        win._v2_view_mode = vm
+        assert not win._v2_view_uses_main_grid(), vm
+
+    # 指标分析: 冻结按钮禁用 + 点冻结 no-op(不动隐藏的主 grid, 根除「错乱/取消后列消失」)。
+    win._v2_view_mode = ViewMode.METRICS
+    win._v2_update_freeze_status(0)
+    assert not win._v2_freeze_btn.isEnabled()
+    before = win._v2_dyn_grid.frozen_count()
+    win._v2_toggle_freeze()
+    assert win._v2_dyn_grid.frozen_count() == before  # 没被改动
+
+    # 切回主 grid 视图 → 冻结按钮恢复可用。
+    win._v2_view_mode = ViewMode.FLOW
+    win._v2_update_freeze_status(0)
+    assert win._v2_freeze_btn.isEnabled()
