@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..cost_code import CostCodeIndex
-from .budget_recognition import recognize_contract_leaf_code
+from .budget_recognition import classify_contracting_method, recognize_contract_leaf_code
 from .contract_matching import LedgerContract, _norm
 
 
@@ -58,6 +58,7 @@ class RecognizedContract:
     commitment: float
     signed: bool
     name: str
+    method_suffix: str = "0030"  # 承包方式分类(0010人工/0020材料/0030分包); division 合同归集 20 的判据
 
 
 class ContractIndex:
@@ -89,14 +90,41 @@ class ContractIndex:
             if proj == key
         }
 
-    def align(self, project, section, vk) -> Optional[RecognizedContract]:
-        """R3: 同(项目, 二级 section) + 识别收款单位 ``vk`` 匹配 的**唯一**已签合同; 0/多/无 vk → None。"""
+    def align(self, project, flow_code, vk) -> Optional[RecognizedContract]:
+        """R3: 把流程(``flow_code``)按「识别收款单位 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。
+
+        owner 2026-06-20:
+        ① **二级码(section)合同**: 流程在同二级 ``aa-bb`` + vendor → 归(含材料 20)。
+        ② **一级码(division)合同**: 流程在同大类 ``aa-**`` + vendor, 尾段 ∈ {0000,0010,0030} → 归;
+           尾段 **0020(材料)→ 不归**(独立材料采购), **除非该合同承包方式=材料(method_suffix==0020)**。
+        先试二级桶(流程自身 section), 命中即返回; 否则(流程比 division 细)试一级桶(带材料排除)。"""
         vk = str(vk or "").strip()
         if not vk:
             return None
-        cands = self._by_project_section.get((_norm(project), section), [])
-        hits = [rc for rc in cands if rc.vendor_key == vk]
-        return hits[0] if len(hits) == 1 else None
+        p = str(flow_code or "").split("-")
+        if len(p) != 3:
+            return None
+        aa, bb, ss = p
+        pn = _norm(project)
+
+        def _pick(bucket_key, division):
+            hits = []
+            for rc in self._by_project_section.get((pn, bucket_key), []):
+                if rc.vendor_key != vk:
+                    continue
+                if division and ss == "0020" and rc.method_suffix != "0020":
+                    continue  # 一级码合同: 材料流程不归(除非合同本身是材料合同)
+                hits.append(rc)
+            return hits[0] if len(hits) == 1 else None
+
+        # ① 流程自身二级(或正好在某 division 上)的合同。bb=='00' 时这就是一级桶(带材料排除)。
+        hit = _pick(f"{aa}-{bb}-0000", division=(bb == "00"))
+        if hit is not None:
+            return hit
+        # ② 流程比 division 细(bb!='00') → 看其一级 division 合同(带材料排除)。
+        if bb != "00":
+            return _pick(f"{aa}-00-0000", division=True)
+        return None
 
     @classmethod
     def build(
@@ -110,6 +138,7 @@ class ContractIndex:
             signed = _is_signed(getattr(c, "award_status", ""))
             vk, vname = vendor_key(vendor_resolver, getattr(c, "vendor", ""))
             method = getattr(c, "contract_method", "")
+            msuffix = classify_contracting_method(method)
             name = getattr(c, "name", "")
             lines = list(getattr(c, "lines", []) or []) or [("", getattr(c, "amount", 0.0))]
             for scc, amt in lines:
@@ -127,6 +156,7 @@ class ContractIndex:
                         commitment=float(amt or 0.0),
                         signed=signed,
                         name=name,
+                        method_suffix=msuffix,
                     )
                 )
         return cls(recognized)

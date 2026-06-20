@@ -308,10 +308,8 @@ class SplitEngine:
         if row.is_user_modified or row.recognized_cost_code_state == "user":
             return  # 安全阀: 手改/人工识别 冻结
         code = str(row.recognized_cost_code or "").strip()
-        p = code.split("-")
-        if len(p) != 3 or p[2] == "0000":
-            return  # 仅对**真叶子**(尾段非 0000)对齐; 已是 section/division 不动
-        section = f"{p[0]}-{p[1]}-0000"
+        if len(code.split("-")) != 3:
+            return  # 非标准三段码 → 不对齐(归类/层级规则由 ContractIndex.align 处理)
         derived = (getattr(record, "derived", None) or {}) if record is not None else {}
         vid = str(derived.get("recognized_vendor_id") or "")
         vname = str(derived.get("recognized_vendor_name") or "")
@@ -325,7 +323,7 @@ class SplitEngine:
         vk = vid or (_norm(vname) if vname else "")  # 与 ContractIndex.vendor_key 同基准
         if not vk:
             return  # 无收款单位 → 无法匹配 → 各算各的
-        hit = ci.align(str(getattr(row, "recognized_project_name", "") or ""), section, vk)
+        hit = ci.align(str(getattr(row, "recognized_project_name", "") or ""), code, vk)
         if hit is not None and hit.leaf_code and hit.leaf_code != code:
             row.recognized_cost_code = hit.leaf_code
             ent = self.cost_code_index.get(hit.leaf_code)

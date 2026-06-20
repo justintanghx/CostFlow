@@ -20,6 +20,9 @@ def _idx():
             CostCodeEntry("06-11-0000", "Framing", desc_zh="框架", level=2),
             CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工", level=3),
             CostCodeEntry("06-11-0030", "Framing Subcontractor", desc_zh="框架分包", level=3),
+            CostCodeEntry(
+                "22-00-0000", "Plumbing", desc_zh="水管", level=1
+            ),  # 一级 division, 无叶子
         ]
     )
 
@@ -48,6 +51,8 @@ def _resolver():
             "ACME Insulation": ("V1", "ACME Insulation Inc", "confirmed"),
             "Golden Gate Framing": ("V2", "Golden Gate Framing", "confirmed"),
             "Plaster Co": ("V3", "Plaster Co", "confirmed"),
+            "Plumbing Co": ("VP", "Plumbing Co", "confirmed"),
+            "Material Supplier": ("VM", "Material Supplier", "confirmed"),
         }
     )
 
@@ -128,24 +133,22 @@ class ContractIndexAlignTest(unittest.TestCase):
             self.res,
         )
 
-    def test_align_vendor_match(self):
-        # 流程在 section 07-21-0000 + 识别收款单位 V1 → 命中 Insulation 合同(叶子 07-21-0030)。
-        hit = self.ci.align("P1", "07-21-0000", "V1")
+    def test_align_section_vendor_match(self):
+        # 流程码 07-21-0020(同二级 07-21)+ 收款单位 V1 → 命中 Insulation 合同(叶子 07-21-0030)。
+        hit = self.ci.align("P1", "07-21-0020", "V1")
         self.assertIsNotNone(hit)
         self.assertEqual(hit.leaf_code, "07-21-0030")
 
     def test_align_vendor_mismatch_none(self):
-        # 收款单位不匹配 → None(该流程不属于该合同, 各算各的)。
-        self.assertIsNone(self.ci.align("P1", "07-21-0000", "V2"))
+        self.assertIsNone(self.ci.align("P1", "07-21-0020", "V2"))  # 收款单位不匹配
 
     def test_align_no_vendor_none(self):
-        self.assertIsNone(self.ci.align("P1", "07-21-0000", ""))
+        self.assertIsNone(self.ci.align("P1", "07-21-0020", ""))
 
-    def test_align_wrong_section_none(self):
-        self.assertIsNone(self.ci.align("P1", "06-11-0000", "V1"))  # V1 不在 06-11
+    def test_align_wrong_family_none(self):
+        self.assertIsNone(self.ci.align("P1", "06-11-0020", "V1"))  # V1 不在 06-11
 
     def test_align_ambiguous_none(self):
-        # 同(项目,section,收款单位)两张合同 → 歧义 → None。
         ci = ContractIndex.build(
             [
                 _contract("cA", "Framing A", "Golden Gate Framing", "06-11-0000", 10.0),
@@ -154,7 +157,55 @@ class ContractIndexAlignTest(unittest.TestCase):
             self.idx,
             self.res,
         )
-        self.assertIsNone(ci.align("P1", "06-11-0000", "V2"))
+        self.assertIsNone(ci.align("P1", "06-11-0020", "V2"))  # 同二级两张 → 歧义
+
+
+class ContractIndexDivisionAlignTest(unittest.TestCase):
+    """一级码(division)合同归集规则(owner 2026-06-20): 00/10/30 归集; 20 不归(除非合同本身材料)。"""
+
+    def setUp(self):
+        self.idx = _idx()
+        self.res = _resolver()
+        # Plumbing 记在一级码 22-00-0000(L&M→method 0030, 非材料合同)。
+        self.ci = ContractIndex.build(
+            [_contract("p1", "Plumbing", "Plumbing Co", "22-00-0000", 875000.0)],
+            self.idx,
+            self.res,
+        )
+
+    def test_division_aligns_subcontractor_flow(self):
+        # 22-01-0030(分包, 同大类 22)→ 归一级合同(叶子=22-00-0000)。
+        hit = self.ci.align("P1", "22-01-0030", "VP")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit.leaf_code, "22-00-0000")
+
+    def test_division_aligns_section_zero_flow(self):
+        # 22-05-0000(尾段 00)→ 归。
+        self.assertIsNotNone(self.ci.align("P1", "22-05-0000", "VP"))
+
+    def test_division_excludes_material_flow(self):
+        # 22-05-0020(材料)+ 合同非材料 → 不归(独立材料采购)。
+        self.assertIsNone(self.ci.align("P1", "22-05-0020", "VP"))
+
+    def test_division_material_contract_aligns_material_flow(self):
+        # 合同本身是材料合同(承包方式=Materials Only→0020)→ 20 流程归它。
+        ci = ContractIndex.build(
+            [
+                _contract(
+                    "pm",
+                    "Plumbing Materials",
+                    "Material Supplier",
+                    "22-00-0000",
+                    5000.0,
+                    method="Materials Only",
+                )
+            ],
+            self.idx,
+            self.res,
+        )
+        hit = ci.align("P1", "22-05-0020", "VM")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit.leaf_code, "22-00-0000")
 
 
 if __name__ == "__main__":

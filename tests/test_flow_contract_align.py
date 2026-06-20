@@ -27,13 +27,13 @@ class _Hit:
 
 
 class _StubCI:
-    """(project, section, vendor_key) → 命中合同(_Hit) 或 None。"""
+    """(project, flow_code, vendor_key) → 命中合同(_Hit) 或 None。"""
 
     def __init__(self, mapping):
         self.mapping = mapping
 
-    def align(self, project, section, vk):
-        return self.mapping.get((project, section, vk))
+    def align(self, project, flow_code, vk):
+        return self.mapping.get((project, flow_code, vk))
 
 
 class _Row:
@@ -57,7 +57,7 @@ class _Rec:
 class FlowContractAlignTest(unittest.TestCase):
     def setUp(self):
         self.eng = _engine()
-        self.eng.set_contract_index(_StubCI({("P1", "06-11-0000", "V1"): _Hit("06-11-0030")}))
+        self.eng.set_contract_index(_StubCI({("P1", "06-11-0020", "V1"): _Hit("06-11-0030")}))
 
     def test_aligns_on_vendor_match(self):
         row = _Row("06-11-0020")
@@ -102,7 +102,7 @@ class FlowContractAlignTest(unittest.TestCase):
 
         eng = _engine()
         eng.set_contract_index(
-            _StubCI({("P1", "06-11-0000", _norm("ACME Co")): _Hit("06-11-0030")})
+            _StubCI({("P1", "06-11-0020", _norm("ACME Co")): _Hit("06-11-0030")})
         )
         row = _Row("06-11-0020")
         eng._align_to_contract(row, _Rec(vname="ACME Co"))  # 无 id, 用归一名
