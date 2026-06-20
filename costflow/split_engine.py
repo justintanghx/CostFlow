@@ -240,6 +240,13 @@ class SplitEngine:
         self.all_rows: Dict[str, SplitRow] = {}
         self.warn_callback = warn_callback or (lambda msg: None)
         self._project_resolver = None  # lazily built ProjectResolver (item 1C-2)
+        # 合同口径(owner 2026-06-20): 已签合同索引。非 None 时, 识别叶子码后按「同二级 + 识别收款单位
+        # 匹配」向合同对齐(_align_to_contract)。None ⇒ 识别行为与本批落地前完全一致(零改变)。
+        self.contract_index = None
+
+    def set_contract_index(self, contract_index) -> None:
+        """注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。"""
+        self.contract_index = contract_index
 
     # ---- recognition (item 1C-2) ------------------------------------------
     def _ensure_project_resolver(self):
@@ -286,6 +293,45 @@ class SplitEngine:
         row.recognized_cost_code = code
         row.recognized_cost_code_desc = desc_zh
         row.recognized_cost_code_state = state
+        self._align_to_contract(row, record)
+
+    def _align_to_contract(self, row: SplitRow, record=None) -> None:
+        """流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。
+
+        流程识别码=叶子(如 06-11-0020), 同二级 section `06-11` 下有**已签合同**且**流程识别收款单位
+        == 合同识别收款单位** → 把识别码调成合同的叶子码(06-11-0030)、归该合同。**收款单位是硬前提**:
+        不匹配/多张/无收款单位 → 不调(各算各的)。**手改过的识别码绝不自动调**(接安全阀, 不戳 'user')。
+        contract_index 为 None ⇒ 不动(零改变)。"""
+        ci = self.contract_index
+        if ci is None:
+            return
+        if row.is_user_modified or row.recognized_cost_code_state == "user":
+            return  # 安全阀: 手改/人工识别 冻结
+        code = str(row.recognized_cost_code or "").strip()
+        p = code.split("-")
+        if len(p) != 3 or p[2] == "0000":
+            return  # 仅对**真叶子**(尾段非 0000)对齐; 已是 section/division 不动
+        section = f"{p[0]}-{p[1]}-0000"
+        derived = (getattr(record, "derived", None) or {}) if record is not None else {}
+        vid = str(derived.get("recognized_vendor_id") or "")
+        vname = str(derived.get("recognized_vendor_name") or "")
+        if not vname and record is not None:
+            try:
+                vname = str(record.get("payee") or "")
+            except Exception:  # noqa: BLE001
+                vname = ""
+        from .services.contract_matching import _norm
+
+        vk = vid or (_norm(vname) if vname else "")  # 与 ContractIndex.vendor_key 同基准
+        if not vk:
+            return  # 无收款单位 → 无法匹配 → 各算各的
+        hit = ci.align(str(getattr(row, "recognized_project_name", "") or ""), section, vk)
+        if hit is not None and hit.leaf_code and hit.leaf_code != code:
+            row.recognized_cost_code = hit.leaf_code
+            ent = self.cost_code_index.get(hit.leaf_code)
+            if ent is not None and getattr(ent, "desc_zh", ""):
+                row.recognized_cost_code_desc = ent.desc_zh
+            # state 保持 auto(confirmed/suggested), 绝不戳 'user' → 仍可重算/重对齐
 
     def re_recognize_flows(self, records_by_id=None) -> int:
         """用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。
