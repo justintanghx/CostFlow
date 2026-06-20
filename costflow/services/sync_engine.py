@@ -170,8 +170,30 @@ class SyncEngine:
                 else:
                     result["pushed"] = int(result["pushed"]) + 1
             except Exception as e:  # noqa: BLE001 — 单条失败不连累整批
-                self.queue.mark_failed(qid, str(e))
-                result["failed"] = int(result["failed"]) + 1
+                msg = str(e)
+                # 第3层 OCC: 服务器拒了「陈旧」写(NEW.revision<=OLD)→ 后改赢+留底握手, 不当失败重试。
+                if "stale write (occ)" in msg.lower():
+                    # **先销账这条陈旧推送**(否则握手的重排会因折叠并进这同一条 pending, 又被随后 mark_done
+                    # 一起销掉 → 重推丢失)。销账后键不在 pending 折叠索引里, 重排即新建一条干净的待推。
+                    self.queue.mark_done(qid)
+                    if self._handle_occ_reject(mirror, etype, body, result):
+                        result["occ_resolved"] = int(result.get("occ_resolved", 0)) + 1
+                    else:
+                        # 握手未完成(如服务器暂不可达)→ 原键重排下轮重试, 绝不丢。
+                        payload = {
+                            "org_id": str((body or {}).get("org_id") or LOCAL_ORG_ID),
+                            **{c: (body or {}).get(c) for c in mirror.key_cols},
+                        }
+                        self.queue.enqueue(
+                            entity_type=etype,
+                            entity_key=str(row["entity_key"] or ""),
+                            action="upsert",
+                            payload=payload,
+                        )
+                        result["occ_retry"] = int(result.get("occ_retry", 0)) + 1
+                else:
+                    self.queue.mark_failed(qid, msg)
+                    result["failed"] = int(result["failed"]) + 1
 
         # M4.3 源数据整批同步: 检测各源(Speed/Payment/Ramp)是否变了, 变了就整批序列化推云。
         try:
@@ -236,6 +258,83 @@ class SyncEngine:
         if canon is None:
             return None
         return {key: canon[key] for key in canon.keys()}
+
+    def _handle_occ_reject(
+        self,
+        mirror: _Mirror,
+        etype: str,
+        body: Optional[Dict[str, object]],
+        result: Dict[str, object],
+    ) -> bool:
+        """服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理(调用方销账)。
+
+        owner 选定策略: 后保存者为准、被覆盖的先改值进冲突收件箱可查、绝不静默丢。
+        步骤: 重拉服务器当前行 → 若内容真不同, 把它(被覆盖的先改值)写进 conflict_log 留底, 并把本地
+        revision 提到「服务器 revision + 1」、保留本地(后改)内容, 重新入队 → 下轮重推被接受(后改赢);
+        若内容其实相同(只是本地版本落后), 仅把本地 revision 对齐服务器(adopt), 不留底、不再被拒。
+        单调收敛(每次真冲突 revision 严格 +1), 不死循环。"""
+        if not body:
+            return False
+        try:
+            org_id = str(body.get("org_id") or LOCAL_ORG_ID)
+            keyvals = [body.get(c) for c in mirror.key_cols]
+            if any(v is None for v in keyvals):
+                return False
+            eq: Dict[str, object] = {"org_id": org_id}
+            eq.update({c: body.get(c) for c in mirror.key_cols})
+            server = self.cloud.fetch_one(mirror.table, **eq)
+            if not server:
+                return False  # 服务器没这行却拒写 → 异常, 交给正常重试
+            srev = int(server.get("revision") or 0)
+            where = " AND ".join(f"{c}=?" for c in mirror.key_cols)
+            ignore = {"revision", "updated_at", "created_at", "deleted_at", "org_id"}
+            differs = any(
+                str(body.get(k)) != str(server.get(k))
+                for k in (set(body) | set(server)) - ignore
+            )
+            if not differs:
+                # 内容本就相同, 只是本地版本落后 → 对齐版本号即可(不算冲突)。
+                # **抑制**这条对齐写: 它不该再入队重推(否则推 rev=srev 又被拒 → adopt → 死循环)。
+                with self.db.suppress_outbox() as conn:
+                    conn.execute(
+                        f"UPDATE {mirror.table} SET revision=? WHERE org_id=? AND {where}",  # noqa: S608
+                        (srev, org_id, *keyvals),
+                    )
+                return True
+            # 真冲突: 留底服务器当前(先改)值 + 本地提版保留后改内容 + 重入队 → 重推赢。
+            ekey = ":".join(str(v) for v in keyvals)
+            clog = ConflictLogDAO(self.db)
+            if not clog.has_unresolved(etype, ekey):
+                clog.append(
+                    entity_type=etype,
+                    entity_key=ekey,
+                    field_key="",
+                    local_value="(本机后改值·将为准)",
+                    remote_value=f"(被覆盖的先改值·留底, 服务器 revision={srev})",
+                    payload={
+                        "table": mirror.table,
+                        "server_revision": srev,
+                        "server_row": {
+                            k: server.get(k) for k in server if k != "raw_json"
+                        },
+                    },
+                )
+                result["occ_conflicts"] = int(result.get("occ_conflicts", 0)) + 1
+            # 提版保留本地(后改)内容。**抑制**触发器, 由下面这一条显式入队精确控制重推(不依赖武装态)。
+            with self.db.suppress_outbox() as conn:
+                conn.execute(
+                    f"UPDATE {mirror.table} SET revision=?, updated_at=? WHERE org_id=? AND {where}",  # noqa: S608
+                    (srev + 1, str(time.time()), org_id, *keyvals),
+                )
+            self.queue.enqueue(
+                entity_type=etype,
+                entity_key=ekey,
+                action="upsert",
+                payload={"org_id": org_id, **{c: body.get(c) for c in mirror.key_cols}},
+            )
+            return True
+        except Exception:  # noqa: BLE001 — 握手失败退回普通重试, 绝不静默丢
+            return False
 
     # ---- pull (车道 B 下行 + 车道 A 顺带) ----
     def pull(
@@ -453,7 +552,8 @@ class SyncEngine:
         if not data:
             return
         names = list(data)
-        with self.db.transaction() as conn:
+        # 第1层 outbox: pull 落地是「应用云端」非「用户改」→ 抑制触发器, 否则刚拉下来的行又入队推回去(乒乓)。
+        with self.db.transaction(suppress_outbox=True) as conn:
             conn.execute(
                 f"DELETE FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
                 (org_id, *keyvals),

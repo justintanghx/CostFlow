@@ -558,15 +558,22 @@ class EditingMixin:
                 dao.upsert_project(LOCAL_ORG_ID, new_id, cur_name, explicit_parent)
                 dao.soft_delete_project(LOCAL_ORG_ID, project_id)
                 # 编号只是标签, 但面积资料/自定义单元格物理按 project_id 存 → 一并迁移避免脱钩。
+                # bump revision/updated_at: 迁移后的行在别机赢 LWW/OCC(否则带旧版本号被陈旧值盖回);
+                # 同步入队由 outbox 触发器在这两条 UPDATE 上自动完成(新 row_key)。
+                import time
+
+                _now = str(time.time())
                 self._costflow_db.execute(
-                    "UPDATE cloud_project_profile SET project_id=? "
+                    "UPDATE cloud_project_profile "
+                    "SET project_id=?, updated_at=?, revision=revision+1 "
                     "WHERE org_id='local' AND project_id=?",
-                    (new_id, project_id),
+                    (new_id, _now, project_id),
                 )
                 self._costflow_db.execute(
-                    "UPDATE cloud_custom_cell_values SET row_key=? "
+                    "UPDATE cloud_custom_cell_values "
+                    "SET row_key=?, updated_at=?, revision=revision+1 "
                     "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
-                    (new_id, project_id),
+                    (new_id, _now, project_id),
                 )
                 # 改编号: 新编号 + 迁移后的面积资料一并排队同步(旧编号在下方按 project_id 排队=推软删 tombstone)。
                 self._v2_enqueue_sync(

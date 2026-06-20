@@ -95,6 +95,12 @@ class WorkbookMixin:
                     and getattr(cloud, "is_logged_in", False)
                     and not os.environ.get("PYTEST_CURRENT_TEST")
                 ):
+                    # 同步根治 第1层: 本机已接入云同步 → 武装 outbox 触发器(持久), 此后「写镜像表即入队」,
+                    # 任何写入点(含裸 SQL)都不可能漏同步。单机/未配置不武装 → 触发器空转、队列不积压。
+                    try:
+                        self._costflow_db.set_outbox_enabled(True)
+                    except Exception:
+                        pass
                     from costflow.services.sync_driver import SyncDriverService
                     from costflow.services.sync_engine import SyncEngine
 

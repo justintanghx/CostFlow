@@ -746,19 +746,41 @@ class CloudClient:
         return list(rsp.data or [])
 
     def pull_rows_columns(
-        self, table: str, since: float = 0.0, columns: Iterable[str] = ("*",)
+        self,
+        table: str,
+        since: float = 0.0,
+        columns: Iterable[str] = ("*",),
+        *,
+        page_size: int = 1000,
     ) -> List[Dict[str, object]]:
         """同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。
 
         源数据整批表 ``payload_json`` 每行可达数 MB; 用 ``select(*)`` + ``.gte`` 水位线会把边界行的
         大 blob 每个同步周期都重传一遍, 撑爆链路。故周期 pull 只取 ``content_hash`` 等元数据列判断
-        「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。"""
+        「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。
+
+        **分页**(``.range`` 逐页拉到短页为止): PostgREST 默认最多回 ~1000 行, 不分页会**静默截断** →
+        超过该数的表会把截掉的尾巴误判成缺失(第2层内容对账假阳性)。逐页拼回完整集合, 源数据拉取一并受益。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
         sel = ",".join(columns)
-        rsp = c.table(table).select(sel).gte("updated_at", since).execute()
-        return list(rsp.data or [])
+        out: List[Dict[str, object]] = []
+        start = 0
+        while True:
+            rsp = (
+                c.table(table)
+                .select(sel)
+                .gte("updated_at", since)
+                .range(start, start + page_size - 1)
+                .execute()
+            )
+            batch = list(rsp.data or [])
+            out.extend(batch)
+            if len(batch) < page_size:
+                break
+            start += page_size
+        return out
 
     def fetch_one(self, table: str, **eq: object) -> Optional[Dict[str, object]]:
         """按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。"""

@@ -147,18 +147,68 @@ class Database:
                 pass
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(
+        self, *, suppress_outbox: bool = False
+    ) -> Iterator[sqlite3.Connection]:
+        """显式事务(BEGIN IMMEDIATE…COMMIT/ROLLBACK), 全程持锁。
+
+        ``suppress_outbox=True``: 在本事务内把「发件箱触发器抑制开关」置 1 → 事务里对镜像表的写
+        **不入队**(用于 pull 落地 / split 重算 / 应用云端 等「非用户改动」的写, 防乒乓回推与派生 churn)。
+        开关存 ``sync_runtime`` 表、触发器 WHEN 读它。**关键**: 置位与写都在同一次持锁的事务内, 提交前置回 0,
+        故开关绝不会在锁释放后仍为 1(否则会误抑制并发的真实用户编辑 = 重造丢入队 bug)。分批写库(store_all
+        每批一个事务、批间 sleep 让锁)天然安全: sleep 时锁已释放、开关也已随提交回 0。"""
         self._acquire_lock_timed("transaction")
         try:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                if suppress_outbox:
+                    self._set_suppress_outbox(True)
                 yield self._conn
+                if suppress_outbox:
+                    self._set_suppress_outbox(False)
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
         finally:
             self._lock.release()
+
+    def _set_suppress_outbox(self, on: bool) -> None:
+        """在当前(持锁的)事务里翻转 outbox 触发器抑制开关。仅供 ``transaction(suppress_outbox=True)``。
+
+        sync_runtime 尚未建(极早期空库)→ 无触发器可抑制, 静默忽略。"""
+        try:
+            self._conn.execute(
+                "UPDATE sync_runtime SET v=? WHERE k='suppress_outbox'",
+                ("1" if on else "0",),
+            )
+        except Exception:
+            pass
+
+    @contextmanager
+    def suppress_outbox(self) -> Iterator[sqlite3.Connection]:
+        """便捷上下文: 在一个被抑制的事务里执行写(= ``transaction(suppress_outbox=True)``)。
+
+        用于零散的「应用云端/重算派生」单条写与测试。**不可嵌套在已开的事务里**(内部自开事务)。"""
+        with self.transaction(suppress_outbox=True) as conn:
+            yield conn
+
+    def set_outbox_enabled(self, on: bool) -> None:
+        """武装/解除 outbox 触发器(持久)。仅在本机已接入云同步时 on=True(workbook 在云端配置好时调)。
+
+        未武装时所有写镜像表的触发器空转、队列不积压(等价旧 `_v2_enqueue_sync` 的 cloud.is_configured 闸)。
+        武装后「写镜像表即入队」结构生效, 任何写入点(含裸 SQL)都不可能漏同步。"""
+        try:
+            self.execute(
+                "UPDATE sync_runtime SET v=? WHERE k='outbox_enabled'",
+                ("1" if on else "0",),
+            )
+        except Exception:  # noqa: BLE001 — sync_runtime 尚未建(极早期)不拦
+            pass
+
+    def is_outbox_enabled(self) -> bool:
+        row = self.fetchone("SELECT v FROM sync_runtime WHERE k='outbox_enabled'")
+        return bool(row and str(row["v"]) == "1")
 
     def execute(self, sql: str, params: Iterable = ()) -> sqlite3.Cursor:
         self._acquire_lock_timed(sql)
@@ -1197,6 +1247,74 @@ class Database:
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
+        self._ensure_outbox_triggers()
+
+    def _ensure_outbox_triggers(self) -> None:
+        """同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。
+
+        让「入队」成为「写镜像表」这个动作自带的副作用 → 任何写入点(含裸 SQL)都不可能漏入队。
+        每次开库幂等重建(DROP+CREATE), 新增镜像表进注册表即自动获触发器、无需手接。顺带:
+          * 建抑制开关表 ``sync_runtime`` 并**开机重置为 0**(崩在抑制区间不会永久卡 1 → 入队恢复)。
+          * 建队列入队折叠的部分唯一索引(同键待推只留一条; 先收掉历史重复 pending 否则索引建不上)。
+        放 ``_ensure_current_schema`` 末尾, 此时所有镜像表与补列都已就绪(触发器引用这些列)。"""
+        conn = self._conn
+        # 1) 运行时开关表。
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS sync_runtime (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
+        )
+        # suppress_outbox: 每开库重置 0(崩在抑制区间不会永久卡 1 → 入队恢复)。
+        conn.execute(
+            "INSERT INTO sync_runtime(k, v) VALUES('suppress_outbox','0') "
+            "ON CONFLICT(k) DO UPDATE SET v='0'"
+        )
+        # outbox_enabled: 仅在已接入云同步时武装。**持久保留**(不每开重置)——一旦本机是云同步机就一直武装,
+        # 由 workbook 在云端配置好时 set_outbox_enabled(True)。默认 '0' = 单机/未配置不积压队列(等价旧 is_configured 闸)。
+        conn.execute(
+            "INSERT INTO sync_runtime(k, v) VALUES('outbox_enabled','0') "
+            "ON CONFLICT(k) DO NOTHING"
+        )
+        # 2) 入队折叠: 先把历史重复的 pending 收成每键一条(取最大 id), 再建部分唯一索引。
+        try:
+            conn.execute(
+                "DELETE FROM sync_queue WHERE status='pending' AND id NOT IN "
+                "(SELECT MAX(id) FROM sync_queue WHERE status='pending' "
+                "GROUP BY entity_type, entity_key)"
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_queue_pending_dedup "
+                "ON sync_queue(entity_type, entity_key) WHERE status='pending'"
+            )
+        except Exception as e:  # noqa: BLE001 — 索引建不上不拦启动(守卫测试会发现)
+            print(f"[sync] queue dedup index deferred: {e}")
+        # 3) 触发器: 逐镜像表生成 + 执行。缺列(org_id/is_deleted/主键)→ 跳过并告警
+        #    (守卫测试 B 会因此变红 → CI 立刻发现, 绝不静默留洞)。
+        try:
+            from .services.outbox_triggers import (
+                OUTBOX_SKIP_ENTITIES,
+                trigger_statements,
+            )
+            from .services.sync_engine import MIRROR_ENTITIES
+        except Exception as e:  # noqa: BLE001 — 极早期 import 失败不拦启动
+            print(f"[sync] outbox triggers skipped (import): {e}")
+            return
+        for etype, mirror in MIRROR_ENTITIES.items():
+            if etype in OUTBOX_SKIP_ENTITIES:
+                continue  # split_row 等特殊表: 见 outbox_triggers.OUTBOX_SKIP_ENTITIES
+            cols = set(self._table_columns(mirror.table))
+            if not cols:
+                continue  # 表尚未建(极早期空库), 下次开库再补
+            need = {"org_id", "is_deleted", *mirror.key_cols}
+            if not need.issubset(cols):
+                print(
+                    f"[sync] outbox trigger skipped for {mirror.table}: "
+                    f"missing {sorted(need - cols)}"
+                )
+                continue
+            try:
+                for stmt in trigger_statements(etype, mirror.table, mirror.key_cols):
+                    conn.execute(stmt)
+            except Exception as e:  # noqa: BLE001 — 单表触发器失败不连累其余
+                print(f"[sync] outbox trigger failed for {mirror.table}: {e}")
 
     def _ensure_split_recognition_columns(self) -> None:
         """Idempotently add the per-split-row project-recognition columns (1C-2).
@@ -1808,7 +1926,10 @@ class Database:
         ts = time.time()
         conn.execute(
             "INSERT INTO sync_queue(entity_type, entity_key, action, payload_json, status, "
-            "attempts, created_at, updated_at) VALUES(?,?,?,?,'pending',0,?,?)",
+            "attempts, created_at, updated_at) VALUES(?,?,?,?,'pending',0,?,?) "
+            "ON CONFLICT(entity_type, entity_key) WHERE status='pending' "
+            "DO UPDATE SET action=excluded.action, payload_json=excluded.payload_json, "
+            "updated_at=excluded.updated_at",
             (etype, str(key), action, payload, ts, ts),
         )
 
@@ -4314,12 +4435,17 @@ class SyncQueueDAO:
         payload: Dict[str, object],
     ) -> int:
         now = time.time()
+        # 入队折叠: 同一 (entity_type, entity_key) 待推只留最新一条(部分唯一索引
+        # idx_sync_queue_pending_dedup)。手动入队与触发器入队由此天然去重, 队列有界、不卡。
         cur = self.db.execute(
             """
             INSERT INTO sync_queue(
                 entity_type, entity_key, action, payload_json, status,
                 attempts, created_at, updated_at
             ) VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(entity_type, entity_key) WHERE status='pending'
+            DO UPDATE SET action=excluded.action, payload_json=excluded.payload_json,
+                         updated_at=excluded.updated_at
             """,
             (
                 entity_type,

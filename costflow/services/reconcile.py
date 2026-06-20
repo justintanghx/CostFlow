@@ -13,9 +13,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable, List, Optional
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
 
+from ..master_data_sync import LOCAL_ORG_ID
 from ..services.sync_engine import MIRROR_ENTITIES
 
 #: 参与对账的本地/云端同表名 = 12 张镜像表 + 单元格表(车道 A)。两边同名。
@@ -109,4 +110,142 @@ def summarize(results: List[TableReconcile]) -> tuple[int, int]:
     return ok, len(results) - ok
 
 
-__all__ = ["TableReconcile", "RECONCILE_TABLES", "reconcile", "summarize"]
+# ===========================================================================
+# 内容对账(同步根治 第2层)—— 比内容不只比条数, 抓「同数不同内容」
+# ---------------------------------------------------------------------------
+# 条数对账只能发现「行数不一样」; owner 最担心的是「某人改了内容没上云、条数没变」→ 条数对账照样亮绿。
+# 本层逐镜像表取 (主键 + 版本号 revision) 两边对集合, 精确指出: 仅本地有(推漏/缺触发器)、仅云端有
+# (拉漏/水位线)、两边都有但版本不同(= **同数不同内容**)。revision 是干净的跨机内容指纹: 本地每次内容
+# 变更 revision+1, push 把它原样带上云、pull 又原样写回本地 → 同一逻辑版本两边 revision 必相等; 改了没推
+# = 本地 revision 比云端高 → 立刻抓到。
+#
+# split_rows 特例: 它的 revision 被 _insert_split_row(INSERT OR REPLACE)重置、updated_at 被服务器重盖,
+# 两者都不是稳定跨机指纹 → 只比「主键在不在」(抓手动行漏推/别机删), 不比版本(内容级编辑由既有 LWW 专用
+# 通道 + 条数对账兜底)。这是有意的窄限制, 已在 OUTBOX_SKIP_ENTITIES 处说明。
+# ===========================================================================
+
+#: 这些实体只比「主键存在性」, 不比版本(见上 split_rows 说明)。
+_PRESENCE_ONLY_ENTITIES = {"split_row"}
+
+
+@dataclass(frozen=True)
+class ContentReconcile:
+    """一张镜像表的内容对账结果。``match`` 为真 = 两边逐行内容一致。"""
+
+    table: str
+    entity_type: str
+    local_only: List[str] = field(default_factory=list)  # 仅本地有(推漏/缺触发器)
+    remote_only: List[str] = field(default_factory=list)  # 仅云端有(拉漏/水位线)
+    rev_mismatch: List[str] = field(default_factory=list)  # 两边都有、版本不同(同数不同内容)
+    error: str = ""
+
+    @property
+    def match(self) -> bool:
+        return not self.error and not (
+            self.local_only or self.remote_only or self.rev_mismatch
+        )
+
+    @property
+    def diverged(self) -> int:
+        return len(self.local_only) + len(self.remote_only) + len(self.rev_mismatch)
+
+
+def _local_fingerprints(db, etype: str, mirror) -> Dict[str, str]:
+    """本地某镜像表的 {主键 → 版本指纹}(只数有效行; split_rows 仅手动行、指纹留空只比存在性)。"""
+    key_cols = list(mirror.key_cols)
+    presence_only = etype in _PRESENCE_ONLY_ENTITIES
+    select_cols = key_cols + ([] if presence_only else ["revision"])
+    clauses = ["org_id = ?"]
+    params: List[object] = [LOCAL_ORG_ID]
+    if _has_is_deleted(db, mirror.table):
+        clauses.append("COALESCE(is_deleted,0)=0")
+    extra = _LOCAL_COUNT_FILTER.get(mirror.table)
+    if extra:
+        clauses.append(extra)
+    sql = (
+        f"SELECT {', '.join(select_cols)} FROM {mirror.table} "  # noqa: S608 — 列/表来自固定 registry
+        f"WHERE {' AND '.join(clauses)}"
+    )
+    out: Dict[str, str] = {}
+    for r in db.fetchall(sql, params):
+        key = ":".join(str(r[c]) for c in key_cols)
+        out[key] = "" if presence_only else str(r["revision"])
+    return out
+
+
+def _remote_fingerprints(cloud, etype: str, mirror) -> Dict[str, str]:
+    """云端某镜像表的 {主键 → 版本指纹}(分页只取主键+revision+is_deleted, 滤掉软删)。"""
+    key_cols = list(mirror.key_cols)
+    presence_only = etype in _PRESENCE_ONLY_ENTITIES
+    cols = key_cols + ["is_deleted"] + ([] if presence_only else ["revision"])
+    out: Dict[str, str] = {}
+    for r in cloud.pull_rows_columns(mirror.table, 0.0, cols):
+        if int(r.get("is_deleted") or 0) != 0:
+            continue  # 只数有效行(与本地同口径)
+        key = ":".join(str(r.get(c)) for c in key_cols)
+        out[key] = "" if presence_only else str(r.get("revision"))
+    return out
+
+
+def content_reconcile(
+    cloud,
+    db,
+    *,
+    progress: Optional[Callable[[str], None]] = None,
+) -> List[ContentReconcile]:
+    """逐镜像表比**内容**(主键+revision 集合差), 抓「同数不同内容」。未配置/未登录 → 抛 RuntimeError。
+
+    单表失败(云端无此表/网络)只记到该表 ``error``, 不连累其余。"""
+    if not (getattr(cloud, "is_configured", False) and getattr(cloud, "is_logged_in", False)):
+        raise RuntimeError("请先登录云端账号再对账")
+    progress = progress or (lambda m: None)
+    # 复用源数据指纹的成熟哈希助手(不另造): 先比整表集合哈希, 不一致再 set-diff 定位。
+    from .source_versioning import collection_hash
+
+    out: List[ContentReconcile] = []
+    for etype, mirror in MIRROR_ENTITIES.items():
+        progress(f"内容对账 {mirror.table} …")
+        try:
+            local = _local_fingerprints(db, etype, mirror)
+        except Exception as e:  # noqa: BLE001 — 本地表缺失等
+            out.append(ContentReconcile(mirror.table, etype, error=f"本地: {e}"))
+            continue
+        try:
+            remote = _remote_fingerprints(cloud, etype, mirror)
+        except Exception as e:  # noqa: BLE001 — 云端表缺失/网络
+            out.append(ContentReconcile(mirror.table, etype, error=f"云端: {e}"))
+            continue
+        if collection_hash(local) == collection_hash(remote):
+            out.append(ContentReconcile(mirror.table, etype))  # 整表一致, 免逐键
+            continue
+        lset, rset = set(local), set(remote)
+        local_only = sorted(lset - rset)
+        remote_only = sorted(rset - lset)
+        rev_mismatch = sorted(k for k in (lset & rset) if local[k] != remote[k])
+        out.append(
+            ContentReconcile(
+                mirror.table,
+                etype,
+                local_only=local_only,
+                remote_only=remote_only,
+                rev_mismatch=rev_mismatch,
+            )
+        )
+    return out
+
+
+def summarize_content(results: List[ContentReconcile]) -> tuple[int, int]:
+    """(逐行一致的表数, 分叉/出错的表数)。"""
+    ok = sum(1 for r in results if r.match)
+    return ok, len(results) - ok
+
+
+__all__ = [
+    "TableReconcile",
+    "RECONCILE_TABLES",
+    "reconcile",
+    "summarize",
+    "ContentReconcile",
+    "content_reconcile",
+    "summarize_content",
+]

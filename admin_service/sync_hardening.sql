@@ -57,14 +57,57 @@ $do$;
 --    order by event_object_table;
 
 -- ===========================================================================
--- A1 — 版本号单调护栏 (OCC, 拒旧盖新)  —— 待后续单独一轮
+-- A1 — 版本号单调护栏 (OCC, 拒旧盖新)  ✅ 同步根治 第3层(2026-06-21)
 -- ---------------------------------------------------------------------------
--- 为什么不和 A2 一起上: A2 盖完服务器时间后, 每条写入的 updated_at 都是"最新", 按 updated_at 的
---   倒退判断永不触发; 改按 revision 判倒退又会误伤"还没拉到最新就编辑"的正常用户(本地 revision
---   落后服务器)、把其合法修改直接拒掉丢失。真·OCC 必须配客户端"被服务器拒 → 先 pull → 重读 →
---   重推"的重试循环 + 真机反复测, 故留作 v2。届时在此追加 BEFORE UPDATE 触发器:
---     if NEW.revision <= OLD.revision then raise exception 'stale write (occ)'; end if;
---   并同步改 sync_engine.push 处理该异常。
+-- 作用: 服务器当唯一裁判。一条 UPDATE 的 NEW.revision 必须严格大于库里 OLD.revision 才接受,
+--   否则 RAISE 拒掉。比 revision 不比 updated_at —— A2 把 updated_at 盖成服务器时间后, 按它判倒退
+--   永不触发(每条都"最新"); revision 是客户端内容版本(每次内容变更 +1), push 原样带上、pull 原样写回,
+--   故同一逻辑版本两边相等, 是干净的并发裁判键。只挂 BEFORE **UPDATE**(新行 INSERT 永远放行)。
+--
+-- ⚠ 必须与客户端「后改赢+留底」握手**同批**上, 不可单独上服务器:
+--   单上拒写会误伤"还没拉到最新就编辑"的正常用户(本地 revision 落后服务器)→ 合法修改被拒丢失。
+--   客户端 sync_engine.push 收到 'stale write (occ)' 后执行: 重拉服务器当前行 → 把它(被覆盖的先改值)
+--   写进 conflict_log 留底 → 本地 revision 提到「服务器 revision + 1」、保留本地(后改)内容 → 重推成功。
+--   于是"后改者赢、先改值进冲突收件箱可查、绝不静默丢"。见 sync_engine._handle_occ_reject。
+--
+-- 覆盖: public 里**所有带 revision 列的镜像表**(自动含将来新表), 但**排除 split_rows**
+--   (它的 revision 被本地重算重置, 不是稳定裁判键, 仍走 updated_at LWW)。幂等, 可重跑。
+
+create or replace function public.cf_reject_stale_write()
+returns trigger language plpgsql as $fn$
+begin
+  if NEW.revision is not null and OLD.revision is not null
+     and NEW.revision <= OLD.revision then
+    raise exception 'stale write (occ): table=% key has revision %, incoming %',
+      TG_TABLE_NAME, OLD.revision, NEW.revision
+      using errcode = 'check_violation';
+  end if;
+  return NEW;
+end;
+$fn$;
+
+do $do$
+declare t text;
+begin
+  for t in
+    select table_name from information_schema.columns
+     where table_schema='public' and column_name='revision'
+       and table_name <> 'split_rows'         -- split_rows: revision 不可靠, 排除
+       and table_name like 'cloud_%'           -- 只挂镜像表, 不碰其它带 revision 的表
+     group by table_name
+  loop
+    execute format('drop trigger if exists cf_reject_stale_write on public.%I', t);
+    execute format('create trigger cf_reject_stale_write before update on public.%I
+                    for each row execute function public.cf_reject_stale_write()', t);
+    raise notice 'OCC 挂上: %', t;
+  end loop;
+end
+$do$;
+
+-- 验证:
+--   select event_object_table, trigger_name from information_schema.triggers
+--    where trigger_schema='public' and trigger_name='cf_reject_stale_write'
+--    order by event_object_table;
 
 -- ===========================================================================
 -- D(RLS) — 行级权限  ✅ 已验证到位(无需改动), 2026-06-15
