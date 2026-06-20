@@ -68,28 +68,6 @@ class FramelessTest(unittest.TestCase):
         self.assertGreater(br.x(), 900)  # 跟到右下角
         self.assertGreater(br.y(), 600)
 
-    def test_tools_menu_has_frameless_toggle(self):
-        from costflow.views.shell.top_menu_bar import build_menus
-
-        class _Stub(QMainWindow):
-            def _v2_on_toolbar_action(self, *a, **k):
-                pass
-
-            def _v2_toggle_frameless(self, on):
-                pass
-
-            def _v2_reset_zoom(self):
-                pass
-
-        stub = _Stub()
-        menus = build_menus(stub, stub)
-        tools = next(m for (_label, kind, m) in menus if kind == "tools")
-        frameless_actions = [a for a in tools.actions() if "无边框" in a.text()]
-        self.assertEqual(len(frameless_actions), 1)
-        self.assertTrue(frameless_actions[0].isCheckable())
-        self.assertFalse(frameless_actions[0].isChecked())  # 默认关
-        stub.close()
-
 
 if __name__ == "__main__":
     unittest.main()

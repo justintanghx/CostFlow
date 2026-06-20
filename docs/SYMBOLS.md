@@ -5002,7 +5002,7 @@ _顶部菜单栏（大改造 Part1 Phase3）—— 收纳全局操作。._
 | function | `_t `(private)`` | 19 |  |
 | function | `_menu_qss `(private)`` | 28 |  |
 | function | `build_menus` | 39 | 构建 5 个下拉菜单（数据/导出/保存同步/工具/AI），返回 ``[(label, icon_kind, QMenu)]``。 |
-| function | `build_top_menu_bar` | 145 | 构建并返回主窗口顶部 ``QMenuBar``（保留为后备；主壳用 :func:`top_bar.build_top_bar`）。 |
+| function | `build_top_menu_bar` | 136 | 构建并返回主窗口顶部 ``QMenuBar``（保留为后备；主壳用 :func:`top_bar.build_top_bar`）。 |
 
 ### `costflow/views/startup_dialog.py`
 

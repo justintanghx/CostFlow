@@ -109,15 +109,6 @@ def build_menus(window, parent) -> list:
         "_v2_toggle_legacy_panels",
     )
     m_tools.addSeparator()
-    # ---- 界面(owner 2026-06-20): 无边框窗口(默认关, 勾选启用) + 视角缩放复位 ----
-    a_frameless = QAction(_t("menu.frameless", "无边框窗口"), m_tools)
-    a_frameless.setCheckable(True)
-    a_frameless.setChecked(bool(getattr(window, "_frameless_on", False)))
-    if hasattr(window, "_v2_toggle_frameless"):
-        a_frameless.toggled.connect(lambda on, w=window: w._v2_toggle_frameless(on))
-    m_tools.addAction(a_frameless)
-    add_call(m_tools, _t("menu.zoom_reset", "视角缩放复位 (100%)"), "_v2_reset_zoom")
-    m_tools.addSeparator()
     add(m_tools, _t("tb.update.check", "检查更新…"), "update.check")
 
     # ---- AI ----------------------------------------------------------------
