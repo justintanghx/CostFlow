@@ -46,6 +46,7 @@ class LedgerContract:
     amount: float = 0.0  # contract_amount(合同总金额)
     signed_date: str = ""
     contract_method: str = ""  # contracting_method 承包方式(Task#45 owner: 科目视角合同范围列显示)
+    award_status: str = ""  # 投标状态(owner 2026-06-20 承诺口径: 仅「已中标」计已发生)
     lines: List[Tuple[str, float]] = field(default_factory=list)  # (裸 scope_cost_code, split_amount)
 
     def codes(self) -> Set[str]:
