@@ -2564,13 +2564,26 @@ class MainWindow(
                 pass
 
     def _v2_reset_zoom(self) -> None:
-        """点状态栏缩放标签 → 主网格复位 100%。"""
+        """点状态栏缩放标签 / 工具菜单 → 主网格复位 100%。"""
         g = getattr(self, "_v2_dyn_grid", None)
         if g is not None and hasattr(g, "reset_zoom"):
             try:
                 g.reset_zoom()
             except RuntimeError:
                 pass
+
+    def _v2_toggle_frameless(self, on: bool) -> None:
+        """切换无边框窗口(owner 2026-06-20, **默认关**)。开 → 既有深色顶栏(menuWidget)当标题栏
+        (拖动/双击最大化/四角缩放/最小化·最大化·关闭按钮); 关 → 还原原生带框窗口。"""
+        try:
+            from costflow.views.shell import frameless as _f
+
+            if on:
+                _f.enable_frameless(self, self.menuWidget())
+            else:
+                _f.disable_frameless(self)
+        except Exception as e:  # noqa: BLE001 — 切换失败不应崩主窗
+            print(f"_v2_toggle_frameless warning: {e}")
 
     def _v2_scoped_contract_maps(self, result, inscope_projects):
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
