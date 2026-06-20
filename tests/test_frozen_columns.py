@@ -13,7 +13,7 @@ N 个可见列在 paintEvent 固定 x 重画 → 没有第二个控件的几何�
 
 import unittest
 
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import QAbstractItemView, QApplication
 
@@ -179,6 +179,62 @@ class FrozenFooterTest(unittest.TestCase):
     def test_footer_provider_empty_when_unfrozen(self):
         g = self._grid()
         self.assertEqual(list(g._footer_view._frozen_provider()), [])
+
+
+class FrozenPaintTableViewCountModeTest(unittest.TestCase):
+    """指标分析等复用的 `_FrozenPaintTableView`(count 模式, 退役 FrozenColumns overlay): 自管冻结数 +
+    原地绘制 + 命中映射 + 表头(FreezeAwareHeaderView)冻结同步。"""
+
+    def _view(self):
+        from PyQt6.QtGui import QStandardItem, QStandardItemModel
+
+        from costflow.views.grid import FreezeAwareHeaderView, _FrozenPaintTableView
+
+        v = _FrozenPaintTableView()
+        v.setHorizontalHeader(FreezeAwareHeaderView(Qt.Orientation.Horizontal, v))
+        m = QStandardItemModel(6, 8)
+        for r in range(6):
+            for c in range(8):
+                m.setItem(r, c, QStandardItem(f"r{r}c{c}"))
+        v.setModel(m)
+        for c in range(8):
+            v.setColumnWidth(c, 120)  # 宽列 → 必可横滚
+        v.resize(480, 200)
+        v.show()
+        _app.processEvents()
+        return v
+
+    def test_set_count_and_freeze_at_current(self):
+        v = self._view()
+        v.set_frozen_count(2)
+        self.assertEqual(v.frozen_count(), 2)
+        v.setCurrentIndex(v.model().index(0, 2))
+        self.assertEqual(v.freeze_at_current(), 3)
+        v.close()
+        v.deleteLater()
+
+    def test_header_frozen_cols_synced(self):
+        v = self._view()
+        v.set_frozen_count(2)
+        self.assertEqual(v.horizontalHeader()._frozen_cols, [0, 1])
+        v.close()
+        v.deleteLater()
+
+    def test_indexat_and_rect_fixed_after_scroll(self):
+        v = self._view()
+        v.set_frozen_count(2)
+        bar = v.horizontalScrollBar()
+        bar.setValue(bar.maximum())
+        _app.processEvents()
+        r0 = v.frozen_cell_rect(v.model().index(0, 0))
+        self.assertIsNotNone(r0)
+        self.assertEqual(r0.left(), 0)  # 冻结格固定从 x=0 起
+        y = v.rowViewportPosition(0) + 3
+        ix = v.indexAt(QPoint(60, y))  # 点最左冻结列中部
+        self.assertTrue(ix.isValid())
+        self.assertEqual(ix.column(), 0)  # 横滚后仍命中冻结列 0(非滚到该位的别列)
+        v.close()
+        v.deleteLater()
 
 
 class FrozenScrollModeTest(unittest.TestCase):

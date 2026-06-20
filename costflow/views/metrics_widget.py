@@ -95,7 +95,7 @@ class MetricsViewWidget(QWidget):
         self._metric_corners: dict = {}  # 保活 TableOutlineCorner(kind → ctl)
         # #16(owner 2026-06-18): 每子标签各记自己的冻结列数(Excel 式), 重建视图后重新套用。
         self._frozen_by_kind: dict[str, int] = {}
-        self._frozen_ctls: dict = {}  # kind → 当前 FrozenColumns(随视图重建替换)
+        self._frozen_ctls: dict = {}  # kind → 当前 _FrozenPaintTableView(单控件冻结, 随视图重建替换)
         # 切子标签 → 通知外部(控制器)更新冻结按钮文案为该 tab 的冻结状态。
         self._tabs.currentChanged.connect(lambda _i: self.freezeStateChanged.emit())
 
@@ -340,7 +340,11 @@ class MetricsViewWidget(QWidget):
                 model.setItem(r, ci, item)
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
-        view = QTableView(self)
+        # 单控件冻结(owner 2026-06-20): 表本身就是「原地绘制冻结列」的 _FrozenPaintTableView(无叠加表),
+        # 与主网格同款思路统一; 退役 FrozenColumns overlay。
+        from .grid import FreezeAwareHeaderView, _FrozenPaintTableView
+
+        view = _FrozenPaintTableView(self)
         # owner req④: 建面/基准单方用 Excel 式合并多级表头(项目名合并/面积类型/列名)。先装自定义表头,
         # 再 attach_column_filter(它连当前表头的 sectionClicked → 必须连到这个自定义表头上)。
         if kind in ("building", "benchmark") and table.group_labels:
@@ -349,6 +353,9 @@ class MetricsViewWidget(QWidget):
             view.setHorizontalHeader(
                 MetricsHeaderView(table.columns, table.group_labels, table.mid_labels, view)
             )
+        else:
+            # 普通表头(合同单方 / 无分组)也要能单控件冻结表头 → 用 FreezeAwareHeaderView。
+            view.setHorizontalHeader(FreezeAwareHeaderView(Qt.Orientation.Horizontal, view))
         # 每列筛选(item5): 点列头弹**与科目视角完全一致**的 ExcelHeaderMenu(排序+勾选+文本+数值+颜色);
         # 套 ExcelColumnFilterProxy(列序不变, 委托/编辑仍按列生效)。
         attach_excel_column_filter(view, model)
@@ -383,16 +390,15 @@ class MetricsViewWidget(QWidget):
             ctl.set_levels(self._metric_row_level, 4)
             ctl.reapply()
             self._metric_corners[kind] = ctl  # 保活(否则被回收)
-        # #16: 给本表装「冻结左 N 列」overlay, 重建后重新套用该子标签记住的冻结列数(延后到布局定型)。
+        # #16 / owner 2026-06-20 单控件冻结: 本表本身就是 _FrozenPaintTableView(原地绘制冻结列, 无第二
+        # 个叠加表), 直接当冻结控制器(同 frozen_count/set_frozen_count/freeze_at_current API)。重建后
+        # 重套该子标签记住的冻结列数(延后到布局定型, 列宽才是最终值)。
         from PyQt6.QtCore import QTimer
 
-        from .frozen_columns import FrozenColumns
-
-        fc = FrozenColumns(view)
-        self._frozen_ctls[kind] = fc
+        self._frozen_ctls[kind] = view
         n = int(self._frozen_by_kind.get(kind, 0) or 0)
         if n > 0:
-            QTimer.singleShot(0, lambda f=fc, nn=n: f.set_frozen_count(nn))
+            QTimer.singleShot(0, lambda v=view, nn=n: v.set_frozen_count(nn))
         return view
 
     # ---- #16 冻结列(Excel 式, 各子标签独立) -----------------------------

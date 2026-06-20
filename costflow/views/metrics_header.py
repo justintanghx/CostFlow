@@ -29,6 +29,7 @@ _MID_FG = "#2A4D7A"
 _LEAF_BG = "#F5F8FC"
 _LEAF_FG = "#263238"
 _BORDER = "#B0BEC5"
+_FROZEN_DIVIDER = "#107c41"  # 冻结区右缘竖线(与 grid.FROZEN_DIVIDER_COLOR 同值)
 
 
 class MetricsHeaderView(QHeaderView):
@@ -46,10 +47,34 @@ class MetricsHeaderView(QHeaderView):
         self._group_labels = dict(group_labels or {})
         self._mid_labels = dict(mid_labels or {})
         self._levels = 3 if self._mid_labels else 2
+        # 单控件冻结(owner 2026-06-20): 要钉在最左、不随横滚的可见逻辑列(前 N 个)。
+        self._frozen_cols: List[int] = []
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMouseTracking(True)
+
+    def set_frozen_cols(self, cols: Sequence[int]) -> None:
+        """设要冻结的可见逻辑列(前 N 个), 表头在固定 x 原地重画这几列。空=取消。"""
+        new = [int(c) for c in (cols or [])]
+        if new != self._frozen_cols:
+            self._frozen_cols = new
+            self.viewport().update()
+
+    def logicalIndexAt(self, *args) -> int:  # type: ignore[override]
+        """命中测试: 固定冻结带内的点映射回对应冻结列(横滚后列菜单/筛选仍命中看到的那一列)。"""
+        if args and self._frozen_cols:
+            a = args[0]
+            x = a.x() if hasattr(a, "x") else int(a)
+            fw = sum(self.sectionSize(c) for c in self._frozen_cols)
+            if 0 <= x < fw:
+                xx = 0
+                for c in self._frozen_cols:
+                    w = self.sectionSize(c)
+                    if xx <= x < xx + w:
+                        return c
+                    xx += w
+        return super().logicalIndexAt(*args)
 
     def sizeHint(self):
         s = super().sizeHint()
@@ -139,7 +164,63 @@ class MetricsHeaderView(QHeaderView):
                 painter.setPen(fg)
                 self._draw_text(painter, cell.adjusted(4, 0, -4, 0), self._label(start, level))
                 idx = end + 1
+        self._paint_frozen_region(painter)
         painter.end()
+
+    def _paint_frozen_region(self, painter: QPainter) -> None:
+        """把冻结列表头在固定最左 x 原地重画(单控件冻结), 盖住横滚后滚走的表头, 与主体冻结列对齐。"""
+        cols = self._frozen_cols
+        if not cols:
+            return
+        total_h = _ROW_H * self._levels
+        x_by: Dict[int, int] = {}
+        x = 0
+        for c in cols:
+            x_by[c] = x
+            x += self.sectionSize(c)
+        frozen_w = x
+        if frozen_w <= 0:
+            return
+        painter.fillRect(QRect(0, 0, frozen_w, total_h), QColor("#FAFBFC"))
+        border = QPen(QColor(_BORDER))
+        for level in range(self._levels):
+            top = level * _ROW_H
+            i = 0
+            while i < len(cols):
+                c0 = cols[i]
+                if not (0 <= c0 < len(self._cols)):
+                    i += 1
+                    continue
+                col = self._cols[c0]
+                key = self._span_key(c0, level)
+                j = i
+                while (
+                    j + 1 < len(cols)
+                    and cols[j + 1] == cols[j] + 1
+                    and self._span_key(cols[j + 1], level) == key
+                ):
+                    j += 1
+                x0 = x_by[c0]
+                w = sum(self.sectionSize(cols[k]) for k in range(i, j + 1))
+                if col.group_id == G_FIXED:
+                    if level == 0:
+                        full = QRect(x0, 0, w, total_h)
+                        painter.fillRect(full, QColor(_LEAF_BG))
+                        painter.setPen(border)
+                        painter.drawRect(full.adjusted(0, 0, -1, -1))
+                        painter.setPen(QColor(_LEAF_FG))
+                        self._draw_text(painter, full.adjusted(4, 0, -4, 0), col.label)
+                    i = j + 1
+                    continue
+                bg, fg = self._level_colors(level)
+                cell = QRect(x0, top, w, _ROW_H)
+                painter.fillRect(cell, bg)
+                painter.setPen(border)
+                painter.drawRect(cell.adjusted(0, 0, -1, -1))
+                painter.setPen(fg)
+                self._draw_text(painter, cell.adjusted(4, 0, -4, 0), self._label(c0, level))
+                i = j + 1
+        painter.fillRect(QRect(frozen_w - 1, 0, 2, total_h), QColor(_FROZEN_DIVIDER))
 
     def _draw_text(self, painter: QPainter, rect: QRect, text: str) -> None:
         if not text:

@@ -1248,7 +1248,6 @@ def paint_frozen_columns(
     painter.fillRect(QRect(x_start, 0, total_w, vp.height()), view.palette().base())
     row_count = model.rowCount()
     if row_count > 0:
-        delegate = view.itemDelegate()
         sel = view.selectionModel()
         cur = view.currentIndex()
         active = view.hasFocus()
@@ -1272,6 +1271,7 @@ def paint_frozen_columns(
             row_h = view.rowHeight(r)
             for ci, c in enumerate(cols):
                 idx = model.index(r, c)
+                delegate = view.itemDelegateForColumn(c) or view.itemDelegate()
                 vr = view.visualRect(idx)  # 含合并: 任意被合并格都返回整块(原点)矩形
                 # 竖向合并: 若整块顶部 < 本行顶部, 说明本行是被上方块覆盖的行 → 跳过(原点行已画整块)。
                 if vr.top() < row_top - 1:
@@ -1305,35 +1305,180 @@ def paint_frozen_columns(
     painter.end()
 
 
-class _FrozenPaintTableView(QTableView):
-    """会把最左 N 列**原地绘制**的 QTableView(单控件冻结)。用于合计行专属 footer 条:
+class FreezeAwareHeaderView(QHeaderView):
+    """普通(非合并)表头的单控件冻结: 横滚后把最左 N 个冻结 section 在固定 x 用默认绘制重画。
 
-    footer 自己滚动跟随主体横滚, 但它的冻结列要钉在最左 → 同主体一样在 paintEvent 里原地重画, 不再
-    用第二个 overlay(``_frozen_footer_view``)。``frozen_provider`` 回调返回当前要冻结的可见逻辑列。"""
+    供指标分析「合同单方」等普通表头的子标签复用(建面/基准用 MetricsHeaderView 自带冻结)。"""
+
+    def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):
+        super().__init__(orientation, parent)
+        self._frozen_cols: List[int] = []
+        self.setSectionsClickable(True)
+
+    def set_frozen_cols(self, cols: Sequence[int]) -> None:
+        new = [int(c) for c in (cols or [])]
+        if new != self._frozen_cols:
+            self._frozen_cols = new
+            self.viewport().update()
+
+    def paintEvent(self, event):  # type: ignore[override]
+        super().paintEvent(event)
+        if not self._frozen_cols or self.orientation() != Qt.Orientation.Horizontal:
+            return
+        painter = QPainter(self.viewport())
+        x = 0
+        for c in self._frozen_cols:
+            w = self.sectionSize(c)
+            if w <= 0:
+                continue
+            self.paintSection(painter, QRect(x, 0, w, self.height()), c)  # 默认绘制, 固定 x
+            x += w
+        if x > 0:
+            painter.fillRect(QRect(x - 1, 0, 2, self.height()), QColor(FROZEN_DIVIDER_COLOR))
+        painter.end()
+
+    def logicalIndexAt(self, *args) -> int:  # type: ignore[override]
+        if args and self._frozen_cols and self.orientation() == Qt.Orientation.Horizontal:
+            a = args[0]
+            x = a.x() if hasattr(a, "x") else int(a)
+            fw = sum(self.sectionSize(c) for c in self._frozen_cols)
+            if 0 <= x < fw:
+                xx = 0
+                for c in self._frozen_cols:
+                    w = self.sectionSize(c)
+                    if xx <= x < xx + w:
+                        return c
+                    xx += w
+        return super().logicalIndexAt(*args)
+
+
+class _FrozenPaintTableView(QTableView):
+    """单控件「原地绘制」冻结列的可复用 QTableView(owner 2026-06-20, 替代 FrozenColumns 叠加)。
+
+    两种用法:
+    - **count 模式**(指标分析): ``set_frozen_count(n)``/``freeze_at_current()`` 自管冻结数, 冻结列=最左 N
+      个可见列;
+    - **provider 模式**(主网格合计行): ``set_frozen_provider(fn)``, 冻结列由外部(主网格)给定。
+    paintEvent 把冻结列在固定 x 原地重画; indexAt/scrollTo/frozen_cell_rect 把命中/编辑器映射到固定位置;
+    表头若带 ``set_frozen_cols``(MetricsHeaderView / FreezeAwareHeaderView)则同步冻结段。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._frozen_provider: Optional[Callable[[], Sequence[int]]] = None
+        self._frozen_n: int = 0
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
     def set_frozen_provider(self, fn: Optional[Callable[[], Sequence[int]]]) -> None:
         self._frozen_provider = fn
 
+    def _visible_cols(self) -> List[int]:
+        m = self.model()
+        n = m.columnCount() if m is not None else 0
+        return [c for c in range(n) if not self.isColumnHidden(c)]
+
+    def _frozen_cols(self) -> List[int]:
+        if self._frozen_provider is not None:
+            try:
+                return [int(c) for c in (self._frozen_provider() or []) if c is not None and c >= 0]
+            except Exception:
+                return []
+        vis = self._visible_cols()
+        n = max(0, min(self._frozen_n, max(len(vis) - 1, 0)))
+        return vis[:n]
+
+    def frozen_count(self) -> int:
+        return self._frozen_n
+
+    def set_frozen_count(self, n: int) -> None:
+        vis = self._visible_cols()
+        self._frozen_n = max(0, min(int(n or 0), max(len(vis) - 1, 0)))
+        self._sync_header_frozen()
+        self.viewport().update()
+
+    def freeze_at_current(self) -> int:
+        idx = self.currentIndex()
+        if not idx.isValid():
+            self.set_frozen_count(1)
+            return self._frozen_n
+        cur = idx.column()
+        self.set_frozen_count(sum(1 for c in self._visible_cols() if c <= cur))
+        return self._frozen_n
+
+    def refresh(self) -> None:
+        self._sync_header_frozen()
+        self.viewport().update()
+
+    def _sync_header_frozen(self) -> None:
+        if self._frozen_provider is not None:
+            return  # provider 模式表头由外部管(或隐藏)
+        h = self.horizontalHeader()
+        if hasattr(h, "set_frozen_cols"):
+            try:
+                h.set_frozen_cols(self._frozen_cols())
+            except Exception:
+                pass
+
     def paintEvent(self, event):  # type: ignore[override]
         super().paintEvent(event)
-        if self._frozen_provider is None:
-            return
-        try:
-            cols = list(self._frozen_provider() or [])
-        except Exception:
-            cols = []
-        if cols:
-            # 画在 viewport 上 → 列 0 起点恒为 viewport-local x=0(纵表头是独立控件, footer 已隐藏它)。
+        cols = self._frozen_cols()
+        if cols and len(cols) < len(self._visible_cols()):
+            # 画在 viewport 上 → 列 0 起点恒为 viewport-local x=0。
             paint_frozen_columns(self, cols, 0)
 
     def scrollContentsBy(self, dx, dy):  # type: ignore[override]
         super().scrollContentsBy(dx, dy)
-        if dx and self._frozen_provider is not None:
-            self.viewport().update()  # 横滚后整刷, 冻结带重画在固定位置(否则随内容滚走)。
+        if dx and self._frozen_cols():
+            self.viewport().update()  # 横滚后整刷, 冻结带重画在固定位置。
+
+    def indexAt(self, point):  # type: ignore[override]
+        cols = self._frozen_cols()
+        if cols and len(cols) < len(self._visible_cols()):
+            fw = sum(self.columnWidth(c) for c in cols)
+            if 0 <= point.x() < fw:
+                r = self.rowAt(point.y())
+                if r >= 0:
+                    x = 0
+                    for c in cols:
+                        w = self.columnWidth(c)
+                        if x <= point.x() < x + w:
+                            return self.model().index(r, c)
+                        x += w
+        return super().indexAt(point)
+
+    def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible):  # type: ignore[override]
+        cols = self._frozen_cols()
+        if (
+            index.isValid()
+            and cols
+            and index.column() in cols
+            and len(cols) < len(self._visible_cols())
+        ):
+            h = self.horizontalScrollBar().value()
+            super().scrollTo(index, hint)
+            self.horizontalScrollBar().setValue(h)
+            return
+        super().scrollTo(index, hint)
+
+    def frozen_cell_rect(self, index) -> Optional[QRect]:
+        cols = self._frozen_cols()
+        if (
+            not index.isValid()
+            or index.column() not in cols
+            or len(cols) >= len(self._visible_cols())
+        ):
+            return None
+        x = 0
+        for c in cols:
+            if c == index.column():
+                break
+            x += self.columnWidth(c)
+        return QRect(
+            x,
+            self.rowViewportPosition(index.row()),
+            self.columnWidth(index.column()),
+            self.rowHeight(index.row()),
+        )
 
 
 # ---------------------------------------------------------------------------
