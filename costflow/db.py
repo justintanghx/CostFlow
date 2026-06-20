@@ -1929,7 +1929,7 @@ class Database:
             "attempts, created_at, updated_at) VALUES(?,?,?,?,'pending',0,?,?) "
             "ON CONFLICT(entity_type, entity_key) WHERE status='pending' "
             "DO UPDATE SET action=excluded.action, payload_json=excluded.payload_json, "
-            "updated_at=excluded.updated_at",
+            "updated_at=excluded.updated_at, attempts=0, last_error=NULL",
             (etype, str(key), action, payload, ts, ts),
         )
 
@@ -4445,7 +4445,7 @@ class SyncQueueDAO:
             ) VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(entity_type, entity_key) WHERE status='pending'
             DO UPDATE SET action=excluded.action, payload_json=excluded.payload_json,
-                         updated_at=excluded.updated_at
+                         updated_at=excluded.updated_at, attempts=0, last_error=NULL
             """,
             (
                 entity_type,

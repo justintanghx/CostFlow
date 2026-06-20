@@ -80,7 +80,9 @@ def _insert_body(entity_type: str, key_cols: Sequence[str], action_expr: str) ->
         f"{_payload_expr(key_cols)}, 'pending', 0, {_TS}, {_TS}) "
         "ON CONFLICT(entity_type, entity_key) WHERE status='pending' "
         "DO UPDATE SET action=excluded.action, payload_json=excluded.payload_json, "
-        "updated_at=excluded.updated_at;"
+        # 折叠进来的是一条**新**用户改动(push 时按键重读本地最新整行)→ 重置重试预算, 否则它会继承
+        # 老失败条累计的 attempts、再失败一次就被判 dead 静默丢掉(评审 REAL#1)。
+        "updated_at=excluded.updated_at, attempts=0, last_error=NULL;"
     )
 
 

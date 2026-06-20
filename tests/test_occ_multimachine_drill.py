@@ -178,3 +178,87 @@ def test_occ_adopt_when_content_same(tmp_path):
     assert dbB.fetchone("SELECT revision FROM cloud_worker_master WHERE id='w1'")["revision"] == 2
     dbA.close()
     dbB.close()
+
+
+def test_occ_val_eq_numeric_aware():
+    """评审 REAL#6 回归: int/float 同值不算不同(消除 PostgREST 回 int vs 本地 float 的假冲突)。"""
+    eq = SyncEngine._val_eq
+    assert eq(40000, 40000.0) and eq("40000", 40000) and eq("6200.00", 6200)
+    assert eq(None, None) and eq("abc", "abc")
+    assert not eq(None, "") and not eq("abc", "abd") and not eq(1, 2)
+
+
+def test_occ_unreachable_handshake_eventually_dead_not_infinite(tmp_path):
+    """评审 REAL#2/#4 回归: 握手始终完不成(服务器拒写+缺行)→ attempts 累计终将 dead 报警,
+    而非每轮重排 attempts=0 永远静默 pending 死循环。"""
+
+    class _StuckCloud:
+        is_configured = True
+        is_logged_in = True
+
+        def push_rows(self, table, rows):
+            raise RuntimeError("stale write (occ): stuck")
+
+        def fetch_one(self, table, **eq):
+            return None  # 握手拉不到服务器行 → _handle_occ_reject 返回 False
+
+        def pull_remote_changes(self, progress=None):
+            return (0, [])
+
+        def push_local_changes(self, progress=None):
+            return 0
+
+    db = _machine(tmp_path, "stuck.db")
+    db.execute(
+        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "VALUES('w1','local','x','9.0',2,0)"
+    )
+    eng = SyncEngine(_StuckCloud(), db)
+    for _ in range(10):
+        eng.push()
+    dead = db.fetchone("SELECT COUNT(*) c FROM sync_queue WHERE status='dead'")["c"]
+    pending = db.fetchone("SELECT COUNT(*) c FROM sync_queue WHERE status='pending'")["c"]
+    assert dead >= 1 and pending == 0, f"卡死 OCC 行应终将 dead, got dead={dead} pending={pending}"
+    db.close()
+
+
+def test_occ_each_distinct_overwrite_is_logged_not_deduped(tmp_path):
+    """评审 REAL#5 回归: 同键先后两个**不同**先改值都被覆盖 → 留底两条(不按 has_unresolved 去重),
+    否则第二个先改值静默丢、违背「留底可查」。"""
+    server = _OccCloud({"cloud_worker_master": ("id",)})
+    _seed_server(server)
+    dbB = _machine(tmp_path, "Bx.db")
+    engB = SyncEngine(server, dbB)
+    engB.pull()  # B 拿到 rev1
+
+    # 别机 A 先把服务器推到 rev2 'A1'
+    server.tables["cloud_worker_master"][("w1",)] = {
+        "id": "w1",
+        "org_id": "local",
+        "worker_name": "A1",
+        "updated_at": "2.0",
+        "revision": 2,
+        "is_deleted": 0,
+    }
+    # B 改 'B1' → 推被拒 → 留底 'A1'(冲突1) → 提版 rev3 重入队
+    _edit_worker(dbB, "B1")
+    engB.push()
+    # B 重推前, 又一台 C 把服务器推到 rev3 'C1'
+    server.tables["cloud_worker_master"][("w1",)] = {
+        "id": "w1",
+        "org_id": "local",
+        "worker_name": "C1",
+        "updated_at": "3.0",
+        "revision": 3,
+        "is_deleted": 0,
+    }
+    # B 重推(rev3)→ 再被拒(3<=3)→ 留底 'C1'(冲突2) → 提版 rev4 → 最终推成功
+    for _ in range(4):
+        engB.push()
+
+    conflicts = ConflictLogDAO(dbB).unresolved()
+    assert len(conflicts) == 2, f"两个不同先改值应各留一条底, got {len(conflicts)}"
+    blob = " ".join((c.get("payload_json") or "") for c in conflicts)
+    assert "A1" in blob and "C1" in blob, "两个被覆盖的先改值都应可查"
+    assert _server_name(server) == "B1", "后改 B 最终为准"
+    dbB.close()

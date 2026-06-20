@@ -179,7 +179,8 @@ def _remote_fingerprints(cloud, etype: str, mirror) -> Dict[str, str]:
     presence_only = etype in _PRESENCE_ONLY_ENTITIES
     cols = key_cols + ["is_deleted"] + ([] if presence_only else ["revision"])
     out: Dict[str, str] = {}
-    for r in cloud.pull_rows_columns(mirror.table, 0.0, cols):
+    # order_by=主键 → 分页全序稳定(否则 >1000 行的表跨页跳/重行造成假分叉, 评审 REAL#3/#7/#8)。
+    for r in cloud.pull_rows_columns(mirror.table, 0.0, cols, order_by=tuple(key_cols)):
         if int(r.get("is_deleted") or 0) != 0:
             continue  # 只数有效行(与本地同口径)
         key = ":".join(str(r.get(c)) for c in key_cols)

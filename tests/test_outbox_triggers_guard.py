@@ -283,3 +283,45 @@ def test_queue_coalescing_keeps_one_pending_per_key(tmp_path):
         )
     assert len(_pending(db, "vendor_master")) == 1, "同键待推应折叠成 1 条(队列有界)"
     db.close()
+
+
+def test_coalescing_resets_attempts_so_fresh_edit_keeps_full_retry_budget(tmp_path):
+    """评审 REAL#1 回归: 一条近 dead 的失败行, 用户再改(折叠)→ attempts 重置 0, 不被一次失败误判 dead。"""
+    db = _armed_db(tmp_path)
+    dao = SyncQueueDAO(db)
+    # DAO 入队路径
+    dao.enqueue(
+        entity_type="vendor_master",
+        entity_key="V1",
+        action="upsert",
+        payload={"org_id": "local", "vendor_id": "V1"},
+    )
+    qid = db.fetchone("SELECT id FROM sync_queue WHERE entity_key='V1' AND status='pending'")["id"]
+    for _ in range(4):
+        dao.mark_failed(int(qid), "transient")
+    assert db.fetchone("SELECT attempts FROM sync_queue WHERE id=?", (qid,))["attempts"] == 4
+    dao.enqueue(
+        entity_type="vendor_master",
+        entity_key="V1",
+        action="upsert",
+        payload={"org_id": "local", "vendor_id": "V1"},
+    )
+    a = db.fetchone(
+        "SELECT attempts, last_error FROM sync_queue WHERE entity_key='V1' AND status='pending'"
+    )
+    assert a["attempts"] == 0 and a["last_error"] is None, "折叠新改动应重置重试预算"
+
+    # 触发器入队路径同样重置
+    now = "100.0"
+    db.execute(
+        "INSERT INTO cloud_worker_master(id, org_id, worker_name, updated_at, revision, is_deleted) "
+        "VALUES('w1','local','a',?,1,0)",
+        (now,),
+    )
+    wqid = db.fetchone("SELECT id FROM sync_queue WHERE entity_key='w1' AND status='pending'")["id"]
+    for _ in range(4):
+        dao.mark_failed(int(wqid), "transient")
+    db.execute("UPDATE cloud_worker_master SET worker_name='b', revision=revision+1 WHERE id='w1'")
+    aw = db.fetchone("SELECT attempts FROM sync_queue WHERE entity_key='w1' AND status='pending'")
+    assert aw["attempts"] == 0, "触发器折叠路径也应重置 attempts"
+    db.close()

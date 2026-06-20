@@ -22,7 +22,7 @@ class _FakeCloud:
     def __init__(self, remote):
         self.remote = remote  # table -> list[dict]
 
-    def pull_rows_columns(self, table, since=0.0, columns=("*",), page_size=1000):
+    def pull_rows_columns(self, table, since=0.0, columns=("*",), page_size=1000, order_by=()):
         rows = self.remote.get(table, [])
         if tuple(columns) == ("*",):
             return [dict(r) for r in rows]
@@ -139,11 +139,16 @@ def test_pull_rows_columns_pages_reassembles_full_set(monkeypatch, tmp_path):
             self.rows = rows
             self._s = 0
             self._e = None
+            self._ordered = []
 
         def select(self, sel):
             return self
 
         def gte(self, col, val):
+            return self
+
+        def order(self, col):
+            self._ordered.append(col)
             return self
 
         def range(self, start, end):
@@ -155,7 +160,10 @@ def test_pull_rows_columns_pages_reassembles_full_set(monkeypatch, tmp_path):
                 pass
 
             r = _R()
-            r.data = self.rows[self._s : self._e + 1]
+            data = self.rows
+            if self._ordered:  # 模拟稳定全序后再切片(REAL#3 修复后必走此路)
+                data = sorted(data, key=lambda x: tuple(str(x.get(c)) for c in self._ordered))
+            r.data = data[self._s : self._e + 1]
             return r
 
     class _FakeClient:
@@ -167,7 +175,8 @@ def test_pull_rows_columns_pages_reassembles_full_set(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cc, "_ensure_client", lambda: _FakeClient(backing))
 
-    got = cc.pull_rows_columns("whatever", 0.0, ["id", "revision"], page_size=1000)
+    # 传 order_by=主键 → 稳定全序分页; 断言 2500 行无跳/无重拼回。
+    got = cc.pull_rows_columns("whatever", 0.0, ["id", "revision"], page_size=1000, order_by=["id"])
     assert len(got) == 2500, f"分页漏行: got {len(got)}"
     assert {g["id"] for g in got} == {f"r{i}" for i in range(2500)}
     db.close()

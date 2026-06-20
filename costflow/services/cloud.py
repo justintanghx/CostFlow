@@ -752,6 +752,7 @@ class CloudClient:
         columns: Iterable[str] = ("*",),
         *,
         page_size: int = 1000,
+        order_by: Iterable[str] = (),
     ) -> List[Dict[str, object]]:
         """同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。
 
@@ -760,21 +761,23 @@ class CloudClient:
         「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。
 
         **分页**(``.range`` 逐页拉到短页为止): PostgREST 默认最多回 ~1000 行, 不分页会**静默截断** →
-        超过该数的表会把截掉的尾巴误判成缺失(第2层内容对账假阳性)。逐页拼回完整集合, 源数据拉取一并受益。"""
+        超过该数的表会把截掉的尾巴误判成缺失(第2层内容对账假阳性)。逐页拼回完整集合, 源数据拉取一并受益。
+
+        ⚠ **``order_by`` 必须给一组能构成全序的列**(如该表主键), offset 分页才稳: 无 ORDER BY 时 Postgres
+        各次请求的返回顺序不保证一致 → 跨页边界行会被跳过/重复(评审 REAL#3/#7/#8: 内容对账假分叉)。
+        内容对账传镜像表主键(唯一→全序)。不传则不排序(仅适用于一页装得下的小表)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
         sel = ",".join(columns)
+        order_cols = list(order_by)
         out: List[Dict[str, object]] = []
         start = 0
         while True:
-            rsp = (
-                c.table(table)
-                .select(sel)
-                .gte("updated_at", since)
-                .range(start, start + page_size - 1)
-                .execute()
-            )
+            q = c.table(table).select(sel).gte("updated_at", since)
+            for col in order_cols:  # 稳定全序 → 跨页不跳行/不重行
+                q = q.order(col)
+            rsp = q.range(start, start + page_size - 1).execute()
             batch = list(rsp.data or [])
             out.extend(batch)
             if len(batch) < page_size:
