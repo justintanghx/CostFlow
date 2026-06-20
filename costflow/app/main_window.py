@@ -2505,7 +2505,10 @@ class MainWindow(
             # 不再全局聚合(否则 560 会冒出别项目的 SWPPP 合同 + 金额离谱)。
             scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope_projects)
             _presenter.set_contract_match_context(
-                scoped_names, result.ambiguous_row_ids, scoped_amt
+                scoped_names,
+                result.ambiguous_row_ids,
+                scoped_amt,
+                commitment_by_code=self._v2_commitment_by_code(inscope_projects),
             )
             return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
         # 无 records 限定(全量) → 用全局聚合。
@@ -2513,8 +2516,31 @@ class MainWindow(
             result.contract_names_by_code,
             result.ambiguous_row_ids,
             result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
+            commitment_by_code=self._v2_commitment_by_code(None),  # 全量: 所有项目承诺
         )
         return dict(all_out)
+
+    def _v2_commitment_by_code(self, inscope_projects):
+        """v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」, 供 presenter 各视角逐码
+        已发生 = max(承诺,实付)、无流程合同码也显示(Stucco)。``inscope_projects`` = 归一项目名集合
+        (None=全量所有项目)。台账无变化时与 cost_summary 的 _commitment_incurred_by_project 同口径 →
+        科目/费用类别明细 == 合计 == 状态栏。索引建不出 → None(presenter 回退旧口径)。"""
+        ci = (
+            self._v2_build_commitment_index()
+            if hasattr(self, "_v2_build_commitment_index")
+            else None
+        )
+        if ci is None:
+            return None
+        out: dict = {}
+        if inscope_projects is None:
+            for (_proj, code), amt in ci.commitment_by_project_code.items():
+                out[code] = round(out.get(code, 0.0) + amt, 2)
+        else:
+            for proj in inscope_projects:
+                for code, amt in ci.commitment_for_project(proj).items():
+                    out[code] = round(out.get(code, 0.0) + amt, 2)
+        return out
 
     def _v2_scoped_contract_maps(self, result, inscope_projects):
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。

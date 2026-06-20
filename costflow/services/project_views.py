@@ -162,7 +162,10 @@ class CostSummaryFilter:
     def matches(self, values: Mapping[str, Any]) -> bool:
         if self.cost_owners and str(values.get("summary_cost_owner") or "") not in self.cost_owners:
             return False
-        if self.project_types and str(values.get("summary_project_type") or "") not in self.project_types:
+        if (
+            self.project_types
+            and str(values.get("summary_project_type") or "") not in self.project_types
+        ):
             return False
         if self.project_ids and str(values.get("summary_project_id") or "") not in self.project_ids:
             return False
@@ -213,7 +216,9 @@ class ProjectInfoPresenter:
             hidden_columns=ColumnPreferenceService(self.db, org_id=self.org_id).hidden_columns(
                 "local", VIEW_PROJECT_INFO
             ),
-            custom_columns=tuple(CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_PROJECT_INFO)),
+            custom_columns=tuple(
+                CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_PROJECT_INFO)
+            ),
         )
 
 
@@ -335,7 +340,9 @@ class CostSummaryPresenter:
                 )
 
         if include_unconfirmed:
-            for token, token_assignments in sorted(unconfirmed.items(), key=lambda item: item[0].casefold()):
+            for token, token_assignments in sorted(
+                unconfirmed.items(), key=lambda item: item[0].casefold()
+            ):
                 rows.append(self._unconfirmed_row(token, token_assignments))
 
         return PresentedView(
@@ -344,7 +351,9 @@ class CostSummaryPresenter:
             hidden_columns=ColumnPreferenceService(self.db, org_id=self.org_id).hidden_columns(
                 user_id, VIEW_COST_SUMMARY
             ),
-            custom_columns=tuple(CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_COST_SUMMARY)),
+            custom_columns=tuple(
+                CustomColumnService(self.db, org_id=self.org_id).list_columns(VIEW_COST_SUMMARY)
+            ),
         )
 
     def _summary_row(
@@ -437,9 +446,13 @@ class CostSummaryPresenter:
             "summary_area_unit_cost": dynamic_unit_metric,
         }
         split_ids = tuple(item.row_id for item in assignments)
-        record_keys = tuple(dict.fromkeys(item.record_key for item in assignments if item.record_key))
+        record_keys = tuple(
+            dict.fromkeys(item.record_key for item in assignments if item.record_key)
+        )
         override_ids = tuple(
-            str(row.get("id")) for row in (pending_override, pending_note_override) if row and row.get("id")
+            str(row.get("id"))
+            for row in (pending_override, pending_note_override)
+            if row and row.get("id")
         )
         lineage = {
             "summary_budget_amount": FormulaLineage(
@@ -499,15 +512,17 @@ class CostSummaryPresenter:
                 "Area",
                 "building_area if project_area_type=building_area else living_area",
                 values["summary_area"],
-                {"area_type": area_type, "building_area": info_values["building_area"], "living_area": info_values["living_area"]},
+                {
+                    "area_type": area_type,
+                    "building_area": info_values["building_area"],
+                    "living_area": info_values["living_area"],
+                },
                 warnings=() if area else ("area is blank or zero",),
             ),
         }
         return values, lineage
 
-    def _unconfirmed_row(
-        self, token: str, assignments: list[LeafSplitAssignment]
-    ) -> PresentedRow:
+    def _unconfirmed_row(self, token: str, assignments: list[LeafSplitAssignment]) -> PresentedRow:
         paid_amount = round(sum(item.amount for item in assignments), 2)
         values = {
             "summary_project_id": "",
@@ -669,7 +684,16 @@ class ProjectProfileService:
                 is_deleted=0,
                 deleted_at=NULL
             """,
-            (self.org_id, project_id, field_key, _stringify(value), _stringify(default_value_at_edit), reason, now, now),
+            (
+                self.org_id,
+                project_id,
+                field_key,
+                _stringify(value),
+                _stringify(default_value_at_edit),
+                reason,
+                now,
+                now,
+            ),
         )
         self.audit.append(
             entity_type="project_cost_override",
@@ -704,7 +728,9 @@ class ColumnPreferenceService:
         self.org_id = org_id
         self.sync_queue = SyncQueueDAO(db)  # 全量上云: 列偏好镜像同步
 
-    def set_hidden_columns(self, user_id: str, view_key: str, hidden_columns: Iterable[str]) -> None:
+    def set_hidden_columns(
+        self, user_id: str, view_key: str, hidden_columns: Iterable[str]
+    ) -> None:
         prefs = self.view_preferences(user_id, view_key)
         prefs["hidden_columns"] = tuple(str(col) for col in hidden_columns if col)
         self.set_view_preferences(user_id, view_key, prefs)
@@ -1460,14 +1486,16 @@ def _leaf_split_assignments(
 
 
 class _BucketLeaf:
-    """contract_incurred_amount 只读 row_id/split_amount/parent_row_id 的轻量叶子(纯 DB 无引擎)。"""
+    """contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code
+    分组实付, 故也带上该字段。"""
 
-    __slots__ = ("row_id", "split_amount", "parent_row_id")
+    __slots__ = ("row_id", "split_amount", "parent_row_id", "recognized_cost_code")
 
-    def __init__(self, row_id: str, amount: float):
+    def __init__(self, row_id: str, amount: float, recognized_cost_code: str = ""):
         self.row_id = row_id
         self.split_amount = amount
         self.parent_row_id = None
+        self.recognized_cost_code = recognized_cost_code
 
 
 def _commitment_incurred_by_project(
@@ -1499,6 +1527,13 @@ def _commitment_incurred_by_project(
         "FROM split_rows WHERE COALESCE(is_deleted,0)=0 AND level IN (0,3) "
         "ORDER BY record_id ASC, sort_order ASC"
     )
+    # v18 承诺口径: 实付按 recognized_cost_code(已对齐合同叶子)分组; 项目名取自叶子(与 ContractIndex
+    # 键空间一致, 都是规范项目名)。
+    code_by_rowid = {
+        str(r["row_id"]): (str(r["recognized_cost_code"] or "") or str(r["cost_code"] or ""))
+        for r in rows
+    }
+    name_by_rowid = {str(r["row_id"]): str(r["recognized_project_name"] or "") for r in rows}
     parent_ids = {str(r["parent_row_id"]) for r in rows if r["parent_row_id"]}
     flow_vd: dict[str, tuple[str, str]] = {}
     for f in db.fetchall(
@@ -1549,11 +1584,45 @@ def _commitment_incurred_by_project(
     overrides = ContractRowOverrideDAO(db).all_overrides(org_id)
     contracts_by_row = match_contracts(leaves, contracts, overrides).contracts_by_row
 
+    # 2b) v18 合同口径(owner 2026-06-20): 建 ContractIndex 取每(项目,叶子码)**已签合同承诺额**。承诺
+    #     口径已发生 = 每叶子码 max(承诺, 实付), 已签未付计全额(无流程合同也计, 如 Stucco)。失败回退旧口径。
+    commitment_index = None
+    try:
+        from costflow.cost_code import load_cost_codes_from_db
+        from costflow.master_data_sync import load_vendors_from_db
+        from costflow.project_map import VendorResolver
+        from costflow.services.contract_index import build_contract_index
+
+        commitment_index = build_contract_index(
+            db,
+            org_id,
+            load_cost_codes_from_db(db, org_id),
+            VendorResolver(load_vendors_from_db(db, org_id)),  # plain, 与流程侧同款
+        )
+    except Exception as e:  # noqa: BLE001 — 索引失败回退旧逐(合同,码)口径(commitment_by_code=None)
+        print(f"_commitment_incurred_by_project contract index warning: {e}")
+
     # 3) 每项目把其(计入动态、已确认)叶子整桶喂 contract_incurred_amount → 承诺口径已发生。
     out: dict[str, float] = {}
     for pid, items in assignments_by_project.items():
-        bucket = [(None, _BucketLeaf(it.row_id, it.amount)) for it in items]
-        out[str(pid)] = contract_incurred_amount(bucket, contracts_by_row)
+        bucket = [
+            (None, _BucketLeaf(it.row_id, it.amount, code_by_rowid.get(str(it.row_id), "")))
+            for it in items
+        ]
+        commit = None
+        if commitment_index is not None:
+            pname = next(
+                (
+                    name_by_rowid.get(str(it.row_id), "")
+                    for it in items
+                    if name_by_rowid.get(str(it.row_id), "")
+                ),
+                "",
+            )
+            commit = commitment_index.commitment_for_project(pname) if pname else {}
+        out[str(pid)] = contract_incurred_amount(
+            bucket, contracts_by_row, commitment_by_code=commit
+        )
     return out
 
 
@@ -1600,18 +1669,33 @@ def _assign_leaf_split(
     if leaf_rid:
         if leaf_state in CONFIRMED_PROJECT_STATES and leaf_rid in project_ids:
             return LeafSplitAssignment(
-                str(split_row["row_id"]), int(split_row["record_id"] or 0), record_key,
-                amount, leaf_rid, leaf_name or split_token, leaf_state, leaf_method,
+                str(split_row["row_id"]),
+                int(split_row["record_id"] or 0),
+                record_key,
+                amount,
+                leaf_rid,
+                leaf_name or split_token,
+                leaf_state,
+                leaf_method,
             )
         # 有 id 但未确认 / 不在主数据 → 未确认桶, 按叶子识别名字面去重。
         return _unconfirmed_assignment(
-            split_row, record_key, amount, [leaf_name or split_token],
-            leaf_state or "unmatched", leaf_method,
+            split_row,
+            record_key,
+            amount,
+            [leaf_name or split_token],
+            leaf_state or "unmatched",
+            leaf_method,
         )
     if leaf_name:
         # 无 id 但有识别名(无法对应类) → 按该识别名字面值各成桶。
         return _unconfirmed_assignment(
-            split_row, record_key, amount, [leaf_name], leaf_state or "unmatched", leaf_method,
+            split_row,
+            record_key,
+            amount,
+            [leaf_name],
+            leaf_state or "unmatched",
+            leaf_method,
         )
 
     for token in source_tokens:
@@ -1659,7 +1743,9 @@ def _assign_leaf_split(
     recognized_method = str(flow.get("recognized_project_method") or "")
     if recognized_project_id:
         if recognized_state not in CONFIRMED_PROJECT_STATES:
-            return _unconfirmed_assignment(split_row, record_key, amount, source_tokens, recognized_state, recognized_method)
+            return _unconfirmed_assignment(
+                split_row, record_key, amount, source_tokens, recognized_state, recognized_method
+            )
         if recognized_project_id not in project_ids:
             return _unconfirmed_assignment(
                 split_row,
@@ -1705,7 +1791,9 @@ def _assign_leaf_split(
             "split_project_name",
         )
     state = recognized_state or ("blank" if not source_tokens else "unmatched")
-    return _unconfirmed_assignment(split_row, record_key, amount, source_tokens, state, recognized_method)
+    return _unconfirmed_assignment(
+        split_row, record_key, amount, source_tokens, state, recognized_method
+    )
 
 
 def _unconfirmed_assignment(
@@ -1777,9 +1865,16 @@ def _flow_unconfirmed_without_split_rows(
             continue
         state = str(row.get("recognized_project_state") or "")
         recognized_project_id = str(row.get("recognized_project_id") or "")
-        if recognized_project_id and recognized_project_id in project_ids and state in CONFIRMED_PROJECT_STATES:
+        if (
+            recognized_project_id
+            and recognized_project_id in project_ids
+            and state in CONFIRMED_PROJECT_STATES
+        ):
             continue
-        if state in {"", "confirmed", "suggested", "manual_override"} and recognized_project_id in project_ids:
+        if (
+            state in {"", "confirmed", "suggested", "manual_override"}
+            and recognized_project_id in project_ids
+        ):
             continue
         tokens = _source_tokens_from_flow(row)
         out.append(
@@ -1844,7 +1939,11 @@ def _project_info_lineage(values: Mapping[str, Any]) -> dict[str, FormulaLineage
             key,
             formula,
             values.get(key),
-            {part: values.get(part) for part in formula.replace("+", " ").split() if part.endswith("_area")},
+            {
+                part: values.get(part)
+                for part in formula.replace("+", " ").split()
+                if part.endswith("_area")
+            },
         )
         for key, formula in formulas.items()
     }

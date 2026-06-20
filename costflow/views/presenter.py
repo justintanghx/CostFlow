@@ -698,15 +698,29 @@ _CONTRACT_NAMES_BY_CODE: Dict[str, List[str]] = {}
 _CONTRACT_AMBIGUOUS_ROWS: Set[str] = set()
 # R6: 各 Cost Code 的合同金额(=台账拆分承诺额 incurred_by_code), 供科目视角「合同金额」列。
 _CONTRACT_AMOUNT_BY_CODE: Dict[str, float] = {}
+# v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」。None=未提供(回退旧逐(合同,码)
+# 口径); dict(可空)=承诺口径(每码 max(承诺,实付), 已签未付计全额, 无流程合同码也计 → Stucco 显示)。
+_CONTRACT_COMMITMENT_BY_CODE: Optional[Dict[str, float]] = None
 
 
 def set_contract_match_context(
-    names_by_code=None, ambiguous_rows=None, amount_by_code=None
+    names_by_code=None, ambiguous_rows=None, amount_by_code=None, commitment_by_code=None
 ) -> None:
     global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS, _CONTRACT_AMOUNT_BY_CODE
+    global _CONTRACT_COMMITMENT_BY_CODE
     _CONTRACT_NAMES_BY_CODE = dict(names_by_code or {})
     _CONTRACT_AMBIGUOUS_ROWS = set(ambiguous_rows or set())
     _CONTRACT_AMOUNT_BY_CODE = dict(amount_by_code or {})
+    _CONTRACT_COMMITMENT_BY_CODE = None if commitment_by_code is None else dict(commitment_by_code)
+
+
+def _scope_commitment(codes) -> Optional[Dict[str, float]]:
+    """v18 承诺口径: 当前范围内给定码集合的「已签合同承诺额」子集, 喂 contract_incurred_amount 的
+    ``commitment_by_code``(每码 max(承诺,实付))。上下文未提供承诺(None)→ 返回 None(回退旧逐(合同,码)
+    口径, 零行为改变)。各码独立加性 → 逐码 own 求和的合计与成本汇总/状态栏一致(明细==合计)。"""
+    if _CONTRACT_COMMITMENT_BY_CODE is None:
+        return None
+    return {c: _to_float(_CONTRACT_COMMITMENT_BY_CODE.get(c, 0.0)) for c in codes}
 
 
 # R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且收款单位
@@ -1884,7 +1898,9 @@ def _build_cost_code_view(
         header.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(total_bucket))
         header.cells["split_amount"] = _fmt_amount(total_amt)
         snapshot = _snapshot_for_rollup(rollup_keys, external_costs or {})
-        incurred = cost_rollup.contract_incurred_amount(total_bucket, contracts_by_row)
+        incurred = cost_rollup.contract_incurred_amount(
+            total_bucket, contracts_by_row, commitment_by_code=_scope_commitment(rollup_keys)
+        )
         # 已发生成本可手改(R16, 锁定优先, 重算不覆盖, 同待发生机制); 覆盖值参与待发生默认与动态。
         incurred_override = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_incurred_dynamic_cost")
@@ -2021,7 +2037,9 @@ def _build_cost_code_view(
         # 合计行去重(owner 2026-06-12): 存该码 own(exact bucket)金额, footer 据此求和(Σ own =
         # 权威总额), 不再把 L1/L2/L3 小计行的 rolled 值重复相加。已发生 own=本码自身取数行(不卷
         # 子码), 预算用 budget_leaf_codes 去重(段小计置0); 手改覆盖按本码生效(同 header)。
-        _own_incurred = cost_rollup.contract_incurred_amount(bucket, contracts_by_row)
+        _own_incurred = cost_rollup.contract_incurred_amount(
+            bucket, contracts_by_row, commitment_by_code=_scope_commitment([code])
+        )
         if incurred_override not in (None, "") and code not in _footer_parents:
             _own_incurred = _to_float(incurred_override)
         _ded_budget = budget_amount if (has_budget and code in _budget_leaves) else 0.0
@@ -3130,6 +3148,7 @@ def subject_amounts_by_code(
             budgets,
             analysis_overrides,
             budget_override=ded_budget,
+            commitment_by_code=_scope_commitment([code]),  # v18 承诺口径(付款/指标/报告同口径)
         )
         # 叶子码一律保留(零回归); 父级码 / 未识别 extras 仅在有自己的数据/预算时才加(不灌空)。
         if (code in parents or ent is None) and not (budget or incurred or unincurred or dynamic):
@@ -3204,6 +3223,7 @@ def _build_fee_category_view(
             budgets,
             analysis_overrides,
             budget_override=ded_budget,
+            commitment_by_code=_scope_commitment([code]),  # v18 承诺口径(费用类别同口径)
         )
         if not (budget_amount or incurred or unincurred or dynamic):
             continue  # 金额全空的行默认隐藏

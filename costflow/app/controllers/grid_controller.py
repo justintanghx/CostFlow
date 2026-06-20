@@ -103,6 +103,7 @@ class GridMixin:
 
                 self._costflow_cost_codes = load_cost_codes_from_db(db)
                 engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
+                self._v2_attach_contract_index(engine)  # v18 合同口径: 用最新台账重建对齐索引
                 records_by_id = {
                     rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
                 }
@@ -116,6 +117,48 @@ class GridMixin:
             "已按当前数据重新计算并刷新所有视角"
             f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围 + 工人名单；手改的已保留）。",
         )
+
+    def _v2_build_commitment_index(self):
+        """v18 合同口径(owner 2026-06-20): 用**当前**合同台账现建 ContractIndex(承诺口径 + 流程对齐索引)。
+
+        VendorResolver 用 **plain**(VendorResolver(vendors), 与 recognize_vendors_if_missing 同款),
+        否则 vendor_id 基准与流程侧不一致, 对齐永远匹配不上。失败 → None(调用方回退旧口径)。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        try:
+            from costflow.project_map import VendorResolver
+            from costflow.services.contract_index import build_contract_index
+
+            pres = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+
+            def _pcanon(tok, _pr=pres):
+                if _pr is None:
+                    return str(tok or "")
+                try:
+                    return _pr.resolve_token(str(tok or "")).project_name or str(tok or "")
+                except Exception:
+                    return str(tok or "")
+
+            return build_contract_index(
+                db,
+                "local",
+                getattr(self, "_costflow_cost_codes", None),
+                VendorResolver(getattr(self, "_costflow_vendors", None)),
+                _pcanon,
+            )
+        except Exception as e:  # noqa: BLE001 — 索引装配失败不应阻断重算/重拆
+            print(f"_v2_build_commitment_index warning: {e}")
+            return None
+
+    def _v2_attach_contract_index(self, engine) -> None:
+        """给引擎装/换「合同识别索引」, 使拆分/重识别时流程码向已签合同对齐(识别收款单位匹配为硬前提)。
+        台账增删改导后调本方法重建索引即时生效。"""
+        if engine is None or not hasattr(engine, "set_contract_index"):
+            return
+        ci = self._v2_build_commitment_index()
+        if ci is not None:
+            engine.set_contract_index(ci)
 
     def _v2_force_resplit(self) -> None:
         """owner: 在软件内「完整重新识别(重拆)」——不用重开软件。
@@ -154,6 +197,7 @@ class GridMixin:
             self._costflow_split_engine = SplitEngine(
                 self._costflow_projects, self._costflow_cost_codes
             )
+            self._v2_attach_contract_index(self._costflow_split_engine)  # v18 合同口径对齐索引
             invalidate_source_split_cache(db)
             # already_hydrated=False → 先 hydrate 回用户手改行, 再后台重拆缺失的"纯自动"记录。
             started = self._maybe_start_split_precompute(path, records, already_hydrated=False)

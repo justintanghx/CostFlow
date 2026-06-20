@@ -58,6 +58,26 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
         split_engine = SplitEngine(projects, cost_codes)
     except Exception as e:
         print(f"split engine init warning: {e}")
+    # 合同口径(owner 2026-06-20, v18): 给引擎装「合同识别索引」, 使拆分/重识别时流程码向已签合同对齐
+    # (识别收款单位匹配为硬前提)。VendorResolver(vendors) 用**plain**(与 recognize_vendors_if_missing
+    # 同款, 否则 vendor_id 基准不一致对不上)。ProjectResolver 把台账项目名规范成与流程同口径。
+    if split_engine is not None:
+        try:
+            from costflow.project_map import ProjectResolver, VendorResolver
+            from costflow.services.contract_index import build_contract_index
+
+            _pres = ProjectResolver(projects)
+
+            def _pcanon(tok, _pr=_pres):
+                try:
+                    return _pr.resolve_token(str(tok or "")).project_name or str(tok or "")
+                except Exception:
+                    return str(tok or "")
+
+            ci = build_contract_index(db, "local", cost_codes, VendorResolver(vendors), _pcanon)
+            split_engine.set_contract_index(ci)
+        except Exception as e:
+            print(f"contract index init warning: {e}")
     if split_engine is not None:
         try:
             from costflow.services.split_cache import SplitCacheService

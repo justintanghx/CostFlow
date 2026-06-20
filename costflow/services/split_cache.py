@@ -89,7 +89,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v17(owner 2026-06-10): 识别Cost Code 增加「释义兜底」第③步——前两步(码优先/短描述模糊)识别
 # 不出时, 用科目释义中英文释义(scope_en/scope_zh)+短名的关键词/词组加权重叠保守补一个码(高精度,
 # 宁缺毋滥)。**必须 +1** 否则旧库 hydrate 旧 unmatched, 看不到新增识别(owner 须重开 app 全量重拆)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v17"
+# v18(owner 2026-06-20 合同口径): 流程识别码「向合同对齐」(SplitEngine.set_contract_index + _align_to_
+# contract): 流程在同二/一级有已签合同且识别收款单位匹配 → 调码到合同叶子(承诺口径取大不双计的前提)。
+# 识别结果变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 未对齐的旧码, 承诺口径会双计)。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v18"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
@@ -172,6 +175,26 @@ def _cost_code_dict_fingerprint(db: Database) -> str:
     if not row or int(row["n"] or 0) == 0:
         return "0"
     return f"{int(row['n'])}:{row['mx']}"
+
+
+def _contract_ledger_fingerprint(db: Database) -> str:
+    """合同台账(cloud_contract_ledger + _lines)的廉价指纹: count + max(updated_at)。
+
+    合同口径(owner 2026-06-20): 流程识别码「向合同对齐」以台账(已签合同/识别叶子/识别收款单位)为输入,
+    烘焙进 split_rows.recognized_cost_code。台账导入/增删改(改范围/承包方式/供应商/投标状态)后必须让
+    流程对齐失效重拆, 否则旧库 hydrate 旧的未对齐码、承诺口径取大失准。纳入拆分指纹即可台账变更后下次
+    开 app 自动重拆。"""
+    parts = []
+    for tbl in ("cloud_contract_ledger", "cloud_contract_ledger_lines"):
+        if not _table_exists(db, tbl):
+            parts.append("0")
+            continue
+        row = db.fetchone(
+            f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
+            f"FROM {tbl} WHERE COALESCE(is_deleted, 0) = 0"
+        )
+        parts.append(f"{int(row['n'] or 0)}:{row['mx']}" if row else "0")
+    return ",".join(parts)
 
 
 def clear_revision_cache(db: Database | None = None) -> None:
@@ -269,7 +292,9 @@ def compute_source_revision(db: Database, source_path: str) -> str:
     fp_hash = _aggregate_fingerprint_hash(db)
     # 科目释义字典是 Cost Code 识别的输入 → 并入指纹, 字典变更后自动失效重拆(v16 根因修复)。
     dict_fp = _cost_code_dict_fingerprint(db)
-    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{dict_fp}"
+    # 合同台账是「流程向合同对齐」的输入(v18 合同口径) → 并入指纹, 台账变更后自动失效重拆。
+    ledger_fp = _contract_ledger_fingerprint(db)
+    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{dict_fp}|{ledger_fp}"
 
 
 def compute_cache_fingerprint(db: Database, source_path: str) -> str:
