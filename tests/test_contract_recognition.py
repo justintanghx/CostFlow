@@ -25,6 +25,9 @@ def _idx():
             CostCodeEntry("07-21-0020", "Insulation Materials", desc_zh="保温材料", level=3),
             CostCodeEntry("07-21-0030", "Insulation Subcontractors", desc_zh="保温分包商", level=3),
             CostCodeEntry("07-24-0000", "Stucco", desc_zh="拉毛粉刷", level=2),  # 无叶子码
+            CostCodeEntry("01-56-0000", "Fire Protection", desc_zh="消防", level=2),
+            # 具体叶子但无 0030 分包叶子(真实库 Fire Protection 01-56-0039 / SWPPP 01-21-0019 同型):
+            CostCodeEntry("01-56-0039", "Fire Protection System", desc_zh="消防系统", level=3),
         ]
     )
 
@@ -87,6 +90,20 @@ class RecognizeContractLeafCodeTest(unittest.TestCase):
             "", "Labor and Materials", "Insulation", self.idx
         )
         self.assertEqual(code, "07-21-0030")
+
+    def test_keeps_specific_leaf_when_no_method_leaf(self):
+        # 真实库实测: Fire Protection 01-56-0039 + L&M → 候选 01-56-0030 不存在 →
+        # 保留具体叶子 01-56-0039(绝不降级成裸 section 01-56-0000 丢精度)。
+        code, _desc = recognize_contract_leaf_code(
+            "01-56-0039", "Labor and Materials", "Fire Protection System", self.idx
+        )
+        self.assertEqual(code, "01-56-0039")
+
+    def test_method_leaf_overrides_stored_leaf_when_exists(self):
+        # 承包方式叶子存在时仍按 owner 规则以承包方式定三级: 存 06-11-0020(材料)+ Labor Only
+        # → 06-11-0010(候选存在 → 覆盖)。
+        code, _desc = recognize_contract_leaf_code("06-11-0020", "Labor Only", "Framing", self.idx)
+        self.assertEqual(code, "06-11-0010")
 
     def test_unrecognizable_returns_blank(self):
         # 前缀字典里没有 → ("","")(识别不出, 列清单)

@@ -164,7 +164,10 @@ def recognize_budget_row(
             if ent is not None and not (explicit and ent.code in _ancestor_codes(explicit)):
                 code = _costtype_to_section(ent.code, name_text, index)
                 e2 = index.get(code)
-                return (code, getattr(e2, "desc_zh", ent.desc_zh) if e2 is not None else ent.desc_zh)
+                return (
+                    code,
+                    getattr(e2, "desc_zh", ent.desc_zh) if e2 is not None else ent.desc_zh,
+                )
     # ⑥ 归并到一级分部(非字典码、无任何具体匹配时的兜底)。
     if code_first is None:
         for anc in _ancestor_codes(explicit):
@@ -195,7 +198,7 @@ def _fuzzy_candidates(index: CostCodeIndex):
     cache = getattr(index, "_fuzzy_cands", None)
     if cache is None:
         cache = []
-        for entry in (index.ordered if index is not None else []):
+        for entry in index.ordered if index is not None else []:
             if not entry.code:
                 continue
             for raw in (entry.description, entry.desc_zh):
@@ -274,8 +277,7 @@ def _recognize_split_impl(
             try:
                 sm.set_seq1(text)
                 if not is_sub and (
-                    sm.real_quick_ratio() < FUZZY_THRESHOLD
-                    or sm.quick_ratio() < FUZZY_THRESHOLD
+                    sm.real_quick_ratio() < FUZZY_THRESHOLD or sm.quick_ratio() < FUZZY_THRESHOLD
                 ):
                     continue
                 score = sm.ratio()
@@ -303,8 +305,11 @@ def _recognize_split_impl(
 
 
 # 成本类型叶子码尾段(owner 口径: 0010=人工/0020=材料/0030=分包)→ 对应英文成本类型词。
-_COSTTYPE_TAIL = {"0010": ("labor", "labour"), "0020": ("material", "materials"),
-                  "0030": ("subcontractor", "subcontractors", "subcontract")}
+_COSTTYPE_TAIL = {
+    "0010": ("labor", "labour"),
+    "0020": ("material", "materials"),
+    "0030": ("subcontractor", "subcontractors", "subcontract"),
+}
 
 
 def _costtype_leaf_mismatch(code: str, seg_text: str) -> bool:
@@ -344,9 +349,7 @@ def _costtype_to_section(code: str, name_text: str, index: CostCodeIndex) -> str
     return section if index.get(section) is not None else code
 
 
-def recognize_contract_scope(
-    scope_text, index: CostCodeIndex
-) -> List[Tuple[str, str]]:
+def recognize_contract_scope(scope_text, index: CostCodeIndex) -> List[Tuple[str, str]]:
     """识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。
 
     一份合同的「合同范围」常列多个子范围(如 "板式基础 人工, 板式基础 材料" 或
@@ -398,17 +401,42 @@ def recognize_contract_scope(
 
 # 承包方式关键词(自由文本, 英文 + 中文 + 同义)。owner: 用户可能写 "Labor and Materials"/
 # "only labor Not included materials"/"subcontractors"/"包工包料"/"清包工" 等, 须鲁棒分类。
-_METHOD_SUB = ("subcontract", "sub-contract", "sub contract", "分包", "包工包料", "总包", "turnkey", "turn-key")
+_METHOD_SUB = (
+    "subcontract",
+    "sub-contract",
+    "sub contract",
+    "分包",
+    "包工包料",
+    "总包",
+    "turnkey",
+    "turn-key",
+)
 _METHOD_LABOR = ("labor", "labour", "人工", "清包工", "包清工", "清包", "工费", "劳务")
 _METHOD_MATERIAL = ("material", "材料", "供料", "甲供材")
 # 否定(该成本类型**不含**, 故剥离): "Labor only Not included materials"/"不含材料"/"甲供材(料)"…
 _METHOD_NEG_MATERIAL = (
-    "not include material", "not included material", "no material", "without material",
-    "excl material", "exclude material", "不含材料", "材料另计", "材料不含", "甲供材", "甲供材料", "甲供料",
+    "not include material",
+    "not included material",
+    "no material",
+    "without material",
+    "excl material",
+    "exclude material",
+    "不含材料",
+    "材料另计",
+    "材料不含",
+    "甲供材",
+    "甲供材料",
+    "甲供料",
 )
 _METHOD_NEG_LABOR = (
-    "not include labor", "not included labor", "no labor", "without labor", "excl labor",
-    "不含人工", "人工另计", "甲供工",
+    "not include labor",
+    "not included labor",
+    "no labor",
+    "without labor",
+    "excl labor",
+    "不含人工",
+    "人工另计",
+    "甲供工",
 )
 
 
@@ -446,16 +474,20 @@ def recognize_contract_leaf_code(
     ① 一二级前缀 ``aa-bb``: 优先从 ``scope_cost_code`` 取; 空则用 ``contract_name`` 经
        :func:`recognize_split_cost_code` 模糊匹配字典描述取其 ``aa-bb``。
     ② 三级后缀: :func:`classify_contracting_method`(承包方式 → 0010/0020/0030)。
-    ③ 组装: 候选 ``aa-bb-后缀`` 字典存在 → 用它; 否则该二级无叶子(如 Stucco 07-24)→ 停二级
-       ``aa-bb-0000``; 都查不到 → ``("","")`` (识别不出, 列清单给 owner, 不瞎猜)。"""
+    ③ 组装(owner 2026-06-20, 真实库实测后定): 候选 ``aa-bb-后缀`` 字典存在 → 用它; **否则若
+       ``scope_cost_code`` 本身已是字典里的具体叶子(非 ``-0000``)→ 保留它(绝不把已识别的具体叶子
+       降级成裸 section 丢精度, 如 Fire Protection 01-56-0039 无 0030 分包叶子时维持 0039)**;
+       再否则该二级无对应叶子(如 Stucco 07-24)→ 停二级 ``aa-bb-0000``; 都查不到 → ``("","")``
+       (识别不出, 列清单给 owner, 不瞎猜)。"""
     if index is None:
         return ("", "")
     prefix = ""
+    raw_norm = ""
     raw = str(scope_cost_code or "").strip()
     if raw:
         tok = raw.split()[0] if raw.split() else raw
-        norm = normalise_cost_code(tok)
-        parts = norm.split("-")
+        raw_norm = normalise_cost_code(tok)
+        parts = raw_norm.split("-")
         if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
             prefix = f"{parts[0]}-{parts[1]}"
     if not prefix and contract_name:
@@ -471,6 +503,11 @@ def recognize_contract_leaf_code(
     ent = index.get(candidate)
     if ent is not None:
         return (candidate, getattr(ent, "desc_zh", "") or "")
+    # 承包方式叶子不存在: 原码本身已是具体叶子(非 -0000)且在字典 → 保留, 绝不降级丢精度。
+    if raw_norm and not raw_norm.endswith("-0000"):
+        ent = index.get(raw_norm)
+        if ent is not None:
+            return (raw_norm, getattr(ent, "desc_zh", "") or "")
     section = f"{prefix}-0000"
     ent = index.get(section)
     if ent is not None:
@@ -496,13 +533,13 @@ _EXPLAIN_STOP = frozenset(
     "subcontractor subcontractors subcontract subcontracted sub allowance allowances "
     "supply supplies equipment rental rentals".split()
 )
-_EXPLAIN_MIN_SCORE = 4.0      # 最低加权重叠分(低于→不匹配)
-_EXPLAIN_MARGIN = 1.4         # 最高分须 ≥ 次高分 × 此值(甩开第二名, 避免歧义错配)
-_EXPLAIN_MIN_SHARED = 2       # 最少共享特征(单词/词组)数
-_EXPLAIN_SPECIFIC_DF = 2      # 「高度专属词」阈值: 在字典里出现 ≤ 此数个条目的词(如 Stucco)算专属
-_EXPLAIN_DESC_W = 1.6         # 短名特征权重
-_EXPLAIN_SCOPE_W = 0.5        # 释义特征权重
-_EXPLAIN_BIGRAM_W = 2.5       # 词组(bigram)特征权重倍数
+_EXPLAIN_MIN_SCORE = 4.0  # 最低加权重叠分(低于→不匹配)
+_EXPLAIN_MARGIN = 1.4  # 最高分须 ≥ 次高分 × 此值(甩开第二名, 避免歧义错配)
+_EXPLAIN_MIN_SHARED = 2  # 最少共享特征(单词/词组)数
+_EXPLAIN_SPECIFIC_DF = 2  # 「高度专属词」阈值: 在字典里出现 ≤ 此数个条目的词(如 Stucco)算专属
+_EXPLAIN_DESC_W = 1.6  # 短名特征权重
+_EXPLAIN_SCOPE_W = 0.5  # 释义特征权重
+_EXPLAIN_BIGRAM_W = 2.5  # 词组(bigram)特征权重倍数
 
 
 def _explain_feats(text) -> set:
@@ -546,8 +583,13 @@ class _ExplanationMatcher:
             for f in fs:
                 self.inv.setdefault(f, []).append(i)
 
-    def match(self, text, allow_specific_single: bool = False, division=None,
-              cross_containment: bool = False):
+    def match(
+        self,
+        text,
+        allow_specific_single: bool = False,
+        division=None,
+        cross_containment: bool = False,
+    ):
         """返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。
 
         ``allow_specific_single`` (owner 2026-06-13, 预算识别用): 默认要 ≥2 个共享特征才匹配; 开启后,
@@ -575,8 +617,11 @@ class _ExplanationMatcher:
             bg = _EXPLAIN_BIGRAM_W if " " in f else 1.0
             for i in self.inv.get(f, ()):
                 # 同分部模式: 只在 explicit 所在分部内候选(防跨分部乱配, 跨分部走 cross_containment)。
-                if (division is not None and not cross_containment
-                        and str(self.entries[i].code).split("-")[0] != division):
+                if (
+                    division is not None
+                    and not cross_containment
+                    and str(self.entries[i].code).split("-")[0] != division
+                ):
                     continue
                 src = _EXPLAIN_DESC_W if f in self.dfeat[i] else _EXPLAIN_SCOPE_W
                 scores[i] = scores.get(i, 0.0) + w * bg * src
@@ -590,15 +635,20 @@ class _ExplanationMatcher:
         shared = feats & self.allf[bi]
         # 单个高度专属词匹配(护栏: 共享词须是命中条目的**名字**、且按名称几乎唯一无歧义)。
         ok = len(shared) >= _EXPLAIN_MIN_SHARED or (
-            allow_specific_single and shared and all(
+            allow_specific_single
+            and shared
+            and all(
                 f in self.dfeat[bi] and self.ndf.get(f, 99) <= _EXPLAIN_SPECIFIC_DF for f in shared
             )
         )
         if not ok:
             return None
         # 跨分部·名称包含护栏: 命中码跨出 explicit 分部时, 字典英文名实词须全在预算名称内。
-        if (cross_containment and division is not None
-                and str(self.entries[bi].code).split("-")[0] != division):
+        if (
+            cross_containment
+            and division is not None
+            and str(self.entries[bi].code).split("-")[0] != division
+        ):
             nmw = _sig_words(self.entries[bi].description)
             if not nmw or not (nmw <= _sig_words(text)):
                 return None
