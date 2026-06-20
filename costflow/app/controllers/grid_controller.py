@@ -805,7 +805,9 @@ class GridMixin:
                 c
                 for c in contract_inputs
                 if str(c.get("fallback_project_id") or "") in scope_pids
-                or any(str(ln.get("project_id") or "") in scope_pids for ln in (c.get("lines") or []))
+                or any(
+                    str(ln.get("project_id") or "") in scope_pids for ln in (c.get("lines") or [])
+                )
             ]
         contract = build_contract_table(
             contract_unit_rates(
@@ -870,7 +872,9 @@ class GridMixin:
             return
         if dimension == "project_id":
             names = self._nav_project_names()
-            candidates = [(pid, names.get(pid, pid)) for pid in sorted(names, key=lambda p: names.get(p, p))]
+            candidates = [
+                (pid, names.get(pid, pid)) for pid in sorted(names, key=lambda p: names.get(p, p))
+            ]
         else:
             col = "project_type" if dimension == "project_type" else "cost_owner"
             rows = db.fetchall(
@@ -1943,6 +1947,7 @@ class GridMixin:
                         self._costflow_db,
                         cost_codes=self._costflow_cost_codes,
                         project_resolver=self._v2_project_resolver(),
+                        vendor_resolver=self._v2_vendor_resolver(),
                     )
                     if self._costflow_db is not None
                     else []
@@ -2792,9 +2797,10 @@ class GridMixin:
         try:
             from costflow.views.grid_columns import ViewMode
 
-            if self._v2_view_mode == ViewMode.METRICS and getattr(
-                self, "_v2_metrics_widget", None
-            ) is not None:
+            if (
+                self._v2_view_mode == ViewMode.METRICS
+                and getattr(self, "_v2_metrics_widget", None) is not None
+            ):
                 return "metrics"
         except Exception:
             pass

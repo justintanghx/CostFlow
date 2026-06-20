@@ -220,6 +220,87 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(str(lines[0]["scope_cost_code"]), "03-31-0010")
 
+    def test_build_rows_scope_code_recognizes_leaf_by_method(self):
+        # 合同口径(owner 2026-06-20): 合同拆分Cost Code = 合同范围(一二级)+ 承包方式(三级)→ 叶子。
+        # 存的是 section 06-11-0000 + 承包方式 Labor and Materials → 显示叶子 06-11-0030(派生, 存储不变)。
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        idx = CostCodeIndex(
+            [
+                CostCodeEntry("06-11-0000", "Framing", desc_zh="框架"),
+                CostCodeEntry("06-11-0030", "Framing Subcontractor", desc_zh="框架分包"),
+            ]
+        )
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Framing",
+            contract_amount=1000,
+            project_id="S0014",
+            contracting_method="Labor and Materials",
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="06-11-0000", split_amount=1000, project_id="S0014"
+        )
+        rows = build_contract_ledger_rows(self.db, cost_codes=idx)
+        self.assertEqual(rows[0].cells.get("led_scope_code"), "06-11-0030 Framing Subcontractor")
+        # 存储不变: raw_cells 仍是原始 section 码(派生只在显示)。
+        self.assertEqual(rows[0].raw_cells.get("scope_cost_code"), "06-11-0000")
+
+    def test_build_rows_user_edited_code_not_re_recognized(self):
+        # 手改安全阀: user_edited 行保留原码, 不自动识别成叶子。
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        idx = CostCodeIndex(
+            [
+                CostCodeEntry("06-11-0000", "Framing", desc_zh="框架"),
+                CostCodeEntry("06-11-0030", "Framing Subcontractor", desc_zh="框架分包"),
+            ]
+        )
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="Framing",
+            contract_amount=1000,
+            project_id="S0014",
+            contracting_method="Labor and Materials",
+        )
+        self.dao.upsert_line(
+            "local",
+            cid,
+            scope_cost_code="06-11-0000",
+            split_amount=1000,
+            project_id="S0014",
+            raw_json=json.dumps({"user_edited": True}),
+        )
+        rows = build_contract_ledger_rows(self.db, cost_codes=idx)
+        self.assertEqual(
+            rows[0].cells.get("led_scope_code"), "06-11-0000 Framing"
+        )  # 保留原 section
+
+    def test_build_rows_recognized_vendor_column(self):
+        # 识别收款单位 = VendorResolver 归一标准供应商名(认出 → 标准名; 认不出 → 原名)。
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        class _StubVRes:
+            state = "confirmed"
+            vendor_name = "ACME Inc"
+
+        class _StubVResolver:
+            def resolve(self, raw):
+                return (
+                    _StubVRes()
+                    if "acme" in str(raw).lower()
+                    else type("R", (), {"state": "unmatched", "vendor_name": ""})()
+                )
+
+        cid = self.dao.upsert_contract(
+            "local", contract_name="X", vendor_name="acme co", project_id="S0014"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=1, project_id="S0014"
+        )
+        rows = build_contract_ledger_rows(self.db, vendor_resolver=_StubVResolver())
+        self.assertEqual(rows[0].cells.get("led_recognized_vendor"), "ACME Inc")
+
     def test_build_rows_brand_new_contract_renders_single_editable_row(self):
         from costflow.views.presenter import build_contract_ledger_rows
 

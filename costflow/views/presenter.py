@@ -286,7 +286,9 @@ def build_off_process_rows(db) -> List[GridRow]:
         row.cells["op_cost_desc"] = str(r["cost_desc"] or "")
         row.cells["op_payee"] = str(r["payee"] or "")
         row.cells["op_pay_date"] = str(r["pay_date"] or "")
-        row.cells["op_include_dynamic"] = "否" if str(r["include_in_dynamic"] or "").strip() == "否" else "是"
+        row.cells["op_include_dynamic"] = (
+            "否" if str(r["include_in_dynamic"] or "").strip() == "否" else "是"
+        )
         row.editable_override.update(_OFF_PROCESS_GRID_KEYS)
         row.raw_cells.update({"off_process_id": oid, "view_key": "off_process_cost"})
         rows.append(row)
@@ -336,7 +338,7 @@ def contract_project_ids(contract) -> List[str]:
 
 
 def build_contract_ledger_rows(
-    db, org_id: str = "local", cost_codes=None, project_resolver=None
+    db, org_id: str = "local", cost_codes=None, project_resolver=None, vendor_resolver=None
 ) -> List[GridRow]:
     """合同台账视角行（动态成本大改造 II, R1: 两层嵌套 合同→拆分项目→Cost Code）。
 
@@ -345,7 +347,10 @@ def build_contract_ledger_rows(
     明细由编辑时按 项目×合同范围识别码 自动生成(见 services.contract_ledger_split); 此处只读渲染。
     每份合同末尾附一条空白行(line_id="")供「插入行」: 编辑其 拆分项目/Cost Code/金额 即新建一条。
     合同各明细拆分金额合计 ≠ 合同金额时, 合同金额单元格标红提示。"""
+    import json
+
     from costflow.db import ContractLedgerDAO
+    from costflow.services.budget_recognition import recognize_contract_leaf_code
 
     rows: List[GridRow] = []
     if db is None:
@@ -361,6 +366,38 @@ def build_contract_ledger_rows(
             if ent is not None and getattr(ent, "combined", ""):
                 return str(ent.combined)
         return _COST_CODE_COMBINED_BY_CODE.get(code, code)
+
+    def _line_user_edited(line) -> bool:
+        try:
+            return bool(json.loads(line["raw_json"] or "{}").get("user_edited"))
+        except (ValueError, TypeError, AttributeError):
+            return False
+
+    def _leaf_code_display(raw, method: str, name: str, user_edited: bool) -> str:
+        # 合同口径(owner 2026-06-20): 合同拆分Cost Code = 识别**叶子码**(合同范围→一二级 +
+        # 承包方式→三级, 同 recognize_contract_leaf_code)。**用户手改过的行(user_edited)保留原值**
+        # 不再自动识别(手改安全阀)。识别不出则回退原码显示。
+        code = str(raw or "").strip()
+        if not user_edited and cost_codes is not None:
+            leaf, _d = recognize_contract_leaf_code(code, method, name, cost_codes)
+            if leaf:
+                code = leaf
+        return _scope_code_display(code)
+
+    def _recognized_vendor_display(raw: str) -> str:
+        # 识别收款单位 = 与流程/科目同款 VendorResolver 归一标准供应商(同基准供 R3 对齐); 认不出回退原名。
+        name = str(raw or "").strip()
+        if not name or vendor_resolver is None:
+            return name
+        try:
+            res = vendor_resolver.resolve(name)
+            if getattr(res, "state", "") in ("confirmed", "suggested") and getattr(
+                res, "vendor_name", ""
+            ):
+                return str(res.vendor_name)
+        except Exception:  # noqa: BLE001 — 解析失败回退原名, 不崩渲染
+            pass
+        return name
 
     def _project_display(token: str) -> str:
         # 第二验收批·本批3: 合同项目像流程视角一样识别 → 统一显示主数据规范项目名,
@@ -399,6 +436,7 @@ def build_contract_ledger_rows(
         "led_projects",
         "led_scope",
         "led_vendor_name",
+        "led_recognized_vendor",
         "led_contracting_method",
         "led_contract_amount",
         "led_award_status",
@@ -426,6 +464,12 @@ def build_contract_ledger_rows(
 
         amount = contract["contract_amount"]
         mismatch = amount is not None and abs(total_split - float(amount)) > 0.01
+        # 合同口径: 识别叶子要「合同范围(=contract_name)定一二级 + 承包方式定三级」。
+        c_name = str(contract["contract_name"] or "")
+        try:
+            c_method = str(contract["contracting_method"] or "")
+        except (KeyError, IndexError):
+            c_method = ""
 
         block_rows: List[GridRow] = []
 
@@ -446,7 +490,9 @@ def build_contract_ledger_rows(
             row.span_overrides["led_split_project"] = f"ledproj-{cid}-{pidx}"
             if line is not None:
                 split = line["split_amount"]
-                row.cells["led_scope_code"] = _scope_code_display(line["scope_cost_code"])
+                row.cells["led_scope_code"] = _leaf_code_display(
+                    line["scope_cost_code"], c_method, c_name, _line_user_edited(line)
+                )
                 row.raw_cells["scope_cost_code"] = str(line["scope_cost_code"] or "")
                 row.cells["led_scope_split_amount"] = (
                     _fmt_amount(split) if split is not None else ""
@@ -488,6 +534,7 @@ def build_contract_ledger_rows(
         first.raw_cells["projects_raw"] = " | ".join(_project_id(p) for p in projects)
         first.cells["led_scope"] = str(contract["contract_name"] or "")
         first.cells["led_vendor_name"] = str(contract["vendor_name"] or "")
+        first.cells["led_recognized_vendor"] = _recognized_vendor_display(contract["vendor_name"])
         try:
             first.cells["led_contracting_method"] = str(contract["contracting_method"] or "")
         except (KeyError, IndexError):
@@ -3095,9 +3142,7 @@ def subject_amounts_by_code(
             "dynamic": dynamic,
             "has_budget": has_budget,
             "desc": _desc,
-            "fee_category": classify_fee_category(
-                code, _desc, contract_by_code.get(code, 0.0)
-            ),
+            "fee_category": classify_fee_category(code, _desc, contract_by_code.get(code, 0.0)),
         }
     return out
 
@@ -3201,7 +3246,9 @@ def _build_fee_category_view(
         row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(bucket["unincurred"], 2))
         row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
         # G2: 预算超支 = 动态 − 预算(带符号)。
-        row.cells["fee_budget_overrun"] = _fmt_amount(round(bucket["dynamic"] - bucket["budget"], 2))
+        row.cells["fee_budget_overrun"] = _fmt_amount(
+            round(bucket["dynamic"] - bucket["budget"], 2)
+        )
         row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
         row.cell_bold.update(
             {

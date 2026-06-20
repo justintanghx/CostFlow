@@ -1585,6 +1585,16 @@ COLUMNS: List[GridColumn] = [
         dropdown="vendors",
         visible_modes={ViewMode.CONTRACT_LEDGER},
     ),
+    # 合同口径(owner 2026-06-20): 供应商名右加「识别收款单位」, 与流程/科目视角同一套
+    # VendorResolver 归一(标准供应商), 才能与流程「识别收款单位」同基准比对(R3 对齐硬前提)。只读 DERIVED。
+    GridColumn(
+        "led_recognized_vendor",
+        "识别收款单位",
+        G_LEDGER,
+        editable=False,
+        width=180,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
     GridColumn(
         "led_contracting_method",
         "承包方式",
