@@ -170,6 +170,7 @@ class GroupedHeader(QHeaderView):
         # 单控件冻结(owner 2026-06-20): 要钉在最左、不随横滚的可见逻辑列索引(前 N 个)。空=未冻结。
         # paintEvent 末尾在固定 x 把这几列表头原地重画; logicalIndexAt 把冻结带内的点击映射回这几列。
         self._frozen_cols: List[int] = []
+        self._zoom: float = 1.0  # 视角内缩放(owner 2026-06-20): 表头字号/高度按此倍率
         self.setSectionsClickable(True)
         self.setStretchLastSection(False)
         self.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -225,10 +226,21 @@ class GroupedHeader(QHeaderView):
                         return c
         return super().logicalIndexAt(*args)
 
+    def set_zoom(self, z: float) -> None:
+        """视角内缩放: 表头两行高度 + 类别名/列名字号按 ``z`` 倍率(1.0=原始)。"""
+        z = float(z or 1.0)
+        if abs(z - self._zoom) > 1e-6:
+            self._zoom = z
+            self.updateGeometry()
+            self.viewport().update()
+
+    def _zoomed_pt(self, pt: int) -> int:
+        return max(6, round(pt * self._zoom))
+
     def sizeHint(self) -> QSize:
         s = super().sizeHint()
-        # 2 rows total + a tiny pad so descenders aren't clipped.
-        return QSize(s.width(), HEADER_ROW_HEIGHT * 2 + 4)
+        # 2 rows total + a tiny pad so descenders aren't clipped(按缩放倍率放大)。
+        return QSize(s.width(), round(HEADER_ROW_HEIGHT * 2 * self._zoom) + 4)
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         """★整张表头一次性绘制(替代逐 section 的 paintSection)。
@@ -251,7 +263,7 @@ class GroupedHeader(QHeaderView):
         painter.fillRect(self.viewport().rect(), QColor("#F4F6F9"))
 
         # ---- 第二行(leaf 列名): 逐列独立, 无合并 → 不存在覆盖问题。
-        painter.setFont(_bold_font(base_font, 9))
+        painter.setFont(_bold_font(base_font, self._zoomed_pt(9)))
         for idx in range(n):
             col = cols[idx]
             x = self.sectionViewportPosition(idx)
@@ -268,7 +280,7 @@ class GroupedHeader(QHeaderView):
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
 
         # ---- 第一行(group band): 按 top-group 合并跨度, 每段只画一次类别名 + 折叠图标。
-        painter.setFont(_bold_font(base_font, 11))  # R5: 类别名加大加粗, 一眼看清(Excel 式)
+        painter.setFont(_bold_font(base_font, self._zoomed_pt(11)))  # R5: 类别名加大加粗(Excel 式)
         idx = 0
         while idx < n:
             gid = self._top_group_id(idx)
@@ -310,7 +322,7 @@ class GroupedHeader(QHeaderView):
             return
         painter.fillRect(QRect(0, 0, frozen_w, h), QColor("#F4F6F9"))
         # 第二行(leaf 列名)。
-        painter.setFont(_bold_font(base_font, 9))
+        painter.setFont(_bold_font(base_font, self._zoomed_pt(9)))
         for c in cols:
             if not (0 <= c < len(self._columns)):
                 continue
@@ -326,7 +338,7 @@ class GroupedHeader(QHeaderView):
             painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
         # 第一行(group band): 冻结列内按 top-group 连续段合并, 每段画一次。
-        painter.setFont(_bold_font(base_font, 11))
+        painter.setFont(_bold_font(base_font, self._zoomed_pt(11)))
         i = 0
         while i < len(cols):
             c0 = cols[i]
@@ -1062,6 +1074,22 @@ class GridDelegate(QStyledItemDelegate):
     def __init__(self, provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
         self._provider = provider or (lambda key, row: [])
+        # 视角内缩放(owner 2026-06-20): Grid._apply_zoom 把当前倍率写到这里, 单元格字号据此放缩。
+        # 1.0 时 initStyleOption 直接 return → 与原渲染**逐像素一致**(默认零改变)。
+        self._zoom: float = 1.0
+        self._base_pt: float = 9.0  # 粗体格(FontRole 未设磅值)缩放时的基准磅值
+
+    def initStyleOption(self, option, index) -> None:  # type: ignore[override]
+        super().initStyleOption(option, index)
+        z = self._zoom
+        if z == 1.0:
+            return  # 默认倍率: 不动字体, 与原渲染完全一致
+        f = QFont(option.font)
+        pt = f.pointSizeF()
+        if pt <= 0:  # FontRole 粗体格未设磅值 → 用基准磅值, 否则缩放后还是默认大小不跟随
+            pt = self._base_pt
+        f.setPointSizeF(max(1.0, pt * z))
+        option.font = f
 
     def paint(self, painter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         """大改造 Part1 Phase6: 指定只读列把文本渲染成 状态徽章 / 进度条(premium)。
@@ -1493,6 +1521,7 @@ class Grid(QTableView):
     contextRequest = pyqtSignal(str, str, QPoint)  # row_id, col_key, global_pos
     headerMenuRequested = pyqtSignal(str, QPoint)  # col_key, global_pos (Phase 8.2)
     groupToggleRequested = pyqtSignal(str)  # group_id; Excel 风格列组 +/- 触发
+    zoomChanged = pyqtSignal(float)  # 视角内缩放倍率变化(供状态栏显示缩放 % + 让其它视角同步)
 
     def __init__(self, dropdown_provider: Optional[DropdownProvider] = None, parent=None):
         super().__init__(parent)
@@ -1522,6 +1551,13 @@ class Grid(QTableView):
         self.setSortingEnabled(False)
         self.verticalHeader().setDefaultSectionSize(22)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # 视角内缩放(owner 2026-06-20): Ctrl+滚轮 放大/缩小本视角(Excel 式)。1.0=原始, 区间[0.6,2.5]。
+        self._zoom: float = 1.0
+        _bp = self.font().pointSizeF()
+        self._base_font_pt: float = _bp if _bp > 0 else 9.0
+        _d0 = self.itemDelegate()
+        if isinstance(_d0, GridDelegate):
+            _d0._base_pt = self._base_font_pt
 
         self.doubleClicked.connect(self._on_double_click)
         self.clicked.connect(self._on_click)
@@ -1539,6 +1575,16 @@ class Grid(QTableView):
         # Ctrl+C / Ctrl+V shortcuts
         QShortcut(QKeySequence.StandardKey.Copy, self, activated=self.copy_selection)
         QShortcut(QKeySequence.StandardKey.Paste, self, activated=self.paste_clipboard)
+        # 视角内缩放快捷键(Excel 式): Ctrl++ 放大 / Ctrl+- 缩小 / Ctrl+0 复位(另支持 Ctrl+滚轮)。
+        QShortcut(
+            QKeySequence.StandardKey.ZoomIn, self, activated=lambda: self.set_zoom(self._zoom * 1.1)
+        )
+        QShortcut(
+            QKeySequence.StandardKey.ZoomOut,
+            self,
+            activated=lambda: self.set_zoom(self._zoom / 1.1),
+        )
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=self.reset_zoom)
 
         # ---- Frozen column overlay (Qt's standard pattern) ---------------
         # An identical QTableView sits on top of the main view, sharing the
@@ -1620,6 +1666,7 @@ class Grid(QTableView):
         # Fixed one-row footer. It uses its own model so the totals stay pinned
         # while the main table scrolls vertically.
         self._footer_height = 26
+        self._base_footer_height = 26  # 缩放基准(_apply_zoom 据此放缩合计行高)
         # M9/D10: 合计行启用时, 数据区底部要长期保留一条 footer_total_height 高的
         # 专属空白带(setViewportMargins bottom)。麻烦在于 QTableView.updateGeometries()
         # 每次重排都会把 bottom 边距重置回 0(它只用边距摆自己的行/列头), 把我们留的
@@ -1833,7 +1880,9 @@ class Grid(QTableView):
         self.verticalHeader().setFixedWidth(w)  # 确保行号列 ≥ 格子宽(根因根治)
         h = self.horizontalHeader().height()
         fw = self.frameWidth()
-        corner.set_axes(self._corner_has_rows(), self._corner_has_cols())  # 多视图: 哪根轴有就显哪根
+        corner.set_axes(
+            self._corner_has_rows(), self._corner_has_cols()
+        )  # 多视图: 哪根轴有就显哪根
         corner.relayout(w, h)
         corner.move(fw, fw)
         corner.set_active(self._cc_row_level, self._cc_col_level)
@@ -1944,7 +1993,10 @@ class Grid(QTableView):
         try:
             cb(
                 {k: [r, c] for k, (r, c) in self._levels_by_mode.items()},
-                {k: {str(lv): keys for lv, keys in s.items()} for k, s in self._col_sets_by_mode.items()},
+                {
+                    k: {str(lv): keys for lv, keys in s.items()}
+                    for k, s in self._col_sets_by_mode.items()
+                },
             )
         except Exception:
             pass
@@ -2420,12 +2472,14 @@ class Grid(QTableView):
 
     # ---- internals --------------------------------------------------------
     def _apply_column_widths(self) -> None:
+        z = getattr(self, "_zoom", 1.0)
         for i, c in enumerate(self._model.columns()):
-            self.setColumnWidth(i, c.width)
-            self._frozen_view.setColumnWidth(i, c.width)
-            self._footer_view.setColumnWidth(i, c.width)
+            w = c.width if z == 1.0 else max(1, round(c.width * z))  # 缩放只在渲染期, 不改列谱
+            self.setColumnWidth(i, w)
+            self._frozen_view.setColumnWidth(i, w)
+            self._footer_view.setColumnWidth(i, w)
             if getattr(self, "_frozen_footer_view", None) is not None:
-                self._frozen_footer_view.setColumnWidth(i, c.width)
+                self._frozen_footer_view.setColumnWidth(i, w)
         if self._footer_model.rowCount():
             self._footer_view.setRowHeight(0, self._footer_height)
             if getattr(self, "_frozen_footer_view", None) is not None:
@@ -2548,6 +2602,56 @@ class Grid(QTableView):
         self._update_frozen_geometry()
         self._update_footer_geometry()
         self._update_corner_geometry()  # Step4/5: 重定位左上角格子控件
+
+    # ---- 视角内缩放(owner 2026-06-20): Ctrl+滚轮 Excel 式放大/缩小本视角 ----------------
+    def wheelEvent(self, event):  # type: ignore[override]
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            d = event.angleDelta().y()
+            if d != 0:
+                self.set_zoom(self._zoom * (1.1 if d > 0 else 1 / 1.1))
+                event.accept()
+                return
+        super().wheelEvent(event)
+
+    def zoom_level(self) -> float:
+        return self._zoom
+
+    def reset_zoom(self) -> None:
+        self.set_zoom(1.0)
+
+    def set_zoom(self, factor: float) -> None:
+        """设本视角缩放倍率(Excel 式), 钳到 [0.6, 2.5]; 1.0=原始。放缩字号/行高/列宽/表头, 冻结区随动。
+        只在渲染期放缩, 绝不改列谱(GridColumn.width)/数据。"""
+        z = round(max(0.6, min(2.5, float(factor or 1.0))), 3)
+        if abs(z - self._zoom) < 1e-6:
+            return
+        self._zoom = z
+        self._apply_zoom()
+        self.zoomChanged.emit(z)
+
+    def _apply_zoom(self) -> None:
+        z = self._zoom
+        rh = max(12, round(22 * z))
+        self.verticalHeader().setDefaultSectionSize(rh)
+        self._frozen_view.verticalHeader().setDefaultSectionSize(rh)
+        self._footer_height = max(14, round(self._base_footer_height * z))
+        # 主 + 冻结视图的 delegate 带上倍率(单元格字号据此放缩; 冻结区原地绘制复用主 delegate)。
+        for _v in (self, self._frozen_view):
+            _d = _v.itemDelegate()
+            if isinstance(_d, GridDelegate):
+                _d._zoom = z
+                _d._base_pt = self._base_font_pt
+        # 合计行(默认 delegate)直接缩放其字体。
+        _ff = QFont(self._footer_view.font())
+        _ff.setPointSizeF(max(1.0, self._base_font_pt * z))
+        self._footer_view.setFont(_ff)
+        self._header.set_zoom(z)
+        self._apply_column_widths()
+        self.updateGeometries()
+        self._update_frozen_geometry()
+        self._update_footer_geometry()
+        self.viewport().update()
+        self._header.viewport().update()
 
     def showEvent(self, event):  # type: ignore[override]
         super().showEvent(event)

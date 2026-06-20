@@ -1314,6 +1314,16 @@ class MainWindow(
         ):
             self._v2_status_bar.addWidget(_w)
         self._v2_status_bar.addPermanentWidget(self.lbl_source_meta_status)
+        # 视角内缩放指示(Excel 式, owner 2026-06-20): 右下角显示当前 %; 点击复位 100%。
+        # 实际缩放由 Grid.wheelEvent(Ctrl+滚轮)/快捷键(Ctrl±、Ctrl0)驱动, 本标签订阅 zoomChanged 更新。
+        self.lbl_zoom = QLabel("缩放 100%")
+        self.lbl_zoom.setStyleSheet("color:#5f6368; padding:0 10px;")
+        self.lbl_zoom.setToolTip(
+            "视角内缩放: Ctrl+滚轮 或 Ctrl+加号/减号 放大缩小, Ctrl+0 复位。点此复位 100%。"
+        )
+        self.lbl_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_zoom.mousePressEvent = lambda _e: self._v2_reset_zoom()
+        self._v2_status_bar.addPermanentWidget(self.lbl_zoom)
         # btn_info → 菜单栏右上角 corner(build_top_menu_bar 移走), 不入状态栏。``top`` 不再使用。
         # Phase3: 横排「常用视角」栏由左侧主侧边栏取代。仍构建它(供 _v2_home_view_buttons 状态
         # 同步 / 语言按钮存活)但不入布局、隐藏; 清理阶段(Phase6)再决定删除。
@@ -1829,6 +1839,7 @@ class MainWindow(
             # （完整权限模块以后单独做；现阶段管理员可改所有数据列，计算列仍只读）。
             self._v2_dyn_grid.set_admin_edit_all(self._v2_is_admin_user())
             self._v2_dyn_grid.cellEdited.connect(self._v2_on_cell_edited)
+            self._v2_dyn_grid.zoomChanged.connect(self._v2_on_zoom_changed)  # 状态栏缩放 % 同步
             self._v2_dyn_grid.rowClicked.connect(self._v2_on_row_clicked)
             self._v2_dyn_grid.rowDoubleClicked.connect(self._v2_on_row_double_clicked)
             self._v2_dyn_grid.contextRequest.connect(self._v2_grid_context_stub)
@@ -2541,6 +2552,25 @@ class MainWindow(
                 for code, amt in ci.commitment_for_project(proj).items():
                     out[code] = round(out.get(code, 0.0) + amt, 2)
         return out
+
+    # ---- 视角内缩放(owner 2026-06-20): 状态栏缩放 % 指示 + 复位 -----------------------
+    def _v2_on_zoom_changed(self, z: float) -> None:
+        """主网格缩放倍率变化 → 状态栏显示 %(Excel 式)。"""
+        lbl = getattr(self, "lbl_zoom", None)
+        if lbl is not None:
+            try:
+                lbl.setText(f"缩放 {round(float(z) * 100)}%")
+            except RuntimeError:
+                pass
+
+    def _v2_reset_zoom(self) -> None:
+        """点状态栏缩放标签 → 主网格复位 100%。"""
+        g = getattr(self, "_v2_dyn_grid", None)
+        if g is not None and hasattr(g, "reset_zoom"):
+            try:
+                g.reset_zoom()
+            except RuntimeError:
+                pass
 
     def _v2_scoped_contract_maps(self, result, inscope_projects):
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
