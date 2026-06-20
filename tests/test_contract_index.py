@@ -134,19 +134,42 @@ class ContractIndexAlignTest(unittest.TestCase):
         )
 
     def test_align_section_vendor_match(self):
-        # 流程码 07-21-0020(同二级 07-21)+ 收款单位 V1 → 命中 Insulation 合同(叶子 07-21-0030)。
-        hit = self.ci.align("P1", "07-21-0020", "V1")
+        # 流程码 07-21-0010(人工, 同二级 07-21)+ 收款单位 V1 → 命中 Insulation 合同(叶子 07-21-0030)。
+        hit = self.ci.align("P1", "07-21-0010", "V1")
         self.assertIsNotNone(hit)
         self.assertEqual(hit.leaf_code, "07-21-0030")
 
+    def test_align_section_excludes_material_flow(self):
+        # owner 2026-06-20 统一规则: 二级码合同也排材料流程 —— 07-21-0020(材料)+ V1,
+        # 合同承包方式=L&M(0030 非材料)→ 不归(独立材料采购)。
+        self.assertIsNone(self.ci.align("P1", "07-21-0020", "V1"))
+
+    def test_align_section_material_contract_aligns_material_flow(self):
+        # 二级码材料合同(承包方式=Materials Only→0020)→ 同二级的材料流程归它。
+        ci = ContractIndex.build(
+            [
+                _contract(
+                    "cm",
+                    "Framing Material",
+                    "Material Supplier",
+                    "06-11-0000",
+                    8000.0,
+                    method="Materials Only",
+                )
+            ],
+            self.idx,
+            self.res,
+        )
+        self.assertIsNotNone(ci.align("P1", "06-11-0020", "VM"))  # 材料流程归材料合同
+
     def test_align_vendor_mismatch_none(self):
-        self.assertIsNone(self.ci.align("P1", "07-21-0020", "V2"))  # 收款单位不匹配
+        self.assertIsNone(self.ci.align("P1", "07-21-0010", "V2"))  # 收款单位不匹配
 
     def test_align_no_vendor_none(self):
-        self.assertIsNone(self.ci.align("P1", "07-21-0020", ""))
+        self.assertIsNone(self.ci.align("P1", "07-21-0010", ""))
 
     def test_align_wrong_family_none(self):
-        self.assertIsNone(self.ci.align("P1", "06-11-0020", "V1"))  # V1 不在 06-11
+        self.assertIsNone(self.ci.align("P1", "06-11-0010", "V1"))  # V1 不在 06-11
 
     def test_align_ambiguous_none(self):
         ci = ContractIndex.build(
@@ -157,7 +180,7 @@ class ContractIndexAlignTest(unittest.TestCase):
             self.idx,
             self.res,
         )
-        self.assertIsNone(ci.align("P1", "06-11-0020", "V2"))  # 同二级两张 → 歧义
+        self.assertIsNone(ci.align("P1", "06-11-0010", "V2"))  # 同二级两张 → 歧义
 
 
 class ContractIndexDivisionAlignTest(unittest.TestCase):

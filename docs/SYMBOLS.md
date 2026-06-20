@@ -2209,12 +2209,12 @@ _合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识�
 | function | `_section_of `(private)`` | 28 | 叶子码 → 其二级 section ``aa-bb-0000``。 |
 | function | `vendor_key` | 34 | ``(key, 标准名)``: 解析到标准供应商 → key=vendor_id; 否则 key=归一原名(同基准兜底)。 |
 | class | `RecognizedContract` | 51 |  |
-| class | `ContractIndex` | 64 |  |
-| method | `ContractIndex.__init__ `(private)`` | 65 |  |
-| method | `ContractIndex.commitment_for_project` | 84 | 某项目 ``{叶子码: 承诺额}``(仅已签)。供视角承诺口径 commitment_by_code。 |
-| method | `ContractIndex.align` | 93 | R3: 把流程(``flow_code``)按「识别收款单位 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。 |
-| method | `ContractIndex.build` | 130 |  |
-| function | `build_contract_index` | 165 | 从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``。 |
+| class | `ContractIndex` | 66 |  |
+| method | `ContractIndex.__init__ `(private)`` | 67 |  |
+| method | `ContractIndex.commitment_for_project` | 86 | 某项目 ``{叶子码: 承诺额}``(仅已签)。供视角承诺口径 commitment_by_code。 |
+| method | `ContractIndex.align` | 95 | R3: 把流程(``flow_code``)按「识别收款单位 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。 |
+| method | `ContractIndex.build` | 131 |  |
+| function | `build_contract_index` | 166 | 从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``。 |
 
 ### `costflow/services/contract_ledger_import.py`
 

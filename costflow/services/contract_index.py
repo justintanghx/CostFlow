@@ -58,7 +58,9 @@ class RecognizedContract:
     commitment: float
     signed: bool
     name: str
-    method_suffix: str = "0030"  # 承包方式分类(0010人工/0020材料/0030分包); division 合同归集 20 的判据
+    method_suffix: str = (
+        "0030"  # 承包方式分类(0010人工/0020材料/0030分包); division 合同归集 20 的判据
+    )
 
 
 class ContractIndex:
@@ -93,11 +95,11 @@ class ContractIndex:
     def align(self, project, flow_code, vk) -> Optional[RecognizedContract]:
         """R3: 把流程(``flow_code``)按「识别收款单位 ``vk``」归到唯一已签合同; 无匹配/歧义/无 vk → None。
 
-        owner 2026-06-20:
-        ① **二级码(section)合同**: 流程在同二级 ``aa-bb`` + vendor → 归(含材料 20)。
-        ② **一级码(division)合同**: 流程在同大类 ``aa-**`` + vendor, 尾段 ∈ {0000,0010,0030} → 归;
-           尾段 **0020(材料)→ 不归**(独立材料采购), **除非该合同承包方式=材料(method_suffix==0020)**。
-        先试二级桶(流程自身 section), 命中即返回; 否则(流程比 division 细)试一级桶(带材料排除)。"""
+        owner 2026-06-20(统一规则, section 与 division 一致): 收款单位匹配的流程 ——
+        - 尾段 ∈ {0000,0010,0030} → 归该合同;
+        - 尾段 **0020(材料)→ 只归承包方式=材料的合同(method_suffix=='0020')**, 否则各算各的
+          (材料码=独立材料采购标志; 买材料的流程通常选分包码 0030, 除非真有材料采购合同)。
+        先试流程自身二级桶 ``aa-bb-0000``, 命中即返回; 否则(流程比 division 细)试一级桶 ``aa-00-0000``。"""
         vk = str(vk or "").strip()
         if not vk:
             return None
@@ -106,24 +108,23 @@ class ContractIndex:
             return None
         aa, bb, ss = p
         pn = _norm(project)
+        material_flow = ss == "0020"
 
-        def _pick(bucket_key, division):
+        def _pick(bucket_key):
             hits = []
             for rc in self._by_project_section.get((pn, bucket_key), []):
                 if rc.vendor_key != vk:
                     continue
-                if division and ss == "0020" and rc.method_suffix != "0020":
-                    continue  # 一级码合同: 材料流程不归(除非合同本身是材料合同)
+                if material_flow and rc.method_suffix != "0020":
+                    continue  # 材料流程只归材料合同(section/division 统一)
                 hits.append(rc)
             return hits[0] if len(hits) == 1 else None
 
-        # ① 流程自身二级(或正好在某 division 上)的合同。bb=='00' 时这就是一级桶(带材料排除)。
-        hit = _pick(f"{aa}-{bb}-0000", division=(bb == "00"))
+        hit = _pick(f"{aa}-{bb}-0000")  # 流程自身二级(bb=='00' 时即其一级)的合同
         if hit is not None:
             return hit
-        # ② 流程比 division 细(bb!='00') → 看其一级 division 合同(带材料排除)。
         if bb != "00":
-            return _pick(f"{aa}-00-0000", division=True)
+            return _pick(f"{aa}-00-0000")  # 流程比 division 细 → 看其一级 division 合同
         return None
 
     @classmethod
