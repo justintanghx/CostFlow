@@ -304,6 +304,9 @@ class PaymentViewWidget(QWidget):
         view.setAlternatingRowColors(False)
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
+        from costflow.views.shell.view_zoom import install_table_zoom
+
+        install_table_zoom(view)  # B-3: Ctrl+滚轮 视角内缩放(与主网格一致)
         view.verticalHeader().setVisible(True)  # 显示行号列给左上角「行」折叠格子腾位 Stage2c
         for c, col in enumerate(cols):
             view.setColumnWidth(c, int(getattr(col, "width", 90) or 90))

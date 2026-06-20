@@ -67,8 +67,17 @@ _ALIGN = {
 
 
 def _empty_grid() -> dict:
-    return {"values": [], "styles": {}, "merges": [], "col_widths": [],
-            "freeze_row": 0, "freeze_col": 0, "outline": [], "n_rows": 0, "n_cols": 0}
+    return {
+        "values": [],
+        "styles": {},
+        "merges": [],
+        "col_widths": [],
+        "freeze_row": 0,
+        "freeze_col": 0,
+        "outline": [],
+        "n_rows": 0,
+        "n_cols": 0,
+    }
 
 
 def parse_version_row(row) -> dict[str, Any]:
@@ -138,17 +147,23 @@ class BudgetSheetModel(QAbstractTableModel):
 
     edited = pyqtSignal(bool)  # after an in-place edit; arg = recognition/merges changed
 
-    def __init__(self, parsed: dict[str, Any] | None = None, parent=None, *,
-                 index=None, editable: bool = False):
+    def __init__(
+        self,
+        parsed: dict[str, Any] | None = None,
+        parent=None,
+        *,
+        index=None,
+        editable: bool = False,
+    ):
         super().__init__(parent)
-        self._index = index            # live CostCodeIndex (recognition + dropdown)
+        self._index = index  # live CostCodeIndex (recognition + dropdown)
         self._editable = bool(editable)
         self.set_parsed(parsed or {})
 
     def set_parsed(self, parsed: dict[str, Any]) -> None:
         self.beginResetModel()
         grid = parsed.get("snapshot") if isinstance(parsed.get("snapshot"), dict) else _empty_grid()
-        self._grid = grid              # keep the source dict (styles/merges/widths) for persistence
+        self._grid = grid  # keep the source dict (styles/merges/widths) for persistence
         self._header_row = int(parsed.get("header_row_number") or 0)
         self._values = grid.get("values") or []
         self._styles = grid.get("styles") or {}
@@ -339,8 +354,12 @@ class BudgetSheetModel(QAbstractTableModel):
         from costflow.services.project_budget_workbook import recompute_recognition
 
         recognized, recog_merges = recompute_recognition(
-            self.current_snapshot(), self._label_map, self._header_row,
-            self._summary_row, self._index, prior=self._recognized,
+            self.current_snapshot(),
+            self._label_map,
+            self._header_row,
+            self._summary_row,
+            self._index,
+            prior=self._recognized,
         )
         self._recognized = recognized
         self.recog_merges = recog_merges
@@ -487,8 +506,16 @@ class BudgetSheetWidget(QWidget):
     snapshot) renders read-only.
     """
 
-    def __init__(self, parsed: dict[str, Any] | None = None, parent=None, *,
-                 dao=None, index=None, org_id: str = "local", editable: bool = True):
+    def __init__(
+        self,
+        parsed: dict[str, Any] | None = None,
+        parent=None,
+        *,
+        dao=None,
+        index=None,
+        org_id: str = "local",
+        editable: bool = True,
+    ):
         super().__init__(parent)
         self._parsed = parsed or {}
         self._dao = dao
@@ -519,6 +546,10 @@ class BudgetSheetWidget(QWidget):
         self.table = QTableView(self)
         self._init_view(self.table, frozen=False)
         layout.addWidget(self.table, 1)
+        # B-3: Ctrl+滚轮 视角内缩放(行高基准 20); 冻结表头 _frozen_top 联动同步缩放, 不错位。
+        from costflow.views.shell.view_zoom import install_table_zoom
+
+        install_table_zoom(self.table, base_row_height=20, linked=[self._frozen_top])
 
         self.footer = QLabel(self)
         self.footer.setStyleSheet("padding:2px 6px; font-weight:bold; color:#1f2937;")
@@ -590,9 +621,7 @@ class BudgetSheetWidget(QWidget):
             if not field or field in seen:
                 continue
             seen.add(field)
-            label = self.model.headerData(
-                c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
-            )
+            label = self.model.headerData(c, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
             out.append((field, str(label or field)))
         return out
 
@@ -640,11 +669,11 @@ class BudgetSheetWidget(QWidget):
             view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             for r in range(self.model.rowCount()):
-                view.setRowHidden(r, r >= fr)   # frozen view = only the top rows
+                view.setRowHidden(r, r >= fr)  # frozen view = only the top rows
         elif self._frozen_top is not None:
-            view.horizontalHeader().hide()      # the frozen-top view shows the column letters
+            view.horizontalHeader().hide()  # the frozen-top view shows the column letters
             for r in range(fr):
-                view.setRowHidden(r, True)       # the frozen rows live in the top view only
+                view.setRowHidden(r, True)  # the frozen rows live in the top view only
 
     def _apply_layout(self) -> None:
         views = [self.table] + ([self._frozen_top] if self._frozen_top is not None else [])
@@ -682,8 +711,7 @@ class BudgetSheetWidget(QWidget):
         if self._frozen_top is not None:
             self._size_frozen_top()
         self._applied_recog = [
-            (g[0], g[1]) for g in (self.model.recog_merges or [])
-            if len(g) == 2 and g[1] > g[0]
+            (g[0], g[1]) for g in (self.model.recog_merges or []) if len(g) == 2 and g[1] > g[0]
         ]
 
     def _size_frozen_top(self) -> None:
@@ -757,9 +785,7 @@ class BudgetSheetWidget(QWidget):
             view.setItemDelegateForColumn(0, delegate)
             vh = view.verticalHeader()
             vh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            vh.customContextMenuRequested.connect(
-                lambda pos, v=view: self._on_vheader_menu(v, pos)
-            )
+            vh.customContextMenuRequested.connect(lambda pos, v=view: self._on_vheader_menu(v, pos))
 
     def _on_vheader_menu(self, view, pos) -> None:
         row = view.verticalHeader().logicalIndexAt(pos)
@@ -787,7 +813,9 @@ class BudgetSheetWidget(QWidget):
         strip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        strip.setToolTip("列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别")
+        strip.setToolTip(
+            "列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别"
+        )
         for c, name in enumerate(_RECOG_HEADERS):  # 静态识别列
             it = QTableWidgetItem(name)
             it.setFlags(Qt.ItemFlag.ItemIsEnabled)
@@ -820,9 +848,7 @@ class BudgetSheetWidget(QWidget):
         self.table.horizontalHeader().sectionResized.connect(
             lambda i, _o, nw: strip.setColumnWidth(i, nw)
         )
-        self.table.horizontalScrollBar().valueChanged.connect(
-            strip.horizontalScrollBar().setValue
-        )
+        self.table.horizontalScrollBar().valueChanged.connect(strip.horizontalScrollBar().setValue)
 
     def _on_label_changed(self, oc: int, combo) -> None:
         cleared = self.model.set_column_label(oc, combo.currentData() or "")
@@ -854,7 +880,7 @@ class BudgetSheetWidget(QWidget):
         """Re-apply recognition-column merge spans after recognition changed: reset the
         previously-spanned rows, then set the new groups (cols 0 + 1)."""
         for view in self._all_views():
-            for (r1, _r2) in self._applied_recog:
+            for r1, _r2 in self._applied_recog:
                 view.setSpan(r1, 0, 1, 1)
                 view.setSpan(r1, 1, 1, 1)
             for grp in self.model.recog_merges or []:
@@ -866,8 +892,7 @@ class BudgetSheetWidget(QWidget):
                     view.setSpan(r1, 0, r2 - r1 + 1, 1)
                     view.setSpan(r1, 1, r2 - r1 + 1, 1)
         self._applied_recog = [
-            (g[0], g[1]) for g in (self.model.recog_merges or [])
-            if len(g) == 2 and g[1] > g[0]
+            (g[0], g[1]) for g in (self.model.recog_merges or []) if len(g) == 2 and g[1] > g[0]
         ]
 
     def _persist(self) -> None:
@@ -879,7 +904,8 @@ class BudgetSheetWidget(QWidget):
             return
         try:
             self._dao.update_current(
-                self._org_id, pid,
+                self._org_id,
+                pid,
                 snapshot=self.model.current_snapshot(),
                 recognized=self.model.recognized_dict(),
                 column_label_map=self.model.label_map(),

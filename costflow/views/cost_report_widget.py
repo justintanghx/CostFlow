@@ -146,6 +146,11 @@ class CostReportWidget(QWidget):
         self._tabs.setDocumentMode(True)
         self._report_dynamic = QTextBrowser(self._tabs)
         self._report_post = QTextBrowser(self._tabs)
+        # B-3: Ctrl+滚轮 视角内缩放(HTML 报告用 QTextBrowser 原生 zoomIn/zoomOut)。
+        from costflow.views.shell.view_zoom import install_browser_zoom
+
+        install_browser_zoom(self._report_dynamic)
+        install_browser_zoom(self._report_post)
         self._tabs.addTab(self._report_dynamic, TAB_DYNAMIC)
         self._tabs.addTab(self._report_post, TAB_POST)
         splitter.addWidget(self._tabs)

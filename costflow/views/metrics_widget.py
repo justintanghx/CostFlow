@@ -367,6 +367,9 @@ class MetricsViewWidget(QWidget):
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
         view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         view.verticalHeader().setDefaultSectionSize(22)
+        from costflow.views.shell.view_zoom import install_table_zoom
+
+        install_table_zoom(view)  # B-3: Ctrl+滚轮 视角内缩放(与主网格一致)
         # 建面/基准 显示行号列(给左上角「行」折叠格子腾位); 合同单方仍隐藏。Stage2b。
         view.verticalHeader().setVisible(kind in ("building", "benchmark"))
         for ci, col in enumerate(table.columns):
