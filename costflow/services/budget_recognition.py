@@ -392,6 +392,93 @@ def recognize_contract_scope(
 
 
 # ---------------------------------------------------------------------------
+# 合同口径(owner 2026-06-20): 合同 → 识别**末端叶子码**。
+#   范围(scope_cost_code / 合同名)定一二级; 承包方式定三级(0010人工/0020材料/0030分包商)。
+# ---------------------------------------------------------------------------
+
+# 承包方式关键词(自由文本, 英文 + 中文 + 同义)。owner: 用户可能写 "Labor and Materials"/
+# "only labor Not included materials"/"subcontractors"/"包工包料"/"清包工" 等, 须鲁棒分类。
+_METHOD_SUB = ("subcontract", "sub-contract", "sub contract", "分包", "包工包料", "总包", "turnkey", "turn-key")
+_METHOD_LABOR = ("labor", "labour", "人工", "清包工", "包清工", "清包", "工费", "劳务")
+_METHOD_MATERIAL = ("material", "材料", "供料", "甲供材")
+# 否定(该成本类型**不含**, 故剥离): "Labor only Not included materials"/"不含材料"/"甲供材(料)"…
+_METHOD_NEG_MATERIAL = (
+    "not include material", "not included material", "no material", "without material",
+    "excl material", "exclude material", "不含材料", "材料另计", "材料不含", "甲供材", "甲供材料", "甲供料",
+)
+_METHOD_NEG_LABOR = (
+    "not include labor", "not included labor", "no labor", "without labor", "excl labor",
+    "不含人工", "人工另计", "甲供工",
+)
+
+
+def classify_contracting_method(method_text) -> str:
+    """承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。
+
+    owner 2026-06-20 规则: 含「分包/subcontract/包工包料」→ 0030; 人工+材料都含且未否定 → 0030
+    (包工包料=分包商); 只人工 / 材料被否定 → 0010; 只材料 / 人工被否定 → 0020; 缺省/识别不出
+    (空/Consultant/Rental…) → 0030。英文/中文/同义/否定均覆盖, 识别不准的由 owner 在台账校。"""
+    t = str(method_text or "").casefold()
+    if not t.strip():
+        return "0030"
+    if any(k in t for k in _METHOD_SUB):
+        return "0030"
+    has_labor = any(k in t for k in _METHOD_LABOR)
+    has_material = any(k in t for k in _METHOD_MATERIAL)
+    if any(k in t for k in _METHOD_NEG_MATERIAL):
+        has_material = False
+    if any(k in t for k in _METHOD_NEG_LABOR):
+        has_labor = False
+    if has_labor and has_material:
+        return "0030"  # 包工包料 = 分包商
+    if has_labor:
+        return "0010"
+    if has_material:
+        return "0020"
+    return "0030"  # 缺省 → 分包商(owner 确认)
+
+
+def recognize_contract_leaf_code(
+    scope_cost_code, contracting_method, contract_name, index: CostCodeIndex
+) -> Tuple[str, str]:
+    """合同 → 识别**末端叶子码**(owner 2026-06-20)。返回 ``(leaf_code, desc_zh)`` 或 ``("","")``。
+
+    ① 一二级前缀 ``aa-bb``: 优先从 ``scope_cost_code`` 取; 空则用 ``contract_name`` 经
+       :func:`recognize_split_cost_code` 模糊匹配字典描述取其 ``aa-bb``。
+    ② 三级后缀: :func:`classify_contracting_method`(承包方式 → 0010/0020/0030)。
+    ③ 组装: 候选 ``aa-bb-后缀`` 字典存在 → 用它; 否则该二级无叶子(如 Stucco 07-24)→ 停二级
+       ``aa-bb-0000``; 都查不到 → ``("","")`` (识别不出, 列清单给 owner, 不瞎猜)。"""
+    if index is None:
+        return ("", "")
+    prefix = ""
+    raw = str(scope_cost_code or "").strip()
+    if raw:
+        tok = raw.split()[0] if raw.split() else raw
+        norm = normalise_cost_code(tok)
+        parts = norm.split("-")
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            prefix = f"{parts[0]}-{parts[1]}"
+    if not prefix and contract_name:
+        code, _desc, state = recognize_split_cost_code(contract_name, "", index)
+        if code and state != "unmatched":
+            p = str(code).split("-")
+            if len(p) == 3:
+                prefix = f"{p[0]}-{p[1]}"
+    if not prefix:
+        return ("", "")
+    suffix = classify_contracting_method(contracting_method)
+    candidate = f"{prefix}-{suffix}"
+    ent = index.get(candidate)
+    if ent is not None:
+        return (candidate, getattr(ent, "desc_zh", "") or "")
+    section = f"{prefix}-0000"
+    ent = index.get(section)
+    if ent is not None:
+        return (section, getattr(ent, "desc_zh", "") or "")
+    return ("", "")
+
+
+# ---------------------------------------------------------------------------
 # ③ 释义匹配器(owner: 用科目释义中英文释义理解流程描述 → Cost Code, 保守高精度)
 # ---------------------------------------------------------------------------
 # 停用词: 通用英文 + 高频建筑/记账词(work/material/total/payment…)+ 地址/月份/公司后缀, 避免它们
