@@ -181,10 +181,19 @@ def test_occ_adopt_when_content_same(tmp_path):
 
 
 def test_occ_val_eq_numeric_aware():
-    """评审 REAL#6 回归: int/float 同值不算不同(消除 PostgREST 回 int vs 本地 float 的假冲突)。"""
+    """REAL#6 + 复审 REAL#1/#4/#5: 真数值 int/float 同值算相等(消假冲突), 但**数值型文本**精确比,
+    绝不被 float() 强转误判等(否则真编辑被静默 adopt 丢掉)。"""
     eq = SyncEngine._val_eq
-    assert eq(40000, 40000.0) and eq("40000", 40000) and eq("6200.00", 6200)
-    assert eq(None, None) and eq("abc", "abc")
+    # 真数值类型: int 40000 == float 40000.0(REAL#6 仍修)
+    assert eq(40000, 40000.0)
+    # 数值型文本: 精确比, 绝不强转判等(复审 REAL#1/#4/#5 防静默丢)
+    assert not eq("00", "0")
+    assert not eq("5.0", "5")
+    assert not eq("1e3", "1000")
+    assert not eq("6200.00", "6200")
+    assert not eq(True, 1)  # bool 不与数字混判
+    # 文本/None 常规
+    assert eq("40000", "40000") and eq("abc", "abc") and eq(None, None)
     assert not eq(None, "") and not eq("abc", "abd") and not eq(1, 2)
 
 
@@ -261,4 +270,65 @@ def test_occ_each_distinct_overwrite_is_logged_not_deduped(tmp_path):
     blob = " ".join((c.get("payload_json") or "") for c in conflicts)
     assert "A1" in blob and "C1" in blob, "两个被覆盖的先改值都应可查"
     assert _server_name(server) == "B1", "后改 B 最终为准"
+    dbB.close()
+
+
+def test_occ_numeric_text_difference_is_conflict_not_silently_adopted(tmp_path):
+    """复审 REAL#1/#5 回归: 数值型文本的真实差异('00' vs '0')必须当冲突留底+后改赢,
+    不能被 _val_eq 的 float 强转误判相同→静默 adopt 丢掉真实编辑。"""
+    server = _OccCloud({"cloud_worker_master": ("id",)})
+    _seed_server(server)
+    dbB = _machine(tmp_path, "Bnum.db")
+    engB = SyncEngine(server, dbB)
+    engB.pull()
+    server.tables["cloud_worker_master"][("w1",)] = {
+        "id": "w1",
+        "org_id": "local",
+        "worker_name": "0",
+        "updated_at": "2.0",
+        "revision": 2,
+        "is_deleted": 0,
+    }
+    _edit_worker(dbB, "00")  # 与服务器 '0' 数值相等、文本不同
+    _drain_push(engB)
+    assert ConflictLogDAO(dbB).unresolved_count() == 1, "数值型文本差异应冲突留底, 不该静默 adopt"
+    assert _server_name(server) == "00", "后改 '00' 应为准(没被静默丢)"
+    dbB.close()
+
+
+def test_occ_conflict_write_throw_does_not_orphan(tmp_path, monkeypatch):
+    """复审 REAL#2/#3 回归: 冲突握手提版写中途抛错(模拟 'database is locked')→ qid 仍 pending 待重试,
+    本地后改内容不丢, 绝不先销账留孤儿。"""
+    server = _OccCloud({"cloud_worker_master": ("id",)})
+    _seed_server(server)
+    dbB = _machine(tmp_path, "Bthrow.db")
+    engB = SyncEngine(server, dbB)
+    engB.pull()
+    server.tables["cloud_worker_master"][("w1",)] = {
+        "id": "w1",
+        "org_id": "local",
+        "worker_name": "A1",
+        "updated_at": "2.0",
+        "revision": 2,
+        "is_deleted": 0,
+    }
+    _edit_worker(dbB, "B1")
+
+    def _boom(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(dbB, "suppress_outbox", _boom)  # 提版写一进入即抛
+    engB.push()
+
+    pend = dbB.fetchone(
+        "SELECT COUNT(*) c FROM sync_queue WHERE entity_key='w1' AND status='pending'"
+    )["c"]
+    done = dbB.fetchone(
+        "SELECT COUNT(*) c FROM sync_queue WHERE entity_key='w1' AND status='done'"
+    )["c"]
+    assert pend == 1 and done == 0, f"抛错不该销账留孤儿: pending={pend} done={done}"
+    assert (
+        dbB.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
+        == "B1"
+    ), "本地后改内容不该丢"
     dbB.close()

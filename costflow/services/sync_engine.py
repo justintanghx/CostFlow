@@ -251,16 +251,21 @@ class SyncEngine:
 
     @staticmethod
     def _val_eq(a: object, b: object) -> bool:
-        """OCC 内容比较的健壮相等: 数值按数值比(消除 PostgREST 回 int 40000 vs 本地 float 40000.0 的
-        str() 假不等, 评审 REAL#6), 否则按文本比。两边皆 None 相等; 仅一边 None 不等。"""
+        """OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。
+
+        **按操作数类型分流, 不按"能否 parse 成数"分流**(复审 REAL#1/#4/#5): 仅当两边都是真数值类型
+        (int/float, 排除 bool)才按数值比 —— 消除 PostgREST 回 int 40000 vs 本地 float 40000.0 的假不等
+        (REAL#6); 否则按**文本精确比**。这样数值型文本(如自定义格 value='00' vs '0'、'5.0' vs '5')绝不被
+        float() 强转判等而**误当相同→静默 adopt 丢掉真实编辑**(那比误报冲突更糟, 违背「绝不静默丢」)。"""
         if a is None and b is None:
             return True
         if a is None or b is None:
             return False
-        try:
-            return float(a) == float(b)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return str(a) == str(b)
+        a_num = isinstance(a, (int, float)) and not isinstance(a, bool)
+        b_num = isinstance(b, (int, float)) and not isinstance(b, bool)
+        if a_num and b_num:
+            return float(a) == float(b)  # int 40000 == float 40000.0(REAL#6)
+        return str(a) == str(b)  # 文本(含数值型文本)精确比, 绝不强转误判等
 
     def _handle_occ_reject(
         self,
@@ -270,13 +275,15 @@ class SyncEngine:
         qid: int,
         result: Dict[str, object],
     ) -> bool:
-        """服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理(本方法**自己** mark_done(qid));
-        返回 False = 未完成(服务器暂不可达/缺行), **不**销账, 调用方 mark_failed 累计 attempts 终将 dead 报警。
+        """服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理; False = 未完成(服务器暂不可达/缺行),
+        调用方 mark_failed 累计 attempts 终将 dead 报警。
 
         owner 选定策略: 后保存者为准、被覆盖的先改值进冲突收件箱可查、绝不静默丢。
-        步骤: 重拉服务器当前行 → 若内容真不同, 把它(被覆盖的先改值)写进 conflict_log 留底, 销账本条后
-        把本地 revision 提到「服务器 revision + 1」、保留本地(后改)内容、重新入队(干净新条) → 下轮重推被接受(后改赢);
-        若内容其实相同(只是本地版本落后), 仅把本地 revision 对齐服务器(adopt)并销账, 不留底、不再被拒。
+        - **真冲突**: 留底服务器当前(先改)值 → 提版本地 revision 到 srev+1(保留后改内容, 抑制触发器)→
+          **保留本条 qid 仍 pending 当重推入口**, 不 mark_done、不另入队。下轮 push 重读已提版的本地内容、按
+          revision=srev+1 重推被接受(后改赢), 由正常成功路径 mark_done。**任何一步抛错都不会先销账留孤儿**
+          (qid 始终 pending; 抛错则调用方 mark_failed 累计, 不丢, 复审 REAL#2/#3)。
+        - **内容其实相同**(只是本地版本落后): 把本地 revision 对齐服务器(adopt)并 mark_done, 不留底、不再被拒。
         单调收敛(每次真冲突 revision 严格 +1), 不死循环。"""
         if not body:
             return False
@@ -323,20 +330,14 @@ class SyncEngine:
                 },
             )
             result["occ_conflicts"] = int(result.get("occ_conflicts", 0)) + 1
-            # **先销账本条 qid**, 再提版+重入队 → 重排是干净新条(不会折叠进仍 pending 的 qid 又被销)。
-            self.queue.mark_done(qid)
-            # 提版保留本地(后改)内容。**抑制**触发器, 由下面这一条显式入队精确控制重推(不依赖武装态)。
+            # 提版保留本地(后改)内容(抑制触发器避免乒乓)。**不 mark_done、不另入队**: 本条 qid 仍 pending,
+            # 它就是重推入口——下轮 push 重读已提版的本地内容按 revision=srev+1 重推, 服务器接受(后改赢),
+            # 由正常成功路径 mark_done。任何一步抛错 → qid 仍 pending → 调用方 mark_failed 累计, 绝不孤儿/不丢。
             with self.db.suppress_outbox() as conn:
                 conn.execute(
                     f"UPDATE {mirror.table} SET revision=?, updated_at=? WHERE org_id=? AND {where}",  # noqa: S608
                     (srev + 1, str(time.time()), org_id, *keyvals),
                 )
-            self.queue.enqueue(
-                entity_type=etype,
-                entity_key=ekey,
-                action="upsert",
-                payload={"org_id": org_id, **{c: body.get(c) for c in mirror.key_cols}},
-            )
             return True
         except Exception:  # noqa: BLE001 — 握手失败退回普通重试(不销账), 绝不静默丢
             return False

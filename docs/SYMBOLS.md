@@ -3399,21 +3399,21 @@ _统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干
 | method | `SyncEngine.__init__ `(private)`` | 107 |  |
 | method | `SyncEngine.push` | 113 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
 | method | `SyncEngine._canonical_row `(private)`` | 227 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
-| method | `SyncEngine._val_eq `(private)`` | 253 | OCC 内容比较的健壮相等: 数值按数值比(消除 PostgREST 回 int 40000 vs 本地 float 40000.0 的 |
-| method | `SyncEngine._handle_occ_reject `(private)`` | 265 | 服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理(本方法**自己** mark_done(qid)); |
-| method | `SyncEngine.pull` | 345 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
-| method | `SyncEngine.sync` | 453 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
-| method | `SyncEngine._where `(private)`` | 462 |  |
-| method | `SyncEngine._table_has_revision `(private)`` | 465 | 该镜像表是否有 ``revision`` 列(A3: 决定 pull 比较用 revision OCC 还是纯墙钟)。 |
-| method | `SyncEngine._apply_remote `(private)`` | 482 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
-| method | `SyncEngine._write_remote `(private)`` | 545 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
-| method | `SyncEngine.converge_if_needed` | 572 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
-| method | `SyncEngine._pending_keys `(private)`` | 608 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
-| method | `SyncEngine._pull_watermark `(private)`` | 616 |  |
-| method | `SyncEngine._set_pull_watermark `(private)`` | 620 |  |
-| method | `SyncEngine.reset_all_pull_watermarks` | 633 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
-| method | `SyncEngine.enqueue_missing_local_rows` | 638 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
-| method | `SyncEngine.reconcile_and_converge` | 674 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
+| method | `SyncEngine._val_eq `(private)`` | 253 | OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。 |
+| method | `SyncEngine._handle_occ_reject `(private)`` | 270 | 服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理; False = 未完成(服务器暂不可达/缺行), |
+| method | `SyncEngine.pull` | 346 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
+| method | `SyncEngine.sync` | 454 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
+| method | `SyncEngine._where `(private)`` | 463 |  |
+| method | `SyncEngine._table_has_revision `(private)`` | 466 | 该镜像表是否有 ``revision`` 列(A3: 决定 pull 比较用 revision OCC 还是纯墙钟)。 |
+| method | `SyncEngine._apply_remote `(private)`` | 483 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
+| method | `SyncEngine._write_remote `(private)`` | 546 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
+| method | `SyncEngine.converge_if_needed` | 573 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
+| method | `SyncEngine._pending_keys `(private)`` | 609 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
+| method | `SyncEngine._pull_watermark `(private)`` | 617 |  |
+| method | `SyncEngine._set_pull_watermark `(private)`` | 621 |  |
+| method | `SyncEngine.reset_all_pull_watermarks` | 634 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
+| method | `SyncEngine.enqueue_missing_local_rows` | 639 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
+| method | `SyncEngine.reconcile_and_converge` | 675 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
 
 ### `costflow/services/translate.py`
 
