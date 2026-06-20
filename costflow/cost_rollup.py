@@ -81,16 +81,36 @@ def split_amount(bucket: Sequence[Tuple[object, object]]) -> float:
 def contract_incurred_amount(
     bucket: Sequence[Tuple[object, object]],
     contracts_by_row: Dict[str, dict],
+    commitment_by_code: Optional[Dict[str, float]] = None,
 ) -> float:
-    """已发生成本（动态成本大改造 II, R16）。
+    """已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。
 
-    口径在「每个合同 × Cost Code」粒度上**取大**:
-    每 ``(contract_id, code)`` 已发生 = ``max(该合同该码的台账拆分额, 归属该合同该码的
-    流程拆分额之和)``——合同金额(台账承诺额)< 实际归属流程额时以流程为准(实际已超付),
-    反之以合同金额为准。各 (合同,码) 取大后求和, 再加无合同付款(没归属任何合同的叶子拆分)。
+    ★``commitment_by_code`` 不为 ``None``(合同口径批起): 改用**每叶子码** ``max(合同承诺额, 该码实付)``
+    口径 —— ``{leaf_code: 已签合同承诺额}`` 与 bucket 内各码实付(按叶子 ``recognized_cost_code`` 归集)
+    逐码取大求和。**已签未付的码(实付 0)计全额承诺**(无流程合同也计, 如 Stucco)。各码独立加性 →
+    明细==合计、确定不浮。合同识别叶子码 + 流程向合同对齐 由 ContractIndex / split 引擎完成, 故此处
+    流程已与合同同码, 取大不双计。
 
-    ``bucket`` 为(单一或父码 rollup 的)取数叶子; ``contracts_by_row`` 把叶子映射到其归属
-    合同(其中 ``amount`` = 该合同在该叶子码的台账拆分额, ``cost_code`` = 叶子码)。"""
+    ``commitment_by_code`` 为 ``None``(本批落地前 / 旧调用): 维持原**逐(合同,码)** 口径不变 ——
+    每 ``(contract_id, code)`` = ``max(台账拆分额, Σ归属流程额)`` + 无合同付款(``contracts_by_row``
+    把叶子映射到归属合同, ``amount``=该码台账拆分额, ``cost_code``=叶子码)。"""
+    if commitment_by_code is not None:
+        paid_by_code: Dict[str, float] = {}
+        for _rec, sr in leaf_items(bucket):
+            code = str(
+                getattr(sr, "recognized_cost_code", "") or getattr(sr, "cost_code", "") or ""
+            )
+            paid_by_code[code] = paid_by_code.get(code, 0.0) + to_float(
+                getattr(sr, "split_amount", 0.0)
+            )
+        codes = set(paid_by_code) | set(commitment_by_code)
+        return round(
+            sum(
+                max(to_float(commitment_by_code.get(c, 0.0)), paid_by_code.get(c, 0.0))
+                for c in codes
+            ),
+            2,
+        )
     ledger_by_key: Dict[Tuple[str, str], float] = {}
     flow_by_key: Dict[Tuple[str, str], float] = {}
     uncontracted = 0.0

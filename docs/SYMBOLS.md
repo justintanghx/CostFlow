@@ -168,13 +168,13 @@ _Shared cost rollup helpers for all v2 grid views.._
 | function | `project_recognition_row` | 42 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
 | function | `flow_amount` | 62 | Sum source flow Amount once per record. |
 | function | `split_amount` | 76 | Sum leaf split amounts once. |
-| function | `contract_incurred_amount` | 81 | 已发生成本（动态成本大改造 II, R16）。 |
-| function | `paid_amount` | 114 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 120 |  |
-| function | `code_ancestors` | 132 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
-| function | `hierarchy_rollup` | 151 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
-| function | `budget_leaf_codes` | 192 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
-| function | `dynamic_cost` | 214 |  |
+| function | `contract_incurred_amount` | 81 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
+| function | `paid_amount` | 134 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 140 |  |
+| function | `code_ancestors` | 152 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
+| function | `hierarchy_rollup` | 171 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
+| function | `budget_leaf_codes` | 212 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
+| function | `dynamic_cost` | 234 |  |
 
 ### `costflow/db.py`
 
@@ -4587,9 +4587,9 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `_crossfence_budget_adjustments `(private)`` | 2921 | owner 2026-06-13 #2「校验复核统计」: 跨围栏识别(预算行写明的码与识别码分属不同分部/段)后, |
 | function | `_budget_amount_for_code `(private)`` | 2963 | 该码预算金额(与科目视角同源, 保证 R8 金额一致): 项目预算工作簿按码求和优先, 否则 |
 | function | `subject_amounts_for_code` | 2988 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
-| function | `subject_amounts_by_code` | 3026 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
-| function | `_build_fee_category_view `(private)`` | 3095 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 3230 |  |
+| function | `subject_amounts_by_code` | 3036 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
+| function | `_build_fee_category_view `(private)`` | 3105 | 费用类别视角（动态成本大改造 II, R8）。 |
+| function | `_build_metrics_view `(private)`` | 3240 |  |
 
 ### `costflow/views/project_filter.py`
 

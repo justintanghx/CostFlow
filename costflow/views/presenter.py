@@ -2994,11 +2994,13 @@ def subject_amounts_for_code(
     budgets,
     analysis_overrides,
     budget_override=None,
+    commitment_by_code=None,
 ) -> Tuple[float, float, float, float, bool]:
     """单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。
 
-    已发生 = 每(合同,码)取大求和+无合同付款(可手改锁定); 待发生 = max(0, 预算-已发生)(可手改);
-    动态 = 已发生+待发生。费用类别视角复用本函数, 保证逐码金额与科目视角完全一致。
+    已发生 = (承诺口径统一 owner 2026-06-20)``commitment_by_code`` 不为 None 时 = ``max(本码合同承诺额,
+    本码流程实付)``(已签未付计全额; 由 ContractIndex 给承诺额); None 时维持旧逐(合同,码)取大+无合同付款。
+    待发生 = max(0, 预算-已发生)(可手改); 动态 = 已发生+待发生。费用类别/付款/指标复用本函数保证逐码一致。
 
     ``budget_override``(owner 2026-06-12 预算去重): 不为 None 时用它当本码预算(替 _budget_amount_for_code)。
     费用类别/合计行汇总时, 父级小计预算行经 budget_leaf_codes 判为非最细层 → 传 0.0, 防小计与
@@ -3010,7 +3012,15 @@ def subject_amounts_for_code(
         budget_amount, has_budget = _budget_amount_for_code(
             code, ent, project_budgets_by_code, budgets
         )
-    incurred = cost_rollup.contract_incurred_amount(bucket or [], contracts_by_row)
+    incurred = cost_rollup.contract_incurred_amount(
+        bucket or [],
+        contracts_by_row,
+        commitment_by_code=(
+            {code: _to_float(commitment_by_code.get(code, 0.0))}
+            if commitment_by_code is not None
+            else None
+        ),
+    )
     ov = (analysis_overrides or {}).get(f"cc-{code}", {})
     inc_override = ov.get("subject_incurred_dynamic_cost")
     if inc_override not in (None, ""):
