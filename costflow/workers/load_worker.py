@@ -74,8 +74,12 @@ def load_workbook_bundle(path, script_dir, db) -> LoadBundle:
                 except Exception:
                     return str(tok or "")
 
-            ci = build_contract_index(db, "local", cost_codes, VendorResolver(vendors), _pcanon)
+            _vres = VendorResolver(vendors)
+            ci = build_contract_index(db, "local", cost_codes, _vres, _pcanon)
             split_engine.set_contract_index(ci)
+            # ★性能: 把刚暖好的解析器附到引擎, 供 UI 端重建承诺索引复用——冷解析 706 合同供应商实测 6s,
+            # 暖后约 90ms。本次 build 已暖该解析器, UI 端复用即免冷启(否则每刷新冷建=6s 卡顿回归)。
+            split_engine._commitment_vendor_resolver = _vres
         except Exception as e:
             print(f"contract index init warning: {e}")
     if split_engine is not None:

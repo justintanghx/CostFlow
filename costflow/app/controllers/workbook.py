@@ -430,6 +430,10 @@ class WorkbookMixin:
             self._costflow_cost_codes = cost_codes
             self._costflow_projects = projects
             self._costflow_vendors = vendors
+            # ★性能(S5c): 供应商/数据重载 → 清承诺索引缓存 + 暖解析器缓存(否则复用旧 vendors 的解析)。
+            # 新 split_engine 自带 load_worker 暖好的 _commitment_vendor_resolver, 故清控制器侧缓存即可。
+            self._v2_commitment_index_cache = None
+            self._v2_commitment_vendor_resolver_cache = None
             # 主数据镜像已移入 load_workbook_bundle → resolve_master_indexes，且改为
             # 仅"DB 为空时播种一次"。不再在此每次加载用 xlsx 覆盖 DB，否则会抹掉用户
             # 在界面里对标准项目/供应商表的编辑 (owner: DB 为准、界面编辑生效)。

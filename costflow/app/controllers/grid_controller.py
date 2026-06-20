@@ -118,17 +118,44 @@ class GridMixin:
             f"（重识别流程 Cost Code {flows_changed} 处 + 预算 + 合同范围 + 工人名单；手改的已保留）。",
         )
 
-    def _v2_build_commitment_index(self):
-        """v18 合同口径(owner 2026-06-20): 用**当前**合同台账现建 ContractIndex(承诺口径 + 流程对齐索引)。
+    def _v2_commitment_vendor_resolver(self):
+        """缓存的 **plain** VendorResolver(vendors)(与 recognize_vendors_if_missing 同基准, 否则
+        vendor_id 对不上)。优先复用引擎上 load_worker 暖好的那个(免冷启 6s); 否则本地建一个并缓存。
+        ``_costflow_vendors`` 重载时由 _on_v2_loaded 清缓存。"""
+        engine = getattr(self, "_costflow_split_engine", None)
+        r = getattr(engine, "_commitment_vendor_resolver", None) if engine is not None else None
+        if r is None:
+            r = getattr(self, "_v2_commitment_vendor_resolver_cache", None)
+        if r is None:
+            from costflow.project_map import VendorResolver
 
-        VendorResolver 用 **plain**(VendorResolver(vendors), 与 recognize_vendors_if_missing 同款),
-        否则 vendor_id 基准与流程侧不一致, 对齐永远匹配不上。失败 → None(调用方回退旧口径)。"""
+            r = VendorResolver(getattr(self, "_costflow_vendors", None))
+            self._v2_commitment_vendor_resolver_cache = r
+            if engine is not None:
+                engine._commitment_vendor_resolver = r
+        return r
+
+    def _v2_build_commitment_index(self):
+        """v18 合同口径(owner 2026-06-20): 用**当前**合同台账建 ContractIndex(承诺口径 + 流程对齐索引)。
+
+        ★性能(owner 2026-06-20「会不会卡」): 按(台账指纹, 字典指纹)**缓存**——每次刷新调用先比指纹,
+        台账/字典没变直接返回缓存(几毫秒); 仅台账/字典变更时才真重建(暖解析器约 90ms)。否则每刷新冷建
+        合同索引(冷解析 706 供应商实测 6s)= 卡顿回归。VendorResolver 复用引擎暖解析器(见
+        _v2_commitment_vendor_resolver)。失败 → None(调用方回退旧口径)。"""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return None
         try:
-            from costflow.project_map import VendorResolver
             from costflow.services.contract_index import build_contract_index
+            from costflow.services.split_cache import (
+                _contract_ledger_fingerprint,
+                _cost_code_dict_fingerprint,
+            )
+
+            fp = (_contract_ledger_fingerprint(db), _cost_code_dict_fingerprint(db))
+            cached = getattr(self, "_v2_commitment_index_cache", None)
+            if cached is not None and cached[0] == fp:
+                return cached[1]
 
             pres = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
 
@@ -140,13 +167,15 @@ class GridMixin:
                 except Exception:
                     return str(tok or "")
 
-            return build_contract_index(
+            ci = build_contract_index(
                 db,
                 "local",
                 getattr(self, "_costflow_cost_codes", None),
-                VendorResolver(getattr(self, "_costflow_vendors", None)),
+                self._v2_commitment_vendor_resolver(),
                 _pcanon,
             )
+            self._v2_commitment_index_cache = (fp, ci)
+            return ci
         except Exception as e:  # noqa: BLE001 — 索引装配失败不应阻断重算/重拆
             print(f"_v2_build_commitment_index warning: {e}")
             return None
