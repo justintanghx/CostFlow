@@ -155,3 +155,65 @@ def test_a8_cell_state_skew_logs_conflict_not_silent(tmp_path, monkeypatch):
     row = db.fetchone("SELECT value FROM cell_state WHERE record_id=1 AND column='c'")
     assert str(row["value"]) == "本地值", "本地仍保留(交人工), 不被远端覆盖"
     db.close()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# A4 修正(自查复核推翻原 A4「假修复」): off-process DAO 必须返回 dict, 否则消费方 .get() 抛错被吞
+# → 无流程成本整功能静默失效。用**真实 DAO 行**测(此前所有 off-process 测试只喂 dict 字面量, 漏掉本类)。
+# ─────────────────────────────────────────────────────────────────────────────
+def test_a4_off_process_dao_returns_dicts_real_path(tmp_path):
+    from costflow.db import OffProcessCostDAO
+    from costflow.services.off_process_cost import build_off_process_synthetics
+
+    db = open_db(str(tmp_path / "t.db"))
+    dao = OffProcessCostDAO(db)
+    dao.upsert(
+        "local",
+        project_id="S1",
+        project_name="测试项目",
+        cost_code="06-11-0010",
+        amount="500",
+        payee="供应商A",
+        include_in_dynamic="是",
+    )
+    rows = dao.list("local")
+    # 关键: sqlite3.Row 没有 .get(); 消费方全用 r.get(...) → 必须是 dict, 否则整功能静默失效。
+    assert rows and hasattr(rows[0], "get"), (
+        "OffProcessCostDAO.list 必须返回 dict(否则 .get() 抛错被吞)"
+    )
+    _recs, splits = build_off_process_synthetics(rows)  # 真实 DAO 行喂合成器
+    assert len(splits) == 1 and abs(float(splits[0].split_amount) - 500.0) < 1e-9
+
+
+def test_a4_off_process_counted_in_commitment_footer(tmp_path):
+    from costflow.db import OffProcessCostDAO
+    from costflow.services.project_views import _commitment_incurred_by_project
+
+    db = open_db(str(tmp_path / "t.db"))
+    dao = OffProcessCostDAO(db)
+    dao.upsert(
+        "local",
+        project_id="S1",
+        project_name="P",
+        cost_code="06-11-0010",
+        amount="500",
+        payee="V",
+        include_in_dynamic="是",
+    )
+    out = _commitment_incurred_by_project(db, "local", {})  # 无流程叶子, 仅 off-process
+    assert abs(out.get("S1", 0.0) - 500.0) < 1e-9, (
+        "合计口径应含 include_in_dynamic=是 的 off-process(A4)"
+    )
+    # 计入动态=否 → 不计。
+    dao.upsert(
+        "local",
+        project_id="S2",
+        project_name="Q",
+        cost_code="06-11-0010",
+        amount="300",
+        payee="V",
+        include_in_dynamic="否",
+    )
+    out2 = _commitment_incurred_by_project(db, "local", {})
+    assert abs(out2.get("S2", 0.0)) < 1e-9, "include_in_dynamic=否 不计入合计"
+    db.close()

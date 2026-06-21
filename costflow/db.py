@@ -3824,7 +3824,12 @@ class OffProcessCostDAO:
         sql = "SELECT * FROM cloud_off_process_cost WHERE org_id=?"
         if not include_deleted:
             sql += " AND is_deleted=0"
-        return self.db.fetchall(sql + " ORDER BY id", (org_id,))
+        # ★审计第二轮复核(2026-06-21): 必须返回 **dict** 而非 sqlite3.Row。所有消费方(build_off_process_
+        # synthetics / _v2_inject_off_process / _commitment_incurred_by_project)都对行调 ``r.get(...)``,
+        # 而 sqlite3.Row **没有 .get()** → AttributeError 被各自 try/except 静默吞 → 无流程成本**整功能在生产里
+        # 一直不生效**(有数据时注入抛错、被吞=零注入; 因真实库 0 行而从未暴露)。各处单测都传 dict 字面量,
+        # 故从未触及。改在 DAO 源头转 dict, 一处修通全链。
+        return [dict(r) for r in self.db.fetchall(sql + " ORDER BY id", (org_id,))]
 
     def get(self, org_id: str, id: str):
         return self.db.fetchone(
