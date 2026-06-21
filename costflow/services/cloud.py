@@ -731,19 +731,36 @@ class CloudClient:
         c.table(table).upsert(rows).execute()
         return len(rows)
 
+    @staticmethod
+    def _mirror_key_cols(table: str) -> tuple:
+        """某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。"""
+        try:
+            from costflow.services.sync_engine import MIRROR_ENTITIES
+
+            for m in MIRROR_ENTITIES.values():
+                if getattr(m, "table", None) == table:
+                    return tuple(getattr(m, "key_cols", ()) or ())
+        except Exception:  # noqa: BLE001 — 取不到主键退化为不排序(小表单页, 同改前)
+            pass
+        return ()
+
     def pull_rows(self, table: str, since: float = 0.0) -> List[Dict[str, object]]:
-        """拉某镜像表里 ``updated_at > since`` 的远端行(Phase 4 车道 B 下行)。
+        """拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。
 
         含软删行(``is_deleted=1`` 也带 ``updated_at`` → 会被拉到, 让本机据 LWW 应用软删)。
-        ``since`` 是水位线(数值); 服务器侧 ``updated_at`` 为数值列, PostgREST ``.gt`` 数值比较。
-        仅在已登录时调用; 返回行 dict 列表(空表 / 无更新 → ``[]``)。"""
+        ``since`` 是水位线(数值); 服务器侧 ``updated_at`` 为数值列, PostgREST 数值比较。
+        仅在已登录时调用; 返回行 dict 列表(空表 / 无更新 → ``[]``)。
+
+        ★分页(owner 2026-06-21 同步验收 必修2): 委托 :meth:`pull_rows_columns`(全列 + 该表主键全序
+        ``.range`` 逐页), 防 PostgREST 默认 ~1000 行**静默截断** —— 否则 >1000 行的大表(自定义格/预算行等)
+        落数据/水位线推进时会**永久漏掉**截断的尾巴, 且第2层内容对账查得出、一键全量补齐却补不全(自相矛盾)。
+        .gte(非 .gt): 批量写共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行漏掉; 重取边界行无害
+        (``_apply_remote`` 数值 LWW 让重放幂等)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
-        c = self._ensure_client()
-        # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
-        # 重取边界行无害——_apply_remote 的数值 LWW(rts<=lts 跳过)让重放幂等。
-        rsp = c.table(table).select("*").gte("updated_at", since).execute()
-        return list(rsp.data or [])
+        return self.pull_rows_columns(
+            table, since, ("*",), order_by=self._mirror_key_cols(table)
+        )
 
     def pull_rows_columns(
         self,

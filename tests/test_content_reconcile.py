@@ -180,3 +180,62 @@ def test_pull_rows_columns_pages_reassembles_full_set(monkeypatch, tmp_path):
     assert len(got) == 2500, f"分页漏行: got {len(got)}"
     assert {g["id"] for g in got} == {f"r{i}" for i in range(2500)}
     db.close()
+
+
+def test_pull_rows_pages_large_mirror_table(monkeypatch, tmp_path):
+    """必修2(owner 2026-06-21 同步验收): pull_rows(真正落数据/补齐用)也分页。2500 行的 cloud_worker_master
+    跨多个 range 拼回完整集合, 不被 PostgREST ~1000 默认上限静默截断(否则大表落数据/一键补齐永久漏尾巴)。
+    order_by 由 pull_rows 内部从 MIRROR_ENTITIES 取该表主键(id)构成全序, 跨页不跳/不重。"""
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    cc = CloudClient(db)
+    monkeypatch.setattr(type(cc), "is_logged_in", property(lambda self: True))
+
+    backing = [{"id": f"r{i}", "revision": 1, "updated_at": 5.0} for i in range(2500)]
+
+    class _FakeQ:
+        def __init__(self, rows):
+            self.rows = rows
+            self._s = 0
+            self._e = None
+            self._ordered = []
+
+        def select(self, sel):
+            return self
+
+        def gte(self, col, val):
+            return self
+
+        def order(self, col):
+            self._ordered.append(col)
+            return self
+
+        def range(self, start, end):
+            self._s, self._e = start, end
+            return self
+
+        def execute(self):
+            class _R:
+                pass
+
+            r = _R()
+            data = self.rows
+            if self._ordered:  # pull_rows 应传该表主键 → 稳定全序切片
+                data = sorted(data, key=lambda x: tuple(str(x.get(c)) for c in self._ordered))
+            r.data = data[self._s : self._e + 1]
+            return r
+
+    class _FakeClient:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def table(self, t):
+            return _FakeQ(self.rows)
+
+    monkeypatch.setattr(cc, "_ensure_client", lambda: _FakeClient(backing))
+
+    got = cc.pull_rows("cloud_worker_master", 0.0)  # 主键 id 自 MIRROR_ENTITIES 取, 内部分页
+    assert len(got) == 2500, f"pull_rows 未分页/漏行: got {len(got)}"
+    assert {g["id"] for g in got} == {f"r{i}" for i in range(2500)}
+    db.close()
