@@ -207,6 +207,59 @@ def _default_project_canon(db, org_id):
         return lambda t: str(t or "")
 
 
+def _h1_recanon_ambiguous(db, org_id, contracts: List[LedgerContract]) -> List[LedgerContract]:
+    """审计 H1 安全修: 同一物理项目以两种原文拼写录入, 其一 resolve 成 **ambiguous/unmatched** 时 canon 退回
+    原文 → 与 confirmed 标准名签名不同 → 去重不并 → 承诺按项目视角被算两次(真实库 S0120「1059 Ernst Way」歧义
+    拼写 vs「…Concord CA 94518」确认拼写, 同 4 份合同 $66,360 双算成 $132,720)。
+
+    **resolver 感知、严防误并**: 仅当一份合同的项目 token 解析为 ambiguous, 且存在另一份 (合同名,供应商,金额)
+    **完全相同**的合同、其项目是**已确认**标准名、且该确认项目**在这个歧义 token 的候选集里**时, 才把歧义这份
+    认回该确认项目(去重并掉)。否则保留 —— 绝不把 ADU(S0341)的独立合同误并进主屋(S0120)(误并之害甚于双计)。"""
+    try:
+        from ..master_data_sync import load_projects_from_db
+        from ..project_map import ProjectResolver
+
+        pr = ProjectResolver(load_projects_from_db(db, org_id))
+    except Exception:  # noqa: BLE001 — 无项目主数据 → 不动(行为同改前)
+        return contracts
+
+    def _sig3(c):
+        return (
+            _norm(getattr(c, "name", "")),
+            _norm(getattr(c, "vendor", "")),
+            round(float(getattr(c, "amount", 0.0) or 0.0), 2),
+        )
+
+    # 已确认拼写的 (名,供应商,金额) → 标准项目名。
+    confirmed: Dict[Tuple[str, str, float], str] = {}
+    for c in contracts:
+        try:
+            r = pr.resolve_token(str(getattr(c, "project", "") or ""))
+        except Exception:  # noqa: BLE001
+            r = None
+        if r is not None and getattr(r, "state", "") in ("confirmed", "suggested"):
+            nm = getattr(r, "project_name", "") or ""
+            if nm:
+                confirmed.setdefault(_sig3(c), nm)
+    if not confirmed:
+        return contracts
+
+    for c in contracts:
+        try:
+            r = pr.resolve_token(str(getattr(c, "project", "") or ""))
+        except Exception:  # noqa: BLE001
+            r = None
+        if r is None or getattr(r, "state", "") not in ("ambiguous", "unmatched"):
+            continue
+        target = confirmed.get(_sig3(c))
+        if not target:
+            continue
+        cand_names = {str(getattr(p, "name", "") or "") for p in (getattr(r, "candidates", []) or [])}
+        if target in cand_names:  # 确认项目须在歧义候选里 → 才认回(防误并 ADU)
+            c.project = target
+    return contracts
+
+
 def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract]:
     """读合同台账 → **去重后**的 ``LedgerContract`` 列表(承诺索引/合同匹配/成本汇总 三处共用)。
 
@@ -252,6 +305,7 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
         )
         for proj, plines in by_proj.items():
             contracts.append(LedgerContract(project=proj, lines=plines, **common))
+    contracts = _h1_recanon_ambiguous(db, org_id, contracts)  # H1: 歧义拼写认回已确认项目(防双计)
     return _dedup_ledger_contracts(contracts)
 
 
