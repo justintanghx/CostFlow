@@ -220,9 +220,9 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(str(lines[0]["scope_cost_code"]), "03-31-0010")
 
-    def test_build_rows_scope_code_recognizes_leaf_by_method(self):
-        # 合同口径(owner 2026-06-20): 合同拆分Cost Code = 合同范围(一二级)+ 承包方式(三级)→ 叶子。
-        # 存的是 section 06-11-0000 + 承包方式 Labor and Materials → 显示叶子 06-11-0030(派生, 存储不变)。
+    def test_build_rows_scope_code_shows_entered_code_not_method_leaf(self):
+        # 显性所算(owner 2026-06-21): 合同台账「拆分Cost Code」显示**登记码本身**, 不再按承包方式
+        # 挪到 -0030 叶子。存 section 06-11-0000 + 承包方式 Labor and Materials → 仍显示 06-11-0000。
         from costflow.views.presenter import build_contract_ledger_rows
 
         idx = CostCodeIndex(
@@ -242,8 +242,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
             "local", cid, scope_cost_code="06-11-0000", split_amount=1000, project_id="S0014"
         )
         rows = build_contract_ledger_rows(self.db, cost_codes=idx)
-        self.assertEqual(rows[0].cells.get("led_scope_code"), "06-11-0030 Framing Subcontractor")
-        # 存储不变: raw_cells 仍是原始 section 码(派生只在显示)。
+        self.assertEqual(rows[0].cells.get("led_scope_code"), "06-11-0000 Framing")
         self.assertEqual(rows[0].raw_cells.get("scope_cost_code"), "06-11-0000")
 
     def test_build_rows_user_edited_code_not_re_recognized(self):

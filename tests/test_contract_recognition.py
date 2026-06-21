@@ -1,7 +1,8 @@
-"""合同口径 S1(owner 2026-06-20): 合同 → 识别末端叶子码 + 承包方式鲁棒分类器。
+"""合同识别归属码(owner 2026-06-21「显性所算」): 合同算在台账**登记码本身**, **不按承包方式换码**。
 
-范围定一二级, 承包方式定三级(0010人工/0020材料/0030分包商)。承包方式是自由文本(英/中/同义/否定),
-分类器须鲁棒。二级无叶子码(Stucco 07-24)→ 停二级。识别不出 → ("","") 列清单不瞎猜。
+登记码归一后在字典 → 原样返回(段码/明确末端码都不挪不降级); 不在字典 → 退二级段 aa-bb-0000;
+scope 空靠合同名取二级 → 退段码; 都查不到 → ("","") 列清单不瞎猜。classify_contracting_method
+仍单测(它只供「材料流程归材料合同」的供应侧规则, **不再参与归属码识别**)。
 """
 
 import unittest
@@ -60,12 +61,12 @@ class RecognizeContractLeafCodeTest(unittest.TestCase):
     def setUp(self):
         self.idx = _idx()
 
-    def test_insulation_labor_and_materials_to_0030(self):
-        # owner 例: Insulation + Labor and Materials → 07-21-0030
+    def test_section_entered_kept_as_section(self):
+        # owner 2026-06-21「显性所算」: 登记段码 07-21-0000 → 原样 07-21-0000(不再按承包方式挪到 -0030)。
         code, _desc = recognize_contract_leaf_code(
             "07-21-0000", "Labor and Materials", "Insulation", self.idx
         )
-        self.assertEqual(code, "07-21-0030")
+        self.assertEqual(code, "07-21-0000")
 
     def test_stucco_stays_at_section_no_leaf(self):
         # owner 例: Stucco 无叶子码 → 停二级 07-24-0000(不论承包方式)
@@ -74,22 +75,23 @@ class RecognizeContractLeafCodeTest(unittest.TestCase):
         )
         self.assertEqual(code, "07-24-0000")
 
-    def test_framing_method_drives_leaf(self):
+    def test_method_no_longer_drives_leaf(self):
+        # 登记段码 06-11-0000 → 原样, 不论承包方式(承包方式不再参与归属码识别)。
         self.assertEqual(
             recognize_contract_leaf_code("06-11-0000", "Labor Only", "Framing", self.idx)[0],
-            "06-11-0010",
+            "06-11-0000",
         )
         self.assertEqual(
             recognize_contract_leaf_code("06-11-0000", "Materials Only", "Framing", self.idx)[0],
-            "06-11-0020",
+            "06-11-0000",
         )
 
-    def test_empty_code_recognized_by_name(self):
-        # 空 scope_cost_code → 合同名 "Insulation" 模糊取一二级 07-21 → + L&M → 07-21-0030
+    def test_empty_code_recognized_by_name_to_section(self):
+        # 空 scope_cost_code → 合同名 "Insulation" 模糊取二级 07-21 → 退段码 07-21-0000(不按承包方式挪)。
         code, _desc = recognize_contract_leaf_code(
             "", "Labor and Materials", "Insulation", self.idx
         )
-        self.assertEqual(code, "07-21-0030")
+        self.assertEqual(code, "07-21-0000")
 
     def test_keeps_specific_leaf_when_no_method_leaf(self):
         # 真实库实测: Fire Protection 01-56-0039 + L&M → 候选 01-56-0030 不存在 →
@@ -99,11 +101,11 @@ class RecognizeContractLeafCodeTest(unittest.TestCase):
         )
         self.assertEqual(code, "01-56-0039")
 
-    def test_method_leaf_overrides_stored_leaf_when_exists(self):
-        # 承包方式叶子存在时仍按 owner 规则以承包方式定三级: 存 06-11-0020(材料)+ Labor Only
-        # → 06-11-0010(候选存在 → 覆盖)。
+    def test_entered_specific_leaf_preserved(self):
+        # owner 2026-06-21「显性所算」: 明确登记末端码 06-11-0020(材料)→ 原样保留, 即使承包方式是
+        # Labor Only 也绝不被改写成 06-11-0010(登记码本身说了算)。
         code, _desc = recognize_contract_leaf_code("06-11-0020", "Labor Only", "Framing", self.idx)
-        self.assertEqual(code, "06-11-0010")
+        self.assertEqual(code, "06-11-0020")
 
     def test_unrecognizable_returns_blank(self):
         # 前缀字典里没有 → ("","")(识别不出, 列清单)

@@ -1,7 +1,7 @@
-"""合同口径 S2(owner 2026-06-20): ContractIndex —— 台账→识别索引(叶子码+识别收款单位+承诺额)。
+"""合同口径 S2: ContractIndex —— 台账→识别索引(归属码+识别收款单位+承诺额)。
 
-测: build 识别叶子码 + 仅已签计入 commitment_by_project_code; align 收款单位硬前提/歧义→None/
-确定性; commitment_for_project。
+测: build 识别**登记码**(owner 2026-06-21「显性所算」: 不按承包方式换码)+ 仅已签计入
+commitment_by_project_code; align 收款单位硬前提/歧义→None/确定性; commitment_for_project。
 """
 
 import unittest
@@ -90,8 +90,8 @@ class ContractIndexBuildTest(unittest.TestCase):
             self.idx,
             self.res,
         )
-        # 07-21-0000 + Labor and Materials → 07-21-0030; 承诺额入桶。
-        self.assertEqual(ci.commitment_for_project("P1"), {"07-21-0030": 65660.0})
+        # 登记段码 07-21-0000 原样入桶, 不按承包方式挪到 -0030; 承诺额入桶。
+        self.assertEqual(ci.commitment_for_project("P1"), {"07-21-0000": 65660.0})
 
     def test_stucco_no_leaf_stays_section(self):
         ci = ContractIndex.build(
@@ -134,10 +134,10 @@ class ContractIndexAlignTest(unittest.TestCase):
         )
 
     def test_align_section_vendor_match(self):
-        # 流程码 07-21-0010(人工, 同二级 07-21)+ 收款单位 V1 → 命中 Insulation 合同(叶子 07-21-0030)。
+        # 流程码 07-21-0010(人工, 同二级 07-21)+ 收款单位 V1 → 命中 Insulation 合同(登记码 07-21-0000)。
         hit = self.ci.align("P1", "07-21-0010", "V1")
         self.assertIsNotNone(hit)
-        self.assertEqual(hit.leaf_code, "07-21-0030")
+        self.assertEqual(hit.leaf_code, "07-21-0000")
 
     def test_align_section_excludes_material_flow(self):
         # owner 2026-06-20 统一规则: 二级码合同也排材料流程 —— 07-21-0020(材料)+ V1,

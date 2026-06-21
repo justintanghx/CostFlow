@@ -92,7 +92,10 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # v18(owner 2026-06-20 合同口径): 流程识别码「向合同对齐」(SplitEngine.set_contract_index + _align_to_
 # contract): 流程在同二/一级有已签合同且识别收款单位匹配 → 调码到合同叶子(承诺口径取大不双计的前提)。
 # 识别结果变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 未对齐的旧码, 承诺口径会双计)。
-_SPLIT_ALGORITHM_VERSION = "split-rules-v18"
+# v19(owner 2026-06-21「显性所算」): 合同归属码不再按承包方式换码(recognize_contract_leaf_code 去掉
+# 0010/0020/0030 换码)→ 合同对齐目标 = 登记码本身。受影响合同(段码登记被旧规则挪到 -0030 的)对齐
+# 目标变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 仍把流程对齐到旧的 -0030, 与新承诺码不同码→双计)。
+_SPLIT_ALGORITHM_VERSION = "split-rules-v19"
 SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户

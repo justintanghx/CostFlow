@@ -169,12 +169,12 @@ _Shared cost rollup helpers for all v2 grid views.._
 | function | `flow_amount` | 62 | Sum source flow Amount once per record. |
 | function | `split_amount` | 76 | Sum leaf split amounts once. |
 | function | `contract_incurred_amount` | 81 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
-| function | `paid_amount` | 134 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 140 |  |
-| function | `code_ancestors` | 152 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
-| function | `hierarchy_rollup` | 171 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
-| function | `budget_leaf_codes` | 212 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
-| function | `dynamic_cost` | 234 |  |
+| function | `paid_amount` | 135 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 141 |  |
+| function | `code_ancestors` | 153 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
+| function | `hierarchy_rollup` | 172 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
+| function | `budget_leaf_codes` | 213 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
+| function | `dynamic_cost` | 235 |  |
 
 ### `costflow/db.py`
 
@@ -2035,12 +2035,12 @@ _Dictionary-based Cost Code recognition for project-budget rows (Feature 2).._
 | function | `_costtype_to_section `(private)`` | 339 | 预算识别用: 模糊命中了成本类型叶子(…0010人工/0020材料/0030分包)但预算名称里**没提**该成本 |
 | function | `recognize_contract_scope` | 352 | 识别合同范围(R1)里涉及的**多个** Cost Code, 返回有序去重的 ``[(code, desc_zh), …]``。 |
 | function | `classify_contracting_method` | 443 | 承包方式(自由文本) → 三级叶子尾段 ``"0010"``(人工)/``"0020"``(材料)/``"0030"``(分包商)。 |
-| function | `recognize_contract_leaf_code` | 469 | 合同 → 识别**末端叶子码**(owner 2026-06-20)。返回 ``(leaf_code, desc_zh)`` 或 ``("","")``。 |
-| function | `_explain_feats `(private)`` | 545 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
-| class | `_ExplanationMatcher `(private)`` | 558 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
-| method | `_ExplanationMatcher.__init__ `(private)`` | 561 |  |
-| method | `_ExplanationMatcher.match` | 586 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
-| function | `_explanation_matcher `(private)`` | 658 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
+| function | `recognize_contract_leaf_code` | 469 | 合同 → 识别**归属 Cost Code**(owner 2026-06-21「显性所算」)。返回 ``(code, desc_zh)`` 或 ``("","")``。 |
+| function | `_explain_feats `(private)`` | 546 | 文本 → 特征集 = 单词(≥3字母、非停用词)∪ 相邻单词词组(bigram)。 |
+| class | `_ExplanationMatcher `(private)`` | 559 | 从科目释义字典构建一次(按 IDF 加权关键词/词组), 把流程描述保守匹配到一个 Cost Code。 |
+| method | `_ExplanationMatcher.__init__ `(private)`` | 562 |  |
+| method | `_ExplanationMatcher.match` | 587 | 返回最佳匹配的 CostCodeEntry 或 None(保守: 达不到阈值/甩不开第二名→None)。 |
+| function | `_explanation_matcher `(private)`` | 659 | 惰性构建并缓存在 index 上(字典变更→index 重建→缓存自动刷新)。 |
 
 ### `costflow/services/cache.py`
 
@@ -3304,46 +3304,46 @@ _Persistent split-row cache (Phase 1.5).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_revision_cache_for_db `(private)`` | 108 |  |
-| function | `is_sqlite_source` | 116 |  |
-| function | `compute_fingerprint` | 120 | Cheap content fingerprint: mtime + size + sha1(first 1 MB). |
-| function | `_table_exists `(private)`` | 139 |  |
-| function | `_aggregate_fingerprint_hash `(private)`` | 147 |  |
-| function | `_cost_code_dict_fingerprint `(private)`` | 163 | 科目释义字典(cloud_cost_code_dict)的廉价指纹: count + max(updated_at)。 |
-| function | `_contract_ledger_fingerprint `(private)`` | 180 | 合同台账(cloud_contract_ledger + _lines)的廉价指纹: count + max(updated_at)。 |
-| function | `clear_revision_cache` | 200 | Drop cached source revisions (call after ingest or split invalidation). |
-| function | `_flow_row_is_visible `(private)`` | 209 |  |
-| function | `build_legacy_seq_to_source_row` | 221 | Map old 0-based load-order indices to ``source_row`` (matches loader.py). |
-| function | `flow_record_key_to_id` | 245 | Map business ``record_key`` → current ``record_id`` (hash of record_key). |
-| function | `_master_data_revision `(private)`` | 260 |  |
-| function | `compute_source_revision` | 273 | Content revision for virtual SQLite sources (not file-backed). |
-| function | `compute_cache_fingerprint` | 300 | Unified fingerprint for Excel files or SQLite flow_transactions. |
-| function | `flow_record_key_map` | 314 | Map stable ``record_id`` (hash of record_key) → business ``record_key``. |
-| function | `invalidate_source_split_cache` | 329 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
-| function | `invalidate_split_rows_for_record_keys` | 335 | Remove auto-generated split rows for changed source keys. |
-| function | `record_ids_for_sources` | 355 | C3+ Stage B(信息数据网络): 给定变化的来源(source_key), 返回这些来源现有流程行的 ``record_id`` 集。 |
-| function | `staleness_is_source_content_only` | 380 | C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。 |
-| class | `CacheStatus` | 404 |  |
-| class | `SplitCacheService` | 411 | Read/write the persistent split-row cache. |
-| method | `SplitCacheService.__init__ `(private)`` | 418 |  |
-| method | `SplitCacheService.status` | 424 |  |
-| method | `SplitCacheService.is_fresh` | 441 |  |
-| method | `SplitCacheService.cached_fingerprint` | 444 | 已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。 |
-| method | `SplitCacheService.persisted_row_count` | 449 |  |
-| method | `SplitCacheService.try_hydrate` | 453 | Load persisted rows into ``engine``; returns row count hydrated. |
-| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 462 | Align persisted ``record_id`` values with current in-memory ids. |
-| method | `SplitCacheService.load_all` | 506 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
-| method | `SplitCacheService.store_all` | 511 | Persist every SplitRow currently held by ``engine``. |
-| method | `SplitCacheService.user_modified_record_ids` | 551 | 含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆 |
-| method | `SplitCacheService.finalize_incremental` | 566 | Refresh meta after incremental precompute without wiping existing rows. |
-| method | `SplitCacheService.update_for_records` | 590 | Re-persist only the supplied records (used after edits / refresh). |
-| method | `SplitCacheService.replace_record_rows` | 624 | 全量替换若干 record 的所有 split_rows(删该 record 全部行再插当前引擎行)。 |
-| method | `SplitCacheService.invalidate` | 642 | Force the next start to recompute splits (e.g. after a 自动更新). |
-| method | `SplitCacheService.clear_auto_rows` | 647 | Delete every non-user-modified split row. |
-| method | `SplitCacheService._insert_split_row `(private)`` | 662 |  |
-| method | `SplitCacheService._json_flags `(private)`` | 709 |  |
-| function | `split_row_to_persist_dict` | 715 |  |
-| function | `persist_engine_splits` | 736 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
+| function | `_revision_cache_for_db `(private)`` | 111 |  |
+| function | `is_sqlite_source` | 119 |  |
+| function | `compute_fingerprint` | 123 | Cheap content fingerprint: mtime + size + sha1(first 1 MB). |
+| function | `_table_exists `(private)`` | 142 |  |
+| function | `_aggregate_fingerprint_hash `(private)`` | 150 |  |
+| function | `_cost_code_dict_fingerprint `(private)`` | 166 | 科目释义字典(cloud_cost_code_dict)的廉价指纹: count + max(updated_at)。 |
+| function | `_contract_ledger_fingerprint `(private)`` | 183 | 合同台账(cloud_contract_ledger + _lines)的廉价指纹: count + max(updated_at)。 |
+| function | `clear_revision_cache` | 203 | Drop cached source revisions (call after ingest or split invalidation). |
+| function | `_flow_row_is_visible `(private)`` | 212 |  |
+| function | `build_legacy_seq_to_source_row` | 224 | Map old 0-based load-order indices to ``source_row`` (matches loader.py). |
+| function | `flow_record_key_to_id` | 248 | Map business ``record_key`` → current ``record_id`` (hash of record_key). |
+| function | `_master_data_revision `(private)`` | 263 |  |
+| function | `compute_source_revision` | 276 | Content revision for virtual SQLite sources (not file-backed). |
+| function | `compute_cache_fingerprint` | 303 | Unified fingerprint for Excel files or SQLite flow_transactions. |
+| function | `flow_record_key_map` | 317 | Map stable ``record_id`` (hash of record_key) → business ``record_key``. |
+| function | `invalidate_source_split_cache` | 332 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
+| function | `invalidate_split_rows_for_record_keys` | 338 | Remove auto-generated split rows for changed source keys. |
+| function | `record_ids_for_sources` | 358 | C3+ Stage B(信息数据网络): 给定变化的来源(source_key), 返回这些来源现有流程行的 ``record_id`` 集。 |
+| function | `staleness_is_source_content_only` | 383 | C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。 |
+| class | `CacheStatus` | 407 |  |
+| class | `SplitCacheService` | 414 | Read/write the persistent split-row cache. |
+| method | `SplitCacheService.__init__ `(private)`` | 421 |  |
+| method | `SplitCacheService.status` | 427 |  |
+| method | `SplitCacheService.is_fresh` | 444 |  |
+| method | `SplitCacheService.cached_fingerprint` | 447 | 已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。 |
+| method | `SplitCacheService.persisted_row_count` | 452 |  |
+| method | `SplitCacheService.try_hydrate` | 456 | Load persisted rows into ``engine``; returns row count hydrated. |
+| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 465 | Align persisted ``record_id`` values with current in-memory ids. |
+| method | `SplitCacheService.load_all` | 509 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
+| method | `SplitCacheService.store_all` | 514 | Persist every SplitRow currently held by ``engine``. |
+| method | `SplitCacheService.user_modified_record_ids` | 554 | 含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆 |
+| method | `SplitCacheService.finalize_incremental` | 569 | Refresh meta after incremental precompute without wiping existing rows. |
+| method | `SplitCacheService.update_for_records` | 593 | Re-persist only the supplied records (used after edits / refresh). |
+| method | `SplitCacheService.replace_record_rows` | 627 | 全量替换若干 record 的所有 split_rows(删该 record 全部行再插当前引擎行)。 |
+| method | `SplitCacheService.invalidate` | 645 | Force the next start to recompute splits (e.g. after a 自动更新). |
+| method | `SplitCacheService.clear_auto_rows` | 650 | Delete every non-user-modified split row. |
+| method | `SplitCacheService._insert_split_row `(private)`` | 665 |  |
+| method | `SplitCacheService._json_flags `(private)`` | 712 |  |
+| function | `split_row_to_persist_dict` | 718 |  |
+| function | `persist_engine_splits` | 739 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
 
 ### `costflow/services/sync_driver.py`
 
