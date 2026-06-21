@@ -1560,27 +1560,12 @@ def _commitment_incurred_by_project(
                 detail=detail,
             )
         )
-    # 2) 合同台账 + 人工归属覆盖(纯 DB DAO)。台账 project_id 已是规范项目名, 与叶子 recognized_project_name
-    #    同口径(主窗 _canon_project 对本数据是 no-op), 直接用。
-    contracts: list[LedgerContract] = []
-    for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
-        contracts.append(
-            LedgerContract(
-                contract_id=str(c["id"]),
-                name=str(c["contract_name"] or ""),
-                vendor=str(c["vendor_name"] or ""),
-                project=str(c["project_id"] or ""),
-                amount=_to_float(c["contract_amount"]),
-                signed_date=str(c["signed_date"] or ""),
-                contract_method=str(
-                    (c["contracting_method"] if "contracting_method" in c.keys() else "") or ""
-                ),
-                lines=[
-                    (str(ln["scope_cost_code"] or ""), _to_float(ln["split_amount"]))
-                    for ln in lines
-                ],
-            )
-        )
+    # 2) 合同台账 + 人工归属覆盖。owner 2026-06-21: 台账装配 + 项目名归一(标准名)+ 去重(同一合同两种
+    #    项目名拼写不翻倍)统一走 load_ledger_contracts(与承诺索引同口径; 修正此前"台账已是规范名"的
+    #    错误假设 —— 旧导入识别不出时存了原文)。
+    from costflow.services.contract_index import load_ledger_contracts
+
+    contracts = load_ledger_contracts(db, org_id)
     overrides = ContractRowOverrideDAO(db).all_overrides(org_id)
     contracts_by_row = match_contracts(leaves, contracts, overrides).contracts_by_row
 

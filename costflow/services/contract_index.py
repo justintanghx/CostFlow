@@ -207,30 +207,26 @@ def _default_project_canon(db, org_id):
         return lambda t: str(t or "")
 
 
-def build_contract_index(
-    db, org_id, cost_code_index, vendor_resolver, project_canon=None
-) -> ContractIndex:
-    """从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``。
+def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract]:
+    """读合同台账 → **去重后**的 ``LedgerContract`` 列表(承诺索引/合同匹配/成本汇总 三处共用)。
 
-    ``project_canon(token)->规范项目名``(与流程 recognized_project_name 同键空间)。缺省 ``None`` →
-    用 :func:`_default_project_canon` 按项目主数据自建归一器(owner 2026-06-21: 每路径都先归一再比)。
-    顺带统一台账 → LedgerContract 装配(此前散在主窗/project_views/diag 三处复制)。
-    装配后按 :func:`_dedup_ledger_contracts` 去重(防项目名两种拼写致承诺翻倍, owner 2026-06-21)。"""
+    ``project_canon(token)->规范项目名``; 缺省 ``None`` → :func:`_default_project_canon` 按项目主数据
+    自建(owner 2026-06-21: 每路径都先把项目名归一成标准名再比)。去重见 :func:`_dedup_ledger_contracts`
+    (防同一合同因项目名两种拼写被录多份而承诺/合同金额算两遍)。统一此前散在主窗/project_views/diag/
+    本模块四处的台账→LedgerContract 装配。"""
     from ..db import ContractLedgerDAO
 
     if project_canon is None:
         project_canon = _default_project_canon(db, org_id)
     contracts: List[LedgerContract] = []
     for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
-        proj_raw = str(c["project_id"] or "")
-        proj = project_canon(proj_raw) if project_canon else proj_raw
         keys = c.keys()
         contracts.append(
             LedgerContract(
                 contract_id=str(c["id"]),
                 name=str(c["contract_name"] or ""),
                 vendor=str(c["vendor_name"] or ""),
-                project=proj,
+                project=project_canon(str(c["project_id"] or "")),
                 amount=float(c["contract_amount"] or 0.0),
                 signed_date=str(c["signed_date"] or ""),
                 contract_method=str(
@@ -243,6 +239,14 @@ def build_contract_index(
                 ],
             )
         )
+    return _dedup_ledger_contracts(contracts)
+
+
+def build_contract_index(
+    db, org_id, cost_code_index, vendor_resolver, project_canon=None
+) -> ContractIndex:
+    """从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``(承诺口径)。台账装配+归一+去重见
+    :func:`load_ledger_contracts`(owner 2026-06-21 项目名唯一索引去重)。"""
     return ContractIndex.build(
-        _dedup_ledger_contracts(contracts), cost_code_index, vendor_resolver
+        load_ledger_contracts(db, org_id, project_canon), cost_code_index, vendor_resolver
     )

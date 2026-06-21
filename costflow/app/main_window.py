@@ -2667,26 +2667,11 @@ class MainWindow(
                         detail=detail,
                     )
                 )
-            contracts = []
-            for c, lines in ContractLedgerDAO(self._costflow_db).list_with_lines("local"):
-                contracts.append(
-                    LedgerContract(
-                        contract_id=str(c["id"]),
-                        name=str(c["contract_name"] or ""),
-                        vendor=str(c["vendor_name"] or ""),
-                        project=_canon_project(c["project_id"]),
-                        amount=float(c["contract_amount"] or 0.0),
-                        signed_date=str(c["signed_date"] or ""),
-                        contract_method=str(
-                            (c["contracting_method"] if "contracting_method" in c.keys() else "")
-                            or ""
-                        ),
-                        lines=[
-                            (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
-                            for ln in lines
-                        ],
-                    )
-                )
+            # owner 2026-06-21: 合同金额/归属合同也走去重(同一合同两种项目名拼写不再翻倍; 顺带消除
+            # 重复合同导致的归属歧义)。台账装配+归一(_canon_project)+去重统一走 load_ledger_contracts。
+            from costflow.services.contract_index import load_ledger_contracts
+
+            contracts = load_ledger_contracts(self._costflow_db, "local", _canon_project)
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
             return match_contracts(leaves, contracts, overrides)
         except Exception as e:
