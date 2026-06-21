@@ -163,15 +163,63 @@ class ContractIndex:
         return cls(recognized)
 
 
+def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContract]:
+    """owner 2026-06-21「项目名称是唯一索引」: 同一合同因【项目名两种拼写】被录多份 → 承诺翻倍。
+
+    按 ``(规范项目名, 合同名, 供应商, 金额)`` 签名去重 —— 项目名须先经 ``project_canon`` 归一为标准名
+    再比(把当初存了原文的行也"认回"标准名), 同签名只留一份(确定性: ``contract_id`` 最小者), 杜绝重复
+    台账行把承诺/已发生算两遍。**不同真实项目**(不同地址, 归一后规范名不同)签名不同 → 绝不误并(守住
+    Valnor 63 vs 61 Irving Ave 这类同名同额不同房的合法两份合同)。与既有 ``contract_stable_id`` 同四元组
+    口径一致(仅项目名由原文换成归一标准名)。"""
+    seen: Dict[Tuple[str, str, str, float], LedgerContract] = {}
+    for c in sorted(contracts, key=lambda x: str(getattr(x, "contract_id", ""))):
+        sig = (
+            _norm(getattr(c, "project", "")),
+            _norm(getattr(c, "name", "")),
+            _norm(getattr(c, "vendor", "")),
+            round(float(getattr(c, "amount", 0.0) or 0.0), 2),
+        )
+        if sig not in seen:
+            seen[sig] = c
+    return list(seen.values())
+
+
+def _default_project_canon(db, org_id):
+    """用项目主数据自建 ``token->规范项目名`` 归一器(owner 2026-06-21「每次都先归一再比」)。
+
+    调用方没传 ``project_canon`` 时兜底, 保证**所有**统计路径(科目视角/成本汇总/状态栏)都先把台账
+    project_id 归一成标准项目名再分组去重 —— 否则某路径漏归一会让"项目名两种拼写"双计或漏计。
+    建不出(无项目主数据等)→ 恒等函数(不崩, 行为同改前)。"""
+    try:
+        from ..master_data_sync import load_projects_from_db
+        from ..project_map import ProjectResolver
+
+        pr = ProjectResolver(load_projects_from_db(db, org_id))
+
+        def _canon(tok):
+            try:
+                return pr.resolve_token(str(tok or "")).project_name or str(tok or "")
+            except Exception:
+                return str(tok or "")
+
+        return _canon
+    except Exception:
+        return lambda t: str(t or "")
+
+
 def build_contract_index(
     db, org_id, cost_code_index, vendor_resolver, project_canon=None
 ) -> ContractIndex:
     """从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``。
 
-    ``project_canon(token)->规范项目名``(与流程 recognized_project_name 同键空间; 缺省原样)。
-    顺带统一台账 → LedgerContract 装配(此前散在主窗/project_views/diag 三处复制)。"""
+    ``project_canon(token)->规范项目名``(与流程 recognized_project_name 同键空间)。缺省 ``None`` →
+    用 :func:`_default_project_canon` 按项目主数据自建归一器(owner 2026-06-21: 每路径都先归一再比)。
+    顺带统一台账 → LedgerContract 装配(此前散在主窗/project_views/diag 三处复制)。
+    装配后按 :func:`_dedup_ledger_contracts` 去重(防项目名两种拼写致承诺翻倍, owner 2026-06-21)。"""
     from ..db import ContractLedgerDAO
 
+    if project_canon is None:
+        project_canon = _default_project_canon(db, org_id)
     contracts: List[LedgerContract] = []
     for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
         proj_raw = str(c["project_id"] or "")
@@ -195,4 +243,6 @@ def build_contract_index(
                 ],
             )
         )
-    return ContractIndex.build(contracts, cost_code_index, vendor_resolver)
+    return ContractIndex.build(
+        _dedup_ledger_contracts(contracts), cost_code_index, vendor_resolver
+    )

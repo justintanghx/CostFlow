@@ -231,5 +231,29 @@ class ContractIndexDivisionAlignTest(unittest.TestCase):
         self.assertEqual(hit.leaf_code, "22-00-0000")
 
 
+class DedupLedgerContractsTest(unittest.TestCase):
+    """owner 2026-06-21「项目名唯一索引」: 同一合同因项目名两种拼写录多份 → 按(规范项目名+合同名+
+    供应商+金额)去重只留一份; 不同真实项目(不同地址)绝不误并。归一(project_canon)在上游做, 这里测签名。"""
+
+    def test_same_canon_project_name_vendor_amount_deduped(self):
+        from costflow.services.contract_index import _dedup_ledger_contracts
+
+        # 两份: 项目名已归一为同一标准名(上游 project_canon 所为), 合同名/供应商/金额全同 → 并成一份。
+        a = _contract("zzz", "Foundation", "Green Bee", "03-32-0000", 851382.0, proj="MILLER-STD")
+        b = _contract("aaa", "Foundation", "Green Bee", "03-32-0000", 851382.0, proj="MILLER-STD")
+        out = _dedup_ledger_contracts([a, b])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].contract_id, "aaa")  # 确定性: contract_id 最小者留存
+
+    def test_different_project_address_kept_both(self):
+        from costflow.services.contract_index import _dedup_ledger_contracts
+
+        # 同供应商+同工种+同金额但**不同地址**(归一后规范名不同)→ 合法两份合同, 绝不并。
+        a = _contract("a", "Foundation", "Valnor", "03-30-0000", 426000.0, proj="63 Irving Ave")
+        b = _contract("b", "Foundation", "Valnor", "03-30-0000", 426000.0, proj="61 Irving Ave")
+        out = _dedup_ledger_contracts([a, b])
+        self.assertEqual(len(out), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
