@@ -989,11 +989,27 @@ def build_footer_row(
             parent = f"{m.group(1)}-L2-{m.group(2)}"
             if parent in row_ids:
                 parent_row_ids.add(parent)
+    # 指标矩阵(审计 B1, 2026-06-21): 成本列(``::dynamic``)经 hierarchy_rollup 卷出父级层级小计, 父级行带
+    # 非 0 dynamic。合计若把父级小计与其叶子重复相加 → 2~3 倍虚高。预计算「父级码」= 行集内**是另一行码祖先**
+    # 的码; 合计 ``::dynamic`` 列时跳过这些父级行(只加叶子, 等价 Σ叶子)。预算列(``::budget``)是 own 不卷, 照常全加。
+    _metrics_parent_codes: Set[str] = set()
+    if view_mode == ViewMode.METRICS:
+        _mx_codes = {
+            str((getattr(r, "raw_cells", None) or {}).get("cost_code") or "")
+            for r in rows
+            if str(r.row_id or "") != "__totals__"
+        }
+        _mx_codes.discard("")
+        for _mc in _mx_codes:
+            for _anc in cost_rollup.code_ancestors(_mc):
+                if _anc in _mx_codes:
+                    _metrics_parent_codes.add(_anc)
     for key in amount_keys:
         total = 0.0
         has_value = False
         seen_flow_records: Set[int] = set()
         seen_split_rows: Set[str] = set()
+        seen_applied_keys: Set[str] = set()
         for row in rows:
             if row.row_id == "__totals__":
                 continue
@@ -1027,6 +1043,22 @@ def build_footer_row(
                     "remain_amount",
                 }:
                     continue
+            elif view_mode == ViewMode.METRICS:
+                # 审计 B1: 成本列(::dynamic, 卷父级小计)合计**只加叶子**, 跳父级层级小计行(否则 2~3 倍虚高);
+                # 预算列(::budget, own 不卷)照常全加, 不在此跳。
+                if str(key).endswith("::dynamic"):
+                    _mc = str((getattr(row, "raw_cells", None) or {}).get("cost_code") or "")
+                    if _mc and _mc in _metrics_parent_codes:
+                        continue
+            elif view_mode == ViewMode.WORKER_ROSTER:
+                # 审计 B2: 「已申请支付金额」按**识别名/匹配键**去重——两个工人名归一到同一标准供应商时各显全额,
+                # 合计若直接相加 → 双计。同一 match_key 只计一次(逐行仍各显全额, 那属主数据重复录入另一议题)。
+                if key == "wk_applied_amount":
+                    _mk = str((getattr(row, "raw_cells", None) or {}).get("_wk_match_key") or "")
+                    if _mk:
+                        if _mk in seen_applied_keys:
+                            continue
+                        seen_applied_keys.add(_mk)
             if key == "flow_amount" and view_mode != ViewMode.SUPPLIER:
                 # 供应商视角每行已是「按收款单位去重」的聚合行(record_id=-1), 直接相加即可;
                 # 其它视角按 record_id 去重避免一条流程的多个叶子重复计流程金额。
@@ -2706,6 +2738,8 @@ def _build_worker_roster_view(
                 row.cells["wk_name"] = str(w.get("worker_name") or "")
                 row.cells["wk_recognized_name"] = display
                 row.cells["wk_applied_amount"] = _fmt_amount(applied) if applied else ""
+                # 审计 B2: 携带匹配键供 footer 去重——两个工人名归一到同一标准供应商时合计只计一次, 不双计。
+                row.raw_cells["_wk_match_key"] = _norm_name(_wk_match_key(group_rows[0]))
                 row.cell_bold.add("wk_name")
             row.cells["wk_trade"] = str(w.get("labor_trade") or "")
             code = str(w.get("scope_cost_code") or "")

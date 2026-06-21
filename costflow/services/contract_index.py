@@ -180,7 +180,19 @@ def _dedup_ledger_contracts(contracts: List[LedgerContract]) -> List[LedgerContr
     Valnor 63 vs 61 Irving Ave 这类同名同额不同房的合法两份合同)。与既有 ``contract_stable_id`` 同四元组
     口径一致(仅项目名由原文换成归一标准名)。"""
     seen: Dict[Tuple[str, str, str, float], LedgerContract] = {}
-    for c in sorted(contracts, key=lambda x: str(getattr(x, "contract_id", ""))):
+    # 决胜偏好(审计 B3, 2026-06-21): 同签名重复时优先保留**有明细行**的那份, 其次明细带**非空登记码**的那份,
+    # 末位仍 min(contract_id) 保确定性/同步幂等。否则可能留「空明细孪生」(重导入残留)→ ContractIndex.build
+    # 空 lines 回退按合同名模糊取码 → 承诺落到**错误 Cost Code**(违反「按登记码入账」铁律)。仅改决胜挑选,
+    # 不动去重签名/集合 → 承诺总额逐字不变(只把落码挪回登记码)。
+    def _prefer(x):
+        lines = list(getattr(x, "lines", None) or [])
+        return (
+            0 if lines else 1,
+            0 if any(code for code, _ in lines) else 1,
+            str(getattr(x, "contract_id", "")),
+        )
+
+    for c in sorted(contracts, key=_prefer):
         sig = (
             _norm(getattr(c, "project", "")),
             _norm(getattr(c, "name", "")),

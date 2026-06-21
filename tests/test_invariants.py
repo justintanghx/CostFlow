@@ -48,9 +48,14 @@ def test_append_only_channels_never_get_occ():
 # ─────────────────────────────────────────────────────────────────────────────
 # 重算不变量: 去重 当且仅当 (规范项目名, 合同名, 供应商, 金额) 四元组全等才并
 # ─────────────────────────────────────────────────────────────────────────────
-def _c(cid, name, vendor, project, amount):
+def _c(cid, name, vendor, project, amount, lines=None):
     return LedgerContract(
-        contract_id=cid, name=name, vendor=vendor, project=project, amount=amount, lines=[]
+        contract_id=cid,
+        name=name,
+        vendor=vendor,
+        project=project,
+        amount=amount,
+        lines=list(lines or []),
     )
 
 
@@ -67,6 +72,22 @@ def test_dedup_merges_iff_signature_equal():
     p = _c("a", "Found", "V", "P", 100.00)
     q = _c("b", "Found", "V", "P", 100.01)
     assert len(_dedup_ledger_contracts([p, q])) == 2
+
+
+def test_dedup_prefers_complete_twin_over_residual():
+    # 审计 B3: 同签名重复合同里, 优先保留**有真实明细码的完整份**, 而非 contract_id 最小但残缺的份。
+    # (否则留空壳份 → 承诺按合同名模糊落错码 / 一份金额为 0 的份把合同压成 $0, 如真实库 Soil Testing。)
+    complete = _c("z", "Soil Testing", "V", "P", 1800.0, lines=[("33-10-0000", 1800.0)])
+    residual = _c("a", "Soil Testing", "V", "P", 1800.0, lines=[("", 0.0)])  # 空码 + 0 额
+    out = _dedup_ledger_contracts([complete, residual])
+    assert len(out) == 1
+    assert out[0].contract_id == "z", "应保留有真实明细码的完整份(不按 min contract_id 留残缺份)"
+    assert out[0].lines == [("33-10-0000", 1800.0)]
+    # 两份都完整(都有真实码)→ 才退回 min contract_id 确定性。
+    c1 = _c("z", "F", "V", "P", 10.0, lines=[("01-00-0000", 10.0)])
+    c2 = _c("a", "F", "V", "P", 10.0, lines=[("01-00-0000", 10.0)])
+    out2 = _dedup_ledger_contracts([c1, c2])
+    assert len(out2) == 1 and out2[0].contract_id == "a"
 
 
 def test_dedup_keeps_min_contract_id_deterministically():
