@@ -4517,6 +4517,21 @@ class ProjectBudgetVersionDAO:
                 "SELECT revision FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
                 (org_id, project_id),
             ).fetchone()
+            # 审计 #5(2026-06-21): 占据目标 PK 的旧标签行(通常是已软删 tombstone)此前被**硬 DELETE 无墓碑**,
+            # 且移动后的标签 revision=旧标签+1 可能 <= 这个 leftover 的 revision → 推上服务器被 OCC(new<=old)
+            # 静默拒, 别机的目标 PK 仍是那条 is_deleted=1 旧行 → 改名后的标签在别机显示为「已删除」。修法: 先抓
+            # leftover 的 revision, 让移动后的标签 revision = max(旧标签, leftover) + 1 单调越过它必赢 OCC。
+            _leftover_tab = conn.execute(
+                "SELECT revision FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
+                (org_id, new_project_id),
+            ).fetchone()
+            _moved_tab_rev = (
+                max(
+                    int(_old_tab["revision"] or 0) if _old_tab is not None else 0,
+                    int(_leftover_tab["revision"] or 0) if _leftover_tab is not None else 0,
+                )
+                + 1
+            )
             # free any leftover (e.g. soft-deleted) tab row occupying the target PK
             conn.execute(
                 "DELETE FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
@@ -4529,9 +4544,9 @@ class ProjectBudgetVersionDAO:
             )
             conn.execute(
                 "UPDATE cloud_project_budget_tabs SET project_id=?, tab_alias=?, "
-                "is_deleted=0, deleted_at=NULL, updated_at=?, revision=revision+1 "
+                "is_deleted=0, deleted_at=NULL, updated_at=?, revision=? "
                 "WHERE org_id=? AND project_id=?",
-                (new_project_id, str(new_alias or ""), now, org_id, project_id),
+                (new_project_id, str(new_alias or ""), now, _moved_tab_rev, org_id, project_id),
             )
             # 预算明细行(id 主键)随项目搬: 就地改 project_id, id 不变 → 触发器入队 upsert, 无孤儿(否则
             # 明细行留在旧项目、与搬走的标签脱钩)。

@@ -92,6 +92,11 @@ def contract_incurred_amount(
     ContractIndex / split 引擎「向合同对齐」到同一登记码, 故此处流程已与合同同码, 取大不双计; 没合同没
     流程的码两边皆无 → 0。
 
+    ★退款口径(审计 #2, owner 2026-06-21「无合同付款」含退款负数): **有承诺的码**用 ``max(承诺,实付)``
+    (已签合同的「已发生」以承诺额为底, 一笔退款不把它拉到承诺以下——合同义务未减); **无承诺的码**(commit
+    ≤0)用**实付净额本身**(含退款负数), 绝不 ``max(0,…)`` 夹成 0——否则退款被悄悄吞掉, 与「已发生=已签
+    合同+无合同付款」口径相违(无合同付款本就可为负)。真实库 19 个无承诺退款码此前被吞 ~$10,920。
+
     ``commitment_by_code`` 为 ``None``(本批落地前 / 旧调用): 维持原**逐(合同,码)** 口径不变 ——
     每 ``(contract_id, code)`` = ``max(台账拆分额, Σ归属流程额)`` + 无合同付款(``contracts_by_row``
     把叶子映射到归属合同, ``amount``=该码台账拆分额, ``cost_code``=叶子码)。"""
@@ -105,13 +110,13 @@ def contract_incurred_amount(
                 getattr(sr, "split_amount", 0.0)
             )
         codes = set(paid_by_code) | set(commitment_by_code)
-        return round(
-            sum(
-                max(to_float(commitment_by_code.get(c, 0.0)), paid_by_code.get(c, 0.0))
-                for c in codes
-            ),
-            2,
-        )
+        total = 0.0
+        for c in codes:
+            commit = to_float(commitment_by_code.get(c, 0.0))
+            paid = paid_by_code.get(c, 0.0)
+            # 有承诺码: 承诺为底取大(退款不抵消合同义务); 无承诺码: 实付净额(退款负数照实减, 不夹 0)。
+            total += max(commit, paid) if commit > 0 else paid
+        return round(total, 2)
     ledger_by_key: Dict[Tuple[str, str], float] = {}
     flow_by_key: Dict[Tuple[str, str], float] = {}
     uncontracted = 0.0

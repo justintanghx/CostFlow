@@ -564,6 +564,10 @@ def test_a3_table_without_revision_falls_back_to_wallclock(tmp_path):
     assert eng._table_has_revision("cloud_project_profile") is True  # 有 revision → 走 OCC
     db.execute("CREATE TABLE _norev(org_id TEXT, k TEXT, updated_at REAL)")  # 造一张无 revision 表
     assert eng._table_has_revision("_norev") is False  # 无 revision → 退回墙钟, 不报错
+    # 审计 #4(2026-06-21): split_rows v28 起**物理上有** revision 列, 但它非单调(INSERT OR REPLACE 重置)、
+    # 服务器也未对它挂 OCC → 必须强制走墙钟 LWW(两侧口径一致)。断言: 列在、但 _table_has_revision 返 False。
+    assert "revision" in {r["name"] for r in db.fetchall("PRAGMA table_info(split_rows)")}
+    assert eng._table_has_revision("split_rows") is False  # 有列也强制墙钟(非权威主序)
     db.close()
 
 

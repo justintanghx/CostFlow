@@ -129,3 +129,76 @@ def test_master_data_fingerprint_changes_on_master_edit(tmp_path):
     fp2 = _master_data_fingerprint(db)
     assert fp2 != fp1, "改项目主数据后承诺缓存指纹应变(H5)"
     db.close()
+
+
+class _PushClient:
+    """记录 cell_state.upsert 的最小 fake(push 侧)。"""
+
+    def __init__(self):
+        self.upserted = None
+
+    def table(self, _t):
+        return self
+
+    def upsert(self, payload):
+        self.upserted = payload
+        return self
+
+    def execute(self):
+        class _R:
+            data = []
+
+        return _R()
+
+
+def test_laneA_push_watermark_is_max_updated_at_not_wallclock(monkeypatch, tmp_path):
+    # 审计 #3: push 后水位线取本批 max(updated_at), 不取墙钟 now → 介于旧 last 与 now 的并发格不被永久跳过。
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    cc = CloudClient(db)
+    monkeypatch.setattr(type(cc), "is_logged_in", property(lambda self: True))
+    monkeypatch.setattr(cc, "_ensure_client", lambda: _PushClient())
+    for rid, ts in ((1, 10.0), (2, 20.0)):  # 本批两格, max=20.0
+        db.execute(
+            "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified)"
+            " VALUES(?,?,?,?,?,1)",
+            (rid, "c", str(rid), "user", ts),
+        )
+    assert cc.push_local_changes() == 2
+    wm = float(cc._setting(CONFIG_KEYS["last_push"]) or 0.0)
+    assert wm == 20.0, f"水位线应为本批 max(updated_at)=20.0, 实为 {wm}(墙钟 now 会是 ~1.7e9)"
+    # 模拟「SELECT 后、保存水位线前」的并发编辑: updated_at=25 > 本批 max → 下次 push 仍取得它(不漏)。
+    db.execute(
+        "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified)"
+        " VALUES(3,'c','3','user',25.0,1)"
+    )
+    pending = db.fetchall(
+        "SELECT record_id FROM cell_state WHERE updated_at > ? AND is_user_modified=1", (wm,)
+    )
+    assert [int(r["record_id"]) for r in pending] == [3], "并发格(ts=25)必仍 > 水位线 → 下轮可推"
+    db.close()
+
+
+def test_rename_tab_moved_tab_revision_beats_leftover_at_target(tmp_path):
+    # 审计 #5: 目标 PK 处占位的旧软删标签 revision 可能很高; 硬 DELETE 无墓碑 + 移动标签 revision=旧+1
+    # 可能 <= 它 → 推服务器被 OCC 静默拒, 别机仍显示该 PK 为已删。修后移动标签 revision = max(旧,leftover)+1。
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ProjectBudgetVersionDAO(db)
+    dao.add_version(
+        "local", "OLD", {"version_id": "v1", "imported_at": "1.0", "budget_amount": 100.0}
+    )
+    db.execute(
+        "INSERT INTO cloud_project_budget_tabs(org_id, project_id, tab_alias, is_deleted, "
+        "updated_at, revision) VALUES('local','NEW','旧残留',1,'1.0',99)"  # 目标处高 revision 软删占位
+    )
+    db.set_outbox_enabled(True)
+    assert dao.rename_tab("local", "OLD", "NEW", new_alias="新") is True
+    moved = db.fetchone(
+        "SELECT revision, is_deleted FROM cloud_project_budget_tabs WHERE project_id='NEW'"
+    )
+    assert int(moved["is_deleted"]) == 0
+    assert int(moved["revision"]) >= 100, (
+        f"移动后标签 revision 应 > leftover(99) 才赢 OCC, 实为 {moved['revision']}"
+    )
+    db.close()

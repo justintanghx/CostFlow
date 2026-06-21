@@ -463,11 +463,22 @@ class SyncEngine:
     def _where(self, mirror: _Mirror) -> str:
         return " AND ".join(f"{c}=?" for c in mirror.key_cols)
 
-    def _table_has_revision(self, table: str) -> bool:
-        """该镜像表是否有 ``revision`` 列(A3: 决定 pull 比较用 revision OCC 还是纯墙钟)。
+    # revision 列存在但**非权威裁判键**的表 → 强制走墙钟 LWW(不可用 revision 主序 OCC)。
+    # ``split_rows``: v28 给它加了 revision 列(辅助写入计数), 但其多条写路径(_insert_split_row 的
+    # INSERT OR REPLACE 把 revision 重置回 DEFAULT 1, 手动编辑/软删才 revision=revision+1)使 revision
+    # 在同一 row_id 上**非单调**, 拿来当 OCC 主序会比错。服务器也**未**对 split_rows 挂 OCC(它不在握手
+    # 白名单)→ 客户端必须同样退回墙钟, 两侧口径才一致。审计 #4(2026-06-21): 此前 _table_has_revision
+    # 误返回 True 致 pull 走 revision OCC, 与注释/服务器漂移。
+    _WALL_CLOCK_ONLY_TABLES = frozenset({"split_rows"})
 
-        多数镜像表都有 ``revision INTEGER NOT NULL DEFAULT 1``; 但 ``split_rows`` 没有 → 退回墙钟。
+    def _table_has_revision(self, table: str) -> bool:
+        """该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。
+
+        多数镜像表 ``revision`` 每次写 +1 单调 → 用作 OCC 主序; ``split_rows`` 虽有 revision 列但非单调,
+        在 ``_WALL_CLOCK_ONLY_TABLES`` 里被强制返回 False → 退回 ``updated_at`` 墙钟 LWW(与服务器一致)。
         结果缓存, 避免每行都 PRAGMA。"""
+        if table in self._WALL_CLOCK_ONLY_TABLES:
+            return False
         cache = getattr(self, "_rev_col_cache", None)
         if cache is None:
             cache = {}

@@ -169,12 +169,12 @@ _Shared cost rollup helpers for all v2 grid views.._
 | function | `flow_amount` | 62 | Sum source flow Amount once per record. |
 | function | `split_amount` | 76 | Sum leaf split amounts once. |
 | function | `contract_incurred_amount` | 81 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
-| function | `paid_amount` | 135 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 141 |  |
-| function | `code_ancestors` | 153 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
-| function | `hierarchy_rollup` | 172 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
-| function | `budget_leaf_codes` | 213 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
-| function | `dynamic_cost` | 235 |  |
+| function | `paid_amount` | 140 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 146 |  |
+| function | `code_ancestors` | 158 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
+| function | `hierarchy_rollup` | 177 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
+| function | `budget_leaf_codes` | 218 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
+| function | `dynamic_cost` | 240 |  |
 
 ### `costflow/db.py`
 
@@ -385,74 +385,74 @@ _Local SQLite store for all user-writable state.._
 | method | `ProjectBudgetVersionDAO.deleted_tabs` | 4418 | Soft-deleted tabs (for the「恢复已删标签」picker)。 |
 | method | `ProjectBudgetVersionDAO.hard_delete_tab` | 4430 | 真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。 |
 | method | `ProjectBudgetVersionDAO.rename_tab` | 4490 | Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目). |
-| class | `SyncQueueDAO` | 4562 | Local-first queue for writes that must later sync to Supabase. |
-| method | `SyncQueueDAO.__init__ `(private)`` | 4565 |  |
-| method | `SyncQueueDAO.enqueue` | 4568 |  |
-| method | `SyncQueueDAO.pending` | 4602 |  |
-| method | `SyncQueueDAO.mark_failed` | 4614 |  |
-| method | `SyncQueueDAO.mark_done` | 4626 |  |
-| method | `SyncQueueDAO.mark_dead` | 4632 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
-| method | `SyncQueueDAO.dead_count` | 4642 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
-| method | `SyncQueueDAO.purge_terminal` | 4647 | 删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。 |
-| method | `SyncQueueDAO._row_to_dict `(private)`` | 4657 |  |
-| class | `AuditLogDAO` | 4666 | Append-only business audit log for user and sync-visible changes. |
-| method | `AuditLogDAO.__init__ `(private)`` | 4669 |  |
-| method | `AuditLogDAO.append` | 4672 |  |
-| method | `AuditLogDAO.for_entity` | 4714 |  |
-| method | `AuditLogDAO._row_to_dict `(private)`` | 4726 |  |
-| class | `ChangeLogDAO` | 4756 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
-| method | `ChangeLogDAO.__init__ `(private)`` | 4768 |  |
-| method | `ChangeLogDAO.log_insert` | 4772 |  |
-| method | `ChangeLogDAO.log_modify` | 4794 |  |
-| method | `ChangeLogDAO.log_delete` | 4820 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
-| method | `ChangeLogDAO.log_restore` | 4843 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
-| method | `ChangeLogDAO.get` | 4870 |  |
-| method | `ChangeLogDAO._kind_clause `(private)`` | 4875 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
-| method | `ChangeLogDAO.list_by_project` | 4886 |  |
-| method | `ChangeLogDAO.list_global` | 4897 |  |
-| method | `ChangeLogDAO.deleted_restorable` | 4906 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
-| class | `ConflictLogDAO` | 4922 | Local/remote conflict records resolved explicitly by sync code or users. |
-| method | `ConflictLogDAO.__init__ `(private)`` | 4925 |  |
-| method | `ConflictLogDAO.append` | 4928 |  |
-| method | `ConflictLogDAO.unresolved` | 4957 |  |
-| method | `ConflictLogDAO.unresolved_count` | 4967 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
-| method | `ConflictLogDAO.has_unresolved` | 4974 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
-| method | `ConflictLogDAO.resolve` | 4987 |  |
-| method | `ConflictLogDAO.resolve_all` | 4999 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
-| method | `ConflictLogDAO._row_to_dict `(private)`` | 5011 |  |
-| class | `SplitCacheMetaDAO` | 5020 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
-| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5023 |  |
-| method | `SplitCacheMetaDAO.get` | 5026 |  |
-| method | `SplitCacheMetaDAO.set` | 5041 |  |
-| method | `SplitCacheMetaDAO.clear` | 5057 |  |
-| class | `OcrTextCacheDAO` | 5066 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
-| method | `OcrTextCacheDAO.__init__ `(private)`` | 5071 |  |
-| method | `OcrTextCacheDAO.get` | 5074 |  |
-| method | `OcrTextCacheDAO.put` | 5088 |  |
-| method | `OcrTextCacheDAO.search` | 5107 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
-| class | `CostCodeEmbeddingDAO` | 5127 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
-| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 5132 |  |
-| method | `CostCodeEmbeddingDAO.get` | 5135 |  |
-| method | `CostCodeEmbeddingDAO.put` | 5142 |  |
-| method | `CostCodeEmbeddingDAO.all_for_model` | 5162 |  |
-| method | `CostCodeEmbeddingDAO.clear_model` | 5168 |  |
-| method | `CostCodeEmbeddingDAO._row `(private)`` | 5172 |  |
-| class | `ReconciliationResultDAO` | 5184 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
-| method | `ReconciliationResultDAO.__init__ `(private)`` | 5189 |  |
-| method | `ReconciliationResultDAO.get` | 5192 |  |
-| method | `ReconciliationResultDAO.put` | 5198 |  |
-| method | `ReconciliationResultDAO.all` | 5216 |  |
-| method | `ReconciliationResultDAO.clear` | 5224 |  |
-| method | `ReconciliationResultDAO._row `(private)`` | 5228 |  |
-| class | `KnowledgeBaseDAO` | 5239 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
-| method | `KnowledgeBaseDAO.__init__ `(private)`` | 5244 |  |
-| method | `KnowledgeBaseDAO.add` | 5247 |  |
-| method | `KnowledgeBaseDAO.all` | 5268 |  |
-| method | `KnowledgeBaseDAO.search` | 5276 |  |
-| method | `KnowledgeBaseDAO.delete` | 5286 |  |
-| method | `KnowledgeBaseDAO._row `(private)`` | 5290 |  |
-| function | `open_db` | 5311 | Open (or return the cached) database for ``path``. |
-| function | `default_db_path` | 5325 |  |
+| class | `SyncQueueDAO` | 4577 | Local-first queue for writes that must later sync to Supabase. |
+| method | `SyncQueueDAO.__init__ `(private)`` | 4580 |  |
+| method | `SyncQueueDAO.enqueue` | 4583 |  |
+| method | `SyncQueueDAO.pending` | 4617 |  |
+| method | `SyncQueueDAO.mark_failed` | 4629 |  |
+| method | `SyncQueueDAO.mark_done` | 4641 |  |
+| method | `SyncQueueDAO.mark_dead` | 4647 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
+| method | `SyncQueueDAO.dead_count` | 4657 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
+| method | `SyncQueueDAO.purge_terminal` | 4662 | 删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。 |
+| method | `SyncQueueDAO._row_to_dict `(private)`` | 4672 |  |
+| class | `AuditLogDAO` | 4681 | Append-only business audit log for user and sync-visible changes. |
+| method | `AuditLogDAO.__init__ `(private)`` | 4684 |  |
+| method | `AuditLogDAO.append` | 4687 |  |
+| method | `AuditLogDAO.for_entity` | 4729 |  |
+| method | `AuditLogDAO._row_to_dict `(private)`` | 4741 |  |
+| class | `ChangeLogDAO` | 4771 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
+| method | `ChangeLogDAO.__init__ `(private)`` | 4783 |  |
+| method | `ChangeLogDAO.log_insert` | 4787 |  |
+| method | `ChangeLogDAO.log_modify` | 4809 |  |
+| method | `ChangeLogDAO.log_delete` | 4835 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
+| method | `ChangeLogDAO.log_restore` | 4858 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
+| method | `ChangeLogDAO.get` | 4885 |  |
+| method | `ChangeLogDAO._kind_clause `(private)`` | 4890 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
+| method | `ChangeLogDAO.list_by_project` | 4901 |  |
+| method | `ChangeLogDAO.list_global` | 4912 |  |
+| method | `ChangeLogDAO.deleted_restorable` | 4921 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
+| class | `ConflictLogDAO` | 4937 | Local/remote conflict records resolved explicitly by sync code or users. |
+| method | `ConflictLogDAO.__init__ `(private)`` | 4940 |  |
+| method | `ConflictLogDAO.append` | 4943 |  |
+| method | `ConflictLogDAO.unresolved` | 4972 |  |
+| method | `ConflictLogDAO.unresolved_count` | 4982 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
+| method | `ConflictLogDAO.has_unresolved` | 4989 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
+| method | `ConflictLogDAO.resolve` | 5002 |  |
+| method | `ConflictLogDAO.resolve_all` | 5014 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
+| method | `ConflictLogDAO._row_to_dict `(private)`` | 5026 |  |
+| class | `SplitCacheMetaDAO` | 5035 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
+| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5038 |  |
+| method | `SplitCacheMetaDAO.get` | 5041 |  |
+| method | `SplitCacheMetaDAO.set` | 5056 |  |
+| method | `SplitCacheMetaDAO.clear` | 5072 |  |
+| class | `OcrTextCacheDAO` | 5081 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
+| method | `OcrTextCacheDAO.__init__ `(private)`` | 5086 |  |
+| method | `OcrTextCacheDAO.get` | 5089 |  |
+| method | `OcrTextCacheDAO.put` | 5103 |  |
+| method | `OcrTextCacheDAO.search` | 5122 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
+| class | `CostCodeEmbeddingDAO` | 5142 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
+| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 5147 |  |
+| method | `CostCodeEmbeddingDAO.get` | 5150 |  |
+| method | `CostCodeEmbeddingDAO.put` | 5157 |  |
+| method | `CostCodeEmbeddingDAO.all_for_model` | 5177 |  |
+| method | `CostCodeEmbeddingDAO.clear_model` | 5183 |  |
+| method | `CostCodeEmbeddingDAO._row `(private)`` | 5187 |  |
+| class | `ReconciliationResultDAO` | 5199 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
+| method | `ReconciliationResultDAO.__init__ `(private)`` | 5204 |  |
+| method | `ReconciliationResultDAO.get` | 5207 |  |
+| method | `ReconciliationResultDAO.put` | 5213 |  |
+| method | `ReconciliationResultDAO.all` | 5231 |  |
+| method | `ReconciliationResultDAO.clear` | 5239 |  |
+| method | `ReconciliationResultDAO._row `(private)`` | 5243 |  |
+| class | `KnowledgeBaseDAO` | 5254 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
+| method | `KnowledgeBaseDAO.__init__ `(private)`` | 5259 |  |
+| method | `KnowledgeBaseDAO.add` | 5262 |  |
+| method | `KnowledgeBaseDAO.all` | 5283 |  |
+| method | `KnowledgeBaseDAO.search` | 5291 |  |
+| method | `KnowledgeBaseDAO.delete` | 5301 |  |
+| method | `KnowledgeBaseDAO._row `(private)`` | 5305 |  |
+| function | `open_db` | 5326 | Open (or return the cached) database for ``path``. |
+| function | `default_db_path` | 5340 |  |
 
 ### `costflow/dynamic_cost.py`
 
@@ -700,55 +700,55 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 | method | `SplitEngine._recognize_row `(private)`` | 259 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
 | method | `SplitEngine._recognize_cost_code_row `(private)`` | 274 | 识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。 |
 | method | `SplitEngine._align_to_contract `(private)`` | 298 | 流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。 |
-| method | `SplitEngine.re_recognize_flows` | 334 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
-| method | `SplitEngine.set_recognized_project` | 359 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
-| method | `SplitEngine.set_recognized_cost_code` | 385 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
-| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 409 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
-| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 421 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
-| method | `SplitEngine.apply_recognized_cost_codes` | 433 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
-| method | `SplitEngine._equal_split `(private)`` | 456 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
-| method | `SplitEngine._prior_basis_is_calc `(private)`` | 467 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
-| method | `SplitEngine._normalize_picks `(private)`` | 473 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
-| method | `SplitEngine._resolve_pick `(private)`` | 487 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
-| method | `SplitEngine._pick_clean_name `(private)`` | 508 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
-| method | `SplitEngine.apply_recognized_projects` | 518 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
-| method | `SplitEngine._reattach_l2_project `(private)`` | 561 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
-| method | `SplitEngine._equal_project_branches `(private)`` | 573 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
-| method | `SplitEngine.rebuild_record_structure` | 586 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
-| method | `SplitEngine._kid_key `(private)`` | 662 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
-| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 666 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
-| method | `SplitEngine._record_leaf_rows `(private)`` | 677 | 某流程的取数叶子(无子行的行)。 |
-| method | `SplitEngine._l1_shared_code `(private)`` | 684 |  |
-| method | `SplitEngine._branch_codes `(private)`` | 688 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
-| method | `SplitEngine._group_codes `(private)`` | 714 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
-| method | `SplitEngine._apply_l1_projects `(private)`` | 726 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
-| method | `SplitEngine._normalize_codes `(private)`` | 822 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
-| method | `SplitEngine.apply_cost_codes` | 834 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
-| method | `SplitEngine.apply_receipt_split` | 945 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
-| method | `SplitEngine.reset_record_to_auto` | 1006 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
-| method | `SplitEngine.rerecognize_unmatched` | 1011 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
-| method | `SplitEngine.auto_split` | 1059 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 1270 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 1291 |  |
-| method | `SplitEngine.delete_row` | 1328 |  |
-| method | `SplitEngine.snapshot_subtree` | 1368 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
-| method | `SplitEngine.restore_rows` | 1387 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
-| method | `SplitEngine._snapshot_to_row `(private)`` | 1412 |  |
-| method | `SplitEngine.on_cell_changed` | 1433 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 1542 | 方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目= |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1548 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
-| method | `SplitEngine._install `(private)`` | 1560 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1568 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1576 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1589 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1593 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1604 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1622 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1628 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1650 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1657 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
-| method | `SplitEngine.to_dict_rows` | 1674 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1700 | Restore previously persisted split rows. |
+| method | `SplitEngine.re_recognize_flows` | 337 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
+| method | `SplitEngine.set_recognized_project` | 367 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
+| method | `SplitEngine.set_recognized_cost_code` | 393 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
+| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 417 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
+| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 429 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
+| method | `SplitEngine.apply_recognized_cost_codes` | 441 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
+| method | `SplitEngine._equal_split `(private)`` | 464 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
+| method | `SplitEngine._prior_basis_is_calc `(private)`` | 475 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
+| method | `SplitEngine._normalize_picks `(private)`` | 481 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
+| method | `SplitEngine._resolve_pick `(private)`` | 495 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
+| method | `SplitEngine._pick_clean_name `(private)`` | 516 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
+| method | `SplitEngine.apply_recognized_projects` | 526 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
+| method | `SplitEngine._reattach_l2_project `(private)`` | 569 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
+| method | `SplitEngine._equal_project_branches `(private)`` | 581 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
+| method | `SplitEngine.rebuild_record_structure` | 594 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
+| method | `SplitEngine._kid_key `(private)`` | 670 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
+| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 674 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
+| method | `SplitEngine._record_leaf_rows `(private)`` | 685 | 某流程的取数叶子(无子行的行)。 |
+| method | `SplitEngine._l1_shared_code `(private)`` | 692 |  |
+| method | `SplitEngine._branch_codes `(private)`` | 696 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
+| method | `SplitEngine._group_codes `(private)`` | 722 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
+| method | `SplitEngine._apply_l1_projects `(private)`` | 734 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
+| method | `SplitEngine._normalize_codes `(private)`` | 830 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
+| method | `SplitEngine.apply_cost_codes` | 842 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
+| method | `SplitEngine.apply_receipt_split` | 953 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
+| method | `SplitEngine.reset_record_to_auto` | 1014 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
+| method | `SplitEngine.rerecognize_unmatched` | 1019 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
+| method | `SplitEngine.auto_split` | 1067 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.subtree_row_ids` | 1278 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 1299 |  |
+| method | `SplitEngine.delete_row` | 1336 |  |
+| method | `SplitEngine.snapshot_subtree` | 1376 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
+| method | `SplitEngine.restore_rows` | 1395 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
+| method | `SplitEngine._snapshot_to_row `(private)`` | 1420 |  |
+| method | `SplitEngine.on_cell_changed` | 1441 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 1550 | 方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目= |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1556 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 1568 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1576 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1584 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1597 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1601 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1612 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1630 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1636 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1658 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1665 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
+| method | `SplitEngine.to_dict_rows` | 1682 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1708 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 
@@ -2152,13 +2152,13 @@ _Supabase cloud sync + auth (item 13).._
 | method | `CloudClient.remembered_user` | 619 | Cached identity for offline / auto re-login, or ``None``. |
 | method | `CloudClient.current_user_label` | 637 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
 | method | `CloudClient.push_local_changes` | 644 |  |
-| method | `CloudClient.pull_remote_changes` | 671 |  |
-| method | `CloudClient.push_rows` | 738 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
-| method | `CloudClient._mirror_key_cols `(private)`` | 753 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
-| method | `CloudClient.pull_rows` | 765 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
-| method | `CloudClient.pull_rows_columns` | 783 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
-| method | `CloudClient.fetch_one` | 823 | 按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
-| method | `CloudClient.remote_count` | 835 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
+| method | `CloudClient.pull_remote_changes` | 675 |  |
+| method | `CloudClient.push_rows` | 742 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
+| method | `CloudClient._mirror_key_cols `(private)`` | 757 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
+| method | `CloudClient.pull_rows` | 769 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
+| method | `CloudClient.pull_rows_columns` | 787 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
+| method | `CloudClient.fetch_one` | 827 | 按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
+| method | `CloudClient.remote_count` | 839 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
 
 ### `costflow/services/cloud_ai.py`
 
@@ -3410,16 +3410,16 @@ _统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干
 | method | `SyncEngine.pull` | 346 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
 | method | `SyncEngine.sync` | 454 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
 | method | `SyncEngine._where `(private)`` | 463 |  |
-| method | `SyncEngine._table_has_revision `(private)`` | 466 | 该镜像表是否有 ``revision`` 列(A3: 决定 pull 比较用 revision OCC 还是纯墙钟)。 |
-| method | `SyncEngine._apply_remote `(private)`` | 483 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
-| method | `SyncEngine._write_remote `(private)`` | 546 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
-| method | `SyncEngine.converge_if_needed` | 573 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
-| method | `SyncEngine._pending_keys `(private)`` | 609 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
-| method | `SyncEngine._pull_watermark `(private)`` | 617 |  |
-| method | `SyncEngine._set_pull_watermark `(private)`` | 621 |  |
-| method | `SyncEngine.reset_all_pull_watermarks` | 634 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
-| method | `SyncEngine.enqueue_missing_local_rows` | 639 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
-| method | `SyncEngine.reconcile_and_converge` | 675 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
+| method | `SyncEngine._table_has_revision `(private)`` | 474 | 该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。 |
+| method | `SyncEngine._apply_remote `(private)`` | 494 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
+| method | `SyncEngine._write_remote `(private)`` | 557 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
+| method | `SyncEngine.converge_if_needed` | 584 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
+| method | `SyncEngine._pending_keys `(private)`` | 620 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
+| method | `SyncEngine._pull_watermark `(private)`` | 628 |  |
+| method | `SyncEngine._set_pull_watermark `(private)`` | 632 |  |
+| method | `SyncEngine.reset_all_pull_watermarks` | 645 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
+| method | `SyncEngine.enqueue_missing_local_rows` | 650 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
+| method | `SyncEngine.reconcile_and_converge` | 686 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
 
 ### `costflow/services/translate.py`
 

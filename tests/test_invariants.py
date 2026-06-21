@@ -6,6 +6,7 @@
 
 import re
 
+from costflow.cost_rollup import contract_incurred_amount
 from costflow.services.contract_index import _dedup_ledger_contracts, _h1_recanon_ambiguous
 from costflow.services.contract_matching import LedgerContract
 from costflow.services.sync_engine import MIRROR_ENTITIES
@@ -156,3 +157,52 @@ def test_h1_confirmed_not_in_candidates_not_merged(monkeypatch):
     amb = _c("c2", "Foundation", "GB", AMBIG, 27480.0)
     out = _h1_recanon_ambiguous(None, "local", [conf, amb])
     assert {c.project for c in out} == {PARENT, AMBIG}, "确认项目不在候选里 → 保留, 不认回"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 重算不变量: 已发生「每码口径」(contract_incurred_amount, commitment_by_code 分支)
+#   - #1 对齐前提: 实付与承诺落**同一码**(已对齐) → max 取大不双计;
+#   - #2 退款: **无承诺码**用实付净额(退款负数照实减, 绝不夹 0); **有承诺码**承诺为底取大。
+# ─────────────────────────────────────────────────────────────────────────────
+class _Leaf:
+    __slots__ = ("row_id", "split_amount", "parent_row_id", "recognized_cost_code")
+
+    def __init__(self, amount, code, row_id="r"):
+        self.row_id = row_id
+        self.split_amount = amount
+        self.parent_row_id = None
+        self.recognized_cost_code = code
+
+
+def _incurred(*leaves, commitment):
+    for i, lf in enumerate(leaves):  # 唯一 row_id: leaf_items 按 row_id 去重, 同键会被吞
+        lf.row_id = f"r{i}"
+    bucket = [(None, lf) for lf in leaves]
+    return contract_incurred_amount(bucket, {}, commitment_by_code=commitment)
+
+
+def test_aligned_paid_and_commitment_no_double_count():
+    # #1 对齐前提成立(实付码==承诺码): 03-32-0000 承诺 115480 + 同码实付 102425.65 → max=115480, 不双计。
+    got = _incurred(_Leaf(102425.65, "03-32-0000"), commitment={"03-32-0000": 115480.0})
+    assert got == 115480.0, got
+
+
+def test_signed_unpaid_commitment_counts_full():
+    # 已签未付(实付 0)→ 计全额承诺(无流程合同也显示, 如 Stucco)。
+    assert _incurred(commitment={"07-24-0000": 50000.0}) == 50000.0
+
+
+def test_refund_on_uncommitted_code_reflected_not_clamped():
+    # #2: 无承诺码净退款 -500 → 已发生反映 -500(旧 max(0,-500) 会吞成 0)。
+    assert _incurred(_Leaf(-500.0, "07-21-0000"), commitment={}) == -500.0
+    # 同码内退款与实付先净: 800 + (-500) = 300。
+    assert (
+        _incurred(_Leaf(800.0, "07-21-0000"), _Leaf(-500.0, "07-21-0000"), commitment={}) == 300.0
+    )
+
+
+def test_refund_on_committed_code_floored_at_commitment():
+    # #2 边界: 有承诺码即便净退款也以承诺为底(退款不抵消合同义务)。
+    assert _incurred(_Leaf(-500.0, "07-21-0000"), commitment={"07-21-0000": 1000.0}) == 1000.0
+    # 实付超承诺仍取大。
+    assert _incurred(_Leaf(1500.0, "07-21-0000"), commitment={"07-21-0000": 1000.0}) == 1500.0

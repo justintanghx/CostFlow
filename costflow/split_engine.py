@@ -305,8 +305,11 @@ class SplitEngine:
         ci = self.contract_index
         if ci is None:
             return
-        if row.is_user_modified or row.recognized_cost_code_state == "user":
-            return  # 安全阀: 手改/人工识别 冻结
+        if row.recognized_cost_code_state == "user":
+            return  # 安全阀: 仅当用户**显式**设过此 Cost Code(state=='user')才冻结对齐(WYSIWYG: 尊重
+            # 显式选择)。因别的字段(项目/金额)被改而 is_user_modified、但 Cost Code 仍是 auto 的行, 其码
+            # 应继续向合同对齐——否则它停在与合同不同的兄弟码上, 承诺与实付落两个键被 max 各算一次 = 双计
+            # (审计 #1, 2026-06-21; 与 owner「显性所算」一致: auto 码该归合同, 唯独用户显式码不动)。
         code = str(row.recognized_cost_code or "").strip()
         if len(code.split("-")) != 3:
             return  # 非标准三段码 → 不对齐(归类/层级规则由 ContractIndex.align 处理)
@@ -348,10 +351,15 @@ class SplitEngine:
             for row in rows:
                 if row.level not in (0, 3):
                     continue
-                if row.is_user_modified or row.recognized_cost_code_state == "user":
-                    continue  # 手改/人工识别 冻结, 不覆盖
+                if row.recognized_cost_code_state == "user":
+                    continue  # 用户显式识别的 Cost Code 冻结, 绝不覆盖
                 before = row.recognized_cost_code
-                self._recognize_cost_code_row(row, record)
+                if row.is_user_modified:
+                    # 行因别字段(项目/金额)被改而冻结, 但 Cost Code 仍是 auto → **只向合同对齐**(防双计,
+                    # 审计 #1), 不从原始码重新识别(不动用户已审过这行的其它识别)。
+                    self._align_to_contract(row, record)
+                else:
+                    self._recognize_cost_code_row(row, record)
                 if row.recognized_cost_code != before:
                     changed += 1
         return changed

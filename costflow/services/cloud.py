@@ -664,8 +664,12 @@ class CloudClient:
         } for r in rows]
         progress(f"推送 {len(payload)} 个修改至云端…")
         c.table("cell_state").upsert(payload).execute()
-        now = time.time()
-        self._save_setting(CONFIG_KEYS["last_push"], str(now))
+        # ★水位线取「本批已推行的最大 updated_at」, 绝不用本地墙钟 now(审计 #3, 同 Lane B 的 R6 / Lane A
+        # pull 端 max_ts 纪律)。旧 now=time.time() 有竞态: 若某格在上面 SELECT 之后、此处之前被改写
+        # (updated_at 落在 (last, now) 区间但未进本批), 下次 push 用 updated_at>now 会**永久跳过**它。
+        # 改取本批 max(updated_at): 该并发格的 updated_at 必 > 本批所有行(它写得更晚)→ 下次 push 仍取到。
+        max_pushed = max(float(r["updated_at"] or 0.0) for r in rows)
+        self._save_setting(CONFIG_KEYS["last_push"], str(max_pushed))
         return len(payload)
 
     def pull_remote_changes(self, progress: Optional[Callable[[str], None]] = None
