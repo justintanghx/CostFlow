@@ -86,20 +86,41 @@ begin
 end;
 $fn$;
 
+-- ⚠ 修正(2026-06-21 审计 H3): **只挂走客户端「捕获-提版-重推」握手的镜像表(MIRROR_ENTITIES 白名单)**。
+--   旧版"所有带 revision 的 cloud_*"会误挂到 append-only / 后写赢通道 —— cloud_source_batches(源流水整批,
+--   push 写死 revision=1)、cloud_audit_log(审计 append-only, revision=1): 它们不走握手, 改过的源再推就成
+--   UPDATE(NEW.revision=1 <= OLD.revision=1)被 OCC 静默拒 → 源数据/审计跨机同步断。故用显式白名单。
+--   本块先从所有 cloud_* 卸掉 cf_reject_stale_write(纠正旧误挂), 再只在白名单建。幂等可重跑。
 do $do$
 declare t text;
+declare handshake_tbls text[] := array[
+  'cloud_project_profile','cloud_project_cost_overrides','cloud_project_mapping',
+  'cloud_project_master','cloud_vendor_master','cloud_vendor_mapping','cloud_cost_code_dict',
+  'cloud_custom_cell_values','cloud_contract_ledger','cloud_contract_ledger_lines',
+  'cloud_worker_master','cloud_off_process_cost','cloud_permission_rules',
+  'cloud_project_budget_versions','cloud_project_budget_tabs','cloud_budget_import_batches',
+  'cloud_budget_rows','cloud_cost_snapshots','cloud_report_versions',
+  'cloud_contract_row_overrides','cloud_custom_columns','cloud_user_column_preferences',
+  'cloud_filter_synonyms','cloud_user_project_permissions'
+];
 begin
+  -- 先全卸(含旧误挂的 source_batches/audit_log)
   for t in
     select table_name from information_schema.columns
-     where table_schema='public' and column_name='revision'
-       and table_name <> 'split_rows'         -- split_rows: revision 不可靠, 排除
-       and table_name like 'cloud_%'           -- 只挂镜像表, 不碰其它带 revision 的表
+     where table_schema='public' and column_name='revision' and table_name like 'cloud_%'
      group by table_name
   loop
     execute format('drop trigger if exists cf_reject_stale_write on public.%I', t);
-    execute format('create trigger cf_reject_stale_write before update on public.%I
-                    for each row execute function public.cf_reject_stale_write()', t);
-    raise notice 'OCC 挂上: %', t;
+  end loop;
+  -- 只在握手镜像表建
+  foreach t in array handshake_tbls loop
+    if to_regclass('public.'||t) is not null then
+      execute format('create trigger cf_reject_stale_write before update on public.%I
+                      for each row execute function public.cf_reject_stale_write()', t);
+      raise notice 'OCC 挂上(握手镜像表): %', t;
+    else
+      raise notice 'SKIP(表不存在): %', t;
+    end if;
   end loop;
 end
 $do$;

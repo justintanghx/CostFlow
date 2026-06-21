@@ -677,8 +677,26 @@ class CloudClient:
         last = float(self._setting(CONFIG_KEYS["last_pull"]) or 0.0)
         # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
         # 用 >= 重取边界行无害(下面 is_user_modified=0 守卫 + 幂等 upsert 重放安全)。
-        rsp = c.table("cell_state").select("*").gte("updated_at", last).execute()
-        rows = rsp.data or []
+        # 分页拉(审计 H3 修复, 同 Lane B): 单次 select 超 PostgREST ~1000 行会静默截断 + 水位线越过未取行
+        # → 永久漏行; cell_state 是最大的表(~2.6万格)。order_by=主键(record_id,column)稳定全序, 跨页不跳/不重。
+        rows: List[dict] = []
+        _page = 1000
+        _start = 0
+        while True:
+            _rsp = (
+                c.table("cell_state")
+                .select("*")
+                .gte("updated_at", last)
+                .order("record_id")
+                .order("column")
+                .range(_start, _start + _page - 1)
+                .execute()
+            )
+            _batch = _rsp.data or []
+            rows.extend(_batch)
+            if len(_batch) < _page:
+                break
+            _start += _page
         conflicts: List[SyncConflict] = []
         applied = 0
         max_ts = last  # ★水位线取「已见最大远端 ts」, 绝不用本地墙钟(同 Lane B 的 R6, 防时钟偏移永久漏行)

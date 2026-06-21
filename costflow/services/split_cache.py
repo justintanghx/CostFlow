@@ -200,6 +200,31 @@ def _contract_ledger_fingerprint(db: Database) -> str:
     return ",".join(parts)
 
 
+def _master_data_fingerprint(db: Database) -> str:
+    """项目/供应商主数据(+别名映射)的廉价指纹: 各表 count + max(updated_at)。
+
+    审计 H5: 承诺索引(build_contract_index)的输出除台账/字典外, 还依赖 ProjectResolver/VendorResolver
+    (归一项目名做去重、识别收款单位、流程向合同 align)。承诺缓存若只认台账/字典指纹, 改供应商别名/主数据
+    或项目主数据后指纹不变 → 返回旧承诺/旧对齐口径, 直到台账或字典被碰或重开 app。纳入本指纹即让主数据
+    变更也使承诺缓存失效。"""
+    parts = []
+    for tbl in (
+        "cloud_project_master",
+        "cloud_vendor_master",
+        "cloud_project_mapping",
+        "cloud_vendor_mapping",
+    ):
+        if not _table_exists(db, tbl):
+            parts.append("0")
+            continue
+        row = db.fetchone(
+            f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
+            f"FROM {tbl} WHERE COALESCE(is_deleted, 0) = 0"
+        )
+        parts.append(f"{int(row['n'] or 0)}:{row['mx']}" if row else "0")
+    return ",".join(parts)
+
+
 def clear_revision_cache(db: Database | None = None) -> None:
     """Drop cached source revisions (call after ingest or split invalidation)."""
     if db is None:

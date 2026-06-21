@@ -4506,6 +4506,17 @@ class ProjectBudgetVersionDAO:
             return False  # target already has budget — caller shows a message
         now = str(time.time())
         with self.db.transaction() as conn:
+            # 审计 H4: 就地改主键(project_id OLD→NEW)无墓碑 → 别机旧 pid 残留孤儿(converge 只增不删, 不自愈)。
+            # 先抓旧项目的版本键 + 标签版本号, 移动后为旧键留软删 tombstone。
+            _old_vers = conn.execute(
+                "SELECT version_id, revision FROM cloud_project_budget_versions "
+                "WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ).fetchall()
+            _old_tab = conn.execute(
+                "SELECT revision FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            ).fetchone()
             # free any leftover (e.g. soft-deleted) tab row occupying the target PK
             conn.execute(
                 "DELETE FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
@@ -4522,7 +4533,28 @@ class ProjectBudgetVersionDAO:
                 "WHERE org_id=? AND project_id=?",
                 (new_project_id, str(new_alias or ""), now, org_id, project_id),
             )
-        # 移动后的目标项目重入队(旧项目本就空; 罕见操作, 别机旧 pid 残留交全量重推自愈)。
+            # 预算明细行(id 主键)随项目搬: 就地改 project_id, id 不变 → 触发器入队 upsert, 无孤儿(否则
+            # 明细行留在旧项目、与搬走的标签脱钩)。
+            conn.execute(
+                "UPDATE cloud_budget_rows SET project_id=?, updated_at=?, revision=revision+1 "
+                "WHERE org_id=? AND project_id=?",
+                (new_project_id, now, org_id, project_id),
+            )
+            # 旧项目的版本/标签键留软删 tombstone(触发器入队 delete → 别机据此删旧孤儿)。
+            for _v in _old_vers:
+                conn.execute(
+                    "INSERT INTO cloud_project_budget_versions"
+                    "(org_id, project_id, version_id, updated_at, revision, is_deleted) "
+                    "VALUES(?,?,?,?,?,1)",
+                    (org_id, project_id, str(_v["version_id"]), now, int(_v["revision"] or 0) + 1),
+                )
+            if _old_tab is not None:
+                conn.execute(
+                    "INSERT INTO cloud_project_budget_tabs"
+                    "(org_id, project_id, updated_at, revision, is_deleted) VALUES(?,?,?,?,1)",
+                    (org_id, project_id, now, int(_old_tab["revision"] or 0) + 1),
+                )
+        # 移动后的目标项目重入队(触发器已自动入队, 这条是过渡期安全网)。
         self._enqueue_project(org_id, new_project_id)
         return True
 

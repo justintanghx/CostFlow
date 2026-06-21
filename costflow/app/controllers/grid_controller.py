@@ -150,9 +150,14 @@ class GridMixin:
             from costflow.services.split_cache import (
                 _contract_ledger_fingerprint,
                 _cost_code_dict_fingerprint,
+                _master_data_fingerprint,
             )
 
-            fp = (_contract_ledger_fingerprint(db), _cost_code_dict_fingerprint(db))
+            fp = (
+                _contract_ledger_fingerprint(db),
+                _cost_code_dict_fingerprint(db),
+                _master_data_fingerprint(db),  # 审计 H5: 供应商/项目主数据+别名变更也使承诺缓存失效
+            )
             cached = getattr(self, "_v2_commitment_index_cache", None)
             if cached is not None and cached[0] == fp:
                 return cached[1]

@@ -749,6 +749,7 @@ def test_lane_a_cell_state_watermark_is_max_remote_ts_not_wallclock(tmp_path):
     class _Q:
         def __init__(self, rows):
             self._rows, self._val = rows, 0.0
+            self._s, self._e = 0, None
 
         def select(self, *a):
             return self
@@ -757,8 +758,18 @@ def test_lane_a_cell_state_watermark_is_max_remote_ts_not_wallclock(tmp_path):
             self._val = float(val)
             return self
 
+        def order(self, col):  # 审计 H2: pull_remote_changes 现分页, 走 order+range
+            return self
+
+        def range(self, start, end):
+            self._s, self._e = start, end
+            return self
+
         def execute(self):
-            return _Resp([r for r in self._rows if float(r["updated_at"]) >= self._val])
+            data = [r for r in self._rows if float(r["updated_at"]) >= self._val]
+            if self._e is not None:
+                data = data[self._s : self._e + 1]
+            return _Resp(data)
 
     class _C:
         def __init__(self, rows):
