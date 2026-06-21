@@ -127,6 +127,55 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     assert proj.is_parent is False
 
 
+def test_project_rename_pushes_tombstone_for_old_profile_and_cells(loaded_window):
+    # 必修1(owner 2026-06-21 同步验收): 改项目编号是【就地改主键】, 旧编号的 profile/自定义格被改没了。
+    # 必须为旧键补软删 tombstone 入队, 否则别机此前已 pull 到旧编号的会残留孤儿(owner 被坑过的翻倍类)。
+    from costflow.db import MasterDataMirrorDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    db = window._costflow_db
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project(LOCAL_ORG_ID, "S0500", "原始名", "")
+    # 旧编号有面积资料(profile) + 自定义格(均按 project_id/row_key 物理存)。
+    db.execute(
+        "INSERT INTO cloud_project_profile(org_id, project_id, main_living_area, updated_at, "
+        "revision, is_deleted) VALUES('local','S0500',123.0,'1.0',1,0)"
+    )
+    db.execute(
+        "INSERT INTO cloud_custom_cell_values(org_id, view_key, row_key, column_key, value, "
+        "updated_at, revision, is_deleted) VALUES('local','project_info','S0500','c1','x','1.0',1,0)"
+    )
+    db.set_outbox_enabled(True)  # 武装触发器
+    db.execute("DELETE FROM sync_queue")  # 隔离: 只看本次改编号产生的入队
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+
+    window._v2_on_cell_edited("project-info-S0500", "project_info_project_id", "S0500", "S0999")
+
+    q = db.fetchall("SELECT entity_type, entity_key, action FROM sync_queue WHERE status='pending'")
+    # 旧编号 profile/自定义格 各有一条 delete tombstone(entity_key 含旧编号 S0500)。
+    assert any(
+        r["entity_type"] == "project_profile"
+        and str(r["entity_key"]) == "S0500"
+        and r["action"] == "delete"
+        for r in q
+    ), f"旧编号 profile 应留 tombstone(delete)入队, 实际队列: {[dict(r) for r in q]}"
+    assert any(
+        r["entity_type"] == "custom_cell_value"
+        and "S0500" in str(r["entity_key"])
+        and r["action"] == "delete"
+        for r in q
+    ), f"旧编号自定义格应留 tombstone(delete)入队, 实际队列: {[dict(r) for r in q]}"
+    # 新编号 profile 有 upsert(数据已迁到新键)。
+    assert any(
+        r["entity_type"] == "project_profile"
+        and str(r["entity_key"]) == "S0999"
+        and r["action"] == "upsert"
+        for r in q
+    ), f"新编号 profile 应有 upsert 入队, 实际队列: {[dict(r) for r in q]}"
+
+
 def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatch):
     """条8: 供应商改「直接在末尾空白行新增」(去弹窗)。点「新增」只滚动到末尾空白行;
     在空白行填 Vendor ID 即落库, 再补名称; 选中该行可删。"""

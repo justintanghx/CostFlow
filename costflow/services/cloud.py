@@ -731,34 +731,76 @@ class CloudClient:
         c.table(table).upsert(rows).execute()
         return len(rows)
 
+    @staticmethod
+    def _mirror_key_cols(table: str) -> tuple:
+        """某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。"""
+        try:
+            from costflow.services.sync_engine import MIRROR_ENTITIES
+
+            for m in MIRROR_ENTITIES.values():
+                if getattr(m, "table", None) == table:
+                    return tuple(getattr(m, "key_cols", ()) or ())
+        except Exception:  # noqa: BLE001 — 取不到主键退化为不排序(小表单页, 同改前)
+            pass
+        return ()
+
     def pull_rows(self, table: str, since: float = 0.0) -> List[Dict[str, object]]:
-        """拉某镜像表里 ``updated_at > since`` 的远端行(Phase 4 车道 B 下行)。
+        """拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。
 
         含软删行(``is_deleted=1`` 也带 ``updated_at`` → 会被拉到, 让本机据 LWW 应用软删)。
-        ``since`` 是水位线(数值); 服务器侧 ``updated_at`` 为数值列, PostgREST ``.gt`` 数值比较。
-        仅在已登录时调用; 返回行 dict 列表(空表 / 无更新 → ``[]``)。"""
+        ``since`` 是水位线(数值); 服务器侧 ``updated_at`` 为数值列, PostgREST 数值比较。
+        仅在已登录时调用; 返回行 dict 列表(空表 / 无更新 → ``[]``)。
+
+        ★分页(owner 2026-06-21 同步验收 必修2): 委托 :meth:`pull_rows_columns`(全列 + 该表主键全序
+        ``.range`` 逐页), 防 PostgREST 默认 ~1000 行**静默截断** —— 否则 >1000 行的大表(自定义格/预算行等)
+        落数据/水位线推进时会**永久漏掉**截断的尾巴, 且第2层内容对账查得出、一键全量补齐却补不全(自相矛盾)。
+        .gte(非 .gt): 批量写共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行漏掉; 重取边界行无害
+        (``_apply_remote`` 数值 LWW 让重放幂等)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
-        c = self._ensure_client()
-        # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
-        # 重取边界行无害——_apply_remote 的数值 LWW(rts<=lts 跳过)让重放幂等。
-        rsp = c.table(table).select("*").gte("updated_at", since).execute()
-        return list(rsp.data or [])
+        return self.pull_rows_columns(
+            table, since, ("*",), order_by=self._mirror_key_cols(table)
+        )
 
     def pull_rows_columns(
-        self, table: str, since: float = 0.0, columns: Iterable[str] = ("*",)
+        self,
+        table: str,
+        since: float = 0.0,
+        columns: Iterable[str] = ("*",),
+        *,
+        page_size: int = 1000,
+        order_by: Iterable[str] = (),
     ) -> List[Dict[str, object]]:
         """同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。
 
         源数据整批表 ``payload_json`` 每行可达数 MB; 用 ``select(*)`` + ``.gte`` 水位线会把边界行的
         大 blob 每个同步周期都重传一遍, 撑爆链路。故周期 pull 只取 ``content_hash`` 等元数据列判断
-        「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。"""
+        「变没变」, 真变了才用 :meth:`fetch_one` 取那一个源的完整 payload。仅登录时调用。
+
+        **分页**(``.range`` 逐页拉到短页为止): PostgREST 默认最多回 ~1000 行, 不分页会**静默截断** →
+        超过该数的表会把截掉的尾巴误判成缺失(第2层内容对账假阳性)。逐页拼回完整集合, 源数据拉取一并受益。
+
+        ⚠ **``order_by`` 必须给一组能构成全序的列**(如该表主键), offset 分页才稳: 无 ORDER BY 时 Postgres
+        各次请求的返回顺序不保证一致 → 跨页边界行会被跳过/重复(评审 REAL#3/#7/#8: 内容对账假分叉)。
+        内容对账传镜像表主键(唯一→全序)。不传则不排序(仅适用于一页装得下的小表)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
         sel = ",".join(columns)
-        rsp = c.table(table).select(sel).gte("updated_at", since).execute()
-        return list(rsp.data or [])
+        order_cols = list(order_by)
+        out: List[Dict[str, object]] = []
+        start = 0
+        while True:
+            q = c.table(table).select(sel).gte("updated_at", since)
+            for col in order_cols:  # 稳定全序 → 跨页不跳行/不重行
+                q = q.order(col)
+            rsp = q.range(start, start + page_size - 1).execute()
+            batch = list(rsp.data or [])
+            out.extend(batch)
+            if len(batch) < page_size:
+                break
+            start += page_size
+        return out
 
     def fetch_one(self, table: str, **eq: object) -> Optional[Dict[str, object]]:
         """按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。"""

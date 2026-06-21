@@ -558,25 +558,58 @@ class EditingMixin:
                 dao.upsert_project(LOCAL_ORG_ID, new_id, cur_name, explicit_parent)
                 dao.soft_delete_project(LOCAL_ORG_ID, project_id)
                 # 编号只是标签, 但面积资料/自定义单元格物理按 project_id 存 → 一并迁移避免脱钩。
-                self._costflow_db.execute(
-                    "UPDATE cloud_project_profile SET project_id=? "
+                # bump revision/updated_at: 迁移后的行在别机赢 LWW/OCC(否则带旧版本号被陈旧值盖回);
+                # 同步入队由 outbox 触发器在这两条 UPDATE 上自动完成(新 row_key)。
+                import time
+
+                _now = str(time.time())
+                # 改编号 = 就地改主键(project_id/row_key OLD→NEW): 数据迁到新键、触发器在新键落 upsert。
+                # ★旧键行被「改没了」不是软删 → 别机此前已 pull 到旧编号的 profile/自定义格会残留**孤儿**
+                # (owner 被同步坑过的翻倍/孤儿类)。故迁移后**为旧键补软删 tombstone**(is_deleted=1, revision
+                # 提一档赢 OCC), 触发器据 is_deleted=1 入队删除, 别机据此删旧孤儿。先抓旧版本号定 tombstone revision。
+                _old_prof = self._costflow_db.fetchone(
+                    "SELECT revision FROM cloud_project_profile "
                     "WHERE org_id='local' AND project_id=?",
-                    (new_id, project_id),
+                    (project_id,),
+                )
+                _old_cells = self._costflow_db.fetchall(
+                    "SELECT column_key, revision FROM cloud_custom_cell_values "
+                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
+                    (project_id,),
                 )
                 self._costflow_db.execute(
-                    "UPDATE cloud_custom_cell_values SET row_key=? "
-                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
-                    (new_id, project_id),
+                    "UPDATE cloud_project_profile "
+                    "SET project_id=?, updated_at=?, revision=revision+1 "
+                    "WHERE org_id='local' AND project_id=?",
+                    (new_id, _now, project_id),
                 )
-                # 改编号: 新编号 + 迁移后的面积资料一并排队同步(旧编号在下方按 project_id 排队=推软删 tombstone)。
+                self._costflow_db.execute(
+                    "UPDATE cloud_custom_cell_values "
+                    "SET row_key=?, updated_at=?, revision=revision+1 "
+                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
+                    (new_id, _now, project_id),
+                )
+                # 旧键软删 tombstone(防别机孤儿)：插一条 is_deleted=1 的旧键行, 触发器据此入队 delete。
+                if _old_prof is not None:
+                    self._costflow_db.execute(
+                        "INSERT INTO cloud_project_profile"
+                        "(org_id, project_id, updated_at, revision, is_deleted) "
+                        "VALUES('local', ?, ?, ?, 1)",
+                        (project_id, _now, int(_old_prof["revision"] or 0) + 1),
+                    )
+                for _c in _old_cells or []:
+                    self._costflow_db.execute(
+                        "INSERT INTO cloud_custom_cell_values"
+                        "(org_id, view_key, row_key, column_key, updated_at, revision, is_deleted) "
+                        "VALUES('local', 'project_info', ?, ?, ?, ?, 1)",
+                        (project_id, _c["column_key"], _now, int(_c["revision"] or 0) + 1),
+                    )
+                # 新编号 + 迁移后的面积资料排队同步(触发器已自动入队, 这两条是过渡期安全网)。
                 self._v2_enqueue_sync(
                     "project_master", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
                 )
                 self._v2_enqueue_sync(
                     "project_profile", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
-                )
-                self._v2_enqueue_sync(
-                    "project_profile", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
                 )
             else:
                 self._v2_refresh_grid()

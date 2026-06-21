@@ -19,7 +19,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..services.reconcile import reconcile, summarize
+from ..services.reconcile import (
+    content_reconcile,
+    reconcile,
+    summarize,
+    summarize_content,
+)
 
 #: 表名 → 给用户看的中文名(对账窗显得懂)。
 _TABLE_LABELS = {
@@ -74,6 +79,13 @@ class ReconcileDialog(QDialog):
         )
         conv.clicked.connect(self.converge)
         bar.addWidget(conv)
+        deep = QPushButton("深度核对（比内容）", self)
+        deep.setToolTip(
+            "不只比行数, 还逐行比『版本号』。专抓『条数没变、但有人改了内容没上云』这种悄悄分叉。\n"
+            "会精确列出是哪几行: 仅本机有 / 仅云端有 / 两边都有但内容不同。"
+        )
+        deep.clicked.connect(self.deep_check)
+        bar.addWidget(deep)
         btn = QPushButton("重新对账", self)
         btn.clicked.connect(self.refresh)
         bar.addWidget(btn)
@@ -129,6 +141,51 @@ class ReconcileDialog(QDialog):
                 f"❌ {bad} 张表对不上（{ok} 张一致）。点「一键全量补齐」补上, 或告知管理员。"
             )
             self.lbl_status.setStyleSheet("color:#c5221f;")
+
+    def deep_check(self) -> None:
+        """深度核对(比内容): 逐表比 (主键+版本号), 抓「同数不同内容」。结果弹窗精确列出分叉的行。"""
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            results = content_reconcile(self._cloud, self._db)
+        except Exception as e:  # noqa: BLE001 — 友好提示, 不崩溃
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "深度核对", f"无法核对：\n{e}")
+            return
+        QGuiApplication.restoreOverrideCursor()
+        ok, bad = summarize_content(results)
+        if bad == 0:
+            QMessageBox.information(
+                self, "深度核对", f"✅ 逐行内容一致（核对了 {ok} 张表）。"
+            )
+            return
+
+        def _sample(keys: list) -> str:
+            shown = "、".join(keys[:5])
+            return shown + (f" 等 {len(keys)} 项" if len(keys) > 5 else "")
+
+        lines = []
+        for r in results:
+            if r.match:
+                continue
+            label = _TABLE_LABELS.get(r.table, r.table)
+            if r.error:
+                lines.append(f"• {label}：⚠ {r.error}")
+                continue
+            parts = []
+            if r.rev_mismatch:
+                parts.append(f"内容不同 {len(r.rev_mismatch)} 行（{_sample(r.rev_mismatch)}）")
+            if r.local_only:
+                parts.append(f"仅本机有 {len(r.local_only)} 行（{_sample(r.local_only)}）")
+            if r.remote_only:
+                parts.append(f"仅云端有 {len(r.remote_only)} 行（{_sample(r.remote_only)}）")
+            lines.append(f"• {label}：" + "；".join(parts))
+        QMessageBox.warning(
+            self,
+            "深度核对",
+            f"❌ {bad} 张表内容对不上（{ok} 张一致）：\n\n"
+            + "\n".join(lines)
+            + "\n\n点「一键全量补齐」可把缺口补齐；若是『内容不同』，请确认哪台是最新后再同步。",
+        )
 
     def converge(self) -> None:
         """一键全量补齐: 安全双向补缺口(本机独有的推上去 / 云端独有的拉下来), 不覆盖两边都有的行。
