@@ -1292,11 +1292,11 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 | method | `FilteringMixin._v2_clear_all_view_filters `(private)`` | 928 | Clear combo/header/summary-display filters for the active view. |
 | method | `FilteringMixin._v2_apply_header_filters_to_rows `(private)`` | 949 | Apply persisted v2 header filters/sorts to freshly built GridRows. |
 | method | `FilteringMixin._v2_keep_just_added_ledger_rows `(private)`` | 976 | 条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。 |
-| method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1000 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
-| method | `FilteringMixin.apply_filters` | 1015 |  |
-| method | `FilteringMixin.jump_to_cell` | 1067 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1079 |  |
-| method | `FilteringMixin.show_search_dialog` | 1096 |  |
+| method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1018 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
+| method | `FilteringMixin.apply_filters` | 1033 |  |
+| method | `FilteringMixin.jump_to_cell` | 1085 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1097 |  |
+| method | `FilteringMixin.show_search_dialog` | 1114 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 

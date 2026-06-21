@@ -989,13 +989,31 @@ class FilteringMixin:
         except Exception:
             return filtered_rows
         shown = {getattr(r, "row_id", None) for r in filtered_rows}
+
+        def _cid(r):
+            return str((getattr(r, "raw_cells", {}) or {}).get("contract_id") or "")
+
         extra = [
             r
             for r in all_rows
-            if getattr(r, "row_id", None) not in shown
-            and str((getattr(r, "raw_cells", {}) or {}).get("contract_id") or "") in just
+            if getattr(r, "row_id", None) not in shown and _cid(r) in just
         ]
-        return list(filtered_rows) + extra if extra else filtered_rows
+        if not extra:
+            return filtered_rows
+        # 条 26 修正(owner 2026-06-21): 把刚新增、被筛选挡掉的明细行插到【它合同那一块之后】, 不再甩到
+        # 整列表末尾(否则新行脱离合同块, 用户在合同处看不到, 合并渲染也断)。
+        result = list(filtered_rows)
+        for r in extra:
+            cid_r = _cid(r)
+            pos = None
+            for i, x in enumerate(result):
+                if _cid(x) == cid_r:
+                    pos = i
+            if pos is None:
+                result.append(r)  # 整份合同都被筛掉 → 退而追加末尾(至少不丢)
+            else:
+                result.insert(pos + 1, r)
+        return result
 
     def _v2_ledger_mark_just_added(self, contract_id) -> None:
         """条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。"""

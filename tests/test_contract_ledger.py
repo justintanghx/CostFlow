@@ -388,6 +388,23 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertIn("ledger-NEWCID::", ids)
         self.assertIn("ledger-OLD::1", ids)
 
+    def test_just_added_line_placed_under_its_contract_not_at_end(self):
+        # 条 26 修正(owner 2026-06-21): 新增明细行被筛掉补回时, 插在【它合同那一块之后】, 不甩到末尾。
+        from costflow.views.grid import GridRow
+        from costflow.views.grid_columns import ViewMode
+
+        w = self._stub_window()
+        w._v2_view_mode = ViewMode.CONTRACT_LEDGER
+        w._v2_ledger_just_added = {"A"}
+        a_head = GridRow("ledger-A::1", -1, 0, raw_cells={"contract_id": "A"})
+        a_new = GridRow("ledger-A::new", -1, 0, raw_cells={"contract_id": "A"})  # 新增、被筛掉
+        b_row = GridRow("ledger-B::1", -1, 0, raw_cells={"contract_id": "B"})
+        result = w._v2_keep_just_added_ledger_rows([a_head, a_new, b_row], [a_head, b_row])
+        # a_new 应紧跟 A 块(a_head 之后、b_row 之前), 不是追加到最末尾。
+        self.assertEqual(
+            [r.row_id for r in result], ["ledger-A::1", "ledger-A::new", "ledger-B::1"]
+        )
+
     def test_edit_line_marks_user_edited_and_survives_amount_regen(self):
         cid = self.dao.upsert_contract(
             "local",
