@@ -2836,6 +2836,25 @@ class MasterDataMirrorDAO:
         now = str(time.time())
         rows = list(projects)
         with self.db.transaction() as conn:
+            # owner 2026-06-21 同步验收: 重导入=删全表重插。①捕获旧版本号(含 tombstone, 防"删过又加回"的
+            # 项目 revision 倒退被刚激活的服务器 OCC 拒)→ 重插用「旧版+1」②本次**移除**的项目(旧 active
+            # 有、新无)补软删 tombstone(触发器据 is_deleted=1 入队 delete → 别机也删, 杜绝残留孤儿)。
+            old_rev = {
+                str(r["project_id"]): int(r["revision"] or 0)
+                for r in conn.execute(
+                    "SELECT project_id, revision FROM cloud_project_master WHERE org_id=?",
+                    (org_id,),
+                ).fetchall()
+            }
+            old_active = {
+                str(r["project_id"])
+                for r in conn.execute(
+                    "SELECT project_id FROM cloud_project_master "
+                    "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+                    (org_id,),
+                ).fetchall()
+            }
+            new_ids: set = set()
             conn.execute("DELETE FROM cloud_project_master WHERE org_id=?", (org_id,))
             for project in rows:
                 raw = {
@@ -2845,23 +2864,34 @@ class MasterDataMirrorDAO:
                     "is_parent": bool(getattr(project, "is_parent", True)),
                     "parent_id": getattr(project, "parent_id", None),
                 }
+                pid = str(raw["project_id"] or "")
+                if not pid or pid in new_ids:
+                    continue  # 跳过空 / 重复 project_id(防 PK 冲突崩)
+                new_ids.add(pid)
                 conn.execute(
                     """
                     INSERT INTO cloud_project_master(
                         org_id, project_id, project_name, raw_json,
-                        source_file_hash, import_batch_id, created_at, updated_at
-                    ) VALUES(?,?,?,?,?,?,?,?)
+                        source_file_hash, import_batch_id, created_at, updated_at, revision, is_deleted
+                    ) VALUES(?,?,?,?,?,?,?,?,?,0)
                     """,
                     (
                         org_id,
-                        str(raw["project_id"] or ""),
+                        pid,
                         str(raw["project_name"] or ""),
                         json.dumps(raw, ensure_ascii=False, sort_keys=True),
                         source_file_hash,
                         import_batch_id,
                         now,
                         now,
+                        old_rev.get(pid, 0) + 1,
                     ),
+                )
+            for pid in old_active - new_ids:  # 本次移除 → 软删 tombstone
+                conn.execute(
+                    "INSERT INTO cloud_project_master"
+                    "(org_id, project_id, updated_at, revision, is_deleted) VALUES(?,?,?,?,1)",
+                    (org_id, pid, now, old_rev.get(pid, 0) + 1),
                 )
         return len(rows)
 
@@ -2875,6 +2905,24 @@ class MasterDataMirrorDAO:
         now = str(time.time())
         rows = list(vendors)
         with self.db.transaction() as conn:
+            # owner 2026-06-21 同步验收(同 replace_projects): 旧版本号(含 tombstone)→ 重插「旧版+1」
+            # (OCC 单调) + 移除的供应商补软删 tombstone(防别机残留)。供应商主键 = vendor_id(空则归一名)。
+            old_rev = {
+                str(r["vendor_id"]): int(r["revision"] or 0)
+                for r in conn.execute(
+                    "SELECT vendor_id, revision FROM cloud_vendor_master WHERE org_id=?",
+                    (org_id,),
+                ).fetchall()
+            }
+            old_active = {
+                str(r["vendor_id"])
+                for r in conn.execute(
+                    "SELECT vendor_id FROM cloud_vendor_master "
+                    "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+                    (org_id,),
+                ).fetchall()
+            }
+            new_ids: set = set()
             conn.execute("DELETE FROM cloud_vendor_master WHERE org_id=?", (org_id,))
             for vendor in rows:
                 vendor_id = str(getattr(vendor, "vendor_id", "") or "").strip()
@@ -2885,23 +2933,34 @@ class MasterDataMirrorDAO:
                     "vendor_name": vendor_name,
                     "normalized_vendor_name": normalized,
                 }
+                vkey = vendor_id or normalized
+                if not vkey or vkey in new_ids:
+                    continue  # 跳过空 / 重复 vendor 键(防 PK 冲突崩)
+                new_ids.add(vkey)
                 conn.execute(
                     """
                     INSERT INTO cloud_vendor_master(
                         org_id, vendor_id, vendor_name, normalized_vendor_name,
-                        raw_json, source_file_hash, created_at, updated_at
-                    ) VALUES(?,?,?,?,?,?,?,?)
+                        raw_json, source_file_hash, created_at, updated_at, revision, is_deleted
+                    ) VALUES(?,?,?,?,?,?,?,?,?,0)
                     """,
                     (
                         org_id,
-                        vendor_id or normalized,
+                        vkey,
                         vendor_name,
                         normalized,
                         json.dumps(raw, ensure_ascii=False, sort_keys=True),
                         source_file_hash,
                         now,
                         now,
+                        old_rev.get(vkey, 0) + 1,
                     ),
+                )
+            for vkey in old_active - new_ids:  # 本次移除 → 软删 tombstone
+                conn.execute(
+                    "INSERT INTO cloud_vendor_master"
+                    "(org_id, vendor_id, updated_at, revision, is_deleted) VALUES(?,?,?,?,1)",
+                    (org_id, vkey, now, old_rev.get(vkey, 0) + 1),
                 )
         return len(rows)
 
@@ -4357,20 +4416,44 @@ class ProjectBudgetVersionDAO:
         self._enqueue_project(org_id, project_id)
 
     def deleted_tabs(self, org_id: str) -> List[sqlite3.Row]:
-        """Soft-deleted tabs (for the「恢复已删标签」picker)."""
+        """Soft-deleted tabs (for the「恢复已删标签」picker)。
+
+        ``tab_alias IS NOT NULL`` 排除 :meth:`hard_delete_tab` 留下的最小同步 tombstone(无别名、无版本),
+        否则它们会被列进恢复列表、误恢复成空预算。"""
         return self.db.fetchall(
             "SELECT project_id, tab_alias, tab_order FROM cloud_project_budget_tabs "
-            "WHERE org_id=? AND COALESCE(is_deleted,0)=1 ORDER BY tab_order, project_id",
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=1 AND tab_alias IS NOT NULL "
+            "ORDER BY tab_order, project_id",
             (org_id,),
         )
 
     def hard_delete_tab(self, org_id: str, project_id: str) -> None:
-        """真删除一个项目的全部预算(标签 + 所有版本快照), **不可恢复**(owner 需求: 增加真删除)。
+        """真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。
 
-        与 :meth:`soft_delete_tab`(只置 is_deleted=1, 可 restore) 区别: 此处对
-        ``cloud_project_budget_versions`` 与 ``cloud_project_budget_tabs`` 物理
-        ``DELETE FROM``——行从库里彻底移除, 无法恢复。本地真删除, 不入 sync_queue。"""
+        与 :meth:`soft_delete_tab`(只置 is_deleted=1, 可 restore) 区别: 此处把本地行物理 ``DELETE``
+        (真删除、本地不可恢复)。但若只物理删, 别机此前已 pull 到的预算会残留(删了没同步)——owner
+        2026-06-21 同步验收必修: 删前捕获键+版本号, 删后为每个键插一条 ``is_deleted=1`` 的最小 tombstone
+        行(触发器据此入队 delete → 别机据此删之)。tombstone 行 ``tab_alias`` 为空 → :meth:`deleted_tabs`
+        恢复列表会排除它, 不会被误恢复。``revision`` 用旧版+1 赢 OCC。"""
+        now = str(time.time())
         with self.db.transaction() as conn:
+            vers = conn.execute(
+                "SELECT version_id, revision FROM cloud_project_budget_versions "
+                "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+                (org_id, project_id),
+            ).fetchall()
+            tab = conn.execute(
+                "SELECT revision FROM cloud_project_budget_tabs "
+                "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+                (org_id, project_id),
+            ).fetchone()
+            # cloud_budget_rows 按 project_id 存(无 version_id), 一并删 + 留 tombstone, 否则别机残留
+            # 这些预算明细行(下次 pull 复活)。主键=id。
+            brows = conn.execute(
+                "SELECT id, revision FROM cloud_budget_rows "
+                "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+                (org_id, project_id),
+            ).fetchall()
             conn.execute(
                 "DELETE FROM cloud_project_budget_versions WHERE org_id=? AND project_id=?",
                 (org_id, project_id),
@@ -4379,6 +4462,30 @@ class ProjectBudgetVersionDAO:
                 "DELETE FROM cloud_project_budget_tabs WHERE org_id=? AND project_id=?",
                 (org_id, project_id),
             )
+            conn.execute(
+                "DELETE FROM cloud_budget_rows WHERE org_id=? AND project_id=?",
+                (org_id, project_id),
+            )
+            for v in vers:  # 每个版本键留 tombstone
+                conn.execute(
+                    "INSERT INTO cloud_project_budget_versions"
+                    "(org_id, project_id, version_id, updated_at, revision, is_deleted) "
+                    "VALUES(?,?,?,?,?,1)",
+                    (org_id, project_id, str(v["version_id"]), now, int(v["revision"] or 0) + 1),
+                )
+            if tab is not None:  # 标签键留 tombstone(无 alias → 不进恢复列表)
+                conn.execute(
+                    "INSERT INTO cloud_project_budget_tabs"
+                    "(org_id, project_id, updated_at, revision, is_deleted) VALUES(?,?,?,?,1)",
+                    (org_id, project_id, now, int(tab["revision"] or 0) + 1),
+                )
+            for br in brows:  # 每个预算明细行键(id)留 tombstone(scope_cost_code NOT NULL → 占位 '')
+                conn.execute(
+                    "INSERT INTO cloud_budget_rows"
+                    "(id, org_id, project_id, scope_cost_code, updated_at, revision, is_deleted) "
+                    "VALUES(?,?,?,'',?,?,1)",
+                    (str(br["id"]), org_id, project_id, now, int(br["revision"] or 0) + 1),
+                )
 
     def rename_tab(self, org_id: str, project_id: str, new_project_id: str, new_alias=None) -> bool:
         """Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目).
