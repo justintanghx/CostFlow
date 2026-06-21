@@ -3,12 +3,19 @@
   (触发器入队 delete → 别机也删, 杜绝"删了没同步"残留孤儿);
 - 重导入用「旧版+1」revision(含旧 tombstone, OCC 单调, 防刚激活的服务器 OCC 把重导/再加回当陈旧写拒);
 - 重复/空主键跳过(防 PK 冲突崩); hard_delete 连 cloud_budget_rows 一并删+tombstone。
-(多项目统计经对抗复审发现需改造 match_contracts 引擎, 另开批, 本批不含。)
+- 多项目合同: load_ledger_contracts 按明细行项目拆成多份(match_contracts 配套按 (合同,项目) 索引,
+  见 test_contract_matching.MultiProjectContractTest)。单项目仍一份, 行为不变。
 """
 
 from types import SimpleNamespace
 
-from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO, open_db
+from costflow.db import (
+    ContractLedgerDAO,
+    MasterDataMirrorDAO,
+    ProjectBudgetVersionDAO,
+    open_db,
+)
+from costflow.services.contract_index import load_ledger_contracts
 
 
 def _proj(pid):
@@ -126,4 +133,38 @@ def test_hard_delete_tab_physical_delete_but_leaves_sync_tombstone(tmp_path):
     assert all(str(r["project_id"]) != "S9" for r in dao.deleted_tabs("local")), (
         "hard tombstone 不应进恢复列表"
     )
+    db.close()
+
+
+def test_load_ledger_contracts_splits_multiproject_per_line(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractLedgerDAO(db)
+    cid = dao.upsert_contract(
+        "local",
+        contract_name="Foundation",
+        vendor_name="Acme",
+        contract_amount=300.0,
+        project_id="PA",
+    )
+    dao.upsert_line("local", cid, scope_cost_code="03-32-0000", split_amount=100.0, project_id="PA")
+    dao.upsert_line("local", cid, scope_cost_code="06-11-0000", split_amount=200.0, project_id="PB")
+    out = load_ledger_contracts(db, "local", project_canon=lambda t: str(t or ""))
+    by_proj = {c.project: c for c in out}
+    assert set(by_proj) == {"PA", "PB"}, f"应按明细行项目拆成两份, 实得 {list(by_proj)}"
+    assert by_proj["PA"].lines == [("03-32-0000", 100.0)]
+    assert by_proj["PB"].lines == [("06-11-0000", 200.0)]
+    db.close()
+
+
+def test_load_ledger_contracts_single_project_unchanged(tmp_path):
+    # 单项目合同(全部明细同项目)→ 仍只一份(守住现库全单项目不动数字)。
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractLedgerDAO(db)
+    cid = dao.upsert_contract(
+        "local", contract_name="Roofing", vendor_name="Bee", contract_amount=50.0, project_id="PX"
+    )
+    dao.upsert_line("local", cid, scope_cost_code="07-40-0000", split_amount=50.0, project_id="PX")
+    out = load_ledger_contracts(db, "local", project_canon=lambda t: str(t or ""))
+    assert len(out) == 1 and out[0].project == "PX"
+    assert out[0].lines == [("07-40-0000", 50.0)]
     db.close()

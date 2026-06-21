@@ -220,5 +220,47 @@ class ContractColumnsRenderTest(unittest.TestCase):
         )
 
 
+class MultiProjectContractTest(unittest.TestCase):
+    """owner 2026-06-21: 一个合同跨多项目 —— load_ledger_contracts 按明细行项目拆成多份(同 contract_id
+    不同 project), 引擎按 (contract_id, 项目) 索引。各项目流程归各自那份, 不串项目(修 by_id 撞键致错配)。"""
+
+    def test_split_contract_matches_per_project_no_cross_leak(self):
+        contracts = [
+            _c("C1", "Found", "Acme", "PA", 300, [("03-32-0000", 100.0)]),
+            _c("C1", "Found", "Acme", "PB", 300, [("06-11-0000", 200.0)]),
+        ]
+        leaves = [
+            LeafKey("rA", code="03-32-0000", project="PA", vendor="Acme", amount=100.0),
+            LeafKey("rB", code="06-11-0000", project="PB", vendor="Acme", amount=200.0),
+            # PA 项目里没有 06-11 合同行 → 该流程不该被 PB 的 06-11 串过来。
+            LeafKey("rX", code="06-11-0000", project="PA", vendor="Acme", amount=50.0),
+        ]
+        res = match_contracts(leaves, contracts)
+        self.assertEqual(res.contracts_by_row["rA"]["contract_id"], "C1")  # PA 03-32 → C1(PA 份)
+        self.assertEqual(res.contracts_by_row["rB"]["contract_id"], "C1")  # PB 06-11 → C1(PB 份)
+        self.assertNotIn("rX", res.contracts_by_row)  # PA 的 06-11 无合同(不被 PB 串)
+        # 合同金额/承诺按项目分桶。
+        self.assertEqual(res.incurred_by_project_code[("pa", "03-32-0000")], 100.0)
+        self.assertEqual(res.incurred_by_project_code[("pb", "06-11-0000")], 200.0)
+
+    def test_override_resolves_to_row_project_copy(self):
+        # 人工覆盖某行到合同 C1: 多项目合同有 PA/PB 两份, 该行在 PB → 落 PB 份(用其 06-11 码)。
+        contracts = [
+            _c("C1", "Found", "Acme", "PA", 300, [("03-32-0000", 100.0)]),
+            _c("C1", "Found", "Acme", "PB", 300, [("06-11-0000", 200.0)]),
+        ]
+        leaves = [LeafKey("rB", code="06-11-0000", project="PB", vendor="X", amount=200.0)]
+        res = match_contracts(leaves, contracts, overrides={"rB": ["C1"]})
+        self.assertEqual(res.contracts_by_row["rB"]["contract_id"], "C1")
+
+    def test_override_falls_back_when_row_project_differs_from_contract(self):
+        # 回归防护(F2): 单项目合同 C1(项目 PA), 某行识别项目是 PZ(与合同项目不符), 用户覆盖到 C1 →
+        # 仍归 C1(退回其唯一份), 不因 by_key 元组键、行项目不符而静默丢(改前是裸 contract_id, 会归)。
+        contracts = [_c("C1", "F", "Acme", "PA", 100, [("03-32-0000", 100.0)])]
+        leaves = [LeafKey("r1", code="03-32-0000", project="PZ", vendor="X", amount=100.0)]
+        res = match_contracts(leaves, contracts, overrides={"r1": ["C1"]})
+        self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "C1")
+
+
 if __name__ == "__main__":
     unittest.main()

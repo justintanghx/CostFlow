@@ -1078,75 +1078,75 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_restore_change `(private)`` | 1952 | 条23: 恢复某条「删除」记录对应的行。主数据=翻 is_deleted=0(项目/供应商先复核名称唯一性, |
 | method | `AnalysisMixin._v2_ledger_add_contract `(private)`` | 2048 | 合同台账新增一份**空**合同(Excel 式: 不弹窗, 直接在台账末尾插入一行空合同, 用户逐格 |
 | method | `AnalysisMixin._v2_import_contract_ledger `(private)`` | 2069 | 合同台账导入(owner #1): 识别 sheet+列(识别不到让用户选/匹配)→ 追加/覆盖 → upsert |
-| method | `AnalysisMixin._v2_import_project_areas `(private)`` | 2274 | 项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写 |
-| method | `AnalysisMixin._v2_import_vendor_scope `(private)`` | 2389 | 供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配 |
-| method | `AnalysisMixin._v2_ledger_delete_selected `(private)`` | 2511 | 删除当前选中的合同(含其全部 Cost Code 明细, 软删)。 |
-| method | `AnalysisMixin._v2_worker_add_row `(private)`` | 2557 | 条8: 工人名单改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白「新增工人」行, |
-| method | `AnalysisMixin._v2_worker_delete_selected `(private)`` | 2564 | 删除当前选中的工人行(软删)。 |
-| method | `AnalysisMixin._v2_off_process_delete_selected `(private)`` | 2604 | 删除当前选中的无流程成本行(软删)。删除后该行的动态成本贡献自动从各视角消失 |
-| method | `AnalysisMixin._v2_import_worker_roster `(private)`` | 2655 | 工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种 |
-| method | `AnalysisMixin._v2_import_off_process_cost `(private)`` | 2764 | 无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。 |
-| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2895 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
-| method | `AnalysisMixin._v2_pull_latest_before_import `(private)`` | 3031 | 硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。 |
-| method | `AnalysisMixin._v2_confirm_master_overwrite `(private)`` | 3054 | 硬化 A3: 导入会「覆盖已有数据」时弹确认; 没有覆盖(纯新增/无变化)则直接放行不打扰。 |
-| method | `AnalysisMixin._v2_open_local_ai_settings `(private)`` | 3090 | 打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。 |
-| method | `AnalysisMixin._v2_install_local_translation_model `(private)`` | 3101 | 把「随软件附带」的本地翻译模型移植进 Ollama 仓库(纯本地文件拷贝, 免下载)。 |
-| method | `AnalysisMixin._v2_doc_extractor `(private)`` | 3141 | 造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机), |
-| method | `AnalysisMixin._v2_open_doc_import `(private)`` | 3160 | 打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。 |
-| method | `AnalysisMixin._v2_selected_records `(private)`` | 3171 | 当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。 |
-| method | `AnalysisMixin._v2_local_ai_review `(private)`` | 3193 | 本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 → |
-| method | `AnalysisMixin._v2_on_local_review_done `(private)`` | 3266 |  |
-| method | `AnalysisMixin._v2_gateway_token_provider `(private)`` | 3301 | 返回 ()->token 回调: 取**当前登录主客户端**的 Supabase access_token(给 AI 网关鉴权; |
-| method | `AnalysisMixin._v2_attachment_path_for `(private)`` | 3334 | 找这条流程已下载的附件路径(供 AI 分析读取)。 |
-| method | `AnalysisMixin._v2_local_reconcile `(private)`` | 3400 | req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。 |
-| method | `AnalysisMixin._v2_reconcile_system_dict `(private)`` | 3510 | 从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。 |
-| method | `AnalysisMixin._v2_on_reconcile_done `(private)`` | 3521 | 核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。 |
-| method | `AnalysisMixin._v2_flow_dict `(private)`` | 3590 | 流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。 |
-| method | `AnalysisMixin._v2_gateway_advice_provider `(private)`` | 3604 | (6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。 |
-| method | `AnalysisMixin._v2_gateway_code_matcher `(private)`` | 3622 | AI 按「科目释义」配码的 chat_fn(owner 2026-06-18): 把全本 277 码字典交云端 AI 逐行对号。 |
-| method | `AnalysisMixin._v2_project_picklist `(private)`` | 3637 | [(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。 |
-| method | `AnalysisMixin._v2_cost_code_picklist `(private)`` | 3648 | [(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。 |
-| method | `AnalysisMixin._v2_apply_split_edit `(private)`` | 3659 | 采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。 |
-| method | `AnalysisMixin._v2_on_reconcile_failed `(private)`` | 3734 |  |
-| method | `AnalysisMixin._v2_apply_reconcile_items `(private)`` | 3740 |  |
-| method | `AnalysisMixin._v2_apply_receipt_splits `(private)`` | 3757 | req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分, |
-| method | `AnalysisMixin._v2_open_health_check `(private)`` | 3809 | AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。 |
-| method | `AnalysisMixin._v2_open_file_translate `(private)`` | 3837 | AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。 |
-| method | `AnalysisMixin._open_ai_settings `(private)`` | 3855 |  |
-| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 3896 | Start AI analysis for a single row or the current filtered set. |
-| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 3981 |  |
-| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 4040 |  |
-| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 4065 |  |
-| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 4077 |  |
-| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 4085 |  |
-| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 4120 |  |
-| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 4127 |  |
-| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 4135 |  |
-| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 4142 |  |
-| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 4185 |  |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 4219 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 4251 | 导入「科目释义」Excel。 |
-| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4341 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
-| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4411 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
-| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4416 | 软删除当前选中的科目释义行。 |
-| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4455 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4560 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4637 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4675 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4693 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 4738 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4776 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4791 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4795 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4799 |  |
-| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4813 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
-| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4931 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4956 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4962 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4973 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4988 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 4993 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 5008 |  |
+| method | `AnalysisMixin._v2_import_project_areas `(private)`` | 2283 | 项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写 |
+| method | `AnalysisMixin._v2_import_vendor_scope `(private)`` | 2398 | 供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配 |
+| method | `AnalysisMixin._v2_ledger_delete_selected `(private)`` | 2520 | 删除当前选中的合同(含其全部 Cost Code 明细, 软删)。 |
+| method | `AnalysisMixin._v2_worker_add_row `(private)`` | 2566 | 条8: 工人名单改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白「新增工人」行, |
+| method | `AnalysisMixin._v2_worker_delete_selected `(private)`` | 2573 | 删除当前选中的工人行(软删)。 |
+| method | `AnalysisMixin._v2_off_process_delete_selected `(private)`` | 2613 | 删除当前选中的无流程成本行(软删)。删除后该行的动态成本贡献自动从各视角消失 |
+| method | `AnalysisMixin._v2_import_worker_roster `(private)`` | 2664 | 工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种 |
+| method | `AnalysisMixin._v2_import_off_process_cost `(private)`` | 2773 | 无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。 |
+| method | `AnalysisMixin._v2_master_import_excel `(private)`` | 2904 | 从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。 |
+| method | `AnalysisMixin._v2_pull_latest_before_import `(private)`` | 3040 | 硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。 |
+| method | `AnalysisMixin._v2_confirm_master_overwrite `(private)`` | 3063 | 硬化 A3: 导入会「覆盖已有数据」时弹确认; 没有覆盖(纯新增/无变化)则直接放行不打扰。 |
+| method | `AnalysisMixin._v2_open_local_ai_settings `(private)`` | 3099 | 打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。 |
+| method | `AnalysisMixin._v2_install_local_translation_model `(private)`` | 3110 | 把「随软件附带」的本地翻译模型移植进 Ollama 仓库(纯本地文件拷贝, 免下载)。 |
+| method | `AnalysisMixin._v2_doc_extractor `(private)`` | 3150 | 造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机), |
+| method | `AnalysisMixin._v2_open_doc_import `(private)`` | 3169 | 打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。 |
+| method | `AnalysisMixin._v2_selected_records `(private)`` | 3180 | 当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。 |
+| method | `AnalysisMixin._v2_local_ai_review `(private)`` | 3202 | 本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 → |
+| method | `AnalysisMixin._v2_on_local_review_done `(private)`` | 3275 |  |
+| method | `AnalysisMixin._v2_gateway_token_provider `(private)`` | 3310 | 返回 ()->token 回调: 取**当前登录主客户端**的 Supabase access_token(给 AI 网关鉴权; |
+| method | `AnalysisMixin._v2_attachment_path_for `(private)`` | 3343 | 找这条流程已下载的附件路径(供 AI 分析读取)。 |
+| method | `AnalysisMixin._v2_local_reconcile `(private)`` | 3409 | req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。 |
+| method | `AnalysisMixin._v2_reconcile_system_dict `(private)`` | 3519 | 从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。 |
+| method | `AnalysisMixin._v2_on_reconcile_done `(private)`` | 3530 | 核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。 |
+| method | `AnalysisMixin._v2_flow_dict `(private)`` | 3599 | 流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。 |
+| method | `AnalysisMixin._v2_gateway_advice_provider `(private)`` | 3613 | (6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。 |
+| method | `AnalysisMixin._v2_gateway_code_matcher `(private)`` | 3631 | AI 按「科目释义」配码的 chat_fn(owner 2026-06-18): 把全本 277 码字典交云端 AI 逐行对号。 |
+| method | `AnalysisMixin._v2_project_picklist `(private)`` | 3646 | [(name, name)] 项目清单(name = owner 唯一索引), 给弹窗项目选择器。 |
+| method | `AnalysisMixin._v2_cost_code_picklist `(private)`` | 3657 | [(code, 英文名)] 成本科目清单, 给弹窗 Cost Code 选择器(只认科目释义字典)。 |
+| method | `AnalysisMixin._v2_apply_split_edit `(private)`` | 3668 | 采纳写回(owner 2026-06-16): 把整笔流程的拆分**替换**为弹窗里编辑好的(一行=一项目+一科目)。 |
+| method | `AnalysisMixin._v2_on_reconcile_failed `(private)`` | 3743 |  |
+| method | `AnalysisMixin._v2_apply_reconcile_items `(private)`` | 3749 |  |
+| method | `AnalysisMixin._v2_apply_receipt_splits `(private)`` | 3766 | req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分, |
+| method | `AnalysisMixin._v2_open_health_check `(private)`` | 3818 | AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。 |
+| method | `AnalysisMixin._v2_open_file_translate `(private)`` | 3846 | AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。 |
+| method | `AnalysisMixin._open_ai_settings `(private)`` | 3864 |  |
+| method | `AnalysisMixin._v2_prepare_ai_analysis `(private)`` | 3905 | Start AI analysis for a single row or the current filtered set. |
+| method | `AnalysisMixin._v2_read_ai_config `(private)`` | 3990 |  |
+| method | `AnalysisMixin._v2_ai_payload_for_record `(private)`` | 4049 |  |
+| method | `AnalysisMixin._v2_ai_cost_code_reference `(private)`` | 4074 |  |
+| method | `AnalysisMixin._v2_ai_project_reference `(private)`` | 4086 |  |
+| method | `AnalysisMixin._v2_start_ai_worker `(private)`` | 4094 |  |
+| method | `AnalysisMixin._v2_on_ai_progress `(private)`` | 4129 |  |
+| method | `AnalysisMixin._v2_on_ai_finished `(private)`` | 4136 |  |
+| method | `AnalysisMixin._v2_on_ai_failed `(private)`` | 4144 |  |
+| method | `AnalysisMixin._v2_show_ai_results `(private)`` | 4151 |  |
+| method | `AnalysisMixin._v2_apply_ai_suggestions `(private)`` | 4194 |  |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 4228 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 4260 | 导入「科目释义」Excel。 |
+| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4350 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
+| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4420 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
+| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4425 | 软删除当前选中的科目释义行。 |
+| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4464 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4569 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4646 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4684 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4702 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 4747 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4785 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4800 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4804 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4808 |  |
+| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4822 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
+| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4940 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4965 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4971 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4982 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4997 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 5002 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 5017 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 
@@ -2230,7 +2230,7 @@ _合同口径(owner 2026-06-20): 合同台账 → 识别索引(叶子码 + 识�
 | function | `_dedup_ledger_contracts `(private)`` | 166 | owner 2026-06-21「项目名称是唯一索引」: 同一合同因【项目名两种拼写】被录多份 → 承诺翻倍。 |
 | function | `_default_project_canon `(private)`` | 187 | 用项目主数据自建 ``token->规范项目名`` 归一器(owner 2026-06-21「每次都先归一再比」)。 |
 | function | `load_ledger_contracts` | 210 | 读合同台账 → **去重后**的 ``LedgerContract`` 列表(承诺索引/合同匹配/成本汇总 三处共用)。 |
-| function | `build_contract_index` | 245 | 从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``(承诺口径)。台账装配+归一+去重见 |
+| function | `build_contract_index` | 258 | 从 ``ContractLedgerDAO`` 读台账 → ``ContractIndex``(承诺口径)。台账装配+归一+去重见 |
 
 ### `costflow/services/contract_ledger_import.py`
 

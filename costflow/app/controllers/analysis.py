@@ -2224,7 +2224,16 @@ class AnalysisMixin:
                 if not only_won and cat not in ("won", "reviewing"):
                     continue
             pname = rec.get("project") or ""
-            std = _std_project(pname)  # owner #8: 标准项目名
+            # owner 2026-06-21: 支持一个合同涉及**多项目** —— 与界面同约定用 "|" 分隔多个项目名(**不拆逗号**:
+            # 项目名本身含逗号, 如 "560 Madrone Ave, Sunnyvale, CA 94085")。各自归一标准名(识别不出按原名,
+            # owner #8), 去重保序; 合同头存第一项(与界面 pids[0] 一致), raw_json 存全部; 明细按 项目 × 识别
+            # 码交叉拆分(rebuild_contract_lines), 每条明细落各自 project_id。单项目(无 "|")→ 一项, 行为不变。
+            stds: list[str] = []
+            for _pt in str(pname).split("|"):
+                _s = _std_project(_pt.strip())
+                if _s and _s not in stds:
+                    stds.append(_s)
+            std = stds[0] if stds else ""
             if pname:
                 affected.add(pname)
             scope = rec.get("scope") or ""
@@ -2241,13 +2250,13 @@ class AnalysisMixin:
                 remark=rec.get("remark") or "",
                 project_id=std,
                 award_status=award_label(cat) if has_award else "",
-                raw_json=json.dumps({"project_ids": [std] if std else []}, ensure_ascii=False),
+                raw_json=json.dumps({"project_ids": stds}, ensure_ascii=False),
             )
             # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。
             codes = [
                 c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])
             ]
-            for s in rebuild_contract_lines([std] if std else [], codes, amount, []):
+            for s in rebuild_contract_lines(stds, codes, amount, []):
                 dao.upsert_line(
                     "local",
                     cid,

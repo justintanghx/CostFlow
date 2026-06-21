@@ -124,11 +124,16 @@ def match_contracts(
     overrides: Optional[Dict[str, List[str]]] = None,
 ) -> ContractMatchResult:
     overrides = overrides or {}
-    by_id = {c.contract_id: c for c in contracts}
+    # 索引按 (合同号, 归一项目): 一个合同跨多项目时 load_ledger_contracts 拆成多份(同 contract_id 不同
+    # project), 用元组键不撞(否则 by_id/codes_by_id 只剩最后一个项目, 别项目流程静默错配)。单项目合同
+    # 每个 contract_id 只一份 → 键唯一, 行为不变。
+    by_key = {(c.contract_id, _norm(c.project)): c for c in contracts}
     # 预计算: 每合同的码集 + 按(归一化项目,归一化供应商)建索引。避免对每条叶子线性扫描全部
     # 合同(O(叶子×合同)) —— 大台账(数千合同)× 数万叶子下那正是 owner 报障「切换/刷新卡 73 秒」
     # 的根因(每条叶子都重算 _norm 两次 + 重建 c.codes() 集)。索引后每条叶子≈O(候选数)。
-    codes_by_id: Dict[str, Set[str]] = {c.contract_id: c.codes() for c in contracts}
+    codes_by_key: Dict[Tuple[str, str], Set[str]] = {
+        (c.contract_id, _norm(c.project)): c.codes() for c in contracts
+    }
     # 本批6: 改为按「项目」索引(供应商不再是命中前提, 只在同项目同码多合同时做区分)。owner:
     # 归属合同应「据合同台账拆分 cost code 自动填」——台账某项目某码有合同, 该项目该码(含其叶子)
     # 的流程就归属它; 供应商识别不全不该让归属落空(真实库 560: 必带供应商→仅 4 命中, 放宽→57)。
@@ -172,16 +177,21 @@ def match_contracts(
         # ① 人工覆盖优先, 跳过自动打分。
         ov = overrides.get(rid)
         if ov:
-            cid = next((cc for cc in ov if cc in by_id), "")
-            if cid:
-                m = _hier_match(codes_by_id[cid], code)
+            pj = _norm(leaf.project)  # 人工覆盖优先落到该行所在项目的那份(多项目合同各项目一份)
+            key = next(((cc, pj) for cc in ov if (cc, pj) in by_key), None)
+            if key is None:
+                # 该行项目下没有这个合同的份(如用户把行项目改成了合同不涉及的项目)→ 退回该合同**任一份**,
+                # 不静默丢(用户显式指定了合同; 单项目合同此分支即取其唯一份, 与改前行为一致)。
+                key = next(((kc, kp) for (kc, kp) in by_key if kc in ov), None)
+            if key is not None:
+                m = _hier_match(codes_by_key[key], code)
                 matched_code = m[1] if m is not None else code
-                contracts_by_row[rid] = _attribute(by_id[cid], code, matched_code)
+                contracts_by_row[rid] = _attribute(by_key[key], code, matched_code)
                 continue
         # ② 候选 = 同项目、且其台账码层级覆盖叶子码的合同(最具体优先)。
         cands = []  # (level, matched_code, contract)
         for c in by_project.get(_norm(leaf.project), ()):
-            m = _hier_match(codes_by_id[c.contract_id], code)
+            m = _hier_match(codes_by_key[(c.contract_id, _norm(c.project))], code)
             if m is not None:
                 cands.append((m[0], m[1], c))
         if not cands:

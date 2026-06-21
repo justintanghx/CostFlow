@@ -221,24 +221,37 @@ def load_ledger_contracts(db, org_id, project_canon=None) -> List[LedgerContract
     contracts: List[LedgerContract] = []
     for c, lines in ContractLedgerDAO(db).list_with_lines(org_id):
         keys = c.keys()
-        contracts.append(
-            LedgerContract(
-                contract_id=str(c["id"]),
-                name=str(c["contract_name"] or ""),
-                vendor=str(c["vendor_name"] or ""),
-                project=project_canon(str(c["project_id"] or "")),
-                amount=float(c["contract_amount"] or 0.0),
-                signed_date=str(c["signed_date"] or ""),
-                contract_method=str(
-                    (c["contracting_method"] if "contracting_method" in keys else "") or ""
-                ),
-                award_status=str((c["award_status"] if "award_status" in keys else "") or ""),
-                lines=[
-                    (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
-                    for ln in lines
-                ],
+        head_proj = project_canon(str(c["project_id"] or ""))
+        # owner 2026-06-21: 一个合同可涉及**多项目**(每条明细行带自己的 project_id)。按明细行各自项目(归一)
+        # 分组, **每个项目出一份** LedgerContract(同 contract_id 不同 project)→ 承诺/合同金额/归属按项目
+        # 分别归集。配套 match_contracts 索引按 (contract_id, 项目) 建键避免撞键。明细行无 project_id(旧行)
+        # → 落合同头项目。单项目合同(全部明细同项目)→ 仍只一份, 与单项目时行为完全一致。
+        by_proj: Dict[str, list] = {}
+        for ln in lines:
+            lkeys = ln.keys()
+            lp = (
+                project_canon(str(ln["project_id"]))
+                if ("project_id" in lkeys and ln["project_id"])
+                else head_proj
             )
+            by_proj.setdefault(lp, []).append(
+                (str(ln["scope_cost_code"] or ""), float(ln["split_amount"] or 0.0))
+            )
+        if not by_proj:  # 无明细行 → 合同头一份(空 lines, 承诺退合同金额)
+            by_proj[head_proj] = []
+        common = dict(
+            contract_id=str(c["id"]),
+            name=str(c["contract_name"] or ""),
+            vendor=str(c["vendor_name"] or ""),
+            amount=float(c["contract_amount"] or 0.0),
+            signed_date=str(c["signed_date"] or ""),
+            contract_method=str(
+                (c["contracting_method"] if "contracting_method" in keys else "") or ""
+            ),
+            award_status=str((c["award_status"] if "award_status" in keys else "") or ""),
         )
+        for proj, plines in by_proj.items():
+            contracts.append(LedgerContract(project=proj, lines=plines, **common))
     return _dedup_ledger_contracts(contracts)
 
 
