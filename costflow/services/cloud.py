@@ -176,6 +176,11 @@ class SyncConflict:
     remote_updated_at: float
 
 
+#: 审计 A8: cell_state 跨钟(本机墙钟 vs 服务器墙钟)LWW 的钟差容差(秒)。pull 时本地判赢(local_ts>=remote_ts)
+#: 但远端值不同且两 ts 落在此容差内 → 无法确信本地真更晚 → 落冲突交人工, 不静默丢。超容差才静默保留本地。
+_CELL_CLOCK_SKEW_TOLERANCE_S = 120.0
+
+
 # ---------------------------------------------------------------------------
 # Client wrapper
 # ---------------------------------------------------------------------------
@@ -717,12 +722,25 @@ class CloudClient:
                 (rid, col),
             )
             if local and local["is_user_modified"]:
-                if (local["updated_at"] or 0.0) >= remote_ts:
-                    continue  # keep local
+                lts = float(local["updated_at"] or 0.0)
+                if lts >= remote_ts:
+                    # ★审计 A8(2026-06-21): 本机 user 编辑写**本机**时钟(CellStateDAO.upsert time.time()),
+                    # 远端 cell_state.updated_at 被服务器盖**服务器**时钟 → 这里是跨钟比较。本机时钟偏快时,
+                    # 远端真正更晚的编辑会拿到更小 ts 被判「本地较新」而**静默丢**(既不应用也不记冲突)。故:
+                    # 远端值与本地不同, 且两 ts 落在钟差容差内(无法确信本地真更晚)→ 也落冲突交人工, 不静默
+                    # 保留。远端明显更旧(超容差)才静默 keep。彻底修需 push 后回读服务器时间归一本地 updated_at。
+                    if (local["value"] or "") != remote_val and remote_ts >= lts - _CELL_CLOCK_SKEW_TOLERANCE_S:
+                        conflicts.append(SyncConflict(
+                            record_id=rid, column=col,
+                            local_value=local["value"] or "",
+                            local_updated_at=lts,
+                            remote_value=remote_val, remote_updated_at=remote_ts,
+                        ))
+                    continue  # keep local(超容差 = 本地确更晚, 静默保留)
                 conflicts.append(SyncConflict(
                     record_id=rid, column=col,
                     local_value=local["value"] or "",
-                    local_updated_at=float(local["updated_at"] or 0.0),
+                    local_updated_at=lts,
                     remote_value=remote_val, remote_updated_at=remote_ts,
                 ))
                 continue
@@ -836,11 +854,15 @@ class CloudClient:
         data = list(rsp.data or [])
         return data[0] if data else None
 
-    def remote_count(self, table: str, *, exclude_deleted: bool = False) -> int:
+    def remote_count(
+        self, table: str, *, exclude_deleted: bool = False, user_modified_only: bool = False
+    ) -> int:
         """服务器某表行数, 给「数据对账」比对本机用(硬化 C)。
 
         ``exclude_deleted=True`` → 只数有效行(``is_deleted=0``, 排除软删 tombstone), 与本机同口径
         (镜像表 is_deleted NOT NULL DEFAULT 0, 故 eq(0) 无 NULL 漏数之虞); cell_state 等无此列的表传 False。
+        ``user_modified_only=True`` → 只数 ``is_user_modified=1``(审计 A5: split_rows 本地只数手动行,
+        云端须同口径, 否则自动行/手动孤儿造成永久假红灯)。
         ``count='exact'`` + ``limit(1)`` 只回总数不拉全表(兼容各版 supabase-py)。仅登录时调用。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
@@ -848,5 +870,7 @@ class CloudClient:
         q = c.table(table).select("*", count="exact")
         if exclude_deleted:
             q = q.eq("is_deleted", 0)
+        if user_modified_only:
+            q = q.eq("is_user_modified", 1)
         rsp = q.limit(1).execute()
         return int(getattr(rsp, "count", None) or 0)

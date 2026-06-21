@@ -346,6 +346,7 @@ class SplitEngine:
         取流程详情(缺则只按裸码识别)。返回改动行数。"""
         records_by_id = records_by_id or {}
         changed = 0
+        changed_rids: set = set()  # 审计 A2: 供调用方持久化这些 record 的拆分行(否则 DB 留旧码→合计双计)
         for rid, rows in self.rows_by_record.items():
             record = records_by_id.get(rid)
             for row in rows:
@@ -362,6 +363,9 @@ class SplitEngine:
                     self._recognize_cost_code_row(row, record)
                 if row.recognized_cost_code != before:
                     changed += 1
+                    changed_rids.add(rid)
+        # 本次实际改了码的 record 集合, 供控制器 _v2_persist_split_records 落库(成本汇总/合计走 DB 读码)。
+        self.last_realigned_record_ids = changed_rids
         return changed
 
     def set_recognized_project(self, row_id: str, name: str) -> Optional["SplitRow"]:

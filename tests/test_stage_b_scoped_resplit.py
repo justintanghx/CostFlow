@@ -49,15 +49,26 @@ def test_record_ids_for_sources_scopes_to_changed_sources(main_window):
 
 # ── ② staleness_is_source_content_only: 安全闸 ──────────────────────────────
 def test_staleness_source_content_only_guard():
-    base = "split-rules-v17|sqlite|100|5.0|10|3:9"
-    # 只有源字段(行数/导入时间/源指纹)不同, 版本+字典相同 → 纯源内容变化 → 放行窄化。
-    src_only = "split-rules-v17|sqlite|120|7.0|12|3:9"
+    # 7 段: version|sqlite|flow_count|imported_mx|fp_hash|dict_fp|ledger_fp
+    base = "split-rules-v17|sqlite|100|5.0|10|3:9|L1"
+    # 只有源字段(行数/导入时间/源指纹)不同, 版本+字典+台账相同 → 纯源内容变化 → 放行窄化。
+    src_only = "split-rules-v17|sqlite|120|7.0|12|3:9|L1"
     assert staleness_is_source_content_only(base, src_only) is True
 
     # 算法版本变(app 升级换了拆分规则)→ 任意记录都可能变 → 必须全量。
-    assert staleness_is_source_content_only(base, "split-rules-v18|sqlite|100|5.0|10|3:9") is False
+    assert (
+        staleness_is_source_content_only(base, "split-rules-v18|sqlite|100|5.0|10|3:9|L1") is False
+    )
     # 科目字典指纹变(Cost Code 识别输入变)→ 任意记录识别都可能变 → 必须全量。
-    assert staleness_is_source_content_only(base, "split-rules-v17|sqlite|100|5.0|10|4:11") is False
+    assert (
+        staleness_is_source_content_only(base, "split-rules-v17|sqlite|100|5.0|10|4:11|L1") is False
+    )
+    # ★审计 A2: 合同台账指纹(idx6 ledger_fp)变 → 向合同对齐目标可能变 → 必须全量(否则双计)。
+    assert (
+        staleness_is_source_content_only(base, "split-rules-v17|sqlite|100|5.0|10|3:9|L2") is False
+    )
+    # 旧 6 段指纹(无 ledger_fp)→ 不能证明安全 → False(保守)。
+    assert staleness_is_source_content_only(base, "split-rules-v17|sqlite|100|5.0|10|3:9") is False
     # 非 sqlite 形态(文件指纹)/ 空 → 不能证明安全 → False。
     assert staleness_is_source_content_only(base, "split-rules-v17|123|456|abcdef") is False
     assert staleness_is_source_content_only("", base) is False
@@ -86,14 +97,15 @@ def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, mo
     win = main_window
     calls = _arm_sync_window(win, monkeypatch)
     _set_master_baseline(win)
-    # 别机只改了「合同」(不是识别输入)+ 改了 speed 源数据。
+    # 别机只改了「预算」(不是识别输入: budget 仅影响金额, 不影响识别码)+ 改了 speed 源数据。
+    # (审计 A2: contract/worker 已纳入识别输入——它们影响向合同对齐/工种码——故不能再当非识别示例。)
     changed = dict(win._v2_loaded_master_fingerprints)
-    changed["contract"] = "contractX"
+    changed["budget"] = "budgetX"
     monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
 
     win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
     assert calls == [1]  # 触发了重载
-    # 识别输入(项目/供应商/字典)没变 → 设窄化提示, 只重拆 speed。
+    # 识别输入(项目/供应商/字典/合同/工人)没变 → 设窄化提示, 只重拆 speed。
     assert win._v2_sync_changed_sources == {"speed"}
 
 
@@ -144,9 +156,9 @@ def test_scope_resplit_narrows_to_changed_source_and_consumes_hint(main_window):
     _insert_flow(db, "ramp::1", "ramp")
     records = _records("speed::1", "speed::2", "ramp::1")
 
-    # 当前与已落盘指纹只差源字段(纯源内容变化)→ 允许窄化。
-    win._costflow_split_fingerprint = "split-rules-v17|sqlite|3|9.0|9|0"
-    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0")
+    # 当前与已落盘指纹只差源字段(纯源内容变化, 版本/字典/台账 idx6 相同)→ 允许窄化。
+    win._costflow_split_fingerprint = "split-rules-v17|sqlite|3|9.0|9|0|L0"
+    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0|L0")
     win._v2_sync_changed_sources = {"speed"}
 
     scoped = win._v2_scope_resplit_to_synced_sources(
@@ -167,8 +179,8 @@ def test_scope_resplit_excludes_frozen_user_modified(main_window):
     _insert_flow(db, "speed::1", "speed")
     _insert_flow(db, "speed::2", "speed")
     records = _records("speed::1", "speed::2")
-    win._costflow_split_fingerprint = "split-rules-v17|sqlite|2|9.0|9|0"
-    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0")
+    win._costflow_split_fingerprint = "split-rules-v17|sqlite|2|9.0|9|0|L0"
+    cache = _FakeCache("split-rules-v17|sqlite|2|5.0|7|0|L0")
     win._v2_sync_changed_sources = {"speed"}
 
     frozen = {record_id_for_key("speed::1")}  # 手改行整记录冻结, 绝不被自动重拆覆盖

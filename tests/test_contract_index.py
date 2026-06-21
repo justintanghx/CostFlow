@@ -171,7 +171,9 @@ class ContractIndexAlignTest(unittest.TestCase):
     def test_align_wrong_family_none(self):
         self.assertIsNone(self.ci.align("P1", "06-11-0010", "V1"))  # V1 不在 06-11
 
-    def test_align_ambiguous_none(self):
+    def test_align_same_target_two_contracts_not_ambiguous(self):
+        # 审计 A3: 同(项目,section,供应商)两张合同但**目标 leaf_code 相同**(都 06-11-0000)→ 对齐目标唯一,
+        # 不是歧义 → 照常归该统一码(否则伪歧义返 None, 流程停兄弟码致双计)。
         ci = ContractIndex.build(
             [
                 _contract("cA", "Framing A", "Golden Gate Framing", "06-11-0000", 10.0),
@@ -180,7 +182,21 @@ class ContractIndexAlignTest(unittest.TestCase):
             self.idx,
             self.res,
         )
-        self.assertIsNone(ci.align("P1", "06-11-0010", "V2"))  # 同二级两张 → 歧义
+        hit = ci.align("P1", "06-11-0010", "V2")
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit.leaf_code, "06-11-0000")
+
+    def test_align_ambiguous_different_targets_none(self):
+        # 真歧义: 同(项目,section,供应商)两张合同**目标码不同**(0010 vs 0030)→ None, 各算各的。
+        ci = ContractIndex.build(
+            [
+                _contract("cA", "Framing A", "Golden Gate Framing", "06-11-0010", 10.0),
+                _contract("cB", "Framing B", "Golden Gate Framing", "06-11-0030", 20.0),
+            ],
+            self.idx,
+            self.res,
+        )
+        self.assertIsNone(ci.align("P1", "06-11-0020", "V2"))  # 两个不同目标码 → 真歧义
 
 
 class ContractIndexDivisionAlignTest(unittest.TestCase):

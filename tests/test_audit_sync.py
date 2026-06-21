@@ -44,7 +44,7 @@ class FakeCloud:
     def pull_rows(self, table, since=0.0):
         return self.server.rows_since(table, since)
 
-    def pull_rows_columns(self, table, since=0.0, columns=("*",)):
+    def pull_rows_columns(self, table, since=0.0, columns=("*",), *, page_size=1000, order_by=()):
         return [dict(r) for r in self.server.rows_since(table, since)]
 
     def fetch_one(self, table, **eq):

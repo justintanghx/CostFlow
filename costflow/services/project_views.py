@@ -1587,13 +1587,47 @@ def _commitment_incurred_by_project(
     except Exception as e:  # noqa: BLE001 — 索引失败回退旧逐(合同,码)口径(commitment_by_code=None)
         print(f"_commitment_incurred_by_project contract index warning: {e}")
 
+    # 2c) 审计 A4(2026-06-21): 无流程成本(off-process)不在 split_rows(每次从 DAO 重建注入), 但科目/费用
+    #     类别**逐码明细**经 _v2_inject_off_process 注入了它(仅 include_in_dynamic=是)→ 本函数(合计/底部
+    #     状态栏走它经 _v2_canonical_incurred_by_project)若不加同样的 off-process, 则合计 < Σ明细。按(项目,码)
+    #     注入与明细端**逐字一致**(同"是"过滤/同 project_id/同 cost_code/同 amount)。
+    off_leaves_by_pid: dict[str, list[tuple[str, str, float]]] = {}
+    off_name_by_pid: dict[str, str] = {}
+    try:
+        from costflow.db import OffProcessCostDAO
+        from costflow.services.off_process_cost import (
+            normalised_in_dynamic,
+            record_key_for,
+            to_amount,
+        )
+
+        for r in OffProcessCostDAO(db).list(org_id):
+            if normalised_in_dynamic(r.get("include_in_dynamic")) != "是":
+                continue
+            opid = str(r.get("project_id") or "")
+            off_leaves_by_pid.setdefault(opid, []).append(
+                (
+                    record_key_for(r.get("id")) + "-L0",  # 唯一 row_id(leaf_items 按 row_id 去重)
+                    str(r.get("cost_code") or ""),
+                    to_amount(r.get("amount")),
+                )
+            )
+            if str(r.get("project_name") or ""):
+                off_name_by_pid.setdefault(opid, str(r.get("project_name")))
+    except Exception as e:  # noqa: BLE001 — off-process 取数失败不应中断合计(退化为不含 off-process, 同旧)
+        print(f"_commitment_incurred_by_project off-process warning: {e}")
+
     # 3) 每项目把其(计入动态、已确认)叶子整桶喂 contract_incurred_amount → 承诺口径已发生。
     out: dict[str, float] = {}
-    for pid, items in assignments_by_project.items():
+    assign_by_pid = {str(pid): items for pid, items in assignments_by_project.items()}
+    for pid in set(assign_by_pid) | set(off_leaves_by_pid):  # 含 off-process-only 项目
+        items = assign_by_pid.get(pid, [])
         bucket = [
             (None, _BucketLeaf(it.row_id, it.amount, code_by_rowid.get(str(it.row_id), "")))
             for it in items
         ]
+        for off_rowid, off_code, off_amt in off_leaves_by_pid.get(pid, []):
+            bucket.append((None, _BucketLeaf(off_rowid, off_amt, off_code)))
         commit = None
         if commitment_index is not None:
             pname = next(
@@ -1603,11 +1637,9 @@ def _commitment_incurred_by_project(
                     if name_by_rowid.get(str(it.row_id), "")
                 ),
                 "",
-            )
+            ) or off_name_by_pid.get(pid, "")  # off-process-only 项目用 off-process 行的项目名
             commit = commitment_index.commitment_for_project(pname) if pname else {}
-        out[str(pid)] = contract_incurred_amount(
-            bucket, contracts_by_row, commitment_by_code=commit
-        )
+        out[pid] = contract_incurred_amount(bucket, contracts_by_row, commitment_by_code=commit)
     return out
 
 

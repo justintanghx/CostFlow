@@ -602,6 +602,12 @@ class MainWindow(
                 self, "_v2_rerecognize_after_master_change"
             ):
                 self._v2_rerecognize_after_master_change()
+            # ★审计 A2(2026-06-21): 合同/工人主数据变(别机同步或本地改)→ 必须先**向合同对齐+重识别并落库**,
+            # 否则流程 recognized_cost_code 停在与合同不同的兄弟码上 → 承诺与实付落两键被 max 各算一次 = 已发生
+            # 双计(且明细走引擎已对齐、合计走 DB 读旧码 → 明细≠合计)。旧实现只 _v2_recalc_and_refresh 纯聚合,
+            # 不重对齐 → 此双计在台账同步后悄悄出现。预算变不影响识别码, 仍只需纯聚合。
+            if (types & {"contract", "worker"}) and hasattr(self, "_v2_realign_flows_to_contracts"):
+                self._v2_realign_flows_to_contracts()
             # 合同/预算/工人变 → 重算聚合(合同匹配/预算/工人码在 build 时现算, 经 _v2_mark_db_dirty 失效)。
             if (types & {"contract", "budget", "worker"}) and hasattr(
                 self, "_v2_recalc_and_refresh"
@@ -693,7 +699,10 @@ class MainWindow(
                 # 与全量逐字节相同)。识别输入也变了 / 首次同步无基线 → 不设提示 → 退回全量重拆(全量用当前
                 # 索引重识别, 不滞后)。提示由 _maybe_start_split_precompute 读后即清(一次性消费)。
                 src_applied = [s for s in (pull.get("source_applied") or []) if s]
-                recog_inputs = {"project", "vendor", "cost_code_dict"}
+                # 审计 A2: contract/worker 也是「识别码输入」(向合同对齐 / 工种码)。若它们随本次同步变了,
+                # 不能走 Stage B 窄化(只重拆变化来源), 必须全量重拆重对齐, 否则受新合同/工种影响的其余流程
+                # 停在旧码 → 双计。(contract-only 无源变时本方法上方 fp 早退, 由 master 传播路径兜底。)
+                recog_inputs = {"project", "vendor", "cost_code_dict", "contract", "worker"}
                 if src_applied and had_master_baseline and not (master_changed & recog_inputs):
                     self._v2_sync_changed_sources = set(src_applied)
                 else:

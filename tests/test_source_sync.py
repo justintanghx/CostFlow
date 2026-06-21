@@ -41,7 +41,7 @@ class FakeCloud:
     def pull_rows(self, table, since=0.0):
         return self.server.rows_since(table, since)
 
-    def pull_rows_columns(self, table, since=0.0, columns=("*",)):
+    def pull_rows_columns(self, table, since=0.0, columns=("*",), *, page_size=1000, order_by=()):
         rows = self.server.rows_since(table, since)
         if "*" in columns:
             return [dict(r) for r in rows]
@@ -145,7 +145,9 @@ def test_pull_offline_when_table_missing(tmp_path):
     db = Database(str(tmp_path / "a.db"))
 
     class _NoTableCloud(FakeCloud):
-        def pull_rows_columns(self, table, since=0.0, columns=("*",)):
+        def pull_rows_columns(
+            self, table, since=0.0, columns=("*",), *, page_size=1000, order_by=()
+        ):
             raise RuntimeError("relation does not exist")
 
     res = SourceSyncService(_NoTableCloud(server), db).pull()

@@ -28,10 +28,12 @@ class _FakeCloud:
             return [dict(r) for r in rows]
         return [{c: r.get(c) for c in columns} for r in rows]
 
-    def remote_count(self, table, *, exclude_deleted=False):
+    def remote_count(self, table, *, exclude_deleted=False, user_modified_only=False):
         rows = self.remote.get(table, [])
         if exclude_deleted:
             rows = [r for r in rows if int(r.get("is_deleted") or 0) == 0]
+        if user_modified_only:
+            rows = [r for r in rows if int(r.get("is_user_modified") or 0) == 1]
         return len(rows)
 
 

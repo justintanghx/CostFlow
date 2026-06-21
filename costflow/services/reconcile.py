@@ -95,8 +95,12 @@ def reconcile(
             out.append(TableReconcile(t, 0, 0, error=f"本地: {e}"))
             continue
         try:
-            # 云端同口径: 也只数有效行(排除墓碑), 否则本机已排墓碑、云端含墓碑 → 永远对不上。
-            remote = cloud.remote_count(t, exclude_deleted=_has_is_deleted(db, t))
+            # 云端同口径: 也只数有效行(排除墓碑)+ split_rows 只数手动行(审计 A5), 否则永远对不上。
+            remote = cloud.remote_count(
+                t,
+                exclude_deleted=_has_is_deleted(db, t),
+                user_modified_only=(t in _LOCAL_COUNT_FILTER),
+            )
         except Exception as e:  # noqa: BLE001 — 云端表缺失/网络
             out.append(TableReconcile(t, local, 0, error=f"云端: {e}"))
             continue
@@ -177,12 +181,19 @@ def _remote_fingerprints(cloud, etype: str, mirror) -> Dict[str, str]:
     """云端某镜像表的 {主键 → 版本指纹}(分页只取主键+revision+is_deleted, 滤掉软删)。"""
     key_cols = list(mirror.key_cols)
     presence_only = etype in _PRESENCE_ONLY_ENTITIES
+    # ★审计 A5: split_rows 本地只数手动行(_LOCAL_COUNT_FILTER), 云端必须**同口径**只数 is_user_modified=1,
+    # 否则云端的自动行(撤销手动行后推上去的自动内容)/旧手动孤儿与本地对不上 = 永久假红灯。
+    user_mod_only = mirror.table in _LOCAL_COUNT_FILTER
     cols = key_cols + ["is_deleted"] + ([] if presence_only else ["revision"])
+    if user_mod_only and "is_user_modified" not in cols:
+        cols = cols + ["is_user_modified"]
     out: Dict[str, str] = {}
     # order_by=主键 → 分页全序稳定(否则 >1000 行的表跨页跳/重行造成假分叉, 评审 REAL#3/#7/#8)。
     for r in cloud.pull_rows_columns(mirror.table, 0.0, cols, order_by=tuple(key_cols)):
         if int(r.get("is_deleted") or 0) != 0:
             continue  # 只数有效行(与本地同口径)
+        if user_mod_only and int(r.get("is_user_modified") or 0) != 1:
+            continue  # 与本地 is_user_modified=1 口径对称, 不数自动行
         key = ":".join(str(r.get(c)) for c in key_cols)
         out[key] = "" if presence_only else str(r.get("revision"))
     return out

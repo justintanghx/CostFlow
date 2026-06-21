@@ -118,7 +118,15 @@ class ContractIndex:
                 if material_flow and rc.method_suffix != "0020":
                     continue  # 材料流程只归材料合同(section/division 统一)
                 hits.append(rc)
-            return hits[0] if len(hits) == 1 else None
+            if not hits:
+                return None
+            # 唯一性按【目标叶子码】判, 非按【命中合同行数】(审计 A3): 同(项目,section,供应商)下重复录入/
+            # 同供应商多份已签合同, 只要它们 leaf_code 相同→对齐目标唯一→照常归该统一码(否则 len(hits)>1
+            # 伪歧义返 None, 流程停在兄弟码上, 承诺与实付落两键被 max 各算一次=双计)。仅 ≥2 个**不同**目标码
+            # 才是真歧义→不对齐各算各的。
+            if len({rc.leaf_code for rc in hits}) == 1:
+                return hits[0]
+            return None
 
         hit = _pick(f"{aa}-{bb}-0000")  # 流程自身二级(bb=='00' 时即其一级)的合同
         if hit is not None:

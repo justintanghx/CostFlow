@@ -1497,6 +1497,7 @@ class EditingMixin:
             "summary_latest_progress": "latest_progress",
             "summary_area_type": "area_type",
         }
+        saved = False
         try:
             if str(col_key).startswith("custom_"):
                 import time
@@ -1519,35 +1520,50 @@ class EditingMixin:
                     """,
                     (row_key, col_key, str(value or ""), now, now),
                 )
-                return
-            from costflow.services.project_views import ProjectProfileService
+                saved = True
+            else:
+                from costflow.services.project_views import ProjectProfileService
 
-            service = ProjectProfileService(self._costflow_db)
-            if col_key in profile_field_by_col:
-                service.update_field(
-                    project_id,
-                    profile_field_by_col[col_key],
-                    value,
-                    user_id=self._current_user_id(),
-                    source_window="cost_summary",
-                )
-                return
-            if col_key == "summary_pending_cost":
-                note = ""
-                if row is not None:
-                    note = str(row.raw_cells.get("summary_pending_cost_note") or "")
-                service.set_pending_cost_override(
-                    project_id,
-                    value,
-                    note=note,
-                    default_value_at_edit=default_pending,
-                    user_id=self._current_user_id(),
-                )
-                return
-            if col_key == "summary_pending_cost_note":
-                service.set_pending_cost_note(project_id, str(value or ""), user_id=self._current_user_id())
+                service = ProjectProfileService(self._costflow_db)
+                if col_key in profile_field_by_col:
+                    service.update_field(
+                        project_id,
+                        profile_field_by_col[col_key],
+                        value,
+                        user_id=self._current_user_id(),
+                        source_window="cost_summary",
+                    )
+                    saved = True
+                elif col_key == "summary_pending_cost":
+                    note = ""
+                    if row is not None:
+                        note = str(row.raw_cells.get("summary_pending_cost_note") or "")
+                    service.set_pending_cost_override(
+                        project_id,
+                        value,
+                        note=note,
+                        default_value_at_edit=default_pending,
+                        user_id=self._current_user_id(),
+                    )
+                    saved = True
+                elif col_key == "summary_pending_cost_note":
+                    service.set_pending_cost_note(
+                        project_id, str(value or ""), user_id=self._current_user_id()
+                    )
+                    saved = True
         except Exception as e:
             QMessageBox.warning(self, "成本汇总", f"保存成本汇总字段失败：\n{e}")
+            return
+        # ★审计 A1(2026-06-21): 成功落库后必须失效成本汇总缓存——否则 _revision_memo 记旧版 + 持久
+        # presenter_cache 留旧值 → 改「待发生成本」/项目类型/面积类型后界面仍显示旧值(连锁派生列全旧)。
+        # 与 include_in_dynamic / 字典 reload 两处既有做法一致。
+        if saved:
+            try:
+                from costflow.services.cache_coordinator import CacheCoordinator
+
+                CacheCoordinator(self._costflow_db).invalidate("cost_summary")
+            except Exception as e:  # pragma: no cover - defensive
+                print(f"cost_summary cache invalidate warning: {e}")
 
     def _v2_write_cell(self, record_id, col_key, value, row_id=None, old_value=None):
         """Persist a single cell value and refresh the affected row.

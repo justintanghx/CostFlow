@@ -112,7 +112,11 @@ class SourceSyncService:
         result: Dict[str, Any] = {"applied": [], "skipped": 0}
         wm = self._watermark()
         try:
-            metas = self.cloud.pull_rows_columns(SOURCE_BATCH_TABLE, wm, self._META_COLUMNS)
+            # 审计 A7 同类: SOURCE_BATCH_TABLE 不在 MIRROR_ENTITIES, 此处此前未传 order_by → 无 ORDER BY
+            # → 超 1000 源时 offset 分页落无序集漏行。按全局唯一 (org_id,source_key) 全序分页。
+            metas = self.cloud.pull_rows_columns(
+                SOURCE_BATCH_TABLE, wm, self._META_COLUMNS, order_by=("org_id", "source_key")
+            )
         except Exception:
             return result  # 服务器尚未建表 / 网络问题 → 空转(不报错, 不动本地)
         max_ts = wm

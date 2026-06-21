@@ -49,10 +49,12 @@ class _FakeCloud:
     def pull_remote_changes(self, progress=None):
         return (0, [])
 
-    def remote_count(self, table, *, exclude_deleted=False):
+    def remote_count(self, table, *, exclude_deleted=False, user_modified_only=False):
         rows = self.remote.get(table, [])
         if exclude_deleted:
-            return sum(1 for r in rows if int(r.get("is_deleted") or 0) == 0)
+            rows = [r for r in rows if int(r.get("is_deleted") or 0) == 0]
+        if user_modified_only:
+            rows = [r for r in rows if int(r.get("is_user_modified") or 0) == 1]
         return len(rows)
 
 

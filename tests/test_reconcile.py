@@ -14,7 +14,7 @@ class _FakeCloud:
         self.is_logged_in = logged_in
         self._counts = counts
 
-    def remote_count(self, table, *, exclude_deleted=False):
+    def remote_count(self, table, *, exclude_deleted=False, user_modified_only=False):
         v = self._counts.get(table)
         if isinstance(v, Exception):
             raise v

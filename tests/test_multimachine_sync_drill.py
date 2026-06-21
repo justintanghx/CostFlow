@@ -77,10 +77,12 @@ class _FakeServer:
             return rows
         return [{c: r.get(c) for c in columns} for r in rows]
 
-    def remote_count(self, table, *, exclude_deleted=False):
+    def remote_count(self, table, *, exclude_deleted=False, user_modified_only=False):
         rows = list(self.t.get(table, {}).values())
         if exclude_deleted:
             rows = [r for r in rows if int(r.get("is_deleted") or 0) == 0]
+        if user_modified_only:
+            rows = [r for r in rows if int(r.get("is_user_modified") or 0) == 1]
         return len(rows)
 
     def pull_remote_changes(self, progress=None):

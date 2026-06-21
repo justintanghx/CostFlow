@@ -408,19 +408,22 @@ def record_ids_for_sources(db: Database, source_keys: Iterable[str]) -> set[int]
 def staleness_is_source_content_only(cached_fp: str, current_fp: str) -> bool:
     """C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。
 
-    SQLite 拆分指纹 = ``version|sqlite|flow_count|imported_mx|fp_hash|dict_fp``。只有当新旧指纹的
-    **算法版本(version)与科目字典(dict_fp)都相同**, 过期才纯粹来自源行的增删改——此时未变来源的拆分
-    与全量重拆逐字节相同, 窄化重拆安全。版本一变(app 升级换了拆分规则)或字典一变(Cost Code 识别输入
-    变了, 可能影响任意记录)→ 必须全量重拆, 返回 False(退回原行为, 绝不漏算/滞后, owner #3)。
+    SQLite 拆分指纹 = ``version|sqlite|flow_count|imported_mx|fp_hash|dict_fp|ledger_fp``。只有当新旧指纹的
+    **算法版本(version)、科目字典(dict_fp)、合同台账(ledger_fp)都相同**, 过期才纯粹来自源行的增删改——此时
+    未变来源的拆分与全量重拆逐字节相同, 窄化重拆安全。版本一变(app 升级换了拆分规则)/字典一变(Cost Code
+    识别输入变了)/台账一变(向合同对齐目标变了)→ 必须全量重拆, 返回 False(退回原行为, 绝不漏算/滞后, owner #3)。
     """
     cached = str(cached_fp or "").split("|")
     current = str(current_fp or "").split("|")
-    # 两者都须是 sqlite 形态且字段齐全(6 段); 任一不是 → 不能证明安全 → False。
-    if len(cached) < 6 or len(current) < 6:
+    # 两者都须是 sqlite 形态且字段齐全(7 段: ...|dict_fp|ledger_fp); 任一不是 → 不能证明安全 → False。
+    if len(cached) < 7 or len(current) < 7:
         return False
     if cached[1] != "sqlite" or current[1] != "sqlite":
         return False
-    return cached[0] == current[0] and cached[5] == current[5]
+    # ★审计 A2(2026-06-21): 必须也比 idx6 ledger_fp。漏比它 → 合同台账变(别机同步/本地改)时仍判「仅源
+    # 内容变」→ 只重拆变化来源的记录, 跳过其余受新合同影响的流程行的「向合同对齐」→ 承诺与实付落两兄弟码
+    # 被 max 各算一次 = 已发生双计。
+    return cached[0] == current[0] and cached[5] == current[5] and cached[6] == current[6]
 
 
 # ---------------------------------------------------------------------------

@@ -93,23 +93,9 @@ class GridMixin:
                     print(f"_v2_force_recalc {fn} warning: {e}")
         # #6 真重算(owner 2026-06-18): 用当前科目释义字典就地重识别所有流程叶子行的 Cost Code(跳过手改)
         # → 工人/科目/费用类别 视角的识别 Cost Code 随之刷新。旧快速重算不做这步, 故工人识别CostCode 恒空、
-        # 重算无效(只有重导字典才更新)。秒级、不重拆。
-        flows_changed = 0
-        try:
-            engine = getattr(self, "_costflow_split_engine", None)
-            db = getattr(self, "_costflow_db", None)
-            if engine is not None and db is not None and hasattr(engine, "re_recognize_flows"):
-                from costflow.cost_code import load_cost_codes_from_db
-
-                self._costflow_cost_codes = load_cost_codes_from_db(db)
-                engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
-                self._v2_attach_contract_index(engine)  # v18 合同口径: 用最新台账重建对齐索引
-                records_by_id = {
-                    rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
-                }
-                flows_changed = engine.re_recognize_flows(records_by_id)
-        except Exception as e:  # noqa: BLE001
-            print(f"_v2_force_recalc re_recognize_flows warning: {e}")
+        # 重算无效(只有重导字典才更新)。秒级、不重拆。改了码的 record 随即落库(审计 A2: 否则合计走 DB
+        # 读旧码与明细不一致+双计)。
+        flows_changed = self._v2_realign_flows_to_contracts()
         self._v2_refresh_all_views()
         QMessageBox.information(
             self,
@@ -193,6 +179,37 @@ class GridMixin:
         ci = self._v2_build_commitment_index()
         if ci is not None:
             engine.set_contract_index(ci)
+
+    def _v2_realign_flows_to_contracts(self) -> int:
+        """用当前字典 + 台账就地重识别非手改流程叶子的 Cost Code 并**向合同对齐**(不重拆), 再把**实际改了
+        码**的 record 持久化到 split_rows。返回改动行数。
+
+        ★为何要持久化(审计 A2, 2026-06-21): 科目/费用类别视角的**逐码明细**走引擎内存行(对齐已生效),
+        但**合计行/底部状态栏**经 _v2_canonical_incurred_by_project → 成本汇总, 后者从 ``split_rows`` **DB**
+        读 recognized_cost_code。只改内存不落库 → 合计读旧兄弟码 → 承诺与实付落两键被 max 各算一次 = 双计,
+        且明细(已对齐)≠合计。故重识别后必须把改了码的 record 落库, 两条路径同源。只有自动行码会变, 手动行
+        冻结; 自动行不入同步队列(_v2_enqueue_split_rows 仅手动行)→ 各机各自对齐, 无 ping-pong。"""
+        engine = getattr(self, "_costflow_split_engine", None)
+        db = getattr(self, "_costflow_db", None)
+        if engine is None or db is None or not hasattr(engine, "re_recognize_flows"):
+            return 0
+        try:
+            from costflow.cost_code import load_cost_codes_from_db
+
+            self._costflow_cost_codes = load_cost_codes_from_db(db)
+            engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
+            self._v2_attach_contract_index(engine)  # 用最新台账重建对齐索引
+            records_by_id = {
+                rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
+            }
+            changed = engine.re_recognize_flows(records_by_id)
+            rids = sorted(getattr(engine, "last_realigned_record_ids", None) or ())
+            if rids and hasattr(self, "_v2_persist_split_records"):
+                self._v2_persist_split_records(rids)  # 落库, 合计/状态栏与明细同源
+            return changed
+        except Exception as e:  # noqa: BLE001 — 重对齐失败不应中断
+            print(f"_v2_realign_flows_to_contracts warning: {e}")
+            return 0
 
     def _v2_force_resplit(self) -> None:
         """owner: 在软件内「完整重新识别(重拆)」——不用重开软件。

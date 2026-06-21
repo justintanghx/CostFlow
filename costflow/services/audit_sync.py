@@ -112,7 +112,7 @@ class AuditSyncService:
         return result
 
     # ---- pull: 拉云端新审计行, 按 uid 去重追加(+ 仅补「已恢复」标记) ----
-    def pull(self, *, limit: int = 1000) -> Dict[str, int]:
+    def pull(self) -> Dict[str, int]:
         """拉 ``cloud_audit_log`` 里 ``updated_at`` 过水位线的远端行, 按 ``uid`` 去重:
         本地没有 → 追加插入(``synced=1``, 不回推); 已有且远端带 ``restored_at`` 本地没有 →
         只补「已恢复」标记。**绝不覆盖**本地任何原值。
@@ -121,7 +121,13 @@ class AuditSyncService:
         result = {"inserted": 0, "restored": 0}
         wm = self._watermark()
         try:
-            remote = self.cloud.pull_rows(AUDIT_TABLE, wm)
+            # ★审计 A7(2026-06-21): cloud_audit_log **不在** MIRROR_ENTITIES → pull_rows 的
+            # _mirror_key_cols 返 () → 无 ORDER BY → 超 1000 有效行时 offset 分页落在无序结果集上,
+            # 边界行被静默跳过且水位线越过 = **永久漏审计行**(append-only 永不回补)。显式按全局唯一
+            # (org_id,uid) 全序分页根治。
+            remote = self.cloud.pull_rows_columns(
+                AUDIT_TABLE, wm, ("*",), order_by=("org_id", "uid")
+            )
         except Exception:
             return result  # 服务器尚未建表 / 网络问题 → 空转
         if not remote:

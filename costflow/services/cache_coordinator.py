@@ -34,20 +34,27 @@ def _presenter_namespace_revision(db: Database, namespace: str) -> str:
     # P1 财务单一口径(#5/#7): 成本汇总「已发生」改用**承诺口径**(project_views._commitment_incurred_by_project,
     # 复用合同台账匹配)→ 它依赖合同台账(头/明细)+ 人工归属覆盖, 这三张表必须进失效指纹, 否则改了
     # 合同台账后成本汇总/状态栏的已发生不刷新(看不到新数)。
-    for table in (
-        "cloud_budget_rows",
-        "cloud_project_budget_versions",
-        "cloud_external_costs",
-        "cloud_cost_overrides",
-        "cloud_contract_ledger",
-        "cloud_contract_ledger_lines",
-        "cloud_contract_row_overrides",
+    # ★审计 A1(2026-06-21): 此前两个表名**拼错**(cloud_external_costs / cloud_cost_overrides 都不存在
+    # → _table_exists 恒 False → 指纹恒为常量 ':0:0', 永不变), 且漏了 cloud_project_profile。后果: 改
+    # 「待发生成本」(cloud_project_cost_overrides)/项目类型/面积类型(cloud_project_profile)后, 成本汇总
+    # 缓存指纹不变 → 界面显示旧值(连锁派生: 待发生→动态成本→预算超支→剩余应付→面积单位指标)。
+    # (table, has_org_id): external_cost_snapshots **无 org_id 列**, 不能按 org 过滤。
+    for table, has_org in (
+        ("cloud_budget_rows", True),
+        ("cloud_project_budget_versions", True),
+        ("external_cost_snapshots", False),  # 修正自不存在的 cloud_external_costs
+        ("cloud_project_cost_overrides", True),  # 修正自不存在的 cloud_cost_overrides(待发生成本)
+        ("cloud_project_profile", True),  # 新增: 项目类型/面积类型经此表
+        ("cloud_contract_ledger", True),
+        ("cloud_contract_ledger_lines", True),
+        ("cloud_contract_row_overrides", True),
     ):
         if not _table_exists(db, table):
             parts.append(f"{table}:0:0")
             continue
+        where = "WHERE org_id='local'" if has_org else ""
         row = db.fetchone(
-            f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM {table} WHERE org_id='local'"
+            f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM {table} {where}"  # noqa: S608
         )
         if row:
             parts.append(f"{table}:{int(row['n'] or 0)}:{row['mx']}")

@@ -267,6 +267,31 @@ class SyncEngine:
             return float(a) == float(b)  # int 40000 == float 40000.0(REAL#6)
         return str(a) == str(b)  # 文本(含数值型文本)精确比, 绝不强转误判等
 
+    #: A6: 判断手改拆分行远端是否真与本地不同的内容列(不比 updated_at/revision 等元数据)。
+    _SPLIT_CONTENT_COLS = (
+        "split_amount",
+        "project_name",
+        "cost_code",
+        "recognized_cost_code",
+        "recognized_project_name",
+        "recognized_project_id",
+        "recognized_cost_code_state",
+        "is_deleted",
+    )
+
+    @classmethod
+    def _split_content_differs(cls, local, remote: Dict[str, object]) -> bool:
+        """本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。"""
+        try:
+            lkeys = set(local.keys())
+        except Exception:  # noqa: BLE001
+            lkeys = set()
+        for c in cls._SPLIT_CONTENT_COLS:
+            lv = local[c] if c in lkeys else None
+            if not cls._val_eq(lv, remote.get(c)):
+                return True
+        return False
+
     def _handle_occ_reject(
         self,
         mirror: _Mirror,
@@ -548,6 +573,33 @@ class SyncEngine:
                     result["conflicts"] = int(result["conflicts"]) + 1
                 result["protected_local"] = int(result.get("protected_local", 0)) + 1
                 return  # ★不覆盖本地 pending 编辑(用户刚改的赢)
+            # ★审计 A6(2026-06-21): split_rows 的 updated_at 被服务器 cf_stamp_server_time 重盖成「到达
+            # 时刻」, 墙钟 LWW 实为按推送先后判赢(非编辑先后)。若本地是用户手改行(is_user_modified=1, 且已
+            # 推过→不在 pending)、远端内容确实不同 → **不静默覆盖**, 落 conflict_log 保留本地交人工(对齐 Lane A
+            # 语义)。自动行(各机同源、内容相同)不受此护, 覆盖无害。彻底修需服务器侧对 split_rows 不重盖编辑时刻。
+            if mirror.table == "split_rows":
+                lrow = self.db.fetchone(
+                    f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+                    (org_id, *keyvals),
+                )
+                if (
+                    lrow is not None
+                    and int((lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0) == 1
+                    and self._split_content_differs(lrow, remote)
+                ):
+                    clog = ConflictLogDAO(self.db)
+                    if not clog.has_unresolved(etype, ekey):
+                        clog.append(
+                            entity_type=etype,
+                            entity_key=ekey,
+                            field_key="",
+                            local_value="(本地手改拆分行·已保留)",
+                            remote_value="(云端较新但服务器时间戳非编辑序→保留本地手改, 交人工核对)",
+                            payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
+                        )
+                        result["conflicts"] = int(result["conflicts"]) + 1
+                    result["protected_local"] = int(result.get("protected_local", 0)) + 1
+                    return  # 不覆盖本地手改拆分行(防服务器时间戳竞态静默丢)
         self._write_remote(mirror, remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
         # v28: 手动拆分行被拉下来 → 计数, UI 线程据此重水合引擎 + 刷新(否则别机改动要重启才见)。

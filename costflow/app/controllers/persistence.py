@@ -681,11 +681,60 @@ class PersistenceMixin:
         if cache is None or engine is None:
             return
         ids = list(dict.fromkeys(record_ids or []))
+        db = getattr(self, "_costflow_db", None)
+        # ★审计 A5(2026-06-21): replace_record_rows 会**硬删**该 record 全部行(含已上云的手动行)再插自动行。
+        # 被移除/改回自动的手动行若不补墓碑/不重推 → 云端孤儿(别机仍按已撤销的人工项目/CostCode/金额算 +
+        # 对账假红灯 + 全量补齐时墙钟 LWW 复活已撤销的人工拆分)。故替换前快照手动行标识列, 替换后据其新状态收口。
+        manual_before = []
+        if db is not None and ids:
+            try:
+                ph = ",".join("?" for _ in ids)
+                manual_before = db.fetchall(
+                    f"SELECT row_id, record_id, level, sort_order FROM split_rows "
+                    f"WHERE org_id='local' AND is_user_modified=1 AND COALESCE(is_deleted,0)=0 "
+                    f"AND record_id IN ({ph})",  # noqa: S608 — 占位符参数化
+                    tuple(int(i) for i in ids),
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"_v2_replace_record_rows snapshot warning: {e}")
         try:
             cache.replace_record_rows(engine, ids)
         except Exception as e:
             print(f"split cache replace warning: {e}")
-        self._v2_enqueue_split_rows(ids)  # v28: 同上
+        self._v2_reconcile_reverted_manual_rows(manual_before)
+        self._v2_enqueue_split_rows(ids)  # v28: 仍按原逻辑补推现存手动行
+
+    def _v2_reconcile_reverted_manual_rows(self, manual_before) -> None:
+        """审计 A5: 替换后, 对快照里的手动行按新状态收口云端(否则孤儿: 别机显旧人工值/对账假红灯/复活)。
+        - 该 row_id 现已不在库(新增手动行被撤销)→ 补一条 ``is_deleted=1`` 墓碑 + 入队 → 别机据此删。
+        - 该 row_id 现是**自动行**(编辑过的自动行被改回自动, 同确定性 row_id)→ 显式入队推自动内容覆盖云端
+          旧手动孤儿(别机据此回到自动; 自动内容跨机同源, 幂等)。对账两侧均按 is_user_modified=1 口径(见
+          reconcile 对称过滤), 故云端这条 is_user_modified=0 行不再造成假红灯。"""
+        db = getattr(self, "_costflow_db", None)
+        enq = getattr(self, "_v2_enqueue_sync", None)
+        if db is None or enq is None or not manual_before:
+            return
+        import time as _t
+
+        now = str(_t.time())
+        for r in manual_before:
+            rid = str(r["row_id"])
+            try:
+                cur = db.fetchone(
+                    "SELECT is_user_modified FROM split_rows WHERE org_id='local' AND row_id=?",
+                    (rid,),
+                )
+                if cur is None:  # 硬删且未以同 row_id 重插 → 补墓碑
+                    db.execute(
+                        "INSERT INTO split_rows(row_id, record_id, level, sort_order, "
+                        "is_user_modified, updated_at, org_id, revision, is_deleted) "
+                        "VALUES(?,?,?,?,1,?, 'local', 1, 1)",
+                        (rid, int(r["record_id"]), int(r["level"]), int(r["sort_order"] or 0), now),
+                    )
+                # 无论补墓碑(canonical reread 据 is_deleted=1 推删)还是改回自动(推自动内容覆盖孤儿), 都入队。
+                enq("split_row", rid, {"org_id": "local", "row_id": rid})
+            except Exception as e:  # noqa: BLE001 — 单行收口失败不阻断其余
+                print(f"_v2_reconcile_reverted_manual_rows warning: {e}")
 
     def _v2_enqueue_split_rows(self, record_ids) -> None:
         """v28 全量上云 Part 2: 把给定 record 的**手动**拆分行(is_user_modified=1, 含软删 tombstone)
