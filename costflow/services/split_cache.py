@@ -340,10 +340,23 @@ def compute_cache_fingerprint(db: Database, source_path: str) -> str:
 
 
 def flow_record_key_map(db: Database) -> Dict[int, str]:
-    """Map stable ``record_id`` (hash of record_key) → business ``record_key``."""
-    out: Dict[int, str] = {}
+    """Map stable ``record_id`` (hash of record_key) → business ``record_key``.
+
+    卡顿根治: 此前每次编辑(金额/项目/科目)经 update_for_records 都全表扫 flow_transactions(3万行)
+    + 逐行哈希 ≈ 90ms 压在界面线程。该映射只依赖 flow_transactions 的 record_key(导入/同步才变,
+    编辑拆分行/单元格**不动** flow_transactions)。按廉价指纹(行数+max(updated_at))缓存在 db 上:
+    指纹不变直接复用, 省掉全表扫; flow_transactions 任何增删改(updated_at/行数变)→ 指纹变 → 重算,
+    绝不返回陈旧映射(record_key 错位会污染同步/孤儿清理, 故宁可指纹过度敏感: 改一条流程也重算一次)。"""
     if not _table_exists(db, "flow_transactions"):
-        return out
+        return {}
+    fp_row = db.fetchone(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM flow_transactions"
+    )
+    fp = (int(fp_row["n"] or 0), fp_row["mx"]) if fp_row else (0, 0)
+    cached = getattr(db, "_flow_record_key_map_cache", None)
+    if cached is not None and cached[0] == fp:
+        return cached[1]
+    out: Dict[int, str] = {}
     for row in db.fetchall("SELECT record_key FROM flow_transactions"):
         rk = str(row["record_key"] or "").strip()
         if not rk:
@@ -351,6 +364,7 @@ def flow_record_key_map(db: Database) -> Dict[int, str]:
         record_id = record_id_for_key(rk)
         if record_id > 0:
             out[record_id] = rk
+    setattr(db, "_flow_record_key_map_cache", (fp, out))
     return out
 
 

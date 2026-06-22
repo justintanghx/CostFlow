@@ -3388,31 +3388,31 @@ _Persistent split-row cache (Phase 1.5).._
 | function | `compute_source_revision` | 301 | Content revision for virtual SQLite sources (not file-backed). |
 | function | `compute_cache_fingerprint` | 328 | Unified fingerprint for Excel files or SQLite flow_transactions. |
 | function | `flow_record_key_map` | 342 | Map stable ``record_id`` (hash of record_key) → business ``record_key``. |
-| function | `invalidate_source_split_cache` | 357 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
-| function | `invalidate_split_rows_for_record_keys` | 363 | Remove auto-generated split rows for changed source keys. |
-| function | `record_ids_for_sources` | 383 | C3+ Stage B(信息数据网络): 给定变化的来源(source_key), 返回这些来源现有流程行的 ``record_id`` 集。 |
-| function | `staleness_is_source_content_only` | 408 | C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。 |
-| class | `CacheStatus` | 435 |  |
-| class | `SplitCacheService` | 442 | Read/write the persistent split-row cache. |
-| method | `SplitCacheService.__init__ `(private)`` | 449 |  |
-| method | `SplitCacheService.status` | 455 |  |
-| method | `SplitCacheService.is_fresh` | 472 |  |
-| method | `SplitCacheService.cached_fingerprint` | 475 | 已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。 |
-| method | `SplitCacheService.persisted_row_count` | 480 |  |
-| method | `SplitCacheService.try_hydrate` | 484 | Load persisted rows into ``engine``; returns row count hydrated. |
-| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 493 | Align persisted ``record_id`` values with current in-memory ids. |
-| method | `SplitCacheService.load_all` | 537 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
-| method | `SplitCacheService.store_all` | 542 | Persist every SplitRow currently held by ``engine``. |
-| method | `SplitCacheService.user_modified_record_ids` | 582 | 含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆 |
-| method | `SplitCacheService.finalize_incremental` | 597 | Refresh meta after incremental precompute without wiping existing rows. |
-| method | `SplitCacheService.update_for_records` | 621 | Re-persist only the supplied records (used after edits / refresh). |
-| method | `SplitCacheService.replace_record_rows` | 655 | 全量替换若干 record 的所有 split_rows(删该 record 全部行再插当前引擎行)。 |
-| method | `SplitCacheService.invalidate` | 673 | Force the next start to recompute splits (e.g. after a 自动更新). |
-| method | `SplitCacheService.clear_auto_rows` | 678 | Delete every non-user-modified split row. |
-| method | `SplitCacheService._insert_split_row `(private)`` | 693 |  |
-| method | `SplitCacheService._json_flags `(private)`` | 740 |  |
-| function | `split_row_to_persist_dict` | 746 |  |
-| function | `persist_engine_splits` | 767 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
+| function | `invalidate_source_split_cache` | 371 | Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate. |
+| function | `invalidate_split_rows_for_record_keys` | 377 | Remove auto-generated split rows for changed source keys. |
+| function | `record_ids_for_sources` | 397 | C3+ Stage B(信息数据网络): 给定变化的来源(source_key), 返回这些来源现有流程行的 ``record_id`` 集。 |
+| function | `staleness_is_source_content_only` | 422 | C3+ Stage B 安全闸: 判定拆分缓存「过期」是否**仅由源流程内容变化**引起(而非算法升级/字典变更)。 |
+| class | `CacheStatus` | 449 |  |
+| class | `SplitCacheService` | 456 | Read/write the persistent split-row cache. |
+| method | `SplitCacheService.__init__ `(private)`` | 463 |  |
+| method | `SplitCacheService.status` | 469 |  |
+| method | `SplitCacheService.is_fresh` | 486 |  |
+| method | `SplitCacheService.cached_fingerprint` | 489 | 已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。 |
+| method | `SplitCacheService.persisted_row_count` | 494 |  |
+| method | `SplitCacheService.try_hydrate` | 498 | Load persisted rows into ``engine``; returns row count hydrated. |
+| method | `SplitCacheService._remap_hydrate_rows `(private)`` | 507 | Align persisted ``record_id`` values with current in-memory ids. |
+| method | `SplitCacheService.load_all` | 551 | Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``. |
+| method | `SplitCacheService.store_all` | 556 | Persist every SplitRow currently held by ``engine``. |
+| method | `SplitCacheService.user_modified_record_ids` | 596 | 含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆 |
+| method | `SplitCacheService.finalize_incremental` | 611 | Refresh meta after incremental precompute without wiping existing rows. |
+| method | `SplitCacheService.update_for_records` | 635 | Re-persist only the supplied records (used after edits / refresh). |
+| method | `SplitCacheService.replace_record_rows` | 669 | 全量替换若干 record 的所有 split_rows(删该 record 全部行再插当前引擎行)。 |
+| method | `SplitCacheService.invalidate` | 687 | Force the next start to recompute splits (e.g. after a 自动更新). |
+| method | `SplitCacheService.clear_auto_rows` | 692 | Delete every non-user-modified split row. |
+| method | `SplitCacheService._insert_split_row `(private)`` | 707 |  |
+| method | `SplitCacheService._json_flags `(private)`` | 754 |  |
+| function | `split_row_to_persist_dict` | 760 |  |
+| function | `persist_engine_splits` | 781 | Write in-memory split rows to SQLite for scoped presenters and cost summary. |
 
 ### `costflow/services/sync_driver.py`
 
