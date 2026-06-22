@@ -1186,6 +1186,15 @@ class MainWindow(
             stop_engine()
         except Exception:
             pass
+        # ★WAL 维护(2026-06-23 事故根治): 关机前把预写日志(WAL)落盘并截断。长期使用 + 偶发并发
+        # 写堆积会让 -wal 文件涨到数百 MB(本机实测见过 206MB), 拖慢后续读写。此刻同步驱动已停、
+        # 缓存快照已做, 无并发读, TRUNCATE 能把 -wal 干净缩回最小。纯运维, 不改任何数据。
+        try:
+            db = getattr(self, "_costflow_db", None)
+            if db is not None:
+                db.checkpoint(truncate=True)
+        except Exception:
+            pass
         super().closeEvent(event)
 
     def script_dir(self):
@@ -5729,6 +5738,28 @@ def main():
         QApplicationClass = QApplication
     app = QApplicationClass(sys.argv)
     app.setStyle("Fusion")
+    # ★单实例锁(2026-06-23 事故根治): 软件启动偶尔慢一下(如版本升级后一次性重拆), 用户看着像
+    # 卡死就反复双击图标 → 每点一下就多开一个进程, 全都对同一个 SQLite 库同时同步+重拆, 抢同一把
+    # 写锁、撑爆 WAL、互相让缓存失效, 整机卡几分钟(owner 实测 6 分钟内开了 3 个实例打架)。这道闸
+    # 让第 2 个及以后的启动发现已有活实例后直接退出, 只提示一句, 绝不加入混战。纯前置门, 不碰
+    # 任何数据/同步/计算。详见 services/single_instance.py。设 COSTFLOW_ALLOW_MULTI_INSTANCE=1 可绕过。
+    try:
+        from costflow.services.single_instance import SingleInstanceGuard
+
+        _si_guard = SingleInstanceGuard("CostFlow")
+        if not _si_guard.try_acquire():
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.information(
+                None,
+                "CostFlow",
+                "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
+            )
+            return
+        # 挂到 app 上, 锁随进程存活, 进程退出/对象析构时自动释放。
+        app._costflow_single_instance = _si_guard
+    except Exception as e:  # noqa: BLE001 - guard must never block legit startup
+        print(f"single-instance guard warning: {e}")
     # 全量 app i18n: 安装全局界面英译挂钩(QMessageBox/标题/标签/按钮/动作/工具提示经 i18n.label()
     # 反查英文)。零风险——中文界面或未登记串原样返回, 仅英文界面命中已登记中文才换英文。必须在
     # 建任何窗口前装好, 让后续一切控件文本落地都过这层。详见 services/uitext.py。
