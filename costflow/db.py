@@ -134,20 +134,13 @@ class Database:
         # 经 fetchone_ro/fetchall_ro 走它、**完全不碰写锁** → 写事务再长也不挡读。query_only=ON 物理
         # 兜底(经此句柄绝不可能写)。RO 连接对象本身非线程并发安全 → 用一把**独立**轻锁(微秒级、与写锁
         # 无关)串其自身游标。RO 读看到的是已提交快照(WAL), 最多滞后一次提交, 对指纹/缓存类读完全够。
-        self._ro_lock = threading.Lock()
-        self._ro_conn: Optional[sqlite3.Connection] = None
-        try:
-            ro = sqlite3.connect(
-                path,
-                check_same_thread=False,
-                isolation_level=None,
-                detect_types=sqlite3.PARSE_DECLTYPES,
-            )
-            ro.row_factory = sqlite3.Row
-            ro.execute("PRAGMA query_only=ON")
-            self._ro_conn = ro
-        except Exception as e:  # noqa: BLE001 — RO 连接建失败则只读方法回退主连接(仍正确, 只是不提速)
-            print(f"read-only connection init warning: {e}")
+        # 每线程一条独立只读连接(threading.local): 只读查询互不串行、也不等写锁。单条共享 RO 连接
+        # +一把 _ro_lock 时, 一个慢只读读(如反复查 cloud_project_profile / 4.3万行水合)会把别的
+        # 只读读也卡住; 每线程独立则彻底无读读竞争。连接懒建(各线程首次只读时), query_only=ON 物理兜底。
+        self._ro_local = threading.local()
+        # 每线程「当前是否在写事务内」深度。fetchall/fetchone 据此自动路由: 事务内(读自己未提交)
+        # 走写连接保证正确; 事务外(纯读)走只读连接不等写锁。零审计风险、所有读一次性受益。
+        self._txn_local = threading.local()
 
     # 锁等待阈值(ms): 超过即打印 [perf] db.lock_wait——卡顿根治 P0 仪表, 把"主线程被后台写库
     # 事务卡住"从黑洞变成一行可见日志。快路径 acquire(blocking=False) 命中时零开销。
@@ -179,6 +172,7 @@ class Database:
         故开关绝不会在锁释放后仍为 1(否则会误抑制并发的真实用户编辑 = 重造丢入队 bug)。分批写库(store_all
         每批一个事务、批间 sleep 让锁)天然安全: sleep 时锁已释放、开关也已随提交回 0。"""
         self._acquire_lock_timed("transaction")
+        self._txn_local.depth = getattr(self._txn_local, "depth", 0) + 1
         try:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -192,6 +186,7 @@ class Database:
                 self._conn.execute("ROLLBACK")
                 raise
         finally:
+            self._txn_local.depth = getattr(self._txn_local, "depth", 1) - 1
             self._lock.release()
 
     def _set_suppress_outbox(self, on: bool) -> None:
@@ -246,28 +241,57 @@ class Database:
             self._lock.release()
 
     def fetchall(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
-        return list(self.execute(sql, params).fetchall())
+        # 自动路由(卡顿根治): 写事务内 → 写连接(读自己未提交, 正确); 事务外 → 本线程只读连接,
+        # 不等写锁。这让全仓所有只读查询一次性绕开写锁, 且读后写永远正确, 无需逐点改。
+        if getattr(self._txn_local, "depth", 0) > 0:
+            return list(self.execute(sql, params).fetchall())
+        ro = self._ro_conn_for_thread()
+        if ro is None:
+            return list(self.execute(sql, params).fetchall())
+        return list(ro.execute(sql, tuple(params)).fetchall())
 
     def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
-        return self.execute(sql, params).fetchone()
+        if getattr(self._txn_local, "depth", 0) > 0:
+            return self.execute(sql, params).fetchone()
+        ro = self._ro_conn_for_thread()
+        if ro is None:
+            return self.execute(sql, params).fetchone()
+        return ro.execute(sql, tuple(params)).fetchone()
+
+    def _ro_conn_for_thread(self) -> Optional[sqlite3.Connection]:
+        """取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。"""
+        ro = getattr(self._ro_local, "conn", None)
+        if ro is not None:
+            return ro
+        try:
+            ro = sqlite3.connect(
+                self.path,
+                check_same_thread=False,
+                isolation_level=None,
+                detect_types=sqlite3.PARSE_DECLTYPES,
+            )
+            ro.row_factory = sqlite3.Row
+            ro.execute("PRAGMA query_only=ON")
+        except Exception:
+            ro = None
+        self._ro_local.conn = ro
+        return ro
 
     def fetchall_ro(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
-        """只读查询: 走独立只读连接, **完全不碰写锁**(WAL 并发读)。仅用于纯 SELECT 的
-        缓存/指纹/水合类读 —— 看到的是已提交快照(最多滞后写连接一次提交, 这类读完全可接受)。
-        RO 连接建失败 → 回退加锁读(仍正确, 只是不提速)。绝不可用于「读自己刚写未提交的数据」。"""
-        ro = self._ro_conn
+        """只读查询: 走**本线程专属**只读连接, 完全不碰写锁、也不与其它只读读串行(WAL 并发读)。
+        仅用于纯 SELECT 的显示/缓存/指纹/水合类读 —— 看到的是已提交快照(最多滞后写连接一次提交,
+        这类读完全可接受)。连接建失败 → 回退加锁读(仍正确)。**绝不可用于「读自己刚写未提交的数据」。**"""
+        ro = self._ro_conn_for_thread()
         if ro is None:
             return self.fetchall(sql, params)
-        with self._ro_lock:
-            return list(ro.execute(sql, tuple(params)).fetchall())
+        return list(ro.execute(sql, tuple(params)).fetchall())
 
     def fetchone_ro(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
         """单行只读查询(同 :meth:`fetchall_ro` 语义)。"""
-        ro = self._ro_conn
+        ro = self._ro_conn_for_thread()
         if ro is None:
             return self.fetchone(sql, params)
-        with self._ro_lock:
-            return ro.execute(sql, tuple(params)).fetchone()
+        return ro.execute(sql, tuple(params)).fetchone()
 
     def checkpoint(self, *, truncate: bool = True) -> None:
         with self._lock:
@@ -280,13 +304,13 @@ class Database:
                 self._conn.close()
             except Exception:
                 pass
-            ro = getattr(self, "_ro_conn", None)
+            ro = getattr(getattr(self, "_ro_local", None), "conn", None)
             if ro is not None:
                 try:
                     ro.close()
                 except Exception:
                     pass
-                self._ro_conn = None
+                self._ro_local.conn = None
 
     # ---- schema migrations ---------------------------------------------------
     def _migrate(self) -> None:
