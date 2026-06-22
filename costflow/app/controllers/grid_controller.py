@@ -2236,8 +2236,8 @@ class GridMixin:
                 self._v2_grid_build_worker = worker  # 留引用防 GC; 旧 worker 结果靠令牌自弃
                 worker.start()
                 return
-            rows, _contracts = self._v2_grid_compute_rows(ctx)
-            self._v2_grid_apply_rows(ctx, rows)
+            payload = self._v2_grid_compute_rows(ctx)
+            self._v2_grid_apply_rows(ctx, payload)
         except Exception as e:
             import traceback
 
@@ -2275,8 +2275,7 @@ class GridMixin:
         if ctx is None:
             return
         try:
-            rows, _contracts = payload
-            self._v2_grid_apply_rows(ctx, rows)
+            self._v2_grid_apply_rows(ctx, payload)
         except Exception as e:  # noqa: BLE001 — 贴行失败不应崩主循环
             import traceback
 
@@ -2292,8 +2291,8 @@ class GridMixin:
         if ctx is None:
             return
         try:
-            rows, _contracts = self._v2_grid_compute_rows(ctx)
-            self._v2_grid_apply_rows(ctx, rows)
+            payload = self._v2_grid_compute_rows(ctx)
+            self._v2_grid_apply_rows(ctx, payload)
         except Exception as e:  # noqa: BLE001
             import traceback
 
@@ -2489,46 +2488,84 @@ class GridMixin:
                 # 超出淘汰最久没切的。
                 while len(gc_store) > 3:
                     gc_store.pop(next(iter(gc_store)))
-        return rows, contracts_by_row
-
-    def _v2_grid_apply_rows(self, ctx, rows):
-        """data-grid 分支 APPLY 段(贴 Qt + 合计 + 状态栏, 必须在界面线程跑)。
-
-        flag ON 时由 worker ``done`` 信号(已是界面线程的排队槽)回调; flag OFF 时同步直调。"""
-        records = ctx["records"]
-        hide_split_ids = ctx["hide_split_ids"]
-        is_cost_summary = ctx["is_cost_summary"]
-        warn_too_many = ctx["warn_too_many"]
-        refresh_start = ctx.get("refresh_start", time.perf_counter())
+        # footer(合计行)+ 锚值也在 compute 算 → 异步时一并挪后台线程, apply 只剩贴 Qt
+        # (footer 求和 0.24-0.38s 不再压界面线程)。footer 按**未经表头筛选**的 rows 算;
+        # apply 段若检测到表头筛选改变了行集, 会按筛选后行重算(罕见路径)。build_footer_row 纯求和、
+        # 不读 presenter 线程私有上下文, 故界面线程后续即便用它也一致。
+        from costflow.views.grid_columns import visible_columns
         from costflow.views.presenter import build_footer_row
 
-        if is_cost_summary:
-            rows = self._v2_filter_cost_summary_rows(rows)
-        self._v2_base_grid_rows = list(rows)
-        rows = self._v2_apply_header_filters_to_rows(rows)
+        records = ctx["records"]
+        hide_split_ids = ctx["hide_split_ids"]
+        budget_anchor = self._v2_budget_grand_total_for_records(
+            records, hide_split_row_ids=hide_split_ids
+        )
+        incurred_anchor = self._v2_incurred_grand_total_for_records(
+            records, hide_split_row_ids=hide_split_ids
+        )
         try:
-            from costflow.views.grid_columns import visible_columns
-
-            _budget_anchor = self._v2_budget_grand_total_for_records(
-                records, hide_split_row_ids=hide_split_ids
-            )
-            _incurred_anchor = self._v2_incurred_grand_total_for_records(
-                records, hide_split_row_ids=hide_split_ids
-            )
-            # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
-            # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
-            _mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
-            self._v2_footer_anchor = (_mode_key0, _budget_anchor, _incurred_anchor)
             footer = build_footer_row(
                 rows,
                 visible_columns(self._v2_view_mode, self._v2_hidden_keys),
                 self._v2_view_mode,
-                budget_grand_total=_budget_anchor,
-                incurred_grand_total=_incurred_anchor,
+                budget_grand_total=budget_anchor,
+                incurred_grand_total=incurred_anchor,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(f"footer build warning: {e}")
             footer = None
+        return {
+            "rows": rows,
+            "contracts_by_row": contracts_by_row,
+            "footer": footer,
+            "budget_anchor": budget_anchor,
+            "incurred_anchor": incurred_anchor,
+        }
+
+    def _v2_grid_apply_rows(self, ctx, payload):
+        """data-grid 分支 APPLY 段(贴 Qt + 合计 + 状态栏, 必须在界面线程跑)。
+
+        ``payload`` = ``_v2_grid_compute_rows`` 的返回(含已在后台算好的 footer/锚值)。
+        flag ON 时由 worker ``done`` 信号(已是界面线程的排队槽)回调; flag OFF 时同步直调。"""
+        records = ctx["records"]
+        is_cost_summary = ctx["is_cost_summary"]
+        warn_too_many = ctx["warn_too_many"]
+        refresh_start = ctx.get("refresh_start", time.perf_counter())
+        from costflow.views.grid_columns import visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        rows0 = payload["rows"]
+        footer0 = payload.get("footer")
+        budget_anchor = payload.get("budget_anchor")
+        incurred_anchor = payload.get("incurred_anchor")
+
+        if is_cost_summary:
+            rows = self._v2_filter_cost_summary_rows(rows0)
+        else:
+            rows = rows0
+        self._v2_base_grid_rows = list(rows)
+        filtered = self._v2_apply_header_filters_to_rows(rows)
+        # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
+        # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
+        mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        self._v2_footer_anchor = (mode_key0, budget_anchor, incurred_anchor)
+        # 无成本汇总过滤 且 表头筛选未移除任何行 → 直接用后台预算好的 footer(省 0.24-0.38s);
+        # 否则按当前(过滤后)行在界面线程重算 footer(罕见, 且行集更小)。
+        if (not is_cost_summary) and len(filtered) == len(rows0):
+            footer = footer0
+        else:
+            try:
+                footer = build_footer_row(
+                    filtered,
+                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                    self._v2_view_mode,
+                    budget_grand_total=budget_anchor,
+                    incurred_grand_total=incurred_anchor,
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"footer build warning: {e}")
+                footer = None
+        rows = filtered
         mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
         frozen_count = int(
             (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0

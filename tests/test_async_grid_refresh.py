@@ -46,6 +46,7 @@ def test_async_grid_rows_match_sync(loaded_window, monkeypatch):
     w._v2_mark_db_dirty()
     w._v2_refresh_grid(records)
     sync_proj = _row_projection(w._v2_base_grid_rows)
+    sync_anchor = getattr(w, "_v2_footer_anchor", None)
     assert len(sync_proj) > 0, "同步基线应有行(合成数据非空)"
 
     # 异步(flag 开)
@@ -54,8 +55,11 @@ def test_async_grid_rows_match_sync(loaded_window, monkeypatch):
     w._v2_refresh_grid(records)
     _drain_worker(w)
     async_proj = _row_projection(w._v2_base_grid_rows)
+    async_anchor = getattr(w, "_v2_footer_anchor", None)
 
     assert async_proj == sync_proj, "异步路径的网格行与同步不一致——绝不允许"
+    # footer 锚值(合计行的预算/已发生总额, 后台算)也必须与同步一致
+    assert async_anchor == sync_anchor, f"footer 锚值不一致: sync={sync_anchor} async={async_anchor}"
 
 
 def test_async_does_not_block_ui_thread(loaded_window, monkeypatch):
