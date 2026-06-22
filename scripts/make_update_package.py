@@ -30,8 +30,20 @@ def _sha256(path: str, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
+def _baked_version() -> str:
+    """读源码里的 ``costflow.__version__`` —— 打包二进制里实际烤进的版本号。
+
+    scripts/ 在仓库根下运行, 直接 import 即可; 取不到则空串(调用方据此报错或回退)。"""
+    try:
+        from costflow import __version__ as v
+
+        return str(v).strip()
+    except Exception:
+        return ""
+
+
 def build_package(
-    version: str,
+    version: str | None = None,
     dist_dir: str = os.path.join("dist", "CostFlow"),
     out_dir: str = "release_out",
     *,
@@ -43,7 +55,28 @@ def build_package(
     """打更新包 zip + 写 manifest.json。返回 manifest dict。
 
     zip 内放 ``<exe>`` 与 ``_internal/``(代码), **不放** translation_model / 用户数据。
+
+    ★更新 bug 根治(owner 2026-06-23 报障「点了更新重启后还弹更新」): manifest 的
+    ``latest_version`` **必须等于打包二进制里实际的** ``costflow.__version__``。否则——比如
+    manifest 写 2.1.0 但包里代码其实是 2.0.0——用户更新后装好的版本号永远追不上 manifest →
+    ``is_newer(2.1.0, 2.0.0)`` 恒真 → **无限弹更新**(这正是当时 COS 上 manifest=2.1.0 但用户
+    装好仍 < 2.1.0 的真因)。这里把版本号**单一锚定到** ``__version__``: 不传 version 就自动用
+    它; 传了就必须与它一致, 否则**立即报错**, 杜绝人手填错版本号造成的不一致。
     """
+    baked = _baked_version()
+    if version is None or str(version).strip() == "":
+        if not baked:
+            raise SystemExit("[版本] 无法读取 costflow.__version__, 请显式传 version 或修复导入。")
+        version = baked
+    else:
+        version = str(version).strip()
+        if baked and version != baked:
+            raise SystemExit(
+                f"[版本不一致] 你传的版本 {version!r} ≠ 代码里 costflow.__version__={baked!r}。\n"
+                "manifest 的 latest_version 必须等于打包二进制里的 __version__, 否则用户更新后\n"
+                "装好的版本号永远追不上 manifest → 无限弹更新。请先把 costflow/__init__.py 的\n"
+                f"__version__ 改成 {version} 并重新构建 dist, 或不传 version(自动用 {baked})。"
+            )
     if not os.path.isdir(dist_dir):
         raise FileNotFoundError(f"dist 目录不存在: {dist_dir}")
     internal = os.path.join(dist_dir, INTERNAL)
@@ -79,7 +112,12 @@ def build_package(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="打 CostFlow 自动更新包(代码 zip + manifest.json)")
-    ap.add_argument("version")
+    ap.add_argument(
+        "version",
+        nargs="?",
+        default=None,
+        help="发布版本号; 省略=自动用 costflow.__version__(推荐, 防写错)。传了则必须与之一致。",
+    )
     ap.add_argument("dist_dir", nargs="?", default=os.path.join("dist", "CostFlow"))
     ap.add_argument("out_dir", nargs="?", default="release_out")
     ap.add_argument("--url", default="", help="manifest 里的 zip 下载地址(放服务器后的真实 URL)")
@@ -94,8 +132,11 @@ def main() -> int:
         min_supported=a.min_supported,
         notes=a.notes,
     )
-    zip_path = os.path.join(a.out_dir, f"CostFlow-{a.version}.zip")
+    # ★用 build_package 实际解析出的版本(= __version__)命名/报告, 而非可能为 None 的入参。
+    resolved_version = m["latest_version"]
+    zip_path = os.path.join(a.out_dir, f"CostFlow-{resolved_version}.zip")
     size = os.path.getsize(zip_path)
+    print(f"[ok] 版本:   {resolved_version}  (= costflow.__version__, 已与包内二进制对齐)")
     print(f"[ok] 更新包: {zip_path}  ({size:,} B  sha256={m['sha256'][:16]}…)")
     print(f"[ok] 清单:   {os.path.join(a.out_dir, 'manifest.json')}")
     print("下一步(owner):")

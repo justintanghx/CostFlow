@@ -95,15 +95,21 @@ def test_make_update_package_excludes_model(tmp_path):
     (dist / "_selftest.txt").write_text("ok")
 
     out = tmp_path / "rel"
-    manifest = mup.build_package("2.1.0", str(dist), str(out), url="http://srv/CostFlow-2.1.0.zip")
-    zip_path = out / "CostFlow-2.1.0.zip"
+    # ★更新 bug 根治后: build_package 的版本号必须等于 costflow.__version__(否则报错), 故用它而非
+    # 硬编码版本, 测试才不随版本号变更而失效。
+    from costflow import __version__
+
+    manifest = mup.build_package(
+        __version__, str(dist), str(out), url=f"http://srv/CostFlow-{__version__}.zip"
+    )
+    zip_path = out / f"CostFlow-{__version__}.zip"
     assert zip_path.is_file()
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
     assert "CostFlow.exe" in names
     assert any(n.replace("\\", "/").startswith("_internal/") for n in names)
     assert not any("translation_model" in n for n in names)  # 模型不进更新包
-    assert manifest["latest_version"] == "2.1.0"
+    assert manifest["latest_version"] == __version__
     assert len(manifest["sha256"]) == 64
     # manifest 的 sha256 必须等于 zip 的真实 sha256(供客户端校验)。
     from costflow.services.updater import sha256_file

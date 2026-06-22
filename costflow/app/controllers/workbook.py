@@ -85,6 +85,23 @@ class WorkbookMixin:
                 if reply == QMessageBox.StandardButton.Yes:
                     os.startfile(os.path.dirname(snap.path))
             self._costflow_cache.start()
+            # ★更新后强制完整重算(owner 2026-06-23): 软件更新后, 算法/代码可能变了。若用户只更新代码
+            # 不重算数据, 界面显示的还是「旧逻辑算出来的数」——是错的。这里比对「上次完整重算时的版本」
+            # 与当前 __version__: 不一致(=更新过, 或首次装本特性)→ 标记挂起; 等数据加载完成
+            # (_on_v2_loaded)自动跑一次完整重拆(= owner 手动「重新识别」同一套, 用当前代码重算预算/
+            # 合同/工人 + 全量重拆+重识别)。重算真正完成才记下版本号(见 _on_split_precompute_finished /
+            # _v2_store_recompute_version), 故中途崩溃下次仍会重算, 绝不"只更新不重算"。
+            try:
+                from costflow import __version__ as _cur_ver
+                from costflow.db import SettingsDAO
+
+                _last_ver = SettingsDAO(self._costflow_db).get("app.recompute_version")
+                self._v2_pending_version_recompute = str(_last_ver or "") != str(_cur_ver)
+                if self._v2_pending_version_recompute:
+                    print(f"version recompute pending: {_last_ver!r} → {_cur_ver!r}")
+            except Exception as e:  # noqa: BLE001 — 检测失败不挡启动(退化为不强制重算)
+                print(f"version recompute check warning: {e}")
+                self._v2_pending_version_recompute = False
             # Phase 4 M4.4 — 同步驱动: 定时把本地改动推云 + 拉别机改动。仅在云端已配置 + 已登录时起
             # (单机/离线/未登录/测试不起 → 不联网、不积压)。
             try:
@@ -490,7 +507,15 @@ class WorkbookMixin:
                 self._v2_in_apply = False
 
             # Phase 1.5 — hydrate cache (if load worker did not), show grid, background delta.
-            self._maybe_start_split_precompute(path, records, split_engine is not None)
+            # ★更新后强制完整重算: 若 ensure_costflow 检测到版本变化, 首次加载完成后走「完整重拆」
+            # (auto=True, 静默不弹窗)而非常规增量预计算——它内部清自动行+失效缓存+重识别+后台重拆,
+            # 故跳过下面常规的 _maybe_start_split_precompute(避免重复)。只消费一次(随即置 False)。
+            if getattr(self, "_v2_pending_version_recompute", False):
+                self._v2_pending_version_recompute = False
+                print("更新后强制完整重算: 启动 force_resplit(auto=True)")
+                self._v2_force_resplit(auto=True)
+            else:
+                self._maybe_start_split_precompute(path, records, split_engine is not None)
             self._v2_startup_apply_filters()
             self._schedule_presenter_cache_warm()
 
@@ -660,13 +685,34 @@ class WorkbookMixin:
 
     def _show_split_precompute_status(self, missing_count: int, total_count: int) -> None:
         try:
-            self.lbl_excel_status.setText(
-                f"界面已先显示现有结果；后台重新识别 {missing_count:,} / {total_count:,} 条，"
-                "完成后自动更新…"
-            )
+            if getattr(self, "_v2_recompute_kind", None) == "version":
+                # 更新后强制完整重算: 让用户明白这是「软件已更新, 一次性按新算法重算」, 不是卡死。
+                self.lbl_excel_status.setText(
+                    f"软件已更新，正在按新版本重新计算全部数据（一次性，{missing_count:,} / "
+                    f"{total_count:,} 条，确保新算法生效）…"
+                )
+            else:
+                self.lbl_excel_status.setText(
+                    f"界面已先显示现有结果；后台重新识别 {missing_count:,} / {total_count:,} 条，"
+                    "完成后自动更新…"
+                )
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         except Exception:
             pass
+
+    def _v2_store_recompute_version(self) -> None:
+        """记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。
+
+        只在**完整重算真正完成**后调用(force_resplit 无可重拆时, 或重拆完成回调里), 不在启动时
+        提前写, 以免中途崩溃却记成"已重算"导致漏算。"""
+        try:
+            from costflow import __version__ as _cur_ver
+            from costflow.db import SettingsDAO
+
+            SettingsDAO(self._costflow_db).set("app.recompute_version", str(_cur_ver))
+            print(f"recompute version recorded: {_cur_ver}")
+        except Exception as e:  # noqa: BLE001
+            print(f"store recompute version warning: {e}")
 
     def _on_split_precompute_progress(self, done: int, total: int, message: str):
         try:
@@ -685,6 +731,13 @@ class WorkbookMixin:
             self._split_progress_dialog = None
         self._split_precompute_worker = None
         self._v2_contracts_by_row_cache = None
+        # ★更新后强制完整重算: 若本次重拆是「完整重算」(force_resplit 设的 in-flight 标记), 现在它真正
+        # 完成了 → 才记下当前版本号(app.recompute_version)。放在「完成」而非「启动」时记, 保证中途崩溃
+        # 下次仍会重算, 绝不"只更新不重算"。常规增量重拆(标记为 False)不动版本号。
+        if getattr(self, "_v2_full_recompute_in_flight", False):
+            self._v2_full_recompute_in_flight = False
+            self._v2_recompute_kind = None
+            self._v2_store_recompute_version()
         cache = getattr(self, "_costflow_cache", None)
         if cache is not None and hasattr(cache, "mark_dirty"):
             cache.mark_dirty()

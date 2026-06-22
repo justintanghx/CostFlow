@@ -212,12 +212,18 @@ class GridMixin:
             print(f"_v2_realign_flows_to_contracts warning: {e}")
             return 0
 
-    def _v2_force_resplit(self) -> None:
+    def _v2_force_resplit(self, auto: bool = False) -> None:
         """owner: 在软件内「完整重新识别(重拆)」——不用重开软件。
 
         复用启动时同一套安全机制: ``clear_auto_rows`` 只删自动行(``_DELETE_AUTO_ROWS_SQL`` 安全阀
         保留你手改过的识别行)→ 重建空引擎 → 失效拆分指纹 → 后台 SplitPrecomputeWorker 重拆+重新
-        识别"纯自动"记录(带进度条), 完成回调自动刷新。手改过的记录保持冻结、不被覆盖。"""
+        识别"纯自动"记录(带进度条), 完成回调自动刷新。手改过的记录保持冻结、不被覆盖。
+
+        ``auto=True``: 由「软件更新后强制完整重算」自动调用(见 workbook._on_v2_loaded)。此时**不弹
+        任何对话框**(改打印日志, 不打断启动), 进度提示也换成「软件已更新…」。两种调用都标记本次为
+        「完整重算」, 重拆完成(或无可重拆)时记下当前 ``app.recompute_version``, 供下次启动判断版本是否
+        又变了。背景(owner 2026-06-23): 软件更新可能改了算法/代码, 若只更新不重算, 显示的还是旧逻辑
+        算出的数(错的)→ 更新后必须强制按新代码完整重算一遍。"""
         from PyQt6.QtWidgets import QMessageBox
 
         db = self._costflow_db
@@ -225,11 +231,21 @@ class GridMixin:
         path = getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", None)
         records = list(getattr(self, "_costflow_records", None) or [])
         if db is None or cache is None or not path or not records:
-            QMessageBox.warning(self, "重新识别", "当前没有可重拆的数据。")
+            if auto:
+                print("force_resplit(auto): 当前无可重拆数据, 跳过(下次加载再试)")
+            else:
+                QMessageBox.warning(self, "重新识别", "当前没有可重拆的数据。")
             return
         if getattr(self, "_split_precompute_worker", None) is not None:
-            QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
+            if auto:
+                print("force_resplit(auto): 已有重拆任务在运行, 跳过")
+            else:
+                QMessageBox.information(self, "重新识别", "已有重拆任务在运行，请稍候。")
             return
+        # 标记本次为「完整重算」: 重拆完成回调(_on_split_precompute_finished)据此记下版本号;
+        # ``kind`` 还驱动进度提示文案(version=更新后自动 / manual=菜单手动)。
+        self._v2_full_recompute_in_flight = True
+        self._v2_recompute_kind = "version" if auto else "manual"
         # item4/5/10: 完整重新识别也用当前字典重识别预算 + 合同(预算/合同识别不在流程重拆里)。
         for fn in (
             "_v2_recognize_all_budgets",
@@ -254,14 +270,24 @@ class GridMixin:
             # already_hydrated=False → 先 hydrate 回用户手改行, 再后台重拆缺失的"纯自动"记录。
             started = self._maybe_start_split_precompute(path, records, already_hydrated=False)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "重新识别", f"启动重拆失败：\n{e}")
+            self._v2_full_recompute_in_flight = False
+            self._v2_recompute_kind = None
+            if auto:
+                print(f"force_resplit(auto) 启动重拆失败: {e}")
+            else:
+                QMessageBox.warning(self, "重新识别", f"启动重拆失败：\n{e}")
             return
         if not started:
-            # 没有需要重拆的记录(全是用户手改) → 直接刷新。
+            # 没有需要重拆的记录(全是用户手改) → 完整重算已完成 → 记下版本 + 刷新。
+            self._v2_full_recompute_in_flight = False
+            self._v2_recompute_kind = None
+            if hasattr(self, "_v2_store_recompute_version"):
+                self._v2_store_recompute_version()
             self._v2_refresh_all_views()
-            QMessageBox.information(
-                self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。"
-            )
+            if not auto:
+                QMessageBox.information(
+                    self, "重新识别", "没有需要重新识别的自动行（你手改的已保留）。"
+                )
 
     def _v2_apply_import_flash(self, rows) -> None:
         """把「本次导入/新增」的行就地标成浅黄, 方便用户一眼看到新行。两类标记:
@@ -2402,9 +2428,7 @@ class GridMixin:
             "view_val": view_val,
             "grid_sig": grid_sig,
             "warn_too_many": warn_too_many,
-            "cache_hit": self._v2_grid_cache_hit(
-                is_cost_summary, view_val, grid_sig
-            ),
+            "cache_hit": self._v2_grid_cache_hit(is_cost_summary, view_val, grid_sig),
         }
 
     def _v2_grid_cache_hit(self, is_cost_summary, view_val, grid_sig) -> bool:
