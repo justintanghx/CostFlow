@@ -12,6 +12,7 @@ inside the methods.
 
 from __future__ import annotations
 
+import os
 import time
 
 from PyQt6.QtCore import Qt
@@ -2206,209 +2207,367 @@ class GridMixin:
                     )
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
-            split_engine = self._costflow_split_engine
-            cost_codes = self._costflow_cost_codes
-            if split_engine is None or cost_codes is None:
-                self._v2_dyn_grid.set_rows([])
+            # ── DATA-GRID 分支(流程/科目/供应商/费用类别/工人名单)──────────────
+            # 卡顿根治 P1: 拆三段 —— GATHER(有副作用, 必须界面线程) / COMPUTE(纯只读重活,
+            # 可后台跑) / APPLY(贴 Qt, 界面线程)。flag OFF(默认) = 三段顺序同步执行,
+            # 行为与拆分前逐字节一致; flag ON 时把 COMPUTE 挪到后台 worker(见下面 fast-path)。
+            ctx = self._v2_grid_gather_ctx(records)
+            if ctx is None:
                 return
-            # 无流程成本注入: 科目/供应商/费用类别/工人名单 视角把「无流程成本」表算进动态成本
-            # (合成虚拟流程行)。流程视角/成本汇总 不注入(流程视角=真实流程; 合成行带 is_off_process
-            # 标记, 合同匹配/拆分缓存持久化 各自排除)。
-            if getattr(self._v2_view_mode, "value", "") in (
-                "cost_code",
-                "supplier",
-                "fee_category",
-                "worker_roster",
-            ):
-                records = self._v2_inject_off_process(records)
-            t0 = time.perf_counter()
-            self._v2_ensure_splits_for_records(records)
-            self._v2_perf("v2_refresh.ensure_splits", t0, records=len(records))
-            if hasattr(self, "lbl_table_hint"):
-                self.lbl_table_hint.setText("正在渲染数据展示栏...")
-                self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
-                # P3: 同上, 不再 processEvents()。
-            warn_too_many = len(records) > self.V2_GRID_WARN_RECORD_COUNT
-            # Fix 4: when the user has actively narrowed by project, only show
-            # the L2 / L3 sub-rows whose project matches. If a record only has
-            # one matching child, also hide its aggregate L1 so the column
-            # cleanly shows the single project.
-            t0 = time.perf_counter()
-            hide_split_ids = self._v2_compute_project_hide_ids(records)
-            parent_split_ids = set(split_engine.rows_to_hide_when_split_hidden())
-            # ?????? (toolbar toggle, bullet ?): hide L1 + parent L2's.
-            if self._v2_hide_split_rows:
-                hide_split_ids = set(hide_split_ids)
-                hide_split_ids.update(parent_split_ids)
-            else:
-                # When explicitly showing split parents, project-filter collapse
-                # must not keep aggregate parent rows hidden.
-                hide_split_ids = set(hide_split_ids) - parent_split_ids
-            # Phase 5.1/5.4 — pull contract aggregations from the engine so
-            # the presenter can fill contract-band cells. Falls back to {}
-            # when no contracts have been assigned yet (legacy / first-run).
-            self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
-            t0 = time.perf_counter()
-            contracts_by_row = self._v2_build_contracts_by_row(
-                split_engine, records, hide_split_row_ids=hide_split_ids
-            )
-            self._v2_perf("v2_refresh.contracts", t0, n=len(contracts_by_row))
-            budgets = self._v2_load_budgets()
-            user_modified_cells = self._v2_user_modified_cells()
-            adjustment_logs = self._v2_adjustment_logs()
-            external_costs = self._v2_load_external_costs()
-            analysis_overrides = self._v2_analysis_overrides()
-            is_cost_summary = getattr(self._v2_view_mode, "value", "") == "cost_summary"
-            cache_key = None
-            if is_cost_summary:
-                cache_key = (
-                    len(records),
-                    sum(int(getattr(r, "record_id", 0) or 0) for r in records),
-                    len(getattr(split_engine, "all_rows", {}) or {}),
-                    len(contracts_by_row),
-                    len(budgets),
-                    len(external_costs),
-                    len(analysis_overrides),
-                    getattr(self, "_v2_project_alias_version", 0),
-                    tuple(sorted(self._v2_summary_flow_types or set())),
-                    tuple(sorted(self._v2_summary_statuses or set())),
-                    tuple(sorted(self._v2_load_summary_project_filter(), key=str.casefold)),
-                    tuple(sorted((self._v2_get_cost_summary_token_overrides() or {}).items())),
-                )
-            # C1 切视角秒回: 成本汇总沿用其专用 key(含复杂筛选); 其它 build_rows 视角(流程/科目/费用
-            # 类别/供应商/合同)用通用 base-rows 缓存, sig 一致=数据/范围/视角态确实没变 → 复用 base rows、
-            # 跳过 build_rows(几万行重建)。sig over-key + 内容指纹双保险 → 绝不命中陈旧(owner 正确>快)。
-            view_val = getattr(self._v2_view_mode, "value", "")
-            grid_sig = (
-                None if is_cost_summary else self._v2_grid_cache_signature(records, hide_split_ids)
-            )
-            cs_cache = getattr(self, "_v2_cost_summary_cache", None)
-            gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
-            gr_entry = None if is_cost_summary else gr_cache.get(view_val)
-            if is_cost_summary and cs_cache and cs_cache.get("key") == cache_key:
-                rows = list(cs_cache.get("rows") or [])
-            elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
-                rows = list(gr_entry.get("rows") or [])
-                gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
-                gr_cache[view_val] = gr_entry
-            else:
-                t0 = time.perf_counter()
-                rows = build_rows(
-                    records,
-                    split_engine,
-                    cost_codes,
-                    view_mode=self._v2_view_mode,
-                    contracts_by_row=contracts_by_row,
-                    budgets=budgets,
-                    external_costs=external_costs,
-                    download_status=getattr(self, "_v2_download_status_by_record", {}),
-                    hide_split_row_ids=hide_split_ids,
-                    flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
-                    user_modified_cells=user_modified_cells,
-                    adjustment_logs=adjustment_logs,
-                    analysis_overrides=analysis_overrides,
-                    metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
-                    project_resolver=self._v2_project_resolver(),
-                    vendor_resolver=self._v2_vendor_resolver(),
-                    cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
-                    project_budgets_by_code=self._v2_project_budgets_for_records(
-                        records, hide_split_row_ids=hide_split_ids
-                    ),
-                    worker_roster=self._v2_load_worker_roster(),
-                    worker_codes_by_name=self._v2_worker_codes_by_name(),
-                    vendor_scope_by_id=self._v2_vendor_scope_by_id(),
-                )
-                self._v2_perf(
-                    "v2_refresh.build_rows",
-                    t0,
-                    rows=len(rows),
-                    records=len(records),
-                    view=getattr(self._v2_view_mode, "value", self._v2_view_mode),
-                )
-                if is_cost_summary:
-                    self._v2_cost_summary_cache = {"key": cache_key, "rows": list(rows)}
-                elif grid_sig is not None:
-                    gc_store = getattr(self, "_v2_grid_rows_cache", None)
-                    if gc_store is None:
-                        gc_store = {}
-                        self._v2_grid_rows_cache = gc_store
-                    gc_store.pop(view_val, None)  # 重插到末尾(LRU)
-                    gc_store[view_val] = {"sig": grid_sig, "rows": list(rows)}
-                    # 限内存: 只留最近 3 个视角的 base-rows(切视角秒回够用; FLOW 视角约 4 万行较占内存),
-                    # 超出淘汰最久没切的。
-                    while len(gc_store) > 3:
-                        gc_store.pop(next(iter(gc_store)))
-            if is_cost_summary:
-                rows = self._v2_filter_cost_summary_rows(rows)
-            self._v2_base_grid_rows = list(rows)
-            rows = self._v2_apply_header_filters_to_rows(rows)
-            try:
-                from costflow.views.grid_columns import visible_columns
+            ctx["refresh_start"] = refresh_start  # 让 apply 段沿用本次刷新的总计时起点
+            # fast-path 仅在: 开关开 + 缓存未命中 + 非成本汇总 + 无打开的子窗口 时启用;
+            # 任一不满足 → 走原同步路径。缓存命中由 compute 内部判定后这里再决定是否异步。
+            if self._v2_fast_path_enabled() and self._v2_grid_should_async(ctx):
+                self._v2_refresh_token = getattr(self, "_v2_refresh_token", 0) + 1
+                token = self._v2_refresh_token
+                # ★线程安全要害: done/failed 必须连 self(MainWindow=界面线程 QObject)的**绑定方法**,
+                # Qt 自动判定为 QueuedConnection → 回调在界面线程跑 → apply_state 改 Qt 控件才安全。
+                # (连局部闭包/lambda 会退化成 DirectConnection, 回调在后台线程跑 → 改控件必崩。)
+                # ctx/token 存 self 上, 回调用最新的; 陈旧 worker 的 done 经令牌判定丢弃。
+                self._v2_grid_build_ctx = ctx
+                # worker 跑的纯计算 fn 在后台线程执行(这是有意的); 信号槽才回界面线程。
+                fn = lambda: self._v2_grid_compute_rows(ctx)  # noqa: E731
 
-                _budget_anchor = self._v2_budget_grand_total_for_records(
-                    records, hide_split_row_ids=hide_split_ids
-                )
-                _incurred_anchor = self._v2_incurred_grand_total_for_records(
-                    records, hide_split_row_ids=hide_split_ids
-                )
-                # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
-                # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
-                _mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
-                self._v2_footer_anchor = (_mode_key0, _budget_anchor, _incurred_anchor)
-                footer = build_footer_row(
-                    rows,
-                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
-                    self._v2_view_mode,
-                    budget_grand_total=_budget_anchor,
-                    incurred_grand_total=_incurred_anchor,
-                )
-            except Exception as e:
-                print(f"footer build warning: {e}")
-                footer = None
-            mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
-            frozen_count = int(
-                (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
-            )
-            t0 = time.perf_counter()
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                self._v2_dyn_grid.apply_state(
-                    rows=rows,
-                    footer=footer,
-                    mode=self._v2_view_mode,
-                    hidden_keys=self._v2_hidden_keys,
-                    frozen_count=frozen_count,
-                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
-                )
-            finally:
-                QApplication.restoreOverrideCursor()
-            self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
-            self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
-            t0 = time.perf_counter()
-            self._v2_update_header_markers()
-            self._v2_update_grid_summary_bar(records, rows)
-            self._v2_update_metric_strip(rows, footer)  # Phase6: 成本汇总 KPI 卡条
-            self._v2_perf("v2_refresh.post_apply", t0)
-            # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
-            print(
-                f"[v2_grid] 渲染 {len(rows)} 行 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}"
-            )
-            self._v2_perf("v2_refresh.total", refresh_start, rows=len(rows), records=len(records))
-            if hasattr(self, "lbl_table_hint"):
-                if warn_too_many:
-                    self.lbl_table_hint.setText(
-                        f"当前显示 {len(records):,} 条筛选后记录（{len(rows):,} 行）；"
-                        f"超过 {self.V2_GRID_WARN_RECORD_COUNT:,} 条时建议进一步收窄筛选条件。"
-                    )
-                    self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
-                else:
-                    self.lbl_table_hint.setText("")
-                    self.lbl_table_hint.setStyleSheet("")
+                from costflow.workers.grid_build_worker import GridBuildWorker
+
+                worker = GridBuildWorker(token, fn, label=ctx.get("view_val", "grid_build"))
+                worker.done.connect(self._v2_on_grid_build_done)
+                worker.failed.connect(self._v2_on_grid_build_failed)
+                self._v2_grid_build_worker = worker  # 留引用防 GC; 旧 worker 结果靠令牌自弃
+                worker.start()
+                return
+            rows, _contracts = self._v2_grid_compute_rows(ctx)
+            self._v2_grid_apply_rows(ctx, rows)
         except Exception as e:
             import traceback
 
             traceback.print_exc()
             print(f"_v2_refresh_grid error: {e}")
+
+    def _v2_fast_path_enabled(self) -> bool:
+        """OPT-IN 异步网格重建开关(默认关)。设 ``COSTFLOW_FAST_PATH=1`` 启用。
+
+        关(默认)时 data-grid 分支三段同步顺序执行 = 与拆分前逐字节一致行为。"""
+        return os.environ.get("COSTFLOW_FAST_PATH", "0") == "1"
+
+    def _v2_grid_should_async(self, ctx) -> bool:
+        """fast-path 是否对本次刷新生效(开关已开后的二次判定)。
+
+        仅在: 缓存未命中(真要跑重活) + 非成本汇总 + 无打开子窗口 时返回 True。
+        缓存命中时同步路径已秒回, 不必起线程; 成本汇总走它自己的缓存口径, 不纳入异步;
+        有子窗口(拆分/父行/范围弹窗)时保持同步以免回调时机与弹窗交互错位。"""
+        if ctx.get("cache_hit"):
+            return False
+        if ctx.get("is_cost_summary"):
+            return False
+        if any(
+            getattr(self, a, None)
+            for a in ("_v2_parent_row_dialogs", "_v2_split_parent_dialogs", "_v2_scoped_dialogs")
+        ):
+            return False
+        return True
+
+    def _v2_on_grid_build_done(self, token, payload):
+        """后台 worker 算完(界面线程槽): 令牌仍最新才贴; 否则丢弃陈旧结果。"""
+        if token != getattr(self, "_v2_refresh_token", None):
+            return  # 用户又改了, 这是陈旧结果
+        ctx = getattr(self, "_v2_grid_build_ctx", None)
+        if ctx is None:
+            return
+        try:
+            rows, _contracts = payload
+            self._v2_grid_apply_rows(ctx, rows)
+        except Exception as e:  # noqa: BLE001 — 贴行失败不应崩主循环
+            import traceback
+
+            traceback.print_exc()
+            print(f"_v2_on_grid_build_done error: {e}")
+
+    def _v2_on_grid_build_failed(self, token, err):
+        """后台计算抛错(界面线程槽): 回退同步重算+贴(仍最新时)。"""
+        print(f"grid_build_worker failed, fallback sync: {err}")
+        if token != getattr(self, "_v2_refresh_token", None):
+            return
+        ctx = getattr(self, "_v2_grid_build_ctx", None)
+        if ctx is None:
+            return
+        try:
+            rows, _contracts = self._v2_grid_compute_rows(ctx)
+            self._v2_grid_apply_rows(ctx, rows)
+        except Exception as e:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            print(f"_v2_on_grid_build_failed error: {e}")
+
+    def _v2_grid_gather_ctx(self, records):
+        """data-grid 分支 GATHER 段(有副作用, 必须在界面线程跑)。
+
+        收集 ``_v2_grid_compute_rows`` / ``_v2_grid_apply_rows`` 后续两段需要的全部输入,
+        装进一个 ctx dict 返回。提前 return(split_engine/cost_codes 缺失 → set_rows([]))
+        时返回 ``None``, 调用方据此提前结束本次刷新。"""
+        split_engine = self._costflow_split_engine
+        cost_codes = self._costflow_cost_codes
+        if split_engine is None or cost_codes is None:
+            self._v2_dyn_grid.set_rows([])
+            return None
+        # 无流程成本注入: 科目/供应商/费用类别/工人名单 视角把「无流程成本」表算进动态成本
+        # (合成虚拟流程行)。流程视角/成本汇总 不注入(流程视角=真实流程; 合成行带 is_off_process
+        # 标记, 合同匹配/拆分缓存持久化 各自排除)。
+        if getattr(self._v2_view_mode, "value", "") in (
+            "cost_code",
+            "supplier",
+            "fee_category",
+            "worker_roster",
+        ):
+            records = self._v2_inject_off_process(records)
+        t0 = time.perf_counter()
+        self._v2_ensure_splits_for_records(records)
+        self._v2_perf("v2_refresh.ensure_splits", t0, records=len(records))
+        if hasattr(self, "lbl_table_hint"):
+            self.lbl_table_hint.setText("正在渲染数据展示栏...")
+            self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+            # P3: 同上, 不再 processEvents()。
+        warn_too_many = len(records) > self.V2_GRID_WARN_RECORD_COUNT
+        # Fix 4: when the user has actively narrowed by project, only show
+        # the L2 / L3 sub-rows whose project matches. If a record only has
+        # one matching child, also hide its aggregate L1 so the column
+        # cleanly shows the single project.
+        t0 = time.perf_counter()
+        hide_split_ids = self._v2_compute_project_hide_ids(records)
+        parent_split_ids = set(split_engine.rows_to_hide_when_split_hidden())
+        # ?????? (toolbar toggle, bullet ?): hide L1 + parent L2's.
+        if self._v2_hide_split_rows:
+            hide_split_ids = set(hide_split_ids)
+            hide_split_ids.update(parent_split_ids)
+        else:
+            # When explicitly showing split parents, project-filter collapse
+            # must not keep aggregate parent rows hidden.
+            hide_split_ids = set(hide_split_ids) - parent_split_ids
+        self._v2_perf("v2_refresh.hide_ids", t0, hide=len(hide_split_ids))
+        budgets = self._v2_load_budgets()
+        user_modified_cells = self._v2_user_modified_cells()
+        adjustment_logs = self._v2_adjustment_logs()
+        external_costs = self._v2_load_external_costs()
+        analysis_overrides = self._v2_analysis_overrides()
+        is_cost_summary = getattr(self._v2_view_mode, "value", "") == "cost_summary"
+        view_val = getattr(self._v2_view_mode, "value", "")
+        # grid_sig 在 contracts 之前算(它不依赖 contracts_by_row); 成本汇总的 cache_key 含
+        # len(contracts_by_row), 故在 compute 段算 contracts 后再补齐。
+        grid_sig = (
+            None if is_cost_summary else self._v2_grid_cache_signature(records, hide_split_ids)
+        )
+        return {
+            "records": records,
+            "split_engine": split_engine,
+            "cost_codes": cost_codes,
+            "hide_split_ids": hide_split_ids,
+            "budgets": budgets,
+            "user_modified_cells": user_modified_cells,
+            "adjustment_logs": adjustment_logs,
+            "external_costs": external_costs,
+            "analysis_overrides": analysis_overrides,
+            "is_cost_summary": is_cost_summary,
+            "view_val": view_val,
+            "grid_sig": grid_sig,
+            "warn_too_many": warn_too_many,
+            "cache_hit": self._v2_grid_cache_hit(
+                is_cost_summary, view_val, grid_sig
+            ),
+        }
+
+    def _v2_grid_cache_hit(self, is_cost_summary, view_val, grid_sig) -> bool:
+        """是否命中 base-rows 缓存(仅非成本汇总视角; 成本汇总用其专用 key, 这里恒 False)。
+
+        供 gather 段预判: 命中 → fast-path 不必起线程(同步秒回)。真正取缓存行仍在 compute 段。"""
+        if is_cost_summary:
+            return False
+        gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
+        gr_entry = gr_cache.get(view_val)
+        return gr_entry is not None and gr_entry.get("sig") == grid_sig
+
+    def _v2_grid_compute_rows(self, ctx):
+        """data-grid 分支 COMPUTE 段(纯只读重活: 合同匹配 + build_rows)。
+
+        这是未来 worker 在后台线程跑的**完全相同**的函数。只读, 不写共享状态(base-rows 缓存
+        是写自身 dict, CPython 下原子, 与 worker 安全; 命中缓存时连 build_rows 都跳过)。
+        返回 ``(rows, contracts_by_row)``; 命中缓存时 contracts_by_row 为 None。"""
+        from costflow.views.presenter import build_rows
+
+        records = ctx["records"]
+        split_engine = ctx["split_engine"]
+        cost_codes = ctx["cost_codes"]
+        hide_split_ids = ctx["hide_split_ids"]
+        budgets = ctx["budgets"]
+        user_modified_cells = ctx["user_modified_cells"]
+        adjustment_logs = ctx["adjustment_logs"]
+        external_costs = ctx["external_costs"]
+        analysis_overrides = ctx["analysis_overrides"]
+        is_cost_summary = ctx["is_cost_summary"]
+        view_val = ctx["view_val"]
+        grid_sig = ctx["grid_sig"]
+        # Phase 5.1/5.4 — pull contract aggregations from the engine so
+        # the presenter can fill contract-band cells. Falls back to {}
+        # when no contracts have been assigned yet (legacy / first-run).
+        t0 = time.perf_counter()
+        contracts_by_row = self._v2_build_contracts_by_row(
+            split_engine, records, hide_split_row_ids=hide_split_ids
+        )
+        self._v2_perf("v2_refresh.contracts", t0, n=len(contracts_by_row))
+        cache_key = None
+        if is_cost_summary:
+            cache_key = (
+                len(records),
+                sum(int(getattr(r, "record_id", 0) or 0) for r in records),
+                len(getattr(split_engine, "all_rows", {}) or {}),
+                len(contracts_by_row),
+                len(budgets),
+                len(external_costs),
+                len(analysis_overrides),
+                getattr(self, "_v2_project_alias_version", 0),
+                tuple(sorted(self._v2_summary_flow_types or set())),
+                tuple(sorted(self._v2_summary_statuses or set())),
+                tuple(sorted(self._v2_load_summary_project_filter(), key=str.casefold)),
+                tuple(sorted((self._v2_get_cost_summary_token_overrides() or {}).items())),
+            )
+        # C1 切视角秒回: 成本汇总沿用其专用 key(含复杂筛选); 其它 build_rows 视角(流程/科目/费用
+        # 类别/供应商/合同)用通用 base-rows 缓存, sig 一致=数据/范围/视角态确实没变 → 复用 base rows、
+        # 跳过 build_rows(几万行重建)。sig over-key + 内容指纹双保险 → 绝不命中陈旧(owner 正确>快)。
+        cs_cache = getattr(self, "_v2_cost_summary_cache", None)
+        gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
+        gr_entry = None if is_cost_summary else gr_cache.get(view_val)
+        if is_cost_summary and cs_cache and cs_cache.get("key") == cache_key:
+            rows = list(cs_cache.get("rows") or [])
+        elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
+            rows = list(gr_entry.get("rows") or [])
+            gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
+            gr_cache[view_val] = gr_entry
+        else:
+            t0 = time.perf_counter()
+            rows = build_rows(
+                records,
+                split_engine,
+                cost_codes,
+                view_mode=self._v2_view_mode,
+                contracts_by_row=contracts_by_row,
+                budgets=budgets,
+                external_costs=external_costs,
+                download_status=getattr(self, "_v2_download_status_by_record", {}),
+                hide_split_row_ids=hide_split_ids,
+                flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
+                user_modified_cells=user_modified_cells,
+                adjustment_logs=adjustment_logs,
+                analysis_overrides=analysis_overrides,
+                metric_mode=getattr(self, "_v2_metric_mode", "unit_price"),
+                project_resolver=self._v2_project_resolver(),
+                vendor_resolver=self._v2_vendor_resolver(),
+                cost_summary_token_overrides=self._v2_get_cost_summary_token_overrides(),
+                project_budgets_by_code=self._v2_project_budgets_for_records(
+                    records, hide_split_row_ids=hide_split_ids
+                ),
+                worker_roster=self._v2_load_worker_roster(),
+                worker_codes_by_name=self._v2_worker_codes_by_name(),
+                vendor_scope_by_id=self._v2_vendor_scope_by_id(),
+            )
+            self._v2_perf(
+                "v2_refresh.build_rows",
+                t0,
+                rows=len(rows),
+                records=len(records),
+                view=getattr(self._v2_view_mode, "value", self._v2_view_mode),
+            )
+            if is_cost_summary:
+                self._v2_cost_summary_cache = {"key": cache_key, "rows": list(rows)}
+            elif grid_sig is not None:
+                gc_store = getattr(self, "_v2_grid_rows_cache", None)
+                if gc_store is None:
+                    gc_store = {}
+                    self._v2_grid_rows_cache = gc_store
+                gc_store.pop(view_val, None)  # 重插到末尾(LRU)
+                gc_store[view_val] = {"sig": grid_sig, "rows": list(rows)}
+                # 限内存: 只留最近 3 个视角的 base-rows(切视角秒回够用; FLOW 视角约 4 万行较占内存),
+                # 超出淘汰最久没切的。
+                while len(gc_store) > 3:
+                    gc_store.pop(next(iter(gc_store)))
+        return rows, contracts_by_row
+
+    def _v2_grid_apply_rows(self, ctx, rows):
+        """data-grid 分支 APPLY 段(贴 Qt + 合计 + 状态栏, 必须在界面线程跑)。
+
+        flag ON 时由 worker ``done`` 信号(已是界面线程的排队槽)回调; flag OFF 时同步直调。"""
+        records = ctx["records"]
+        hide_split_ids = ctx["hide_split_ids"]
+        is_cost_summary = ctx["is_cost_summary"]
+        warn_too_many = ctx["warn_too_many"]
+        refresh_start = ctx.get("refresh_start", time.perf_counter())
+        from costflow.views.presenter import build_footer_row
+
+        if is_cost_summary:
+            rows = self._v2_filter_cost_summary_rows(rows)
+        self._v2_base_grid_rows = list(rows)
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        try:
+            from costflow.views.grid_columns import visible_columns
+
+            _budget_anchor = self._v2_budget_grand_total_for_records(
+                records, hide_split_row_ids=hide_split_ids
+            )
+            _incurred_anchor = self._v2_incurred_grand_total_for_records(
+                records, hide_split_row_ids=hide_split_ids
+            )
+            # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
+            # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
+            _mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+            self._v2_footer_anchor = (_mode_key0, _budget_anchor, _incurred_anchor)
+            footer = build_footer_row(
+                rows,
+                visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                self._v2_view_mode,
+                budget_grand_total=_budget_anchor,
+                incurred_grand_total=_incurred_anchor,
+            )
+        except Exception as e:
+            print(f"footer build warning: {e}")
+            footer = None
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        frozen_count = int(
+            (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+        )
+        t0 = time.perf_counter()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self._v2_dyn_grid.apply_state(
+                rows=rows,
+                footer=footer,
+                mode=self._v2_view_mode,
+                hidden_keys=self._v2_hidden_keys,
+                frozen_count=frozen_count,
+                collapsed_groups=self._v2_collapsed_groups_for_mode(),
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+        self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
+        t0 = time.perf_counter()
+        self._v2_update_header_markers()
+        self._v2_update_grid_summary_bar(records, rows)
+        self._v2_update_metric_strip(rows, footer)  # Phase6: 成本汇总 KPI 卡条
+        self._v2_perf("v2_refresh.post_apply", t0)
+        # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。
+        print(
+            f"[v2_grid] 渲染 {len(rows)} 行 / 输入 {len(records)} 条 record，视角={self._v2_view_mode}"
+        )
+        self._v2_perf("v2_refresh.total", refresh_start, rows=len(rows), records=len(records))
+        if hasattr(self, "lbl_table_hint"):
+            if warn_too_many:
+                self.lbl_table_hint.setText(
+                    f"当前显示 {len(records):,} 条筛选后记录（{len(rows):,} 行）；"
+                    f"超过 {self.V2_GRID_WARN_RECORD_COUNT:,} 条时建议进一步收窄筛选条件。"
+                )
+                self.lbl_table_hint.setStyleSheet("color: #d93025; font-weight: bold;")
+            else:
+                self.lbl_table_hint.setText("")
+                self.lbl_table_hint.setStyleSheet("")
 
     def _v2_on_view_mode_changed(self, mode=None):
         """Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a
