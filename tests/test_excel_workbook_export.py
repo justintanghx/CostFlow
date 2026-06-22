@@ -73,6 +73,32 @@ class ExcelWorkbookExportTest(unittest.TestCase):
         # 合并单元格
         self.assertIn("A2:A3", [str(m) for m in ws.merged_cells.ranges])
 
+    def test_column_outline_grouping(self):
+        # F1(owner 2026-06-23): 同 group_id 连续列 → 列 +/- 折叠组; 每组首列锚(level0)、其余 level1;
+        # 相邻组靠锚列分隔; 单列组不分级。
+        from openpyxl.utils import get_column_letter
+
+        cols = [
+            ExportColumn("cc_code", "Cost Code", group_id="cc_subject_band"),
+            ExportColumn("cc_desc_zh", "中文", group_id="cc_subject_band"),
+            ExportColumn("bg_item", "清单项", group_id="cc_budget_band"),
+            ExportColumn("bg_amount", "预算金额", group_id="cc_budget_band"),
+            ExportColumn("lonely", "独列", group_id="x_band"),  # 单列组 → 不分级
+        ]
+        sheet = ExportSheet(name="科目视角", columns=cols, rows=[[ExportCell("a")] * 5])
+        export_views([sheet], self.path)
+        ws = load_workbook(self.path)["科目视角"]
+
+        def lvl(i):
+            return ws.column_dimensions[get_column_letter(i)].outline_level
+
+        self.assertEqual(lvl(1), 0)  # 成本科目锚列
+        self.assertEqual(lvl(2), 1)  # 成本科目其余 → 可折叠
+        self.assertEqual(lvl(3), 0)  # 预算锚列(也分隔上一组)
+        self.assertEqual(lvl(4), 1)  # 预算其余 → 可折叠
+        self.assertEqual(lvl(5), 0)  # 单列组不分级
+        self.assertFalse(ws.sheet_properties.outlinePr.summaryRight)
+
     def test_multi_sheet_and_title_sanitize(self):
         s1 = ExportSheet(name="A/B:C", columns=[ExportColumn("x", "X")], rows=[[ExportCell(1)]])
         s2 = ExportSheet(name="A/B:C", columns=[ExportColumn("x", "X")], rows=[[ExportCell(2)]])

@@ -2207,6 +2207,7 @@ class Grid(QTableView):
                 label=col.label,
                 width_chars=max(4.0, round((self.columnWidth(c) or col.width or 90) / 7.0, 1)),
                 align=getattr(col, "align", "left"),
+                group_id=str(getattr(col, "group_id", "") or ""),  # F1: 列 +/- 伸缩分组
             )
             for c, col in enumerate(cols)
         ]

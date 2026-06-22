@@ -154,5 +154,44 @@ class E1BudgetParentRollupTest(_CostCodeViewCase):
         self.assertEqual(_to_f(parent.cells.get("bg_amount")), 6080.0)  # 父级自动求和
 
 
+class F2BudgetDoubleCountTest(_CostCodeViewCase):
+    def test_same_code_parent_and_rolled_child_not_doubled(self):
+        # F2(owner 2026-06-23): 同一码下「父总计行(写明本码) + 子明细行(子码不在标准库→识别成本码,
+        # is_rolled)」不能双计。Roof Truss 父 17,451.50 + 子 17,451.50 → 科目视角应显 17,451.50(原 34,903)。
+        cc = CostCodeIndex([CostCodeEntry("06-17-0000", "Roof Truss", desc_zh="屋顶桁架", level=2)])
+        pbc = {
+            "06-17-0000": [
+                {  # 父总计行: 本码、非 rolled、无量价、有金额(纯小计)
+                    "budget": "17451.50",
+                    "is_breakdown": False,
+                    "is_rolled": False,
+                    "quantity": "",
+                    "unit": "",
+                    "unit_price": "",
+                    "item": "Roof Truss",
+                    "description": "",
+                    "remark": "",
+                    "explicit": "06-17-0000",
+                },
+                {  # 子明细行: 原码 06-17-0010(不在标准库)→识别成本码, is_rolled, 带量价
+                    "budget": "17451.50",
+                    "is_breakdown": False,
+                    "is_rolled": True,
+                    "quantity": "3173",
+                    "unit": "sf",
+                    "unit_price": "5.50",
+                    "item": "Roof Truss Material",
+                    "description": "",
+                    "remark": "",
+                    "explicit": "06-17-0010",
+                },
+            ]
+        }
+        rows = self._build(cc, budgets_by_code=pbc)
+        hdr = self._row_for(rows, "06-17-0000")
+        self.assertIsNotNone(hdr)
+        self.assertEqual(_to_f(hdr.cells.get("bg_amount")), 17451.50)  # 不翻倍
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -381,6 +381,31 @@ class BudgetSheetModel(QAbstractTableModel):
         self.edited.emit(True)
         return True
 
+    def recog_merge_group_for_row(self, row: int):
+        """H1: 返回包含 ``row`` 的识别合并组 ``(r1, r2)``(r2>r1); 不在任何多行合并组里返回 None。"""
+        for g in self.recog_merges or []:
+            try:
+                r1, r2 = g
+            except (TypeError, ValueError):
+                continue
+            if r2 > r1 and r1 <= row <= r2:
+                return (r1, r2)
+        return None
+
+    def unmerge_recognition_group(self, row: int) -> bool:
+        """H1(owner 2026-06-23): 取消「识别合并单元格」。识别把不属于同一科目的连续行(子科目码不在
+        标准库→继承上一行的码)合并了 → 该组除**首行**外其余行置空 override(不再继承同码), 合并即被
+        打散: 首行保留识别码, 其余行留空(用户可改其码或留空)。空 override 会被 recompute 保留(不重识别)。"""
+        grp = self.recog_merge_group_for_row(row)
+        if grp is None:
+            return False
+        r1, r2 = grp
+        for r in range(r1 + 1, r2 + 1):
+            self._recognized[str(r)] = {"cost_code": "", "desc_zh": "", "override": True}
+        self._recompute()
+        self.edited.emit(True)
+        return True
+
     def set_summary_row(self, r: int) -> int:
         """Toggle the 汇总行 (click the same row again to clear). Returns new index (-1)."""
         r = int(r)
@@ -814,9 +839,19 @@ class BudgetSheetWidget(QWidget):
             act = menu.addAction("取消汇总行")
         else:
             act = menu.addAction("设为汇总行（权威预算金额）")
+        # H1(owner 2026-06-23): 该行处于「识别合并」组(识别把不同科目的行错并了)→ 提供取消合并。
+        act_unmerge = (
+            menu.addAction("取消识别合并单元格")
+            if self.model.recog_merge_group_for_row(row) is not None
+            else None
+        )
         chosen = menu.exec(view.verticalHeader().mapToGlobal(pos))
-        if chosen is act and act is not None:
+        if chosen is None:
+            return
+        if chosen is act:
             self.model.set_summary_row(row)
+        elif chosen is act_unmerge:
+            self.model.unmerge_recognition_group(row)  # edited 信号 → _on_model_edited 重贴合并+持久化
 
     def _setup_label_strip(self) -> None:
         """Pin a single-row「列标签确认行」above the sheet: one dropdown per ORIGINAL column

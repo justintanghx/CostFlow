@@ -824,7 +824,9 @@ class DownloadWorker(QThread):
                         self.emit_global_stats()
 
                     except Exception as e:
-                        self.update_task_status.emit(row_idx, "❌ 执行异常")
+                        # G2(owner 2026-06-23): 把**真实错误**带进行状态(原来只写「执行异常」, 真因只在
+                        # 日志里, 用户只看到「下载失败」无从排查; 常见真因=Lark 未登录/链接失效/网络超时)。
+                        self.update_task_status.emit(row_idx, f"❌ 执行异常: {str(e)[:80]}")
                         self.update_validation.emit(row_idx, "❌ 执行中断")
                         self.failed_tasks += 1
                         self.emit_global_stats()

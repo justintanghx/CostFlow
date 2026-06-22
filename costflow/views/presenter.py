@@ -1887,7 +1887,9 @@ def _build_cost_code_view(
             #   单位     = 一致时的公共单位, 否则留空;
             #   单价     = 预算金额 ÷ 工程量合计 (派生, 仅工程量可加时), 绝不相加各行单价;
             #   清单项/说明/备注 = 单条透传, 多条留空(详情走右键弹窗)。
-            count_rows = _budget_contrib_rows(wb_rows)
+            # bug F2(owner 2026-06-23): 用 own-aware 计入行集(去重「父总计行 + 同码 rolled 子明细行」
+            # 双计), 与 _own_budget_by_code/footer 同口径 → 父行显示值与子行/合计一致(Roof Truss 不再翻倍)。
+            count_rows = _code_budget_contrib(wb_rows)
             amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
             single = count_rows[0] if len(count_rows) == 1 else None
             _units = [str(r.get("unit") or "").strip() for r in count_rows]
@@ -3034,21 +3036,28 @@ def _budget_contrib_rows(wb_rows):
     return contrib
 
 
-def _code_budget_own(wb_rows) -> float:
-    """该码自己的预算金额。
+def _code_budget_contrib(wb_rows) -> list:
+    """该码计入预算求和的「行集」(own-aware 去重)。金额(_code_budget_own)与科目视角显示(bg_amount)
+    都用它, 保证两处口径一致 —— 否则会出现「父行显示值 ≠ 子行/合计」的不一致(owner bug F2)。
 
     ① 三态计入(见 :func:`_budget_contrib_rows`): 既不漏清单明细行, 也不把纯小计行与其细分双计。
-    ② owner 2026-06-13「求和身份证」: 只算**本码自己写明的行**(``is_rolled`` 假)—— 被归并/改配进来的
-       别码行(``is_rolled`` 真, 如 Basement 03-30-0000 归进 03-00-0000)是该码小计的一部分, 当 breakdown
-       不重复加(防 03-00-0000 的 L1 小计 426k 被 Basement 312k 双计成 738k)。自身行算不出金额
-       (own≈0, 如某二级码本身无小计行、预算全在归并进来的三级上)→ 退回归并行之和。
-    未标 ``is_rolled`` 的老路径/老测试 → 全部当自身行 → 行为不变(向后兼容)。"""
+    ② owner「求和身份证」: 只算**本码自己写明的行**(``is_rolled`` 假)—— 被归并/改配进来的别码行
+       (``is_rolled`` 真)是该码小计的一部分, 不重复加。bug F2 真凶: 同一原始预算里「父科目(总计行)
+       + 子科目(明细行)」因子科目码不在标准库都识别成同一码 → 子行 ``is_rolled`` 真; 旧显示路径用
+       ``_budget_contrib_rows(全部行)`` 把总计行(形态2)与明细行(形态1)双双计入 → 翻倍(Roof Truss
+       17,451.50 显成 34,903)。改用 own-aware: 有自身行(总计)就只算自身, 不再叠加 rolled 子行。
+    ③ 自身行算不出金额(own≈0)→ 退回归并行之和。未标 ``is_rolled`` 的老路径 → 全部当自身行(兼容)。"""
     own = [r for r in wb_rows if not r.get("is_rolled")]
-    own_amt = round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(own)), 2)
+    own_contrib = _budget_contrib_rows(own)
+    own_amt = round(sum(_to_float(r.get("budget")) for r in own_contrib), 2)
     if abs(own_amt) > 1e-9 or len(own) == len(wb_rows):
-        return own_amt
-    rolled = [r for r in wb_rows if r.get("is_rolled")]
-    return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(rolled)), 2)
+        return own_contrib
+    return _budget_contrib_rows([r for r in wb_rows if r.get("is_rolled")])
+
+
+def _code_budget_own(wb_rows) -> float:
+    """该码自己的预算金额(= ``_code_budget_contrib`` 计入行金额之和)。"""
+    return round(sum(_to_float(r.get("budget")) for r in _code_budget_contrib(wb_rows)), 2)
 
 
 def _cc_strict_under(code: str, parent: str) -> bool:
