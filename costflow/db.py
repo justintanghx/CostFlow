@@ -2728,11 +2728,17 @@ class FlowTransactionDAO:
         placeholders = ",".join("?" for _ in self.COLUMNS)
         columns_sql = ",".join(self.COLUMNS)
         sql = f"INSERT INTO flow_transactions({columns_sql}) VALUES({placeholders})"
+        # 卡顿根治(2026-06-23): 用 executemany 批量插入替代 2.4 万次逐行 conn.execute
+        # ——逐行调用是 replace_source 占写锁 ~12s 的主因, 期间所有线程等锁。值列表在事务**外**
+        # 构造(纯内存 coerce, 不占锁), 事务内只 DELETE + 一次 executemany → 占锁降到 ~1-2s。
+        # **仍是单事务、原子**: 任何失败整体回滚, 来源不会半替换(保住同步正确性, 不引入新风险)。
+        all_values = [
+            [self._coerce_value(name, row.get(name)) for name in self.COLUMNS] for row in rows
+        ]
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM flow_transactions WHERE source_key=?", (source_key,))
-            for row in rows:
-                values = [self._coerce_value(name, row.get(name)) for name in self.COLUMNS]
-                conn.execute(sql, values)
+            if all_values:
+                conn.executemany(sql, all_values)
 
     def record_keys_for_source(self, source_key: str) -> "set[str]":
         """该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。"""
