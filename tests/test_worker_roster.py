@@ -357,5 +357,64 @@ class RecognizeAllWorkersOnRecalcTest(unittest.TestCase):
         self.assertEqual(dao.get("local", c)["scope_cost_code"], "")  # 识别不出, 保持空
 
 
+def _wk_applied_by_id(window):
+    model = window._v2_dyn_grid.grid_model()
+    return {
+        r.raw_cells.get("worker_id"): r.cells.get("wk_applied_amount", "")
+        for r in model.rows()
+        if r.raw_cells.get("worker_id")
+    }
+
+
+def test_worker_applied_amount_not_blank_without_project_filter(loaded_window):
+    """★工人名单金额列空白根治(owner 2026-06-22): 未选项目(filtered_ids=空集)时, 工人名单的
+    「已申请支付金额」必须显示跨项目全量合计, 而非空白; 且改 cost code 触发重算后金额不消失。"""
+    from costflow.db import WorkerRosterDAO
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    # 样表中 REQ-001 收款单位 = "Vendor A", 金额 1000。建一名同名工人。
+    dao = WorkerRosterDAO(window._costflow_db)
+    wid = dao.upsert(
+        "local", None, worker_name="Vendor A", labor_trade="框架工人", scope_cost_code="04-02-0010"
+    )
+    window._v2_view_mode = ViewMode.WORKER_ROSTER
+    window._v2_dyn_grid.set_view_mode(ViewMode.WORKER_ROSTER)
+
+    # 复现报障态: 没选任何项目 → 筛选闸把 filtered_ids 置空集。
+    window._v2_filtered_ids = set()
+    window._v2_refresh_grid()
+    applied = _wk_applied_by_id(window)
+    assert applied.get(wid) not in (None, ""), "未选项目时工人金额列空白(报障回归)"
+    assert float(applied[wid].replace(",", "")) == 1000.0
+
+    # 改 cost code → 重算刷新, 金额绝不能消失。
+    window._v2_save_worker_roster_field(f"worker-{wid}", "wk_cost_code", "04-02-0010", "06-11-0010")
+    applied2 = _wk_applied_by_id(window)
+    assert float(applied2[wid].replace(",", "")) == 1000.0, "改 cost code 后金额列变空(报障回归)"
+
+
+def test_worker_applied_amount_scoped_when_project_selected(loaded_window):
+    """选了项目(filtered_ids 非空)时, 工人名单金额仍按所选 records 缩——范围语义保留。"""
+    from costflow.db import WorkerRosterDAO
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    dao = WorkerRosterDAO(window._costflow_db)
+    wid = dao.upsert(
+        "local", None, worker_name="Vendor A", labor_trade="框架工人", scope_cost_code="04-02-0010"
+    )
+    window._v2_view_mode = ViewMode.WORKER_ROSTER
+    window._v2_dyn_grid.set_view_mode(ViewMode.WORKER_ROSTER)
+    # 选一个**不含** Vendor A 流程的 record 集 → 该工人在范围内无付款 → 金额空(符合范围语义, 非 bug)。
+    none_rec = next(
+        r.record_id for r in window._costflow_records if (r.get("payee") or "") != "Vendor A"
+    )
+    window._v2_filtered_ids = {none_rec}
+    window._v2_refresh_grid()
+    applied = _wk_applied_by_id(window)
+    assert applied.get(wid, "") == ""
+
+
 if __name__ == "__main__":
     unittest.main()

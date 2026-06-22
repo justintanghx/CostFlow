@@ -199,6 +199,35 @@ def test_reset_record_split_is_undoable(loaded_window):
     assert len([r for r in engine.rows_by_record[rid] if r.level == 3]) == 2
 
 
+def test_recognized_edit_on_leaf_keeps_process_project_name(loaded_window):
+    # ★铁律(owner 2026-06-22): 改「识别项目名称」绝不能动「流程项目名称」(原始流程数据)。
+    # 经完整编辑链路(_v2_on_cell_edited)在拆分科目行(L3 叶子)上验证。
+    window = loaded_window
+    _select_projects(window, ["100 Main St"])
+    engine, l0 = _req001_l0(window)
+    rid = l0.record_id
+    # 先把 REQ-001 拆成两条叶子(多选成本码), 得到 L3 取数叶子。
+    window._v2_on_cell_edited(l0.row_id, "sw_cost_code", "", "04-02-0010 | 09-30-0020")
+    leaves = [r for r in engine.rows_by_record[rid] if r.level == 3]
+    assert len(leaves) == 2
+    leaf = leaves[0]
+    raw_project = leaf.project_name  # 源流水项目名称(100 Main St)
+    assert raw_project
+
+    # 在叶子上改「识别项目名称」。
+    window._v2_on_cell_edited(leaf.row_id, "recognized_project_name", "", "手工识别项目Z")
+
+    leaf = engine.all_rows[leaf.row_id]
+    assert leaf.recognized_project_name == "手工识别项目Z"
+    assert leaf.recognized_project_state == "user"
+    # 流程项目名称(原始数据)必须保持不变。
+    assert leaf.project_name == raw_project
+    main = _grid_row(window, leaf.row_id)
+    assert main is not None
+    assert main.cells.get("project_name") == raw_project
+    assert main.cells.get("recognized_project_name") == "手工识别项目Z"
+
+
 def test_user_edited_amount_gets_edited_color(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

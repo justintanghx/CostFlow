@@ -337,7 +337,13 @@ class GroupedHeader(QHeaderView):
             self._draw_label(painter, leaf_rect.adjusted(4, 0, -4, 0), self._leaf_label_for(col))
             painter.setPen(QPen(QColor("#D6A300"), 2) if marked else QPen(QColor("#E6E8EE")))
             painter.drawRect(leaf_rect.adjusted(0, 0, -1, -1))
-        # 第一行(group band): 冻结列内按 top-group 连续段合并, 每段画一次。
+        # 第一行(group band): 冻结列内按 top-group 合并, 每段画一次。
+        # ★表头顺序错乱根治(owner 2026-06-22): 合并段**只按 top-group**, 不要求逻辑列号连续。
+        #   冻结带里相邻两列在视觉上就是挨着的(中间被隐藏的列——列级别/折叠——已被压掉, 与主体逐格
+        #   重画一致), 故同组冻结列即便逻辑号有缺口(如 动态成本 取到 9,10,11,13 而 12 被列级别隐藏)
+        #   也应连成**一条**band。旧代码加了 `cols[j+1]==cols[j]+1` 连续性判据 → 缺口处把一个组的
+        #   band 劈成两条相邻同名 band(owner 报「冻结列表头顺序又错乱」)。冻结列恒为升序、各组在
+        #   COST_CODE_LAYOUT 里成块, 故"列表里相邻 + 同组"即可安全合并, 无交错风险。
         painter.setFont(_bold_font(base_font, self._zoomed_pt(11)))
         i = 0
         while i < len(cols):
@@ -349,7 +355,6 @@ class GroupedHeader(QHeaderView):
             j = i
             while (
                 j + 1 < len(cols)
-                and cols[j + 1] == cols[j] + 1
                 and 0 <= cols[j + 1] < len(self._columns)
                 and self._top_group_id(cols[j + 1]) == gid
             ):
