@@ -231,6 +231,19 @@ class EditingMixin:
 
     def _v2_schedule_lazy_split_precompute(self, records) -> None:
         """Background split for large visible sets — non-blocking UI."""
+        try:
+            import traceback
+
+            from costflow.services import perf_log
+
+            caller = " | ".join(
+                ln.strip() for ln in traceback.format_stack(limit=5)[:-1] if "File" in ln
+            )[-320:]
+            perf_log.mark(
+                "SPLIT-PRECOMPUTE-SCHEDULED", records=len(records or []), caller=caller
+            )
+        except Exception:
+            pass
         worker = getattr(self, "_split_precompute_worker", None)
         if worker is not None and worker.isRunning():
             return
@@ -297,6 +310,17 @@ class EditingMixin:
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
         if self._v2_silent_undo:
             return
+        try:
+            from costflow.services import perf_log
+
+            perf_log.mark(
+                "EDIT-START",
+                col=col_key,
+                row=str(row_id)[:48],
+                view=getattr(self._v2_view_mode, "value", "?"),
+            )
+        except Exception:
+            pass
         # Phase 1.5 + 权限重做 Step4 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
         # 传该行的项目上下文 scope → 编辑者的「编辑范围」按项目 / 类型生效(范围外只读);
         # local/super_admin 永远放行; 主数据 / 全局行无项目上下文不受范围约束。

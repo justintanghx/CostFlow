@@ -105,10 +105,15 @@ class SplitPrecomputeWorker(QThread):
                     time.sleep(0.001)
                 if i % self._batch_size == 0 or i == total:
                     self.progress.emit(i, total, f"正在拆分 {i:,} / {total:,}")
-            print(
-                f"[perf] split_worker.split {(time.perf_counter() - t_split) * 1000:.0f}ms "
-                f"records={total} skipped_user_modified={skipped_user}"
-            )
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(
+                    f"[perf] split_worker.split {(time.perf_counter() - t_split) * 1000:.0f}ms "
+                    f"records={total} skipped_user_modified={skipped_user} incremental={self._incremental}"
+                )
+            except Exception:
+                pass
 
             # Second pass — persist (split_cache 内部分批事务+让锁, 不再长时间锁死 UI)
             self.progress.emit(total, total, "正在写入缓存数据库…")
@@ -125,10 +130,15 @@ class SplitPrecomputeWorker(QThread):
                 row_count = self._cache.store_all(
                     self._excel_path, self._fingerprint, self._engine
                 )
-            print(
-                f"[perf] split_worker.persist {(time.perf_counter() - t_persist) * 1000:.0f}ms "
-                f"rows={row_count}"
-            )
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(
+                    f"[perf] split_worker.persist {(time.perf_counter() - t_persist) * 1000:.0f}ms "
+                    f"rows={row_count}"
+                )
+            except Exception:
+                pass
             self.finished_ok.emit(len(self._engine.rows_by_record), row_count)
         except Exception as e:
             import traceback

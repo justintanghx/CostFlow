@@ -140,7 +140,7 @@ def compute_fingerprint(excel_path: str) -> str:
 
 
 def _table_exists(db: Database, table_name: str) -> bool:
-    row = db.fetchone(
+    row = db.fetchone_ro(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
         (table_name,),
     )
@@ -150,7 +150,7 @@ def _table_exists(db: Database, table_name: str) -> bool:
 def _aggregate_fingerprint_hash(db: Database) -> str:
     if not _table_exists(db, "cloud_source_row_fingerprints"):
         return "0"
-    row = db.fetchone(
+    row = db.fetchone_ro(
         """
         SELECT COUNT(*) AS n,
                COALESCE(MAX(row_hash), '') AS mx
@@ -171,7 +171,7 @@ def _cost_code_dict_fingerprint(db: Database) -> str:
     (owner 报障: 导入预算后科目视角预算为空)。纳入拆分指纹即可在字典变更后下次开 app 自动重拆。"""
     if not _table_exists(db, "cloud_cost_code_dict"):
         return "0"
-    row = db.fetchone(
+    row = db.fetchone_ro(
         "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
         "FROM cloud_cost_code_dict WHERE COALESCE(is_deleted, 0) = 0"
     )
@@ -192,7 +192,7 @@ def _contract_ledger_fingerprint(db: Database) -> str:
         if not _table_exists(db, tbl):
             parts.append("0")
             continue
-        row = db.fetchone(
+        row = db.fetchone_ro(
             f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
             f"FROM {tbl} WHERE COALESCE(is_deleted, 0) = 0"
         )
@@ -217,7 +217,7 @@ def _master_data_fingerprint(db: Database) -> str:
         if not _table_exists(db, tbl):
             parts.append("0")
             continue
-        row = db.fetchone(
+        row = db.fetchone_ro(
             f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx "
             f"FROM {tbl} WHERE COALESCE(is_deleted, 0) = 0"
         )
@@ -252,7 +252,7 @@ def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
         return {}
     out: Dict[int, int] = {}
     seq = 0
-    for row in db.fetchall(
+    for row in db.fetchall_ro(
         """
         SELECT source_row, request_no FROM flow_transactions
         ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
@@ -275,7 +275,7 @@ def flow_record_key_to_id(db: Database) -> Dict[str, int]:
     out: Dict[str, int] = {}
     if not _table_exists(db, "flow_transactions"):
         return out
-    for row in db.fetchall("SELECT record_key FROM flow_transactions"):
+    for row in db.fetchall_ro("SELECT record_key FROM flow_transactions"):
         rk = str(row["record_key"] or "").strip()
         if not rk:
             continue
@@ -291,7 +291,7 @@ def _master_data_revision(db: Database) -> str:
         if not _table_exists(db, table):
             parts.append("0")
             continue
-        row = db.fetchone(
+        row = db.fetchone_ro(
             f"SELECT COALESCE(MAX(updated_at), 0) AS mx FROM {table} WHERE org_id='local'"
         )
         parts.append(str(row["mx"] if row else 0))
@@ -312,7 +312,7 @@ def compute_source_revision(db: Database, source_path: str) -> str:
         return ""
     if not _table_exists(db, "flow_transactions"):
         return ""
-    row = db.fetchone(
+    row = db.fetchone_ro(
         "SELECT COUNT(*) AS n, COALESCE(MAX(imported_at), 0) AS imported_mx FROM flow_transactions"
     )
     flow_count = int(row["n"] or 0) if row else 0
@@ -349,7 +349,7 @@ def flow_record_key_map(db: Database) -> Dict[int, str]:
     绝不返回陈旧映射(record_key 错位会污染同步/孤儿清理, 故宁可指纹过度敏感: 改一条流程也重算一次)。"""
     if not _table_exists(db, "flow_transactions"):
         return {}
-    fp_row = db.fetchone(
+    fp_row = db.fetchone_ro(
         "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM flow_transactions"
     )
     fp = (int(fp_row["n"] or 0), fp_row["mx"]) if fp_row else (0, 0)
@@ -357,7 +357,7 @@ def flow_record_key_map(db: Database) -> Dict[int, str]:
     if cached is not None and cached[0] == fp:
         return cached[1]
     out: Dict[int, str] = {}
-    for row in db.fetchall("SELECT record_key FROM flow_transactions"):
+    for row in db.fetchall_ro("SELECT record_key FROM flow_transactions"):
         rk = str(row["record_key"] or "").strip()
         if not rk:
             continue
@@ -379,7 +379,7 @@ def invalidate_split_rows_for_record_keys(db: Database, record_keys: Iterable[st
     keys = [str(k).strip() for k in record_keys if str(k).strip()]
     if not keys or not _table_exists(db, "split_rows"):
         return 0
-    cols = {row["name"] for row in db.fetchall("PRAGMA table_info(split_rows)")}
+    cols = {row["name"] for row in db.fetchall_ro("PRAGMA table_info(split_rows)")}
     if "record_key" not in cols:
         return 0
     placeholders = ",".join("?" for _ in keys)
@@ -406,7 +406,7 @@ def record_ids_for_sources(db: Database, source_keys: Iterable[str]) -> set[int]
         return set()
     placeholders = ",".join("?" for _ in keys)
     out: set[int] = set()
-    for row in db.fetchall(
+    for row in db.fetchall_ro(
         f"SELECT record_key FROM flow_transactions WHERE source_key IN ({placeholders})",
         keys,
     ):
@@ -492,7 +492,7 @@ class SplitCacheService:
         return str(entry["fingerprint"]) if entry else ""
 
     def persisted_row_count(self) -> int:
-        row = self.db.fetchone("SELECT COUNT(*) AS n FROM split_rows")
+        row = self.db.fetchone_ro("SELECT COUNT(*) AS n FROM split_rows")
         return int(row["n"] or 0) if row else 0
 
     def try_hydrate(self, engine: SplitEngine, records: Sequence | None = None) -> int:
@@ -599,7 +599,7 @@ class SplitCacheService:
         if not _table_exists(self.db, "split_rows"):
             return set()
         out = set()
-        for r in self.db.fetchall(
+        for r in self.db.fetchall_ro(
             "SELECT DISTINCT record_id FROM split_rows WHERE is_user_modified=1"
         ):
             try:

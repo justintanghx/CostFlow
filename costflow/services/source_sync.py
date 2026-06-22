@@ -164,14 +164,14 @@ class SourceSyncService:
     def _source_keys(self) -> List[str]:
         return [
             str(r["source_key"])
-            for r in self.db.fetchall(
+            for r in self.db.fetchall_ro(
                 "SELECT DISTINCT source_key FROM flow_transactions "
                 "WHERE COALESCE(source_key,'')<>'' ORDER BY source_key"
             )
         ]
 
     def _cheap_sig(self, source_key: str) -> str:
-        r = self.db.fetchone(
+        r = self.db.fetchone_ro(
             "SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM flow_transactions WHERE source_key=?",
             (source_key,),
         )
@@ -183,7 +183,7 @@ class SourceSyncService:
         cols = ", ".join(_SOURCE_COLUMNS)
         return [
             {k: row[k] for k in row.keys()}
-            for row in self.db.fetchall(
+            for row in self.db.fetchall_ro(
                 f"SELECT {cols} FROM flow_transactions WHERE source_key=? "  # noqa: S608 — 列名来自固定 registry
                 "ORDER BY source_row, record_key",
                 (source_key,),
@@ -209,7 +209,7 @@ class SourceSyncService:
             return None
 
     def _state(self, key: str) -> str:
-        r = self.db.fetchone("SELECT value FROM sync_state WHERE key=?", (key,))
+        r = self.db.fetchone_ro("SELECT value FROM sync_state WHERE key=?", (key,))
         return str(r["value"]) if r else ""
 
     def _set_state(self, key: str, value: str) -> None:

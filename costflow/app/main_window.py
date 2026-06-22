@@ -510,12 +510,12 @@ class MainWindow(
             return ""
         try:
             parts = []
-            for r in db.fetchall(
+            for r in db.fetchall_ro(
                 "SELECT source_key, COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS m "
                 "FROM flow_transactions GROUP BY source_key ORDER BY source_key"
             ):
                 parts.append(f"{r['source_key']}:{r['n']}:{r['m']}")
-            sr = db.fetchone(
+            sr = db.fetchone_ro(
                 "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),0) AS m "
                 "FROM split_rows WHERE is_user_modified=1"
             )
@@ -552,7 +552,7 @@ class MainWindow(
             parts = []
             for t in tbls:
                 try:
-                    r = db.fetchone(
+                    r = db.fetchone_ro(
                         f"SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS m FROM {t}"
                     )
                     parts.append(f"{t}:{r['n']}:{r['m']}" if r else f"{t}:0:")
@@ -1048,8 +1048,13 @@ class MainWindow(
         if not getattr(self, "_v2_perf_enabled", False):
             return
         elapsed_ms = (time.perf_counter() - start) * 1000.0
-        detail = " ".join(f"{k}={v}" for k, v in fields.items())
-        print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
+        try:
+            from costflow.services import perf_log
+
+            perf_log.emit(label, elapsed_ms, **fields)
+        except Exception:
+            detail = " ".join(f"{k}={v}" for k, v in fields.items())
+            print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
 
     def _v2_on_toggle_fast_path(self, on: bool) -> None:
         """切换「编辑提速(后台重算)」: 写本地设置 perf.fast_path + 即时更新缓存(下次刷新按新值)。

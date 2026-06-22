@@ -1805,9 +1805,14 @@ class Grid(QTableView):
         self._update_footer_geometry()
         self._apply_outline_visibility()
         self._schedule_frozen_reconcile()  # 行/行高定型后再核对一次冻结区
-        print(
-            f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
-        )
+        try:
+            from costflow.services import perf_log
+
+            perf_log.write(
+                f"[perf] grid.set_rows {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
+            )
+        except Exception:
+            pass
 
     def _apply_outline_visibility(self) -> None:
         """据模型 _collapsed/_groups 算每行是否被折叠隐藏, 同步主视图+冻结列视图, 并给行号列定宽。
@@ -2275,9 +2280,14 @@ class Grid(QTableView):
                 self.apply_column_level(col_lv)
             if self._corner_has_rows() and 1 <= int(row_lv or 0) <= 4:
                 self.collapse_to_level(row_lv)
-        print(
-            f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
-        )
+        try:
+            from costflow.services import perf_log
+
+            perf_log.write(
+                f"[perf] grid.apply_state {(time.perf_counter() - start) * 1000.0:.1f}ms rows={len(rows)}"
+            )
+        except Exception:
+            pass
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))

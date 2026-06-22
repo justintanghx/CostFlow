@@ -48,5 +48,13 @@ class GridBuildWorker(QThread):
             traceback.print_exc()
             self.failed.emit(self._token, str(e))
             return
-        print(f"[perf] grid_build_worker.{self._label} {(time.perf_counter() - t0) * 1000:.0f}ms token={self._token}")
+        try:
+            from costflow.services import perf_log
+
+            perf_log.write(
+                f"[perf] grid_build_worker.{self._label} "
+                f"{(time.perf_counter() - t0) * 1000:.0f}ms token={self._token}"
+            )
+        except Exception:
+            pass
         self.done.emit(self._token, payload)

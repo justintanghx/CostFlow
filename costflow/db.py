@@ -129,6 +129,25 @@ class Database:
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._migrate()
+        # 卡顿根治(2026-06-23 真实库实测: 写锁串行化所有只读查询, replace_source 12s 大事务期间
+        # 界面/同步/心跳的读全等 8-13s → 界面冻死)。WAL 支持并发读: 单开一条**只读连接**, 只读查询
+        # 经 fetchone_ro/fetchall_ro 走它、**完全不碰写锁** → 写事务再长也不挡读。query_only=ON 物理
+        # 兜底(经此句柄绝不可能写)。RO 连接对象本身非线程并发安全 → 用一把**独立**轻锁(微秒级、与写锁
+        # 无关)串其自身游标。RO 读看到的是已提交快照(WAL), 最多滞后一次提交, 对指纹/缓存类读完全够。
+        self._ro_lock = threading.Lock()
+        self._ro_conn: Optional[sqlite3.Connection] = None
+        try:
+            ro = sqlite3.connect(
+                path,
+                check_same_thread=False,
+                isolation_level=None,
+                detect_types=sqlite3.PARSE_DECLTYPES,
+            )
+            ro.row_factory = sqlite3.Row
+            ro.execute("PRAGMA query_only=ON")
+            self._ro_conn = ro
+        except Exception as e:  # noqa: BLE001 — RO 连接建失败则只读方法回退主连接(仍正确, 只是不提速)
+            print(f"read-only connection init warning: {e}")
 
     # 锁等待阈值(ms): 超过即打印 [perf] db.lock_wait——卡顿根治 P0 仪表, 把"主线程被后台写库
     # 事务卡住"从黑洞变成一行可见日志。快路径 acquire(blocking=False) 命中时零开销。
@@ -142,7 +161,9 @@ class Database:
         waited_ms = (time.perf_counter() - start) * 1000.0
         if waited_ms >= self._LOCK_WAIT_WARN_MS:
             try:
-                print(f"[perf] db.lock_wait {waited_ms:.0f}ms tag={str(tag)[:90]}")
+                from costflow.services import perf_log
+
+                perf_log.write(f"[perf] db.lock_wait {waited_ms:.0f}ms tag={str(tag)[:90]}")
             except Exception:
                 pass
 
@@ -230,6 +251,24 @@ class Database:
     def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
         return self.execute(sql, params).fetchone()
 
+    def fetchall_ro(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
+        """只读查询: 走独立只读连接, **完全不碰写锁**(WAL 并发读)。仅用于纯 SELECT 的
+        缓存/指纹/水合类读 —— 看到的是已提交快照(最多滞后写连接一次提交, 这类读完全可接受)。
+        RO 连接建失败 → 回退加锁读(仍正确, 只是不提速)。绝不可用于「读自己刚写未提交的数据」。"""
+        ro = self._ro_conn
+        if ro is None:
+            return self.fetchall(sql, params)
+        with self._ro_lock:
+            return list(ro.execute(sql, tuple(params)).fetchall())
+
+    def fetchone_ro(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
+        """单行只读查询(同 :meth:`fetchall_ro` 语义)。"""
+        ro = self._ro_conn
+        if ro is None:
+            return self.fetchone(sql, params)
+        with self._ro_lock:
+            return ro.execute(sql, tuple(params)).fetchone()
+
     def checkpoint(self, *, truncate: bool = True) -> None:
         with self._lock:
             mode = "TRUNCATE" if truncate else "PASSIVE"
@@ -241,6 +280,13 @@ class Database:
                 self._conn.close()
             except Exception:
                 pass
+            ro = getattr(self, "_ro_conn", None)
+            if ro is not None:
+                try:
+                    ro.close()
+                except Exception:
+                    pass
+                self._ro_conn = None
 
     # ---- schema migrations ---------------------------------------------------
     def _migrate(self) -> None:
@@ -2436,7 +2482,8 @@ class SplitRowDAO:
 
     def all_rows(self) -> List[sqlite3.Row]:
         # v28: hydrate/读取一律排除软删 tombstone(is_deleted=1)。
-        return self.db.fetchall(
+        # 卡顿根治: 4.3 万行的水合大读走只读连接, 不被写锁卡(纯批量读, 无读后写)。
+        return self.db.fetchall_ro(
             "SELECT * FROM split_rows WHERE COALESCE(is_deleted,0)=0 ORDER BY record_id, sort_order"
         )
 
@@ -2502,7 +2549,9 @@ class SettingsDAO:
         self.db = db
 
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
-        row = self.db.fetchone("SELECT value FROM settings WHERE key=?", (key,))
+        # 卡顿根治: 走只读连接, 不被写锁卡(心跳/同步每轮都读 settings)。set 是 autocommit,
+        # 故 RO 读总能看到最新提交值, 无读后写滞后。
+        row = self.db.fetchone_ro("SELECT value FROM settings WHERE key=?", (key,))
         return row["value"] if row else default
 
     def set(self, key: str, value: str) -> None:
