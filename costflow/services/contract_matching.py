@@ -176,6 +176,11 @@ def match_contracts(
         rid = leaf.row_id
         # ① 人工覆盖优先, 跳过自动打分。
         ov = overrides.get(rid)
+        if ov is not None and not ov:
+            # bug2(owner 2026-06-23): 「强制空」覆盖——用户删掉了软件的错误归属识别(Delete/清空选项)。
+            # 空列表(``[]``)覆盖 = 该行明确**无**归属合同, 跳过自动打分, 不再被自动识别填回。
+            # (注: ``overrides.get(rid)`` 缺键返回 None=无覆盖→照常自动匹配; 仅显式空列表才强制空。)
+            continue
         if ov:
             pj = _norm(leaf.project)  # 人工覆盖优先落到该行所在项目的那份(多项目合同各项目一份)
             key = next(((cc, pj) for cc in ov if (cc, pj) in by_key), None)

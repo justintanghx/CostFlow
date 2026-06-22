@@ -390,7 +390,8 @@ class NavigationMixin:
                 or str(r.cells.get("op_project", "")) in scope_names
             ]
         if view_mode == "contract_ledger":
-            keep: set = set()
+            # bug1: 刚在本项目新增的合同恒留(即便项目还没渲染进 raw_cells), 供就地编辑。
+            keep: set = set(getattr(self, "_v2_ledger_just_added", None) or set())
             for r in rows:
                 cid = str(r.raw_cells.get("contract_id", ""))
                 if not cid:

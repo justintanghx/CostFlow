@@ -123,6 +123,21 @@ class FlowMatchTest(unittest.TestCase):
         self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "c2")
         self.assertNotIn("r1", res.ambiguous_row_ids)
 
+    def test_force_empty_override_suppresses_auto_match(self):
+        # bug2(owner 2026-06-23): 空列表覆盖 = 用户删掉了软件的错误归属 → 该行强制无合同,
+        # 不被自动匹配填回。对照: 无覆盖(缺键)仍照常自动匹配。
+        contracts = [_c("c1", "合同A", "ABC", "P1", 100000, [("04-42-0010", 100000)])]
+        leaf = LeafKey("r1", code="04-42-0010", project="P1", vendor="ABC", amount=30000)
+        # 无覆盖 → 自动匹配命中
+        auto = match_contracts([leaf], contracts, overrides={})
+        self.assertIn("r1", auto.contracts_by_row)
+        # 空列表强制空 → 不匹配, 该行无归属合同
+        forced = match_contracts([leaf], contracts, overrides={"r1": []})
+        self.assertNotIn("r1", forced.contracts_by_row)
+        # 非空覆盖仍然生效
+        picked = match_contracts([leaf], contracts, overrides={"r1": ["c1"]})
+        self.assertEqual(picked.contracts_by_row["r1"]["contract_id"], "c1")
+
     def test_same_code_two_suppliers_matches_by_supplier(self):
         contracts = [
             _c("c1", "合同A", "ABC", "P1", 100000, [("04-42-0010", 100000)]),

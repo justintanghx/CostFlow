@@ -1460,6 +1460,9 @@ def _populate(
     grow.raw_cells["url"] = rec.get("url")
     grow.raw_cells["attachment_count"] = rec.get("attachment_count")
     grow.raw_cells["split_amount"] = sr.split_amount
+    # bug5(owner 2026-06-23): 携带本行项目身份, 供「归属合同」下拉只列**当前项目**台账合同。
+    grow.raw_cells["recognized_project_id"] = sr.recognized_project_id or ""
+    grow.raw_cells["project_name"] = sr.project_name or ""
 
     return grow
 
