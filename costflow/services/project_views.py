@@ -235,7 +235,10 @@ class CostSummaryPresenter:
         *,
         user_id: str = "local",
         include_unconfirmed: bool = True,
-    ) -> PresentedView:
+        cached_only: bool = False,
+    ) -> PresentedView | None:
+        """``cached_only=True``: 只取已缓存结果, 缓存未命中返回 None(不在调用线程同步重建)。
+        卡顿根治: 底部状态栏的"当前展示金额"用它, 结构性编辑后不为状态栏在 UI 线程卡 18.9s。"""
         from .cache_coordinator import (
             CacheCoordinator,
             CacheKey,
@@ -255,6 +258,7 @@ class CostSummaryPresenter:
             ),
             serializer=serialize_presented_view,
             deserializer=deserialize_presented_view,
+            cached_only=cached_only,
         )
 
     def _build_view_uncached(

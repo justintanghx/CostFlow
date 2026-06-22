@@ -139,7 +139,8 @@ class CacheCoordinator:
         source_path: str = SQLITE_FLOW_SOURCE,
         serializer: Callable[[T], str] | None = None,
         deserializer: Callable[[str], T] | None = None,
-    ) -> T:
+        cached_only: bool = False,
+    ) -> T | None:
         revision = self.current_revision(key.namespace, source_path=source_path)
         storage = key.storage_key()
         with self._lock:
@@ -155,6 +156,10 @@ class CacheCoordinator:
                 self._memory[storage] = (revision, value, time.time())
                 self._trim_memory()
                 return value
+        # 卡顿根治: cached_only=True 时缓存未命中**不重建**, 返回 None。供底部状态栏等非关键处使用:
+        # 结构性编辑使成本汇总缓存失效后, 不在 UI 线程同步重建(原先卡 18.9s); 由后台暖缓存重建后再显示。
+        if cached_only:
+            return None
         value = builder()
         with self._lock:
             self._memory[storage] = (revision, value, time.time())

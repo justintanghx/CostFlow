@@ -4578,8 +4578,14 @@ class MainWindow(
         try:
             from costflow.services.project_views import CostSummaryPresenter
 
-            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+            # 卡顿根治: **只取缓存, 不在 UI 线程同步重建**。结构性编辑(改项目名/cost code)使成本汇总
+            # 缓存失效后, 原先这里同步重建整表卡 18.9s(只为底部状态栏一行金额)。改 cached_only=True:
+            # 缓存冷 → 返回 None → 状态栏暂不显示这几项金额; 后台暖缓存(_warm_presenter_caches_async)
+            # 重建好后, 下次刷新即显示。绝不为状态栏卡界面。
+            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False, cached_only=True)
         except Exception:
+            return None
+        if view is None:
             return None
 
         def _f(x):
