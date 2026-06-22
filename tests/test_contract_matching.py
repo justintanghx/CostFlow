@@ -203,11 +203,14 @@ class ContractColumnsRenderTest(unittest.TestCase):
             project_resolver=ProjectResolver(pi),
         )
         headers = {r.raw_cells.get("cc_code"): r for r in cc_rows if r.is_group}
-        # Task #45(owner 2026-06-13): 小计行「合同范围」改显摘要(N合同+M笔散付), 合同名移到流程行。
-        self.assertEqual(headers["04-42-0010"].cells.get("subject_contract_names"), "1合同")
+        # J1(owner 2026-06-23): 「合同范围」按合同台账拆分码显示该码的合同名(ledger-driven), 不再是
+        # 流程派生的「N合同」摘要; 整块竖向合并(block_shared)→ 流程行复制小计行同值, 不按流程各自分段。
+        _hdr_scope = headers["04-42-0010"].cells.get("subject_contract_names") or ""
+        self.assertIn("基础合同", _hdr_scope)
+        self.assertIn("变更合同", _hdr_scope)
         cc_by_id = {r.row_id: r for r in cc_rows}
-        self.assertEqual(cc_by_id["1-L1"].cells.get("subject_contract_names"), "基础合同")
-        # 兜底: 上面 set_contract_match_context 留下的全局态对其它用例无害(它们不断言新列)。
+        self.assertEqual(cc_by_id["1-L1"].cells.get("subject_contract_names"), _hdr_scope)
+        set_contract_match_context()  # 复位线程局部, 不泄漏到其它用例
         _ = ui_colors  # imported for the next test
 
     def test_ambiguous_row_is_blank_and_yellow(self):

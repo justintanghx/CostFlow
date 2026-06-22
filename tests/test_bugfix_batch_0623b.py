@@ -193,5 +193,102 @@ class F2BudgetDoubleCountTest(_CostCodeViewCase):
         self.assertEqual(_to_f(hdr.cells.get("bg_amount")), 17451.50)  # 不翻倍
 
 
+class J1ContractByLedgerCodeTest(_CostCodeViewCase):
+    def test_contract_shows_under_its_ledger_code_not_flow_code(self):
+        # J1(owner 2026-06-23): 合同只在它自己的拆分 cost code 下显示, 不随流程码重复。流程在 A 码、
+        # 归属到拆分码=C 的合同 → 合同范围出现在 C 码行, 绝不出现在 A 码行。
+        cc = CostCodeIndex(
+            [
+                CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工", level=3),
+                CostCodeEntry("07-21-0010", "Insulation", desc_zh="保温", level=3),
+            ]
+        )
+        eng = SplitEngine(ProjectIndex([]), cc)
+        rec = _rec(1, sw_project_addr="P", sw_cost_code="06-11-0010", amount="500")  # 流程在 A 码
+        leaf = next(r for r in eng.auto_split(rec) if r.level in (0, 3))
+        leaf.recognized_cost_code = "06-11-0010"
+        # 该流程归属合同 X, X 的台账拆分码是 07-21-0010(C), 与流程码 A 不同。
+        cbr = {
+            leaf.row_id: {
+                "contract_id": "X",
+                "name": "保温合同",
+                "vendor": "ABC",
+                "contract_method": "包工包料",
+                "total_amount": 9000.0,
+                "splits": [("07-21-0010", 9000.0)],
+            }
+        }
+        set_contract_match_context(
+            names_by_code={"07-21-0010": ["保温合同"]},
+            amount_by_code={"07-21-0010": 9000.0},
+            commitment_by_code={"07-21-0010": 9000.0},
+        )
+        self.addCleanup(set_contract_match_context)
+        rows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+            contracts_by_row=cbr,
+        )
+        hdr_c = self._row_for(rows, "07-21-0010")
+        hdr_a = self._row_for(rows, "06-11-0010")
+        self.assertIn("保温合同", hdr_c.cells.get("subject_contract_names") or "")  # C 码显示
+        self.assertNotIn("保温合同", hdr_a.cells.get("subject_contract_names") or "")  # A 码不显示
+
+
+class K1WorkerRecognizedCodeTest(_CostCodeViewCase):
+    def test_worker_payment_recognized_code_follows_worker_code(self):
+        # K1(owner 2026-06-23): 付给工人的流程, 识别cost code 单元格显示=工人对应Cost Code(=归集码),
+        # 不再「归集到 B 码、识别码却仍显 A」。
+        cc = CostCodeIndex(
+            [
+                CostCodeEntry("07-21-0010", "Insulation Labor", desc_zh="保温人工", level=3),
+                CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工", level=3),
+            ]
+        )
+        eng = SplitEngine(ProjectIndex([]), cc)
+        rec = _rec(1, sw_project_addr="P", sw_cost_code="07-21-0010", amount="500", payee="Bob")
+        rec.derived["recognized_vendor_name"] = "Bob"
+        leaf = next(r for r in eng.auto_split(rec) if r.level in (0, 3))
+        leaf.recognized_cost_code = "07-21-0010"  # 流程自身识别码 A
+        rows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+            worker_codes_by_name={"bob": ["06-11-0010"]},  # 工人对应码 B
+        )
+        flow_rows = [r for r in rows if getattr(r, "record_id", -1) >= 0]
+        cells = [fr.cells.get("recognized_cost_code") or "" for fr in flow_rows]
+        self.assertTrue(any("06-11-0010" in c for c in cells))  # 识别码跟随工人码 B
+        self.assertFalse(any("07-21-0010" in c for c in cells))  # 不再显原码 A
+
+
+class D5UnmatchedShowsOriginalTest(unittest.TestCase):
+    def test_door_mismatch_shows_original_name_yellow_not_blank(self):
+        # D5 续(owner 2026-06-23): 门牌号不符 → 不硬认成同一项目, 但**不是留空**, 而是显示原流程项目名称 + 黄(unmatched)。
+        from costflow.project_map import Project, ProjectIndex
+
+        pidx = ProjectIndex(
+            [
+                Project(
+                    "S0239",
+                    "1374 Hampton Dr. Sunnyvale, CA 94087",
+                    door_number="1374",
+                    is_parent=True,
+                )
+            ]
+        )
+        eng = SplitEngine(pidx, CostCodeIndex([CostCodeEntry("04-02-0010", "A")]))
+        rec = _rec(1, sw_project_addr="1381 Hampton", sw_cost_code="04-02-0010", amount="1000")
+        leaf = next(r for r in eng.auto_split(rec) if r.level in (0, 3))
+        self.assertEqual(leaf.recognized_project_name, "1381 Hampton")  # 显原名, 非空
+        self.assertEqual(leaf.recognized_project_state, "unmatched")  # 黄: 待确认
+        self.assertEqual(leaf.recognized_project_id, "")
+
+
 if __name__ == "__main__":
     unittest.main()

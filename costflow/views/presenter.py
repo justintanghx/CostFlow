@@ -1250,7 +1250,20 @@ def _populate(
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
     if sr.level in (0, 3):
         _rcc = sr.recognized_cost_code or ""
-        if _rcc:
+        # K1(owner 2026-06-23): 付给工人的流程, 科目视角按「工人对应Cost Code」归集到该码行;
+        # 识别Cost Code 单元格也必须显示同一码(=归集码), 否则会「归集到 B 码行、识别码却仍显 A」造成歧义。
+        # _grouping_code_with_worker 即归集口径: 工人单工种→其码(覆盖流程识别码); 非工人/多工种→流程识别码。
+        _eff = _grouping_code_with_worker(rec, sr)
+        if _eff and _eff != _rcc:
+            # 工人覆盖码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
+            _combined = _g_cost_code_combined().get(_eff, "")
+            cells["recognized_cost_code"] = _combined or _eff
+            if not _combined:
+                grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                grow.tooltips["recognized_cost_code"] = (
+                    "未在「科目释义」匹配到对应科目，已保留原 Cost Code，请确认。"
+                )
+        elif _rcc:
             _combined = _g_cost_code_combined().get(_rcc, "")
             cells["recognized_cost_code"] = _combined or (
                 f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
@@ -2022,87 +2035,42 @@ def _build_cost_code_view(
         # 该合同本码流程的拆分金额合计); 无合同流程归「无合同付款」组。供下面流程行按合同合并显
         # 「承诺/已付」, 并据此给小计行摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔)。
         _rollup_set = set(rollup_keys)
-        _ct_groups: Dict[str, dict] = {}
-        for _r, _s in bucket:
-            _gc = contracts_by_row.get(_s.row_id)
-            _gcid = str(_gc.get("contract_id") or "") if _gc else ""
-            _grp = _ct_groups.get(_gcid)
-            if _grp is None:
-                _grp = {
-                    "name": (str(_gc.get("name") or "") if _gc else ""),
-                    "vendor": (str(_gc.get("vendor") or "") if _gc else ""),
-                    "method": (str(_gc.get("contract_method") or "") if _gc else ""),
-                    "total": (_to_float(_gc.get("total_amount")) if _gc else 0.0),
-                    "splits": (list(_gc.get("splits") or []) if _gc else []),
-                    "rows": [],
-                }
-                _ct_groups[_gcid] = _grp
-            _grp["rows"].append((_r, _s))
-        _n_contracts = sum(1 for _k in _ct_groups if _k)
-        _n_loose = len(_ct_groups.get("", {}).get("rows", []))
+        # J1(owner 2026-06-23): 合同信息按**合同台账拆分 cost code(合同行的 splits 码)**显示, 不随流程码
+        # 重复 —— 一个合同只在它自己的拆分码下显示, 即便该码没有任何流程; 绝不因某流程归属它就在「流程
+        # 所在的码」下重复出现(旧逻辑把合同按流程的码分组→流程码 A、B 都显该合同=重复)。来源: 已归属
+        # 流程带出的合同(取其**自身 splits 码** ∩ 本码 rollup, 不是流程所在码)+ 无流程合同(B1: 签了
+        # 合同即已发生, 从台账名 _g_contract_names 按码补)。「归属合同」attributed_contract 列另按各流程
+        # 自身显示(M5), 与本「合同范围」列独立、不动。合同范围/金额整块竖向合并成「该码一组合同」。
+        _ct_for_code: Dict[str, dict] = {}  # contract_id → 合同info(其拆分码落在本码含 rollup)
+        for _c in contracts_by_row.values():
+            _cid = str(_c.get("contract_id") or "")
+            if not _cid or _cid in _ct_for_code:
+                continue
+            if {str(_sc).strip() for _sc, _ in (_c.get("splits") or [])} & _rollup_set:
+                _ct_for_code[_cid] = _c
+        _scope_lines: List[str] = []
+        _have_names: Set[str] = set()
+        for _c in _ct_for_code.values():
+            _l1 = str(_c.get("name") or "(未命名合同)")
+            if _to_float(_c.get("total_amount")):
+                _l1 += f"　　合同金额 {_fmt_amount(_c.get('total_amount'))}"
+            _bits = []
+            if _c.get("vendor"):
+                _bits.append(f"供应商 {_c.get('vendor')}")
+            if _c.get("contract_method"):
+                _bits.append(f"承包方式 {_c.get('contract_method')}")
+            _scope_lines.append(_l1 + ("\n" + "　".join(_bits) if _bits else ""))
+            _have_names.add(str(_c.get("name") or ""))
+        # B1: 无流程的合同(不在 contracts_by_row)→ 从台账按码补出合同名(签了合同就显示, 即便无流程)。
+        for _k in rollup_keys:
+            for _nm in _g_contract_names().get(_k, []) or []:
+                if _nm and _nm not in _have_names:
+                    _scope_lines.append(_nm)
+                    _have_names.add(_nm)
+        header.cells["subject_contract_names"] = "\n".join(_scope_lines)
         _n_flows = len(bucket)
-        # 小计行摘要(顶部): 合同范围 = N合同+M笔散付; 流程详情 = 流程合计N笔。
-        _scope_bits: List[str] = []
-        if _n_contracts:
-            _scope_bits.append(f"{_n_contracts}合同")
-        if _n_loose:
-            _scope_bits.append(f"{_n_loose}笔散付")
-        header.cells["subject_contract_names"] = "+".join(_scope_bits)
-        # bug B1(owner 2026-06-23): 合同与流程是两码事 —— 某科目即便还没发生流程, 只要签了合同就算
-        # 已发生(已发生成本已按承诺口径算出), 合同范围列就必须把合同显示出来(否则出现「合同范围空 +
-        # 流程空 + 已发生有数」的滑稽局面)。flow 派生的 _ct_groups 为空时, 从合同台账(_g_contract_names
-        # 已按码聚合全部合同, 与流程无关)补出本码(含 rollup 子码)的合同范围。
-        if not header.cells.get("subject_contract_names"):
-            _ledger_names: List[str] = []
-            for _k in rollup_keys:
-                for _nm in _g_contract_names().get(_k, []) or []:
-                    if _nm and _nm not in _ledger_names:
-                        _ledger_names.append(_nm)
-            if _ledger_names:
-                header.cells["subject_contract_names"] = " | ".join(_ledger_names)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
-        # 各合同「拆分合同额/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。
-        # owner 2026-06-13: 合同范围列每合同多行显 合同范围/合同金额(合同总额)/供应商/承包方式(来源
-        # =合同台账该合同), 故同时备 _ct_scope_display。
-        _ct_amount_display: Dict[str, str] = {}
-        _ct_scope_display: Dict[str, str] = {}
-        for _gcid, _grp in _ct_groups.items():
-            if not _gcid:
-                _ct_amount_display[_gcid] = ""
-                _ct_scope_display[_gcid] = "无合同付款"
-                continue
-            # owner 2026-06-13: 紧凑 2 行 —— 第1行 合同范围(名)+合同金额(合同总额); 第2行 供应商+承包方式。
-            # 合同流程≥2 笔时合并格够高(2行), 4 字段都显得全。
-            _l1 = _grp["name"] or "(未命名合同)"
-            if _grp.get("total"):
-                _l1 += f"　　合同金额 {_fmt_amount(_grp['total'])}"
-            _l2 = []
-            if _grp.get("vendor"):
-                _l2.append(f"供应商 {_grp['vendor']}")
-            if _grp.get("method"):
-                _l2.append(f"承包方式 {_grp['method']}")
-            _ct_scope_display[_gcid] = _l1 + ("\n" + "　".join(_l2) if _l2 else "")
-            _committed = round(
-                sum(
-                    _to_float(_amt)
-                    for _scode, _amt in _grp["splits"]
-                    if str(_scode).strip() in _rollup_set
-                ),
-                2,
-            )
-            _paid = _sum_leaf_split_amount(_grp["rows"])
-            # owner 2026-06-13: 「承诺」改称「拆分合同额」(来源=合同台账该合同在本码的拆分合同额)。
-            if _committed and _paid:
-                _ct_amount_display[_gcid] = (
-                    f"拆分合同额 {_fmt_amount(_committed)} / 已付 {_fmt_amount(_paid)}"
-                )
-            elif _committed:
-                _ct_amount_display[_gcid] = f"拆分合同额 {_fmt_amount(_committed)}"
-            elif _paid:
-                _ct_amount_display[_gcid] = f"已付 {_fmt_amount(_paid)}"
-            else:
-                _ct_amount_display[_gcid] = ""
         header.cell_bold.add("split_amount")
         # 科目嵌套合并块(Task #45 / owner 2026-06-13 定案): 小计行(header) + 按合同分组的流程行 同属
         # merge_group=cc-{code}。左侧「一行一码」列—— Cost Code/中文 + 动态/已发生/待发生/待发生备注
@@ -2118,6 +2086,9 @@ def _build_cost_code_view(
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
             "subject_budget_overrun",
+            # J1: 合同范围/合同金额 = 该码一组合同(按合同自身拆分码), 整块竖向合并, 不再按流程分段。
+            "subject_contract_names",
+            "subject_contract_amount",
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)
@@ -2178,16 +2149,10 @@ def _build_cost_code_view(
             grow.shared_columns.update(block_shared)
             for _k in _bg_keys:
                 grow.span_overrides[_k] = _bg_span
-            # 合同范围/合同金额列按合同各自合并(D9/Task #45): 同合同流程行合并成一格(合同名 +
-            # 「拆分合同额/已付」); 无合同行归「无合同付款」组各自合并。
-            _c = contracts_by_row.get(sr.row_id)
-            _cid = str(_c.get("contract_id") or "") if _c else ""
-            _ctspan = f"ct-{_cid or 'none'}"
-            # 合同范围列(owner 2026-06-13): 每合同多行显 合同范围/合同金额/供应商/承包方式; 无合同组「无合同付款」。
-            grow.cells["subject_contract_names"] = _ct_scope_display.get(_cid, "无合同付款")
-            grow.span_overrides["subject_contract_names"] = _ctspan
-            grow.cells["subject_contract_amount"] = _ct_amount_display.get(_cid, "")
-            grow.span_overrides["subject_contract_amount"] = _ctspan
+            # J1: 合同范围/合同金额 已并入 block_shared(整块取小计行=该码一组合同), 流程行复制小计行值,
+            # 不再按流程的归属合同分段(那会让合同在流程码下重复)。归属合同列(attributed_contract)仍各行自显。
+            grow.cells["subject_contract_names"] = header.cells.get("subject_contract_names", "")
+            grow.cells["subject_contract_amount"] = header.cells.get("subject_contract_amount", "")
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             grow.cost_code_level = 4  # 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)
