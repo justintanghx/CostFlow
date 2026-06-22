@@ -325,14 +325,29 @@ def test_budget_workbook_scope_filters_tabs(qapp, tmp_path):
             _costflow_cost_codes = None
 
         wb = ProjectBudgetWorkbookWidget(window=_Win())
-        # 全局: 汇总表 + 两个项目标签 = 3。
+        # 全局: 汇总表 + 两个项目标签 = 3; 汇总标签与「汇总」按钮均可见。
         wb.set_project_scope(None)
         wb.reload()
         assert wb.tabs.count() == 3
-        # 范围只含 PID_A: 汇总表 + 1 个项目标签 = 2。
+        assert wb.tabs.isTabVisible(0) is True
+        assert wb.btn_summary.isHidden() is False
+        # 范围只含 PID_A: 汇总表 + 1 个项目标签 = 2; D1: 汇总标签隐藏 + 「汇总」按钮一并隐藏。
         wb.set_project_scope({"PID_A"})
         wb.reload()
         assert wb.tabs.count() == 2
+        assert wb.tabs.isTabVisible(0) is False
+        assert wb.btn_summary.isHidden() is True
+        # D1 防御: 单项目下「汇总」按钮被触发也不得跳到隐藏的汇总页(否则停在空白页)。
+        wb.tabs.setCurrentIndex(1)
+        wb._go_summary()
+        assert wb.tabs.currentIndex() == 1
+        # 切回全局: 汇总标签 + 按钮恢复, 「汇总」可正常跳转。
+        wb.set_project_scope(None)
+        wb.reload()
+        assert wb.tabs.isTabVisible(0) is True
+        assert wb.btn_summary.isHidden() is False
+        wb._go_summary()
+        assert wb.tabs.currentIndex() == 0
         wb.deleteLater()
     finally:
         db.close()
