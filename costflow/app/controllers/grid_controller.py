@@ -1895,6 +1895,15 @@ class GridMixin:
                     ]
             if is_cost_summary:
                 records = [r for r in records if self._v2_summary_record_allowed(r)]
+            # ★工人名单金额列空白根治(owner 2026-06-22): 工人名单是主数据/全景视角——「已申请支付金额」=
+            # 该工人跨**所有项目**的付款合计(与付款/指标同口径, 见 [[costflow-payment-metrics-portfolio-intent]])。
+            # 工人行本身来自 DAO(不受 records 影响, 故始终显示), 但金额从 flat(=records 的取数叶子)算。
+            # 未选项目时筛选闸把 _v2_filtered_ids 置空集 → records 解析成空 → flat 空 → 金额列**全空白**
+            # (owner: 改了某工人 cost code 触发重算刷新后金额突然没了, 真因即此)。修: 未选项目(filtered_ids
+            # 为 None/空集)时工人名单一律用全量 records 算金额; 选了项目(非空集)仍按所选缩, 保留范围语义。
+            is_worker_roster = getattr(self._v2_view_mode, "value", "") == "worker_roster"
+            if is_worker_roster and not self._v2_filtered_ids:
+                records = list(self._costflow_records)
             if getattr(self._v2_view_mode, "value", "") == "project_info":
                 rows = (
                     build_project_info_rows(self._costflow_db)
@@ -2245,10 +2254,33 @@ class GridMixin:
             print(f"_v2_refresh_grid error: {e}")
 
     def _v2_fast_path_enabled(self) -> bool:
-        """OPT-IN 异步网格重建开关(默认关)。设 ``COSTFLOW_FAST_PATH=1`` 启用。
+        """异步网格重建开关。优先级: 环境变量 COSTFLOW_FAST_PATH(0/1, 开发/排障) >
+        软件内设置 perf.fast_path(超管在「保存备份」菜单里可勾) > 默认(出厂安装版开/源码·测试关)。
 
-        关(默认)时 data-grid 分支三段同步顺序执行 = 与拆分前逐字节一致行为。"""
-        return os.environ.get("COSTFLOW_FAST_PATH", "0") == "1"
+        ★默认出厂(frozen)开: 用户装的 EXE 享受后台提速(编辑不冻); 源码/测试默认关 → 同步路径,
+        测试逐字节不变。正确性由裁判保证(异步输出==同步); 万一手感不对, 软件里取消勾选 或 设
+        COSTFLOW_FAST_PATH=0 即回同步。``_v2_fast_path_cache`` 缓存(非 env 分支)避免每刷新查库;
+        软件内开关切换由 ``_v2_on_toggle_fast_path`` 更新缓存即时生效。"""
+        env = os.environ.get("COSTFLOW_FAST_PATH")
+        if env is not None:
+            return env == "1"  # 显式 env 最高优先, 每次现读(开发/测试可中途切)
+        cached = getattr(self, "_v2_fast_path_cache", None)
+        if cached is not None:
+            return cached
+        import sys
+
+        result = bool(getattr(sys, "frozen", False))  # 默认: 出厂安装版开, 源码/测试关
+        try:
+            from costflow.db import SettingsDAO
+
+            if getattr(self, "_costflow_db", None) is not None:
+                val = SettingsDAO(self._costflow_db).get("perf.fast_path")
+                if val in ("0", "1"):
+                    result = val == "1"  # 软件内设置覆盖默认
+        except Exception:
+            pass
+        self._v2_fast_path_cache = result
+        return result
 
     def _v2_grid_should_async(self, ctx) -> bool:
         """fast-path 是否对本次刷新生效(开关已开后的二次判定)。

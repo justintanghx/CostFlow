@@ -90,3 +90,44 @@ def test_async_does_not_block_ui_thread(loaded_window, monkeypatch):
     _drain_worker(w)
     # 后台跑完后, 行应已贴上(done 回调在界面线程执行了 apply, 没崩)
     assert len(w._v2_base_grid_rows) > 0
+
+
+def test_fast_path_flag_resolution(loaded_window, monkeypatch):
+    """开关优先级: 环境变量 > 软件内设置 perf.fast_path > 出厂(frozen)默认。"""
+    import sys
+
+    from costflow.db import SettingsDAO
+
+    w = loaded_window
+    dao = SettingsDAO(w._costflow_db)
+
+    # 1) env 显式覆盖最高优先(每次现读, 不缓存)
+    monkeypatch.setenv("COSTFLOW_FAST_PATH", "1")
+    assert w._v2_fast_path_enabled() is True
+    monkeypatch.setenv("COSTFLOW_FAST_PATH", "0")
+    assert w._v2_fast_path_enabled() is False
+
+    # 2) env 未设: 软件内设置覆盖默认
+    monkeypatch.delenv("COSTFLOW_FAST_PATH", raising=False)
+    dao.set("perf.fast_path", "1")
+    w._v2_fast_path_cache = None
+    assert w._v2_fast_path_enabled() is True
+    dao.set("perf.fast_path", "0")
+    w._v2_fast_path_cache = None
+    assert w._v2_fast_path_enabled() is False
+
+    # 3) env 未设 + 无软件设置: 默认按 sys.frozen(源码/测试=关, 安装版=开)
+    dao.set("perf.fast_path", "")
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    w._v2_fast_path_cache = None
+    assert w._v2_fast_path_enabled() is False  # 源码默认关 → 测试同步, 逐字节不变
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    w._v2_fast_path_cache = None
+    assert w._v2_fast_path_enabled() is True  # 出厂安装版默认开
+
+    # 4) 软件内开关切换即时生效
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    w._v2_on_toggle_fast_path(True)
+    assert w._v2_fast_path_enabled() is True
+    w._v2_on_toggle_fast_path(False)
+    assert w._v2_fast_path_enabled() is False

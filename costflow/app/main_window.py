@@ -1051,6 +1051,19 @@ class MainWindow(
         detail = " ".join(f"{k}={v}" for k, v in fields.items())
         print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
 
+    def _v2_on_toggle_fast_path(self, on: bool) -> None:
+        """切换「编辑提速(后台重算)」: 写本地设置 perf.fast_path + 即时更新缓存(下次刷新按新值)。
+
+        注: 若设了环境变量 COSTFLOW_FAST_PATH, 以 env 为准, 此切换不覆盖它(开发/排障优先级最高)。"""
+        try:
+            from costflow.db import SettingsDAO
+
+            if self._costflow_db is not None:
+                SettingsDAO(self._costflow_db).set("perf.fast_path", "1" if on else "0")
+        except Exception as e:
+            print(f"toggle fast_path warning: {e}")
+        self._v2_fast_path_cache = bool(on)  # 即时生效
+
     def _load_source_meta(self):
         self.source_meta = {}
         if self._costflow_db is None:
@@ -1745,6 +1758,19 @@ class MainWindow(
                 "menu.protected_cells",
             )
         )
+        # 卡顿根治: 后台重算提速开关(可勾选)。默认出厂安装版开; 这里让你随时切换并立即生效。
+        cache_menu.addSeparator()
+        self._v2_fast_path_act = cache_menu.addAction("编辑提速(后台重算·实验)")
+        self._v2_fast_path_act.setCheckable(True)
+        try:
+            self._v2_fast_path_act.setChecked(self._v2_fast_path_enabled())
+        except Exception:
+            pass
+        self._v2_fast_path_act.setToolTip(
+            "开启后: 改/增/删时, 重算放到后台线程, 界面不冻(统计稍后跟上)。"
+            "数字由正确性裁判保证不变; 如遇异常可在此关闭回到同步。"
+        )
+        self._v2_fast_path_act.toggled.connect(self._v2_on_toggle_fast_path)
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
 
