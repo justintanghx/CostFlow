@@ -85,6 +85,54 @@ class PureHelpersTest(unittest.TestCase):
         self.assertIs(project_recognition_row(l0, eng), l0)  # 无需拆分行→自身
 
 
+class RecognizedProjectKeepsRawTest(unittest.TestCase):
+    """★铁律(owner 2026-06-22): 编辑「识别项目名称」绝不能改「流程项目名称」(原始流程数据)。
+
+    回归守护: 在拆分科目行(L3 叶子)上 apply_recognized_projects 只动 recognized_project_*,
+    project_name(= 流程项目名称列的源)必须保持源流水原值。"""
+
+    def _leaf_engine(self):
+        from costflow.project_map import Project
+
+        eng = SplitEngine(
+            ProjectIndex([Project(project_id="P-9", name="Maple Villa")]),
+            CostCodeIndex(
+                [
+                    CostCodeEntry(code="04-02-0010", description="x"),
+                    CostCodeEntry(code="09-30-0020", description="y"),
+                ]
+            ),
+        )
+        rec = make_record(
+            1,
+            sw_project_addr="100 Main St",
+            sw_cost_code="04-02-0010 | 09-30-0020",
+            amount="1000",
+            flow_split_amount="400 | 600",
+        )
+        rows = eng.auto_split(rec)
+        leaf = next(r for r in rows if r.level == 3)
+        return eng, rec, leaf
+
+    def test_recognized_edit_on_leaf_does_not_touch_project_name(self):
+        eng, rec, leaf = self._leaf_engine()
+        assert leaf.project_name == "100 Main St"
+        eng.apply_recognized_projects(leaf.row_id, ["Maple Villa"], record=rec)
+        # 识别项目名称 / 冻结 id 更新, 整行标记 user-modified...
+        self.assertEqual(leaf.recognized_project_name, "Maple Villa")
+        self.assertEqual(leaf.recognized_project_id, "P-9")
+        self.assertTrue(leaf.is_user_modified)
+        # ...但「流程项目名称」(原始数据)纹丝不动。
+        self.assertEqual(leaf.project_name, "100 Main St")
+
+    def test_recognized_edit_unmatched_literal_keeps_raw_project(self):
+        eng, rec, leaf = self._leaf_engine()
+        eng.apply_recognized_projects(leaf.row_id, ["我手工指定的项目"], record=rec)
+        self.assertEqual(leaf.recognized_project_name, "我手工指定的项目")
+        self.assertEqual(leaf.recognized_project_id, "")  # 未命中主数据 → 字面名
+        self.assertEqual(leaf.project_name, "100 Main St")  # 仍是原始流程项目名称
+
+
 class SplitEngineTest(unittest.TestCase):
     def test_auto_split_returns_unsplit_row_for_single_project_and_code(self):
         record = make_record(

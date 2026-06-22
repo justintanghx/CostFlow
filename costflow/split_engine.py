@@ -542,10 +542,12 @@ class SplitEngine:
         rid = row.record_id
         names = self._normalize_picks(picks)
         if row.level == 3:
-            # 两层: 拆分科目行(叶子)单选改本行项目 + 识别(每行独立, 不联动兄弟)。
+            # 两层: 拆分科目行(叶子)单选**只改识别项目名称**(每行独立, 不联动兄弟)。
+            # ★铁律(owner 2026-06-22): 「流程项目名称」(project_name)= 原始流程数据, 改识别**绝不能**
+            #   动它。历史上这里曾顺手 `row.project_name = 识别名` → 编辑识别项目名称时流程项目名称
+            #   跟着变(owner 报障)。删掉该赋值: set_recognized_project 只落 recognized_project_*,
+            #   project_name 保持源流水原值。(set_recognized_project 内部已置 is_user_modified=True。)
             if names:
-                row.project_name = self._pick_clean_name(names[0])
-                row.is_user_modified = True
                 self.set_recognized_project(row.row_id, names[0])
                 self._recompute_aggregate(rid)
             return RestructureResult(record_id=rid, changed=bool(names))

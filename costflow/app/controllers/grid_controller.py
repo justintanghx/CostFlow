@@ -1894,6 +1894,15 @@ class GridMixin:
                     ]
             if is_cost_summary:
                 records = [r for r in records if self._v2_summary_record_allowed(r)]
+            # ★工人名单金额列空白根治(owner 2026-06-22): 工人名单是主数据/全景视角——「已申请支付金额」=
+            # 该工人跨**所有项目**的付款合计(与付款/指标同口径, 见 [[costflow-payment-metrics-portfolio-intent]])。
+            # 工人行本身来自 DAO(不受 records 影响, 故始终显示), 但金额从 flat(=records 的取数叶子)算。
+            # 未选项目时筛选闸把 _v2_filtered_ids 置空集 → records 解析成空 → flat 空 → 金额列**全空白**
+            # (owner: 改了某工人 cost code 触发重算刷新后金额突然没了, 真因即此)。修: 未选项目(filtered_ids
+            # 为 None/空集)时工人名单一律用全量 records 算金额; 选了项目(非空集)仍按所选缩, 保留范围语义。
+            is_worker_roster = getattr(self._v2_view_mode, "value", "") == "worker_roster"
+            if is_worker_roster and not self._v2_filtered_ids:
+                records = list(self._costflow_records)
             if getattr(self._v2_view_mode, "value", "") == "project_info":
                 rows = (
                     build_project_info_rows(self._costflow_db)

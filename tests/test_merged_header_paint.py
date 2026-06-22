@@ -151,5 +151,83 @@ class GroupedMergedHeaderPaintTest(unittest.TestCase):
         self.assertTrue(wide, "没有任何类别名画进跨列合并矩形(合并 band 未生效)")
 
 
+class FrozenHeaderBandOrderTest(unittest.TestCase):
+    """★冻结列表头顺序错乱回归(owner 2026-06-22): 列级别隐藏列后, 冻结集逻辑列号有缺口,
+    旧 _paint_frozen_region 用「逻辑号连续」判据合并 band → 把一个组(如 动态成本)劈成两条
+    相邻同名 band。本测试驱动真实 Grid: 科目视角 + 列级别1 + 冻结 7 列 + 横滚, 断言冻结区每个
+    分组 band 只出现一次(无重复相邻 band)。"""
+
+    def _build_grid(self):
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import ViewMode, visible_columns
+
+        cols = visible_columns(ViewMode.COST_CODE)
+        rows = [GridRow(row_id=f"row{r}", record_id=r, level=0) for r in range(3)]
+        for gr in rows:
+            for c in cols:
+                gr.cells[c.key] = c.key[:5]
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        g.apply_state(rows=rows, mode=ViewMode.COST_CODE)
+        g.resize(900, 200)
+        _app.processEvents()
+        return g
+
+    def _frozen_band_labels(self, g):
+        """返回冻结区第一行 group-band 的标签序列(顺序即绘制顺序)。
+
+        在 band 循环里 _draw_label(类别名) 紧跟一次 _draw_group_toggle_icon, 据此精确摘出
+        「band 标签」(与第二行 leaf 列名区分, 不依赖字号/缩放)。"""
+        hdr = g._header
+        in_frozen = [False]
+        last_label = [None]
+        band_labels = []
+        orig_region = hdr._paint_frozen_region
+        orig_draw = hdr._draw_label
+        orig_icon = hdr._draw_group_toggle_icon
+
+        def region_spy(painter):
+            in_frozen[0] = True
+            try:
+                return orig_region(painter)
+            finally:
+                in_frozen[0] = False
+
+        def draw_spy(painter, rect, text):
+            if in_frozen[0]:
+                last_label[0] = text
+            return orig_draw(painter, rect, text)
+
+        def icon_spy(painter, rect, collapsed, fg):
+            if in_frozen[0]:
+                band_labels.append(last_label[0])
+            return orig_icon(painter, rect, collapsed, fg)
+
+        hdr._paint_frozen_region = region_spy
+        hdr._draw_label = draw_spy
+        hdr._draw_group_toggle_icon = icon_spy
+        hdr.grab()
+        return band_labels
+
+    def test_column_level_then_freeze_no_duplicate_bands(self):
+        g = self._build_grid()
+        g.apply_column_level(1)  # 隐藏多列 → 冻结集逻辑号出现缺口
+        _app.processEvents()
+        g.set_frozen_count(7)  # 冻到 动态成本 的多列(其中含缺口: 12 列被隐藏)
+        _app.processEvents()
+        g.horizontalScrollBar().setValue(1200)
+        _app.processEvents()
+
+        labels = self._frozen_band_labels(g)
+        self.assertTrue(labels, "冻结区未画出任何分组 band")
+        # 关键断言: 没有两条相邻 band 同名(旧 bug = 动态成本 被劈成两条相邻同名 band)。
+        for a, b in zip(labels, labels[1:], strict=False):
+            self.assertNotEqual(a, b, f"冻结分组 band 重复相邻: {labels}")
+        # 每个分组最多出现一次(冻结集升序、各组成块, 故无交错)。
+        self.assertEqual(len(labels), len(set(labels)), f"冻结分组 band 有重复: {labels}")
+        # 此场景应是 成本科目 / 预算 / 动态成本 三条。
+        self.assertEqual(labels, ["成本科目", "预算", "动态成本"], labels)
+
+
 if __name__ == "__main__":
     unittest.main()
