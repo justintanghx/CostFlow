@@ -566,6 +566,14 @@ class WorkbookMixin:
         if cache is None or engine is None or not records or not excel_path:
             return False
 
+        # ★对抗审查(2026-06-23): 已有重拆 worker 在跑就不另起第二个(与 editing.py:248 /
+        # _v2_force_resplit:239 同款守卫)。否则并发 worker 会互相覆盖 _split_precompute_worker 引用、
+        # 同时写 split_rows、并让「完整重算完成」标志被无关 worker 误消费(提前记版本→只更新不重算)。
+        # 已在跑 → 本次跳过, 留待当前 worker 完成或下次启动按指纹失配自愈。
+        w = getattr(self, "_split_precompute_worker", None)
+        if w is not None and w.isRunning():
+            return False
+
         try:
             status = cache.status(excel_path)
             self._costflow_split_fingerprint = status.fingerprint
@@ -714,6 +722,22 @@ class WorkbookMixin:
         except Exception as e:  # noqa: BLE001
             print(f"store recompute version warning: {e}")
 
+    def _v2_run_pending_source_reload(self) -> None:
+        """完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。
+
+        ★对抗审查(2026-06-23): 更新后强制完整重算未完成前, 同步驱动若拉到新源数据**不立即重导**
+        (那会替换拆分引擎、与重算半写 split_rows 打架, 还可能让无关 worker 提前消费完整重算标志记错
+        版本)。改为标记 _v2_source_reload_pending; 重算完成/失败后由本方法补一次重导, 此刻无重算 worker
+        在跑, 引擎可安全替换、按当前算法重拆最新源。无待办时是廉价 no-op。"""
+        if not getattr(self, "_v2_source_reload_pending", False):
+            return
+        self._v2_source_reload_pending = False
+        try:
+            self.load_default_excel(startup=True, allow_during_refresh=True)
+            self._v2_loaded_source_fingerprint = self._v2_source_data_fingerprint()
+        except Exception as e:  # noqa: BLE001
+            print(f"deferred source reload warning: {e}")
+
     def _on_split_precompute_progress(self, done: int, total: int, message: str):
         try:
             self.lbl_excel_status.setText(message)
@@ -734,7 +758,8 @@ class WorkbookMixin:
         # ★更新后强制完整重算: 若本次重拆是「完整重算」(force_resplit 设的 in-flight 标记), 现在它真正
         # 完成了 → 才记下当前版本号(app.recompute_version)。放在「完成」而非「启动」时记, 保证中途崩溃
         # 下次仍会重算, 绝不"只更新不重算"。常规增量重拆(标记为 False)不动版本号。
-        if getattr(self, "_v2_full_recompute_in_flight", False):
+        was_full_recompute = getattr(self, "_v2_full_recompute_in_flight", False)
+        if was_full_recompute:
             self._v2_full_recompute_in_flight = False
             self._v2_recompute_kind = None
             self._v2_store_recompute_version()
@@ -760,6 +785,10 @@ class WorkbookMixin:
                 self._warm_presenter_caches_async()
             except Exception as e:
                 print(f"deferred presenter warm warning: {e}")
+        # ★对抗审查(2026-06-23, 红线): 完整重算完成 → 若期间推迟了同步触发的源重载, 现在补做。
+        # (完整重算未完成前, 同步拉到新源不立即重导, 以免替换引擎/半写 split_rows 与重算打架并提前记版本。)
+        if was_full_recompute:
+            self._v2_run_pending_source_reload()
 
     def _on_split_precompute_failed(self, error: str):
         dlg = self._split_progress_dialog
@@ -771,11 +800,21 @@ class WorkbookMixin:
             self._split_progress_dialog = None
         self._split_precompute_worker = None
         print(f"SplitPrecomputeWorker failed: {error}")
+        # ★对抗审查(2026-06-23, 红线): 完整重算 worker **失败 = 未完成**, 必须清掉 in-flight 标志且
+        # **绝不记版本号**。否则标志残留 True, 随后任一普通增量重拆完成走 _on_split_precompute_finished
+        # 会误把 app.recompute_version 记成已重算 → 下次启动跳过 → 失败的记录永久停在旧算法(=owner 最怕
+        # 的「只更新不重算→显示旧逻辑算的错数」)。不记版本 → 下次启动 ensure_costflow 仍判版本不一致 →
+        # 自动重试完整重算, 兑现「中途失败下次仍重算」的承诺。
+        if getattr(self, "_v2_full_recompute_in_flight", False):
+            self._v2_full_recompute_in_flight = False
+            self._v2_recompute_kind = None
         # Fall back to legacy on-demand split path (auto_split runs in presenter).
         try:
             self._v2_apply_filters()
         except Exception:
             pass
+        # 完整重算结束(失败)→ 若期间推迟了同步触发的源重载, 现在补做(见 _v2_defer_or_reload_source)。
+        self._v2_run_pending_source_reload()
 
     def _on_v2_load_failed(self, error):
         # If the new pipeline fails for any reason and we have a legacy

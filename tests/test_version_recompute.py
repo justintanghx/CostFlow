@@ -120,3 +120,59 @@ def test_store_recompute_version(main_window):
     SettingsDAO(window._costflow_db).set("app.recompute_version", "0.0.0")
     window._v2_store_recompute_version()
     assert SettingsDAO(window._costflow_db).get("app.recompute_version") == __version__
+
+
+# ---- 对抗审查(2026-06-23)红线守卫: 版本号只在「完整重算真正完成」时写, 失败/无关 worker 绝不写 ----
+
+
+def test_finished_full_recompute_stores_version(main_window):
+    """完整重算 worker 成功完成 → 记下当前版本号。"""
+    window = main_window
+    SettingsDAO(window._costflow_db).set("app.recompute_version", "0.0.0-old")
+    window._v2_full_recompute_in_flight = True
+    window._v2_recompute_kind = "version"
+    window._on_split_precompute_finished(10, 20)
+    assert window._v2_full_recompute_in_flight is False
+    assert window._v2_recompute_kind is None
+    assert SettingsDAO(window._costflow_db).get("app.recompute_version") == __version__
+
+
+def test_failed_recompute_does_not_store_version(main_window):
+    """完整重算 worker **失败** → 清 in_flight 标志且**绝不记版本**(让下次启动重试)。"""
+    window = main_window
+    SettingsDAO(window._costflow_db).set("app.recompute_version", "0.0.0-old")
+    window._v2_full_recompute_in_flight = True
+    window._v2_recompute_kind = "version"
+    window._on_split_precompute_failed("boom")
+    assert window._v2_full_recompute_in_flight is False
+    assert window._v2_recompute_kind is None
+    # 版本号必须保持旧值——失败不算重算完成
+    assert SettingsDAO(window._costflow_db).get("app.recompute_version") == "0.0.0-old"
+
+
+def test_unrelated_finished_after_failure_does_not_store(main_window):
+    """失败清标志后, 随后一个普通(非完整重算)worker 完成不会误记版本(堵共享回调误消费)。"""
+    window = main_window
+    SettingsDAO(window._costflow_db).set("app.recompute_version", "0.0.0-old")
+    window._v2_full_recompute_in_flight = True
+    window._on_split_precompute_failed("boom")  # 清标志, in_flight→False
+    window._on_split_precompute_finished(10, 20)  # 普通完成, in_flight 已 False
+    assert SettingsDAO(window._costflow_db).get("app.recompute_version") == "0.0.0-old"
+
+
+def test_concurrent_worker_guard_blocks_second(main_window):
+    """已有重拆 worker 在跑时, _maybe_start_split_precompute 早退, 不另起第二个(防并发覆盖/误消费)。"""
+    window = main_window
+
+    class _Running:
+        def isRunning(self):
+            return True
+
+    window._split_precompute_worker = _Running()
+    window._costflow_split_cache = object()
+    window._costflow_split_engine = object()
+    window._costflow_records = [object()]
+    started = window._maybe_start_split_precompute(
+        "SQLite:flow_transactions", window._costflow_records
+    )
+    assert started is False

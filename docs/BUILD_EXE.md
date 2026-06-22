@@ -85,12 +85,24 @@ python scripts/bundle_ollama.py dist\CostFlow\ollama_runtime
   镜像 `_internal` + 换 `CostFlow.exe` → 重启）。**只换几十 MB 代码**，**不重下 1GB 翻译模型、不碰用户数据**
   （模型在 `translation_model`、数据在 `%APPDATA%\CostFlow`，都不动）。
 
+> **★版本号铁律（2026-06-23 根治「更新后还弹更新」）**：`manifest.json` 的 `latest_version`
+> **必须等于** 打包二进制里的 `costflow.__version__`。否则——比如 manifest 写 2.1.3 但包里代码是
+> 2.1.2——用户更新后装好的版本号永远追不上 manifest → 无限弹更新。`make_update_package.py` 现已把
+> 版本号**单一锚定**到 `costflow/__init__.py` 的 `__version__`：**不传版本号就自动用它**；传了就
+> 必须与它一致，否则脚本报错中止。所以**每次发版的唯一动作是先改 `__version__`，再构建、再打包**。
+>
+> **★更新后会强制完整重算一次**：客户端检测到 `__version__` 变了（=更新过），首次加载完成后会自动
+> 跑一遍完整重拆+重识别（界面提示「软件已更新，正在按新版本重新计算…」，约 1–2 分钟，一次性）——
+> 确保更新了算法/代码后，显示的数是按新逻辑重算的，不会「只更新不重算→数据还是旧的（错的）」。
+
 **每次发版放到你的 COS（轻量对象存储，你当初就为这个买的）——三步**：
 ```powershell
+# 0) ★先把 costflow/__init__.py 的 __version__ 改成新版本号(如 2.1.3)——这是唯一的版本来源。
 # 1) 重建 EXE(见1.)+打模型(见1.5)+打引擎(见1.5) 后，打更新包(只含代码，几十MB):
-#    --url 填 zip 在 COS 上的最终下载地址(桶域名见 COS 控制台 → 桶 → 概览 → 访问域名):
-python scripts/make_update_package.py 2.1.0 dist\CostFlow release_out --url https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/CostFlow-2.1.0.zip --notes "修了X"
-# → release_out\CostFlow-2.1.0.zip + release_out\manifest.json（含真实 sha256）
+#    版本号不用传(自动取 __version__, 默认从 dist\CostFlow 打到 release_out); --url 填 zip 的 COS 下载地址:
+python scripts/make_update_package.py --url https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/CostFlow-2.1.3.zip --notes "修了X"
+# → release_out\CostFlow-<__version__>.zip + release_out\manifest.json（latest_version 已=__version__, 含真实 sha256）
+# （注: --url 文件名里的版本号要跟 __version__ 对上, 否则下载 404; 但 latest_version 已自动对齐, 不会再无限弹更新。）
 ```
 2. **上传到 COS**（二选一）：
    - **最省事·网页**：腾讯云控制台 → 对象存储 → 选你的桶 → 新建文件夹 `costflow` → 把 `CostFlow-2.1.0.zip`

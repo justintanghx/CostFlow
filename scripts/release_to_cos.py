@@ -74,14 +74,29 @@ def run(cmd: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="一条命令发布到 COS")
-    ap.add_argument("version")
+    ap.add_argument(
+        "version",
+        nargs="?",
+        default=None,
+        help="发布版本号; 省略=自动用 costflow.__version__(推荐, 单一版本源)。传了须与之一致, 否则报错。",
+    )
     ap.add_argument("--notes", default="")
     ap.add_argument("--min", dest="min_supported", default="")
     ap.add_argument("--bucket", default="", help="桶名-APPID(默认读 ~/.cos.conf 或 COS_BUCKET)")
     ap.add_argument(
         "--region", default="", help="地域如 ap-shanghai(默认读 ~/.cos.conf 或 COS_REGION)"
     )
-    ap.add_argument("--rebuild", action="store_true", help="先重建 EXE + 打模型 + 打引擎")
+    # ★对抗审查(2026-06-23): 默认就重建, 避免「改了源码版本号但用陈旧 dist 打包」。dist 现已带版本
+    # 指纹(make_update_package 读它对齐 manifest), 即便用陈旧 dist 也不会无限弹更新; 但默认重建确保
+    # 发布的是当前源码。明确要用现有 dist(已自己构建好)才传 --no-rebuild。
+    ap.add_argument("--rebuild", dest="rebuild", action="store_true", help="(默认即重建, 保留兼容)")
+    ap.add_argument(
+        "--no-rebuild",
+        dest="rebuild",
+        action="store_false",
+        help="跳过重建, 直接用现有 dist 打包(确保 dist 已是当前源码构建)",
+    )
+    ap.set_defaults(rebuild=True)
     ap.add_argument(
         "--with-installer", action="store_true", help="同时上传 setup.exe(给新用户下载)"
     )
@@ -95,9 +110,23 @@ def main(argv: list[str]) -> int:
         )
         return 1
 
-    zip_name = f"CostFlow-{a.version}.zip"
+    # ★版本号单一锚定到 costflow.__version__(根治「更新后还弹更新」, 见 docs/BUILD_EXE.md):
+    # 不传 version 就自动用它; 传了必须一致, 否则 build_package 会报错中止。下面 zip/url/setup
+    # 全用解析后的版本, 保证 manifest.latest_version、下载地址、安装包名三者与二进制内版本一致。
+    from costflow import __version__ as _baked
+
+    version = (a.version or "").strip() or _baked
+    if version != _baked:
+        print(
+            f"[x] 版本不一致: 你传的 {version!r} ≠ 代码 costflow.__version__={_baked!r}。\n"
+            f"    请先把 costflow/__init__.py 的 __version__ 改成 {version} 再构建, 或不传(自动用 {_baked})。"
+        )
+        return 1
+    a.version = version
+
+    zip_name = f"CostFlow-{version}.zip"
     url = download_url(bucket, region, zip_name)
-    print(f"版本 {a.version} → 下载地址 {url}")
+    print(f"版本 {version} (= costflow.__version__) → 下载地址 {url}")
 
     if a.rebuild:
         print("== 重建 EXE + 模型 + 引擎 ==")

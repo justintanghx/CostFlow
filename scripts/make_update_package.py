@@ -30,14 +30,27 @@ def _sha256(path: str, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
-def _baked_version() -> str:
-    """读源码里的 ``costflow.__version__`` —— 打包二进制里实际烤进的版本号。
-
-    scripts/ 在仓库根下运行, 直接 import 即可; 取不到则空串(调用方据此报错或回退)。"""
+def _source_version() -> str:
+    """读源码树的 ``costflow.__version__``。取不到返回空串。"""
     try:
         from costflow import __version__ as v
 
         return str(v).strip()
+    except Exception:
+        return ""
+
+
+def _dist_baked_version(dist_dir: str) -> str:
+    """读 dist 里构建时落的版本指纹 = **该 dist 实际烤进的版本**(权威, 见 CostFlow.spec)。
+
+    ★对抗审查(2026-06-23): 只看源码树 __version__ 不够——若 dist 是用别的源码构建的(改了源码版本
+    号但忘了重建 dist), 源码版本 ≠ 包内二进制版本, manifest 仍会与包脱钩 → 无限弹更新。改为优先读
+    dist 内的 ``_internal/_baked_version.txt``(构建时由 spec 写入), 它才是用户更新后实际运行的版本。
+    找不到(老 dist 无指纹)返回空串, 调用方退回源码版本并告警。"""
+    stamp = os.path.join(dist_dir, INTERNAL, "_baked_version.txt")
+    try:
+        with open(stamp, encoding="utf-8") as fh:
+            return fh.read().strip()
     except Exception:
         return ""
 
@@ -57,28 +70,38 @@ def build_package(
     zip 内放 ``<exe>`` 与 ``_internal/``(代码), **不放** translation_model / 用户数据。
 
     ★更新 bug 根治(owner 2026-06-23 报障「点了更新重启后还弹更新」): manifest 的
-    ``latest_version`` **必须等于打包二进制里实际的** ``costflow.__version__``。否则——比如
-    manifest 写 2.1.0 但包里代码其实是 2.0.0——用户更新后装好的版本号永远追不上 manifest →
-    ``is_newer(2.1.0, 2.0.0)`` 恒真 → **无限弹更新**(这正是当时 COS 上 manifest=2.1.0 但用户
-    装好仍 < 2.1.0 的真因)。这里把版本号**单一锚定到** ``__version__``: 不传 version 就自动用
-    它; 传了就必须与它一致, 否则**立即报错**, 杜绝人手填错版本号造成的不一致。
+    ``latest_version`` **必须等于 dist 包内二进制实际烤进的版本**。否则——比如 manifest 写 2.1.3 但
+    包里代码其实是 2.1.2——用户更新后装好的版本号永远追不上 manifest → ``is_newer`` 恒真 → **无限弹
+    更新**。版本号锚定到 **dist 的版本指纹**(``_internal/_baked_version.txt``, 构建时由 spec 写入)
+    = 用户更新后实际运行的版本; 退一步才用源码树 __version__(并告警)。不传 version 就自动用它;
+    传了就必须与它一致, 否则**立即报错**, 杜绝人手填错或 dist 陈旧造成的版本脱钩。
     """
-    baked = _baked_version()
-    if version is None or str(version).strip() == "":
-        if not baked:
-            raise SystemExit("[版本] 无法读取 costflow.__version__, 请显式传 version 或修复导入。")
-        version = baked
-    else:
-        version = str(version).strip()
-        if baked and version != baked:
-            raise SystemExit(
-                f"[版本不一致] 你传的版本 {version!r} ≠ 代码里 costflow.__version__={baked!r}。\n"
-                "manifest 的 latest_version 必须等于打包二进制里的 __version__, 否则用户更新后\n"
-                "装好的版本号永远追不上 manifest → 无限弹更新。请先把 costflow/__init__.py 的\n"
-                f"__version__ 改成 {version} 并重新构建 dist, 或不传 version(自动用 {baked})。"
-            )
     if not os.path.isdir(dist_dir):
         raise FileNotFoundError(f"dist 目录不存在: {dist_dir}")
+    # 权威版本 = dist 实际烤进的版本(指纹文件); 没有指纹(老 dist)才退回源码树版本并告警。
+    dist_ver = _dist_baked_version(dist_dir)
+    src_ver = _source_version()
+    authoritative = dist_ver or src_ver
+    if not dist_ver:
+        print(
+            f"[警告] dist 内无版本指纹({INTERNAL}/_baked_version.txt), 退回源码树 __version__"
+            f"={src_ver!r}。若这个 dist 不是用当前源码构建的, manifest 版本可能与包内二进制不符"
+            " → 仍会无限弹更新。强烈建议先重建 dist 再打包。"
+        )
+    if version is None or str(version).strip() == "":
+        if not authoritative:
+            raise SystemExit("[版本] 既无 dist 指纹也读不到源码 __version__, 请显式传 version。")
+        version = authoritative
+    else:
+        version = str(version).strip()
+        if authoritative and version != authoritative:
+            label = "dist 实际烤进的版本" if dist_ver else "源码树 __version__"
+            raise SystemExit(
+                f"[版本不一致] 你传的版本 {version!r} ≠ {label}={authoritative!r}。\n"
+                "manifest 的 latest_version 必须等于包内二进制实际版本, 否则用户更新后装好的版本号\n"
+                "永远追不上 manifest → 无限弹更新。请先把 __version__ 改对并重新构建 dist, 或不传\n"
+                f"version(自动用 {authoritative})。"
+            )
     internal = os.path.join(dist_dir, INTERNAL)
     exe_path = os.path.join(dist_dir, exe_name)
     if not os.path.isdir(internal):

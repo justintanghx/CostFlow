@@ -687,6 +687,13 @@ class MainWindow(
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
             applied = pull.get("source_applied") or pull.get("split_applied")
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
+                # ★对抗审查(2026-06-23, 红线): 更新后强制完整重算未完成前, 不立即重导同步拉来的新源——
+                # 重导会替换拆分引擎、与重算 worker 半写 split_rows 打架, 还会经 _on_v2_loaded 起第二个
+                # worker 抢先消费「完整重算完成」标志而提前记错版本。改为标记待办, 待重算完成/失败后
+                # (_on_split_precompute_finished/_failed → _v2_run_pending_source_reload)再补一次重导。
+                if getattr(self, "_v2_full_recompute_in_flight", False):
+                    self._v2_source_reload_pending = True
+                    return
                 # C0: 同步虽报「应用了行」, 但若派生源数据指纹与「已加载」的完全一致(典型: 开机 converge
                 # 全量重拉把同样的行又写一遍 / 别机 ping-pong 回写相同内容)→ 跳过重导, 不卡 UI。
                 # 指纹一变(真有新增/改/删)立即重导显示最新(正确>快)。首次(prev=None)照常重导。
@@ -1186,9 +1193,20 @@ class MainWindow(
             stop_engine()
         except Exception:
             pass
-        # ★WAL 维护(2026-06-23 事故根治): 关机前把预写日志(WAL)落盘并截断。长期使用 + 偶发并发
-        # 写堆积会让 -wal 文件涨到数百 MB(本机实测见过 206MB), 拖慢后续读写。此刻同步驱动已停、
-        # 缓存快照已做, 无并发读, TRUNCATE 能把 -wal 干净缩回最小。纯运维, 不改任何数据。
+        # ★对抗审查(2026-06-23): 关机前请运行中的重拆 worker 中止并有界等待, 避免 QThread 在运行中
+        # 随进程销毁(Qt 告警)+ 让出它持有的库连接, 好让下面 WAL TRUNCATE 更可能成功。重拆是派生缓存,
+        # 中断只留半成品(版本号未记 → 下次启动按指纹失配自动重拆自愈), 不丢任何源数据。
+        try:
+            w = getattr(self, "_split_precompute_worker", None)
+            if w is not None and w.isRunning():
+                if hasattr(w, "request_abort"):
+                    w.request_abort()
+                w.wait(3000)  # 有界等待, 最多 3 秒, 不拖死退出
+        except Exception:
+            pass
+        # ★WAL 维护(2026-06-23 事故根治): 关机前把预写日志(WAL)落盘并截断, 回收长期使用 + 偶发并发写
+        # 堆积出的 -wal 文件(本机实测见过 206MB)。best-effort: 同步守护线程/后台 worker 若仍持读连接,
+        # TRUNCATE 会因 SQLITE_BUSY 退化为不截断(不报错、不丢数据, 只是这次没缩成最小, 下次关机再试)。
         try:
             db = getattr(self, "_costflow_db", None)
             if db is not None:

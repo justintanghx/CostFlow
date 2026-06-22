@@ -10,10 +10,25 @@
 #
 # 构建: pip install pyinstaller ; pyinstaller CostFlow.spec --noconfirm
 
+import os as _os
+
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+# ★版本指纹(2026-06-23 对抗审查): 构建时把 costflow.__version__ 写进 dist, 让 make_update_package
+# 读「dist 里实际烤进的版本」而非源码树——避免「改了源码 __version__ 但忘了重建 dist → manifest 版本
+# 与包内二进制版本脱钩 → 用户更新后版本永远追不上 → 无限弹更新」。stamp 随构建生成 + 收进 _internal。
+try:
+    from costflow import __version__ as _cf_ver
+except Exception:
+    _cf_ver = "0"
+_os.makedirs("build", exist_ok=True)
+_stamp_path = _os.path.abspath(_os.path.join("build", "_baked_version.txt"))
+with open(_stamp_path, "w", encoding="utf-8") as _fh:
+    _fh.write(str(_cf_ver))
 
 datas = [
     ("costflow/assets", "costflow/assets"),  # 徽标等资源
+    (_stamp_path, "."),  # 版本指纹 → _internal/_baked_version.txt(供 make_update_package 读)
 ]
 # xlwings 自带 Excel 加载项(.xlam)等数据文件; hook 通常会收, 这里再兜底一次免漏。
 try:

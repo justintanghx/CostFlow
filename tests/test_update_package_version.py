@@ -1,8 +1,10 @@
-"""更新 bug 根治守卫: make_update_package 的 manifest 版本号必须锚定到 costflow.__version__。
+"""更新 bug 根治守卫: make_update_package 的 manifest 版本号必须锚定到 dist 实际烤进的版本。
 
 背景(owner 2026-06-23 报障「点了更新重启后还弹更新」): 真因是 manifest.latest_version 与打包
-二进制里实际的 __version__ 脱钩——manifest 写 2.1.0 但包里代码版本更低 → 用户更新后版本号永远
-追不上 manifest → is_newer 恒真 → 无限弹更新。这些测试钉死「版本号单一锚定」不被回退。
+二进制里实际的版本脱钩——manifest 写 X 但包里代码版本 < X → 用户更新后版本号永远追不上 manifest →
+is_newer 恒真 → 无限弹更新。对抗审查进一步指出: 只看「源码树 __version__」不够, 若 dist 是用别的
+源码构建的(改了源码但忘重建 dist)仍会脱钩。故版本号锚定到 **dist 内的版本指纹**
+(_internal/_baked_version.txt, 构建时由 CostFlow.spec 写入), 退一步才用源码版本。这些测试钉死它。
 """
 
 from __future__ import annotations
@@ -14,28 +16,34 @@ import pytest
 from costflow import __version__
 from scripts.make_update_package import build_package
 
+_SENTINEL = object()
 
-def _fake_dist(tmp_path):
-    """造一个最小 dist/CostFlow: 一个 exe 占位 + 一个 _internal/ 里放一个文件。"""
+
+def _fake_dist(tmp_path, baked=_SENTINEL):
+    """造最小 dist/CostFlow: exe + _internal/。baked: 写进 _baked_version.txt 的版本指纹;
+    传 None=不写指纹(模拟老 dist); 默认=写当前 __version__。"""
     dist = tmp_path / "dist" / "CostFlow"
     (dist / "_internal").mkdir(parents=True)
     (dist / "CostFlow.exe").write_bytes(b"fake-exe")
     (dist / "_internal" / "code.pyc").write_bytes(b"fake-internal")
+    if baked is _SENTINEL:
+        baked = __version__
+    if baked is not None:
+        (dist / "_internal" / "_baked_version.txt").write_text(str(baked), encoding="utf-8")
     return str(dist)
 
 
-def test_version_defaults_to_baked_when_omitted(tmp_path):
-    """不传版本 → manifest.latest_version 自动取 costflow.__version__。"""
+def test_version_defaults_to_dist_stamp(tmp_path):
+    """不传版本 → manifest.latest_version 自动取 dist 版本指纹。"""
     dist = _fake_dist(tmp_path)
     out = str(tmp_path / "release_out")
     m = build_package(None, dist, out)
     assert m["latest_version"] == __version__
-    # zip 也按该版本命名, 且确实落了盘。
     assert os.path.isfile(os.path.join(out, f"CostFlow-{__version__}.zip"))
 
 
 def test_matching_version_ok(tmp_path):
-    """显式传与 __version__ 一致的版本 → 正常打包。"""
+    """显式传与指纹一致的版本 → 正常打包。"""
     dist = _fake_dist(tmp_path)
     out = str(tmp_path / "release_out")
     m = build_package(__version__, dist, out)
@@ -43,13 +51,39 @@ def test_matching_version_ok(tmp_path):
 
 
 def test_mismatched_version_raises(tmp_path):
-    """显式传与 __version__ 不一致的版本 → 立即报错(杜绝 manifest/二进制脱钩→无限弹更新)。"""
+    """显式传与指纹不一致的版本 → 立即报错。"""
     dist = _fake_dist(tmp_path)
     out = str(tmp_path / "release_out")
-    bogus = "99.99.99"
-    assert bogus != __version__
     with pytest.raises(SystemExit):
-        build_package(bogus, dist, out)
+        build_package("99.99.99", dist, out)
+
+
+def test_dist_stamp_is_authoritative_over_source(tmp_path):
+    """★核心: dist 指纹是权威。指纹=2.0.0-distonly(≠源码__version__)→ manifest 用指纹值,
+    不用源码值。这堵住「改了源码版本但 dist 陈旧」的脱钩。"""
+    distonly = "2.0.0-distonly"
+    assert distonly != __version__
+    dist = _fake_dist(tmp_path, baked=distonly)
+    out = str(tmp_path / "release_out")
+    m = build_package(None, dist, out)
+    assert m["latest_version"] == distonly  # 用 dist 的真实版本, 不是源码 __version__
+
+
+def test_passed_version_must_match_dist_stamp(tmp_path):
+    """传的版本即便==源码__version__, 但≠dist指纹 → 报错(指纹才是包内二进制真实版本)。"""
+    dist = _fake_dist(tmp_path, baked="2.0.0-distonly")
+    out = str(tmp_path / "release_out")
+    with pytest.raises(SystemExit):
+        build_package(__version__, dist, out)
+
+
+def test_no_stamp_falls_back_to_source(tmp_path, capsys):
+    """老 dist 无指纹 → 退回源码 __version__ 并告警(不报错, 但提示可能脱钩)。"""
+    dist = _fake_dist(tmp_path, baked=None)
+    out = str(tmp_path / "release_out")
+    m = build_package(None, dist, out)
+    assert m["latest_version"] == __version__
+    assert "无版本指纹" in capsys.readouterr().out  # 给了告警
 
 
 def test_manifest_sha_matches_zip(tmp_path):
