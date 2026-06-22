@@ -5744,17 +5744,23 @@ def main():
     # 让第 2 个及以后的启动发现已有活实例后直接退出, 只提示一句, 绝不加入混战。纯前置门, 不碰
     # 任何数据/同步/计算。详见 services/single_instance.py。设 COSTFLOW_ALLOW_MULTI_INSTANCE=1 可绕过。
     try:
-        from costflow.services.single_instance import SingleInstanceGuard
+        from costflow.services.single_instance import (
+            SingleInstanceGuard,
+            activate_existing_window,
+        )
 
         _si_guard = SingleInstanceGuard("CostFlow")
         if not _si_guard.try_acquire():
-            from PyQt6.QtWidgets import QMessageBox
+            # 像微信/Chrome: 直接把已开着的窗口拉到前台(最小化则还原), 不弹框、不再多开。
+            # 万一定位不到老窗口(极端情况)再回退到提示框, 至少告诉用户它已在运行。
+            if not activate_existing_window(_si_guard.holder_pid()):
+                from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.information(
-                None,
-                "CostFlow",
-                "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
-            )
+                QMessageBox.information(
+                    None,
+                    "CostFlow",
+                    "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
+                )
             return
         # 挂到 app 上, 锁随进程存活, 进程退出/对象析构时自动释放。
         app._costflow_single_instance = _si_guard

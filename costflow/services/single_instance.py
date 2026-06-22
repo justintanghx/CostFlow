@@ -30,6 +30,7 @@ they are unaffected.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 
 from PyQt6.QtCore import QLockFile
@@ -86,3 +87,62 @@ class SingleInstanceGuard:
             except Exception:  # noqa: BLE001
                 pass
             self._held = False
+
+
+def activate_existing_window(pid: int | None) -> bool:
+    """Bring the already-running instance's main window to the foreground.
+
+    像微信/Chrome: 第 2 次启动时, 不再弹"已在运行"对话框, 而是把老实例的窗口拉到最前
+    (最小化则还原)。用 Windows 自带 user32(ctypes, 标准库, 零打包风险), 按持锁进程的 PID
+    精确定位它的顶层可见窗口 —— 不依赖窗口标题文字, 改名/多语言都不受影响。
+
+    返回 True 表示找到并尝试激活了至少一个窗口(调用方据此跳过提示框直接退出); 找不到
+    (极端情况, 老实例正好没有可见窗口)返回 False, 调用方回退到提示框。
+    """
+    if not pid or sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        SW_RESTORE = 9
+
+        hwnds: list[int] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _enum(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            wpid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+            # 只认目标进程、且有标题的顶层窗口(过滤掉无标题的辅助/隐藏窗口)。
+            if wpid.value == int(pid) and user32.GetWindowTextLengthW(hwnd) > 0:
+                hwnds.append(hwnd)
+            return True
+
+        user32.EnumWindows(_enum, 0)
+        if not hwnds:
+            return False
+
+        for hwnd in hwnds:
+            if user32.IsIconic(hwnd):  # 最小化 → 还原
+                user32.ShowWindow(hwnd, SW_RESTORE)
+            # 绕过 Windows 的"前台锁": 把当前前台线程的输入临时附加到本线程, 再 SetForegroundWindow,
+            # 否则刚启动的新进程不一定能把别的进程窗口提到前台(只会闪任务栏)。
+            fg = user32.GetForegroundWindow()
+            fg_thread = user32.GetWindowThreadProcessId(fg, None)
+            our_thread = kernel32.GetCurrentThreadId()
+            attached = False
+            if fg_thread and fg_thread != our_thread:
+                attached = bool(user32.AttachThreadInput(our_thread, fg_thread, True))
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    user32.AttachThreadInput(our_thread, fg_thread, False)
+        return True
+    except Exception:  # noqa: BLE001 - activation is best-effort; caller falls back
+        return False
