@@ -93,6 +93,11 @@ class CacheCoordinator:
         self._ensure_table()
 
     def _ensure_table(self) -> None:
+        # 卡顿根治: CacheCoordinator 在很多处被反复 new(每次刷新/编辑/暖缓存), 原先每次构造都跑
+        # 这 2 个 CREATE(虽 IF NOT EXISTS 是 no-op, 但仍各抢一次写锁) → 与同步写挤锁等 12s。
+        # 改为每库只建一次: 用 db 上的标志兜底, 之后 new 时直接跳过, 不再抢写锁。
+        if getattr(self.db, "_presenter_cache_ready", False):
+            return
         self.db.execute(
             """
             CREATE TABLE IF NOT EXISTS presenter_cache (
@@ -110,6 +115,10 @@ class CacheCoordinator:
                 ON presenter_cache(namespace, built_at)
             """
         )
+        try:
+            self.db._presenter_cache_ready = True
+        except Exception:
+            pass
 
     def current_revision(self, namespace: str, *, source_path: str = SQLITE_FLOW_SOURCE) -> str:
         memo_key = (namespace, source_path)

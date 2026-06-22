@@ -293,169 +293,169 @@ _Local SQLite store for all user-writable state.._
 | method | `FlowTransactionDAO.all_rows` | 2776 |  |
 | method | `FlowTransactionDAO.count` | 2787 |  |
 | method | `FlowTransactionDAO.update_recognition_cache` | 2791 |  |
-| method | `FlowTransactionDAO.update_project_recognition` | 2838 |  |
-| method | `FlowTransactionDAO.update_vendor_recognition` | 2862 |  |
-| method | `FlowTransactionDAO._coerce_value `(private)`` | 2887 |  |
-| class | `MasterDataMirrorDAO` | 2901 | Local mirror writes for Project/Vendor master data. |
-| method | `MasterDataMirrorDAO.__init__ `(private)`` | 2904 |  |
-| method | `MasterDataMirrorDAO.replace_projects` | 2907 |  |
-| method | `MasterDataMirrorDAO.replace_vendors` | 2977 |  |
-| method | `MasterDataMirrorDAO.project_count` | 3046 |  |
-| method | `MasterDataMirrorDAO.vendor_count` | 3053 |  |
-| method | `MasterDataMirrorDAO.list_projects` | 3066 |  |
-| method | `MasterDataMirrorDAO.upsert_project` | 3076 |  |
-| method | `MasterDataMirrorDAO.soft_delete_project` | 3122 |  |
-| method | `MasterDataMirrorDAO.restore_project` | 3131 | 条23: 恢复被软删的标准项目(翻 is_deleted=0)。镜像 soft_delete_project。 |
-| method | `MasterDataMirrorDAO.list_vendors` | 3141 |  |
-| method | `MasterDataMirrorDAO.upsert_vendor` | 3152 |  |
-| method | `MasterDataMirrorDAO.soft_delete_vendor` | 3190 |  |
-| method | `MasterDataMirrorDAO.restore_vendor` | 3199 | 条23: 恢复被软删的标准供应商(翻 is_deleted=0)。镜像 soft_delete_vendor。 |
-| method | `MasterDataMirrorDAO.vendor_scope_map` | 3209 | {vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。 |
-| method | `MasterDataMirrorDAO.set_vendor_scope` | 3222 | 只改某供应商的承包范围, 不动名称/编号(R3, 可手改/可导入)。 |
-| function | `_normalize_master_name `(private)`` | 3233 |  |
-| class | `CostCodeDictDAO` | 3237 | Editable local mirror for the 科目释义 Cost Code dictionary. |
-| method | `CostCodeDictDAO.__init__ `(private)`` | 3247 |  |
-| method | `CostCodeDictDAO.count` | 3250 |  |
-| method | `CostCodeDictDAO.list` | 3258 |  |
-| method | `CostCodeDictDAO.get` | 3268 |  |
-| method | `CostCodeDictDAO._next_sort_index `(private)`` | 3274 |  |
-| method | `CostCodeDictDAO.upsert` | 3281 |  |
-| method | `CostCodeDictDAO.soft_delete` | 3352 |  |
-| method | `CostCodeDictDAO.restore` | 3361 | 条23: 恢复被软删的科目释义条目(翻 is_deleted=0)。镜像 soft_delete。 |
-| method | `CostCodeDictDAO.seed_from_index` | 3371 | One-time bulk seed from a parsed ``CostCodeIndex`` (call only when empty). |
-| method | `CostCodeDictDAO.merge_import` | 3404 | Merge parsed entries by ``code``; skip rows the user manually edited. |
-| class | `ContractLedgerDAO` | 3476 | 合同台账（动态成本大改造 M3）：可编辑主数据。 |
-| method | `ContractLedgerDAO.__init__ `(private)`` | 3485 |  |
-| method | `ContractLedgerDAO.list_contracts` | 3488 |  |
-| method | `ContractLedgerDAO.lines_for` | 3501 |  |
-| method | `ContractLedgerDAO.list_with_lines` | 3508 |  |
-| method | `ContractLedgerDAO.upsert_contract` | 3515 |  |
-| method | `ContractLedgerDAO.upsert_line` | 3595 |  |
-| method | `ContractLedgerDAO.soft_delete_contract` | 3649 |  |
-| method | `ContractLedgerDAO.soft_delete_line` | 3663 |  |
-| method | `ContractLedgerDAO.restore_contract` | 3672 | 条23: 恢复被软删的合同(含其全部 Cost Code 明细, 级联翻 is_deleted=0)。 |
-| method | `ContractLedgerDAO.set_remark` | 3688 | 只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。 |
-| class | `ContractRowOverrideDAO` | 3702 | 人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。 |
-| method | `ContractRowOverrideDAO.__init__ `(private)`` | 3709 |  |
-| method | `ContractRowOverrideDAO.all_overrides` | 3712 |  |
-| method | `ContractRowOverrideDAO.set` | 3726 |  |
-| method | `ContractRowOverrideDAO.clear` | 3745 |  |
-| class | `WorkerRosterDAO` | 3755 | 工人名单（动态成本大改造 II, R2）：可编辑主数据，操作既有 ``cloud_worker_master``。 |
-| method | `WorkerRosterDAO.__init__ `(private)`` | 3763 |  |
-| method | `WorkerRosterDAO.count` | 3766 |  |
-| method | `WorkerRosterDAO.list` | 3774 |  |
-| method | `WorkerRosterDAO.get` | 3781 |  |
-| method | `WorkerRosterDAO.upsert` | 3787 | 条11-3: ``recognized_name`` = 识别工人名称(归一到标准供应商, 可手改)的人工覆盖, |
-| method | `WorkerRosterDAO.recognized_name_of` | 3852 | 从一行(``sqlite3.Row`` 或 ``dict``)的 ``raw_json`` 解析「识别工人名称」人工覆盖; |
-| method | `WorkerRosterDAO.soft_delete` | 3872 |  |
-| method | `WorkerRosterDAO.restore` | 3881 | 条23: 恢复被软删的工人(翻 is_deleted=0)。镜像 soft_delete。 |
-| class | `OffProcessCostDAO` | 3892 | 无流程成本 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构: |
-| method | `OffProcessCostDAO.__init__ `(private)`` | 3899 |  |
-| method | `OffProcessCostDAO.list` | 3902 |  |
-| method | `OffProcessCostDAO.get` | 3913 |  |
-| method | `OffProcessCostDAO.upsert` | 3918 |  |
-| method | `OffProcessCostDAO.soft_delete` | 3982 |  |
-| method | `OffProcessCostDAO.restore` | 3989 |  |
-| class | `FilterSynonymDAO` | 3997 | 组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。 |
-| method | `FilterSynonymDAO.__init__ `(private)`` | 4005 |  |
-| method | `FilterSynonymDAO.all_synonyms` | 4008 |  |
-| method | `FilterSynonymDAO.upsert` | 4024 |  |
-| method | `FilterSynonymDAO.soft_delete` | 4055 |  |
-| class | `CostSnapshotDAO` | 4071 | 成本拍照(大改造III D 批): 冻结某项目某时点的成本汇总。**不可变**——只增、只软删, |
-| method | `CostSnapshotDAO.__init__ `(private)`` | 4076 |  |
-| method | `CostSnapshotDAO.create_snapshot` | 4079 | 新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳, |
-| method | `CostSnapshotDAO.list_snapshots` | 4121 | 某 org(可限项目)的历次拍照, 最新在前。 |
-| method | `CostSnapshotDAO.get_snapshot` | 4135 |  |
-| method | `CostSnapshotDAO.soft_delete_snapshot` | 4141 |  |
-| class | `ReportVersionDAO` | 4150 | 成本报告版本(大改造III 反馈6): 把生成的「动态成本报告 / 成本后评估」缓存进 cloud_report_versions |
-| method | `ReportVersionDAO.__init__ `(private)`` | 4156 |  |
-| method | `ReportVersionDAO.create_version` | 4159 | 新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文 |
-| method | `ReportVersionDAO.list_versions` | 4207 | 某 org(可限报告类型)的历次报告版本, 最新在前。 |
-| method | `ReportVersionDAO.get_version` | 4221 |  |
-| method | `ReportVersionDAO.soft_delete_version` | 4227 |  |
-| class | `ProjectBudgetVersionDAO` | 4236 | Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2). |
-| method | `ProjectBudgetVersionDAO.__init__ `(private)`` | 4248 |  |
-| method | `ProjectBudgetVersionDAO._enqueue_project `(private)`` | 4252 | 把该项目全部预算版本行 + 标签行入队镜像同步(导入/编辑/设当前/删标签 都调, |
-| method | `ProjectBudgetVersionDAO.list_tabs` | 4276 |  |
-| method | `ProjectBudgetVersionDAO.current_for_project` | 4283 |  |
-| method | `ProjectBudgetVersionDAO.history_for_project` | 4290 |  |
-| method | `ProjectBudgetVersionDAO.get_version` | 4297 |  |
-| method | `ProjectBudgetVersionDAO.add_version` | 4304 | Insert a new version as current (old → history) and ensure the tab. |
-| method | `ProjectBudgetVersionDAO.set_current` | 4398 | 把某个历史版本提升为当前执行版(owner 需求5)。 |
-| method | `ProjectBudgetVersionDAO.update_current` | 4427 | In-place edit of the CURRENT version (cell edits / label / summary-row changes). |
-| method | `ProjectBudgetVersionDAO.soft_delete_tab` | 4480 | Hide a project's tab (history kept; recoverable via :meth:`restore_tab`). |
-| method | `ProjectBudgetVersionDAO.restore_tab` | 4491 | Un-hide a previously soft-deleted tab (all its versions are intact). |
-| method | `ProjectBudgetVersionDAO.deleted_tabs` | 4502 | Soft-deleted tabs (for the「恢复已删标签」picker)。 |
-| method | `ProjectBudgetVersionDAO.hard_delete_tab` | 4514 | 真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。 |
-| method | `ProjectBudgetVersionDAO.rename_tab` | 4574 | Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目). |
-| class | `SyncQueueDAO` | 4661 | Local-first queue for writes that must later sync to Supabase. |
-| method | `SyncQueueDAO.__init__ `(private)`` | 4664 |  |
-| method | `SyncQueueDAO.enqueue` | 4667 |  |
-| method | `SyncQueueDAO.pending` | 4701 |  |
-| method | `SyncQueueDAO.mark_failed` | 4713 |  |
-| method | `SyncQueueDAO.mark_done` | 4725 |  |
-| method | `SyncQueueDAO.mark_dead` | 4731 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
-| method | `SyncQueueDAO.dead_count` | 4741 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
-| method | `SyncQueueDAO.purge_terminal` | 4746 | 删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。 |
-| method | `SyncQueueDAO._row_to_dict `(private)`` | 4756 |  |
-| class | `AuditLogDAO` | 4765 | Append-only business audit log for user and sync-visible changes. |
-| method | `AuditLogDAO.__init__ `(private)`` | 4768 |  |
-| method | `AuditLogDAO.append` | 4771 |  |
-| method | `AuditLogDAO.for_entity` | 4813 |  |
-| method | `AuditLogDAO._row_to_dict `(private)`` | 4825 |  |
-| class | `ChangeLogDAO` | 4855 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
-| method | `ChangeLogDAO.__init__ `(private)`` | 4867 |  |
-| method | `ChangeLogDAO.log_insert` | 4871 |  |
-| method | `ChangeLogDAO.log_modify` | 4893 |  |
-| method | `ChangeLogDAO.log_delete` | 4919 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
-| method | `ChangeLogDAO.log_restore` | 4942 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
-| method | `ChangeLogDAO.get` | 4969 |  |
-| method | `ChangeLogDAO._kind_clause `(private)`` | 4974 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
-| method | `ChangeLogDAO.list_by_project` | 4985 |  |
-| method | `ChangeLogDAO.list_global` | 4996 |  |
-| method | `ChangeLogDAO.deleted_restorable` | 5005 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
-| class | `ConflictLogDAO` | 5021 | Local/remote conflict records resolved explicitly by sync code or users. |
-| method | `ConflictLogDAO.__init__ `(private)`` | 5024 |  |
-| method | `ConflictLogDAO.append` | 5027 |  |
-| method | `ConflictLogDAO.unresolved` | 5056 |  |
-| method | `ConflictLogDAO.unresolved_count` | 5066 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
-| method | `ConflictLogDAO.has_unresolved` | 5073 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
-| method | `ConflictLogDAO.resolve` | 5086 |  |
-| method | `ConflictLogDAO.resolve_all` | 5098 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
-| method | `ConflictLogDAO._row_to_dict `(private)`` | 5110 |  |
-| class | `SplitCacheMetaDAO` | 5119 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
-| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5122 |  |
-| method | `SplitCacheMetaDAO.get` | 5125 |  |
-| method | `SplitCacheMetaDAO.set` | 5140 |  |
-| method | `SplitCacheMetaDAO.clear` | 5156 |  |
-| class | `OcrTextCacheDAO` | 5165 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
-| method | `OcrTextCacheDAO.__init__ `(private)`` | 5170 |  |
-| method | `OcrTextCacheDAO.get` | 5173 |  |
-| method | `OcrTextCacheDAO.put` | 5187 |  |
-| method | `OcrTextCacheDAO.search` | 5206 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
-| class | `CostCodeEmbeddingDAO` | 5226 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
-| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 5231 |  |
-| method | `CostCodeEmbeddingDAO.get` | 5234 |  |
-| method | `CostCodeEmbeddingDAO.put` | 5241 |  |
-| method | `CostCodeEmbeddingDAO.all_for_model` | 5261 |  |
-| method | `CostCodeEmbeddingDAO.clear_model` | 5267 |  |
-| method | `CostCodeEmbeddingDAO._row `(private)`` | 5271 |  |
-| class | `ReconciliationResultDAO` | 5283 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
-| method | `ReconciliationResultDAO.__init__ `(private)`` | 5288 |  |
-| method | `ReconciliationResultDAO.get` | 5291 |  |
-| method | `ReconciliationResultDAO.put` | 5297 |  |
-| method | `ReconciliationResultDAO.all` | 5315 |  |
-| method | `ReconciliationResultDAO.clear` | 5323 |  |
-| method | `ReconciliationResultDAO._row `(private)`` | 5327 |  |
-| class | `KnowledgeBaseDAO` | 5338 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
-| method | `KnowledgeBaseDAO.__init__ `(private)`` | 5343 |  |
-| method | `KnowledgeBaseDAO.add` | 5346 |  |
-| method | `KnowledgeBaseDAO.all` | 5367 |  |
-| method | `KnowledgeBaseDAO.search` | 5375 |  |
-| method | `KnowledgeBaseDAO.delete` | 5385 |  |
-| method | `KnowledgeBaseDAO._row `(private)`` | 5389 |  |
-| function | `open_db` | 5410 | Open (or return the cached) database for ``path``. |
-| function | `default_db_path` | 5424 |  |
+| method | `FlowTransactionDAO.update_project_recognition` | 2850 |  |
+| method | `FlowTransactionDAO.update_vendor_recognition` | 2886 |  |
+| method | `FlowTransactionDAO._coerce_value `(private)`` | 2921 |  |
+| class | `MasterDataMirrorDAO` | 2935 | Local mirror writes for Project/Vendor master data. |
+| method | `MasterDataMirrorDAO.__init__ `(private)`` | 2938 |  |
+| method | `MasterDataMirrorDAO.replace_projects` | 2941 |  |
+| method | `MasterDataMirrorDAO.replace_vendors` | 3011 |  |
+| method | `MasterDataMirrorDAO.project_count` | 3080 |  |
+| method | `MasterDataMirrorDAO.vendor_count` | 3087 |  |
+| method | `MasterDataMirrorDAO.list_projects` | 3100 |  |
+| method | `MasterDataMirrorDAO.upsert_project` | 3110 |  |
+| method | `MasterDataMirrorDAO.soft_delete_project` | 3156 |  |
+| method | `MasterDataMirrorDAO.restore_project` | 3165 | 条23: 恢复被软删的标准项目(翻 is_deleted=0)。镜像 soft_delete_project。 |
+| method | `MasterDataMirrorDAO.list_vendors` | 3175 |  |
+| method | `MasterDataMirrorDAO.upsert_vendor` | 3186 |  |
+| method | `MasterDataMirrorDAO.soft_delete_vendor` | 3224 |  |
+| method | `MasterDataMirrorDAO.restore_vendor` | 3233 | 条23: 恢复被软删的标准供应商(翻 is_deleted=0)。镜像 soft_delete_vendor。 |
+| method | `MasterDataMirrorDAO.vendor_scope_map` | 3243 | {vendor_id → 承包范围(scope_of_work)}（动态成本大改造 II, R3）。 |
+| method | `MasterDataMirrorDAO.set_vendor_scope` | 3256 | 只改某供应商的承包范围, 不动名称/编号(R3, 可手改/可导入)。 |
+| function | `_normalize_master_name `(private)`` | 3267 |  |
+| class | `CostCodeDictDAO` | 3271 | Editable local mirror for the 科目释义 Cost Code dictionary. |
+| method | `CostCodeDictDAO.__init__ `(private)`` | 3281 |  |
+| method | `CostCodeDictDAO.count` | 3284 |  |
+| method | `CostCodeDictDAO.list` | 3292 |  |
+| method | `CostCodeDictDAO.get` | 3302 |  |
+| method | `CostCodeDictDAO._next_sort_index `(private)`` | 3308 |  |
+| method | `CostCodeDictDAO.upsert` | 3315 |  |
+| method | `CostCodeDictDAO.soft_delete` | 3386 |  |
+| method | `CostCodeDictDAO.restore` | 3395 | 条23: 恢复被软删的科目释义条目(翻 is_deleted=0)。镜像 soft_delete。 |
+| method | `CostCodeDictDAO.seed_from_index` | 3405 | One-time bulk seed from a parsed ``CostCodeIndex`` (call only when empty). |
+| method | `CostCodeDictDAO.merge_import` | 3438 | Merge parsed entries by ``code``; skip rows the user manually edited. |
+| class | `ContractLedgerDAO` | 3510 | 合同台账（动态成本大改造 M3）：可编辑主数据。 |
+| method | `ContractLedgerDAO.__init__ `(private)`` | 3519 |  |
+| method | `ContractLedgerDAO.list_contracts` | 3522 |  |
+| method | `ContractLedgerDAO.lines_for` | 3535 |  |
+| method | `ContractLedgerDAO.list_with_lines` | 3542 |  |
+| method | `ContractLedgerDAO.upsert_contract` | 3549 |  |
+| method | `ContractLedgerDAO.upsert_line` | 3629 |  |
+| method | `ContractLedgerDAO.soft_delete_contract` | 3683 |  |
+| method | `ContractLedgerDAO.soft_delete_line` | 3697 |  |
+| method | `ContractLedgerDAO.restore_contract` | 3706 | 条23: 恢复被软删的合同(含其全部 Cost Code 明细, 级联翻 is_deleted=0)。 |
+| method | `ContractLedgerDAO.set_remark` | 3722 | 只改合同头备注(指标·合同单方备注 ↔ 合同台账备注双向同步, 大改造III C2h)。 |
+| class | `ContractRowOverrideDAO` | 3736 | 人工指定某条流程(叶子 split row)归属哪个合同的覆盖（动态成本大改造 M4）。 |
+| method | `ContractRowOverrideDAO.__init__ `(private)`` | 3743 |  |
+| method | `ContractRowOverrideDAO.all_overrides` | 3746 |  |
+| method | `ContractRowOverrideDAO.set` | 3760 |  |
+| method | `ContractRowOverrideDAO.clear` | 3779 |  |
+| class | `WorkerRosterDAO` | 3789 | 工人名单（动态成本大改造 II, R2）：可编辑主数据，操作既有 ``cloud_worker_master``。 |
+| method | `WorkerRosterDAO.__init__ `(private)`` | 3797 |  |
+| method | `WorkerRosterDAO.count` | 3800 |  |
+| method | `WorkerRosterDAO.list` | 3808 |  |
+| method | `WorkerRosterDAO.get` | 3815 |  |
+| method | `WorkerRosterDAO.upsert` | 3821 | 条11-3: ``recognized_name`` = 识别工人名称(归一到标准供应商, 可手改)的人工覆盖, |
+| method | `WorkerRosterDAO.recognized_name_of` | 3886 | 从一行(``sqlite3.Row`` 或 ``dict``)的 ``raw_json`` 解析「识别工人名称」人工覆盖; |
+| method | `WorkerRosterDAO.soft_delete` | 3906 |  |
+| method | `WorkerRosterDAO.restore` | 3915 | 条23: 恢复被软删的工人(翻 is_deleted=0)。镜像 soft_delete。 |
+| class | `OffProcessCostDAO` | 3926 | 无流程成本 主数据 (scaffold 生成)。与其它 cloud_* 主数据同构: |
+| method | `OffProcessCostDAO.__init__ `(private)`` | 3933 |  |
+| method | `OffProcessCostDAO.list` | 3936 |  |
+| method | `OffProcessCostDAO.get` | 3947 |  |
+| method | `OffProcessCostDAO.upsert` | 3952 |  |
+| method | `OffProcessCostDAO.soft_delete` | 4016 |  |
+| method | `OffProcessCostDAO.restore` | 4023 |  |
+| class | `FilterSynonymDAO` | 4031 | 组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。 |
+| method | `FilterSynonymDAO.__init__ `(private)`` | 4039 |  |
+| method | `FilterSynonymDAO.all_synonyms` | 4042 |  |
+| method | `FilterSynonymDAO.upsert` | 4058 |  |
+| method | `FilterSynonymDAO.soft_delete` | 4089 |  |
+| class | `CostSnapshotDAO` | 4105 | 成本拍照(大改造III D 批): 冻结某项目某时点的成本汇总。**不可变**——只增、只软删, |
+| method | `CostSnapshotDAO.__init__ `(private)`` | 4110 |  |
+| method | `CostSnapshotDAO.create_snapshot` | 4113 | 新建一条不可变成本拍照, 返回其 id。``created_at`` 缺省取当前时间(可传入显式时间戳, |
+| method | `CostSnapshotDAO.list_snapshots` | 4155 | 某 org(可限项目)的历次拍照, 最新在前。 |
+| method | `CostSnapshotDAO.get_snapshot` | 4169 |  |
+| method | `CostSnapshotDAO.soft_delete_snapshot` | 4175 |  |
+| class | `ReportVersionDAO` | 4184 | 成本报告版本(大改造III 反馈6): 把生成的「动态成本报告 / 成本后评估」缓存进 cloud_report_versions |
+| method | `ReportVersionDAO.__init__ `(private)`` | 4190 |  |
+| method | `ReportVersionDAO.create_version` | 4193 | 新建一条报告版本, 返回 id。``report_type`` ∈ {"dynamic","post_eval"}; ``html`` = 报告正文 |
+| method | `ReportVersionDAO.list_versions` | 4241 | 某 org(可限报告类型)的历次报告版本, 最新在前。 |
+| method | `ReportVersionDAO.get_version` | 4255 |  |
+| method | `ReportVersionDAO.soft_delete_version` | 4261 |  |
+| class | `ProjectBudgetVersionDAO` | 4270 | Per-project budget version snapshots for the 项目预算 工作簿 (Feature 2). |
+| method | `ProjectBudgetVersionDAO.__init__ `(private)`` | 4282 |  |
+| method | `ProjectBudgetVersionDAO._enqueue_project `(private)`` | 4286 | 把该项目全部预算版本行 + 标签行入队镜像同步(导入/编辑/设当前/删标签 都调, |
+| method | `ProjectBudgetVersionDAO.list_tabs` | 4310 |  |
+| method | `ProjectBudgetVersionDAO.current_for_project` | 4317 |  |
+| method | `ProjectBudgetVersionDAO.history_for_project` | 4324 |  |
+| method | `ProjectBudgetVersionDAO.get_version` | 4331 |  |
+| method | `ProjectBudgetVersionDAO.add_version` | 4338 | Insert a new version as current (old → history) and ensure the tab. |
+| method | `ProjectBudgetVersionDAO.set_current` | 4432 | 把某个历史版本提升为当前执行版(owner 需求5)。 |
+| method | `ProjectBudgetVersionDAO.update_current` | 4461 | In-place edit of the CURRENT version (cell edits / label / summary-row changes). |
+| method | `ProjectBudgetVersionDAO.soft_delete_tab` | 4514 | Hide a project's tab (history kept; recoverable via :meth:`restore_tab`). |
+| method | `ProjectBudgetVersionDAO.restore_tab` | 4525 | Un-hide a previously soft-deleted tab (all its versions are intact). |
+| method | `ProjectBudgetVersionDAO.deleted_tabs` | 4536 | Soft-deleted tabs (for the「恢复已删标签」picker)。 |
+| method | `ProjectBudgetVersionDAO.hard_delete_tab` | 4548 | 真删除一个项目的全部预算(标签 + 所有版本快照): 本地物理删除 + **为同步留软删 tombstone**。 |
+| method | `ProjectBudgetVersionDAO.rename_tab` | 4608 | Re-match a tab to ANOTHER project (owner decision #9: 重命名=重匹配到另一项目). |
+| class | `SyncQueueDAO` | 4695 | Local-first queue for writes that must later sync to Supabase. |
+| method | `SyncQueueDAO.__init__ `(private)`` | 4698 |  |
+| method | `SyncQueueDAO.enqueue` | 4701 |  |
+| method | `SyncQueueDAO.pending` | 4735 |  |
+| method | `SyncQueueDAO.mark_failed` | 4747 |  |
+| method | `SyncQueueDAO.mark_done` | 4759 |  |
+| method | `SyncQueueDAO.mark_dead` | 4765 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
+| method | `SyncQueueDAO.dead_count` | 4775 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
+| method | `SyncQueueDAO.purge_terminal` | 4780 | 删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。 |
+| method | `SyncQueueDAO._row_to_dict `(private)`` | 4790 |  |
+| class | `AuditLogDAO` | 4799 | Append-only business audit log for user and sync-visible changes. |
+| method | `AuditLogDAO.__init__ `(private)`` | 4802 |  |
+| method | `AuditLogDAO.append` | 4805 |  |
+| method | `AuditLogDAO.for_entity` | 4847 |  |
+| method | `AuditLogDAO._row_to_dict `(private)`` | 4859 |  |
+| class | `ChangeLogDAO` | 4889 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
+| method | `ChangeLogDAO.__init__ `(private)`` | 4901 |  |
+| method | `ChangeLogDAO.log_insert` | 4905 |  |
+| method | `ChangeLogDAO.log_modify` | 4927 |  |
+| method | `ChangeLogDAO.log_delete` | 4953 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
+| method | `ChangeLogDAO.log_restore` | 4976 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
+| method | `ChangeLogDAO.get` | 5003 |  |
+| method | `ChangeLogDAO._kind_clause `(private)`` | 5008 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
+| method | `ChangeLogDAO.list_by_project` | 5019 |  |
+| method | `ChangeLogDAO.list_global` | 5030 |  |
+| method | `ChangeLogDAO.deleted_restorable` | 5039 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
+| class | `ConflictLogDAO` | 5055 | Local/remote conflict records resolved explicitly by sync code or users. |
+| method | `ConflictLogDAO.__init__ `(private)`` | 5058 |  |
+| method | `ConflictLogDAO.append` | 5061 |  |
+| method | `ConflictLogDAO.unresolved` | 5090 |  |
+| method | `ConflictLogDAO.unresolved_count` | 5100 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
+| method | `ConflictLogDAO.has_unresolved` | 5107 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
+| method | `ConflictLogDAO.resolve` | 5120 |  |
+| method | `ConflictLogDAO.resolve_all` | 5132 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
+| method | `ConflictLogDAO._row_to_dict `(private)`` | 5144 |  |
+| class | `SplitCacheMetaDAO` | 5153 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
+| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5156 |  |
+| method | `SplitCacheMetaDAO.get` | 5159 |  |
+| method | `SplitCacheMetaDAO.set` | 5174 |  |
+| method | `SplitCacheMetaDAO.clear` | 5190 |  |
+| class | `OcrTextCacheDAO` | 5199 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
+| method | `OcrTextCacheDAO.__init__ `(private)`` | 5204 |  |
+| method | `OcrTextCacheDAO.get` | 5207 |  |
+| method | `OcrTextCacheDAO.put` | 5221 |  |
+| method | `OcrTextCacheDAO.search` | 5240 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
+| class | `CostCodeEmbeddingDAO` | 5260 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
+| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 5265 |  |
+| method | `CostCodeEmbeddingDAO.get` | 5268 |  |
+| method | `CostCodeEmbeddingDAO.put` | 5275 |  |
+| method | `CostCodeEmbeddingDAO.all_for_model` | 5295 |  |
+| method | `CostCodeEmbeddingDAO.clear_model` | 5301 |  |
+| method | `CostCodeEmbeddingDAO._row `(private)`` | 5305 |  |
+| class | `ReconciliationResultDAO` | 5317 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
+| method | `ReconciliationResultDAO.__init__ `(private)`` | 5322 |  |
+| method | `ReconciliationResultDAO.get` | 5325 |  |
+| method | `ReconciliationResultDAO.put` | 5331 |  |
+| method | `ReconciliationResultDAO.all` | 5349 |  |
+| method | `ReconciliationResultDAO.clear` | 5357 |  |
+| method | `ReconciliationResultDAO._row `(private)`` | 5361 |  |
+| class | `KnowledgeBaseDAO` | 5372 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
+| method | `KnowledgeBaseDAO.__init__ `(private)`` | 5377 |  |
+| method | `KnowledgeBaseDAO.add` | 5380 |  |
+| method | `KnowledgeBaseDAO.all` | 5401 |  |
+| method | `KnowledgeBaseDAO.search` | 5409 |  |
+| method | `KnowledgeBaseDAO.delete` | 5419 |  |
+| method | `KnowledgeBaseDAO._row `(private)`` | 5423 |  |
+| function | `open_db` | 5444 | Open (or return the cached) database for ``path``. |
+| function | `default_db_path` | 5458 |  |
 
 ### `costflow/dynamic_cost.py`
 
@@ -2114,13 +2114,13 @@ _Unified presenter / view cache with revision-based invalidation.._
 | class | `CacheCoordinator` | 84 | Process-local LRU + SQLite-backed materialized presenter payloads. |
 | method | `CacheCoordinator.__init__ `(private)`` | 87 |  |
 | method | `CacheCoordinator._ensure_table `(private)`` | 95 |  |
-| method | `CacheCoordinator.current_revision` | 114 |  |
-| method | `CacheCoordinator.get` | 125 |  |
-| method | `CacheCoordinator.invalidate` | 164 |  |
-| method | `CacheCoordinator.warm` | 175 |  |
-| method | `CacheCoordinator._trim_memory `(private)`` | 186 |  |
-| function | `serialize_presented_view` | 194 | JSON snapshot for cost-summary style views (rows as dicts). |
-| function | `deserialize_presented_view` | 213 | Restore a cost-summary ``PresentedView`` from JSON. |
+| method | `CacheCoordinator.current_revision` | 123 |  |
+| method | `CacheCoordinator.get` | 134 |  |
+| method | `CacheCoordinator.invalidate` | 173 |  |
+| method | `CacheCoordinator.warm` | 184 |  |
+| method | `CacheCoordinator._trim_memory `(private)`` | 195 |  |
+| function | `serialize_presented_view` | 203 | JSON snapshot for cost-summary style views (rows as dicts). |
+| function | `deserialize_presented_view` | 222 | Restore a cost-summary ``PresentedView`` from JSON. |
 
 ### `costflow/services/cloud.py`
 

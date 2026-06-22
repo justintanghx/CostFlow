@@ -2817,7 +2817,16 @@ class FlowTransactionDAO:
                 recognized_vendor_method=?,
                 recognized_vendor_score=?,
                 updated_at=?
-            WHERE record_key=?
+            WHERE record_key=? AND (
+                recognized_project_id IS NOT ?
+                OR recognized_project_name IS NOT ?
+                OR recognized_project_state IS NOT ?
+                OR recognized_project_method IS NOT ?
+                OR recognized_vendor_id IS NOT ?
+                OR recognized_vendor_name IS NOT ?
+                OR recognized_vendor_state IS NOT ?
+                OR recognized_vendor_method IS NOT ?
+            )
             """,
             (
                 project_id,
@@ -2832,6 +2841,9 @@ class FlowTransactionDAO:
                 vendor_score,
                 time.time(),
                 record_key,
+                # 卡顿根治: 识别结果没变 → 上面 WHERE 判同为假 → 0 行受影响 → updated_at 不churn。
+                project_id, project_name, project_state, project_method,
+                vendor_id, vendor_name, vendor_state, vendor_method,
             ),
         )
 
@@ -2845,6 +2857,10 @@ class FlowTransactionDAO:
         method: str,
         score: float,
     ) -> None:
+        # 卡顿根治(2026-06-23 真凶): 识别在每次加载/同步都确定性重算并写回, 原先无条件 bump
+        # updated_at=now → 全部 3 万行 updated_at 每轮被刷新 → 同步廉价签名/指纹churn → 凭空"导入"
+        # 死循环。改为**只在识别结果真变了才写 + bump**(WHERE 加「任一识别字段不同」), 结果没变 =
+        # 0 行受影响 = updated_at 不动 = 不churn。score 是派生小数, 不参与判同(免浮点微差误判)。
         self.db.execute(
             """
             UPDATE flow_transactions SET
@@ -2854,9 +2870,17 @@ class FlowTransactionDAO:
                 recognized_project_method=?,
                 recognized_project_score=?,
                 updated_at=?
-            WHERE record_key=?
+            WHERE record_key=? AND (
+                recognized_project_id IS NOT ?
+                OR recognized_project_name IS NOT ?
+                OR recognized_project_state IS NOT ?
+                OR recognized_project_method IS NOT ?
+            )
             """,
-            (project_id, project_name, state, method, score, time.time(), record_key),
+            (
+                project_id, project_name, state, method, score, time.time(), record_key,
+                project_id, project_name, state, method,
+            ),
         )
 
     def update_vendor_recognition(
@@ -2869,6 +2893,8 @@ class FlowTransactionDAO:
         method: str,
         score: float,
     ) -> None:
+        # 卡顿根治(同 update_project_recognition): 只在供应商识别真变了才写 + bump updated_at,
+        # 结果没变 = 0 行受影响 = 不churn updated_at = 不触发凭空"导入"。
         self.db.execute(
             """
             UPDATE flow_transactions SET
@@ -2878,9 +2904,17 @@ class FlowTransactionDAO:
                 recognized_vendor_method=?,
                 recognized_vendor_score=?,
                 updated_at=?
-            WHERE record_key=?
+            WHERE record_key=? AND (
+                recognized_vendor_id IS NOT ?
+                OR recognized_vendor_name IS NOT ?
+                OR recognized_vendor_state IS NOT ?
+                OR recognized_vendor_method IS NOT ?
+            )
             """,
-            (vendor_id, vendor_name, state, method, score, time.time(), record_key),
+            (
+                vendor_id, vendor_name, state, method, score, time.time(), record_key,
+                vendor_id, vendor_name, state, method,
+            ),
         )
 
     @staticmethod
