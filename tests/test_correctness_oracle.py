@@ -64,7 +64,7 @@ def test_oracle_detects_a_planted_difference():
 
     snap2 = copy.deepcopy(snap1)
     planted = False
-    for view, cells in snap2.cells.items():
+    for _view, cells in snap2.cells.items():
         if cells:
             k = next(iter(cells))
             cells[k] = cells[k] + 999.0

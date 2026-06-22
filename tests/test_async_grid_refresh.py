@@ -59,7 +59,9 @@ def test_async_grid_rows_match_sync(loaded_window, monkeypatch):
 
     assert async_proj == sync_proj, "异步路径的网格行与同步不一致——绝不允许"
     # footer 锚值(合计行的预算/已发生总额, 后台算)也必须与同步一致
-    assert async_anchor == sync_anchor, f"footer 锚值不一致: sync={sync_anchor} async={async_anchor}"
+    assert async_anchor == sync_anchor, (
+        f"footer 锚值不一致: sync={sync_anchor} async={async_anchor}"
+    )
 
 
 def test_async_does_not_block_ui_thread(loaded_window, monkeypatch):
