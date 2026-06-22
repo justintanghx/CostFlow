@@ -15,6 +15,7 @@ sub-bands (合同 / 付款信息 / 付款比例 / 剩余未付款 / 下载信息
 from __future__ import annotations
 
 import re
+import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -365,7 +366,7 @@ def build_contract_ledger_rows(
             ent = cost_codes.get(code)
             if ent is not None and getattr(ent, "combined", ""):
                 return str(ent.combined)
-        return _COST_CODE_COMBINED_BY_CODE.get(code, code)
+        return _g_cost_code_combined().get(code, code)
 
     def _line_user_edited(line) -> bool:
         try:
@@ -665,72 +666,90 @@ def build_cost_summary_rows(
     return rows
 
 
+# ★卡顿根治(异步安全地基): 下面这些「单次 build_rows 内的模块级 handoff」原为模块全局变量。一旦
+# build_rows 挪到后台线程, 前后台两个线程会抢同一块全局便签 → 数字算错/崩溃。改为 **thread-local**:
+# 每个线程各持一份, 互不干扰。单线程行为完全不变(同一线程内先 set 再 build, 读到的就是自己刚 set 的)。
+# 这些便签仅 presenter 内部使用(外部零引用), 故 thread-local 化安全无副作用。
+_TLS = threading.local()
+
+
 # item 1C-2: project_id → current master name, refreshed per build_rows() call and
 # read by _populate() so 识别项目名称 reflects a live master rename without re-recognising.
-_RECOGNITION_NAME_BY_ID: Dict[str, str] = {}
+def _g_recognition_name() -> Dict[str, str]:
+    return getattr(_TLS, "recognition_name_by_id", None) or {}
 
 
 def _set_recognition_name_map(project_resolver) -> None:
-    global _RECOGNITION_NAME_BY_ID
     idx = getattr(project_resolver, "index", None)
     all_projects = getattr(idx, "all", None) or []
-    _RECOGNITION_NAME_BY_ID = {
+    _TLS.recognition_name_by_id = {
         str(p.project_id): str(p.name) for p in all_projects if getattr(p, "project_id", "")
     }
 
 
 # 动态成本大改造 M1: bare cost code → "code␠Description"，每次 build_rows 刷新，供
 # _populate 把 识别Cost Code 单元格显示成 combined 形式(随字典改名实时跟随)。
-_COST_CODE_COMBINED_BY_CODE: Dict[str, str] = {}
+def _g_cost_code_combined() -> Dict[str, str]:
+    return getattr(_TLS, "cost_code_combined", None) or {}
 
 
 def _set_cost_code_combined_map(cost_codes) -> None:
-    global _COST_CODE_COMBINED_BY_CODE
     ordered = getattr(cost_codes, "ordered", None) or []
-    _COST_CODE_COMBINED_BY_CODE = {
+    _TLS.cost_code_combined = {
         str(e.code): str(e.combined) for e in ordered if getattr(e, "code", "")
     }
 
 
 # 动态成本大改造 M5: 合同匹配上下文(由控制层 _v2_build_contracts_by_row 在调 build_rows 前注入)。
-# 用模块级 handoff(同 _COST_CODE_COMBINED_BY_CODE), 避免改 build_rows 的全部调用点。
-_CONTRACT_NAMES_BY_CODE: Dict[str, List[str]] = {}
-_CONTRACT_AMBIGUOUS_ROWS: Set[str] = set()
-# R6: 各 Cost Code 的合同金额(=台账拆分承诺额 incurred_by_code), 供科目视角「合同金额」列。
-_CONTRACT_AMOUNT_BY_CODE: Dict[str, float] = {}
-# v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」。None=未提供(回退旧逐(合同,码)
-# 口径); dict(可空)=承诺口径(每码 max(承诺,实付), 已签未付计全额, 无流程合同码也计 → Stucco 显示)。
-_CONTRACT_COMMITMENT_BY_CODE: Optional[Dict[str, float]] = None
+# thread-local handoff(见 _TLS 说明), 避免改 build_rows 的全部调用点、且后台线程安全。
+# R6: _CONTRACT_AMOUNT_BY_CODE=各 Cost Code 合同金额(台账拆分承诺额 incurred_by_code), 供科目「合同金额」列。
+# v18 承诺口径(owner 2026-06-20): _CONTRACT_COMMITMENT_BY_CODE=当前范围每叶子码「已签合同承诺额」。
+# None=未提供(回退旧逐(合同,码)口径); dict(可空)=承诺口径(每码 max(承诺,实付), 已签未付计全额, 无流程合同码也计)。
+def _g_contract_names() -> Dict[str, List[str]]:
+    return getattr(_TLS, "contract_names_by_code", None) or {}
+
+
+def _g_contract_ambiguous() -> Set[str]:
+    return getattr(_TLS, "contract_ambiguous_rows", None) or set()
+
+
+def _g_contract_amount() -> Dict[str, float]:
+    return getattr(_TLS, "contract_amount_by_code", None) or {}
+
+
+def _g_contract_commitment() -> Optional[Dict[str, float]]:
+    return getattr(_TLS, "contract_commitment_by_code", None)
 
 
 def set_contract_match_context(
     names_by_code=None, ambiguous_rows=None, amount_by_code=None, commitment_by_code=None
 ) -> None:
-    global _CONTRACT_NAMES_BY_CODE, _CONTRACT_AMBIGUOUS_ROWS, _CONTRACT_AMOUNT_BY_CODE
-    global _CONTRACT_COMMITMENT_BY_CODE
-    _CONTRACT_NAMES_BY_CODE = dict(names_by_code or {})
-    _CONTRACT_AMBIGUOUS_ROWS = set(ambiguous_rows or set())
-    _CONTRACT_AMOUNT_BY_CODE = dict(amount_by_code or {})
-    _CONTRACT_COMMITMENT_BY_CODE = None if commitment_by_code is None else dict(commitment_by_code)
+    _TLS.contract_names_by_code = dict(names_by_code or {})
+    _TLS.contract_ambiguous_rows = set(ambiguous_rows or set())
+    _TLS.contract_amount_by_code = dict(amount_by_code or {})
+    _TLS.contract_commitment_by_code = (
+        None if commitment_by_code is None else dict(commitment_by_code)
+    )
 
 
 def _scope_commitment(codes) -> Optional[Dict[str, float]]:
     """v18 承诺口径: 当前范围内给定码集合的「已签合同承诺额」子集, 喂 contract_incurred_amount 的
     ``commitment_by_code``(每码 max(承诺,实付))。上下文未提供承诺(None)→ 返回 None(回退旧逐(合同,码)
     口径, 零行为改变)。各码独立加性 → 逐码 own 求和的合计与成本汇总/状态栏一致(明细==合计)。"""
-    if _CONTRACT_COMMITMENT_BY_CODE is None:
+    commitment = _g_contract_commitment()
+    if commitment is None:
         return None
-    return {c: _to_float(_CONTRACT_COMMITMENT_BY_CODE.get(c, 0.0)) for c in codes}
+    return {c: _to_float(commitment.get(c, 0.0)) for c in codes}
 
 
 # R4: 工人姓名(归一化) → 其名单里的 Cost Code 列表。供科目视角在叶子无识别码且收款单位
 # 是工人时按工人补码(与工人名单视角同源, 单次 build_rows 内的模块级 handoff)。
-_WORKER_CODES_BY_NAME: Dict[str, List[str]] = {}
+def _g_worker_codes() -> Dict[str, List[str]]:
+    return getattr(_TLS, "worker_codes_by_name", None) or {}
 
 
 def _set_worker_codes_map(worker_codes_by_name) -> None:
-    global _WORKER_CODES_BY_NAME
-    _WORKER_CODES_BY_NAME = {
+    _TLS.worker_codes_by_name = {
         _norm_name(k): [str(c).strip() for c in (v or []) if str(c).strip()]
         for k, v in (worker_codes_by_name or {}).items()
         if str(k or "").strip()
@@ -740,18 +759,18 @@ def _set_worker_codes_map(worker_codes_by_name) -> None:
 def _recognized_leaf_display(sr: SplitRow) -> str:
     """叶子行(L0/L2)的识别项目显示名：按冻结 id 取主数据现名 → 退回快照名 → ''。"""
     rid = sr.recognized_project_id or ""
-    live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
+    live = _g_recognition_name().get(rid, "") if rid else ""
     return (live or (sr.recognized_project_name or "")).strip()
 
 
 # C1: 一级行(L1) row_id → (识别项目名称合成串, 背景色)。一级行本身不识别，其识别项目集
 # = 各二级子行识别名去重保序后 | 连接。供 _populate 显示一级行识别格 + 给多选编辑器预勾。
-# 与 _RECOGNITION_NAME_BY_ID 一样：单次 build_rows 内的模块级 handoff(单线程，安全)。
-_L1_RECOGNIZED_BY_ROW: Dict[str, Tuple[str, str]] = {}
+# thread-local handoff(见 _TLS 说明), 后台线程安全。
+def _g_l1_recognized() -> Dict[str, Tuple[str, str]]:
+    return getattr(_TLS, "l1_recognized_by_row", None) or {}
 
 
 def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine) -> None:
-    global _L1_RECOGNIZED_BY_ROW
     by_parent: Dict[str, List[SplitRow]] = defaultdict(list)
     by_record = split_engine.rows_by_record
     for rec in records:
@@ -776,7 +795,7 @@ def _set_l1_recognized_map(records: Sequence[Record], split_engine: SplitEngine)
         else:
             bg = ""
         out[pid] = (text, bg)
-    _L1_RECOGNIZED_BY_ROW = out
+    _TLS.l1_recognized_by_row = out
 
 
 def build_rows(
@@ -1231,7 +1250,7 @@ def _populate(
     if sr.level in (0, 3):
         _rcc = sr.recognized_cost_code or ""
         if _rcc:
-            _combined = _COST_CODE_COMBINED_BY_CODE.get(_rcc, "")
+            _combined = _g_cost_code_combined().get(_rcc, "")
             cells["recognized_cost_code"] = _combined or (
                 f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
             )
@@ -1249,7 +1268,7 @@ def _populate(
         cells["recognized_cost_code"] = sr.cost_code or ""
     # 归属合同 (动态成本大改造 M5): 取数叶子匹配到的合同名; 多候选未定(歧义)→空+黄待人工指定。
     if sr.level in (0, 3):
-        if sr.row_id in _CONTRACT_AMBIGUOUS_ROWS:
+        if sr.row_id in _g_contract_ambiguous():
             cells["attributed_contract"] = ""
             grow.cell_backgrounds["attributed_contract"] = ui_colors.RECOGNITION_UNMATCHED
             grow.tooltips["attributed_contract"] = (
@@ -1267,7 +1286,7 @@ def _populate(
     # 及遗留拆分项目行(2); 流程行(1)见下方 elif 合成, 不在此渲染自身识别。
     if sr.level in (0, 2, 3):
         rid = sr.recognized_project_id or ""
-        live = _RECOGNITION_NAME_BY_ID.get(rid, "") if rid else ""
+        live = _g_recognition_name().get(rid, "") if rid else ""
         _disp = live or (sr.recognized_project_name or "")
         # owner ①: 识别项目名称为空 → 统一显示「空项目名称」(仅叶子行; L1 汇总行见 else 分支)。
         _proj_empty = not _disp.strip()
@@ -1305,7 +1324,7 @@ def _populate(
             grow.tooltips["recognized_vendor_name"] = "收款单位无法对应标准供应商，请确认。"
     elif sr.level == 1:
         # C1: 一级行识别格显示其二级子行识别名的 | 合成(也是多选编辑器的预勾来源)。
-        _l1text, _l1bg = _L1_RECOGNIZED_BY_ROW.get(sr.row_id, ("", ui_colors.RECOGNITION_EMPTY))
+        _l1text, _l1bg = _g_l1_recognized().get(sr.row_id, ("", ui_colors.RECOGNITION_EMPTY))
         cells["recognized_project_name"] = _l1text or EMPTY_PROJECT_LABEL
         if _l1bg:
             grow.cell_backgrounds["recognized_project_name"] = _l1bg
@@ -1663,10 +1682,11 @@ def _grouping_code_with_worker(rec, sr) -> str:
     (条11 后续·owner 2026-06-15: 部分流程源头选的 Cost Code 本身就错, 故付给工人的流程
     一律以工人码为准)。工人单工种→用其码(覆盖流程码); 多工种→歧义无法自动选, 退回流程识别码。
     非工人流程不受影响, 仍按流程识别码 → 原码。"""
-    if _WORKER_CODES_BY_NAME and rec is not None:
+    _worker_codes = _g_worker_codes()
+    if _worker_codes and rec is not None:
         from costflow.services.worker_attribution import attribute_code
 
-        wcodes = _WORKER_CODES_BY_NAME.get(_norm_name(_recognized_payee_name(rec)))
+        wcodes = _worker_codes.get(_norm_name(_recognized_payee_name(rec)))
         if wcodes:
             code, _ambiguous = attribute_code("", wcodes)
             if code:
@@ -1970,7 +1990,7 @@ def _build_cost_code_view(
         # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号, 结余显负数)。
         header.cells["subject_budget_overrun"] = _fmt_amount(dynamic_total - budget_amount)
         # 合同金额 (R6): 小计行显该码(含 rollup 子码)拆分承诺额合计 Σ承诺; footer 仍按 __footer_own。
-        _contract_amt = sum(_CONTRACT_AMOUNT_BY_CODE.get(k, 0.0) for k in rollup_keys)
+        _contract_amt = sum(_g_contract_amount().get(k, 0.0) for k in rollup_keys)
         header.cells["subject_contract_amount"] = (
             _fmt_amount(_contract_amt) if _contract_amt else ""
         )
@@ -2081,7 +2101,7 @@ def _build_cost_code_view(
         header.raw_cells["__footer_own"] = {
             "subject_incurred_dynamic_cost": round(_own_incurred, 2),
             "subject_unincurred_dynamic_cost": round(_own_unincurred, 2),
-            "subject_contract_amount": round(_CONTRACT_AMOUNT_BY_CODE.get(code, 0.0), 2),
+            "subject_contract_amount": round(_g_contract_amount().get(code, 0.0), 2),
             "bg_amount": round(_ded_budget, 2),
         }
         out.append(header)
@@ -2743,7 +2763,7 @@ def _build_worker_roster_view(
                 row.cell_bold.add("wk_name")
             row.cells["wk_trade"] = str(w.get("labor_trade") or "")
             code = str(w.get("scope_cost_code") or "")
-            row.cells["wk_cost_code"] = _COST_CODE_COMBINED_BY_CODE.get(code, code)
+            row.cells["wk_cost_code"] = _g_cost_code_combined().get(code, code)
             row.shared_columns.update(shared)
             row.raw_cells.update({"worker_id": wid, "view_key": "worker_roster"})
             out.append(row)
