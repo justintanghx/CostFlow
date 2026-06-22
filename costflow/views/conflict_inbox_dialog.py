@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import Optional
 
 from PyQt6.QtCore import Qt
@@ -31,10 +30,10 @@ from ..db import ConflictLogDAO
 
 
 def _fmt_time(ts) -> str:
-    try:
-        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
-    except (TypeError, ValueError):
-        return ""
+    # bug D3: 统一北京时间口径(不随本机时区), 见 services.time_format。
+    from costflow.services.time_format import beijing_str
+
+    return beijing_str(ts) if ts not in (None, "") else ""
 
 
 #: entity_type → 给用户看的中文位置名(让非程序员看懂「哪处」)。

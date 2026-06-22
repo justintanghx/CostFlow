@@ -1,0 +1,158 @@
+"""owner 2026-06-23 第二组报障回归: 最下面一行下拉看不见(A1) + 识别拆分金额改了不变紫(D4) +
+合同无流程也要显合同范围(B1) + 科目视角父级预算自动求和补空(E1)。"""
+
+import unittest
+
+from PyQt6.QtCore import QRect
+from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
+
+from costflow import ui_colors
+from costflow.cost_code import CostCodeEntry, CostCodeIndex
+from costflow.project_map import ProjectIndex, ProjectResolver
+from costflow.schema import Record
+from costflow.split_engine import SplitEngine
+from costflow.views.grid import FilterDropdownEditor, Grid, GridRow
+from costflow.views.grid_columns import ViewMode
+from costflow.views.presenter import build_rows, set_contract_match_context
+
+_app = QApplication.instance() or QApplication([])
+
+
+def _rec(rid=1, **vals):
+    raw = {k: str(v) for k, v in vals.items()}
+    return Record(record_id=rid, excel_row=rid + 1, raw=dict(raw), effective=dict(raw))
+
+
+def _to_f(s):
+    return float(str(s or "0").replace(",", "").replace("$", "") or 0)
+
+
+class A1BottomRowEditorFlipTest(unittest.TestCase):
+    def test_dropdown_editor_flips_up_at_bottom(self):
+        # A1: 最下面一行点开下拉, 编辑器若超出可视区底部 → 向上弹, 完整可见。
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        rows = [GridRow(row_id=f"r{i}", record_id=i, level=3) for i in range(40)]
+        for gr in rows:
+            gr.cells["recognized_vendor_name"] = "x"
+        g.apply_state(rows=rows, mode=ViewMode.FLOW)
+        g.resize(900, 400)
+        _app.processEvents()
+        dele = g.itemDelegate()
+        m = g.grid_model()
+        col = next(i for i, c in enumerate(m.columns()) if c.key == "recognized_vendor_name")
+        vp_h = g.viewport().height()
+        ed = FilterDropdownEditor(["aa", "bb", "cc", "dd"], "aa", g.viewport())
+        opt = QStyleOptionViewItem()
+        opt.rect = QRect(0, vp_h - 20, 160, 22)  # 贴底单元格
+        dele.updateEditorGeometry(ed, opt, m.index(39, col))
+        self.assertLess(ed.y(), vp_h - 20, "底部编辑器没有向上弹")
+        self.assertLessEqual(ed.y() + ed.height(), vp_h + 2, "编辑器仍超出可视区")
+        # 顶部行仍向下展开。
+        ed2 = FilterDropdownEditor(["aa", "bb"], "aa", g.viewport())
+        opt.rect = QRect(0, 5, 160, 22)
+        dele.updateEditorGeometry(ed2, opt, m.index(0, col))
+        self.assertEqual(ed2.y(), 5)
+        ed.deleteLater()
+        ed2.deleteLater()
+
+
+class D4SplitAmountPurpleTest(unittest.TestCase):
+    def test_manual_split_amount_edit_turns_cell_purple(self):
+        cc = CostCodeIndex([CostCodeEntry("04-02-0010", "A"), CostCodeEntry("09-30-0020", "B")])
+        eng = SplitEngine(ProjectIndex([]), cc)
+        rec = _rec(
+            1,
+            sw_project_addr="P",
+            sw_cost_code="04-02-0010 | 09-30-0020",
+            amount="1000",
+            flow_split_amount="400 | 600",
+        )
+        rows = eng.auto_split(rec)
+        leaf = next(r for r in rows if r.level == 3)
+        # 手动改识别拆分金额(改小, 不超被拆分总额上限)。
+        eng.on_cell_changed(leaf.row_id, "split_amount", "400", "300")
+        self.assertEqual(leaf.split_amount, 300.0)  # 编辑确实生效
+        grows = build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.FLOW,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+        )
+        grow = next(r for r in grows if r.row_id == leaf.row_id)
+        self.assertEqual(grow.cell_backgrounds.get("split_amount"), ui_colors.USER_MODIFIED)
+
+
+class _CostCodeViewCase(unittest.TestCase):
+    def _build(self, cost_codes, *, budgets_by_code=None, names=None, commit=None):
+        eng = SplitEngine(ProjectIndex([]), cost_codes)
+        set_contract_match_context(
+            names_by_code=names or {},
+            amount_by_code=commit or {},
+            commitment_by_code=commit or {},
+        )
+        self.addCleanup(set_contract_match_context)  # reset thread-local after test
+        return build_rows(
+            [],
+            eng,
+            cost_codes,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+            project_budgets_by_code=budgets_by_code or {},
+        )
+
+    @staticmethod
+    def _row_for(rows, code):
+        return next((r for r in rows if (r.raw_cells or {}).get("cc_code") == code), None)
+
+
+class B1ContractWithoutFlowTest(_CostCodeViewCase):
+    def test_contract_shows_in_cost_code_view_without_flow(self):
+        # B1: 某科目签了合同但还没流程 → 合同范围列必须显示合同(不能空), 已发生按承诺算。
+        cc = CostCodeIndex([CostCodeEntry("01-51-0013", "Temp Power", desc_zh="临时供电")])
+        rows = self._build(
+            cc,
+            names={"01-51-0013": ["Temp Power 合同"]},
+            commit={"01-51-0013": 6080.0},
+        )
+        hdr = self._row_for(rows, "01-51-0013")
+        self.assertIsNotNone(hdr)
+        self.assertEqual(hdr.cells.get("subject_contract_names"), "Temp Power 合同")
+        self.assertEqual(_to_f(hdr.cells.get("subject_incurred_dynamic_cost")), 6080.0)
+
+
+class E1BudgetParentRollupTest(_CostCodeViewCase):
+    @staticmethod
+    def _bg(amount):
+        return {
+            "budget": amount,
+            "explicit": "",
+            "is_breakdown": False,
+            "is_rolled": False,
+            "quantity": "1",
+            "unit": "ls",
+            "unit_price": amount,
+            "item": "x",
+            "description": "x",
+            "remark": "",
+        }
+
+    def test_parent_budget_auto_sums_children_when_source_empty(self):
+        # E1: 项目预算只在叶子(01-51-0013)给了预算, 父级(01-51-0000)源数据空 → 科目视角父行自动求和补上。
+        cc = CostCodeIndex(
+            [
+                CostCodeEntry("01-51-0000", "Temporary Utilities", desc_zh="临时设施", level=2),
+                CostCodeEntry("01-51-0013", "Temp Power", desc_zh="临时供电", level=3),
+            ]
+        )
+        rows = self._build(cc, budgets_by_code={"01-51-0013": [self._bg("6080")]})
+        leaf = self._row_for(rows, "01-51-0013")
+        parent = self._row_for(rows, "01-51-0000")
+        self.assertEqual(_to_f(leaf.cells.get("bg_amount")), 6080.0)
+        self.assertIsNotNone(parent)
+        self.assertEqual(_to_f(parent.cells.get("bg_amount")), 6080.0)  # 父级自动求和
+
+
+if __name__ == "__main__":
+    unittest.main()

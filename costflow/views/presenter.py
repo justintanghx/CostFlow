@@ -31,6 +31,7 @@ from ..cost_logic import (
 )
 from .. import cost_rollup
 from .. import ui_colors
+from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
 from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
 from ..services.outline import classify_cost_code_level
 from ..dynamic_cost import display_flag as _dynamic_display_flag
@@ -1457,6 +1458,12 @@ def _populate(
                 f"与流程金额 {flow_amount:,.2f} 不一致，请复核。"
             )
 
+    # bug D4(owner 2026-06-23): 用户手动改过「识别拆分金额」(split_basis=人工拆分) → 该格紫色
+    # (全软件统一: 用户亲手改过的格=紫 USER_MODIFIED)。复核红(WARN)优先级更高(见 ui_colors),
+    # 故仅在该格尚无 WARN 时上紫。识别项目名称/收款单位/Cost Code 等列另由各自 state=="user" 上紫。
+    if sr.split_basis == _BASIS_MANUAL and "split_amount" not in grow.cell_backgrounds:
+        grow.cell_backgrounds["split_amount"] = ui_colors.USER_MODIFIED
+
     grow.raw_cells["url"] = rec.get("url")
     grow.raw_cells["attachment_count"] = rec.get("attachment_count")
     grow.raw_cells["split_amount"] = sr.split_amount
@@ -1965,6 +1972,17 @@ def _build_cost_code_view(
             header.cells["subject_incurred_dynamic_cost"] = incurred_override
         else:
             header.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
+        # bug E1(owner 2026-06-23): 父级(一级/二级)小计预算列。项目预算工作簿若给了父级求和值, 上面
+        # 已填用; 若父级源数据为空(工作簿只在叶子填了预算), 这里自动按子级叶子预算求和补上 —— 否则
+        # 父行预算空、与子行对不上(owner 报障)。display-only: footer 仍按 __footer_own(父级 own=0)
+        # 去重, 不会双计; 顺带让父级「预算超支=动态−预算」用上正确的预算基数。
+        if code in _footer_parents and not header.cells.get("bg_amount"):
+            _rolled_bg = round(
+                sum(_own_budget_by_code.get(_k, 0.0) for _k in rollup_keys if _k in _budget_leaves),
+                2,
+            )
+            if _rolled_bg:
+                header.cells["bg_amount"] = _fmt_amount(_rolled_bg)
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
         if code in _footer_parents:
@@ -2028,6 +2046,18 @@ def _build_cost_code_view(
         if _n_loose:
             _scope_bits.append(f"{_n_loose}笔散付")
         header.cells["subject_contract_names"] = "+".join(_scope_bits)
+        # bug B1(owner 2026-06-23): 合同与流程是两码事 —— 某科目即便还没发生流程, 只要签了合同就算
+        # 已发生(已发生成本已按承诺口径算出), 合同范围列就必须把合同显示出来(否则出现「合同范围空 +
+        # 流程空 + 已发生有数」的滑稽局面)。flow 派生的 _ct_groups 为空时, 从合同台账(_g_contract_names
+        # 已按码聚合全部合同, 与流程无关)补出本码(含 rollup 子码)的合同范围。
+        if not header.cells.get("subject_contract_names"):
+            _ledger_names: List[str] = []
+            for _k in rollup_keys:
+                for _nm in _g_contract_names().get(_k, []) or []:
+                    if _nm and _nm not in _ledger_names:
+                        _ledger_names.append(_nm)
+            if _ledger_names:
+                header.cells["subject_contract_names"] = " | ".join(_ledger_names)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
         # 各合同「拆分合同额/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。

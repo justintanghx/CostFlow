@@ -1348,15 +1348,24 @@ class GridDelegate(QStyledItemDelegate):
             h = editor.sizeHint().height()
             if not h:
                 h = 36 + editor._list.height() + 10
-            editor.setGeometry(r.left(), r.top(), w, r.height() + h)
+            self._place_editor(editor, view, r, w, r.height() + h)
             return
         if isinstance(editor, QLineEdit):
             # bug4: 普通输入框加高(看得清打字), 至少 _EDITOR_MIN_H; 宽度沿用单元格(够则不撑)。
             r = option.rect
-            h = max(r.height(), _EDITOR_MIN_H)
-            editor.setGeometry(r.left(), r.top(), r.width(), h)
+            self._place_editor(editor, view, r, r.width(), max(r.height(), _EDITOR_MIN_H))
             return
         super().updateEditorGeometry(editor, option, index)
+
+    def _place_editor(self, editor, view, r, w: int, total_h: int) -> None:
+        """放置编辑器: 默认从单元格顶向下展开; 若底部超出可视区(最下面几行/下拉很高)→ **翻转向上**
+        展开(底边贴单元格底缘), 保证下拉框/输入框始终看得见(bug A1: 最下面一行点开看不见下拉)。"""
+        top = r.top()
+        vp = view.viewport() if (view is not None and hasattr(view, "viewport")) else None
+        vp_h = vp.height() if vp is not None else (top + total_h)
+        if top + total_h > vp_h:  # 下方放不下 → 向上弹
+            top = max(0, r.bottom() - total_h)
+        editor.setGeometry(r.left(), top, w, total_h)
 
 
 # ---------------------------------------------------------------------------

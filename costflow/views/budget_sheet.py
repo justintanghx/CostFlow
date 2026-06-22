@@ -783,9 +783,27 @@ class BudgetSheetWidget(QWidget):
         for view in self._all_views():
             view.setEditTriggers(triggers)
             view.setItemDelegateForColumn(0, delegate)
+            view.installEventFilter(self)  # bug D2: 捕获 Delete 清空当前格(识别 Cost Code 等)
             vh = view.verticalHeader()
             vh.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             vh.customContextMenuRequested.connect(lambda pos, v=view: self._on_vheader_menu(v, pos))
+
+    def eventFilter(self, obj, event):  # type: ignore[override]
+        """bug D2(owner 2026-06-23): 项目预算视角按 Delete/Backspace 清空当前格。
+        识别 Cost Code(col0)清空 = 删掉识别错的科目(override 置空, 不再被重识别填回);
+        数值列清空 = 清该格。编辑器打开时焦点在编辑器上, 不会进这里 → Delete 照常作用于文本。"""
+        from PyQt6.QtCore import QEvent
+
+        if (
+            self._editable
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+            and obj in self._all_views()
+        ):
+            ix = obj.currentIndex()
+            if ix.isValid() and self.model.setData(ix, "", Qt.ItemDataRole.EditRole):
+                return True
+        return super().eventFilter(obj, event)
 
     def _on_vheader_menu(self, view, pos) -> None:
         row = view.verticalHeader().logicalIndexAt(pos)
