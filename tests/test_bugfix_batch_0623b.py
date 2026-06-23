@@ -249,7 +249,16 @@ class K1WorkerRecognizedCodeTest(_CostCodeViewCase):
             ]
         )
         eng = SplitEngine(ProjectIndex([]), cc)
-        rec = _rec(1, sw_project_addr="P", sw_cost_code="07-21-0010", amount="500", payee="Bob")
+        # flow_type/status 给成计入动态(真实工人付款=已批准硬成本), 否则会被科目视角的「否」整行隐去闸排除。
+        rec = _rec(
+            1,
+            sw_project_addr="P",
+            sw_cost_code="07-21-0010",
+            amount="500",
+            payee="Bob",
+            flow_type="Speed Lark",
+            status="Approved",
+        )
         rec.derived["recognized_vendor_name"] = "Bob"
         leaf = next(r for r in eng.auto_split(rec) if r.level in (0, 3))
         leaf.recognized_cost_code = "07-21-0010"  # 流程自身识别码 A
