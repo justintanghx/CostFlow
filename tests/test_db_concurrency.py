@@ -7,6 +7,7 @@
 """
 
 import os
+import sqlite3
 import tempfile
 import threading
 import time
@@ -148,6 +149,35 @@ class DbConcurrencyTest(unittest.TestCase):
         self.assertEqual(keys["gone-2"], 1)
         status = self.service.status(self.excel_path)
         self.assertTrue(status.fingerprint)
+
+    def test_close_closes_all_thread_ro_connections(self):
+        """close() 必须关闭**所有线程**懒建的只读连接(不只调用线程那条)。
+
+        后台线程(如 store_all 的 writer)事务外读时会为自己懒建一条 per-thread 只读连接;
+        若 close() 不一并关闭, Windows 下它持有库文件句柄 → 临时库删不掉(WinError 32)。
+        本守卫平台无关(Linux/CI 也跑): 关闭后登记表清空、那条后台连接确实不可再用。"""
+        captured = []
+        done = threading.Event()
+
+        def reader():
+            # 事务外读 → 触发为本(后台)线程懒建一条只读连接。
+            self.db.fetchone("SELECT COUNT(*) FROM split_rows")
+            captured.append(self.db._ro_local.conn)  # 本线程自己的 RO 连接
+            done.set()
+
+        t = threading.Thread(target=reader)
+        t.start()
+        t.join(timeout=10)
+        self.assertTrue(done.is_set())
+        bg_conn = captured[0]
+        self.assertIsNotNone(bg_conn, "后台线程应已懒建只读连接")
+        self.assertIn(bg_conn, self.db._ro_conns)  # 已登记
+
+        self.db.close()
+        self.assertEqual(self.db._ro_conns, [])  # 登记表已清空
+        # 后台线程那条连接确实被关闭(再用应抛 ProgrammingError: closed database)。
+        with self.assertRaises(sqlite3.ProgrammingError):
+            bg_conn.execute("SELECT 1")
 
 
 if __name__ == "__main__":

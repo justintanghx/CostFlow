@@ -138,6 +138,12 @@ class Database:
         # +一把 _ro_lock 时, 一个慢只读读(如反复查 cloud_project_profile / 4.3万行水合)会把别的
         # 只读读也卡住; 每线程独立则彻底无读读竞争。连接懒建(各线程首次只读时), query_only=ON 物理兜底。
         self._ro_local = threading.local()
+        # 登记**所有线程**懒建过的只读连接, 供 close() 统一关闭。threading.local 只能让 close()
+        # 关到调用线程那条; 后台线程(如 store_all 的 writer)建的 RO 连接若不登记就永不关闭 →
+        # Windows 下持有库文件句柄, 临时库删不掉(WinError 32)。_ro_conns_lock 仅护这个 list,
+        # **只在「建新连接」(每线程一次)和 close() 时取**, 完全不在只读热路径上、与 _lock 无关。
+        self._ro_conns: List[sqlite3.Connection] = []
+        self._ro_conns_lock = threading.Lock()
         # 每线程「当前是否在写事务内」深度。fetchall/fetchone 据此自动路由: 事务内(读自己未提交)
         # 走写连接保证正确; 事务外(纯读)走只读连接不等写锁。零审计风险、所有读一次性受益。
         self._txn_local = threading.local()
@@ -281,6 +287,10 @@ class Database:
         except Exception:
             ro = None
         self._ro_local.conn = ro
+        if ro is not None:
+            # 登记供 close() 统一关闭(防后台线程的 RO 连接泄漏锁住库文件)。仅每线程首次建连接时执行一次。
+            with self._ro_conns_lock:
+                self._ro_conns.append(ro)
         return ro
 
     def fetchall_ro(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
@@ -310,13 +320,24 @@ class Database:
                 self._conn.close()
             except Exception:
                 pass
-            ro = getattr(getattr(self, "_ro_local", None), "conn", None)
-            if ro is not None:
-                try:
-                    ro.close()
-                except Exception:
-                    pass
-                self._ro_local.conn = None
+            # 关闭**所有线程**建过的只读连接(不只调用线程那条): 否则后台线程懒建的 RO 连接
+            # 永不关闭, Windows 下持有库文件句柄 → 临时库删不掉(WinError 32)。逐个 try/except,
+            # 关完清空登记表。close 为终态(库即将销毁), 其它线程不会再读。
+            ro_conns = getattr(self, "_ro_conns", None)
+            if ro_conns is not None:
+                with self._ro_conns_lock:
+                    for ro in ro_conns:
+                        try:
+                            ro.close()
+                        except Exception:
+                            pass
+                    ro_conns.clear()
+            # 清掉调用线程自己的 threading.local 缓存(其连接已在上面关过)。
+            try:
+                if getattr(self._ro_local, "conn", None) is not None:
+                    self._ro_local.conn = None
+            except Exception:
+                pass
 
     # ---- schema migrations ---------------------------------------------------
     def _migrate(self) -> None:
