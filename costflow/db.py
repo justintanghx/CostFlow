@@ -128,6 +128,14 @@ class Database:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        # 卡顿根治(2026-06-23 用户机日志: WAL 在会话中长到 ~90MB 且读者钉住无法回收 → RO 全表扫描在巨
+        # WAL 上读放大成几十秒; 主线程状态栏刷新冻 45-94 秒)。两道物理加固(只改"WAL 何时回收/读多久肯
+        # 等锁", 数据一字节不变):
+        #  ① busy_timeout=5000: 短暂锁冲突(如 checkpoint 抢 WAL 写锁瞬间)时读等最多 5s 而非立刻 BUSY 失败。
+        #  ② wal_autocheckpoint=1000: 每积 1000 页(~4MB)自动 PASSIVE checkpoint, 把 WAL 落回主库、空间复用,
+        #     防止它被反复重拆/同步写撑到 90MB。(显式设, 不依赖默认。)
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA wal_autocheckpoint=1000")
         self._migrate()
         # 卡顿根治(2026-06-23 真实库实测: 写锁串行化所有只读查询, replace_source 12s 大事务期间
         # 界面/同步/心跳的读全等 8-13s → 界面冻死)。WAL 支持并发读: 单开一条**只读连接**, 只读查询
@@ -284,6 +292,9 @@ class Database:
             )
             ro.row_factory = sqlite3.Row
             ro.execute("PRAGMA query_only=ON")
+            # 卡顿根治: 只读连接也设 busy_timeout, 避免 checkpoint 抢 WAL 写锁的瞬间只读全表扫描立刻
+            # SQLITE_BUSY 失败→回退加锁读→反被写锁堵。等最多 5s(实际多为毫秒级)更稳。
+            ro.execute("PRAGMA busy_timeout=5000")
         except Exception:
             ro = None
         self._ro_local.conn = ro
