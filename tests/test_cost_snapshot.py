@@ -59,10 +59,13 @@ class BuildCostSnapshotTest(unittest.TestCase):
         self.assertEqual(
             [c["code"] for c in snap["codes"]], ["06-11-0010", "33-70-0000", "99-00-0000"]
         )
-        # totals = 各码合计
+        # totals: budget/incurred = 各码合计; dynamic = 科目视角合计口径(已发生 + max(0,预算−已发生)),
+        # 非各码 own 动态之和——e0a9982 起统一: 未超支码的剩余预算不再逐个累加, 与科目视角/状态栏一致。
         self.assertEqual(snap["totals"]["budget"], 150.0)  # 100+50+0
         self.assertEqual(snap["totals"]["incurred"], 160.0)  # 60+70+30
-        self.assertEqual(snap["totals"]["dynamic"], 200.0)  # 100+70+30
+        self.assertEqual(
+            snap["totals"]["dynamic"], 160.0
+        )  # 160 + max(0,150-160)=160(总已超支→无剩余预算)
 
     def test_empty_amounts(self):
         snap = build_cost_snapshot("P1", "x", {})
@@ -131,7 +134,8 @@ class CompareSnapshotsTest(unittest.TestCase):
 
 
 class PatchSnapshotBudgetTest(unittest.TestCase):
-    """后评估独立选预算版本: 用所选版本逐码预算覆盖快照预算, 动态侧不变(全量上云批)。"""
+    """后评估独立选预算版本: 用所选版本逐码预算覆盖快照预算; 逐码 own 动态不变,
+    合计动态按科目视角逐级口径随新预算重算(e0a9982 起, 已发生 + max(0,预算−已发生))。"""
 
     def test_budget_replaced_dynamic_kept(self):
         snap = build_cost_snapshot("P1", "x", _amounts())  # 预算 100/50/0, 动态 100/70/30
@@ -166,9 +170,11 @@ class PatchSnapshotBudgetTest(unittest.TestCase):
         # 预算独有码(快照没有)也并入, 动态=0。
         self.assertEqual(by["07-21-0020"]["budget"], 200.0)
         self.assertEqual(by["07-21-0020"]["dynamic"], 0.0)
-        # totals: 预算=999+0+0+200=1199; 动态=快照原值 200(100+70+30)。
+        # totals: 预算=999+0+0+200=1199; 动态=科目视角合计口径 已发生 + max(0,预算−已发生)
+        # = 160 + max(0,1199-160) = 1199(逐码 own 动态仍各自保留[见上], 但合计按逐级口径随预算重算;
+        # e0a9982 起统一, 非各码动态之和)。
         self.assertEqual(patched["totals"]["budget"], 1199.0)
-        self.assertEqual(patched["totals"]["dynamic"], 200.0)
+        self.assertEqual(patched["totals"]["dynamic"], 1199.0)
         # 原快照不被改(返回新 dict)。
         self.assertEqual(snap["totals"]["budget"], 150.0)
 
@@ -176,7 +182,8 @@ class PatchSnapshotBudgetTest(unittest.TestCase):
         snap = build_cost_snapshot("P1", "x", _amounts())
         patched = patch_snapshot_budget(snap, {})
         self.assertEqual(patched["totals"]["budget"], 0.0)  # 所选版本无预算 → 预算清零
-        self.assertEqual(patched["totals"]["dynamic"], 200.0)  # 动态不变
+        # 动态=科目视角合计口径 = 已发生160 + max(0,0-160) = 160(预算清零→无剩余预算; 逐码 own 动态仍各自保留)。
+        self.assertEqual(patched["totals"]["dynamic"], 160.0)
 
 
 if __name__ == "__main__":
