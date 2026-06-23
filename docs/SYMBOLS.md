@@ -2364,17 +2364,19 @@ _成本报告聚合数据层 —— 大改造III D-M2b。._
 | function | `l1_of` | 25 | Cost Code → 一级科目键 ``aa-00-0000``(取首段); 空码返回空串。 |
 | function | `l2_of` | 31 | Cost Code → 二级科目键 ``aa-bb-0000``(取前两段); 缺第二段补 00; 空码返回空串。 |
 | function | `_ratio `(private)`` | 41 | num/den, den 为 0/缺失 → None(不可算单方)。 |
-| function | `budget_exec_ratio` | 46 | 预算执行比例 = 总动态 ÷ 总预算(决策: 本期动态占预算比); 无预算 → None。 |
-| function | `deviation_reason` | 53 | 规则化「差异原因」一句话(科目视角口径, 无 AI): 超支/结余/未发生/无基准。 |
-| function | `summary_analysis` | 72 | 规则化「总结分析」一句话(为什么超支/结余, 按偏差幅度分档; 后评估用)。 |
-| function | `aggregate_budget_by_fee_category` | 92 | 预算按费用类别合计 → ``{费用类别: budget}``(同 aggregate_by_fee_category 口径, 取 budget)。 |
-| function | `l1_detail_rows` | 103 | 逐一级科目明细行(动态报告§三): 预算/预算建面单方/动态/动态建面单方/差异/差异原因。 |
-| function | `code_hierarchy_rows` | 129 | 逐 一级/二级/三级 科目明细(后评估§三): L1 汇总行 → 其 L2 汇总行 → 其 L3 叶子行。 |
-| function | `aggregate_by_l1` | 184 | 逐码预算/动态按一级科目合并 → ``{l1_code: {desc, budget, dynamic}}``。 |
-| function | `aggregate_by_fee_category` | 206 | 动态成本按费用类别合计 → ``{费用类别: dynamic}``(含全部 FEE_CATEGORIES, 缺省 0)。 |
-| function | `large_deviation_rows` | 222 | 关键明细: 有预算且 动态≠预算 的码, 按 \|动态-预算\| 降序取前 ``top_n``。 |
-| function | `_fmt_ts `(private)`` | 250 | unix 时间戳字符串 → ``YY-MM-DD HH:MM``(图轴/列表标签); 解析失败原样返回。 |
-| function | `snapshot_history_series` | 258 | 历次拍照(同项目)→ 时间轴图 c 的序列。 |
+| function | `level_dynamic` | 46 | 某层级(总额/一级/二级/费用类别)的动态成本 = 已发生 + 待发生; 待发生 = max(0, 预算 − 已发生)。 |
+| function | `total_dynamic` | 57 | 报告总动态成本(=科目视角合计行/状态栏口径): 总已发生 + max(0, 总预算 − 总已发生)。 |
+| function | `budget_exec_ratio` | 65 | 预算执行比例 = 总动态 ÷ 总预算(科目视角口径, 见 total_dynamic); 无预算 → None。 |
+| function | `deviation_reason` | 72 | 规则化「差异原因」一句话(科目视角口径, 无 AI): 超支/结余/未发生/无基准。 |
+| function | `summary_analysis` | 91 | 规则化「总结分析」一句话(为什么超支/结余, 按偏差幅度分档; 后评估用)。 |
+| function | `aggregate_budget_by_fee_category` | 111 | 预算按费用类别合计 → ``{费用类别: budget}``(同 aggregate_by_fee_category 口径, 取 budget)。 |
+| function | `l1_detail_rows` | 122 | 逐一级科目明细行(动态报告§三): 预算/预算建面单方/动态/动态建面单方/差异/差异原因。 |
+| function | `code_hierarchy_rows` | 148 | 逐 一级/二级/三级 科目明细(后评估§三): L1 汇总行 → 其 L2 汇总行 → 其 L3 叶子行。 |
+| function | `aggregate_by_l1` | 205 | 逐码预算/动态按一级科目合并 → ``{l1_code: {desc, budget, dynamic}}``。 |
+| function | `aggregate_by_fee_category` | 230 | 动态成本按费用类别合计 → ``{费用类别: dynamic}``(含全部 FEE_CATEGORIES, 缺省 0)。 |
+| function | `large_deviation_rows` | 249 | 关键明细: 有预算且 动态≠预算 的码, 按 \|动态-预算\| 降序取前 ``top_n``。 |
+| function | `_fmt_ts `(private)`` | 277 | unix 时间戳字符串 → ``YY-MM-DD HH:MM``(图轴/列表标签); 解析失败原样返回。 |
+| function | `snapshot_history_series` | 285 | 历次拍照(同项目)→ 时间轴图 c 的序列。 |
 
 ### `costflow/services/cost_report_html.py`
 
@@ -2382,28 +2384,28 @@ _成本报告 HTML 渲染 —— 大改造III D。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_money `(private)`` | 40 |  |
-| function | `_esc `(private)`` | 47 |  |
-| function | `render_snapshot_summary_html` | 51 | 单快照「动态成本报告」基础版 HTML。 |
-| function | `_img `(private)`` | 133 |  |
-| function | `_h3 `(private)`` | 141 |  |
-| function | `_pct `(private)`` | 145 |  |
-| function | `_area `(private)`` | 150 |  |
-| function | `_info_section `(private)`` | 154 | §一 项目信息: 项目名称/建筑面积/生活面积/层数/施工进展 + 拍照人/时间/预算版本(表格)。 |
-| function | `_combined_fee_category_table `(private)`` | 183 | 合并费用类别表(条20/21): 一张表两组金额「预算 \| 动态成本」各带占比, 并排对照。 |
-| function | `_pies_side_by_side `(private)`` | 211 | 预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。 |
-| function | `_budget_vs_dynamic_section `(private)`` | 234 | §二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。 |
-| function | `_l1_detail_table `(private)`` | 272 | 逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。 |
-| function | `_prev_compare_section `(private)`` | 308 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
-| function | `_warn_section `(private)`` | 374 |  |
-| function | `_detail_section `(private)`` | 393 |  |
-| function | `_project_block `(private)`` | 415 |  |
-| function | `_multi_summary `(private)`` | 450 |  |
-| function | `render_dynamic_report_html` | 479 | 完整动态成本报告 HTML（决策 26–29）。 |
-| function | `_auto_comment `(private)`` | 512 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
-| function | `_hierarchy_table `(private)`` | 543 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
-| function | `_post_project_block `(private)`` | 591 |  |
-| function | `render_post_eval_html` | 619 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
+| function | `_money `(private)`` | 41 |  |
+| function | `_esc `(private)`` | 48 |  |
+| function | `render_snapshot_summary_html` | 52 | 单快照「动态成本报告」基础版 HTML。 |
+| function | `_img `(private)`` | 134 |  |
+| function | `_h3 `(private)`` | 142 |  |
+| function | `_pct `(private)`` | 146 |  |
+| function | `_area `(private)`` | 151 |  |
+| function | `_info_section `(private)`` | 155 | §一 项目信息: 项目名称/建筑面积/生活面积/层数/施工进展 + 拍照人/时间/预算版本(表格)。 |
+| function | `_combined_fee_category_table `(private)`` | 184 | 合并费用类别表(条20/21): 一张表两组金额「预算 \| 动态成本」各带占比, 并排对照。 |
+| function | `_pies_side_by_side `(private)`` | 212 | 预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。 |
+| function | `_budget_vs_dynamic_section `(private)`` | 235 | §二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。 |
+| function | `_l1_detail_table `(private)`` | 273 | 逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。 |
+| function | `_prev_compare_section `(private)`` | 309 | §四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。 |
+| function | `_warn_section `(private)`` | 375 |  |
+| function | `_detail_section `(private)`` | 394 |  |
+| function | `_project_block `(private)`` | 416 |  |
+| function | `_multi_summary `(private)`` | 451 |  |
+| function | `render_dynamic_report_html` | 480 | 完整动态成本报告 HTML（决策 26–29）。 |
+| function | `_auto_comment `(private)`` | 513 | 规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。 |
+| function | `_hierarchy_table `(private)`` | 544 | 逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 / |
+| function | `_post_project_block `(private)`` | 592 |  |
+| function | `render_post_eval_html` | 620 | 成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。 |
 
 ### `costflow/services/cost_snapshot.py`
 
@@ -2413,9 +2415,9 @@ _成本拍照(snapshot)装配 —— 大改造III D-M1a。._
 | --- | --- | --- | --- |
 | function | `_f `(private)`` | 14 |  |
 | function | `build_cost_snapshot` | 21 | 组装一条完整定格的成本快照 dict。 |
-| function | `patch_snapshot_budget` | 77 | 成本后评估「独立选预算版本」(全量上云批 2026-06-17): 用所选预算版本的逐码预算替换快照里 |
-| function | `snapshot_overrun_rows` | 112 | 成本预警(决策 21): 返回快照里 动态成本 > 预算 的码行(超支), 按超支额降序。 |
-| function | `compare_snapshots` | 137 | 对比 本次 vs 上次拍照(同项目)的动态成本 —— 报告「上期对比」节数据层(大改造III D-M2a)。 |
+| function | `patch_snapshot_budget` | 78 | 成本后评估「独立选预算版本」(全量上云批 2026-06-17): 用所选预算版本的逐码预算替换快照里 |
+| function | `snapshot_overrun_rows` | 113 | 成本预警(决策 21): 返回快照里 动态成本 > 预算 的码行(超支), 按超支额降序。 |
+| function | `compare_snapshots` | 138 | 对比 本次 vs 上次拍照(同项目)的动态成本 —— 报告「上期对比」节数据层(大改造III D-M2a)。 |
 
 ### `costflow/services/data_sources.py`
 
@@ -4759,7 +4761,7 @@ _Build ``GridRow`` payloads for the grid (item 8).._
 | function | `subject_amounts_for_code` | 3121 | 单个 Cost Code 的 (预算, 已发生, 待发生, 动态, 有无预算) —— 科目视角口径单一来源(R8/R16)。 |
 | function | `subject_amounts_by_code` | 3169 | 每个叶子 Cost Code 的 (预算/已发生/待发生/动态/有无预算/描述) —— 科目视角口径的可复用聚合。 |
 | function | `_build_fee_category_view `(private)`` | 3237 | 费用类别视角（动态成本大改造 II, R8）。 |
-| function | `_build_metrics_view `(private)`` | 3375 |  |
+| function | `_build_metrics_view `(private)`` | 3378 |  |
 
 ### `costflow/views/project_filter.py`
 

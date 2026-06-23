@@ -15,6 +15,7 @@ from costflow.services.cost_report_data import (
     large_deviation_rows,
     snapshot_history_series,
     summary_analysis,
+    total_dynamic,
 )
 from costflow.services.cost_snapshot import build_cost_snapshot
 
@@ -64,10 +65,25 @@ class L1AggTest(unittest.TestCase):
 class FeeCategoryAggTest(unittest.TestCase):
     def test_uses_frozen_fee_category(self):
         # 拍照时冻结的 fee_category 优先(分包商需合同信息, 冻结才准, 复核修)。
+        # 动态成本=科目视角逐级口径(每类已发生+max(0,类预算−类已发生)); 此处超支(预算0)→动态=已发生。
         snap = {
             "codes": [
-                {"code": "06-11-0010", "desc": "L", "dynamic": 130.0, "fee_category": "分包商费用"},
-                {"code": "x-y-z", "desc": "y", "dynamic": 50.0, "fee_category": "人工费"},
+                {
+                    "code": "06-11-0010",
+                    "desc": "L",
+                    "incurred": 130.0,
+                    "budget": 0.0,
+                    "dynamic": 130.0,
+                    "fee_category": "分包商费用",
+                },
+                {
+                    "code": "x-y-z",
+                    "desc": "y",
+                    "incurred": 50.0,
+                    "budget": 0.0,
+                    "dynamic": 50.0,
+                    "fee_category": "人工费",
+                },
             ]
         }
         agg = aggregate_by_fee_category(snap)
@@ -76,11 +92,56 @@ class FeeCategoryAggTest(unittest.TestCase):
 
     def test_fallback_no_subcontractor_without_contract_info(self):
         # 旧快照无 fee_category → 按码/描述分类; 不据 incurred 判分包商(incurred 含无合同付款)。
+        # 动态=科目视角逐级口径: 每类「已发生 + max(0,类预算−类已发生)」。_snap: 人工/材料 incurred=0、预算
+        # 100/80 → 动态=预算(全待发生)=100/80; 其他 incurred=90>预算50 → 动态=90。非各码动态之和。
         agg = aggregate_by_fee_category(_snap())  # _snap codes 无 fee_category
-        self.assertEqual(agg["人工费"], 130.0)  # 06-11-0010 labor
-        self.assertEqual(agg["材料费"], 50.0)  # 06-12-0020 material
-        self.assertEqual(agg["其他费用"], 90.0)  # 33-70-0000 非0010/0020 → 其他
+        self.assertEqual(agg["人工费"], 100.0)  # 06-11-0010 labor: 0 + max(0,100−0)
+        self.assertEqual(agg["材料费"], 80.0)  # 06-12-0020 material: 0 + max(0,80−0)
+        self.assertEqual(agg["其他费用"], 90.0)  # 33-70-0000: 90 + max(0,50−90)=90
         self.assertEqual(agg["分包商费用"], 0.0)  # 无合同信息 → 不误判分包商
+
+
+class SubjectViewCaliberTest(unittest.TestCase):
+    """owner 2026-06-23 铁律: 报告动态成本取**科目视角口径**(逐级 已发生 + max(0,预算−已发生)),
+    **不**把各叶子码的待发生逐个相加(否则未超支码的剩余预算被累进总额 → 虚高, 与科目视角/状态栏对不上)。"""
+
+    def _snap_mixed(self):
+        # 一未超支码(待发生 800) + 一超支码 → 逐叶子相加=1000+500=1500(虚高); 逐级=700+max(0,1100−700)=1100。
+        amounts = {
+            "06-11-0010": {
+                "budget": 1000.0,
+                "incurred": 200.0,
+                "dynamic": 1000.0,
+                "has_budget": True,
+                "desc": "a",
+                "fee_category": "人工费",
+            },
+            "06-11-0020": {
+                "budget": 100.0,
+                "incurred": 500.0,
+                "dynamic": 500.0,
+                "has_budget": True,
+                "desc": "b",
+                "fee_category": "人工费",
+            },
+        }
+        return build_cost_snapshot("P", "x", amounts)
+
+    def test_total_dynamic_is_aggregate_not_leaf_sum(self):
+        snap = self._snap_mixed()
+        self.assertEqual(snap["totals"]["incurred"], 700.0)
+        self.assertEqual(snap["totals"]["dynamic"], 1100.0)  # 非 1500
+        self.assertEqual(total_dynamic(snap["totals"]), 1100.0)
+
+    def test_l1_dynamic_is_aggregate(self):
+        agg = aggregate_by_l1(self._snap_mixed())
+        self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
+        self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)  # 非 1500
+
+    def test_fee_category_dynamic_is_aggregate(self):
+        # 两码同属人工费: 类已发生700 类预算1100 → 类动态1100(非各码动态之和1500)。
+        agg = aggregate_by_fee_category(self._snap_mixed())
+        self.assertEqual(agg["人工费"], 1100.0)
 
 
 class LargeDeviationTest(unittest.TestCase):
@@ -136,8 +197,15 @@ class FB6DataLayerTest(unittest.TestCase):
         self.assertEqual(agg["材料费"], 60.0)
 
     def test_budget_exec_ratio(self):
-        self.assertEqual(budget_exec_ratio({"budget": 200.0, "dynamic": 180.0}), 0.9)
-        self.assertIsNone(budget_exec_ratio({"budget": 0.0, "dynamic": 50.0}))
+        # 科目视角口径: 动态 = 已发生 + max(0,预算−已发生)。未超支(已发生<预算)→动态=预算→100%;
+        # 超支→已发生/预算。比例按 total_dynamic/预算 算(不取各码动态之和)。
+        self.assertEqual(
+            budget_exec_ratio({"budget": 200.0, "incurred": 180.0}), 1.0
+        )  # 180<200→动态200
+        self.assertEqual(
+            budget_exec_ratio({"budget": 200.0, "incurred": 260.0}), 1.3
+        )  # 超支 260/200
+        self.assertIsNone(budget_exec_ratio({"budget": 0.0, "incurred": 50.0}))
 
     def test_deviation_reason(self):
         self.assertIn("超预算", deviation_reason(100, 130))

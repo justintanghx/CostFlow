@@ -3328,15 +3328,18 @@ def _build_fee_category_view(
             background="#F1F8FE",
             cost_code_level=1,  # 大改造III: 费用类别表头行 = 一级, 左上角行 outline 可折成「只看类别」
         )
+        # owner 2026-06-23: 类别级 待发生/动态 一律按**该类**算(max(0,类预算−类已发生)), 与科目视角逐级
+        # 口径一致 —— **不**把各叶子待发生逐个相加(那样未超支码剩余预算累加→类合计虚高, 与科目视角/状态栏
+        # /成本报告对不上)。明细行仍显各叶子自身待发生/动态(叶子级=该级, 一致)。
+        _cat_unincurred = max(0.0, bucket["budget"] - bucket["incurred"])
+        _cat_dynamic = bucket["incurred"] + _cat_unincurred
         row.cells["fee_category"] = category
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
-        row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(bucket["unincurred"], 2))
-        row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
+        row.cells["fee_unincurred_dynamic_cost"] = _fmt_amount(round(_cat_unincurred, 2))
+        row.cells["fee_dynamic_cost"] = _fmt_amount(round(_cat_dynamic, 2))
         # G2: 预算超支 = 动态 − 预算(带符号)。
-        row.cells["fee_budget_overrun"] = _fmt_amount(
-            round(bucket["dynamic"] - bucket["budget"], 2)
-        )
+        row.cells["fee_budget_overrun"] = _fmt_amount(round(_cat_dynamic - bucket["budget"], 2))
         row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
         row.cell_bold.update(
             {

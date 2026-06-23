@@ -26,6 +26,7 @@ from .cost_report_data import (
     l1_detail_rows,
     large_deviation_rows,
     snapshot_history_series,
+    total_dynamic,
 )
 from .cost_snapshot import compare_snapshots, snapshot_overrun_rows
 
@@ -72,7 +73,7 @@ def render_snapshot_summary_html(snapshot: dict) -> str:
         <td>项目合计</td>
         <td align="right">{_money(totals.get("budget"))}</td>
         <td align="right">{_money(totals.get("incurred"))}</td>
-        <td align="right">{_money(totals.get("dynamic"))}</td>
+        <td align="right">{_money(total_dynamic(totals))}</td>
       </tr>
     </table>
     """
@@ -240,7 +241,7 @@ def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "")
     totals = snap.get("totals") or {}
     info = snap.get("project_info") or {}
     budget = _f(totals.get("budget"))
-    dynamic = _f(totals.get("dynamic"))
+    dynamic = total_dynamic(totals)  # 科目视角合计口径: 已发生 + max(0,预算−已发生), 非各码动态之和
     ba = _area(info, "building_area")
     la = _area(info, "living_area")
     ratio = budget_exec_ratio(totals)
@@ -513,7 +514,7 @@ def _auto_comment(snap: dict, series: dict) -> str:
     """规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。"""
     totals = snap.get("totals") or {}
     budget = totals.get("budget", 0.0) or 0.0
-    dynamic = totals.get("dynamic", 0.0) or 0.0
+    dynamic = total_dynamic(totals)  # 科目视角合计口径(非各码动态之和)
     parts = []
     if budget:
         dev = dynamic - budget

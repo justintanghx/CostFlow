@@ -39,8 +39,8 @@ class RenderSnapshotHtmlTest(unittest.TestCase):
         self.assertIn("alice@x.com", html)
         self.assertIn("06-11-0010", html)
         self.assertIn("电气", html)
-        # 合计动态 = 100+70 = 170
-        self.assertIn("170.00", html)
+        # 合计动态 = 科目视角口径: 总已发生(60+70=130) + max(0, 总预算150 − 130) = 150(非各码动态之和170)。
+        self.assertIn("150.00", html)
 
     def test_overrun_warning_shown(self):
         html = render_snapshot_summary_html(_snap())

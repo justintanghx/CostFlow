@@ -1077,7 +1077,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/correctness_oracle.py` | 2 | 7 | 1 | 正确性裁判 (correctness oracle) —— 卡顿提速的「分毫不差」守门人。 |
 | `costflow/services/cost_code_utils.py` | 0 | 2 | 0 | Shared helpers for importing and validating cost-code shaped values. |
 | `costflow/services/cost_report_charts.py` | 0 | 9 | 0 | 成本报告图表渲染 —— 大改造III D-M2c。 |
-| `costflow/services/cost_report_data.py` | 0 | 15 | 0 | 成本报告聚合数据层 —— 大改造III D-M2b。 |
+| `costflow/services/cost_report_data.py` | 0 | 17 | 0 | 成本报告聚合数据层 —— 大改造III D-M2b。 |
 | `costflow/services/cost_report_html.py` | 0 | 22 | 0 | 成本报告 HTML 渲染 —— 大改造III D。 |
 | `costflow/services/cost_snapshot.py` | 0 | 5 | 0 | 成本拍照(snapshot)装配 —— 大改造III D-M1a。 |
 | `costflow/services/data_sources.py` | 3 | 15 | 7 | External cost data source ingestion. |

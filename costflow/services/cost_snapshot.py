@@ -36,7 +36,7 @@ def build_cost_snapshot(
     codes 按 Cost Code 升序稳定; totals 为各码合计(叶子码口径, 与科目视角一致)。
     """
     codes: list = []
-    tot_budget = tot_incurred = tot_dynamic = 0.0
+    tot_budget = tot_incurred = 0.0
     for code in sorted((code_amounts or {}).keys()):
         a = code_amounts[code] or {}
         budget = _f(a.get("budget"))
@@ -56,7 +56,6 @@ def build_cost_snapshot(
         )
         tot_budget += budget
         tot_incurred += incurred
-        tot_dynamic += dynamic
     return {
         "schema": SNAPSHOT_SCHEMA,
         "project_id": str(project_id or ""),
@@ -69,7 +68,9 @@ def build_cost_snapshot(
         "totals": {
             "budget": round(tot_budget, 2),
             "incurred": round(tot_incurred, 2),
-            "dynamic": round(tot_dynamic, 2),
+            # 总动态 = 科目视角合计口径: 已发生 + max(0,预算−已发生)。**不是**各码 own 动态之和(那样未超支码
+            # 的待发生会被逐个累加 → 总额虚高, 与科目视角合计/状态栏不一致)。报告 total_dynamic 同此口径。
+            "dynamic": round(tot_incurred + max(0.0, tot_budget - tot_incurred), 2),
         },
     }
 
@@ -85,7 +86,7 @@ def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
     by_code = {c.get("code"): dict(c) for c in (snapshot or {}).get("codes", []) or []}
     bmap = budget_amounts or {}
     codes_out: list = []
-    tot_budget = tot_incurred = tot_dynamic = 0.0
+    tot_budget = tot_incurred = 0.0
     for code in sorted(set(by_code) | set(bmap)):
         c = dict(by_code.get(code) or {"code": code, "incurred": 0.0, "dynamic": 0.0})
         b = bmap.get(code) or {}
@@ -99,12 +100,12 @@ def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
         codes_out.append(c)
         tot_budget += _f(c.get("budget"))
         tot_incurred += _f(c.get("incurred"))
-        tot_dynamic += _f(c.get("dynamic"))
     snap["codes"] = codes_out
     snap["totals"] = {
         "budget": round(tot_budget, 2),
         "incurred": round(tot_incurred, 2),
-        "dynamic": round(tot_dynamic, 2),
+        # 总动态 = 科目视角合计口径(已发生 + max(0,预算−已发生)), 非各码动态之和。
+        "dynamic": round(tot_incurred + max(0.0, tot_budget - tot_incurred), 2),
     }
     return snap
 
