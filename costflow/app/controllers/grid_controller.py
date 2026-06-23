@@ -790,6 +790,7 @@ class GridMixin:
         这里只建一次、按项目名取子集。``contracts_by_row`` 也按本项目可见叶子裁剪(费用类别分类只看本
         项目挂在各行的合同)。"""
         from costflow.views import presenter as _presenter
+        from costflow.dynamic_cost import record_in_dynamic
         from costflow.views.presenter import subject_amounts_by_code
 
         out: dict = {}
@@ -804,9 +805,13 @@ class GridMixin:
         budgets = self._v2_load_budgets()
         overrides = self._v2_analysis_overrides()
         # 逐项目桶 + 记下每项目归一化项目名(供 scope 合同/承诺)。
+        # owner 2026-06-23: 「是否计入动态成本=否」的流程不进动态成本(报告/指标矩阵口径) → 在源头排除,
+        # 与状态栏/成本汇总/科目视角统一(off-process 合成行 flow=Ramp+derived 计入=是 → 仍计入)。
         flat_by_pid: dict = {}
         name_by_pid: dict = {}
         for rec in records or []:
+            if not record_in_dynamic(rec):
+                continue
             for sr in engine.rows_by_record.get(rec.record_id, []) or engine.auto_split(rec):
                 pid = str(getattr(sr, "recognized_project_id", "") or "")
                 if not pid:

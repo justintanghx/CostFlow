@@ -76,7 +76,9 @@ class _FakeWin(GridMixin):
         return {}
 
 
-def _rec(rid, addr, amount):
+def _rec(rid, addr, amount, deny=False):
+    from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
+
     raw = {
         "sw_project_addr": addr,
         "amount": amount,
@@ -84,7 +86,8 @@ def _rec(rid, addr, amount):
         "status": "Approved",
         "sw_cost_code": _CODE,
     }
-    return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw), derived={})
+    derived = {INCLUDE_IN_DYNAMIC_COL: "否"} if deny else {}
+    return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw), derived=derived)
 
 
 def test_per_project_commitment_not_cross_contaminated(qapp):
@@ -117,3 +120,20 @@ def test_per_project_commitment_not_cross_contaminated(qapp):
     # 双保险: 没有任何项目拿到全局 10000(= 串数据的特征值)。
     assert out["A1"][_CODE]["incurred"] != 10000.0
     assert out["B1"][_CODE]["incurred"] != 10000.0
+
+
+def test_report_path_excludes_deny_flows(qapp):
+    # owner 2026-06-23: 报告/指标矩阵(_v2_subject_amounts_by_project)也要排除「是否计入动态=否」的流程。
+    cc = CostCodeIndex([CostCodeEntry(_CODE, "Framing Labor", desc_zh="框架人工", level=3)])
+    proj = ProjectIndex([Project("A1", "924 Magnolia Dr", door_number="924", is_parent=True)])
+    eng = SplitEngine(proj, cc)
+    recs = [
+        _rec(1, "924 Magnolia Dr", "100"),  # 计入
+        _rec(2, "924 Magnolia Dr", "200", deny=True),  # 「否」, 不计入
+    ]
+    for r in recs:
+        eng.rows_by_record[r.record_id] = eng.auto_split(r)
+    # 无合同承诺(空索引) → 已发生 = 仅「是」流程实付 = 100, 不含「否」的 200。
+    win = _FakeWin(eng, cc, _FakeCI({}))
+    out = win._v2_subject_amounts_by_project(recs)
+    assert out["A1"][_CODE]["incurred"] == 100.0

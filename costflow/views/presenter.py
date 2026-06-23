@@ -855,6 +855,13 @@ def build_rows(
     # C1: 一级行识别格 = 子行识别名合成(用全部子行，不受筛选隐藏影响)。
     _set_l1_recognized_map(records, split_engine)
 
+    # owner 2026-06-23: 「是否计入动态成本=否」的流程不计入动态成本 → 科目/费用类别/指标(逐码动态
+    # 成本口径)视角**整行隐去且不计金额**, 与状态栏/成本汇总/收款单位/付款统一口径(成本汇总
+    # _build_cost_summary_view、供应商 _build_supplier_view 早按 record_in_dynamic 排除; 此前科目/费用
+    # 类别/指标/成本报告漏排, 致这些视角比状态栏虚高 Recalled/Rejected 等非动态流程额)。流程视角
+    # (FLOW)仍显示全部——是/否 开关就在那一列改。报告/指标矩阵在 _v2_subject_amounts_by_project 同步排除。
+    dyn_flat = [pair for pair in flat if _record_in_dynamic(pair[0])]
+
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(
             flat,
@@ -868,7 +875,7 @@ def build_rows(
         )
     elif view_mode == ViewMode.COST_CODE:
         rows = _build_cost_code_view(
-            flat,
+            dyn_flat,  # 排除「否」流程: 整行隐去且不计动态成本(与状态栏统一)
             cost_codes,
             budgets,
             contracts_by_row,
@@ -918,7 +925,7 @@ def build_rows(
         rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
         rows = _build_metrics_view(
-            flat,
+            dyn_flat,  # 排除「否」流程(动态成本口径)
             cost_codes,
             budgets,
             contracts_by_row,
@@ -931,7 +938,7 @@ def build_rows(
         )
     elif view_mode == ViewMode.FEE_CATEGORY:
         rows = _build_fee_category_view(
-            flat,
+            dyn_flat,  # 排除「否」流程: 整行隐去且不计动态成本(与状态栏统一)
             cost_codes,
             budgets,
             contracts_by_row,
