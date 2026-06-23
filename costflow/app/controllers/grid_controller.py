@@ -780,7 +780,16 @@ class GridMixin:
 
         返回 ``{project_id: {code: {budget, incurred, unincurred, dynamic, has_budget, desc}}}``,
         金额经 ``presenter.subject_amounts_by_code``(科目视角口径, 单一来源)——指标矩阵的预算/动态
-        + 付款视角的预算/动态列共用同一口径, 保证跨视图数字一致。大改造III C2/C1。"""
+        + 付款视角的预算/动态列共用同一口径, 保证跨视图数字一致。大改造III C2/C1。
+
+        ★bug 修复(owner 2026-06-23, 动态成本报告/成本后评估/指标 跨项目串数据): 合同承诺额
+        (``commitment_by_code``)是**按码**的聚合, 必须**逐项目** scope —— 否则每个项目都会把**所有
+        项目**该码的合同承诺算到自己头上(560 Madrone 一栋房动态成本被灌成 4414 万)。修=循环里逐项目
+        把合同匹配上下文(承诺额 + 合同名/额)收敛到本项目, 与主网格筛选到单项目时 set_contract_match_
+        context(commitment_by_code=_v2_commitment_by_code(inscope)) 完全同口径; 承诺索引按指纹缓存,
+        这里只建一次、按项目名取子集。``contracts_by_row`` 也按本项目可见叶子裁剪(费用类别分类只看本
+        项目挂在各行的合同)。"""
+        from costflow.views import presenter as _presenter
         from costflow.views.presenter import subject_amounts_by_code
 
         out: dict = {}
@@ -794,16 +803,58 @@ class GridMixin:
         contracts_by_row = self._v2_build_contracts_by_row(engine, records)
         budgets = self._v2_load_budgets()
         overrides = self._v2_analysis_overrides()
+        # 逐项目桶 + 记下每项目归一化项目名(供 scope 合同/承诺)。
         flat_by_pid: dict = {}
+        name_by_pid: dict = {}
         for rec in records or []:
             for sr in engine.rows_by_record.get(rec.record_id, []) or engine.auto_split(rec):
                 pid = str(getattr(sr, "recognized_project_id", "") or "")
-                if pid:
-                    flat_by_pid.setdefault(pid, []).append((rec, sr))
+                if not pid:
+                    continue
+                flat_by_pid.setdefault(pid, []).append((rec, sr))
+                nm = str(getattr(sr, "recognized_project_name", "") or "").strip().casefold()
+                if nm and pid not in name_by_pid:
+                    name_by_pid[pid] = nm
+        ci = (
+            self._v2_build_commitment_index()
+            if hasattr(self, "_v2_build_commitment_index")
+            else None
+        )
+        result = self._v2_compute_contract_match(engine)
         for pid, flat_p in flat_by_pid.items():
             budgets_p = self._v2_load_project_budgets_by_code({pid})
+            nm = name_by_pid.get(pid)
+            inscope = {nm} if nm else set()
+            # 合同上下文(承诺额 + 合同名/额)收敛到本项目, 防跨项目串数据。
+            if result is not None:
+                scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope)
+                commit = ci.commitment_for_project(nm) if (ci is not None and nm) else None
+                _presenter.set_contract_match_context(
+                    scoped_names,
+                    result.ambiguous_row_ids,
+                    scoped_amt,
+                    commitment_by_code=commit,
+                )
+            # 费用类别分类只看本项目可见叶子挂的合同(按 row_id 裁剪 contracts_by_row)。
+            row_ids_p = {str(getattr(sr, "row_id", "") or "") for _r, sr in flat_p}
+            contracts_p = {
+                rid: c for rid, c in contracts_by_row.items() if str(rid) in row_ids_p
+            }
             out[pid] = subject_amounts_by_code(
-                flat_p, cost_codes, contracts_by_row, budgets_p, budgets, overrides
+                flat_p, cost_codes, contracts_p, budgets_p, budgets, overrides
+            )
+        # 还原全量合同上下文(本函数只为算每项目金额临时按项目 scope, 别把最后一个项目的 scope
+        # 漏给后续读取; 用 result + 全量承诺重置, 不重新匹配)。
+        if result is not None:
+            _presenter.set_contract_match_context(
+                result.contract_names_by_code,
+                result.ambiguous_row_ids,
+                result.incurred_by_code,
+                commitment_by_code=(
+                    self._v2_commitment_by_code(None)
+                    if hasattr(self, "_v2_commitment_by_code")
+                    else None
+                ),
             )
         return out
 
