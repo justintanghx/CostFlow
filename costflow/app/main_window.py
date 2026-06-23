@@ -5822,12 +5822,20 @@ class MainWindow(
         from costflow.about_content import about_html
         from costflow.services import i18n
 
+        # 「当前版本」同时显示 数据结构版本(V{schema})+ 软件版本(semver __version__)。semver 随每次
+        # 代码发布自动反映(不靠手改); schema 版变化时 about_content 的版本演进表须补一行(见 docs 发布清单)。
         try:
+            from costflow import __version__ as _semver
             from costflow.db import SCHEMA_VERSION
 
-            version_label = f"V{int(SCHEMA_VERSION)}"
+            version_label = f"V{int(SCHEMA_VERSION)} · {_semver}"
         except Exception:
-            version_label = "V26"
+            try:
+                from costflow import __version__ as _semver
+
+                version_label = _semver
+            except Exception:
+                version_label = "V28"
         is_en = i18n.is_english()
 
         dialog = QDialog(self)

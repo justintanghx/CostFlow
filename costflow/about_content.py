@@ -65,7 +65,7 @@ ZH: dict[str, object] = {
             "并将数据操作与管理操作分开管理。",
         ),
     ],
-    "history_heading": "三、版本演进（V0 → V26）",
+    "history_heading": "三、版本演进（V0 → V28）",
     "history_cols": ("版本", "主要内容"),
     "history": [
         ("V0", "建立本地数据库、数据录入与撤销／重做机制"),
@@ -95,6 +95,8 @@ ZH: dict[str, object] = {
         ("V24", "引入账户登录、在线会话与角色化细粒度权限"),
         ("V25", "离线文档识别、成本科目语义匹配与本地核对，数据不出网"),
         ("V26", "修改记录跨设备汇总，采用追加式同步，云端保留近三个月"),
+        ("V27", "录入未走线上流程但确已发生的费用，合成虚拟流程计入动态成本"),
+        ("V28", "用户手改的拆分行支持跨设备同步（软删墓碑、跨机唯一键）"),
     ],
 }
 
@@ -164,7 +166,7 @@ EN: dict[str, object] = {
             "and administrative operations kept separate.",
         ),
     ],
-    "history_heading": "Version History (V0 → V26)",
+    "history_heading": "Version History (V0 → V28)",
     "history_cols": ("Version", "Highlights"),
     "history": [
         ("V0", "Established the local database, data entry, and undo/redo."),
@@ -232,6 +234,14 @@ EN: dict[str, object] = {
         (
             "V26",
             "Cross-device aggregation of change history via append-only sync, with about three months of cloud retention.",
+        ),
+        (
+            "V27",
+            "Capture expenses incurred outside the online workflow as synthetic flows counted in dynamic cost.",
+        ),
+        (
+            "V28",
+            "Cross-device sync of user-edited split rows (soft-delete tombstones, cross-machine unique keys).",
         ),
     ],
 }

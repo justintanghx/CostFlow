@@ -97,7 +97,11 @@ python scripts/bundle_ollama.py dist\CostFlow\ollama_runtime
 
 **每次发版放到你的 COS（轻量对象存储，你当初就为这个买的）——三步**：
 ```powershell
-# 0) ★先把 costflow/__init__.py 的 __version__ 改成新版本号(如 2.1.3)——这是唯一的版本来源。
+# 0) ★发版前必做两件事:
+#    a) 把 costflow/__init__.py 的 __version__ 改成新版本号(如 2.1.5)——这是唯一的版本来源。
+#    b) ★更新「软件信息」About 窗口(owner 铁律, 别遗忘): 编辑 costflow/about_content.py 的版本演进表
+#       (中文ZH + 英文EN 两处 history + heading 范围); 「当前版本」已显示 V{schema}·{__version__}, semver
+#       随 a) 自动反映, 只有 schema(costflow.db.SCHEMA_VERSION)变了才需补版本演进表新增一行。
 # 1) 重建 EXE(见1.)+打模型(见1.5)+打引擎(见1.5) 后，打更新包(只含代码，几十MB):
 #    版本号不用传(自动取 __version__, 默认从 dist\CostFlow 打到 release_out); --url 填 zip 的 COS 下载地址:
 python scripts/make_update_package.py --url https://<桶名>-<APPID>.cos.<地域>.myqcloud.com/costflow/CostFlow-2.1.3.zip --notes "修了X"

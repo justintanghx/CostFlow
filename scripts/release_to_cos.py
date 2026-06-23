@@ -21,7 +21,10 @@ import os
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 同目录 import make_update_package
+_SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _SCRIPTS_DIR)  # 同目录 import make_update_package
+# ★仓库根也要在 path 上, 否则 `from costflow import __version__`(版本锚定)会 ModuleNotFoundError。
+sys.path.insert(0, os.path.dirname(_SCRIPTS_DIR))
 import make_update_package as mup  # noqa: E402
 
 DIST = os.path.join("dist", "CostFlow")

@@ -53,8 +53,8 @@ _「软件信息」窗口的中英文内容(单一来源)。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_esc `(private)`` | 240 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
-| function | `about_html` | 245 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
+| function | `_esc `(private)`` | 250 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
+| function | `about_html` | 255 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
 
 ### `costflow/amount_classifier.py`
 
@@ -1002,7 +1002,7 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._on_translation_finished `(private)`` | 5794 |  |
 | method | `MainWindow._on_translation_failed `(private)`` | 5805 |  |
 | method | `MainWindow.show_about` | 5817 |  |
-| function | `main` | 5853 |  |
+| function | `main` | 5861 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
