@@ -3602,8 +3602,8 @@ _Phase 6 自动更新 —— 比对版本 / 解析清单 / 校验下载(纯逻�
 | function | `is_supported` | 61 | 本机版本是否**达到**服务器要求的最低可编辑版本(``current >= min_supported``)。 |
 | function | `check_for_update` | 71 | 对比服务器 ``manifest`` 与当前版本, 给出是否有更新 + 下载信息 + 是否仍受支持(可编辑)。 |
 | function | `fetch_manifest` | 101 | GET 服务器上的 ``manifest.json``(托管在 COS, 有效证书故默认校验 TLS)。 |
-| function | `sha256_file` | 118 | 流式算文件 sha256(大更新包不一次性读进内存)。 |
-| function | `verify_download` | 127 | 下载包 sha256 是否匹配清单(防下错 / 下坏 / 被篡改)。 |
+| function | `sha256_file` | 126 | 流式算文件 sha256(大更新包不一次性读进内存)。 |
+| function | `verify_download` | 135 | 下载包 sha256 是否匹配清单(防下错 / 下坏 / 被篡改)。 |
 
 ### `costflow/services/vendor_scope_import.py`
 

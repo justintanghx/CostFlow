@@ -106,10 +106,18 @@ def fetch_manifest(url: str, *, timeout: float = 6.0, verify_tls: bool = True) -
     u = str(url or "").strip()
     if not u:
         raise ValueError("manifest url 为空")
+    import time
+
     import httpx
 
+    # ★防陈旧(owner 报障 2026-06-23: 旧版机器拿到陈旧 manifest 永远检测不到新版 = 严重漏洞)。manifest
+    # 必须每次取**最新**。公司/受管控网络的缓存代理会对无 Cache-Control 的响应按 Last-Modified 启发式缓存
+    # → 用户拿到旧 latest。强制绕缓存: ①一次性 query 参数(让按 URL 缓存的代理 miss)②no-cache 请求头(让
+    # 合规缓存回源)。服务器侧也已给 manifest 对象设 Cache-Control:no-cache 兜底, 两头都堵。
+    bust = ("&" if "?" in u else "?") + "_t=" + str(int(time.time()))
+    no_cache = {"Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache"}
     with httpx.Client(timeout=timeout, verify=verify_tls) as client:
-        resp = client.get(u)
+        resp = client.get(u + bust, headers=no_cache)
         resp.raise_for_status()
         data = resp.json()
     return data if isinstance(data, dict) else {}
