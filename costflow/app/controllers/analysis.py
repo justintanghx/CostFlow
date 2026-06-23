@@ -2051,9 +2051,32 @@ class AnalysisMixin:
         项目×合同范围识别码 拆分明细。"""
         if self._costflow_db is None:
             return
+        import json
+        import uuid
+
         from costflow.db import ContractLedgerDAO
 
-        new_cid = ContractLedgerDAO(self._costflow_db).upsert_contract("local", contract_name="")
+        # bug1(owner 2026-06-23): 在「某项目范围」下新增合同时, 把新合同**预挂到该项目**。否则空合同
+        # 没有项目 → 被项目级过滤(navigation._nav_filter_master_rows)挡在该项目台账视图外(只在「全部
+        # 合同台账」末尾才看得到), 用户在该项目里看不到也没法编辑。在哪个项目新增就属于哪个项目。
+        pid = ""
+        scope = getattr(self, "_nav_scope", None)
+        if scope is not None and getattr(scope, "scope_type", "") == "project_id":
+            try:
+                keys = list(scope.keys())
+            except Exception:
+                keys = []
+            if len(keys) == 1:  # 仅「单项目」范围才预挂(项目类型/经办人等多项目范围不擅自指定)
+                pid = str(keys[0] or "").strip()
+        # 显式 uuid id: 每次新增都是独立新合同(空内容 stable-id 会撞号→第二次新增覆盖第一条)。
+        new_cid = uuid.uuid4().hex
+        ContractLedgerDAO(self._costflow_db).upsert_contract(
+            "local",
+            new_cid,
+            contract_name="",
+            project_id=pid,
+            raw_json=json.dumps({"project_ids": [pid]}) if pid else None,
+        )
         # 条 26: 记下刚新增的合同, 即便处于列筛选态也让它的行绕过筛选显示出来供编辑。
         self._v2_ledger_mark_just_added(new_cid)
         self._v2_enqueue_contract_sync(new_cid)  # M4.1c

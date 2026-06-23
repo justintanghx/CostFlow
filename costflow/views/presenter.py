@@ -31,6 +31,7 @@ from ..cost_logic import (
 )
 from .. import cost_rollup
 from .. import ui_colors
+from ..amount_classifier import BASIS_MANUAL as _BASIS_MANUAL
 from ..constants import EMPTY_PROJECT_LABEL, EMPTY_VENDOR_LABEL
 from ..services.outline import classify_cost_code_level
 from ..dynamic_cost import display_flag as _dynamic_display_flag
@@ -854,6 +855,13 @@ def build_rows(
     # C1: 一级行识别格 = 子行识别名合成(用全部子行，不受筛选隐藏影响)。
     _set_l1_recognized_map(records, split_engine)
 
+    # owner 2026-06-23: 「是否计入动态成本=否」的流程不计入动态成本 → 科目/费用类别/指标(逐码动态
+    # 成本口径)视角**整行隐去且不计金额**, 与状态栏/成本汇总/收款单位/付款统一口径(成本汇总
+    # _build_cost_summary_view、供应商 _build_supplier_view 早按 record_in_dynamic 排除; 此前科目/费用
+    # 类别/指标/成本报告漏排, 致这些视角比状态栏虚高 Recalled/Rejected 等非动态流程额)。流程视角
+    # (FLOW)仍显示全部——是/否 开关就在那一列改。报告/指标矩阵在 _v2_subject_amounts_by_project 同步排除。
+    dyn_flat = [pair for pair in flat if _record_in_dynamic(pair[0])]
+
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(
             flat,
@@ -867,7 +875,7 @@ def build_rows(
         )
     elif view_mode == ViewMode.COST_CODE:
         rows = _build_cost_code_view(
-            flat,
+            dyn_flat,  # 排除「否」流程: 整行隐去且不计动态成本(与状态栏统一)
             cost_codes,
             budgets,
             contracts_by_row,
@@ -917,7 +925,7 @@ def build_rows(
         rows = _build_worker_roster_view(flat, worker_roster or [])
     elif view_mode == ViewMode.METRICS:
         rows = _build_metrics_view(
-            flat,
+            dyn_flat,  # 排除「否」流程(动态成本口径)
             cost_codes,
             budgets,
             contracts_by_row,
@@ -930,7 +938,7 @@ def build_rows(
         )
     elif view_mode == ViewMode.FEE_CATEGORY:
         rows = _build_fee_category_view(
-            flat,
+            dyn_flat,  # 排除「否」流程: 整行隐去且不计动态成本(与状态栏统一)
             cost_codes,
             budgets,
             contracts_by_row,
@@ -1249,7 +1257,20 @@ def _populate(
     # L1 汇总行 / 遗留 L2 不识别, 仅回显原码不着色。
     if sr.level in (0, 3):
         _rcc = sr.recognized_cost_code or ""
-        if _rcc:
+        # K1(owner 2026-06-23): 付给工人的流程, 科目视角按「工人对应Cost Code」归集到该码行;
+        # 识别Cost Code 单元格也必须显示同一码(=归集码), 否则会「归集到 B 码行、识别码却仍显 A」造成歧义。
+        # _grouping_code_with_worker 即归集口径: 工人单工种→其码(覆盖流程识别码); 非工人/多工种→流程识别码。
+        _eff = _grouping_code_with_worker(rec, sr)
+        if _eff and _eff != _rcc:
+            # 工人覆盖码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
+            _combined = _g_cost_code_combined().get(_eff, "")
+            cells["recognized_cost_code"] = _combined or _eff
+            if not _combined:
+                grow.cell_backgrounds["recognized_cost_code"] = ui_colors.RECOGNITION_UNMATCHED
+                grow.tooltips["recognized_cost_code"] = (
+                    "未在「科目释义」匹配到对应科目，已保留原 Cost Code，请确认。"
+                )
+        elif _rcc:
             _combined = _g_cost_code_combined().get(_rcc, "")
             cells["recognized_cost_code"] = _combined or (
                 f"{_rcc} {sr.recognized_cost_code_desc or ''}".strip()
@@ -1457,9 +1478,18 @@ def _populate(
                 f"与流程金额 {flow_amount:,.2f} 不一致，请复核。"
             )
 
+    # bug D4(owner 2026-06-23): 用户手动改过「识别拆分金额」(split_basis=人工拆分) → 该格紫色
+    # (全软件统一: 用户亲手改过的格=紫 USER_MODIFIED)。复核红(WARN)优先级更高(见 ui_colors),
+    # 故仅在该格尚无 WARN 时上紫。识别项目名称/收款单位/Cost Code 等列另由各自 state=="user" 上紫。
+    if sr.split_basis == _BASIS_MANUAL and "split_amount" not in grow.cell_backgrounds:
+        grow.cell_backgrounds["split_amount"] = ui_colors.USER_MODIFIED
+
     grow.raw_cells["url"] = rec.get("url")
     grow.raw_cells["attachment_count"] = rec.get("attachment_count")
     grow.raw_cells["split_amount"] = sr.split_amount
+    # bug5(owner 2026-06-23): 携带本行项目身份, 供「归属合同」下拉只列**当前项目**台账合同。
+    grow.raw_cells["recognized_project_id"] = sr.recognized_project_id or ""
+    grow.raw_cells["project_name"] = sr.project_name or ""
 
     return grow
 
@@ -1877,7 +1907,9 @@ def _build_cost_code_view(
             #   单位     = 一致时的公共单位, 否则留空;
             #   单价     = 预算金额 ÷ 工程量合计 (派生, 仅工程量可加时), 绝不相加各行单价;
             #   清单项/说明/备注 = 单条透传, 多条留空(详情走右键弹窗)。
-            count_rows = _budget_contrib_rows(wb_rows)
+            # bug F2(owner 2026-06-23): 用 own-aware 计入行集(去重「父总计行 + 同码 rolled 子明细行」
+            # 双计), 与 _own_budget_by_code/footer 同口径 → 父行显示值与子行/合计一致(Roof Truss 不再翻倍)。
+            count_rows = _code_budget_contrib(wb_rows)
             amt_sum = round(sum(_to_float(r.get("budget")) for r in count_rows), 2)
             single = count_rows[0] if len(count_rows) == 1 else None
             _units = [str(r.get("unit") or "").strip() for r in count_rows]
@@ -1962,6 +1994,17 @@ def _build_cost_code_view(
             header.cells["subject_incurred_dynamic_cost"] = incurred_override
         else:
             header.cells["subject_incurred_dynamic_cost"] = _fmt_amount(incurred)
+        # bug E1(owner 2026-06-23): 父级(一级/二级)小计预算列。项目预算工作簿若给了父级求和值, 上面
+        # 已填用; 若父级源数据为空(工作簿只在叶子填了预算), 这里自动按子级叶子预算求和补上 —— 否则
+        # 父行预算空、与子行对不上(owner 报障)。display-only: footer 仍按 __footer_own(父级 own=0)
+        # 去重, 不会双计; 顺带让父级「预算超支=动态−预算」用上正确的预算基数。
+        if code in _footer_parents and not header.cells.get("bg_amount"):
+            _rolled_bg = round(
+                sum(_own_budget_by_code.get(_k, 0.0) for _k in rollup_keys if _k in _budget_leaves),
+                2,
+            )
+            if _rolled_bg:
+                header.cells["bg_amount"] = _fmt_amount(_rolled_bg)
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
         if code in _footer_parents:
@@ -1999,75 +2042,42 @@ def _build_cost_code_view(
         # 该合同本码流程的拆分金额合计); 无合同流程归「无合同付款」组。供下面流程行按合同合并显
         # 「承诺/已付」, 并据此给小计行摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔)。
         _rollup_set = set(rollup_keys)
-        _ct_groups: Dict[str, dict] = {}
-        for _r, _s in bucket:
-            _gc = contracts_by_row.get(_s.row_id)
-            _gcid = str(_gc.get("contract_id") or "") if _gc else ""
-            _grp = _ct_groups.get(_gcid)
-            if _grp is None:
-                _grp = {
-                    "name": (str(_gc.get("name") or "") if _gc else ""),
-                    "vendor": (str(_gc.get("vendor") or "") if _gc else ""),
-                    "method": (str(_gc.get("contract_method") or "") if _gc else ""),
-                    "total": (_to_float(_gc.get("total_amount")) if _gc else 0.0),
-                    "splits": (list(_gc.get("splits") or []) if _gc else []),
-                    "rows": [],
-                }
-                _ct_groups[_gcid] = _grp
-            _grp["rows"].append((_r, _s))
-        _n_contracts = sum(1 for _k in _ct_groups if _k)
-        _n_loose = len(_ct_groups.get("", {}).get("rows", []))
+        # J1(owner 2026-06-23): 合同信息按**合同台账拆分 cost code(合同行的 splits 码)**显示, 不随流程码
+        # 重复 —— 一个合同只在它自己的拆分码下显示, 即便该码没有任何流程; 绝不因某流程归属它就在「流程
+        # 所在的码」下重复出现(旧逻辑把合同按流程的码分组→流程码 A、B 都显该合同=重复)。来源: 已归属
+        # 流程带出的合同(取其**自身 splits 码** ∩ 本码 rollup, 不是流程所在码)+ 无流程合同(B1: 签了
+        # 合同即已发生, 从台账名 _g_contract_names 按码补)。「归属合同」attributed_contract 列另按各流程
+        # 自身显示(M5), 与本「合同范围」列独立、不动。合同范围/金额整块竖向合并成「该码一组合同」。
+        _ct_for_code: Dict[str, dict] = {}  # contract_id → 合同info(其拆分码落在本码含 rollup)
+        for _c in contracts_by_row.values():
+            _cid = str(_c.get("contract_id") or "")
+            if not _cid or _cid in _ct_for_code:
+                continue
+            if {str(_sc).strip() for _sc, _ in (_c.get("splits") or [])} & _rollup_set:
+                _ct_for_code[_cid] = _c
+        _scope_lines: List[str] = []
+        _have_names: Set[str] = set()
+        for _c in _ct_for_code.values():
+            _l1 = str(_c.get("name") or "(未命名合同)")
+            if _to_float(_c.get("total_amount")):
+                _l1 += f"　　合同金额 {_fmt_amount(_c.get('total_amount'))}"
+            _bits = []
+            if _c.get("vendor"):
+                _bits.append(f"供应商 {_c.get('vendor')}")
+            if _c.get("contract_method"):
+                _bits.append(f"承包方式 {_c.get('contract_method')}")
+            _scope_lines.append(_l1 + ("\n" + "　".join(_bits) if _bits else ""))
+            _have_names.add(str(_c.get("name") or ""))
+        # B1: 无流程的合同(不在 contracts_by_row)→ 从台账按码补出合同名(签了合同就显示, 即便无流程)。
+        for _k in rollup_keys:
+            for _nm in _g_contract_names().get(_k, []) or []:
+                if _nm and _nm not in _have_names:
+                    _scope_lines.append(_nm)
+                    _have_names.add(_nm)
+        header.cells["subject_contract_names"] = "\n".join(_scope_lines)
         _n_flows = len(bucket)
-        # 小计行摘要(顶部): 合同范围 = N合同+M笔散付; 流程详情 = 流程合计N笔。
-        _scope_bits: List[str] = []
-        if _n_contracts:
-            _scope_bits.append(f"{_n_contracts}合同")
-        if _n_loose:
-            _scope_bits.append(f"{_n_loose}笔散付")
-        header.cells["subject_contract_names"] = "+".join(_scope_bits)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
-        # 各合同「拆分合同额/已付」展示文本(流程行按合同合并成一格)。无合同组留空(已付见各行拆分金额)。
-        # owner 2026-06-13: 合同范围列每合同多行显 合同范围/合同金额(合同总额)/供应商/承包方式(来源
-        # =合同台账该合同), 故同时备 _ct_scope_display。
-        _ct_amount_display: Dict[str, str] = {}
-        _ct_scope_display: Dict[str, str] = {}
-        for _gcid, _grp in _ct_groups.items():
-            if not _gcid:
-                _ct_amount_display[_gcid] = ""
-                _ct_scope_display[_gcid] = "无合同付款"
-                continue
-            # owner 2026-06-13: 紧凑 2 行 —— 第1行 合同范围(名)+合同金额(合同总额); 第2行 供应商+承包方式。
-            # 合同流程≥2 笔时合并格够高(2行), 4 字段都显得全。
-            _l1 = _grp["name"] or "(未命名合同)"
-            if _grp.get("total"):
-                _l1 += f"　　合同金额 {_fmt_amount(_grp['total'])}"
-            _l2 = []
-            if _grp.get("vendor"):
-                _l2.append(f"供应商 {_grp['vendor']}")
-            if _grp.get("method"):
-                _l2.append(f"承包方式 {_grp['method']}")
-            _ct_scope_display[_gcid] = _l1 + ("\n" + "　".join(_l2) if _l2 else "")
-            _committed = round(
-                sum(
-                    _to_float(_amt)
-                    for _scode, _amt in _grp["splits"]
-                    if str(_scode).strip() in _rollup_set
-                ),
-                2,
-            )
-            _paid = _sum_leaf_split_amount(_grp["rows"])
-            # owner 2026-06-13: 「承诺」改称「拆分合同额」(来源=合同台账该合同在本码的拆分合同额)。
-            if _committed and _paid:
-                _ct_amount_display[_gcid] = (
-                    f"拆分合同额 {_fmt_amount(_committed)} / 已付 {_fmt_amount(_paid)}"
-                )
-            elif _committed:
-                _ct_amount_display[_gcid] = f"拆分合同额 {_fmt_amount(_committed)}"
-            elif _paid:
-                _ct_amount_display[_gcid] = f"已付 {_fmt_amount(_paid)}"
-            else:
-                _ct_amount_display[_gcid] = ""
         header.cell_bold.add("split_amount")
         # 科目嵌套合并块(Task #45 / owner 2026-06-13 定案): 小计行(header) + 按合同分组的流程行 同属
         # merge_group=cc-{code}。左侧「一行一码」列—— Cost Code/中文 + 动态/已发生/待发生/待发生备注
@@ -2083,6 +2093,9 @@ def _build_cost_code_view(
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
             "subject_budget_overrun",
+            # J1: 合同范围/合同金额 = 该码一组合同(按合同自身拆分码), 整块竖向合并, 不再按流程分段。
+            "subject_contract_names",
+            "subject_contract_amount",
         }
         header.merge_group = merge_group
         header.shared_columns.update(block_shared)
@@ -2143,16 +2156,10 @@ def _build_cost_code_view(
             grow.shared_columns.update(block_shared)
             for _k in _bg_keys:
                 grow.span_overrides[_k] = _bg_span
-            # 合同范围/合同金额列按合同各自合并(D9/Task #45): 同合同流程行合并成一格(合同名 +
-            # 「拆分合同额/已付」); 无合同行归「无合同付款」组各自合并。
-            _c = contracts_by_row.get(sr.row_id)
-            _cid = str(_c.get("contract_id") or "") if _c else ""
-            _ctspan = f"ct-{_cid or 'none'}"
-            # 合同范围列(owner 2026-06-13): 每合同多行显 合同范围/合同金额/供应商/承包方式; 无合同组「无合同付款」。
-            grow.cells["subject_contract_names"] = _ct_scope_display.get(_cid, "无合同付款")
-            grow.span_overrides["subject_contract_names"] = _ctspan
-            grow.cells["subject_contract_amount"] = _ct_amount_display.get(_cid, "")
-            grow.span_overrides["subject_contract_amount"] = _ctspan
+            # J1: 合同范围/合同金额 已并入 block_shared(整块取小计行=该码一组合同), 流程行复制小计行值,
+            # 不再按流程的归属合同分段(那会让合同在流程码下重复)。归属合同列(attributed_contract)仍各行自显。
+            grow.cells["subject_contract_names"] = header.cells.get("subject_contract_names", "")
+            grow.cells["subject_contract_amount"] = header.cells.get("subject_contract_amount", "")
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             grow.cost_code_level = 4  # 流程行比叶子(≤3)更深 → 折叠该码时一并收起
             out.append(grow)
@@ -3001,21 +3008,28 @@ def _budget_contrib_rows(wb_rows):
     return contrib
 
 
-def _code_budget_own(wb_rows) -> float:
-    """该码自己的预算金额。
+def _code_budget_contrib(wb_rows) -> list:
+    """该码计入预算求和的「行集」(own-aware 去重)。金额(_code_budget_own)与科目视角显示(bg_amount)
+    都用它, 保证两处口径一致 —— 否则会出现「父行显示值 ≠ 子行/合计」的不一致(owner bug F2)。
 
     ① 三态计入(见 :func:`_budget_contrib_rows`): 既不漏清单明细行, 也不把纯小计行与其细分双计。
-    ② owner 2026-06-13「求和身份证」: 只算**本码自己写明的行**(``is_rolled`` 假)—— 被归并/改配进来的
-       别码行(``is_rolled`` 真, 如 Basement 03-30-0000 归进 03-00-0000)是该码小计的一部分, 当 breakdown
-       不重复加(防 03-00-0000 的 L1 小计 426k 被 Basement 312k 双计成 738k)。自身行算不出金额
-       (own≈0, 如某二级码本身无小计行、预算全在归并进来的三级上)→ 退回归并行之和。
-    未标 ``is_rolled`` 的老路径/老测试 → 全部当自身行 → 行为不变(向后兼容)。"""
+    ② owner「求和身份证」: 只算**本码自己写明的行**(``is_rolled`` 假)—— 被归并/改配进来的别码行
+       (``is_rolled`` 真)是该码小计的一部分, 不重复加。bug F2 真凶: 同一原始预算里「父科目(总计行)
+       + 子科目(明细行)」因子科目码不在标准库都识别成同一码 → 子行 ``is_rolled`` 真; 旧显示路径用
+       ``_budget_contrib_rows(全部行)`` 把总计行(形态2)与明细行(形态1)双双计入 → 翻倍(Roof Truss
+       17,451.50 显成 34,903)。改用 own-aware: 有自身行(总计)就只算自身, 不再叠加 rolled 子行。
+    ③ 自身行算不出金额(own≈0)→ 退回归并行之和。未标 ``is_rolled`` 的老路径 → 全部当自身行(兼容)。"""
     own = [r for r in wb_rows if not r.get("is_rolled")]
-    own_amt = round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(own)), 2)
+    own_contrib = _budget_contrib_rows(own)
+    own_amt = round(sum(_to_float(r.get("budget")) for r in own_contrib), 2)
     if abs(own_amt) > 1e-9 or len(own) == len(wb_rows):
-        return own_amt
-    rolled = [r for r in wb_rows if r.get("is_rolled")]
-    return round(sum(_to_float(r.get("budget")) for r in _budget_contrib_rows(rolled)), 2)
+        return own_contrib
+    return _budget_contrib_rows([r for r in wb_rows if r.get("is_rolled")])
+
+
+def _code_budget_own(wb_rows) -> float:
+    """该码自己的预算金额(= ``_code_budget_contrib`` 计入行金额之和)。"""
+    return round(sum(_to_float(r.get("budget")) for r in _code_budget_contrib(wb_rows)), 2)
 
 
 def _cc_strict_under(code: str, parent: str) -> bool:

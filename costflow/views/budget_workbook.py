@@ -10,8 +10,6 @@ M3 = 只读骨架: 汇总表列出全部项目信息项目(第 8/9 列在有导�
 
 from __future__ import annotations
 
-import datetime as _dt
-
 from PyQt6.QtCore import QSortFilterProxyModel, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QFontMetrics, QStandardItem, QStandardItemModel
 from PyQt6.QtWidgets import (
@@ -42,11 +40,10 @@ LOCAL_ORG = "local"
 
 
 def _fmt_ts(value) -> str:
-    """epoch(秒)字符串 → 'YYYY-MM-DD HH:MM'; 解析失败原样返回。"""
-    try:
-        return _dt.datetime.fromtimestamp(float(value)).strftime("%Y-%m-%d %H:%M")
-    except (TypeError, ValueError, OSError):
-        return str(value or "")
+    """epoch(秒)→ 北京时间 'YYYY-MM-DD HH:MM'(bug D3: 统一口径, 不随本机时区)。"""
+    from costflow.services.time_format import beijing_str
+
+    return beijing_str(value, with_seconds=False)
 
 
 class ProjectBudgetWorkbookWidget(QWidget):
@@ -68,7 +65,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         bar.addWidget(self.btn_import)
         self.btn_summary = QPushButton(_t("wd.budget.summary_btn"), self)
         self.btn_summary.setToolTip("快速回到预算汇总表(始终是第一个标签)")
-        self.btn_summary.clicked.connect(lambda: self.tabs.setCurrentIndex(0))
+        self.btn_summary.clicked.connect(self._go_summary)
         bar.addWidget(self.btn_summary)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目预算。
         self.btn_jump = QPushButton(_t("wd.budget.jump"), self)
@@ -163,11 +160,28 @@ class ProjectBudgetWorkbookWidget(QWidget):
                     count += 1
             except Exception as e:  # noqa: BLE001
                 print(f"budget workbook reload warning: {e}")
+        # bug D1(owner 2026-06-23): 进到「某个项目」的项目预算视角(单项目范围)时, 只显该项目的
+        # 预算标签, 隐藏「预算汇总表」标签(汇总跨项目, 单项目里没意义)。全局/多项目范围照常显汇总。
+        single_project = self._scope_pids is not None and len(self._scope_pids) == 1
+        if single_project and self.tabs.count() > 1:
+            self.tabs.setTabVisible(0, False)
+            self.btn_summary.setVisible(False)  # D1: 单项目里「汇总」按钮无意义, 一并隐藏
+            if self.tabs.currentIndex() == 0:
+                self.tabs.setCurrentIndex(1)  # 跳到该项目标签(别停在隐藏的汇总页)
+        else:
+            self.tabs.setTabVisible(0, True)  # 全局: 汇总表恢复可见
+            self.btn_summary.setVisible(True)
         self._status.setText(
             _t("wd.budget.status_count").format(n=count)
             if count
             else _t("wd.budget.status_empty")
         )
+
+    def _go_summary(self) -> None:
+        # bug D1(owner 2026-06-23): 汇总表在单项目范围被隐藏 →「汇总」按钮不得跳到隐藏页(否则
+        # 停在空白汇总页), 防御性: 仅当汇总标签可见时才跳转。配合 reload 里隐藏按钮双保险。
+        if self.tabs.count() > 0 and self.tabs.isTabVisible(0):
+            self.tabs.setCurrentIndex(0)
 
     def retranslate(self) -> None:
         """条28: 语言切换后重译工具条按钮 + 重建标签(汇总表名/列名随语言)。"""

@@ -57,6 +57,24 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
         )
         self.assertTrue(idx.resolve_one("1343").ambiguous)
 
+    def test_fuzzy_respects_door_number_boundary(self):
+        # bug D5(owner 2026-06-23): 门牌号是首要条件。同街道(Hampton)但门牌号不同(1381 vs 1374)
+        # 绝不能模糊匹配成同一项目 → 留未识别(不擅自归错项目)。
+        idx = ProjectIndex(
+            [
+                Project(
+                    "S0239",
+                    "1374 Hampton Dr. Sunnyvale, CA 94087",
+                    door_number="1374",
+                    is_parent=True,
+                ),
+            ]
+        )
+        m = idx.resolve_one("1381 Hampton")
+        self.assertIsNone(m.matched, f"门牌号不符却误配到 {m.matched}")
+        # 同门牌号仍能匹配。
+        self.assertIsNotNone(idx.resolve_one("1374 Hampton").matched)
+
 
 class ProjectMapTest(unittest.TestCase):
     def test_normalize_address_core_compacts_to_door_street_suffix(self):

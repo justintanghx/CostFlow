@@ -13,6 +13,12 @@ from costflow.paths import chrome_profile_dir
 from costflow.text_utils import build_task_dir, clean_text, parse_int
 
 
+def _status_with_cause(prefix: str, exc: BaseException) -> str:
+    """G2(owner 2026-06-23): 下载失败的行状态格带上**真实原因**(截断 80 字), 让用户看到真因
+    (如 Lark/Ramp 未登录、链接失效、网络超时), 而不是泛化的「执行异常」。Lark/Ramp 两路径共用。"""
+    return f"{prefix}: {str(exc)[:80]}"
+
+
 class DownloadWorker(QThread):
     update_task_status = pyqtSignal(int, str)
     update_file_count = pyqtSignal(int, int)  # 网页识别数量
@@ -592,7 +598,8 @@ class DownloadWorker(QThread):
                 )
             self.emit_global_stats()
         except Exception as e:
-            self.update_task_status.emit(row_idx, "❌ Ramp 执行异常")
+            # G2(owner 2026-06-23): 下载失败的状态格也带真实原因(与 Lark 路径一致), 不只吞进日志。
+            self.update_task_status.emit(row_idx, _status_with_cause("❌ Ramp 执行异常", e))
             self.update_validation.emit(row_idx, "❌ 执行中断")
             self.failed_tasks += 1
             self.log_msg.emit(f"Ramp 单据 {ramp_id} 异常: {e}")
@@ -824,7 +831,9 @@ class DownloadWorker(QThread):
                         self.emit_global_stats()
 
                     except Exception as e:
-                        self.update_task_status.emit(row_idx, "❌ 执行异常")
+                        # G2(owner 2026-06-23): 把**真实错误**带进行状态(原来只写「执行异常」, 真因只在
+                        # 日志里, 用户只看到「下载失败」无从排查; 常见真因=Lark 未登录/链接失效/网络超时)。
+                        self.update_task_status.emit(row_idx, _status_with_cause("❌ 执行异常", e))
                         self.update_validation.emit(row_idx, "❌ 执行中断")
                         self.failed_tasks += 1
                         self.emit_global_stats()

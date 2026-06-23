@@ -330,6 +330,69 @@ def test_cost_code_based_grouping(qapp):
     assert m._groups[2] == (3, 3)  # 01-21-0000 collapses just its items
 
 
+def test_unmerge_recognition_group(qapp):
+    # H1(owner 2026-06-23): 识别把不属于同一科目的行(子科目码不在标准库→继承上一行)错并了 →
+    # 「取消识别合并单元格」把该组除首行外置空 override, 合并打散, 首行保留码、其余留空。
+    from costflow.views.budget_sheet import BudgetSheetModel
+
+    idx = CostCodeIndex(
+        [CostCodeEntry("33-80-0000", "Communications Utilities", desc_zh="通信设施", level=2)]
+    )
+    code = "33-80-0000 Communications Utilities"
+    grid = {
+        "values": [
+            ["Cost Codes", "Description", "Budget"],
+            ["33-80-0000", "Communications Utilities", "100"],  # 1 有码
+            ["", "Construction Contingency", "50"],  # 2 无码→被错并
+            ["", "Construction Admin", "30"],  # 3
+            ["", "Other", "20"],  # 4
+        ],
+        "outline": [],
+        "freeze_row": 0,
+        "n_rows": 5,
+        "n_cols": 3,
+        "merges": [],
+        "col_widths": [],
+        "recog_merges": [[1, 4]],
+    }
+    parsed = {
+        "snapshot": grid,
+        "column_label_map": {"0": "cost_code", "1": "description", "2": "budget"},
+        "header_row_number": 1,
+        "summary_row_index": -1,
+        "recognized": {str(r): {"cost_code": code, "desc_zh": "通信设施"} for r in (1, 2, 3, 4)},
+        "budget_amount": None,
+    }
+    m = BudgetSheetModel(parsed, index=idx)
+    assert m.recog_merge_group_for_row(2) == (1, 4)  # 错误合并存在
+    assert m.unmerge_recognition_group(2) is True
+    assert m.recog_merge_group_for_row(2) is None  # 合并被打散
+    for r in (2, 3, 4):
+        assert m._recognized[str(r)] == {"cost_code": "", "desc_zh": "", "override": True}
+    assert m._recognized["1"].get("cost_code")  # 首行仍保留识别码
+
+
+def test_eventfilter_delete_clears_recognized_cost_code(qapp):
+    # D2(owner 2026-06-23): 项目预算视角按 Delete 清空当前格 —— 识别 Cost Code(col0)置空 override,
+    # 不再被重识别填回。eventFilter 把视图上的 Delete 路由到 model.setData(ix, "")。
+    from PyQt6.QtCore import QEvent, Qt
+    from PyQt6.QtGui import QKeyEvent
+
+    from costflow.views.budget_sheet import BudgetSheetWidget
+
+    idx = _index()
+    w = BudgetSheetWidget(_parsed_from_grid(idx), index=idx, editable=True)
+    # 先给第 1 行手动识别一个码(确保有码可删)。
+    w.model.setData(w.model.index(1, 0), "06-11-0000 Wood Framing")
+    assert w.model.data(w.model.index(1, 0)) == "06-11-0000 Wood Framing"
+    view = w.table
+    view.setCurrentIndex(w.model.index(1, 0))
+    ev = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
+    assert w.eventFilter(view, ev) is True  # Delete 被拦截处理
+    assert w.model.recognized_dict()["1"] == {"cost_code": "", "desc_zh": "", "override": True}
+    w.deleteLater()
+
+
 def test_frozen_and_main_headers_aligned(qapp):
     from costflow.views.budget_sheet import BudgetSheetWidget
 

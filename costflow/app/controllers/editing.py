@@ -1412,11 +1412,94 @@ class EditingMixin:
         # 改动影响动态成本 → 重算刷新所有视角(科目/供应商/费用类别/付款/工人即时跟随)。
         self._v2_recalc_and_refresh()
 
-    def _v2_save_attributed_contract(self, row_id, value) -> None:
-        """人工指定某条流程的「归属合同」（动态成本大改造 M5）。
+    def _v2_contract_options_for_project(self, project_id):
+        """归属合同下拉(bug5): 当前项目台账合同 → ``[(label, contract_id)]``。
 
-        把所选合同名解析回合同 id, 写 ``cloud_contract_row_overrides``(覆盖优先、抗重算);
-        选空=清除人工覆盖, 恢复自动匹配。下次刷新时匹配引擎读覆盖即生效。"""
+        ``label`` = 「拆分项目名称 ｜ 合同范围 ｜ 供应商 ｜ 合同金额」, 便于挑选。仅含**本项目**的
+        合同(合同头项目集 contract_project_ids 命中本项目, 或任一明细行 project_id 命中本项目)。
+        provider 取 label 列、save 用同一函数把 label 映回 contract_id —— 同源保证可逆且唯一。"""
+        out: list = []
+        db = getattr(self, "_costflow_db", None)
+        pid = str(project_id or "").strip()
+        if db is None or not pid:
+            return out
+        try:
+            from costflow.db import ContractLedgerDAO
+            from costflow.views.presenter import contract_project_ids
+
+            dao = ContractLedgerDAO(db)
+            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+
+            def _to_id(tok):
+                t = str(tok or "").strip()
+                if not t or resolver is None:
+                    return t
+                try:
+                    return str(getattr(resolver.resolve_token(t), "project_id", "") or "") or t
+                except Exception:
+                    return t
+
+            def _to_name(tok):
+                t = str(tok or "").strip()
+                if not t or resolver is None:
+                    return t
+                try:
+                    return str(getattr(resolver.resolve_token(t), "project_name", "") or "") or t
+                except Exception:
+                    return t
+
+            proj_name = _to_name(pid)
+            for c in dao.list_contracts("local"):
+                cids = {_to_id(p) for p in contract_project_ids(c)}
+                hit = pid in cids
+                if not hit:
+                    for ln in dao.lines_for(str(c["id"])):
+                        if _to_id(ln["project_id"]) == pid:
+                            hit = True
+                            break
+                if not hit:
+                    continue
+                scope = str(c["contract_name"] or "").strip()
+                vendor = str(c["vendor_name"] or "").strip()
+                amt = c["contract_amount"]
+                amt_s = f"${float(amt):,.2f}" if amt is not None else ""
+                parts = [p for p in (proj_name, scope, vendor, amt_s) if p]
+                label = " ｜ ".join(parts) or scope or str(c["id"])
+                out.append((label, str(c["id"])))
+        except Exception as e:  # noqa: BLE001 — 取数失败不应崩下拉
+            print(f"_v2_contract_options_for_project warning: {e}")
+        return out
+
+    def _v2_row_project_id(self, row_id) -> str:
+        """取「归属合同」所在拆分行的项目编码: 识别项目 id 优先, 回退项目名解析。"""
+        eng = getattr(self, "_costflow_split_engine", None)
+        sr = (
+            eng.all_rows.get(str(row_id))
+            if (eng is not None and hasattr(eng, "all_rows"))
+            else None
+        )
+        if sr is None:
+            return ""
+        pid = str(getattr(sr, "recognized_project_id", "") or "").strip()
+        if pid:
+            return pid
+        name = str(getattr(sr, "project_name", "") or "").strip()
+        if name and hasattr(self, "_v2_project_resolver"):
+            try:
+                res = self._v2_project_resolver().resolve_token(name)
+                return str(getattr(res, "project_id", "") or "")
+            except Exception:
+                return ""
+        return ""
+
+    def _v2_save_attributed_contract(self, row_id, value) -> None:
+        """人工指定/清除某条流程的「归属合同」（动态成本大改造 M5 + bug2/bug5 改造）。
+
+        - 选中下拉某合同(bug5 富标签「拆分项目 ｜ 合同范围 ｜ 供应商 ｜ 金额」) → 用同源函数解析回
+          contract id, 写 ``cloud_contract_row_overrides``(覆盖优先、抗重算)。
+        - 清空(Delete / 清空选项 → value 空) → **强制空覆盖** ``[]``: 该行明确**无**归属合同,
+          软件**不再自动识别填回**(bug2: 用户能删掉软件的错误归属识别; 旧版 clear=恢复自动→删了又冒出来)。
+        下次刷新匹配引擎读覆盖即生效(空列表→强制空, 见 services.contract_matching)。"""
         if self._costflow_db is None:
             self._v2_refresh_grid()
             return
@@ -1426,20 +1509,24 @@ class EditingMixin:
         ov = ContractRowOverrideDAO(self._costflow_db)
         try:
             if not name:
-                ov.clear("local", str(row_id))
+                ov.set("local", str(row_id), [])  # bug2: 强制空(而非 clear=恢复自动)
             else:
+                pid = self._v2_row_project_id(row_id)
                 cid = next(
-                    (
-                        str(c["id"])
-                        for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
-                        if str(c["contract_name"] or "").strip() == name
-                    ),
+                    (c for label, c in self._v2_contract_options_for_project(pid) if label == name),
                     "",
                 )
-                if cid:
-                    ov.set("local", str(row_id), [cid])
-                else:
-                    ov.clear("local", str(row_id))
+                if not cid:
+                    # 兜底: 旧口径按合同范围(contract_name)精确匹配(兼容历史/非富标签值)。
+                    cid = next(
+                        (
+                            str(c["id"])
+                            for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
+                            if str(c["contract_name"] or "").strip() == name
+                        ),
+                        "",
+                    )
+                ov.set("local", str(row_id), [cid] if cid else [])
         except Exception as e:
             print(f"_v2_save_attributed_contract warning: {e}")
         self._v2_enqueue_sync(  # 全量上云: 合同人工归属覆盖镜像同步(增改/清空[软删]都同步)

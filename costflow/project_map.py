@@ -424,7 +424,12 @@ class ProjectIndex:
         match = self._fuzzy_lookup(token)
         if match:
             project, score = match
-            return self._wrap(token, project, "fuzzy", score / 100.0)
+            # bug D5(owner 2026-06-23): 门牌号是首要条件。模糊匹配只比街道名相近度, 会把门牌号不同的
+            # 项目误判为同一个(如 "1381 Hampton" → "1374 Hampton Dr. Sunnyvale")。双方门牌号都解析得出
+            # 且不同 → 绝非同一项目 → 拒绝该模糊匹配, 留作未识别(黄)交用户确认, 不擅自归错(财务: 错配
+            # = 金额落到错误项目)。门牌号缺失(命名项目等)→ _doors_compatible 放行, 模糊匹配照常。
+            if _doors_compatible(token, project.name):
+                return self._wrap(token, project, "fuzzy", score / 100.0)
 
         return ProjectMatch(token=token, matched=None, method="none")
 

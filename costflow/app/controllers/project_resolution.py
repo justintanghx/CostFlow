@@ -265,18 +265,21 @@ class ProjectResolutionMixin:
                         return []
                 return []
             if key == "contracts":
-                # 归属合同下拉(动态成本 M5): 合同台账里的合同名(人工指定归属用)。
-                if self._costflow_db is not None:
-                    try:
-                        from costflow.db import ContractLedgerDAO
-
-                        return [
-                            str(c["contract_name"] or "")
-                            for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
-                            if str(c["contract_name"] or "").strip()
-                        ]
-                    except Exception:
-                        return []
+                # 归属合同下拉(bug5 改造): 只列**当前项目**台账的合同, 每条显示
+                # 「拆分项目名称 ｜ 合同范围 ｜ 供应商 ｜ 合同金额」便于挑选(不再混所有项目)。
+                rc = getattr(row, "raw_cells", None) or {}
+                pid = str(rc.get("recognized_project_id") or "").strip()
+                if not pid:
+                    # 回退: 用本行项目名解析成项目编码(识别项目为空时)。
+                    pname = str(rc.get("project_name") or "").strip()
+                    if pname and hasattr(self, "_v2_project_resolver"):
+                        try:
+                            res = self._v2_project_resolver().resolve_token(pname)
+                            pid = str(getattr(res, "project_id", "") or "")
+                        except Exception:
+                            pid = ""
+                if pid and hasattr(self, "_v2_contract_options_for_project"):
+                    return [label for label, _cid in self._v2_contract_options_for_project(pid)]
                 return []
             if key == "contract_kind":
                 return ["主合同", "变更合同"]

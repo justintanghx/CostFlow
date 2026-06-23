@@ -123,6 +123,21 @@ class FlowMatchTest(unittest.TestCase):
         self.assertEqual(res.contracts_by_row["r1"]["contract_id"], "c2")
         self.assertNotIn("r1", res.ambiguous_row_ids)
 
+    def test_force_empty_override_suppresses_auto_match(self):
+        # bug2(owner 2026-06-23): 空列表覆盖 = 用户删掉了软件的错误归属 → 该行强制无合同,
+        # 不被自动匹配填回。对照: 无覆盖(缺键)仍照常自动匹配。
+        contracts = [_c("c1", "合同A", "ABC", "P1", 100000, [("04-42-0010", 100000)])]
+        leaf = LeafKey("r1", code="04-42-0010", project="P1", vendor="ABC", amount=30000)
+        # 无覆盖 → 自动匹配命中
+        auto = match_contracts([leaf], contracts, overrides={})
+        self.assertIn("r1", auto.contracts_by_row)
+        # 空列表强制空 → 不匹配, 该行无归属合同
+        forced = match_contracts([leaf], contracts, overrides={"r1": []})
+        self.assertNotIn("r1", forced.contracts_by_row)
+        # 非空覆盖仍然生效
+        picked = match_contracts([leaf], contracts, overrides={"r1": ["c1"]})
+        self.assertEqual(picked.contracts_by_row["r1"]["contract_id"], "c1")
+
     def test_same_code_two_suppliers_matches_by_supplier(self):
         contracts = [
             _c("c1", "合同A", "ABC", "P1", 100000, [("04-42-0010", 100000)]),
@@ -188,11 +203,14 @@ class ContractColumnsRenderTest(unittest.TestCase):
             project_resolver=ProjectResolver(pi),
         )
         headers = {r.raw_cells.get("cc_code"): r for r in cc_rows if r.is_group}
-        # Task #45(owner 2026-06-13): 小计行「合同范围」改显摘要(N合同+M笔散付), 合同名移到流程行。
-        self.assertEqual(headers["04-42-0010"].cells.get("subject_contract_names"), "1合同")
+        # J1(owner 2026-06-23): 「合同范围」按合同台账拆分码显示该码的合同名(ledger-driven), 不再是
+        # 流程派生的「N合同」摘要; 整块竖向合并(block_shared)→ 流程行复制小计行同值, 不按流程各自分段。
+        _hdr_scope = headers["04-42-0010"].cells.get("subject_contract_names") or ""
+        self.assertIn("基础合同", _hdr_scope)
+        self.assertIn("变更合同", _hdr_scope)
         cc_by_id = {r.row_id: r for r in cc_rows}
-        self.assertEqual(cc_by_id["1-L1"].cells.get("subject_contract_names"), "基础合同")
-        # 兜底: 上面 set_contract_match_context 留下的全局态对其它用例无害(它们不断言新列)。
+        self.assertEqual(cc_by_id["1-L1"].cells.get("subject_contract_names"), _hdr_scope)
+        set_contract_match_context()  # 复位线程局部, 不泄漏到其它用例
         _ = ui_colors  # imported for the next test
 
     def test_ambiguous_row_is_blank_and_yellow(self):

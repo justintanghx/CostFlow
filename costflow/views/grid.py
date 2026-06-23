@@ -810,6 +810,30 @@ DropdownProvider = Callable[[str, GridRow], List[str]]
 _POPUP_LIST_MAX_W = 700  # 最宽不超过 700px
 _POPUP_LIST_MIN_W = 260  # 最窄保底 260px
 _POPUP_LIST_ROWS = 9  # 列表可见行数(影响弹出高度)
+# bug4(owner 2026-06-23): 单元格输入/下拉框字号太小看不清打字 → 编辑器统一用较大可读字号。
+_EDITOR_FONT_PT = 11
+_EDITOR_MIN_H = 30  # 输入框/普通文本编辑器最小高度(打字看得清)
+
+
+def _readable(widget, pt: int = _EDITOR_FONT_PT):
+    """把控件字号撑到至少 ``pt`` 磅(bug4: 默认 ~9pt 太小看不清打字)。返回该控件便于链式。"""
+    f = widget.font()
+    if f.pointSize() < pt:
+        f.setPointSize(pt)
+        widget.setFont(f)
+    return widget
+
+
+def _selected_first(options: "Sequence[str]", chosen: "Set[str]") -> "List[str]":
+    """把已选/已勾选项排到列表最前(bug3: 一眼看到当前值, 不用翻半天找), 其余保持原序。
+
+    匹配既认完整显示串, 也认其首段裸码(如 "06-11-0010 Framing" 的 "06-11-0010")。"""
+    head: List[str] = []
+    tail: List[str] = []
+    for o in options:
+        token = str(o).split(" ", 1)[0].strip()
+        (head if (o in chosen or token in chosen) else tail).append(o)
+    return head + tail
 
 
 class FilterDropdownEditor(QFrame):
@@ -827,44 +851,58 @@ class FilterDropdownEditor(QFrame):
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
-        layout.setSpacing(2)
+        layout.setSpacing(3)
 
-        # 顶部搜索输入行 (WPS 式 "第一行是搜索框")
+        self._value = current_value
+
+        # bug3(owner 2026-06-23): 顶部「已选: … + 清空选项」行 —— 一眼看到当前值, 一键清空。
+        header = _build_dropdown_header(self)
+        self._summary = header.summary
+        self._clear_btn = header.clear_btn
+        layout.addLayout(header.layout)
+
+        # 顶部搜索输入行 (WPS 式 "第一行是搜索框"; bug4: 字号/高度调大看得清打字)
         self._search = QLineEdit(self)
         self._search.setPlaceholderText("输入关键字筛选选项…")
         self._search.setStyleSheet(
-            "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:2px 4px;}"
+            "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:4px 6px;}"
         )
+        self._search.setMinimumHeight(_EDITOR_MIN_H)
+        _readable(self._search)
         layout.addWidget(self._search)
 
-        # 选项列表 (横向滚动条: 内容太长时可拖动查看)
+        # 选项列表 (已选项置顶 + 横向滚动条; bug4: 字号调大)
         self._list = QListWidget(self)
+        _readable(self._list)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        ordered = _selected_first(options, {str(current_value or "").strip()})
         # 自动宽度: 按所有选项中最长文字确定, 夹在 [MIN_W, MAX_W] 之间
         fm = self._list.fontMetrics()
-        max_text_w = max((fm.horizontalAdvance(o) for o in options), default=_POPUP_LIST_MIN_W)
+        max_text_w = max((fm.horizontalAdvance(o) for o in ordered), default=_POPUP_LIST_MIN_W)
         popup_w = min(max(max_text_w + 50, _POPUP_LIST_MIN_W), _POPUP_LIST_MAX_W)
         self._list.setMinimumWidth(popup_w)
-        row_h = max(self._list.fontMetrics().height() + 8, 22)
-        self._list.setFixedHeight(min(len(options), _POPUP_LIST_ROWS) * row_h + 6)
-        for opt in options:
+        row_h = max(fm.height() + 10, 26)
+        self._list.setFixedHeight(min(len(ordered), _POPUP_LIST_ROWS) * row_h + 6)
+        for opt in ordered:
             self._list.addItem(QListWidgetItem(opt))
         layout.addWidget(self._list)
 
-        self._value = current_value
         self._select_value(current_value)
+        self._update_summary()
 
         self._search.textChanged.connect(self._filter)
         self._list.itemClicked.connect(self._on_item_click)
         self._search.returnPressed.connect(self._accept_first_visible)
+        self._clear_btn.clicked.connect(self._clear)
         self._search.setFocus()  # 打开即聚焦搜索框, 可直接输入过滤
 
     # ---- public API (delegate 调用) ----------------------------------------
     def set_value(self, value: str) -> None:
         self._value = value
         self._select_value(value)
+        self._update_summary()
 
     def currentText(self) -> str:
         si = self._list.currentItem()
@@ -879,6 +917,18 @@ class FilterDropdownEditor(QFrame):
         return self._value  # 原值兜底
 
     # ---- internal ----------------------------------------------------------
+    def _update_summary(self) -> None:
+        cur = str(self._value or "").strip()
+        self._summary.setText(f"已选：{cur}" if cur else "已选：（未选）")
+        self._summary.setToolTip(cur)
+
+    def _clear(self) -> None:
+        # bug3: 清空选项 —— 单选格清空 = 该格变空, 立即提交关闭。
+        self._value = ""
+        self._list.setCurrentItem(None)
+        self._update_summary()
+        self.list_item_clicked.emit()
+
     def _select_value(self, value: str) -> None:
         for i in range(self._list.count()):
             if self._list.item(i).text() == value:
@@ -904,6 +954,7 @@ class FilterDropdownEditor(QFrame):
 
     def _on_item_click(self, item: QListWidgetItem) -> None:
         self._value = item.text()
+        self._update_summary()
         self.list_item_clicked.emit()
 
     def _accept_first_visible(self) -> None:
@@ -912,8 +963,40 @@ class FilterDropdownEditor(QFrame):
             if not it.isHidden():
                 self._value = it.text()
                 self._list.setCurrentItem(it)
+                self._update_summary()
                 self.list_item_clicked.emit()
                 return
+
+
+class _DropdownHeader:
+    """下拉编辑器顶栏(bug3): 「已选」摘要 QLabel + 「清空选项」按钮。两种编辑器共用。"""
+
+    def __init__(self, layout: "QHBoxLayout", summary: QLabel, clear_btn: QToolButton):
+        self.layout = layout
+        self.summary = summary
+        self.clear_btn = clear_btn
+
+
+def _build_dropdown_header(parent: QWidget) -> "_DropdownHeader":
+    row = QHBoxLayout()
+    row.setSpacing(4)
+    row.setContentsMargins(0, 0, 0, 0)
+    summary = QLabel(parent)
+    summary.setStyleSheet("QLabel{color:#1A3A6C;}")
+    summary.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+    _readable(summary, 10)
+    row.addWidget(summary, 1)
+    clear_btn = QToolButton(parent)
+    clear_btn.setText("清空选项")
+    clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    clear_btn.setStyleSheet(
+        "QToolButton{border:1px solid #BDBDBD;border-radius:3px;padding:2px 8px;"
+        "background:#F4F6F9;color:#B00020;}"
+        "QToolButton:hover{background:#FBE9E7;}"
+    )
+    _readable(clear_btn, 10)
+    row.addWidget(clear_btn, 0)
+    return _DropdownHeader(row, summary, clear_btn)
 
 
 class MultiFilterDropdownEditor(QFrame):
@@ -934,26 +1017,38 @@ class MultiFilterDropdownEditor(QFrame):
         )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
-        layout.setSpacing(2)
+        layout.setSpacing(3)
+
+        # bug3: 顶部「已选: … + 清空选项」行 —— 实时显示已勾选项, 一键全部取消勾选。
+        header = _build_dropdown_header(self)
+        self._summary = header.summary
+        self._clear_btn = header.clear_btn
+        layout.addLayout(header.layout)
 
         self._search = QLineEdit(self)
         self._search.setPlaceholderText("输入关键字筛选选项…")
         self._search.setStyleSheet(
-            "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:2px 4px;}"
+            "QLineEdit{border:1px solid #90A4AE;border-radius:2px;padding:4px 6px;}"
         )
+        self._search.setMinimumHeight(_EDITOR_MIN_H)
+        _readable(self._search)
         layout.addWidget(self._search)
 
         self._list = QListWidget(self)
+        _readable(self._list)
         self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        # bug3: 已勾选项置顶, 不用翻半天找当前值。
+        wanted0 = {tok.strip() for tok in str(current_value or "").split("|") if tok.strip()}
+        ordered = _selected_first(options, wanted0)
         fm = self._list.fontMetrics()
-        max_text_w = max((fm.horizontalAdvance(o) for o in options), default=_POPUP_LIST_MIN_W)
+        max_text_w = max((fm.horizontalAdvance(o) for o in ordered), default=_POPUP_LIST_MIN_W)
         popup_w = min(max(max_text_w + 50, _POPUP_LIST_MIN_W), _POPUP_LIST_MAX_W)
         self._list.setMinimumWidth(popup_w)
-        row_h = max(fm.height() + 8, 22)
-        self._list.setFixedHeight(min(len(options), _POPUP_LIST_ROWS) * row_h + 6)
-        for opt in options:
+        row_h = max(fm.height() + 10, 26)
+        self._list.setFixedHeight(min(len(ordered), _POPUP_LIST_ROWS) * row_h + 6)
+        for opt in ordered:
             it = QListWidgetItem(opt)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
             it.setCheckState(Qt.CheckState.Unchecked)
@@ -964,6 +1059,7 @@ class MultiFilterDropdownEditor(QFrame):
         self._search.textChanged.connect(self._filter)
         # 点击行切换 checkbox (like CheckListWidget)
         self._list.pressed.connect(self._on_item_pressed)
+        self._clear_btn.clicked.connect(self._clear)
         self._search.setFocus()
 
     # ---- public API --------------------------------------------------------
@@ -974,16 +1070,31 @@ class MultiFilterDropdownEditor(QFrame):
             text = it.text()
             checked = text in wanted or text.split(" ", 1)[0].strip() in wanted
             it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+        self._update_summary()
 
     def currentText(self) -> str:
-        items = [
+        return " | ".join(self._checked_texts())
+
+    # ---- internal ----------------------------------------------------------
+    def _checked_texts(self) -> List[str]:
+        return [
             self._list.item(i).text()
             for i in range(self._list.count())
             if self._list.item(i).checkState() == Qt.CheckState.Checked
         ]
-        return " | ".join(items)
 
-    # ---- internal ----------------------------------------------------------
+    def _update_summary(self) -> None:
+        checked = self._checked_texts()
+        text = " | ".join(checked)
+        self._summary.setText(f"已选({len(checked)})：{text}" if checked else "已选：（未选）")
+        self._summary.setToolTip(text)
+
+    def _clear(self) -> None:
+        # bug3: 清空选项 —— 取消全部勾选(弹框保持打开, 便于接着重新挑); 关闭即提交为空/新选。
+        for i in range(self._list.count()):
+            self._list.item(i).setCheckState(Qt.CheckState.Unchecked)
+        self._update_summary()
+
     def _filter(self, text: str) -> None:
         # R14: 中文输入同时按中文+英文同义词匹配; 英文按英文。
         from costflow.services.filter_synonyms import matches as _syn_matches
@@ -999,6 +1110,7 @@ class MultiFilterDropdownEditor(QFrame):
             return
         now = it.checkState() == Qt.CheckState.Checked
         it.setCheckState(Qt.CheckState.Unchecked if now else Qt.CheckState.Checked)
+        self._update_summary()
 
 
 class MultiSelectComboBox(QComboBox):
@@ -1179,7 +1291,14 @@ class GridDelegate(QStyledItemDelegate):
             # 点击列表项 → 立即提交(WPS 式: 选中即完成)
             ed.list_item_clicked.connect(lambda: self.commitData.emit(ed))
             return ed
-        return super().createEditor(parent, option, index)
+        # bug4(owner 2026-06-23): 普通文本格的默认编辑器(QLineEdit)字号/高度太小看不清打字 →
+        # 返回放大字号 + 加高的输入框(几何在 updateEditorGeometry 同步加高)。
+        ed = QLineEdit(parent)
+        _readable(ed)
+        ed.setMinimumHeight(_EDITOR_MIN_H)
+        ed.setStyleSheet("QLineEdit{padding:2px 5px;}")
+        ed.setFrame(True)
+        return ed
 
     def setEditorData(self, editor, index: QModelIndex) -> None:
         if isinstance(editor, MultiSelectComboBox):
@@ -1229,9 +1348,24 @@ class GridDelegate(QStyledItemDelegate):
             h = editor.sizeHint().height()
             if not h:
                 h = 36 + editor._list.height() + 10
-            editor.setGeometry(r.left(), r.top(), w, r.height() + h)
+            self._place_editor(editor, view, r, w, r.height() + h)
+            return
+        if isinstance(editor, QLineEdit):
+            # bug4: 普通输入框加高(看得清打字), 至少 _EDITOR_MIN_H; 宽度沿用单元格(够则不撑)。
+            r = option.rect
+            self._place_editor(editor, view, r, r.width(), max(r.height(), _EDITOR_MIN_H))
             return
         super().updateEditorGeometry(editor, option, index)
+
+    def _place_editor(self, editor, view, r, w: int, total_h: int) -> None:
+        """放置编辑器: 默认从单元格顶向下展开; 若底部超出可视区(最下面几行/下拉很高)→ **翻转向上**
+        展开(底边贴单元格底缘), 保证下拉框/输入框始终看得见(bug A1: 最下面一行点开看不见下拉)。"""
+        top = r.top()
+        vp = view.viewport() if (view is not None and hasattr(view, "viewport")) else None
+        vp_h = vp.height() if vp is not None else (top + total_h)
+        if top + total_h > vp_h:  # 下方放不下 → 向上弹
+            top = max(0, r.bottom() - total_h)
+        editor.setGeometry(r.left(), top, w, total_h)
 
 
 # ---------------------------------------------------------------------------
@@ -2078,6 +2212,7 @@ class Grid(QTableView):
                 label=col.label,
                 width_chars=max(4.0, round((self.columnWidth(c) or col.width or 90) / 7.0, 1)),
                 align=getattr(col, "align", "left"),
+                group_id=str(getattr(col, "group_id", "") or ""),  # F1: 列 +/- 伸缩分组
             )
             for c, col in enumerate(cols)
         ]
@@ -2359,6 +2494,18 @@ class Grid(QTableView):
             cols = self._frozen_logical_columns()
             if cols and len(cols) < len(self._visible_logical_columns()):
                 paint_frozen_columns(self, cols, 0)
+
+    def keyPressEvent(self, event):  # type: ignore[override]
+        # bug2(owner 2026-06-23): Excel 式 —— 选中单元格按 Delete/Backspace 清空该格。
+        # 清空走与编辑同一条链路(setData→cellEdited→控制器), 故各列各自正确处理"置空"
+        # (如「归属合同」置空 = 强制无合同, 软件不再自动识别填回; 见 _v2_save_attributed_contract)。
+        # 只清**当前格**(单格): 每次编辑会触发全量重算刷新、替换行集, 多格循环会读到陈旧 index → 不安全。
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            ix = self.currentIndex()
+            if ix.isValid() and self._model.setData(ix, "", Qt.ItemDataRole.EditRole):
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def scrollContentsBy(self, dx, dy):  # type: ignore[override]
         super().scrollContentsBy(dx, dy)

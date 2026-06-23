@@ -65,8 +65,8 @@ class SubjectM4Test(unittest.TestCase):
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
         # 小计行显该码 Σ承诺(合计)。
         self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 500.0)
-        # Task #45(owner 2026-06-13): 合同金额不再跨整块合并 —— 改为流程行按合同合并显「承诺/已付」。
-        self.assertNotIn("subject_contract_amount", header.shared_columns)
+        # J1(owner 2026-06-23): 合同金额/合同范围按合同台账码整块竖向合并(block_shared), 该码一组值。
+        self.assertIn("subject_contract_amount", header.shared_columns)
 
     def test_r6_contract_amount_empty_when_no_contract(self):
         rows = _build([_rec(71, "ABC", "100", sw_cost_code="06-11-0010")])
@@ -74,9 +74,10 @@ class SubjectM4Test(unittest.TestCase):
         self.assertEqual(header.cells.get("subject_contract_amount", ""), "")
 
     def test_task45_contract_block_per_contract_commit_paid(self):
-        # Task #45(owner 2026-06-13): 一个码下 2 合同(各 1 笔) + 1 笔散付 = 3 流程行。合同金额按
-        # 合同合并显「承诺/已付」, 小计行给摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔),
-        # 动态/预算不复制到明细行(只在小计行顶部)。
+        # Task #45 + J1(owner 2026-06-23): 一个码下 2 合同(甲/乙, 各 1 笔) + 1 笔散付 = 3 流程行。
+        # J1 起合同范围/合同金额按**合同台账码**整块竖向合并(block_shared+merge_group), 该码所有
+        # 流程行(含散付行)显同一组合同(块共享值), 不再按各流程归属合同分段(旧 span ct-A/ct-none)。
+        # 流程详情=流程合计N笔; 动态/预算亦只在块共享值。每流程自身归属合同看「归属合同」列(独立)。
         recs = [
             _rec(80, "v1", "300", sw_cost_code="06-11-0010"),  # 合同 A
             _rec(81, "v2", "200", sw_cost_code="06-11-0010"),  # 合同 B
@@ -107,25 +108,27 @@ class SubjectM4Test(unittest.TestCase):
         set_contract_match_context({"06-11-0010": ["甲", "乙"]}, set(), {"06-11-0010": 650.0})
         rows = _build(recs, contracts_by_row=contracts_by_row)
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
-        # 小计行摘要
-        self.assertEqual(header.cells["subject_contract_names"], "2合同+1笔散付")
+        # 小计行(块共享): 合同范围 = 该码全部合同各自(名+合同金额); 合同金额 = Σ承诺; 流程详情 = 笔数。
+        names = header.cells["subject_contract_names"]
+        self.assertIn("甲", names)
+        self.assertIn("乙", names)
+        self.assertIn("400", names)  # 甲合同金额(总额)
+        self.assertIn("250", names)  # 乙合同金额(总额)
         self.assertEqual(header.cells["flow_detail"], "流程合计3笔")
         self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 650.0)
         by_rid = {r.record_id: r for r in rows if r.record_id >= 0}
-        # 合同 A: 拆分合同额 400 / 已付 300, 合并键 ct-A; 合同范围显合同名。
-        amt_a = by_rid[80].cells["subject_contract_amount"]
-        self.assertIn("拆分合同额", amt_a)
-        self.assertIn("400", amt_a)
-        self.assertIn("300", amt_a)
-        self.assertEqual(by_rid[80].span_overrides.get("subject_contract_amount"), "ct-A")
-        # 合同范围列每合同显 合同范围(名)+合同金额(总额)+供应商+承包方式(Task#45 owner)。
-        scope_a = by_rid[80].cells["subject_contract_names"]
-        self.assertIn("甲", scope_a)  # 合同范围(名)
-        self.assertIn("400", scope_a)  # 合同金额(总额)
-        # 散付行: 合同范围=无合同付款, 合同金额留空, 合并键 ct-none。
-        self.assertEqual(by_rid[82].cells["subject_contract_names"], "无合同付款")
-        self.assertEqual(by_rid[82].cells.get("subject_contract_amount", ""), "")
-        self.assertEqual(by_rid[82].span_overrides.get("subject_contract_amount"), "ct-none")
+        # J1(owner 2026-06-23): 合同范围/合同金额按合同台账码整块竖向合并(block_shared), 该码所有
+        # 流程行(含散付行 82)显同一组合同(块共享值)+ 该码 Σ承诺, 不再按各流程归属合同分段(旧 span
+        # ct-A/ct-none)。每流程自身归属合同改看「归属合同」(attributed_contract)列, 独立不动。
+        for rid in (80, 81, 82):
+            self.assertEqual(by_rid[rid].cells["subject_contract_names"], names)
+            self.assertEqual(
+                by_rid[rid].cells.get("subject_contract_amount", ""),
+                header.cells["subject_contract_amount"],
+            )
+            self.assertIn("subject_contract_names", by_rid[rid].shared_columns)
+            self.assertIn("subject_contract_amount", by_rid[rid].shared_columns)
+            self.assertEqual(by_rid[rid].merge_group, "cc-06-11-0010")
         # owner 2026-06-13 定案: 动态/已发生等 与该码整块竖向合并居中(明细行并入 block_shared)。
         for f in by_rid.values():
             self.assertIn("subject_dynamic_cost", f.shared_columns)

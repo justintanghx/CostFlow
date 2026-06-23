@@ -311,12 +311,17 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         # D9: 小计行并入科目块(整块合并)
         self.assertEqual(header.merge_group, "cc-04-42-0010")
         self.assertIn("cc_code", header.shared_columns)
-        # D9: 流程行合同名列按合同合并(span_overrides), 无合同行 ct-none
+        # J1(owner 2026-06-23): 合同范围/合同金额按**合同台账码**整块竖向合并(block_shared+merge_group),
+        # 该码所有流程行显同一组合同(此处合同甲属 04-42-0010), 不再按各流程归属合同分段(旧 span ct-c1/
+        # ct-none)。这样合同即便其码下没有流程也能显示, 且绝不在流程所在码重复。
         flow70 = next(r for r in rows if r.row_id == "70-L1")
         self.assertEqual(flow70.cells.get("subject_contract_names"), "合同甲")
-        self.assertEqual(flow70.span_overrides.get("subject_contract_names"), "ct-c1")
+        self.assertIn("subject_contract_names", flow70.shared_columns)
+        self.assertEqual(flow70.merge_group, "cc-04-42-0010")
         flow71 = next(r for r in rows if r.row_id == "71-L1")
-        self.assertEqual(flow71.span_overrides.get("subject_contract_names"), "ct-none")
+        # 同码整块合并 → flow71 也显该码合同(块共享值), 而非旧的「ct-none」独立分段。
+        self.assertEqual(flow71.cells.get("subject_contract_names"), "合同甲")
+        self.assertIn("subject_contract_names", flow71.shared_columns)
 
     def test_footer_no_double_count_with_budget_detail_rows(self):
         from costflow.views.grid_columns import visible_columns

@@ -604,14 +604,31 @@ class RefreshMixin:
             return
         self.restore_after_refresh()
         if self.refresh_failures:
+            detail = "\n\n".join(self.refresh_failures)
             if self.refresh_successes:
                 self.lbl_excel_status.setText("部分数据源更新失败；成功项已写入并将自动刷新")
                 self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-                self.lbl_excel_status.setToolTip("\n\n".join(self.refresh_failures))
+                self.lbl_excel_status.setToolTip(detail)
             else:
                 self.lbl_excel_status.setText("数据源更新失败")
                 self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-                self.lbl_excel_status.setToolTip("\n\n".join(self.refresh_failures))
+                self.lbl_excel_status.setToolTip(detail)
+            # G1(owner 2026-06-23): 把**真实失败原因**弹出来——原来只埋在状态栏 tooltip 里, 用户只看到
+            # 「更新失败」无从排查。常见真因=Lark/Ramp 未登录或网络不通(浏览器自动化连不上)。
+            try:
+                from PyQt6.QtWidgets import QMessageBox
+
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Icon.Warning)
+                box.setWindowTitle("数据源更新失败")
+                box.setText(
+                    "以下数据源更新失败。常见原因: Lark/Ramp 未登录、网络不通、"
+                    "或工作簿被其它程序占用。点「Show Details」看具体错误:"
+                )
+                box.setDetailedText(detail)
+                box.exec()
+            except Exception as e:  # noqa: BLE001 — 弹窗失败不应中断刷新收尾
+                print(f"refresh failure dialog warning: {e}")
         else:
             updated = " 和 ".join(self.refresh_successes) if self.refresh_successes else "所选"
             label_text = f"{updated} 数据源已更新，正在自动刷新"

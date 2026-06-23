@@ -41,6 +41,7 @@ class ExportColumn:
     label: str
     width_chars: float = 13.0  # openpyxl 列宽按字符算(调用方把 px≈px/7 折算)
     align: str = "left"
+    group_id: str = ""  # F1: 所属列分组(界面 GroupedHeader band) → 导出列 +/- 伸缩分组
 
 
 @dataclass
@@ -143,6 +144,22 @@ def _write_sheet(ws, sheet: ExportSheet) -> None:
 
     # 原生 Excel 柱状+折线图(付款视角每月支付额): 在表下方写数据块, 再据其生成 Excel 自带的图(可编辑)。
     _write_native_charts(ws, sheet, ncols)
+
+    # 列大纲分组(F1, owner 2026-06-23): 同 group_id 的连续列归一个可折叠组 —— 每组**首列**留
+    # level0 作锚(它也分隔相邻组, 否则两组连续 level1 列会被 Excel 并成一个组), 其余列 level1,
+    # → Excel 列头出 +/- 可折叠伸缩, 与界面分组带(成本科目/预算/动态成本/…)对应。summaryRight=False:
+    # +/- 按钮落在组左侧(锚列侧), 与界面「折叠开关在组首」观感一致。
+    gi = 0
+    while gi < ncols:
+        gid = str(sheet.columns[gi].group_id or "")
+        gj = gi
+        while gj + 1 < ncols and str(sheet.columns[gj + 1].group_id or "") == gid:
+            gj += 1
+        if gid and gj > gi:  # 多列组: 首列锚不分级, 其余列入折叠组
+            for c in range(gi + 1, gj + 1):
+                ws.column_dimensions[get_column_letter(c + 1)].outline_level = 1
+        gi = gj + 1
+    ws.sheet_properties.outlinePr.summaryRight = False
 
     # 冻结表头。
     fr = max(0, int(sheet.freeze_header_rows or 0))

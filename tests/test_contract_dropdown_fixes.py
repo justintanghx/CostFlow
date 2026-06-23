@@ -1,0 +1,194 @@
+"""owner 2026-06-23 五处报障修复回归(合同台账可见性 + 归属合同删除/项目化下拉 + 下拉清空/已选 + 输入框放大)。
+
+- bug1: 在某项目下新增合同 → 该合同预挂到该项目(在该项目台账可见可编辑)。
+- bug2: 「归属合同」按 Delete / 清空选项 → 强制空(不再被自动识别填回)。
+- bug3: 下拉编辑器有「清空选项」按钮 + 展示当前已选 + 已选项置顶。
+- bug4: 单元格输入框字号放大(看得清打字)。
+- bug5: 「归属合同」下拉只列**当前项目**合同, 富标签(拆分项目 ｜ 合同范围 ｜ 供应商 ｜ 金额), 标签可逆映射回 id。
+"""
+
+import unittest
+
+from PyQt6.QtWidgets import QApplication
+
+from costflow.views.grid import (
+    _EDITOR_FONT_PT,
+    FilterDropdownEditor,
+    MultiFilterDropdownEditor,
+    _selected_first,
+)
+
+_app = QApplication.instance() or QApplication([])
+
+
+class SelectedFirstTest(unittest.TestCase):
+    def test_checked_options_move_to_front_preserving_order(self):
+        opts = ["A", "B", "C", "D"]
+        self.assertEqual(_selected_first(opts, {"C"}), ["C", "A", "B", "D"])
+        self.assertEqual(_selected_first(opts, {"A", "D"}), ["A", "D", "B", "C"])
+        self.assertEqual(_selected_first(opts, set()), ["A", "B", "C", "D"])
+
+    def test_matches_bare_code_prefix(self):
+        opts = ["06-11-0010 Framing", "09-91-0010 Painting"]
+        # 已选集只有裸码也能把对应富标签置顶。
+        self.assertEqual(_selected_first(opts, {"09-91-0010"})[0], "09-91-0010 Painting")
+
+
+class FilterDropdownEditorTest(unittest.TestCase):
+    def test_has_clear_button_and_summary_shows_current(self):
+        ed = FilterDropdownEditor(["甲", "乙", "丙"], "乙")
+        self.addCleanup(ed.deleteLater)
+        assert "乙" in ed._summary.text()  # bug3: 展示当前已选
+        assert ed._clear_btn.text() == "清空选项"  # bug3: 清空按钮
+        # bug4: 字号放大到可读
+        assert ed._search.font().pointSize() >= _EDITOR_FONT_PT
+        # 已选项置顶(bug3): "乙" 排到第一个
+        assert ed._list.item(0).text() == "乙"
+
+    def test_clear_empties_value_and_commits(self):
+        ed = FilterDropdownEditor(["甲", "乙"], "甲")
+        self.addCleanup(ed.deleteLater)
+        fired = []
+        ed.list_item_clicked.connect(lambda: fired.append(ed.currentText()))
+        ed._clear()
+        assert ed.currentText() == ""  # 清空 = 该格变空
+        assert fired == [""]  # 立即提交空值
+        assert "未选" in ed._summary.text()
+
+
+class MultiFilterDropdownEditorTest(unittest.TestCase):
+    def test_summary_live_and_clear_unchecks_all(self):
+        ed = MultiFilterDropdownEditor(["A", "B", "C"], "A | C")
+        self.addCleanup(ed.deleteLater)
+        # bug3: 已选项置顶 + 摘要显示已勾选
+        assert {ed._list.item(0).text(), ed._list.item(1).text()} == {"A", "C"}
+        assert "A" in ed._summary.text() and "C" in ed._summary.text()
+        assert ed.currentText() == "A | C"
+        # bug3: 清空选项 → 全部取消勾选(不立即关, 摘要更新)
+        ed._clear()
+        assert ed.currentText() == ""
+        assert "未选" in ed._summary.text()
+        assert ed._clear_btn.text() == "清空选项"
+        assert ed._search.font().pointSize() >= _EDITOR_FONT_PT  # bug4
+
+
+class GridDeleteKeyTest(unittest.TestCase):
+    def test_delete_clears_current_cell_and_emits(self):
+        # bug2: 选中单元格按 Delete → 清空该格 + 触发 cellEdited(new="")(归属合同据此强制空)。
+        from PyQt6.QtCore import QEvent, Qt
+        from PyQt6.QtGui import QKeyEvent
+
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import ViewMode
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        r = GridRow(row_id="leaf-1", record_id=1, level=3)
+        r.cells["attributed_contract"] = "错误识别的合同"
+        r.editable_override.add("attributed_contract")
+        g.apply_state(rows=[r], mode=ViewMode.FLOW)
+        _app.processEvents()
+        model = g.grid_model()
+        col = next(i for i, c in enumerate(model.columns()) if c.key == "attributed_contract")
+        idx = model.index(0, col)
+        g.setCurrentIndex(idx)
+        fired = []
+        g.cellEdited.connect(lambda rid, key, old, new: fired.append((rid, key, old, new)))
+        g.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
+        )
+        assert fired == [("leaf-1", "attributed_contract", "错误识别的合同", "")]
+        assert model.data(idx, Qt.ItemDataRole.DisplayRole) == ""
+
+
+# ---- 窗口级(bug1/2/5): 用 loaded_window fixture ---------------------------------
+
+
+def test_ledger_add_contract_prefills_scoped_project(loaded_window):
+    # bug1: 在某项目范围下新增合同 → 新合同 project_id = 该项目(故在该项目台账可见可编辑)。
+    from costflow.db import ContractLedgerDAO
+    from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope
+
+    w = loaded_window
+    dao = ContractLedgerDAO(w._costflow_db)
+    before = {str(c["id"]) for c in dao.list_contracts("local")}
+    w._nav_scope = Scope(SCOPE_PROJECT_ID_KEY, "P-A")
+    w._v2_ledger_add_contract()
+    new = [c for c in dao.list_contracts("local") if str(c["id"]) not in before]
+    assert len(new) == 1
+    assert str(new[0]["project_id"]) == "P-A"
+
+
+def test_ledger_add_contract_global_no_prefill(loaded_window):
+    from costflow.db import ContractLedgerDAO
+
+    w = loaded_window
+    dao = ContractLedgerDAO(w._costflow_db)
+    before = {str(c["id"]) for c in dao.list_contracts("local")}
+    w._nav_scope = None  # 全局
+    w._v2_ledger_add_contract()
+    new = [c for c in dao.list_contracts("local") if str(c["id"]) not in before]
+    assert len(new) == 1
+    assert str(new[0]["project_id"] or "") == ""  # 全局新增不预挂项目
+
+
+def test_contract_options_for_project_scoped_and_rich(loaded_window):
+    # bug5: 只列本项目合同, 富标签含 项目/合同范围/供应商/金额, 标签可逆映射回 id。
+    from costflow.db import ContractLedgerDAO
+
+    w = loaded_window
+    dao = ContractLedgerDAO(w._costflow_db)
+    cid_a = dao.upsert_contract(
+        "local",
+        contract_name="基础工程",
+        vendor_name="ABC",
+        contract_amount=300000,
+        project_id="P-A",
+    )
+    dao.upsert_contract(
+        "local",
+        contract_name="电气工程",
+        vendor_name="XYZ",
+        contract_amount=80000,
+        project_id="P-B",
+    )
+    opts = w._v2_contract_options_for_project("P-A")
+    ids = [c for _label, c in opts]
+    assert ids == [cid_a]  # 只含本项目
+    label = opts[0][0]
+    assert "基础工程" in label and "ABC" in label and "300,000" in label
+    assert dict(opts)[label] == cid_a  # 标签可逆
+
+
+def test_attributed_contract_clear_is_force_empty(loaded_window):
+    # bug2: 清空(Delete/清空选项)→ 强制空覆盖 [](而非删除覆盖=恢复自动), 软件不再自动填回。
+    from costflow.db import ContractRowOverrideDAO
+
+    w = loaded_window
+    w._v2_save_attributed_contract("leaf-x", "")
+    ov = ContractRowOverrideDAO(w._costflow_db).all_overrides("local")
+    assert "leaf-x" in ov  # 覆盖存在...
+    assert ov["leaf-x"] == []  # ...且为空列表 = 强制空
+
+
+def test_attributed_contract_save_maps_rich_label_to_cid(loaded_window):
+    # bug5: 选中富标签 → 解析回 contract id 写入覆盖。
+    from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
+
+    w = loaded_window
+    cid_a = ContractLedgerDAO(w._costflow_db).upsert_contract(
+        "local",
+        contract_name="基础工程",
+        vendor_name="ABC",
+        contract_amount=300000,
+        project_id="P-A",
+    )
+    label = w._v2_contract_options_for_project("P-A")[0][0]
+    w._v2_row_project_id = lambda rid: "P-A"  # 该行项目 = P-A
+    w._v2_save_attributed_contract("leaf-y", label)
+    ov = ContractRowOverrideDAO(w._costflow_db).all_overrides("local")
+    assert ov.get("leaf-y") == [cid_a]
+
+
+if __name__ == "__main__":
+    unittest.main()

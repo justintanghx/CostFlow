@@ -25,7 +25,11 @@ from PyQt6.QtWidgets import (
 
 
 def _fmt_time(ts: str) -> str:
-    return (ts or "")[:19].replace("T", " ")
+    # bug D3(owner 2026-06-23): 服务器会话时间是 UTC, 旧实现只截串不换算 → 显示成「美国时间」。
+    # 统一按北京时间(UTC+8)显示(全软件同一口径, 见 services.time_format)。
+    from costflow.services.time_format import beijing_str
+
+    return beijing_str(ts)
 
 
 class OnlineSessionsDialog(QDialog):
