@@ -12,7 +12,7 @@ if not defined INSTALL (
 )
 if not defined INSTALL set "INSTALL=%LOCALAPPDATA%\Programs\CostFlow"
 set "ZIPURL=%~2"
-if not defined ZIPURL set "ZIPURL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/CostFlow-2.1.6.zip"
+if not defined ZIPURL set "ZIPURL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/CostFlow-2.1.8.zip"
 echo Install folder: !INSTALL!
 echo(
 if not exist "!INSTALL!\CostFlow.exe" (

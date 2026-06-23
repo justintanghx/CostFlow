@@ -915,17 +915,16 @@ class MainWindow(
             else:
                 dlg.setMaximum(0)  # 不确定进度
 
-        def on_finished(_path: str) -> None:
+        def on_finished(staging: str) -> None:
             dlg.close()
             QMessageBox.information(
                 self,
                 "软件更新",
-                "更新已下载并校验完成。软件将关闭并自动完成更新后重启。",
+                "更新已下载并校验完成。点击确定后软件会关闭，几秒内在后台自动完成更新并重启。",
             )
-            # ★更新前先把本地改动推上云(owner 2026-06-23): 自动更新走 QApplication.quit() 会**绕过
-            # closeEvent**(quit 不触发窗口关闭事件)→ closeEvent 里的同步推送不会执行。这里显式停同步
-            # 驱动 + 有界推送一次, 确保你的最新改动在换码前尽量已上云。推不完的仍在本地 sync_queue,
-            # 换码只动安装目录代码、不碰 %APPDATA% 的数据库, 下次开机自动补推, 绝不丢数据。
+            # ★更新前先把本地改动推上云(owner 2026-06-23): 硬退出会绕过 closeEvent 的同步推送, 这里显式
+            # 停同步驱动 + 有界推送一次, 确保最新改动在换码前尽量已上云。推不完的仍在本地 sync_queue, 换码
+            # 只动安装目录代码、不碰 %APPDATA% 的数据库, 下次开机自动补推, 绝不丢数据。
             try:
                 driver = getattr(self, "_costflow_sync_driver", None)
                 if driver is not None:
@@ -933,9 +932,24 @@ class MainWindow(
                     driver.push_now_bounded()
             except Exception:
                 pass
-            from PyQt6.QtWidgets import QApplication
+            # ★静默更新根治(owner 报障多次未解, 2026-06-23): 用户确认后才启动**隐藏**换码助手(CREATE_NO_WINDOW,
+            # 不再冒黑窗口), 随即 **os._exit(0) 硬退出**本进程。绝不用 QApplication.quit() —— 它走优雅退出,
+            # 后台线程/单实例锁可能拖住进程不退, 助手就一直 tasklist 等不到旧进程退出而干等(=你看到的卡住)。
+            # 硬退出让本进程**秒死**, 助手立刻 robocopy 换码并重启到新版。
+            import os
 
-            QApplication.quit()  # 退出 → 助手在旧进程结束后换码并重启
+            try:
+                from costflow.services.update_apply import (
+                    current_exe_name,
+                    current_install_dir,
+                    stage_and_relaunch,
+                )
+
+                stage_and_relaunch(staging, current_install_dir(), current_exe_name())
+            except Exception as e:  # noqa: BLE001 — 启动助手失败则提示并不退出, 数据安全
+                QMessageBox.warning(self, "软件更新失败", f"启动更新助手失败：\n{e}")
+                return
+            os._exit(0)  # 秒死本进程 → 隐藏助手立即换码并重启到新版
 
         def on_failed(msg: str) -> None:
             dlg.close()

@@ -124,14 +124,17 @@ def stage_and_relaunch(
     )
     if not os.path.isfile(comspec):
         comspec = "cmd.exe"
-    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
-        subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
-    )
+    # ★2026-06-23 静默更新修复(owner 报障: 更新时冒出黑窗口 ``find "<pid>"`` 且更新不完成):
+    # 原用 DETACHED_PROCESS → cmd 自身无控制台, 但它里面的 tasklist/find/robocopy 等**子命令**因父无控制台
+    # 可继承, 各自**新开一个可见控制台窗口**(就是那个标题 find "<pid>" 的黑窗口)。改用 **CREATE_NO_WINDOW**:
+    # 助手及其全部子命令都在**隐藏控制台**里跑, 用户全程看不到任何窗口 —— 这才是成熟软件的静默换码。
+    create_no_window = 0x08000000  # CREATE_NO_WINDOW
+    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
     # ★窗口程序(无控制台)里 sys.stdin/out/err 为 None → 不显式给 DEVNULL, Popen 可能拿不到有效句柄
     # 导致助手起不来。这里把三个标准流都指到 DEVNULL。
     subprocess.Popen(
         [comspec, "/c", cmd_path],
-        creationflags=detached,
+        creationflags=create_no_window | new_group,
         close_fds=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -156,10 +159,14 @@ def download_and_apply(
     install_dir: Optional[str] = None,
     exe_name: Optional[str] = None,
     verify_tls: bool = True,
+    launch: bool = True,
 ) -> str:
-    """编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。
+    """编排一次一键更新: 下载→校验 sha256→解压→(可选)起助手换码重启。
 
-    成功返回后, 调用方**必须立即退出程序**(``QApplication.quit()``), 让助手在旧进程退出后换码。
+    - ``launch=True``(默认, 兼容): 解压后立即启动换码助手, 返回助手脚本路径。
+    - ``launch=False``(静默更新修复推荐): **只**下载→校验→解压, 返回**暂存目录**, **不启动助手**。
+      由 UI 在用户确认后才启动隐藏助手并**立即硬退出**(os._exit) —— 避免助手在用户看确认框时干等、
+      也避免靠 ``QApplication.quit()`` 优雅退出被后台线程拖住不退导致更新卡住(owner 多次报障的真因)。
     任一环节失败抛异常(调用方提示用户, 不退出)。
     """
     url = getattr(info, "url", "") or ""
@@ -178,4 +185,6 @@ def download_and_apply(
     extract_zip(zip_path, staging)
     if not os.path.isdir(os.path.join(staging, PACKAGE_INTERNAL)):
         raise RuntimeError("更新包结构异常（缺 _internal），已中止。")
+    if not launch:
+        return staging  # 交回 UI; UI 确认后才 stage_and_relaunch + os._exit
     return stage_and_relaunch(staging, install_dir, exe_name)

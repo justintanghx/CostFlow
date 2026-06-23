@@ -78,7 +78,7 @@ class UpdateDownloadWorker(QObject):
     """
 
     progress = pyqtSignal(int, int)  # done, total(bytes)
-    finished = pyqtSignal(str)  # 助手脚本路径
+    finished = pyqtSignal(str)  # 暂存目录(staging): UI 确认后据此启动隐藏助手并硬退出
     failed = pyqtSignal(str)
 
     def __init__(self, info, parent=None, *, verify_tls: bool = True):
@@ -93,12 +93,15 @@ class UpdateDownloadWorker(QObject):
         try:
             from .update_apply import download_and_apply
 
-            path = download_and_apply(
+            # ★静默更新: 只下载+校验+解压, **不**在此启动助手(launch=False)。返回暂存目录,
+            # UI 在用户确认后才启动隐藏助手并硬退出 —— 避免助手在确认框前干等/旧进程不退卡住。
+            staging = download_and_apply(
                 self._info,
                 on_progress=lambda d, t: self.progress.emit(int(d), int(t)),
                 verify_tls=self._verify_tls,
+                launch=False,
             )
-            self.finished.emit(path)
+            self.finished.emit(staging)
         except Exception as e:  # noqa: BLE001 — 失败回 UI 提示, 不退出
             self.failed.emit(str(e))
 
