@@ -6,7 +6,10 @@
 #   * 用户数据写 %APPDATA%\CostFlow (与安装目录物理分家, 升级换码不丢数据) —— 见 paths.py。
 #   * 翻译走本地 Ollama(maternion/hy-mt2:1.8b, 单独装) + 云端 AI 网关兜底, 不打包 GB 模型。
 #   * xlwings(Excel COM)/playwright(浏览器内核) 按需: 若发布机不需 Lark 抓取/COM 导出,
-#     可在 excludes 里去掉以大幅瘦身; 需要则装好后留着(playwright 内核要单独 playwright install)。
+#     可在 excludes 里去掉以大幅瘦身。
+#   * ★Playwright 浏览器内核**不打包**(2026-06-23 owner 报障: 打包件缺 chromium → 点更新秒报
+#     "Executable doesn't exist"): 改为运行期回退**系统 Edge**(Windows 必装, 同 Chromium 内核),
+#     见 costflow/services/browser_runtime.py。用户「啥都不用装」, 安装包也不必塞 ~150MB chromium。
 #
 # 构建: pip install pyinstaller ; pyinstaller CostFlow.spec --noconfirm
 

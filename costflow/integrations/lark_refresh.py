@@ -43,6 +43,7 @@ from costflow.paths import (
     workbook_path,
 )
 from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
+from costflow.services.browser_runtime import launch_persistent
 from costflow.text_utils import clean_text
 
 
@@ -324,7 +325,8 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
             lock_acquired = LARK_BROWSER_PROFILE_LOCK.acquire(timeout=600)
             if not lock_acquired:
                 raise RuntimeError("等待飞书浏览器 Profile 空闲超时，请稍后重试。")
-            context = playwright.chromium.launch_persistent_context(
+            context = launch_persistent(
+                playwright,
                 user_data_dir=self.profile_dir,
                 headless=headless,
                 accept_downloads=True,
@@ -399,7 +401,8 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     def export_lark_data_with_browser(self, playwright, headless):
         context = None
         try:
-            context = playwright.chromium.launch_persistent_context(
+            context = launch_persistent(
+                playwright,
                 user_data_dir=self.profile_dir,
                 headless=headless,
                 accept_downloads=True,
@@ -408,9 +411,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             )
             page = context.pages[0] if context.pages else context.new_page()
             construction_path = self.export_lark_excel(page, interactive_login=not headless)
-            self.emit_progress(
-                "Construction Cost Request 已导出，继续导出 Payment Request 2026..."
-            )
+            self.emit_progress("Construction Cost Request 已导出，继续导出 Payment Request 2026...")
             payment_page = context.new_page()
             payment_path = self.export_lark_excel(
                 payment_page,
@@ -435,7 +436,8 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     def export_lark_excel_with_browser(self, playwright, headless):
         context = None
         try:
-            context = playwright.chromium.launch_persistent_context(
+            context = launch_persistent(
+                playwright,
                 user_data_dir=self.profile_dir,
                 headless=headless,
                 accept_downloads=True,
@@ -879,7 +881,9 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             return
 
         if download_range_scope == "all_tables":
-            self.select_all_tables_data_range(page, download_range_table_name=download_range_table_name)
+            self.select_all_tables_data_range(
+                page, download_range_table_name=download_range_table_name
+            )
         else:
             self.select_current_table_all_data_range(
                 page, download_range_table_name=download_range_table_name
