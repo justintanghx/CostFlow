@@ -148,7 +148,13 @@ def test_fetch_manifest_parses_json(monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def get(self, url):
+        def get(self, url, headers=None):
+            # ★防陈旧修复(owner 报障): fetch_manifest 必须强制绕缓存 —— 一次性 query 参数 + no-cache 头,
+            # 否则公司缓存代理给旧版机器返回陈旧 manifest, 永远检测不到新版。这里钉死, 撤回即红。
+            assert "_t=" in url, "manifest 抓取必须带 cache-bust 一次性参数"
+            assert headers and "no-cache" in str(headers.get("Cache-Control", "")), (
+                "manifest 抓取必须带 Cache-Control: no-cache 头"
+            )
             return _Resp()
 
     import httpx
