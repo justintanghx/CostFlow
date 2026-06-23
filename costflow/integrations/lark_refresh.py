@@ -50,6 +50,17 @@ class LarkLoginRequiredError(RuntimeError):
     pass
 
 
+class LarkPageUnreachableError(RuntimeError):
+    """页面根本没加载出来(连不上飞书服务器, 多为网络/代理问题)。
+
+    G1(owner 2026-06-23): 此前网络连不上飞书 Base 时, 页面只是空白转圈/最终落到 chrome-error,
+    而 wait_for_bitable_ready 仅凭"URL 命中"就误判为就绪 → 接着报"找不到更多按钮/页面改版/无权限",
+    把真因(网络/代理连不上)藏了起来。用本异常在源头报真话。不被登录重试逻辑捕获(只认 Login 异常)。
+    """
+
+    pass
+
+
 class LarkDataRefreshWorker(QThread):
     progress = pyqtSignal(str)
     require_login_signal = pyqtSignal()
@@ -464,7 +475,10 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
     def wait_for_bitable_ready(
         self, page, timeout=300, interactive_login=True, expected_url_marker=LARK_BASE_ID
     ):
-        deadline = time.time() + timeout
+        # G1(owner 2026-06-23): 后台 headless 时没有真人登录, 页面要么很快就绪, 要么是网络/代理连不上
+        # → 用更短的等待(60s), 别傻等 5 分钟; 交互登录(等真人扫码)才保留长等待。
+        content_timeout = timeout if interactive_login else min(timeout, 60)
+        deadline = time.time() + content_timeout
         ready_selectors = [
             ".bitable-toolbar",
             ".more-btn",
@@ -480,6 +494,12 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                 page.wait_for_load_state("domcontentloaded", timeout=3000)
             except Exception:
                 pass
+            cur = page.url or ""
+            # G1: 页面落到 chrome 错误页 = 连不上飞书服务器 → 立刻报真因, 别再傻等/误判成页面改版。
+            if cur.startswith("chrome-error://"):
+                raise LarkPageUnreachableError(
+                    "无法连接飞书服务器(页面加载失败), 多为网络或代理问题, 请检查网络后重试。"
+                )
             if self.is_login_page(page):
                 if not interactive_login:
                     raise LarkLoginRequiredError("飞书需要重新登录。")
@@ -491,8 +511,15 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
                         return True
                 except Exception:
                     continue
-            if expected_url_marker and expected_url_marker in page.url:
-                return True
+            # G1: URL 命中也要确认页面**真有内容**——空白转圈(body 为空)不算就绪, 否则会被
+            # 误判为加载完成, 然后接着报"找不到更多按钮", 把"连不上"的真因藏起来。
+            if expected_url_marker and expected_url_marker in cur:
+                try:
+                    body_txt = page.locator("body").inner_text(timeout=500) or ""
+                except Exception:
+                    body_txt = ""
+                if len(body_txt.strip()) >= 15:
+                    return True
             time.sleep(1)
         return False
 
@@ -556,8 +583,10 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             expected_url_marker=expected_url_marker,
         ):
             self.capture_debug(page, timeout_debug_name)
+            # G1: 走到这里 = 页面始终没出内容(常见真因=网络/代理连不上飞书, 或需要重新登录),
+            # 别再笼统说"账号权限"误导排查。
             raise RuntimeError(
-                f"等待{page_label}登录或多维表格加载超时，请确认账号权限和网络状态。"
+                f"{page_label}页面始终未加载出来(多为网络/代理连不上飞书, 或需重新登录)，请检查网络后重试。"
             )
 
         self.emit_progress("飞书页面已就绪，准备打开导出菜单...")
