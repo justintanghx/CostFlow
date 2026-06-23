@@ -23,14 +23,19 @@ class _Info:
 
 
 def test_build_swap_script_has_key_steps():
+    # ★换码助手是 cmd 批处理(不是 PowerShell): 不受组策略执行策略限制, 用户机也能跑。
     s = ua.build_swap_script(
         1234, r"C:\tmp\pkg", r"C:\Program Files\CostFlow", "CostFlow.exe", r"C:\tmp\u.log"
     )
-    assert "Wait-Process -Id 1234" in s
-    assert "robocopy" in s and "_internal" in s
+    assert "@echo off" in s  # 是批处理
+    assert "powershell" not in s.lower()  # 绝不用 PowerShell(执行策略坑)
+    assert "Start-Transcript" not in s
+    assert "tasklist" in s and "1234" in s  # 等旧进程退出
+    assert "taskkill /pid 1234 /f" in s  # 强杀残留释放文件锁
+    assert "robocopy" in s and "_internal" in s  # 镜像新代码
     assert "CostFlow.exe" in s
-    assert "Start-Process" in s  # 重启
-    assert "Remove-Item" in s  # 自清理
+    assert 'start "" ' in s  # 重启
+    assert 'del "%~f0"' in s  # 自清理脚本
     # 绝不提及模型/用户数据目录。
     assert "translation_model" not in s
 

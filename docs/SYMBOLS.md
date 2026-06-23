@@ -1308,9 +1308,9 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 | method | `FilteringMixin._v2_keep_just_added_ledger_rows `(private)`` | 983 | 条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。 |
 | method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1025 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
 | method | `FilteringMixin.apply_filters` | 1040 |  |
-| method | `FilteringMixin.jump_to_cell` | 1092 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1104 |  |
-| method | `FilteringMixin.show_search_dialog` | 1121 |  |
+| method | `FilteringMixin.jump_to_cell` | 1113 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1125 |  |
+| method | `FilteringMixin.show_search_dialog` | 1142 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 
@@ -3568,11 +3568,11 @@ _Phase 6 自动增量更新 —— 下载 / 解压 / 换码 / 重启(副作用�
 | --- | --- | --- | --- |
 | function | `download_package` | 29 | 流式下载更新包到 ``dest_path``(大包不进内存); ``on_progress(done,total)`` 可选。 |
 | function | `extract_zip` | 54 | 解压更新包到 ``dest_dir``(更新包根应含 ``<exe>`` 与 ``_internal/``)。 |
-| function | `build_swap_script` | 62 | 生成「换码 + 重启」PowerShell 助手脚本文本(纯字符串, 可单测)。 |
-| function | `stage_and_relaunch` | 100 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
-| function | `current_install_dir` | 152 | 打包(冻结)版的安装目录 = exe 所在目录。 |
-| function | `current_exe_name` | 157 |  |
-| function | `download_and_apply` | 161 | 编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。 |
+| function | `build_swap_script` | 62 | 生成「换码 + 重启」**Windows 批处理(.cmd)** 助手文本(纯字符串, 可单测)。 |
+| function | `stage_and_relaunch` | 104 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
+| function | `current_install_dir` | 143 | 打包(冻结)版的安装目录 = exe 所在目录。 |
+| function | `current_exe_name` | 148 |  |
+| function | `download_and_apply` | 152 | 编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。 |
 
 ### `costflow/services/update_checker.py`
 

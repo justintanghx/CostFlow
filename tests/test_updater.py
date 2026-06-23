@@ -67,19 +67,20 @@ def test_verify_download_matches(tmp_path):
 
 
 def test_swap_script_force_kills_old_process_before_mirroring():
-    # 修(owner 2026-06-18 报障: 更新后没换码也没重启): 旧进程没退干净会锁住 _internal 里已加载的 .pyd
-    # → robocopy 换不了码、静默失败。助手须先等旧进程退、退不干净就**强杀**, 释放锁后才镜像换码、再重启。
+    # ★2026-06-23 根治用户机更新失败: 换码助手是 cmd 批处理(不是 PowerShell, 后者受组策略执行策略
+    # 限制在用户机不执行)。仍须: 先等旧进程退(tasklist 轮询)、退不干净就**强杀**(taskkill /f)释放
+    # _internal 文件锁, 再 robocopy 镜像换码、再重启。
     from costflow.services.update_apply import build_swap_script
 
     s = build_swap_script(1234, r"C:\stg", r"C:\inst", "CostFlow.exe", r"C:\log.txt")
-    assert "Wait-Process -Id 1234" in s
-    assert "Stop-Process -Id 1234 -Force" in s  # 强杀残留旧进程释放文件锁
+    assert "powershell" not in s.lower()  # 绝不用 PowerShell(执行策略坑)
+    assert "tasklist" in s and "1234" in s  # 等旧进程退出
+    assert "taskkill /pid 1234 /f" in s  # 强杀残留旧进程释放文件锁
     assert "robocopy" in s and "_internal" in s  # 镜像代码目录
-    assert "Copy-Item" in s and "CostFlow.exe" in s  # 覆盖 exe
-    assert "Start-Process" in s  # 重新拉起
-    # Stop-Process 必须排在 robocopy **命令**之前(否则锁还在, 换码仍会失败)。
-    # 注: 脚本注释里也提到 "robocopy" 一词, 故按命令前缀 "robocopy '" 定位真正的命令。
-    assert s.index("Stop-Process -Id 1234 -Force") < s.index("robocopy '")
+    assert "CostFlow.exe" in s  # 覆盖 exe
+    assert 'start "" ' in s  # 重新拉起
+    # taskkill 必须排在 robocopy 之前(否则锁还在, 换码仍会失败)。
+    assert s.index("taskkill /pid 1234 /f") < s.index("robocopy ")
 
 
 def test_verify_download_requires_fingerprint(tmp_path):

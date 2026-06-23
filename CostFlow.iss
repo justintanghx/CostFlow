@@ -12,7 +12,7 @@
 ;       产物: release_out\CostFlow_X-Setup-<版本>.exe
 
 #define MyAppName "CostFlow_X"
-#define MyAppVersion "2.1.2"
+#define MyAppVersion "2.1.7"
 #define MyAppPublisher "汤怀鑫"
 #define MyAppExeName "CostFlow.exe"
 
