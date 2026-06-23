@@ -512,7 +512,16 @@ class CostCodeComboDelegate(QStyledItemDelegate):
             r = option.rect
             w = max(editor._list.minimumWidth() + 8, r.width())
             h = editor.sizeHint().height() or (36 + editor._list.height() + 10)
-            editor.setGeometry(r.left(), r.top(), w, r.height() + h)
+            total_h = r.height() + h
+            # bug(owner 2026-06-24): 最下面几行点开下拉, 默认向下展开会被可视区底缘裁掉、看不见选项 →
+            # 底部放不下就**向上弹**(底边贴单元格底缘), 与主网格 grid.GridDelegate._place_editor 同口径。
+            # 编辑器父 = 视图 viewport, 其高 = 可视区高。
+            top = r.top()
+            vp = editor.parentWidget()
+            vp_h = vp.height() if vp is not None else (top + total_h)
+            if top + total_h > vp_h:
+                top = max(0, r.bottom() - total_h)
+            editor.setGeometry(r.left(), top, w, total_h)
             return
         super().updateEditorGeometry(editor, option, index)
 
@@ -688,6 +697,9 @@ class BudgetSheetWidget(QWidget):
         hh = view.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         hh.setDefaultSectionSize(90)
+        # bug(owner 2026-06-24): 支持 Excel 式区域选择 → Ctrl+C/Ctrl+V 复制粘贴整块(见 eventFilter)。
+        view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         fr = self._freeze_n
         if frozen:
             view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -814,21 +826,67 @@ class BudgetSheetWidget(QWidget):
             vh.customContextMenuRequested.connect(lambda pos, v=view: self._on_vheader_menu(v, pos))
 
     def eventFilter(self, obj, event):  # type: ignore[override]
-        """bug D2(owner 2026-06-23): 项目预算视角按 Delete/Backspace 清空当前格。
-        识别 Cost Code(col0)清空 = 删掉识别错的科目(override 置空, 不再被重识别填回);
-        数值列清空 = 清该格。编辑器打开时焦点在编辑器上, 不会进这里 → Delete 照常作用于文本。"""
+        """项目预算视角键盘处理(编辑器打开时焦点在编辑器上、不进这里, 故只作用于"选中单元格"态):
+        - bug D2(2026-06-23): Delete/Backspace 清空当前格(识别 Cost Code 置空 override / 数值列清空)。
+        - bug(2026-06-24): Ctrl+C 复制选区、Ctrl+V 从当前格起粘贴(Excel 式, 解决"没法复制粘贴")。
+        """
         from PyQt6.QtCore import QEvent
+        from PyQt6.QtGui import QKeySequence
 
-        if (
-            self._editable
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
-            and obj in self._all_views()
-        ):
-            ix = obj.currentIndex()
-            if ix.isValid() and self.model.setData(ix, "", Qt.ItemDataRole.EditRole):
+        if event.type() == QEvent.Type.KeyPress and obj in self._all_views():
+            if event.matches(QKeySequence.StandardKey.Copy):  # 复制(只读也允许, 方便看/导出)
+                self._copy_selection(obj)
                 return True
+            if self._editable and event.matches(QKeySequence.StandardKey.Paste):
+                self._paste_clipboard(obj)
+                return True
+            if self._editable and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                ix = obj.currentIndex()
+                if ix.isValid() and self.model.setData(ix, "", Qt.ItemDataRole.EditRole):
+                    return True
         return super().eventFilter(obj, event)
+
+    def _copy_selection(self, view) -> None:
+        """选中单元格 → 制表符/换行分隔文本 → 剪贴板(可直接粘进 Excel)。无选区取当前格。"""
+        from PyQt6.QtWidgets import QApplication
+
+        sm = view.selectionModel()
+        sel = list(sm.selectedIndexes()) if sm is not None else []
+        if not sel:
+            ix = view.currentIndex()
+            if not ix.isValid():
+                return
+            sel = [ix]
+        sel.sort(key=lambda ix: (ix.row(), ix.column()))
+        rows: list[list[str]] = []
+        line: list[str] = []
+        cur = sel[0].row()
+        for ix in sel:
+            if ix.row() != cur:
+                rows.append(line)
+                line = []
+                cur = ix.row()
+            line.append(str(self.model.data(ix, Qt.ItemDataRole.DisplayRole) or ""))
+        rows.append(line)
+        QApplication.clipboard().setText("\n".join("\t".join(r) for r in rows))
+
+    def _paste_clipboard(self, view) -> None:
+        """剪贴板(制表符=列, 换行=行)→ 从当前格起逐格写入; 只写可编辑格(中文描述列/只读格自动跳过),
+        经模型 setData → 改识别码/数值并触发重识别, 与手动编辑同路径。"""
+        from PyQt6.QtWidgets import QApplication
+
+        ix = view.currentIndex()
+        if not ix.isValid():
+            return
+        text = QApplication.clipboard().text() or ""
+        if not text:
+            return
+        rows = [ln.split("\t") for ln in text.splitlines()]
+        for dr, line in enumerate(rows):
+            for dc, val in enumerate(line):
+                tgt = self.model.index(ix.row() + dr, ix.column() + dc)
+                if tgt.isValid() and (self.model.flags(tgt) & Qt.ItemFlag.ItemIsEditable):
+                    self.model.setData(tgt, val, Qt.ItemDataRole.EditRole)
 
     def _on_vheader_menu(self, view, pos) -> None:
         row = view.verticalHeader().logicalIndexAt(pos)
