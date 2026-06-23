@@ -750,7 +750,40 @@ class MainWindow(
             current = getattr(info, "current_version", "") or ""
             floor = getattr(info, "min_supported_version", "") or ""
             available = getattr(info, "available", False)
+            grace_expired = getattr(info, "offline_grace_expired", False)
         except Exception:
+            return
+        # ★离线宽限期已过(owner 2026-06-23: 7天): 强制只读 + 弹窗带「重试」按钮。这种情况通常是
+        # 网长期不通(出差/网断), 拿不到最新版信息也判不出受不受支持 → 退回只读, 等用户联网再放开。
+        # 对抗 review H3: 加 Retry 按钮(原来只 OK), 让用户接入网后无需重启即可解锁。
+        if grace_expired:
+            from PyQt6.QtWidgets import QMessageBox
+
+            self._costflow_readonly_reason = "已超过 7 天未连接更新服务器，无法确认版本是否最新。"
+            try:
+                self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·离线超期）")
+            except Exception:
+                pass
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("请联网")
+            box.setText(
+                "已超过 7 天未能连上更新服务器，无法确认您的版本是否为最新。\n\n"
+                "已进入只读模式：可以查看，但无法编辑或保存。\n"
+                "请接入网络后点「重试」，或稍后会每 4 小时自动重试。"
+            )
+            btn_retry = box.addButton("重试", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("我知道了", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(btn_retry)
+            box.exec()
+            if box.clickedButton() is btn_retry:
+                # 用户点重试 → 立刻再跑一遍 check_async; 成功(联网)→ 周期 timer 那条同样会清 readonly。
+                try:
+                    chk = getattr(self, "_costflow_update_checker", None)
+                    if chk is not None:
+                        chk.check_async()
+                except Exception:
+                    pass
             return
         if not supported:
             # ★强制更新闸(owner 2026-06-23): 版本低于服务器要求的最低版(min_supported)→ 旧版本可能用
@@ -759,8 +792,13 @@ class MainWindow(
             # 计算逻辑的版本时在 manifest 设 min_supported_version; 平时不设=不强制。
             self._v2_force_update_or_readonly(info)
             return
-        # 受支持: 解除可能存在的旧只读态(用户更新后重开/服务器降低门槛)。
+        # 受支持: 解除可能存在的旧只读态(用户更新后重开/服务器降低门槛/网恢复后周期复检通过)。
         self._costflow_readonly_reason = None
+        # 同时清掉窗口标题里残留的「(只读·...)」后缀(grace_expired 那条会设)。
+        try:
+            self.setWindowTitle(self.windowTitle().split("  —（只读")[0])
+        except Exception:
+            pass
         if available and not self._costflow_update_notified:
             self._costflow_update_notified = True
             notes = getattr(info, "notes", "") or ""
@@ -996,7 +1034,8 @@ class MainWindow(
                 print(f"save manifest url warning: {e}")
 
         self._costflow_update_notified = False  # 允许再次弹「发现新版」
-        svc = UpdateCheckService(str(_ver), url, parent=self)
+        # ★手动检查也用 db 缓存路径(同启动检查), 离线 7 天宽限期共用一套缓存。
+        svc = UpdateCheckService(str(_ver), url, parent=self, db=self._costflow_db)
         svc.checkFinished.connect(self._v2_on_update_check)
         svc.checkFinished.connect(
             lambda info: (

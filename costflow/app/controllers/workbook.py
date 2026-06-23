@@ -167,8 +167,10 @@ class WorkbookMixin:
 
                     url = resolve_manifest_url(self._costflow_db)
                     if url:
+                        # ★db 传进去: 让服务把成功取到的 manifest 缓存到 settings, 网断时按
+                        # 7天宽限期续命(>7天才切只读弹「请联网」), 而不是网一掉就锁人。
                         self._costflow_update_checker = UpdateCheckService(
-                            _cf_version, url, parent=self
+                            _cf_version, url, parent=self, db=self._costflow_db
                         )
                         on_ok = getattr(self, "_v2_on_update_check", None)
                         on_err = getattr(self, "_v2_on_update_check_failed", None)
@@ -177,6 +179,20 @@ class WorkbookMixin:
                         if on_err is not None:
                             self._costflow_update_checker.checkFailed.connect(on_err)
                         self._costflow_update_checker.check_async()
+                        # ★对抗 review H2 修复(2026-06-24): 加 4h 周期复检 QTimer。原行为=只在开机查
+                        # 一次, 网瞬断/出差宽限期被一次性触发后用户只能重启才能恢复。周期复检让网恢复
+                        # 后 ≤4h 自动解锁(成功响应 → supported 路径 → _v2_on_update_check 清空 readonly)。
+                        try:
+                            from PyQt6.QtCore import QTimer
+
+                            self._costflow_update_timer = QTimer(self)
+                            self._costflow_update_timer.setInterval(4 * 60 * 60 * 1000)  # 4h
+                            self._costflow_update_timer.timeout.connect(
+                                self._costflow_update_checker.check_async
+                            )
+                            self._costflow_update_timer.start()
+                        except Exception as te:  # noqa: BLE001
+                            print(f"update periodic timer init warning: {te}")
             except Exception as e:
                 print(f"update checker init warning: {e}")
                 self._costflow_update_checker = None
