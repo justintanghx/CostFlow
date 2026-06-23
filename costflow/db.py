@@ -260,6 +260,12 @@ class Database:
 
     def _ro_conn_for_thread(self) -> Optional[sqlite3.Connection]:
         """取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。"""
+        # 内存库特例: ``:memory:`` / 无路径库每开一条连接都是**各自独立的私有空库**, 另开只读连接
+        # 看不到写连接已建的表与已提交的数据(读到空库 → "no such table" 或读不到刚写的值)。
+        # 故内存库直接返回 None, 让调用方(fetchone/fetchall/*_ro)回退到加锁的共享写连接读 —— 即性能
+        # 优化引入前一直正确的读路径。文件库(生产 costflow.db)不受影响, 照旧每线程独立只读连接。
+        if not self.path or self.path == ":memory:":
+            return None
         ro = getattr(self._ro_local, "conn", None)
         if ro is not None:
             return ro

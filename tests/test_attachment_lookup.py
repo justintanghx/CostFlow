@@ -85,4 +85,9 @@ def test_open_row_folder_opens_attachment_dir(loaded_window, tmp_path, monkeypat
     monkeypatch.setattr(os, "startfile", lambda p: opened.append(p), raising=False)
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: opened.append(a[0]), raising=False)
     window._v2_open_row_folder(rec.record_id)
-    assert opened and opened[0] == folder
+    assert opened, "应调用系统命令打开文件夹"
+    # Windows 走 os.startfile(folder) → 捕获到的是字符串; Linux/macOS 走
+    # subprocess.Popen(["xdg-open", folder]) → 捕获到的是参数列表, 末位才是文件夹。
+    captured = opened[0]
+    actual = captured[-1] if isinstance(captured, (list, tuple)) else captured
+    assert actual == folder

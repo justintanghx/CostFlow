@@ -7,11 +7,13 @@ def test_zh_en_same_structure():
     """中英两版结构必须对齐: 同样的 key、同样数量的能力块与版本行。"""
     assert set(ac.ZH.keys()) == set(ac.EN.keys())
     assert len(ac.ZH["features"]) == len(ac.EN["features"]) == 7
-    assert len(ac.ZH["history"]) == len(ac.EN["history"]) == 27  # V0..V26
-    # 版本号序列一致(V0..V26)。
+    # 版本行: 中英数量必须一致, 且为连续的 V0..Vn。每次发版只增不减, 故不写死上限
+    # (避免每加一个版本都要改测试 → CI 误红), 仍守住「中英对齐 + 编号连续」两条结构铁律。
     zh_vers = [v for v, _ in ac.ZH["history"]]
     en_vers = [v for v, _ in ac.EN["history"]]
-    assert zh_vers == en_vers == [f"V{i}" for i in range(27)]
+    assert len(zh_vers) == len(en_vers)
+    assert len(zh_vers) >= 27  # 下限兜底(V0..V26 起步), 防误删整段版本史
+    assert zh_vers == en_vers == [f"V{i}" for i in range(len(zh_vers))]
 
 
 def test_html_zh_has_key_content():
