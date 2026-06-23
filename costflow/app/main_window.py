@@ -753,17 +753,11 @@ class MainWindow(
         except Exception:
             return
         if not supported:
-            self._costflow_readonly_reason = f"当前版本 {current}，服务器要求至少 {floor}。"
-            try:
-                self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·版本过旧）")
-            except Exception:
-                pass
-            QMessageBox.warning(
-                self,
-                "软件版本过旧",
-                f"您的软件版本（{current}）过旧，已低于服务器要求的最低版本（{floor}）。\n\n"
-                "已进入只读模式：可以查看，但无法编辑或保存。请更新到最新版后再使用。",
-            )
+            # ★强制更新闸(owner 2026-06-23): 版本低于服务器要求的最低版(min_supported)→ 旧版本可能用
+            # 错误的旧逻辑计算, 故**强制更新才能继续使用**。但**带只读兜底, 绝不把人锁死在财务数据外**:
+            # 无可用更新包 / 更新下载失败 / 换码失败 → 退回只读(可看不可改)。触发由 owner 控制: 发改了
+            # 计算逻辑的版本时在 manifest 设 min_supported_version; 平时不设=不强制。
+            self._v2_force_update_or_readonly(info)
             return
         # 受支持: 解除可能存在的旧只读态(用户更新后重开/服务器降低门槛)。
         self._costflow_readonly_reason = None
@@ -785,6 +779,108 @@ class MainWindow(
     def _v2_on_update_check_failed(self, msg: str) -> None:
         """更新检查失败(读不到清单/离线/没配地址)→ 安静降级, 绝不锁只读、不打扰。"""
         print(f"update check skipped: {msg}")
+
+    def _v2_enter_readonly_old_version(self, current: str, floor: str) -> None:
+        """兜底: 进入只读模式(可看不可改)。用于「强制更新」但更新不可行时, 绝不把人锁死在数据外。"""
+        self._costflow_readonly_reason = f"当前版本 {current}，服务器要求至少 {floor}。"
+        try:
+            self.setWindowTitle(self.windowTitle().split("  —")[0] + "  —（只读·版本过旧）")
+        except Exception:
+            pass
+
+    def _v2_force_update_or_readonly(self, info) -> None:
+        """★强制更新闸(owner 2026-06-23): 版本过旧(低于 min_supported)→ 必须更新才能继续使用,
+        否则退出; 但**带只读兜底**, 任一更新不可行的情形都退回只读, 绝不彻底锁死。"""
+        import sys as _sys
+
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+
+        current = getattr(info, "current_version", "") or ""
+        floor = getattr(info, "min_supported_version", "") or ""
+        latest = getattr(info, "latest_version", "") or ""
+        has_pkg = bool(getattr(info, "url", "") and getattr(info, "sha256", ""))
+        # 兜底①: 非打包(源码)运行无法换码 / 清单没给可用更新包 → 退回只读, 不锁死。
+        if not getattr(_sys, "frozen", False) or not has_pkg:
+            self._v2_enter_readonly_old_version(current, floor)
+            QMessageBox.warning(
+                self,
+                "软件版本过旧",
+                f"您的版本（{current}）过旧（服务器要求至少 {floor}），且暂无可用的自动更新包。\n\n"
+                "已进入只读模式：可以查看，但无法编辑或保存。请尽快更新到最新版。",
+            )
+            return
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("必须更新")
+        box.setText(
+            f"您的版本（{current}）过旧，可能使用了已被修正的旧计算逻辑。\n"
+            f"必须更新到最新版（{latest}）才能继续使用。\n\n"
+            "现在更新吗？（选「退出软件」将关闭；若更新失败会自动退回只读模式，绝不会锁住您的数据。）"
+        )
+        btn_update = box.addButton("立即更新", QMessageBox.ButtonRole.AcceptRole)
+        btn_exit = box.addButton("退出软件", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_update)
+        box.exec()
+        if box.clickedButton() is btn_exit:
+            QApplication.quit()
+            return
+        self._v2_start_forced_update(info)
+
+    def _v2_start_forced_update(self, info) -> None:
+        """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
+        from PyQt6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+
+        from costflow.services.update_checker import UpdateDownloadWorker
+
+        current = getattr(info, "current_version", "") or ""
+        floor = getattr(info, "min_supported_version", "") or ""
+        dlg = QProgressDialog("正在下载更新…", None, 0, 100, self)  # 无取消按钮: 强制
+        dlg.setWindowTitle("必须更新")
+        dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+
+        worker = UpdateDownloadWorker(info, self)
+        self._costflow_update_worker = worker  # 保活
+
+        def on_progress(done: int, total: int) -> None:
+            if total > 0:
+                dlg.setMaximum(100)
+                dlg.setValue(int(done * 100 / total))
+                dlg.setLabelText(f"正在下载更新… {done // (1 << 20)} / {total // (1 << 20)} MB")
+            else:
+                dlg.setMaximum(0)
+
+        def on_finished(_path: str) -> None:
+            # 换码前先把本地改动尽量推上云(与 closeEvent/普通更新同一套有界推送)。
+            try:
+                driver = getattr(self, "_costflow_sync_driver", None)
+                if driver is not None:
+                    driver.stop()
+                    driver.push_now_bounded()
+            except Exception:
+                pass
+            dlg.close()
+            QApplication.quit()  # 退出 → 助手换码并重启到新版
+
+        def on_failed(msg: str) -> None:
+            # ★兜底: 更新失败 → 退回只读(绝不锁死)。
+            dlg.close()
+            self._v2_enter_readonly_old_version(current, floor)
+            QMessageBox.warning(
+                self,
+                "更新失败",
+                f"更新未能完成：\n{msg}\n\n已退回只读模式：可以查看，但无法编辑或保存。"
+                "请稍后重试更新（网络好时重开软件即会再次提示）。",
+            )
+
+        worker.progress.connect(on_progress)
+        worker.finished.connect(on_finished)
+        worker.failed.connect(on_failed)
+        worker.start()
+        dlg.exec()  # 模态阻塞, 跑本地事件循环让下载/信号进行
 
     def _v2_start_update_download(self, info) -> None:
         """一键更新: 下载更新包→校验→换码→重启(Phase 6)。仅打包(冻结)版可用。"""
@@ -826,6 +922,17 @@ class MainWindow(
                 "软件更新",
                 "更新已下载并校验完成。软件将关闭并自动完成更新后重启。",
             )
+            # ★更新前先把本地改动推上云(owner 2026-06-23): 自动更新走 QApplication.quit() 会**绕过
+            # closeEvent**(quit 不触发窗口关闭事件)→ closeEvent 里的同步推送不会执行。这里显式停同步
+            # 驱动 + 有界推送一次, 确保你的最新改动在换码前尽量已上云。推不完的仍在本地 sync_queue,
+            # 换码只动安装目录代码、不碰 %APPDATA% 的数据库, 下次开机自动补推, 绝不丢数据。
+            try:
+                driver = getattr(self, "_costflow_sync_driver", None)
+                if driver is not None:
+                    driver.stop()
+                    driver.push_now_bounded()
+            except Exception:
+                pass
             from PyQt6.QtWidgets import QApplication
 
             QApplication.quit()  # 退出 → 助手在旧进程结束后换码并重启

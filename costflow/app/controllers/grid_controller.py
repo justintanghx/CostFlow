@@ -259,6 +259,7 @@ class GridMixin:
                     print(f"_v2_force_resplit {fn} warning: {e}")
         try:
             cache.clear_auto_rows()  # 删自动行, 保留用户手改行(安全阀)
+            from costflow.services.cache_coordinator import CacheCoordinator
             from costflow.services.split_cache import invalidate_source_split_cache
             from costflow.split_engine import SplitEngine
 
@@ -267,6 +268,14 @@ class GridMixin:
             )
             self._v2_attach_contract_index(self._costflow_split_engine)  # v18 合同口径对齐索引
             invalidate_source_split_cache(db)
+            # ★彻底清空所有派生缓存(owner 2026-06-23: 更新后强制重算须不留任何旧逻辑算的结果)。
+            # clear_auto_rows 删了自动拆分行、invalidate 清了拆分指纹; 这里再**物理删空**视角合计缓存
+            # (presenter_cache 全命名空间)。否则旧条目虽因指纹失配不会被取用, 仍残留表中——显式删空,
+            # 让"清缓存"无任何疑点。用户手改行(真数据)不在清除范围, 安全保留。
+            try:
+                CacheCoordinator(db).invalidate()  # namespace=None → 删空整张 presenter_cache
+            except Exception as e:  # noqa: BLE001 — 清缓存失败不该挡住重拆
+                print(f"_v2_force_resplit presenter cache clear warning: {e}")
             # already_hydrated=False → 先 hydrate 回用户手改行, 再后台重拆缺失的"纯自动"记录。
             started = self._maybe_start_split_precompute(path, records, already_hydrated=False)
         except Exception as e:  # noqa: BLE001
