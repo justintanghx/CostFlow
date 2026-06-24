@@ -49,6 +49,18 @@ from .schema import (
 DB_FILENAME = "costflow.db"
 SCHEMA_VERSION = 28
 
+# 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
+# flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
+# 用 800/chunk 留余量给 org_id 等前导参数。
+_BATCH_DB_PREFETCH = os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0"
+
+
+def _chunks(seq, n: int = 800):
+    """把序列切成每 n 个一块 (SQLite IN-list 参数上限保护)。"""
+    items = list(seq)
+    for i in range(0, len(items), n):
+        yield items[i : i + n]
+
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
     "recognized_project_name": "TEXT",
@@ -3580,9 +3592,28 @@ class ContractLedgerDAO:
     def list_with_lines(
         self, org_id: str, *, project_id: Optional[str] = None
     ) -> List[Tuple[sqlite3.Row, List[sqlite3.Row]]]:
-        return [
-            (c, self.lines_for(c["id"])) for c in self.list_contracts(org_id, project_id=project_id)
-        ]
+        contracts = self.list_contracts(org_id, project_id=project_id)
+        if not _BATCH_DB_PREFETCH:
+            # 老行为: 每合同 1 次 lines_for (1080 合同 = 1081 SQL)
+            return [(c, self.lines_for(c["id"])) for c in contracts]
+        # 修#9 N+1 #1: 批量 IN-list 拉所有合同的明细行 (1081 SQL → ~2 SQL), 再 Python 按 contract_id
+        # 分桶。返回行集与逐条 lines_for 完全相同 (同 WHERE is_deleted=0, 同 ORDER BY created_at,id
+        # 在 chunk 内保留; 跨合同顺序无关——caller 按 contract_id 分桶取)。
+        cids = [str(c["id"]) for c in contracts]
+        lines_by_cid: Dict[str, List[sqlite3.Row]] = {cid: [] for cid in cids}
+        for chunk in _chunks(cids):
+            if not chunk:
+                continue
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.db.fetchall(
+                f"SELECT * FROM cloud_contract_ledger_lines "  # noqa: S608 — placeholders 全是 ?
+                f"WHERE contract_id IN ({placeholders}) AND COALESCE(is_deleted,0)=0 "
+                f"ORDER BY created_at, id",
+                tuple(chunk),
+            )
+            for r in rows:
+                lines_by_cid.setdefault(str(r["contract_id"]), []).append(r)
+        return [(c, lines_by_cid.get(str(c["id"]), [])) for c in contracts]
 
     def upsert_contract(
         self,
