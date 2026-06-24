@@ -1118,45 +1118,45 @@ _Summary views, data imports, AI analysis and translation for the main window.._
 | method | `AnalysisMixin._v2_ai_cost_download_then_analyze `(private)`` | 3455 | 触发单行下载, 并登记「下载完成后自动续分析」一次性钩子(复用现有 ``finished_signal``)。 |
 | method | `AnalysisMixin._v2_ai_cost_prepare_fns `(private)`` | 3483 | 构造两段式造价分析所需的共享件 → ``{"index", "vision_fn", "chat_fn", "client"}`` 或 None。 |
 | method | `AnalysisMixin._v2_ai_cost_run_analysis `(private)`` | 3511 | 已下载: 读附件 → 构造 index/vision_fn/chat_fn → 后台 worker 跑两段式分析。 |
-| method | `AnalysisMixin._v2_ai_cost_on_analyzed `(private)`` | 3573 | 分析完成(主线程槽): 有 error → 提示退回; 否则弹确认窗 → 应用 / 保存待确认。 |
-| method | `AnalysisMixin._v2_ai_cost_apply `(private)`` | 3609 | 应用: ``apply_ai_cost_split`` 落拆分行 → 持久化/刷新/审计 → 落 applied 记录。 |
-| method | `AnalysisMixin._v2_ai_cost_save_pending `(private)`` | 3674 | 保存待确认: 只落 pending 记录(不写流程拆分行), 汇总窗可重开继续。 |
-| method | `AnalysisMixin._v2_ai_cost_project_id `(private)`` | 3707 | 取该流程的项目 id(落库 project_id 字段; 取不到留空)。 |
-| method | `AnalysisMixin._v2_ai_cost_user_name `(private)`` | 3718 |  |
-| method | `AnalysisMixin._v2_ai_cost_flow_label `(private)`` | 3726 | 流程的可读标签(批量列表/汇总窗显示)。取项目地址, 取不到回退「流程 N」。 |
-| method | `AnalysisMixin._v2_ai_cost_is_downloaded `(private)`` | 3740 | 批量选流程窗的「附件是否已下载」轻量判定(只查下载索引, 不扫文件夹, 防卡)。 |
-| method | `AnalysisMixin._v2_visible_flow_records `(private)`` | 3755 | 当前主网格里所有流程对应的 Record(按 record_id 去重; 组头/拆分叶子折叠成一条)。 |
-| method | `AnalysisMixin._v2_batch_ai_cost_analysis `(private)`` | 3777 | 菜单「批量 AI 分析流程造价」: 按当前视角列流程(未下载置灰)→ 选 → 后台逐条分析 → 落 pending。 |
-| method | `AnalysisMixin._v2_ai_cost_batch_start `(private)`` | 3866 | 启动批量后台 worker + 进度条(可「在后台继续」), 接 per-flow 落 pending 与完成汇总。 |
-| method | `AnalysisMixin._v2_ai_cost_batch_on_one `(private)`` | 3922 | 批量逐条完成(主线程槽): 有 rows → 落 pending 表; 无明细 → 计 empty。 |
-| method | `AnalysisMixin._v2_ai_cost_batch_on_done `(private)`` | 3958 | 批量全部跑完(主线程槽): 弹完成提醒 → 打开汇总窗逐条确认。 |
-| method | `AnalysisMixin._v2_ai_cost_summary_entries `(private)`` | 3981 | 从 ``AICostAnalysisDAO.list_pending`` 解析出汇总窗要的 entries(含可读流程标签/警告摘要)。 |
-| method | `AnalysisMixin._v2_open_ai_cost_summary `(private)`` | 4027 | 打开/重开 AI 造价分析汇总窗(读 pending 表; 逐条确认/丢弃)。菜单与批量完成后均可调。 |
-| method | `AnalysisMixin._v2_ai_cost_summary_open `(private)`` | 4045 | 汇总窗「查看并确认」: 用 pending 行重弹确认窗 → 应用回填(标 applied)/再存待确认。 |
-| method | `AnalysisMixin._v2_ai_cost_summary_discard `(private)`` | 4081 | 汇总窗「丢弃」: 软删该 pending 记录(status=discarded + is_deleted, 多机同步)。 |
-| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 4093 | Translate selected v2 grid cells in one provider call. |
-| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 4125 | 导入「科目释义」Excel。 |
-| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4215 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
-| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4285 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
-| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4290 | 软删除当前选中的科目释义行。 |
-| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4329 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
-| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4434 | Top-toolbar "手动导入 → Budget 文件" entry point. |
-| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4511 |  |
-| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4549 |  |
-| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4567 |  |
-| method | `AnalysisMixin._start_data_source_import `(private)`` | 4612 |  |
-| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4650 |  |
-| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4665 |  |
-| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4669 | Return presenter budget mapping keyed by (project_key, cost_code). |
-| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4673 |  |
-| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4687 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
-| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4805 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
-| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4830 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
-| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4836 |  |
-| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4847 |  |
-| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4862 |  |
-| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 4867 |  |
-| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 4882 |  |
+| method | `AnalysisMixin._v2_ai_cost_on_analyzed `(private)`` | 3578 | 分析完成(主线程槽): 有 error → 提示退回; 否则弹确认窗 → 应用 / 保存待确认。 |
+| method | `AnalysisMixin._v2_ai_cost_apply `(private)`` | 3614 | 应用: ``apply_ai_cost_split`` 落拆分行 → 持久化/刷新/审计 → 落 applied 记录。 |
+| method | `AnalysisMixin._v2_ai_cost_save_pending `(private)`` | 3679 | 保存待确认: 只落 pending 记录(不写流程拆分行), 汇总窗可重开继续。 |
+| method | `AnalysisMixin._v2_ai_cost_project_id `(private)`` | 3712 | 取该流程的项目 id(落库 project_id 字段; 取不到留空)。 |
+| method | `AnalysisMixin._v2_ai_cost_user_name `(private)`` | 3723 |  |
+| method | `AnalysisMixin._v2_ai_cost_flow_label `(private)`` | 3731 | 流程的可读标签(批量列表/汇总窗显示)。取项目地址, 取不到回退「流程 N」。 |
+| method | `AnalysisMixin._v2_ai_cost_is_downloaded `(private)`` | 3745 | 批量选流程窗的「附件是否已下载」轻量判定(只查下载索引, 不扫文件夹, 防卡)。 |
+| method | `AnalysisMixin._v2_visible_flow_records `(private)`` | 3760 | 当前主网格里所有流程对应的 Record(按 record_id 去重; 组头/拆分叶子折叠成一条)。 |
+| method | `AnalysisMixin._v2_batch_ai_cost_analysis `(private)`` | 3782 | 菜单「批量 AI 分析流程造价」: 按当前视角列流程(未下载置灰)→ 选 → 后台逐条分析 → 落 pending。 |
+| method | `AnalysisMixin._v2_ai_cost_batch_start `(private)`` | 3871 | 启动批量后台 worker + 进度条(可「在后台继续」), 接 per-flow 落 pending 与完成汇总。 |
+| method | `AnalysisMixin._v2_ai_cost_batch_on_one `(private)`` | 3927 | 批量逐条完成(主线程槽): 有 rows → 落 pending 表; 无明细 → 计 empty。 |
+| method | `AnalysisMixin._v2_ai_cost_batch_on_done `(private)`` | 3963 | 批量全部跑完(主线程槽): 弹完成提醒 → 打开汇总窗逐条确认。 |
+| method | `AnalysisMixin._v2_ai_cost_summary_entries `(private)`` | 3986 | 从 ``AICostAnalysisDAO.list_pending`` 解析出汇总窗要的 entries(含可读流程标签/警告摘要)。 |
+| method | `AnalysisMixin._v2_open_ai_cost_summary `(private)`` | 4032 | 打开/重开 AI 造价分析汇总窗(读 pending 表; 逐条确认/丢弃)。菜单与批量完成后均可调。 |
+| method | `AnalysisMixin._v2_ai_cost_summary_open `(private)`` | 4050 | 汇总窗「查看并确认」: 用 pending 行重弹确认窗 → 应用回填(标 applied)/再存待确认。 |
+| method | `AnalysisMixin._v2_ai_cost_summary_discard `(private)`` | 4086 | 汇总窗「丢弃」: 软删该 pending 记录(status=discarded + is_deleted, 多机同步)。 |
+| method | `AnalysisMixin._v2_translate_selected_cells `(private)`` | 4098 | Translate selected v2 grid cells in one provider call. |
+| method | `AnalysisMixin._v2_import_scope_file `(private)`` | 4130 | 导入「科目释义」Excel。 |
+| method | `AnalysisMixin._v2_reload_cost_code_index `(private)`` | 4220 | 字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex, |
+| method | `AnalysisMixin._v2_dict_add_row `(private)`` | 4290 | 条8: 科目释义改「直接在表里末尾空白行新增」(去弹窗): 滚动到末尾空白行, 在「Cost Code」 |
+| method | `AnalysisMixin._v2_dict_delete_selected `(private)`` | 4295 | 软删除当前选中的科目释义行。 |
+| method | `AnalysisMixin._v2_import_project_budget `(private)`` | 4334 | 项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配) |
+| method | `AnalysisMixin._v2_import_budget_file `(private)`` | 4439 | Top-toolbar "手动导入 → Budget 文件" entry point. |
+| method | `AnalysisMixin._v2_import_online_source_file `(private)`` | 4516 |  |
+| method | `AnalysisMixin._v2_import_external_cost_file `(private)`` | 4554 |  |
+| method | `AnalysisMixin._v2_import_external_cost_feishu `(private)`` | 4572 |  |
+| method | `AnalysisMixin._start_data_source_import `(private)`` | 4617 |  |
+| method | `AnalysisMixin._on_data_source_import_finished `(private)`` | 4655 |  |
+| method | `AnalysisMixin._on_data_source_import_failed `(private)`` | 4670 |  |
+| method | `AnalysisMixin._v2_load_budgets `(private)`` | 4674 | Return presenter budget mapping keyed by (project_key, cost_code). |
+| method | `AnalysisMixin._v2_load_budgets_uncached `(private)`` | 4678 |  |
+| method | `AnalysisMixin._v2_load_project_budgets_by_code `(private)`` | 4692 | 从项目预算工作簿按 Cost Code 取预算明细（动态成本大改造 M6）。 |
+| method | `AnalysisMixin._v2_budget_grand_total `(private)`` | 4810 | 各项目当前预算版本的「合计行金额」(``budget_amount`` = Excel 合计行/权威总额)之和。 |
+| method | `AnalysisMixin._v2_load_external_costs `(private)`` | 4835 | Return imported online dynamic-cost snapshots keyed by Cost Code. |
+| method | `AnalysisMixin._v2_load_external_costs_uncached `(private)`` | 4841 |  |
+| method | `AnalysisMixin._v2_valid_cost_codes `(private)`` | 4852 |  |
+| method | `AnalysisMixin._v2_analysis_overrides `(private)`` | 4867 |  |
+| method | `AnalysisMixin._v2_analysis_overrides_uncached `(private)`` | 4872 |  |
+| method | `AnalysisMixin._v2_save_analysis_override `(private)`` | 4887 |  |
 
 ### `costflow/app/controllers/download_controller.py`
 

@@ -3518,6 +3518,11 @@ class AnalysisMixin:
                 self, "AI 造价分析", "已有一条流程正在分析，请等它完成后再试。"
             )
             return
+        if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
+            QMessageBox.information(
+                self, "AI 造价分析", "正在批量分析，请等批量完成后再单条分析。"
+            )
+            return
         payload = read_attachment_payload(path)
         if not payload or payload.get("kind") == "empty":
             QMessageBox.warning(
