@@ -4966,11 +4966,15 @@ class AnalysisMixin:
 
             idx = getattr(self, "_costflow_cost_codes", None)
             dao = ProjectBudgetVersionDAO(self._costflow_db)
-            for pid in project_ids or []:
+            pids = [str(p) for p in (project_ids or [])]
+            # 修#9.2: version_override 为空时一次批量取当前版本(替代逐 pid current_for_project
+            # 的 N+1); version_override(后评估选特定历史版本)仍逐 pid get_version(通常单项目)。
+            current_by_pid = {} if version_override else dao.current_for_projects("local", pids)
+            for pid in pids:
                 if version_override:
-                    ver = dao.get_version("local", str(pid), str(version_override))
+                    ver = dao.get_version("local", pid, str(version_override))
                 else:
-                    ver = dao.current_for_project("local", str(pid))
+                    ver = current_by_pid.get(pid)
                 if ver is None or int(ver["is_deleted"] or 0):
                     continue
                 try:
@@ -5065,8 +5069,11 @@ class AnalysisMixin:
             from costflow.db import ProjectBudgetVersionDAO
 
             dao = ProjectBudgetVersionDAO(self._costflow_db)
+            # 修#9.2: 一次批量取当前版本(替代逐 pid current_for_project 的 N+1);
+            # 按 project_ids 原顺序累加, float 求和顺序不变 → 与逐条逐字节相同。
+            ver_by_pid = dao.current_for_projects("local", [str(p) for p in (project_ids or [])])
             for pid in project_ids or []:
-                ver = dao.current_for_project("local", str(pid))
+                ver = ver_by_pid.get(str(pid))
                 if ver is None:
                     continue
                 try:
@@ -5076,6 +5083,36 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
             print(f"_v2_budget_grand_total warning: {e}")
         return round(total, 2)
+
+    def _v2_budget_total_by_project(self, project_ids) -> dict:
+        """各项目「合计行金额」(``budget_amount``)逐项目返回 ``{project_id: round(amount, 2)}``。
+
+        修#9.4: 付款视角原先逐 pid 调 ``_v2_budget_grand_total({pid})``(N 次 current_for_project);
+        这里一次批量取当前版本。每项目值 = ``round(float(budget_amount or 0), 2)``, 与
+        ``_v2_budget_grand_total`` 单项目调用**逐字节相同**(单 pid 求和即该值)。无当前版本 / 取数失败
+        的项目记 ``0.0``(与老逐 pid 的 ``continue`` / 异常吞掉返回 0.0 一致)。"""
+        pids = [str(p) for p in (project_ids or [])]
+        if self._costflow_db is None:
+            return {pid: 0.0 for pid in pids}
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+
+            dao = ProjectBudgetVersionDAO(self._costflow_db)
+            ver_by_pid = dao.current_for_projects("local", pids)
+        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
+            print(f"_v2_budget_total_by_project warning: {e}")
+            ver_by_pid = {}
+        out: dict = {}
+        for pid in pids:
+            ver = ver_by_pid.get(pid)
+            if ver is None:
+                out[pid] = 0.0
+                continue
+            try:
+                out[pid] = round(float(ver["budget_amount"] or 0.0), 2)
+            except (TypeError, ValueError, KeyError):
+                out[pid] = 0.0
+        return out
 
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""

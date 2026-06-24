@@ -1075,6 +1075,8 @@ class FilteringMixin:
         _t_loop = _pc()
         if self._v2_dyn_grid is not None:
             self.filtered_records = filtered
+            # 修#3: 失效 download_controller 的 record_id→record dict, 让它下次 lazy 重建
+            self._download_records_by_id = None
             self.update_data_stats()
             _t_stats = _pc()
             self.update_selection_stats()

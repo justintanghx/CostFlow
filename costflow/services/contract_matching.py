@@ -14,9 +14,15 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+# 修#8.5 (卡顿·2026-06-24): _contract_dict 原 `splits: list(c.lines)` 每命中 leaf 都拷贝一份 list
+# (40k leaves × ~30 splits = 1.2M list-copy ops)。c.lines 是 List[Tuple] 不可变元组, 全部
+# downstream (presenter.py 6 处) 只读迭代 → 直接共享引用零风险。flag=0 退回老拷贝行为。
+_DEAD_CODE_CLEANUP = os.environ.get("COSTFLOW_DEAD_CODE_CLEANUP", "1") != "0"
 
 
 def _norm(value) -> str:
@@ -96,7 +102,8 @@ def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> d
         "total_amount": c.amount,  # 合同总金额(Task#45: 科目视角合同范围列显示「合同金额」)
         "vendor": c.vendor,
         "contract_method": c.contract_method,
-        "splits": list(c.lines),
+        # 修#8.5: 共享 c.lines 引用 (不可变元组列表, downstream 只读), 省 1.2M list-copy。
+        "splits": c.lines if _DEAD_CODE_CLEANUP else list(c.lines),
         "cost_code": code,
     }
 

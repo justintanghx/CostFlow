@@ -78,6 +78,12 @@ _STREET_SUFFIX_MAP = {
 _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
 _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
 
+# 卡顿·修#13(2026-06-24): _normalized_core_hits 原对每个 token 全量扫 _norm_core_choices(真库 469 条)
+# 各调 _doors_compatible(门牌号正则×2)。绝大多数候选门牌号不同被丢=纯浪费。按门牌号预分桶后, 有门牌号的
+# token 只扫「同门牌号桶 + 无门牌号桶」(真库 469→~14)。算法等价(_doors_compatible 语义: 双方门牌号都非空
+# 且不等才 False → 通过的候选恰=同门牌号∪无门牌号), 真库 oracle 证 0 diff。=0 退回全量扫。
+_PERF_DOOR_BUCKET = os.environ.get("PERF_NORM_CORE_DOOR_BUCKET", "1") != "0"
+
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -377,6 +383,15 @@ class ProjectIndex:
             for core, p in self._norm_core_choices
             if address_prefix_core(core)
         ]
+        # 修#13: 按门牌号预分桶(只在构建时一次), 供 _normalized_core_hits 收窄扫描范围。
+        self._norm_core_by_door: Dict[str, List[Tuple[str, Project]]] = {}
+        self._norm_core_doorless: List[Tuple[str, Project]] = []
+        for _core, _p in self._norm_core_choices:
+            _d = _door_number(_core)
+            if _d:
+                self._norm_core_by_door.setdefault(_d, []).append((_core, _p))
+            else:
+                self._norm_core_doorless.append((_core, _p))
         self._lock = threading.RLock()
 
     # ---- single-token resolution ---------------------------------------
@@ -465,7 +480,19 @@ class ProjectIndex:
             return []
         hits: List[Project] = []
         seen: Set[str] = set()
-        for norm_name, project in self._norm_core_choices:
+        # 修#13: token 有门牌号 d → 只需扫「同门牌号桶 + 无门牌号桶」(其余候选必被 _doors_compatible 丢);
+        # token 无门牌号 → _doors_compatible 对所有候选放行, 必须扫全量。循环体内 _doors_compatible 保留
+        # (桶已保证兼容, 冗余但零风险)。fuzzy 兜底仍用全量 _norm_core_choices(不变)。
+        if _PERF_DOOR_BUCKET:
+            _d = _door_number(core)
+            candidates = (
+                self._norm_core_by_door.get(_d, []) + self._norm_core_doorless
+                if _d
+                else self._norm_core_choices
+            )
+        else:
+            candidates = self._norm_core_choices
+        for norm_name, project in candidates:
             if not norm_name or not _doors_compatible(core, norm_name):
                 continue
             if core == norm_name or core in norm_name or norm_name in core:

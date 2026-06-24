@@ -12,6 +12,7 @@ owner 2026-06-24: 旧「合约视角 (contract)」已删除(由「合同台账�
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 from collections import defaultdict
@@ -670,6 +671,16 @@ def build_cost_summary_rows(
 # 这些便签仅 presenter 内部使用(外部零引用), 故 thread-local 化安全无副作用。
 _TLS = threading.local()
 
+# 修#8 (卡顿·死代码清理·2026-06-24): build_rows 里 3 处纯浪费, flag 默认 ON 跳过浪费。
+# =0 退回老行为 (全部计算, 回退用)。详见 plan 8.6/8.7/8.9。
+_DEAD_CODE_CLEANUP = os.environ.get("COSTFLOW_DEAD_CODE_CLEANUP", "1") != "0"
+
+# 8.6: _set_l1_recognized_map 的结果 _g_l1_recognized() 只在 FLOW 视角的 L1 父行被读(旧 CONTRACT
+# 合约视角 owner 2026-06-24 已退役删除), 其他视角隐藏 L1 → 纯死代码。只在 FLOW 视角下建。
+_L1_MAP_VIEWS = frozenset({ViewMode.FLOW})
+# 8.7: dyn_flat 只被 COST_CODE / METRICS / FEE_CATEGORY 消费, 其余视角不用。
+_DYN_FLAT_VIEWS = frozenset({ViewMode.COST_CODE, ViewMode.METRICS, ViewMode.FEE_CATEGORY})
+
 
 # item 1C-2: project_id → current master name, refreshed per build_rows() call and
 # read by _populate() so 识别项目名称 reflects a live master rename without re-recognising.
@@ -856,20 +867,40 @@ def build_rows(
     flat: List[Tuple[Record, SplitRow]] = []
     by_record = split_engine.rows_by_record
     for rec in records:
-        rows = by_record.get(rec.record_id) or split_engine.auto_split(rec)
+        # 修#8.9: 原 `by_record.get(rid) or split_engine.auto_split(rec)` 把 [](空列表, falsy)
+        # 和 None 当一样 → 真零拆分的 record 每次刷新都触发 auto_split 重算 (永动浪费)。改成显式
+        # `is None` 判定 + 写回 cache, 让零拆分 record 只算一次。
+        if _DEAD_CODE_CLEANUP:
+            rows = by_record.get(rec.record_id)
+            if rows is None:
+                rows = split_engine.auto_split(rec)
+                by_record[rec.record_id] = rows
+        else:
+            rows = by_record.get(rec.record_id) or split_engine.auto_split(rec)
         for sr in rows:
             if sr.row_id in hide_split_row_ids:
                 continue
             flat.append((rec, sr))
     # C1: 一级行识别格 = 子行识别名合成(用全部子行，不受筛选隐藏影响)。
-    _set_l1_recognized_map(records, split_engine)
+    # 修#8.6: 结果只在 FLOW + CONTRACT 视角的 L1 父行被 _populate 读, 其他 6 视角隐藏 L1 →
+    # 95% 调用是纯死代码。只在这两个视角下建 (省 ~150ms 每非 FLOW 刷新)。
+    if not _DEAD_CODE_CLEANUP or view_mode in _L1_MAP_VIEWS:
+        _set_l1_recognized_map(records, split_engine)
+    else:
+        # 仍要清空 TLS, 防上次 build (FLOW) 的残留被本次 (别视角) 误读
+        _TLS.l1_recognized_by_row = {}
 
     # owner 2026-06-23: 「是否计入动态成本=否」的流程不计入动态成本 → 科目/费用类别/指标(逐码动态
     # 成本口径)视角**整行隐去且不计金额**, 与状态栏/成本汇总/收款单位/付款统一口径(成本汇总
     # _build_cost_summary_view、供应商 _build_supplier_view 早按 record_in_dynamic 排除; 此前科目/费用
     # 类别/指标/成本报告漏排, 致这些视角比状态栏虚高 Recalled/Rejected 等非动态流程额)。流程视角
     # (FLOW)仍显示全部——是/否 开关就在那一列改。报告/指标矩阵在 _v2_subject_amounts_by_project 同步排除。
-    dyn_flat = [pair for pair in flat if _record_in_dynamic(pair[0])]
+    # 修#8.7: dyn_flat 只被 COST_CODE / METRICS / FEE_CATEGORY 消费, 其余视角不用 → 只在需要时算
+    # (省 ~120ms 每 FLOW/SUPPLIER/COST_SUMMARY/CONTRACT/WORKER_ROSTER 刷新)。
+    if not _DEAD_CODE_CLEANUP or view_mode in _DYN_FLAT_VIEWS:
+        dyn_flat = [pair for pair in flat if _record_in_dynamic(pair[0])]
+    else:
+        dyn_flat = []  # 不会被下面任何分支用到 (这些视角走 flat)
 
     if view_mode == ViewMode.COST_SUMMARY:
         rows = _build_cost_summary_view(

@@ -394,6 +394,15 @@ class GridMixin:
         已关闭/销毁的窗口（PyQt 包装的 C++ 对象失效）用 RuntimeError 兜底跳过
         （参考 ribbon eventFilter 的兜底）。
         """
+        # 修#6(用户逃生舱)+修#11(弹窗内自动批量编辑): 「暂停重算」期间, 或「上级完整行」类弹窗
+        # 打开期间(计数>0), 停掉所有界面重算/重画(主网格 + 子窗口), 只记 pending。编辑写库/入队/同步
+        # 全不受影响(那些在别的路径)。修#6 由用户点按钮恢复; 修#11 在弹窗全关时自动一次性刷新。
+        if (
+            getattr(self, "_v2_recompute_paused", False)
+            or getattr(self, "_v2_batch_edit_dialog_count", 0) > 0
+        ):
+            self._v2_pending_refresh = True
+            return
         self._v2_refresh_grid(records)
         for attr in (
             "_v2_parent_row_dialogs",
@@ -618,9 +627,9 @@ class GridMixin:
         ]
         # #7: 各项目预算工作簿合计(=Excel 权威总额, 与科目视角 footer 同源), 给付款合计「预算」列用,
         # 使付款动态 = max(已发生总, 预算总) 与科目动态完全一致(非标/归并预算项目 Σ叶子 ≠ Excel 合计)。
-        budget_total_by_project = {
-            str(pid): self._v2_budget_grand_total({str(pid)}) for pid in timelines
-        }
+        # 修#9.4: 一次批量取各项目当前预算版本(替代逐 pid _v2_budget_grand_total 的 N 次
+        # current_for_project); 每项目合计 = round(budget_amount, 2), 与逐 pid 调用逐字节相同。
+        budget_total_by_project = self._v2_budget_total_by_project(timelines)
         # #P1(owner 2026-06-20): 付款合计「已发生」锚 = 承诺口径(与状态栏/科目同源), 逐项目取。
         _canon_incurred = self._v2_canonical_incurred_by_project()
         incurred_total_by_project = {
@@ -861,8 +870,25 @@ class GridMixin:
             else None
         )
         result = self._v2_compute_contract_match(engine)
+        # 修#9.5: 预算逐码原先在循环里逐 pid 调 _v2_load_project_budgets_by_code({pid})(每次
+        # 1 条 current_for_project + 1 次大 JSON 解析, N 项目 = N 次解析); 改成一次性取全部项目再
+        # 按 project_id 重新分组——每条明细自带 "project_id", 过滤回单项目子集与逐 pid 调用逐字节
+        # 相同(同 recognized 行序)。COSTFLOW_BATCH_DB_PREFETCH=0 时回退逐 pid。
+        _budgets_by_pid = None
+        if os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0":
+            _budgets_all = self._v2_load_project_budgets_by_code(set(flat_by_pid.keys()))
+            _budgets_by_pid = {}
+            for _bare, _details in _budgets_all.items():
+                for _d in _details:
+                    _budgets_by_pid.setdefault(str(_d.get("project_id") or ""), {}).setdefault(
+                        _bare, []
+                    ).append(_d)
         for pid, flat_p in flat_by_pid.items():
-            budgets_p = self._v2_load_project_budgets_by_code({pid})
+            budgets_p = (
+                _budgets_by_pid.get(pid, {})
+                if _budgets_by_pid is not None
+                else self._v2_load_project_budgets_by_code({pid})
+            )
             nm = name_by_pid.get(pid)
             inscope = {nm} if nm else set()
             # 合同上下文(承诺额 + 合同名/额)收敛到本项目, 防跨项目串数据。
@@ -881,9 +907,7 @@ class GridMixin:
                 )
             # 费用类别分类只看本项目可见叶子挂的合同(按 row_id 裁剪 contracts_by_row)。
             row_ids_p = {str(getattr(sr, "row_id", "") or "") for _r, sr in flat_p}
-            contracts_p = {
-                rid: c for rid, c in contracts_by_row.items() if str(rid) in row_ids_p
-            }
+            contracts_p = {rid: c for rid, c in contracts_by_row.items() if str(rid) in row_ids_p}
             out[pid] = subject_amounts_by_code(
                 flat_p, cost_codes, contracts_p, budgets_p, budgets, overrides
             )
@@ -1863,6 +1887,11 @@ class GridMixin:
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
             return
+        # 修#6(用户逃生舱): 「暂停重算」期间不重建主网格(build_rows 是头号卡顿点), 只记 pending;
+        # 恢复时一次性算清。直接调本函数的路径(非经 _v2_refresh_all_views)也在此被拦。
+        if getattr(self, "_v2_recompute_paused", False):
+            self._v2_pending_refresh = True
+            return
         # Phase6: 指标卡条默认隐藏, 仅成本汇总在下方生成路径里重新显示。
         _strip = getattr(self, "_v2_metric_strip", None)
         if _strip is not None:
@@ -2332,8 +2361,20 @@ class GridMixin:
                 # (连局部闭包/lambda 会退化成 DirectConnection, 回调在后台线程跑 → 改控件必崩。)
                 # ctx/token 存 self 上, 回调用最新的; 陈旧 worker 的 done 经令牌判定丢弃。
                 self._v2_grid_build_ctx = ctx
+                # 修#2 (worker 协作取消): 启新 worker 前请求取消旧的 (若仍在跑)。flag=0 退回不取消。
+                import os as _os
+
+                if _os.environ.get("COSTFLOW_GRID_WORKER_CANCEL", "1") != "0":
+                    old = getattr(self, "_v2_grid_build_worker", None)
+                    if old is not None:
+                        try:
+                            if old.isRunning():
+                                old.cancel()
+                        except (RuntimeError, AttributeError):
+                            pass  # 已销毁/无 cancel → 忽略
                 # worker 跑的纯计算 fn 在后台线程执行(这是有意的); 信号槽才回界面线程。
-                fn = lambda: self._v2_grid_compute_rows(ctx)  # noqa: E731
+                # fn 接收 cancel-check 回调; 检查点查它 → 被取消提前返回 None (省 CPU + 不抢 DB 锁)。
+                fn = lambda _cc=None: self._v2_grid_compute_rows(ctx, cancel_check=_cc)  # noqa: E731
 
                 from costflow.workers.grid_build_worker import GridBuildWorker
 
@@ -2401,6 +2442,8 @@ class GridMixin:
         """后台 worker 算完(界面线程槽): 令牌仍最新才贴; 否则丢弃陈旧结果。"""
         if token != getattr(self, "_v2_refresh_token", None):
             return  # 用户又改了, 这是陈旧结果
+        if payload is None:
+            return  # 修#2: worker 被取消 (检查点返回 None) → 不贴
         ctx = getattr(self, "_v2_grid_build_ctx", None)
         if ctx is None:
             return
@@ -2513,13 +2556,22 @@ class GridMixin:
         gr_entry = gr_cache.get(view_val)
         return gr_entry is not None and gr_entry.get("sig") == grid_sig
 
-    def _v2_grid_compute_rows(self, ctx):
+    def _v2_grid_compute_rows(self, ctx, cancel_check=None):
         """data-grid 分支 COMPUTE 段(纯只读重活: 合同匹配 + build_rows)。
 
         这是未来 worker 在后台线程跑的**完全相同**的函数。只读, 不写共享状态(base-rows 缓存
         是写自身 dict, CPython 下原子, 与 worker 安全; 命中缓存时连 build_rows 都跳过)。
-        返回 ``(rows, contracts_by_row)``; 命中缓存时 contracts_by_row 为 None。"""
+        返回 ``(rows, contracts_by_row)``; 命中缓存时 contracts_by_row 为 None。
+
+        修#2: ``cancel_check`` 是可选回调 (worker 传入), 在 3 个检查点查; 返回 True 即提前返回
+        None (被取消, 界面据令牌/None 丢弃)。检查点只在固定边界, 永不留半套 (整段纯只读)。"""
         from costflow.views.presenter import build_rows
+
+        def _cancelled() -> bool:
+            try:
+                return bool(cancel_check and cancel_check())
+            except Exception:
+                return False
 
         records = ctx["records"]
         split_engine = ctx["split_engine"]
@@ -2533,6 +2585,9 @@ class GridMixin:
         is_cost_summary = ctx["is_cost_summary"]
         view_val = ctx["view_val"]
         grid_sig = ctx["grid_sig"]
+        # 修#2 检查点 1: 合同匹配前 (最贵的两步之一 ~25s 冷启)
+        if _cancelled():
+            return None
         # Phase 5.1/5.4 — pull contract aggregations from the engine so
         # the presenter can fill contract-band cells. Falls back to {}
         # when no contracts have been assigned yet (legacy / first-run).
@@ -2570,6 +2625,9 @@ class GridMixin:
             gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
             gr_cache[view_val] = gr_entry
         else:
+            # 修#2 检查点 2: build_rows 前 (最贵的两步之一 1.3-2.3s)
+            if _cancelled():
+                return None
             t0 = time.perf_counter()
             rows = build_rows(
                 records,
@@ -2620,6 +2678,9 @@ class GridMixin:
         # (footer 求和 0.24-0.38s 不再压界面线程)。footer 按**未经表头筛选**的 rows 算;
         # apply 段若检测到表头筛选改变了行集, 会按筛选后行重算(罕见路径)。build_footer_row 纯求和、
         # 不读 presenter 线程私有上下文, 故界面线程后续即便用它也一致。
+        # 修#2 检查点 3: footer 求和前 (0.24-0.38s)
+        if _cancelled():
+            return None
         from costflow.views.grid_columns import visible_columns
         from costflow.views.presenter import build_footer_row
 
@@ -2760,6 +2821,12 @@ class GridMixin:
                 mode = cycle[(idx + 1) % len(cycle)]
             if mode == self._v2_view_mode:
                 return
+            # 修#6(用户逃生舱): 切换到别的视角自动解除「暂停重算」(新视角要正确数据)。先补做暂停期间
+            # 被推迟的同步重导(不丢新数据), do_refresh=False 因为下面切换流程本身会刷新新视角。
+            if getattr(self, "_v2_recompute_paused", False) and hasattr(
+                self, "_v2_unpause_recompute"
+            ):
+                self._v2_unpause_recompute(do_refresh=False)
             # 视角切换默认退出成本汇总钻取（_v2_open_cost_summary_project 流程会
             # 通过 _v2_suppress_project_default_view 抑制这里的清理）。
             if not getattr(self, "_v2_suppress_project_default_view", False):
