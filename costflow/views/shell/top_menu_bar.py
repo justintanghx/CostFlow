@@ -115,6 +115,17 @@ def build_menus(window, parent) -> list:
     m_ai = QMenu(_t("menu.ai", "AI"), parent)
     add(
         m_ai,
+        _t("tb.ai.batch_cost_analysis", "批量 AI 分析流程造价…"),
+        "ai.batch_cost_analysis",
+    )
+    add(
+        m_ai,
+        _t("tb.ai.cost_analysis_summary", "AI 造价分析汇总…"),
+        "ai.cost_analysis_summary",
+    )
+    m_ai.addSeparator()
+    add(
+        m_ai,
         _t("tb.ai.install_translation_model", "安装本地翻译模型（已附带·免下载）"),
         "ai.install_translation_model",
     )
