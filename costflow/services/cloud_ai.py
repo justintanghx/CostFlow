@@ -177,10 +177,6 @@ class GatewayClient:
         b64 = base64.b64encode(image_bytes or b"").decode("ascii")
         return self._post("/ai/vision", {"image_base64": b64})
 
-    def translate(self, text: str, target: str = "zh") -> dict:
-        """翻译一段文本 → {translated, provider, cached}。"""
-        return self._post("/ai/translate", {"text": str(text or ""), "target": target})
-
     def chat(self, messages: list) -> dict:
         """对话 → {reply, provider}。messages = OpenAI 风格 [{'role','content'}]。"""
         return self._post("/ai/chat", {"messages": messages or []})
@@ -326,30 +322,3 @@ def build_gateway_client(
     """据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。"""
     kwargs.setdefault("ca_cert", _gateway_ca_pem())
     return GatewayClient(load_gateway_url(db), token_provider, **kwargs)
-
-
-def gateway_advice(client, prompt: str) -> str:
-    """(6) AI 管理建议: 调网关 ``/ai/chat`` 拿真建议(owner 2026-06-16 要真接入)。
-
-    系统提示锁定"资深造价工程师 + 简洁专业中文"; 事实由 ``review_result.advice_prompt`` 组好
-    (代码已算账, 模型只组织语言)。未登录 / 网关不可用 / 断网 / 额度满 / 出错 → 返回 ""
-    (静默留空, 绝不阻断核对主流程; 上层据空判定"未生成")。
-    """
-    prompt = str(prompt or "").strip()
-    if not prompt or client is None:
-        return ""
-    try:
-        if not client.is_available():
-            return ""
-        resp = client.chat(
-            [
-                {
-                    "role": "system",
-                    "content": "你是资深建筑造价工程师，给简洁、专业、可执行的中文管理建议。",
-                },
-                {"role": "user", "content": prompt},
-            ]
-        )
-    except Exception:  # noqa: BLE001 — 断网/未登录/额度满 → 静默留空, 不影响核对主流程
-        return ""
-    return str((resp or {}).get("reply") or "").strip()

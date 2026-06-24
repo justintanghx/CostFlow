@@ -22,7 +22,6 @@ from .translate import TranslationResult, translate_text
 
 ACTION_TRANSLATE = "translate.selected_cells"
 ACTION_DOWNLOAD = "download.selected_rows"
-ACTION_AI_ANALYZE = "ai.analyze_selection"
 ACTION_RECONCILE = "reconcile.local_selection"
 ACTION_MODIFY_DETAILS = "details.modify"
 
@@ -239,9 +238,6 @@ class RightClickActionService:
         return (
             self._menu_action(ACTION_TRANSLATE, "Translate selected cells", context, user_id),
             self._menu_action(ACTION_DOWNLOAD, "Download selected rows", context, user_id),
-            self._menu_action(
-                ACTION_AI_ANALYZE, "AI analyze selected rows/cells", context, user_id
-            ),
             self._menu_action(ACTION_MODIFY_DETAILS, "Modify details", context, user_id),
         )
 
@@ -323,28 +319,6 @@ class RightClickActionService:
                 "requests": tuple(asdict(request) for request in requests),
                 "results": tuple(asdict(result) for result in results),
             },
-        )
-
-    def ai_analyze_selection(
-        self, context: SelectionContext, *, user_id: str = "local"
-    ) -> ActionResult:
-        decision = self._ensure_permission(context, user_id, ACTION_VIEW)
-        if not decision.allowed:
-            return ActionResult(ACTION_AI_ANALYZE, False, decision.reason)
-        payloads = tuple(
-            _ai_payload(cell, context) for cell in (context.cells or _row_anchor_cells(context))
-        )
-        if self.ai_provider is None:
-            return ActionResult(
-                ACTION_AI_ANALYZE,
-                True,
-                payload={"ai_payloads": payloads, "analysis": None},
-            )
-        analysis = self.ai_provider.analyze(payloads)
-        return ActionResult(
-            ACTION_AI_ANALYZE,
-            True,
-            payload={"ai_payloads": payloads, "analysis": analysis},
         )
 
     def modify_details(self, context: SelectionContext, *, user_id: str = "local") -> ActionResult:

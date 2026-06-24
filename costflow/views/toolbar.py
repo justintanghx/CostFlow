@@ -299,42 +299,9 @@ class TopToolbar(QWidget):
 
         layout.addWidget(self._vline())
 
-        # ---- AI + translate ----
-        self.btn_ai = QToolButton(self)
-        self.btn_ai.setText("✦ AI ▾")
-        self.btn_ai.setToolTip("AI 分析功能")
-        ai_menu = QMenu(self.btn_ai)
-        # owner 2026-06-16: 旧"分析当前筛选项目"(无附件云端 LLM 分析)+ 其"配置 AI 模型/API Key"已退役
-        # (统一走右键「AI分析所选行」新流程, 用网关不用自配 key)。本地 AI 设置/对话框/识别文档保留。
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "本地 AI 设置（Ollama）…", lambda: self.triggered.emit("ai.local_settings", {})
-                ),
-                "tb.ai.local_settings",
-            )
-        )
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "本地体检 / 附件搜索…", lambda: self.triggered.emit("ai.health_check", {})
-                ),
-                "tb.ai.health_check",
-            )
-        )
-        self._i18n_actions.append(
-            (
-                ai_menu.addAction(
-                    "文件翻译…", lambda: self.triggered.emit("ai.file_translate", {})
-                ),
-                "tb.ai.file_translate",
-            )
-        )
-        self.btn_ai.setMenu(ai_menu)
-        self.btn_ai.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        layout.addWidget(self.btn_ai)
-
-        # 单元格翻译：统一走右键菜单「翻译所选单元格」(本地 Hy-MT2)，工具栏不再重复放按钮。
+        # AI 大清洗(2026-06-24): 工具栏「✦ AI ▾」下拉(本地 AI 设置 / 本地体检 / 文件翻译)
+        # 对应功能已删, 故整组移除。单元格翻译统一走右键菜单「翻译所选单元格」(本地 Hy-MT2)，
+        # 工具栏不再重复放按钮。
         # 项目 7 — 「在线表格 ▾」按钮已迁移到「科目释义与预算」栏，
         # 这里不再保留，避免顶栏元素过密。
         layout.addStretch(1)
@@ -431,7 +398,6 @@ class TopToolbar(QWidget):
             (self.btn_redo, "tb.redo", "tb.redo.tip"),
             (self.btn_columns, "tb.columns", "tb.columns.tip"),
             (self.btn_hide_splits, "tb.splits", "tb.splits.tip"),
-            (self.btn_ai, "tb.ai", "tb.ai.tip"),
         ]
         for widget, text_key, tip_key in pairs:
             widget.setText(t(text_key))

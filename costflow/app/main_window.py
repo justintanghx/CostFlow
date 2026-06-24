@@ -247,9 +247,6 @@ class MainWindow(
         self._split_precompute_worker = None  # SplitPrecomputeWorker, if running
         self._split_progress_dialog = None  # QProgressDialog, if shown
         self._costflow_split_fingerprint = ""  # current workbook fingerprint for lazy cache writes
-        self._v2_ai_worker = None  # AIAnalyzeWorker, if running
-        self._v2_ai_progress_dialog = None  # QProgressDialog, if shown
-        self._v2_ai_last_results = []  # last AI analysis response payloads
         self._data_source_import_worker = None  # DataSourceImportWorker, if running
         self._data_source_import_progress = None  # QProgressDialog, if shown
         self._translation_worker = None  # TranslationWorker, if running

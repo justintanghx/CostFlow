@@ -106,16 +106,6 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "zh": "当前：展示被拆分行。可在菜单中隐藏，或打开当前项目所有被拆分行。",
         "en": "Now: split rows shown. Use the menu to hide them or open the current project's.",
     },
-    "tb.ai": {"zh": "✦ AI ▾", "en": "✦ AI ▾"},
-    "tb.ai.tip": {"zh": "AI 分析功能", "en": "AI analysis"},
-    "tb.ai.analyze_filtered": {"zh": "分析当前筛选项目", "en": "Analyze Filtered Projects"},
-    "tb.ai.settings": {"zh": "配置 AI 模型 / API Key…", "en": "Configure AI Model / API Key…"},
-    "tb.ai.local_settings": {"zh": "本地 AI 设置（Ollama）…", "en": "Local AI Settings (Ollama)…"},
-    "tb.ai.health_check": {
-        "zh": "本地体检 / 附件搜索…",
-        "en": "Local Health Check / Search…",
-    },
-    "tb.ai.file_translate": {"zh": "文件翻译…", "en": "Translate File…"},
     "tb.ai.install_translation_model": {
         "zh": "安装本地翻译模型（已附带·免下载）",
         "en": "Install Local Translation Model (bundled · no download)",

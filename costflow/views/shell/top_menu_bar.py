@@ -113,11 +113,6 @@ def build_menus(window, parent) -> list:
 
     # ---- AI ----------------------------------------------------------------
     m_ai = QMenu(_t("menu.ai", "AI"), parent)
-    add(m_ai, _t("tb.ai.local_settings", "本地 AI 设置（Ollama）…"), "ai.local_settings")
-    add(m_ai, _t("tb.ai.doc_import", "AI 识别文档…"), "ai.doc_import")
-    add(m_ai, _t("tb.ai.local_review", "本地 AI 复核识别（所选/低置信行）"), "ai.local_review")
-    add(m_ai, _t("tb.ai.health_check", "本地体检 / 附件搜索…"), "ai.health_check")
-    add(m_ai, _t("tb.ai.file_translate", "文件翻译…"), "ai.file_translate")
     add(
         m_ai,
         _t("tb.ai.install_translation_model", "安装本地翻译模型（已附带·免下载）"),

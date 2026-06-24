@@ -12,7 +12,6 @@ from costflow.services.grid_filter_sort import (
     serialize_header_filters,
 )
 from costflow.services.right_click_actions import (
-    ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
     ACTION_TRANSLATE,
@@ -78,7 +77,6 @@ class GridContextMenuTest(unittest.TestCase):
             MenuAction(ACTION_MODIFY_DETAILS, "Modify details", True),
             MenuAction(ACTION_TRANSLATE, "Translate selected cells", True),
             MenuAction(ACTION_DOWNLOAD, "Download selected rows", True),
-            MenuAction(ACTION_AI_ANALYZE, "AI analyze", True),
         )
         from PyQt6.QtWidgets import QMenu
 
