@@ -84,12 +84,8 @@ def test_apply_spans_skips_frozen_mirror_when_flag_on(qapp):
     grid._apply_spans()
 
     # flag ON (default) → 0 frozen mirror calls
-    assert grid._frozen_view.clearSpans.call_count == 0, (
-        "flag ON 应跳过 _frozen_view.clearSpans"
-    )
-    assert grid._frozen_view.setSpan.call_count == 0, (
-        "flag ON 应跳过 _frozen_view.setSpan"
-    )
+    assert grid._frozen_view.clearSpans.call_count == 0, "flag ON 应跳过 _frozen_view.clearSpans"
+    assert grid._frozen_view.setSpan.call_count == 0, "flag ON 应跳过 _frozen_view.setSpan"
 
 
 def test_apply_spans_mirrors_frozen_when_flag_off(qapp):

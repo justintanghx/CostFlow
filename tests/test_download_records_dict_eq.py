@@ -17,9 +17,7 @@ import pytest
 def _stub_grid_with_record_ids(rids):
     """造一个最小 fake grid 暴露 grid_model().rows(), 每行只有 record_id + is_group=False。"""
 
-    grid_rows = [
-        types.SimpleNamespace(record_id=int(r), is_group=False) for r in rids
-    ]
+    grid_rows = [types.SimpleNamespace(record_id=int(r), is_group=False) for r in rids]
 
     class _Model:
         def rows(self):
@@ -45,7 +43,9 @@ def stub_window(loaded_window):
     # 失效 dict 让 lazy-rebuild
     window._download_records_by_id = None
     # 网格行命中 record_id 中前 100 个 + 后 50 个 (一些不在 filtered_records 也得照常 fall-through)
-    grid_rids = list(range(100)) + list(range(2000, 2050))  # 后 50 个 (>=1000) 在 filtered_records 里没有
+    grid_rids = list(range(100)) + list(
+        range(2000, 2050)
+    )  # 后 50 个 (>=1000) 在 filtered_records 里没有
     window._v2_dyn_grid = _stub_grid_with_record_ids(grid_rids)
     return window
 
@@ -68,13 +68,11 @@ def test_dict_vs_linear_same_output(stub_window, monkeypatch):
     assert len(old_out) == len(new_out), (
         f"old={len(old_out)} vs new={len(new_out)} — count mismatch"
     )
-    for i, (a, b) in enumerate(zip(old_out, new_out)):
+    for i, (a, b) in enumerate(zip(old_out, new_out, strict=True)):
         # 比 record_id 即可 (record 对象本身在两条路径中都从同一 source 取)
         old_rid = a.get("record_id") if isinstance(a, dict) else getattr(a, "record_id", None)
         new_rid = b.get("record_id") if isinstance(b, dict) else getattr(b, "record_id", None)
-        assert old_rid == new_rid, (
-            f"row {i}: old rid={old_rid} vs new rid={new_rid}"
-        )
+        assert old_rid == new_rid, f"row {i}: old rid={old_rid} vs new rid={new_rid}"
 
 
 def test_dict_lazy_rebuild_after_invalidation(stub_window, monkeypatch):

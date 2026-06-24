@@ -7,8 +7,6 @@ owner 报障: "上级完整行"弹窗里改"识别拆分金额"列, 软件硬校
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
@@ -19,9 +17,7 @@ from costflow.split_engine import SplitEngine
 
 def make_record(record_id=1, **values):
     raw = {key: str(value) for key, value in values.items()}
-    return Record(
-        record_id=record_id, excel_row=record_id + 1, raw=dict(raw), effective=dict(raw)
-    )
+    return Record(record_id=record_id, excel_row=record_id + 1, raw=dict(raw), effective=dict(raw))
 
 
 def make_engine_with_two_leaves(code="01-00-0000", total=100.0, first_amount=50.0):

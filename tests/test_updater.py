@@ -107,9 +107,7 @@ def test_check_for_update_floor_above_latest_is_ignored():
     # latest=2.1.0 + current=2.1.0 + floor=2.2.0(错配 > latest)
     # 原行为: supported_by_floor=False → 只读 + available=False → 死锁。
     # 修复后: floor 被忽略 → supported=True, 用户照常工作。
-    info = check_for_update(
-        {"latest_version": "2.1.0", "min_supported_version": "2.2.0"}, "2.1.0"
-    )
+    info = check_for_update({"latest_version": "2.1.0", "min_supported_version": "2.2.0"}, "2.1.0")
     assert info.supported  # 错配 floor 被忽略
     assert not info.available
 
@@ -350,7 +348,11 @@ def test_grace_period_beyond_7_days_emits_expired(tmp_path, monkeypatch, qapp):
 
     from costflow.services import update_checker
 
-    monkeypatch.setattr(update_checker, "fetch_manifest", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(
+        update_checker,
+        "fetch_manifest",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")),
+    )
 
     svc = UpdateCheckService("2.1.8", "https://x/manifest.json", db=db)
     got = []
@@ -370,7 +372,11 @@ def test_grace_period_no_cache_falls_back_to_failure(tmp_path, monkeypatch, qapp
     from costflow.services.update_checker import UpdateCheckService
 
     db = open_db(str(tmp_path / "t.db"))
-    monkeypatch.setattr(update_checker, "fetch_manifest", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(
+        update_checker,
+        "fetch_manifest",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")),
+    )
 
     svc = UpdateCheckService("2.1.8", "https://x/manifest.json", db=db)
     fails = []
@@ -446,7 +452,9 @@ def test_grace_period_handles_clock_skew_future_ts(tmp_path, monkeypatch, qapp):
     SettingsDAO(db).set(_CACHE_KEY_BLOB, json.dumps(blob))
 
     monkeypatch.setattr(
-        update_checker, "fetch_manifest", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down"))
+        update_checker,
+        "fetch_manifest",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")),
     )
     svc = UpdateCheckService("2.1.8", "https://x/m.json", db=db)
     got = []
@@ -469,7 +477,9 @@ def test_grace_period_success_refreshes_cache(tmp_path, monkeypatch, qapp):
     db = open_db(str(tmp_path / "t.db"))
     SettingsDAO(db).set(_CACHE_KEY_TS, "0")  # 老时间
 
-    monkeypatch.setattr(update_checker, "fetch_manifest", lambda *a, **k: {"latest_version": "2.1.8"})
+    monkeypatch.setattr(
+        update_checker, "fetch_manifest", lambda *a, **k: {"latest_version": "2.1.8"}
+    )
     svc = UpdateCheckService("2.1.8", "https://x/manifest.json", db=db)
     svc._safe_check()
     ts_now = SettingsDAO(db).get(_CACHE_KEY_TS)

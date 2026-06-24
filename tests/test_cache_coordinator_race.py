@@ -74,7 +74,7 @@ def test_concurrent_same_key_serializes_builder(db, monkeypatch):
 def test_disk_has_latest_revision_after_concurrent_writes(db, monkeypatch):
     """Race A 守卫: 多线程不同 revision 写同 key, 磁盘最终 built_at 是最大的那次。"""
     monkeypatch.setenv("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1")
-    coord = CacheCoordinator(db)
+    CacheCoordinator(db)  # 构造即建 presenter_cache 表(副作用), 下面的裸 INSERT 依赖它
     storage = CacheKey("ns", "rk").storage_key()
 
     # 手动模拟 UPSERT 守卫: 先写一个新 built_at, 再尝试写一个旧 built_at, 旧的应 no-op
@@ -180,7 +180,9 @@ def test_different_keys_dont_block_each_other(db, monkeypatch):
 
     def worker(i):
         start_barrier.wait()
-        coord.get(CacheKey("ns", f"key{i}"), builder, serializer=json.dumps, deserializer=json.loads)
+        coord.get(
+            CacheKey("ns", f"key{i}"), builder, serializer=json.dumps, deserializer=json.loads
+        )
 
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(5)]
     for t in threads:

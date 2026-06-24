@@ -13,10 +13,7 @@ flag: COSTFLOW_DEAD_CODE_CLEANUP (默认 1)。
 
 from __future__ import annotations
 
-import os
 from unittest.mock import patch
-
-import pytest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import ProjectIndex
