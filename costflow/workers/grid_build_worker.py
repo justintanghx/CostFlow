@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import traceback
 
@@ -29,6 +30,13 @@ class GridBuildWorker(QThread):
     Signals:
         done(token, payload)   — 计算成功; payload 是 fn 的返回值(界面线程据此 apply)
         failed(token, error)   — 计算抛错; 界面线程据此回退同步重建
+
+    修#2 (卡顿·worker 协作取消·2026-06-24): owner 真库 16 分钟内观察 8 个 worker 叠加并行
+    (token=3..10), 旧 worker 没取消机制跑到底虽然结果被 token 失配丢弃, 但跑期间消耗 CPU +
+    跟最新 worker 抢 DB 写锁 (实测 db.lock_wait 11650ms)。加**合作式**取消: ``cancel()`` 只置标志,
+    不调 ``QThread.terminate`` (强杀会泄漏 GIL/presenter._TLS, 必崩)。``fn`` 在固定检查点查
+    ``is_cancelled()`` → True 时返回 None 提前退出。取消只短路被 token check 已判定要丢弃的结果,
+    永不写半套 (整个 compute 是纯只读)。
     """
 
     done = pyqtSignal(int, object)
@@ -39,14 +47,29 @@ class GridBuildWorker(QThread):
         self._token = int(token)
         self._fn = fn
         self._label = str(label)
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        """请求合作式取消 (只置标志, fn 在检查点自行提前退)。"""
+        self._cancelled.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled.is_set()
 
     def run(self):  # 在后台线程执行
         t0 = time.perf_counter()
         try:
-            payload = self._fn()
+            # fn 可选接收一个 cancel-check 回调; 不接收的旧 fn 也兼容 (TypeError 兜底)。
+            try:
+                payload = self._fn(self.is_cancelled)
+            except TypeError:
+                payload = self._fn()
         except Exception as e:  # noqa: BLE001 — 任何计算异常都转成 failed, 界面回退同步路径
             traceback.print_exc()
             self.failed.emit(self._token, str(e))
+            return
+        if self._cancelled.is_set() or payload is None:
+            # 被取消 (或 fn 在检查点返回 None) → 不发 done, 界面据令牌/None 丢弃。
             return
         try:
             from costflow.services import perf_log
