@@ -78,6 +78,9 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "contract_ledger_line": _Mirror("cloud_contract_ledger_lines", ("id",)),
     "worker_master": _Mirror("cloud_worker_master", ("id",)),
     "off_process_cost": _Mirror("cloud_off_process_cost", ("id",)),
+    # 云端 AI 造价分析结果(待确认/已应用/已弃用): A 机分析、B 机能看 → 走镜像同步。
+    # 本地表名 ``ai_cost_analysis``(无 cloud_ 前缀, 与 split_rows 一样表名即镜像表), 主键 ``id``。
+    "ai_cost_analysis": _Mirror("ai_cost_analysis", ("id",)),
     # 个性化权限规则(Phase 5): 别机也按同一套规则判权 → 走镜像同步。
     "permission_rule": _Mirror("cloud_permission_rules", ("id",)),
     # 全量上云 Part 1(2026-06-17): 之前漏同步的用户数据 —— 预算工作簿/动态拍照/成本报告/

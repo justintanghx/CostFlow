@@ -47,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1314,6 +1314,7 @@ class Database:
         self._apply_v26()
         self._apply_v27()
         self._apply_v28()
+        self._apply_v29()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1920,6 +1921,41 @@ class Database:
             )
         except Exception:
             pass
+
+    def _apply_v29(self) -> None:
+        """v29 — 新增表 ``ai_cost_analysis``: 云端 AI 造价分析结果的持久化 + 多机同步。
+
+        「AI 分析流程造价」对一条流程产出一份拆分建议(待确认/已应用/已弃用)。本表把这份结果
+        落库, 让汇总窗误关后可重开、且**多机同步**(A 机分析、B 机能看)。与其它 ``cloud_*`` 主数据
+        同构: ``id`` (uuid) TEXT 主键 + ``org_id`` + 软删(``is_deleted``) + ``revision`` + 时间戳 TEXT
+        (epoch 串, 给 LWW)。镜像同步键 = ``id`` (见 MIRROR_ENTITIES['ai_cost_analysis'])。
+        纯增量、CREATE IF NOT EXISTS, 幂等可重跑。"""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS ai_cost_analysis (
+                id             TEXT PRIMARY KEY,
+                org_id         TEXT,
+                record_id      INTEGER,
+                project_id     TEXT,
+                status         TEXT,
+                reported_total REAL,
+                rows_json      TEXT,
+                advice         TEXT,
+                warnings_json  TEXT,
+                created_by     TEXT,
+                created_at     TEXT,
+                updated_at     TEXT,
+                revision       INTEGER NOT NULL DEFAULT 1,
+                is_deleted     INTEGER NOT NULL DEFAULT 0,
+                deleted_at     TEXT,
+                raw_json       TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_ai_cost_analysis_status
+                ON ai_cost_analysis(org_id, status);
+            CREATE INDEX IF NOT EXISTS idx_ai_cost_analysis_record
+                ON ai_cost_analysis(record_id);
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -4026,6 +4062,138 @@ class OffProcessCostDAO:
             "WHERE org_id=? AND id=?",
             (str(time.time()), org_id, id),
         )
+
+
+class AICostAnalysisDAO:
+    """云端 AI 造价分析结果(待确认 / 已应用 / 已弃用) + 多机同步。
+
+    「AI 分析流程造价」对一条流程(``record_id``)产出一份拆分建议 + 造价建议 + 警告, 落进本地表
+    ``ai_cost_analysis``(同步键 ``id``, 见 MIRROR_ENTITIES['ai_cost_analysis'])。汇总窗误关后可由
+    ``list_pending`` 重开; 多机由镜像同步共享(A 机分析、B 机能看)。
+
+    与其它 ``cloud_*`` 主数据同构: ``id`` uuid 主键、软删(``is_deleted``)、``revision``、时间戳 TEXT
+    (``str(time.time())`` epoch 串, 供 LWW)。``status`` ∈ {pending, applied, discarded}。
+    ``rows_json`` = AI 拆分行 ``[{project, code, amount, location}]`` 序列化; ``warnings_json`` = 警告列表。
+
+    每个写方法都 ``bump revision`` + 刷新 ``updated_at`` + ``SyncQueueDAO.enqueue``。入队是「belt &
+    suspenders」: outbox 触发器(``_ensure_outbox_triggers``)在武装时也会自动入队, 两路经
+    ``idx_sync_queue_pending_dedup`` 折叠成一条, 不会重复推。显式入队保证**未武装的环境(如单测)**
+    也能验证「每写必入队」, 并与 ``ProjectBudgetVersionDAO`` 一致。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+        self.sync_queue = SyncQueueDAO(db)
+
+    def _enqueue(self, org_id: str, id: str, action: str = "upsert") -> None:
+        """把单行入同步队列(主键 ``id``, payload 只带 org_id + id, 抽干时按键重读权威整行)。"""
+        try:
+            self.sync_queue.enqueue(
+                entity_type="ai_cost_analysis",
+                entity_key=str(id),
+                action=action,
+                payload={"org_id": org_id, "id": str(id)},
+            )
+        except Exception as e:  # noqa: BLE001 — 入队失败不连累本地写入
+            print(f"AICostAnalysisDAO enqueue warning: {e}")
+
+    def list_pending(self, org_id: str) -> List[sqlite3.Row]:
+        """待确认(status='pending' 且未删)的分析结果, 给汇总窗重开。新→旧。"""
+        return self.db.fetchall(
+            "SELECT * FROM ai_cost_analysis WHERE org_id=? AND status='pending' "
+            "AND COALESCE(is_deleted,0)=0 ORDER BY created_at DESC, id",
+            (org_id,),
+        )
+
+    def get(self, id: str) -> Optional[sqlite3.Row]:
+        return self.db.fetchone(
+            "SELECT * FROM ai_cost_analysis WHERE id=?", (str(id or "").strip(),)
+        )
+
+    def upsert(
+        self,
+        id: str = "",
+        *,
+        org_id: str = "local",
+        record_id: Optional[int] = None,
+        project_id: Optional[str] = None,
+        status: str = "pending",
+        reported_total: Optional[float] = None,
+        rows_json: Optional[str] = None,
+        advice: Optional[str] = None,
+        warnings_json: Optional[str] = None,
+        created_by: Optional[str] = None,
+    ) -> str:
+        """新增/更新一份分析结果。回传 ``id``(空则生成 uuid4)。编辑回传原 id → 冻结主键。"""
+        kid = str(id or "").strip() or uuid.uuid4().hex
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_cost_analysis(
+                    id, org_id, record_id, project_id, status, reported_total,
+                    rows_json, advice, warnings_json, created_by,
+                    created_at, updated_at, revision, is_deleted, deleted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                ON CONFLICT(id) DO UPDATE SET
+                    record_id=excluded.record_id,
+                    project_id=excluded.project_id,
+                    status=excluded.status,
+                    reported_total=excluded.reported_total,
+                    rows_json=excluded.rows_json,
+                    advice=excluded.advice,
+                    warnings_json=excluded.warnings_json,
+                    created_by=excluded.created_by,
+                    updated_at=excluded.updated_at,
+                    revision=ai_cost_analysis.revision+1,
+                    is_deleted=0,
+                    deleted_at=NULL
+                """,
+                (
+                    kid,
+                    org_id,
+                    record_id,
+                    project_id,
+                    status,
+                    reported_total,
+                    rows_json,
+                    advice,
+                    warnings_json,
+                    created_by,
+                    now,
+                    now,
+                ),
+            )
+        self._enqueue(org_id, kid, "upsert")
+        return kid
+
+    def mark_applied(self, id: str) -> None:
+        """把结果标为已应用(status='applied')。bump revision + 入队。"""
+        now = str(time.time())
+        kid = str(id or "").strip()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_cost_analysis SET status='applied', updated_at=?, "
+                "revision=revision+1 WHERE id=?",
+                (now, kid),
+            )
+        row = self.get(kid)
+        org_id = str(row["org_id"]) if row is not None else "local"
+        self._enqueue(org_id, kid, "upsert")
+
+    def soft_delete(self, id: str) -> None:
+        """弃用一份结果(status='discarded' + is_deleted=1)。bump revision + 入队(action=delete)。"""
+        now = str(time.time())
+        kid = str(id or "").strip()
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE ai_cost_analysis SET status='discarded', is_deleted=1, deleted_at=?, "
+                "updated_at=?, revision=revision+1 WHERE id=?",
+                (now, now, kid),
+            )
+        row = self.get(kid)
+        org_id = str(row["org_id"]) if row is not None else "local"
+        self._enqueue(org_id, kid, "delete")
 
 
 class FilterSynonymDAO:
