@@ -3489,10 +3489,10 @@ _Phase 4 M4.4 同步驱动 —— 定时 + 开/关软件 触发 ``SyncEngine.syn
 | method | `SyncDriverService.stop` | 50 |  |
 | method | `SyncDriverService.sync_async` | 54 | 非阻塞触发一次同步; 上一次还在跑就跳过(防重入堆积, 慢网下不雪崩)。 |
 | method | `SyncDriverService._safe_sync `(private)`` | 62 |  |
-| method | `SyncDriverService.converge_async` | 72 | 非阻塞触发一次「开机自动对齐」(对账 + 按需安全补齐, 见 ``SyncEngine.converge_if_needed``)。 |
-| method | `SyncDriverService._safe_converge `(private)`` | 81 |  |
-| method | `SyncDriverService.push_now_bounded` | 95 | 关软件收尾: 有界 best-effort push(只推不拉)。子线程跑, 最多等 ``timeout`` 秒, |
-| method | `SyncDriverService._safe_push `(private)`` | 102 |  |
+| method | `SyncDriverService.converge_async` | 102 | 非阻塞触发一次「开机自动对齐」(对账 + 按需安全补齐, 见 ``SyncEngine.converge_if_needed``)。 |
+| method | `SyncDriverService._safe_converge `(private)`` | 111 |  |
+| method | `SyncDriverService.push_now_bounded` | 125 | 关软件收尾: 有界 best-effort push(只推不拉)。子线程跑, 最多等 ``timeout`` 秒, |
+| method | `SyncDriverService._safe_push `(private)`` | 132 |  |
 
 ### `costflow/services/sync_engine.py`
 
