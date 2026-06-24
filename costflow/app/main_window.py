@@ -3043,6 +3043,8 @@ class MainWindow(
                 _fp = None
 
         try:
+            import time as _t_mod  # Wave7 instrument A: 合同匹配 4 段计时(仅缓存失效=真算时)
+
             from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
             from costflow.services.contract_matching import (
                 LeafKey,
@@ -3050,6 +3052,7 @@ class MainWindow(
                 match_contracts,
             )
 
+            _t0 = _t_mod.perf_counter()
             rec_by_id = {r.record_id: r for r in (self._costflow_records or [])}
             # 第二验收批·本批3/5: 合同台账 project_id 文本规范成主数据项目名(去 "S0042 " 前缀等),
             # 与叶子的 recognized_project_name 同口径, 让匹配 + 按项目 scoped 聚合对得上。
@@ -3102,9 +3105,28 @@ class MainWindow(
             # 重复合同导致的归属歧义)。台账装配+归一(_canon_project)+去重统一走 load_ledger_contracts。
             from costflow.services.contract_index import load_ledger_contracts
 
+            _t_leaves = _t_mod.perf_counter()
             contracts = load_ledger_contracts(self._costflow_db, "local", _canon_project)
+            _t_ledger = _t_mod.perf_counter()
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
+            _t_ov = _t_mod.perf_counter()
             result = match_contracts(leaves, contracts, overrides)
+            _t_match = _t_mod.perf_counter()
+            # Wave7 instrument A: 把 25s/次 的合同匹配拆 4 段写 perf.log, 下次卡顿一回放即知瓶颈在
+            # 收叶子 / 读台账 / 读 override / 匹配本体哪段。0 行为变化, 仅缓存失效真算时记一行。
+            try:
+                from costflow.services import perf_log as _pl
+
+                _pl.write(
+                    f"[perf] contract_match.breakdown "
+                    f"leaves={(_t_leaves - _t0) * 1000:.0f}ms "
+                    f"ledger={(_t_ledger - _t_leaves) * 1000:.0f}ms "
+                    f"overrides={(_t_ov - _t_ledger) * 1000:.0f}ms "
+                    f"match={(_t_match - _t_ov) * 1000:.0f}ms "
+                    f"n_leaves={len(leaves)} n_contracts={len(contracts)}"
+                )
+            except Exception:
+                pass
             # 修#1: 存缓存 (指纹在函数顶部已算好); 失败/未算指纹时不存, 退回每次现算。
             if _cache_on and _fp is not None and result is not None:
                 self._v2_contract_match_cache = (_fp, result)

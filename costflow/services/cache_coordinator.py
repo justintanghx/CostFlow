@@ -235,6 +235,18 @@ class CacheCoordinator:
                 self._trim_memory()
             if serializer is not None:
                 payload = serializer(value)
+                # Wave7 instrument C: 记每个 namespace 的 payload 大小(只在重建时), 让下次卡顿回放能
+                # 看出「哪个视图缓存的 JSON 有多大」—— 4MB 级 INSERT 在持锁期写就是 lock_wait 来源。
+                try:
+                    from costflow.services import perf_log as _pl
+
+                    _sz = len(payload) if payload is not None else 0
+                    if _sz >= 262144:  # 仅 ≥256KB 才记, 不刷屏
+                        _pl.write(
+                            f"[perf] cache.payload {key.namespace} {_sz / 1024:.0f}KB rev={revision}"
+                        )
+                except Exception:
+                    pass
                 # 修#5-B: UPSERT + built_at 守卫。老写 (built_at 更小) 自动 no-op, 磁盘永远最新。
                 self.db.execute(
                     """
