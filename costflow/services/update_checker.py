@@ -165,7 +165,16 @@ class UpdateCheckService(QObject):
 
             if is_velopack_installed():
                 try:
-                    result = vp_check(self._url, timeout=15.0)
+                    # ★self._url 是 manifest.json 完整 URL (老 Inno Setup 用), Velopack 需要根 URL
+                    # (它自己拼 /releases.win.json). 转换: 去掉 /manifest.json 后缀 + 拼 /velopack 子路径
+                    # owner 2026-06-25: COS 上 Velopack 文件路径 = /costflow/velopack/RELEASES + releases.win.json
+                    vp_url = self._url
+                    if vp_url.endswith("/manifest.json"):
+                        vp_url = vp_url[: -len("/manifest.json")] + "/velopack"
+                    elif vp_url.endswith(".json"):
+                        # 别的 manifest 文件名 (manifest-test.json 等)
+                        vp_url = vp_url.rsplit("/", 1)[0] + "/velopack"
+                    result = vp_check(vp_url, timeout=15.0)
                     # 把 VelopackCheckResult 转成 UpdateInfo + 缓存一份 "假" manifest 走 7 天宽限
                     fake_manifest = {
                         "latest_version": result.latest_version,

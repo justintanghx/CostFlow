@@ -3603,11 +3603,11 @@ _硬化 A4 自动更新检查 —— 启动后台问一下服务器「有没有�
 | method | `UpdateCheckService.__init__ `(private)`` | 137 |  |
 | method | `UpdateCheckService.check_async` | 154 | 非阻塞触发一次检查; 没配清单地址直接静默不做(不锁只读、不提醒)。 |
 | method | `UpdateCheckService._safe_check `(private)`` | 160 |  |
-| method | `UpdateCheckService._handle_cache_fallback `(private)`` | 203 | 共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed. |
-| class | `UpdateDownloadWorker` | 236 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
-| method | `UpdateDownloadWorker.__init__ `(private)`` | 250 |  |
-| method | `UpdateDownloadWorker.start` | 256 |  |
-| method | `UpdateDownloadWorker._run `(private)`` | 259 |  |
+| method | `UpdateCheckService._handle_cache_fallback `(private)`` | 212 | 共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed. |
+| class | `UpdateDownloadWorker` | 245 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
+| method | `UpdateDownloadWorker.__init__ `(private)`` | 259 |  |
+| method | `UpdateDownloadWorker.start` | 265 |  |
+| method | `UpdateDownloadWorker._run `(private)`` | 268 |  |
 
 ### `costflow/services/updater.py`
 

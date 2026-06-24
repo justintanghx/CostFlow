@@ -104,7 +104,11 @@ Step "1/6" "改 costflow/__init__.py __version__ = `"$Version`""
 $initPath = "costflow\__init__.py"
 $content = Get-Content $initPath -Raw
 $newContent = $content -replace '__version__ = "[^"]*"', "__version__ = `"$Version`""
-Set-Content -Path $initPath -Value $newContent -NoNewline -Encoding UTF8
+# ★关键: PowerShell 的 -Encoding UTF8 默认加 BOM, 会让 Python 解析报 invalid character U+FEFF.
+# 必须显式用 [System.IO.File]::WriteAllText (无 BOM) 或 -Encoding UTF8NoBOM (PS 6.0+).
+# 走 .NET API 兼容 PowerShell 5.1+, 永远无 BOM.
+$utf8NoBom = New-Object System.Text.UTF8Encoding $false
+[System.IO.File]::WriteAllText((Resolve-Path $initPath).Path, $newContent, $utf8NoBom)
 $actual = (Get-Content $initPath | Select-String '^__version__').Line
 Write-Host "  $actual"
 
