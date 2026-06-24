@@ -39,16 +39,36 @@ def _script_dir() -> str:
     return resolve_script_dir()
 
 
+def _bundles_appdata_dir() -> str:
+    """``%APPDATA%\\CostFlow\\bundles\\`` — Velopack 跨版本共享根。"""
+    from ..paths import appdata_base
+
+    return os.path.join(appdata_base(), "bundles")
+
+
 def bundled_ollama_exe() -> Optional[str]:
-    """随软件附带的 ollama.exe; 不存在(开发态/未打包)返回 None。"""
-    p = os.path.join(_script_dir(), RUNTIME_DIRNAME, "ollama.exe")
-    return p if os.path.isfile(p) else None
+    """随软件附带的 ollama.exe; 不存在(开发态/未打包)返回 None。
+
+    ★2026-06-24 Velopack 迁移: 优先查 ``%APPDATA%\\CostFlow\\bundles\\ollama_runtime\\`` (跨版本共享),
+    再 fallback 到老 Inno Setup 路径 ``<安装目录>/ollama_runtime/``。
+    """
+    velopack = os.path.join(_bundles_appdata_dir(), RUNTIME_DIRNAME, "ollama.exe")
+    if os.path.isfile(velopack):
+        return velopack
+    legacy = os.path.join(_script_dir(), RUNTIME_DIRNAME, "ollama.exe")
+    return legacy if os.path.isfile(legacy) else None
 
 
 def bundled_models_dir() -> Optional[str]:
-    """随软件附带的模型仓库(Ollama 布局, 含 blobs/)。"""
-    p = os.path.join(_script_dir(), MODELS_DIRNAME)
-    return p if os.path.isdir(os.path.join(p, "blobs")) else None
+    """随软件附带的模型仓库(Ollama 布局, 含 blobs/).
+
+    ★2026-06-24 Velopack 迁移: 与 bundled_ollama_exe 同款优先级 (APPDATA 优先, install 兜底)。
+    """
+    velopack = os.path.join(_bundles_appdata_dir(), MODELS_DIRNAME)
+    if os.path.isdir(os.path.join(velopack, "blobs")):
+        return velopack
+    legacy = os.path.join(_script_dir(), MODELS_DIRNAME)
+    return legacy if os.path.isdir(os.path.join(legacy, "blobs")) else None
 
 
 def _reachable(base: str, timeout: float = 1.5) -> Optional[dict]:

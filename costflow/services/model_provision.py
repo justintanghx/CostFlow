@@ -37,11 +37,26 @@ def ollama_store_dir() -> str:
 def bundle_dir() -> Optional[str]:
     """随软件附带的模型目录; 不存在(开发态/未打包模型)返回 None。
 
-    冻结态 = 安装目录(exe 旁)的 ``translation_model``; 源码态 = 仓库根同名目录(通常不存在)。
+    ★2026-06-24 Velopack 迁移: 优先查 ``%APPDATA%\\CostFlow\\bundles\\translation_model\\``
+    (Velopack 跨版本共享路径, 避免每次升级重下 1.1GB), 找不到再 fallback 到老 Inno Setup
+    路径 ``<安装目录>/translation_model/`` (向后兼容现有用户机)。
+
+    优先级:
+    1. ``%APPDATA%\\CostFlow\\bundles\\translation_model\\`` (Velopack + 新装用户)
+    2. ``<安装目录>/translation_model/`` (Inno Setup 老安装)
+    3. ``<repo>/translation_model/`` 源码态 (通常不存在)
+    都没有返 None。
     """
-    cand = os.path.join(resolve_script_dir(), BUNDLE_DIRNAME)
-    if os.path.isfile(os.path.join(cand, "MODELS.json")):
-        return cand
+    # 1. Velopack / 跨版本共享路径
+    from ..paths import appdata_base
+
+    velopack_cand = os.path.join(appdata_base(), "bundles", BUNDLE_DIRNAME)
+    if os.path.isfile(os.path.join(velopack_cand, "MODELS.json")):
+        return velopack_cand
+    # 2. Inno Setup 老安装路径 (frozen + 源码都走同一 resolve_script_dir)
+    legacy_cand = os.path.join(resolve_script_dir(), BUNDLE_DIRNAME)
+    if os.path.isfile(os.path.join(legacy_cand, "MODELS.json")):
+        return legacy_cand
     return None
 
 
