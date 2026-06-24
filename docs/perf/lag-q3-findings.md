@@ -311,3 +311,11 @@ The only safe wins here (exact/normalized-core short-circuits) already exist ups
 
 结论 reject: 收益只落在非用户路径, 且改动触及 vendor 识别语义可能改 SUPPLIER 金额, 越红线。若 hydrate 确实在丢用户手动更正, 应作为独立正确性 bug 处理 (让 hydrate 尊重 cell_state user 覆盖), 不要包装成"零行为差"的提速。
 
+
+## ★查证结论: 供应商覆盖"bug" —— 不是 bug (2026-06-24)
+REJECT「删第二次全表读」顺带提出 hydrate_recognition_from_db 可能冲掉用户手改供应商。**查证后确认不是 bug**:
+1. 编辑保存(editing.py:2005)把手改供应商写进 flow_transactions.recognized_vendor_*(state="manual") + cell_state。
+2. recognize_vendors_if_missing(master_data_sync.py:270)FROZEN: 只填 state 空的行, 跳过 manual/user。
+3. hydrate 读 flow_transactions(已是用户值)→ 不冲掉。
+REJECT 分析的漏洞=误以为 flow_transactions 只存自动值; 实际编辑也写 flow_transactions。
+owner 真库 cell_state 表为空(0 行)→ 当前零影响。守卫 tests/test_vendor_override_preserved.py 2 测钉死不变量。
