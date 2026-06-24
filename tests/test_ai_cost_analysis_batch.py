@@ -221,3 +221,63 @@ def test_summary_dialog_discard_cancel_keeps_row(qapp, monkeypatch):
     dlg._on_discard(dlg._entries[0])
     assert discarded == []  # 取消 → 不调 discard_cb
     assert dlg._table.rowCount() == 2  # 两条都在
+
+
+# ---------------------------------------------------------------------------
+# 4) 控制器接缝: 菜单接线 + 汇总 entries 解析(DAO → 汇总窗的唯一未测胶水)
+# ---------------------------------------------------------------------------
+
+
+def test_menu_has_batch_and_summary_entries(qapp):
+    """菜单「AI」含「批量分析」「汇总」两入口(守卫接线不被误删)。"""
+    from PyQt6.QtWidgets import QWidget
+
+    from costflow.views.shell.top_menu_bar import build_menus
+
+    parent = QWidget()
+    menus = build_menus(object(), parent)  # window 仅触发时才用, 构建不需真窗口
+    ai_menu = next(m for (_label, key, m) in menus if key == "ai")
+    texts = [a.text() for a in ai_menu.actions()]
+    assert any("批量" in t for t in texts), texts
+    assert any("汇总" in t for t in texts), texts
+
+
+def test_summary_entries_parse_from_dao(tmp_path):
+    """控制器 _v2_ai_cost_summary_entries: 读 pending 表 → 反序列化 rows + 拼警告摘要。"""
+    import json
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.db import AICostAnalysisDAO, Database
+
+    db = Database(str(tmp_path / "sum.db"))
+    dao = AICostAnalysisDAO(db)
+    dao.upsert(
+        org_id="local",
+        record_id=42,
+        status="pending",
+        reported_total=1000.0,
+        rows_json=json.dumps([{"project": "P", "code": "03-30-0010", "amount": 1000, "location": "室内"}]),
+        advice="价格合理",
+        warnings_json=json.dumps({"bad_json": False, "out_of_dict": 2}),
+        created_by="justin",
+    )
+
+    class _Stub:
+        _costflow_db = db
+
+        def _record_by_id(self, rid):  # 解析不出 Record → 标签回退「流程 N」
+            return None
+
+    entries = AnalysisMixin._v2_ai_cost_summary_entries(_Stub())
+    assert len(entries) == 1
+    e = entries[0]
+    assert e["record_id"] == 42
+    assert e["label"] == "流程 42"  # rec=None 回退
+    assert e["rows"] == [{"project": "P", "code": "03-30-0010", "amount": 1000, "location": "室内"}]
+    assert e["status"] == "pending"
+    assert e["advice"] == "价格合理"
+    assert "2 行待人工配码" in e["warn_text"]  # out_of_dict=2 → 摘要
+
+    # 应用后(标 applied)不再出现在 pending 列表。
+    dao.mark_applied(e["id"])
+    assert AnalysisMixin._v2_ai_cost_summary_entries(_Stub()) == []
