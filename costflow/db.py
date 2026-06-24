@@ -53,6 +53,9 @@ SCHEMA_VERSION = 28
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
 # 用 800/chunk 留余量给 org_id 等前导参数。
 _BATCH_DB_PREFETCH = os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0"
+# 卡顿·修#14(2026-06-24): all_rows 把每行 sqlite3.Row 用 {k:row[k] for k in row.keys()} 逐键物化成 dict;
+# 改 dict(zip(keys,row)) 按列位置整体打包(单表 SELECT* 无重名列 → 等价)。启动期 29,981 行少建大量临时。
+_FAST_ALL_ROWS_ZIP = os.environ.get("FAST_ALL_ROWS_ZIP", "1") != "0"
 
 
 def _chunks(seq, n: int = 800):
@@ -2826,15 +2829,17 @@ class FlowTransactionDAO:
         }
 
     def all_rows(self) -> List[Dict[str, object]]:
-        return [
-            {key: row[key] for key in row.keys()}
-            for row in self.db.fetchall(
-                """
-                SELECT * FROM flow_transactions
-                ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
-                """
-            )
-        ]
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM flow_transactions
+            ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
+            """
+        )
+        if not _FAST_ALL_ROWS_ZIP or not rows:
+            return [{key: row[key] for key in row.keys()} for row in rows]
+        # 修#14: 列名取一次, 各行按位置 zip 打包(等价: 单表 SELECT* 无重名列)。
+        keys = rows[0].keys()
+        return [dict(zip(keys, row)) for row in rows]
 
     def count(self) -> int:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")

@@ -1091,12 +1091,15 @@ class SplitEngine:
         code_raw = split_multi_token(record.get("sw_cost_code"))
         projects = list(dict.fromkeys(proj_raw))
         codes = list(dict.fromkeys(code_raw))
-        total = ac._to_float(record.get("amount"))
+        # 卡顿·修#17(2026-06-24): amount 原读两次(_to_float + amount_blank), record.get 是纯字典取值
+        # (schema.py:269, 无副作用, 中间无人改 record)。读一次存局部复用 = 纯重构, 逐字节等价, 不需 flag。
+        amount_raw = record.get("amount")
+        total = ac._to_float(amount_raw)
         flow_split_amt = record.get("flow_split_amount", "")
         amt_raw = split_multi_token(flow_split_amt)
         detail_projects = split_multi_token(record.get("desc_details"))
         parsed_amts = [ac._to_float(a) for a in amt_raw]
-        amount_blank = not (record.get("amount") or "").strip()
+        amount_blank = not (amount_raw or "").strip()
 
         # 流程拆分金额给出每个分项金额时 → 一项一行、保留重复成本码 (决策Q1)。
         has_entry_amounts = len(amt_raw) >= 2
