@@ -141,6 +141,9 @@ class MainWindow(
         # 防忘了关)。_v2_pending_refresh 记暂停期间是否积累过刷新, 恢复时一次性算清。
         self._v2_recompute_paused = False
         self._v2_pending_refresh = False
+        # 修#11(卡顿·弹窗内自动批量编辑·2026-06-24): 「上级完整行」类弹窗打开期间, 编辑只写库+入队
+        # 不重算, 全部弹窗关闭时一次性刷新。计数>0 即处于批量模式(见 _v2_enter/_exit_batch_edit_dialog)。
+        self._v2_batch_edit_dialog_count = 0
         self.task_list = []
         self.active_tasks_by_row = {}
         self.failed_task_list = []
@@ -774,6 +777,36 @@ class MainWindow(
                 self._v2_refresh_all_views(self.filtered_records)
             except Exception as e:  # noqa: BLE001
                 print(f"resume recompute refresh warning: {e}")
+
+    # ---- 修#11: 「上级完整行」弹窗内自动批量编辑 ----
+    def _v2_enter_batch_edit_dialog(self, dlg) -> None:
+        """登记一个「上级完整行」类弹窗进入批量编辑模式。
+
+        期间(计数>0)用户在弹窗里改任何一格: 正常写库 + 入 sync_queue + 推拉云端, 但 _v2_refresh_all_views
+        短路只记 pending(不重算主网格/其它弹窗/本弹窗)。弹窗 ``finished`` 时递减计数, 全关(归零)且这期间
+        有积累改动 → 一次性完整刷新一次。flag COSTFLOW_BATCH_EDIT_DIALOG_PAUSE=0 时是 no-op(退回老行为:
+        每次编辑都全量 refresh)。``finished`` 在已有「从列表移除」槽之后连接, 故刷新时本弹窗已不在列表。"""
+        import os as _os
+
+        if _os.environ.get("COSTFLOW_BATCH_EDIT_DIALOG_PAUSE", "1") == "0":
+            return
+        self._v2_batch_edit_dialog_count = getattr(self, "_v2_batch_edit_dialog_count", 0) + 1
+        try:
+            dlg.finished.connect(lambda _=None: self._v2_exit_batch_edit_dialog())
+        except Exception as e:  # noqa: BLE001 — 连接失败不影响弹窗本身
+            print(f"batch-edit dialog register warning: {e}")
+
+    def _v2_exit_batch_edit_dialog(self) -> None:
+        """弹窗关闭: 递减批量编辑计数; 归零且期间有积累改动 → 一次性完整刷新。"""
+        self._v2_batch_edit_dialog_count = max(
+            0, getattr(self, "_v2_batch_edit_dialog_count", 0) - 1
+        )
+        if self._v2_batch_edit_dialog_count == 0 and getattr(self, "_v2_pending_refresh", False):
+            self._v2_pending_refresh = False
+            try:
+                self._v2_refresh_all_views(self.filtered_records)
+            except Exception as e:  # noqa: BLE001 — 收尾刷新失败不连累关窗
+                print(f"batch-edit dialog flush refresh warning: {e}")
 
     def _v2_update_pause_ui(self) -> None:
         """同步「暂停重算」按钮外观 + 状态栏常驻提示。"""
@@ -4488,6 +4521,8 @@ class MainWindow(
                 self._v2_parent_row_dialogs.remove(d) if d in self._v2_parent_row_dialogs else None
             )
         )
+        # 修#11: 弹窗打开期间编辑只写库不重算, 关窗一次性刷新(在「移除列表」槽之后连接, 刷新时已不含本窗)。
+        self._v2_enter_batch_edit_dialog(dlg)
         return dlg
 
     def _v2_show_contract_processes(self, contract_id: str, contract_label: str = "") -> None:

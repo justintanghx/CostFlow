@@ -239,9 +239,7 @@ class EditingMixin:
             caller = " | ".join(
                 ln.strip() for ln in traceback.format_stack(limit=5)[:-1] if "File" in ln
             )[-320:]
-            perf_log.mark(
-                "SPLIT-PRECOMPUTE-SCHEDULED", records=len(records or []), caller=caller
-            )
+            perf_log.mark("SPLIT-PRECOMPUTE-SCHEDULED", records=len(records or []), caller=caller)
         except Exception:
             pass
         worker = getattr(self, "_split_precompute_worker", None)
@@ -285,7 +283,14 @@ class EditingMixin:
                 pid = rid.removeprefix("project-info-")
                 return {"project_id": pid} if pid else {}
             if rid.startswith(
-                ("supplier-", "cost-code-dict-", "ledger-", "worker-", "contractsplit-", "contract-")
+                (
+                    "supplier-",
+                    "cost-code-dict-",
+                    "ledger-",
+                    "worker-",
+                    "contractsplit-",
+                    "contract-",
+                )
             ):
                 return {}
             if rid.startswith("summary-"):
@@ -1303,9 +1308,7 @@ class EditingMixin:
                 scope_cost_code=code,
                 recognized_name=recognized_override,
             )
-            self._v2_enqueue_sync(
-                "worker_master", saved_wid, {"org_id": "local", "id": saved_wid}
-            )
+            self._v2_enqueue_sync("worker_master", saved_wid, {"org_id": "local", "id": saved_wid})
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
@@ -1376,7 +1379,8 @@ class EditingMixin:
             elif col_key == "op_pay_date":
                 if val and parse_payment_date(val) is None:
                     QMessageBox.warning(
-                        self, "无流程成本",
+                        self,
+                        "无流程成本",
                         "支付时间必须是 8 位 YYYYMMDD(如 20241015)。付款视角按它分月取数。",
                     )
                     self._v2_refresh_grid()  # 还原非法输入
@@ -1389,7 +1393,16 @@ class EditingMixin:
                 return
             # 新建(空 id)且整行仍空 → 不创建空记录。
             if not oid and not any(
-                fields[k] for k in ("project_name", "cost_code", "amount", "cost_item", "cost_desc", "payee", "pay_date")
+                fields[k]
+                for k in (
+                    "project_name",
+                    "cost_code",
+                    "amount",
+                    "cost_item",
+                    "cost_desc",
+                    "payee",
+                    "pay_date",
+                )
             ):
                 self._v2_refresh_grid()
                 return
@@ -1428,7 +1441,9 @@ class EditingMixin:
             from costflow.views.presenter import contract_project_ids
 
             dao = ContractLedgerDAO(db)
-            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            resolver = (
+                self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            )
 
             def _to_id(tok):
                 t = str(tok or "").strip()
@@ -2146,6 +2161,8 @@ class EditingMixin:
                 else None
             )
         )
+        # 修#11: 弹窗打开期间编辑只写库不重算, 关窗一次性刷新(在「移除列表」槽之后连接, 刷新时已不含本窗)。
+        self._v2_enter_batch_edit_dialog(dlg)
 
     def _v2_save_contract_name(self, record_id, value, row_id=None):
         """Persist 合同名称 edits to ContractEngine so refresh keeps the value."""
@@ -2493,9 +2510,7 @@ class EditingMixin:
             action="insert_split",
         )
         # 审计(owner 2026-06-16): 手动新增拆分行 → 进统一「修改记录」(谁=当前登录用户)。
-        self._v2_log_row_insert(
-            record_id=new_row.record_id, row_id=new_row.row_id, kind="拆分行"
-        )
+        self._v2_log_row_insert(record_id=new_row.record_id, row_id=new_row.row_id, kind="拆分行")
         self._v2_refresh_grid()
 
     def _v2_delete_split_row(self, row_id: str) -> None:
@@ -2563,7 +2578,9 @@ class EditingMixin:
                     f"WHERE org_id='local' AND is_user_modified=1 AND row_id IN ({ph})",  # noqa: S608
                     (str(_t.time()), *deleted_ids),
                 )
-                self._v2_enqueue_split_rows([record_id])  # tombstone \u4ee5\u6700\u65b0\u6001\u518d\u5165\u961f\u4e0a\u4e91
+                self._v2_enqueue_split_rows(
+                    [record_id]
+                )  # tombstone \u4ee5\u6700\u65b0\u6001\u518d\u5165\u961f\u4e0a\u4e91
             except Exception as e:  # noqa: BLE001 \u2014 \u8f6f\u5220/\u5165\u961f\u5931\u8d25\u4e0d\u963b\u65ad\u672c\u5730\u5220\u9664
                 print(f"split soft-delete sync warning: {e}")
         if parent_row_id:

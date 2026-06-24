@@ -394,9 +394,13 @@ class GridMixin:
         已关闭/销毁的窗口（PyQt 包装的 C++ 对象失效）用 RuntimeError 兜底跳过
         （参考 ribbon eventFilter 的兜底）。
         """
-        # 修#6(用户逃生舱): 「暂停重算」期间停掉所有界面重算/重画(主网格 + 子窗口),
-        # 只记 pending; 恢复时一次性算清。编辑写库/同步全不受影响(那些在别的路径)。
-        if getattr(self, "_v2_recompute_paused", False):
+        # 修#6(用户逃生舱)+修#11(弹窗内自动批量编辑): 「暂停重算」期间, 或「上级完整行」类弹窗
+        # 打开期间(计数>0), 停掉所有界面重算/重画(主网格 + 子窗口), 只记 pending。编辑写库/入队/同步
+        # 全不受影响(那些在别的路径)。修#6 由用户点按钮恢复; 修#11 在弹窗全关时自动一次性刷新。
+        if (
+            getattr(self, "_v2_recompute_paused", False)
+            or getattr(self, "_v2_batch_edit_dialog_count", 0) > 0
+        ):
             self._v2_pending_refresh = True
             return
         self._v2_refresh_grid(records)
