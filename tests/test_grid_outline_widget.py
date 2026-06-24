@@ -24,23 +24,51 @@ class GridOutlineWidgetTest(unittest.TestCase):
         self.addCleanup(g.deleteLater)
         self.assertIsInstance(g.verticalHeader(), OutlineHeader)
 
-    def test_toggle_hides_children_on_both_views(self):
+    def test_toggle_hides_children_on_main_view(self):
+        # 修#10 (2026-06-24): _frozen_view 自 2026-06-20 单控件 refactor 后永久隐藏, 折叠只需主视图
+        # 生效即可 (冻结列由 paintEvent 原地画, 不读 _frozen_view 的 isRowHidden)。原断言
+        # g._frozen_view.isRowHidden(1) 是在 pin 死视角的镜像行为, 已删 (默认 flag ON 跳过镜像)。
         g = Grid()
         self.addCleanup(g.deleteLater)
         g.set_rows([_row("a", 1), _row("b", 2), _row("c", 3), _row("d", 1)])
         self.assertEqual(g._model.outline_groups(), {0: (1, 2), 1: (2, 2)})
         for r in range(4):
             self.assertFalse(g.isRowHidden(r))
-        # 折叠 L1(行0) → 子行 1,2 隐藏(主视图 + 冻结列视图)
+        # 折叠 L1(行0) → 子行 1,2 在主视图隐藏
         g._on_outline_toggle(0)
         self.assertTrue(g.isRowHidden(1))
         self.assertTrue(g.isRowHidden(2))
-        self.assertTrue(g._frozen_view.isRowHidden(1))
         self.assertFalse(g.isRowHidden(3))  # 同级 L1 不受影响
         # 展开 → 恢复
         g._on_outline_toggle(0)
         self.assertFalse(g.isRowHidden(1))
-        self.assertFalse(g._frozen_view.isRowHidden(1))
+
+    def test_toggle_mirrors_frozen_view_when_flag_off(self):
+        # 修#10 回退验证: COSTFLOW_DROP_FROZEN_VIEW_MIRROR=0 时老镜像行为完整保留
+        import importlib
+        import os
+
+        import costflow.views.grid as grid_mod
+
+        os.environ["COSTFLOW_DROP_FROZEN_VIEW_MIRROR"] = "0"
+        try:
+            importlib.reload(grid_mod)
+            g = grid_mod.Grid()
+            self.addCleanup(g.deleteLater)
+            g.set_rows(
+                [
+                    grid_mod.GridRow(row_id="a", record_id=0, level=0, cost_code_level=1),
+                    grid_mod.GridRow(row_id="b", record_id=0, level=0, cost_code_level=2),
+                    grid_mod.GridRow(row_id="c", record_id=0, level=0, cost_code_level=3),
+                    grid_mod.GridRow(row_id="d", record_id=0, level=0, cost_code_level=1),
+                ]
+            )
+            g._on_outline_toggle(0)
+            # flag OFF → 镜像应生效
+            self.assertTrue(g._frozen_view.isRowHidden(1))
+        finally:
+            os.environ.pop("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", None)
+            importlib.reload(grid_mod)
 
     def test_nested_collapse_independent(self):
         g = Grid()

@@ -43,11 +43,30 @@ def _ratio(num: float, den: float):
     return round(num / den, 2) if den else None
 
 
+def level_dynamic(incurred, budget) -> float:
+    """某层级(总额/一级/二级/费用类别)的动态成本 = 已发生 + 待发生; 待发生 = max(0, 预算 − 已发生)。
+
+    ★owner 2026-06-23 铁律: 动态成本一律**以科目视角口径为准**, 成本报告只取数汇总、绝不自创算法。
+    科目视角在**每一级**都按「该级预算 − 该级已发生」算待发生(presenter._build_cost_code_view 父级行同此),
+    **不是**把各叶子码的待发生逐个相加(那样未超支码的剩余预算会被累加 → 总额虚高, 与科目视角合计/状态栏
+    对不上)。本函数即该级口径, 供报告各级(总额/一级/费用类别/后评估层级)统一调用, 保证报告数字==科目视角。"""
+    inc = _f(incurred)
+    return round(inc + max(0.0, _f(budget) - inc), 2)
+
+
+def total_dynamic(totals: dict) -> float:
+    """报告总动态成本(=科目视角合计行/状态栏口径): 总已发生 + max(0, 总预算 − 总已发生)。
+
+    **不取** ``totals['dynamic']``(那是各码 own 动态之和=逐叶子待发生相加, 与科目视角合计不一致)。"""
+    t = totals or {}
+    return level_dynamic(t.get("incurred"), t.get("budget"))
+
+
 def budget_exec_ratio(totals: dict):
-    """预算执行比例 = 总动态 ÷ 总预算(决策: 本期动态占预算比); 无预算 → None。"""
+    """预算执行比例 = 总动态 ÷ 总预算(科目视角口径, 见 total_dynamic); 无预算 → None。"""
     t = totals or {}
     b = _f(t.get("budget"))
-    return round(_f(t.get("dynamic")) / b, 4) if b else None
+    return round(total_dynamic(t) / b, 4) if b else None
 
 
 def deviation_reason(budget: float, dynamic: float, *, has_budget: bool = True) -> str:
@@ -145,6 +164,10 @@ def code_hierarchy_rows(snapshot: dict, desc_by_code: dict | None = None, area: 
         tree.setdefault(l1, {}).setdefault(l2, []).append(c)
 
     def _row(level, code, desc, b, d):
+        # owner 2026-06-24 大改造规则 7: 报告同 加「预算结余」列, 与「预算超支」严格 > 互斥。
+        # 严格 > 显, 否则 None (报告渲染层把 None 渲染成"—"或空)。
+        overrun = round(d - b, 2) if b > 0 and d > b else None
+        surplus = round(b - d, 2) if b > 0 and b > d else None
         return {
             "level": level,
             "code": code,
@@ -153,21 +176,25 @@ def code_hierarchy_rows(snapshot: dict, desc_by_code: dict | None = None, area: 
             "budget_per_area": _ratio(b, area),
             "dynamic": round(d, 2),
             "dynamic_per_area": _ratio(d, area),
-            "deviation": round(d - b, 2),
+            "deviation": round(d - b, 2),  # 保留旧字段 (向后兼容; 带符号 = 动态-预算)
+            "overrun": overrun,  # 新 (严格 > 显, 否则 None)
+            "surplus": surplus,  # 新
             "reason": deviation_reason(b, d, has_budget=b > 0),
             "analysis": summary_analysis(b, d, has_budget=b > 0),
         }
 
     out: list = []
     for l1 in sorted(tree):
-        l1_b = sum(_f(c.get("budget")) for l2 in tree[l1].values() for c in l2)
-        l1_d = sum(_f(c.get("dynamic")) for l2 in tree[l1].values() for c in l2)
-        out.append(_row(1, l1, desc_by_code.get(l1, "") or l1, l1_b, l1_d))
+        leaves1 = [c for l2 in tree[l1].values() for c in l2]
+        l1_b = sum(_f(c.get("budget")) for c in leaves1)
+        l1_inc = sum(_f(c.get("incurred")) for c in leaves1)
+        # L1/L2 动态 = 该级「已发生 + max(0,预算−已发生)」(科目视角逐级口径), 非子级动态之和。
+        out.append(_row(1, l1, desc_by_code.get(l1, "") or l1, l1_b, level_dynamic(l1_inc, l1_b)))
         for l2 in sorted(tree[l1]):
             leaves2 = tree[l1][l2]
             l2_b = sum(_f(c.get("budget")) for c in leaves2)
-            l2_d = sum(_f(c.get("dynamic")) for c in leaves2)
-            out.append(_row(2, l2, desc_by_code.get(l2, "") or l2, l2_b, l2_d))
+            l2_inc = sum(_f(c.get("incurred")) for c in leaves2)
+            out.append(_row(2, l2, desc_by_code.get(l2, "") or l2, l2_b, level_dynamic(l2_inc, l2_b)))
             for c in sorted(leaves2, key=lambda x: str(x.get("code") or "")):
                 out.append(
                     _row(
@@ -193,13 +220,16 @@ def aggregate_by_l1(snapshot: dict, desc_by_code: dict | None = None) -> dict:
         if not l1:
             continue
         o = out.setdefault(
-            l1, {"desc": str(desc_by_code.get(l1, "") or ""), "budget": 0.0, "dynamic": 0.0}
+            l1,
+            {"desc": str(desc_by_code.get(l1, "") or ""), "budget": 0.0, "incurred": 0.0},
         )
         o["budget"] += _f(c.get("budget"))
-        o["dynamic"] += _f(c.get("dynamic"))
+        o["incurred"] += _f(c.get("incurred"))
     for o in out.values():
         o["budget"] = round(o["budget"], 2)
-        o["dynamic"] = round(o["dynamic"], 2)
+        o["incurred"] = round(o["incurred"], 2)
+        # 动态 = 该一级「已发生 + max(0,预算−已发生)」(科目视角逐级口径), 非各码动态之和。
+        o["dynamic"] = level_dynamic(o["incurred"], o["budget"])
     return out
 
 
@@ -210,13 +240,16 @@ def aggregate_by_fee_category(snapshot: dict) -> dict:
     判分包商/否则按码判人工材料其他, 与费用类别视角同口径)。旧快照无 fee_category 时退回按码/描述
     分类(此时不据 incurred 判分包商——incurred 含无合同付款, 据它判会把直付码误判分包商)。
     """
-    out = {cat: 0.0 for cat in FEE_CATEGORIES}
+    inc = {cat: 0.0 for cat in FEE_CATEGORIES}
+    bud = {cat: 0.0 for cat in FEE_CATEGORIES}
     for c in (snapshot or {}).get("codes", []) or []:
         cat = str(c.get("fee_category") or "") or classify_fee_category(
             str(c.get("code") or ""), str(c.get("desc") or ""), 0.0
         )
-        out[cat] = out.get(cat, 0.0) + _f(c.get("dynamic"))
-    return {k: round(v, 2) for k, v in out.items()}
+        inc[cat] = inc.get(cat, 0.0) + _f(c.get("incurred"))
+        bud[cat] = bud.get(cat, 0.0) + _f(c.get("budget"))
+    # 动态 = 每类「该类已发生 + max(0,该类预算−该类已发生)」(科目视角逐级口径), 非各码动态之和。
+    return {k: level_dynamic(inc[k], bud.get(k, 0.0)) for k in inc}
 
 
 def large_deviation_rows(snapshot: dict, top_n: int = 10) -> list:

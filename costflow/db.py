@@ -47,7 +47,23 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
+
+# 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
+# flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
+# 用 800/chunk 留余量给 org_id 等前导参数。
+_BATCH_DB_PREFETCH = os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0"
+# 卡顿·修#14(2026-06-24): all_rows 把每行 sqlite3.Row 用 {k:row[k] for k in row.keys()} 逐键物化成 dict;
+# 改 dict(zip(keys,row)) 按列位置整体打包(单表 SELECT* 无重名列 → 等价)。启动期 29,981 行少建大量临时。
+_FAST_ALL_ROWS_ZIP = os.environ.get("FAST_ALL_ROWS_ZIP", "1") != "0"
+
+
+def _chunks(seq, n: int = 800):
+    """把序列切成每 n 个一块 (SQLite IN-list 参数上限保护)。"""
+    items = list(seq)
+    for i in range(0, len(items), n):
+        yield items[i : i + n]
+
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -128,6 +144,14 @@ class Database:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        # 卡顿根治(2026-06-23 用户机日志: WAL 在会话中长到 ~90MB 且读者钉住无法回收 → RO 全表扫描在巨
+        # WAL 上读放大成几十秒; 主线程状态栏刷新冻 45-94 秒)。两道物理加固(只改"WAL 何时回收/读多久肯
+        # 等锁", 数据一字节不变):
+        #  ① busy_timeout=5000: 短暂锁冲突(如 checkpoint 抢 WAL 写锁瞬间)时读等最多 5s 而非立刻 BUSY 失败。
+        #  ② wal_autocheckpoint=1000: 每积 1000 页(~4MB)自动 PASSIVE checkpoint, 把 WAL 落回主库、空间复用,
+        #     防止它被反复重拆/同步写撑到 90MB。(显式设, 不依赖默认。)
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA wal_autocheckpoint=1000")
         self._migrate()
         # 卡顿根治(2026-06-23 真实库实测: 写锁串行化所有只读查询, replace_source 12s 大事务期间
         # 界面/同步/心跳的读全等 8-13s → 界面冻死)。WAL 支持并发读: 单开一条**只读连接**, 只读查询
@@ -138,6 +162,12 @@ class Database:
         # +一把 _ro_lock 时, 一个慢只读读(如反复查 cloud_project_profile / 4.3万行水合)会把别的
         # 只读读也卡住; 每线程独立则彻底无读读竞争。连接懒建(各线程首次只读时), query_only=ON 物理兜底。
         self._ro_local = threading.local()
+        # 登记**所有线程**懒建过的只读连接, 供 close() 统一关闭。threading.local 只能让 close()
+        # 关到调用线程那条; 后台线程(如 store_all 的 writer)建的 RO 连接若不登记就永不关闭 →
+        # Windows 下持有库文件句柄, 临时库删不掉(WinError 32)。_ro_conns_lock 仅护这个 list,
+        # **只在「建新连接」(每线程一次)和 close() 时取**, 完全不在只读热路径上、与 _lock 无关。
+        self._ro_conns: List[sqlite3.Connection] = []
+        self._ro_conns_lock = threading.Lock()
         # 每线程「当前是否在写事务内」深度。fetchall/fetchone 据此自动路由: 事务内(读自己未提交)
         # 走写连接保证正确; 事务外(纯读)走只读连接不等写锁。零审计风险、所有读一次性受益。
         self._txn_local = threading.local()
@@ -161,9 +191,7 @@ class Database:
                 pass
 
     @contextmanager
-    def transaction(
-        self, *, suppress_outbox: bool = False
-    ) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, suppress_outbox: bool = False) -> Iterator[sqlite3.Connection]:
         """显式事务(BEGIN IMMEDIATE…COMMIT/ROLLBACK), 全程持锁。
 
         ``suppress_outbox=True``: 在本事务内把「发件箱触发器抑制开关」置 1 → 事务里对镜像表的写
@@ -260,6 +288,12 @@ class Database:
 
     def _ro_conn_for_thread(self) -> Optional[sqlite3.Connection]:
         """取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。"""
+        # 内存库特例: ``:memory:`` / 无路径库每开一条连接都是**各自独立的私有空库**, 另开只读连接
+        # 看不到写连接已建的表与已提交的数据(读到空库 → "no such table" 或读不到刚写的值)。
+        # 故内存库直接返回 None, 让调用方(fetchone/fetchall/*_ro)回退到加锁的共享写连接读 —— 即性能
+        # 优化引入前一直正确的读路径。文件库(生产 costflow.db)不受影响, 照旧每线程独立只读连接。
+        if not self.path or self.path == ":memory:":
+            return None
         ro = getattr(self._ro_local, "conn", None)
         if ro is not None:
             return ro
@@ -272,9 +306,16 @@ class Database:
             )
             ro.row_factory = sqlite3.Row
             ro.execute("PRAGMA query_only=ON")
+            # 卡顿根治: 只读连接也设 busy_timeout, 避免 checkpoint 抢 WAL 写锁的瞬间只读全表扫描立刻
+            # SQLITE_BUSY 失败→回退加锁读→反被写锁堵。等最多 5s(实际多为毫秒级)更稳。
+            ro.execute("PRAGMA busy_timeout=5000")
         except Exception:
             ro = None
         self._ro_local.conn = ro
+        if ro is not None:
+            # 登记供 close() 统一关闭(防后台线程的 RO 连接泄漏锁住库文件)。仅每线程首次建连接时执行一次。
+            with self._ro_conns_lock:
+                self._ro_conns.append(ro)
         return ro
 
     def fetchall_ro(self, sql: str, params: Iterable = ()) -> List[sqlite3.Row]:
@@ -304,13 +345,24 @@ class Database:
                 self._conn.close()
             except Exception:
                 pass
-            ro = getattr(getattr(self, "_ro_local", None), "conn", None)
-            if ro is not None:
-                try:
-                    ro.close()
-                except Exception:
-                    pass
-                self._ro_local.conn = None
+            # 关闭**所有线程**建过的只读连接(不只调用线程那条): 否则后台线程懒建的 RO 连接
+            # 永不关闭, Windows 下持有库文件句柄 → 临时库删不掉(WinError 32)。逐个 try/except,
+            # 关完清空登记表。close 为终态(库即将销毁), 其它线程不会再读。
+            ro_conns = getattr(self, "_ro_conns", None)
+            if ro_conns is not None:
+                with self._ro_conns_lock:
+                    for ro in ro_conns:
+                        try:
+                            ro.close()
+                        except Exception:
+                            pass
+                    ro_conns.clear()
+            # 清掉调用线程自己的 threading.local 缓存(其连接已在上面关过)。
+            try:
+                if getattr(self._ro_local, "conn", None) is not None:
+                    self._ro_local.conn = None
+            except Exception:
+                pass
 
     # ---- schema migrations ---------------------------------------------------
     def _migrate(self) -> None:
@@ -1315,6 +1367,7 @@ class Database:
         self._apply_v27()
         self._apply_v28()
         self._apply_v29()
+        self._apply_v30()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1341,8 +1394,7 @@ class Database:
         # outbox_enabled: 仅在已接入云同步时武装。**持久保留**(不每开重置)——一旦本机是云同步机就一直武装,
         # 由 workbook 在云端配置好时 set_outbox_enabled(True)。默认 '0' = 单机/未配置不积压队列(等价旧 is_configured 闸)。
         conn.execute(
-            "INSERT INTO sync_runtime(k, v) VALUES('outbox_enabled','0') "
-            "ON CONFLICT(k) DO NOTHING"
+            "INSERT INTO sync_runtime(k, v) VALUES('outbox_enabled','0') ON CONFLICT(k) DO NOTHING"
         )
         # 2) 入队折叠: 先把历史重复的 pending 收成每键一条(取最大 id), 再建部分唯一索引。
         try:
@@ -1923,13 +1975,52 @@ class Database:
             pass
 
     def _apply_v29(self) -> None:
-        """v29 — 新增表 ``ai_cost_analysis``: 云端 AI 造价分析结果的持久化 + 多机同步。
+        """v29 — 新增 cloud_cost_code_overrides 表(2026-06-24 owner 大改造)。
+
+        全软件「待发生成本/已发生覆盖/待发生备注」按 (项目 × 科目码 × 字段) 行级持久化。
+        替代旧的 settings.analysis_overrides JSON blob(按 cc-{code} 索引, 无 project_id →
+        跨项目串错)。父级行(cost_code 为 L1/L2 父级码) 与叶子行共表; 父级写入时由
+        CostCodeOverrideService 级联软删后代叶子的同 field_key 行(三态切换语义)。
+
+        与现有 cloud_project_cost_overrides 共存: 旧表仍服务于成本汇总「项目级 summary_pending_cost」
+        过渡期, 新表 cost_code='*' 等价表达可后续替代; M5 阶段统一。纯增量、CREATE IF NOT EXISTS, 幂等。
+        """
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_cost_code_overrides (
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                cost_code TEXT NOT NULL,
+                field_key TEXT NOT NULL,
+                override_value TEXT,
+                default_value_at_edit TEXT,
+                reason TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, project_id, cost_code, field_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_code_overrides_proj
+                ON cloud_cost_code_overrides(org_id, project_id);
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_code_overrides_updated
+                ON cloud_cost_code_overrides(updated_at);
+            """
+        )
+
+    def _apply_v30(self) -> None:
+        """v30 — 新增表 ``ai_cost_analysis``: 云端 AI 造价分析结果的持久化 + 多机同步。
 
         「AI 分析流程造价」对一条流程产出一份拆分建议(待确认/已应用/已弃用)。本表把这份结果
         落库, 让汇总窗误关后可重开、且**多机同步**(A 机分析、B 机能看)。与其它 ``cloud_*`` 主数据
         同构: ``id`` (uuid) TEXT 主键 + ``org_id`` + 软删(``is_deleted``) + ``revision`` + 时间戳 TEXT
         (epoch 串, 给 LWW)。镜像同步键 = ``id`` (见 MIRROR_ENTITIES['ai_cost_analysis'])。
-        纯增量、CREATE IF NOT EXISTS, 幂等可重跑。"""
+        纯增量、CREATE IF NOT EXISTS, 幂等可重跑。
+
+        ★合 main 时 renumber: 本表原在分支里是 v29; 因 three-cols 批的 cloud_cost_code_overrides
+        已占 v29(已合 origin/main), 合并时本表顺延为 v30(避免迁移号撞车)。"""
         self._conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS ai_cost_analysis (
@@ -2039,7 +2130,9 @@ class Database:
             (etype, str(key), action, payload, ts, ts),
         )
 
-    def _dedup_one_table(self, conn, table: str, etype: str, stats: Dict[str, object]) -> Dict[str, str]:
+    def _dedup_one_table(
+        self, conn, table: str, etype: str, stats: Dict[str, object]
+    ) -> Dict[str, str]:
         """把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。
 
         每组(同 org_id+target_id): 取 LWW(updated_at 最新)内容写到 ``id=target_id`` 的幸存行
@@ -2070,7 +2163,11 @@ class Database:
             # 幸存基线 = LWW(updated_at 最新, 平手按 revision/id 稳定排序取头)。
             ordered = sorted(
                 grp,
-                key=lambda r: (_epoch(r.get("updated_at")), int(r.get("revision") or 0), str(r["id"])),
+                key=lambda r: (
+                    _epoch(r.get("updated_at")),
+                    int(r.get("revision") or 0),
+                    str(r["id"]),
+                ),
                 reverse=True,
             )
             survivor = ordered[0]
@@ -2220,9 +2317,7 @@ class Database:
         backup_path = self._backup_before_dedup()
         stats: Dict[str, object] = {"status": "ok", "backup": backup_path}
         with self.transaction() as conn:
-            id_map = self._dedup_one_table(
-                conn, "cloud_contract_ledger", "contract_ledger", stats
-            )
+            id_map = self._dedup_one_table(conn, "cloud_contract_ledger", "contract_ledger", stats)
             self._dedup_repoint_contract_children(conn, id_map, stats)
             self._dedup_one_table(
                 conn, "cloud_contract_ledger_lines", "contract_ledger_line", stats
@@ -2810,15 +2905,17 @@ class FlowTransactionDAO:
         }
 
     def all_rows(self) -> List[Dict[str, object]]:
-        return [
-            {key: row[key] for key in row.keys()}
-            for row in self.db.fetchall(
-                """
-                SELECT * FROM flow_transactions
-                ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
-                """
-            )
-        ]
+        rows = self.db.fetchall(
+            """
+            SELECT * FROM flow_transactions
+            ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
+            """
+        )
+        if not _FAST_ALL_ROWS_ZIP or not rows:
+            return [{key: row[key] for key in row.keys()} for row in rows]
+        # 修#14: 列名取一次, 各行按位置 zip 打包(等价: 单表 SELECT* 无重名列)。
+        keys = rows[0].keys()
+        return [dict(zip(keys, row)) for row in rows]
 
     def count(self) -> int:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")
@@ -2878,8 +2975,14 @@ class FlowTransactionDAO:
                 time.time(),
                 record_key,
                 # 卡顿根治: 识别结果没变 → 上面 WHERE 判同为假 → 0 行受影响 → updated_at 不churn。
-                project_id, project_name, project_state, project_method,
-                vendor_id, vendor_name, vendor_state, vendor_method,
+                project_id,
+                project_name,
+                project_state,
+                project_method,
+                vendor_id,
+                vendor_name,
+                vendor_state,
+                vendor_method,
             ),
         )
 
@@ -2914,8 +3017,17 @@ class FlowTransactionDAO:
             )
             """,
             (
-                project_id, project_name, state, method, score, time.time(), record_key,
-                project_id, project_name, state, method,
+                project_id,
+                project_name,
+                state,
+                method,
+                score,
+                time.time(),
+                record_key,
+                project_id,
+                project_name,
+                state,
+                method,
             ),
         )
 
@@ -2948,8 +3060,17 @@ class FlowTransactionDAO:
             )
             """,
             (
-                vendor_id, vendor_name, state, method, score, time.time(), record_key,
-                vendor_id, vendor_name, state, method,
+                vendor_id,
+                vendor_name,
+                state,
+                method,
+                score,
+                time.time(),
+                record_key,
+                vendor_id,
+                vendor_name,
+                state,
+                method,
             ),
         )
 
@@ -3578,9 +3699,28 @@ class ContractLedgerDAO:
     def list_with_lines(
         self, org_id: str, *, project_id: Optional[str] = None
     ) -> List[Tuple[sqlite3.Row, List[sqlite3.Row]]]:
-        return [
-            (c, self.lines_for(c["id"])) for c in self.list_contracts(org_id, project_id=project_id)
-        ]
+        contracts = self.list_contracts(org_id, project_id=project_id)
+        if not _BATCH_DB_PREFETCH:
+            # 老行为: 每合同 1 次 lines_for (1080 合同 = 1081 SQL)
+            return [(c, self.lines_for(c["id"])) for c in contracts]
+        # 修#9 N+1 #1: 批量 IN-list 拉所有合同的明细行 (1081 SQL → ~2 SQL), 再 Python 按 contract_id
+        # 分桶。返回行集与逐条 lines_for 完全相同 (同 WHERE is_deleted=0, 同 ORDER BY created_at,id
+        # 在 chunk 内保留; 跨合同顺序无关——caller 按 contract_id 分桶取)。
+        cids = [str(c["id"]) for c in contracts]
+        lines_by_cid: Dict[str, List[sqlite3.Row]] = {cid: [] for cid in cids}
+        for chunk in _chunks(cids):
+            if not chunk:
+                continue
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.db.fetchall(
+                f"SELECT * FROM cloud_contract_ledger_lines "  # noqa: S608 — placeholders 全是 ?
+                f"WHERE contract_id IN ({placeholders}) AND COALESCE(is_deleted,0)=0 "
+                f"ORDER BY created_at, id",
+                tuple(chunk),
+            )
+            for r in rows:
+                lines_by_cid.setdefault(str(r["contract_id"]), []).append(r)
+        return [(c, lines_by_cid.get(str(c["id"]), [])) for c in contracts]
 
     def upsert_contract(
         self,
@@ -4064,6 +4204,157 @@ class OffProcessCostDAO:
         )
 
 
+class CostCodeOverrideDAO:
+    """科目码级覆盖 (owner 2026-06-24 大改造)。
+
+    主键 (org_id, project_id, cost_code, field_key)。每行 = 「某项目某科目码某字段被用户手改」。
+    替代旧的 settings.analysis_overrides JSON blob(无 project_id 串错隐患)。
+    field_key ∈ {'unincurred', 'incurred', 'unincurred_remark'}; cost_code 可为叶子码、父级合成
+    键('cc-{code}' 的 code 部分, 即 cost_code 本身)、或 '*' 表项目级整体(过渡期承载旧
+    summary_pending_cost)。三态切换的级联清空由 CostCodeOverrideService 负责, 本 DAO 只做基础 CRUD。
+
+    软删 + revision + raw_json + TEXT(epoch) 时间戳, 与其它 cloud_* 同口径。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def list_for_project(
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        include_deleted: bool = False,
+    ) -> "List[Dict]":
+        sql = (
+            "SELECT * FROM cloud_cost_code_overrides "
+            "WHERE org_id=? AND project_id=?"
+        )
+        params: list = [org_id, project_id]
+        if not include_deleted:
+            sql += " AND is_deleted=0"
+        sql += " ORDER BY cost_code, field_key"
+        return [dict(r) for r in self.db.fetchall(sql, tuple(params))]
+
+    def get(
+        self, org_id: str, project_id: str, cost_code: str, field_key: str
+    ) -> "Optional[Dict]":
+        row = self.db.fetchone(
+            "SELECT * FROM cloud_cost_code_overrides "
+            "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=?",
+            (org_id, project_id, cost_code, field_key),
+        )
+        return dict(row) if row else None
+
+    def upsert(
+        self,
+        org_id: str,
+        project_id: str,
+        cost_code: str,
+        field_key: str,
+        *,
+        override_value=None,
+        default_value_at_edit=None,
+        reason=None,
+        raw_json=None,
+    ) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO cloud_cost_code_overrides(
+                        org_id, project_id, cost_code, field_key,
+                        override_value, default_value_at_edit, reason,
+                        created_at, updated_at, revision, is_deleted, raw_json
+                   ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+                   ON CONFLICT(org_id, project_id, cost_code, field_key) DO UPDATE SET
+                        override_value=excluded.override_value,
+                        default_value_at_edit=COALESCE(excluded.default_value_at_edit, cloud_cost_code_overrides.default_value_at_edit),
+                        reason=COALESCE(excluded.reason, cloud_cost_code_overrides.reason),
+                        updated_at=excluded.updated_at,
+                        revision=cloud_cost_code_overrides.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL,
+                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_cost_code_overrides.raw_json END""",
+                (
+                    org_id,
+                    project_id,
+                    cost_code,
+                    field_key,
+                    None if override_value is None else str(override_value),
+                    None if default_value_at_edit is None else str(default_value_at_edit),
+                    reason,
+                    now,
+                    now,
+                    json.dumps(raw_json or {}, ensure_ascii=False),
+                ),
+            )
+
+    def soft_delete(
+        self, org_id: str, project_id: str, cost_code: str, field_key: str
+    ) -> bool:
+        """软删一条覆盖。返回是否真的命中并改了一行(用于父级写入时判级联是否需要)。"""
+        now = str(time.time())
+        cur = self.db.execute(
+            "UPDATE cloud_cost_code_overrides SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1 "
+            "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=? AND is_deleted=0",
+            (now, now, org_id, project_id, cost_code, field_key),
+        )
+        try:
+            return int(cur.rowcount or 0) > 0
+        except Exception:
+            return False
+
+    def soft_delete_many(
+        self,
+        org_id: str,
+        project_id: str,
+        cost_codes: "Iterable[str]",
+        field_key: str,
+    ) -> "List[str]":
+        """批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。
+
+        用于父级写入时级联清后代叶子('父级 override → 后代叶子 override 自动清空'第二态),
+        或叶子写入时级联清祖先父级('叶子改 → 祖先父级 override 自动作废'第三态)。
+        软删而非硬删: 同步引擎按软删标记 LWW 推到其它机器, 别机看到的也是「该格清空」, 跨机一致。
+        """
+        cleared: List[str] = []
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            for code in cost_codes:
+                cur = conn.execute(
+                    "UPDATE cloud_cost_code_overrides SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1 "
+                    "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=? AND is_deleted=0",
+                    (now, now, org_id, project_id, code, field_key),
+                )
+                try:
+                    if int(cur.rowcount or 0) > 0:
+                        cleared.append(code)
+                except Exception:
+                    cleared.append(code)
+        return cleared
+
+    def by_code(
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        include_deleted: bool = False,
+    ) -> "Dict[str, Dict[str, str]]":
+        """整项目快照, 返回 ``{cost_code: {field_key: override_value}}``。
+
+        Presenter 一次性读, 别每格 N+1 查询。值为 ``override_value`` 字符串原样(不解析数值,
+        保留 _to_float 在表现层做)。软删行不出现在结果里(LWW 已收敛)。"""
+        out: Dict[str, Dict[str, str]] = {}
+        for row in self.list_for_project(org_id, project_id, include_deleted=include_deleted):
+            code = str(row.get("cost_code") or "")
+            fk = str(row.get("field_key") or "")
+            val = row.get("override_value")
+            if not code or not fk:
+                continue
+            out.setdefault(code, {})[fk] = "" if val is None else str(val)
+        return out
+
+
 class AICostAnalysisDAO:
     """云端 AI 造价分析结果(待确认 / 已应用 / 已弃用) + 多机同步。
 
@@ -4488,6 +4779,40 @@ class ProjectBudgetVersionDAO:
             "AND is_current=1 AND COALESCE(is_deleted,0)=0",
             (org_id, project_id),
         )
+
+    def current_for_projects(self, org_id: str, project_ids) -> Dict[str, sqlite3.Row]:
+        """批量取多项目「当前预算版本」(卡顿·修#9.2: 替代逐 pid ``current_for_project`` 的 N+1)。
+
+        返回 ``{project_id: row}``; 没有当前版本 / 被软删的项目不出现在 dict 里。
+        **算法等价**: WHERE 条件与 ``current_for_project`` 逐字相同(``is_current=1`` + 未软删),
+        只是把 N 条单项目查询合并成 ⌈N/800⌉ 条 IN-list 查询。``is_current`` 在每个项目内唯一
+        (``add_version`` 设新版本 current 时把旧版翻 history), 故同 pid 至多一行; 防御性地
+        「首行优先」与 ``fetchone`` 行为一致。``COSTFLOW_BATCH_DB_PREFETCH=0`` 时逐条回退,
+        与老路径逐字节相同。"""
+        out: Dict[str, sqlite3.Row] = {}
+        pids = [str(p) for p in (project_ids or [])]
+        if not pids:
+            return out
+        if not _BATCH_DB_PREFETCH:
+            for pid in pids:
+                if pid in out:
+                    continue
+                r = self.current_for_project(org_id, pid)
+                if r is not None:
+                    out[pid] = r
+            return out
+        for chunk in _chunks(pids):
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.db.fetchall(
+                f"SELECT * FROM cloud_project_budget_versions WHERE org_id=? "
+                f"AND project_id IN ({placeholders}) AND is_current=1 AND COALESCE(is_deleted,0)=0",
+                (org_id, *chunk),
+            )
+            for r in rows:
+                pid = str(r["project_id"])
+                if pid not in out:  # 首行优先, 与 fetchone 一致(唯一性下即唯一行)
+                    out[pid] = r
+        return out
 
     def history_for_project(self, org_id: str, project_id: str) -> List[sqlite3.Row]:
         return self.db.fetchall(
@@ -5051,6 +5376,7 @@ DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
     "vendor_scope",
     "budget",
     "off_process_cost",
+    "cost_code_override",
 )
 
 

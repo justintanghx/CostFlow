@@ -176,7 +176,19 @@ def main(argv: list[str]) -> int:
         setup = os.path.join(OUT, f"CostFlow_X-Setup-{a.version}.exe")
         if os.path.isfile(setup):
             run([cos, "upload", setup, f"/{PREFIX}/"])
-    if run([cos, "upload", manifest_path, f"/{PREFIX}/"]):
+    # ★manifest 必须带 Cache-Control: no-cache(owner 报障 2026-06-23: 旧版机器经缓存代理拿到陈旧
+    # manifest → 永远检测不到新版)。manifest 无此头时公司代理会按 Last-Modified 启发式缓存它。-H 让
+    # 每次发版的 manifest 对象都带 no-cache, 代理/客户端都不缓存它。(zip 是版本化不变文件, 不加=可缓存, 反而好。)
+    if run(
+        [
+            cos,
+            "upload",
+            "-H",
+            "Cache-Control: no-cache, no-store, max-age=0",
+            manifest_path,
+            f"/{PREFIX}/",
+        ]
+    ):
         print("[x] 清单上传失败。")
         return 3
 

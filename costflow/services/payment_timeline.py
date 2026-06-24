@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from ..db import Database, FlowTransactionDAO
-from ..dynamic_cost import effective_in_dynamic
+from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
+from ..schema import record_id_for_key
 from .project_views import _to_float
 
 UNRECOGNIZED_CODE = "(未识别)"
@@ -116,6 +117,8 @@ def aggregate_monthly_payments(
     让付款视角把无流程成本算进对应月份。``record_keys`` 不作用于它们(显式补行); 但仍尊重 ``project_ids``。
     """
     flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
+    # owner 2026-06-25 口径统一: 取用户对各流程「是否计入动态」的手动覆盖(是/否), 与成本汇总同源。
+    dyn_overrides = include_in_dynamic_overrides(db)
     # 逐视图体检(Phase 5): 排除软删 tombstone(is_deleted=1, 手动删除的拆分行), 与引擎 hydrate 同口径
     # (db.py SplitRowDAO), 否则被删的拆分行仍会被算进付款时间轴 → 月度金额虚高。
     split_rows = db.fetchall(
@@ -136,7 +139,12 @@ def aggregate_monthly_payments(
         if not pid or (project_ids is not None and pid not in project_ids):
             continue
         flow = flows.get(rk)
-        if flow is None or not effective_in_dynamic(flow.get("flow_type"), flow.get("status")):
+        if flow is None:
+            continue
+        # owner 2026-06-25 口径统一: 尊重用户手动「是/否」覆盖(此前付款只看流程类型+状态自动判定, 漏读覆盖)。
+        if not effective_in_dynamic(
+            flow.get("flow_type"), flow.get("status"), dyn_overrides.get(record_id_for_key(rk))
+        ):
             continue
         d = parse_payment_date(flow.get("request_no", ""))
         if d is None:

@@ -131,12 +131,27 @@ class DownloadMixin:
         return list(self.filtered_records)
 
     def _v2_download_records_from_grid(self):
+        # 卡顿根治 修#3 (owner 2026-06-24): 原 next((r for r in self.filtered_records ...)) 在
+        # 40k 网格行 × 25k records 时跑 ~2800ms (实测 ready_ms=2831), 改为预建 dict.get() 后 ~30ms。
+        # filtered_records 来自 apply_filters 的 filtered.append(record), 每 record 至多一次 →
+        # "首个匹配" ≡ "唯一匹配" ≡ "dict 取值", 行为完全等价。dict 在 filtering.py:1054
+        # filtered_records=filtered 后立即重建。flag: COSTFLOW_DOWNLOAD_DICT_LOOKUP=0 退回老路。
         try:
             rows = self._v2_dyn_grid.grid_model().rows()
         except Exception:
             rows = []
         seen = set()
         out = []
+        use_dict = os.environ.get("COSTFLOW_DOWNLOAD_DICT_LOOKUP", "1") != "0"
+        by_id = (
+            getattr(self, "_download_records_by_id", None)
+            if use_dict
+            else None
+        )
+        if use_dict and by_id is None:
+            # 首次/失效后 lazy 重建 (apply_filters 应已重建; 这里兜底防 None)
+            by_id = {r.get("record_id"): r for r in self.filtered_records}
+            self._download_records_by_id = by_id
         for grow in rows:
             if getattr(grow, "is_group", False) or getattr(grow, "record_id", -1) < 0:
                 continue
@@ -144,7 +159,12 @@ class DownloadMixin:
             if rid in seen:
                 continue
             seen.add(rid)
-            rec = next((r for r in self.filtered_records if r.get("record_id") == rid), None)
+            if use_dict:
+                rec = by_id.get(rid)
+            else:
+                rec = next(
+                    (r for r in self.filtered_records if r.get("record_id") == rid), None
+                )
             if rec is None:
                 source = self._record_by_id(rid)
                 rec = self._record_to_legacy_dict(source) if source is not None else None

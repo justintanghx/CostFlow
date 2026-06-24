@@ -32,19 +32,32 @@ class UpdateInfo:
     url: str = ""
     sha256: str = ""
     notes: str = ""
-    #: 服务器要求的**最低可编辑版本**; 本机低于它 → ``supported=False`` → 客户端进入只读
-    #: (owner 决策: 旧版本除提醒更新外只能阅读)。清单没给 → 不强制(supported=True)。
+    #: manifest 里可选的显式最低版(留作 override, 通常不设)。
     min_supported_version: str = ""
+    #: False = 本机版本低于最新版 → 客户端进入只读 + 强制更新。
+    #: owner 2026-06-23: 只要低于最新版就是旧版, 只能查看不能编辑。
     supported: bool = True
+    #: True = 离线宽限期(7天)已过期, UI 用单独弹窗提示重新联网。
+    offline_grace_expired: bool = False
 
 
 def parse_version(v: str) -> tuple[int, ...]:
     """把 ``'2.10.3'`` → ``(2, 10, 3)`` 供**数值**比较(避免字符串 '2.10' < '2.9' 的坑)。
 
+    SemVer 处理(对抗 review 钉死): ``-rc1`` / ``+build123`` 等后缀**整段丢弃**, 不并入版本号。
+    否则 ``parse_version('2.1.8-rc1') == (2,1,8,1) > (2,1,8)`` → 稳定版被误判为旧版被锁只读!
+    丢弃后等价于把 pre-release / build 看作和稳定版"同版", 偏保守: 不会误锁人。
+
     非数字段计 0; 末尾不补零(对齐在 ``is_newer`` 里做)。空 → ``(0,)``。"""
+    s = str(v or "").strip()
+    # 丢弃 pre-release 与 build 元数据(SemVer): "2.1.8-rc1+sha" → "2.1.8"
+    for sep in ("-", "+"):
+        idx = s.find(sep)
+        if idx >= 0:
+            s = s[:idx]
     nums: list[int] = []
-    for part in re.split(r"[.\-+]", str(v or "").strip()):
-        m = re.search(r"\d+", part)  # 段内任意位置的数字: 'v2'→2, 'beta1'→1
+    for part in s.split("."):
+        m = re.search(r"\d+", part)  # 段内任意位置数字: 'v2' → 2
         nums.append(int(m.group()) if m else 0)
     return tuple(nums) or (0,)
 
@@ -71,14 +84,32 @@ def is_supported(current: str, min_supported: str) -> bool:
 def check_for_update(manifest: Mapping[str, object], current_version: str) -> UpdateInfo:
     """对比服务器 ``manifest`` 与当前版本, 给出是否有更新 + 下载信息 + 是否仍受支持(可编辑)。
 
-    ``manifest`` 缺 ``latest_version`` / 解析不出 → 安全降级为「无更新」(绝不误报让用户瞎下载)。
-    ``min_supported_version`` 缺失 → ``supported=True``(不锁只读)。"""
+    ★owner 2026-06-23 规则: 只要本机版本**低于** ``latest_version`` 就是旧版 → ``supported=False``
+    → 客户端进入只读 + 强制更新(治三大漏洞: 旧版可编辑致数据错乱 / 旧版不提醒更新 / 跳级更新没机制)。
+    ``min_supported_version`` 仍保留作可选 override(通常不设, 设了则取「更严」即 AND 组合)。
+
+    ``manifest`` 缺 ``latest_version`` / 解析不出 → 安全降级为「无更新 + 不锁只读」(绝不无故拦人)。"""
     m = manifest or {}
     latest = str(m.get("latest_version") or "").strip()
     floor = str(m.get("min_supported_version") or "").strip()
-    supported = is_supported(current_version, floor)
+
+    # ★对抗 review M3: 非空但解析不出数字的 latest("latest"/"stable"/"main") = 配置坏掉,
+    # 退回「无更新+不锁」, 而非按 (0,) 当成最老版静默放行(那会让真正的新版永远检测不到)。
+    if latest and parse_version(latest) == (0,):
+        latest = ""
+
+    # ★对抗 review M2: floor > latest(typo)会让最新版用户也被锁 + 没新版可下 = 死锁。
+    # 视为 manifest 错配, 静默忽略 floor 保留 latest 检测路径。
+    if latest and floor and is_newer(floor, latest):
+        floor = ""
+
+    # ★owner 规则: 低于最新版 = 不受支持(只读 + 强制更新); 拿不到 latest → 不锁(安全降级)。
+    # min_supported_version 可作额外 override(两者 AND, 取更严)。
+    supported_by_latest = (not is_newer(latest, current_version)) if latest else True
+    supported_by_floor = is_supported(current_version, floor)
+    supported = supported_by_latest and supported_by_floor
+
     if not latest:
-        # 即使没有 latest, 也要尊重 min_supported(服务器可能只发了最低版要求)。
         return UpdateInfo(
             available=False,
             current_version=current_version,
@@ -106,10 +137,18 @@ def fetch_manifest(url: str, *, timeout: float = 6.0, verify_tls: bool = True) -
     u = str(url or "").strip()
     if not u:
         raise ValueError("manifest url 为空")
+    import time
+
     import httpx
 
+    # ★防陈旧(owner 报障 2026-06-23: 旧版机器拿到陈旧 manifest 永远检测不到新版 = 严重漏洞)。manifest
+    # 必须每次取**最新**。公司/受管控网络的缓存代理会对无 Cache-Control 的响应按 Last-Modified 启发式缓存
+    # → 用户拿到旧 latest。强制绕缓存: ①一次性 query 参数(让按 URL 缓存的代理 miss)②no-cache 请求头(让
+    # 合规缓存回源)。服务器侧也已给 manifest 对象设 Cache-Control:no-cache 兜底, 两头都堵。
+    bust = ("&" if "?" in u else "?") + "_t=" + str(int(time.time()))
+    no_cache = {"Cache-Control": "no-cache, no-store, max-age=0", "Pragma": "no-cache"}
     with httpx.Client(timeout=timeout, verify=verify_tls) as client:
-        resp = client.get(u)
+        resp = client.get(u + bust, headers=no_cache)
         resp.raise_for_status()
         data = resp.json()
     return data if isinstance(data, dict) else {}

@@ -146,6 +146,9 @@ class BudgetSheetModel(QAbstractTableModel):
     """
 
     edited = pyqtSignal(bool)  # after an in-place edit; arg = recognition/merges changed
+    # ★Bug1 修改记录补漏(owner 2026-06-24): 单元格编辑 (row, col, old, new) 信号 → 上层 widget 接到后
+    # 写「修改记录」(audit_log, entity_type='budget')。col=0 是识别 Cost Code 覆盖, col≥2 是 Excel 数据列。
+    cellEdited = pyqtSignal(int, int, str, str)
 
     def __init__(
         self,
@@ -329,6 +332,8 @@ class BudgetSheetModel(QAbstractTableModel):
             row.append("")
         if str(row[oc]) == text:
             return True
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧值, 发 cellEdited 信号供上层写审计。
+        _old_text = str(row[oc] or "")
         row[oc] = text
         self.dataChanged.emit(index, index)
         recog_changed = False
@@ -336,6 +341,7 @@ class BudgetSheetModel(QAbstractTableModel):
         if not overridden and oc in self._recog_source_cols():
             self._recompute()  # 改了 Cost Code/名称/描述 列 → 该行重识别
             recog_changed = True
+        self.cellEdited.emit(r, c, _old_text, text)
         self.edited.emit(recog_changed)
         return True
 
@@ -368,6 +374,12 @@ class BudgetSheetModel(QAbstractTableModel):
 
     def _set_cost_code_override(self, r: int, text: str) -> bool:
         text = (text or "").strip()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧识别码用于审计。
+        _old_cc = ""
+        try:
+            _old_cc = str((self._recognized.get(str(r)) or {}).get("cost_code") or "")
+        except Exception:
+            _old_cc = ""
         cc, dz = "", ""
         if text:
             entry = self._index.get(text) if self._index is not None else None
@@ -378,6 +390,7 @@ class BudgetSheetModel(QAbstractTableModel):
         self._recognized[str(r)] = {"cost_code": cc, "desc_zh": dz, "override": True}
         self.dataChanged.emit(self.index(r, 0), self.index(r, 1))
         self._recompute()  # 继承/合并随之更新; 本行 override 被保留
+        self.cellEdited.emit(r, 0, _old_cc, cc)
         self.edited.emit(True)
         return True
 
@@ -512,7 +525,16 @@ class CostCodeComboDelegate(QStyledItemDelegate):
             r = option.rect
             w = max(editor._list.minimumWidth() + 8, r.width())
             h = editor.sizeHint().height() or (36 + editor._list.height() + 10)
-            editor.setGeometry(r.left(), r.top(), w, r.height() + h)
+            total_h = r.height() + h
+            # bug(owner 2026-06-24): 最下面几行点开下拉, 默认向下展开会被可视区底缘裁掉、看不见选项 →
+            # 底部放不下就**向上弹**(底边贴单元格底缘), 与主网格 grid.GridDelegate._place_editor 同口径。
+            # 编辑器父 = 视图 viewport, 其高 = 可视区高。
+            top = r.top()
+            vp = editor.parentWidget()
+            vp_h = vp.height() if vp is not None else (top + total_h)
+            if top + total_h > vp_h:
+                top = max(0, r.bottom() - total_h)
+            editor.setGeometry(r.left(), top, w, total_h)
             return
         super().updateEditorGeometry(editor, option, index)
 
@@ -587,6 +609,8 @@ class BudgetSheetWidget(QWidget):
         self._update_footer()
         if self._editable:
             self.model.edited.connect(self._on_model_edited)
+            # ★Bug1 修改记录补漏(owner 2026-06-24): 项目预算单元格编辑写「修改记录」(audit_log)。
+            self.model.cellEdited.connect(self._log_cell_edit)
             self._install_editing()
             self._setup_label_strip()
 
@@ -688,6 +712,9 @@ class BudgetSheetWidget(QWidget):
         hh = view.horizontalHeader()
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         hh.setDefaultSectionSize(90)
+        # bug(owner 2026-06-24): 支持 Excel 式区域选择 → Ctrl+C/Ctrl+V 复制粘贴整块(见 eventFilter)。
+        view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         fr = self._freeze_n
         if frozen:
             view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -814,21 +841,67 @@ class BudgetSheetWidget(QWidget):
             vh.customContextMenuRequested.connect(lambda pos, v=view: self._on_vheader_menu(v, pos))
 
     def eventFilter(self, obj, event):  # type: ignore[override]
-        """bug D2(owner 2026-06-23): 项目预算视角按 Delete/Backspace 清空当前格。
-        识别 Cost Code(col0)清空 = 删掉识别错的科目(override 置空, 不再被重识别填回);
-        数值列清空 = 清该格。编辑器打开时焦点在编辑器上, 不会进这里 → Delete 照常作用于文本。"""
+        """项目预算视角键盘处理(编辑器打开时焦点在编辑器上、不进这里, 故只作用于"选中单元格"态):
+        - bug D2(2026-06-23): Delete/Backspace 清空当前格(识别 Cost Code 置空 override / 数值列清空)。
+        - bug(2026-06-24): Ctrl+C 复制选区、Ctrl+V 从当前格起粘贴(Excel 式, 解决"没法复制粘贴")。
+        """
         from PyQt6.QtCore import QEvent
+        from PyQt6.QtGui import QKeySequence
 
-        if (
-            self._editable
-            and event.type() == QEvent.Type.KeyPress
-            and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
-            and obj in self._all_views()
-        ):
-            ix = obj.currentIndex()
-            if ix.isValid() and self.model.setData(ix, "", Qt.ItemDataRole.EditRole):
+        if event.type() == QEvent.Type.KeyPress and obj in self._all_views():
+            if event.matches(QKeySequence.StandardKey.Copy):  # 复制(只读也允许, 方便看/导出)
+                self._copy_selection(obj)
                 return True
+            if self._editable and event.matches(QKeySequence.StandardKey.Paste):
+                self._paste_clipboard(obj)
+                return True
+            if self._editable and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                ix = obj.currentIndex()
+                if ix.isValid() and self.model.setData(ix, "", Qt.ItemDataRole.EditRole):
+                    return True
         return super().eventFilter(obj, event)
+
+    def _copy_selection(self, view) -> None:
+        """选中单元格 → 制表符/换行分隔文本 → 剪贴板(可直接粘进 Excel)。无选区取当前格。"""
+        from PyQt6.QtWidgets import QApplication
+
+        sm = view.selectionModel()
+        sel = list(sm.selectedIndexes()) if sm is not None else []
+        if not sel:
+            ix = view.currentIndex()
+            if not ix.isValid():
+                return
+            sel = [ix]
+        sel.sort(key=lambda ix: (ix.row(), ix.column()))
+        rows: list[list[str]] = []
+        line: list[str] = []
+        cur = sel[0].row()
+        for ix in sel:
+            if ix.row() != cur:
+                rows.append(line)
+                line = []
+                cur = ix.row()
+            line.append(str(self.model.data(ix, Qt.ItemDataRole.DisplayRole) or ""))
+        rows.append(line)
+        QApplication.clipboard().setText("\n".join("\t".join(r) for r in rows))
+
+    def _paste_clipboard(self, view) -> None:
+        """剪贴板(制表符=列, 换行=行)→ 从当前格起逐格写入; 只写可编辑格(中文描述列/只读格自动跳过),
+        经模型 setData → 改识别码/数值并触发重识别, 与手动编辑同路径。"""
+        from PyQt6.QtWidgets import QApplication
+
+        ix = view.currentIndex()
+        if not ix.isValid():
+            return
+        text = QApplication.clipboard().text() or ""
+        if not text:
+            return
+        rows = [ln.split("\t") for ln in text.splitlines()]
+        for dr, line in enumerate(rows):
+            for dc, val in enumerate(line):
+                tgt = self.model.index(ix.row() + dr, ix.column() + dc)
+                if tgt.isValid() and (self.model.flags(tgt) & Qt.ItemFlag.ItemIsEditable):
+                    self.model.setData(tgt, val, Qt.ItemDataRole.EditRole)
 
     def _on_vheader_menu(self, view, pos) -> None:
         row = view.verticalHeader().logicalIndexAt(pos)
@@ -919,6 +992,50 @@ class BudgetSheetWidget(QWidget):
         self._refresh_parsed_from_model()
         self._update_footer()
         self._persist()
+
+    def _log_cell_edit(self, row: int, col: int, old_text: str, new_text: str) -> None:
+        """★Bug1 修改记录补漏(owner 2026-06-24): 项目预算单元格编辑 → audit_log(entity_type='budget')。
+
+        - ``field_key`` 给可读名: col=0 → 「识别 Cost Code」; col≥2 → 该 Excel 列的 label_map 字段名;
+        - ``entity_key`` = project_id + 行号(``{pid}::r{row}``), 让单格历史可聚合;
+        - ``project_id/name`` 跟随当前预算所在项目, 让按项目筛能见。
+        失败只打印不阻断编辑。"""
+        if self._dao is None:
+            return
+        db = getattr(self._dao, "db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            pid = self.project_id()
+            pname = str(self._parsed.get("project_name") or "")
+            if col == 0:
+                field = "识别 Cost Code"
+            else:
+                oc = col - 2
+                field = str(self.model._label_map.get(str(oc)) or f"col{oc}")
+            # 登录用户: 顶层窗口(MainWindow) 已混入 _v2_current_user_name; 取不到则留空。
+            user = ""
+            try:
+                wnd = self.window()
+                if wnd is not None and hasattr(wnd, "_v2_current_user_name"):
+                    user = str(wnd._v2_current_user_name() or "")
+            except Exception:
+                user = ""
+            ChangeLogDAO(db).log_modify(
+                entity_type="budget",
+                entity_key=f"{pid}::r{int(row)}",
+                field_key=field,
+                old_value=str(old_text or ""),
+                new_value=str(new_text or ""),
+                project_id=str(pid or ""),
+                project_name=pname,
+                created_by=user,
+                source_window="项目预算工作簿",
+            )
+        except Exception as e:
+            print(f"budget cell audit warning: {e}")
 
     def _refresh_parsed_from_model(self) -> None:
         """Keep ``self._parsed`` in step with live edits so the footer / detail-sum recompute

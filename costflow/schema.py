@@ -8,7 +8,9 @@ display columns are mapped separately in ``costflow.views.presenter``.
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -123,6 +125,20 @@ def record_id_for_key(record_key: str) -> int:
     key = str(record_key or "").strip()
     if not key:
         return 0
+    if _RID_CACHE_ENABLED:
+        return _record_id_for_key_cached(key)
+    return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1
+
+
+# 卡顿·修#18(2026-06-24): record_id_for_key 启动期被调 ~8.99 万次, 但只有 ~3 万个唯一 key(同一记录
+# 在 loader/split_cache/project_views 多处重算)。把纯哈希抽进 lru_cache, 重复 key 走 dict 命中不再算
+# SHA-1。纯函数(仅依赖入参 + stdlib hashlib, 无可变状态)→ 缓存绝对安全; 同 key 永得同 id, 编号不变。
+_RID_CACHE_ENABLED = os.environ.get("perf_record_id_cache", "1") != "0"
+
+
+@functools.lru_cache(maxsize=None)
+def _record_id_for_key_cached(key: str) -> int:
+    """已 strip 的非空 key → 稳定 id(record_id_for_key 的被缓存核心)。"""
     return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:16], 16) & 0x7FFFFFFFFFFFFFFF or 1
 
 

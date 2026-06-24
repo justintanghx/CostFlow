@@ -139,8 +139,6 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
         "zh": "已加载 {all} / 通过筛选 {filtered} / 显示 {visible}",
         "en": "Loaded {all} / Filtered {filtered} / Shown {visible}",
     },
-    # 顶栏旧版视角切换按钮(与常用视角栏并存): 复用视角名 + 合约(旧)。
-    "view.contract": {"zh": "合约视角", "en": "Contracts (legacy)"},
     "tb.view.cost_summary.tip": {
         "zh": "跨项目大盘：按 Project 表汇总所有项目成本",
         "en": "Cross-project overview: total cost by Project.",
@@ -268,6 +266,7 @@ COLUMN_LABELS: Dict[str, str] = {
     "预算备注": "Budget Remark",
     "预算清单项": "Budget Line Item",
     "预算超支": "Budget Overrun",
+    "预算结余": "Budget Surplus",
     "预算金额": "Budget Amount",
     # 条28 补漏: 主网格的「分组/band 表头」(grid._draw_label 渲染期经 label() 翻, 故只需登记)。
     "科目代码栏": "Cost Code Band",

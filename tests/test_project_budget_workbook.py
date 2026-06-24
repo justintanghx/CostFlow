@@ -393,6 +393,81 @@ def test_eventfilter_delete_clears_recognized_cost_code(qapp):
     w.deleteLater()
 
 
+def test_cost_code_dropdown_flips_up_at_bottom(qapp):
+    # bug(owner 2026-06-24): 项目预算视角最下面几行点开「识别 Cost Code」下拉, 默认向下展开会被可视区底
+    # 裁掉、看不见选项 → 底部放不下时应**向上弹**(与主网格同口径)。
+    from PyQt6.QtCore import QModelIndex, QRect
+    from PyQt6.QtWidgets import QStyleOptionViewItem, QWidget
+
+    from costflow.views.budget_sheet import CostCodeComboDelegate
+    from costflow.views.grid import FilterDropdownEditor
+
+    opts = ["", "06-11-0010 Framing Labor", "07-21-0010 Insulation"]
+    deleg = CostCodeComboDelegate(opts, QWidget())
+    # 底行: 单元格顶接近 viewport 底缘(viewport 高 300, 单元格在 290)。
+    host = QWidget()
+    host.resize(400, 300)
+    ed = FilterDropdownEditor(opts, "", host)
+    opt = QStyleOptionViewItem()
+    opt.rect = QRect(0, 290, 170, 20)
+    deleg.updateEditorGeometry(ed, opt, QModelIndex())
+    assert ed.geometry().top() < 290  # 向上弹了(没贴在 290 向下)
+
+    # 顶行 + 足够高的 viewport → 不翻转, 正常向下。
+    host2 = QWidget()
+    host2.resize(400, 2000)
+    ed2 = FilterDropdownEditor(opts, "", host2)
+    opt2 = QStyleOptionViewItem()
+    opt2.rect = QRect(0, 5, 170, 20)
+    deleg.updateEditorGeometry(ed2, opt2, QModelIndex())
+    assert ed2.geometry().top() == 5  # 顶行不翻转
+
+
+def test_copy_paste_value_cells(qapp):
+    # bug(owner 2026-06-24): 项目预算视角支持 Ctrl+C/Ctrl+V 复制粘贴(Excel 式)。
+    from PyQt6.QtCore import QItemSelectionModel, Qt
+    from PyQt6.QtWidgets import QApplication
+
+    from costflow.views.budget_sheet import BudgetSheetWidget
+
+    idx = _index()
+    w = BudgetSheetWidget(_parsed_from_grid(idx), index=idx, editable=True)
+    view, m = w.table, w.model
+    # 粘贴: 从 (row1, col3=Item) 起写一行两格 → (1,3)=AA, (1,4)=BB。
+    view.setCurrentIndex(m.index(1, 3))
+    QApplication.clipboard().setText("AA\tBB")
+    w._paste_clipboard(view)
+    assert m.data(m.index(1, 3), Qt.ItemDataRole.DisplayRole) == "AA"
+    assert m.data(m.index(1, 4), Qt.ItemDataRole.DisplayRole) == "BB"
+    # 复制: 选 (1,3)+(1,4) → 剪贴板 "AA\tBB"。
+    sm = view.selectionModel()
+    sm.clearSelection()
+    sm.select(m.index(1, 3), QItemSelectionModel.SelectionFlag.Select)
+    sm.select(m.index(1, 4), QItemSelectionModel.SelectionFlag.Select)
+    QApplication.clipboard().setText("")
+    w._copy_selection(view)
+    assert QApplication.clipboard().text() == "AA\tBB"
+    w.deleteLater()
+
+
+def test_paste_skips_readonly_desc_column(qapp):
+    # col1(识别中文描述)只读 → 粘贴跳过, 不写脏值。
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtWidgets import QApplication
+
+    from costflow.views.budget_sheet import BudgetSheetWidget
+
+    idx = _index()
+    w = BudgetSheetWidget(_parsed_from_grid(idx), index=idx, editable=True)
+    view, m = w.table, w.model
+    before = m.data(m.index(1, 1), Qt.ItemDataRole.DisplayRole)
+    view.setCurrentIndex(m.index(1, 1))
+    QApplication.clipboard().setText("HACK")
+    w._paste_clipboard(view)
+    assert m.data(m.index(1, 1), Qt.ItemDataRole.DisplayRole) == before  # 只读列未被改写
+    w.deleteLater()
+
+
 def test_frozen_and_main_headers_aligned(qapp):
     from costflow.views.budget_sheet import BudgetSheetWidget
 

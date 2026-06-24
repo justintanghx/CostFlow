@@ -60,11 +60,28 @@ class SubjectM4Test(unittest.TestCase):
         self.assertEqual(header.cells.get("sw_cost_code", ""), "")
 
     def test_r6_contract_amount_on_subtotal(self):
-        set_contract_match_context({"06-11-0010": ["合同甲"]}, set(), {"06-11-0010": 500.0})
+        # ★Owner 2026-06-24 改造: 合同金额列从单值 Σ承诺 → 按合同分行 X/Y(合同金额/已付)。
+        # 无流程合同已付=0 → 显「—」。需通过 dicts_by_code 上行完整合同 dict。
+        cdict = {
+            "contract_id": "C-A",
+            "name": "合同甲",
+            "amount": 500.0,
+            "total_amount": 500.0,
+            "vendor": "",
+            "contract_method": "",
+            "splits": [("06-11-0010", 500.0)],
+            "cost_code": "06-11-0010",
+        }
+        set_contract_match_context(
+            {"06-11-0010": ["合同甲"]},
+            set(),
+            {"06-11-0010": 500.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
         rows = _build([_rec(70, "ABC", "100", sw_cost_code="06-11-0010")])
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
-        # 小计行显该码 Σ承诺(合计)。
-        self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 500.0)
+        # 无流程合同 → "X / —"。
+        self.assertEqual(header.cells["subject_contract_amount"], "500.00 / —")
         # J1(owner 2026-06-23): 合同金额/合同范围按合同台账码整块竖向合并(block_shared), 该码一组值。
         self.assertIn("subject_contract_amount", header.shared_columns)
 
@@ -105,17 +122,30 @@ class SubjectM4Test(unittest.TestCase):
                 "cost_code": "06-11-0010",
             },
         }
-        set_contract_match_context({"06-11-0010": ["甲", "乙"]}, set(), {"06-11-0010": 650.0})
+        # ★Owner 2026-06-24 改造: 合同金额列从单值 Σ承诺 → 按合同分行 X/Y。
+        # dicts_by_code 让无流程合同也显完整 metadata; 这里两合同都有流程 → Branch A 已覆盖。
+        cdict_jia = contracts_by_row[rid2row[80]]
+        cdict_yi = contracts_by_row[rid2row[81]]
+        set_contract_match_context(
+            {"06-11-0010": ["甲", "乙"]},
+            set(),
+            {"06-11-0010": 650.0},
+            dicts_by_code={"06-11-0010": [cdict_jia, cdict_yi]},
+        )
         rows = _build(recs, contracts_by_row=contracts_by_row)
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
-        # 小计行(块共享): 合同范围 = 该码全部合同各自(名+合同金额); 合同金额 = Σ承诺; 流程详情 = 笔数。
+        # 小计行(块共享): 合同范围 = 该码全部合同各自(名+合同金额); 合同金额 = 按合同分行 X/Y; 流程详情 = 笔数。
         names = header.cells["subject_contract_names"]
         self.assertIn("甲", names)
         self.assertIn("乙", names)
         self.assertIn("400", names)  # 甲合同金额(总额)
         self.assertIn("250", names)  # 乙合同金额(总额)
         self.assertEqual(header.cells["flow_detail"], "流程合计3笔")
-        self.assertEqual(float(header.cells["subject_contract_amount"].replace(",", "")), 650.0)
+        # 按合同分行: 甲合同 400 / 已付 300(rec80 的 split_amount); 乙 250 / 200(rec81)。
+        amount_lines = header.cells["subject_contract_amount"].split("\n")
+        self.assertEqual(len(amount_lines), 2)
+        self.assertIn("400.00 / 300.00", amount_lines)
+        self.assertIn("250.00 / 200.00", amount_lines)
         by_rid = {r.record_id: r for r in rows if r.record_id >= 0}
         # J1(owner 2026-06-23): 合同范围/合同金额按合同台账码整块竖向合并(block_shared), 该码所有
         # 流程行(含散付行 82)显同一组合同(块共享值)+ 该码 Σ承诺, 不再按各流程归属合同分段(旧 span

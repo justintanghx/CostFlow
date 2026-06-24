@@ -60,10 +60,40 @@ class SyncDriverService(QObject):
         threading.Thread(target=self._safe_sync, daemon=True).start()
 
     def _safe_sync(self) -> None:
+        # Wave7 instrument B (卡顿诊断·2026-06-24): 记同步 tick 起止 + push/pull 计数, 让用户
+        # perf.log 能区分「23s lock_wait 里多少是同步真干活 vs 真锁等待」, 并确认「无人编辑也频繁
+        # 后台导入」的真实机制 (源/拆分 applied 各几条)。0 行为变化, 只多日志。
+        import time as _t
+
+        _t0 = _t.perf_counter()
+        try:
+            from costflow.services import perf_log as _pl
+
+            _pl.write("[perf] sync.tick.start")
+        except Exception:
+            _pl = None
         try:
             res = self.engine.sync()
+            if _pl is not None:
+                try:
+                    _r = res if isinstance(res, dict) else {}
+                    _pull = _r.get("pull") or {}
+                    _pl.write(
+                        f"[perf] sync.tick.end {(_t.perf_counter() - _t0) * 1000:.0f}ms "
+                        f"applied={_pull.get('applied', 0)} "
+                        f"source_applied={len(_pull.get('source_applied') or [])} "
+                        f"split_applied={_pull.get('split_applied', 0)} "
+                        f"enqueued_missing={_r.get('enqueued_missing', 0)}"
+                    )
+                except Exception:
+                    pass
             self.syncFinished.emit(res if isinstance(res, dict) else {})
         except Exception as e:  # noqa: BLE001 — 后台尽力而为, 失败不连累 UI
+            if _pl is not None:
+                try:
+                    _pl.write(f"[perf] sync.tick.fail {(_t.perf_counter() - _t0) * 1000:.0f}ms")
+                except Exception:
+                    pass
             self.syncFailed.emit(str(e))
         finally:
             with self._lock:

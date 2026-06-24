@@ -567,11 +567,34 @@ class FilteringMixin:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:
             return
+        # owner 2026-06-24 一次性迁移: 默认显示全部流程。老用户(及任何已存窄筛选者)首次进入本版本时,
+        # 把数据源/状态筛选强制全勾, 覆盖旧持久化的窄选择; 之后尊重用户手动选择。对新用户也置标志,
+        # 防其日后自定义筛选被本迁移误重置。
+        migrated_now = False
+        try:
+            if not cache.get_user_pref("show_all_flows_migrated_v1", False):
+                self.resetting_filters = True
+                try:
+                    for box in (
+                        getattr(self, "cmb_source_filter", None),
+                        getattr(self, "cmb_status_filter", None),
+                    ):
+                        if box is not None:
+                            box.set_all_checked(True)
+                finally:
+                    self.resetting_filters = False
+                cache.set_user_pref("show_all_flows_migrated_v1", True)
+                self._v2_persist_active_filters()
+                migrated_now = True
+        except Exception as e:
+            print(f"show_all_flows migration warning: {e}")
         try:
             active = cache.get_user_pref("active_filters", None)
             if not isinstance(active, dict):
                 return
-            self._v2_restore_source_filter(active.get("source", {}) or {})
+            # 迁移当次跳过还原数据源(保持刚强制的全勾), 其余筛选照常还原。
+            if not migrated_now:
+                self._v2_restore_source_filter(active.get("source", {}) or {})
             self._v2_restore_header_filter(active.get("header", {}) or {})
             self._v2_restore_combo_filter(active.get("combo", {}) or {})
             # 项目筛选不再恢复 (不跨会话记忆, owner 决定 2026-06-06)；忽略历史
@@ -1039,7 +1062,9 @@ class FilteringMixin:
 
     def apply_filters(self):
         start = time.perf_counter()
+        _pc = time.perf_counter
         context = self.current_filter_context()
+        _t_ctx = _pc()
         filtered = []
         for record in self.all_records:
             if not self.accepts_primary_filters(record, context):
@@ -1047,11 +1072,32 @@ class FilteringMixin:
             if not self.accepts_column_filters(record):
                 continue
             filtered.append(record)
+        _t_loop = _pc()
         if self._v2_dyn_grid is not None:
             self.filtered_records = filtered
+            # 修#3: 失效 download_controller 的 record_id→record dict, 让它下次 lazy 重建
+            self._download_records_by_id = None
             self.update_data_stats()
+            _t_stats = _pc()
             self.update_selection_stats()
+            _t_sel = _pc()
             self.check_ready()
+            _t_ready = _pc()
+            # owner 2026-06-23: apply_filters(legacy_filter.primary_only) 在多用户并发时偶发冻 45-94s,
+            # 但 WAL 大小(实测 664MB 仍 50ms 读)、纯 GIL 抢占(实测仅 2-6x)都已被排除。加分段计时, 只在
+            # 慢(>800ms)时记一行 BREAKDOWN, 直接定位那几十秒耗在 ctx/loop(扫25718行)/stats(状态栏指纹)/
+            # sel(选区统计)/ready 的哪一段——用户机日志一回来就能精准下手, 不再靠猜。
+            if (_t_ready - start) * 1000.0 > 800:
+                self._v2_perf(
+                    "legacy_filter.BREAKDOWN",
+                    start,
+                    ctx_ms=int((_t_ctx - start) * 1000),
+                    loop_ms=int((_t_loop - _t_ctx) * 1000),
+                    stats_ms=int((_t_stats - _t_loop) * 1000),
+                    sel_ms=int((_t_sel - _t_stats) * 1000),
+                    ready_ms=int((_t_ready - _t_sel) * 1000),
+                    records=len(filtered),
+                )
             self._v2_perf("legacy_filter.primary_only", start, records=len(filtered))
             if not getattr(self, "_v2_in_apply", False):
                 self._v2_in_apply = True

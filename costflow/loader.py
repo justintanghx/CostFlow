@@ -13,6 +13,7 @@ module stays import-light (no PyQt dependency in costflow.* core modules).
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -34,9 +35,31 @@ from .schema import (
 )
 
 
+# 卡顿·修#16(2026-06-24): _clean 对每个值都先 try: pd.isna(value)(pandas missing 重派发)。但来自 SQLite
+# 的值绝大多数是普通 str, pd.isna(str) 恒 False 纯浪费(启动期 ~72 万次调用)。给 exact str 加快路, 直接走
+# str 分支逻辑(strip + nan/none/nat + .0 归一), 跳过 pd.isna。np.str_ 等子类 type() 不命中 → 仍走原路。
+_CLEAN_FASTPATH = os.environ.get("COSTFLOW_CLEAN_FASTPATH", "1") != "0"
+# 修#15: 付款日期 digits[:8] 已被 re.sub(r"\D","") 保证全是 ASCII 数字, 用 date(int,int,int) 直接构造,
+# 跳过通用 datetime.strptime 的正则解析机(_strptime)。唯一 ValueError 来源=date() 拒越界月/日, 仍保留校验。
+_FAST_PARSE_DATE = os.environ.get("FAST_PARSE_PAYMENT_DATE", "1") != "0"
+
+
 def _clean(value) -> str:
     if value is None:
         return ""
+    if _CLEAN_FASTPATH and type(value) is str:
+        # exact str 快路: 与下方 else 分支逐字相同(strip + nan/none/nat + .0 归一), 但不调 pd.isna。
+        text = value.strip()
+        if text.lower() in {"nan", "none", "nat"}:
+            return ""
+        if text.endswith(".0"):
+            try:
+                f = float(text)
+                if f.is_integer():
+                    return str(int(f))
+            except ValueError:
+                pass
+        return text
     try:
         if pd.isna(value):
             return ""
@@ -73,6 +96,12 @@ def _parse_payment_date(value: str) -> Optional[date]:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) < 8:
         return None
+    if _FAST_PARSE_DATE:
+        d = digits[:8]
+        try:
+            return date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+        except ValueError:  # date() 拒越界月/日/年, 与 strptime 同校验
+            return None
     try:
         return datetime.strptime(digits[:8], "%Y%m%d").date()
     except ValueError:

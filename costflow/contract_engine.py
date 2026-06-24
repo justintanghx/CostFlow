@@ -1,4 +1,6 @@
-"""Contract bookkeeping for the 合约视角 grid (Phase 5).
+"""Contract bookkeeping for the 科目视角 contract columns (Phase 5).
+
+(旧独立「合约视角」`ViewMode.CONTRACT` 已退役删除; 合同金额/规划等列现并入科目视角展示。)
 
 The engine groups :class:`SplitRow` instances by a user-supplied
 ``contract_name`` so the grid can show:

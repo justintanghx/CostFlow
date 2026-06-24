@@ -194,9 +194,14 @@ class MetricsHeaderView(QHeaderView):
                 col = self._cols[c0]
                 key = self._span_key(c0, level)
                 j = i
+                # ★冻结表头顺序错乱根治(同 grid.GroupedHeader._paint_frozen_region a67de51):
+                #   合并段**只按 span_key**, 不要求逻辑列号连续。冻结带里相邻两列在视觉上就是挨着
+                #   的(中间被列级别/折叠隐藏的列已被压掉), 故同段冻结列即便逻辑号有缺口也应连成
+                #   **一条**band。旧代码加 `cols[j+1]==cols[j]+1` → 缺口处把一段(如「建筑面积」)
+                #   劈成两条相邻同名 band(冻结列表头顺序错乱)。
                 while (
                     j + 1 < len(cols)
-                    and cols[j + 1] == cols[j] + 1
+                    and 0 <= cols[j + 1] < len(self._cols)
                     and self._span_key(cols[j + 1], level) == key
                 ):
                     j += 1

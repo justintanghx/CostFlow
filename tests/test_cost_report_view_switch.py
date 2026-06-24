@@ -87,7 +87,16 @@ def test_build_cost_report_multi_project_merge(loaded_window):
         snap = build_cost_snapshot(
             pid,
             name,
-            {"01-11-0010": {"budget": 100.0, "dynamic": dyn, "has_budget": True, "desc": "x"}},
+            # incurred=dyn, 预算0 → totals.dynamic = 已发生 + max(0,0−已发生) = dyn(科目视角口径)。
+            {
+                "01-11-0010": {
+                    "budget": 0.0,
+                    "incurred": dyn,
+                    "dynamic": dyn,
+                    "has_budget": False,
+                    "desc": "x",
+                }
+            },
         )
         return dao.create_snapshot(
             "local",
@@ -130,7 +139,16 @@ def test_build_cost_report_honors_version_overrides(loaded_window):
         snap = build_cost_snapshot(
             pid,
             name,
-            {"01-11-0010": {"budget": 100.0, "dynamic": dyn, "has_budget": True, "desc": "x"}},
+            # incurred=dyn, 预算0 → totals.dynamic = 已发生 + max(0,0−已发生) = dyn(科目视角口径)。
+            {
+                "01-11-0010": {
+                    "budget": 0.0,
+                    "incurred": dyn,
+                    "dynamic": dyn,
+                    "has_budget": False,
+                    "desc": "x",
+                }
+            },
         )
         return dao.create_snapshot(
             "local",

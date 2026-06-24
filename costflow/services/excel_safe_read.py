@@ -34,8 +34,25 @@ def _coerce_argb(value: str) -> str:
     return "FF000000"
 
 
+# styles.xml 里颜色属性写法: ``rgb="..."`` (出现在 <color>/<fgColor>/<bgColor> 等)。失败模式是
+# 「合法 XML + 非法颜色值」, 故纯正则替换属性值即可修, 不需任何 XML 解析器。
+_RGB_ATTR_RE = re.compile(r'rgb="([^"]*)"')
+
+
 def _repair_styles_bytes(raw: bytes) -> Optional[bytes]:
-    """修 ``styles.xml`` 里 openpyxl 严格校验会拒的颜色值。无可修复返回 None。"""
+    """修 ``styles.xml`` 里 openpyxl 严格校验会拒的颜色值。无可修复返回 None。
+
+    lxml 可用时优先用它(顺带 ``recover`` 真正畸形的 XML); 没装 lxml(CI / 打包件常如此)则退回
+    纯字节正则, 只规整 ``rgb="..."`` 属性值。**绝不能**依赖 lxml 这个未声明的可选依赖, 否则修复路径
+    在 CI/发布环境静默失效(本就是 owner 报障的那条 "could not read stylesheet" 路径)。"""
+    fixed = _repair_styles_with_lxml(raw)
+    if fixed is not None:
+        return fixed
+    return _repair_styles_with_regex(raw)
+
+
+def _repair_styles_with_lxml(raw: bytes) -> Optional[bytes]:
+    """lxml 路径(可 recover 畸形 XML)。lxml 不可用 / 无需修复 → 返回 None。"""
     try:
         from lxml import etree
     except Exception:
@@ -52,6 +69,28 @@ def _repair_styles_bytes(raw: bytes) -> Optional[bytes]:
     if not changed:
         return None
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def _repair_styles_with_regex(raw: bytes) -> Optional[bytes]:
+    """无 lxml 时的兜底: 直接在字节上把非法 ``rgb="..."`` 属性值规整成合法 aRGB。无可修复返回 None。"""
+    try:
+        text = raw.decode("utf-8")
+    except Exception:
+        return None
+    changed = False
+
+    def _sub(m: "re.Match[str]") -> str:
+        nonlocal changed
+        val = m.group(1)
+        if _ARGB_RE.match(val) is None:
+            changed = True
+            return f'rgb="{_coerce_argb(val)}"'
+        return m.group(0)
+
+    new = _RGB_ATTR_RE.sub(_sub, text)
+    if not changed:
+        return None
+    return new.encode("utf-8")
 
 
 def _repair_xlsx(path: str) -> Optional[io.BytesIO]:

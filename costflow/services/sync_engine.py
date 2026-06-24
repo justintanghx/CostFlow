@@ -67,6 +67,11 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     # 视角内编辑(已有入队点, M4.0)
     "project_profile": _Mirror("cloud_project_profile", ("project_id",)),
     "project_cost_override": _Mirror("cloud_project_cost_overrides", ("project_id", "field_key")),
+    # owner 2026-06-24 大改造: 科目码级覆盖(待发生/已发生/备注), 替代旧 settings.analysis_overrides JSON
+    # blob(无 project_id 串错)。每行 = (项目 × 科目码 × 字段)。父级 cost_code 与叶子共表。
+    "cost_code_override": _Mirror(
+        "cloud_cost_code_overrides", ("project_id", "cost_code", "field_key")
+    ),
     "project_mapping": _Mirror("cloud_project_mapping", ("source_project_token",)),
     # 标准主数据编辑(M4.1 起逐步接入入队点)
     "project_master": _Mirror("cloud_project_master", ("project_id",)),
@@ -393,6 +398,10 @@ class SyncEngine:
             result["status"] = "offline"
             return result
 
+        # 卡顿根治(2026-06-23): 收集本周期要推进的各表水位线, 循环结束后**一个事务一次性写**。原先
+        # 每表一条独立 INSERT OR REPLACE INTO sync_state 各抢一次全局写锁 → 十几条串行抢锁、每条等 1-6s,
+        # 把主线程的状态栏刷新饿死几十秒(日志 _safe_sync 写风暴)。批量只把 N 次抢锁并成 1 次, 不改写入内容。
+        watermarks_to_advance: List[tuple] = []
         # 注册表顺序即「主表先于子表」(contract_ledger 在 lines 前), dict 保序。
         for etype, mirror in MIRROR_ENTITIES.items():
             try:
@@ -421,7 +430,22 @@ class SyncEngine:
             # ★但只在本表全部行都成功应用时才推进——否则把水位线留在原处, 下次整表重拉,
             #   绝不让某行 apply 失败却被水位线越过 → 该行永远 .gte 不到 → 永久漏行(审计 critical)。
             if not had_failure:
-                self._set_pull_watermark(etype, max_ts)
+                watermarks_to_advance.append((etype, max_ts))
+
+        # 卡顿根治: 各表水位线推进合并成一个事务一次提交(只把 N 次抢锁并成 1 次)。不改写入内容、不改
+        # 「只在该表全部行成功应用才推进」的语义(had_failure 的表本就没进 watermarks_to_advance)。
+        # 批量失败 → 退回逐条(仍正确, 只是慢), 绝不丢水位线推进。
+        if watermarks_to_advance:
+            try:
+                with self.db.transaction():
+                    for _et, _ts in watermarks_to_advance:
+                        self._set_pull_watermark(_et, _ts)
+            except Exception:  # noqa: BLE001 — 批量失败退回逐条, 仍正确
+                for _et, _ts in watermarks_to_advance:
+                    try:
+                        self._set_pull_watermark(_et, _ts)
+                    except Exception:
+                        pass
 
         # M4.3 源数据整批同步: 拉云端整批, 某源内容变了就整批替换本地 flow_transactions。
         # ``source_applied`` 非空 → 派生(拆分/识别)已过时, UI 线程据此触发一次「重拆 + 刷新」。
@@ -485,6 +509,13 @@ class SyncEngine:
         """一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。"""
         push_res = self.push(progress=progress)
         pull_res = self.pull(progress=progress)
+        # 卡顿根治(2026-06-23 用户机日志): 每个同步周期末尾回收 WAL, 不让它被反复重拆/同步写撑到 ~90MB
+        # (巨 WAL 会让主线程状态栏的只读全表指纹读放大成几十秒冻结)。TRUNCATE 非阻塞——有读者占用就只
+        # checkpoint 不缩文件、绝不挂起; 任何失败都吞掉, 绝不连累同步。只回收 WAL, 不改任何同步内容。
+        try:
+            self.db.checkpoint(truncate=True)
+        except Exception:  # noqa: BLE001 — WAL 回收尽力而为, 失败不影响同步正确性
+            pass
         return {"push": push_res, "pull": pull_res}
 
     # ---- pull helpers ----

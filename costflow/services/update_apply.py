@@ -62,39 +62,43 @@ def extract_zip(zip_path: str, dest_dir: str) -> str:
 def build_swap_script(
     pid: int, staging_dir: str, install_dir: str, exe_name: str, log_path: str
 ) -> str:
-    """生成「换码 + 重启」PowerShell 助手脚本文本(纯字符串, 可单测)。
+    """生成「换码 + 重启」**Windows 批处理(.cmd)** 助手文本(纯字符串, 可单测)。
 
-    逻辑: 等旧进程 ``pid`` 退出 → robocopy 镜像 ``_internal`` → 覆盖 exe → 重新拉起 → 自清理。
-    **只动 ``_internal`` 与 exe**, 绝不碰同目录的 ``translation_model`` / 用户数据。
+    ★2026-06-23 根治用户机更新失败(owner 报障多次未解): 原来用 PowerShell ``.ps1``, 但很多公司/
+    受管控的电脑用**组策略锁了 PowerShell 执行策略** —— 即使带 ``-ExecutionPolicy Bypass`` 也被组策略
+    覆盖, 脚本根本不执行 → 助手"启动了却啥也没干" → 软件关了不重启、代码没换。开发机没这限制故一直
+    显示成功, 误导了排查。改用 **cmd.exe 批处理**: 不受 PowerShell 执行策略限制, 任何 Windows 机器都能跑。
+
+    逻辑(纯 ASCII, 避免用户机代码页乱码): 等旧进程 ``pid`` 退出 → 强杀残留(释放 ``_internal`` 文件锁)
+    → robocopy 镜像 ``_internal`` → 覆盖 exe → 重新拉起 → 自清理。**只动 ``_internal`` 与 exe**, 绝不碰
+    同目录的 ``translation_model`` / 用户数据。``ping`` 当延时(detached 无控制台时 ``timeout`` 会失败)。
     """
-    staging = staging_dir.replace("'", "''")
-    install = install_dir.replace("'", "''")
-    exe = exe_name.replace("'", "''")
-    log = log_path.replace("'", "''")
-    return f"""$ErrorActionPreference = 'Continue'
-Start-Transcript -Path '{log}' -Force | Out-Null
-Write-Output "[update] start pid={int(pid)} staging='{staging}' install='{install}'"
-# 等旧进程退出(给它机会自己干净退); 最多等 60 秒。
-try {{ Wait-Process -Id {int(pid)} -Timeout 60 -ErrorAction SilentlyContinue }} catch {{}}
-# ★兜底(修 owner 2026-06-18 报障: 更新后没换码也没重启): 旧进程没退干净时会**锁住** _internal 里
-# 已加载的 .pyd → robocopy 替换不了, 换码静默失败。这里强杀残留旧进程, 释放文件锁后再换码。
-Stop-Process -Id {int(pid)} -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 1500
-# 镜像新代码 _internal(/MIR: 多删少补, 完整替换代码目录; 退出码 <8 = 成功)。
-robocopy '{staging}\\{PACKAGE_INTERNAL}' '{install}\\{PACKAGE_INTERNAL}' /MIR /NFL /NDL /NJH /NJS /R:5 /W:2 | Out-Null
-$rc = $LASTEXITCODE
-if ($rc -ge 8) {{ Write-Output "[update] robocopy FAILED rc=$rc(代码可能没换全)" }} else {{ Write-Output "[update] robocopy ok rc=$rc" }}
-# 覆盖主程序 exe。
-Copy-Item -LiteralPath '{staging}\\{exe}' -Destination '{install}\\{exe}' -Force -ErrorAction SilentlyContinue
-if ($?) {{ Write-Output "[update] exe replaced" }} else {{ Write-Output "[update] exe replace FAILED" }}
-# 重新拉起。
-Start-Process -FilePath '{install}\\{exe}'
-Write-Output "[update] relaunched"
-# 自清理: 删临时区 + 本脚本。
-Remove-Item -LiteralPath '{staging}' -Recurse -Force -ErrorAction SilentlyContinue
-Stop-Transcript | Out-Null
-Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-"""
+    p = int(pid)
+    internal = PACKAGE_INTERNAL
+    return (
+        "@echo off\r\n"
+        "setlocal enableextensions\r\n"
+        f'>"{log_path}" echo [update] start pid={p} install="{install_dir}"\r\n'
+        "set _i=0\r\n"
+        ":waitloop\r\n"
+        f'tasklist /fi "PID eq {p}" 2>nul | find "{p}" >nul\r\n'
+        "if errorlevel 1 goto afterwait\r\n"
+        "set /a _i+=1\r\n"
+        "if %_i% geq 60 goto afterwait\r\n"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        "goto waitloop\r\n"
+        ":afterwait\r\n"
+        f"taskkill /pid {p} /f >nul 2>&1\r\n"
+        "ping -n 3 127.0.0.1 >nul\r\n"
+        f'robocopy "{staging_dir}\\{internal}" "{install_dir}\\{internal}" /MIR /NFL /NDL /NJH /NJS /R:5 /W:2 >nul\r\n'
+        f'>>"{log_path}" echo [update] robocopy rc=%errorlevel%\r\n'
+        f'copy /y "{staging_dir}\\{exe_name}" "{install_dir}\\{exe_name}" >nul\r\n'
+        f'>>"{log_path}" echo [update] exe copy rc=%errorlevel%\r\n'
+        f'start "" "{install_dir}\\{exe_name}"\r\n'
+        f'>>"{log_path}" echo [update] relaunched\r\n'
+        f'rmdir /s /q "{staging_dir}" >nul 2>&1\r\n'
+        '(goto) 2>nul & del "%~f0"\r\n'
+    )
 
 
 def stage_and_relaunch(
@@ -104,49 +108,39 @@ def stage_and_relaunch(
     pid = os.getpid() if pid is None else int(pid)
     tmp = tempfile.gettempdir()
     log_path = os.path.join(tmp, "costflow_update.log")
-    ps_path = os.path.join(tmp, "costflow_apply_update.ps1")
-    with open(ps_path, "w", encoding="utf-8") as fh:
+    cmd_path = os.path.join(tmp, "costflow_apply_update.cmd")
+    # 批处理写成 ASCII(用户机代码页各异, 非 ASCII 会乱码致命令解析失败)。脚本本身无非 ASCII。
+    with open(cmd_path, "w", encoding="ascii", errors="replace", newline="") as fh:
         fh.write(build_swap_script(pid, staging_dir, install_dir, exe_name, log_path))
-    # 落一个「已编排」标记: 即便 PowerShell 助手没起来, 也能据此确认 stage_and_relaunch 跑到了哪步
-    # (修 owner 2026-06-18 报障的诊断抓手)。
+    # 落一个「已编排」标记: 即便助手没起来, 也能据此确认 stage_and_relaunch 跑到了哪步(诊断抓手)。
     try:
         with open(os.path.join(tmp, "costflow_update_staged.txt"), "w", encoding="utf-8") as mf:
-            mf.write(f"pid={pid}\nstaging={staging_dir}\ninstall={install_dir}\nps={ps_path}\n")
+            mf.write(f"pid={pid}\nstaging={staging_dir}\ninstall={install_dir}\ncmd={cmd_path}\n")
     except Exception:
         pass
-    # 解析 powershell 全路径(打包/无控制台进程下 PATH 可能取不到 → 用 System32 绝对路径更稳)。
-    powershell = os.path.join(
-        os.environ.get("SystemRoot", r"C:\Windows"),
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
+    # ★用 cmd.exe 跑批处理(不受 PowerShell 执行策略限制); 绝对路径更稳(打包无控制台进程下 PATH 可能取不到)。
+    comspec = os.environ.get("ComSpec") or os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"
     )
-    if not os.path.isfile(powershell):
-        powershell = "powershell"
-    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
-        subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
-    )
+    if not os.path.isfile(comspec):
+        comspec = "cmd.exe"
+    # ★2026-06-23 静默更新修复(owner 报障: 更新时冒出黑窗口 ``find "<pid>"`` 且更新不完成):
+    # 原用 DETACHED_PROCESS → cmd 自身无控制台, 但它里面的 tasklist/find/robocopy 等**子命令**因父无控制台
+    # 可继承, 各自**新开一个可见控制台窗口**(就是那个标题 find "<pid>" 的黑窗口)。改用 **CREATE_NO_WINDOW**:
+    # 助手及其全部子命令都在**隐藏控制台**里跑, 用户全程看不到任何窗口 —— 这才是成熟软件的静默换码。
+    create_no_window = 0x08000000  # CREATE_NO_WINDOW
+    new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
     # ★窗口程序(无控制台)里 sys.stdin/out/err 为 None → 不显式给 DEVNULL, Popen 可能拿不到有效句柄
-    # 导致助手起不来(owner 报障"关了不重启"的疑因之一)。这里把三个标准流都指到 DEVNULL。
+    # 导致助手起不来。这里把三个标准流都指到 DEVNULL。
     subprocess.Popen(
-        [
-            powershell,
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-            ps_path,
-        ],
-        creationflags=detached,
+        [comspec, "/c", cmd_path],
+        creationflags=create_no_window | new_group,
         close_fds=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return ps_path
+    return cmd_path
 
 
 def current_install_dir() -> str:
@@ -165,10 +159,14 @@ def download_and_apply(
     install_dir: Optional[str] = None,
     exe_name: Optional[str] = None,
     verify_tls: bool = True,
+    launch: bool = True,
 ) -> str:
-    """编排一次一键更新: 下载→校验 sha256→解压→起助手换码重启。返回助手脚本路径。
+    """编排一次一键更新: 下载→校验 sha256→解压→(可选)起助手换码重启。
 
-    成功返回后, 调用方**必须立即退出程序**(``QApplication.quit()``), 让助手在旧进程退出后换码。
+    - ``launch=True``(默认, 兼容): 解压后立即启动换码助手, 返回助手脚本路径。
+    - ``launch=False``(静默更新修复推荐): **只**下载→校验→解压, 返回**暂存目录**, **不启动助手**。
+      由 UI 在用户确认后才启动隐藏助手并**立即硬退出**(os._exit) —— 避免助手在用户看确认框时干等、
+      也避免靠 ``QApplication.quit()`` 优雅退出被后台线程拖住不退导致更新卡住(owner 多次报障的真因)。
     任一环节失败抛异常(调用方提示用户, 不退出)。
     """
     url = getattr(info, "url", "") or ""
@@ -187,4 +185,6 @@ def download_and_apply(
     extract_zip(zip_path, staging)
     if not os.path.isdir(os.path.join(staging, PACKAGE_INTERNAL)):
         raise RuntimeError("更新包结构异常（缺 _internal），已中止。")
+    if not launch:
+        return staging  # 交回 UI; UI 确认后才 stage_and_relaunch + os._exit
     return stage_and_relaunch(staging, install_dir, exe_name)

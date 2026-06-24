@@ -115,60 +115,64 @@ class FooterCostCodeDedupTest(unittest.TestCase):
         self.assertEqual(_amt(footer.cells["bg_amount"]), 600.0)
 
 
-class FooterUnincurredReconcileTest(unittest.TestCase):
-    """#10(owner 2026-06-18, 899 报障: 待发生 53.3万 > 预算 28.46万 = 不可能): 合计行待发生应
-    = max(0, 预算总额 − 已发生总额), 而非 Σ各码 own 待发生(预算挂叶子、已发生按识别落父级时,
-    叶子的「预算−已发生」抵不到那笔父级已发生 → Σown 虚高甚至超预算总额)。"""
+class FooterIsLeafSumTest(unittest.TestCase):
+    """owner 2026-06-24 大改造: 旧 #10 合计待发生整范围对账已退役。新铁律: 合计 = Σ 所有码 own
+    (subject_incurred / subject_unincurred / subject_dynamic / subject_budget_overrun /
+    subject_budget_surplus 都走 __footer_own 自然 Σ); 旧"合计待发生 = max(0, 预算总-已发生)"
+    锚定行为被刻意废弃(owner 接受合计可能 > 预算总额, 因预算挂叶子/已发生记父级是真实数据错位)。
+    预算列仍锚 Excel 合计 (求和身份证, owner 第6条保留)。"""
 
-    def _mkrow(self, rid, inc, uninc, bg):
+    def _mkrow(self, rid, inc, uninc, bg, *, dyn=None, overrun=0.0, surplus=0.0):
         r = GridRow(row_id=rid, record_id=-1, level=0, is_group=True)
+        dyn_val = dyn if dyn is not None else round(inc + uninc, 2)
         r.raw_cells["__footer_own"] = {
             "subject_incurred_dynamic_cost": inc,
             "subject_unincurred_dynamic_cost": uninc,
+            "subject_dynamic_cost": dyn_val,
+            "subject_budget_overrun": overrun,
+            "subject_budget_surplus": surplus,
             "bg_amount": bg,
         }
         r.cells["subject_incurred_dynamic_cost"] = f"{inc:.2f}"
         r.cells["subject_unincurred_dynamic_cost"] = f"{uninc:.2f}"
+        r.cells["subject_dynamic_cost"] = f"{dyn_val:.2f}"
         r.cells["bg_amount"] = f"{bg:.2f}"
         return r
 
-    def test_footer_unincurred_is_budget_minus_incurred(self):
-        # 父级 06-11-0000 已发生 100(识别落父级); 叶子 06-11-0010 预算 400、自身无已发生 → own待发生 400。
-        # 旧逻辑 footer 待发生 = Σown = 0+400 = 400(那笔 100 已发生没抵减叶子预算 → 虚高)。
-        # 修复后 = max(0, 预算总额 400 − 已发生 100) = 300; 动态 = 100 + 300 = 400。
+    def test_footer_dynamic_is_sum_of_leaf_own(self):
+        # 父级 06-11-0000 已发生 100(识别落父级, own 待发生 0); 叶子 06-11-0010 预算 400/已发生 0
+        # → own待发生 400, own dynamic 400. 合计 = Σ own = (100+400) incurred / (0+400) unincurred /
+        # (100+400) dynamic; 预算仍锚 Excel 合计 400。owner 默许合计可能 != max(已发生,预算)。
         rows = [
             self._mkrow("cc-06-11-0000", 100.0, 0.0, 0.0),
             self._mkrow("cc-06-11-0010", 0.0, 400.0, 400.0),
         ]
-        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
-        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(_amt(footer.cells["bg_amount"]), 400.0)
-        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 300.0)
-        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 400.0)
-        # G2: 预算超支 = 合计动态 − 合计预算 = 400 − 400 = 0(未超支)。
-        self.assertEqual(_amt(footer.cells["subject_budget_overrun"]), 0.0)
-
-    def test_footer_unincurred_anchored_to_budget_grand_total(self):
-        # 无表头筛选时控制器传 budget_grand_total(Excel 权威合计)→ 待发生按它对账。
-        # 复刻 899: 预算 284606 / 已发生 174052 → 待发生 110554(owner 期望 ~11万), 动态 = 284606。
-        rows = [self._mkrow("cc-A", 174052.0, 0.0, 0.0)]
         footer = build_footer_row(
             rows,
             visible_columns(ViewMode.COST_CODE),
             ViewMode.COST_CODE,
-            budget_grand_total=284606.0,
+            budget_grand_total=400.0,
         )
-        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 110554.0)
-        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 284606.0)
-
-    def test_footer_overbudget_clamps_unincurred_to_zero(self):
-        # 已发生 > 预算 → 待发生 0(不为负), 动态 = 已发生(不凭空缩到预算)。
-        rows = [self._mkrow("cc-A", 500.0, 0.0, 300.0)]
-        footer = build_footer_row(rows, visible_columns(ViewMode.COST_CODE), ViewMode.COST_CODE)
-        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 100.0)
+        self.assertEqual(_amt(footer.cells["bg_amount"]), 400.0)
+        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 400.0)
         self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 500.0)
-        # G2: 已发生500 > 预算300 → 预算超支 = 500 − 300 = 200。
+
+    def test_footer_overrun_and_surplus_are_leaf_sums(self):
+        # 一叶超 200, 另一叶结余 50 → 合计 超支 200 / 结余 50 (严格互斥但分布在不同叶子上)。
+        rows = [
+            self._mkrow("cc-A", 500.0, 0.0, 300.0, overrun=200.0, surplus=0.0),
+            self._mkrow("cc-B", 50.0, 0.0, 100.0, overrun=0.0, surplus=50.0),
+        ]
+        footer = build_footer_row(
+            rows,
+            visible_columns(ViewMode.COST_CODE),
+            ViewMode.COST_CODE,
+            budget_grand_total=400.0,
+        )
         self.assertEqual(_amt(footer.cells["subject_budget_overrun"]), 200.0)
+        self.assertEqual(_amt(footer.cells["subject_budget_surplus"]), 50.0)
+        self.assertEqual(_amt(footer.cells["bg_amount"]), 400.0)
 
 
 if __name__ == "__main__":

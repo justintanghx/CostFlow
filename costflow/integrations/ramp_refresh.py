@@ -24,6 +24,7 @@ import pandas as pd
 from playwright.sync_api import sync_playwright
 from PyQt6.QtCore import pyqtSignal
 
+from costflow.services.browser_runtime import launch_persistent
 from costflow.constants import (
     LARK_TARGET_WORKBOOK_NAME,
     RAMP_EXPORT_MAX_COL,
@@ -117,7 +118,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         }
         try:
             self.emit_progress("正在启动 Ramp 专用 Chrome 窗口...")
-            return playwright.chromium.launch_persistent_context(channel="chrome", **options)
+            return launch_persistent(playwright, channel="chrome", **options)
         except Exception as e:
             raise RuntimeError(
                 f"启动系统 Chrome 失败。请确认已安装 Google Chrome，或关闭残留的 Ramp 专用 Chrome 窗口后重试: {e}"
@@ -1364,7 +1365,8 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             self.lark_link_profile_lock_acquired = LARK_BROWSER_PROFILE_LOCK.acquire(timeout=600)
             if not self.lark_link_profile_lock_acquired:
                 raise RuntimeError("等待飞书浏览器 Profile 空闲超时，请稍后重试。")
-            self.lark_link_context = playwright.chromium.launch_persistent_context(
+            self.lark_link_context = launch_persistent(
+                playwright,
                 user_data_dir=self.lark_link_profile_dir,
                 headless=True,
                 accept_downloads=accept_downloads,

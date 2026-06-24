@@ -344,6 +344,98 @@ class PersistenceMixin:
         except Exception as e:
             print(f"_v2_log_split_replace warning: {e}")
 
+    def _v2_log_field_edit(
+        self,
+        *,
+        entity_type: str,
+        entity_key: str,
+        field_key: str,
+        old_value,
+        new_value,
+        project_id: str = "",
+        project_name: str = "",
+        view_label: str = "",
+    ) -> None:
+        """★Bug1 修改记录补漏(owner 2026-06-24)统一助手: 把一次「字段编辑」并进 ``audit_log`` 让
+        「修改记录」对话框可见。供主数据(项目信息/供应商/科目释义/合同台账/工人/无流程成本)、
+        「是否计入动态」勾选、「归属合同」覆盖、项目预算工作簿等编辑路径**末端**调用。
+
+        - ``entity_type`` 走既有词表 (``DATA_AUDIT_ENTITY_TYPES``), 不引新类型, 沿用 ``ChangeLogDialog``
+          的 ``_ENTITY_ZH`` 翻译。
+        - ``field_key`` 给可读列名(如「中文描述」「Cost Code」「合同金额」), 别给 raw 字段键。
+        - ``project_id`` 留空="全局主数据"(供应商/科目释义/工人等无项目维度); 项目相关传 project_id。
+        - ``view_label`` 不传则自动取当前视角名(``_v2_current_view_label``)。
+        失败只打印不抛(绝不阻断用户编辑)。"""
+        if self._costflow_db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            if not view_label:
+                try:
+                    view_label = self._v2_current_view_label()
+                except Exception:
+                    view_label = ""
+            ChangeLogDAO(self._costflow_db).log_modify(
+                entity_type=str(entity_type),
+                entity_key=str(entity_key),
+                field_key=str(field_key or ""),
+                old_value="" if old_value is None else str(old_value),
+                new_value="" if new_value is None else str(new_value),
+                project_id=str(project_id or ""),
+                project_name=str(project_name or ""),
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+            )
+        except Exception as e:
+            print(f"_v2_log_field_edit warning: {e}")
+
+    def _v2_log_bulk_import(
+        self,
+        *,
+        entity_type: str,
+        row_count: int,
+        file_name: str = "",
+        project_id: str = "",
+        project_name: str = "",
+        view_label: str = "",
+        label: str = "",
+    ) -> None:
+        """★Bug1 修改记录补漏(owner 2026-06-24): 批量 Excel 导入一次记**一条汇总**记录(行数+文件名),
+        而非每行一条以免淹没记账本(owner 答复粒度选择)。供 ``_v2_import_*`` 在 commit 成功后调。
+
+        action='insert'; payload={file, rows, label}; entity_key 用 ``import:<entity_type>:<时间戳>``
+        防多次导入互相覆盖(audit 是 append-only, 但便于上游聚合查询)。失败只打印不抛。"""
+        if self._costflow_db is None:
+            return
+        try:
+            import time
+
+            from costflow.db import ChangeLogDAO
+
+            if not view_label:
+                try:
+                    view_label = self._v2_current_view_label()
+                except Exception:
+                    view_label = ""
+            entity_key = f"import:{entity_type}:{int(time.time() * 1000)}"
+            payload = {
+                "file": str(file_name or ""),
+                "rows": int(row_count or 0),
+                "label": str(label or "批量导入"),
+            }
+            ChangeLogDAO(self._costflow_db).log_insert(
+                entity_type=str(entity_type),
+                entity_key=entity_key,
+                project_id=str(project_id or ""),
+                project_name=str(project_name or ""),
+                created_by=self._v2_current_user_name(),
+                source_window=view_label,
+                payload=payload,
+            )
+        except Exception as e:
+            print(f"_v2_log_bulk_import warning: {e}")
+
     def _v2_open_cache_folder(self) -> None:
         cache = getattr(self, "_costflow_cache", None)
         if cache is None:

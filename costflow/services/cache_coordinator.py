@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -12,6 +13,15 @@ from ..db import Database
 from .split_cache import SQLITE_FLOW_SOURCE, compute_cache_fingerprint
 
 T = TypeVar("T")
+
+# 修#5 (卡顿·缓存竞态根治·2026-06-24): 原 INSERT OR REPLACE INTO presenter_cache (4MB JSON) 在
+# 单一全局 RLock 内执行, 阻塞所有其他 cache 读写 (实测 db.lock_wait 11650ms)。三层根治:
+#   A. 释放锁后再写 (off the hot path) —— 由 per-key 锁实现: INSERT 只持本 key 锁不挡别 key;
+#   B. SQLite UPSERT + WHERE excluded.built_at >= presenter_cache.built_at —— 数学消除 Race A
+#      (OS 调度乱序覆盖, 老写自动 no-op, 磁盘永远最新);
+#   C. per-key lockmap 替单一 RLock —— 数学消除 Race C (慢 builder 后覆盖快 builder, 同 key 串行)。
+# flag=0 退回单一 RLock + INSERT OR REPLACE 老行为。
+_FINE_LOCK = os.environ.get("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1") != "0"
 
 
 def _table_exists(db: Database, table_name: str) -> bool:
@@ -87,10 +97,24 @@ class CacheCoordinator:
     def __init__(self, db: Database, *, max_entries: int = 64):
         self.db = db
         self._max_entries = max(8, int(max_entries))
-        self._lock = threading.RLock()
+        self._lock = threading.RLock()  # 保护 _memory dict 的短临界区 (+ flag OFF 时的整段)
         self._memory: Dict[str, tuple[str, Any, float]] = {}
         self._revision_memo: Dict[tuple[str, str], str] = {}
+        # 修#5-C: per-key 锁。同 cache_key 串行 (builder + 写盘), 不同 key 并行 (不再全局抢锁)。
+        # _locks 不主动清理 (清理 while-held 会致同 key 两线程拿到不同锁对象 → 失去互斥, 这正是
+        # 对抗审查担心的)。锁对象 ~50B, cache_key 按 namespace+内容指纹有界, 不会无限膨胀。
+        self._locks: Dict[str, threading.RLock] = {}
+        self._locks_guard = threading.Lock()  # 只保护 _locks dict 自身的 get-or-create
         self._ensure_table()
+
+    def _key_lock(self, storage: str) -> threading.RLock:
+        """取/建该 cache_key 的专属锁 (修#5-C)。"""
+        with self._locks_guard:
+            lk = self._locks.get(storage)
+            if lk is None:
+                lk = threading.RLock()
+                self._locks[storage] = lk
+            return lk
 
     def _ensure_table(self) -> None:
         # 卡顿根治: CacheCoordinator 在很多处被反复 new(每次刷新/编辑/暖缓存), 原先每次构造都跑
@@ -143,35 +167,99 @@ class CacheCoordinator:
     ) -> T | None:
         revision = self.current_revision(key.namespace, source_path=source_path)
         storage = key.storage_key()
+
+        if not _FINE_LOCK:
+            # ── flag OFF: 老行为 (单一 RLock 整段持有 + INSERT OR REPLACE) ──
+            with self._lock:
+                hit = self._memory.get(storage)
+                if hit and hit[0] == revision:
+                    return hit[1]
+                row = self.db.fetchone(
+                    "SELECT revision, payload_json FROM presenter_cache WHERE cache_key=?",
+                    (storage,),
+                )
+                if row and str(row["revision"]) == revision and deserializer is not None:
+                    value = deserializer(str(row["payload_json"]))
+                    self._memory[storage] = (revision, value, time.time())
+                    self._trim_memory()
+                    return value
+            if cached_only:
+                return None
+            value = builder()
+            with self._lock:
+                self._memory[storage] = (revision, value, time.time())
+                self._trim_memory()
+                if serializer is not None:
+                    self.db.execute(
+                        """
+                        INSERT OR REPLACE INTO presenter_cache(
+                            cache_key, namespace, revision, payload_json, built_at
+                        ) VALUES(?,?,?,?,?)
+                        """,
+                        (storage, key.namespace, revision, serializer(value), time.time()),
+                    )
+            return value
+
+        # ── flag ON (默认·修#5): per-key 锁 + UPSERT 守卫 ──
+        # 1) 快路: 内存命中 (短锁保护 _memory dict)
         with self._lock:
             hit = self._memory.get(storage)
             if hit and hit[0] == revision:
                 return hit[1]
-            row = self.db.fetchone(
-                "SELECT revision, payload_json FROM presenter_cache WHERE cache_key=?",
-                (storage,),
-            )
-            if row and str(row["revision"]) == revision and deserializer is not None:
-                value = deserializer(str(row["payload_json"]))
+        # 2) 磁盘命中 (db.fetchone 自带连接安全; 写 _memory 用短锁)
+        row = self.db.fetchone(
+            "SELECT revision, payload_json FROM presenter_cache WHERE cache_key=?",
+            (storage,),
+        )
+        if row and str(row["revision"]) == revision and deserializer is not None:
+            value = deserializer(str(row["payload_json"]))
+            with self._lock:
                 self._memory[storage] = (revision, value, time.time())
                 self._trim_memory()
-                return value
-        # 卡顿根治: cached_only=True 时缓存未命中**不重建**, 返回 None。供底部状态栏等非关键处使用:
-        # 结构性编辑使成本汇总缓存失效后, 不在 UI 线程同步重建(原先卡 18.9s); 由后台暖缓存重建后再显示。
+            return value
+        # 卡顿根治: cached_only=True 缓存未命中不重建, 返回 None (后台暖缓存补)。
         if cached_only:
             return None
-        value = builder()
-        with self._lock:
-            self._memory[storage] = (revision, value, time.time())
-            self._trim_memory()
+        # 3) 需重建: 持本 key 专属锁 (同 key 串行 → Race C 消除; 不同 key 不挡 → off 全局热路径)。
+        key_lock = self._key_lock(storage)
+        with key_lock:
+            # 拿到锁后再查一次内存 (可能别的线程在我等锁期间已建好同 key)
+            with self._lock:
+                hit = self._memory.get(storage)
+                if hit and hit[0] == revision:
+                    return hit[1]
+            value = builder()
+            built = time.time()
+            with self._lock:
+                self._memory[storage] = (revision, value, built)
+                self._trim_memory()
             if serializer is not None:
+                payload = serializer(value)
+                # Wave7 instrument C: 记每个 namespace 的 payload 大小(只在重建时), 让下次卡顿回放能
+                # 看出「哪个视图缓存的 JSON 有多大」—— 4MB 级 INSERT 在持锁期写就是 lock_wait 来源。
+                try:
+                    from costflow.services import perf_log as _pl
+
+                    _sz = len(payload) if payload is not None else 0
+                    if _sz >= 262144:  # 仅 ≥256KB 才记, 不刷屏
+                        _pl.write(
+                            f"[perf] cache.payload {key.namespace} {_sz / 1024:.0f}KB rev={revision}"
+                        )
+                except Exception:
+                    pass
+                # 修#5-B: UPSERT + built_at 守卫。老写 (built_at 更小) 自动 no-op, 磁盘永远最新。
                 self.db.execute(
                     """
-                    INSERT OR REPLACE INTO presenter_cache(
+                    INSERT INTO presenter_cache(
                         cache_key, namespace, revision, payload_json, built_at
                     ) VALUES(?,?,?,?,?)
+                    ON CONFLICT(cache_key) DO UPDATE SET
+                        revision=excluded.revision,
+                        payload_json=excluded.payload_json,
+                        built_at=excluded.built_at
+                    WHERE excluded.built_at >= presenter_cache.built_at
                     """,
-                    (storage, key.namespace, revision, serializer(value), time.time()),
+                    (storage, key.namespace, revision, payload, built),
                 )
         return value
 

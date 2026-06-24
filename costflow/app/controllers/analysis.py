@@ -1898,7 +1898,10 @@ class AnalysisMixin:
     def _v2_show_change_log(self, project_id=None) -> None:
         """条23: 打开「修改记录」对话框, 显示增/删/改 + 恢复被删行。
 
-        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。"""
+        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。
+        ★Bug2(owner 2026-06-24): 对话框现在带「项目↔全部」切换按钮, 传入 ``on_reload`` 回调让用户在
+        弹窗内手动切换数据源; ``initial_project_id`` 记下入口默认的项目作用域(为空=以全局开)。
+        """
         if self._costflow_db is None:
             return
         try:
@@ -1906,21 +1909,73 @@ class AnalysisMixin:
             from costflow.views.change_log_dialog import ChangeLogDialog
 
             dao = ChangeLogDAO(self._costflow_db)
-            if project_id:
-                records = dao.list_by_project(str(project_id), limit=500)
-                title = "本项目修改记录"
-            else:
-                records = dao.list_global(limit=500)
-                title = "修改记录"
-            records = self._v2_humanize_change_records(records)
+            initial_pid = str(project_id or "")
+
+            def _load(pid: str):
+                if pid:
+                    recs = dao.list_by_project(pid, limit=500)
+                else:
+                    recs = dao.list_global(limit=500)
+                return self._v2_humanize_change_records(recs)
+
+            # 入口默认作用域: 给项目 id → 显本项目; 否则显全局。
+            records = _load(initial_pid)
+            title = "本项目修改记录" if initial_pid else "修改记录"
+            # 给「切回当前项目」按钮一个可读项目名(如有)。
+            initial_pname = ""
+            if initial_pid:
+                try:
+                    res = self._v2_project_resolver().resolve_token(initial_pid) if hasattr(self, "_v2_project_resolver") else None
+                    initial_pname = str(getattr(res, "project_name", "") or "") if res else ""
+                except Exception:
+                    initial_pname = ""
             dlg = ChangeLogDialog(
-                records, title=title, on_restore=self._v2_restore_change, parent=self
+                records,
+                title=title,
+                on_restore=self._v2_restore_change,
+                on_reload=_load,
+                initial_project_id=initial_pid,
+                initial_project_name=initial_pname,
+                parent=self,
             )
             dlg.exec()
         except Exception as e:  # noqa: BLE001
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+
+    def _v2_current_changelog_project_id(self):
+        """★Bug2(owner 2026-06-24): 顶部项目筛选**单选 1 个项目**时返回该项目 id(=「当前项目」语义);
+        0 选 / 全部 / 多选 → 返回 None(= 全局)。供「账户▾→修改记录…」智能入口判默认作用域。
+
+        项目筛选 state 里 ``selected_names`` 是项目名集合, 用 ProjectResolver 解析回 project_id。
+        失败一律退化到 None(全局), 永不抛错断送菜单。"""
+        try:
+            pf = getattr(self, "_v2_project_filter", None)
+            if pf is None:
+                return None
+            state = pf.state()
+            names = getattr(state, "selected_names", None) or set()
+            if len(names) != 1:
+                return None
+            name = next(iter(names))
+            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            if resolver is None:
+                return None
+            res = resolver.resolve_token(str(name))
+            pid = str(getattr(res, "project_id", "") or "")
+            return pid or None
+        except Exception:
+            return None
+
+    def _v2_show_change_log_smart(self) -> None:
+        """★Bug2(owner 2026-06-24): 账户▾→「修改记录…」智能入口。
+
+        顶部项目筛选**单选**了 1 个项目 → 默认按该项目作用域打开; 否则 → 默认全局。
+        对话框顶上有「项目↔全部」切换按钮, owner 可手切。
+        """
+        pid = self._v2_current_changelog_project_id()
+        self._v2_show_change_log(project_id=pid)
 
     def _v2_show_admin_log(self) -> None:
         """审计重做 Step3: 打开「管理日志」—— 只显权限/角色/账号等**管理操作**(kind='admin'),
@@ -2296,6 +2351,15 @@ class AnalysisMixin:
             more = f" 等 {len(affected)} 个项目" if len(affected) > 5 else ""
             msg += f"\n涉及项目: {preview}{more}。"
         QMessageBox.information(self, "合同台账导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(行数+文件名), 不淹账本。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="contract_line",
+            row_count=n,
+            file_name=_os.path.basename(path or ""),
+            view_label="合同台账导入",
+            label=f"{verb} 合同台账·{n} 份",
+        )
 
     def _v2_import_project_areas(self) -> None:
         """项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写
@@ -2786,6 +2850,15 @@ class AnalysisMixin:
         if purged:
             msg += f"\n清理历史空工种行 {purged} 条。"
         QMessageBox.information(self, "工人名单导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(新增/更新/清理 行数)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="worker",
+            row_count=int(added + updated),
+            file_name=_os.path.basename(path or ""),
+            view_label="工人名单导入",
+            label=f"工人名单导入·新增{added}·更新{updated}",
+        )
 
     def _v2_import_off_process_cost(self) -> None:
         """无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。
@@ -2917,6 +2990,16 @@ class AnalysisMixin:
         if bad_date:
             msg += f"\n其中 {bad_date} 条支付时间非 8 位 YYYYMMDD(已照原样导入, 但不会进付款视角分月, 请在表里更正)。"
         QMessageBox.information(self, "无流程成本导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 在已有逐行 insert 之上加一条汇总「修改记录」, 方便 owner
+        # 在记录里一眼看到"哪天/谁/从哪个文件导了多少条"——逐行记保留细节, 汇总记给纵览。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="off_process_cost",
+            row_count=added,
+            file_name=_os.path.basename(path or ""),
+            view_label="无流程成本导入",
+            label=f"无流程成本导入·{added} 条",
+        )
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
@@ -4435,6 +4518,15 @@ class AnalysisMixin:
             if wb is not None:
                 wb.reload()
         QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(导入的预算版本数 + 文件清单)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="budget",
+            row_count=imported,
+            file_name=", ".join(_os.path.basename(p or "") for p in (paths or [])),
+            view_label="项目预算导入",
+            label=f"项目预算导入·{imported} 个项目",
+        )
 
     def _v2_import_budget_file(self) -> None:
         """Top-toolbar "手动导入 → Budget 文件" entry point.
@@ -4721,11 +4813,15 @@ class AnalysisMixin:
 
             idx = getattr(self, "_costflow_cost_codes", None)
             dao = ProjectBudgetVersionDAO(self._costflow_db)
-            for pid in project_ids or []:
+            pids = [str(p) for p in (project_ids or [])]
+            # 修#9.2: version_override 为空时一次批量取当前版本(替代逐 pid current_for_project
+            # 的 N+1); version_override(后评估选特定历史版本)仍逐 pid get_version(通常单项目)。
+            current_by_pid = {} if version_override else dao.current_for_projects("local", pids)
+            for pid in pids:
                 if version_override:
-                    ver = dao.get_version("local", str(pid), str(version_override))
+                    ver = dao.get_version("local", pid, str(version_override))
                 else:
-                    ver = dao.current_for_project("local", str(pid))
+                    ver = current_by_pid.get(pid)
                 if ver is None or int(ver["is_deleted"] or 0):
                     continue
                 try:
@@ -4820,8 +4916,11 @@ class AnalysisMixin:
             from costflow.db import ProjectBudgetVersionDAO
 
             dao = ProjectBudgetVersionDAO(self._costflow_db)
+            # 修#9.2: 一次批量取当前版本(替代逐 pid current_for_project 的 N+1);
+            # 按 project_ids 原顺序累加, float 求和顺序不变 → 与逐条逐字节相同。
+            ver_by_pid = dao.current_for_projects("local", [str(p) for p in (project_ids or [])])
             for pid in project_ids or []:
-                ver = dao.current_for_project("local", str(pid))
+                ver = ver_by_pid.get(str(pid))
                 if ver is None:
                     continue
                 try:
@@ -4831,6 +4930,36 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
             print(f"_v2_budget_grand_total warning: {e}")
         return round(total, 2)
+
+    def _v2_budget_total_by_project(self, project_ids) -> dict:
+        """各项目「合计行金额」(``budget_amount``)逐项目返回 ``{project_id: round(amount, 2)}``。
+
+        修#9.4: 付款视角原先逐 pid 调 ``_v2_budget_grand_total({pid})``(N 次 current_for_project);
+        这里一次批量取当前版本。每项目值 = ``round(float(budget_amount or 0), 2)``, 与
+        ``_v2_budget_grand_total`` 单项目调用**逐字节相同**(单 pid 求和即该值)。无当前版本 / 取数失败
+        的项目记 ``0.0``(与老逐 pid 的 ``continue`` / 异常吞掉返回 0.0 一致)。"""
+        pids = [str(p) for p in (project_ids or [])]
+        if self._costflow_db is None:
+            return {pid: 0.0 for pid in pids}
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+
+            dao = ProjectBudgetVersionDAO(self._costflow_db)
+            ver_by_pid = dao.current_for_projects("local", pids)
+        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
+            print(f"_v2_budget_total_by_project warning: {e}")
+            ver_by_pid = {}
+        out: dict = {}
+        for pid in pids:
+            ver = ver_by_pid.get(pid)
+            if ver is None:
+                out[pid] = 0.0
+                continue
+            try:
+                out[pid] = round(float(ver["budget_amount"] or 0.0), 2)
+            except (TypeError, ValueError, KeyError):
+                out[pid] = 0.0
+        return out
 
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""
@@ -4870,8 +4999,13 @@ class AnalysisMixin:
         )
 
     def _v2_analysis_overrides_uncached(self) -> dict:
+        """两路合并: 新表 cloud_cost_code_overrides (当前 scope 单项目时, 含 lazy 迁移) 覆盖在
+        旧 settings.analysis_overrides JSON blob (其它范围/历史数据) 之上。owner 2026-06-24 大改造:
+        新表为权威源, 旧 blob 作过渡期兜底; M5 阶段彻底切干净。"""
         if self._costflow_db is None:
             return {}
+        merged: dict = {}
+        # 1) 旧 blob 兜底 (跨项目/历史数据仍可见)
         try:
             import json as _json
 
@@ -4879,10 +5013,27 @@ class AnalysisMixin:
 
             raw = SettingsDAO(self._costflow_db).get("analysis_overrides")
             data = _json.loads(raw) if raw else {}
-            return data if isinstance(data, dict) else {}
+            if isinstance(data, dict):
+                merged.update(data)
         except Exception as e:
-            print(f"_v2_analysis_overrides warning: {e}")
-            return {}
+            print(f"_v2_analysis_overrides legacy warning: {e}")
+        # 2) 新表覆盖 (单项目 scope 才有意义; 顺手触发 lazy 迁移)
+        try:
+            project_id = self._v2_active_scope_single_project_id()
+            if project_id:
+                service = self._v2_cost_code_override_service()
+                if service is not None:
+                    new = service.snapshot_overrides_for_project(
+                        project_id,
+                        legacy_analysis_overrides=merged if merged else None,
+                    )
+                    if isinstance(new, dict):
+                        for k, v in new.items():
+                            if isinstance(v, dict):
+                                merged.setdefault(k, {}).update(v)
+        except Exception as e:
+            print(f"_v2_analysis_overrides new-table warning: {e}")
+        return merged
 
     def _v2_save_analysis_override(self, row_id: str, col_key: str, value: str) -> None:
         if self._costflow_db is None:
@@ -4903,3 +5054,132 @@ class AnalysisMixin:
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
         except Exception as e:
             print(f"_v2_save_analysis_override warning: {e}")
+
+    def _v2_active_scope_single_project_id(self) -> "Optional[str]":  # type: ignore[name-defined]
+        """如果当前导航范围正好锁定到 1 个项目, 返回该 project_id; 否则 None。
+
+        owner 2026-06-24 大改造科目码级覆盖需 project_id 维度持久化(避免跨项目串错)。
+        典型场景: 用户在科目视角浏览某项目时手改某码 → 写入新表 cloud_cost_code_overrides。
+        多项目 scope (全局或多选) 时无法唯一归属 → 回退旧 settings.analysis_overrides 兜底,
+        过渡期保证不丢覆盖功能, M5 阶段彻底切到新表。"""
+        try:
+            scope = getattr(self, "_nav_scope", None)
+            if scope is None:
+                return None
+            resolver = getattr(self, "_nav_resolve_project_ids", None)
+            if resolver is None:
+                return None
+            ids = resolver(scope) or set()
+            if len(ids) == 1:
+                only = next(iter(ids))
+                return str(only) if only else None
+        except Exception:
+            return None
+        return None
+
+    def _v2_cost_code_override_service(self):
+        """惰性初始化 CostCodeOverrideService 单例(与 main_window 同生命周期)。"""
+        if self._costflow_db is None:
+            return None
+        svc = getattr(self, "_cost_code_override_service", None)
+        if svc is not None:
+            return svc
+        try:
+            from costflow.services.cost_code_override_service import CostCodeOverrideService
+
+            def _enqueue(entity_type, entity_key, payload):
+                try:
+                    self._v2_enqueue_sync(entity_type, entity_key, payload)
+                except Exception:
+                    pass
+
+            def _invalidate(namespace):
+                try:
+                    from costflow.services.cache_coordinator import CacheCoordinator
+
+                    CacheCoordinator(self._costflow_db).invalidate(namespace)
+                except Exception:
+                    pass
+
+            svc = CostCodeOverrideService(
+                self._costflow_db,
+                enqueue_sync=_enqueue,
+                invalidate_cache=_invalidate,
+            )
+            self._cost_code_override_service = svc
+            return svc
+        except Exception as e:
+            print(f"cost_code_override_service init warning: {e}")
+            return None
+
+    def _v2_save_cost_code_override(
+        self, row_id: str, col_key: str, value: str
+    ) -> bool:
+        """owner 2026-06-24 大改造: 把科目视角的待发生/已发生/备注手改路由到新表 + 三态切换。
+
+        row_id 形如 ``cc-{code}``; col_key ∈ {subject_unincurred_dynamic_cost,
+        subject_incurred_dynamic_cost, subject_unincurred_remark}。返回 True 表示已落新表;
+        False 表示项目 scope 不唯一无法归属, 调用方应回退到 ``_v2_save_analysis_override``。
+
+        若该码在 cost_codes 字典里有后代 → set_parent(级联软删后代叶子覆盖); 否则 set_leaf
+        (顺手作废祖先覆盖)。两者在 CostCodeOverrideService 内部统一审计 + 同步入队。
+        """
+        try:
+            rid = str(row_id or "")
+            if not rid.startswith("cc-"):
+                return False
+            cost_code = rid[3:]
+            if not cost_code:
+                return False
+            field_map = {
+                "subject_unincurred_dynamic_cost": "unincurred",
+                "subject_incurred_dynamic_cost": "incurred",
+                "subject_unincurred_remark": "unincurred_remark",
+            }
+            fk = field_map.get(str(col_key))
+            if not fk:
+                return False
+            project_id = self._v2_active_scope_single_project_id()
+            if not project_id:
+                return False  # 跨项目 scope, 回退到旧 blob 兜底
+            service = self._v2_cost_code_override_service()
+            if service is None:
+                return False
+            from costflow.cost_rollup import code_ancestors
+
+            # 后代叶子集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
+            cc_idx = getattr(self, "_costflow_cost_codes", None)
+            descendants: list[str] = []
+            if cc_idx is not None:
+                for ent in getattr(cc_idx, "ordered", []) or []:
+                    other = str(getattr(ent, "code", "") or "")
+                    if not other or other == cost_code:
+                        continue
+                    if cost_code in code_ancestors(other):
+                        descendants.append(other)
+            user_id = ""
+            try:
+                user_id = self._current_user_id() or ""
+            except Exception:
+                pass
+            if descendants:
+                service.set_parent(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    all_descendants=descendants,
+                    user_id=user_id,
+                )
+            else:
+                service.set_leaf(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    user_id=user_id,
+                )
+            return True
+        except Exception as e:
+            print(f"_v2_save_cost_code_override warning: {e}")
+            return False

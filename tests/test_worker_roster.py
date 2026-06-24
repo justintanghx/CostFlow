@@ -161,6 +161,35 @@ class WorkerRosterViewTest(unittest.TestCase):
         wr = next(r for r in rows if r.raw_cells.get("worker_id") == "w1")
         self.assertEqual(wr.cells.get("wk_applied_amount", ""), "")
 
+    def test_applied_excludes_non_dynamic_flows(self):
+        # owner 2026-06-24: 工人「已申请支付金额」与科目/供应商口径统一——打回(Recalled)/撤回/手动
+        # 「否」流程不计入(此前漏排, 致工人金额含非动态流程虚高)。
+        workers = [
+            {
+                "id": "w1",
+                "worker_name": "张三",
+                "labor_trade": "木工",
+                "scope_cost_code": "06-11-0010",
+            }
+        ]
+        eng = SplitEngine(_proj(), _cc_index())
+        r1 = _rec(1, "张三", "100", sw_cost_code="06-11-0010")  # Approved → 计入 100
+        r2 = _rec(2, "张三", "200", sw_cost_code="06-11-0010", status="Recalled")  # 打回 → 不计入
+        r3 = _rec(3, "张三", "400", sw_cost_code="06-11-0010")  # Approved 但手动「否」→ 不计入
+        for r in (r1, r2, r3):
+            eng.auto_split(r)
+        r3.derived["include_in_dynamic"] = "否"
+        rows = build_rows(
+            [r1, r2, r3],
+            eng,
+            _cc_index(),
+            view_mode=ViewMode.WORKER_ROSTER,
+            project_resolver=ProjectResolver(_proj()),
+            worker_roster=workers,
+        )
+        wr = next(r for r in rows if r.raw_cells.get("worker_id") == "w1")
+        self.assertEqual(float(wr.cells["wk_applied_amount"].replace(",", "")), 100.0)
+
     def test_applied_matches_by_recognized_name(self):
         # 条11-3(owner 设计①): 工人原名非标准(Quy Van Nguyen), 识别工人名称归一到标准供应商
         # (Quy Nguyen); 流程识别收款单位=Quy Nguyen → 已申请金额按识别名匹配统计到该工人。

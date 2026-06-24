@@ -78,6 +78,12 @@ _STREET_SUFFIX_MAP = {
 _STREET_SUFFIX_VALUES = frozenset(_STREET_SUFFIX_MAP.values())
 _DOOR_RE = re.compile(r"^(\d+[a-z]?)\b", re.IGNORECASE)
 
+# 卡顿·修#13(2026-06-24): _normalized_core_hits 原对每个 token 全量扫 _norm_core_choices(真库 469 条)
+# 各调 _doors_compatible(门牌号正则×2)。绝大多数候选门牌号不同被丢=纯浪费。按门牌号预分桶后, 有门牌号的
+# token 只扫「同门牌号桶 + 无门牌号桶」(真库 469→~14)。算法等价(_doors_compatible 语义: 双方门牌号都非空
+# 且不等才 False → 通过的候选恰=同门牌号∪无门牌号), 真库 oracle 证 0 diff。=0 退回全量扫。
+_PERF_DOOR_BUCKET = os.environ.get("PERF_NORM_CORE_DOOR_BUCKET", "1") != "0"
+
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -277,6 +283,27 @@ def _doors_compatible(a: str, b: str) -> bool:
     return True
 
 
+def _doors_compatible_multi(input_str: str, project: "Project") -> bool:
+    """★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): 多门牌号项目版门牌号闸。
+
+    ``input`` 的门牌号必须**等于**项目所有 expanded address cores 提取出的门牌号集合中的**任一**;
+    input 无门牌号或项目无可解析门牌号 → 放行(同 ``_doors_compatible`` 哲学)。
+
+    覆盖单门牌号版的局限: ``_door_number("1334 & 1348 Miller Ave")`` 只返 ``"1334"``, 漏掉 ``"1348"``;
+    owner 铁律要求 input ``"1348 Miller"`` 也能匹配上(1348 确实在项目里)。本 helper 通过既有
+    ``expanded_address_cores()``(每个门牌号变体 1 个 core)枚举项目全部门牌号; input 门牌号在集合内
+    即放行, 否则严拒(11893 与 11891 各自项目, 不许被模糊串成同一个)。
+    """
+    input_door = _door_number(input_str)
+    if not input_door:
+        return True
+    project_doors = {_door_number(c) for c in expanded_address_cores(project.name)}
+    project_doors.discard("")
+    if not project_doors:
+        return True
+    return input_door in project_doors
+
+
 def _project_base_id(project_id: str) -> str:
     """The family base of a project id: ``S0069-03`` / ``S0069-00`` / ``S0069`` all
     → ``S0069`` (split on the first ``-``)."""
@@ -356,6 +383,15 @@ class ProjectIndex:
             for core, p in self._norm_core_choices
             if address_prefix_core(core)
         ]
+        # 修#13: 按门牌号预分桶(只在构建时一次), 供 _normalized_core_hits 收窄扫描范围。
+        self._norm_core_by_door: Dict[str, List[Tuple[str, Project]]] = {}
+        self._norm_core_doorless: List[Tuple[str, Project]] = []
+        for _core, _p in self._norm_core_choices:
+            _d = _door_number(_core)
+            if _d:
+                self._norm_core_by_door.setdefault(_d, []).append((_core, _p))
+            else:
+                self._norm_core_doorless.append((_core, _p))
         self._lock = threading.RLock()
 
     # ---- single-token resolution ---------------------------------------
@@ -374,6 +410,11 @@ class ProjectIndex:
         if low in self.by_name_lower:
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
         substring_hits = [p for p in self.all if low in p.name.lower()]
+        # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): substring 路径也扛门牌号闸。
+        # input "1234 X St" 不能因为它是 "12345 X St"/"X1234 St" 的子串就匹配上(门牌号 1234≠12345)。
+        # a67de51 D5 只修了 fuzzy 路径, 漏了 substring。多门牌号项目 "1334 & 1348 Miller Ave" 用
+        # expanded_cores 检查后, input "1348 Miller" 仍可命中(1348 在 {1334, 1348} 内)。
+        substring_hits = [p for p in substring_hits if _doors_compatible_multi(token, p)]
         if len(substring_hits) == 1:
             return self._wrap(token, substring_hits[0], "exact_name", 0.95)
         if len(substring_hits) > 1:
@@ -439,7 +480,19 @@ class ProjectIndex:
             return []
         hits: List[Project] = []
         seen: Set[str] = set()
-        for norm_name, project in self._norm_core_choices:
+        # 修#13: token 有门牌号 d → 只需扫「同门牌号桶 + 无门牌号桶」(其余候选必被 _doors_compatible 丢);
+        # token 无门牌号 → _doors_compatible 对所有候选放行, 必须扫全量。循环体内 _doors_compatible 保留
+        # (桶已保证兼容, 冗余但零风险)。fuzzy 兜底仍用全量 _norm_core_choices(不变)。
+        if _PERF_DOOR_BUCKET:
+            _d = _door_number(core)
+            candidates = (
+                self._norm_core_by_door.get(_d, []) + self._norm_core_doorless
+                if _d
+                else self._norm_core_choices
+            )
+        else:
+            candidates = self._norm_core_choices
+        for norm_name, project in candidates:
             if not norm_name or not _doors_compatible(core, norm_name):
                 continue
             if core == norm_name or core in norm_name or norm_name in core:
@@ -454,7 +507,15 @@ class ProjectIndex:
         # Fuzzy on normalized cores only (higher cutoff for accuracy).
         match = self._fuzzy_lookup(core, threshold=82.0, choices=self._norm_core_choices)
         if match:
-            return [match[0]]
+            project = match[0]
+            # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): 模糊回退也要扛门牌号闸。
+            # a67de51 D5 修了 Step 4 fuzzy(全名 fuzzy) 与 Step 2.5 主循环, 漏了这一处 fallback →
+            # 11893 走这里被 rapidfuzz WRatio("11893 berlyn dove ct", "11891 berlyn dove ct") 极高
+            # 串到 11891 项目(差一位数字, 门牌号实际是不同项目)。用多门牌号版闸: input 门牌号必须
+            # 在项目所有 expanded cores 的门牌号集里(允许多门牌号项目"1334 & 1348 Miller"); 否则拒。
+            if not _doors_compatible_multi(core, project):
+                return []
+            return [project]
         return []
 
     def _prefix_core_hits(self, token: str) -> List[Project]:

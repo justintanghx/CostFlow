@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from costflow.paths import chrome_profile_dir
+from costflow.services.browser_runtime import launch_persistent
 from costflow.text_utils import build_task_dir, clean_text, parse_int
 
 
@@ -328,7 +329,8 @@ class DownloadWorker(QThread):
         return original_filename, is_saved
 
     def launch_ramp_download_context(self, playwright, headless):
-        return playwright.chromium.launch_persistent_context(
+        return launch_persistent(
+            playwright,
             user_data_dir=self.ramp_profile_dir,
             headless=headless,
             accept_downloads=True,
@@ -616,7 +618,8 @@ class DownloadWorker(QThread):
         try:
             with sync_playwright() as p:
                 self.log_msg.emit("正在启动自动化专用浏览器引擎...")
-                context = p.chromium.launch_persistent_context(
+                context = launch_persistent(
+                    p,
                     user_data_dir=self.profile_dir,
                     headless=not self.show_browser,
                     accept_downloads=True,
@@ -650,7 +653,8 @@ class DownloadWorker(QThread):
 
                             if not self.show_browser:
                                 context.close()
-                                context = p.chromium.launch_persistent_context(
+                                context = launch_persistent(
+                                    p,
                                     self.profile_dir,
                                     headless=False,
                                     viewport={"width": 1280, "height": 800},
@@ -671,7 +675,8 @@ class DownloadWorker(QThread):
 
                             if not self.show_browser:
                                 context.close()
-                                context = p.chromium.launch_persistent_context(
+                                context = launch_persistent(
+                                    p,
                                     self.profile_dir,
                                     headless=True,
                                     accept_downloads=True,
