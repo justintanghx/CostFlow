@@ -2834,9 +2834,74 @@ class MainWindow(
                         names[code].append(n)
         return dict(names), {k: round(v, 2) for k, v in amt.items()}
 
+    def _v2_contract_match_fingerprint(self, split_engine) -> tuple:
+        """修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。
+
+        match_contracts 是纯函数, 输出仅依赖 (leaves, contracts, overrides)。本指纹 over-key 覆盖
+        全部输入维度, 任一变即重算 (owner 铁律: 宁可多重建, 绝不命中陈旧):
+          1-3. 合同台账 / 科目字典 / 主数据(含别名映射表)指纹 —— 含 sync 拉来的台账/字典/主数据变化
+          4. override 指纹 COUNT+MAX(updated_at)+SUM(revision) —— ★对抗审查漏洞#3: 15ms 时钟分辨率下
+             清空+重选同 row_id 两次 UPDATE 可能同 updated_at, COUNT 也没变 → 加 SUM(revision) 严格单调
+          5. _v2_db_generation —— ★对抗审查漏洞#1/#2: 项目别名(settings)/单格识别码 等编辑路径都 bump 它,
+             而它们不动 cloud_* 表 → 只靠表指纹会漏 (settings 表没 updated_at 列)
+          6. _v2_project_alias_version —— 别名 belt-and-suspenders
+          7. _v2_grid_content_fp() —— flow+split 内容指纹, 捕获叶子 (split_rows) 变化含 sync 拉来的拆分行
+        """
+        db = self._costflow_db
+        ledger_fp = dict_fp = master_fp = ""
+        try:
+            from costflow.services.split_cache import (
+                _contract_ledger_fingerprint,
+                _cost_code_dict_fingerprint,
+                _master_data_fingerprint,
+            )
+
+            ledger_fp = _contract_ledger_fingerprint(db)
+            dict_fp = _cost_code_dict_fingerprint(db)
+            master_fp = _master_data_fingerprint(db)
+        except Exception:
+            pass
+        override_fp = ""
+        try:
+            row = db.fetchone_ro(
+                "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS mx, "
+                "COALESCE(SUM(revision),0) AS sr FROM cloud_contract_row_overrides "
+                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+            )
+            if row is not None:
+                override_fp = f"{int(row['n'] or 0)}:{row['mx']}:{int(row['sr'] or 0)}"
+        except Exception:
+            pass
+        return (
+            ledger_fp,
+            dict_fp,
+            master_fp,
+            override_fp,
+            int(getattr(self, "_v2_db_generation", 0)),
+            int(getattr(self, "_v2_project_alias_version", 0)),
+            self._v2_grid_content_fp() if hasattr(self, "_v2_grid_content_fp") else "",
+        )
+
     def _v2_compute_contract_match(self, split_engine):
-        """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。"""
+        """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。
+
+        修#1: 按 7 段输入指纹缓存 (落实 owner line 2716 自己的 TODO「如需更快再加按输入指纹的缓存」)。
+        命中返回上次 ContractMatchResult (frozen dataclass, 无可变状态, 多次取出值字节相等)。
+        flag COSTFLOW_CONTRACT_MATCH_CACHE=0 退回每次现算。"""
+        import os as _os
+
         from costflow.views import presenter as _presenter  # noqa: F401 (上层已设上下文)
+
+        _cache_on = _os.environ.get("COSTFLOW_CONTRACT_MATCH_CACHE", "1") != "0"
+        _fp = None
+        if _cache_on and split_engine is not None and self._costflow_db is not None:
+            try:
+                _fp = self._v2_contract_match_fingerprint(split_engine)
+                _cached = getattr(self, "_v2_contract_match_cache", None)
+                if _cached is not None and _cached[0] == _fp:
+                    return _cached[1]
+            except Exception:
+                _fp = None
 
         try:
             from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
@@ -2900,7 +2965,11 @@ class MainWindow(
 
             contracts = load_ledger_contracts(self._costflow_db, "local", _canon_project)
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
-            return match_contracts(leaves, contracts, overrides)
+            result = match_contracts(leaves, contracts, overrides)
+            # 修#1: 存缓存 (指纹在函数顶部已算好); 失败/未算指纹时不存, 退回每次现算。
+            if _cache_on and _fp is not None and result is not None:
+                self._v2_contract_match_cache = (_fp, result)
+            return result
         except Exception as e:
             print(f"_v2_compute_contract_match warning: {e}")
             return None
