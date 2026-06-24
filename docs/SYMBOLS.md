@@ -686,72 +686,72 @@ _Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭).._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_strip_labour_prefix `(private)`` | 69 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
-| function | `_strip_labour_phrases `(private)`` | 79 | Strip BOTH the leading ``"N hrs at "`` prefix AND the trailing ``" 9 hrs"`` |
-| function | `project_name_from_detail` | 92 | Map a 流程详情 segment back to the canonical project name from |
-| class | `SplitRow` | 119 |  |
-| method | `SplitRow.background` | 156 |  |
-| method | `SplitRow.level_label` | 166 |  |
-| class | `Propagation` | 177 | One side-effect produced by ``on_cell_changed``. |
-| class | `Issue` | 192 |  |
-| class | `RestructureResult` | 198 | 识别项目名称多选重构(S2)的结果摘要。 |
-| class | `ReceiptSplitResult` | 207 | 一键小票拆分(req1)的结果: 成不成 / 生成几行 / 锚定总额 / 余额 / 失败原因。 |
-| class | `SplitEngine` | 223 | Manages the hierarchical splits for all records. |
-| method | `SplitEngine.__init__ `(private)`` | 231 |  |
-| method | `SplitEngine.set_contract_index` | 247 | 注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。 |
-| method | `SplitEngine._ensure_project_resolver `(private)`` | 252 |  |
-| method | `SplitEngine._recognize_row `(private)`` | 259 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
-| method | `SplitEngine._recognize_cost_code_row `(private)`` | 274 | 识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。 |
-| method | `SplitEngine._align_to_contract `(private)`` | 298 | 流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。 |
-| method | `SplitEngine.re_recognize_flows` | 337 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
-| method | `SplitEngine.set_recognized_project` | 371 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
-| method | `SplitEngine.set_recognized_cost_code` | 397 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
-| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 421 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
-| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 433 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
-| method | `SplitEngine.apply_recognized_cost_codes` | 445 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
-| method | `SplitEngine._equal_split `(private)`` | 468 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
-| method | `SplitEngine._prior_basis_is_calc `(private)`` | 479 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
-| method | `SplitEngine._normalize_picks `(private)`` | 485 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
-| method | `SplitEngine._resolve_pick `(private)`` | 499 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
-| method | `SplitEngine._pick_clean_name `(private)`` | 520 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
-| method | `SplitEngine.apply_recognized_projects` | 530 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
-| method | `SplitEngine._reattach_l2_project `(private)`` | 575 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
-| method | `SplitEngine._equal_project_branches `(private)`` | 587 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
-| method | `SplitEngine.rebuild_record_structure` | 600 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
-| method | `SplitEngine._kid_key `(private)`` | 676 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
-| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 680 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
-| method | `SplitEngine._record_leaf_rows `(private)`` | 691 | 某流程的取数叶子(无子行的行)。 |
-| method | `SplitEngine._l1_shared_code `(private)`` | 698 |  |
-| method | `SplitEngine._branch_codes `(private)`` | 702 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
-| method | `SplitEngine._group_codes `(private)`` | 728 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
-| method | `SplitEngine._apply_l1_projects `(private)`` | 740 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
-| method | `SplitEngine._normalize_codes `(private)`` | 836 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
-| method | `SplitEngine.apply_cost_codes` | 848 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
-| method | `SplitEngine.apply_receipt_split` | 959 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
-| method | `SplitEngine.reset_record_to_auto` | 1020 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
-| method | `SplitEngine.rerecognize_unmatched` | 1025 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
-| method | `SplitEngine.auto_split` | 1073 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
-| method | `SplitEngine.subtree_row_ids` | 1284 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
-| method | `SplitEngine.insert_child` | 1305 |  |
-| method | `SplitEngine.delete_row` | 1342 |  |
-| method | `SplitEngine.snapshot_subtree` | 1382 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
-| method | `SplitEngine.restore_rows` | 1401 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
-| method | `SplitEngine._snapshot_to_row `(private)`` | 1426 |  |
-| method | `SplitEngine.on_cell_changed` | 1447 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
-| method | `SplitEngine.validate_for_save` | 1556 | 方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目= |
-| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1562 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
-| method | `SplitEngine._install `(private)`` | 1574 |  |
-| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1582 |  |
-| method | `SplitEngine._split_amount_limit `(private)`` | 1590 |  |
-| method | `SplitEngine._next_sort_order `(private)`` | 1603 |  |
-| method | `SplitEngine._collect_descendants `(private)`` | 1607 |  |
-| method | `SplitEngine._next_child_index `(private)`` | 1618 | Return the next numeric suffix without reusing deleted row ids. |
-| method | `SplitEngine._row_suffix_int `(private)`` | 1636 |  |
-| method | `SplitEngine._recompute_aggregate `(private)`` | 1642 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
-| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1664 |  |
-| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1671 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
-| method | `SplitEngine.to_dict_rows` | 1688 |  |
-| method | `SplitEngine.hydrate_from_db_rows` | 1714 | Restore previously persisted split rows. |
+| function | `_strip_labour_prefix `(private)`` | 70 | Drop a leading ``"N days/hours … at "`` labour phrase from a 流程详情 |
+| function | `_strip_labour_phrases `(private)`` | 80 | Strip BOTH the leading ``"N hrs at "`` prefix AND the trailing ``" 9 hrs"`` |
+| function | `project_name_from_detail` | 93 | Map a 流程详情 segment back to the canonical project name from |
+| class | `SplitRow` | 120 |  |
+| method | `SplitRow.background` | 157 |  |
+| method | `SplitRow.level_label` | 167 |  |
+| class | `Propagation` | 178 | One side-effect produced by ``on_cell_changed``. |
+| class | `Issue` | 193 |  |
+| class | `RestructureResult` | 199 | 识别项目名称多选重构(S2)的结果摘要。 |
+| class | `ReceiptSplitResult` | 208 | 一键小票拆分(req1)的结果: 成不成 / 生成几行 / 锚定总额 / 余额 / 失败原因。 |
+| class | `SplitEngine` | 224 | Manages the hierarchical splits for all records. |
+| method | `SplitEngine.__init__ `(private)`` | 232 |  |
+| method | `SplitEngine.set_contract_index` | 248 | 注入/刷新已签合同索引(ContractIndex)。台账变了重建后调本方法即可重对齐(配合 re_recognize_flows)。 |
+| method | `SplitEngine._ensure_project_resolver `(private)`` | 253 |  |
+| method | `SplitEngine._recognize_row `(private)`` | 260 | Recognize a 无需拆分行(level 0) / 二级行(level 2)'s split project name |
+| method | `SplitEngine._recognize_cost_code_row `(private)`` | 275 | 识别取数叶子(level 0 / 3)的 Cost Code（动态成本大改造 M1）。 |
+| method | `SplitEngine._align_to_contract `(private)`` | 299 | 流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。 |
+| method | `SplitEngine.re_recognize_flows` | 338 | 用当前 ``cost_code_index`` 就地重识别所有【非手改】叶子行(level 0/3)的 Cost Code（不重拆）。 |
+| method | `SplitEngine.set_recognized_project` | 372 | 人工确认/修改 一个 无需拆分行(0)/二级行(2) 的识别项目名称（item 1C-2 S1）。 |
+| method | `SplitEngine.set_recognized_cost_code` | 398 | 人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。 |
+| method | `SplitEngine._resolve_cost_code_picks `(private)`` | 422 | 下拉值(str 'a\|b' 或列表, 元素为 'code␠desc' 或裸码) → 去重保序的裸码列表。 |
+| method | `SplitEngine._restamp_recognized_after_restructure `(private)`` | 434 | 重构后给取数叶子(L0/L3)重新识别 Cost Code：用户点选的码标 user(粘性紫)， |
+| method | `SplitEngine.apply_recognized_cost_codes` | 446 | 识别Cost Code 编辑统一分派（动态成本大改造 M1b）。 |
+| method | `SplitEngine._equal_split `(private)`` | 469 | 把 total 平均分成 n 份(各保留 2 位)，末位吃舍入余数，使和恒=round(total,2)。 |
+| method | `SplitEngine._prior_basis_is_calc `(private)`` | 480 | L1 视为「分析计算」当且仅当其有子行且每条子行依据都是 BASIS_CALC(分析计算拆分)。 |
+| method | `SplitEngine._normalize_picks `(private)`` | 486 | 规范化用户多选项目：按 \| 切、去空白、去重保序、丢弃合成标签(空/无法对应)。 |
+| method | `SplitEngine._resolve_pick `(private)`` | 500 | 解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串 |
+| method | `SplitEngine._pick_clean_name `(private)`` | 521 | 项目显示名(用于 SplitRow.project_name)：命中主数据→主数据名；否则去掉 |
+| method | `SplitEngine.apply_recognized_projects` | 531 | 方案甲: 按用户在「识别项目名称」列的选择重构拆分(项目维度)。 |
+| method | `SplitEngine._reattach_l2_project `(private)`` | 576 | 拆分项目行单选改项目: 改本分支项目名+识别(state=user), 子拆分科目行项目名跟随, 上卷。 |
+| method | `SplitEngine._equal_project_branches `(private)`` | 588 | 构造"每项目平均分总额、各挂1条共享码拆分科目行(标红)"的 branches。 |
+| method | `SplitEngine.rebuild_record_structure` | 601 | 两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。 |
+| method | `SplitEngine._kid_key `(private)`` | 677 | 二级行的配对键：优先冻结的 recognized_project_id，否则项目名(casefold)。 |
+| method | `SplitEngine._resolve_picks_for_l1 `(private)`` | 681 | [(clean_name, project_id, key, pick), ...]。key 与 _kid_key 同口径用于增/减对账。 |
+| method | `SplitEngine._record_leaf_rows `(private)`` | 692 | 某流程的取数叶子(无子行的行)。 |
+| method | `SplitEngine._l1_shared_code `(private)`` | 699 |  |
+| method | `SplitEngine._branch_codes `(private)`` | 703 | 某拆分项目行当前的科目明细 [(code, amt, basis, flags)]: 取其拆分科目行(L3); |
+| method | `SplitEngine._group_codes `(private)`` | 729 | 一个项目(其取数叶子集)的科目明细 [(code, amt, basis, flags)]。两层版 _branch_codes。 |
+| method | `SplitEngine._apply_l1_projects `(private)`` | 741 | 流程行(L1)按用户多选重构项目集(owner 金额矩阵, 方案甲嵌套)： |
+| method | `SplitEngine._normalize_codes `(private)`` | 837 | 规范化用户选择的成本码: 按 \| 切、去空白、去重保序。 |
+| method | `SplitEngine.apply_cost_codes` | 849 | 两层: 按用户在「流程Cost Code」列的选择重构拆分(成本科目维度)。 |
+| method | `SplitEngine.apply_receipt_split` | 960 | req1: 把 AI 读零售小票得到的「各工种 Cost Code → 金额」一键落成多条拆分科目行。 |
+| method | `SplitEngine.reset_record_to_auto` | 1021 | 返回初始(item #4 S3)：把一条流程的拆分恢复为系统自动拆分，丢弃人工拆分/识别。 |
+| method | `SplitEngine.rerecognize_unmatched` | 1026 | 第二批 ④ + ① 动态识别: 重新识别"没认出来"或"指向已删项目"的叶子行。 |
+| method | `SplitEngine.auto_split` | 1074 | Build the initial tree for ``record`` (item 1, bullets ①–③). |
+| method | `SplitEngine.subtree_row_ids` | 1285 | Return ``row_id`` plus every descendant split-row id (二级/三级). |
+| method | `SplitEngine.insert_child` | 1306 |  |
+| method | `SplitEngine.delete_row` | 1343 |  |
+| method | `SplitEngine.snapshot_subtree` | 1383 | 条23: 删除某拆分行**前**, 把该行 + 其全部后代快照成 dict 列表(供恢复)。 |
+| method | `SplitEngine.restore_rows` | 1402 | 条23: 把 ``snapshot_subtree`` 的行恢复进引擎, **强制 is_user_modified=True**(否则下次 |
+| method | `SplitEngine._snapshot_to_row `(private)`` | 1427 |  |
+| method | `SplitEngine.on_cell_changed` | 1448 | Apply mutation rules ③ ④ ⑤ ⑥ ⑦ ⑨ from item 1. |
+| method | `SplitEngine.validate_for_save` | 1568 | 方案甲: 不再要求"≥2 个拆分项目行/拆分科目行"——单项目=1 拆分项目行、单科目= |
+| method | `SplitEngine.rows_to_hide_when_split_hidden` | 1574 | 工具栏「隐藏被拆分行」: 方案甲下隐藏所有"有子行的"行(流程行 + 有科目行的拆分 |
+| method | `SplitEngine._install `(private)`` | 1586 |  |
+| method | `SplitEngine._mark_unknown_cost_codes `(private)`` | 1594 |  |
+| method | `SplitEngine._split_amount_limit `(private)`` | 1602 |  |
+| method | `SplitEngine._next_sort_order `(private)`` | 1615 |  |
+| method | `SplitEngine._collect_descendants `(private)`` | 1619 |  |
+| method | `SplitEngine._next_child_index `(private)`` | 1630 | Return the next numeric suffix without reusing deleted row ids. |
+| method | `SplitEngine._row_suffix_int `(private)`` | 1648 |  |
+| method | `SplitEngine._recompute_aggregate `(private)`` | 1654 | 两层聚合: 流程行(L1) = Σ其取数叶子(无子行的行)。无需拆分行(L0)不动。 |
+| method | `SplitEngine._rebuild_parent_aggregate_str `(private)`` | 1676 |  |
+| method | `SplitEngine._propagate_l1_collapse `(private)`` | 1683 | Bullets ⑤ ⑥: 流程行的多项目/多科目被改回单值 → 删掉其拆分科目行(叶子)。 |
+| method | `SplitEngine.to_dict_rows` | 1700 |  |
+| method | `SplitEngine.hydrate_from_db_rows` | 1726 | Restore previously persisted split rows. |
 
 ### `costflow/text_utils.py`
 

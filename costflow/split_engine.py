@@ -20,6 +20,7 @@ Row id convention:
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import uuid
@@ -1473,6 +1474,12 @@ class SplitEngine:
                 new_amount = float(str(new_value).replace(",", ""))
             except ValueError:
                 return out
+            # 修#12 (owner 2026-06-24): 原硬校验"拆分金额合计不能大于被拆分金额"会阻断用户在
+            # "上级完整行"弹窗里逐格调整中间值 (例如把 A 行从 80 改成 50, 但 B 行还没改, 暂态求和
+            # 可能 > 限额)。owner 决策: 改成**只警告不阻断**, 用户的输入按原样写入, 派生求和按真实值算,
+            # 超额由视图层显红/提示 (不是 bug, 是 owner 自愿的中间状态)。
+            # 数据/同步零影响 (写本地 + 入 sync_queue 路径完全不变)。
+            # flag COSTFLOW_ENFORCE_SPLIT_AMOUNT_LIMIT=1 退回原硬阻断行为。
             limit = self._split_amount_limit(row)
             if limit is not None:
                 rows = self.rows_by_record.get(row.record_id, [])
@@ -1486,10 +1493,15 @@ class SplitEngine:
                     out.append(
                         Propagation(
                             op="warn",
-                            message=f"拆分金额合计不能大于被拆分金额 {limit:,.2f}。",
+                            message=(
+                                f"提示: 拆分金额合计 {sibling_total + new_amount:,.2f} "
+                                f"已超过被拆分金额 {limit:,.2f}, 请记得调整。"
+                            ),
                         )
                     )
-                    return out
+                    # 默认不阻断, 让用户输入通过 (owner 2026-06-24)
+                    if os.environ.get("COSTFLOW_ENFORCE_SPLIT_AMOUNT_LIMIT", "0") == "1":
+                        return out  # 老硬阻断行为 (回退用)
             row.split_amount = new_amount
             row.split_basis = ac.BASIS_MANUAL
             row.is_user_modified = True
