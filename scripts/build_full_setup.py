@@ -30,11 +30,23 @@ import shutil
 import subprocess
 import sys
 
-ISCC_PATH = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe")
+ISCC_CANDIDATES = [
+    os.path.expandvars(r"%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"),
+    os.path.expandvars(r"%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"),
+    os.path.expandvars(r"%ProgramFiles%\Inno Setup 6\ISCC.exe"),
+    r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+]
 SEVENZIP_CANDIDATES = [
     os.path.expandvars(r"%ProgramFiles%\7-Zip\7z.exe"),
     os.path.expandvars(r"%ProgramFiles(x86)%\7-Zip\7z.exe"),
 ]
+
+
+def find_iscc() -> str | None:
+    for p in ISCC_CANDIDATES:
+        if os.path.isfile(p):
+            return p
+    return None
 
 
 def find_7z() -> str | None:
@@ -61,8 +73,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--skip-bundle", action="store_true", help="跳过打 bundles.7z (复用上次的)")
     args = ap.parse_args(argv[1:])
 
-    if not os.path.isfile(ISCC_PATH):
-        print(f"[ERROR] ISCC.exe 找不到: {ISCC_PATH}")
+    iscc_path = find_iscc()
+    if not iscc_path:
+        print("[ERROR] ISCC.exe 找不到. 已查这些路径:")
+        for p in ISCC_CANDIDATES:
+            print(f"        {p}")
         print("        winget install JRSoftware.InnoSetup")
         return 2
 
@@ -137,7 +152,7 @@ def main(argv: list[str]) -> int:
     output_dir = os.path.abspath(args.output_dir)
     os.makedirs(output_dir, exist_ok=True)
     iscc_args = [
-        ISCC_PATH,
+        iscc_path,
         f"/dMyAppVersion={args.version}",
         f"/dOutputDir={output_dir}",
         os.path.abspath(args.installer_iss),
