@@ -3578,17 +3578,17 @@ _Phase 6 自动增量更新 —— 下载 / 解压 / 换码 / 重启(副作用�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `download_package` | 29 | 流式下载更新包到 ``dest_path``(大包不进内存); ``on_progress(done,total)`` 可选。 |
-| function | `extract_zip` | 54 | 解压更新包到 ``dest_dir``(更新包根应含 ``<exe>`` 与 ``_internal/``)。 |
-| function | `build_swap_script` | 69 | 生成「换码 + 重启」**Windows 批处理(.cmd)** 助手文本(纯字符串, 可单测)。 |
-| function | `stage_and_relaunch` | 151 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
-| function | `current_install_dir` | 225 | 打包(冻结)版的安装目录 = exe 所在目录。 |
-| function | `current_exe_name` | 230 |  |
-| function | `_swap_state_dir `(private)`` | 234 | 换码状态目录 = ``%LOCALAPPDATA%\CostFlow\``(批处理写同一路径)。 |
-| function | `read_swap_failure_marker` | 240 | 读上次换码失败 marker; 不存在/读不到返回 None。 |
-| function | `clear_swap_markers` | 256 | 删三个 marker(已处理完上次换码结果, 让下次更新干净起跑)。 |
-| function | `check_and_prompt_swap_failure` | 265 | 启动时检测换码失败 marker, 弹原生 msgbox 引导用户走 fix_update.cmd。 |
-| function | `download_and_apply` | 325 | 编排一次一键更新: 下载→校验 sha256→解压→(可选)起助手换码重启。 |
+| function | `download_package` | 38 | 流式下载更新包到 ``dest_path``(大包不进内存); ``on_progress(done,total)`` 可选。 |
+| function | `extract_zip` | 63 | 解压更新包到 ``dest_dir``(更新包根应含 ``<exe>`` 与 ``_internal/``)。 |
+| function | `build_swap_script` | 78 | 生成「换码 + 重启」**Windows 批处理(.cmd)** 助手文本(纯字符串, 可单测)。 |
+| function | `stage_and_relaunch` | 160 | 把助手脚本写到临时区并**脱离父进程**启动它; 返回脚本路径。调用方随后应退出本程序。 |
+| function | `current_install_dir` | 234 | 打包(冻结)版的安装目录 = exe 所在目录。 |
+| function | `current_exe_name` | 239 |  |
+| function | `_swap_state_dir `(private)`` | 243 | 换码状态目录 = ``%LOCALAPPDATA%\CostFlow\``(批处理写同一路径)。 |
+| function | `read_swap_failure_marker` | 249 | 读上次换码失败 marker; 不存在/读不到返回 None。 |
+| function | `clear_swap_markers` | 265 | 删三个 marker(已处理完上次换码结果, 让下次更新干净起跑)。 |
+| function | `check_and_prompt_swap_failure` | 274 | 启动时检测换码失败 marker, 弹原生 msgbox 引导用户走 fix_update.cmd。 |
+| function | `download_and_apply` | 334 | 编排一次一键更新: 下载→校验 sha256→解压→(可选)起助手换码重启。 |
 
 ### `costflow/services/update_checker.py`
 

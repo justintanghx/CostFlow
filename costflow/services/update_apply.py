@@ -1,5 +1,14 @@
 """Phase 6 自动增量更新 —— 下载 / 解压 / 换码 / 重启(副作用层, 架在纯逻辑 ``updater.py`` 之上)。
 
+★★★ 2026-06-24 起标记 @deprecated — 仅供 Inno Setup 老用户兼容期使用。
+
+新代码请用 ``costflow/services/velopack_bridge.py`` (Velopack 框架接管 4 件套):
+- ``vp_check(url)`` 替代 ``fetch_manifest + check_for_update``
+- ``vp_download(url)`` 替代 ``download_package + extract_zip``
+- ``vp_apply_and_restart(nupkg)`` 替代 ``stage_and_relaunch + os._exit``
+
+迁移计划详见 ``docs/MIGRATION_TO_VELOPACK.md`` M7 收尾.
+
 # 大白话
 有新版时一键更新: 下载更新包(zip, **只含 exe + _internal 代码**, 不含 1GB 翻译模型 / 用户数据)
 → 校验 sha256 → 解压到临时区 → 起一个 PowerShell 小助手: 等本程序退出 → 把新代码覆盖到安装目录

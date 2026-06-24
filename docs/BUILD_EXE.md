@@ -145,3 +145,77 @@ python scripts/release_to_cos.py 2.1.0 --notes "修了X" --rebuild      # 重建
 建开始菜单/桌面快捷方式、带卸载、安装器图标=绿色徽标、用户数据（`%APPDATA%\CostFlow`）卸载不删。
 **对外发布发这个 setup.exe 即可**（一个文件，双击安装），不必再让对方收整个文件夹。
 > 向导文案目前是英文（Inno 默认未带简体中文语言包）；要中文向导可后续加 `ChineseSimplified.isl`。
+
+---
+
+## 7. ★Velopack 自动更新流程 (2026-06-24 起新方案, M5 完成)
+
+owner 决策 2026-06-24: 老 Inno Setup + 手糊 cmd helper 流程经历 4 轮翻车,
+迁移到 Velopack 框架. 详见 `docs/MIGRATION_TO_VELOPACK.md`.
+
+### 7.1 一次性准备 (owner 跑一次)
+
+```powershell
+# 装 Velopack CLI (需 .NET 8 SDK)
+winget install Microsoft.DotNet.SDK.8
+dotnet tool install -g vpk
+
+# 生成自签 CA + code-signing.pfx
+.\scripts\gen_signing_cert.ps1 -OutputDir C:\CostFlowSigningCerts
+# 产物:
+#   costflow_ca.cer       (公钥, 进 Full Setup)
+#   code-signing.pfx      (子证书+私钥, vpk pack 用)
+#   costflow_ca.pfx       (CA 完整备份, 安全保管)
+```
+
+### 7.2 发普通新版 (差量更新, 老用户用)
+
+```powershell
+# 1. 改 costflow/__init__.py 的 __version__
+# 2. PyInstaller (复用现有 spec)
+python -m PyInstaller CostFlow.spec --noconfirm
+
+# 3. vpk pack 签名打包
+vpk pack `
+    --packId CostFlow `
+    --packVersion <新版本号> `
+    --packDir dist\CostFlow `
+    --mainExe CostFlow.exe `
+    --outputDir release_out `
+    --packTitle "CostFlow" `
+    --packAuthors "CostFlow Internal" `
+    --signParams "/f C:\CostFlowSigningCerts\code-signing.pfx /p <密码> /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
+
+# 4. 上传整个 release_out\ 到 COS (RELEASES + releases.win.json + *.nupkg + Setup.exe)
+coscmd upload --recursive release_out costflow/velopack/
+```
+
+老 Velopack 客户端开 app → 自动检测 → 弹"发现新版" → 升级走 5-20 MB 差量包.
+
+### 7.3 发 Full Setup (含 bundles, 新用户用)
+
+仅在 bundles 内容变 (新翻译模型 / Ollama 升级) 或自签 CA 重生成时需要重打:
+
+```powershell
+# 1. 重新 bundle 大文件 (一次, 后续复用)
+python scripts/bundle_translation_model.py dist\CostFlow_bundles\translation_model
+python scripts/bundle_ollama.py dist\CostFlow_bundles\ollama_runtime
+
+# 2. 一键构建 Full Setup (Inno Setup + Velopack Setup + bundles + CA)
+python scripts/build_full_setup.py <新版本号> `
+    --velopack-setup release_out\CostFlow-win-Setup.exe `
+    --ca-cer C:\CostFlowSigningCerts\costflow_ca.cer `
+    --bundle-dir dist\CostFlow_bundles `
+    --pfx C:\CostFlowSigningCerts\code-signing.pfx `
+    --pfx-password <密码>
+
+# 3. 上传 Full Setup 到 COS
+coscmd upload release_out\CostFlow-Full-Setup-<新版本>.exe costflow/
+```
+
+新用户拿 Full Setup 双击, 5 分钟离线装好 (含 CA / bundles / 代码).
+
+### 7.4 老用户 Inno Setup 路径 (过渡期保留)
+
+迁移期内老 Inno Setup 装的用户继续用老的 `CostFlow.iss + setup.exe + fix_update.cmd` 路径,
+所有手糊代码保留不删. 6 个月后全员迁移到 Velopack 再删 (M7 收尾).
