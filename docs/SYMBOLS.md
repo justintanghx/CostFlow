@@ -1169,32 +1169,32 @@ _Download workflow + legacy-table bridge for the main window.._
 | method | `DownloadMixin.check_ready` | 114 |  |
 | method | `DownloadMixin._download_source_records `(private)`` | 128 |  |
 | method | `DownloadMixin._v2_download_records_from_grid `(private)`` | 133 |  |
-| method | `DownloadMixin.build_worker_data` | 155 |  |
-| method | `DownloadMixin.connect_download_worker` | 167 |  |
-| method | `DownloadMixin.prepare_download_ui` | 177 |  |
-| method | `DownloadMixin.start_download_initial` | 212 |  |
-| method | `DownloadMixin.start_download` | 216 |  |
-| method | `DownloadMixin.download_single_record` | 232 |  |
-| method | `DownloadMixin.pause_download` | 274 |  |
-| method | `DownloadMixin.resume_download` | 281 |  |
-| method | `DownloadMixin.cancel_download` | 287 |  |
-| method | `DownloadMixin.confirm_cancel_for_refilter` | 306 |  |
-| method | `DownloadMixin.show_login_warning` | 318 |  |
-| method | `DownloadMixin._v2_record_downloaded_files `(private)`` | 325 | 下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。 |
-| method | `DownloadMixin.on_download_finished` | 363 |  |
-| method | `DownloadMixin.auto_execute_retry` | 398 |  |
-| method | `DownloadMixin.retry_failed_tasks` | 406 |  |
-| method | `DownloadMixin.open_link` | 459 |  |
-| method | `DownloadMixin.open_task_folder` | 469 |  |
-| method | `DownloadMixin.update_row_status` | 484 |  |
-| method | `DownloadMixin.update_row_file_count` | 503 |  |
-| method | `DownloadMixin.update_row_actual_count` | 510 |  |
-| method | `DownloadMixin.update_row_validation` | 517 |  |
-| method | `DownloadMixin.update_row_progress` | 523 |  |
-| method | `DownloadMixin._update_v2_download_status `(private)`` | 530 |  |
-| method | `DownloadMixin._v2_refresh_download_cells `(private)`` | 553 |  |
-| method | `DownloadMixin.update_global_dash` | 584 |  |
-| method | `DownloadMixin.format_seconds` | 606 |  |
+| method | `DownloadMixin.build_worker_data` | 175 |  |
+| method | `DownloadMixin.connect_download_worker` | 187 |  |
+| method | `DownloadMixin.prepare_download_ui` | 197 |  |
+| method | `DownloadMixin.start_download_initial` | 232 |  |
+| method | `DownloadMixin.start_download` | 236 |  |
+| method | `DownloadMixin.download_single_record` | 252 |  |
+| method | `DownloadMixin.pause_download` | 294 |  |
+| method | `DownloadMixin.resume_download` | 301 |  |
+| method | `DownloadMixin.cancel_download` | 307 |  |
+| method | `DownloadMixin.confirm_cancel_for_refilter` | 326 |  |
+| method | `DownloadMixin.show_login_warning` | 338 |  |
+| method | `DownloadMixin._v2_record_downloaded_files `(private)`` | 345 | 下载完成后, 把每个任务**实际存到的**附件回填进 ``downloads_index`` 表。 |
+| method | `DownloadMixin.on_download_finished` | 383 |  |
+| method | `DownloadMixin.auto_execute_retry` | 418 |  |
+| method | `DownloadMixin.retry_failed_tasks` | 426 |  |
+| method | `DownloadMixin.open_link` | 479 |  |
+| method | `DownloadMixin.open_task_folder` | 489 |  |
+| method | `DownloadMixin.update_row_status` | 504 |  |
+| method | `DownloadMixin.update_row_file_count` | 523 |  |
+| method | `DownloadMixin.update_row_actual_count` | 530 |  |
+| method | `DownloadMixin.update_row_validation` | 537 |  |
+| method | `DownloadMixin.update_row_progress` | 543 |  |
+| method | `DownloadMixin._update_v2_download_status `(private)`` | 550 |  |
+| method | `DownloadMixin._v2_refresh_download_cells `(private)`` | 573 |  |
+| method | `DownloadMixin.update_global_dash` | 604 |  |
+| method | `DownloadMixin.format_seconds` | 626 |  |
 
 ### `costflow/app/controllers/editing.py`
 
@@ -1308,9 +1308,9 @@ _Filtering, header-state and search behavior for the CostFlow main window.._
 | method | `FilteringMixin._v2_keep_just_added_ledger_rows `(private)`` | 983 | 条 26: 把刚新增、被当前列筛选挡掉的合同台账行补回筛选结果末尾, 使其在简约界面里可编辑。 |
 | method | `FilteringMixin._v2_ledger_mark_just_added `(private)`` | 1025 | 条 26: 标记刚在合同台账新增的合同(或新增明细的合同), 使其行在当前列筛选下也显示供编辑。 |
 | method | `FilteringMixin.apply_filters` | 1040 |  |
-| method | `FilteringMixin.jump_to_cell` | 1113 |  |
-| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1125 |  |
-| method | `FilteringMixin.show_search_dialog` | 1142 |  |
+| method | `FilteringMixin.jump_to_cell` | 1115 |  |
+| method | `FilteringMixin._v2_jump_to_cell `(private)`` | 1127 |  |
+| method | `FilteringMixin.show_search_dialog` | 1144 |  |
 
 ### `costflow/app/controllers/grid_controller.py`
 
