@@ -477,7 +477,8 @@ _「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成
 | function | `default_in_dynamic` | 28 | 按流程类型+状态算默认是否计入动态(与成本汇总筛选同规则)。 |
 | function | `effective_in_dynamic` | 36 | 有效值: 用户覆盖("是"/"否")优先, 否则按类型+状态算默认。空/None 覆盖视为无覆盖。 |
 | function | `record_in_dynamic` | 46 | 一条流程(Record)是否计入动态。覆盖值由 loader 在加载时存进 ``rec.derived[INCLUDE_IN_DYNAMIC_COL]``。 |
-| function | `display_flag` | 56 | 展示文本: 计入=「是」, 不计入=「否」。 |
+| function | `include_in_dynamic_overrides` | 56 | ``record_id`` → 用户对「是否计入动态」的手动覆盖值("是"/"否"); 无覆盖的不在表中。 |
+| function | `display_flag` | 77 | 展示文本: 计入=「是」, 不计入=「否」。 |
 
 ### `costflow/field_catalog.py`
 
@@ -2996,15 +2997,15 @@ _付款视角(需求1)按月支付金额聚合 —— 大改造III Batch C 数�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `parse_payment_date` | 28 | 流程支付日期 = ``request_no`` 前 8 位数字按 YYYYMMDD 解析(与 loader._parse_payment_date 同口径)。 |
-| function | `period_key` | 39 | ``date`` → 周期标签: 月 ``24M4`` / 周 ``24W15``(ISO) / 半月 ``24M4上``/``24M4下`` / 季度 ``24Q2``。 |
-| function | `period_first_date` | 51 | 周期标签 → 该周期起始日(供跨项目汇总排序 + 连续区间重建)。 |
-| function | `period_range` | 67 | first→last(闭区间)逐周期生成标签, 中间空周期补齐(补 0 用)。逐日去重, 保证连续有序。 |
-| function | `month_key` | 81 | ``date`` → ``24M4``(向后兼容包装, = period_key month)。 |
-| function | `month_range` | 86 | 逐月标签(向后兼容包装, = period_range month)。 |
-| class | `MonthlyPaymentTimeline` | 92 | 单项目的按月支付时间轴。 |
-| function | `aggregate_monthly_payments` | 101 | 按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。 |
-| function | `merge_timelines` | 175 | 把多项目时间轴并成一张「汇总」时间轴: 周期取全体并集(连续), 各 Cost Code 跨项目逐周期相加。 |
+| function | `parse_payment_date` | 29 | 流程支付日期 = ``request_no`` 前 8 位数字按 YYYYMMDD 解析(与 loader._parse_payment_date 同口径)。 |
+| function | `period_key` | 40 | ``date`` → 周期标签: 月 ``24M4`` / 周 ``24W15``(ISO) / 半月 ``24M4上``/``24M4下`` / 季度 ``24Q2``。 |
+| function | `period_first_date` | 52 | 周期标签 → 该周期起始日(供跨项目汇总排序 + 连续区间重建)。 |
+| function | `period_range` | 68 | first→last(闭区间)逐周期生成标签, 中间空周期补齐(补 0 用)。逐日去重, 保证连续有序。 |
+| function | `month_key` | 82 | ``date`` → ``24M4``(向后兼容包装, = period_key month)。 |
+| function | `month_range` | 87 | 逐月标签(向后兼容包装, = period_range month)。 |
+| class | `MonthlyPaymentTimeline` | 93 | 单项目的按月支付时间轴。 |
+| function | `aggregate_monthly_payments` | 102 | 按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。 |
+| function | `merge_timelines` | 183 | 把多项目时间轴并成一张「汇总」时间轴: 周期取全体并集(连续), 各 Cost Code 跨项目逐周期相加。 |
 
 ### `costflow/services/perf_log.py`
 
@@ -3225,24 +3226,23 @@ _Project-level presenters and edit services for the UI redesign.._
 | class | `_BucketLeaf `(private)`` | 1498 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
 | method | `_BucketLeaf.__init__ `(private)`` | 1504 |  |
 | function | `_commitment_incurred_by_project `(private)`` | 1511 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
-| function | `_include_in_dynamic_overrides `(private)`` | 1656 | record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。 |
-| function | `_row_str `(private)`` | 1668 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 1676 |  |
-| function | `_unconfirmed_assignment `(private)`` | 1826 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 1848 |  |
-| function | `_project_mappings `(private)`` | 1857 |  |
-| function | `_projects_by_name `(private)`` | 1870 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1884 |  |
-| function | `_source_tokens_from_flow `(private)`` | 1922 |  |
-| function | `_token_flow_stats `(private)`` | 1939 |  |
-| function | `_project_info_lineage `(private)`` | 1952 |  |
-| function | `_metric_or_none `(private)`` | 1979 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 1984 |  |
-| function | `_to_float `(private)`` | 1994 |  |
-| function | `_number_or_none `(private)`` | 2008 |  |
-| function | `_to_int `(private)`` | 2014 |  |
-| function | `_clean_token `(private)`` | 2021 |  |
-| function | `_stringify `(private)`` | 2025 |  |
+| function | `_row_str `(private)`` | 1656 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 1664 |  |
+| function | `_unconfirmed_assignment `(private)`` | 1814 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 1836 |  |
+| function | `_project_mappings `(private)`` | 1845 |  |
+| function | `_projects_by_name `(private)`` | 1858 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 1872 |  |
+| function | `_source_tokens_from_flow `(private)`` | 1910 |  |
+| function | `_token_flow_stats `(private)`` | 1927 |  |
+| function | `_project_info_lineage `(private)`` | 1940 |  |
+| function | `_metric_or_none `(private)`` | 1967 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 1972 |  |
+| function | `_to_float `(private)`` | 1982 |  |
+| function | `_number_or_none `(private)`` | 1996 |  |
+| function | `_to_int `(private)`` | 2002 |  |
+| function | `_clean_token `(private)`` | 2009 |  |
+| function | `_stringify `(private)`` | 2013 |  |
 
 ### `costflow/services/recognition_review.py`
 

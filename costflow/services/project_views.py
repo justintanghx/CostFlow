@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from ..cost_logic import compute_area_metric
-from ..db import AuditLogDAO, CellStateDAO, Database, FlowTransactionDAO, SyncQueueDAO
-from ..dynamic_cost import INCLUDE_IN_DYNAMIC_COL, effective_in_dynamic
+from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
 from ..schema import record_id_for_key, split_multi_token
 
@@ -290,7 +290,7 @@ class CostSummaryPresenter:
         # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子(按流程类型+状态算默认,
         # 用户可逐行覆盖)。仅在此处(成本汇总)过滤, 不影响共用的 _leaf_split_assignments(科目/合约等)。
         # 按 record_key 关联流程(record_id 可能是哈希; record_key 与流程稳定对应)。
-        dyn_overrides = _include_in_dynamic_overrides(self.db)
+        dyn_overrides = include_in_dynamic_overrides(self.db)
         flow_by_record_key = {
             str(flow.get("record_key") or ""): flow
             for flow in _flow_rows_by_record_id(self.db).values()
@@ -1650,18 +1650,6 @@ def _commitment_incurred_by_project(
             ) or off_name_by_pid.get(pid, "")  # off-process-only 项目用 off-process 行的项目名
             commit = commitment_index.commitment_for_project(pname) if pname else {}
         out[pid] = contract_incurred_amount(bucket, contracts_by_row, commitment_by_code=commit)
-    return out
-
-
-def _include_in_dynamic_overrides(db: Database) -> dict[int, str]:
-    """record_id → 用户对「是否计入动态」的覆盖值("是"/"否"); 无覆盖的不在表中(求和时按默认实时算)。"""
-    out: dict[int, str] = {}
-    try:
-        for (rid, col), ov in CellStateDAO(db).all_overrides().items():
-            if col == INCLUDE_IN_DYNAMIC_COL:
-                out[int(rid)] = str(getattr(ov, "value", ov) or "")
-    except Exception as e:  # pragma: no cover - defensive
-        print(f"_include_in_dynamic_overrides warning: {e}")
     return out
 
 

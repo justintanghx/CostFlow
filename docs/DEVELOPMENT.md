@@ -978,7 +978,7 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_logic.py` | 1 | 10 | 0 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 13 | 0 | Shared cost rollup helpers for all v2 grid views. |
 | `costflow/db.py` | 31 | 4 | 248 | Local SQLite store for all user-writable state. |
-| `costflow/dynamic_cost.py` | 0 | 4 | 0 | 「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。 |
+| `costflow/dynamic_cost.py` | 0 | 5 | 0 | 「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。 |
 | `costflow/field_catalog.py` | 2 | 6 | 0 | Shared field catalog for the CostFlow UI/data redesign. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
 | `costflow/i18n_strings.py` | 0 | 2 | 0 | 界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。 |
@@ -1124,7 +1124,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/project_budget_workbook.py` | 1 | 22 | 11 | Thin service for the 项目预算 工作簿 import wizard + Excel-faithful render (Feature 2). |
 | `costflow/services/project_export.py` | 0 | 2 | 0 | #15 导出项目层级表(owner 2026-06-19): 每个选中项目 → 一个多-sheet Excel。 |
 | `costflow/services/project_filter_logic.py` | 0 | 1 | 0 | 项目筛选（按「识别项目名称」叶子级）纯逻辑助手。 |
-| `costflow/services/project_views.py` | 12 | 36 | 37 | Project-level presenters and edit services for the UI redesign. |
+| `costflow/services/project_views.py` | 12 | 35 | 37 | Project-level presenters and edit services for the UI redesign. |
 | `costflow/services/recognition_review.py` | 0 | 3 | 0 | 识别复核(大改造III F-M1④, req#8) —— 低置信 识别Cost Code/收款单位 交本地模型二次复核。 |
 | `costflow/services/reconcile.py` | 2 | 9 | 4 | 同步对账 (硬化 C) —— 比对本机与云端每张镜像表的行数, 让「悄悄对不上」看得见。 |
 | `costflow/services/report_export.py` | 0 | 4 | 0 | 成本报告导出 —— 大改造III D-M3。 |

@@ -199,6 +199,25 @@ class PaymentTimelineAggTest(unittest.TestCase):
         # 仍是 300(100+200), 不含被软删的 5000。
         self.assertEqual(tl.code_total["06-11-0010"], 300.0)
 
+    def test_manual_include_in_dynamic_override_respected_both_directions(self):
+        # owner 2026-06-25 口径统一: 付款视角必须尊重用户手动「是/否」覆盖(此前只按流程类型+状态自动
+        # 判定, 漏读手动覆盖 → 与科目/成本汇总口径分叉)。双向验证。
+        from costflow.db import CellStateDAO
+        from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
+
+        self._seed()
+        dao = CellStateDAO(self.db)
+        # F1(Approved, 默认计入)手动改「否」→ 其 100(4月)不再计入付款。
+        dao.upsert(record_id_for_key("F1"), INCLUDE_IN_DYNAMIC_COL, "否", source="user")
+        # F3(Recalled, 默认不计入)手动改「是」→ 其 999(6月)纳入付款。
+        dao.upsert(record_id_for_key("F3"), INCLUDE_IN_DYNAMIC_COL, "是", source="user")
+
+        tl = aggregate_monthly_payments(self.db)["P1"]
+        # F1 被手动否排除 → 时间轴从 5 月(F2)起, F3 手动是纳入 → 延到 6 月。
+        self.assertEqual(tl.months, ["24M5", "24M6"])
+        self.assertEqual(tl.by_code["06-11-0010"], {"24M5": 200.0, "24M6": 999.0})
+        self.assertEqual(tl.code_total["06-11-0010"], 1199.0)
+
     def test_quarter_granularity_buckets(self):
         self._seed()
         out = aggregate_monthly_payments(self.db, granularity="quarter")
