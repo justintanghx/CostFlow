@@ -100,7 +100,9 @@ def _bind_restore(store):
 
 class ShowAllFlowsMigrationTest(unittest.TestCase):
     def test_first_run_forces_all_checked_and_sets_flag_and_skips_source_restore(self):
-        store = {"active_filters": {"source": {"flow_types": ["Speed Lark"]}, "header": {}, "combo": {}}}
+        store = {
+            "active_filters": {"source": {"flow_types": ["Speed Lark"]}, "header": {}, "combo": {}}
+        }
         stub, restore, calls = _bind_restore(store)
         restore()
         # 两个筛选框被强制全勾。
