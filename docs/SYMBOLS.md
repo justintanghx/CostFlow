@@ -1594,18 +1594,18 @@ _Workbook loading and v2-state initialization for the main window.._
 | method | `WorkbookMixin.set_loading_state` | 374 |  |
 | method | `WorkbookMixin.on_excel_loaded` | 388 |  |
 | method | `WorkbookMixin.on_excel_failed` | 431 |  |
-| method | `WorkbookMixin._v2_load_workbook `(private)`` | 442 | Kick off the new costflow pipeline on a QThread (Batch A1). |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 454 | Receiver for ``LarkProLoadWorker.loaded``. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 564 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 575 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 660 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 710 |  |
-| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 727 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
-| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 741 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 757 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 764 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 809 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 835 |  |
+| method | `WorkbookMixin._v2_load_workbook `(private)`` | 442 | Kick off the new costflow pipeline on a QThread (Batch A1)。 |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 462 | Receiver for ``LarkProLoadWorker.loaded``. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 576 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 587 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 672 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 722 |  |
+| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 739 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
+| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 753 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 769 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 776 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 821 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 847 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 
