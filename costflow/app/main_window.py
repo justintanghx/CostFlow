@@ -779,7 +779,9 @@ class MainWindow(
         self._v2_pending_refresh = False
         if do_refresh and not reloaded and pending:
             try:
-                self._v2_refresh_all_views(self.filtered_records)
+                # 无参 = 与所有正常编辑路径同款(让 _v2_refresh_grid 用当前 v2 记录源重建);
+                # 不传 self.filtered_records(那是 v1 旧属性, v2 下为空 → 主网格会被清空)。
+                self._v2_refresh_all_views()
             except Exception as e:  # noqa: BLE001
                 print(f"resume recompute refresh warning: {e}")
 
@@ -809,7 +811,8 @@ class MainWindow(
         if self._v2_batch_edit_dialog_count == 0 and getattr(self, "_v2_pending_refresh", False):
             self._v2_pending_refresh = False
             try:
-                self._v2_refresh_all_views(self.filtered_records)
+                # 无参 = 与所有正常编辑路径同款(v2 记录源); 不传 self.filtered_records(v1 旧属性, v2 空)。
+                self._v2_refresh_all_views()
             except Exception as e:  # noqa: BLE001 — 收尾刷新失败不连累关窗
                 print(f"batch-edit dialog flush refresh warning: {e}")
 

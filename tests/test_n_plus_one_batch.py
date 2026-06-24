@@ -79,41 +79,32 @@ def _normalize(with_lines):
     return sorted(out)
 
 
+# 注: 用 monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", ...) 切 flag, **不** importlib.reload ——
+# reload 会换掉 costflow.db 里的类对象、污染后续测试(曾致 test_project_budget_workbook 在全量跑里
+# ProgrammingError)。DAO 方法在调用时读模块全局 _BATCH_DB_PREFETCH, setattr 即生效, 且 monkeypatch
+# 测试结束自动还原。
+
+
 def test_batch_equals_per_row(dao, monkeypatch):
     """批量路径 (flag ON) 与逐条路径 (flag OFF) 返回完全相同行集。"""
     _seed(dao, n_contracts=25, lines_each=4)
     import costflow.db as dbmod
 
-    # flag OFF: 逐条
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "0")
-    import importlib
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", False)  # 逐条
+    off = _normalize(dao.list_with_lines("local"))
 
-    importlib.reload(dbmod)
-    dao_off = dbmod.ContractLedgerDAO(dao.db)
-    off = _normalize(dao_off.list_with_lines("local"))
-
-    # flag ON: 批量
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "1")
-    importlib.reload(dbmod)
-    dao_on = dbmod.ContractLedgerDAO(dao.db)
-    on = _normalize(dao_on.list_with_lines("local"))
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", True)  # 批量
+    on = _normalize(dao.list_with_lines("local"))
 
     assert off == on, "批量与逐条应返回完全相同行集"
-    # restore
-    monkeypatch.delenv("COSTFLOW_BATCH_DB_PREFETCH", raising=False)
-    importlib.reload(dbmod)
 
 
 def test_batch_uses_fewer_queries(dao, monkeypatch):
     """批量路径的 SQL 调用数应远少于逐条 (N+1 → ~2)。"""
     _seed(dao, n_contracts=25, lines_each=2)
-    import importlib
-
     import costflow.db as dbmod
 
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "1")
-    importlib.reload(dbmod)
-    dao_on = dbmod.ContractLedgerDAO(dao.db)
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", True)
 
     calls = {"line_queries": 0}
     orig_fetchall = dao.db.fetchall
@@ -124,13 +115,11 @@ def test_batch_uses_fewer_queries(dao, monkeypatch):
         return orig_fetchall(sql, *a, **k)
 
     monkeypatch.setattr(dao.db, "fetchall", counting_fetchall)
-    dao_on.list_with_lines("local")
+    dao.list_with_lines("local")
     # 25 合同批量: 应 1 次 lines IN-list 查询 (远少于 25 次逐条)
     assert calls["line_queries"] <= 2, (
         f"批量应 <=2 次 lines 查询, 实测 {calls['line_queries']} (老逐条会是 25 次)"
     )
-    monkeypatch.delenv("COSTFLOW_BATCH_DB_PREFETCH", raising=False)
-    importlib.reload(dbmod)
 
 
 def test_batch_excludes_soft_deleted_lines(dao, monkeypatch):
@@ -139,19 +128,13 @@ def test_batch_excludes_soft_deleted_lines(dao, monkeypatch):
     dao.upsert_line("local", cid, scope_cost_code="01-00-0000", split_amount=100)
     dao.upsert_line("local", cid, scope_cost_code="02-00-0000", split_amount=200)
 
-    import importlib
-
     import costflow.db as dbmod
 
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "1")
-    importlib.reload(dbmod)
-    dao_on = dbmod.ContractLedgerDAO(dao.db)
-    with_lines = dao_on.list_with_lines("local")
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", True)
+    with_lines = dao.list_with_lines("local")
     _c, lines = with_lines[0]
     # 两条都活, 应都在
     assert len(lines) == 2
-    monkeypatch.delenv("COSTFLOW_BATCH_DB_PREFETCH", raising=False)
-    importlib.reload(dbmod)
 
 
 # ---------------------------------------------------------------------------
@@ -243,24 +226,12 @@ def test_budget_current_for_projects_flag_off_matches_on(budget_dao, monkeypatch
     for i, pid in enumerate(pids):
         _seed_budget(dao, pid, 100 * (i + 1))
 
-    import importlib
-
     import costflow.db as dbmod
 
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "0")
-    importlib.reload(dbmod)
-    dao_off = dbmod.ProjectBudgetVersionDAO(dao.db)
-    off = {
-        k: float(v["budget_amount"]) for k, v in dao_off.current_for_projects("local", pids).items()
-    }
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", False)  # 逐条
+    off = {k: float(v["budget_amount"]) for k, v in dao.current_for_projects("local", pids).items()}
 
-    monkeypatch.setenv("COSTFLOW_BATCH_DB_PREFETCH", "1")
-    importlib.reload(dbmod)
-    dao_on = dbmod.ProjectBudgetVersionDAO(dao.db)
-    on = {
-        k: float(v["budget_amount"]) for k, v in dao_on.current_for_projects("local", pids).items()
-    }
+    monkeypatch.setattr(dbmod, "_BATCH_DB_PREFETCH", True)  # 批量
+    on = {k: float(v["budget_amount"]) for k, v in dao.current_for_projects("local", pids).items()}
 
     assert off == on
-    monkeypatch.delenv("COSTFLOW_BATCH_DB_PREFETCH", raising=False)
-    importlib.reload(dbmod)

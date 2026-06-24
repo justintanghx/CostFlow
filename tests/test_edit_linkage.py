@@ -67,9 +67,20 @@ def test_parent_row_popup_edit_propagates_to_main_grid(loaded_window):
     old_remark = record.get("remark")
     dlg.grid.cellEdited.emit(child.row_id, "remark", old_remark, "弹窗联动测试")
 
-    # ① 写回了单一数据源（流程记录）。
+    # ① 写回了单一数据源（流程记录）—— 修#11: 写库 / 入队 / 同步照常, 立即生效。
     assert record.get("remark") == "弹窗联动测试"
-    # ② 主界面网格同步更新（所见即所得）。
+
+    # 修#11(「上级完整行」弹窗内自动批量编辑·owner 2026-06-24): 弹窗打开期间主网格**重算被推迟**
+    # (只写不算, 防跨 10 项目连改时每格全量重算卡死), 关窗才一次性算清。故弹窗仍开着时主网格未更新。
+    from PyQt6.QtWidgets import QApplication
+
+    main_row = _grid_row(window, child.row_id)
+    assert main_row is not None
+    assert main_row.cells.get("remark") != "弹窗联动测试", "修#11: 弹窗开着时主网格应推迟刷新"
+
+    # ② 关闭弹窗 → finished 触发一次性完整刷新 → 主界面网格同步更新（所见即所得, 最终一致）。
+    dlg.finished.emit(0)
+    QApplication.processEvents()
     main_row = _grid_row(window, child.row_id)
     assert main_row is not None
     assert main_row.cells.get("remark") == "弹窗联动测试"

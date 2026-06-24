@@ -120,7 +120,9 @@ def test_unpause_refreshes_when_no_pending_reload():
     _bind_pause_ui(stub)
     MainWindow._v2_unpause_recompute(stub, do_refresh=True)
     assert stub._v2_recompute_paused is False
-    assert events == [("refresh", [7, 8])]
+    # 无参刷新(records=None): 与所有正常编辑路径同款, 让 _v2_refresh_grid 用当前 v2 记录源重建;
+    # 不传 filtered_records(v1 旧属性 v2 下为空, 会清空主网格)。
+    assert events == [("refresh", None)]
     assert stub._v2_pending_refresh is False
 
 

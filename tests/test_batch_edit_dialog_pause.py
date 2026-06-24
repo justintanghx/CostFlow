@@ -85,7 +85,7 @@ def test_close_dialog_triggers_one_refresh(monkeypatch):
     assert calls == []
     dlg.finished.emit(0)  # 关窗
     assert stub._v2_batch_edit_dialog_count == 0
-    assert calls == [("grid", [1, 2, 3])], "关窗应只触发一次完整刷新"
+    assert calls == [("grid", None)], "关窗触发一次完整刷新(无参=v2记录源)"
     assert stub._v2_pending_refresh is False
 
 
@@ -104,7 +104,7 @@ def test_two_dialogs_count_and_flush(monkeypatch):
     assert calls == [], "还有弹窗开着, 不应刷新"
     b.finished.emit(0)  # 关 B → 归零 → flush
     assert stub._v2_batch_edit_dialog_count == 0
-    assert calls == [("grid", [1, 2, 3])]
+    assert calls == [("grid", None)]
 
 
 def test_no_dialog_normal_refresh(monkeypatch):
