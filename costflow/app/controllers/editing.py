@@ -379,13 +379,21 @@ class EditingMixin:
             return
         if record_id < 0:
             if col_key in {
+                "subject_incurred_dynamic_cost",
+                "subject_unincurred_dynamic_cost",
+                "subject_unincurred_remark",
+            }:
+                # owner 2026-06-24 大改造: 科目码级覆盖优先走新表 + 三态切换 (CostCodeOverrideService)。
+                # 不能确定项目 scope (跨项目) → 回退旧 settings.analysis_overrides 兜底, 过渡期不丢覆盖。
+                if not self._v2_save_cost_code_override(row_id, col_key, new):
+                    self._v2_save_analysis_override(row_id, col_key, new)
+                self._v2_refresh_grid()
+                return
+            if col_key in {
                 "metric_qty",
                 "metric_unit",
                 "metric_area_type",
                 "metric_area",
-                "subject_incurred_dynamic_cost",
-                "subject_unincurred_dynamic_cost",
-                "subject_unincurred_remark",
             }:
                 self._v2_save_analysis_override(row_id, col_key, new)
                 self._v2_refresh_grid()

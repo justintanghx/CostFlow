@@ -543,9 +543,12 @@ def _auto_comment(snap: dict, series: dict) -> str:
 
 def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     """逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 /
-    动态建面单方 / 差异金额 / 差异原因 / 总结分析。L1 加粗深底, L2 次底, L3 普通。"""
+    动态建面单方 / 差异金额 / **预算超支 / 预算结余** / 差异原因 / 总结分析。
+    owner 2026-06-24 大改造规则 7: 加超支/结余两列(与原差异列并存; 严格 > 显, 否则 —)。
+    L1 加粗深底, L2 次底, L3 普通。"""
     rows = ""
     tb = td = 0.0
+    tovr = tsur = 0.0
     for r in code_hierarchy_rows(snap, desc_by_l1, area):
         # 条9: 预算、动态都为空(0)的行隐藏(否则空行太多)。
         if _f(r["budget"]) == 0 and _f(r["dynamic"]) == 0:
@@ -554,6 +557,10 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
         if lvl == 1:  # 合计只累 L1, 避免一/二/三级重复计。
             tb += _f(r["budget"])
             td += _f(r["dynamic"])
+            if r.get("overrun") is not None:
+                tovr += float(r["overrun"])
+            if r.get("surplus") is not None:
+                tsur += float(r["surplus"])
         indent = (lvl - 1) * 16
         bg = _HEAD_BG if lvl == 1 else ("#EEF3FB" if lvl == 2 else "#FFFFFF")
         weight = "bold" if lvl == 1 else ("600" if lvl == 2 else "normal")
@@ -561,23 +568,38 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
         color = _RED if dev > 0 else (_GREEN if dev < 0 else "#000")
         bpa = _money(r["budget_per_area"]) if r["budget_per_area"] is not None else "—"
         dpa = _money(r["dynamic_per_area"]) if r["dynamic_per_area"] is not None else "—"
+        ovr_txt = (
+            f"<span style='color:{_RED};'>{_money(r['overrun'])}</span>"
+            if r.get("overrun") is not None
+            else "—"
+        )
+        sur_txt = (
+            f"<span style='color:{_GREEN};'>{_money(r['surplus'])}</span>"
+            if r.get("surplus") is not None
+            else "—"
+        )
         rows += (
             f"<tr style='background:{bg};'>"
             f"<td style='padding-left:{indent}px; font-weight:{weight};'>{_esc(r['desc'])}</td>"
             f"<td align='right'>{_money(r['budget'])}</td><td align='right'>{bpa}</td>"
             f"<td align='right'>{_money(r['dynamic'])}</td><td align='right'>{dpa}</td>"
             f"<td align='right' style='color:{color};'>{_money(dev)}</td>"
+            f"<td align='right'>{ovr_txt}</td><td align='right'>{sur_txt}</td>"
             f"<td style='color:{_GREY};'>{_esc(r['reason'])}</td>"
             f"<td style='color:{_GREY};'>{_esc(r['analysis']) if lvl <= 2 else ''}</td></tr>"
         )
     # 条9: 表底汇总行(按 L1 求和=权威合计; 单方列不求和)。
     tdev = round(td - tb, 2)
     tcolor = _RED if tdev > 0 else (_GREEN if tdev < 0 else "#000")
+    tovr_txt = f"<span style='color:{_RED};'>{_money(tovr)}</span>" if tovr > 0 else "—"
+    tsur_txt = f"<span style='color:{_GREEN};'>{_money(tsur)}</span>" if tsur > 0 else "—"
     foot = (
         f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>合计</td>"
         f"<td align='right'>{_money(tb)}</td><td align='right'>—</td>"
         f"<td align='right'>{_money(td)}</td><td align='right'>—</td>"
-        f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td><td></td><td></td></tr>"
+        f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td>"
+        f"<td align='right'>{tovr_txt}</td><td align='right'>{tsur_txt}</td>"
+        f"<td></td><td></td></tr>"
     )
     return (
         f"<table cellspacing='0' cellpadding='4' style='border-collapse:collapse; margin:6px 0; font-size:12px;'>"
@@ -585,6 +607,7 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
         f"<th align='left'>科目（一/二/三级）</th><th align='right'>预算金额</th>"
         f"<th align='right'>预算建面单方</th><th align='right'>总动态成本</th>"
         f"<th align='right'>动态建面单方</th><th align='right'>差异金额</th>"
+        f"<th align='right'>预算超支</th><th align='right'>预算结余</th>"
         f"<th align='left'>差异原因</th><th align='left'>总结分析</th></tr>{rows}{foot}</table>"
     )
 

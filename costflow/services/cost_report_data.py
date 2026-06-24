@@ -164,6 +164,10 @@ def code_hierarchy_rows(snapshot: dict, desc_by_code: dict | None = None, area: 
         tree.setdefault(l1, {}).setdefault(l2, []).append(c)
 
     def _row(level, code, desc, b, d):
+        # owner 2026-06-24 大改造规则 7: 报告同 加「预算结余」列, 与「预算超支」严格 > 互斥。
+        # 严格 > 显, 否则 None (报告渲染层把 None 渲染成"—"或空)。
+        overrun = round(d - b, 2) if b > 0 and d > b else None
+        surplus = round(b - d, 2) if b > 0 and b > d else None
         return {
             "level": level,
             "code": code,
@@ -172,7 +176,9 @@ def code_hierarchy_rows(snapshot: dict, desc_by_code: dict | None = None, area: 
             "budget_per_area": _ratio(b, area),
             "dynamic": round(d, 2),
             "dynamic_per_area": _ratio(d, area),
-            "deviation": round(d - b, 2),
+            "deviation": round(d - b, 2),  # 保留旧字段 (向后兼容; 带符号 = 动态-预算)
+            "overrun": overrun,  # 新 (严格 > 显, 否则 None)
+            "surplus": surplus,  # 新
             "reason": deviation_reason(b, d, has_budget=b > 0),
             "analysis": summary_analysis(b, d, has_budget=b > 0),
         }

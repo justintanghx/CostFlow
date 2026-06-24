@@ -270,6 +270,7 @@ COLUMN_LABELS: Dict[str, str] = {
     "预算备注": "Budget Remark",
     "预算清单项": "Budget Line Item",
     "预算超支": "Budget Overrun",
+    "预算结余": "Budget Surplus",
     "预算金额": "Budget Amount",
     # 条28 补漏: 主网格的「分组/band 表头」(grid._draw_label 渲染期经 label() 翻, 故只需登记)。
     "科目代码栏": "Cost Code Band",

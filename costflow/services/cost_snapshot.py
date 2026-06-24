@@ -8,7 +8,8 @@ dict(owner 决策 24: 改主数据不影响已生成的旧快照)。纯函数、
 
 from __future__ import annotations
 
-SNAPSHOT_SCHEMA = 2  # v2: 每码增 fee_category(费用类别, 供报告饼图; 大改造III D 复核修)
+SNAPSHOT_SCHEMA = 3  # v3: owner 2026-06-24 大改造, 每码增 unincurred/overrun/surplus 三个 display
+# 旧 v2 schema 读取时回填(_legacy_backfill): unincurred=max(0,budget-incurred), surplus=max(0,budget-dynamic)
 
 
 def _f(x) -> float:
@@ -16,6 +17,29 @@ def _f(x) -> float:
         return round(float(x or 0.0), 2)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _backfill_three_cols_legacy(code_dict: dict) -> None:
+    """v2 schema 老快照读取兜底: 按 budget/incurred/dynamic 反推 unincurred/overrun/surplus 三列。
+
+    严格 > 规则 (owner 2026-06-24): >0 显, 否则 None(显示空白)。原地修改 code_dict, 加缺失键。
+    """
+    budget = _f(code_dict.get("budget"))
+    incurred = _f(code_dict.get("incurred"))
+    dynamic = _f(code_dict.get("dynamic"))
+    has_budget = bool(code_dict.get("has_budget"))
+    if "unincurred" not in code_dict:
+        code_dict["unincurred"] = (
+            round(budget - incurred, 2) if has_budget and budget > incurred else None
+        )
+    if "overrun" not in code_dict:
+        code_dict["overrun"] = (
+            round(dynamic - budget, 2) if has_budget and dynamic > budget else None
+        )
+    if "surplus" not in code_dict:
+        code_dict["surplus"] = (
+            round(budget - dynamic, 2) if has_budget and budget > dynamic else None
+        )
 
 
 def build_cost_snapshot(
@@ -27,21 +51,30 @@ def build_cost_snapshot(
     author: str = "",
     captured_at: str = "",
 ) -> dict:
-    """组装一条完整定格的成本快照 dict。
+    """组装一条完整定格的成本快照 dict (v3, owner 2026-06-24 大改造)。
 
-    ``code_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc}}``
-    (``presenter.subject_amounts_by_code`` 该项目输出)。返回:
-    ``{schema, project_id, project_name, captured_at, author, budget_version_id, project_info,
-    codes:[{code, desc, budget, incurred, dynamic, has_budget}], totals:{budget, incurred, dynamic}}``。
-    codes 按 Cost Code 升序稳定; totals 为各码合计(叶子码口径, 与科目视角一致)。
+    ``code_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc,
+    unincurred_display, overrun_display, surplus_display}}`` (``presenter.subject_amounts_by_code``
+    该项目输出, 含三列 display 字段)。返回:
+    ``{schema=3, project_id, project_name, captured_at, author, budget_version_id, project_info,
+    codes:[{code, desc, budget, incurred, dynamic, unincurred, overrun, surplus, has_budget,
+    fee_category}], totals:{budget, incurred, dynamic, unincurred, overrun, surplus}}``。
+    codes 按 Cost Code 升序; totals = Σ 叶子 own (None 当 0 加)。
     """
     codes: list = []
-    tot_budget = tot_incurred = 0.0
+    tot_budget = tot_incurred = tot_dynamic = 0.0
+    tot_un = 0.0
+    tot_ovr = 0.0
+    tot_sur = 0.0
     for code in sorted((code_amounts or {}).keys()):
         a = code_amounts[code] or {}
         budget = _f(a.get("budget"))
         incurred = _f(a.get("incurred"))
         dynamic = _f(a.get("dynamic"))
+        # owner 2026-06-24: 三列 display (Optional[float] None=空白)
+        un_disp = a.get("unincurred_display")
+        ovr_disp = a.get("overrun_display")
+        sur_disp = a.get("surplus_display")
         codes.append(
             {
                 "code": code,
@@ -49,6 +82,9 @@ def build_cost_snapshot(
                 "budget": budget,
                 "incurred": incurred,
                 "dynamic": dynamic,
+                "unincurred": un_disp,  # None=空白
+                "overrun": ovr_disp,
+                "surplus": sur_disp,
                 "has_budget": bool(a.get("has_budget")),
                 # 费用类别(科目口径冻结, 供报告饼图; subject_amounts_by_code 已算好)。
                 "fee_category": str(a.get("fee_category") or ""),
@@ -56,6 +92,13 @@ def build_cost_snapshot(
         )
         tot_budget += budget
         tot_incurred += incurred
+        tot_dynamic += dynamic
+        if un_disp is not None:
+            tot_un += float(un_disp)
+        if ovr_disp is not None:
+            tot_ovr += float(ovr_disp)
+        if sur_disp is not None:
+            tot_sur += float(sur_disp)
     return {
         "schema": SNAPSHOT_SCHEMA,
         "project_id": str(project_id or ""),
@@ -68,11 +111,39 @@ def build_cost_snapshot(
         "totals": {
             "budget": round(tot_budget, 2),
             "incurred": round(tot_incurred, 2),
-            # 总动态 = 科目视角合计口径: 已发生 + max(0,预算−已发生)。**不是**各码 own 动态之和(那样未超支码
-            # 的待发生会被逐个累加 → 总额虚高, 与科目视角合计/状态栏不一致)。报告 total_dynamic 同此口径。
-            "dynamic": round(tot_incurred + max(0.0, tot_budget - tot_incurred), 2),
+            # owner 2026-06-24 大改造: totals = Σ 叶子 own (退役 e0a9982 逐级口径); 默许合计可能 > 预算总额
+            "dynamic": round(tot_dynamic, 2),
+            "unincurred": round(tot_un, 2),
+            "overrun": round(tot_ovr, 2),
+            "surplus": round(tot_sur, 2),
         },
     }
+
+
+def upgrade_snapshot_in_place(snapshot: dict) -> dict:
+    """读取兜底: 若 snapshot.schema < 3, 给每个 code 回填 unincurred/overrun/surplus 三列;
+    顺手补 totals 三列(若缺)。原地修改 snapshot 并返回; 已是 v3 则不动。"""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    schema = int(snapshot.get("schema") or 0)
+    if schema >= SNAPSHOT_SCHEMA:
+        return snapshot
+    codes = snapshot.get("codes") or []
+    tot_un = tot_ovr = tot_sur = 0.0
+    for c in codes:
+        _backfill_three_cols_legacy(c)
+        if c.get("unincurred") is not None:
+            tot_un += float(c["unincurred"])
+        if c.get("overrun") is not None:
+            tot_ovr += float(c["overrun"])
+        if c.get("surplus") is not None:
+            tot_sur += float(c["surplus"])
+    totals = snapshot.setdefault("totals", {})
+    totals.setdefault("unincurred", round(tot_un, 2))
+    totals.setdefault("overrun", round(tot_ovr, 2))
+    totals.setdefault("surplus", round(tot_sur, 2))
+    snapshot["schema_upgraded_at_read"] = True
+    return snapshot
 
 
 def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
@@ -86,7 +157,7 @@ def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
     by_code = {c.get("code"): dict(c) for c in (snapshot or {}).get("codes", []) or []}
     bmap = budget_amounts or {}
     codes_out: list = []
-    tot_budget = tot_incurred = 0.0
+    tot_budget = tot_incurred = tot_dynamic = 0.0
     for code in sorted(set(by_code) | set(bmap)):
         c = dict(by_code.get(code) or {"code": code, "incurred": 0.0, "dynamic": 0.0})
         b = bmap.get(code) or {}
@@ -100,12 +171,33 @@ def patch_snapshot_budget(snapshot: dict, budget_amounts: dict) -> dict:
         codes_out.append(c)
         tot_budget += _f(c.get("budget"))
         tot_incurred += _f(c.get("incurred"))
+        tot_dynamic += _f(c.get("dynamic"))
+    # owner 2026-06-24 大改造: 换预算后, 三列 (unincurred/overrun/surplus) 必须按新预算重算
+    # (旧值是按定格快照的预算算的, 换预算后已失效)。严格 > 规则: > 时显, 否则 None。
+    tot_un = tot_ovr = tot_sur = 0.0
+    for c in codes_out:
+        bud = _f(c.get("budget"))
+        inc = _f(c.get("incurred"))
+        dyn = _f(c.get("dynamic"))
+        has_b = bool(c.get("has_budget"))
+        c["unincurred"] = round(bud - inc, 2) if has_b and bud > inc else None
+        c["overrun"] = round(dyn - bud, 2) if has_b and dyn > bud else None
+        c["surplus"] = round(bud - dyn, 2) if has_b and bud > dyn else None
+        if c["unincurred"] is not None:
+            tot_un += float(c["unincurred"])
+        if c["overrun"] is not None:
+            tot_ovr += float(c["overrun"])
+        if c["surplus"] is not None:
+            tot_sur += float(c["surplus"])
     snap["codes"] = codes_out
     snap["totals"] = {
         "budget": round(tot_budget, 2),
         "incurred": round(tot_incurred, 2),
-        # 总动态 = 科目视角合计口径(已发生 + max(0,预算−已发生)), 非各码动态之和。
-        "dynamic": round(tot_incurred + max(0.0, tot_budget - tot_incurred), 2),
+        # owner 2026-06-24 大改造: totals = Σ 叶子 own (退役 e0a9982 逐级口径)
+        "dynamic": round(tot_dynamic, 2),
+        "unincurred": round(tot_un, 2),
+        "overrun": round(tot_ovr, 2),
+        "surplus": round(tot_sur, 2),
     }
     return snap
 

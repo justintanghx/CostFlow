@@ -67,6 +67,11 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     # 视角内编辑(已有入队点, M4.0)
     "project_profile": _Mirror("cloud_project_profile", ("project_id",)),
     "project_cost_override": _Mirror("cloud_project_cost_overrides", ("project_id", "field_key")),
+    # owner 2026-06-24 大改造: 科目码级覆盖(待发生/已发生/备注), 替代旧 settings.analysis_overrides JSON
+    # blob(无 project_id 串错)。每行 = (项目 × 科目码 × 字段)。父级 cost_code 与叶子共表。
+    "cost_code_override": _Mirror(
+        "cloud_cost_code_overrides", ("project_id", "cost_code", "field_key")
+    ),
     "project_mapping": _Mirror("cloud_project_mapping", ("source_project_token",)),
     # 标准主数据编辑(M4.1 起逐步接入入队点)
     "project_master": _Mirror("cloud_project_master", ("project_id",)),

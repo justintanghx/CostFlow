@@ -5023,8 +5023,13 @@ class AnalysisMixin:
         )
 
     def _v2_analysis_overrides_uncached(self) -> dict:
+        """两路合并: 新表 cloud_cost_code_overrides (当前 scope 单项目时, 含 lazy 迁移) 覆盖在
+        旧 settings.analysis_overrides JSON blob (其它范围/历史数据) 之上。owner 2026-06-24 大改造:
+        新表为权威源, 旧 blob 作过渡期兜底; M5 阶段彻底切干净。"""
         if self._costflow_db is None:
             return {}
+        merged: dict = {}
+        # 1) 旧 blob 兜底 (跨项目/历史数据仍可见)
         try:
             import json as _json
 
@@ -5032,10 +5037,27 @@ class AnalysisMixin:
 
             raw = SettingsDAO(self._costflow_db).get("analysis_overrides")
             data = _json.loads(raw) if raw else {}
-            return data if isinstance(data, dict) else {}
+            if isinstance(data, dict):
+                merged.update(data)
         except Exception as e:
-            print(f"_v2_analysis_overrides warning: {e}")
-            return {}
+            print(f"_v2_analysis_overrides legacy warning: {e}")
+        # 2) 新表覆盖 (单项目 scope 才有意义; 顺手触发 lazy 迁移)
+        try:
+            project_id = self._v2_active_scope_single_project_id()
+            if project_id:
+                service = self._v2_cost_code_override_service()
+                if service is not None:
+                    new = service.snapshot_overrides_for_project(
+                        project_id,
+                        legacy_analysis_overrides=merged if merged else None,
+                    )
+                    if isinstance(new, dict):
+                        for k, v in new.items():
+                            if isinstance(v, dict):
+                                merged.setdefault(k, {}).update(v)
+        except Exception as e:
+            print(f"_v2_analysis_overrides new-table warning: {e}")
+        return merged
 
     def _v2_save_analysis_override(self, row_id: str, col_key: str, value: str) -> None:
         if self._costflow_db is None:
@@ -5056,3 +5078,132 @@ class AnalysisMixin:
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
         except Exception as e:
             print(f"_v2_save_analysis_override warning: {e}")
+
+    def _v2_active_scope_single_project_id(self) -> "Optional[str]":  # type: ignore[name-defined]
+        """如果当前导航范围正好锁定到 1 个项目, 返回该 project_id; 否则 None。
+
+        owner 2026-06-24 大改造科目码级覆盖需 project_id 维度持久化(避免跨项目串错)。
+        典型场景: 用户在科目视角浏览某项目时手改某码 → 写入新表 cloud_cost_code_overrides。
+        多项目 scope (全局或多选) 时无法唯一归属 → 回退旧 settings.analysis_overrides 兜底,
+        过渡期保证不丢覆盖功能, M5 阶段彻底切到新表。"""
+        try:
+            scope = getattr(self, "_nav_scope", None)
+            if scope is None:
+                return None
+            resolver = getattr(self, "_nav_resolve_project_ids", None)
+            if resolver is None:
+                return None
+            ids = resolver(scope) or set()
+            if len(ids) == 1:
+                only = next(iter(ids))
+                return str(only) if only else None
+        except Exception:
+            return None
+        return None
+
+    def _v2_cost_code_override_service(self):
+        """惰性初始化 CostCodeOverrideService 单例(与 main_window 同生命周期)。"""
+        if self._costflow_db is None:
+            return None
+        svc = getattr(self, "_cost_code_override_service", None)
+        if svc is not None:
+            return svc
+        try:
+            from costflow.services.cost_code_override_service import CostCodeOverrideService
+
+            def _enqueue(entity_type, entity_key, payload):
+                try:
+                    self._v2_enqueue_sync(entity_type, entity_key, payload)
+                except Exception:
+                    pass
+
+            def _invalidate(namespace):
+                try:
+                    from costflow.services.cache_coordinator import CacheCoordinator
+
+                    CacheCoordinator(self._costflow_db).invalidate(namespace)
+                except Exception:
+                    pass
+
+            svc = CostCodeOverrideService(
+                self._costflow_db,
+                enqueue_sync=_enqueue,
+                invalidate_cache=_invalidate,
+            )
+            self._cost_code_override_service = svc
+            return svc
+        except Exception as e:
+            print(f"cost_code_override_service init warning: {e}")
+            return None
+
+    def _v2_save_cost_code_override(
+        self, row_id: str, col_key: str, value: str
+    ) -> bool:
+        """owner 2026-06-24 大改造: 把科目视角的待发生/已发生/备注手改路由到新表 + 三态切换。
+
+        row_id 形如 ``cc-{code}``; col_key ∈ {subject_unincurred_dynamic_cost,
+        subject_incurred_dynamic_cost, subject_unincurred_remark}。返回 True 表示已落新表;
+        False 表示项目 scope 不唯一无法归属, 调用方应回退到 ``_v2_save_analysis_override``。
+
+        若该码在 cost_codes 字典里有后代 → set_parent(级联软删后代叶子覆盖); 否则 set_leaf
+        (顺手作废祖先覆盖)。两者在 CostCodeOverrideService 内部统一审计 + 同步入队。
+        """
+        try:
+            rid = str(row_id or "")
+            if not rid.startswith("cc-"):
+                return False
+            cost_code = rid[3:]
+            if not cost_code:
+                return False
+            field_map = {
+                "subject_unincurred_dynamic_cost": "unincurred",
+                "subject_incurred_dynamic_cost": "incurred",
+                "subject_unincurred_remark": "unincurred_remark",
+            }
+            fk = field_map.get(str(col_key))
+            if not fk:
+                return False
+            project_id = self._v2_active_scope_single_project_id()
+            if not project_id:
+                return False  # 跨项目 scope, 回退到旧 blob 兜底
+            service = self._v2_cost_code_override_service()
+            if service is None:
+                return False
+            from costflow.cost_rollup import code_ancestors
+
+            # 后代叶子集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
+            cc_idx = getattr(self, "_costflow_cost_codes", None)
+            descendants: list[str] = []
+            if cc_idx is not None:
+                for ent in getattr(cc_idx, "ordered", []) or []:
+                    other = str(getattr(ent, "code", "") or "")
+                    if not other or other == cost_code:
+                        continue
+                    if cost_code in code_ancestors(other):
+                        descendants.append(other)
+            user_id = ""
+            try:
+                user_id = self._current_user_id() or ""
+            except Exception:
+                pass
+            if descendants:
+                service.set_parent(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    all_descendants=descendants,
+                    user_id=user_id,
+                )
+            else:
+                service.set_leaf(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    user_id=user_id,
+                )
+            return True
+        except Exception as e:
+            print(f"_v2_save_cost_code_override warning: {e}")
+            return False

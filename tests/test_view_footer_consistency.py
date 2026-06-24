@@ -99,8 +99,10 @@ class FeeCategoryIncludesUnmatchedTest(unittest.TestCase):
         self.assertEqual(other_detail, 150.0)  # 90 + 60
 
 
-class IncurredAnchorTest(unittest.TestCase):
-    """A2: 传 incurred_grand_total → 合计行已发生直接锚定它(与状态栏 by construction)。"""
+class FooterIsLeafSumTest(unittest.TestCase):
+    """owner 2026-06-24 大改造铁律: 合计 = Σ 所有叶子 own (放弃旧 P1 incurred_grand_total 锚定 +
+    旧 #10 待发生整范围对账)。incurred_grand_total 参数仍接受但已不参与 footer 合成 (M5 阶段清掉);
+    待发生/动态/超支/结余四列在自然 Σ __footer_own 阶段算; 预算列仍锚 Excel 合计 (求和身份证, 保留)。"""
 
     def setUp(self):
         set_contract_match_context({}, set())
@@ -120,28 +122,29 @@ class IncurredAnchorTest(unittest.TestCase):
         )
         return build_footer_row(rows, visible_columns(mode), mode, **kw)
 
-    def test_cost_code_incurred_anchored(self):
-        # 逐码 Σ = 350; 锚 = 555,961.37(模拟整项目桶承诺口径)→ 合计直接显示锚值, 不是 350。
+    def test_cost_code_incurred_is_leaf_sum_ignoring_anchor(self):
+        # 旧 P1 已退役: 即便传 incurred_grand_total=555961.37, 合计仍为 Σ 叶子 own = 350。
         footer = self._footer(ViewMode.COST_CODE, incurred_grand_total=555961.37)
-        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 555961.37)
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 350.0)
 
-    def test_fee_category_incurred_anchored(self):
+    def test_fee_category_incurred_is_leaf_sum_ignoring_anchor(self):
         footer = self._footer(ViewMode.FEE_CATEGORY, incurred_grand_total=555961.37)
-        self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 555961.37)
+        self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 350.0)
 
-    def test_no_anchor_falls_back_to_sum(self):
-        # 无锚(如有表头筛选)→ 退回逐码可见子集求和(零回归)。
+    def test_no_anchor_still_sums_to_leaves(self):
         footer = self._footer(ViewMode.COST_CODE)
         self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 350.0)
 
-    def test_anchored_unincurred_reconciles_to_budget(self):
-        # 待发生 = max(0, 预算总额 − 已发生锚); 动态 = 已发生 + 待发生。
+    def test_budget_anchor_kept_unincurred_from_leaves(self):
+        # 预算合计仍锚 Excel 1000 (求和身份证, owner 第6条保留); 已发生 = Σ 叶子 own = 350;
+        # 待发生(叶子) = max(0, 叶子预算 − 叶子已发生) Σ. 因测试 cost_codes 无预算挂叶子, 三列空白 → 0.
         footer = self._footer(
             ViewMode.COST_CODE, budget_grand_total=1000.0, incurred_grand_total=600.0
         )
-        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 600.0)
-        self.assertEqual(_amt(footer.cells["subject_unincurred_dynamic_cost"]), 400.0)
-        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 1000.0)
+        self.assertEqual(_amt(footer.cells["subject_incurred_dynamic_cost"]), 350.0)
+        self.assertEqual(_amt(footer.cells["bg_amount"]), 1000.0)
+        # 动态 = 已发生 own + 待发生 own (后者无预算→0) = 350
+        self.assertEqual(_amt(footer.cells["subject_dynamic_cost"]), 350.0)
 
 
 if __name__ == "__main__":

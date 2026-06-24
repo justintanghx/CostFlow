@@ -141,22 +141,26 @@ class FeeCategoryFooterReconcileTest(unittest.TestCase):
             budget_grand_total=budget_grand_total,
         )
 
-    def test_unincurred_reconciled_not_sum_of_own(self):
+    def test_footer_is_sum_of_per_code_rows(self):
+        # owner 2026-06-24 大改造: 旧 G3/P1 唯一口径 + #10 锚定对账已退役。
+        # 新铁律: 合计 = Σ 各码 own (本测试中: 父级 06-11-0000 own incurred=100, 叶子 06-11-0010
+        # own budget=400 → 各 fee_* 列按 row.cells 自然 Σ)。父级 own 无 budget → 待发生显空白
+        # (严格 > 规则), 故 Σ 不计入。预算列仍可锚定 Excel 合计 (求和身份证, 保留)。
         footer = self._footer()
         self.assertEqual(_amt(footer.cells["fee_incurred_dynamic_cost"]), 100.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 400.0)
-        # max(0, 400 − 100) = 300, 不是 Σown 待发生 400(叶子拿不到父级已发生抵减时的虚高)。
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 300.0)
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 400.0)
-        # G2: 预算超支 = 动态400 − 预算400 = 0(未超支)。
-        self.assertEqual(_amt(footer.cells["fee_budget_overrun"]), 0.0)
+        # 父级待发生空白(无 own 预算), 叶子待发生 400(预算 400 - 已发生 0 严格 >) → Σ = 400
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 400.0)
+        # 动态 = Σ (父级 100 + 叶子 400) = 500
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 500.0)
 
-    def test_budget_anchored_to_grand_total_matches_subject(self):
-        # 传 budget_grand_total(Excel 权威合计)→ 费用类别预算合计锚定它(与科目同一源), 待发生据它对账。
+    def test_budget_anchored_to_grand_total_keeps_excel_total(self):
+        # 预算列仍锚 Excel 合计 (owner 第6条「求和身份证」保留)。其它 fee_* 列依 row 自然求和。
         footer = self._footer(budget_grand_total=1000.0)
         self.assertEqual(_amt(footer.cells["fee_budget_amount"]), 1000.0)
-        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 900.0)
-        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 1000.0)
+        # 待发生/动态 仍按 Σ 叶子, 与预算锚解耦 (owner 默许合计动态 != 预算总额)
+        self.assertEqual(_amt(footer.cells["fee_unincurred_dynamic_cost"]), 400.0)
+        self.assertEqual(_amt(footer.cells["fee_dynamic_cost"]), 500.0)
 
 
 if __name__ == "__main__":

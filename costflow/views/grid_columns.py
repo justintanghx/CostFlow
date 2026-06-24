@@ -499,10 +499,23 @@ COLUMNS: List[GridColumn] = [
         width=180,
         visible_modes={ViewMode.COST_CODE},
     ),
-    # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号, 结余显负数)。
+    # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显 (动态−预算), 否则空白 (不显结余,
+    # 旧 G2 带符号语义已退役)。叶子 = max(0, dynamic-budget) when strict; 父级 = Σ 叶子 (不允许改)。
     GridColumn(
         "subject_budget_overrun",
         "预算超支",
+        G_SUBJECT_DYNAMIC,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_CODE},
+        is_amount=True,
+    ),
+    # owner 2026-06-24 大改造新增 (规则 4): 预算结余 = 严格 预算 > 动态 时显 (预算-动态), 否则空白。
+    # 叶子 = max(0, budget-dynamic) when strict; 父级 = Σ 叶子 (不允许改)。与「预算超支」严格互斥。
+    GridColumn(
+        "subject_budget_surplus",
+        "预算结余",
         G_SUBJECT_DYNAMIC,
         editable=False,
         align="right",
@@ -1150,10 +1163,21 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.FEE_CATEGORY},
         is_amount=True,
     ),
-    # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号)。
+    # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显, 否则空白; 类别行 = Σ 该类下叶子。
     GridColumn(
         "fee_budget_overrun",
         "预算超支",
+        G_FEE_DYNAMIC,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.FEE_CATEGORY},
+        is_amount=True,
+    ),
+    # owner 2026-06-24 大改造规则 5: 新增「预算结余」列, 严格 预算 > 动态 时显, 否则空白; 类别行 = Σ 叶子。
+    GridColumn(
+        "fee_budget_surplus",
+        "预算结余",
         G_FEE_DYNAMIC,
         editable=False,
         align="right",
@@ -1925,6 +1949,17 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.COST_SUMMARY},
         is_amount=True,
     ),
+    # owner 2026-06-24 大改造规则 5/6/7: 成本汇总加预算结余, 与超支严格互斥, 项目级 = max(0, 预算-动态)
+    GridColumn(
+        "summary_budget_surplus",
+        "预算结余",
+        G_SUMMARY_STATUS,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.COST_SUMMARY},
+        is_amount=True,
+    ),
     GridColumn(
         "summary_paid_amount",
         "累计已付款",
@@ -1996,6 +2031,7 @@ COST_CODE_LAYOUT: List[Tuple[str, List[str]]] = [
             "subject_unincurred_dynamic_cost",
             "subject_unincurred_remark",
             "subject_budget_overrun",
+            "subject_budget_surplus",
             "subject_contract_names",
             "subject_contract_amount",
         ],
@@ -2054,6 +2090,7 @@ _CC_COL_L1 = [
     "subject_incurred_dynamic_cost",
     "subject_unincurred_dynamic_cost",
     "subject_budget_overrun",
+    "subject_budget_surplus",
     "flow_detail",
     "split_amount",
     "request_no",
@@ -2083,6 +2120,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
         3: ["ccd_code", "ccd_desc_zh", "ccd_desc", "ccd_scope_zh"],
     },
     # 费用类别(8 列): 类别+码+预算+动态 → +已发生/待发生 → +中文描述/口径说明 → 全部。
+    # owner 2026-06-24 大改造: L2/L3 加 fee_budget_surplus, 与 fee_budget_overrun 并列(严格互斥)。
     ViewMode.FEE_CATEGORY: {
         1: ["fee_category", "fee_cc_code", "fee_budget_amount", "fee_dynamic_cost"],
         2: [
@@ -2093,6 +2131,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
             "fee_incurred_dynamic_cost",
             "fee_unincurred_dynamic_cost",
             "fee_budget_overrun",
+            "fee_budget_surplus",
         ],
         3: [
             "fee_category",
@@ -2102,6 +2141,7 @@ COLUMN_LEVELS_BY_MODE: Dict[ViewMode, Dict[int, List[str]]] = {
             "fee_incurred_dynamic_cost",
             "fee_unincurred_dynamic_cost",
             "fee_budget_overrun",
+            "fee_budget_surplus",
             "fee_cc_desc_zh",
             "fee_notes",
         ],

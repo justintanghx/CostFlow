@@ -47,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
@@ -1352,6 +1352,7 @@ class Database:
         self._apply_v26()
         self._apply_v27()
         self._apply_v28()
+        self._apply_v29()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -1958,6 +1959,42 @@ class Database:
             )
         except Exception:
             pass
+
+    def _apply_v29(self) -> None:
+        """v29 — 新增 cloud_cost_code_overrides 表(2026-06-24 owner 大改造)。
+
+        全软件「待发生成本/已发生覆盖/待发生备注」按 (项目 × 科目码 × 字段) 行级持久化。
+        替代旧的 settings.analysis_overrides JSON blob(按 cc-{code} 索引, 无 project_id →
+        跨项目串错)。父级行(cost_code 为 L1/L2 父级码) 与叶子行共表; 父级写入时由
+        CostCodeOverrideService 级联软删后代叶子的同 field_key 行(三态切换语义)。
+
+        与现有 cloud_project_cost_overrides 共存: 旧表仍服务于成本汇总「项目级 summary_pending_cost」
+        过渡期, 新表 cost_code='*' 等价表达可后续替代; M5 阶段统一。纯增量、CREATE IF NOT EXISTS, 幂等。
+        """
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_cost_code_overrides (
+                org_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                cost_code TEXT NOT NULL,
+                field_key TEXT NOT NULL,
+                override_value TEXT,
+                default_value_at_edit TEXT,
+                reason TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                PRIMARY KEY (org_id, project_id, cost_code, field_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_code_overrides_proj
+                ON cloud_cost_code_overrides(org_id, project_id);
+            CREATE INDEX IF NOT EXISTS idx_cloud_cost_code_overrides_updated
+                ON cloud_cost_code_overrides(updated_at);
+            """
+        )
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
@@ -4066,6 +4103,157 @@ class OffProcessCostDAO:
         )
 
 
+class CostCodeOverrideDAO:
+    """科目码级覆盖 (owner 2026-06-24 大改造)。
+
+    主键 (org_id, project_id, cost_code, field_key)。每行 = 「某项目某科目码某字段被用户手改」。
+    替代旧的 settings.analysis_overrides JSON blob(无 project_id 串错隐患)。
+    field_key ∈ {'unincurred', 'incurred', 'unincurred_remark'}; cost_code 可为叶子码、父级合成
+    键('cc-{code}' 的 code 部分, 即 cost_code 本身)、或 '*' 表项目级整体(过渡期承载旧
+    summary_pending_cost)。三态切换的级联清空由 CostCodeOverrideService 负责, 本 DAO 只做基础 CRUD。
+
+    软删 + revision + raw_json + TEXT(epoch) 时间戳, 与其它 cloud_* 同口径。
+    """
+
+    def __init__(self, db: "Database"):
+        self.db = db
+
+    def list_for_project(
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        include_deleted: bool = False,
+    ) -> "List[Dict]":
+        sql = (
+            "SELECT * FROM cloud_cost_code_overrides "
+            "WHERE org_id=? AND project_id=?"
+        )
+        params: list = [org_id, project_id]
+        if not include_deleted:
+            sql += " AND is_deleted=0"
+        sql += " ORDER BY cost_code, field_key"
+        return [dict(r) for r in self.db.fetchall(sql, tuple(params))]
+
+    def get(
+        self, org_id: str, project_id: str, cost_code: str, field_key: str
+    ) -> "Optional[Dict]":
+        row = self.db.fetchone(
+            "SELECT * FROM cloud_cost_code_overrides "
+            "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=?",
+            (org_id, project_id, cost_code, field_key),
+        )
+        return dict(row) if row else None
+
+    def upsert(
+        self,
+        org_id: str,
+        project_id: str,
+        cost_code: str,
+        field_key: str,
+        *,
+        override_value=None,
+        default_value_at_edit=None,
+        reason=None,
+        raw_json=None,
+    ) -> None:
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            conn.execute(
+                """INSERT INTO cloud_cost_code_overrides(
+                        org_id, project_id, cost_code, field_key,
+                        override_value, default_value_at_edit, reason,
+                        created_at, updated_at, revision, is_deleted, raw_json
+                   ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+                   ON CONFLICT(org_id, project_id, cost_code, field_key) DO UPDATE SET
+                        override_value=excluded.override_value,
+                        default_value_at_edit=COALESCE(excluded.default_value_at_edit, cloud_cost_code_overrides.default_value_at_edit),
+                        reason=COALESCE(excluded.reason, cloud_cost_code_overrides.reason),
+                        updated_at=excluded.updated_at,
+                        revision=cloud_cost_code_overrides.revision+1,
+                        is_deleted=0,
+                        deleted_at=NULL,
+                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_cost_code_overrides.raw_json END""",
+                (
+                    org_id,
+                    project_id,
+                    cost_code,
+                    field_key,
+                    None if override_value is None else str(override_value),
+                    None if default_value_at_edit is None else str(default_value_at_edit),
+                    reason,
+                    now,
+                    now,
+                    json.dumps(raw_json or {}, ensure_ascii=False),
+                ),
+            )
+
+    def soft_delete(
+        self, org_id: str, project_id: str, cost_code: str, field_key: str
+    ) -> bool:
+        """软删一条覆盖。返回是否真的命中并改了一行(用于父级写入时判级联是否需要)。"""
+        now = str(time.time())
+        cur = self.db.execute(
+            "UPDATE cloud_cost_code_overrides SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1 "
+            "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=? AND is_deleted=0",
+            (now, now, org_id, project_id, cost_code, field_key),
+        )
+        try:
+            return int(cur.rowcount or 0) > 0
+        except Exception:
+            return False
+
+    def soft_delete_many(
+        self,
+        org_id: str,
+        project_id: str,
+        cost_codes: "Iterable[str]",
+        field_key: str,
+    ) -> "List[str]":
+        """批量软删一组 cost_code 的同 field_key 覆盖, 返回真正命中的 cost_code 列表。
+
+        用于父级写入时级联清后代叶子('父级 override → 后代叶子 override 自动清空'第二态),
+        或叶子写入时级联清祖先父级('叶子改 → 祖先父级 override 自动作废'第三态)。
+        软删而非硬删: 同步引擎按软删标记 LWW 推到其它机器, 别机看到的也是「该格清空」, 跨机一致。
+        """
+        cleared: List[str] = []
+        now = str(time.time())
+        with self.db.transaction() as conn:
+            for code in cost_codes:
+                cur = conn.execute(
+                    "UPDATE cloud_cost_code_overrides SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1 "
+                    "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=? AND is_deleted=0",
+                    (now, now, org_id, project_id, code, field_key),
+                )
+                try:
+                    if int(cur.rowcount or 0) > 0:
+                        cleared.append(code)
+                except Exception:
+                    cleared.append(code)
+        return cleared
+
+    def by_code(
+        self,
+        org_id: str,
+        project_id: str,
+        *,
+        include_deleted: bool = False,
+    ) -> "Dict[str, Dict[str, str]]":
+        """整项目快照, 返回 ``{cost_code: {field_key: override_value}}``。
+
+        Presenter 一次性读, 别每格 N+1 查询。值为 ``override_value`` 字符串原样(不解析数值,
+        保留 _to_float 在表现层做)。软删行不出现在结果里(LWW 已收敛)。"""
+        out: Dict[str, Dict[str, str]] = {}
+        for row in self.list_for_project(org_id, project_id, include_deleted=include_deleted):
+            code = str(row.get("cost_code") or "")
+            fk = str(row.get("field_key") or "")
+            val = row.get("override_value")
+            if not code or not fk:
+                continue
+            out.setdefault(code, {})[fk] = "" if val is None else str(val)
+        return out
+
+
 class FilterSynonymDAO:
     """组合筛选中文搜的「中文→英文」用户同义词（动态成本大改造 II, R14）。
 
@@ -4921,6 +5109,7 @@ DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
     "vendor_scope",
     "budget",
     "off_process_cost",
+    "cost_code_override",
 )
 
 

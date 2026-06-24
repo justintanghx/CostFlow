@@ -405,7 +405,10 @@ class CostSummaryPresenter:
         pending_cost = round(pending_cost, 2)
         dynamic_cost = round(incurred_cost + pending_cost, 2)
         dynamic_unit_metric = _metric_or_none(dynamic_cost, area)
+        # owner 2026-06-24 大改造规则 3 + 4: 超支/结余 严格 > 拆两列, 严格相等显空白(数值层算 max,
+        # 显示层 None=空白由 UI 决定; 此处保持数值版便于卡片/状态栏求和)。
         budget_overrun = round(max(dynamic_cost - budget_amount, 0.0), 2)
+        budget_surplus = round(max(budget_amount - dynamic_cost, 0.0), 2)
         paid_dynamic_ratio = None if dynamic_cost == 0 else paid_amount / dynamic_cost
         remaining_payment = round(dynamic_cost - paid_amount, 2)
         values = {
@@ -434,6 +437,9 @@ class CostSummaryPresenter:
             "summary_dynamic_cost": dynamic_cost,
             "summary_dynamic_unit_metric": dynamic_unit_metric,
             "summary_budget_overrun": budget_overrun,
+            # owner 2026-06-24 大改造规则 5/6/7 (跨视角统一): 成本汇总加 summary_budget_surplus, 与
+            # summary_budget_overrun 严格互斥 (任一时刻最多一个 > 0)。
+            "summary_budget_surplus": budget_surplus,
             "summary_paid_amount": paid_amount,
             "summary_paid_dynamic_ratio": paid_dynamic_ratio,
             "summary_remaining_payment": remaining_payment,

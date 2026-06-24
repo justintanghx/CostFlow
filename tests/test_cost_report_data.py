@@ -102,11 +102,12 @@ class FeeCategoryAggTest(unittest.TestCase):
 
 
 class SubjectViewCaliberTest(unittest.TestCase):
-    """owner 2026-06-23 铁律: 报告动态成本取**科目视角口径**(逐级 已发生 + max(0,预算−已发生)),
-    **不**把各叶子码的待发生逐个相加(否则未超支码的剩余预算被累进总额 → 虚高, 与科目视角/状态栏对不上)。"""
+    """owner 2026-06-24 大改造: 旧 e0a9982"逐级口径"(报告 totals.dynamic = 已发生 + max(0, 预算-已发生))
+    已退役, 改为 totals = Σ codes own (各码 own 动态之和); 默许合计可能 > 预算总额 (预算挂叶子/已发生
+    记父级是真实数据错位)。报告 helper `total_dynamic` / `aggregate_by_l1/fee_category` 仍按逐级口径
+    内部对账 (历史 owner 钦定"报告不重算各码 own"), 与 snapshot.totals 现在已脱钩。"""
 
     def _snap_mixed(self):
-        # 一未超支码(待发生 800) + 一超支码 → 逐叶子相加=1000+500=1500(虚高); 逐级=700+max(0,1100−700)=1100。
         amounts = {
             "06-11-0010": {
                 "budget": 1000.0,
@@ -127,19 +128,23 @@ class SubjectViewCaliberTest(unittest.TestCase):
         }
         return build_cost_snapshot("P", "x", amounts)
 
-    def test_total_dynamic_is_aggregate_not_leaf_sum(self):
+    def test_snapshot_totals_dynamic_is_sum_of_own(self):
+        # owner 2026-06-24 大改造: snapshot totals.dynamic = Σ codes own = 1000+500 = 1500
         snap = self._snap_mixed()
         self.assertEqual(snap["totals"]["incurred"], 700.0)
-        self.assertEqual(snap["totals"]["dynamic"], 1100.0)  # 非 1500
+        self.assertEqual(snap["totals"]["dynamic"], 1500.0)  # 退役 e0a9982 1100
+
+    def test_total_dynamic_helper_still_uses_subject_caliber(self):
+        # 报告 total_dynamic helper 仍按 e0a9982 逐级口径算 (helper 没退役, 只 snapshot.totals 改)
+        snap = self._snap_mixed()
         self.assertEqual(total_dynamic(snap["totals"]), 1100.0)
 
-    def test_l1_dynamic_is_aggregate(self):
+    def test_l1_dynamic_helper_still_subject_caliber(self):
         agg = aggregate_by_l1(self._snap_mixed())
         self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
-        self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)  # 非 1500
+        self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)
 
-    def test_fee_category_dynamic_is_aggregate(self):
-        # 两码同属人工费: 类已发生700 类预算1100 → 类动态1100(非各码动态之和1500)。
+    def test_fee_category_helper_still_subject_caliber(self):
         agg = aggregate_by_fee_category(self._snap_mixed())
         self.assertEqual(agg["人工费"], 1100.0)
 
