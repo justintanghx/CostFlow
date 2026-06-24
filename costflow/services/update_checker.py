@@ -158,7 +158,37 @@ class UpdateCheckService(QObject):
         threading.Thread(target=self._safe_check, daemon=True).start()
 
     def _safe_check(self) -> None:
-        # ★第一步: 在线取最新 manifest。成功 → 缓存 + 用最新结果。
+        # ★2026-06-24 Velopack 迁移: 当前进程是 Velopack 装的 → 走 vp_check (拉 releases.win.json),
+        # 否则走老 fetch_manifest (Inno Setup 用户兼容期). 7 天宽限期缓存对两路径同样适用。
+        try:
+            from .velopack_bridge import NotVelopackInstalled, is_velopack_installed, vp_check
+
+            if is_velopack_installed():
+                try:
+                    result = vp_check(self._url, timeout=15.0)
+                    # 把 VelopackCheckResult 转成 UpdateInfo + 缓存一份 "假" manifest 走 7 天宽限
+                    fake_manifest = {
+                        "latest_version": result.latest_version,
+                        "url": "",  # Velopack 用 releases.win.json + nupkg, 不需要 URL
+                        "sha256": result.preferred_asset.sha256 if result.preferred_asset else "",
+                        "min_supported_version": "",
+                        "notes": "",
+                    }
+                    _save_manifest_cache(self._db, fake_manifest)
+                    info = check_for_update(fake_manifest, self._current)
+                    self.checkFinished.emit(info)
+                    return
+                except NotVelopackInstalled:
+                    pass  # 跑老路径 (不应发生因为已经 is_velopack_installed() 了, 但防御)
+                except Exception as vp_err:  # noqa: BLE001 — Velopack 检查失败, 走宽限期分支
+                    net_msg = f"Velopack check failed: {vp_err}"
+                    # 跳到下面缓存兜底
+                    return self._handle_cache_fallback(net_msg)
+        except Exception:
+            # velopack_bridge 模块都加载失败 → 退回老路径
+            pass
+
+        # 老路径: 在线取最新 manifest (Inno Setup 用户 / 源码运行)。
         try:
             manifest = fetch_manifest(self._url, verify_tls=self._verify_tls)
             _save_manifest_cache(self._db, manifest)
@@ -168,6 +198,10 @@ class UpdateCheckService(QObject):
         except Exception as net_err:  # noqa: BLE001 — 网络/服务器问题, 走宽限期分支
             net_msg = str(net_err)
 
+        self._handle_cache_fallback(net_msg)
+
+    def _handle_cache_fallback(self, net_msg: str) -> None:
+        """共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed."""
         # ★第二步: 在线拿不到, 看缓存。
         cached_manifest, cached_ts = _load_manifest_cache(self._db)
         if cached_manifest is not None and cached_ts > 0:
@@ -202,27 +236,64 @@ class UpdateCheckService(QObject):
 class UpdateDownloadWorker(QObject):
     """一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。
 
-    ``finished`` 带助手脚本路径(成功): UI 收到后应**立即退出程序**让助手换码重启。
+    ★2026-06-24 Velopack 迁移: 双轨发射 ``finished``:
+    - Velopack 装的: payload = nupkg 路径 (UI 调 vp_apply_and_restart 来应用)
+    - Inno Setup 老安装: payload = staging 目录 (UI 调 stage_and_relaunch + os._exit 来应用)
+
+    ``self.is_velopack`` 属性让 UI 区分两种 payload (主要用法见 main_window.py on_finished).
     """
 
     progress = pyqtSignal(int, int)  # done, total(bytes)
-    finished = pyqtSignal(str)  # 暂存目录(staging): UI 确认后据此启动隐藏助手并硬退出
+    finished = pyqtSignal(str)  # nupkg path (Velopack) 或 staging dir (Inno Setup)
     failed = pyqtSignal(str)
 
     def __init__(self, info, parent=None, *, verify_tls: bool = True):
         super().__init__(parent)
         self._info = info
         self._verify_tls = verify_tls
+        self.is_velopack = False  # UI 读它分辨 finished payload 类型
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
+        # ★Velopack 装的 → 走 vp_download, finished payload 是 nupkg 路径
+        try:
+            from .velopack_bridge import (
+                NotVelopackInstalled,
+                is_velopack_installed,
+                vp_download,
+            )
+
+            if is_velopack_installed():
+                self.is_velopack = True
+                try:
+                    # vp_download URL = manifest_url 的 base (去掉 manifest.json 后缀, Velopack 用同根目录的 releases.win.json)
+                    url = getattr(self._info, "url", "") or ""
+                    if not url:
+                        # Velopack 路径下 UpdateInfo 没 zip URL, 用 self._info 的 base URL 推
+                        # 这里通过 info 取 manifest base (UpdateCheckService 应在 info 里塞 base url)
+                        # 简化处理: 用 DEFAULT_MANIFEST_URL 的父路径
+                        base = DEFAULT_MANIFEST_URL.rsplit("/", 1)[0]
+                        url = base
+                    else:
+                        # 去掉 ZIP 文件名得到 base url
+                        url = url.rsplit("/", 1)[0]
+                    nupkg = vp_download(url)
+                    self.finished.emit(nupkg)
+                    return
+                except NotVelopackInstalled:
+                    self.is_velopack = False  # 退老路径
+                except Exception as vp_err:  # noqa: BLE001
+                    self.failed.emit(f"Velopack download failed: {vp_err}")
+                    return
+        except Exception:
+            pass  # velopack_bridge 加载失败 → 老路径
+
+        # 老路径: Inno Setup 用户走 download_and_apply (launch=False) + stage_and_relaunch
         try:
             from .update_apply import download_and_apply
 
-            # ★静默更新: 只下载+校验+解压, **不**在此启动助手(launch=False)。返回暂存目录,
-            # UI 在用户确认后才启动隐藏助手并硬退出 —— 避免助手在确认框前干等/旧进程不退卡住。
             staging = download_and_apply(
                 self._info,
                 on_progress=lambda d, t: self.progress.emit(int(d), int(t)),

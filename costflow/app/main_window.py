@@ -891,12 +891,9 @@ class MainWindow(
             else:
                 dlg.setMaximum(0)
 
-        def on_finished(staging: str) -> None:
-            # ★silent regression 修复(2026-06-24): f1c916d(2.1.8) 把 UpdateDownloadWorker 改成
-            # download_and_apply(launch=False) 只下载+解压不起助手, 但**只**同步改了
-            # _v2_start_update_download.on_finished, 这条强制路径仍是旧的 QApplication.quit() →
-            # 助手永远没人启动, 退出后软件再开仍旧版 → 强制更新闸再次触发 → 死循环。
-            # 修法: 与普通更新路径同款 stage_and_relaunch + os._exit(0)。
+        def on_finished(payload: str) -> None:
+            # ★2026-06-24 Velopack 迁移: payload 双轨意义 — Velopack 装的 = nupkg 路径,
+            # Inno Setup 老安装 = staging 目录. 由 worker.is_velopack 标志分发。
             import os
 
             try:
@@ -908,13 +905,19 @@ class MainWindow(
                 pass
             dlg.close()
             try:
+                if getattr(worker, "is_velopack", False):
+                    # Velopack 路径: Update.exe apply --silent + os._exit
+                    from costflow.services.velopack_bridge import vp_apply_and_restart
+
+                    vp_apply_and_restart(payload)  # never returns
+                # 老路径: stage_and_relaunch + os._exit (Inno Setup 用户)
                 from costflow.services.update_apply import (
                     current_exe_name,
                     current_install_dir,
                     stage_and_relaunch,
                 )
 
-                stage_and_relaunch(staging, current_install_dir(), current_exe_name())
+                stage_and_relaunch(payload, current_install_dir(), current_exe_name())
             except Exception as e:  # noqa: BLE001 — 启动助手失败 → 退回只读(不锁死)
                 self._v2_enter_readonly_old_version(current, floor)
                 QMessageBox.warning(
@@ -975,16 +978,15 @@ class MainWindow(
             else:
                 dlg.setMaximum(0)  # 不确定进度
 
-        def on_finished(staging: str) -> None:
+        def on_finished(payload: str) -> None:
+            # ★2026-06-24 Velopack 迁移: payload 双轨 - Velopack=nupkg path, Inno Setup=staging dir.
+            # 由 worker.is_velopack 标志分发到 vp_apply_and_restart 或 stage_and_relaunch.
             dlg.close()
             QMessageBox.information(
                 self,
                 "软件更新",
                 "更新已下载并校验完成。点击确定后软件会关闭，几秒内在后台自动完成更新并重启。",
             )
-            # ★更新前先把本地改动推上云(owner 2026-06-23): 硬退出会绕过 closeEvent 的同步推送, 这里显式
-            # 停同步驱动 + 有界推送一次, 确保最新改动在换码前尽量已上云。推不完的仍在本地 sync_queue, 换码
-            # 只动安装目录代码、不碰 %APPDATA% 的数据库, 下次开机自动补推, 绝不丢数据。
             try:
                 driver = getattr(self, "_costflow_sync_driver", None)
                 if driver is not None:
@@ -992,20 +994,22 @@ class MainWindow(
                     driver.push_now_bounded()
             except Exception:
                 pass
-            # ★静默更新根治(owner 报障多次未解, 2026-06-23): 用户确认后才启动**隐藏**换码助手(CREATE_NO_WINDOW,
-            # 不再冒黑窗口), 随即 **os._exit(0) 硬退出**本进程。绝不用 QApplication.quit() —— 它走优雅退出,
-            # 后台线程/单实例锁可能拖住进程不退, 助手就一直 tasklist 等不到旧进程退出而干等(=你看到的卡住)。
-            # 硬退出让本进程**秒死**, 助手立刻 robocopy 换码并重启到新版。
             import os
 
             try:
+                if getattr(worker, "is_velopack", False):
+                    # Velopack 路径: Update.exe apply + os._exit (函数永不返回)
+                    from costflow.services.velopack_bridge import vp_apply_and_restart
+
+                    vp_apply_and_restart(payload)
+                # 老路径: stage_and_relaunch + os._exit (Inno Setup 用户)
                 from costflow.services.update_apply import (
                     current_exe_name,
                     current_install_dir,
                     stage_and_relaunch,
                 )
 
-                stage_and_relaunch(staging, current_install_dir(), current_exe_name())
+                stage_and_relaunch(payload, current_install_dir(), current_exe_name())
             except Exception as e:  # noqa: BLE001 — 启动助手失败则提示并不退出, 数据安全
                 QMessageBox.warning(self, "软件更新失败", f"启动更新助手失败：\n{e}")
                 return
@@ -5981,10 +5985,18 @@ def _write_boot_log() -> None:
             marker_str = ",".join(markers) if markers else "none"
         except Exception:  # noqa: BLE001
             marker_str = "(error)"
+        # ★2026-06-24 Velopack 迁移: 加 vp_status 让 boot.log 区分 Velopack vs Inno Setup 安装路径
+        try:
+            from costflow.services.velopack_bridge import velopack_status_str
+
+            vp_str = velopack_status_str()
+        except Exception:  # noqa: BLE001
+            vp_str = "(error)"
         line = (
             f"{datetime.now().isoformat(timespec='seconds')} "
             f"ver={_ver} frozen={frozen} pid={os.getpid()} "
-            f"exe={exe} install={install_dir} baked={baked} markers={marker_str}\n"
+            f"exe={exe} install={install_dir} baked={baked} markers={marker_str} "
+            f"vp={vp_str}\n"
         )
         # rotate: 超过 256KB 就截到尾 64KB 保持小文件
         try:
