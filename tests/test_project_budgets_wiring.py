@@ -167,7 +167,9 @@ def test_contract_inscope_excludes_hidden_leaves():
 
     def fake_scoped(res, inscope):
         captured["inscope"] = set(inscope)
-        return {}, {}
+        # owner 2026-06-24 科目合同列改造后 _v2_scoped_contract_maps 返回 3 元组
+        # (names_by_code, amount_by_code, dicts_by_code), 调用方按 3 个解包。
+        return {}, {}, {}
 
     w._v2_scoped_contract_maps = fake_scoped
     w._v2_build_contracts_by_row(eng, [SimpleNamespace(record_id=1)], hide_split_row_ids={"r2"})
