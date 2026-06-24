@@ -61,10 +61,19 @@ def test_helper_actually_swaps_files_and_writes_ok_marker(tmp_path, monkeypatch)
     (new_internal / "__init__.py").write_text('__version__ = "2.1.10-test1"\n', encoding="utf-8")
     (new_internal / "NEW_ONLY.txt").write_text("新文件应出现", encoding="utf-8")
 
-    # 3) 把 marker 目录指向 tmp(别污染真机 LOCALAPPDATA\CostFlow)
+    # 3) 把 marker 目录 + tempdir 全指向 tmp(★彻底隔离: 别污染真机 %TEMP%\costflow_update.log!
+    #    owner 2026-06-24 真测后 diag 截图被沙盒残留覆盖就是这条没修)
     fake_localappdata = tmp_path / "appdata"
     fake_localappdata.mkdir()
     monkeypatch.setenv("LOCALAPPDATA", str(fake_localappdata))
+    fake_temp = tmp_path / "temp"
+    fake_temp.mkdir()
+    monkeypatch.setenv("TEMP", str(fake_temp))
+    monkeypatch.setenv("TMP", str(fake_temp))
+    monkeypatch.setenv("TMPDIR", str(fake_temp))
+    import tempfile as _tf
+
+    monkeypatch.setattr(_tf, "tempdir", None, raising=False)
 
     # 4) 起一个真 Python sleep 子进程当假 app, helper 的 :waitloop 会等它退
     fake_app = subprocess.Popen(

@@ -5933,7 +5933,80 @@ class MainWindow(
         dialog.exec()
 
 
+def _write_boot_log() -> None:
+    """每次启动写一行到 %APPDATA%\\CostFlow\\boot.log: 时间+版本+sys.executable+install_dir+
+    update marker 状态. 这是 app 自记录的诊断历史 — 任何更新失败都能从这查到准确证据,
+    不再依赖外部 diag 工具 / 不再要 owner 告诉我"装在哪"。
+
+    owner 2026-06-24: "你见其他软件更新的时候还需要用户告诉它软件存在哪个地址吗？" — 对的, 不该问。
+    """
+    try:
+        import sys
+        import time
+        from datetime import datetime
+
+        appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+        log_dir = os.path.join(appdata, "CostFlow")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "boot.log")
+        from costflow import __version__ as _ver
+
+        exe = os.path.abspath(sys.executable)
+        install_dir = os.path.dirname(exe)
+        frozen = bool(getattr(sys, "frozen", False))
+        # 读 _internal/_baked_version.txt 看 dist 实际烤进版本(若 != __version__ 说明换码后旧 dist 残留)
+        baked = "(no _baked_version.txt)"
+        baked_path = os.path.join(install_dir, "_internal", "_baked_version.txt")
+        if os.path.isfile(baked_path):
+            try:
+                with open(baked_path, encoding="utf-8", errors="replace") as fh:
+                    baked = fh.read().strip()
+            except Exception:  # noqa: BLE001
+                baked = "(read error)"
+        # update marker 状态 — 让任何故障留痕
+        try:
+            from costflow.services.update_apply import (
+                SWAP_STATE_ALIVE,
+                SWAP_STATE_DIR_REL,
+                SWAP_STATE_FAILED,
+                SWAP_STATE_OK,
+            )
+
+            la = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            mdir = os.path.join(la, SWAP_STATE_DIR_REL)
+            markers = []
+            for name in (SWAP_STATE_OK, SWAP_STATE_FAILED, SWAP_STATE_ALIVE):
+                if os.path.isfile(os.path.join(mdir, name)):
+                    markers.append(name)
+            marker_str = ",".join(markers) if markers else "none"
+        except Exception:  # noqa: BLE001
+            marker_str = "(error)"
+        line = (
+            f"{datetime.now().isoformat(timespec='seconds')} "
+            f"ver={_ver} frozen={frozen} pid={os.getpid()} "
+            f"exe={exe} install={install_dir} baked={baked} markers={marker_str}\n"
+        )
+        # rotate: 超过 256KB 就截到尾 64KB 保持小文件
+        try:
+            if os.path.isfile(log_path) and os.path.getsize(log_path) > 256 * 1024:
+                with open(log_path, "rb") as fh:
+                    fh.seek(-64 * 1024, 2)
+                    tail = fh.read()
+                with open(log_path, "wb") as fh:
+                    fh.write(b"[rotated " + str(int(time.time())).encode() + b"]\n")
+                    fh.write(tail)
+        except Exception:  # noqa: BLE001
+            pass
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except Exception:  # noqa: BLE001 — 自记录绝不能炸 app 启动
+        pass
+
+
 def main():
+    # ★boot.log 自记录(2026-06-24 owner 反馈"正经软件不会问用户装哪") — 每次启动留痕,
+    # 任何更新失败都能从 %APPDATA%\CostFlow\boot.log 查到准确历史。
+    _write_boot_log()
     try:
         from costflow.services.error_guard import (
             build_safe_application_class,
