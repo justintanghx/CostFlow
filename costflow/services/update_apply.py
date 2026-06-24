@@ -63,6 +63,7 @@ def extract_zip(zip_path: str, dest_dir: str) -> str:
 SWAP_STATE_DIR_REL = "CostFlow"  # 实际放 %LOCALAPPDATA%\CostFlow\
 SWAP_STATE_OK = "UPDATE_OK.txt"
 SWAP_STATE_FAILED = "UPDATE_FAILED.txt"
+SWAP_STATE_ALIVE = "UPDATE_HELPER_ALIVE.txt"
 
 
 def build_swap_script(
@@ -88,12 +89,21 @@ def build_swap_script(
     state_dir = f"%LOCALAPPDATA%\\{SWAP_STATE_DIR_REL}"
     marker_ok = f"{state_dir}\\{SWAP_STATE_OK}"
     marker_failed = f"{state_dir}\\{SWAP_STATE_FAILED}"
+    # ★2026-06-24 owner 真测 2.1.10-test1 失败后的根治: alive marker —— 由 helper 一启动**立刻**
+    # 写, 在任何耗时操作前。app 启动期间检测它能区分"helper 根本没起来"vs"helper 起来了但中途死":
+    # alive 不在 = Popen 失败/cmd 解析失败/进程被杀 → 5 修都还在 helper 启动前; alive 在但 OK/FAILED
+    # 都没有 = helper 起来了但卡在 waitloop/robocopy 中段被外力杀。
+    marker_alive = f"{state_dir}\\UPDATE_HELPER_ALIVE.txt"
     return (
         "@echo off\r\n"
+        # ★cmd 切 UTF-8 显示(不影响 .cmd 文件自身解析, 但 chcp 65001 + 路径含非 ASCII 时能少踩坑)
+        "chcp 65001 >nul 2>&1\r\n"
         "setlocal enableextensions\r\n"
-        f'>"{log_path}" echo [update] start pid={p} install="{install_dir}"\r\n'
-        # 提前清掉旧 marker, 让本轮结果干净落地。
+        # ★第一时间写 alive marker + log — 这两行存不存在直接钉死"helper 起来了吗"。
         f'if not exist "{state_dir}" md "{state_dir}" >nul 2>&1\r\n'
+        f'>"{marker_alive}" echo helper started pid_to_wait={p}\r\n'
+        f'>"{log_path}" echo [update] start pid={p} install="{install_dir}"\r\n'
+        # 提前清旧 OK/FAILED marker(留 alive — alive 才刚写完), 让本轮结果干净落地。
         f'del "{marker_ok}" >nul 2>&1\r\n'
         f'del "{marker_failed}" >nul 2>&1\r\n'
         "set _i=0\r\n"
@@ -106,9 +116,11 @@ def build_swap_script(
         "goto waitloop\r\n"
         ":afterwait\r\n"
         f"taskkill /pid {p} /f >nul 2>&1\r\n"
-        # 等 6 秒让 Windows 释放 pending-delete 句柄 + Defender 扫描收尾(原 2 秒太短致文件锁)。
-        "ping -n 7 127.0.0.1 >nul\r\n"
-        f'robocopy "{staging_dir}\\{internal}" "{install_dir}\\{internal}" /MIR /NFL /NDL /NJH /NJS /R:10 /W:3 >nul\r\n'
+        # ★2026-06-24 owner 报障根治: 等 15 秒让 Windows 释放 mmap'd .pyd/.dll ImageSection 锁
+        # (PyInstaller _internal 几百 dll, Qt6Core.dll 等大件释放可达 10-30s; 原 6 秒不够).
+        "ping -n 16 127.0.0.1 >nul\r\n"
+        # ★robocopy /R:30 /W:2 = 60s 重试预算; Defender 持续扫描多半 30-60s 内退出, 给足窗口。
+        f'robocopy "{staging_dir}\\{internal}" "{install_dir}\\{internal}" /MIR /NFL /NDL /NJH /NJS /R:30 /W:2 >nul\r\n'
         "set RC_ROBO=%errorlevel%\r\n"
         f'>>"{log_path}" echo [update] robocopy rc=%RC_ROBO%\r\n'
         # robocopy: 0-7 = 成功(0/1=正常, 2/3=有 xtras, 5/6/7=mismatch 不算错); >=8 = 真错误。
@@ -123,14 +135,14 @@ def build_swap_script(
         f'>>"{log_path}" echo [update] relaunched\r\n'
         "goto cleanup\r\n"
         ":failmark\r\n"
-        # 任一步失败: 写 FAILED marker(含 rc), **不** start exe, 让用户原状重启, app 启动期间
-        # 会检测 marker 提示走 fix_update.cmd 救援路径。
+        # ★2026-06-24 fail-loud 根治(workflow #3 确诊设计 bug): 删除原来失败时还 start exe 的逻辑,
+        # 那会让用户以为更新成功(app 拉起来了)实际没换码 = 静默回滚骗用户。改为 **不 start 任何 exe**,
+        # 用户主动重开 app 时一定遇到 check_and_prompt_swap_failure 弹救援框 (workbook.py 必经路径)。
         f'>"{marker_failed}" echo robocopy_rc=%RC_ROBO% copy_rc=%RC_COPY%\r\n'
         f'>>"{log_path}" echo [update] FAILED robocopy=%RC_ROBO% copy=%RC_COPY%\r\n'
-        # 失败也尝试拉起原 exe(让用户能继续看数据)。如果 copy 部分成功 + robocopy 失败 → exe 是新
-        # 但 _internal 旧, 启动可能崩或显旧版; 即便如此 marker 仍指引救援。
-        f'start "" "{install_dir}\\{exe_name}"\r\n'
         ":cleanup\r\n"
+        # alive marker 留着 — 跟 OK/FAILED 配对让 app 启动期间能做完整判定(alive + OK = 成功;
+        # alive + FAILED = helper 跑到 robocopy 才败; alive 无别的 = 跑半截被杀; 无 alive = 没起来)。
         f'rmdir /s /q "{staging_dir}" >nul 2>&1\r\n'
         '(goto) 2>nul & del "%~f0"\r\n'
     )
@@ -144,23 +156,26 @@ def stage_and_relaunch(
     tmp = tempfile.gettempdir()
     log_path = os.path.join(tmp, "costflow_update.log")
     cmd_path = os.path.join(tmp, "costflow_apply_update.cmd")
-    # ★2026-06-24 中文用户名修复: 用户路径 ``%LOCALAPPDATA%\Programs\CostFlow\`` 实际是
-    # ``C:\Users\<user>\AppData\Local\Programs\CostFlow\`` — 中国用户机 ``<user>`` 常含中文(张三/李四),
-    # 旧版用 ``encoding="ascii", errors="replace"`` 会把中文写成 ``?`` → cmd 解析后路径不存在 →
-    # robocopy/copy /y 全失败 → 换码彻底没成。改用 **系统 ANSI 代码页**(``locale.getpreferredencoding``,
-    # Win-CN 上是 cp936/GBK), 这正是 cmd.exe 默认解析的编码 — 中文路径原样保留, cmd 能正确找到目录。
-    # 脚本本身仍是 ASCII; 只有路径变量会含非 ASCII。退一万步: 编码失败仍回退 ASCII(原行为, 不变差)。
-    import locale
-
-    try:
-        cmd_encoding = locale.getpreferredencoding(False) or "ascii"
-        script_text = build_swap_script(pid, staging_dir, install_dir, exe_name, log_path)
-        # 试编码: 含非 ASCII 路径在系统 ANSI 下不可表达时(罕见, 用户名含日韩字符但系统是 GBK)走 ASCII 兜底。
-        script_text.encode(cmd_encoding)
-    except (UnicodeEncodeError, LookupError):
+    # ★2026-06-24 中文用户名修复 + owner 真测 2.1.10-test1 失败后再加固: 用户路径
+    # ``%LOCALAPPDATA%\Programs\CostFlow\`` 实际是 ``C:\Users\<user>\AppData\Local\...`` — 用户名常含中文.
+    # cmd.exe 默认按**系统 ANSI 代码页** (Win-CN = cp936/GBK) 读 .cmd 文件. Python 3.14+ 默认 utf-8
+    # mode 可能让 ``locale.getpreferredencoding()`` 返 utf-8, 但 cmd.exe 不会跟着切 — 这是 owner 真测
+    # 时 helper 立刻死掉的高度怀疑点之一. 改为优先写 **gbk** (Win-CN cmd 原生编码), 不可表达时降级 mbcs,
+    # 最后 ascii 兜底. 注意: 测试环境(CI Linux)没 gbk → LookupError → 走 ascii, 沙盒覆盖不到此条 codepath
+    # 这件事我接受(沙盒已加 utf-8 mode 测试覆盖该差异)。
+    script_text = build_swap_script(pid, staging_dir, install_dir, exe_name, log_path)
+    cmd_encoding = None
+    for candidate in ("gbk", "mbcs", "ascii"):
+        try:
+            script_text.encode(candidate)
+            cmd_encoding = candidate
+            break
+        except (UnicodeEncodeError, LookupError):
+            continue
+    if cmd_encoding is None:  # 应不可能(ascii 兜底), 防御编程
         cmd_encoding = "ascii"
     with open(cmd_path, "w", encoding=cmd_encoding, errors="replace", newline="") as fh:
-        fh.write(build_swap_script(pid, staging_dir, install_dir, exe_name, log_path))
+        fh.write(script_text)
     # 落一个「已编排」标记: 即便助手没起来, 也能据此确认 stage_and_relaunch 跑到了哪步(诊断抓手)。
     try:
         with open(os.path.join(tmp, "costflow_update_staged.txt"), "w", encoding="utf-8") as mf:
@@ -181,7 +196,7 @@ def stage_and_relaunch(
     new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
     # ★窗口程序(无控制台)里 sys.stdin/out/err 为 None → 不显式给 DEVNULL, Popen 可能拿不到有效句柄
     # 导致助手起不来。这里把三个标准流都指到 DEVNULL。
-    subprocess.Popen(
+    proc = subprocess.Popen(
         [comspec, "/c", cmd_path],
         creationflags=create_no_window | new_group,
         close_fds=True,
@@ -189,6 +204,21 @@ def stage_and_relaunch(
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    # ★2026-06-24 owner 真测 2.1.10-test1 失败 — workflow #2 真因(race window): Popen 返回 ≠
+    # 子进程已 spawn 完成. os._exit(0) 立刻把 Python 进程杀死, 内核可能在 cmd.exe 还没真起来前就
+    # 一起回收待 spawn 的子. 加 1.5s 等待: 让 cmd.exe 真起来 + alive marker 真写出来. 这是这次
+    # owner 真测失败的核心修复. 1.5s 用户感知不到, 但够 Windows spawn 一个 cmd.exe 进程了。
+    import time
+
+    time.sleep(1.5)
+    # 二次保险: 检查 cmd 子进程的 poll 状态, 若已 exit (rc≠None) 说明 helper 立刻死了
+    # — 此时调用方应在 os._exit 前看到这个抛异常的机会而退回错误路径。
+    rc = proc.poll()
+    if rc is not None and rc != 0:
+        raise RuntimeError(
+            f"helper cmd.exe 立刻退出 (rc={rc}). 可能是 cmd 解析脚本失败(编码/路径含特殊字符)。"
+            f"helper 脚本: {cmd_path}"
+        )
     return cmd_path
 
 
@@ -224,8 +254,8 @@ def read_swap_failure_marker() -> str | None:
 
 
 def clear_swap_markers() -> None:
-    """删两个 marker(已处理完上次换码结果, 让下次更新干净起跑)。"""
-    for fn in (SWAP_STATE_OK, SWAP_STATE_FAILED):
+    """删三个 marker(已处理完上次换码结果, 让下次更新干净起跑)。"""
+    for fn in (SWAP_STATE_OK, SWAP_STATE_FAILED, SWAP_STATE_ALIVE):
         try:
             os.remove(os.path.join(_swap_state_dir(), fn))
         except OSError:
@@ -235,37 +265,60 @@ def clear_swap_markers() -> None:
 def check_and_prompt_swap_failure(parent=None) -> bool:
     """启动时检测换码失败 marker, 弹原生 msgbox 引导用户走 fix_update.cmd。
 
-    返回 True = 弹了窗(marker 存在); False = 没事(marker 不存在或读不到)。
+    ★2026-06-24 升级 (owner 真测 2.1.10-test1 失败后): 不只看 FAILED, 也读 alive marker 区分三档:
+    - FAILED 存在 → helper 跑到 robocopy/copy 出错, 弹"换码助手报告失败 详情=<rc>";
+    - alive 存在 + 无 OK 也无 FAILED → helper 起来了但跑半截被杀(电源/重启/杀软强杀);
+    - alive 不存在 + staged.txt 存在 → helper 完全没起来(Popen 立刻死 / cmd 解析失败 / 杀软拦)。
 
-    走法 = 提示用户去 owner 提供的 COS 直链下载 fix_update.cmd 双击。**不在 app 内重试** —— app 内
-    再走一遍 download_and_apply 仍会被同样的文件锁/Defender 拦下, 必须用 app 之外的脚本绕开当前进程
-    状态。pytest 下不弹(避免阻塞)。
+    返回 True = 弹了窗; False = 没事。
     """
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return False
     detail = read_swap_failure_marker()
-    if detail is None:
+    state_dir = _swap_state_dir()
+    alive_exists = os.path.isfile(os.path.join(state_dir, SWAP_STATE_ALIVE))
+    ok_exists = os.path.isfile(os.path.join(state_dir, SWAP_STATE_OK))
+    staged_exists = os.path.isfile(
+        os.path.join(tempfile.gettempdir(), "costflow_update_staged.txt")
+    )
+
+    body = None
+    if detail is not None:
+        body = (
+            f"检测到上次更新没有正常完成（换码助手报告失败）。\n"
+            f"详情：{detail or '(无)'}\n\n"
+            "软件可能处于新旧文件混杂状态。"
+        )
+    elif alive_exists and not ok_exists:
+        body = (
+            "检测到上次更新启动了但中途被打断（可能是关机/重启/杀软强行结束）。\n"
+            "软件可能处于新旧文件混杂状态。"
+        )
+    elif staged_exists and not alive_exists and not ok_exists:
+        body = (
+            "检测到上次自动更新没能启动成功（换码助手没运行）。\n"
+            "原因可能是杀毒软件拦截、组策略限制或编码问题。"
+        )
+    if body is None:
         return False
     try:
         from PyQt6.QtWidgets import QMessageBox
     except Exception:
         return False
-    box = QMessageBox(parent)
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("上次更新未完成")
-    box.setText(
-        "检测到上次更新没有正常完成（换码助手报告失败）。\n"
-        f"详情：{detail or '(无)'}\n\n"
-        "软件可能处于"
-        "新旧文件混杂状态，请尽快用「一键修复工具」恢复：\n"
+    body += (
+        "\n\n请尽快用「一键修复工具」恢复：\n"
         "1) 完全关闭 CostFlow（确认任务管理器无 CostFlow.exe）\n"
         "2) 双击运行 fix_update.cmd（找管理员要，或下载：\n"
         "   https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/fix_update.cmd ）\n"
         "3) 它会自动下载最新版并安装，约 2 分钟完成"
     )
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("上次更新未完成")
+    box.setText(body)
     box.addButton("我知道了", QMessageBox.ButtonRole.AcceptRole)
     box.exec()
-    clear_swap_markers()  # 防再弹; 用户没修也只提醒一次, 下次开机再弹会烦
+    clear_swap_markers()
     return True
 
 

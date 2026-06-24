@@ -41,25 +41,37 @@ def test_build_swap_script_has_key_steps():
 
 
 def test_build_swap_script_checks_errorlevel_and_writes_markers():
-    """缺陷 ④ 守卫(2026-06-24 深度研究确认): 全脚本必须每步 errorlevel 检查,
-    robocopy/copy 失败时写 FAILED marker + 不冒装成功; 成功时写 OK marker。"""
+    """缺陷 ④ 守卫(2026-06-24 深度研究确认 + owner 真测后再加固): 全脚本必须每步 errorlevel 检查,
+    robocopy/copy 失败时写 FAILED marker + 不冒装成功; 成功时写 OK marker; 失败路径不冒 start exe;
+    alive marker 必须最早写让 app 启动时能区分"helper 没起来"vs"helper 起来了但失败"。"""
     s = ua.build_swap_script(
         9012, r"C:\tmp\pkg", r"C:\Program Files\CostFlow", "CostFlow.exe", r"C:\tmp\u.log"
     )
-    # robocopy errorlevel ≥8 才是真错(0-7 都算成功)。
     assert "RC_ROBO" in s, "缺 robocopy errorlevel 保存"
     assert "if %RC_ROBO% GEQ 8 goto failmark" in s, "robocopy 失败必须跳 failmark"
-    # copy /y exe 必须 errorlevel=0 才继续。
     assert "RC_COPY" in s, "缺 exe copy errorlevel 保存"
     assert "if not %RC_COPY%==0 goto failmark" in s, "exe copy 失败必须跳 failmark"
-    # marker 文件: app 启动时读这两个文件路径(LOCALAPPDATA\CostFlow\)判断上次换码结果。
     assert "%LOCALAPPDATA%\\CostFlow" in s, "marker 必须落在 LOCALAPPDATA\\CostFlow"
     assert ua.SWAP_STATE_OK in s, "缺 OK marker 写入"
     assert ua.SWAP_STATE_FAILED in s, "缺 FAILED marker 写入"
-    # robocopy 重试加强(原 /R:5 /W:2 共 10s 不够 Defender 释放, 改 /R:10 /W:3 共 30s)。
-    assert "/R:10" in s and "/W:3" in s, "robocopy 重试参数须够长抵抗文件锁"
-    # 强杀后等待时间(原 ping -n 3 ~2s 不够; 至少 ping -n 7 ~6s)。
-    assert "ping -n 7" in s, "taskkill 后等待必须 ≥6s 让 Windows 释放 pending-delete 句柄"
+    # ★2026-06-24 加固后参数: ping -n 16(~15s) 抵 PyInstaller mmap'd dll/.pyd ImageSection 释放;
+    # robocopy /R:30 /W:2(~60s) 抵 Defender 实时扫描持续时长。
+    assert "ping -n 16" in s, "taskkill 后必须等 ≥15s 让 Win 释放 mmap 锁(PyInstaller .pyd/.dll)"
+    assert "/R:30" in s, "robocopy 重试预算须 ≥60s 抵 Defender 持续扫描"
+    # ★alive marker 必须在 :waitloop 之前(即任何耗时操作之前)写入, 让 app 启动期能区分:
+    # 没 alive = helper 完全没起来; alive 在 + 无 OK/FAILED = 跑半截被杀; alive + OK = 成功; alive + FAILED = robocopy/copy 失败。
+    alive_idx = s.find(ua.SWAP_STATE_ALIVE)
+    waitloop_idx = s.find(":waitloop")
+    assert alive_idx > 0, "缺 alive marker 写入"
+    assert alive_idx < waitloop_idx, "alive marker 必须在 waitloop 前写入(区分 helper 启没启来)"
+    # ★失败路径**不能** start exe (workflow #3 确诊设计 bug). 若失败时还 start 旧 exe, 用户以为
+    # 更新成功了实际没换码 = 静默回滚骗用户。
+    failmark_idx = s.find(":failmark")
+    cleanup_idx = s.find(":cleanup")
+    fail_block = s[failmark_idx:cleanup_idx]
+    assert 'start ""' not in fail_block, (
+        "失败路径(:failmark→:cleanup)必须**不** start exe — fail-loud 而非静默回滚"
+    )
 
 
 def test_extract_zip_roundtrip(tmp_path):
