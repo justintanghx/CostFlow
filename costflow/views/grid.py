@@ -20,9 +20,19 @@ keeps the widget code light enough to embed in the existing MainWindow.
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+# 修#10 (卡顿·2026-06-24): 自 2026-06-20 单控件 frozen-column refactor 后, self._frozen_view
+# 是一个**永久隐藏**的 QTableView (init 后 hide(), 从未 show()); frozen columns 现在通过
+# Grid.paintEvent → paint_frozen_columns 原地画。但代码仍把每次 setSpan/setRowHidden/
+# setColumnHidden/setColumnWidth 镜像到这个死视角 — 40k 行折叠时 40k × 2 次 setRowHidden
+# 是纯浪费。本 flag = "1" 跳过镜像调用 (默认 ON), = "0" 退回老镜像行为 (回退用)。
+# 已 audit: 没有任何代码读 _frozen_view 的几何/列宽/隐藏状态 (grep 0 个 .columnWidth/.isHidden/
+# .geometry 调用), 故跳过镜像零功能影响。
+_FROZEN_VIEW_MIRROR_OFF = os.environ.get("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", "1") != "0"
 
 from PyQt6.QtCore import (
     QAbstractTableModel,
@@ -1966,10 +1976,15 @@ class Grid(QTableView):
             if rng:
                 s, e = rng
                 hidden.update(range(s, e + 1))
-        for r in range(total):
-            h = r in hidden
-            self.setRowHidden(r, h)
-            self._frozen_view.setRowHidden(r, h)
+        # 修#10 hot loop: 40k 行 × 1 = 40k 次 setRowHidden 镜像到死视角是纯浪费
+        if _FROZEN_VIEW_MIRROR_OFF:
+            for r in range(total):
+                self.setRowHidden(r, r in hidden)
+        else:
+            for r in range(total):
+                h = r in hidden
+                self.setRowHidden(r, h)
+                self._frozen_view.setRowHidden(r, h)
         self.verticalHeader().setFixedWidth(self._cc_corner_width())
         self._outline_was_active = active
 
@@ -2055,11 +2070,17 @@ class Grid(QTableView):
         model._collapsed = {
             t for t in groups if n >= 1 and (levels[t] if t < len(levels) else 0) >= n
         }
-        for r in range(total):
-            lvl = levels[r] if r < len(levels) else 0
-            h = n >= 1 and lvl > n
-            self.setRowHidden(r, h)
-            self._frozen_view.setRowHidden(r, h)
+        # 修#10 hot loop: 40k 行折叠时镜像调用是纯浪费
+        if _FROZEN_VIEW_MIRROR_OFF:
+            for r in range(total):
+                lvl = levels[r] if r < len(levels) else 0
+                self.setRowHidden(r, n >= 1 and lvl > n)
+        else:
+            for r in range(total):
+                lvl = levels[r] if r < len(levels) else 0
+                h = n >= 1 and lvl > n
+                self.setRowHidden(r, h)
+                self._frozen_view.setRowHidden(r, h)
         model.headerDataChanged.emit(Qt.Orientation.Vertical, 0, max(0, total - 1))
         self.verticalHeader().setFixedWidth(self._cc_corner_width())
         self._outline_was_active = bool(groups)
@@ -2635,12 +2656,17 @@ class Grid(QTableView):
     # ---- internals --------------------------------------------------------
     def _apply_column_widths(self) -> None:
         z = getattr(self, "_zoom", 1.0)
-        for i, c in enumerate(self._model.columns()):
+        # 修#10: 用 _cols 直接引用替 columns() 的 list() 拷贝
+        cols = self._model._cols  # type: ignore[attr-defined]
+        skip_frozen = _FROZEN_VIEW_MIRROR_OFF
+        has_frozen_footer = getattr(self, "_frozen_footer_view", None) is not None
+        for i, c in enumerate(cols):
             w = c.width if z == 1.0 else max(1, round(c.width * z))  # 缩放只在渲染期, 不改列谱
             self.setColumnWidth(i, w)
-            self._frozen_view.setColumnWidth(i, w)
+            if not skip_frozen:
+                self._frozen_view.setColumnWidth(i, w)  # 修#10: 死视角, 默认跳过
             self._footer_view.setColumnWidth(i, w)
-            if getattr(self, "_frozen_footer_view", None) is not None:
+            if has_frozen_footer:
                 self._frozen_footer_view.setColumnWidth(i, w)
         if self._footer_model.rowCount():
             self._footer_view.setRowHeight(0, self._footer_height)
@@ -2653,9 +2679,13 @@ class Grid(QTableView):
     def _apply_spans(self) -> None:
         # Clear all spans first
         self.clearSpans()
-        self._frozen_view.clearSpans()
-        cols = self._model.columns()
-        rows = self._model.rows()
+        # 修#10: _frozen_view 死视角, 跳过镜像 (flag=0 退回老行为)
+        if not _FROZEN_VIEW_MIRROR_OFF:
+            self._frozen_view.clearSpans()
+        # 修#10: 用 _model._rows / ._cols 直接引用替 rows()/columns() 的 list() 拷贝
+        # 跨私有边界优化 — Grid 拥有 self._model, 这里只读不写, 不会破坏 model 封装
+        cols = self._model._cols  # type: ignore[attr-defined]
+        rows = self._model._rows  # type: ignore[attr-defined]
         if not rows or not cols:
             return
         # 竖向合并: 同 merge_group 的连续行为一"块"。
@@ -2680,7 +2710,9 @@ class Grid(QTableView):
                 for col_idx, c in enumerate(cols):
                     if c.key in shared:
                         self.setSpan(i, col_idx, j - i, 1)
-                        self._frozen_view.setSpan(i, col_idx, j - i, 1)
+                        # 修#10: 死视角不镜像 setSpan
+                        if not _FROZEN_VIEW_MIRROR_OFF:
+                            self._frozen_view.setSpan(i, col_idx, j - i, 1)
                     elif c.key in override_keys:
                         self._apply_sub_spans(rows, i, j, col_idx, c.key)
             i = j
@@ -2698,7 +2730,9 @@ class Grid(QTableView):
                 m += 1
             if m - k > 1:
                 self.setSpan(k, col_idx, m - k, 1)
-                self._frozen_view.setSpan(k, col_idx, m - k, 1)
+                # 修#10: 死视角不镜像 setSpan
+                if not _FROZEN_VIEW_MIRROR_OFF:
+                    self._frozen_view.setSpan(k, col_idx, m - k, 1)
             k = m
 
     def _visible_logical_columns(self) -> List[int]:
