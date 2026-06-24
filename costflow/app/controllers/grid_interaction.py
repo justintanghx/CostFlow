@@ -428,6 +428,15 @@ class GridInteractionMixin:
                     ("打开下载文件夹", lambda: self._v2_open_row_folder(rec_id), True),
                 ]
             )
+            # AI 分析此流程造价(单条·owner 大改造III): 同 FLOW/COST_CODE 门控 + 取 record_id。
+            if hasattr(self, "_v2_ai_cost_analysis_single"):
+                download_actions.append(
+                    (
+                        "AI 分析此流程造价",
+                        lambda rid=rec_id: self._v2_ai_cost_analysis_single(rid),
+                        True,
+                    )
+                )
         if download_actions:
             sections.append(GridContextMenuSection(actions=download_actions, separator_before=True))
 
