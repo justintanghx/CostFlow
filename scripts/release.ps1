@@ -171,10 +171,19 @@ if ($DryRun) {
         Write-Error "coscmd 找不到. pip install coscmd"
         exit 1
     }
-    # 整目录同步 (含 RELEASES + releases.win.json + nupkg + Setup.exe)
-    & $cos upload -r release_out "$CosPrefix/"
+    # ★逐文件上传 (不用 -r 因为 coscmd -r 会把本地目录名作为子目录, 导致路径变成
+    # costflow/velopack/release_out/RELEASES 而非 costflow/velopack/RELEASES, Velopack 找不到)
+    Get-ChildItem release_out -File | ForEach-Object {
+        $remote = "$CosPrefix/$($_.Name)"
+        Write-Host "  upload $($_.Name) → $remote"
+        & $cos upload $_.FullName $remote
+        if ($LASTEXITCODE -ne 0) { throw "coscmd upload 失败: $($_.Name) rc=$LASTEXITCODE" }
+    }
     if ($FullSetup) {
-        & $cos upload "release_out\CostFlow-Full-Setup-$Version.exe" "$CosPrefix/"
+        $fullSetupExe = "release_out\CostFlow-Full-Setup-$Version.exe"
+        if (Test-Path $fullSetupExe) {
+            & $cos upload $fullSetupExe "$CosPrefix/CostFlow-Full-Setup-$Version.exe"
+        }
     }
 }
 
