@@ -15,7 +15,7 @@
 
 vpk 打包 (M1 后半段):
     vpk pack --packId HelloWorld --packVersion 0.0.1 --packDir dist/HelloWorld --mainExe HelloWorld.exe \
-             --signParams "/f C:\CostFlowSigningCerts\code-signing.pfx /p <密码>"
+             --signParams "/f C:\\CostFlowSigningCerts\\code-signing.pfx /p <password>"
 """
 
 from __future__ import annotations

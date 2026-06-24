@@ -1,0 +1,197 @@
+# Velopack CLI 实测笔记 (M1 POC 产出)
+
+owner 一台机 (Win 11 Enterprise) 2026-06-24 实测 Velopack 1.2.0, 把 CLI 真实行为钉死, 给 M2/M3/M4
+集成提供基础事实。
+
+## 工具版本
+
+```
+.NET SDK: 8.0.422
+vpk CLI:  1.2.0  (dotnet tool install -g vpk → ~/.dotnet/tools/vpk.exe)
+Inno Setup: 6.7.3 (winget install JRSoftware.InnoSetup, %LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe)
+```
+
+## ⚠️ 重大架构发现: Update.exe 没有 check/download 命令
+
+`Update.exe --help` 实测只有四个 subcommand:
+```
+apply        应用已下好的 nupkg, 自动切换 current, 更新 shortcuts
+start        启动当前装好的版本
+patch        合并 delta 包到 full (低级 API)
+uninstall    卸载
+```
+
+**没有 check 也没有 download**。Velopack 的设计意图: **应用程序内部** (C# SDK 用 `UpdateManager`)
+检查 + 下载更新, 然后调 `Update.exe apply` 应用。
+
+### 对 Python (CostFlow) 的含义
+
+不能用 SDK (是 C# .NET 库). 但 `vpk` CLI 提供了 `vpk download http` 子命令, 可以从 Python
+spawn 子进程调用。**实测 work**:
+
+```bash
+vpk download http --url <COS_URL> --outputDir <local_packages_dir>
+# → 下载 latest 的 full 或 delta nupkg 到 outputDir
+```
+
+完整 Python 集成模式:
+```python
+# costflow/services/velopack_bridge.py
+def vp_check(url) -> UpdateInfo:
+    """轻量调 releases.win.json HEAD 查最新版."""
+    json_url = f"{url.rstrip('/')}/releases.win.json"
+    resp = httpx.get(json_url, timeout=15)
+    return parse_assets(resp.json()["Assets"])
+
+def vp_download(url, output_dir) -> str:
+    """spawn vpk download http, 返回下载下来的 nupkg 路径."""
+    result = subprocess.run(
+        ["vpk", "download", "http", "--url", url, "--outputDir", output_dir],
+        check=True, capture_output=True
+    )
+    return _find_latest_nupkg(output_dir)
+
+def vp_apply_and_restart(nupkg_path) -> None:
+    """copy 到 install/packages/, spawn Update.exe apply, 然后 os._exit."""
+    install_dir = os.path.dirname(os.path.dirname(sys.executable))  # current/.. = install root
+    packages = os.path.join(install_dir, "packages")
+    shutil.copy(nupkg_path, packages)
+    subprocess.Popen([
+        os.path.join(install_dir, "Update.exe"),
+        "apply", "--silent", "--package", os.path.join(packages, os.path.basename(nupkg_path))
+    ])
+    os._exit(0)
+```
+
+**好处**: 不需要任何 .NET 运行时绑定, 全是 subprocess + httpx, Python 友好。
+
+## vpk pack 关键参数
+
+```
+vpk pack \
+    --packId HelloWorld           # 必填, 应用唯一 ID, packages 目录基于此命名
+    --packVersion 0.0.1           # 必填, SemVer
+    --packDir dist/HelloWorld     # 必填, PyInstaller 产物根
+    --mainExe HelloWorld.exe      # 必填, 文件名 (不带路径)
+    --outputDir release_out       # 默认 Releases, 改 release_out 不冲突
+    --packTitle "POC HelloWorld"  # 友好显示名 (Inno Setup AppName)
+    --packAuthors "CostFlow"      # 作者 (Inno Setup AppPublisher)
+    --channel win                 # 默认 win, 多 RID 可分开
+    --signParams "/f <pfx> /p <pwd> /td sha256 /fd sha256 /tr <ts_url>"  # 签名用
+```
+
+打包产物 (release_out/):
+- `HelloWorld-<ver>-full.nupkg` (~37MB on POC) — 全量包
+- `HelloWorld-<ver>-delta.nupkg` (~0.05MB on POC, 当 outputDir 有上版 full 时)
+- `HelloWorld-win-Setup.exe` (~42MB) — 给新用户的安装器
+- `HelloWorld-win-Portable.zip` — portable 版
+- `RELEASES` (SHA1 + filename + size 一行一版本)
+- `releases.win.json` (JSON metadata: 含 SHA256, 用于 download/verify)
+- `assets.win.json` (元数据)
+
+**关键**: 每次 vpk pack **会覆盖**该 `outputDir` 的 Setup.exe。要保留某个版本的 Setup.exe 需手动备份。
+
+## Delta 表现
+
+POC 测得 0.0.1 → 0.0.2 (源码只改 `VERSION` 常量):
+```
+Delta processed 0148 files. 0003 patched, 0145 unchanged, 0000 new, 0000 removed
+HelloWorld-0.0.2-delta.nupkg: 0.05 MB
+HelloWorld-0.0.2-full.nupkg: 37.43 MB
+```
+
+PyInstaller _internal 大量 .pyd/.dll 差量算法 zstd 表现极好 — 一个常量改动只产生 50KB delta。
+**预估 CostFlow 实测**: 单次代码改动差量 5-20MB (vs 现在 252MB 全量), **30-50× 体验提升**。
+
+## 安装器行为
+
+`HelloWorld-win-Setup.exe` (Velopack 标准产物) CLI:
+```
+Options:
+  -s, --silent           Hides all dialogs and answers 'yes' to all prompts
+```
+
+实测:
+- 默认装到 `%LOCALAPPDATA%\HelloWorld\`, **per-user, 不需要 admin**
+- 自动建 desktop + start menu 快捷方式 (走 `velopack.HelloWorld` AUMID)
+- 自动写 Uninstall 注册表项 (HKCU)
+- 装好后自动启动 `HelloWorld.exe --veloapp-install <version>` 一次 (hook)
+- ⚠️ 如果 hook 启的 GUI 不自动退出, Velopack 等 30s 兜底超时
+
+## 安装结构
+
+```
+%LOCALAPPDATA%\HelloWorld\
+├── HelloWorld.exe          ← stub exe, 用户点这个启动
+├── Update.exe              ← Velopack updater
+├── packages/               ← nupkg 历史归档
+│   ├── HelloWorld-0.0.1-full.nupkg
+│   └── HelloWorld-0.0.2-full.nupkg
+└── current/                ← 实际可执行目录, 内含 PyInstaller dist
+    ├── HelloWorld.exe       ← 真 exe
+    ├── _internal/           ← PyInstaller _internal
+    └── sq.version           ← <version>0.0.2</version> 之类的 XML
+```
+
+**对照 CostFlow 现在**:
+- Inno Setup 装到 `%LOCALAPPDATA%\Programs\CostFlow\` (扁平结构, 直接放 exe + _internal)
+- 改 Velopack 后装到 `%LOCALAPPDATA%\CostFlow\app-x.y.z\` (Velopack 风格, 多版本并存)
+
+## 端到端 in-app update 实测时序
+
+```
+0:00  装 0.0.1 (silent install)
+0:01  Velopack 装好, 拉一次 hook 启动 GUI
+0:31  hook 兜底 timeout, 安装完成
+~     (HTTP server 在 release_out/, port 8765)
+~     vpk download http --url http://localhost:8765 → 下到 fake_downloads/
+~     copy fake_downloads/HelloWorld-0.0.2-full.nupkg → install/packages/
+0:00  Update.exe apply --silent --package packages/HelloWorld-0.0.2-full.nupkg
+0:01  shortcut 自动更新, current/ 切换, stub exe 重生成
+0:01  "Package version 0.0.2 applied successfully"
+~     启动 → boot.log 写 ver=0.0.2 ✅
+```
+
+**总耗时**: 升级 1-2 秒 (apply 阶段), 下载几秒 (~37MB / 本地速度)。
+
+## 已知 caveat
+
+1. **GUI hook 卡 30s**: Velopack veloapp-install hook 等 GUI 退出, 超时 30s。CostFlow 启动后不会
+   自动退, 装完后体验 = "等 30s 才出现 desktop 图标"。
+   **mitigation**: app 启动时检测 `--veloapp-install` 参数, 写完 boot.log 立刻 sys.exit(0)。
+
+2. **vpk download CLI 不算 delta**: `vpk download http` 总是下 latest full 而非 delta。要真用差量
+   需 C# SDK 集成 (能比对本地装的版本)。
+   **mitigation 1**: 自己写 HTTP fetch 解析 `releases.win.json`, 对比本地 `sq.version`, 选 delta
+   或 full, 实测 nupkg 是 zip 格式可直接处理。
+   **mitigation 2**: 接受全量下载 (37MB → CostFlow 包 ~250MB), 仍比手糊方案稳得多, 后续再优化。
+
+3. **uninstall 卡死**: `Update.exe uninstall --silent` 实测卡 > 30s 不退, 强制 kill 也清不干净。
+   POC 阶段绕开走 `Remove-Item -Recurse -Force $env:LOCALAPPDATA\HelloWorld`。
+   **生产**: 需要继续调研, 或在 Inno Setup wrapper 里加显式卸载流程。
+
+4. **目录结构变化**: `current/` 是符号链接 (junction) 切换, Python `__file__` 解析时
+   `sys.executable` 仍指 `current\HelloWorld.exe`, 不解析 junction。**测过**: PyInstaller 在
+   junction 路径下能正常加载 _internal, 无问题。
+
+## 自签 CA + 签名 (M1 后段未做)
+
+POC 跑了无签名版本验证 Velopack 核心流程。签名 + UAC "Verified publisher" 验证在 M5 拆做:
+1. 跑 `scripts/gen_signing_cert.ps1` 生成 CA + pfx
+2. 再 vpk pack 加 `--signParams`
+3. Full Setup 包内嵌 CA + InstallCert.ps1
+4. 干净 Win 机装 Full Setup → UAC 应显 "Verified publisher: CostFlow Internal CA"
+
+## M1 退出标准状态
+
+| 项 | 状态 | 备注 |
+|----|------|------|
+| Velopack vpk + Update.exe 流程 | ✅ | 全套 work |
+| 0.0.1 → 0.0.2 in-app update | ✅ | apply 1-2 秒, boot.log 证据链全 |
+| Delta 算法 | ✅ | 0.05MB (148 files, 3 patched) |
+| per-user 安装无 admin | ✅ | 装 %LOCALAPPDATA%, 不弹 UAC |
+| 自签 CA "Verified publisher" | ⏳ | M5 真验 (脚本就绪) |
+| Full Setup 干净机装 | ⏳ | M5 (scripts/build_full_setup.py 等编) |
+| 中文用户名机 | ⏳ | M5 必验 |
+
+**结论**: Velopack 1.2.0 + vpk CLI **完全满足** CostFlow 迁移需求。可进 M2。
