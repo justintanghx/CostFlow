@@ -1,10 +1,10 @@
 @echo off
 setlocal enableextensions enabledelayedexpansion
-title CostFlow Repair Update (2.1.9)
+title CostFlow Repair Update (2.1.10-test2)
 echo(
 echo ====================================
 echo   CostFlow  -  Repair / Update
-echo   Target version: 2.1.9
+echo   Target version: 2.1.10-test2
 echo ====================================
 echo(
 
@@ -17,7 +17,7 @@ if not defined INSTALL set "INSTALL=%LOCALAPPDATA%\Programs\CostFlow"
 if "!INSTALL:~-1!"=="\" set "INSTALL=!INSTALL:~0,-1!"
 
 set "ZIPURL=%~2"
-if not defined ZIPURL set "ZIPURL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/CostFlow-2.1.9.zip"
+if not defined ZIPURL set "ZIPURL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/CostFlow-2.1.10-test2.zip"
 
 set "LOG=%TEMP%\costflow_fix_update.log"
 set "MARK_OK=%LOCALAPPDATA%\CostFlow\UPDATE_OK.txt"
@@ -131,7 +131,7 @@ start "" "!INSTALL!\CostFlow.exe"
 >>"%LOG%" echo [fix_update] relaunched
 echo(
 echo ====================================
-echo   SUCCESS - upgraded to 2.1.9
+echo   SUCCESS - upgraded to 2.1.10-test2
 echo ====================================
 echo CostFlow should reopen automatically.
 echo Future updates will install silently inside the app.
