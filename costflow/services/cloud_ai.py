@@ -170,12 +170,15 @@ class GatewayClient:
             return False
 
     # ---- 端点 ----
-    def vision(self, image_bytes: bytes) -> dict:
-        """读图(小票/发票照片)→ 网关视觉结果 {result:{vendor,total,line_items,by_trade,note},…}。"""
+    def vision(self, image_bytes: bytes, prompt: str = "") -> dict:
+        """读图 → 网关视觉结果。``prompt`` 可选(造价分析等任务的提示词); 空 = 网关内置小票 prompt。"""
         import base64
 
         b64 = base64.b64encode(image_bytes or b"").decode("ascii")
-        return self._post("/ai/vision", {"image_base64": b64})
+        payload: dict = {"image_base64": b64}
+        if prompt:
+            payload["prompt"] = prompt
+        return self._post("/ai/vision", payload)
 
     def chat(self, messages: list) -> dict:
         """对话 → {reply, provider}。messages = OpenAI 风格 [{'role','content'}]。"""

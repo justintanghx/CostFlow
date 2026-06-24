@@ -7,10 +7,8 @@ key 从 config(env) 读, 绝不硬编码、绝不进日志。每家一个适配�
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import re
-import time
 from collections.abc import Callable
 
 import httpx
@@ -137,7 +135,7 @@ async def _eff_key(provider: str) -> str:
 _VISION_MAX_TOKENS = 1024
 
 
-async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
+async def _vision_glm(image_b64: str, model: str, key: str, prompt: str = VISION_PROMPT) -> dict:
     """智谱 GLM-4V(免费)。image_url.url = 纯 base64(无 data: 前缀)。"""
     txt, _ = await _openai_chat(
         "https://open.bigmodel.cn/api/paas/v4/chat/completions",
@@ -147,7 +145,7 @@ async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": VISION_PROMPT},
+                    {"type": "text", "text": prompt},
                     {"type": "image_url", "image_url": {"url": image_b64}},
                 ],
             }
@@ -157,7 +155,7 @@ async def _vision_glm(image_b64: str, model: str, key: str) -> dict:
     return _extract_json(txt)
 
 
-async def _vision_qwen(image_b64: str, model: str, key: str) -> dict:
+async def _vision_qwen(image_b64: str, model: str, key: str, prompt: str = VISION_PROMPT) -> dict:
     """阿里 Qwen-VL(百炼免费额度)。image_url.url = data URI。"""
     txt, _ = await _openai_chat(
         "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
@@ -167,7 +165,7 @@ async def _vision_qwen(image_b64: str, model: str, key: str) -> dict:
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": VISION_PROMPT},
+                    {"type": "text", "text": prompt},
                     {
                         "type": "image_url",
                         "image_url": {"url": f"data:image/png;base64,{image_b64}"},
@@ -207,7 +205,9 @@ async def _chat_call(provider: str, messages: list, model: str, key: str, cfg: d
     return txt
 
 
-async def _vision_openai(image_b64: str, model: str, key: str, url: str) -> dict:
+async def _vision_openai(
+    image_b64: str, model: str, key: str, url: str, prompt: str = VISION_PROMPT
+) -> dict:
     """通用 OpenAI 兼容视觉适配器(自定义供应商): image_url = data URI(OpenAI 标准)。"""
     txt, _ = await _openai_chat(
         url,
@@ -217,7 +217,7 @@ async def _vision_openai(image_b64: str, model: str, key: str, url: str) -> dict
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": VISION_PROMPT},
+                    {"type": "text", "text": prompt},
                     {
                         "type": "image_url",
                         "image_url": {"url": f"data:image/png;base64,{image_b64}"},
@@ -230,106 +230,29 @@ async def _vision_openai(image_b64: str, model: str, key: str, url: str) -> dict
     return _extract_json(txt)
 
 
-async def _call_vision(provider: str, image_b64: str, cfg: dict) -> dict:
+async def _call_vision(
+    provider: str, image_b64: str, cfg: dict, prompt: str = VISION_PROMPT
+) -> dict:
     """调一家视觉供应商: 内置(glm/qwen 各自图片格式) 或 自定义(OpenAI 兼容, 据 ``{p}_base_url``)。"""
     model = _eff_model("vision", provider, cfg)
     key = await _eff_key(provider)
     if provider in _VISION:
-        return await _VISION[provider](image_b64, model, key)
+        return await _VISION[provider](image_b64, model, key, prompt)
     url = (cfg.get(f"{provider}_base_url") or "").strip()
     if not url:
         raise ProviderError(f"unknown vision provider {provider}（缺接口地址）")
-    return await _vision_openai(image_b64, model, key, url)
-
-
-async def _translate_glm(text: str, target: str) -> str:
-    """LLM 兜底翻译(GLM 文本)。腾讯翻译君不可用时走这条。"""
-    lang = "中文" if target == "zh" else "英文"
-    cfg = await _runtime_cfg()
-    txt = await _chat_call(
-        "glm",
-        [{"role": "user", "content": f"把下面内容翻成{lang},只输出译文、不要解释:\n{text}"}],
-        _eff_model("chat", "glm", cfg),
-        await _eff_key("glm"),
-        cfg,
-    )
-    return txt.strip()
-
-
-def _tc3_headers(
-    action: str, payload: str, *, service="tmt", host="tmt.tencentcloudapi.com"
-) -> dict:
-    """腾讯云 TC3-HMAC-SHA256 签名(机器翻译用)。"""
-    sid, skey = config.TENCENT_SECRET_ID, config.TENCENT_SECRET_KEY
-    if not sid or not skey:
-        raise ProviderError("missing tencent tmt key")
-    ts = int(time.time())
-    date = time.strftime("%Y-%m-%d", time.gmtime(ts))
-    ct = "application/json; charset=utf-8"
-    canonical_headers = f"content-type:{ct}\nhost:{host}\nx-tc-action:{action.lower()}\n"
-    signed_headers = "content-type;host;x-tc-action"
-    hashed_payload = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    canonical_request = "\n".join(
-        ["POST", "/", "", canonical_headers, signed_headers, hashed_payload]
-    )
-    scope = f"{date}/{service}/tc3_request"
-    s2s = "\n".join(
-        [
-            "TC3-HMAC-SHA256",
-            str(ts),
-            scope,
-            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
-        ]
-    )
-
-    def _h(key: bytes, msg: str) -> bytes:
-        return hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
-
-    sk = _h(_h(_h(("TC3" + skey).encode("utf-8"), date), service), "tc3_request")
-    sig = hmac.new(sk, s2s.encode("utf-8"), hashlib.sha256).hexdigest()
-    return {
-        "Authorization": (
-            f"TC3-HMAC-SHA256 Credential={sid}/{scope}, "
-            f"SignedHeaders={signed_headers}, Signature={sig}"
-        ),
-        "Content-Type": ct,
-        "Host": host,
-        "X-TC-Action": action,
-        "X-TC-Timestamp": str(ts),
-        "X-TC-Version": "2018-03-21",
-        "X-TC-Region": config.TENCENT_TMT_REGION,
-    }
-
-
-async def _translate_tencent(text: str, target: str) -> str:
-    """腾讯翻译君 TextTranslate(每月 500 万字符免费)。"""
-    payload = json.dumps(
-        {"SourceText": text, "Source": "auto", "Target": target, "ProjectId": 0},
-        ensure_ascii=False,
-    )
-    headers = _tc3_headers("TextTranslate", payload)
-    async with httpx.AsyncClient(timeout=20.0) as c:
-        r = await c.post(
-            "https://tmt.tencentcloudapi.com/", headers=headers, content=payload.encode("utf-8")
-        )
-    if r.status_code != 200:
-        raise ProviderError(f"tmt http {r.status_code}")
-    body = (r.json() or {}).get("Response") or {}
-    if "Error" in body:
-        raise ProviderError(f"tmt {body['Error'].get('Code')}")
-    out = body.get("TargetText")
-    if not out:
-        raise ProviderError("tmt empty")
-    return out
+    return await _vision_openai(image_b64, model, key, url, prompt)
 
 
 # --------------------------------------------------------------------------- #
 # 路由(按 config 顺序故障切换; 视觉可"两家对答案")
 # --------------------------------------------------------------------------- #
-async def route_vision(image_b64: str) -> dict:
-    """读小票 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。
+async def route_vision(image_b64: str, prompt: str | None = None) -> dict:
+    """读小票/造价文件 → {result, providers_used, agreement}。先按优先级试; 开 CROSS_CHECK 则两家比总额。
+    ``prompt`` 可选(客户端传不同任务提示词, 如造价分析); 缺省用内置 VISION_PROMPT(小票)。
     供应商顺序/模型/key/对答案开关 可被软件里的 runtime_config + provider_secrets 覆盖(空则 env 默认)。"""
     cfg = await _runtime_cfg()
+    eff_prompt = prompt or VISION_PROMPT
     order = _eff_order(
         "vision", cfg, config.VISION_PROVIDERS
     )  # 含自定义供应商(_call_vision 据 base_url 调)
@@ -340,7 +263,7 @@ async def route_vision(image_b64: str) -> dict:
         results = []
         for p in order[:2]:
             try:
-                results.append((p, await _call_vision(p, image_b64, cfg)))
+                results.append((p, await _call_vision(p, image_b64, cfg, eff_prompt)))
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{p}:{e}")
         if results:
@@ -356,7 +279,7 @@ async def route_vision(image_b64: str) -> dict:
         for p in order:
             try:
                 return {
-                    "result": await _call_vision(p, image_b64, cfg),
+                    "result": await _call_vision(p, image_b64, cfg, eff_prompt),
                     "providers_used": [p],
                     "agreement": None,
                 }
@@ -377,20 +300,3 @@ async def route_chat(messages: list) -> dict:
         except Exception as e:  # noqa: BLE001
             errors.append(f"{p}:{e}")
     raise ProviderError("all chat providers failed: " + "; ".join(errors))
-
-
-_TRANSLATE: dict[str, Callable] = {"tencent": _translate_tencent, "glm": _translate_glm}
-
-
-async def route_translate(text: str, target: str) -> dict:
-    cfg = await _runtime_cfg()
-    errors = []
-    for p in _eff_order("translate", cfg, config.TRANSLATE_PROVIDERS):
-        fn = _TRANSLATE.get(p)
-        if fn is None:
-            continue
-        try:
-            return {"translated": await fn(text, target), "provider": p}
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{p}:{e}")
-    raise ProviderError("all translate providers failed: " + "; ".join(errors))

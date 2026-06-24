@@ -2133,23 +2133,23 @@ _客户端 → AI 网关 调用层(大改造III F·req1/5)。._
 | method | `GatewayClient._post `(private)`` | 141 |  |
 | method | `GatewayClient._get `(private)`` | 152 |  |
 | method | `GatewayClient.health` | 162 | 网关探活(GET /ai/health, 无需登录)。可达且 200 → True; 否则 False。 |
-| method | `GatewayClient.vision` | 173 | 读图(小票/发票照片)→ 网关视觉结果 {result:{vendor,total,line_items,by_trade,note},…}。 |
-| method | `GatewayClient.chat` | 180 | 对话 → {reply, provider}。messages = OpenAI 风格 [{'role','content'}]。 |
-| method | `GatewayClient.usage` | 184 | 今日各任务用量 / 上限 → {today:{...}, limits:{...}}(给"今日还剩多少"显示)。 |
-| method | `GatewayClient.admin_list_quota` | 189 | 列出所有设过额度的用户 + 全员默认 → {users:[…], defaults:{daily,monthly,tasks}}。 |
-| method | `GatewayClient.admin_get_quota` | 193 | 某用户额度 + 今日/本月已用 → {daily_limit,monthly_limit,daily_used,monthly_used,default_*}。 |
-| method | `GatewayClient.admin_set_quota` | 197 | 设某用户 日/月 上限(None=用全员默认 / 0=不限 / >0=上限)。 |
-| method | `GatewayClient.admin_get_config` | 206 | 运行时配置(供应商/模型选择)+ env 默认 → {config:{…}, env_defaults:{…}}。 |
-| method | `GatewayClient.admin_set_config` | 210 | 设一项 供应商/模型 配置(如 vision_providers / chat_glm_model)。 |
-| method | `GatewayClient.admin_key_status` | 214 | 各供应商 key 状态(**只回打码 ****后4位**, 绝无明文)→ {providers:{glm:'****1234',…}}。 |
-| method | `GatewayClient.admin_set_key` | 218 | 存某供应商 API key(走 HTTPS 只送服务器存; 网关不回显)。 |
-| method | `GatewayClient.admin_usage` | 224 | 某用户今日各任务 + 日/月已用次数(给管理界面看)。 |
-| function | `_quota_message `(private)`` | 229 |  |
-| function | `gateway_vision_to_document` | 237 | 网关视觉结果 → doc_intelligence 的 ``ExtractedDocument``(接进既有代码流水线)。 |
-| function | `_gateway_ca_pem `(private)`` | 289 | 钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。 |
-| function | `load_gateway_url` | 299 | 网关地址: 设置里有就用设置, 否则用 owner 部署的默认服务器。 |
-| function | `save_gateway_url` | 311 |  |
-| function | `build_gateway_client` | 319 | 据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。 |
+| method | `GatewayClient.vision` | 173 | 读图 → 网关视觉结果。``prompt`` 可选(造价分析等任务的提示词); 空 = 网关内置小票 prompt。 |
+| method | `GatewayClient.chat` | 183 | 对话 → {reply, provider}。messages = OpenAI 风格 [{'role','content'}]。 |
+| method | `GatewayClient.usage` | 187 | 今日各任务用量 / 上限 → {today:{...}, limits:{...}}(给"今日还剩多少"显示)。 |
+| method | `GatewayClient.admin_list_quota` | 192 | 列出所有设过额度的用户 + 全员默认 → {users:[…], defaults:{daily,monthly,tasks}}。 |
+| method | `GatewayClient.admin_get_quota` | 196 | 某用户额度 + 今日/本月已用 → {daily_limit,monthly_limit,daily_used,monthly_used,default_*}。 |
+| method | `GatewayClient.admin_set_quota` | 200 | 设某用户 日/月 上限(None=用全员默认 / 0=不限 / >0=上限)。 |
+| method | `GatewayClient.admin_get_config` | 209 | 运行时配置(供应商/模型选择)+ env 默认 → {config:{…}, env_defaults:{…}}。 |
+| method | `GatewayClient.admin_set_config` | 213 | 设一项 供应商/模型 配置(如 vision_providers / chat_glm_model)。 |
+| method | `GatewayClient.admin_key_status` | 217 | 各供应商 key 状态(**只回打码 ****后4位**, 绝无明文)→ {providers:{glm:'****1234',…}}。 |
+| method | `GatewayClient.admin_set_key` | 221 | 存某供应商 API key(走 HTTPS 只送服务器存; 网关不回显)。 |
+| method | `GatewayClient.admin_usage` | 227 | 某用户今日各任务 + 日/月已用次数(给管理界面看)。 |
+| function | `_quota_message `(private)`` | 232 |  |
+| function | `gateway_vision_to_document` | 240 | 网关视觉结果 → doc_intelligence 的 ``ExtractedDocument``(接进既有代码流水线)。 |
+| function | `_gateway_ca_pem `(private)`` | 292 | 钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。 |
+| function | `load_gateway_url` | 302 | 网关地址: 设置里有就用设置, 否则用 owner 部署的默认服务器。 |
+| function | `save_gateway_url` | 314 |  |
+| function | `build_gateway_client` | 322 | 据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。 |
 
 ### `costflow/services/construction_glossary.py`
 
