@@ -126,7 +126,7 @@ if (-not $SkipBuild) {
 Step "3/6" "vpk pack (Velopack 打包 + 签名 + delta, ~30 秒)"
 
 # 不删 release_out, 让 vpk 算 delta 与上版
-$signParams = "/f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
+$signParams = "/a /f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
 & $vpk pack `
     --packId CostFlow `
     --packVersion $Version `
