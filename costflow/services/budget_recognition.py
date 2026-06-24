@@ -16,6 +16,7 @@ The summary (汇总) row is excluded from recognition by the caller.
 from __future__ import annotations
 
 import math
+import os
 import re
 from difflib import SequenceMatcher
 from typing import List, Tuple
@@ -25,6 +26,12 @@ from .cost_code_utils import looks_like_cost_code, normalise_cost_code
 
 # Minimum fuzzy ratio for a text match to be accepted (below this → blank).
 FUZZY_THRESHOLD = 0.62
+# 卡顿·修#19(2026-06-24): 成本码模糊匹配冷识别头号热点(cProfile ~13.5s: quick_ratio 8.4s +
+# real_quick_ratio 5.1s, 2.5M 次/run)。difflib 对每个**非子串**候选先算 real_quick_ratio=2*min(la,lb)/(la+lb)
+# (只看长度的上界), < 阈值即 continue。本优化用候选长度直接判这个上界, 把 set_seq1+difflib 方法调用整个
+# 省掉 —— **与原 continue 逐字等价**(同一个 real_quick_ratio 值, 同一个阈值)。子串候选(任意长度, is_sub)
+# 永不被长度跳过, 完全照原路。=0 退回逐候选算 difflib 上界。
+_FUZZY_LEN_BAND = os.environ.get("COSTFLOW_FUZZY_LEN_BAND", "1") != "0"
 
 # 合同范围(R1)按这些分隔符切成多个子范围, 每段各识别一个 Cost Code。
 _SCOPE_SPLIT_RE = re.compile(r"[,，、;；/\\\n\r\t|]+|\s{2,}|\+")
@@ -268,12 +275,19 @@ def _recognize_split_impl(
     if text:
         best = None
         best_key = (0.0, 0)
+        la = len(text)
         # 性能根治: 用 SequenceMatcher 的廉价上界 quick_ratio/real_quick_ratio 先过滤——达不到
         # 接受阈值(0.62)的候选直接跳过昂贵的 ratio()(O(n²) find_longest_match)。**结果零变化**:
         # 被跳过的候选其 ratio ≤ quick_ratio < 0.62, 本就不可能被接受/成为最优。子串命中(score 取
         # max(ratio,0.9))仍照算 ratio 以保持原排序。候选/SM 由 _fuzzy_candidates 预计算复用。
         for entry, cand, sm in _fuzzy_candidates(index):
             is_sub = cand in text or text in cand
+            # 修#19: 非子串候选的 real_quick_ratio=2*min(la,lb)/(la+lb) 只看长度。<阈值的本就要 continue
+            # (见下方原闸), 用长度直接判, 省掉 set_seq1+difflib 方法调用。is_sub 候选永不在此跳过。
+            if _FUZZY_LEN_BAND and not is_sub:
+                lb = len(cand)
+                if 2.0 * min(la, lb) / (la + lb) < FUZZY_THRESHOLD:
+                    continue
             try:
                 sm.set_seq1(text)
                 if not is_sub and (
