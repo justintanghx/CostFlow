@@ -618,9 +618,9 @@ class GridMixin:
         ]
         # #7: 各项目预算工作簿合计(=Excel 权威总额, 与科目视角 footer 同源), 给付款合计「预算」列用,
         # 使付款动态 = max(已发生总, 预算总) 与科目动态完全一致(非标/归并预算项目 Σ叶子 ≠ Excel 合计)。
-        budget_total_by_project = {
-            str(pid): self._v2_budget_grand_total({str(pid)}) for pid in timelines
-        }
+        # 修#9.4: 一次批量取各项目当前预算版本(替代逐 pid _v2_budget_grand_total 的 N 次
+        # current_for_project); 每项目合计 = round(budget_amount, 2), 与逐 pid 调用逐字节相同。
+        budget_total_by_project = self._v2_budget_total_by_project(timelines)
         # #P1(owner 2026-06-20): 付款合计「已发生」锚 = 承诺口径(与状态栏/科目同源), 逐项目取。
         _canon_incurred = self._v2_canonical_incurred_by_project()
         incurred_total_by_project = {
@@ -861,8 +861,25 @@ class GridMixin:
             else None
         )
         result = self._v2_compute_contract_match(engine)
+        # 修#9.5: 预算逐码原先在循环里逐 pid 调 _v2_load_project_budgets_by_code({pid})(每次
+        # 1 条 current_for_project + 1 次大 JSON 解析, N 项目 = N 次解析); 改成一次性取全部项目再
+        # 按 project_id 重新分组——每条明细自带 "project_id", 过滤回单项目子集与逐 pid 调用逐字节
+        # 相同(同 recognized 行序)。COSTFLOW_BATCH_DB_PREFETCH=0 时回退逐 pid。
+        _budgets_by_pid = None
+        if os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0":
+            _budgets_all = self._v2_load_project_budgets_by_code(set(flat_by_pid.keys()))
+            _budgets_by_pid = {}
+            for _bare, _details in _budgets_all.items():
+                for _d in _details:
+                    _budgets_by_pid.setdefault(str(_d.get("project_id") or ""), {}).setdefault(
+                        _bare, []
+                    ).append(_d)
         for pid, flat_p in flat_by_pid.items():
-            budgets_p = self._v2_load_project_budgets_by_code({pid})
+            budgets_p = (
+                _budgets_by_pid.get(pid, {})
+                if _budgets_by_pid is not None
+                else self._v2_load_project_budgets_by_code({pid})
+            )
             nm = name_by_pid.get(pid)
             inscope = {nm} if nm else set()
             # 合同上下文(承诺额 + 合同名/额)收敛到本项目, 防跨项目串数据。
@@ -877,9 +894,7 @@ class GridMixin:
                 )
             # 费用类别分类只看本项目可见叶子挂的合同(按 row_id 裁剪 contracts_by_row)。
             row_ids_p = {str(getattr(sr, "row_id", "") or "") for _r, sr in flat_p}
-            contracts_p = {
-                rid: c for rid, c in contracts_by_row.items() if str(rid) in row_ids_p
-            }
+            contracts_p = {rid: c for rid, c in contracts_by_row.items() if str(rid) in row_ids_p}
             out[pid] = subject_amounts_by_code(
                 flat_p, cost_codes, contracts_p, budgets_p, budgets, overrides
             )

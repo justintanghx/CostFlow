@@ -61,6 +61,7 @@ def _chunks(seq, n: int = 800):
     for i in range(0, len(items), n):
         yield items[i : i + n]
 
+
 FLOW_RECOGNITION_COLUMNS = {
     "recognized_project_id": "TEXT",
     "recognized_project_name": "TEXT",
@@ -187,9 +188,7 @@ class Database:
                 pass
 
     @contextmanager
-    def transaction(
-        self, *, suppress_outbox: bool = False
-    ) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, suppress_outbox: bool = False) -> Iterator[sqlite3.Connection]:
         """显式事务(BEGIN IMMEDIATE…COMMIT/ROLLBACK), 全程持锁。
 
         ``suppress_outbox=True``: 在本事务内把「发件箱触发器抑制开关」置 1 → 事务里对镜像表的写
@@ -1390,8 +1389,7 @@ class Database:
         # outbox_enabled: 仅在已接入云同步时武装。**持久保留**(不每开重置)——一旦本机是云同步机就一直武装,
         # 由 workbook 在云端配置好时 set_outbox_enabled(True)。默认 '0' = 单机/未配置不积压队列(等价旧 is_configured 闸)。
         conn.execute(
-            "INSERT INTO sync_runtime(k, v) VALUES('outbox_enabled','0') "
-            "ON CONFLICT(k) DO NOTHING"
+            "INSERT INTO sync_runtime(k, v) VALUES('outbox_enabled','0') ON CONFLICT(k) DO NOTHING"
         )
         # 2) 入队折叠: 先把历史重复的 pending 收成每键一条(取最大 id), 再建部分唯一索引。
         try:
@@ -2053,7 +2051,9 @@ class Database:
             (etype, str(key), action, payload, ts, ts),
         )
 
-    def _dedup_one_table(self, conn, table: str, etype: str, stats: Dict[str, object]) -> Dict[str, str]:
+    def _dedup_one_table(
+        self, conn, table: str, etype: str, stats: Dict[str, object]
+    ) -> Dict[str, str]:
         """把 ``table`` 的活行(is_deleted=0)按确定性标识去重收敛, 返回 ``{旧 id: 幸存 id}`` 重指图。
 
         每组(同 org_id+target_id): 取 LWW(updated_at 最新)内容写到 ``id=target_id`` 的幸存行
@@ -2084,7 +2084,11 @@ class Database:
             # 幸存基线 = LWW(updated_at 最新, 平手按 revision/id 稳定排序取头)。
             ordered = sorted(
                 grp,
-                key=lambda r: (_epoch(r.get("updated_at")), int(r.get("revision") or 0), str(r["id"])),
+                key=lambda r: (
+                    _epoch(r.get("updated_at")),
+                    int(r.get("revision") or 0),
+                    str(r["id"]),
+                ),
                 reverse=True,
             )
             survivor = ordered[0]
@@ -2234,9 +2238,7 @@ class Database:
         backup_path = self._backup_before_dedup()
         stats: Dict[str, object] = {"status": "ok", "backup": backup_path}
         with self.transaction() as conn:
-            id_map = self._dedup_one_table(
-                conn, "cloud_contract_ledger", "contract_ledger", stats
-            )
+            id_map = self._dedup_one_table(conn, "cloud_contract_ledger", "contract_ledger", stats)
             self._dedup_repoint_contract_children(conn, id_map, stats)
             self._dedup_one_table(
                 conn, "cloud_contract_ledger_lines", "contract_ledger_line", stats
@@ -2892,8 +2894,14 @@ class FlowTransactionDAO:
                 time.time(),
                 record_key,
                 # 卡顿根治: 识别结果没变 → 上面 WHERE 判同为假 → 0 行受影响 → updated_at 不churn。
-                project_id, project_name, project_state, project_method,
-                vendor_id, vendor_name, vendor_state, vendor_method,
+                project_id,
+                project_name,
+                project_state,
+                project_method,
+                vendor_id,
+                vendor_name,
+                vendor_state,
+                vendor_method,
             ),
         )
 
@@ -2928,8 +2936,17 @@ class FlowTransactionDAO:
             )
             """,
             (
-                project_id, project_name, state, method, score, time.time(), record_key,
-                project_id, project_name, state, method,
+                project_id,
+                project_name,
+                state,
+                method,
+                score,
+                time.time(),
+                record_key,
+                project_id,
+                project_name,
+                state,
+                method,
             ),
         )
 
@@ -2962,8 +2979,17 @@ class FlowTransactionDAO:
             )
             """,
             (
-                vendor_id, vendor_name, state, method, score, time.time(), record_key,
-                vendor_id, vendor_name, state, method,
+                vendor_id,
+                vendor_name,
+                state,
+                method,
+                score,
+                time.time(),
+                record_key,
+                vendor_id,
+                vendor_name,
+                state,
+                method,
             ),
         )
 
@@ -4389,6 +4415,40 @@ class ProjectBudgetVersionDAO:
             "AND is_current=1 AND COALESCE(is_deleted,0)=0",
             (org_id, project_id),
         )
+
+    def current_for_projects(self, org_id: str, project_ids) -> Dict[str, sqlite3.Row]:
+        """批量取多项目「当前预算版本」(卡顿·修#9.2: 替代逐 pid ``current_for_project`` 的 N+1)。
+
+        返回 ``{project_id: row}``; 没有当前版本 / 被软删的项目不出现在 dict 里。
+        **算法等价**: WHERE 条件与 ``current_for_project`` 逐字相同(``is_current=1`` + 未软删),
+        只是把 N 条单项目查询合并成 ⌈N/800⌉ 条 IN-list 查询。``is_current`` 在每个项目内唯一
+        (``add_version`` 设新版本 current 时把旧版翻 history), 故同 pid 至多一行; 防御性地
+        「首行优先」与 ``fetchone`` 行为一致。``COSTFLOW_BATCH_DB_PREFETCH=0`` 时逐条回退,
+        与老路径逐字节相同。"""
+        out: Dict[str, sqlite3.Row] = {}
+        pids = [str(p) for p in (project_ids or [])]
+        if not pids:
+            return out
+        if not _BATCH_DB_PREFETCH:
+            for pid in pids:
+                if pid in out:
+                    continue
+                r = self.current_for_project(org_id, pid)
+                if r is not None:
+                    out[pid] = r
+            return out
+        for chunk in _chunks(pids):
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.db.fetchall(
+                f"SELECT * FROM cloud_project_budget_versions WHERE org_id=? "
+                f"AND project_id IN ({placeholders}) AND is_current=1 AND COALESCE(is_deleted,0)=0",
+                (org_id, *chunk),
+            )
+            for r in rows:
+                pid = str(r["project_id"])
+                if pid not in out:  # 首行优先, 与 fetchone 一致(唯一性下即唯一行)
+                    out[pid] = r
+        return out
 
     def history_for_project(self, org_id: str, project_id: str) -> List[sqlite3.Row]:
         return self.db.fetchall(
