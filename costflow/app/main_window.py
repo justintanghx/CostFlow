@@ -533,8 +533,13 @@ class MainWindow(
             return ""
 
     # 各类主数据 → 其镜像表(同步下来变更检测用)。
+    # 修#4 A.2(对抗审查漏洞#4·2026-06-24): 'project' 必含 cloud_project_mapping(项目别名映射)。
+    # 它是识别输入(split_cache._master_data_fingerprint 已计入), 但这里原先漏了 → 别机加项目别名
+    # (写 cloud_project_mapping)+同 sync 拉新流程行时, master_changed 对 'project' 为空 → 走窄化重拆
+    # → 受新别名影响的其余流程停在旧识别直到重启。补上后: 别名变 → master_changed 含 'project'(∈
+    # recog_inputs)→ _v2_on_background_sync_finished 退回全量重拆全部按新别名重识别, 闭合滞后。
     _V2_MASTER_TABLES = {
-        "project": ("cloud_project_master", "cloud_project_profile"),
+        "project": ("cloud_project_master", "cloud_project_profile", "cloud_project_mapping"),
         "vendor": ("cloud_vendor_master", "cloud_vendor_mapping"),
         "cost_code_dict": ("cloud_cost_code_dict",),
         "contract": (
