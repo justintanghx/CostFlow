@@ -136,6 +136,11 @@ class MainWindow(
         self.excel_path = ""
         self.all_records = []
         self.filtered_records = []
+        # 修#6(卡顿·用户逃生舱·2026-06-24): 「暂停重算」状态。暂停期间只停界面重算/重画,
+        # 编辑写库/入队/同步全照常(见 _v2_toggle_recompute_pause)。不持久化(重启默认 False,
+        # 防忘了关)。_v2_pending_refresh 记暂停期间是否积累过刷新, 恢复时一次性算清。
+        self._v2_recompute_paused = False
+        self._v2_pending_refresh = False
         self.task_list = []
         self.active_tasks_by_row = {}
         self.failed_task_list = []
@@ -686,6 +691,12 @@ class MainWindow(
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
             applied = pull.get("source_applied") or pull.get("split_applied")
+            # 修#6(用户逃生舱): 主动「暂停重算」期间, 同步拉到的新源不立即重导(那是最重的
+            # load_default_excel, 整 UI 空白)。数据已落本地 DB, 只标记待办; 恢复(再点按钮 / 切视角 /
+            # 立即重算)时由 _v2_run_pending_source_reload 一次性补做, 不丢任何新数据。
+            if applied and getattr(self, "_v2_recompute_paused", False):
+                self._v2_source_reload_pending = True
+                return
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
                 # ★对抗审查(2026-06-23, 红线): 更新后强制完整重算未完成前, 不立即重导同步拉来的新源——
                 # 重导会替换拆分引擎、与重算 worker 半写 split_rows 打架, 还会经 _on_v2_loaded 起第二个
@@ -722,6 +733,76 @@ class MainWindow(
                     self._v2_source_reload_in_progress = False
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
             print(f"M4.3 源数据重载警告: {e}")
+
+    # ---- 修#6: 暂停重算 用户逃生舱 ----
+    def _v2_toggle_recompute_pause(self) -> None:
+        """切换「暂停重算」。暂停=只停界面重算/重画(_v2_refresh_grid / _v2_refresh_all_views /
+        同步重导 全短路); 编辑写库 + sync_queue 入队 + 推/拉云端 + 审计 全照常。恢复=一次性把
+        暂停期间积累的同步重导 + 视图刷新算清, 看到当前 DB 最新真实状态。数据 100% 安全(只暂停显示层)。"""
+        if getattr(self, "_v2_recompute_paused", False):
+            self._v2_unpause_recompute(do_refresh=True)
+        else:
+            self._v2_recompute_paused = True
+            self._v2_update_pause_ui()
+
+    def _v2_force_recompute_now(self) -> None:
+        """「立即重算」菜单: 解除暂停(若在暂停)并强制把当前数据完整算一遍刷新一次。
+        非暂停时也可用作「手动强制刷新」。"""
+        self._v2_unpause_recompute(do_refresh=True)
+
+    def _v2_unpause_recompute(self, do_refresh: bool = True) -> None:
+        """解除暂停的单一入口(供按钮 / 立即重算 / 切视角 共用)。
+
+        先补做暂停期间被推迟的「同步拉到新源」的重导(它内部会重拆 + 刷新, 不丢新数据),
+        再按需做一次完整视图刷新。``do_refresh=False`` 给「切视角」用——切换流程本身随后会刷新新视角,
+        不必在这里多刷一次。"""
+        self._v2_recompute_paused = False
+        self._v2_update_pause_ui()
+        reloaded = False
+        try:
+            if getattr(self, "_v2_source_reload_pending", False) and hasattr(
+                self, "_v2_run_pending_source_reload"
+            ):
+                self._v2_run_pending_source_reload()  # 内部 load_default_excel → 重拆 + 刷新
+                reloaded = True
+        except Exception as e:  # noqa: BLE001 — 补重导失败不连累恢复
+            print(f"resume recompute reload warning: {e}")
+        pending = bool(getattr(self, "_v2_pending_refresh", False))
+        self._v2_pending_refresh = False
+        if do_refresh and not reloaded and pending:
+            try:
+                self._v2_refresh_all_views(self.filtered_records)
+            except Exception as e:  # noqa: BLE001
+                print(f"resume recompute refresh warning: {e}")
+
+    def _v2_update_pause_ui(self) -> None:
+        """同步「暂停重算」按钮外观 + 状态栏常驻提示。"""
+        paused = getattr(self, "_v2_recompute_paused", False)
+        btn = getattr(self, "_v2_pause_btn", None)
+        if btn is not None:
+            btn.setText("🟠 已暂停重算" if paused else "暂停重算")
+            btn.setStyleSheet(
+                "QToolButton{background:#F59E0B;color:white;font-weight:bold;"
+                "border-radius:4px;padding:2px 8px;}"
+                if paused
+                else ""
+            )
+            btn.setToolTip(
+                "已暂停界面重算 — 改动照常保存和同步, 视图停在暂停那一刻。点这里或切换视角即恢复并一次性算清。"
+                if paused
+                else "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
+                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
+            )
+        try:
+            if paused:
+                self.statusBar().showMessage(
+                    "🟠 已暂停重算 — 改动正常保存和同步, 视图是陈旧的; 点「已暂停重算」或切视角即重算"
+                )
+            elif getattr(self, "_v2_pause_status_active", False):
+                self.statusBar().clearMessage()
+        except Exception:
+            pass
+        self._v2_pause_status_active = paused
 
     def _v2_show_reconcile(self) -> None:
         """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
@@ -1963,8 +2044,28 @@ class MainWindow(
             "数字由正确性裁判保证不变; 如遇异常可在此关闭回到同步。"
         )
         self._v2_fast_path_act.toggled.connect(self._v2_on_toggle_fast_path)
+        # 修#6: 「立即重算」—— 暂停期间(或任何时候)手动强制把当前数据完整算一遍并显示最新。
+        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
+            _act_recompute = cache_menu.addAction("立即重算", self._v2_force_recompute_now)
+            _act_recompute.setToolTip(
+                "立刻把当前数据完整重算一遍并刷新视图(暂停期间用它一次性看最新)。"
+            )
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
+
+        # 修#6(卡顿·用户逃生舱): 「暂停重算」按钮 —— 即使所有提速修都失效, 用户也能一键跳出「被卡」
+        # 状态。点击=只暂停界面重算/重画, 编辑/同步照常; 再点或切视角即恢复并一次性算清。flag
+        # COSTFLOW_PAUSE_RECOMPUTE_BUTTON=0 时不出现(退回零按钮老行为)。
+        self._v2_pause_btn = None
+        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
+            self._v2_pause_btn = QToolButton(self)
+            self._v2_pause_btn.setText("暂停重算")
+            self._v2_pause_btn.setToolTip(
+                "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
+                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
+            )
+            self._v2_pause_btn.clicked.connect(self._v2_toggle_recompute_pause)
+            grid_bar.addWidget(self._v2_pause_btn)
 
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
