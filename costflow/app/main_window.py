@@ -6016,6 +6016,15 @@ def _write_boot_log() -> None:
 
 
 def main():
+    # ★2026-06-25 Velopack hook 处理: Velopack 装/升级后会用 --veloapp-install <ver> /
+    # --veloapp-updated <ver> / --veloapp-obsoleted <ver> / --veloapp-firstrun 启动一次 app
+    # 让 app 跑 health check, Velopack 等它退. CostFlow GUI 启动后不会自动退, hook 30 秒
+    # 超时 → "安装部分成功" 误警告. 看到这些参数立刻退出, 让 hook 秒收到 0 退码.
+    # 详见 https://docs.velopack.io/integrating/hooks
+    for arg in sys.argv[1:]:
+        if arg.startswith("--veloapp-"):
+            _write_boot_log()  # 仍记录这次 hook 启动 (含 vp_hook=install/updated/...)
+            sys.exit(0)
     # ★boot.log 自记录(2026-06-24 owner 反馈"正经软件不会问用户装哪") — 每次启动留痕,
     # 任何更新失败都能从 %APPDATA%\CostFlow\boot.log 查到准确历史。
     _write_boot_log()
