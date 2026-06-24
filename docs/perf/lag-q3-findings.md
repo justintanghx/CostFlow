@@ -319,3 +319,14 @@ REJECT「删第二次全表读」顺带提出 hydrate_recognition_from_db 可能
 3. hydrate 读 flow_transactions(已是用户值)→ 不冲掉。
 REJECT 分析的漏洞=误以为 flow_transactions 只存自动值; 实际编辑也写 flow_transactions。
 owner 真库 cell_state 表为空(0 行)→ 当前零影响。守卫 tests/test_vendor_override_preserved.py 2 测钉死不变量。
+
+## ★★ 真实墙钟实测 vs cProfile (2026-06-24, 关键教训)
+cProfile 的 tottime 对**百万次微小调用**(difflib/_door_number)严重高估(每次调用的 profiler 开销累加)。
+逐项真库墙钟实测(bench, 真库 29,981 records):
+| 修 | cProfile 估计 | **真实墙钟** | 处置 |
+|---|---|---|---|
+| 修#14-18 启动加载 | — | **~2.2s (load 7.17s→4.98s, 30%)** | ✅保留(真有效) |
+| 修#13 门牌号分桶 | "5.5s" | **~1.3s (冷重拆 30.4s→29.2s)** | ✅保留(小但真) |
+| 修#19 模糊匹配长度带 | "16.5s" | **~0 (37.74 vs 37.47, 噪声内)** | ❌**已 revert**(字节等价但零提速=死复杂度, 在最敏感的识别函数里不值) |
+★教训: **提速必须真实墙钟实测, 不能信 cProfile tottime**(对调用密集代码高估十几倍)。2.1.11 真实冷路径
+收益 ≈ 3.5s(启动 2.2 + 冷重拆 1.3), 非 cProfile 暗示的 22s+。稳态编辑 37s→2.4s 是 2.1.10 的真实战果。
