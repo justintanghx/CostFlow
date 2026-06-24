@@ -75,6 +75,82 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
         # 同门牌号仍能匹配。
         self.assertIsNotNone(idx.resolve_one("1374 Hampton").matched)
 
+    # ---- ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配) 守卫 -----------
+    # a67de51 D5 只修了 Step 4 fuzzy 与 Step 2.5 主循环, 漏了 Step 2.5 fuzzy 回退 + Step 2 substring
+    # → 11893 被误识到 11891 / 1232 Fieldgate 被误识到 234 Kirk。本批补漏 + 守卫"多门牌号项目仍能
+    # 正确识别"(1348 Miller → 1334 & 1348 Miller Ave)与"别名表不被门牌号闸越权"。
+
+    def test_normalized_fuzzy_fallback_respects_door_number(self):
+        # owner case 1 真因: rapidfuzz WRatio("11893 berlyn dove ct", "11891 berlyn dove ct")
+        # 仅差一位数字 → 极高分, 旧代码经 Step 2.5 fuzzy 回退(line 455)无门牌号闸 → 误识到 11891。
+        idx = ProjectIndex(
+            [
+                Project(
+                    "S1234-00",
+                    "11891 Berlyn Dove Ct, Jurupa",
+                    door_number="11891",
+                    is_parent=True,
+                ),
+            ]
+        )
+        m = idx.resolve_one("11893 Berlyn Dove Ct")
+        self.assertIsNone(m.matched, f"门牌号 11893≠11891 严禁经 fuzzy 回退误配到 {m.matched}")
+        # 门牌号相同仍可识别(回归): 确认我们没把正路也堵了。
+        self.assertIsNotNone(idx.resolve_one("11891 Berlyn Dove Ct").matched)
+
+    def test_substring_path_respects_door_number(self):
+        # owner 范围扩展: substring 路径也扛门牌号闸。input "1234 X St" 是 "12345 X St" 的子串,
+        # 但 1234≠12345 是不同项目 → 不许匹配。
+        idx = ProjectIndex(
+            [
+                Project("S0002", "12345 Maple St", door_number="12345", is_parent=True),
+                Project("S0003", "1234 Maple St", door_number="1234", is_parent=True),
+            ]
+        )
+        m = idx.resolve_one("1234 Maple St")
+        # 应唯一命中 1234(S0003), 不命中 12345(尽管 "1234 maple st" 是 "12345 maple st" 子串)。
+        self.assertIsNotNone(m.matched)
+        self.assertEqual(m.matched.project_id, "S0003")
+
+    def test_multi_door_project_each_door_resolves(self):
+        # owner case 3: 多门牌号项目 1334 & 1348 Miller Ave —— 1348 与 1334 input 都应命中。
+        # 1347(不在项目门牌号集里)严禁命中。
+        idx = ProjectIndex(
+            [
+                Project(
+                    "S0500",
+                    "1334 & 1348 Miller Ave, San Jose",
+                    door_number="1334",
+                    is_parent=True,
+                ),
+            ]
+        )
+        self.assertIsNotNone(idx.resolve_one("1348 Miller Avenue").matched)
+        self.assertEqual(idx.resolve_one("1348 Miller Avenue").matched.project_id, "S0500")
+        self.assertIsNotNone(idx.resolve_one("1334 Miller Ave").matched)
+        self.assertEqual(idx.resolve_one("1334 Miller Ave").matched.project_id, "S0500")
+        # 1347 不在 {1334, 1348} 内 → 严禁。
+        self.assertIsNone(idx.resolve_one("1347 Miller Ave").matched)
+
+    def test_completely_different_address_stays_unmatched(self):
+        # owner case 2: 1232 Fieldgate Ave 街道+门牌号都与 234 Kirk Ave 不同, 严禁错配。
+        idx = ProjectIndex(
+            [
+                Project("S0700", "234 Kirk Ave", door_number="234", is_parent=True),
+            ]
+        )
+        m = idx.resolve_one("1232 Fieldgate Ave")
+        self.assertIsNone(m.matched, f"门牌号 1232≠234 严禁误配到 {m.matched}")
+
+    def test_alias_table_respects_user_intent_even_on_door_mismatch(self):
+        # 别名表是 owner 手工 {token: project_id} 映射, 走 ProjectResolver.aliases 直查 project_id;
+        # 用户**明确意图**, 自动闸不该越权。即便门牌号不同, 别名命中仍走 confirmed。
+        idx = ProjectIndex([Project("S0700", "234 Kirk Ave", door_number="234", is_parent=True)])
+        resolver = ProjectResolver(index=idx, aliases={"1232 fieldgate ave": "S0700"})
+        res = resolver.resolve_token("1232 Fieldgate Ave")
+        self.assertEqual(res.state, "confirmed", f"别名表未生效, state={res.state}")
+        self.assertEqual(res.project_id, "S0700")
+
 
 class ProjectMapTest(unittest.TestCase):
     def test_normalize_address_core_compacts_to_door_street_suffix(self):

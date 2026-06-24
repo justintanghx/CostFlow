@@ -1597,6 +1597,10 @@ class _FrozenPaintTableView(QTableView):
         super().scrollContentsBy(dx, dy)
         if dx and self._frozen_cols():
             self.viewport().update()  # 横滚后整刷, 冻结带重画在固定位置。
+            # ★同 Grid.scrollContentsBy: Qt QHeaderView 横滚用位拷贝不重画固定 x 那段, 冻结表头
+            #   会陈旧 → 强制整刷头部 viewport, 让 set_frozen_cols 类表头(MetricsHeaderView /
+            #   FreezeAwareHeaderView)在 paintEvent 中重画 _paint_frozen_region。
+            self.horizontalHeader().viewport().update()
 
     def indexAt(self, point):  # type: ignore[override]
         cols = self._frozen_cols()
@@ -2511,6 +2515,12 @@ class Grid(QTableView):
         super().scrollContentsBy(dx, dy)
         if dx and self._frozen_count > 0:
             self.viewport().update()  # 横滚后整刷, 冻结列重画在固定位置(否则随内容滚走)。
+            # ★横滚后表头错乱根治: Qt `QHeaderView::setOffset` 用 `viewport->scroll(dx,0)` 位拷贝
+            #   平移已绘像素, 只对新暴露的右缘条发 paintEvent → 固定 x=[0, frozen_w) 那段冻结表头
+            #   像素被位拷走、不在重画区里, 显成 "陈旧滚走的内容"(owner 报「横向拖拽时候表头出现
+            #   错乱」)。强制整刷头部 viewport, 让 GroupedHeader.paintEvent → _paint_frozen_region
+            #   在固定 x 整段重画(与主体冻结带同口径, 横滚也不再错位)。
+            self.horizontalHeader().viewport().update()
 
     def indexAt(self, point):  # type: ignore[override]
         """命中测试: 落在固定冻结带内的点映射回对应冻结单元格(否则会命中被滚到该位置的别列)。"""

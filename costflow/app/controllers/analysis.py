@@ -1904,7 +1904,10 @@ class AnalysisMixin:
     def _v2_show_change_log(self, project_id=None) -> None:
         """条23: 打开「修改记录」对话框, 显示增/删/改 + 恢复被删行。
 
-        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。"""
+        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。
+        ★Bug2(owner 2026-06-24): 对话框现在带「项目↔全部」切换按钮, 传入 ``on_reload`` 回调让用户在
+        弹窗内手动切换数据源; ``initial_project_id`` 记下入口默认的项目作用域(为空=以全局开)。
+        """
         if self._costflow_db is None:
             return
         try:
@@ -1912,21 +1915,73 @@ class AnalysisMixin:
             from costflow.views.change_log_dialog import ChangeLogDialog
 
             dao = ChangeLogDAO(self._costflow_db)
-            if project_id:
-                records = dao.list_by_project(str(project_id), limit=500)
-                title = "本项目修改记录"
-            else:
-                records = dao.list_global(limit=500)
-                title = "修改记录"
-            records = self._v2_humanize_change_records(records)
+            initial_pid = str(project_id or "")
+
+            def _load(pid: str):
+                if pid:
+                    recs = dao.list_by_project(pid, limit=500)
+                else:
+                    recs = dao.list_global(limit=500)
+                return self._v2_humanize_change_records(recs)
+
+            # 入口默认作用域: 给项目 id → 显本项目; 否则显全局。
+            records = _load(initial_pid)
+            title = "本项目修改记录" if initial_pid else "修改记录"
+            # 给「切回当前项目」按钮一个可读项目名(如有)。
+            initial_pname = ""
+            if initial_pid:
+                try:
+                    res = self._v2_project_resolver().resolve_token(initial_pid) if hasattr(self, "_v2_project_resolver") else None
+                    initial_pname = str(getattr(res, "project_name", "") or "") if res else ""
+                except Exception:
+                    initial_pname = ""
             dlg = ChangeLogDialog(
-                records, title=title, on_restore=self._v2_restore_change, parent=self
+                records,
+                title=title,
+                on_restore=self._v2_restore_change,
+                on_reload=_load,
+                initial_project_id=initial_pid,
+                initial_project_name=initial_pname,
+                parent=self,
             )
             dlg.exec()
         except Exception as e:  # noqa: BLE001
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+
+    def _v2_current_changelog_project_id(self):
+        """★Bug2(owner 2026-06-24): 顶部项目筛选**单选 1 个项目**时返回该项目 id(=「当前项目」语义);
+        0 选 / 全部 / 多选 → 返回 None(= 全局)。供「账户▾→修改记录…」智能入口判默认作用域。
+
+        项目筛选 state 里 ``selected_names`` 是项目名集合, 用 ProjectResolver 解析回 project_id。
+        失败一律退化到 None(全局), 永不抛错断送菜单。"""
+        try:
+            pf = getattr(self, "_v2_project_filter", None)
+            if pf is None:
+                return None
+            state = pf.state()
+            names = getattr(state, "selected_names", None) or set()
+            if len(names) != 1:
+                return None
+            name = next(iter(names))
+            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            if resolver is None:
+                return None
+            res = resolver.resolve_token(str(name))
+            pid = str(getattr(res, "project_id", "") or "")
+            return pid or None
+        except Exception:
+            return None
+
+    def _v2_show_change_log_smart(self) -> None:
+        """★Bug2(owner 2026-06-24): 账户▾→「修改记录…」智能入口。
+
+        顶部项目筛选**单选**了 1 个项目 → 默认按该项目作用域打开; 否则 → 默认全局。
+        对话框顶上有「项目↔全部」切换按钮, owner 可手切。
+        """
+        pid = self._v2_current_changelog_project_id()
+        self._v2_show_change_log(project_id=pid)
 
     def _v2_show_admin_log(self) -> None:
         """审计重做 Step3: 打开「管理日志」—— 只显权限/角色/账号等**管理操作**(kind='admin'),
@@ -2302,6 +2357,15 @@ class AnalysisMixin:
             more = f" 等 {len(affected)} 个项目" if len(affected) > 5 else ""
             msg += f"\n涉及项目: {preview}{more}。"
         QMessageBox.information(self, "合同台账导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(行数+文件名), 不淹账本。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="contract_line",
+            row_count=n,
+            file_name=_os.path.basename(path or ""),
+            view_label="合同台账导入",
+            label=f"{verb} 合同台账·{n} 份",
+        )
 
     def _v2_import_project_areas(self) -> None:
         """项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写
@@ -2792,6 +2856,15 @@ class AnalysisMixin:
         if purged:
             msg += f"\n清理历史空工种行 {purged} 条。"
         QMessageBox.information(self, "工人名单导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(新增/更新/清理 行数)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="worker",
+            row_count=int(added + updated),
+            file_name=_os.path.basename(path or ""),
+            view_label="工人名单导入",
+            label=f"工人名单导入·新增{added}·更新{updated}",
+        )
 
     def _v2_import_off_process_cost(self) -> None:
         """无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。
@@ -2923,6 +2996,16 @@ class AnalysisMixin:
         if bad_date:
             msg += f"\n其中 {bad_date} 条支付时间非 8 位 YYYYMMDD(已照原样导入, 但不会进付款视角分月, 请在表里更正)。"
         QMessageBox.information(self, "无流程成本导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 在已有逐行 insert 之上加一条汇总「修改记录」, 方便 owner
+        # 在记录里一眼看到"哪天/谁/从哪个文件导了多少条"——逐行记保留细节, 汇总记给纵览。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="off_process_cost",
+            row_count=added,
+            file_name=_os.path.basename(path or ""),
+            view_label="无流程成本导入",
+            label=f"无流程成本导入·{added} 条",
+        )
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
@@ -4588,6 +4671,15 @@ class AnalysisMixin:
             if wb is not None:
                 wb.reload()
         QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(导入的预算版本数 + 文件清单)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="budget",
+            row_count=imported,
+            file_name=", ".join(_os.path.basename(p or "") for p in (paths or [])),
+            view_label="项目预算导入",
+            label=f"项目预算导入·{imported} 个项目",
+        )
 
     def _v2_import_budget_file(self) -> None:
         """Top-toolbar "手动导入 → Budget 文件" entry point.

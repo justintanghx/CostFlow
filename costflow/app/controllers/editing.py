@@ -654,6 +654,25 @@ class EditingMixin:
             "project_master", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
         )
         self._v2_after_master_data_changed()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 项目信息主数据编辑进「修改记录」。改编号 = entity_key 用
+        # 新编号(实体已迁); 其余 = 原 project_id; project_id/name 双写以便对话框可读。
+        _entity_key = (
+            str(new or "").strip()
+            if col_key == "project_info_project_id" and str(new or "").strip()
+            else project_id
+        )
+        _new_name = (
+            str(new or "").strip() if col_key == "project_info_project_name" else cur_name
+        )
+        self._v2_log_field_edit(
+            entity_type="project_profile",
+            entity_key=_entity_key,
+            field_key=col_key,
+            old_value=old,
+            new_value=new,
+            project_id=_entity_key if _entity_key else project_id,
+            project_name=_new_name,
+        )
 
     def _v2_save_vendor_master_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑供应商视角里的标准供应商主数据列(Vendor ID / 收款单位)。
@@ -753,6 +772,23 @@ class EditingMixin:
             "vendor_master", vendor_id, {"org_id": LOCAL_ORG_ID, "vendor_id": vendor_id}
         )
         self._v2_after_master_data_changed()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 供应商主数据编辑进「修改记录」。改编号 = entity_key 用
+        # 新编号(实体已迁); 其余 = 原 vendor_id; 主数据是全局, project_id 留空(对话框显「全局主数据」)。
+        _v_entity_key = (
+            str(new or "").strip()
+            if col_key == "vendor_id" and str(new or "").strip()
+            else vendor_id
+        )
+        _v_name = str(new or "").strip() if col_key == "supplier_name" else cur_name
+        self._v2_log_field_edit(
+            entity_type="vendor",
+            entity_key=_v_entity_key,
+            field_key=col_key,
+            old_value=old,
+            new_value=new,
+            project_id="",
+            project_name=_v_name,
+        )
 
     def _v2_save_cost_code_dict_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑科目释义字典(cloud_cost_code_dict)的单元格。
@@ -800,6 +836,17 @@ class EditingMixin:
                 return
             self._v2_enqueue_sync("cost_code_dict", new_code, {"org_id": "local", "code": new_code})
             self._v2_reload_cost_code_index()
+            # ★Bug1 修改记录补漏(owner 2026-06-24): 在末尾空白行填 Cost Code 等于新建一条科目释义 →
+            # 进「修改记录」(insert·科目释义), 与其它主数据增行一致(沿用 _v2_log_master_change)。
+            try:
+                self._v2_log_master_change(
+                    action="insert",
+                    entity_type="cost_code",
+                    entity_key=new_code,
+                    label=new_code,
+                )
+            except Exception as _e:  # noqa: BLE001
+                print(f"cost_code insert log warning: {_e}")
             return
         cur = dao.get("local", code)
         if cur is None:
@@ -859,6 +906,20 @@ class EditingMixin:
             return
         self._v2_enqueue_sync("cost_code_dict", code, {"org_id": "local", "code": code})
         self._v2_reload_cost_code_index()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 科目释义字段编辑进「修改记录」。改 code = entity_key 用
+        # 新 code(实体已迁); 其余 = 原 code; 科目释义是全局字典, project_id 留空。
+        _cc_entity_key = (
+            str(new or "").strip() if col_key == "ccd_code" and str(new or "").strip() else code
+        )
+        self._v2_log_field_edit(
+            entity_type="cost_code",
+            entity_key=_cc_entity_key,
+            field_key=col_key,
+            old_value=old,
+            new_value=new,
+            project_id="",
+            project_name="",
+        )
 
     def _v2_save_contract_ledger_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑合同台账单元格（动态成本大改造 II, R1: 两层嵌套）。
@@ -920,6 +981,8 @@ class EditingMixin:
             except (KeyError, IndexError):
                 return default
 
+        _saved_ok = False
+        _is_line_edit = False
         try:
             if col_key in header_simple or col_key in regen_fields:
                 pids = contract_project_ids(cur)
@@ -948,6 +1011,7 @@ class EditingMixin:
                 dao.upsert_contract("local", cid, **kwargs)
                 if col_key in regen_fields:
                     self._v2_regenerate_contract_lines(cid)
+                _saved_ok = True
             elif col_key in line_fields:
                 cur_line = (
                     next((ln for ln in dao.lines_for(cid) if str(ln["id"]) == lid), None)
@@ -975,6 +1039,8 @@ class EditingMixin:
                     project_id=project,
                     raw_json=json.dumps({"user_edited": True}),
                 )
+                _saved_ok = True
+                _is_line_edit = True
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
@@ -982,6 +1048,24 @@ class EditingMixin:
         self._v2_enqueue_contract_sync(cid)  # M4.1c: 合同头 + 其全部明细一起入队
         # R10: 合同改动影响科目/费用类别等动态成本视图 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 合同台账编辑(头列/明细列)进「修改记录」。多项目合同的
+        # project_id 取首项目(对话框能在该项目本项目视图里见到一次, 全局视图始终能看到)。仅保存成功才记。
+        if _saved_ok:
+            _first_pid = ""
+            try:
+                _pids = contract_project_ids(cur)
+                _first_pid = str(_pids[0]) if _pids else ""
+            except Exception:
+                _first_pid = ""
+            self._v2_log_field_edit(
+                entity_type="contract_line" if _is_line_edit else "contract",
+                entity_key=(f"{cid}::{lid}" if _is_line_edit and lid else cid),
+                field_key=col_key,
+                old_value=old,
+                new_value=new,
+                project_id=_first_pid,
+                project_name=str(cur["contract_name"] or ""),
+            )
 
     def _v2_ledger_add_line(self, row_id: str) -> None:
         """合同台账右键「新增明细行」(反馈4a): 给该合同插入一条空明细(归属合同首项目), 供手填码/金额。
@@ -1314,12 +1398,27 @@ class EditingMixin:
             self._v2_enqueue_sync(
                 "worker_master", saved_wid, {"org_id": "local", "id": saved_wid}
             )
+            _wk_saved_ok = True
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "工人名单", f"保存工人名单失败：\n{e}")
+            _wk_saved_ok = False
+            saved_wid = wid
         # R10: 工人 Cost Code 改动影响科目视角 R4 归位 → 重算刷新所有视角。
         self._v2_recalc_and_refresh()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 工人名单字段编辑进「修改记录」。工人名单是全局主数据,
+        # project_id 留空; entity_key 用 saved_wid(新建行也带 id)。
+        if _wk_saved_ok:
+            self._v2_log_field_edit(
+                entity_type="worker",
+                entity_key=str(saved_wid or wid or ""),
+                field_key=col_key,
+                old_value=old,
+                new_value=new,
+                project_id="",
+                project_name=name,
+            )
 
     def _v2_save_off_process_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑无流程成本单元格(``row_id`` = ``offproc-{id}``, id 空=尾部「新增」行→新建)。
@@ -1514,7 +1613,27 @@ class EditingMixin:
         from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
 
         name = str(value or "").strip()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧值(已有归属合同的可读 label) → 审计可读。
+        _old_label = ""
+        try:
+            import json as _json
+            _r = self._costflow_db.fetchone(
+                "SELECT contract_ids_json FROM cloud_contract_row_overrides "
+                "WHERE org_id='local' AND row_id=? AND COALESCE(is_deleted,0)=0",
+                (str(row_id),),
+            )
+            _ids = _json.loads(_r["contract_ids_json"] or "[]") if _r is not None else []
+            if _ids:
+                _c = next(
+                    (c for c in ContractLedgerDAO(self._costflow_db).list_contracts("local") if str(c["id"]) == str(_ids[0])),
+                    None,
+                )
+                if _c is not None:
+                    _old_label = str(_c["contract_name"] or "") or str(_c["id"])
+        except Exception:
+            _old_label = ""
         ov = ContractRowOverrideDAO(self._costflow_db)
+        _saved_ok = False
         try:
             if not name:
                 ov.set("local", str(row_id), [])  # bug2: 强制空(而非 clear=恢复自动)
@@ -1535,12 +1654,44 @@ class EditingMixin:
                         "",
                     )
                 ov.set("local", str(row_id), [cid] if cid else [])
+            _saved_ok = True
         except Exception as e:
             print(f"_v2_save_attributed_contract warning: {e}")
         self._v2_enqueue_sync(  # 全量上云: 合同人工归属覆盖镜像同步(增改/清空[软删]都同步)
             "contract_row_override", str(row_id), {"org_id": "local", "row_id": str(row_id)}
         )
         self._v2_refresh_grid()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 「归属合同」覆盖进「修改记录」, entity_type='cell',
+        # field 用可读名「归属合同」; 项目上下文按所在拆分行解析(全局合同也能见)。
+        if _saved_ok:
+            try:
+                _rec_id = self._v2_row_id_to_record_id(str(row_id)) if hasattr(self, "_v2_row_id_to_record_id") else -1
+            except Exception:
+                _rec_id = -1
+            _proj_id = ""
+            _proj_name = ""
+            try:
+                _proj_id = self._v2_row_project_id(row_id) or ""
+                _eng = getattr(self, "_costflow_split_engine", None)
+                if _eng is not None:
+                    _r = getattr(_eng, "all_rows", {}).get(str(row_id))
+                    if _r is not None:
+                        _proj_name = str(
+                            getattr(_r, "recognized_project_name", "")
+                            or getattr(_r, "project_name", "")
+                            or ""
+                        )
+            except Exception:
+                pass
+            self._v2_log_field_edit(
+                entity_type="cell",
+                entity_key=str(_rec_id) if _rec_id and int(_rec_id) >= 0 else str(row_id),
+                field_key="归属合同",
+                old_value=_old_label,
+                new_value=name,
+                project_id=_proj_id,
+                project_name=_proj_name,
+            )
 
     def _v2_set_include_in_dynamic(self, record_id: int, value) -> None:
         """用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。
@@ -1550,6 +1701,17 @@ class EditingMixin:
         if self._costflow_db is None or record_id < 0:
             return
         flag = "是" if str(value or "").strip() == "是" else "否"
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 编辑前抓旧值(cell_state 直查, DAO 无 get) 让审计可读。
+        _old_flag = ""
+        try:
+            _row = self._costflow_db.fetchone(
+                "SELECT value FROM cell_state WHERE record_id=? AND column=?",
+                (record_id, "include_in_dynamic"),
+            )
+            if _row is not None:
+                _old_flag = str(_row["value"] or "")
+        except Exception:
+            _old_flag = ""
         try:
             from costflow.db import CellStateDAO
             from costflow.dynamic_cost import INCLUDE_IN_DYNAMIC_COL
@@ -1580,6 +1742,30 @@ class EditingMixin:
         except Exception as e:  # pragma: no cover - defensive
             print(f"include_in_dynamic cache invalidate warning: {e}")
         self._v2_refresh_all_views()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 「是否计入动态」勾选进「修改记录」, 与流水其它 cell
+        # 编辑同 entity_type='cell', field_key 用可读名「计入动态」便于看记录就懂。
+        _proj_id = ""
+        _proj_name = ""
+        if rec is not None:
+            _proj_id = str(
+                getattr(rec, "recognized_project_id", "")
+                or getattr(rec, "sw_project_addr", "")
+                or ""
+            )
+            _proj_name = str(
+                getattr(rec, "recognized_project_name", "")
+                or getattr(rec, "project_name", "")
+                or ""
+            )
+        self._v2_log_field_edit(
+            entity_type="cell",
+            entity_key=str(record_id),
+            field_key="计入动态",
+            old_value=_old_flag,
+            new_value=flag,
+            project_id=_proj_id,
+            project_name=_proj_name,
+        )
 
     def _v2_save_cost_summary_field(self, row_id: str, col_key: str, value) -> None:
         if self._costflow_db is None:

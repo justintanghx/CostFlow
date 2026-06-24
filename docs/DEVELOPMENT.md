@@ -144,7 +144,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Data load | `costflow/workers/load_worker.py`, `costflow/loader.py`, `costflow/app/controllers/workbook.py` | Load SQLite `flow_transactions`, build `Record`s and attach cost-code/project/vendor indices. |
 | Project / vendor resolution | `costflow/project_map.py`, `costflow/app/controllers/project_resolution.py` | Match each record's address/name to a known project/vendor with alias and fuzzy rules; expose a project filter. |
 | Amount split & classification | `costflow/split_engine.py`, `costflow/amount_classifier.py`, `costflow/workers/split_worker.py` | Decompose each amount into typed components (hard/soft cost, fees) and precompute split rows in the background. |
-| Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, fee-category and metrics views (table + matrix variants). The active cost-summary UI now exposes the redesign fixed-column set rather than the older abbreviated summary columns. (旧「合约视角」`ViewMode.CONTRACT` 已退役, 由「合同台账」`CONTRACT_LEDGER` 承载。) |
+| Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, contract, fee-category and metrics views (table + matrix variants). The active cost-summary UI now exposes the redesign fixed-column set rather than the older abbreviated summary columns. |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/grid_controller.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. |
 | Cell editing + undo | `costflow/app/controllers/editing.py` | `CellEditCommand` undo stack; edits persist to SQLite (`cell_state`) for local display and future cloud sync. |
 | Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py`, `costflow/views/excel_header_menu.py`, `costflow/services/grid_filter_sort.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs` (including `HeaderFilterSpec` round-trip); shared header sort/filter helpers power the main grid, scoped workbench and pop-out grid.
@@ -157,7 +157,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Shared field catalog | `costflow/field_catalog.py`, `costflow/views/grid_columns.py` | Define the frozen UI redesign field keys, prefixes, source-column mappings and legacy grid-column bridge so presenters, grids, imports, filters, formulas and reports can share one dictionary. |
 | Master data sync & recognition cache | `costflow/master_data_sync.py`, `costflow/project_map.py`, `costflow/db.py` | Mirror Project/Vendor master rows into local SQLite, reuse the existing project/vendor resolvers, and write automatic recognition results into `flow_transactions.recognized_*` cache columns. |
 | Project cost summary / project info redesign services | `costflow/services/project_views.py`, `costflow/views/grid_columns.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/editing.py`, `costflow/app/controllers/grid_controller.py` | Build Phase 4/5/6 project cost summary and project info presenters from local SQLite mirror tables; expose the cost summary and Project Info PyQt grid views, formula fields, custom-column management, service-backed column preferences, permission-aware editable fields and project profile writes with audit/sync queue entries. |
-| Unified analysis redesign presenters | `costflow/services/analysis_views.py` | Provide Phase 8 service-level presenters for flow, scope cost-code, supplier, fee category and cost metrics views using shared field semantics, leaf split amounts, project/vendor mapping and cost summary formulas. (旧 contract-planning 视角随合约视角退役删除。) |
+| Unified analysis redesign presenters | `costflow/services/analysis_views.py` | Provide Phase 8 service-level presenters for flow, scope cost-code, contract planning, supplier, fee category and cost metrics views using shared field semantics, leaf split amounts, project/vendor mapping and cost summary formulas. |
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
 | Auth, permissions and scoped windows | `costflow/services/permissions.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Provide Phase 10 local Supabase Auth mirror services, account approval, role/project permission checks with allow/deny reasons, and Phase 13 cost-owner/project-type/project scoped presenter filtering plus a non-modal PyQt scoped workbench that reuses existing cost summary, report and analysis services. |
 | Source versioning and background refresh | `costflow/services/source_versioning.py` | Provide Phase 11 local source version records, row fingerprints, incremental import decisions, manual-edit overwrite prompts, rollback payloads and mockable headless browser refresh status handling without hitting Lark/Ramp or a real browser. |
@@ -959,8 +959,8 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Packages (dirs with `__init__.py`) | 9 |
 | Modules (`.py` files) | 210 |
 | Classes | 352 |
-| Module-level functions | 1003 |
-| Methods (functions inside classes) | 2466 |
+| Module-level functions | 1008 |
+| Methods (functions inside classes) | 2474 |
 
 ### Cluster: `costflow (root)`
 
@@ -986,7 +986,7 @@ _Foundation / domain modules (package root)._
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 5 | 14 | 8 | Master-data mirror sync and flow recognition cache services. |
 | `costflow/paths.py` | 0 | 18 | 0 | Application-root path resolution and the standard project folders. |
-| `costflow/project_map.py` | 10 | 22 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
+| `costflow/project_map.py` | 10 | 23 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 14 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
 | `costflow/split_engine.py` | 6 | 3 | 57 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
 | `costflow/text_utils.py` | 0 | 15 | 0 | Pure text / record parsing helpers. |
@@ -1011,14 +1011,14 @@ _MainWindow controller mixins (one responsibility each)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
-| `costflow/app/controllers/analysis.py` | 1 | 0 | 136 | Summary views, data imports, AI analysis and translation for the main window. |
+| `costflow/app/controllers/analysis.py` | 1 | 0 | 138 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/download_controller.py` | 1 | 0 | 33 | Download workflow + legacy-table bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 4 | 0 | 54 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 43 | Filtering, header-state and search behavior for the CostFlow main window. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 100 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 14 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/navigation.py` | 1 | 0 | 30 | 导航控制器（大改造 Part1 Phase3 起）。 |
-| `costflow/app/controllers/persistence.py` | 1 | 0 | 22 | Persistence, cache and local-save behavior for the CostFlow main window. |
+| `costflow/app/controllers/persistence.py` | 1 | 0 | 24 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 15 | Project- and vendor-resolution behavior for the CostFlow main window. |
 | `costflow/app/controllers/refresh.py` | 1 | 1 | 25 | Lark / Ramp data-refresh orchestration for the main window. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 22 | Workbook loading and v2-state initialization for the main window. |
@@ -1162,10 +1162,10 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/ai_settings_dialog.py` | 1 | 0 | 15 | AI provider configuration dialog (Phase 18). |
 | `costflow/views/app_widgets.py` | 8 | 0 | 58 | Widget, dialog and table-model classes used by the CostFlow app shell. |
 | `costflow/views/budget_detail_dialog.py` | 1 | 3 | 5 | 科目视角重做 Step 3(owner 2026-06-13): 右键「查看该码预算明细」只读弹窗。 |
-| `costflow/views/budget_sheet.py` | 3 | 3 | 60 | Per-project budget sheet widget for the 项目预算 工作簿 (Feature 2). |
+| `costflow/views/budget_sheet.py` | 3 | 3 | 61 | Per-project budget sheet widget for the 项目预算 工作簿 (Feature 2). |
 | `costflow/views/budget_workbook.py` | 6 | 2 | 42 | 项目预算 工作簿视角 (Feature 2). |
 | `costflow/views/cell_history_dialog.py` | 1 | 1 | 2 | 单元格历史查看对话框 (右键 →「查看单元格历史」)。 |
-| `costflow/views/change_log_dialog.py` | 1 | 2 | 4 | 条23 修改记录与恢复对话框 (主数据工具条「查看修改记录…」)。 |
+| `costflow/views/change_log_dialog.py` | 1 | 2 | 7 | 条23 修改记录与恢复对话框 (主数据工具条「查看修改记录…」)。 |
 | `costflow/views/cloud_login_dialog.py` | 3 | 3 | 24 | Cloud sync login dialog (Phase 19 — stub). |
 | `costflow/views/column_dialog.py` | 1 | 0 | 5 | Column show/hide dialog (Batch B4). |
 | `costflow/views/column_mapping_dialog.py` | 2 | 0 | 4 | Generic column-mapping dialog for ad-hoc Excel imports (Phase 6.2). |
@@ -1195,7 +1195,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/payment_chart.py` | 0 | 4 | 0 | 付款视角柱状+折线图 —— 大改造III C1c。 |
 | `costflow/views/payment_view.py` | 0 | 5 | 0 | 付款视角(需求1)的列/行构建 —— 大改造III C1b。 |
 | `costflow/views/payment_widget.py` | 1 | 1 | 11 | 付款视角复合控件 —— 大改造III C1d。 |
-| `costflow/views/presenter.py` | 0 | 72 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
+| `costflow/views/presenter.py` | 0 | 76 | 0 | Build ``GridRow`` payloads for the grid (item 8). |
 | `costflow/views/project_filter.py` | 3 | 2 | 46 | Project filter widget (重构版). |
 | `costflow/views/project_picker_dialog.py` | 1 | 0 | 8 | 项目选择浮层对话框 —— 大改造III 反馈5。 |
 | `costflow/views/reconcile_dialog.py` | 1 | 0 | 5 | 数据对账窗口 (硬化 C) —— 本机 vs 云端逐表行数体检, 对不上标红。 |

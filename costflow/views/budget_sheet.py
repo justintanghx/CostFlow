@@ -146,6 +146,9 @@ class BudgetSheetModel(QAbstractTableModel):
     """
 
     edited = pyqtSignal(bool)  # after an in-place edit; arg = recognition/merges changed
+    # ★Bug1 修改记录补漏(owner 2026-06-24): 单元格编辑 (row, col, old, new) 信号 → 上层 widget 接到后
+    # 写「修改记录」(audit_log, entity_type='budget')。col=0 是识别 Cost Code 覆盖, col≥2 是 Excel 数据列。
+    cellEdited = pyqtSignal(int, int, str, str)
 
     def __init__(
         self,
@@ -329,6 +332,8 @@ class BudgetSheetModel(QAbstractTableModel):
             row.append("")
         if str(row[oc]) == text:
             return True
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧值, 发 cellEdited 信号供上层写审计。
+        _old_text = str(row[oc] or "")
         row[oc] = text
         self.dataChanged.emit(index, index)
         recog_changed = False
@@ -336,6 +341,7 @@ class BudgetSheetModel(QAbstractTableModel):
         if not overridden and oc in self._recog_source_cols():
             self._recompute()  # 改了 Cost Code/名称/描述 列 → 该行重识别
             recog_changed = True
+        self.cellEdited.emit(r, c, _old_text, text)
         self.edited.emit(recog_changed)
         return True
 
@@ -368,6 +374,12 @@ class BudgetSheetModel(QAbstractTableModel):
 
     def _set_cost_code_override(self, r: int, text: str) -> bool:
         text = (text or "").strip()
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧识别码用于审计。
+        _old_cc = ""
+        try:
+            _old_cc = str((self._recognized.get(str(r)) or {}).get("cost_code") or "")
+        except Exception:
+            _old_cc = ""
         cc, dz = "", ""
         if text:
             entry = self._index.get(text) if self._index is not None else None
@@ -378,6 +390,7 @@ class BudgetSheetModel(QAbstractTableModel):
         self._recognized[str(r)] = {"cost_code": cc, "desc_zh": dz, "override": True}
         self.dataChanged.emit(self.index(r, 0), self.index(r, 1))
         self._recompute()  # 继承/合并随之更新; 本行 override 被保留
+        self.cellEdited.emit(r, 0, _old_cc, cc)
         self.edited.emit(True)
         return True
 
@@ -596,6 +609,8 @@ class BudgetSheetWidget(QWidget):
         self._update_footer()
         if self._editable:
             self.model.edited.connect(self._on_model_edited)
+            # ★Bug1 修改记录补漏(owner 2026-06-24): 项目预算单元格编辑写「修改记录」(audit_log)。
+            self.model.cellEdited.connect(self._log_cell_edit)
             self._install_editing()
             self._setup_label_strip()
 
@@ -977,6 +992,50 @@ class BudgetSheetWidget(QWidget):
         self._refresh_parsed_from_model()
         self._update_footer()
         self._persist()
+
+    def _log_cell_edit(self, row: int, col: int, old_text: str, new_text: str) -> None:
+        """★Bug1 修改记录补漏(owner 2026-06-24): 项目预算单元格编辑 → audit_log(entity_type='budget')。
+
+        - ``field_key`` 给可读名: col=0 → 「识别 Cost Code」; col≥2 → 该 Excel 列的 label_map 字段名;
+        - ``entity_key`` = project_id + 行号(``{pid}::r{row}``), 让单格历史可聚合;
+        - ``project_id/name`` 跟随当前预算所在项目, 让按项目筛能见。
+        失败只打印不阻断编辑。"""
+        if self._dao is None:
+            return
+        db = getattr(self._dao, "db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import ChangeLogDAO
+
+            pid = self.project_id()
+            pname = str(self._parsed.get("project_name") or "")
+            if col == 0:
+                field = "识别 Cost Code"
+            else:
+                oc = col - 2
+                field = str(self.model._label_map.get(str(oc)) or f"col{oc}")
+            # 登录用户: 顶层窗口(MainWindow) 已混入 _v2_current_user_name; 取不到则留空。
+            user = ""
+            try:
+                wnd = self.window()
+                if wnd is not None and hasattr(wnd, "_v2_current_user_name"):
+                    user = str(wnd._v2_current_user_name() or "")
+            except Exception:
+                user = ""
+            ChangeLogDAO(db).log_modify(
+                entity_type="budget",
+                entity_key=f"{pid}::r{int(row)}",
+                field_key=field,
+                old_value=str(old_text or ""),
+                new_value=str(new_text or ""),
+                project_id=str(pid or ""),
+                project_name=pname,
+                created_by=user,
+                source_window="项目预算工作簿",
+            )
+        except Exception as e:
+            print(f"budget cell audit warning: {e}")
 
     def _refresh_parsed_from_model(self) -> None:
         """Keep ``self._parsed`` in step with live edits so the footer / detail-sum recompute

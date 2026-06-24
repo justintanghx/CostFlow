@@ -65,6 +65,11 @@ class ContractMatchResult:
     # key=(归一化项目, 裸 Cost Code)。项目取合同台账 project_id 文本(控制层已规范成主数据项目名)。
     incurred_by_project_code: Dict[Tuple[str, str], float] = field(default_factory=dict)
     names_by_project_code: Dict[Tuple[str, str], List[str]] = field(default_factory=dict)
+    # ★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: names_by_project_code 只存 name, 无 vendor/
+    # method/total_amount, 致 _g_contract_names 走 Branch B(无流程合同) 时 metadata 全空。这里加一份
+    # 同 key 下的**完整合同 dict 列表**(_contract_dict 形状), 供 presenter Branch B 走与 Branch A 同款
+    # formatter。一个 contract_id 在同一 (proj, code) 只入一次。
+    dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = field(default_factory=dict)
 
 
 def _contract_dict(c: LedgerContract, code: str = "", amount_override=None) -> dict:
@@ -147,6 +152,10 @@ def match_contracts(
     # 本批5: 同一聚合按项目分桶。
     incurred_by_project_code: Dict[Tuple[str, str], float] = defaultdict(float)
     names_by_project_code: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    # ★Owner 2026-06-24 合同范围列 metadata 补漏: 按 (proj, code) 索引一份**完整合同 dict 列表**,
+    # 供 presenter 无流程合同分支显完整 metadata(合同金额/供应商/承包方式), 与有流程合同同款。
+    dicts_by_project_code: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
+    _seen_cid_in_pkey: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
     for c in contracts:
         proj = _norm(c.project)
         for code, amt in c.lines:
@@ -160,6 +169,11 @@ def match_contracts(
             incurred_by_project_code[pkey] += float(amt or 0.0)
             if c.name and c.name not in names_by_project_code[pkey]:
                 names_by_project_code[pkey].append(c.name)
+            # 同合同 (contract_id) 在同 (proj, code) 只入一次完整 dict; 沿用 _contract_dict 形状。
+            _cid = str(c.contract_id or "")
+            if _cid and _cid not in _seen_cid_in_pkey[pkey]:
+                _seen_cid_in_pkey[pkey].add(_cid)
+                dicts_by_project_code[pkey].append(_contract_dict(c, code))
 
     contracts_by_row: Dict[str, dict] = {}
     uncontracted_by_code: Dict[str, float] = defaultdict(float)
@@ -232,4 +246,5 @@ def match_contracts(
         ambiguous_row_ids=ambiguous,
         incurred_by_project_code={k: round(v, 2) for k, v in incurred_by_project_code.items()},
         names_by_project_code=dict(names_by_project_code),
+        dicts_by_project_code=dict(dicts_by_project_code),
     )

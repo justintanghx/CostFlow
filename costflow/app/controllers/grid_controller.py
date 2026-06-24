@@ -866,14 +866,18 @@ class GridMixin:
             nm = name_by_pid.get(pid)
             inscope = {nm} if nm else set()
             # 合同上下文(承诺额 + 合同名/额)收敛到本项目, 防跨项目串数据。
+            # ★Owner 2026-06-24: 同款带 scoped_dicts 让无流程合同也显完整 metadata。
             if result is not None:
-                scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope)
+                scoped_names, scoped_amt, scoped_dicts = self._v2_scoped_contract_maps(
+                    result, inscope
+                )
                 commit = ci.commitment_for_project(nm) if (ci is not None and nm) else None
                 _presenter.set_contract_match_context(
                     scoped_names,
                     result.ambiguous_row_ids,
                     scoped_amt,
                     commitment_by_code=commit,
+                    dicts_by_code=scoped_dicts,
                 )
             # 费用类别分类只看本项目可见叶子挂的合同(按 row_id 裁剪 contracts_by_row)。
             row_ids_p = {str(getattr(sr, "row_id", "") or "") for _r, sr in flat_p}
@@ -885,7 +889,9 @@ class GridMixin:
             )
         # 还原全量合同上下文(本函数只为算每项目金额临时按项目 scope, 别把最后一个项目的 scope
         # 漏给后续读取; 用 result + 全量承诺重置, 不重新匹配)。
+        # ★Owner 2026-06-24: 还原同款带全量 dicts_by_code(经 _v2_scoped_contract_maps 跨项目去重)。
         if result is not None:
+            _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, set())
             _presenter.set_contract_match_context(
                 result.contract_names_by_code,
                 result.ambiguous_row_ids,
@@ -895,6 +901,7 @@ class GridMixin:
                     if hasattr(self, "_v2_commitment_by_code")
                     else None
                 ),
+                dicts_by_code=_scope_dicts_global,
             )
         return out
 

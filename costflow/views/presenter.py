@@ -719,8 +719,19 @@ def _g_contract_commitment() -> Optional[Dict[str, float]]:
     return getattr(_TLS, "contract_commitment_by_code", None)
 
 
+def _g_contract_dicts() -> Dict[str, List[dict]]:
+    """★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: 各 Cost Code 的合同 dict 列表(含
+    vendor/contract_method/total_amount/splits, 形状同 contract_matching._contract_dict)。
+    Branch B(无流程合同)用此显完整 metadata, 与 Branch A 同款。空 dict = 未提供, 退回旧 names。"""
+    return getattr(_TLS, "contract_dicts_by_code", None) or {}
+
+
 def set_contract_match_context(
-    names_by_code=None, ambiguous_rows=None, amount_by_code=None, commitment_by_code=None
+    names_by_code=None,
+    ambiguous_rows=None,
+    amount_by_code=None,
+    commitment_by_code=None,
+    dicts_by_code=None,
 ) -> None:
     _TLS.contract_names_by_code = dict(names_by_code or {})
     _TLS.contract_ambiguous_rows = set(ambiguous_rows or set())
@@ -728,6 +739,7 @@ def set_contract_match_context(
     _TLS.contract_commitment_by_code = (
         None if commitment_by_code is None else dict(commitment_by_code)
     )
+    _TLS.contract_dicts_by_code = dict(dicts_by_code or {})
 
 
 def _scope_commitment(codes) -> Optional[Dict[str, float]]:
@@ -1481,6 +1493,49 @@ def _to_float(v) -> float:
     return -f if neg else f
 
 
+def _format_contract_scope_line(c: dict) -> str:
+    """★Owner 2026-06-24 科目视角合同范围列统一 formatter: name + 合同金额 + 供应商 + 承包方式。
+
+    供 _build_cost_code_view 两 branch(有流程/无流程合同)共用, 让无流程合同也显完整 metadata
+    (此前 4a5816a B1 修复只补了 name, 漏 metadata, owner 报障)。``c`` 形状同
+    contract_matching._contract_dict: {name, total_amount, vendor, contract_method, ...}。
+    """
+    _l1 = str(c.get("name") or "(未命名合同)")
+    if _to_float(c.get("total_amount")):
+        _l1 += f"　　合同金额 {_fmt_amount(c.get('total_amount'))}"
+    _bits: List[str] = []
+    if c.get("vendor"):
+        _bits.append(f"供应商 {c.get('vendor')}")
+    if c.get("contract_method"):
+        _bits.append(f"承包方式 {c.get('contract_method')}")
+    return _l1 + ("\n" + "　".join(_bits) if _bits else "")
+
+
+def _format_amount_or_dash(v: float) -> str:
+    """★Owner 2026-06-24 拍板: 已付为 0(合同未付款)→ 显「—」表「未发生」; 否则常规千分位 .2f。"""
+    return _fmt_amount(v) if v else "—"
+
+
+def _paid_for_contract(
+    bucket: Sequence[Tuple[Record, SplitRow]],
+    contracts_by_row: Dict[str, dict],
+    contract_id: str,
+) -> float:
+    """★Owner 2026-06-24 拍板口径: 该合同的「已付」= 归属合同 = ``contract_id`` 的所有 split row 的
+    split_amount 之和。``contracts_by_row`` 已是「最终生效值」(手动覆盖 + 自动识别去重后), 故包含
+    覆盖行天然合规, 不另算自动识别原值。``bucket`` 是该 cost code 含 rollup 的流程行集合(presenter
+    既有变量)。"""
+    s = 0.0
+    cid = str(contract_id or "")
+    if not cid:
+        return 0.0
+    for _rec, _sr in bucket:
+        _c = contracts_by_row.get(_sr.row_id)
+        if _c and str(_c.get("contract_id") or "") == cid:
+            s += _to_float(getattr(_sr, "split_amount", 0.0))
+    return round(s, 2)
+
+
 def _split_amount_tokens(text: str) -> List[float]:
     values: List[float] = []
     for token in split_multi_token(text):
@@ -1999,22 +2054,19 @@ def _build_cost_code_view(
         header.cells["subject_budget_surplus"] = (
             _fmt_amount(_surplus_disp) if _surplus_disp is not None else ""
         )
-        # 合同金额 (R6): 小计行显该码(含 rollup 子码)拆分承诺额合计 Σ承诺; footer 仍按 __footer_own。
-        _contract_amt = sum(_g_contract_amount().get(k, 0.0) for k in rollup_keys)
-        header.cells["subject_contract_amount"] = (
-            _fmt_amount(_contract_amt) if _contract_amt else ""
-        )
+        # ★Owner 2026-06-24 双 bug 根治: 合同范围列(所有合同显完整 metadata, 无论有无流程) +
+        # 合同金额列(显 X/Y = 合同金额/已付金额; 已付 = 该合同所属流程的识别拆分金额, 0 时显「—」)。
+        # 退役旧 R6 单值 Σ承诺: header 现按合同分行 \n.join, 与合同范围列逐行严格对齐。footer
+        # (__footer_own.subject_contract_amount) 仍单值 sum, 表底合计行不分 X/Y。
         # Task #45(owner 2026-06-13 合同块布局): 把该码 bucket 内流程按合同分组, 算每合同的
-        # 承诺(=该合同在本码含 rollup 的拆分承诺额, 与上面 Σ承诺 同口径、各合同不重复)+ 已付(=
-        # 该合同本码流程的拆分金额合计); 无合同流程归「无合同付款」组。供下面流程行按合同合并显
-        # 「承诺/已付」, 并据此给小计行摘要(合同范围=N合同+M笔散付 / 流程详情=流程合计N笔)。
+        # 承诺 + 已付; 无合同流程归「无合同付款」组(本批未涉, 仅做合同分行不动散付)。
         _rollup_set = set(rollup_keys)
         # J1(owner 2026-06-23): 合同信息按**合同台账拆分 cost code(合同行的 splits 码)**显示, 不随流程码
         # 重复 —— 一个合同只在它自己的拆分码下显示, 即便该码没有任何流程; 绝不因某流程归属它就在「流程
-        # 所在的码」下重复出现(旧逻辑把合同按流程的码分组→流程码 A、B 都显该合同=重复)。来源: 已归属
-        # 流程带出的合同(取其**自身 splits 码** ∩ 本码 rollup, 不是流程所在码)+ 无流程合同(B1: 签了
-        # 合同即已发生, 从台账名 _g_contract_names 按码补)。「归属合同」attributed_contract 列另按各流程
-        # 自身显示(M5), 与本「合同范围」列独立、不动。合同范围/金额整块竖向合并成「该码一组合同」。
+        # 所在的码」下重复出现。来源: 已归属流程带出的合同(取其**自身 splits 码** ∩ 本码 rollup) +
+        # 无流程合同(B1: 签了合同即已发生, 从台账 _g_contract_dicts 按码补出完整 dict)。「归属合同」
+        # attributed_contract 列另按各流程自身显示(M5), 与本「合同范围」列独立。合同范围/金额整块竖向
+        # 合并成「该码一组合同」, 多 cell 用 \n 分行, 两列必须**逐行严格对齐**(单段循环写双列保证)。
         _ct_for_code: Dict[str, dict] = {}  # contract_id → 合同info(其拆分码落在本码含 rollup)
         for _c in contracts_by_row.values():
             _cid = str(_c.get("contract_id") or "")
@@ -2023,25 +2075,38 @@ def _build_cost_code_view(
             if {str(_sc).strip() for _sc, _ in (_c.get("splits") or [])} & _rollup_set:
                 _ct_for_code[_cid] = _c
         _scope_lines: List[str] = []
-        _have_names: Set[str] = set()
+        _amount_lines: List[str] = []
+        _have_names: Set[str] = set()  # 同一段循环里两列共用去重集, 保证逐行对齐。
+        # Branch A: 有流程合同 — 完整 metadata + 已付按 _paid_for_contract 反查 bucket 的拆分金额。
         for _c in _ct_for_code.values():
-            _l1 = str(_c.get("name") or "(未命名合同)")
-            if _to_float(_c.get("total_amount")):
-                _l1 += f"　　合同金额 {_fmt_amount(_c.get('total_amount'))}"
-            _bits = []
-            if _c.get("vendor"):
-                _bits.append(f"供应商 {_c.get('vendor')}")
-            if _c.get("contract_method"):
-                _bits.append(f"承包方式 {_c.get('contract_method')}")
-            _scope_lines.append(_l1 + ("\n" + "　".join(_bits) if _bits else ""))
-            _have_names.add(str(_c.get("name") or ""))
-        # B1: 无流程的合同(不在 contracts_by_row)→ 从台账按码补出合同名(签了合同就显示, 即便无流程)。
+            _nm = str(_c.get("name") or "")
+            _scope_lines.append(_format_contract_scope_line(_c))
+            _x = _to_float(_c.get("total_amount"))
+            _y = _paid_for_contract(bucket, contracts_by_row, _c.get("contract_id") or "")
+            _amount_lines.append(f"{_fmt_amount(_x)} / {_format_amount_or_dash(_y)}")
+            _have_names.add(_nm)
+        # Branch B: 无流程合同 — 优先 _g_contract_dicts(完整 metadata, 含 vendor/method/total_amount);
+        # 回退 _g_contract_names(只有 name, 上下文未上行 dicts 时的兼容路径——保留旧 B1 显示能力, 但
+        # 缺失字段 formatter 自动跳过, 金额行显 "— / —" 表示金额未知)。已付一定为 0 → "—"。
         for _k in rollup_keys:
+            _dicts = list(_g_contract_dicts().get(_k, []) or [])
+            _dict_names = {str(d.get("name") or "") for d in _dicts}
+            # 回退: names_by_code 里有但 dicts 没有 → 合成最小 dict 让 formatter 至少能显 name。
             for _nm in _g_contract_names().get(_k, []) or []:
-                if _nm and _nm not in _have_names:
-                    _scope_lines.append(_nm)
-                    _have_names.add(_nm)
+                if _nm and _nm not in _dict_names:
+                    _dicts.append({"name": _nm})
+                    _dict_names.add(_nm)
+            for _c in _dicts:
+                _nm = str(_c.get("name") or "")
+                if not _nm or _nm in _have_names:
+                    continue
+                _scope_lines.append(_format_contract_scope_line(_c))
+                _x = _to_float(_c.get("total_amount"))
+                # total_amount 缺/为 0 → "— / —"(金额未知, 区别于"已签 0 元已付 0"的非常态)。
+                _amount_lines.append(f"{_fmt_amount(_x)} / —" if _x else "— / —")
+                _have_names.add(_nm)
         header.cells["subject_contract_names"] = "\n".join(_scope_lines)
+        header.cells["subject_contract_amount"] = "\n".join(_amount_lines)
         _n_flows = len(bucket)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"

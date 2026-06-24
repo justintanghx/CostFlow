@@ -1977,6 +1977,10 @@ class MainWindow(
         self._v2_online_action = account_menu.addAction("在线用户…", self._v2_online_sessions)
         # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
         self._v2_ai_settings_action = account_menu.addAction("AI 设置…", self._v2_ai_gateway_admin)
+        # ★Bug2 修改记录入口可见性根治(owner 2026-06-24): 旧版「查看修改记录…」按钮藏在主数据工具条,
+        # owner 在 科目/流程视角根本找不到 → 在账户▾下加入口(所有用户可见, 与「管理日志…」并列)。
+        # 智能 scope: 顶部项目筛选单选时自动按该项目过滤, 否则全局; 对话框内可手动「项目↔全部」切换。
+        self._v2_changelog_action = account_menu.addAction("修改记录…", self._v2_show_change_log_smart)
         # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
         # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
         self._v2_admin_log_action = account_menu.addAction("管理日志…", self._v2_show_admin_log)
@@ -2737,20 +2741,29 @@ class MainWindow(
                         inscope_projects.add(pj)
             # 本批5: 科目视角「合同范围/合同金额」只取当前在册项目的合同台账聚合(按项目分桶),
             # 不再全局聚合(否则 560 会冒出别项目的 SWPPP 合同 + 金额离谱)。
-            scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope_projects)
+            # ★Owner 2026-06-24: scope_dicts 多带回合同 dict 列表(含 vendor/method/total_amount),
+            # 供 presenter 无流程合同分支显完整 metadata。
+            scoped_names, scoped_amt, scoped_dicts = self._v2_scoped_contract_maps(
+                result, inscope_projects
+            )
             _presenter.set_contract_match_context(
                 scoped_names,
                 result.ambiguous_row_ids,
                 scoped_amt,
                 commitment_by_code=self._v2_commitment_by_code(inscope_projects),
+                dicts_by_code=scoped_dicts,
             )
             return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
         # 无 records 限定(全量) → 用全局聚合。
+        # ★Owner 2026-06-24: 全量分支同款带 dicts_by_code(由 _v2_scoped_contract_maps 空 inscope 分支
+        # 跨项目按 contract_id 去重合并; 不直接用 result.dicts_by_project_code 因为它键是 (proj,code))。
+        _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, set())
         _presenter.set_contract_match_context(
             result.contract_names_by_code,
             result.ambiguous_row_ids,
             result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
             commitment_by_code=self._v2_commitment_by_code(None),  # 全量: 所有项目承诺
+            dicts_by_code=_scope_dicts_global,
         )
         return dict(all_out)
 
@@ -2812,14 +2825,32 @@ class MainWindow(
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
 
         ``inscope_projects`` = 归一化(strip+casefold)的项目名集合(取自可见叶子的 recognized
-        project)。返回 (names_by_code, amount_by_code), 只含这些项目的合同。空集合(无可识别项目)
-        时回退全局, 避免误清空。"""
+        project)。返回 (names_by_code, amount_by_code, dicts_by_code), 只含这些项目的合同。空集合(无可
+        识别项目)时回退全局, 避免误清空。
+
+        ★Owner 2026-06-24 加 dicts_by_code: presenter Branch B 显无流程合同 metadata 用; 全局
+        ContractMatchResult.dicts_by_project_code 在此按 inscope_projects 收敛, 同合同(name)只一份。"""
         from collections import defaultdict
 
         if not inscope_projects:
-            return dict(result.contract_names_by_code), dict(result.incurred_by_code)
+            # 全局: dicts_by_code 由 dicts_by_project_code 跨项目去重(按 contract_id) 合并。
+            dicts: dict = defaultdict(list)
+            seen: dict = defaultdict(set)
+            for (proj, code), ds in (result.dicts_by_project_code or {}).items():
+                for d in ds:
+                    cid = str(d.get("contract_id") or "")
+                    if cid and cid not in seen[code]:
+                        seen[code].add(cid)
+                        dicts[code].append(d)
+            return (
+                dict(result.contract_names_by_code),
+                dict(result.incurred_by_code),
+                dict(dicts),
+            )
         names: dict = defaultdict(list)
         amt: dict = defaultdict(float)
+        dicts: dict = defaultdict(list)
+        seen: dict = defaultdict(set)
         for (proj, code), v in (result.incurred_by_project_code or {}).items():
             if proj in inscope_projects:
                 amt[code] += v
@@ -2828,7 +2859,18 @@ class MainWindow(
                 for n in nms:
                     if n not in names[code]:
                         names[code].append(n)
-        return dict(names), {k: round(v, 2) for k, v in amt.items()}
+        for (proj, code), ds in (result.dicts_by_project_code or {}).items():
+            if proj in inscope_projects:
+                for d in ds:
+                    cid = str(d.get("contract_id") or "")
+                    if cid and cid not in seen[code]:
+                        seen[code].add(cid)
+                        dicts[code].append(d)
+        return (
+            dict(names),
+            {k: round(v, 2) for k, v in amt.items()},
+            dict(dicts),
+        )
 
     def _v2_compute_contract_match(self, split_engine):
         """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。"""
