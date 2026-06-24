@@ -594,64 +594,64 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `Project` | 88 |  |
-| method | `Project.display` | 97 |  |
-| class | `ProjectMatch` | 102 |  |
-| method | `ProjectMatch.is_matched` | 111 |  |
-| class | `ProjectResolution` | 116 |  |
-| method | `ProjectResolution.key` | 126 |  |
-| class | `Vendor` | 133 |  |
-| method | `Vendor.display` | 138 |  |
-| class | `VendorResolution` | 143 |  |
-| method | `VendorResolution.key` | 152 |  |
-| function | `_leading_number `(private)`` | 161 |  |
-| function | `_tokenize_address `(private)`` | 166 |  |
-| function | `_normalize_token `(private)`` | 173 |  |
-| function | `_address_tokens `(private)`` | 178 | Split an address string into normalized tokens. |
-| function | `_door_number `(private)`` | 187 |  |
-| function | `normalize_address_core` | 192 | Compact address key: door number + street name, suffix normalized. |
-| function | `expanded_address_cores` | 228 | Return canonical address cores plus split-door variants. |
-| function | `address_prefix_core` | 263 | Door + first street word, used for weak city/suffix tolerant matching. |
-| function | `_doors_compatible `(private)`` | 273 |  |
-| function | `_project_base_id `(private)`` | 280 | The family base of a project id: ``S0069-03`` / ``S0069-00`` / ``S0069`` all |
-| function | `_collapse_family `(private)`` | 287 | When several door#/name candidates belong to ONE project family (a parent |
-| class | `ProjectIndex` | 307 | Search structure over the Project sheet. |
-| method | `ProjectIndex.__init__ `(private)`` | 310 |  |
-| method | `ProjectIndex.resolve_one` | 362 |  |
-| method | `ProjectIndex._normalized_core_hits `(private)`` | 436 |  |
-| method | `ProjectIndex._prefix_core_hits `(private)`` | 460 |  |
-| method | `ProjectIndex._fuzzy_lookup `(private)`` | 475 |  |
-| method | `ProjectIndex._wrap `(private)`` | 508 |  |
-| method | `ProjectIndex.resolve` | 520 |  |
-| method | `ProjectIndex.dropdown_options` | 525 | Strings shown in the project filter dropdown. |
-| method | `ProjectIndex.parent_projects` | 529 |  |
-| class | `ProjectResolver` | 542 | Resolve messy project tokens into Project-sheet canonical keys. |
-| method | `ProjectResolver.__init__ `(private)`` | 550 |  |
-| method | `ProjectResolver.resolve_token` | 565 |  |
-| method | `ProjectResolver.resolve_text` | 603 |  |
-| method | `ProjectResolver._from_project `(private)`` | 607 |  |
-| method | `ProjectResolver._state_for_match `(private)`` | 619 |  |
-| class | `SplitProjectRecognition` | 639 | Recognition of ONE 二级行's project token (item 1C-2). |
-| function | `recognize_split_project` | 654 | Recognize a 二级行's already-split project name against the master Project |
-| function | `_near_token_overlap `(private)`` | 696 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
-| function | `_vendor_profile `(private)`` | 725 |  |
-| class | `VendorIndex` | 740 |  |
-| method | `VendorIndex.__init__ `(private)`` | 741 |  |
-| method | `VendorIndex.resolve_one` | 749 |  |
-| method | `VendorIndex._profile_score `(private)`` | 784 |  |
-| method | `VendorIndex._wrap `(private)`` | 816 |  |
-| class | `VendorResolver` | 835 |  |
-| method | `VendorResolver.__init__ `(private)`` | 836 |  |
-| method | `VendorResolver._fuzzy_blocked `(private)`` | 856 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
-| method | `VendorResolver.resolve` | 860 |  |
-| function | `_resolve_column `(private)`` | 885 |  |
-| function | `_project_workbook_path `(private)`` | 893 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `derive_parent_id` | 907 | The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 → |
-| function | `make_project` | 916 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 939 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 944 | Read the Project sheet from Master Data, falling back to workbook sheet. |
-| function | `load_vendors` | 974 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 1030 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| class | `Project` | 94 |  |
+| method | `Project.display` | 103 |  |
+| class | `ProjectMatch` | 108 |  |
+| method | `ProjectMatch.is_matched` | 117 |  |
+| class | `ProjectResolution` | 122 |  |
+| method | `ProjectResolution.key` | 132 |  |
+| class | `Vendor` | 139 |  |
+| method | `Vendor.display` | 144 |  |
+| class | `VendorResolution` | 149 |  |
+| method | `VendorResolution.key` | 158 |  |
+| function | `_leading_number `(private)`` | 167 |  |
+| function | `_tokenize_address `(private)`` | 172 |  |
+| function | `_normalize_token `(private)`` | 179 |  |
+| function | `_address_tokens `(private)`` | 184 | Split an address string into normalized tokens. |
+| function | `_door_number `(private)`` | 193 |  |
+| function | `normalize_address_core` | 198 | Compact address key: door number + street name, suffix normalized. |
+| function | `expanded_address_cores` | 234 | Return canonical address cores plus split-door variants. |
+| function | `address_prefix_core` | 269 | Door + first street word, used for weak city/suffix tolerant matching. |
+| function | `_doors_compatible `(private)`` | 279 |  |
+| function | `_project_base_id `(private)`` | 286 | The family base of a project id: ``S0069-03`` / ``S0069-00`` / ``S0069`` all |
+| function | `_collapse_family `(private)`` | 293 | When several door#/name candidates belong to ONE project family (a parent |
+| class | `ProjectIndex` | 313 | Search structure over the Project sheet. |
+| method | `ProjectIndex.__init__ `(private)`` | 316 |  |
+| method | `ProjectIndex.resolve_one` | 377 |  |
+| method | `ProjectIndex._normalized_core_hits `(private)`` | 451 |  |
+| method | `ProjectIndex._prefix_core_hits `(private)`` | 487 |  |
+| method | `ProjectIndex._fuzzy_lookup `(private)`` | 502 |  |
+| method | `ProjectIndex._wrap `(private)`` | 535 |  |
+| method | `ProjectIndex.resolve` | 547 |  |
+| method | `ProjectIndex.dropdown_options` | 552 | Strings shown in the project filter dropdown. |
+| method | `ProjectIndex.parent_projects` | 556 |  |
+| class | `ProjectResolver` | 569 | Resolve messy project tokens into Project-sheet canonical keys. |
+| method | `ProjectResolver.__init__ `(private)`` | 577 |  |
+| method | `ProjectResolver.resolve_token` | 592 |  |
+| method | `ProjectResolver.resolve_text` | 630 |  |
+| method | `ProjectResolver._from_project `(private)`` | 634 |  |
+| method | `ProjectResolver._state_for_match `(private)`` | 646 |  |
+| class | `SplitProjectRecognition` | 666 | Recognition of ONE 二级行's project token (item 1C-2). |
+| function | `recognize_split_project` | 681 | Recognize a 二级行's already-split project name against the master Project |
+| function | `_near_token_overlap `(private)`` | 723 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
+| function | `_vendor_profile `(private)`` | 752 |  |
+| class | `VendorIndex` | 767 |  |
+| method | `VendorIndex.__init__ `(private)`` | 768 |  |
+| method | `VendorIndex.resolve_one` | 776 |  |
+| method | `VendorIndex._profile_score `(private)`` | 811 |  |
+| method | `VendorIndex._wrap `(private)`` | 843 |  |
+| class | `VendorResolver` | 862 |  |
+| method | `VendorResolver.__init__ `(private)`` | 863 |  |
+| method | `VendorResolver._fuzzy_blocked `(private)`` | 883 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
+| method | `VendorResolver.resolve` | 887 |  |
+| function | `_resolve_column `(private)`` | 912 |  |
+| function | `_project_workbook_path `(private)`` | 920 | Prefer the shared Master Data workbook for Project definitions. |
+| function | `derive_parent_id` | 934 | The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 → |
+| function | `make_project` | 943 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 966 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 971 | Read the Project sheet from Master Data, falling back to workbook sheet. |
+| function | `load_vendors` | 1001 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 1057 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 
