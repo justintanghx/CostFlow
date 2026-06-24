@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   M1 POC 一键构建脚本: PyInstaller hello-world + vpk pack + Inno Setup Full Setup wrapper.
 

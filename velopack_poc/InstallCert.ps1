@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   把 CostFlow 自签 CA 公钥装到用户机的 TrustedPublisher + Root 证书库.
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   一键发布新版本 CostFlow (Velopack 流程).
 

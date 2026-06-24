@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   一次性生成 CostFlow Internal CA 自签代码签名证书 + 子证书 (code-signing.pfx).
 
