@@ -2728,7 +2728,7 @@ class GridMixin:
                 self.lbl_table_hint.setStyleSheet("")
 
     def _v2_on_view_mode_changed(self, mode=None):
-        """Switch between 流程视角 / 合约视角 / 科目视角. ``mode`` is a
+        """Switch between 流程视角 / 科目视角 / 供应商视角 等. ``mode`` is a
         ViewMode value (passed from TopToolbar dispatcher) or None to cycle."""
         if self._v2_dyn_grid is None or self._v2_view_mode is None:
             return
@@ -2741,7 +2741,6 @@ class GridMixin:
                     ViewMode.COST_SUMMARY,
                     ViewMode.PROJECT_INFO,
                     ViewMode.FLOW,
-                    ViewMode.CONTRACT,
                     ViewMode.COST_CODE,
                     ViewMode.SUPPLIER,
                     ViewMode.METRICS,
@@ -3504,8 +3503,6 @@ class GridMixin:
                     "contract_kind",
                     "contract_standalone",
                 }
-            if mode == ViewMode.CONTRACT:
-                return {"adjustment_log", "contract_total"}
             if mode == ViewMode.METRICS:
                 if getattr(self, "_v2_metric_mode", "unit_price") == "area":
                     return {

@@ -8,7 +8,7 @@ Buttons (left to right):
     导出数据库   ▾    →  当前显示页面 / 选择项目 / 所有项目  × Excel / CSV
     保存及同步   ▾    →  保存至本地 / 上传至云端 / 从云端同步
     | spacer |
-    动态成本科目视角 / 动态成本合约视角  (toggle)
+    动态成本科目视角 / 流程视角 等  (toggle)
     | 撤销 | 重做 |
     | 列显示/隐藏 |
     | 展示/隐藏被拆分行 |
@@ -154,14 +154,6 @@ class TopToolbar(QWidget):
         self.btn_view_flow.clicked.connect(lambda: self.triggered.emit("view.flow", {}))
         layout.addWidget(self.btn_view_flow)
 
-        self.btn_view_contract = QToolButton(self)
-        self.btn_view_contract.setCheckable(True)
-        self.btn_view_contract.setChecked(True)
-        self.btn_view_contract.setText("合约视角")
-        self.btn_view_contract.setAutoExclusive(True)
-        self.btn_view_contract.clicked.connect(lambda: self.triggered.emit("view.contract", {}))
-        layout.addWidget(self.btn_view_contract)
-
         self.btn_view_costcode = QToolButton(self)
         self.btn_view_costcode.setCheckable(True)
         self.btn_view_costcode.setText("科目视角")
@@ -228,7 +220,6 @@ class TopToolbar(QWidget):
             self.btn_view_cost_summary,
             self.btn_view_project_info,
             self.btn_view_flow,
-            self.btn_view_contract,
             self.btn_view_costcode,
             self.btn_view_supplier,
             self.btn_view_metrics,
@@ -379,7 +370,6 @@ class TopToolbar(QWidget):
         self.btn_view_cost_summary.setChecked(mode == "cost_summary")
         self.btn_view_project_info.setChecked(mode == "project_info")
         self.btn_view_costcode.setChecked(mode == "cost_code")
-        self.btn_view_contract.setChecked(mode == "contract")
         self.btn_view_flow.setChecked(mode == "flow")
         self.btn_view_supplier.setChecked(mode == "supplier")
         self.btn_view_metrics.setChecked(mode == "metrics")
@@ -422,7 +412,6 @@ class TopToolbar(QWidget):
             (self.btn_view_cost_summary, "view.cost_summary", "tb.view.cost_summary.tip"),
             (self.btn_view_project_info, "view.project_info", None),
             (self.btn_view_flow, "view.flow", None),
-            (self.btn_view_contract, "view.contract", None),
             (self.btn_view_costcode, "view.cost_code", None),
             (self.btn_view_supplier, "view.supplier", None),
             (self.btn_view_metrics, "view.metrics", None),

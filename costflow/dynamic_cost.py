@@ -54,5 +54,11 @@ def record_in_dynamic(rec) -> bool:
 
 
 def display_flag(in_dynamic: bool) -> str:
-    """展示文本: 计入=「是」, 否则空(owner: 其他为空)。"""
-    return "是" if in_dynamic else ""
+    """展示文本: 计入=「是」, 不计入=「否」。
+
+    owner 2026-06-24: 统一是/否、永不留空(推翻 2026-06-07「其他为空」旧规)。此前不计入显示空,
+    致用户在科目视角把某流程改「否」后, 流程视角看到的是空而非「否」, 两视角口径不一致。改后与
+    「无流程成本」行既有的是/否显示(presenter.build_off_process_rows)一致。纯展示, 不影响任何金额
+    计算(计算走 record_in_dynamic / effective_in_dynamic)。
+    """
+    return "是" if in_dynamic else "否"

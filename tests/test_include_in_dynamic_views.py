@@ -78,7 +78,8 @@ class IncludeInDynamicViewsTest(unittest.TestCase):
         details = [r for r in rows if not r.is_group]
         self.assertEqual(len(details), 2)
         flags = sorted(r.cells.get("include_in_dynamic", "") for r in details)
-        self.assertEqual(flags, ["", "是"])  # 一条「否」(显示空) + 一条「是」
+        # owner 2026-06-24: 不计入显「否」(不再留空) → 一条「否」+ 一条「是」。
+        self.assertEqual(flags, ["否", "是"])
 
 
 if __name__ == "__main__":

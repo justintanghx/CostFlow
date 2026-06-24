@@ -196,7 +196,7 @@ class MainWindow(
         self._costflow_load_worker = None  # active LarkProLoadWorker, if any
         self._v2_filtered_ids = None  # Optional[Set[int]] from _v2_apply_filters
         self._v2_hidden_keys = {"adjustment_log"}  # column keys hidden in the grid
-        self._v2_view_mode = None  # ViewMode.CONTRACT once Grid is built
+        self._v2_view_mode = None  # set to a real ViewMode once the Grid is built
         self._v2_undo_stack = None  # QUndoStack created in initUI
         self._v2_silent_undo = False  # guard while undo/redo writes
         self._v2_dyn_grid = None  # the new Grid widget
@@ -1616,23 +1616,19 @@ class MainWindow(
         self.source_box.setMaximumHeight(72)
         # 项目2: 数据源 → 6 类 DISPLAY_FLOW_TYPES。映射 record["display_type"]。
         from costflow.schema import (
-            DEFAULT_FLOW_TYPE_FILTER as _LP_DEFAULT_FLOW_TYPE_FILTER,
-        )
-        from costflow.schema import (
-            DEFAULT_STATUS_FILTER as _LP_DEFAULT_STATUS_FILTER,
-        )
-        from costflow.schema import (
             DISPLAY_FLOW_TYPES as _LP_DISPLAY_FLOW_TYPES,
         )
 
+        # owner 2026-06-24: 数据源/状态筛选默认**全部勾选**——进项目后流程视角显示该项目全部流程
+        # (不分类型/状态)。保留筛选栏供用户手动临时缩小; 全勾时 selected_sources/selected_statuses
+        # 返回空集(=不过滤, 连列表外的新状态也放行)。老用户的旧窄筛选由 _v2_restore_active_filters
+        # 的一次性迁移(show_all_flows_migrated_v1)重置为全勾。
         self.cmb_source_filter = CheckableComboBox("筛选流程类型 (映射流程类型列)")
         for ft in _LP_DISPLAY_FLOW_TYPES:
-            self.cmb_source_filter.add_check_item(ft, ft, ft in _LP_DEFAULT_FLOW_TYPE_FILTER)
+            self.cmb_source_filter.add_check_item(ft, ft, True)
         self.cmb_status_filter = CheckableComboBox("筛选流程状态")
         for status in list(LARK_STATUSES) + ["Ramp"]:
-            self.cmb_status_filter.add_check_item(
-                status, status, status in _LP_DEFAULT_STATUS_FILTER
-            )
+            self.cmb_status_filter.add_check_item(status, status, True)
         # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
         # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
         from costflow.views import CONFIRM_FILTER_BTN_LABEL, CONFIRM_FILTER_BTN_STYLE
@@ -4412,10 +4408,22 @@ class MainWindow(
         return
 
     def selected_sources(self):
-        return set(self.cmb_source_filter.checked_data())
+        return self._checked_or_unrestricted(self.cmb_source_filter)
 
     def selected_statuses(self):
-        return set(self.cmb_status_filter.checked_data())
+        return self._checked_or_unrestricted(self.cmb_status_filter)
+
+    @staticmethod
+    def _checked_or_unrestricted(box):
+        """勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。
+
+        owner 2026-06-24: 默认全勾=显示全部流程。返回空集而非全量集, 既是不过滤, 又能放行**列表外**
+        的新类型/状态(否则只勾已知项仍会挡掉未登记的状态, 漏流程)。部分勾选时照常按勾选集过滤。
+        """
+        checked = set(box.checked_data())
+        if len(checked) >= box.model().rowCount():
+            return set()
+        return checked
 
     def selected_combo_fields(self):
         return []
@@ -5196,7 +5204,6 @@ class MainWindow(
             "cost_summary": "成本汇总",
             "project_info": "项目信息",
             "flow": "流程视角",
-            "contract": "合约视角",
             "contract_ledger": "合同台账",
             "worker_roster": "工人名单",
             "cost_code": "科目视角",

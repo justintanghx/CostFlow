@@ -32,7 +32,6 @@ VIEW_BUTTONS = (
     (ViewMode.PROJECT_INFO, "项目信息"),
     (ViewMode.FLOW, "流程视角"),
     (ViewMode.COST_CODE, "科目视角"),
-    (ViewMode.CONTRACT, "合约视角"),
     (ViewMode.SUPPLIER, "供应商视角"),
     (ViewMode.METRICS, "指标分析"),
     (ViewMode.FEE_CATEGORY, "费用类别"),
@@ -499,7 +498,6 @@ class ScopedWorkbenchDialog(QDialog):
         method = {
             ViewMode.FLOW: "build_flow_view",
             ViewMode.COST_CODE: "build_cost_code_view",
-            ViewMode.CONTRACT: "build_contract_planning_view",
             ViewMode.SUPPLIER: "build_supplier_view",
             ViewMode.METRICS: "build_cost_metrics_view",
             ViewMode.FEE_CATEGORY: "build_fee_category_view",
@@ -589,18 +587,6 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
                 "cc_code": str(values.get("scope_cost_code") or ""),
                 "cc_desc": str(values.get("flow_cost_codes") or ""),
                 "subject_dynamic_cost": _display(values.get("split_amount")),
-            }
-        )
-    elif mode == ViewMode.CONTRACT:
-        common.update(
-            {
-                "contract_planned_no": str(values.get("contract_plan_no") or ""),
-                "contract_planned_name": str(values.get("contract_plan_name") or ""),
-                "contract_planned": _display(values.get("contract_planned_amount")),
-                "contract_name": str(values.get("contract_name") or ""),
-                "contract_amount": _display(values.get("contract_amount_or_uncontracted_payment")),
-                "paid_total": _display(values.get("paid_amount")),
-                "remain_amount": _display(values.get("remaining_unpaid_amount")),
             }
         )
     elif mode == ViewMode.SUPPLIER:

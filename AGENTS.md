@@ -13,6 +13,14 @@ onboarding for AI agents, and auto-generated structure + symbol indexes).
 
 ## 0. Golden rules
 
+0. **铁律 / IRON RULE (highest priority, overrides everything below):**
+   不允许你擅自变相理解，不允许你过度理解，如有疑问必须向我确认。
+   *You may not interpret the request on your own or re-interpret it in disguise;
+   you may not over-interpret; if there is any doubt you MUST confirm with the
+   user before acting.* Do not silently choose among multiple readings of a
+   requirement, do not "improve" or expand scope beyond what was literally asked,
+   and do not guess at ambiguous behavior — stop and ask. When unsure whether
+   this rule applies, it applies.
 1. Do not break existing behavior. CostFlow is a working app.
 2. Keep code, tests, and `docs/DEVELOPMENT.md` in sync in the **same** change.
 3. Never put feature logic in the `CostFlow.py` launcher — it stays a thin entry point.
@@ -186,7 +194,8 @@ over speed; use judgment on trivial tasks.
 
 1. **Think before coding** — State assumptions explicitly. If uncertain, ask. If
    a simpler approach exists, say so. Do not pick silently among multiple
-   interpretations.
+   interpretations. (This restates §0 rule 0 — the iron rule: no arbitrary
+   re-interpretation, no over-interpretation, confirm with the user on any doubt.)
 2. **Simplicity first** — Implement only what was requested. No abstractions for
    single-use code. No error handling for impossible scenarios. If the diff is
    much larger than needed, simplify.

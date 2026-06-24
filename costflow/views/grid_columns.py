@@ -29,7 +29,6 @@ class ViewMode(str, Enum):
     COST_SUMMARY = "cost_summary"  # 跨项目成本汇总视角
     PROJECT_INFO = "project_info"  # 项目信息表
     COST_CODE = "cost_code"  # 动态成本科目视角
-    CONTRACT = "contract"  # 动态成本合约视角
     FLOW = "flow"  # 流程视角 (Phase 2.1) — flat single-group columns
     SUPPLIER = "supplier"  # 供应商视角
     METRICS = "metrics"  # 指标分析视角
@@ -62,8 +61,6 @@ G_PLAN = "plan_band"  # 合约规划栏   (项目 8 — 新)
 G_CONTRACT = "contract_band"  # 合同栏
 G_DYN_CODE = "dyn_code_band"  # 动态成本     (项目 8 — 新单列组)
 G_PAYMENT = "payment_band"  # 付款信息栏
-G_PAY_RATIO = "pay_ratio_band"  # 付款比例栏
-G_REMAIN = "remain_band"  # 剩余未付款栏
 G_DOWNLOAD = "download_band"  # 下载信息栏
 G_ANALYSIS = "analysis_band"  # 供应商 / 指标分析栏
 G_SUPPLIER = "supplier_analysis_band"  # 供应商项目横向栏
@@ -95,7 +92,7 @@ class GridGroup:
     group_id: str
     label: str
     visible_modes: Set[ViewMode] = field(
-        default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT}
+        default_factory=lambda: {ViewMode.COST_CODE}
     )
     parent_group: Optional[str] = None  # for nested headers (no longer used after 项目 8)
     # 项目 6 — 浅色商务配色：浅底 + 深字。
@@ -118,7 +115,7 @@ class GridColumn:
     width: int = 120
     align: str = "left"  # left / right / center
     visible_modes: Set[ViewMode] = field(
-        default_factory=lambda: {ViewMode.COST_CODE, ViewMode.CONTRACT}
+        default_factory=lambda: {ViewMode.COST_CODE}
     )
     dropdown: Optional[str] = None  # dropdown key — resolved by the dropdown provider
     multi_select: bool = False
@@ -203,52 +200,36 @@ GROUPS: List[GridGroup] = [
     GridGroup(
         G_PLAN,
         "合约规划栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.COST_CODE},
         bg="#FFF4E0",
         fg="#7C5E2C",
     ),
     GridGroup(
         G_CONTRACT,
         "合同栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
+        visible_modes={ViewMode.COST_CODE},
         bg="#DCE7F7",
         fg="#1A3A6C",
     ),
     GridGroup(
         G_DYN_CODE,
         "动态成本",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
         bg="#E3EFE0",
         fg="#2E5331",
     ),
     GridGroup(
         G_PAYMENT,
         "付款信息栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
         bg="#E2F2EF",
         fg="#0F4C46",
         collapse_total_key="split_amount",
     ),
     GridGroup(
-        G_PAY_RATIO,
-        "付款比例栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-        bg="#FBEEE2",
-        fg="#8A4A1A",
-        collapse_total_key="paid_total",
-    ),
-    GridGroup(
-        G_REMAIN,
-        "剩余未付款栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT},
-        bg="#F7E6E6",
-        fg="#8A1A1A",
-        collapse_total_key="remain_amount",
-    ),
-    GridGroup(
         G_DOWNLOAD,
         "下载信息栏",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
         bg="#EEE6F4",
         fg="#4A1F70",
     ),
@@ -692,7 +673,7 @@ COLUMNS: List[GridColumn] = [
         width=220,
         dropdown="cost_codes",
         multi_select=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
     ),
     # 动态成本大改造 M1 — 识别Cost Code: 按「科目释义」字典识别每条流程的真实科目,
     # 显示 "code␠Description"。后续(M2)所有汇总/索引改用本列。可编辑(单选重贴/多选拆行),
@@ -705,7 +686,7 @@ COLUMNS: List[GridColumn] = [
         width=220,
         dropdown="cost_codes",
         multi_select=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
     ),
     # ----- 付款信息栏 (Phase 2.1 — all visible in FLOW mode too) -----
     GridColumn(
@@ -714,7 +695,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=260,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "flow_amount",
@@ -724,7 +705,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=110,
         is_amount=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "split_amount",
@@ -734,7 +715,7 @@ COLUMNS: List[GridColumn] = [
         align="right",
         width=110,
         is_amount=True,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     # owner 2026-06-07: 每条流程「是否计入动态」(默认按类型+状态算, 可逐行改, 状态变自动跟随)。
     # 成本汇总/供应商视角的金额求和只统计「是」的取数叶子。三个流程级视角联动。
@@ -746,7 +727,7 @@ COLUMNS: List[GridColumn] = [
         align="center",
         width=110,
         dropdown="yes_no",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW},
     ),
     GridColumn(
         "payer",
@@ -754,7 +735,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=140,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "payee",
@@ -762,7 +743,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=140,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     # 识别收款单位紧跟流程收款单位，便于核对 (owner 2026-06-06)。双击可人工确认/修改(②)。
     GridColumn(
@@ -772,7 +753,7 @@ COLUMNS: List[GridColumn] = [
         editable=True,
         width=160,
         dropdown="vendors",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "project_name",
@@ -781,7 +762,7 @@ COLUMNS: List[GridColumn] = [
         editable=True,
         width=200,
         dropdown="projects",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     # 识别项目名称紧跟流程项目名称；多义/识别不出标黄待确认 (可双击改 — 见 editing)。
     GridColumn(
@@ -791,7 +772,7 @@ COLUMNS: List[GridColumn] = [
         editable=True,
         width=180,
         dropdown="projects",
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "flow_type",
@@ -799,7 +780,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=120,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "request_no",
@@ -807,7 +788,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=170,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "flow_status",
@@ -815,7 +796,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=110,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "attachment",
@@ -823,7 +804,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=130,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "split_row_type",
@@ -831,7 +812,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=100,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "split_basis",
@@ -839,7 +820,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=130,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "remark",
@@ -847,7 +828,7 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=True,
         width=200,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "adjustment_log",
@@ -855,61 +836,10 @@ COLUMNS: List[GridColumn] = [
         G_PAYMENT,
         editable=False,
         width=260,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
-    # ----- 付款比例栏 -----
-    # owner 2026-06-15「删掉」: 这 5 列(累计已付款/比例 + 剩余未付款/比例 + 是否超付)是**合同付款进度**,
-    # 只在已退役的「合约视角」(ViewMode.CONTRACT)里填得出数; 科目视角按 Cost Code 汇总, 行不对应单个合同
-    # → 永远空、没用 → 从科目视角移除(仅留给退役的 CONTRACT, 不影响合同台账/其它视角)。
-    GridColumn(
-        "paid_total",
-        "累计已付款",
-        G_PAY_RATIO,
-        editable=False,
-        align="right",
-        width=120,
-        is_amount=True,
-        visible_modes={ViewMode.CONTRACT},
-    ),
-    GridColumn(
-        "paid_ratio",
-        "累计已付款比例",
-        G_PAY_RATIO,
-        editable=False,
-        align="right",
-        width=120,
-        is_percent=True,
-        visible_modes={ViewMode.CONTRACT},
-    ),
-    # ----- 剩余未付款栏 -----
-    GridColumn(
-        "remain_amount",
-        "剩余未付款",
-        G_REMAIN,
-        editable=False,
-        align="right",
-        width=120,
-        is_amount=True,
-        visible_modes={ViewMode.CONTRACT},
-    ),
-    GridColumn(
-        "remain_ratio",
-        "剩余未付款比例",
-        G_REMAIN,
-        editable=False,
-        align="right",
-        width=120,
-        is_percent=True,
-        visible_modes={ViewMode.CONTRACT},
-    ),
-    GridColumn(
-        "over_paid",
-        "是否超付",
-        G_REMAIN,
-        editable=False,
-        width=80,
-        visible_modes={ViewMode.CONTRACT},
-    ),
+    # owner 2026-06-24: 已退役「合约视角」(ViewMode.CONTRACT)及其专属付款进度 5 列(累计已付款/比例 +
+    # 剩余未付款/比例 + 是否超付)整体删除——合同付款进度改由「合同台账」(CONTRACT_LEDGER)承载。
     # ----- 下载信息栏 (also FLOW) -----
     GridColumn(
         "download_info",
@@ -917,7 +847,7 @@ COLUMNS: List[GridColumn] = [
         G_DOWNLOAD,
         editable=False,
         width=160,
-        visible_modes={ViewMode.COST_CODE, ViewMode.CONTRACT, ViewMode.FLOW, ViewMode.SUPPLIER},
+        visible_modes={ViewMode.COST_CODE, ViewMode.FLOW, ViewMode.SUPPLIER},
     ),
     GridColumn(
         "supplier_projects",

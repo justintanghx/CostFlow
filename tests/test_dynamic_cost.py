@@ -41,8 +41,9 @@ def test_user_override_wins_and_status_change_follows_default():
 
 
 def test_display_flag():
+    # owner 2026-06-24: 计入显「是」, 不计入显「否」, 永不留空(两视角口径统一)。
     assert display_flag(True) == "是"
-    assert display_flag(False) == ""
+    assert display_flag(False) == "否"
 
 
 def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):

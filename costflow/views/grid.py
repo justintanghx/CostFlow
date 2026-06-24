@@ -559,7 +559,7 @@ class GridModel(QAbstractTableModel):
         super().__init__(parent)
         self._rows: List[GridRow] = []
         self._cols: List[GridColumn] = list(COLUMNS)
-        self._mode: ViewMode = ViewMode.CONTRACT
+        self._mode: ViewMode = ViewMode.COST_SUMMARY  # placeholder; set_view_mode 启动即覆盖
         self._hidden_keys: Set[str] = set()
         self._retry_rows: Set[str] = set()  # yellow highlight (item 16)
         # 多项目矩阵模式开关:为真时 columns() 来自外部注入而非 visible_columns()。
