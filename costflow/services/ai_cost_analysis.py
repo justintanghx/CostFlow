@@ -1,18 +1,23 @@
-"""云端 AI 造价分析 —— 后端纯逻辑(owner 大改造III, 2026-06-24)。
+"""云端 AI 造价分析 —— 后端纯逻辑(owner 大改造III, 2026-06-24; 金额口径返工 2026-06-25)。
 
 owner 铁律(钉死, 见 MEMORY「feedback-never-trade-correctness-for-speed」/「所见即所算」):
 
   * AI 只做**逻辑分析/计算/统计**(分类、小计、求和、税费/运费分摊)——这是模型的强项。
   * 但它配的成本科目**必须落在「科目释义字典」范围内**: 字典外的码一律不回填、置空交人工
     (前端标黄)。模型编不出假码——代码逐码 ``index.get(code)`` 核验, 不在就丢。
-  * 金额由 **AI 自洽**(它报的 total = ∑各笔拆分; 它做税费分摊)。代码**不改 AI 的金额**,
-    只校验"码合不合法"。**不锚流程额、不补余额行**——该附件可能只是该流程的一笔款,
-    强行配平会造出假数(与小票一键拆分 ``apply_receipt_split`` 的"锚流程额"口径**不同**,
-    那是零售小票场景, 这里是发票/合同/报价的造价分析场景)。
+  * ★金额口径(owner 2026-06-25 推翻原"不锚流程额"): 本流程是附件里的**一笔付款**, 金额 =
+    ``record.amount``。AI 把这笔流程金额**拆分到涉及的各项目/各成本科目**, 各笔之和必须严格
+    **= 该流程金额**。提示词告知流程金额并要求 ∑各笔=流程额; 落地 ``apply_ai_cost_split``
+    以**流程额为锚**, 各码求和与流程额的差吸收进**最后一行**(仿 ``_equal_split`` 末项吃余数),
+    保证 Σ拆分 = 流程额恒成立。
+  * ★识别项目名称(owner 2026-06-25 新增): 一份附件可能含**多个项目**, AI 逐笔识别 ``project``
+    (该笔所属项目名称); 落地按 ``project`` 分组为**多 branch**(每项目一个 branch), 经
+    ``set_recognized_project`` 回填到各叶子的「识别项目名称」。多项目 = 多 branch, **正是要支持
+    的场景**(不再"跨多项目返回需手动")。
 
 两段式(owner 流水线图):
-  段一 = 把附件(图/文)交 AI **逐笔列费用**(desc/division/category/location/含税金额 + total)。
-  段二 = 把段一的费用归集匹配到**候选成本科目**(按章节窄化的字典子集)+ 给合理性建议。
+  段一 = 把附件(图/文)交 AI **逐笔列费用**(desc/project/division/category/location/含税金额 + total)。
+  段二 = 把段一的费用按(项目, 成本科目)归集匹配到**候选成本科目**(按章节窄化的字典子集)+ 给合理性建议。
 
 本模块**纯逻辑**: 吃 ``index`` + 文件路径/文本 + 注入的 ``vision_fn``/``chat_fn``, 不碰 Qt/DB-session,
 可单测(假 fn 不连网关)。任何异常/空 → 返回带 ``error`` 的 dict, **绝不抛**(上层优雅降级)。
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .. import amount_classifier as ac
 from .doc_intelligence.ai_cost_match import _clean, build_dict_block
 from .doc_intelligence.dispatch import SourceKind, classify_source
 from .doc_intelligence.extract import (
@@ -50,6 +56,7 @@ class CostItem:
     """段一里 AI 读出的一笔费用(逐笔)。"""
 
     desc: str = ""
+    project: str = ""  # 该笔所属项目名称(一份文件可能含多个项目; 看到才填)
     division: str = ""  # MasterFormat 2020 一级章节号(两位, 如 "03"/"06"/"26")
     category: str = ""  # 费用类别(简短中文)
     location: str = ""  # 使用部位: 室内 / 室外红线场内 / 室外红线场外
@@ -146,23 +153,35 @@ _STAGE1_SYSTEM = (
     "你可以对文件做分类、小计、求和、税费/运费分摊等逻辑分析与计算。只输出 JSON，不要任何解释。"
 )
 
-_STAGE1_USER_CORE = (
-    "分析这份采购/发票/合同/报价文件，按加州独栋住宅造价惯例逐笔列出费用。每一笔给: "
-    "desc(费用项原文描述) / division(所属MasterFormat 2020一级章节号,两位数字如03混凝土/06木作/"
-    "09装饰/22水暖/26电气) / category(费用类别,简短中文) / location(使用部位,只能从"
-    "【室内/室外红线场内/室外红线场外】三选一) / amount_incl_tax(该笔含税金额,把文件中的税金、"
-    "消费税、运费按比例分摊计入各笔)。只输出JSON: "
-    '{"total":文件含税合计,"items":[{"desc","division","category","location","amount_incl_tax"}],'
-    '"note":"读不清处"}'
-)
-
-# 视觉版(传给 GatewayClient.vision 的纯 prompt 字符串): 文件本身就是图, prompt 直接给要求。
-STAGE1_VISION_PROMPT = _STAGE1_SYSTEM + "\n\n" + _STAGE1_USER_CORE
+def _fmt_amount(x) -> str:
+    """流程额写进 prompt 的人类可读串: 整数省小数, 否则保 2 位; 容忍 None/字符串。"""
+    v = ac._to_float(x)
+    return str(int(v)) if float(v).is_integer() else f"{v:.2f}"
 
 
-def build_stage1_prompt_text(extracted_text: str = "") -> list[dict]:
-    """段一·文本版 messages(把抽出的文字拼在要求末尾)。与 ``STAGE1_VISION_PROMPT`` 同口径。"""
-    user = _STAGE1_USER_CORE
+def _stage1_user_core(flow_amount) -> str:
+    """段一·用户措辞(含本流程总金额; 要求各笔 amount 之和严格 = 该总额, 每笔识别 project)。"""
+    amt = _fmt_amount(flow_amount)
+    return (
+        f"本流程总金额={amt}元(这是一笔付款)，请根据文件把它拆分到涉及的各项目/各费用，"
+        "各笔 amount 之和必须严格=该总额。每笔给: desc(费用项原文描述) / "
+        "project(该笔所属项目名称,看到才填,一份文件可能含多个项目) / "
+        "division(MasterFormat 2020一级章节两位数字,如03混凝土/06木作/09装饰/22水暖/26电气) / "
+        "category(费用类别简短中文) / location(部位:室内/室外红线场内/室外红线场外三选一) / "
+        "amount(该笔金额,含税,税费运费按比例分摊,各笔之和=本流程总金额)。只输出JSON: "
+        '{"total":本流程总金额,"items":[{"desc","project","division","category","location","amount"}],'
+        '"note":""}'
+    )
+
+
+def build_stage1_prompt_vision(flow_amount: float) -> str:
+    """段一·视觉版纯 prompt 字符串(传给 GatewayClient.vision): 文件本身就是图, 含流程金额。"""
+    return _STAGE1_SYSTEM + "\n\n" + _stage1_user_core(flow_amount)
+
+
+def build_stage1_prompt_text(extracted_text: str = "", flow_amount: float = 0.0) -> list[dict]:
+    """段一·文本版 messages(把抽出的文字拼在要求末尾)。与 ``build_stage1_prompt_vision`` 同口径。"""
+    user = _stage1_user_core(flow_amount)
     body = str(extracted_text or "").strip()
     if body:
         user = f"{user}\n\n文件内容:\n{body}"
@@ -188,10 +207,11 @@ def parse_stage1(reply: str) -> tuple[list[CostItem], float | None]:
         items.append(
             CostItem(
                 desc=_clean(it.get("desc") or it.get("description")),
+                project=_clean(it.get("project") or it.get("project_name")),
                 division=_division_norm(it.get("division")),
                 category=_clean(it.get("category")),
                 location=_clean(it.get("location")),
-                amount_incl_tax=_to_num(it.get("amount_incl_tax") or it.get("amount")),
+                amount_incl_tax=_to_num(it.get("amount") or it.get("amount_incl_tax")),
             )
         )
     return (items, _to_num(obj.get("total")))
@@ -247,13 +267,14 @@ _STAGE2_SYSTEM = (
 
 
 def _items_block(items: list[CostItem]) -> str:
-    """段二里的编号明细块: 每行 ``i. desc | 章节 | 类别 | 部位 | 含税金额``。"""
+    """段二里的编号明细块: 每行 ``i. desc | 项目 | 章节 | 类别 | 部位 | 含税金额``。"""
     lines: list[str] = []
     for i, it in enumerate(items or []):
         amt = it.amount_incl_tax
         amt_s = f"{amt:.2f}" if isinstance(amt, (int, float)) else ""
         parts = [
             _clean(it.desc),
+            f"项目{_clean(it.project)}" if it.project else "",
             f"章节{_clean(it.division)}" if it.division else "",
             _clean(it.category),
             _clean(it.location),
@@ -264,23 +285,29 @@ def _items_block(items: list[CostItem]) -> str:
     return "\n".join(lines)
 
 
-def build_stage2_messages(candidate_index, items: list[CostItem]) -> list[dict]:
-    """段二 messages: 系统设定 + 候选块(``build_dict_block``) + 编号明细 + 严格 JSON 约束。"""
+def build_stage2_messages(candidate_index, items: list[CostItem], flow_amount: float = 0.0) -> list[dict]:
+    """段二 messages: 系统设定 + 候选块(``build_dict_block``) + 编号明细 + 严格 JSON 约束。
+
+    ``flow_amount``: 本流程总金额(一笔付款)。要求按(项目, Cost Code)归集金额, 各拆分之和
+    必须 = 本流程总金额, 每行带 ``project``。
+    """
+    amt = _fmt_amount(flow_amount)
     dict_block = build_dict_block(candidate_index)
     numbered = _items_block(items)
     user = (
         "下面是【候选成本科目字典】，每行格式 `Cost Code | 名称 | 中文名 | Scope | 释义`：\n"
         f"{dict_block}\n\n"
-        "下面是这份文件里已分类的【费用明细】（每行前是编号，含所属章节/类别/部位/含税金额）：\n"
+        "下面是这份文件里已分类的【费用明细】（每行前是编号，含所属项目/章节/类别/部位/含税金额）：\n"
         f"{numbered}\n\n"
         "请把这些费用**归集匹配**到候选成本科目，并评估价格与工程量合理性。硬性要求：\n"
         "- 每笔只能从上面候选里**已有的 Cost Code** 选，原样照抄（如 03-30-0010），"
         "不要自创、不要改格式；\n"
         '- 没有合适的候选 → code 留空字符串 ""（交人工，别硬凑）；\n'
-        "- 金额按所配的码**归集小计/求和**；各拆分金额之和必须等于这些费用的归集总额；\n"
+        "- 按**(项目, Cost Code)**归集金额（同一项目同一码合并小计），每行带 project（该笔所属项目名称）；\n"
+        f"- 各拆分金额之和必须严格 = 本流程总金额 {amt} 元；\n"
         "- 在 advice 里给出价格与工程量的合理性建议（简短中文）；\n"
-        '- 只输出 JSON: {"rows":[{"code":"03-30-0010","amount":1234.5,"location":"室内"}],'
-        '"total":合计,"advice":"..."}，不要解释。'
+        '- 只输出 JSON: {"rows":[{"project":"924 Magnolia Dr","code":"03-30-0010","amount":1234.5,'
+        '"location":"室内"}],"total":本流程总金额,"advice":"..."}，不要解释。'
     )
     return [
         {"role": "system", "content": _STAGE2_SYSTEM},
@@ -289,11 +316,12 @@ def build_stage2_messages(candidate_index, items: list[CostItem]) -> list[dict]:
 
 
 def parse_stage2(reply: str, candidate_index) -> dict:
-    """解析段二回复 → ``{"rows":[{code,amount,location}], "total", "advice", "warnings"}``。
+    """解析段二回复 → ``{"rows":[{project,code,amount,location}], "total", "advice", "warnings"}``。
 
     ★配码核验闸(铁律): 每行 ``code`` 必须 ``candidate_index.get(code)`` 命中字典。不在 →
     **把 code 置空**(标待人工), **但保留该行金额**(不丢钱——金额是 AI 自洽的归集结果)。
     代码**不改 AI 金额**, 只把非法码挡掉。``warnings.out_of_dict`` 计字典外码个数。
+    每行带 ``project``(该笔所属项目名称, 落地按 project 分组成多 branch)。
 
     坏 JSON / 非对象 → 返回 rows=[] 但带 ``warnings.bad_json=True``(上层可提示)。
     """
@@ -312,6 +340,7 @@ def parse_stage2(reply: str, candidate_index) -> dict:
         if not isinstance(r, dict):
             continue
         raw_code = _clean(r.get("code"))
+        project = _clean(r.get("project") or r.get("project_name"))
         amount = _to_num(r.get("amount"))
         location = _clean(r.get("location"))
         code = ""
@@ -321,7 +350,7 @@ def parse_stage2(reply: str, candidate_index) -> dict:
                 code = _clean(ent.code)  # 命中 → 取回纯码(也容 "code 描述" 形)
             else:
                 out_of_dict += 1  # 字典外码 → code 置空交人工, 金额保留
-        rows_out.append({"code": code, "amount": amount, "location": location})
+        rows_out.append({"project": project, "code": code, "amount": amount, "location": location})
     return {
         "rows": rows_out,
         "total": _to_num(obj.get("total")),
@@ -335,19 +364,25 @@ def parse_stage2(reply: str, candidate_index) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _run_stage1(payload: dict, vision_fn, chat_fn) -> tuple[list[CostItem], float | None]:
-    """段一: image → ``vision_fn`` 逐张读(多张合并 items); text → ``chat_fn``。返回 (items, total)。"""
+def _run_stage1(
+    payload: dict, vision_fn, chat_fn, flow_amount: float = 0.0
+) -> tuple[list[CostItem], float | None]:
+    """段一: image → ``vision_fn`` 逐张读(多张合并 items); text → ``chat_fn``。返回 (items, total)。
+
+    ``flow_amount``: 本流程总金额, 透传进段一 prompt(告知 AI 各笔之和须 = 该额)。
+    """
     kind = (payload or {}).get("kind")
     if kind == "image":
         if vision_fn is None:
             return ([], None)
+        vision_prompt = build_stage1_prompt_vision(flow_amount)
         all_items: list[CostItem] = []
         totals: list[float] = []
         for img in payload.get("images") or []:
             data = _read_bytes(img)
             if data is None:
                 continue
-            reply = vision_fn(data, STAGE1_VISION_PROMPT)
+            reply = vision_fn(data, vision_prompt)
             its, tot = parse_stage1(reply or "")
             all_items.extend(its)
             if tot is not None:
@@ -358,7 +393,7 @@ def _run_stage1(payload: dict, vision_fn, chat_fn) -> tuple[list[CostItem], floa
     if kind == "text":
         if chat_fn is None:
             return ([], None)
-        reply = chat_fn(build_stage1_prompt_text(payload.get("text") or ""))
+        reply = chat_fn(build_stage1_prompt_text(payload.get("text") or "", flow_amount))
         return parse_stage1(reply or "")
     return ([], None)
 
@@ -372,11 +407,12 @@ def _read_bytes(path: str) -> bytes | None:
         return None
 
 
-def analyze_one(payload: dict, index, vision_fn=None, chat_fn=None) -> dict:
+def analyze_one(payload: dict, index, flow_amount: float = 0.0, vision_fn=None, chat_fn=None) -> dict:
     """串两段式造价分析 → ``{"items", "rows", "total", "advice", "warnings"}``(或带 ``error``)。
 
     ``payload``    : ``read_attachment_payload`` 的结果。
     ``index``      : 整本「科目释义」``CostCodeIndex``(段二配码的字典全集)。
+    ``flow_amount``: 本流程总金额(一笔付款)。透传进两段 prompt(告知 AI 各笔之和须 = 该额)。
     ``vision_fn``  : ``(image_bytes, prompt) -> reply_text``(注入, 接 ``GatewayClient.vision``)。
     ``chat_fn``    : ``(messages) -> reply_text``(注入, 接 ``GatewayClient.chat`` via make_gateway_chat_fn)。
 
@@ -385,7 +421,7 @@ def analyze_one(payload: dict, index, vision_fn=None, chat_fn=None) -> dict:
     if not payload or payload.get("kind") == "empty":
         return _empty_result(error="附件无法读取或为空")
     try:
-        items, stage1_total = _run_stage1(payload, vision_fn, chat_fn)
+        items, stage1_total = _run_stage1(payload, vision_fn, chat_fn, flow_amount)
     except Exception as e:  # noqa: BLE001 — 段一异常(网关/解析) → 带 error 返回
         return _empty_result(error=f"段一分析失败: {e}")
     if not items:
@@ -402,7 +438,7 @@ def analyze_one(payload: dict, index, vision_fn=None, chat_fn=None) -> dict:
                 "warnings": {"bad_json": False, "out_of_dict": 0},
                 "error": "未提供 chat_fn，无法归集配码",
             }
-        reply2 = chat_fn(build_stage2_messages(cand, items))
+        reply2 = chat_fn(build_stage2_messages(cand, items, flow_amount))
         stage2 = parse_stage2(reply2 or "", cand)
     except Exception as e:  # noqa: BLE001 — 段二异常 → 仍带段一 items 返回(前端可只看明细)
         return {
@@ -440,61 +476,97 @@ def _empty_result(*, total: float | None = None, error: str = "") -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 6) 落地: 用户确认后的 (code, amount, location) → 拆分行
+# 6) 落地: 用户确认后的 (project, code, amount, location) → 拆分行(锚流程额 + 多项目分组)
 # ---------------------------------------------------------------------------
 
 
-def apply_ai_cost_split(engine, record_id: int, rows: list[dict], record=None) -> dict:
+_AI_BASIS = "AI造价分析"
+
+
+def apply_ai_cost_split(
+    engine, record_id: int, rows: list[dict], record=None, flow_amount=None
+) -> dict:
     """把用户确认后的 AI 造价拆分 ``rows`` 落成该流程的拆分行(经 ``rebuild_record_structure``)。
 
-    ``rows``: ``[{"code": "03-30-0010", "amount": 1234.5, "location": "室内"}, ...]``(用户在
-    确认窗里审过的最终结果; 空码行已由用户处理/不传)。
+    ``rows``: ``[{"project":"924 Magnolia Dr","code":"03-30-0010","amount":1234.5,"location":"室内"}, ...]``
+    (用户在确认窗里审过的最终结果)。**空 ``code`` 也落**(标待人工填码, ``_mark_unknown_cost_codes``
+    自动标黄), 不丢钱。
 
-    ★铁律: **不锚流程额、不补余额行**——该附件可能只是该流程的一笔款, 各码求和按 AI 自洽,
-    引擎照单落账(与 ``apply_receipt_split`` 的"锚流程额+余额行"口径**不同**)。
+    ★金额口径(owner 2026-06-25): 本流程是附件里的一笔付款, **Σ拆分 = 流程额**。
+      * ``flow_amount`` 优先取参数, 否则 ``ac._to_float(record.get("amount"))``。
+      * 算 Σ所有 amount; 若 ``abs(Σ - flow_amount) >= 0.01`` 且 ``flow_amount > 0``, 把差
+        ``(flow_amount - Σ)`` **吸收到最后一行的 amount**(仿 ``_equal_split`` 末项吃余数),
+        保证 Σ = 流程额。``flow_amount <= 0``(不知道总额)→ 不动金额, 按 AI 自洽落。
 
-    单项目(本流程叶子只涉 1 个项目 / 无叶子)→ 全归 record 的项目, 一键落账:
-      * ≤1 码 → 无需拆分行(L0); 多码 → 流程行 + N 拆分科目行(L3)。
-    跨多项目(本流程叶子涉 >1 项目)→ 返回 ``{"ok": False, "reason": ...}``(交人工手动拆),
-    与 ``apply_receipt_split`` 同口径(用 ``_record_leaf_rows`` + ``_kid_key`` 判项目数)。
+    ★识别项目名称(owner 2026-06-25): 按 ``project`` 分组 → **多 branch**(每项目一个 branch,
+    多项目 = 多 branch, 正是要支持的场景, **不再"跨多项目需手动"**)。空 ``project`` 归一个默认组,
+    组名取 record 的 ``sw_project_addr``/``desc_project_addr``。每组经 ``set_recognized_project``
+    回填各叶子的识别项目名称(pick=项目名, 内部解析)。
 
-    返回 ``{"ok": True, "leaf_count": N}`` 或 ``{"ok": False, "reason": "..."}``。
+    返回 ``{"ok": True, "leaf_count": N, "project_count": M, "anchored_total": 流程额}``
+    或 ``{"ok": False, "reason": "..."}``。
     """
     rid = int(record_id)
-    # 规整: 去空白、金额保 2 位、丢掉空码行(空码不落账)。
-    pairs: list[tuple[str, float, str]] = []
+    # 规整: 去空白、金额保 2 位; ★空码也保留(交人工), 只丢整行非 dict。
+    parsed: list[tuple[str, str, float, str]] = []  # (project, code, amount, location)
     for r in rows or []:
         if not isinstance(r, dict):
             continue
+        project = str(r.get("project") or r.get("project_name") or "").strip()
         code = str(r.get("code") or "").strip()
-        if not code:
-            continue
         amount = round(float(_to_num(r.get("amount")) or 0.0), 2)
         location = str(r.get("location") or "").strip()
-        pairs.append((code, amount, location))
-    if not pairs:
-        return {"ok": False, "reason": "没有可落账的成本科目（全部为空码或金额）"}
+        parsed.append((project, code, amount, location))
+    if not parsed:
+        return {"ok": False, "reason": "没有可落账的成本科目（行全空）"}
 
-    # 跨多项目判定(同 apply_receipt_split): 现有取数叶子涉及的项目数 > 1 → 不动。
-    leaves = engine._record_leaf_rows(rid)
-    proj_keys = list(dict.fromkeys(engine._kid_key(lf) for lf in leaves if lf.project_name))
-    if len(proj_keys) > 1:
-        return {"ok": False, "reason": "跨多项目需手动"}
-
-    # 单项目: 项目名 + 识别串(pick) —— 取现有叶子, 缺则退回 record 的项目字段。
-    if leaves:
-        base = leaves[0]
-        name = base.project_name or ""
-        pick = base.recognized_project_id or base.project_name or ""
+    # 锚 = 流程额(优先参数, 否则 record.amount)。
+    if flow_amount is not None:
+        anchor = round(ac._to_float(flow_amount), 2)
     elif record is not None:
-        name = str(record.get("sw_project_addr") or record.get("desc_project_addr") or "")
-        pick = name
+        anchor = round(ac._to_float(record.get("amount")), 2)
     else:
-        name = pick = ""
+        anchor = 0.0
+    # Σ所有 amount; 差吸收到最后一行(仅当锚 > 0 且差 >= 0.01)。
+    assigned = round(sum(a for _p, _c, a, _loc in parsed), 2)
+    remainder = round(anchor - assigned, 2)
+    if anchor > 0 and abs(remainder) >= 0.01:
+        p, c, a, loc = parsed[-1]
+        parsed[-1] = (p, c, round(a + remainder, 2), loc)
 
-    # codes: 不锚、不补余额行——AI 金额原样落。basis 标 "AI造价分析", location 暂随明细(落到行)。
-    codes = [(c, a, "AI造价分析", []) for c, a, _loc in pairs]
-    engine.rebuild_record_structure(rid, [{"name": name, "pick": pick, "codes": codes}])
-    # 给取数叶子(L0/L3)重贴识别 Cost Code(用户确认的码标 user 粘性)。
-    engine._restamp_recognized_after_restructure(rid, [c for c, _a, _loc in pairs], record)
-    return {"ok": True, "leaf_count": len(codes)}
+    # 默认组名(空 project 归此): 取 record 的项目字段。
+    default_name = ""
+    if record is not None:
+        default_name = str(
+            record.get("sw_project_addr") or record.get("desc_project_addr") or ""
+        ).strip()
+
+    # 按 project 分组 → 多 branch(保序: 首次出现的项目顺序)。空 project → 默认组。
+    groups: dict[str, list[tuple[str, float, str]]] = {}
+    order: list[str] = []
+    for project, code, amount, location in parsed:
+        key = project or default_name
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append((code, amount, location))
+
+    branches = []
+    all_codes: list[str] = []
+    leaf_count = 0
+    for key in order:
+        # basis 标 "AI造价分析"; 空码也落(rebuild 里 _mark_unknown_cost_codes 自动标黄交人工)。
+        codes = [(c, a, _AI_BASIS, []) for c, a, _loc in groups[key]]
+        branches.append({"name": key, "pick": key, "codes": codes})
+        all_codes.extend(c for c, _a, _loc in groups[key])
+        leaf_count += len(codes)
+
+    engine.rebuild_record_structure(rid, branches)
+    # 给取数叶子(L0/L3)重贴识别 Cost Code(用户确认的非空码标 user 粘性; 空码不入 user_set)。
+    engine._restamp_recognized_after_restructure(rid, all_codes, record)
+    return {
+        "ok": True,
+        "leaf_count": leaf_count,
+        "project_count": len(branches),
+        "anchored_total": anchor,
+    }
