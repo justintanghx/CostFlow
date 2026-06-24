@@ -165,6 +165,18 @@ class WorkbookMixin:
                         resolve_manifest_url,
                     )
 
+                    # ★2.1.10 长效修法(2026-06-24): 上次换码助手失败留了 UPDATE_FAILED marker →
+                    # 弹原生 msgbox 引导用户走 fix_update.cmd 救援(app 之外跑, 不受当前进程锁干扰)。
+                    # 缺陷 ④ 的修复让助手不再冒装成功 — 这里是它的"主动反馈"出口。删 marker 防再弹。
+                    try:
+                        from costflow.services.update_apply import (
+                            check_and_prompt_swap_failure,
+                        )
+
+                        check_and_prompt_swap_failure(self)
+                    except Exception as me:  # noqa: BLE001
+                        print(f"swap-failure marker check warning: {me}")
+
                     url = resolve_manifest_url(self._costflow_db)
                     if url:
                         # ★db 传进去: 让服务把成功取到的 manifest 缓存到 settings, 网断时按

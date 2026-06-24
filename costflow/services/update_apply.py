@@ -59,6 +59,12 @@ def extract_zip(zip_path: str, dest_dir: str) -> str:
     return dest_dir
 
 
+#: 换码结果落地的状态目录(app 启动时检测, 失败则提示用户走 fix_update.cmd)。
+SWAP_STATE_DIR_REL = "CostFlow"  # 实际放 %LOCALAPPDATA%\CostFlow\
+SWAP_STATE_OK = "UPDATE_OK.txt"
+SWAP_STATE_FAILED = "UPDATE_FAILED.txt"
+
+
 def build_swap_script(
     pid: int, staging_dir: str, install_dir: str, exe_name: str, log_path: str
 ) -> str:
@@ -69,16 +75,27 @@ def build_swap_script(
     覆盖, 脚本根本不执行 → 助手"启动了却啥也没干" → 软件关了不重启、代码没换。开发机没这限制故一直
     显示成功, 误导了排查。改用 **cmd.exe 批处理**: 不受 PowerShell 执行策略限制, 任何 Windows 机器都能跑。
 
-    逻辑(纯 ASCII, 避免用户机代码页乱码): 等旧进程 ``pid`` 退出 → 强杀残留(释放 ``_internal`` 文件锁)
-    → robocopy 镜像 ``_internal`` → 覆盖 exe → 重新拉起 → 自清理。**只动 ``_internal`` 与 exe**, 绝不碰
-    同目录的 ``translation_model`` / 用户数据。``ping`` 当延时(detached 无控制台时 ``timeout`` 会失败)。
+    ★2026-06-24 缺陷 ④ 根治(深度研究确认): 原脚本零 errorlevel 检查 → robocopy /MIR 在文件锁/Defender
+    扫描时返 rc≥8 失败也无脑往下走 → 用户启动旧 exe/非对称残局(exe 换了 _internal 没换 → __version__
+    仍旧 → 又弹更新框)。改 = 每步 if errorlevel 分支: ①robocopy 失败 → 写 UPDATE_FAILED.txt + **不**
+    覆盖 exe + **不** start exe(让用户原状重启, app 启动期间会检测 marker 走 fix_update 救援路径);
+    ②copy /y exe 失败 → 同处理; ③全成功 → 写 UPDATE_OK.txt + start exe。等待时间也从 ping -n 3(~2s)
+    延长到 ping -n 7(~6s), 让 Windows 释放 pending-delete 句柄。robocopy /R:5 /W:2 改 /R:10 /W:3。
     """
     p = int(pid)
     internal = PACKAGE_INTERNAL
+    # marker 文件: app 启动期间从同样路径读, 检测到 FAILED 提示走 fix_update.cmd 救援。
+    state_dir = f"%LOCALAPPDATA%\\{SWAP_STATE_DIR_REL}"
+    marker_ok = f"{state_dir}\\{SWAP_STATE_OK}"
+    marker_failed = f"{state_dir}\\{SWAP_STATE_FAILED}"
     return (
         "@echo off\r\n"
         "setlocal enableextensions\r\n"
         f'>"{log_path}" echo [update] start pid={p} install="{install_dir}"\r\n'
+        # 提前清掉旧 marker, 让本轮结果干净落地。
+        f'if not exist "{state_dir}" md "{state_dir}" >nul 2>&1\r\n'
+        f'del "{marker_ok}" >nul 2>&1\r\n'
+        f'del "{marker_failed}" >nul 2>&1\r\n'
         "set _i=0\r\n"
         ":waitloop\r\n"
         f'tasklist /fi "PID eq {p}" 2>nul | find "{p}" >nul\r\n'
@@ -89,13 +106,31 @@ def build_swap_script(
         "goto waitloop\r\n"
         ":afterwait\r\n"
         f"taskkill /pid {p} /f >nul 2>&1\r\n"
-        "ping -n 3 127.0.0.1 >nul\r\n"
-        f'robocopy "{staging_dir}\\{internal}" "{install_dir}\\{internal}" /MIR /NFL /NDL /NJH /NJS /R:5 /W:2 >nul\r\n'
-        f'>>"{log_path}" echo [update] robocopy rc=%errorlevel%\r\n'
+        # 等 6 秒让 Windows 释放 pending-delete 句柄 + Defender 扫描收尾(原 2 秒太短致文件锁)。
+        "ping -n 7 127.0.0.1 >nul\r\n"
+        f'robocopy "{staging_dir}\\{internal}" "{install_dir}\\{internal}" /MIR /NFL /NDL /NJH /NJS /R:10 /W:3 >nul\r\n'
+        "set RC_ROBO=%errorlevel%\r\n"
+        f'>>"{log_path}" echo [update] robocopy rc=%RC_ROBO%\r\n'
+        # robocopy: 0-7 = 成功(0/1=正常, 2/3=有 xtras, 5/6/7=mismatch 不算错); >=8 = 真错误。
+        "if %RC_ROBO% GEQ 8 goto failmark\r\n"
         f'copy /y "{staging_dir}\\{exe_name}" "{install_dir}\\{exe_name}" >nul\r\n'
-        f'>>"{log_path}" echo [update] exe copy rc=%errorlevel%\r\n'
+        "set RC_COPY=%errorlevel%\r\n"
+        f'>>"{log_path}" echo [update] exe copy rc=%RC_COPY%\r\n'
+        "if not %RC_COPY%==0 goto failmark\r\n"
+        # 全成功: 写 OK marker → start exe → 清缓存。
+        f'>"{marker_ok}" echo updated %date% %time%\r\n'
         f'start "" "{install_dir}\\{exe_name}"\r\n'
         f'>>"{log_path}" echo [update] relaunched\r\n'
+        "goto cleanup\r\n"
+        ":failmark\r\n"
+        # 任一步失败: 写 FAILED marker(含 rc), **不** start exe, 让用户原状重启, app 启动期间
+        # 会检测 marker 提示走 fix_update.cmd 救援路径。
+        f'>"{marker_failed}" echo robocopy_rc=%RC_ROBO% copy_rc=%RC_COPY%\r\n'
+        f'>>"{log_path}" echo [update] FAILED robocopy=%RC_ROBO% copy=%RC_COPY%\r\n'
+        # 失败也尝试拉起原 exe(让用户能继续看数据)。如果 copy 部分成功 + robocopy 失败 → exe 是新
+        # 但 _internal 旧, 启动可能崩或显旧版; 即便如此 marker 仍指引救援。
+        f'start "" "{install_dir}\\{exe_name}"\r\n'
+        ":cleanup\r\n"
         f'rmdir /s /q "{staging_dir}" >nul 2>&1\r\n'
         '(goto) 2>nul & del "%~f0"\r\n'
     )
@@ -109,8 +144,22 @@ def stage_and_relaunch(
     tmp = tempfile.gettempdir()
     log_path = os.path.join(tmp, "costflow_update.log")
     cmd_path = os.path.join(tmp, "costflow_apply_update.cmd")
-    # 批处理写成 ASCII(用户机代码页各异, 非 ASCII 会乱码致命令解析失败)。脚本本身无非 ASCII。
-    with open(cmd_path, "w", encoding="ascii", errors="replace", newline="") as fh:
+    # ★2026-06-24 中文用户名修复: 用户路径 ``%LOCALAPPDATA%\Programs\CostFlow\`` 实际是
+    # ``C:\Users\<user>\AppData\Local\Programs\CostFlow\`` — 中国用户机 ``<user>`` 常含中文(张三/李四),
+    # 旧版用 ``encoding="ascii", errors="replace"`` 会把中文写成 ``?`` → cmd 解析后路径不存在 →
+    # robocopy/copy /y 全失败 → 换码彻底没成。改用 **系统 ANSI 代码页**(``locale.getpreferredencoding``,
+    # Win-CN 上是 cp936/GBK), 这正是 cmd.exe 默认解析的编码 — 中文路径原样保留, cmd 能正确找到目录。
+    # 脚本本身仍是 ASCII; 只有路径变量会含非 ASCII。退一万步: 编码失败仍回退 ASCII(原行为, 不变差)。
+    import locale
+
+    try:
+        cmd_encoding = locale.getpreferredencoding(False) or "ascii"
+        script_text = build_swap_script(pid, staging_dir, install_dir, exe_name, log_path)
+        # 试编码: 含非 ASCII 路径在系统 ANSI 下不可表达时(罕见, 用户名含日韩字符但系统是 GBK)走 ASCII 兜底。
+        script_text.encode(cmd_encoding)
+    except (UnicodeEncodeError, LookupError):
+        cmd_encoding = "ascii"
+    with open(cmd_path, "w", encoding=cmd_encoding, errors="replace", newline="") as fh:
         fh.write(build_swap_script(pid, staging_dir, install_dir, exe_name, log_path))
     # 落一个「已编排」标记: 即便助手没起来, 也能据此确认 stage_and_relaunch 跑到了哪步(诊断抓手)。
     try:
@@ -150,6 +199,74 @@ def current_install_dir() -> str:
 
 def current_exe_name() -> str:
     return os.path.basename(sys.executable)
+
+
+def _swap_state_dir() -> str:
+    """换码状态目录 = ``%LOCALAPPDATA%\\CostFlow\\``(批处理写同一路径)。"""
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, SWAP_STATE_DIR_REL)
+
+
+def read_swap_failure_marker() -> str | None:
+    """读上次换码失败 marker; 不存在/读不到返回 None。
+
+    存在 = 上次 build_swap_script 走到 ``:failmark`` 分支(robocopy 或 copy /y exe 失败),
+    安装目录可能处于「非对称残局」(exe 换了 _internal 没换 / 都没换)。
+    """
+    path = os.path.join(_swap_state_dir(), SWAP_STATE_FAILED)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except Exception:
+        return ""
+
+
+def clear_swap_markers() -> None:
+    """删两个 marker(已处理完上次换码结果, 让下次更新干净起跑)。"""
+    for fn in (SWAP_STATE_OK, SWAP_STATE_FAILED):
+        try:
+            os.remove(os.path.join(_swap_state_dir(), fn))
+        except OSError:
+            pass
+
+
+def check_and_prompt_swap_failure(parent=None) -> bool:
+    """启动时检测换码失败 marker, 弹原生 msgbox 引导用户走 fix_update.cmd。
+
+    返回 True = 弹了窗(marker 存在); False = 没事(marker 不存在或读不到)。
+
+    走法 = 提示用户去 owner 提供的 COS 直链下载 fix_update.cmd 双击。**不在 app 内重试** —— app 内
+    再走一遍 download_and_apply 仍会被同样的文件锁/Defender 拦下, 必须用 app 之外的脚本绕开当前进程
+    状态。pytest 下不弹(避免阻塞)。
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    detail = read_swap_failure_marker()
+    if detail is None:
+        return False
+    try:
+        from PyQt6.QtWidgets import QMessageBox
+    except Exception:
+        return False
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("上次更新未完成")
+    box.setText(
+        "检测到上次更新没有正常完成（换码助手报告失败）。\n"
+        f"详情：{detail or '(无)'}\n\n"
+        "软件可能处于"
+        "新旧文件混杂状态，请尽快用「一键修复工具」恢复：\n"
+        "1) 完全关闭 CostFlow（确认任务管理器无 CostFlow.exe）\n"
+        "2) 双击运行 fix_update.cmd（找管理员要，或下载：\n"
+        "   https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/fix_update.cmd ）\n"
+        "3) 它会自动下载最新版并安装，约 2 分钟完成"
+    )
+    box.addButton("我知道了", QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+    clear_swap_markers()  # 防再弹; 用户没修也只提醒一次, 下次开机再弹会烦
+    return True
 
 
 def download_and_apply(

@@ -866,7 +866,7 @@ class MainWindow(
 
     def _v2_start_forced_update(self, info) -> None:
         """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
-        from PyQt6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+        from PyQt6.QtWidgets import QMessageBox, QProgressDialog
 
         from costflow.services.update_checker import UpdateDownloadWorker
 
@@ -891,8 +891,14 @@ class MainWindow(
             else:
                 dlg.setMaximum(0)
 
-        def on_finished(_path: str) -> None:
-            # 换码前先把本地改动尽量推上云(与 closeEvent/普通更新同一套有界推送)。
+        def on_finished(staging: str) -> None:
+            # ★silent regression 修复(2026-06-24): f1c916d(2.1.8) 把 UpdateDownloadWorker 改成
+            # download_and_apply(launch=False) 只下载+解压不起助手, 但**只**同步改了
+            # _v2_start_update_download.on_finished, 这条强制路径仍是旧的 QApplication.quit() →
+            # 助手永远没人启动, 退出后软件再开仍旧版 → 强制更新闸再次触发 → 死循环。
+            # 修法: 与普通更新路径同款 stage_and_relaunch + os._exit(0)。
+            import os
+
             try:
                 driver = getattr(self, "_costflow_sync_driver", None)
                 if driver is not None:
@@ -901,7 +907,23 @@ class MainWindow(
             except Exception:
                 pass
             dlg.close()
-            QApplication.quit()  # 退出 → 助手换码并重启到新版
+            try:
+                from costflow.services.update_apply import (
+                    current_exe_name,
+                    current_install_dir,
+                    stage_and_relaunch,
+                )
+
+                stage_and_relaunch(staging, current_install_dir(), current_exe_name())
+            except Exception as e:  # noqa: BLE001 — 启动助手失败 → 退回只读(不锁死)
+                self._v2_enter_readonly_old_version(current, floor)
+                QMessageBox.warning(
+                    self,
+                    "更新失败",
+                    f"启动更新助手失败：\n{e}\n\n已退回只读模式：可以查看，但无法编辑或保存。",
+                )
+                return
+            os._exit(0)  # 秒死本进程 → 隐藏助手立即换码并重启到新版
 
         def on_failed(msg: str) -> None:
             # ★兜底: 更新失败 → 退回只读(绝不锁死)。

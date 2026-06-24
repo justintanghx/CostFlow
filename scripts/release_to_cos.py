@@ -176,6 +176,22 @@ def main(argv: list[str]) -> int:
         setup = os.path.join(OUT, f"CostFlow_X-Setup-{a.version}.exe")
         if os.path.isfile(setup):
             run([cos, "upload", setup, f"/{PREFIX}/"])
+    # ★每次发版必传 fix_update.cmd 救援工具(2026-06-24 深度研究): 旧客户端(<2.1.8)的更新器有四个
+    # 已确认缺陷叠加, 自更新无法可靠完成 → owner 把这个救援 cmd 链接发给用户, 双击即跳过 app 自身更新
+    # 路径直接换码到最新版。如果忘了传, 链接 404, 用户没出路。这里钉死自动化, 漏传不可能。
+    fix_cmd = os.path.join("scripts", "fix_update.cmd")
+    if os.path.isfile(fix_cmd):
+        # 加 no-cache 头: 救援脚本会随 fix_update.cmd 升级(新版指向新 ZIP), 别让代理缓存。
+        run(
+            [
+                cos,
+                "upload",
+                "-H",
+                "Cache-Control: no-cache, no-store, max-age=0",
+                fix_cmd,
+                f"/{PREFIX}/",
+            ]
+        )
     # ★manifest 必须带 Cache-Control: no-cache(owner 报障 2026-06-23: 旧版机器经缓存代理拿到陈旧
     # manifest → 永远检测不到新版)。manifest 无此头时公司代理会按 Last-Modified 启发式缓存它。-H 让
     # 每次发版的 manifest 对象都带 no-cache, 代理/客户端都不缓存它。(zip 是版本化不变文件, 不加=可缓存, 反而好。)

@@ -40,6 +40,28 @@ def test_build_swap_script_has_key_steps():
     assert "translation_model" not in s
 
 
+def test_build_swap_script_checks_errorlevel_and_writes_markers():
+    """缺陷 ④ 守卫(2026-06-24 深度研究确认): 全脚本必须每步 errorlevel 检查,
+    robocopy/copy 失败时写 FAILED marker + 不冒装成功; 成功时写 OK marker。"""
+    s = ua.build_swap_script(
+        9012, r"C:\tmp\pkg", r"C:\Program Files\CostFlow", "CostFlow.exe", r"C:\tmp\u.log"
+    )
+    # robocopy errorlevel ≥8 才是真错(0-7 都算成功)。
+    assert "RC_ROBO" in s, "缺 robocopy errorlevel 保存"
+    assert "if %RC_ROBO% GEQ 8 goto failmark" in s, "robocopy 失败必须跳 failmark"
+    # copy /y exe 必须 errorlevel=0 才继续。
+    assert "RC_COPY" in s, "缺 exe copy errorlevel 保存"
+    assert "if not %RC_COPY%==0 goto failmark" in s, "exe copy 失败必须跳 failmark"
+    # marker 文件: app 启动时读这两个文件路径(LOCALAPPDATA\CostFlow\)判断上次换码结果。
+    assert "%LOCALAPPDATA%\\CostFlow" in s, "marker 必须落在 LOCALAPPDATA\\CostFlow"
+    assert ua.SWAP_STATE_OK in s, "缺 OK marker 写入"
+    assert ua.SWAP_STATE_FAILED in s, "缺 FAILED marker 写入"
+    # robocopy 重试加强(原 /R:5 /W:2 共 10s 不够 Defender 释放, 改 /R:10 /W:3 共 30s)。
+    assert "/R:10" in s and "/W:3" in s, "robocopy 重试参数须够长抵抗文件锁"
+    # 强杀后等待时间(原 ping -n 3 ~2s 不够; 至少 ping -n 7 ~6s)。
+    assert "ping -n 7" in s, "taskkill 后等待必须 ≥6s 让 Windows 释放 pending-delete 句柄"
+
+
 def test_extract_zip_roundtrip(tmp_path):
     src = tmp_path / "src"
     (src / "_internal").mkdir(parents=True)
@@ -60,6 +82,38 @@ def test_download_and_apply_rejects_missing_url_or_sha():
         ua.download_and_apply(_Info(url="", sha256=""))
     with pytest.raises(RuntimeError):
         ua.download_and_apply(_Info(url="http://x/y.zip", sha256=""))
+
+
+def test_swap_failure_marker_roundtrip(tmp_path, monkeypatch):
+    """marker 读写守卫: read 在文件不存在时返 None, 存在时读到内容; clear 删两个 marker。"""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    # 没有 marker → None
+    assert ua.read_swap_failure_marker() is None
+    # 写一个 FAILED marker
+    state_dir = tmp_path / ua.SWAP_STATE_DIR_REL
+    state_dir.mkdir()
+    (state_dir / ua.SWAP_STATE_FAILED).write_text("robocopy_rc=8 copy_rc=0", encoding="utf-8")
+    (state_dir / ua.SWAP_STATE_OK).write_text("updated", encoding="utf-8")
+    detail = ua.read_swap_failure_marker()
+    assert detail == "robocopy_rc=8 copy_rc=0"
+    # clear 必须删两个
+    ua.clear_swap_markers()
+    assert not (state_dir / ua.SWAP_STATE_FAILED).exists()
+    assert not (state_dir / ua.SWAP_STATE_OK).exists()
+    # clear 在已不存在时不抛
+    ua.clear_swap_markers()
+
+
+def test_check_and_prompt_swap_failure_skips_under_pytest(monkeypatch, tmp_path):
+    """pytest 下绝不弹 msgbox(避免阻塞 CI/手动测), 即便 marker 存在也直返 False。"""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    state_dir = tmp_path / ua.SWAP_STATE_DIR_REL
+    state_dir.mkdir()
+    (state_dir / ua.SWAP_STATE_FAILED).write_text("test", encoding="utf-8")
+    # PYTEST_CURRENT_TEST 已自动由 pytest 设置
+    assert ua.check_and_prompt_swap_failure() is False
+    # marker 不应被清(没真弹窗就别清, 留给真实启动)
+    assert (state_dir / ua.SWAP_STATE_FAILED).exists()
 
 
 def _load_scripts_module(name: str):
