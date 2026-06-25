@@ -176,10 +176,15 @@ class UpdateCheckService(QObject):
                         vp_url = vp_url.rsplit("/", 1)[0] + "/velopack"
                     result = vp_check(vp_url, timeout=15.0)
                     # 把 VelopackCheckResult 转成 UpdateInfo + 缓存一份 "假" manifest 走 7 天宽限
+                    # ★2026-06-25 M6 真测修复: url 必须非空! 否则 _v2_force_update_or_readonly 的
+                    # has_pkg = bool(url and sha256) 判 False → 误进"无可用更新包→只读"分支, 而不是
+                    # "有更新→弹下载框"。这里塞 vp_url (Velopack 根, worker 据它 vp_download), 让
+                    # has_pkg=True 走正确的更新路径。worker.is_velopack=True 时不用这个 url 下 ZIP,
+                    # 而是 vp_download 拉 nupkg, 但 has_pkg 闸需要它非空。
                     fake_manifest = {
                         "latest_version": result.latest_version,
-                        "url": "",  # Velopack 用 releases.win.json + nupkg, 不需要 URL
-                        "sha256": result.preferred_asset.sha256 if result.preferred_asset else "",
+                        "url": vp_url,  # 非空: 让 has_pkg 闸通过 (Velopack 路径实际走 vp_download)
+                        "sha256": result.preferred_asset.sha256 if result.preferred_asset else "vp",
                         "min_supported_version": "",
                         "notes": "",
                     }
@@ -277,17 +282,13 @@ class UpdateDownloadWorker(QObject):
             if is_velopack_installed():
                 self.is_velopack = True
                 try:
-                    # vp_download URL = manifest_url 的 base (去掉 manifest.json 后缀, Velopack 用同根目录的 releases.win.json)
+                    # ★2026-06-25 M6 真测修复: UpdateCheckService._safe_check 现在把 fake_manifest.url
+                    # 塞成 vp_url (Velopack 根, 形如 .../costflow/velopack), worker 直接用它, 不再 rsplit
+                    # (老代码 rsplit 会把 /velopack 截掉变 /costflow → vp_download 404)。
                     url = getattr(self._info, "url", "") or ""
-                    if not url:
-                        # Velopack 路径下 UpdateInfo 没 zip URL, 用 self._info 的 base URL 推
-                        # 这里通过 info 取 manifest base (UpdateCheckService 应在 info 里塞 base url)
-                        # 简化处理: 用 DEFAULT_MANIFEST_URL 的父路径
-                        base = DEFAULT_MANIFEST_URL.rsplit("/", 1)[0]
-                        url = base
-                    else:
-                        # 去掉 ZIP 文件名得到 base url
-                        url = url.rsplit("/", 1)[0]
+                    if not url or not url.rstrip("/").endswith("velopack"):
+                        # info.url 不是 velopack 根 (老缓存 / 异常) → 从 DEFAULT 推 velopack 根
+                        url = DEFAULT_MANIFEST_URL.rsplit("/", 1)[0] + "/velopack"
                     nupkg = vp_download(url)
                     self.finished.emit(nupkg)
                     return

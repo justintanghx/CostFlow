@@ -1577,26 +1577,26 @@ _Workbook loading and v2-state initialization for the main window.._
 | class | `WorkbookMixin` | 28 | Default/selected workbook load, v2 pipeline wiring and split precompute. |
 | method | `WorkbookMixin.ensure_db_only` | 31 | Open just the SQLite DB + build the cloud client — no heavy warm-up. |
 | method | `WorkbookMixin.ensure_costflow` | 59 | Initialise the costflow package state on first use (item 10 + 14). |
-| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 306 |  |
-| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 313 |  |
-| method | `WorkbookMixin.load_default_excel` | 338 |  |
-| method | `WorkbookMixin.select_excel_file` | 361 |  |
-| method | `WorkbookMixin.load_excel` | 371 |  |
-| method | `WorkbookMixin.set_loading_state` | 386 |  |
-| method | `WorkbookMixin.on_excel_loaded` | 400 |  |
-| method | `WorkbookMixin.on_excel_failed` | 443 |  |
-| method | `WorkbookMixin._v2_load_workbook `(private)`` | 454 | Kick off the new costflow pipeline on a QThread (Batch A1). |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 466 | Receiver for ``LarkProLoadWorker.loaded``. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 576 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 587 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 672 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 722 |  |
-| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 739 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
-| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 753 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 769 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 776 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 821 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 847 |  |
+| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 314 |  |
+| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 321 |  |
+| method | `WorkbookMixin.load_default_excel` | 346 |  |
+| method | `WorkbookMixin.select_excel_file` | 369 |  |
+| method | `WorkbookMixin.load_excel` | 379 |  |
+| method | `WorkbookMixin.set_loading_state` | 394 |  |
+| method | `WorkbookMixin.on_excel_loaded` | 408 |  |
+| method | `WorkbookMixin.on_excel_failed` | 451 |  |
+| method | `WorkbookMixin._v2_load_workbook `(private)`` | 462 | Kick off the new costflow pipeline on a QThread (Batch A1). |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 474 | Receiver for ``LarkProLoadWorker.loaded``. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 584 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 595 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 680 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 730 |  |
+| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 747 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
+| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 761 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 777 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 784 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 829 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 855 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 
@@ -3603,11 +3603,11 @@ _硬化 A4 自动更新检查 —— 启动后台问一下服务器「有没有�
 | method | `UpdateCheckService.__init__ `(private)`` | 137 |  |
 | method | `UpdateCheckService.check_async` | 154 | 非阻塞触发一次检查; 没配清单地址直接静默不做(不锁只读、不提醒)。 |
 | method | `UpdateCheckService._safe_check `(private)`` | 160 |  |
-| method | `UpdateCheckService._handle_cache_fallback `(private)`` | 212 | 共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed. |
-| class | `UpdateDownloadWorker` | 245 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
-| method | `UpdateDownloadWorker.__init__ `(private)`` | 259 |  |
-| method | `UpdateDownloadWorker.start` | 265 |  |
-| method | `UpdateDownloadWorker._run `(private)`` | 268 |  |
+| method | `UpdateCheckService._handle_cache_fallback `(private)`` | 217 | 共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed. |
+| class | `UpdateDownloadWorker` | 250 | 一键更新: 后台下载更新包 → 校验 → 解压 → 起换码助手; 进度/结果用信号回 UI 线程。 |
+| method | `UpdateDownloadWorker.__init__ `(private)`` | 264 |  |
+| method | `UpdateDownloadWorker.start` | 270 |  |
+| method | `UpdateDownloadWorker._run `(private)`` | 273 |  |
 
 ### `costflow/services/updater.py`
 

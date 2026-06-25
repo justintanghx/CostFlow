@@ -168,12 +168,20 @@ class WorkbookMixin:
                     # ★2.1.10 长效修法(2026-06-24): 上次换码助手失败留了 UPDATE_FAILED marker →
                     # 弹原生 msgbox 引导用户走 fix_update.cmd 救援(app 之外跑, 不受当前进程锁干扰)。
                     # 缺陷 ④ 的修复让助手不再冒装成功 — 这里是它的"主动反馈"出口。删 marker 防再弹。
+                    # ★2026-06-25 Velopack 迁移: Velopack 装的版本不走老 update_apply 换码助手, 那套
+                    # marker (UPDATE_FAILED/OK/HELPER_ALIVE) 对它无意义且会误弹救援框抢占"发现新版"提示。
+                    # Velopack 装的: 跳过 marker 检查 + 清掉残留 marker (老路径升级遗留的)。
                     try:
                         from costflow.services.update_apply import (
                             check_and_prompt_swap_failure,
+                            clear_swap_markers,
                         )
+                        from costflow.services.velopack_bridge import is_velopack_installed
 
-                        check_and_prompt_swap_failure(self)
+                        if is_velopack_installed():
+                            clear_swap_markers()  # 清老路径遗留 marker, Velopack 不用这套
+                        else:
+                            check_and_prompt_swap_failure(self)
                     except Exception as me:  # noqa: BLE001
                         print(f"swap-failure marker check warning: {me}")
 
