@@ -237,6 +237,81 @@ class CostCodeOverrideService:
             )
         return was_present
 
+    # ------------------------------------------------------------------ undo 支持
+    def export_project(self, project_id: str) -> List[Dict]:
+        """编辑前快照: 该项目所有覆盖行(含软删态), 供 SnapshotOverrideEditCommand 撤销时整体恢复。
+
+        父级手改会级联软删后代叶子覆盖, 回写旧值救不回 → 必须先整体快照、撤销时整体写回。
+        """
+        return list(self.dao.list_for_project(self.org_id, project_id, include_deleted=True))
+
+    def restore_project(self, project_id: str, snapshot: List[Dict]) -> None:
+        """把 ``export_project`` 的快照原样写回(撤销用):
+          * 快照里活跃的 → upsert 回原值(重新激活);
+          * 快照里软删 / 快照里根本没有(=这次编辑后新建/级联清的) 且当前仍活跃 → 软删。
+        每条真正改动同样入队同步 + 失效成本缓存, 跨机收敛与正常写入一致。"""
+        snap_by_key: Dict[tuple, Dict] = {}
+        for row in snapshot or []:
+            snap_by_key[(str(row.get("cost_code", "")), str(row.get("field_key", "")))] = row
+        cur_by_key: Dict[tuple, Dict] = {}
+        for row in self.dao.list_for_project(self.org_id, project_id, include_deleted=True):
+            cur_by_key[(str(row.get("cost_code", "")), str(row.get("field_key", "")))] = row
+        touched: List[tuple] = []
+        for key in set(snap_by_key) | set(cur_by_key):
+            code, fk = key
+            snap = snap_by_key.get(key)
+            cur = cur_by_key.get(key)
+            if snap is not None and int(snap.get("is_deleted", 0) or 0) == 0:
+                cur_active = cur is not None and int(cur.get("is_deleted", 0) or 0) == 0
+                if not cur_active or str(cur.get("override_value")) != str(snap.get("override_value")):
+                    self.dao.upsert(
+                        self.org_id,
+                        project_id,
+                        code,
+                        fk,
+                        override_value=snap.get("override_value"),
+                        default_value_at_edit=snap.get("default_value_at_edit"),
+                        reason="undo-restore",
+                    )
+                    touched.append(key)
+            else:
+                if cur is not None and int(cur.get("is_deleted", 0) or 0) == 0:
+                    self.dao.soft_delete(self.org_id, project_id, code, fk)
+                    touched.append(key)
+        for code, fk in touched:
+            if self._enqueue_sync is not None:
+                try:
+                    self._enqueue_sync(
+                        "cost_code_override",
+                        f"{project_id}:{code}:{fk}",
+                        {
+                            "org_id": self.org_id,
+                            "project_id": project_id,
+                            "cost_code": code,
+                            "field_key": fk,
+                        },
+                    )
+                except Exception as e:  # pragma: no cover - defensive
+                    print(f"cost_code_override undo enqueue warning: {e}")
+        if touched:
+            if self._invalidate_cache is not None:
+                try:
+                    self._invalidate_cache("cost_summary")
+                    self._invalidate_cache("cost_code")
+                except Exception as e:  # pragma: no cover - defensive
+                    print(f"cost_code_override undo invalidate warning: {e}")
+            try:
+                self._audit_dao.append(
+                    entity_type="cost_code_override",
+                    entity_key=f"{project_id}:__undo_restore__",
+                    action="modify",
+                    new_value=str(len(touched)),
+                    project_id=project_id,
+                    payload={"kind": "undo_restore", "restored_codes": [c for c, _ in touched]},
+                )
+            except Exception as e:  # pragma: no cover - defensive
+                print(f"cost_code_override undo audit warning: {e}")
+
     # ------------------------------------------------------------------ post-write
     def _post_write(
         self,

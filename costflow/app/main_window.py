@@ -1948,12 +1948,19 @@ class MainWindow(
         self.btn_row_height.setCheckable(True)
         self.btn_row_height.setToolTip("切换行高：默认(紧凑) / 自动(按内容换行展开)")
         self.btn_row_height.toggled.connect(self._toggle_row_height)
-        # 条 7: 撤销 / 重做 / 导入格式 从「开始」菜单栏移到数据工具条(行高按钮右侧)。
-        self.btn_undo_tb = QPushButton("↶ 撤销")
-        self.btn_undo_tb.setToolTip("撤销 (Ctrl+Z)")
+        # 条 7 + owner 2026-06-26 WPS 式多步撤销: 撤销/重做改 QToolButton(主体=单步撤/重做,
+        # 箭头=最近修改历史下拉, 可一次撤/重做到某一步)。导入格式从「开始」菜单栏移到数据工具条。
+        self.btn_undo_tb = QToolButton()
+        self.btn_undo_tb.setText("↶ 撤销")
+        self.btn_undo_tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.btn_undo_tb.setToolTip("撤销 (Ctrl+Z) — 点右侧箭头查看最近修改, 可撤回到某一步")
+        self.btn_undo_tb.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.btn_undo_tb.clicked.connect(lambda: self._v2_undo_stack.undo())
-        self.btn_redo_tb = QPushButton("↷ 重做")
-        self.btn_redo_tb.setToolTip("重做 (Ctrl+Y)")
+        self.btn_redo_tb = QToolButton()
+        self.btn_redo_tb.setText("↷ 重做")
+        self.btn_redo_tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.btn_redo_tb.setToolTip("重做 (Ctrl+Y) — 点右侧箭头查看并重做到某一步")
+        self.btn_redo_tb.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.btn_redo_tb.clicked.connect(lambda: self._v2_undo_stack.redo())
         self.btn_import_format_tb = QPushButton("⤓ 导入格式")
         self.btn_import_format_tb.setToolTip("查看各表导入文件的格式说明")
@@ -2422,6 +2429,9 @@ class MainWindow(
         # Batch A5: undo/redo stack for cell edits. The TopToolbar buttons
         # are toggled via the canUndoChanged / canRedoChanged signals.
         self._v2_undo_stack = QUndoStack(self)
+        # owner 2026-06-26: 撤销历史限 10 步(下拉最多显示最近 10 个, 控制内存; 含深快照命令)。
+        # 必须在栈为空(clean)时设, 此处刚构造未 push, 满足 Qt 要求。
+        self._v2_undo_stack.setUndoLimit(10)
         if self._v2_top_toolbar is not None:
             self._v2_undo_stack.canUndoChanged.connect(self._v2_top_toolbar.btn_undo.setEnabled)
             self._v2_undo_stack.canRedoChanged.connect(self._v2_top_toolbar.btn_redo.setEnabled)
@@ -2432,6 +2442,16 @@ class MainWindow(
         self._v2_undo_stack.canRedoChanged.connect(self.btn_redo_tb.setEnabled)
         self.btn_undo_tb.setEnabled(False)
         self.btn_redo_tb.setEnabled(False)
+        # owner 2026-06-26 WPS 式多步撤销: 给两个按钮挂「最近修改历史」下拉 + 撤销位置变化跳转高亮。
+        try:
+            from costflow.views.undo_history_menu import UndoHistoryMenu
+
+            self.btn_undo_tb.setMenu(UndoHistoryMenu(self._v2_undo_stack, "undo", self.btn_undo_tb))
+            self.btn_redo_tb.setMenu(UndoHistoryMenu(self._v2_undo_stack, "redo", self.btn_redo_tb))
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"undo history menu init warning: {e}")
+        self._v2_undo_prev_index = self._v2_undo_stack.index()
+        self._v2_undo_stack.indexChanged.connect(self._v2_on_undo_index_changed)
         QShortcut(QKeySequence("Ctrl+Z"), self, activated=self._v2_undo_stack.undo)
         QShortcut(QKeySequence("Ctrl+Y"), self, activated=self._v2_undo_stack.redo)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=self._v2_undo_stack.redo)

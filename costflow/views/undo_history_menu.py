@@ -1,0 +1,127 @@
+"""WPS 式撤销/重做历史下拉 (owner 2026-06-26)。
+
+数据工具条上撤销/重做按钮(``QToolButton``, ``MenuButtonPopup``)的箭头弹出本菜单:
+列出最近 ≤10 个修改步骤(最新在上), 悬停第 k 项累积高亮前 k 项 + 底部显示「撤销 k 步」/
+「重做 k 步」, 点击第 k 项一次撤/重做到那一步(``QUndoStack.setIndex`` 只发一次 indexChanged,
+触发主窗口的跳转高亮)。撤销历史本身由 ``setUndoLimit(10)`` 限到 10 步, 故菜单天然 ≤10 条。
+"""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import (
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+#: 下拉最多显示的步骤数(与 QUndoStack.setUndoLimit 一致, 控制内存)。
+MAX_STEPS = 10
+
+_HOVER_BG = "#E8F0FE"  # 累积高亮底色(浅蓝, 同应用其它悬停态)
+
+
+class _UndoHistoryContent(QWidget):
+    """菜单里的内容控件: 步骤列表 + 底部计数。悬停累积高亮, 点击发 ``stepChosen(target_index)``。"""
+
+    stepChosen = pyqtSignal(int)
+
+    def __init__(self, direction: str, parent=None):
+        super().__init__(parent)
+        self._direction = direction  # "undo" | "redo"
+        self._targets: list[int] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self._list = QListWidget(self)
+        self._list.setMouseTracking(True)
+        self._list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
+        self._list.setMinimumWidth(240)
+        self._list.itemEntered.connect(self._on_hover)
+        self._list.itemClicked.connect(self._on_click)
+        lay.addWidget(self._list)
+        self._footer = QLabel("", self)
+        self._footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._footer.setStyleSheet("color:#174ea6; font-weight:bold; padding:3px;")
+        lay.addWidget(self._footer)
+
+    def set_items(self, items: list[tuple], direction: str) -> None:
+        """``items`` = [(label, target_index), ...] 最新在上。target_index 传给 setIndex。"""
+        self._direction = direction
+        self._list.clear()
+        self._targets = []
+        for label, target in items:
+            self._list.addItem(QListWidgetItem(str(label)))
+            self._targets.append(int(target))
+        verb = "撤销" if direction == "undo" else "重做"
+        if items:
+            self._apply_highlight(0)  # 默认高亮首项 = 撤/重做 1 步
+            rows = min(len(items), MAX_STEPS)
+            self._list.setFixedHeight(rows * 24 + 4)
+        else:
+            self._footer.setText(f"无可{verb}步骤")
+            self._list.setFixedHeight(28)
+
+    def _apply_highlight(self, upto_row: int) -> None:
+        for r in range(self._list.count()):
+            it = self._list.item(r)
+            it.setBackground(QColor(_HOVER_BG) if r <= upto_row else QColor(Qt.GlobalColor.transparent))
+        verb = "撤销" if self._direction == "undo" else "重做"
+        self._footer.setText(f"{verb} {upto_row + 1} 步")
+
+    def _on_hover(self, item: QListWidgetItem) -> None:
+        self._apply_highlight(self._list.row(item))
+
+    def _on_click(self, item: QListWidgetItem) -> None:
+        r = self._list.row(item)
+        if 0 <= r < len(self._targets):
+            self.stepChosen.emit(self._targets[r])
+
+
+class UndoHistoryMenu(QMenu):
+    """撤销或重做的历史下拉。``direction`` ∈ {"undo","redo"}。``stack`` = QUndoStack。"""
+
+    def __init__(self, stack, direction: str, parent=None):
+        super().__init__(parent)
+        self._stack = stack
+        self._direction = direction
+        self._content = _UndoHistoryContent(direction, self)
+        self._content.stepChosen.connect(self._on_step_chosen)
+        act = QWidgetAction(self)
+        act.setDefaultWidget(self._content)
+        self.addAction(act)
+        self.aboutToShow.connect(self._populate)
+
+    def _populate(self) -> None:
+        stack = self._stack
+        if stack is None:
+            self._content.set_items([], self._direction)
+            return
+        idx = stack.index()
+        count = stack.count()
+        items: list[tuple] = []
+        if self._direction == "undo":
+            # 已做命令, 最新在上: command i in [idx-1 .. idx-MAX]; 选它 → setIndex(i)(撤到该步前)。
+            i = idx - 1
+            while i >= 0 and len(items) < MAX_STEPS:
+                items.append((stack.text(i) or "编辑", i))
+                i -= 1
+        else:
+            # 已撤销命令, 下一个在上: command i in [idx .. idx+MAX]; 选它 → setIndex(i+1)(重做到含该步)。
+            i = idx
+            while i < count and len(items) < MAX_STEPS:
+                items.append((stack.text(i) or "编辑", i + 1))
+                i += 1
+        self._content.set_items(items, self._direction)
+
+    def _on_step_chosen(self, target_index: int) -> None:
+        self.close()
+        try:
+            self._stack.setIndex(int(target_index))
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"UndoHistoryMenu setIndex warning: {e}")
