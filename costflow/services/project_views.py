@@ -314,12 +314,27 @@ class CostSummaryPresenter:
 
         # P1 财务单一口径(#5/#7): 逐项目算**承诺口径已发生**(复用上面已按 计入动态+已确认 过滤好的
         # assignments_by_project), 传给 _summary_row 替换旧"签约+未签直付"口径, 使成本汇总/状态栏与科目一致。
+        # owner 2026-06-26 (560 报障): per_code_out 顺手收每(项目,码)已发生 + 加载每(项目,码) own 预算 →
+        # 逐项目 Σ二级 待发生/超支/结余(与科目视角同口径), 取代旧项目总额 max(0,预算−已发生)。
+        incurred_by_code: dict = {}
         commitment_incurred = _commitment_incurred_by_project(
-            self.db, self.org_id, assignments_by_project
+            self.db, self.org_id, assignments_by_project, per_code_out=incurred_by_code
+        )
+        try:
+            from costflow.cost_code import load_cost_codes_from_db
+
+            _cc_idx = load_cost_codes_from_db(self.db, self.org_id)
+        except Exception:  # noqa: BLE001 — 字典取数失败 → 无逐码预算, 待发生回退总额口径
+            _cc_idx = None
+        budget_own_by_code = (
+            _budget_own_by_project_code(self.db, self.org_id, _cc_idx) if _cc_idx is not None else {}
         )
         rows: list[PresentedRow] = []
         for project in projects:
             project_id = str(project["project_id"])
+            _l3 = _proj_level_three(
+                incurred_by_code.get(project_id, {}), budget_own_by_code.get(project_id, {})
+            )
             values, lineage = self._summary_row(
                 project,
                 profiles.get(project_id, {}),
@@ -332,6 +347,7 @@ class CostSummaryPresenter:
                 contract_row_ids,
                 ui_row_overrides=ui_overrides_by_project.get(project_id, {}),
                 commitment_incurred=commitment_incurred.get(project_id),
+                level_three=_l3,
             )
             if filters.matches(values):
                 rows.append(
@@ -374,6 +390,7 @@ class CostSummaryPresenter:
         *,
         ui_row_overrides: Mapping[str, str] | None = None,
         commitment_incurred: float | None = None,
+        level_three: "tuple | None" = None,
     ) -> tuple[dict[str, Any], dict[str, FormulaLineage]]:
         project_id = str(project["project_id"])
         ui_row_overrides = ui_row_overrides or {}
@@ -394,21 +411,33 @@ class CostSummaryPresenter:
             incurred_cost = round(commitment_incurred, 2)
         else:
             incurred_cost = round(signed_contract_amount + uncontracted, 2)
-        default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
         pending_override = overrides.get(FIELD_OVERRIDE_PENDING_COST)
         pending_note_override = overrides.get(FIELD_OVERRIDE_PENDING_COST_NOTE)
+        _has_pending_override = bool(pending_override and not pending_override.get("is_deleted"))
+        # owner 2026-06-26 (560 报障): 待发生/超支/结余 = **Σ二级**(level_three, 与科目视角同口径), 取代旧
+        # 项目总额 max(0,预算−已发生)——整体超支(已发生>预算)的项目会被夹成 0(560 根因)。level_three=None
+        # (老调用/无逐码数据) 或 用户手改了项目级待发生(override) → 回退旧项目总额口径。
+        _use_l3 = level_three is not None and not _has_pending_override
+        if _use_l3:
+            default_pending_cost = round(_to_float(level_three[0]), 2)
+        else:
+            default_pending_cost = round(max(budget_amount - incurred_cost, 0.0), 2)
         pending_cost = (
             _to_float(pending_override.get("override_value"))
-            if pending_override and not pending_override.get("is_deleted")
+            if _has_pending_override
             else default_pending_cost
         )
         pending_cost = round(pending_cost, 2)
         dynamic_cost = round(incurred_cost + pending_cost, 2)
         dynamic_unit_metric = _metric_or_none(dynamic_cost, area)
-        # owner 2026-06-24 大改造规则 3 + 4: 超支/结余 严格 > 拆两列, 严格相等显空白(数值层算 max,
-        # 显示层 None=空白由 UI 决定; 此处保持数值版便于卡片/状态栏求和)。
-        budget_overrun = round(max(dynamic_cost - budget_amount, 0.0), 2)
-        budget_surplus = round(max(budget_amount - dynamic_cost, 0.0), 2)
+        # owner 2026-06-24 规则 3+4: 超支/结余 严格 > 拆两列(数值版便于卡片/状态栏求和)。
+        # 560: 无手改时取 Σ二级(level_three), 与科目视角逐项目一致; 手改/无逐码数据时按项目总额 dynamic vs 预算。
+        if _use_l3:
+            budget_overrun = round(_to_float(level_three[1]), 2)
+            budget_surplus = round(_to_float(level_three[2]), 2)
+        else:
+            budget_overrun = round(max(dynamic_cost - budget_amount, 0.0), 2)
+            budget_surplus = round(max(budget_amount - dynamic_cost, 0.0), 2)
         paid_dynamic_ratio = None if dynamic_cost == 0 else paid_amount / dynamic_cost
         remaining_payment = round(dynamic_cost - paid_amount, 2)
         values = {
@@ -1512,8 +1541,14 @@ def _commitment_incurred_by_project(
     db: Database,
     org_id: str,
     assignments_by_project: Mapping[str, list[LeafSplitAssignment]],
+    *,
+    per_code_out: "dict | None" = None,
 ) -> dict[str, float]:
     """承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。
+
+    ``per_code_out`` 非 None(owner 2026-06-26 560 报障 成本汇总待发生改 Σ二级): 顺手填**每(项目,码)
+    承诺口径已发生** ``{pid: {code: incurred}}``——与 ``contract_incurred_amount`` 内部逐码口径完全一致
+    (max(承诺,实付) 有承诺/实付净额 无承诺), 供成本汇总按二级算待发生。不传则只返每项目总额(零回归)。
 
     与**科目视角字面一致**的已发生: 复用 ``contract_matching.match_contracts`` +
     ``cost_rollup.contract_incurred_amount``(科目视角同两个纯函数), 绝不在此复制简化匹配(防双轨漂移)。
@@ -1650,7 +1685,156 @@ def _commitment_incurred_by_project(
             ) or off_name_by_pid.get(pid, "")  # off-process-only 项目用 off-process 行的项目名
             commit = commitment_index.commitment_for_project(pname) if pname else {}
         out[pid] = contract_incurred_amount(bucket, contracts_by_row, commitment_by_code=commit)
+        if per_code_out is not None:
+            # 逐(项目,码)已发生 —— 与 contract_incurred_amount 承诺模式内部口径逐字一致:
+            # 有承诺码 max(承诺,实付), 无承诺码 实付净额(含退款负数, 不夹 0)。供成本汇总按二级算待发生。
+            from costflow.cost_rollup import leaf_items as _leaf_items
+            from costflow.cost_rollup import to_float as _to_f
+
+            paid_by_code: dict = {}
+            for _rec, _sr in _leaf_items(bucket):
+                _c = str(
+                    getattr(_sr, "recognized_cost_code", "") or getattr(_sr, "cost_code", "") or ""
+                )
+                paid_by_code[_c] = paid_by_code.get(_c, 0.0) + _to_f(
+                    getattr(_sr, "split_amount", 0.0)
+                )
+            _commit = commit or {}
+            pc: dict = {}
+            for _c in set(paid_by_code) | set(_commit):
+                _cm = _to_f(_commit.get(_c, 0.0))
+                _pd = paid_by_code.get(_c, 0.0)
+                pc[_c] = round(max(_cm, _pd) if _cm > 0 else _pd, 2)
+            per_code_out[pid] = pc
     return out
+
+
+def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
+    """每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径
+    (复用 presenter._code_budget_own 的三态去重)。owner 2026-06-26 (560 报障): 成本汇总待发生改
+    Σ二级需逐码预算。服务层从项目预算工作簿版本 blob 解析(与控制器 _v2_load_project_budgets_by_code
+    **同算法的服务层副本** —— 避免改控制器/多窗口冲突; 两处口径须一致, test_cost_summary 守卫)。失败静默 {}。"""
+    import json as _json
+    from collections import defaultdict
+
+    rows_by_pid_code: dict = defaultdict(lambda: defaultdict(list))
+    try:
+        from costflow.db import ProjectBudgetVersionDAO
+        from costflow.services.cost_code_utils import normalise_cost_code
+        from costflow.services.project_budget_workbook import field_index_map
+
+        def _cell(values, f2i, r, field):
+            i = f2i.get(field)
+            if i is None or not (0 <= r < len(values)):
+                return ""
+            row = values[r]
+            return row[i] if 0 <= i < len(row) else ""
+
+        pids = [
+            str(row["project_id"])
+            for row in db.fetchall(
+                "SELECT DISTINCT project_id FROM cloud_project_budget_versions "
+                "WHERE org_id=? AND is_current=1 AND COALESCE(is_deleted,0)=0",
+                (org_id,),
+            )
+        ]
+        current_by_pid = ProjectBudgetVersionDAO(db).current_for_projects("local", pids)
+        for pid in pids:
+            ver = current_by_pid.get(pid)
+            if ver is None or int(ver["is_deleted"] or 0):
+                continue
+            try:
+                grid = _json.loads(ver["snapshot_json"] or "{}")
+                recognized = _json.loads(ver["recognized_json"] or "{}")
+                label_map = _json.loads(ver["column_label_map_json"] or "{}")
+            except (ValueError, TypeError):
+                continue
+            values = (grid or {}).get("values") or []
+            f2i = field_index_map(label_map)
+            summary_manual = False
+            summary_idx = -1
+            try:
+                summary_manual = bool(ver["summary_row_manual"])
+                summary_idx = int(ver["summary_row_index"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                pass
+            cur_bare = None
+            cur_rolled = False
+            for r_str, rec in sorted(
+                (recognized or {}).items(),
+                key=lambda kv: int(kv[0]) if str(kv[0]).lstrip("-").isdigit() else 0,
+            ):
+                try:
+                    r = int(r_str)
+                except (ValueError, TypeError):
+                    continue
+                if summary_manual and 0 <= summary_idx < r:
+                    continue
+                combined = str((rec or {}).get("cost_code") or "")
+                if not combined:
+                    continue
+                bare = combined
+                if cost_codes is not None:
+                    ent = cost_codes.get(combined)
+                    bare = ent.code if ent is not None else combined
+                raw_cc = str(_cell(values, f2i, r, "cost_code") or "").strip()
+                if raw_cc:
+                    ex_tok = raw_cc.split()[0] if raw_cc.split() else ""
+                    ex = normalise_cost_code(ex_tok)
+                    cur_bare = bare
+                    cur_rolled = bool(ex) and ex != bare
+                    is_rolled = cur_rolled
+                else:
+                    is_rolled = cur_rolled if cur_bare == bare else False
+                rows_by_pid_code[pid][bare].append(
+                    {
+                        "item": str(_cell(values, f2i, r, "item") or ""),
+                        "quantity": _cell(values, f2i, r, "quantity"),
+                        "budget": _cell(values, f2i, r, "budget"),
+                        "is_breakdown": not bool(raw_cc),
+                        "is_rolled": is_rolled,
+                    }
+                )
+    except Exception as e:  # noqa: BLE001 — 取数失败退化为无逐码预算(待发生回退总额口径), 不崩
+        print(f"_budget_own_by_project_code warning: {e}")
+        return {}
+    from costflow.views.presenter import _code_budget_own
+
+    out: dict = {}
+    for pid, code_rows in rows_by_pid_code.items():
+        out[pid] = {code: _code_budget_own(rows) for code, rows in code_rows.items()}
+    return out
+
+
+def _proj_level_three(own_inc: dict, own_bud: dict):
+    """单项目 Σ二级 ``(待发生, 超支, 结余)`` —— 与科目视角 ``three_cols_by_level`` 完全同口径
+    (二级算·一级汇总·三级空; own 预算经 budget_leaf 去重后卷)。own_inc/own_bud = 该项目每码 own
+    已发生/预算。空项目返 (None,None,None)。"""
+    from costflow.cost_rollup import (
+        budget_leaf_codes,
+        code_level,
+        hierarchy_rollup,
+        sum_three_cols,
+        three_cols_by_level,
+    )
+
+    # 无逐码预算(测试/旧数据/该项目无工作簿版本) → 返 None, 调用方回退项目总额口径(max(0,预算−已发生));
+    # 否则按二级算会把待发生强行算成 0(忽略了 _budget_totals 的合计行预算)。
+    if not any(_to_float(v) for v in (own_bud or {}).values()):
+        return None
+    all_codes = set(own_inc or {}) | set(own_bud or {})
+    leaves = budget_leaf_codes(own_bud or {})
+    ri = hierarchy_rollup(
+        {c: {"i": _to_float((own_inc or {}).get(c, 0.0))} for c in all_codes}, target_codes=all_codes
+    )
+    rb = hierarchy_rollup(
+        {c: {"b": (_to_float((own_bud or {}).get(c, 0.0)) if c in leaves else 0.0)} for c in all_codes},
+        target_codes=all_codes,
+    )
+    rinc = {c: ri.get(c, {}).get("i", 0.0) for c in ri}
+    rbud = {c: rb.get(c, {}).get("b", 0.0) for c in rb}
+    three = three_cols_by_level(rinc, rbud, target_codes=set(rinc) | set(rbud))
+    return sum_three_cols([three[c][:3] for c in three if code_level(c) == 2])
 
 
 def _row_str(row: Mapping[str, Any], key: str) -> str:

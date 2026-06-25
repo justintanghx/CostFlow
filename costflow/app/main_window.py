@@ -5169,7 +5169,7 @@ class MainWindow(
             except (TypeError, ValueError):
                 return 0.0
 
-        budget = incurred = 0.0
+        budget = incurred = unincurred = 0.0
         for r in getattr(view, "rows", ()) or ():
             pid = str(getattr(r, "row_key", "") or "")
             if scope_ids is not None and pid not in scope_ids:
@@ -5177,8 +5177,11 @@ class MainWindow(
             v = getattr(r, "values", None) or {}
             budget += _f(v.get("summary_budget_amount"))
             incurred += _f(v.get("summary_incurred_cost"))
-        unincurred = max(0.0, budget - incurred)
-        return budget, incurred, unincurred, incurred + unincurred
+            # owner 2026-06-26 (560 报障): 待发生 = Σ 各项目 summary_pending_cost(现已是该项目 Σ二级,
+            # 见 _summary_row level_three), 取代旧 max(0, 总预算−总已发生)——整体超支项目会被夹成 0。
+            unincurred += _f(v.get("summary_pending_cost"))
+        unincurred = round(unincurred, 2)
+        return budget, incurred, unincurred, round(incurred + unincurred, 2)
 
     def _v2_cost_totals_note_from_footer(self, rows) -> str:
         """owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的
