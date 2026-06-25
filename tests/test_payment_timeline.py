@@ -109,12 +109,14 @@ class PaymentTimelineAggTest(unittest.TestCase):
                     "updated_at": 2,
                 },
                 {
+                    # F3 默认不计入(Soft Cost 类型不在动态集), 但**非硬排除** → 可被手动"是"覆盖纳入。
+                    # (此前用 Recalled, D5 起被硬排除、覆盖"是"也不计入 → 改用默认不计入的 Soft Cost 演示覆盖。)
                     "record_key": "F3",
                     "source_key": "speed_lark",
                     "source_row": 3,
                     "request_no": "20240610-R3",
-                    "flow_type": "Speed Lark",
-                    "status": "Recalled",
+                    "flow_type": "Payment - Project Expense (Soft Cost)",
+                    "status": "Approved",
                     "imported_at": 3,
                     "updated_at": 3,
                 },
@@ -125,7 +127,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
             ("F2-L1", "F2", None, 1, "", "P1", 0),  # 流程汇总行(有子行)→ 非叶子, 不取数
             ("F2-L2-0", "F2", "F2-L1", 3, "06-11-0010", "P1", 200),
             ("F2-L2-1", "F2", "F2-L1", 3, "33-70-0000", "P1", 50),
-            ("F3-L1", "F3", None, 0, "06-11-0010", "P1", 999),  # Recalled → 排除
+            ("F3-L1", "F3", None, 0, "06-11-0010", "P1", 999),  # Soft Cost → 默认排除
         ]
         for row_id, rk, parent, level, code, pid, amt in rows:
             self.db.execute(
@@ -140,7 +142,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
         out = aggregate_monthly_payments(self.db)
         self.assertIn("P1", out)
         tl = out["P1"]
-        # F3(6月)是 Recalled → 不计, 时间轴止于 5 月
+        # F3(6月)Soft Cost 默认不计入 → 时间轴止于 5 月
         self.assertEqual(tl.months, ["24M4", "24M5"])
         self.assertEqual(tl.by_code["06-11-0010"], {"24M4": 100.0, "24M5": 200.0})
         self.assertEqual(tl.code_total["06-11-0010"], 300.0)
@@ -209,7 +211,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
         dao = CellStateDAO(self.db)
         # F1(Approved, 默认计入)手动改「否」→ 其 100(4月)不再计入付款。
         dao.upsert(record_id_for_key("F1"), INCLUDE_IN_DYNAMIC_COL, "否", source="user")
-        # F3(Recalled, 默认不计入)手动改「是」→ 其 999(6月)纳入付款。
+        # F3(Soft Cost, 默认不计入·非硬排除)手动改「是」→ 其 999(6月)纳入付款。
         dao.upsert(record_id_for_key("F3"), INCLUDE_IN_DYNAMIC_COL, "是", source="user")
 
         tl = aggregate_monthly_payments(self.db)["P1"]

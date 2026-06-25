@@ -6,7 +6,13 @@
 
 from __future__ import annotations
 
-from costflow.dynamic_cost import default_in_dynamic, display_flag, effective_in_dynamic
+import costflow.dynamic_cost as dynamic_cost
+from costflow.dynamic_cost import (
+    default_in_dynamic,
+    display_flag,
+    effective_in_dynamic,
+    is_hard_excluded,
+)
 
 
 def test_default_rule_type_and_status():
@@ -29,15 +35,40 @@ def test_default_rule_excludes():
 
 
 def test_user_override_wins_and_status_change_follows_default():
-    # 用户覆盖优先。
-    assert effective_in_dynamic("Speed Request1", "Recalled", "是") is True  # 强制计入
-    assert effective_in_dynamic("Speed Request1", "Approved", "否") is False  # 强制不计入
+    # 用户覆盖优先(但**非被打回/撤回**的流程; 那两种状态见 test_d5_*)。
+    # D5(2026-06-26 owner 拍板·财务正确): 被打回(Rejected)/撤回(Recalled)硬排除, 用户"是"覆盖也不计入。
+    # (此前此处断言 Recalled+"是" → True, 是 D5 之前的旧口径, 已改。)
+    assert effective_in_dynamic("Speed Request1", "Recalled", "是") is False  # D5: 撤回硬排除
+    assert effective_in_dynamic("Speed Request1", "Approved", "否") is False  # 非硬排除, 覆盖"否"生效
+    # 默认不计入(类型不在动态集)+ 覆盖"是" → 计入(覆盖对**非硬排除**仍生效)。
+    assert effective_in_dynamic("Payment - Entity Expense", "Approved", "是") is True
     # 空覆盖 = 按默认实时算(状态变自动跟随)。
     assert effective_in_dynamic("Speed Request1", "Approved", "") is True
     assert effective_in_dynamic("Speed Request1", "Approved", None) is True
     # 例子: 昨天 Under Review(是), 今天数据源更新成 Recalled → 默认自动变空。
     assert effective_in_dynamic("Speed Request1", "Under Review") is True
     assert effective_in_dynamic("Speed Request1", "Recalled") is False
+
+
+def test_d5_rejected_recalled_hard_exclude_even_with_yes_override():
+    """D5(财务正确): 被打回(Rejected)/撤回(Recalled)→ 硬排除动态成本, 即便用户手动覆盖"是"也不计入。"""
+    assert is_hard_excluded("Speed Request1", "Rejected") is True
+    assert is_hard_excluded("Speed Request1", "Recalled") is True
+    assert is_hard_excluded("Speed Request1", "Approved") is False
+    assert is_hard_excluded("Speed Request1", "Under Review") is False
+    # 覆盖"是"也压不过硬排除。
+    assert effective_in_dynamic("Speed Request1", "Rejected", "是") is False
+    assert effective_in_dynamic("Speed Request1", "Recalled", "是") is False
+    assert effective_in_dynamic("Payment - Project Expense (Hard Cost)", "Rejected", "是") is False
+    # 非硬排除状态不受影响(回归)。
+    assert effective_in_dynamic("Speed Request1", "Approved", "是") is True
+
+
+def test_d5_flag_off_restores_old_respect_override(monkeypatch):
+    """flag 关 → 回到旧口径: 尊重用户覆盖, Recalled+"是" 又计入(供回退/对照)。"""
+    monkeypatch.setattr(dynamic_cost, "REJECTED_HARD_EXCLUDE", False)
+    assert dynamic_cost.is_hard_excluded("Speed Request1", "Rejected") is False
+    assert dynamic_cost.effective_in_dynamic("Speed Request1", "Recalled", "是") is True
 
 
 def test_display_flag():
@@ -73,12 +104,13 @@ def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):
                     "recognized_project_state": "confirmed",
                     "amount": 100,
                 },
-                {  # B: Recalled → 默认不计入
+                {  # B: Soft Cost(类型不在动态集)→ 默认不计入; 但**非硬排除**, 用户覆盖"是"可计入(测下方)。
+                    # (此前用 Recalled, D5 起被硬排除、覆盖"是"也不计入 → 改用默认不计入的 Soft Cost 来演示覆盖。)
                     "record_key": "B",
                     "source_key": "speed_lark",
                     "source_row": 2,
-                    "flow_type": "Speed Lark",
-                    "status": "Recalled",
+                    "flow_type": "Payment - Project Expense (Soft Cost)",
+                    "status": "Approved",
                     "recognized_project_id": "P1",
                     "recognized_project_name": "Proj One",
                     "recognized_project_state": "confirmed",
