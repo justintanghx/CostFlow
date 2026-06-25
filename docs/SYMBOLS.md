@@ -1293,10 +1293,10 @@ _Cell-editing, split-row, contract and undo behavior for the main window.._
 | method | `EditingMixin._v2_save_contract_flags `(private)`` | 2624 |  |
 | method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 2637 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
 | method | `EditingMixin._record_by_id `(private)`` | 2651 |  |
-| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 2663 | After an in-memory edit, refresh the matching legacy dict in |
-| method | `EditingMixin._v2_insert_split_child `(private)`` | 2684 |  |
-| method | `EditingMixin._v2_delete_split_row `(private)`` | 2712 |  |
-| method | `EditingMixin._v2_open_batch_replace `(private)`` | 2794 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
+| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 2678 | After an in-memory edit, refresh the matching legacy dict in |
+| method | `EditingMixin._v2_insert_split_child `(private)`` | 2699 |  |
+| method | `EditingMixin._v2_delete_split_row `(private)`` | 2727 |  |
+| method | `EditingMixin._v2_open_batch_replace `(private)`` | 2809 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
 
 ### `costflow/app/controllers/filtering.py`
 

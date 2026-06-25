@@ -412,6 +412,30 @@ def test_single_ai_record_not_found_logs_diagnostics(qapp, monkeypatch, tmp_path
     assert "record_not_found" in body and "12345" in body
 
 
+def test_record_by_id_linear_scan_recovers_cache_miss():
+    """Bug1 根因兜底(多代理工作流定位): 记录确在 _costflow_records, 但缓存 dict 偶发 miss
+    (后台同步重载重绑 + 事件泵动期的时刻态/键失配)→ 线性扫一遍现网记录回收, 不再死在「未找到」。
+    这一处修在 _record_by_id, 让 AI分析/下载此行/打开文件夹/父行弹窗/汇总栏 所有调用方同时受益。"""
+    from costflow.app.controllers.editing import EditingMixin
+
+    class _R:
+        def __init__(self, rid):
+            self.record_id = rid
+
+    rec = _R(270582915925571850)
+
+    class _S:
+        pass
+
+    s = _S()
+    s._costflow_records = [rec]
+    # 毒化缓存: cache[0] IS records(不触发重建) 但映射为空 → dict.get 必 miss, 精确模拟该偶发。
+    s._v2_record_by_id_cache = (s._costflow_records, {})
+
+    assert EditingMixin._record_by_id(s, 270582915925571850) is rec  # 线性扫兜底命中
+    assert EditingMixin._record_by_id(s, 999) is None  # 真不在 → 仍 None(不引入假阳)
+
+
 def test_ai_reload_record_from_db_recovers(qapp, monkeypatch):
     """Bug1 兜底: 内存 _record_by_id 取不到时, 从 DB 重取该记录(不死在'未找到')。"""
     import costflow.loader as loadermod
