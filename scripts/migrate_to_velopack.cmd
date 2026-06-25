@@ -44,7 +44,7 @@ set "DLRC=%errorlevel%"
 >>"%LOG%" echo [07] %time% curl rc=%DLRC%
 if not "%DLRC%"=="0" (
   >>"%LOG%" echo [08] FAIL download rc=%DLRC%
-  echo [ERROR] Download failed (rc=%DLRC%). Check network and run again.
+  echo [ERROR] Download failed rc=%DLRC%. Check network and run again.
   pause
   exit /b 1
 )
@@ -60,7 +60,7 @@ if not defined SZ (
 )
 if %SZ% LSS 150000000 (
   >>"%LOG%" echo [11] FAIL too small=%SZ%
-  echo [ERROR] Downloaded file too small (%SZ% bytes). Run again.
+  echo [ERROR] Downloaded file too small: %SZ% bytes. Run again.
   del /f /q "%OUT%" >nul 2>&1
   pause
   exit /b 1
