@@ -297,6 +297,10 @@ class UpdateDownloadWorker(QObject):
                     if not url or not url.rstrip("/").endswith("velopack"):
                         # info.url 不是 velopack 根 (老缓存 / 异常) → 从 DEFAULT 推 velopack 根
                         url = DEFAULT_MANIFEST_URL.rsplit("/", 1)[0] + "/velopack"
+                    # ★2026-06-25 owner 报障"进度条不变": vpk download 1.2.0 不输出结构化进度,
+                    # 没法报百分比。emit progress(0, 0) (total=0) 让 UI 进度框切"不确定模式"(转圈),
+                    # 让用户看到"在动"而不是误以为卡死在 0%。下载是阻塞的, 完成后 emit finished。
+                    self.progress.emit(0, 0)
                     nupkg = vp_download(url)
                     self.finished.emit(nupkg)
                     return

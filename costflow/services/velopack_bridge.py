@@ -292,6 +292,12 @@ def vp_download(
         output_dir = tempfile.mkdtemp(prefix="costflow_velopack_")
     os.makedirs(output_dir, exist_ok=True)
 
+    # ★2026-06-25 owner 报障黑窗根治: vpk download 是控制台程序, 不加 CREATE_NO_WINDOW
+    # 会弹出黑色 cmd 窗口 (标题 vpk.exe 路径)。这是迁移 Velopack 时漏的 — 老 cmd helper 的
+    # 黑窗修过了, 但 vpk 子进程没隐藏。CREATE_NO_WINDOW 让它在隐藏控制台跑, 全程无窗口。
+    creation_flags = 0
+    if sys.platform == "win32":
+        creation_flags = 0x08000000  # CREATE_NO_WINDOW
     try:
         # vpk 1.2.0 不输出结构化进度. 用 capture_output 收日志便于错误诊断.
         result = subprocess.run(
@@ -302,6 +308,7 @@ def vp_download(
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
+            creationflags=creation_flags,
         )
     except subprocess.TimeoutExpired as e:
         raise UpdateDownloadFailed(f"vpk download timed out after {timeout}s") from e
@@ -374,10 +381,13 @@ def vp_apply_and_restart(
         args.insert(2, "--norestart")
 
     # detached Popen — 父死后子继续跑
+    # ★2026-06-25 黑窗根治: 原用 DETACHED_PROCESS, 它让 Update.exe 的子命令各自弹可见控制台窗
+    # (和老 cmd helper 同款坑)。改 CREATE_NO_WINDOW: Update.exe 及其全部子命令在隐藏控制台跑,
+    # 用户全程看不到任何窗口。CREATE_NEW_PROCESS_GROUP 保留 (让子进程脱离父进程组, 父死不连累)。
     try:
         creation = 0
         if sys.platform == "win32":
-            creation = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED_PROCESS
+            creation = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # CREATE_NO_WINDOW
         subprocess.Popen(
             args,
             close_fds=True,

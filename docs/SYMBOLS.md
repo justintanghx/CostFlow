@@ -3646,8 +3646,8 @@ _Velopack 桥接层 — 把 vpk CLI + Update.exe 包装成 CostFlow 用得舒服
 | function | `vpk_executable` | 140 | 找 vpk CLI. 找不到抛 VpkNotFound. |
 | function | `vp_check` | 162 | 查 ``<url>/releases.win.json``, 解析 Assets, 对比本地版本判定有无新版. |
 | function | `vp_download` | 264 | 下载 latest nupkg 到 ``output_dir``, 返回下好的 nupkg 路径. |
-| function | `vp_apply_and_restart` | 335 | copy nupkg 到 install\packages\, spawn Update.exe apply, 不等返回直接 os._exit. |
-| function | `velopack_status_str` | 405 | 给 _write_boot_log() 用. 返回简短状态字符串. 永不抛. |
+| function | `vp_apply_and_restart` | 342 | copy nupkg 到 install\packages\, spawn Update.exe apply, 不等返回直接 os._exit. |
+| function | `velopack_status_str` | 415 | 给 _write_boot_log() 用. 返回简短状态字符串. 永不抛. |
 
 ### `costflow/services/vendor_scope_import.py`
 
