@@ -2625,6 +2625,12 @@ class GridMixin:
         # C1 切视角秒回: 成本汇总沿用其专用 key(含复杂筛选); 其它 build_rows 视角(流程/科目/费用
         # 类别/供应商/合同)用通用 base-rows 缓存, sig 一致=数据/范围/视角态确实没变 → 复用 base rows、
         # 跳过 build_rows(几万行重建)。sig over-key + 内容指纹双保险 → 绝不命中陈旧(owner 正确>快)。
+        # C1+(切视角秒回·owner 2026-06-26 报「没改任何东西、来回切视角仍卡 1-7s」根因之二):
+        # footer(合计行)实测每次切视角全量重算 0.6-1.1s, 此前**从不缓存**。这里随 base rows 一并缓存
+        # footer + 预算/已发生锚值, 仅当**列显隐(footer_key)也没变**才复用(列隐藏会改 visible_columns)。
+        footer_key = frozenset(getattr(self, "_v2_hidden_keys", None) or ())
+        footer = budget_anchor = incurred_anchor = None
+        footer_cached = False
         cs_cache = getattr(self, "_v2_cost_summary_cache", None)
         gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
         gr_entry = None if is_cost_summary else gr_cache.get(view_val)
@@ -2632,6 +2638,11 @@ class GridMixin:
             rows = list(cs_cache.get("rows") or [])
         elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
             rows = list(gr_entry.get("rows") or [])
+            if gr_entry.get("footer_key") == footer_key and "footer" in gr_entry:
+                footer = gr_entry.get("footer")  # 同视角同列态没变 → 复用, 跳过 0.6-1.1s 重算
+                budget_anchor = gr_entry.get("budget_anchor")
+                incurred_anchor = gr_entry.get("incurred_anchor")
+                footer_cached = True
             gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
             gr_cache[view_val] = gr_entry
         else:
@@ -2680,39 +2691,51 @@ class GridMixin:
                     self._v2_grid_rows_cache = gc_store
                 gc_store.pop(view_val, None)  # 重插到末尾(LRU)
                 gc_store[view_val] = {"sig": grid_sig, "rows": list(rows)}
-                # 限内存: 只留最近 3 个视角的 base-rows(切视角秒回够用; FLOW 视角约 4 万行较占内存),
-                # 超出淘汰最久没切的。
-                while len(gc_store) > 3:
+                # 限内存: 留最近 8 个视角的 base-rows。owner 2026-06-26 报「来回切 7 个视角仍卡」根因之一=
+                # 旧上限 3 → 循环切超 3 个视角回到前面就被淘汰、重算 3-5.7s。放到 8 覆盖全部 build_rows 主视角
+                # (流程/科目/供应商/费用类别/工人名单/指标); 大内存的 流程/科目本就在前 3 内, 新增几个是小视角。
+                while len(gc_store) > 8:
                     gc_store.pop(next(iter(gc_store)))
         # footer(合计行)+ 锚值也在 compute 算 → 异步时一并挪后台线程, apply 只剩贴 Qt
         # (footer 求和 0.24-0.38s 不再压界面线程)。footer 按**未经表头筛选**的 rows 算;
         # apply 段若检测到表头筛选改变了行集, 会按筛选后行重算(罕见路径)。build_footer_row 纯求和、
         # 不读 presenter 线程私有上下文, 故界面线程后续即便用它也一致。
-        # 修#2 检查点 3: footer 求和前 (0.24-0.38s)
+        # 修#2 检查点 3: footer 求和前 (实测真库 0.6-1.1s, owner 报「切视角卡」每次必付项)
         if _cancelled():
             return None
-        from costflow.views.grid_columns import visible_columns
-        from costflow.views.presenter import build_footer_row
+        if not footer_cached:
+            from costflow.views.grid_columns import visible_columns
+            from costflow.views.presenter import build_footer_row
 
-        records = ctx["records"]
-        hide_split_ids = ctx["hide_split_ids"]
-        budget_anchor = self._v2_budget_grand_total_for_records(
-            records, hide_split_row_ids=hide_split_ids
-        )
-        incurred_anchor = self._v2_incurred_grand_total_for_records(
-            records, hide_split_row_ids=hide_split_ids
-        )
-        try:
-            footer = build_footer_row(
-                rows,
-                visible_columns(self._v2_view_mode, self._v2_hidden_keys),
-                self._v2_view_mode,
-                budget_grand_total=budget_anchor,
-                incurred_grand_total=incurred_anchor,
+            records = ctx["records"]
+            hide_split_ids = ctx["hide_split_ids"]
+            t_ft = time.perf_counter()
+            budget_anchor = self._v2_budget_grand_total_for_records(
+                records, hide_split_row_ids=hide_split_ids
             )
-        except Exception as e:  # noqa: BLE001
-            print(f"footer build warning: {e}")
-            footer = None
+            incurred_anchor = self._v2_incurred_grand_total_for_records(
+                records, hide_split_row_ids=hide_split_ids
+            )
+            try:
+                footer = build_footer_row(
+                    rows,
+                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                    self._v2_view_mode,
+                    budget_grand_total=budget_anchor,
+                    incurred_grand_total=incurred_anchor,
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"footer build warning: {e}")
+                footer = None
+            self._v2_perf("v2_refresh.footer", t_ft, rows=len(rows))
+            # 存进该视角缓存条目 → 下次同视角同列态秒回(跳过本段)。仅非成本汇总且 sig 有效。
+            if not is_cost_summary and grid_sig is not None:
+                _entry = (getattr(self, "_v2_grid_rows_cache", None) or {}).get(view_val)
+                if _entry is not None and _entry.get("sig") == grid_sig:
+                    _entry["footer"] = footer
+                    _entry["footer_key"] = footer_key
+                    _entry["budget_anchor"] = budget_anchor
+                    _entry["incurred_anchor"] = incurred_anchor
         return {
             "rows": rows,
             "contracts_by_row": contracts_by_row,

@@ -66,6 +66,62 @@ def test_grid_cache_per_view_independent(loaded_window, monkeypatch):
     assert len(calls) == n, "两视角各自缓存, 数据没变来回切都应命中"
 
 
+def _spy_build_footer(monkeypatch):
+    from costflow.views import presenter
+
+    calls = []
+    orig = presenter.build_footer_row
+
+    def spy(*a, **k):
+        calls.append(1)
+        return orig(*a, **k)
+
+    monkeypatch.setattr(presenter, "build_footer_row", spy)
+    return calls
+
+
+def test_footer_cached_on_hit_and_rebuilt_after_change(loaded_window, monkeypatch):
+    """C1+(owner 2026-06-26「没变也卡」根因之一): footer 实测每次切视角 0.6-1.1s 全量重算、从不缓存。
+    锁住: ①数据没变切回 → footer 复用、不重算; ②bump data_gen → footer 必重算(绝不显示陈旧合计)。"""
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    window._v2_grid_rows_cache = {}
+    footer_calls = _spy_build_footer(monkeypatch)
+    window._v2_view_mode = ViewMode.FLOW
+
+    window._v2_refresh_grid()  # 首次: footer 求和
+    n1 = len(footer_calls)
+    assert n1 >= 1
+    entry = window._v2_grid_rows_cache.get("flow")
+    assert entry is not None and "footer" in entry, "footer 应随 base rows 一并缓存"
+
+    window._v2_refresh_grid()  # 数据没变 → 复用缓存 footer, 不重算
+    assert len(footer_calls) == n1, "切到未变视角应复用缓存 footer, 不应重跑 build_footer_row"
+
+    window._v2_bump_data_gen()  # 数据改动 → footer 必重算显示最新
+    window._v2_refresh_grid()
+    assert len(footer_calls) == n1 + 1, "数据改动后必须重算 footer, 不能用陈旧合计"
+
+
+def test_lru_keeps_views_after_cycling_four(loaded_window, monkeypatch):
+    """owner「来回切 7 个视角仍卡」根因之一=旧 LRU 上限 3。放大到 8 后, 切过 4 个视角回到第一个仍命中。"""
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    window._v2_grid_rows_cache = {}
+    calls = _spy_build_rows(monkeypatch)
+    for vm in (ViewMode.FLOW, ViewMode.COST_CODE, ViewMode.SUPPLIER, ViewMode.FEE_CATEGORY):
+        window._v2_view_mode = vm
+        window._v2_refresh_grid()
+    n = len(calls)
+    assert n >= 4  # 四视角各建一次
+
+    window._v2_view_mode = ViewMode.FLOW  # 旧 LRU=3 此时 FLOW 已被淘汰会重建; 新 LRU=8 仍缓存
+    window._v2_refresh_grid()
+    assert len(calls) == n, "LRU 放大到 8 后切过 4 视角回第一个仍应命中, 不重建 build_rows"
+
+
 def test_grid_content_fp_changes_when_flow_table_changes(loaded_window):
     """双保险: 直接改 flow_transactions(模拟某路径漏 bump data_gen)→ 内容指纹必变 → 缓存会失效。"""
     window = loaded_window
