@@ -27,6 +27,9 @@ from costflow.paths import db_path
 
 from . import legacy_lark_ramp_transformer
 
+# R1 重导取数正确性·缺口A: 无单号流程改金额/详情致指纹身份变时, 重导自动迁移用户手改(默认开, 可整体关)。
+_IDENTITY_MIGRATE = os.environ.get("COSTFLOW_REIMPORT_IDENTITY_MIGRATE", "1") != "0"
+
 TOTAL_SHEET_NAME = "Lark&Ramp_total"
 LEGACY_TOTAL_HEADERS = [
     "流程编号/时间",
@@ -113,6 +116,9 @@ class SourceIngestionReport:
     affected_projects: list = field(default_factory=list)  # R13: 新增条目涉及的项目(大概内容)
     errors: list[str] = field(default_factory=list)
     suspicious_amounts: list = field(default_factory=list)
+    identity_migrated: int = 0  # R1: 自动迁移手改的"消失旧流程→新出现同一笔"对数
+    identity_reviews: int = 0  # R1: 中等把握、转人工复核的对数
+    warnings: list[str] = field(default_factory=list)  # 非致命提示(不影响 ok)
 
     @property
     def ok(self) -> bool:
@@ -139,6 +145,24 @@ def ingest_source_artifact(
             if p and p not in projs:
                 projs.append(p)
         report.affected_projects = projs
+        # R1(重导取数正确性·缺口A): 无单号流程身份=内容指纹, 改了金额/详情就被当全新流程→旧流程上的
+        # 用户手改(单格覆盖/手改拆分行/修改记录)成孤儿。这里在 replace_source(删旧流程)**之前**取旧流程
+        # 身份字段, 按相似度把"消失的旧流程↔新出现的同一笔"高把握配对并迁移手改; 中等把握计入待复核。
+        # 迁移失败绝不破坏导入(整事务回滚, 退化成今天的孤儿, 人工可救)。flag 可整体关。
+        if _IDENTITY_MIGRATE:
+            try:
+                from costflow.services.flow_identity import (
+                    align_identities,
+                    migrate_identities,
+                    record_ids_with_user_data,
+                )
+
+                prev_id_rows = dao.identity_rows_for_source(source_key)
+                plan = align_identities(prev_id_rows, rows, record_ids_with_user_data(db))
+                report.identity_migrated = migrate_identities(db, plan)
+                report.identity_reviews = len(plan.reviews)
+            except Exception as e:  # noqa: BLE001 — 身份迁移是增益, 失败只记 warning 不阻断导入
+                report.warnings.append(f"流程身份迁移跳过(不影响导入数据): {e}")
         dao.replace_source(source_key, rows)
         try:
             from costflow.services.split_cache import invalidate_source_split_cache

@@ -163,6 +163,98 @@ def align_identities(
     return plan
 
 
+# ── R1b 落库迁移(把用户手改从旧 record_id 搬到新 record_id) ─────────────────────
+# 设计: 迁移 = 本地"重新挂接"派生写 → 走 ``db.transaction(suppress_outbox=True)`` **不入队同步**
+# (与 split 重算同列, 见 db.transaction 文档)。每台机各自重导各自重挂, 避免跨机 row_id 改名风暴。
+# 全有或全无: 任一对迁移异常 → 整事务回滚, 退化成今天的孤儿(人工可救), 绝不半迁致财务张冠李戴。
+
+
+def record_ids_with_user_data(db) -> Set[int]:
+    """有**用户手改**的 record_id 集合 = ``cell_state`` ∪ ``split_rows`` 的 is_user_modified=1。
+
+    只迁这些(缩小误配面: 没手改的旧流程消失就让它消失, 无需迁; 云端/刷新来源的非用户覆盖会自行重建)。"""
+    ids: Set[int] = set()
+    for sql in (
+        "SELECT DISTINCT record_id FROM cell_state WHERE is_user_modified=1",
+        "SELECT DISTINCT record_id FROM split_rows WHERE is_user_modified=1",
+    ):
+        for r in db.fetchall(sql):
+            try:
+                rid = int(r["record_id"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if rid:
+                ids.add(rid)
+    return ids
+
+
+def _rewrite_prefix(value: Any, old_pre: str, new_pre: str) -> Any:
+    """``{old_rid}-…`` 形式的 row_id/parent_row_id 前缀改写成 ``{new_rid}-…``; 不符前缀则原样返回。"""
+    s = str(value or "")
+    return new_pre + s[len(old_pre):] if s.startswith(old_pre) else value
+
+
+def _migrate_one(conn, old_rid: int, new_rid: int) -> None:
+    """把单对(旧→新)的用户手改在已开事务的 ``conn`` 上原地改键。调用方负责事务/回滚。"""
+    old_pre, new_pre = f"{old_rid}-", f"{new_rid}-"
+
+    # 1) cell_state(主键 record_id,column; 含识别覆盖/计入动态覆盖等所有单格手改)。
+    #    新流程刚导入应无任何 cell_state → 先防御性清掉新 id 上与旧 id 同列的残留, 再整体改键。
+    conn.execute(
+        "DELETE FROM cell_state WHERE record_id=? AND column IN "
+        "(SELECT column FROM cell_state WHERE record_id=?)",
+        (new_rid, old_rid),
+    )
+    conn.execute("UPDATE cell_state SET record_id=? WHERE record_id=?", (new_rid, old_rid))
+
+    # 2) split_rows(只迁用户手改行 is_user_modified=1): record_id + row_id/parent_row_id 前缀一起改写。
+    #    record_id 嵌在 row_id 前缀里(split_engine: "<rid>-L1"/"<rid>-L2-i"/"<rid>-L3-i-j"),
+    #    漏改 row_id 则拆分行脱父→错算。前缀确定性改写(非按父 id 反查), 故循环内任意顺序结果一致。
+    split = conn.execute(
+        "SELECT row_id, parent_row_id FROM split_rows WHERE record_id=? AND is_user_modified=1",
+        (old_rid,),
+    ).fetchall()
+    for sr in split:
+        old_row_id, old_parent = sr[0], sr[1]
+        new_row_id = _rewrite_prefix(old_row_id, old_pre, new_pre)
+        new_parent = _rewrite_prefix(old_parent, old_pre, new_pre)
+        if new_row_id != old_row_id:
+            conn.execute("DELETE FROM split_rows WHERE row_id=?", (new_row_id,))  # 防御: 新 id 应为空
+        conn.execute(
+            "UPDATE split_rows SET record_id=?, row_id=?, parent_row_id=? WHERE row_id=?",
+            (new_rid, new_row_id, new_parent, old_row_id),
+        )
+
+    # 3) adjustment_log(修改记录显示线, append-only): 同样改 record_id + row_id 前缀, 保住编辑历史。
+    #    row_id 在 append 里可能退化成 str(record_id)(无 row_id 的整记录级编辑)→ 一并归位到 str(new_rid)。
+    logs = conn.execute(
+        "SELECT id, row_id FROM adjustment_log WHERE record_id=?", (old_rid,)
+    ).fetchall()
+    for lr in logs:
+        log_id, old_lrid = lr[0], lr[1]
+        if str(old_lrid or "") == str(old_rid):
+            new_lrid: Any = str(new_rid)
+        else:
+            new_lrid = _rewrite_prefix(old_lrid, old_pre, new_pre)
+        conn.execute(
+            "UPDATE adjustment_log SET record_id=?, row_id=? WHERE id=?",
+            (new_rid, new_lrid, log_id),
+        )
+
+
+def migrate_identities(db, plan: IdentityPlan) -> int:
+    """执行 ``plan.migrations`` 全部高把握配对的手改迁移。返回成功迁移的对数。
+
+    单一 ``suppress_outbox`` 事务包裹全部对 → 全有或全无; 无迁移则零动作(不开事务)。"""
+    migs = list(plan.migrations)
+    if not migs:
+        return 0
+    with db.transaction(suppress_outbox=True) as conn:
+        for m in migs:
+            _migrate_one(conn, int(m.old_rid), int(m.new_rid))
+    return len(migs)
+
+
 __all__ = [
     "IdentityMatch",
     "IdentityPlan",
@@ -170,4 +262,6 @@ __all__ = [
     "REVIEW",
     "similarity",
     "align_identities",
+    "record_ids_with_user_data",
+    "migrate_identities",
 ]

@@ -2951,6 +2951,19 @@ class FlowTransactionDAO:
             )
         }
 
+    def identity_rows_for_source(self, source_key: str) -> List[Dict[str, object]]:
+        """该源现有流程的**身份相似度相关字段**(R1 重导身份迁移: align_identities 的 prev_rows)。
+
+        只取 record_key + 收付款/项目/原因/详情/金额(不拉大 blob); replace_source **之前**取一次,
+        与导入行配对出"消失的旧流程 ↔ 新出现的流程", 把旧流程上的用户手改搬到新流程身份。"""
+        cols = ("record_key", "payee", "payer", "desc_project", "desc_reason", "desc_details", "amount")
+        return [
+            {k: r[k] for k in cols}
+            for r in self.db.fetchall(
+                f"SELECT {','.join(cols)} FROM flow_transactions WHERE source_key=?", (source_key,)
+            )
+        ]
+
     def all_rows(self) -> List[Dict[str, object]]:
         rows = self.db.fetchall(
             """
