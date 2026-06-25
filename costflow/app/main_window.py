@@ -6015,6 +6015,21 @@ def _write_boot_log() -> None:
         pass
 
 
+def _close_splash() -> None:
+    """关闭 PyInstaller 启动闪屏 (pyi_splash). 永不抛 — 源码运行/无闪屏时静默跳过。
+
+    ★2026-06-25: PyInstaller Splash 在 bootloader 阶段就显示 (进程启动最早的视觉反馈),
+    盖住 Python 解释器加载 + Qt 初始化 + MainWindow 构造的全部冷启动时间, 尤其是升级后
+    首次启动新文件未缓存的那几秒。app 在第一个窗口就绪时调本函数关掉它。
+    """
+    try:
+        import pyi_splash  # 仅 PyInstaller 打包 + 配了 Splash 时存在
+
+        pyi_splash.close()
+    except Exception:  # noqa: BLE001 — 源码运行 import 失败 / 闪屏已关, 都无所谓
+        pass
+
+
 def main():
     # ★2026-06-25 Velopack hook 处理: Velopack 装/升级后会用 --veloapp-install <ver> /
     # --veloapp-updated <ver> / --veloapp-obsoleted <ver> / --veloapp-firstrun 启动一次 app
@@ -6023,6 +6038,7 @@ def main():
     # 详见 https://docs.velopack.io/integrating/hooks
     for arg in sys.argv[1:]:
         if arg.startswith("--veloapp-"):
+            _close_splash()  # hook 进程也会触发 bootloader 闪屏, 立刻关掉免残留
             _write_boot_log()  # 仍记录这次 hook 启动 (含 vp_hook=install/updated/...)
             sys.exit(0)
     # ★boot.log 自记录(2026-06-24 owner 反馈"正经软件不会问用户装哪") — 每次启动留痕,
@@ -6086,6 +6102,10 @@ def main():
     except Exception as e:
         print(f"global font warning: {e}")
     window = MainWindow()
+    # ★2026-06-25 关闭启动闪屏(owner 报障"升级后空白几秒像没重启"): 主窗口已构造完(最重的
+    # import + UI 都就绪), 登录界面/主界面马上显示, 此刻关掉 PyInstaller 闪屏无缝衔接。闪屏盖住了
+    # 进程启动→窗口就绪之间的所有空白(尤其升级后首次启动新文件未缓存的那几秒)。
+    _close_splash()
     # Phase 1 登录: open the DB and run the login gate BEFORE showing the window.
     # No-op offline / when the server is unconfigured / under pytest — see
     # run_login_gate; a remembered user is auto-admitted, otherwise the modal

@@ -342,7 +342,7 @@ def vp_download(
 def vp_apply_and_restart(
     nupkg_path: str,
     *,
-    silent: bool = True,
+    silent: bool = False,
     norestart: bool = False,
 ) -> None:
     """copy nupkg 到 install\\packages\\, spawn Update.exe apply, 不等返回直接 os._exit.

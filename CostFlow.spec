@@ -78,9 +78,22 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# ★2026-06-25 启动闪屏(owner 报障"升级后空白几秒像没重启"): PyInstaller 原生 Splash 在
+# bootloader 阶段就显示, 是进程启动后最早能出现的视觉反馈(< 0.5 秒)。盖住"升级后首次启动
+# 新文件未缓存"的几秒空白。配合 vp_apply_and_restart 去掉 --silent(Velopack 显示 apply 进度窗口
+# 盖住 13 秒解压), 整个升级链全程有视觉反馈, 无空白。app 代码在主窗口 show 后调 pyi_splash.close()。
+splash = Splash(
+    "costflow/assets/splash.png",
+    binaries=a.binaries,
+    datas=a.datas,
+    text_pos=None,  # 文字已 PIL 内嵌进图(避免 Tk 中文乱码), 不用动态文字
+    always_on_top=True,
+)
+
 exe = EXE(
     pyz,
     a.scripts,
+    splash,  # 闪屏入口
     [],
     exclude_binaries=True,
     name="CostFlow",
@@ -95,6 +108,7 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    splash.binaries,  # 闪屏运行期二进制
     strip=False,
     upx=True,
     upx_exclude=[],
