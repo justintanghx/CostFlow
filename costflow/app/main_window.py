@@ -892,10 +892,17 @@ class MainWindow(
                 dlg.setMaximum(0)
 
         def on_finished(payload: str) -> None:
-            # ★2026-06-24 Velopack 迁移: payload 双轨意义 — Velopack 装的 = nupkg 路径,
-            # Inno Setup 老安装 = staging 目录. 由 worker.is_velopack 标志分发。
+            # ★2026-06-25 升级"全程可见"根治(强制更新路径): 同 manual 路径 — 复用下载进度框 dlg,
+            # 改文案"正在安装更新…"+不确定转圈, 一直显示到 os._exit; 退出瞬间 Velopack apply 窗
+            # (--waitPid 已让它先画好)接管换码。失败退回只读(绝不锁死)。
             import os
 
+            from costflow.services.velopack_bridge import log_update_phase
+
+            dlg.setLabelText("正在安装更新，请稍候，完成后会自动重启，无需任何操作…")
+            dlg.setRange(0, 0)  # 不确定模式: 持续转圈
+            QApplication.processEvents()  # 让新文案立刻刷出来
+            log_update_phase("on_finished installing_shown (forced)")
             try:
                 driver = getattr(self, "_costflow_sync_driver", None)
                 if driver is not None:
@@ -903,22 +910,25 @@ class MainWindow(
                     driver.push_now_bounded()
             except Exception:
                 pass
-            dlg.close()
+            log_update_phase("on_finished sync_done (forced)")
             try:
                 if getattr(worker, "is_velopack", False):
-                    # Velopack 路径: Update.exe apply --silent + os._exit
-                    from costflow.services.velopack_bridge import vp_apply_and_restart
+                    # Velopack 路径: spawn apply(本身不退出), 由下面 QTimer 延迟 os._exit
+                    from costflow.services.velopack_bridge import vp_spawn_apply
 
-                    vp_apply_and_restart(payload)  # never returns
-                # 老路径: stage_and_relaunch + os._exit (Inno Setup 用户)
-                from costflow.services.update_apply import (
-                    current_exe_name,
-                    current_install_dir,
-                    stage_and_relaunch,
-                )
+                    vp_spawn_apply(payload, wait_pid=os.getpid(), silent=False)
+                    log_update_phase("on_finished apply_spawned (forced)")
+                else:
+                    # ★必须 else: 拆开 spawn/exit 后不加 else 会让 Velopack 用户误走 Inno 老路。
+                    from costflow.services.update_apply import (
+                        current_exe_name,
+                        current_install_dir,
+                        stage_and_relaunch,
+                    )
 
-                stage_and_relaunch(payload, current_install_dir(), current_exe_name())
+                    stage_and_relaunch(payload, current_install_dir(), current_exe_name())
             except Exception as e:  # noqa: BLE001 — 启动助手失败 → 退回只读(不锁死)
+                dlg.close()
                 self._v2_enter_readonly_old_version(current, floor)
                 QMessageBox.warning(
                     self,
@@ -926,7 +936,13 @@ class MainWindow(
                     f"启动更新助手失败：\n{e}\n\n已退回只读模式：可以查看，但无法编辑或保存。",
                 )
                 return
-            os._exit(0)  # 秒死本进程 → 隐藏助手立即换码并重启到新版
+
+            # 固定 dwell: 下载框继续举着"正在安装更新…"几秒盖住 Velopack 进度窗启动, 再硬退出。
+            def _do_exit() -> None:
+                log_update_phase("on_finished os_exit (forced)")
+                os._exit(0)  # 秒死本进程 → Update.exe 换码并重启到新版
+
+            QTimer.singleShot(3500, _do_exit)
 
         def on_failed(msg: str) -> None:
             # ★兜底: 更新失败 → 退回只读(绝不锁死)。
@@ -979,14 +995,20 @@ class MainWindow(
                 dlg.setMaximum(0)  # 不确定进度
 
         def on_finished(payload: str) -> None:
-            # ★2026-06-24 Velopack 迁移: payload 双轨 - Velopack=nupkg path, Inno Setup=staging dir.
-            # 由 worker.is_velopack 标志分发到 vp_apply_and_restart 或 stage_and_relaunch.
-            dlg.close()
-            QMessageBox.information(
-                self,
-                "软件更新",
-                "更新已下载并校验完成。点击确定后软件会关闭，几秒内在后台自动完成更新并重启。",
-            )
+            # ★2026-06-25 升级"全程可见"根治: owner 报障"老版突然关闭, 没弹窗告知在更新, 空白十几秒"。
+            # 不再弹"点确定后关闭"的 QMessageBox(它是空窗根因: 用户点确定到 os._exit 之间桌面裸露),
+            # 也不新建窗口 —— 直接复用本就在屏的下载进度框 dlg: 改文案"正在安装更新…"+不确定转圈,
+            # 一直显示到 os._exit。退出瞬间 Velopack apply 进度窗(--waitPid 已让它先画好)接管换码,
+            # 新版起来由 PyInstaller 闪屏盖冷启动 → 全程零空窗。
+            import os
+
+            from costflow.services.velopack_bridge import log_update_phase
+
+            dlg.setCancelButton(None)  # 安装阶段不可取消
+            dlg.setLabelText("正在安装更新，请稍候，完成后会自动重启，无需任何操作…")
+            dlg.setRange(0, 0)  # 不确定模式: 持续转圈, 不卡进度
+            QApplication.processEvents()  # 让新文案立刻刷出来
+            log_update_phase("on_finished installing_shown (manual)")
             try:
                 driver = getattr(self, "_costflow_sync_driver", None)
                 if driver is not None:
@@ -994,26 +1016,36 @@ class MainWindow(
                     driver.push_now_bounded()
             except Exception:
                 pass
-            import os
-
+            log_update_phase("on_finished sync_done (manual)")
             try:
                 if getattr(worker, "is_velopack", False):
-                    # Velopack 路径: Update.exe apply + os._exit (函数永不返回)
-                    from costflow.services.velopack_bridge import vp_apply_and_restart
+                    # Velopack 路径: spawn apply(本身不退出), 由下面 QTimer 延迟 os._exit
+                    from costflow.services.velopack_bridge import vp_spawn_apply
 
-                    vp_apply_and_restart(payload)
-                # 老路径: stage_and_relaunch + os._exit (Inno Setup 用户)
-                from costflow.services.update_apply import (
-                    current_exe_name,
-                    current_install_dir,
-                    stage_and_relaunch,
-                )
+                    vp_spawn_apply(payload, wait_pid=os.getpid(), silent=False)
+                    log_update_phase("on_finished apply_spawned (manual)")
+                else:
+                    # ★必须 else: 拆开 spawn/exit 后 vp_spawn_apply 不再"永不返回",
+                    # 不加 else 会让 Velopack 用户接着误走 Inno 老路 stage_and_relaunch。
+                    from costflow.services.update_apply import (
+                        current_exe_name,
+                        current_install_dir,
+                        stage_and_relaunch,
+                    )
 
-                stage_and_relaunch(payload, current_install_dir(), current_exe_name())
+                    stage_and_relaunch(payload, current_install_dir(), current_exe_name())
             except Exception as e:  # noqa: BLE001 — 启动助手失败则提示并不退出, 数据安全
+                dlg.close()
                 QMessageBox.warning(self, "软件更新失败", f"启动更新助手失败：\n{e}")
                 return
-            os._exit(0)  # 秒死本进程 → 隐藏助手立即换码并重启到新版
+
+            # 固定 dwell: 下载框继续举着"正在安装更新…"几秒, 盖住 Velopack 进度窗启动+画窗,
+            # 然后硬退出。退出瞬间 --waitPid 满足 → Velopack 窗已在屏并接管换码 → 零空窗。
+            def _do_exit() -> None:
+                log_update_phase("on_finished os_exit (manual)")
+                os._exit(0)  # 秒死本进程 → Update.exe 换码并重启到新版
+
+            QTimer.singleShot(3500, _do_exit)
 
         def on_failed(msg: str) -> None:
             dlg.close()

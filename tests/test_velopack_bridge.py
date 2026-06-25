@@ -358,6 +358,112 @@ def test_vp_download_raises_when_no_nupkg_after_success(monkeypatch, tmp_path):
 
 
 # ============================================================================
+# vp_spawn_apply / vp_apply_and_restart (apply 参数构造 + spawn/exit 拆分)
+# ============================================================================
+
+
+def _captured_popen(monkeypatch):
+    """mock subprocess.Popen, 返回收集被调用 (argv, kwargs) 的 list — 不真起子进程."""
+    calls = []
+
+    def fake_popen(args, **kwargs):
+        calls.append((args, kwargs))
+        return mock.MagicMock()
+
+    monkeypatch.setattr("subprocess.Popen", fake_popen)
+    return calls
+
+
+def test_vp_spawn_apply_includes_waitpid_and_no_silent_by_default(monkeypatch, tmp_path):
+    """默认 silent=False → 不含 --silent (让 Velopack 显进度窗); 传 wait_pid → 含 --waitPid <pid>."""
+    install_root = _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-full.nupkg"
+    nupkg.write_bytes(b"pkg")
+    calls = _captured_popen(monkeypatch)
+
+    vb.vp_spawn_apply(str(nupkg), wait_pid=4242)
+
+    assert len(calls) == 1
+    args = calls[0][0]
+    assert args[0].endswith("Update.exe")
+    assert "apply" in args
+    assert "--waitPid" in args
+    assert args[args.index("--waitPid") + 1] == "4242"
+    assert "--silent" not in args  # ★默认显示进度窗 (盖换码 13 秒)
+    # nupkg 已 copy 到 packages/
+    assert os.path.isfile(os.path.join(install_root, "packages", "App-2.0.0-full.nupkg"))
+
+
+def test_vp_spawn_apply_silent_true_adds_silent_no_waitpid(monkeypatch, tmp_path):
+    """silent=True → 含 --silent; 没传 wait_pid → 不含 --waitPid."""
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-full.nupkg"
+    nupkg.write_bytes(b"pkg")
+    calls = _captured_popen(monkeypatch)
+
+    vb.vp_spawn_apply(str(nupkg), silent=True)
+
+    args = calls[0][0]
+    assert "--silent" in args
+    assert "--waitPid" not in args
+
+
+def test_vp_spawn_apply_returns_without_exiting(monkeypatch, tmp_path):
+    """vp_spawn_apply 正常返回 (不 os._exit) — 这是它和 vp_apply_and_restart 的根本区别."""
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-full.nupkg"
+    nupkg.write_bytes(b"pkg")
+    _captured_popen(monkeypatch)
+    # 能执行到下一行断言即证明它返回了 (没 os._exit)
+    assert vb.vp_spawn_apply(str(nupkg)) is None
+
+
+def test_vp_spawn_apply_raises_not_velopack_when_source_run(monkeypatch, tmp_path):
+    monkeypatch.setattr("sys.frozen", False, raising=False)
+    nupkg = tmp_path / "x.nupkg"
+    nupkg.write_bytes(b"pkg")
+    with pytest.raises(vb.NotVelopackInstalled):
+        vb.vp_spawn_apply(str(nupkg))
+
+
+def test_vp_spawn_apply_raises_when_nupkg_missing(monkeypatch, tmp_path):
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    with pytest.raises(vb.UpdateApplyFailed):
+        vb.vp_spawn_apply(str(tmp_path / "nonexistent.nupkg"))
+
+
+def test_vp_apply_and_restart_calls_spawn_with_self_pid_then_exits(monkeypatch, tmp_path):
+    """兼容包装: 调 vp_spawn_apply(wait_pid=自身 PID) 后 os._exit(0)."""
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-full.nupkg"
+    nupkg.write_bytes(b"pkg")
+
+    spawned = {}
+
+    def fake_spawn(path, **kwargs):
+        spawned["path"] = path
+        spawned["kwargs"] = kwargs
+
+    monkeypatch.setattr(vb, "vp_spawn_apply", fake_spawn)
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+
+    exited = {}
+
+    def fake_exit(code):
+        exited["code"] = code
+        raise SystemExit(code)  # 模拟 os._exit 终止流程, 好让测试断言
+
+    monkeypatch.setattr("os._exit", fake_exit)
+
+    with pytest.raises(SystemExit):
+        vb.vp_apply_and_restart(str(nupkg))
+
+    assert spawned["path"] == str(nupkg)
+    assert spawned["kwargs"].get("wait_pid") == os.getpid()
+    assert exited["code"] == 0
+
+
+# ============================================================================
 # velopack_status_str (诊断)
 # ============================================================================
 

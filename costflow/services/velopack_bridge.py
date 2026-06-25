@@ -26,6 +26,40 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
+def log_update_phase(msg: str) -> None:
+    """升级链每个阶段写一行带时间戳的日志到 %APPDATA%\\CostFlow\\update.log。
+
+    ★为什么要这个: owner 反复栽在"更新到底走到哪一步"看不见, 只能靠我截图(慢且不可信)。
+    在代码里埋阶段日志后, 从点更新→下载→apply spawn→os._exit→(新版 boot.log) 整条链
+    每一步都有 ``HH:MM:SS pid=<pid> <msg>`` 留痕。配合 boot.log(新版启动)能从日志完整复盘,
+    不再依赖截图。永不抛 (日志失败绝不能拖累升级本身)。
+    """
+    try:
+        import time
+        from datetime import datetime
+
+        appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+        log_dir = os.path.join(appdata, "CostFlow")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "update.log")
+        # rotate: 超 128KB 截尾 32KB
+        try:
+            if os.path.isfile(log_path) and os.path.getsize(log_path) > 128 * 1024:
+                with open(log_path, "rb") as fh:
+                    fh.seek(-32 * 1024, 2)
+                    tail = fh.read()
+                with open(log_path, "wb") as fh:
+                    fh.write(b"[rotated]\n")
+                    fh.write(tail)
+        except Exception:  # noqa: BLE001
+            pass
+        line = f"{datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} {msg}\n"
+        with open(log_path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(line)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class VelopackError(Exception):
     """Velopack 桥接层基类异常."""
 
@@ -291,6 +325,7 @@ def vp_download(
     if not output_dir:
         output_dir = tempfile.mkdtemp(prefix="costflow_velopack_")
     os.makedirs(output_dir, exist_ok=True)
+    log_update_phase(f"vp_download START url={url} out={output_dir}")
 
     # ★2026-06-25 owner 报障黑窗根治: vpk download 是控制台程序, 不加 CREATE_NO_WINDOW
     # 会弹出黑色 cmd 窗口 (标题 vpk.exe 路径)。这是迁移 Velopack 时漏的 — 老 cmd helper 的
@@ -316,6 +351,7 @@ def vp_download(
         raise UpdateDownloadFailed(f"Failed to spawn vpk: {e}") from e
 
     if result.returncode != 0:
+        log_update_phase(f"vp_download FAIL rc={result.returncode}")
         raise UpdateDownloadFailed(
             f"vpk download exited {result.returncode}\n"
             f"stdout: {result.stdout[-500:]}\nstderr: {result.stderr[-500:]}"
@@ -328,9 +364,15 @@ def vp_download(
         reverse=True,
     )
     if not nupkgs:
+        log_update_phase("vp_download FAIL no .nupkg in output")
         raise UpdateDownloadFailed(
             f"vpk download succeeded but no .nupkg in {output_dir}\nstdout: {result.stdout[-300:]}"
         )
+    try:
+        _sz = os.path.getsize(nupkgs[0])
+    except Exception:  # noqa: BLE001
+        _sz = -1
+    log_update_phase(f"vp_download DONE nupkg={os.path.basename(nupkgs[0])} size={_sz}")
     return nupkgs[0]
 
 
@@ -339,24 +381,34 @@ def vp_download(
 # ============================================================================
 
 
-def vp_apply_and_restart(
+def vp_spawn_apply(
     nupkg_path: str,
     *,
+    wait_pid: int | None = None,
     silent: bool = False,
     norestart: bool = False,
 ) -> None:
-    """copy nupkg 到 install\\packages\\, spawn Update.exe apply, 不等返回直接 os._exit.
+    """copy nupkg 到 install\\packages\\, spawn Update.exe apply。**只 spawn, 不 os._exit**。
 
-    ★关键时序:
-    1. Update.exe apply 是 detached process — Popen 立刻返回, app 必须自己 exit
-    2. os._exit(0) 跳过 atexit / Qt destructors — 避免和手糊方案一样的 graceful quit 死锁
-    3. Update.exe 看 app 进程退出后, 切 current/ 指针, 启新版
+    ★为什么把 spawn 和 exit 拆开 (2026-06-25 升级"全程可见提示"根治):
+    owner 报障"升级时老版突然关闭, 没有任何弹窗告知在更新, 然后空白十几秒"。根因是老版
+    ``os._exit(0)`` 立刻把窗口杀掉, 而 Update.exe 解压换码那 ~13 秒屏幕上没有任何窗口。
+    修法 = 让调用方 (main_window.on_finished) 控制退出时机: 复用本就在屏的下载进度框
+    (改文案"正在安装更新…"+不确定转圈), 再 spawn 本函数, 再延迟几秒 os._exit, 让 Velopack
+    自己的进度窗在我们退出前就画到屏上。
+
+    ★``wait_pid`` 是关键原语 (Velopack 1.2.0 ``Update.exe apply --waitPid <PID>`` 实测支持):
+    传入则 Update.exe **先把进度窗画到屏上, 然后等该 PID 退出, 才去换 current/**。于是顺序
+    天然保证 —— 窗先出现 → 我们再 os._exit → 它才动文件锁。这正是 Velopack SDK 内部
+    ``ApplyUpdatesAndRestart`` 同款做法, 既解决文件锁 (运行中的 exe 锁住 current/) 又消除空窗。
+
+    ★``silent`` 默认 False: 不加 --silent → Velopack 显示自带 apply 进度窗 (盖住换码 13 秒)。
 
     Raises:
         NotVelopackInstalled / UpdateApplyFailed.
 
     Note:
-        这个函数**永不返回** (成功时 os._exit, 失败时抛异常).
+        本函数 **正常返回** (不退出进程)。调用方负责在合适时机 os._exit。
     """
     root = velopack_install_root()
     if not root:
@@ -375,15 +427,22 @@ def vp_apply_and_restart(
 
     update_exe = os.path.join(root, "Update.exe")
     args = [update_exe, "apply", "--package", target]
+    if wait_pid is not None:
+        args += ["--waitPid", str(int(wait_pid))]
     if silent:
         args.insert(2, "--silent")
     if norestart:
         args.insert(2, "--norestart")
+    log_update_phase(
+        f"vp_spawn_apply Popen waitPid={wait_pid} silent={silent} norestart={norestart} "
+        f"pkg={os.path.basename(target)}"
+    )
 
     # detached Popen — 父死后子继续跑
     # ★2026-06-25 黑窗根治: 原用 DETACHED_PROCESS, 它让 Update.exe 的子命令各自弹可见控制台窗
-    # (和老 cmd helper 同款坑)。改 CREATE_NO_WINDOW: Update.exe 及其全部子命令在隐藏控制台跑,
-    # 用户全程看不到任何窗口。CREATE_NEW_PROCESS_GROUP 保留 (让子进程脱离父进程组, 父死不连累)。
+    # (和老 cmd helper 同款坑)。改 CREATE_NO_WINDOW: 只隐藏控制台, **不影响** Velopack 的 GUI
+    # 进度窗 (CREATE_NO_WINDOW 只管 console subsystem, 与顶层 GUI 窗正交)。
+    # CREATE_NEW_PROCESS_GROUP 保留 (让子进程脱离父进程组, 父死不连累)。
     try:
         creation = 0
         if sys.platform == "win32":
@@ -397,12 +456,32 @@ def vp_apply_and_restart(
             stderr=subprocess.DEVNULL,
         )
     except Exception as e:  # noqa: BLE001
+        log_update_phase(f"vp_spawn_apply FAIL spawn Update.exe: {e}")
         raise UpdateApplyFailed(f"Failed to spawn Update.exe: {e}") from e
 
-    # 给 Update.exe 一点时间真正起来 (修过 race window 的教训)
+
+def vp_apply_and_restart(
+    nupkg_path: str,
+    *,
+    silent: bool = False,
+    norestart: bool = False,
+) -> None:
+    """兼容包装: spawn Update.exe apply (--waitPid 自身) 后立即 os._exit(0)。
+
+    ★给"不便接 UI 遮罩窗"的旧调用点用。新的 on_finished 流程直接调 ``vp_spawn_apply``
+    + Qt 遮罩窗 + 延迟 os._exit (见 main_window)。本函数保留传入 wait_pid=自身 PID:
+    让 Velopack 进度窗在我们退出前先画出来, 比裸 os._exit 体验好。
+
+    Note:
+        这个函数**永不返回** (成功时 os._exit, 失败时抛异常)。
+    """
+    vp_spawn_apply(nupkg_path, wait_pid=os.getpid(), silent=silent, norestart=norestart)
+
+    # 给 Update.exe 一点时间真正起来 + 画出进度窗 (修过 race window 的教训)
     import time
 
     time.sleep(0.5)
+    log_update_phase("vp_apply_and_restart os._exit(0) — 老版退出, Update.exe 接管换码+重启")
     # 硬退出: 不走 Qt closeEvent / atexit, 避免 daemon 线程 / 单实例锁拖住进程的老坑
     os._exit(0)
 
@@ -429,6 +508,7 @@ def velopack_status_str() -> str:
 
 
 __all__ = [
+    "log_update_phase",
     "VelopackError",
     "NotVelopackInstalled",
     "VpkNotFound",
@@ -442,6 +522,7 @@ __all__ = [
     "velopack_current_version",
     "vp_check",
     "vp_download",
+    "vp_spawn_apply",
     "vp_apply_and_restart",
     "velopack_status_str",
 ]
