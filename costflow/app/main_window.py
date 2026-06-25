@@ -2782,38 +2782,78 @@ class MainWindow(
     # 动态/超支/结余等) → 科目视角选任何成本列都显 0, 看着像全坏。改判 GridColumn.is_amount, 自动覆盖
     # 现有 + 将来所有金额列(每个金额列定义即带 is_amount=True), 永不再漏。白名单已退役。
 
-    def _v2_update_selection_stats(self) -> None:
-        """Recompute and display selection-amount statistics for the v2 grid.
-
-        Pulls values from the currently selected cells in the dynamic Grid.
-        Only amount columns (``GridColumn.is_amount``) are summed — selections
-        in text columns are ignored. The bottom-right ``lbl_selection_stats``
-        label is updated in-place.
-        """
-        if self._v2_dyn_grid is None or not hasattr(self, "lbl_selection_stats"):
-            return
+    def _v2_wire_widget_tables(self, widget) -> None:
+        """owner 2026-06-26 (560 后续): 给 widget 视图(付款/项目预算/指标)内所有 QTableView 接选区合计。
+        findChildren 找全部内表(标签页 / 汇总+明细表等), 逐个接(已接的 selectionModel 自动跳过)。每次切到
+        该视图、数据加载后调一次 → 覆盖重建的表。cost report 无表则 findChildren 返空, 无副作用。"""
         try:
-            sm = self._v2_dyn_grid.selectionModel()
+            from PyQt6.QtWidgets import QTableView
+
+            for t in widget.findChildren(QTableView) if widget is not None else []:
+                self._v2_wire_selection_stats(t)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_wire_widget_tables warning: {e}")
+
+    def _v2_wire_selection_stats(self, table) -> None:
+        """owner 2026-06-26 (560 后续): 给任意 QTableView 接选区合计 —— 选区变化即更新底部
+        lbl_selection_stats。供 widget 视图(付款/项目预算/指标)的内表接入(主网格在创建时已接)。
+        setModel 会换 selectionModel, 故每次(重)建/换模型后调用本方法重接。失败静默。"""
+        try:
+            sm = table.selectionModel() if table is not None else None
             if sm is None:
                 return
-            model = self._v2_dyn_grid.grid_model()
-            cols = model.columns()
-            indexes = sm.selectedIndexes()
-            values: list = []
-            for ix in indexes:
-                if not ix.isValid():
-                    continue
+            # 防重复接(同一 selectionModel 接一次即可); 标记挂在 selectionModel 对象上。
+            if getattr(sm, "_v2_sel_stats_wired", False):
+                return
+            sm._v2_sel_stats_wired = True
+            sm.selectionChanged.connect(lambda *_: self._v2_update_selection_stats(table))
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_wire_selection_stats warning: {e}")
+
+    @staticmethod
+    def _selection_amount_values(model, indexes, cols) -> list:
+        """选中单元格的数值列表(选区合计纯逻辑, 易测): ``cols`` 非 None(主网格 GridModel) 只取
+        ``is_amount`` 金额列; ``cols`` None(widget QStandardItemModel 无列元数据) 取**任何能解析成数字**
+        的单元格(Excel 式, 文本/非数字自然跳过)。去千分位/货币/百分号符号后 float。"""
+        from PyQt6.QtCore import Qt as _Qt
+
+        vals: list = []
+        for ix in indexes:
+            if not ix.isValid():
+                continue
+            if cols is not None:
                 col = cols[ix.column()] if 0 <= ix.column() < len(cols) else None
                 if col is None or not getattr(col, "is_amount", False):
                     continue
-                raw = model.data(ix, Qt.ItemDataRole.DisplayRole) or ""
-                text = str(raw).replace(",", "").replace("$", "").strip()
-                if not text or text in {"-", "—"}:
-                    continue
-                try:
-                    values.append(float(text))
-                except ValueError:
-                    continue
+            raw = model.data(ix, _Qt.ItemDataRole.DisplayRole) or ""
+            text = str(raw).replace(",", "").replace("$", "").replace("%", "").strip()
+            if not text or text in {"-", "—"}:
+                continue
+            try:
+                vals.append(float(text))
+            except ValueError:
+                continue
+        return vals
+
+    def _v2_update_selection_stats(self, grid=None) -> None:
+        """Recompute and display selection-amount statistics for ``grid`` (默认主网格)。
+
+        owner 2026-06-26 (560 后续): 全视角通用 —— 主网格(GridModel)按 ``GridColumn.is_amount`` 只合计
+        金额列(避开工程量/比率); widget 视图(QStandardItemModel 无 is_amount)则合计**任何能解析成数字**
+        的选中单元格(Excel 式)。底部 ``lbl_selection_stats`` 就地更新。
+        """
+        grid = grid if grid is not None else self._v2_dyn_grid
+        if grid is None or not hasattr(self, "lbl_selection_stats"):
+            return
+        try:
+            sm = grid.selectionModel()
+            if sm is None:
+                return
+            model = grid.grid_model() if hasattr(grid, "grid_model") else grid.model()
+            if model is None:
+                return
+            cols = model.columns() if hasattr(model, "columns") else None
+            values = self._selection_amount_values(model, sm.selectedIndexes(), cols)
             count = len(values)
             if count == 0:
                 self.lbl_selection_stats.setText(

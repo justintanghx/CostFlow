@@ -365,7 +365,9 @@ class MetricsViewWidget(QWidget):
                 lambda pos, v=view: self._on_contract_context_menu(v, pos)
             )
         view.setAlternatingRowColors(not has_bg)  # 行已按级别上色 → 关交替色, 避免冲突
-        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        # owner 2026-06-26 (560 后续): 单元格区域选择(与科目视角一致) → 选区合计可拖选某列求和。
+        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectItems)
+        view.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         view.verticalHeader().setDefaultSectionSize(22)
         from costflow.views.shell.view_zoom import install_table_zoom
 

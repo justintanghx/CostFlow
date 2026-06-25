@@ -302,7 +302,9 @@ class PaymentViewWidget(QWidget):
         attach_excel_column_filter(view, model)
         # 按层级底色后不再要斑马纹(否则与层级色相互干扰), 与科目视角一致。
         view.setAlternatingRowColors(False)
-        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        # owner 2026-06-26 (560 后续): 单元格区域选择(与科目视角一致) → 选区合计可拖选某列金额求和。
+        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectItems)
+        view.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         view.verticalHeader().setDefaultSectionSize(22)
         from costflow.views.shell.view_zoom import install_table_zoom
 

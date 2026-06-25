@@ -327,7 +327,9 @@ class CostSummaryPresenter:
         except Exception:  # noqa: BLE001 — 字典取数失败 → 无逐码预算, 待发生回退总额口径
             _cc_idx = None
         budget_own_by_code = (
-            _budget_own_by_project_code(self.db, self.org_id, _cc_idx) if _cc_idx is not None else {}
+            _budget_own_by_project_code(self.db, self.org_id, _cc_idx)
+            if _cc_idx is not None
+            else {}
         )
         rows: list[PresentedRow] = []
         for project in projects:
@@ -1825,10 +1827,14 @@ def _proj_level_three(own_inc: dict, own_bud: dict):
     all_codes = set(own_inc or {}) | set(own_bud or {})
     leaves = budget_leaf_codes(own_bud or {})
     ri = hierarchy_rollup(
-        {c: {"i": _to_float((own_inc or {}).get(c, 0.0))} for c in all_codes}, target_codes=all_codes
+        {c: {"i": _to_float((own_inc or {}).get(c, 0.0))} for c in all_codes},
+        target_codes=all_codes,
     )
     rb = hierarchy_rollup(
-        {c: {"b": (_to_float((own_bud or {}).get(c, 0.0)) if c in leaves else 0.0)} for c in all_codes},
+        {
+            c: {"b": (_to_float((own_bud or {}).get(c, 0.0)) if c in leaves else 0.0)}
+            for c in all_codes
+        },
         target_codes=all_codes,
     )
     rinc = {c: ri.get(c, {}).get("i", 0.0) for c in ri}
