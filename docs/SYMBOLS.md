@@ -53,8 +53,8 @@ _「软件信息」窗口的中英文内容(单一来源)。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_esc `(private)`` | 257 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
-| function | `about_html` | 262 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
+| function | `_esc `(private)`` | 259 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
+| function | `about_html` | 264 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
 
 ### `costflow/amount_classifier.py`
 
@@ -2173,9 +2173,9 @@ _自签代码签名 CA 检测 + 安装到用户机信任库.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `is_ca_in_trusted_publisher` | 24 | 查 LocalMachine\TrustedPublisher 里有没有 CostFlow Internal CA. |
-| function | `is_ca_in_root` | 47 | 查 LocalMachine\Root 里有没有 CostFlow Internal CA (自签 CA 必须装到 Root 链验证才能通过). |
-| function | `ca_status` | 70 | 给 boot.log 用的简短诊断字符串. 永不抛. |
+| function | `is_ca_in_trusted_publisher` | 26 | 查 LocalMachine\TrustedPublisher 里有没有 CostFlow Internal CA. |
+| function | `is_ca_in_root` | 49 | 查 LocalMachine\Root 里有没有 CostFlow Internal CA (自签 CA 必须装到 Root 链验证才能通过). |
+| function | `ca_status` | 72 | 给 boot.log 用的简短诊断字符串. 永不抛. |
 
 ### `costflow/services/cloud.py`
 

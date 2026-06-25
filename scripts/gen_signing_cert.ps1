@@ -72,7 +72,7 @@ Write-Host "[1/4] 生成根 CA (CN=CostFlow Internal CA)..." -ForegroundColor Gr
 
 $caCert = New-SelfSignedCertificate `
     -Type CodeSigningCert `
-    -Subject "CN=CostFlow Internal CA, O=CostFlow, C=CN" `
+    -Subject "CN=汤怀鑫·Cost工作室 CA, O=汤怀鑫·Cost工作室, C=CN" `
     -KeyAlgorithm RSA `
     -KeyLength 4096 `
     -HashAlgorithm SHA256 `
@@ -83,7 +83,7 @@ $caCert = New-SelfSignedCertificate `
         "2.5.29.19={text}CA=true&pathlength=1",
         "2.5.29.37={text}1.3.6.1.5.5.7.3.3"
     ) `
-    -FriendlyName "CostFlow Internal CA"
+    -FriendlyName "汤怀鑫·Cost工作室 CA"
 
 Write-Host "  ✅ CA 指纹: $($caCert.Thumbprint)"
 
@@ -95,7 +95,7 @@ Write-Host "[2/4] 生成代码签名子证书 (CN=CostFlow Code Signing)..." -Fo
 
 $signingCert = New-SelfSignedCertificate `
     -Type CodeSigningCert `
-    -Subject "CN=CostFlow Code Signing, O=CostFlow, C=CN" `
+    -Subject "CN=汤怀鑫·Cost工作室, O=汤怀鑫·Cost工作室, C=CN" `
     -KeyAlgorithm RSA `
     -KeyLength 4096 `
     -HashAlgorithm SHA256 `
@@ -104,7 +104,7 @@ $signingCert = New-SelfSignedCertificate `
     -KeyUsage DigitalSignature `
     -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3") `
     -Signer $caCert `
-    -FriendlyName "CostFlow Code Signing"
+    -FriendlyName "汤怀鑫·Cost工作室"
 
 Write-Host "  ✅ 子证书指纹: $($signingCert.Thumbprint)"
 

@@ -1,4 +1,4 @@
-; CostFlow Full Setup — 新用户离线安装包 (Inno Setup 包装 Velopack)
+﻿; CostFlow Full Setup — 新用户离线安装包 (Inno Setup 包装 Velopack)
 ;
 ; 流程:
 ;   1. SmartScreen 警告 (首次必经, 即便签名了 Microsoft 信誉库也认不出新 publisher)
@@ -22,7 +22,8 @@
 #endif
 
 #define MyAppName "CostFlow"
-#define MyAppPublisher "CostFlow Internal"
+#define MyAppPublisher "汤怀鑫·Cost工作室"
+#define MyAppCopyright "Copyright (C) 2026 汤怀鑫·Cost工作室. 保留所有权利。"
 #define MyAppExeName "CostFlow.exe"
 
 [Setup]
@@ -39,6 +40,13 @@ PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename=CostFlow-Full-Setup-{#MyAppVersion}
+; ★署名: 安装器 exe 文件属性"详细信息"页显示创作者/公司/版权 (汤怀鑫·Cost工作室)
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoCopyright={#MyAppCopyright}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoDescription=CostFlow Setup
 ; LZMA2/ultra 极限压缩 — Full Setup 越小越好
 Compression=lzma2/ultra
 SolidCompression=yes

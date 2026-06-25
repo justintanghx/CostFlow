@@ -18,7 +18,9 @@ from __future__ import annotations
 import subprocess
 
 #: CA Subject (Common Name 必须严格等于 scripts/gen_signing_cert.ps1 用的).
-CA_SUBJECT_CN = "CostFlow Internal CA"
+#: ★2026-06-25 owner 署名: CA CN 改为 "汤怀鑫·Cost工作室 CA"。注: 本检测仅供 boot.log 诊断(best-effort,
+#: 永不抛), 中文 CN 在 certutil 输出里若编码不符只致诊断显"missing", 不影响 CA 实际安装/验签。
+CA_SUBJECT_CN = "汤怀鑫·Cost工作室 CA"
 
 
 def is_ca_in_trusted_publisher() -> bool | None:

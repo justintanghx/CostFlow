@@ -1,4 +1,4 @@
-; CostFlow 精简迁移包 (老 Inno 用户专用) — 不内嵌 1.1GB 大文件, 改为从老 Inno 目录就地复制。
+﻿; CostFlow 精简迁移包 (老 Inno 用户专用) — 不内嵌 1.1GB 大文件, 改为从老 Inno 目录就地复制。
 ;
 ; 与 Full Setup 的区别:
 ;   - Full Setup (新用户): 内嵌 bundles.7z(翻译模型+Ollama ~1.1GB), ~1.3GB, 离线可装。
@@ -17,7 +17,8 @@
 #endif
 
 #define MyAppName "CostFlow"
-#define MyAppPublisher "CostFlow Internal"
+#define MyAppPublisher "汤怀鑫·Cost工作室"
+#define MyAppCopyright "Copyright (C) 2026 汤怀鑫·Cost工作室. 保留所有权利。"
 
 [Setup]
 AppId={{A4E8B2F1-9C3D-4A5E-8F1B-2C3D4E5F6A7B}
@@ -31,6 +32,13 @@ PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename=CostFlow-Migrate-Setup-{#MyAppVersion}
+; ★署名: 安装器 exe 文件属性显示创作者/公司/版权 (汤怀鑫·Cost工作室)
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoCopyright={#MyAppCopyright}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoDescription=CostFlow Migrate Setup
 Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern

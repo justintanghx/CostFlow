@@ -13,11 +13,11 @@ def _fake_run(stdout: str, returncode: int = 0):
 
 
 def test_is_ca_in_trusted_publisher_found(monkeypatch):
-    """certutil 输出含 'CostFlow Internal CA' → True."""
+    """certutil 输出含 CA CN → True."""
     stdout = """================ Certificate 0 ================
 Serial Number: abc
-Issuer: CN=CostFlow Internal CA
-Subject: CN=CostFlow Internal CA
+Issuer: CN=汤怀鑫·Cost工作室 CA
+Subject: CN=汤怀鑫·Cost工作室 CA
 """
     monkeypatch.setattr("subprocess.run", lambda *a, **k: _fake_run(stdout))
     assert ci.is_ca_in_trusted_publisher() is True
@@ -31,8 +31,8 @@ def test_is_ca_in_trusted_publisher_not_found(monkeypatch):
 
 
 def test_is_ca_in_trusted_publisher_case_insensitive(monkeypatch):
-    """大小写不应影响匹配."""
-    stdout = "Subject: cn=costflow internal ca\n"
+    """大小写不应影响匹配 (ASCII 部分 Cost/CA 小写后仍匹配)."""
+    stdout = "Subject: cn=汤怀鑫·cost工作室 ca\n"
     monkeypatch.setattr("subprocess.run", lambda *a, **k: _fake_run(stdout))
     assert ci.is_ca_in_trusted_publisher() is True
 
@@ -64,7 +64,7 @@ def test_is_ca_in_trusted_publisher_returns_none_on_nonzero_rc(monkeypatch):
 def test_is_ca_in_root_found(monkeypatch):
     monkeypatch.setattr(
         "subprocess.run",
-        lambda *a, **k: _fake_run("Subject: CN=CostFlow Internal CA"),
+        lambda *a, **k: _fake_run("Subject: CN=汤怀鑫·Cost工作室 CA"),
     )
     assert ci.is_ca_in_root() is True
 

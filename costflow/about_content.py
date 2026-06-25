@@ -11,6 +11,8 @@ from __future__ import annotations
 
 APP_NAME = "CostFlow_X"
 CREATOR = "汤怀鑫"
+COMPANY = "汤怀鑫·Cost工作室"  # owner 2026-06-25: 公司/工作室署名
+COPYRIGHT = "Copyright © 2026 汤怀鑫·Cost工作室. 保留所有权利。"
 
 # ---- 中文版 ----
 ZH: dict[str, object] = {
@@ -297,5 +299,11 @@ def about_html(is_english: bool = False, version_label: str = "V26") -> str:
         rows.append(f"<tr><td valign='top'><b>{_esc(ver)}</b></td><td>{_esc(text)}</td></tr>")
     rows.append("</table>")
     parts.append("".join(rows))
+
+    # ★署名页脚(owner 2026-06-25): 公司/工作室 + 版权
+    parts.append(
+        f"<hr><p style='color:#9aa0a6;font-size:11px;margin-top:6px'>"
+        f"{_esc(COMPANY)}<br>{_esc(COPYRIGHT)}</p>"
+    )
 
     return "<div>" + "".join(parts) + "</div>"

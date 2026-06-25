@@ -29,6 +29,40 @@ _stamp_path = _os.path.abspath(_os.path.join("build", "_baked_version.txt"))
 with open(_stamp_path, "w", encoding="utf-8") as _fh:
     _fh.write(str(_cf_ver))
 
+# ★署名(owner 2026-06-25 汤怀鑫·Cost工作室): 给 CostFlow.exe 写版本信息资源(公司/版权/版本),
+# 让文件属性「详细信息」页显示创作者与版权。从 __version__ 动态生成避免版本漂移。
+_COMPANY = "汤怀鑫·Cost工作室"
+_COPYRIGHT = "Copyright (C) 2026 汤怀鑫·Cost工作室. 保留所有权利。"
+try:
+    _vp = [int(x) for x in str(_cf_ver).split("-")[0].split(".")][:4]
+except Exception:
+    _vp = [0]
+while len(_vp) < 4:
+    _vp.append(0)
+_vt = tuple(_vp)
+_version_path = _os.path.abspath(_os.path.join("build", "_version_info.txt"))
+with open(_version_path, "w", encoding="utf-8") as _fh:
+    _fh.write(
+        "# UTF-8\n"
+        "VSVersionInfo(\n"
+        f"  ffi=FixedFileInfo(filevers={_vt}, prodvers={_vt}, mask=0x3f, flags=0x0,\n"
+        "    OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),\n"
+        "  kids=[\n"
+        "    StringFileInfo([StringTable('080404B0', [\n"
+        f"      StringStruct('CompanyName', '{_COMPANY}'),\n"
+        "      StringStruct('FileDescription', 'CostFlow'),\n"
+        f"      StringStruct('FileVersion', '{_cf_ver}'),\n"
+        "      StringStruct('InternalName', 'CostFlow'),\n"
+        f"      StringStruct('LegalCopyright', '{_COPYRIGHT}'),\n"
+        "      StringStruct('OriginalFilename', 'CostFlow.exe'),\n"
+        "      StringStruct('ProductName', 'CostFlow'),\n"
+        f"      StringStruct('ProductVersion', '{_cf_ver}'),\n"
+        "    ])]),\n"
+        "    VarFileInfo([VarStruct('Translation', [0x0804, 1200])])\n"
+        "  ]\n"
+        ")\n"
+    )
+
 datas = [
     ("costflow/assets", "costflow/assets"),  # 徽标等资源
     (_stamp_path, "."),  # 版本指纹 → _internal/_baked_version.txt(供 make_update_package 读)
@@ -103,6 +137,7 @@ exe = EXE(
     upx=True,
     console=False,  # GUI 程序, 不弹黑窗
     icon="costflow/assets/logo.ico",  # 绿色「流」徽标(多尺寸 ICO; 由 scripts/make_logo.py 生成)
+    version=_version_path,  # ★署名: 公司/版权/版本写进 exe 文件属性(汤怀鑫·Cost工作室)
 )
 coll = COLLECT(
     exe,

@@ -84,6 +84,9 @@ if (-not (Test-Path $PfxPath)) {
 }
 
 $pfxPwd = $env:COSTFLOW_PFX_PASSWORD
+# setx 写的持久环境变量, 已运行进程的子进程拿不到 process env 快照, 但能从注册表 User/Machine 作用域读到。
+if (-not $pfxPwd) { $pfxPwd = [System.Environment]::GetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", "User") }
+if (-not $pfxPwd) { $pfxPwd = [System.Environment]::GetEnvironmentVariable("COSTFLOW_PFX_PASSWORD", "Machine") }
 if (-not $pfxPwd) {
     $secure = Read-Host -AsSecureString "输入 PFX 密码"
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
@@ -138,7 +141,7 @@ $signParams = "/a /f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http:
     --mainExe CostFlow.exe `
     --outputDir release_out `
     --packTitle "CostFlow" `
-    --packAuthors "CostFlow Internal" `
+    --packAuthors "汤怀鑫·Cost工作室" `
     --signParams $signParams
 if ($LASTEXITCODE -ne 0) { throw "vpk pack 失败 rc=$LASTEXITCODE" }
 
