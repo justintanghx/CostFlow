@@ -45,6 +45,35 @@ def test_resolve_all_clears_then_count_zero(tmp_path):
     db.close()
 
 
+def test_inbox_renders_reimport_conflict(qapp, tmp_path):
+    """R2/R3: flow_transaction 重导冲突 → 位置显示「流程·重导」、说明按事实/解释列分语气。"""
+    from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
+
+    db = open_db(str(tmp_path / "t.db"))
+    _append(
+        db, "flow_transaction", "speed_lark:request:REQ-1", field_key="amount",
+        local_value="你手改过此流程(拆分行/单元格), 源已变请复核",
+        remote_value="金额 1000→1500",
+        payload={"reimport_kind": "fact", "changed": {"amount": {"old": 1000, "new": 1500}}},
+    )
+    _append(
+        db, "flow_transaction", "speed_lark:request:REQ-2", field_key="sw_cost_code",
+        local_value="你手改的识别值保持不变", remote_value="成本码 03-12→05-00",
+        payload={"reimport_kind": "interp", "changed": {"sw_cost_code": {"old": "03-12", "new": "05-00"}}},
+    )
+    dlg = ConflictInboxDialog(db, resolved_by="me")
+    try:
+        assert dlg.table.rowCount() == 2
+        locs = {dlg.table.item(r, 1).text() for r in range(2)}
+        assert all("流程·重导" in loc for loc in locs)
+        notes = {dlg.table.item(r, 4).text() for r in range(2)}
+        assert any("需复核" in n for n in notes)  # fact
+        assert any("仅告知" in n for n in notes)  # interp
+    finally:
+        dlg.close()
+    db.close()
+
+
 def test_inbox_dialog_renders_and_resolves(qapp, tmp_path):
     from costflow.views.conflict_inbox_dialog import (
         ConflictInboxDialog,

@@ -29,6 +29,8 @@ from . import legacy_lark_ramp_transformer
 
 # R1 重导取数正确性·缺口A: 无单号流程改金额/详情致指纹身份变时, 重导自动迁移用户手改(默认开, 可整体关)。
 _IDENTITY_MIGRATE = os.environ.get("COSTFLOW_REIMPORT_IDENTITY_MIGRATE", "1") != "0"
+# R2 重导取数正确性·缺口B: 身份不变的流程源改 ∩ 用户改过 → 写 conflict_log 待复核(默认开, 可整体关)。
+_CONFLICT_DIAGNOSE = os.environ.get("COSTFLOW_REIMPORT_CONFLICT_DIAGNOSE", "1") != "0"
 
 TOTAL_SHEET_NAME = "Lark&Ramp_total"
 LEGACY_TOTAL_HEADERS = [
@@ -118,6 +120,7 @@ class SourceIngestionReport:
     suspicious_amounts: list = field(default_factory=list)
     identity_migrated: int = 0  # R1: 自动迁移手改的"消失旧流程→新出现同一笔"对数
     identity_reviews: int = 0  # R1: 中等把握、转人工复核的对数
+    conflicts_logged: int = 0  # R2: 源改∩手改 写入 conflict_log 的待复核流程数
     warnings: list[str] = field(default_factory=list)  # 非致命提示(不影响 ok)
 
     @property
@@ -145,11 +148,9 @@ def ingest_source_artifact(
             if p and p not in projs:
                 projs.append(p)
         report.affected_projects = projs
-        # R1(重导取数正确性·缺口A): 无单号流程身份=内容指纹, 改了金额/详情就被当全新流程→旧流程上的
-        # 用户手改(单格覆盖/手改拆分行/修改记录)成孤儿。这里在 replace_source(删旧流程)**之前**取旧流程
-        # 身份字段, 按相似度把"消失的旧流程↔新出现的同一笔"高把握配对并迁移手改; 中等把握计入待复核。
-        # 迁移失败绝不破坏导入(整事务回滚, 退化成今天的孤儿, 人工可救)。flag 可整体关。
-        if _IDENTITY_MIGRATE:
+        # R1+R2(重导取数正确性): 在 replace_source(删旧流程)**之前**取一份旧流程快照, 既做身份迁移
+        # (缺口A)又做冲突分诊(缺口B)。诊断失败绝不破坏导入(只记 warning), flag 可分别整体关。
+        if _IDENTITY_MIGRATE or _CONFLICT_DIAGNOSE:
             try:
                 from costflow.services.flow_identity import (
                     align_identities,
@@ -158,11 +159,25 @@ def ingest_source_artifact(
                 )
 
                 prev_id_rows = dao.identity_rows_for_source(source_key)
-                plan = align_identities(prev_id_rows, rows, record_ids_with_user_data(db))
-                report.identity_migrated = migrate_identities(db, plan)
-                report.identity_reviews = len(plan.reviews)
-            except Exception as e:  # noqa: BLE001 — 身份迁移是增益, 失败只记 warning 不阻断导入
-                report.warnings.append(f"流程身份迁移跳过(不影响导入数据): {e}")
+                # R1 缺口A: 无单号流程改金额/详情致**指纹身份变**→被当全新流程, 旧流程上的手改成孤儿。
+                # 按相似度把"消失旧流程↔新出现同一笔"高把握配对迁移手改; 中等把握计入待复核。
+                if _IDENTITY_MIGRATE:
+                    plan = align_identities(prev_id_rows, rows, record_ids_with_user_data(db))
+                    report.identity_migrated = migrate_identities(db, plan)
+                    report.identity_reviews = len(plan.reviews)
+                # R2 缺口B: 身份不变(有单号)的流程, 源的金额/状态/成本码/项目变了且用户改过此流程 →
+                # 写 conflict_log 待复核(手改不被覆盖, 但醒目告知"源已变")。迁移后重取手改集。
+                if _CONFLICT_DIAGNOSE:
+                    from costflow.services.reimport_conflicts import (
+                        diagnose_conflicts,
+                        record_conflicts,
+                    )
+
+                    user_ids = record_ids_with_user_data(db)
+                    conflicts = diagnose_conflicts(prev_id_rows, rows, lambda rid: rid in user_ids)
+                    report.conflicts_logged = record_conflicts(db, conflicts)
+            except Exception as e:  # noqa: BLE001 — 重导诊断是增益, 失败只记 warning 不阻断导入
+                report.warnings.append(f"重导诊断跳过(不影响导入数据): {e}")
         dao.replace_source(source_key, rows)
         try:
             from costflow.services.split_cache import invalidate_source_split_cache

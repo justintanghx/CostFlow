@@ -23,6 +23,23 @@ class FormatIngestSummaryTest(unittest.TestCase):
         self.assertIn("新增 9 条", s)
         self.assertIn("等 9 个项目", s)
 
+    def test_reimport_migration_and_conflicts(self):
+        # R1/R2: 迁移数 + 待复核数追加进摘要。
+        s = format_ingest_summary(
+            "Speed Lark", 100, 0, [], conflicts_logged=3, identity_migrated=2
+        )
+        self.assertIn("本次共 100 行", s)
+        self.assertIn("自动迁移 2 笔", s)
+        self.assertIn("3 笔流程源已变更", s)
+        self.assertIn("待复核", s)
+
+    def test_reimport_zero_stays_backward_compatible(self):
+        # 0 迁移 / 0 冲突 → 不显示, 文案与旧版完全一致。
+        self.assertEqual(
+            format_ingest_summary("L", 10, 0, [], conflicts_logged=0, identity_migrated=0),
+            "L：本次共 10 行",
+        )
+
 
 class RecordKeysForSourceTest(unittest.TestCase):
     def test_keys_for_source_diff(self):

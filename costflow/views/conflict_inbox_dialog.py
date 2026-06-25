@@ -48,7 +48,18 @@ _TYPE_LABELS = {
     "contract_ledger_line": "合同明细",
     "worker_master": "工人名单",
     "custom_cell_value": "自定义列",
+    "flow_transaction": "流程·重导",  # R2: 重导时源改 ∩ 你改过此流程
 }
+
+
+def _conflict_note(payload: dict) -> str:
+    """冲突「说明」列文案。R2 重导冲突按事实/解释列分两种语气; 其余回退 payload.note。"""
+    kind = str(payload.get("reimport_kind") or "")
+    if kind == "fact":
+        return "需复核 · 重导后源值已变(金额/状态)，请核对你在此流程的手改是否还成立"
+    if kind == "interp":
+        return "仅告知 · 重导后源值已变(成本码/项目)，你的手改已保留、未被覆盖"
+    return str(payload.get("note") or "")
 
 
 class ConflictInboxDialog(QDialog):
@@ -121,10 +132,8 @@ class ConflictInboxDialog(QDialog):
         self._rows = self._dao.unresolved()
         self.table.setRowCount(len(self._rows))
         for i, c in enumerate(self._rows):
-            note = ""
             payload = c.get("payload") or {}
-            if isinstance(payload, dict):
-                note = str(payload.get("note") or "")
+            note = _conflict_note(payload) if isinstance(payload, dict) else ""
             cells = [
                 _fmt_time(c.get("created_at")),
                 self._location(c),

@@ -31,8 +31,13 @@ from costflow.integrations import (
 )
 
 
-def format_ingest_summary(label, rows_imported, new_count, affected_projects) -> str:
-    """R13: 数据源导入/更新摘要——本次行数 + 新增条数 + 涉及项目(大概内容)。manual 与 online 共用。"""
+def format_ingest_summary(
+    label, rows_imported, new_count, affected_projects,
+    conflicts_logged=0, identity_migrated=0,
+) -> str:
+    """R13: 数据源导入/更新摘要——本次行数 + 新增条数 + 涉及项目(大概内容)。manual 与 online 共用。
+
+    R1/R2: 另带「自动迁移改名流程的手改」与「源改∩你改过、待复核」(默认 0 → 不显示, 向后兼容)。"""
     parts = [f"{label}：本次共 {int(rows_imported or 0)} 行"]
     if new_count:
         seg = f"其中新增 {int(new_count)} 条"
@@ -42,6 +47,12 @@ def format_ingest_summary(label, rows_imported, new_count, affected_projects) ->
             more = f" 等 {len(projs)} 个项目" if len(projs) > 5 else ""
             seg += f"，涉及项目：{preview}{more}"
         parts.append(seg)
+    if identity_migrated:
+        parts.append(f"自动迁移 {int(identity_migrated)} 笔改名流程的手改")
+    if conflicts_logged:
+        parts.append(
+            f"{int(conflicts_logged)} 笔流程源已变更且你改过、待复核（账户▾ → 同步冲突）"
+        )
     return "，".join(parts)
 
 
@@ -220,7 +231,9 @@ class RefreshMixin:
         self._manual_import_done = True
         msg = (
             format_ingest_summary(
-                label, report.rows_imported, report.new_count, report.affected_projects
+                label, report.rows_imported, report.new_count, report.affected_projects,
+                conflicts_logged=getattr(report, "conflicts_logged", 0),
+                identity_migrated=getattr(report, "identity_migrated", 0),
             )
             + "。\n关闭本窗口后将自动刷新展示。"
         )
