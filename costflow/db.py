@@ -47,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 # 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
@@ -1368,6 +1368,7 @@ class Database:
         self._apply_v28()
         self._apply_v29()
         self._apply_v30()
+        self._apply_v31()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -2047,6 +2048,52 @@ class Database:
                 ON ai_cost_analysis(record_id);
             """
         )
+
+    #: 同步重做(2026-06-25): 每张镜像表加 ``content_hash`` —— 写入集中闸 ``mirror_write.gated_upsert``
+    #: 写库前算业务列指纹存这里; 下次写同内容→指纹相同→**早返不写、不盖时间、不入队**(根治"重导=全新")。
+    #: 这份清单必须 == ``services.sync_engine.MIRROR_ENTITIES`` 的全部镜像表;
+    #: ``tests/test_gated_upsert_guard.py`` 遍历 MIRROR_ENTITIES 断言每表都有此列(漏一张构建即红)。
+    _CONTENT_HASH_TABLES = (
+        "cloud_project_profile",
+        "cloud_project_cost_overrides",
+        "cloud_cost_code_overrides",
+        "cloud_project_mapping",
+        "cloud_project_master",
+        "cloud_vendor_master",
+        "cloud_vendor_mapping",
+        "cloud_cost_code_dict",
+        "cloud_custom_cell_values",
+        "cloud_contract_ledger",
+        "cloud_contract_ledger_lines",
+        "cloud_worker_master",
+        "cloud_off_process_cost",
+        "ai_cost_analysis",
+        "cloud_permission_rules",
+        "cloud_project_budget_versions",
+        "cloud_project_budget_tabs",
+        "cloud_budget_import_batches",
+        "cloud_budget_rows",
+        "cloud_cost_snapshots",
+        "cloud_report_versions",
+        "cloud_contract_row_overrides",
+        "cloud_custom_columns",
+        "cloud_user_column_preferences",
+        "cloud_filter_synonyms",
+        "cloud_user_project_permissions",
+        "split_rows",
+    )
+
+    def _apply_v31(self) -> None:
+        """v31 — 同步增量化重做: 27 张镜像表加 ``content_hash TEXT``(守卫式 ALTER, 幂等)。
+
+        纯加元数据列(NULL 默认), **不动任何业务/金额列**; 财务 oracle 前后字节一致。
+        集中闸 ``mirror_write.gated_upsert`` 写库前比此列, 相同则零动作(根治重盖时间章的 churn)。"""
+        for table in self._CONTENT_HASH_TABLES:
+            try:
+                if "content_hash" not in set(self._table_columns(table)):
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN content_hash TEXT")
+            except Exception:
+                pass  # 表尚未建/迁移顺序 → 下次开库 _ensure_current_schema 重跑补上
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
