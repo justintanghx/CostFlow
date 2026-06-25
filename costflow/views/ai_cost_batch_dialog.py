@@ -282,13 +282,27 @@ class AICostSummaryDialog(QDialog):
       * ``reload_cb()``       —— 返回最新 entries(每次操作后刷新表; 应用/丢弃后该行消失)。
     """
 
-    _COL_FLOW = 0
-    _COL_AMOUNT = 1
-    _COL_STATUS = 2
-    _COL_WARN = 3
-    _COL_ADVICE = 4
-    _COL_OPS = 5
-    _HEADERS = ["流程", "AI 合计", "状态", "提示", "AI 建议摘要", "操作"]
+    # owner 报障(2026-06-26): 原来只一列「流程」(项目地址)无法分辨。加 流程编号/收款单位/流程金额。
+    _COL_NO = 0
+    _COL_FLOW = 1
+    _COL_PAYEE = 2
+    _COL_FLOWAMT = 3
+    _COL_AMOUNT = 4
+    _COL_STATUS = 5
+    _COL_WARN = 6
+    _COL_ADVICE = 7
+    _COL_OPS = 8
+    _HEADERS = [
+        "流程编号",
+        "流程详情",
+        "收款单位",
+        "流程金额",
+        "AI 合计",
+        "状态",
+        "提示",
+        "AI 建议摘要",
+        "操作",
+    ]
 
     _STATUS_ZH = {"pending": "待确认", "applied": "已应用", "discarded": "已弃用"}
 
@@ -315,13 +329,17 @@ class AICostSummaryDialog(QDialog):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._table.horizontalHeader()
+        hdr.setSectionResizeMode(self._COL_NO, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_FLOW, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(self._COL_PAYEE, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(self._COL_FLOWAMT, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_AMOUNT, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_WARN, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_ADVICE, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(self._COL_OPS, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.setColumnWidth(self._COL_FLOW, 240)
+        self._table.setColumnWidth(self._COL_FLOW, 220)
+        self._table.setColumnWidth(self._COL_PAYEE, 150)
         layout.addWidget(self._table)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -348,8 +366,23 @@ class AICostSummaryDialog(QDialog):
         row = self._table.rowCount()
         self._table.insertRow(row)
 
-        flow = QTableWidgetItem(str(entry.get("label") or f"流程 {entry.get('record_id')}"))
+        no = QTableWidgetItem(str(entry.get("request_no") or f"流程 {entry.get('record_id')}"))
+        self._table.setItem(row, self._COL_NO, no)
+
+        # 流程详情缺省回退 label(项目地址)。
+        flow = QTableWidgetItem(
+            str(entry.get("desc") or entry.get("label") or f"流程 {entry.get('record_id')}")
+        )
+        flow.setToolTip(str(entry.get("label") or ""))
         self._table.setItem(row, self._COL_FLOW, flow)
+
+        self._table.setItem(row, self._COL_PAYEE, QTableWidgetItem(str(entry.get("payee") or "")))
+
+        famt = QTableWidgetItem(
+            _fmt_amount(entry.get("flow_amount")) if entry.get("flow_amount") is not None else ""
+        )
+        famt.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._table.setItem(row, self._COL_FLOWAMT, famt)
 
         amt = QTableWidgetItem(_fmt_amount(entry.get("total")))
         amt.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

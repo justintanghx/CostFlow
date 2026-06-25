@@ -416,12 +416,7 @@ class GridInteractionMixin:
             )
         except Exception:
             _download_ok = False
-        # owner 报障(2026-06-26): 「无流程成本」合成行在科目视角也有 record_id≥0, 但它**不是真流程**
-        # (无 url/无附件, 且 record_id 不在 self._costflow_records) → 下载/打开文件夹/AI 分析都会因
-        # _record_by_id 返 None 报「未找到该行对应的流程数据」。这些行没有附件可下载/分析, 故整组不出。
-        _off_rids = getattr(self, "_v2_off_process_rids", None) or set()
-        _is_off_process_row = rec_id in _off_rids
-        if rec_id >= 0 and _download_ok and not _is_off_process_row:
+        if rec_id >= 0 and _download_ok:
             download_actions.extend(
                 [
                     (

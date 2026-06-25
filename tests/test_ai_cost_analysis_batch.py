@@ -387,26 +387,68 @@ def test_select_dialog_shows_rich_columns(qapp):
     assert dlg._table.item(0, dlg._COL_DL).text() == "已下载"
 
 
-def test_single_ai_off_process_row_clear_message(qapp, monkeypatch):
-    """Bug1: 无流程成本合成行(record_id 不在 _costflow_records)→ 诚实提示, 非泛泛「未找到」。"""
+def test_single_ai_record_not_found_logs_diagnostics(qapp, monkeypatch, tmp_path):
+    """Bug1: rec=None 时记诊断日志(rid/记录数/是否在集合内/视角)供真机复现一次即定位。"""
     import costflow.app.controllers.analysis as anmod
+    import costflow.services.ai_cost_log as logmod
     from costflow.app.controllers.analysis import AnalysisMixin
 
-    seen = {}
-    monkeypatch.setattr(
-        anmod.QMessageBox,
-        "information",
-        lambda *a, **k: seen.update(text=a[2] if len(a) > 2 else ""),
-    )
+    monkeypatch.setattr(anmod.QMessageBox, "information", lambda *a, **k: None)
+    logfile = tmp_path / "ai_cost.log"
+    monkeypatch.setattr(logmod, "_log_path", lambda: str(logfile))
 
     class _S:
-        _v2_off_process_rids = {999}
+        _costflow_records = []
+        _v2_view_mode = "COST_CODE"
 
         def _record_by_id(self, rid):
             return None
 
-    AnalysisMixin._v2_ai_cost_analysis_single(_S(), 999)
-    assert "无流程成本" in seen.get("text", "")
+    AnalysisMixin._v2_ai_cost_analysis_single(_S(), 12345)
+    body = logfile.read_text(encoding="utf-8")
+    assert "record_not_found" in body and "12345" in body
+
+
+def test_wrap_logged_reraises_and_logs(qapp, monkeypatch, tmp_path):
+    """Bug3: wrap_logged 记录原始回复; 异常原样抛(不吞), 先记 ai_call_error。"""
+    import pytest
+
+    import costflow.services.ai_cost_log as logmod
+
+    logfile = tmp_path / "ai_cost.log"
+    monkeypatch.setattr(logmod, "_log_path", lambda: str(logfile))
+
+    # 正常回复 → 记 ai_call_reply。
+    wrapped = logmod.wrap_logged(lambda *_a: '{"items":[]}', "vision")
+    assert wrapped(b"x", "p") == '{"items":[]}'
+    # 抛错 → 记 ai_call_error 后原样抛。
+    def _boom(*_a):
+        raise RuntimeError("gw down")
+
+    werr = logmod.wrap_logged(_boom, "chat")
+    with pytest.raises(RuntimeError):
+        werr([])
+    body = logfile.read_text(encoding="utf-8")
+    assert "ai_call_reply" in body and "ai_call_error" in body and "gw down" in body
+
+
+def test_confirm_dialog_shows_flow_context(qapp):
+    """Bug3-1: 确认窗顶部显示本流程上下文(编号/详情/收款单位/识别收款单位/金额)。"""
+    from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
+
+    dlg = AICostAnalysisDialog(
+        [{"project": "P", "code": "03-30-0010", "amount": 100, "location": "室内"}],
+        100.0,
+        flow_info={
+            "request_no": "RN-9",
+            "desc": "买水泥",
+            "payee": "Home Depot",
+            "recognized_payee": "Home Depot",
+            "amount": 100.0,
+        },
+    )
+    ctx = dlg._flow_context_text()
+    assert "RN-9" in ctx and "买水泥" in ctx and "Home Depot" in ctx and "流程金额" in ctx
 
 
 def test_vision_fn_reraises_gateway_quota(qapp):

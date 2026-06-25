@@ -88,6 +88,7 @@ class AICostAnalysisDialog(QDialog):
         project_picklist=None,
         cost_code_picklist=None,
         record_label="",
+        flow_info=None,
         parent=None,
     ):
         super().__init__(parent)
@@ -97,6 +98,9 @@ class AICostAnalysisDialog(QDialog):
         self._projects = self._norm_pairs(project_picklist)
         self._codes = self._norm_pairs(cost_code_picklist)
         self._record_label = str(record_label or "")
+        # owner 报障(2026-06-26): 确认窗要能看到**本流程上下文**(编号/详情/收款单位/识别收款单位/金额),
+        # 否则不知道在给哪笔流程配码。flow_info 由控制器用 _v2_ai_cost_flow_info 提供(可空)。
+        self._flow_info = dict(flow_info or {})
         # AI 原始行(供「重置」)。深拷贝, 防表格编辑回写影响。
         self._original_rows = [self._norm_row(r) for r in (rows or [])]
         self.outcome = "cancel"  # apply / pending / cancel
@@ -144,6 +148,17 @@ class AICostAnalysisDialog(QDialog):
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
+
+        # 流程上下文(owner 报障: 要看到在给哪笔流程配码)。
+        ctx = self._flow_context_text()
+        if ctx:
+            ctxlbl = QLabel(ctx, self)
+            ctxlbl.setWordWrap(True)
+            ctxlbl.setStyleSheet(
+                "background:#f1f3f4; border:1px solid #dadce0; border-radius:6px;"
+                " padding:6px 8px; color:#202124;"
+            )
+            layout.addWidget(ctxlbl)
 
         # 顶部说明 + 警告(字典外码标黄提示)。
         head = QLabel(self._head_text(), self)
@@ -201,6 +216,26 @@ class AICostAnalysisDialog(QDialog):
         self._btn_pending.clicked.connect(lambda: self._finish("pending"))
         box.rejected.connect(self.reject)
         layout.addWidget(box)
+
+    def _flow_context_text(self) -> str:
+        """本流程上下文一行(编号 / 详情 / 收款单位 / 识别收款单位 / 流程金额)。无信息 → 空串。"""
+        fi = self._flow_info or {}
+        bits = []
+        if fi.get("request_no"):
+            bits.append(f"流程编号：{fi['request_no']}")
+        if fi.get("desc"):
+            bits.append(f"流程详情：{fi['desc']}")
+        if fi.get("payee"):
+            bits.append(f"收款单位：{fi['payee']}")
+        if fi.get("recognized_payee"):
+            bits.append(f"识别收款单位：{fi['recognized_payee']}")
+        # 流程金额优先用 flow_info, 缺则用确认窗已知的 flow_amount。
+        amt = fi.get("amount")
+        if amt in (None, "") and self._flow_amount:
+            amt = self._flow_amount
+        if amt not in (None, ""):
+            bits.append(f"流程金额：{_fmt_amount(amt)}")
+        return "　|　".join(bits)
 
     def _head_text(self) -> str:
         parts = [
