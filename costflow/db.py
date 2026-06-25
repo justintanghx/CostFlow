@@ -4158,13 +4158,32 @@ class WorkerRosterDAO:
             if keep_raw
             else json.dumps({"recognized_name": str(recognized_name or "")}, ensure_ascii=False)
         )
+        # S2 集中写入闸: 工人名单重导/重识别内容全等 → 早返不写不入队。keep_raw 时 raw_json 保留原值
+        # 故不纳入比较; is_deleted=0 纳入(软删工人重导仍复活)。
+        from .services import mirror_write
+
+        resulting = {
+            "worker_name": str(worker_name or ""),
+            "labor_trade": str(labor_trade or ""),
+            "day_rate": (None if day_rate is None else float(day_rate)),
+            "hour_rate": (None if hour_rate is None else float(hour_rate)),
+            "scope_cost_code": str(scope_cost_code or ""),
+            "is_deleted": 0,
+        }
+        if not keep_raw:
+            resulting["raw_json"] = raw
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db, "cloud_worker_master", "org_id=? AND id=?", (org_id, wid), resulting
+        )
+        if skip:
+            return wid
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_worker_master(
                     id, org_id, worker_name, labor_trade, day_rate, hour_rate, scope_cost_code,
-                    raw_json, created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                    raw_json, created_at, updated_at, revision, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET
                     worker_name=excluded.worker_name,
                     labor_trade=excluded.labor_trade,
@@ -4174,7 +4193,7 @@ class WorkerRosterDAO:
                     raw_json=CASE WHEN ? THEN cloud_worker_master.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_worker_master.revision+1,
-                    is_deleted=0, deleted_at=NULL
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
                 """,
                 (
                     wid,
@@ -4187,6 +4206,7 @@ class WorkerRosterDAO:
                     raw,
                     now,
                     now,
+                    chash,
                     1 if keep_raw else 0,
                 ),
             )
@@ -4283,10 +4303,33 @@ class OffProcessCostDAO:
             or uuid.uuid4().hex
         )
         now = str(time.time())
+        raw = json.dumps(raw_json or {}, ensure_ascii=False)
+        # S2 集中写入闸: 无流程成本重导内容全等 → 早返不写不入队。is_deleted 不纳入比较 —— 本 upsert 的
+        # ON CONFLICT **不动** is_deleted(软删行重导也不复活, 是既有语义), 故跳过与否都不改 is_deleted。
+        from .services import mirror_write
+
+        resulting = {
+            "project_name": project_name,
+            "cost_code": cost_code,
+            "amount": amount,
+            "cost_item": cost_item,
+            "cost_desc": cost_desc,
+            "vendor_id": vendor_id,
+            "payee": payee,
+            "pay_date": pay_date,
+            "include_in_dynamic": include_in_dynamic,
+            "project_id": project_id,
+            "raw_json": raw,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db, "cloud_off_process_cost", "org_id=? AND id=?", (org_id, kid), resulting
+        )
+        if skip:
+            return kid
         with self.db.transaction() as conn:
             conn.execute(
-                """INSERT INTO cloud_off_process_cost (id, org_id, project_name, cost_code, amount, cost_item, cost_desc, vendor_id, payee, pay_date, include_in_dynamic, project_id, created_at, updated_at, revision, is_deleted, raw_json)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """INSERT INTO cloud_off_process_cost (id, org_id, project_name, cost_code, amount, cost_item, cost_desc, vendor_id, payee, pay_date, include_in_dynamic, project_id, created_at, updated_at, revision, is_deleted, raw_json, content_hash)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET
                         project_name=excluded.project_name,
                         cost_code=excluded.cost_code,
@@ -4300,7 +4343,8 @@ class OffProcessCostDAO:
                         project_id=excluded.project_id,
                         updated_at=excluded.updated_at,
                         revision=cloud_off_process_cost.revision+1,
-                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_off_process_cost.raw_json END""",
+                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_off_process_cost.raw_json END,
+                        content_hash=excluded.content_hash""",
                 (
                     kid,
                     org_id,
@@ -4318,7 +4362,8 @@ class OffProcessCostDAO:
                     now,
                     1,
                     0,
-                    json.dumps(raw_json or {}, ensure_ascii=False),
+                    raw,
+                    chash,
                 ),
             )
         return kid

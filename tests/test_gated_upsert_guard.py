@@ -8,7 +8,14 @@
 
 from __future__ import annotations
 
-from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO, SyncQueueDAO, open_db
+from costflow.db import (
+    ContractLedgerDAO,
+    MasterDataMirrorDAO,
+    OffProcessCostDAO,
+    SyncQueueDAO,
+    WorkerRosterDAO,
+    open_db,
+)
 from costflow.project_map import Project, Vendor
 from costflow.services import mirror_write
 from costflow.services.sync_engine import MIRROR_ENTITIES
@@ -282,4 +289,68 @@ def test_replace_bulk_flag_off_restamps(tmp_path, monkeypatch):
     dao.replace_projects("local", _projects(), import_batch_id="b2")  # flag 关 → 照旧重插
     r2 = db.fetchone("SELECT revision FROM cloud_project_master WHERE project_id='S1000-00'")
     assert r2["revision"] == r1["revision"] + 1, "flag 关应回退到每次都重插"
+    db.close()
+
+
+# ===========================================================================
+# 工人名单 / 无流程成本 接闸: 重导内容全等 → 不重盖; 真改 → 重写。
+# ===========================================================================
+def test_worker_reimport_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = WorkerRosterDAO(db)
+    wid = dao.upsert(
+        "local", worker_name="张三", labor_trade="木工", scope_cost_code="06-10-0000", day_rate=200.0
+    )
+    r1 = db.fetchone("SELECT revision, updated_at FROM cloud_worker_master WHERE id=?", (wid,))
+    wid2 = dao.upsert(
+        "local", worker_id=wid, worker_name="张三", labor_trade="木工",
+        scope_cost_code="06-10-0000", day_rate=200.0,
+    )
+    r2 = db.fetchone("SELECT revision, updated_at FROM cloud_worker_master WHERE id=?", (wid,))
+    assert wid2 == wid
+    assert r2["revision"] == r1["revision"], "★工人 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"]
+    db.close()
+
+
+def test_worker_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = WorkerRosterDAO(db)
+    wid = dao.upsert("local", worker_name="张三", labor_trade="木工", day_rate=200.0)
+    r1 = db.fetchone("SELECT revision FROM cloud_worker_master WHERE id=?", (wid,))
+    dao.upsert("local", worker_id=wid, worker_name="张三", labor_trade="木工", day_rate=300.0)
+    r2 = db.fetchone("SELECT revision, day_rate FROM cloud_worker_master WHERE id=?", (wid,))
+    assert r2["day_rate"] == 300.0
+    assert r2["revision"] == r1["revision"] + 1
+    db.close()
+
+
+def test_off_process_reimport_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = OffProcessCostDAO(db)
+    kid = dao.upsert(
+        "local", project_name="P1", cost_code="03-30-0000", amount=1000.0,
+        project_id="S0001", payee="老王", pay_date="2026-06-01",
+    )
+    r1 = db.fetchone("SELECT revision, updated_at FROM cloud_off_process_cost WHERE id=?", (kid,))
+    kid2 = dao.upsert(
+        "local", id=kid, project_name="P1", cost_code="03-30-0000", amount=1000.0,
+        project_id="S0001", payee="老王", pay_date="2026-06-01",
+    )
+    r2 = db.fetchone("SELECT revision, updated_at FROM cloud_off_process_cost WHERE id=?", (kid,))
+    assert kid2 == kid
+    assert r2["revision"] == r1["revision"], "★无流程成本 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"]
+    db.close()
+
+
+def test_off_process_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = OffProcessCostDAO(db)
+    kid = dao.upsert("local", project_name="P1", cost_code="03-30-0000", amount=1000.0, project_id="S0001")
+    r1 = db.fetchone("SELECT revision FROM cloud_off_process_cost WHERE id=?", (kid,))
+    dao.upsert("local", id=kid, project_name="P1", cost_code="03-30-0000", amount=2000.0, project_id="S0001")
+    r2 = db.fetchone("SELECT revision, amount FROM cloud_off_process_cost WHERE id=?", (kid,))
+    assert float(r2["amount"]) == 2000.0  # amount 列 TEXT 亲和, 存为 '2000.0'
+    assert r2["revision"] == r1["revision"] + 1
     db.close()
