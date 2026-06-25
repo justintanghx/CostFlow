@@ -291,8 +291,75 @@ def vp_check(
 
 
 # ============================================================================
-# vp_download — 下载 nupkg 到本地暂存目录
+# vp_download — 下载 nupkg 到本地暂存目录 (优先 delta 增量)
 # ============================================================================
+
+
+def _velopack_packages_dir() -> str | None:
+    root = velopack_install_root()
+    return os.path.join(root, "packages") if root else None
+
+
+def _base_full_present(current_version: str) -> bool:
+    """delta 应用需要"当前版本的 full nupkg"在 packages/ 里 (Velopack 装好后会留一份)。
+    没有基线 full 就不能只下 delta(无法重建), 必须退回下 full。"""
+    pkgs = _velopack_packages_dir()
+    if not pkgs or not os.path.isdir(pkgs) or not current_version:
+        return False
+    try:
+        for fn in os.listdir(pkgs):
+            low = fn.lower()
+            if low.endswith("-full.nupkg") and current_version in fn:
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def _download_asset_httpx(
+    base_url: str,
+    asset: VelopackAsset,
+    output_dir: str,
+    on_progress: Callable[[int, int], None] | None,
+    timeout: float,
+) -> str:
+    """直接 httpx 流式下载指定 asset(delta 或 full) + 校验 SHA256。返回 nupkg 路径。
+
+    ★为什么自己下而不用 vpk download: vpk download 1.2.0 总抓 full(见 VELOPACK_CLI.md caveat),
+    要拿 delta(~5-20MB 而非 ~237MB)必须自己按 releases.win.json 里的 file_name 拉。
+    """
+    import hashlib
+
+    import httpx
+
+    asset_url = base_url.rstrip("/") + "/" + asset.file_name
+    dest = os.path.join(output_dir, asset.file_name)
+    tmp = dest + ".part"
+    if os.path.isfile(tmp):
+        os.remove(tmp)
+    done = 0
+    h = hashlib.sha256()
+    with httpx.stream("GET", asset_url, timeout=timeout, follow_redirects=True) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("Content-Length", str(asset.size or 0)) or 0)
+        with open(tmp, "wb") as fh:
+            for chunk in resp.iter_bytes(chunk_size=1 << 20):
+                fh.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if on_progress:
+                    try:
+                        on_progress(done, total)
+                    except Exception:  # noqa: BLE001 — 进度回调失败不致命
+                        pass
+    if asset.sha256 and h.hexdigest().lower() != asset.sha256.lower():
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise UpdateDownloadFailed(f"SHA256 mismatch for {asset.file_name}")
+    os.replace(tmp, dest)
+    return dest
 
 
 def vp_download(
@@ -301,31 +368,55 @@ def vp_download(
     output_dir: str | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     timeout: float = 300.0,
+    prefer_delta: bool = True,
 ) -> str:
     """下载 latest nupkg 到 ``output_dir``, 返回下好的 nupkg 路径.
 
-    ★实现选择: 用 ``vpk download http`` CLI 而非自写 httpx + SHA256.
-    Velopack CLI 自带签名校验 + 重试 + retry-after, 比手写靠谱.
-    Caveat: vpk download 1.2.0 总下 full 而非 delta — 见 docs/VELOPACK_CLI.md.
+    ★2026-06-25 增量优化(owner 要求): 优先下 delta 增量包(~5-20MB)而非 full(~237MB)。
+    条件 = releases.win.json 里 latest 有 delta 资产 且 本地 packages/ 有当前版本的基线 full。
+    任何一条不满足(无 delta / 无基线 / httpx 失败)→ 回退 ``vpk download http``(下 full, 稳)。
+    delta 包由 Velopack apply 配合 packages/ 里的基线 full 重建(Velopack 核心能力)。
 
     Args:
         url: HTTP 源根 URL.
         output_dir: 下到哪 (默认: %TEMP%\\costflow_velopack_<random>\\)
-        on_progress: 进度回调 (done_bytes, total_bytes). vpk 1.2.0 没结构化进度,
-                     这个参数预留以后用.
-        timeout: subprocess 超时 (秒).
+        on_progress: 进度回调 (done_bytes, total_bytes). delta 路径走 httpx 有真实进度;
+                     full 回退路径走 vpk CLI 无结构化进度.
+        timeout: 下载超时 (秒).
+        prefer_delta: 是否优先尝试 delta. 默认 True.
 
     Returns:
-        下好的 nupkg 文件完整路径.
+        下好的 nupkg 文件完整路径 (delta 或 full).
 
     Raises:
         VpkNotFound / UpdateDownloadFailed.
     """
-    vpk = vpk_executable()
     if not output_dir:
         output_dir = tempfile.mkdtemp(prefix="costflow_velopack_")
     os.makedirs(output_dir, exist_ok=True)
-    log_update_phase(f"vp_download START url={url} out={output_dir}")
+    log_update_phase(f"vp_download START url={url} out={output_dir} prefer_delta={prefer_delta}")
+
+    # ★增量路径: 有 delta + 本地有基线 full → httpx 直拉 delta (~5-20MB)。失败即回退 full。
+    if prefer_delta:
+        try:
+            chk = vp_check(url)
+            if chk.delta_asset and _base_full_present(chk.current_version):
+                nupkg = _download_asset_httpx(url, chk.delta_asset, output_dir, on_progress, timeout)
+                try:
+                    _sz = os.path.getsize(nupkg)
+                except OSError:
+                    _sz = -1
+                log_update_phase(f"vp_download DONE (delta) {os.path.basename(nupkg)} size={_sz}")
+                return nupkg
+            log_update_phase(
+                f"vp_download delta skip (delta_asset={bool(chk.delta_asset)} "
+                f"base_full={_base_full_present(chk.current_version)}) → full"
+            )
+        except Exception as e:  # noqa: BLE001 — delta 尝试失败一律回退 full, 不让用户卡死
+            log_update_phase(f"vp_download delta attempt failed → full fallback: {e}")
+
+    # 回退/默认: vpk download http (下 full, Velopack CLI 自带校验+重试, 最稳)
+    vpk = vpk_executable()
 
     # ★2026-06-25 owner 报障黑窗根治: vpk download 是控制台程序, 不加 CREATE_NO_WINDOW
     # 会弹出黑色 cmd 窗口 (标题 vpk.exe 路径)。这是迁移 Velopack 时漏的 — 老 cmd helper 的
