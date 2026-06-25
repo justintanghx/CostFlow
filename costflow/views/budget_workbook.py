@@ -105,15 +105,18 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def _index(self):
         """Live CostCodeIndex from the app (for in-sheet Cost Code re-recognition + dropdown)."""
-        return getattr(self._window, "_costflow_cost_codes", None) if self._window is not None else None
+        return (
+            getattr(self._window, "_costflow_cost_codes", None)
+            if self._window is not None
+            else None
+        )
 
     def _project_name(self, project_id: str) -> str:
         db = self._db()
         if db is not None:
             try:
                 row = db.fetchone(
-                    "SELECT project_name FROM cloud_project_master "
-                    "WHERE org_id=? AND project_id=?",
+                    "SELECT project_name FROM cloud_project_master WHERE org_id=? AND project_id=?",
                     (LOCAL_ORG, project_id),
                 )
                 if row and row["project_name"]:
@@ -150,12 +153,18 @@ class ProjectBudgetWorkbookWidget(QWidget):
                         continue  # Phase5b: 级联范围外的项目预算标签不显
                     cur = dao.current_for_project(LOCAL_ORG, pid)
                     sheet = BudgetSheetWidget(
-                        parse_version_row(cur), parent=self,
-                        dao=dao, index=index, org_id=LOCAL_ORG, editable=True,
+                        parse_version_row(cur),
+                        parent=self,
+                        dao=dao,
+                        index=index,
+                        org_id=LOCAL_ORG,
+                        editable=True,
                     )
                     sheet.setProperty("project_id", pid)
                     full = self._tab_label(pid, tab["tab_alias"])
-                    idx = self.tabs.addTab(sheet, fm.elidedText(full, Qt.TextElideMode.ElideRight, 160))
+                    idx = self.tabs.addTab(
+                        sheet, fm.elidedText(full, Qt.TextElideMode.ElideRight, 160)
+                    )
                     self.tabs.setTabToolTip(idx, full)
                     count += 1
             except Exception as e:  # noqa: BLE001
@@ -172,9 +181,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             self.tabs.setTabVisible(0, True)  # 全局: 汇总表恢复可见
             self.btn_summary.setVisible(True)
         self._status.setText(
-            _t("wd.budget.status_count").format(n=count)
-            if count
-            else _t("wd.budget.status_empty")
+            _t("wd.budget.status_count").format(n=count) if count else _t("wd.budget.status_empty")
         )
 
     def _go_summary(self) -> None:
@@ -308,8 +315,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             QMessageBox.information(self, "重挂项目", "没有其它项目可重挂。")
             return
         choice, ok = QInputDialog.getItem(
-            self, "重挂到其它项目", "选择要重挂到的项目（必须尚无预算）：",
-            list(mapping.keys()), 0, True,
+            self,
+            "重挂到其它项目",
+            "选择要重挂到的项目（必须尚无预算）：",
+            list(mapping.keys()),
+            0,
+            True,
         )
         if not ok or choice not in mapping:
             return
@@ -318,7 +329,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
             LOCAL_ORG, str(project_id), new_pid, new_alias=new_name
         ):
             QMessageBox.warning(
-                self, "重挂项目",
+                self,
+                "重挂项目",
                 "目标项目已有预算数据，无法重挂。\n请先删除其预算，或选一个尚无预算的项目。",
             )
             return
@@ -326,10 +338,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self.select_project_tab(new_pid)
 
     def _soft_delete_tab(self, project_id) -> None:
-        if QMessageBox.question(
-            self, "软删除标签",
-            "软删除此项目预算标签？\n（数据保留，可点工具栏「已删标签…」恢复）",
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                "软删除标签",
+                "软删除此项目预算标签？\n（数据保留，可点工具栏「已删标签…」恢复）",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         db = self._db()
         if db is None:
@@ -341,11 +357,15 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def _hard_delete_tab(self, project_id) -> None:
         """真删除此项目预算(标签 + 全部版本快照), 不可恢复(owner 需求#4)。"""
-        if QMessageBox.question(
-            self, "真删除标签",
-            "永久删除此项目预算及其全部历史版本？\n"
-            "⚠ 不可恢复（不同于软删除，无法在「已删标签…」里找回）。",
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                "真删除标签",
+                "永久删除此项目预算及其全部历史版本？\n"
+                "⚠ 不可恢复（不同于软删除，无法在「已删标签…」里找回）。",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         db = self._db()
         if db is None:
@@ -377,7 +397,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             QMessageBox.information(self, "恢复已删标签", "没有已删除的标签。")
             return
         choice, ok = QInputDialog.getItem(
-            self, "恢复已删标签", "选择要恢复的标签：", list(mapping.keys()), 0, False,
+            self,
+            "恢复已删标签",
+            "选择要恢复的标签：",
+            list(mapping.keys()),
+            0,
+            False,
         )
         if not ok or choice not in mapping:
             return
@@ -396,7 +421,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
 
 _SORT_ROLE = Qt.ItemDataRole.UserRole + 1  # 数值/文本排序键
-_PID_ROLE = Qt.ItemDataRole.UserRole + 2   # 行所属 project_id (跳转/历史用)
+_PID_ROLE = Qt.ItemDataRole.UserRole + 2  # 行所属 project_id (跳转/历史用)
 
 
 def _summary_num(text, default: float = 0.0) -> float:
@@ -468,8 +493,15 @@ class BudgetSummaryWidget(QWidget):
     """
 
     HEADERS = (
-        "项目编号", "项目名称", "项目类型", "成本经办人", "户型", "层数", "面积",
-        "预算金额", "预算版本",
+        "项目编号",
+        "项目名称",
+        "项目类型",
+        "成本经办人",
+        "户型",
+        "层数",
+        "面积",
+        "预算金额",
+        "预算版本",
     )
     _CELL_KEYS = (
         "project_info_project_id",
@@ -499,7 +531,9 @@ class BudgetSummaryWidget(QWidget):
         self.table = QTableView(self)
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
-        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        # owner 2026-06-26 (560 后续): 单元格区域选择(与科目视角一致) → 选区合计可拖选求和。
+        self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectItems)
+        self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -586,7 +620,9 @@ class BudgetSummaryWidget(QWidget):
                 text = str(cells.get(key) or "")
                 it = QStandardItem(text)
                 it.setEditable(False)
-                it.setData(_summary_num(text) if c in self._NUMERIC_COLS else text.casefold(), _SORT_ROLE)
+                it.setData(
+                    _summary_num(text) if c in self._NUMERIC_COLS else text.casefold(), _SORT_ROLE
+                )
                 if c == 1:  # 项目名称 → 可点跳转
                     it.setData(pid, _PID_ROLE)
                     it.setForeground(QBrush(Qt.GlobalColor.blue))
@@ -882,7 +918,9 @@ class BudgetVersionHistoryDialog(QDialog):
         self.table.setHorizontalHeaderLabels([_lbl(h) for h in self.HEADERS])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        # owner 2026-06-26 (560 后续): 单元格区域选择 → 选区合计可拖选求和(与科目视角一致)。
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectItems)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.cellDoubleClicked.connect(self._open_version)
         layout.addWidget(self.table, 1)
@@ -905,8 +943,11 @@ class BudgetVersionHistoryDialog(QDialog):
             amt_txt = "" if amt is None else f"{float(amt):,.2f}"
             is_cur = bool(v.get("is_current"))
             cells = (
-                _fmt_ts(v.get("imported_at")), str(v.get("imported_by") or ""), amt_txt,
-                str(v.get("source_file_name") or ""), "当前" if is_cur else "历史",
+                _fmt_ts(v.get("imported_at")),
+                str(v.get("imported_by") or ""),
+                amt_txt,
+                str(v.get("source_file_name") or ""),
+                "当前" if is_cur else "历史",
             )
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
@@ -944,7 +985,8 @@ class BudgetVersionHistoryDialog(QDialog):
         self._versions = list(new_versions)
         self._populate()
         QMessageBox.information(
-            self, "设为当前版本",
+            self,
+            "设为当前版本",
             "已将该版本设为当前执行版。\n动态成本等视图将引用这一版数据。",
         )
 

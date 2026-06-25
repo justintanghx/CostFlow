@@ -455,5 +455,28 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(rows["CHILD-X"].values["is_sub_row"], "子行")  # 显式 parent
 
 
+class ProjLevelThreeTest(unittest.TestCase):
+    """owner 2026-06-26 (560 报障): 成本汇总待发生 = Σ二级(_proj_level_three), 不再项目总额 max(0,预算−已发生)。
+    钉死: 整体超支(已发生>预算)的项目, 待发生仍按二级算出正值(不被夹成 0); 无逐码预算时返 None 走回退。"""
+
+    def test_sum_l2_not_clamped_when_project_over_budget(self):
+        from costflow.services.project_views import _proj_level_three
+
+        # 二级 03-32-0000 预算<已发生(超支); 二级 06-11-0000 预算>已发生(有待发生)。项目整体已发生>预算。
+        own_inc = {"03-32-0000": 100000.0, "06-11-0000": 60000.0}
+        own_bud = {"03-32-0000": 50000.0, "06-11-0000": 100000.0}
+        un, ov, su = _proj_level_three(own_inc, own_bud)
+        # 待发生 = 06-11 的 (100000-60000)=40000(03-32 超支不出待发生); 项目总额口径会是 max(0,150000-160000)=0。
+        self.assertEqual(un, 40000.0)
+        self.assertEqual(ov, 50000.0)  # 03-32 超支 100000-50000
+        self.assertIn(su, (None, 0.0))
+
+    def test_none_when_no_per_code_budget(self):
+        from costflow.services.project_views import _proj_level_three
+
+        self.assertIsNone(_proj_level_three({"03-32-0000": 100.0}, {}))  # 无逐码预算 → 回退信号
+        self.assertIsNone(_proj_level_three({}, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1921,6 +1921,8 @@ class GridMixin:
                     wb.reload()
                 except Exception as e:
                     print(f"budget workbook reload warning: {e}")
+                if hasattr(self, "_v2_wire_widget_tables"):
+                    self._v2_wire_widget_tables(wb)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("项目预算工作簿")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
@@ -1939,6 +1941,8 @@ class GridMixin:
                     self._v2_load_payment_view(records)
                 except Exception as e:
                     print(f"payment view load warning: {e}")
+                if hasattr(self, "_v2_wire_widget_tables"):
+                    self._v2_wire_widget_tables(pv)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("付款视角")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
@@ -1957,6 +1961,8 @@ class GridMixin:
                     self._v2_load_metrics_view(records)
                 except Exception as e:
                     print(f"metrics view load warning: {e}")
+                if hasattr(self, "_v2_wire_widget_tables"):
+                    self._v2_wire_widget_tables(mw)  # 选区合计接入(560 后续)
                 if hasattr(self, "lbl_table_hint"):
                     self.lbl_table_hint.setText("指标分析")
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
