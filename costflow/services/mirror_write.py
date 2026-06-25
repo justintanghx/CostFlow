@@ -50,11 +50,75 @@ META_COLS = frozenset(
 def content_hash(values: Dict[str, Any]) -> str:
     """业务列 → 规范 JSON → sha256。与 ``source_sync._encode`` 同源口径(排序键 + 紧凑分隔 + ``default=str``)。
 
-    仅用于顺手写入 ``content_hash`` 列(守卫/未来服务器侧增量), **不参与跳过判定**(判定走 :func:`is_noop`)。"""
+    仅用于顺手写入 ``content_hash`` 列(守卫/未来服务器侧增量), **不参与跳过判定**(判定走 :func:`is_noop`)。
+    (S2 遗留口径; H1 起写入闸/同步层统一改用 :func:`row_hash`, 见下。)"""
     raw = json.dumps(
         values, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
     ).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+# ===========================================================================
+# H0 哈希统一地基(2026-06-26 owner 拍板 D2/D3/D4): 业务列**代码派生** + 统一 row_hash 规范哈希。
+# 供 H1 写入闸(算哈希比) + H2 同步层(WHERE content_hash<>上次, 一条 SQL 判 4 万行) + S6 Realtime 共用。
+# ===========================================================================
+
+#: 全表通用「非业务列」。主键由调用方传 ``key_cols``; 这里 = 同步元数据(META_COLS) + org 分区键 +
+#: **导入凭证**(source_file_hash/import_batch_id 每次导入都变、不代表内容变 → 不纳入, 否则换批次号=假变)。
+#: ``is_deleted`` **不**在此 —— 它是业务状态(活/删), 须让指纹变(重导复活软删行、删除经同步传播)。
+_NON_BUSINESS_COMMON = set(META_COLS) | {"org_id", "source_file_hash", "import_batch_id"}
+
+#: 个别表额外的「非业务列」(控制标志 / 身份引用 / 结构, 非内容)。**人只维护这份小而稳的排除集**;
+#: 其余列由 :func:`business_cols` 自动枚举。新列冒出 → CI 守卫(tests/test_row_hash_guard.py)报红让人分类。
+_NON_BUSINESS_PER_TABLE: Dict[str, frozenset] = {
+    # split_rows: 自动派生表(非标准镜像)。row_id=主键(key_cols); record_id/record_key/parent_row_id =
+    # 「属于哪条流程/父行」的身份与结构; is_user_modified = 控制标志 —— 都非内容。
+    "split_rows": frozenset({"record_id", "record_key", "parent_row_id", "is_user_modified"}),
+}
+
+
+def business_cols(db, table: str, key_cols: Sequence[str] = ()) -> list:
+    """**代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。
+
+    owner D2: 业务列靠机器枚举、不靠人穷举(人易漏); 人只维护小而稳的排除集(``_NON_BUSINESS_*``)。
+    返回**排序**列表(确定性, 与 :func:`row_hash` 键序一致)。新列冒出 → CI 守卫报红让人分类(业务/元数据)。"""
+    exclude = set(key_cols) | _NON_BUSINESS_COMMON | _NON_BUSINESS_PER_TABLE.get(table, frozenset())
+    return sorted(c for c in db._table_columns(table) if c not in exclude)
+
+
+#: 单元分隔符(同 ``schema.stable_hex_id``): 防 ``"a"+"b"`` 与 ``"ab"`` 拼接撞。
+_UNIT_SEP = "\x1f"
+
+
+def _norm_value(v: Any) -> str:
+    """单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。
+
+    - ``None`` → ``'\\x00N'``(含 null 字节, 与任何真实字符串区分: None≠"")。
+    - ``bool`` → ``str(v)`` ("True"/"False", 同 _val_eq 把 bool 当文本)。
+    - 真数值(int/float, 非 bool) → ``'\\x00#'+repr(float(v))``: 故 ``6200`` 与 ``6200.0`` 同哈希(消类型差假变)。
+    - 其余文本 → **原样** ``str(v)``: 故 ``'00'≠'0'``、``'6200'≠'6200.0'`` —— 数值型文本绝不被强转判等
+      (否则**静默丢**用户真实编辑, 违 owner 铁律)。
+    跨「真数值 vs 数值型文本」(如 6200.0 vs "6200.0")row_hash 比 _val_eq **更严**(判不同)→ 只会多写不会漏判,
+    安全; H1 写入闸两边都从 Python 入参算哈希(类型一致)故无此跨型情形, 真库 oracle 兜底验证。"""
+    if v is None:
+        return "\x00N"
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, float)):
+        return "\x00#" + repr(float(v))
+    return str(v)
+
+
+def row_hash(values: Dict[str, Any]) -> str:
+    """对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。
+
+    键排序 + ``\\x1f`` 分隔 + 每值 :func:`_norm_value` 规范化 → **各机同内容必同哈希**(确定性·跨机一致)。
+    "写入时算一次、随行走、收端不重算" → 同步层比两个存好的哈希即可判变(4 万行一条 SQL, 不逐行)。"""
+    parts: list = []
+    for col in sorted(values):
+        parts.append(col)
+        parts.append(_norm_value(values[col]))
+    return hashlib.sha256(_UNIT_SEP.join(parts).encode("utf-8")).hexdigest()
 
 
 def _val_eq(a: Any, b: Any) -> bool:
@@ -167,4 +231,6 @@ __all__ = [
     "is_noop",
     "evaluate_upsert",
     "bulk_set_unchanged",
+    "business_cols",
+    "row_hash",
 ]
