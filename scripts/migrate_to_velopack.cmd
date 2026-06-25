@@ -61,9 +61,9 @@ echo   * Click "Yes" on the UAC (security) prompt that appears.
 echo   * If Windows SmartScreen shows, click "More info" then "Run anyway".
 echo   * Then follow the wizard. It keeps ALL your data and backups.
 echo(
-REM 让刚下载的大文件落盘 + 杀软扫完, 再启动(避免撞 AV 扫描锁导致启动失败)
+REM let the freshly-downloaded big file flush + AV finish scanning before launch
 ping -n 4 127.0.0.1 >nul
-REM 用 PowerShell Start-Process 启动: 比 cmd 的 start 更可靠地触发 admin 提权(UAC)
+REM PowerShell Start-Process launches more reliably + triggers admin elevation (UAC)
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%OUT%'"
 echo(
 echo ============================================================
