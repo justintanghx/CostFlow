@@ -3485,6 +3485,12 @@ class AnalysisMixin:
         if client is None:
             return None
 
+        from costflow.services.cloud_ai import (
+            GatewayAuthError,
+            GatewayQuotaError,
+            GatewayUnavailable,
+        )
+
         def _vision(image_bytes, prompt):
             try:
                 resp = client.vision(image_bytes, prompt or "")
@@ -3495,7 +3501,12 @@ class AnalysisMixin:
                 if isinstance(result, (dict, list)):
                     return json.dumps(result, ensure_ascii=False)
                 return str(result or "")
-            except Exception as e:  # noqa: BLE001 — 视觉失败按空回复处理(段一解析空→error 分支)
+            except (GatewayQuotaError, GatewayAuthError, GatewayUnavailable):
+                # owner 报障(2026-06-26): 这些**网关真因**(额度用尽/未登录/网关不可用)原来被吞成空回复,
+                # 用户只看到「未读出费用」泛泛提示, 且批量 429 停机制(靠 _wrap_quota 捕 Quota)失效。
+                # 改为**原样抛出** → analyze_one 捕获带 error 返回(真因可见) + 批量 _wrap_quota 能触发 429 停。
+                raise
+            except Exception as e:  # noqa: BLE001 — 其它意外(解析/IO)仍按空回复降级
                 print(f"_v2_ai_cost_vision_fn warning: {e}")
                 return ""
 
@@ -3513,7 +3524,15 @@ class AnalysisMixin:
         rid = int(record_id)
         rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
+            # 「无流程成本」合成行(手动录入, 无附件)→ 诚实提示, 不是泛泛的「未找到」。
+            if rid in (getattr(self, "_v2_off_process_rids", None) or set()):
+                QMessageBox.information(
+                    self,
+                    "AI 造价分析",
+                    "这是「无流程成本」行（手动录入、没有流程附件），无法做 AI 造价分析。",
+                )
+            else:
+                QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
             return
         db = getattr(self, "_costflow_db", None)
         if db is None:
@@ -3812,18 +3831,71 @@ class AnalysisMixin:
         return "local"
 
     def _v2_ai_cost_flow_label(self, rec) -> str:
-        """流程的可读标签(批量列表/汇总窗显示)。取项目地址, 取不到回退「流程 N」。"""
+        """流程的可读标签(进度条/汇总窗一列显示)。
+
+        owner 报障(2026-06-26): 原来只取项目地址 → 同项目多条流程标签全一样无法分辨。改为
+        「编号 · 收款单位 · 项目地址」(有啥拼啥), 取不到回退「流程 N」。
+        """
         rid = int(getattr(rec, "record_id", 0) or 0) if rec is not None else 0
         if rec is None:
             return f"流程 {rid}"
-        for attr in ("desc_project_addr", "sw_project_addr"):
+        info = self._v2_ai_cost_flow_info(rec)
+        bits = []
+        if info.get("request_no"):
+            bits.append(str(info["request_no"]))
+        payee = info.get("recognized_payee") or info.get("payee")
+        if payee:
+            bits.append(str(payee))
+        if info.get("project"):
+            bits.append(str(info["project"]))
+        return " · ".join(bits) if bits else f"流程 {rid}"
+
+    def _v2_ai_cost_flow_info(self, rec, *, engine=None, downloaded=None) -> dict:
+        """流程的富信息(批量选流程窗多列显示用)。
+
+        owner 报障(2026-06-26): 批量选流程窗只有「流程(项目地址)/金额/附件」, 无法分辨同项目多条
+        流程。本助手汇集: 流程编号(request_no) / 流程详情(desc_details) / 项目地址 / 收款单位(payee) /
+        识别收款单位(derived.recognized_vendor_name) / 流程金额 / 识别拆分金额(取数叶子求和, 需 engine) /
+        状态。``Record.get`` 只读 effective, 故识别收款单位从 ``rec.derived`` 取。
+        """
+        if rec is None:
+            return {}
+        rid = int(getattr(rec, "record_id", 0) or 0)
+        derived = getattr(rec, "derived", {}) or {}
+
+        def _g(key: str) -> str:
             try:
-                v = rec.get(attr)
+                return str(rec.get(key) or "").strip()
             except Exception:  # noqa: BLE001
-                v = None
-            if v:
-                return str(v).strip()
-        return f"流程 {rid}"
+                return ""
+
+        project = _g("desc_project_addr") or _g("sw_project_addr")
+        try:
+            status = str(getattr(rec, "status_text", "") or "").strip() or _g("status")
+        except Exception:  # noqa: BLE001
+            status = _g("status")
+        # 识别拆分金额 = 该流程取数叶子拆分额之和(需拆分引擎; 取不到留空, 非关键列)。
+        recognized_split = None
+        if engine is not None:
+            try:
+                leaves = engine._record_leaf_rows(rid)
+                recognized_split = round(
+                    sum(float(getattr(lf, "split_amount", 0) or 0) for lf in leaves), 2
+                )
+            except Exception:  # noqa: BLE001
+                recognized_split = None
+        return {
+            "record_id": rid,
+            "request_no": _g("request_no"),
+            "desc": _g("desc_details"),
+            "project": project,
+            "payee": _g("payee"),
+            "recognized_payee": str(derived.get("recognized_vendor_name") or "").strip(),
+            "amount": ac._to_float(rec.get("amount")),
+            "recognized_split": recognized_split,
+            "status": status,
+            "downloaded": (bool(downloaded) if downloaded is not None else None),
+        }
 
     def _v2_ai_cost_is_downloaded(self, rec, di) -> bool:
         """批量选流程窗的「附件是否已下载」轻量判定(只查下载索引, 不扫文件夹, 防卡)。
@@ -3884,6 +3956,7 @@ class AnalysisMixin:
             QMessageBox.information(self, "批量 AI 造价分析", "当前视角没有可分析的流程。")
             return
         di = DownloadsIndexDAO(db)
+        engine = getattr(self, "_costflow_split_engine", None)
         rec_by_id = {}
         flows = []
         for rec in records:
@@ -3891,13 +3964,11 @@ class AnalysisMixin:
             if rid <= 0:
                 continue
             rec_by_id[rid] = rec
+            # 富信息(编号/详情/收款单位/识别收款单位/金额/识别拆分/状态/附件)给选流程窗多列显示。
             flows.append(
-                {
-                    "record_id": rid,
-                    "label": self._v2_ai_cost_flow_label(rec),
-                    "amount": ac._to_float(rec.get("amount")),
-                    "downloaded": self._v2_ai_cost_is_downloaded(rec, di),
-                }
+                self._v2_ai_cost_flow_info(
+                    rec, engine=engine, downloaded=self._v2_ai_cost_is_downloaded(rec, di)
+                )
             )
         dlg = AICostBatchSelectDialog(flows, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -3956,7 +4027,7 @@ class AnalysisMixin:
         from costflow.workers.ai_cost_worker import AICostBatchWorker
 
         self._v2_ai_cost_batch_recs = rec_by_id
-        self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0}
+        self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
         total = len(jobs)
 
         progress = QProgressDialog(
@@ -4016,9 +4087,19 @@ class AnalysisMixin:
         rid = int(record_id or 0)
         result = result or {}
         rows = result.get("rows") or []
-        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {"saved": 0, "empty": 0}
+        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {
+            "saved": 0,
+            "empty": 0,
+            "failures": [],
+        }
         if not rows:
+            # owner 报障(2026-06-26): 原来空结果被静默计入 empty, 用户看汇总是空的、毫无头绪。
+            # 现收集每条的**真因**(analyze_one 的 error, 缺则泛述), 完成弹窗里逐条列出可诊断。
             stats["empty"] = int(stats.get("empty", 0)) + 1
+            rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
+            reason = str(result.get("error") or "未读出可配码的费用明细")
+            label = self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}"
+            stats.setdefault("failures", []).append((label, reason))
             self._v2_ai_cost_batch_stats = stats
             return
         rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
@@ -4048,12 +4129,19 @@ class AnalysisMixin:
         stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {}
         saved = int(stats.get("saved", 0))
         empty = int(stats.get("empty", 0))
+        failures = list(stats.get("failures") or [])
         parts = [f"批量分析完成：处理 {int(completed)}/{int(total)} 条"]
         if saved:
             parts.append(f"成功 {saved} 条已存为待确认")
         if empty:
             parts.append(f"{empty} 条未读出可配码费用")
         msg = "，".join(parts) + "。"
+        # 失败逐条列真因(最多列 8 条, 防弹窗过长), 让用户能定位是网关/登录还是附件问题。
+        if failures:
+            shown = failures[:8]
+            lines = "\n".join(f"· {lbl}：{reason}" for lbl, reason in shown)
+            more = f"\n…另有 {len(failures) - len(shown)} 条" if len(failures) > len(shown) else ""
+            msg += f"\n\n未成功的流程及原因：\n{lines}{more}"
         if quota_stopped:
             remain = max(0, int(total) - int(completed))
             msg += (

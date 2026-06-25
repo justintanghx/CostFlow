@@ -281,3 +281,173 @@ def test_summary_entries_parse_from_dao(tmp_path):
     # 应用后(标 applied)不再出现在 pending 列表。
     dao.mark_applied(e["id"])
     assert AnalysisMixin._v2_ai_cost_summary_entries(_Stub()) == []
+
+
+# ---------------------------------------------------------------------------
+# 5) owner 报障修复(2026-06-26): 富列选流程窗 + 无流程成本行 + 批量失败诊断
+# ---------------------------------------------------------------------------
+
+
+class _Rec:
+    """最小 Record 替身: ``.get`` 读 effective, ``.derived`` 读派生, ``status_text`` 属性。"""
+
+    def __init__(self, rid, effective, derived=None, status_text=""):
+        self.record_id = rid
+        self._eff = dict(effective)
+        self.derived = derived or {}
+        self.status_text = status_text
+
+    def get(self, key, default=""):
+        return self._eff.get(key, default)
+
+
+class _Leaf:
+    def __init__(self, amt):
+        self.split_amount = amt
+
+
+class _Eng:
+    def __init__(self, leaves_by_rid):
+        self._l = leaves_by_rid
+
+    def _record_leaf_rows(self, rid):
+        return self._l.get(rid, [])
+
+
+def test_flow_info_collects_rich_fields(qapp):
+    """Bug2: _v2_ai_cost_flow_info 汇集编号/详情/收款单位/识别收款单位/金额/识别拆分/状态。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    rec = _Rec(
+        100,
+        {
+            "request_no": "RN-7",
+            "desc_details": "买水泥",
+            "desc_project_addr": "560 Madrone Ave",
+            "payee": "ABC Supply",
+            "amount": "1234.5",
+        },
+        derived={"recognized_vendor_name": "ABC 供应商"},
+        status_text="已通过",
+    )
+    eng = _Eng({100: [_Leaf(1000.0), _Leaf(234.5)]})
+    info = AnalysisMixin._v2_ai_cost_flow_info(object(), rec, engine=eng, downloaded=True)
+    assert info["request_no"] == "RN-7"
+    assert info["desc"] == "买水泥"
+    assert info["project"] == "560 Madrone Ave"
+    assert info["payee"] == "ABC Supply"
+    assert info["recognized_payee"] == "ABC 供应商"  # 来自 derived(Record.get 读不到)
+    assert info["amount"] == 1234.5
+    assert info["recognized_split"] == 1234.5  # 取数叶子求和
+    assert info["status"] == "已通过"
+    assert info["downloaded"] is True
+
+
+def test_flow_label_distinguishes_same_project(qapp):
+    """Bug2: 同项目多条流程标签不再雷同 —— 编号·收款单位·项目 拼接。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _S:
+        def _v2_ai_cost_flow_info(self, rec):
+            return {
+                "request_no": "RN-7",
+                "payee": "ABC",
+                "recognized_payee": "",
+                "project": "560 Madrone Ave",
+            }
+
+    label = AnalysisMixin._v2_ai_cost_flow_label(_S(), _Rec(100, {}))
+    assert label == "RN-7 · ABC · 560 Madrone Ave"
+
+
+def test_select_dialog_shows_rich_columns(qapp):
+    """Bug2: 选流程窗渲染富列(编号/详情/收款单位/识别收款单位/状态/附件)。"""
+    from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
+
+    flows = [
+        {
+            "record_id": 1,
+            "request_no": "RN-1",
+            "desc": "买水泥",
+            "project": "560 Madrone Ave",
+            "payee": "ABC Supply",
+            "recognized_payee": "ABC 供应商",
+            "amount": 1234.5,
+            "recognized_split": 1234.5,
+            "status": "已通过",
+            "downloaded": True,
+        }
+    ]
+    dlg = AICostBatchSelectDialog(flows)
+    assert dlg._table.item(0, dlg._COL_PICK).text() == "RN-1"
+    assert dlg._table.item(0, dlg._COL_DESC).text() == "买水泥"
+    assert dlg._table.item(0, dlg._COL_PAYEE).text() == "ABC Supply"
+    assert dlg._table.item(0, dlg._COL_RECOG).text() == "ABC 供应商"
+    assert dlg._table.item(0, dlg._COL_STATUS).text() == "已通过"
+    assert dlg._table.item(0, dlg._COL_DL).text() == "已下载"
+
+
+def test_single_ai_off_process_row_clear_message(qapp, monkeypatch):
+    """Bug1: 无流程成本合成行(record_id 不在 _costflow_records)→ 诚实提示, 非泛泛「未找到」。"""
+    import costflow.app.controllers.analysis as anmod
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    seen = {}
+    monkeypatch.setattr(
+        anmod.QMessageBox,
+        "information",
+        lambda *a, **k: seen.update(text=a[2] if len(a) > 2 else ""),
+    )
+
+    class _S:
+        _v2_off_process_rids = {999}
+
+        def _record_by_id(self, rid):
+            return None
+
+    AnalysisMixin._v2_ai_cost_analysis_single(_S(), 999)
+    assert "无流程成本" in seen.get("text", "")
+
+
+def test_vision_fn_reraises_gateway_quota(qapp):
+    """Bug3: vision_fn 不再吞 GatewayQuotaError(让真因冒出 + 批量 429 停生效)。"""
+    import pytest
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.services.cloud_ai import GatewayQuotaError
+
+    class _Client:
+        def vision(self, b, p):
+            raise GatewayQuotaError("额度用尽")
+
+    vfn = AnalysisMixin._v2_ai_cost_vision_fn(object(), _Client())
+    with pytest.raises(GatewayQuotaError):
+        vfn(b"x", "p")
+
+
+def test_vision_fn_swallows_other_errors(qapp):
+    """Bug3: 非网关错(解析/IO)仍降级为空回复, 不连累流程。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _Client:
+        def vision(self, b, p):
+            raise ValueError("boom")
+
+    vfn = AnalysisMixin._v2_ai_cost_vision_fn(object(), _Client())
+    assert vfn(b"x", "p") == ""
+
+
+def test_batch_on_one_records_failure_reason(qapp):
+    """Bug3: 批量逐条空结果收集真因(完成弹窗据此逐条列出可诊断)。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _S:
+        _v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
+        _v2_ai_cost_batch_recs = {}  # rec=None → 标签回退 f"流程 {rid}"
+
+    s = _S()
+    AnalysisMixin._v2_ai_cost_batch_on_one(s, 7, {"rows": [], "error": "段一分析失败: 网关不可用"})
+    assert s._v2_ai_cost_batch_stats["empty"] == 1
+    fails = s._v2_ai_cost_batch_stats["failures"]
+    assert fails and fails[0][0] == "流程 7"
+    assert "网关不可用" in fails[0][1]
