@@ -1,0 +1,255 @@
+"""★Owner 2026-06-24 科目视角合同范围/合同金额列两 bug 根治 守卫测试。
+
+Bug1 · 合同范围列 metadata 不全: 有流程合同显「合同金额/供应商/承包方式」, 无流程合同只显 name。
+Bug2 · 合同金额列只有 X 没有 X/Y: 列名暗示「拆分合同额/已付」, 实际只显单个数字。
+
+修复后:
+- 合同范围列两 branch(有流程/无流程)共用 _format_contract_scope_line, metadata 一致;
+- 合同金额列按合同 \\n.join 多行 X/Y; 已付=0 时显「—」(owner 拍板);
+- 已付口径 = 「归属合同」最终生效值(手动覆盖 + 自动识别)流程的识别拆分金额之和。
+"""
+
+import unittest
+
+from costflow.cost_code import CostCodeEntry, CostCodeIndex
+from costflow.project_map import Project, ProjectIndex, ProjectResolver
+from costflow.schema import Record
+from costflow.split_engine import SplitEngine
+from costflow.views.grid_columns import ViewMode
+from costflow.views.presenter import build_rows, set_contract_match_context
+
+
+def _cc_index():
+    return CostCodeIndex(
+        [
+            CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工"),
+            CostCodeEntry("09-91-0010", "Painting", desc_zh="油漆"),
+        ]
+    )
+
+
+def _proj():
+    return ProjectIndex([Project("S1", "924 Magnolia Dr", door_number="924", is_parent=True)])
+
+
+def _rec(rid, payee="ABC", amount="100", **extra):
+    raw = {
+        "sw_project_addr": "924 Magnolia Dr",
+        "amount": amount,
+        "flow_type": "Speed Lark",
+        "status": "Approved",
+        "payee": payee,
+    }
+    raw.update(extra)
+    return Record(record_id=rid, excel_row=rid, raw=raw, effective=dict(raw), derived={})
+
+
+def _build(records, **kw):
+    eng = SplitEngine(_proj(), _cc_index())
+    for r in records:
+        eng.auto_split(r)
+    return build_rows(
+        records,
+        eng,
+        _cc_index(),
+        view_mode=ViewMode.COST_CODE,
+        project_resolver=ProjectResolver(_proj()),
+        **kw,
+    )
+
+
+def _contract_dict(cid, name, total_amount, vendor="", contract_method="", code="06-11-0010"):
+    """造一个与 contract_matching._contract_dict 同形状的 dict。"""
+    return {
+        "contract_id": cid,
+        "name": name,
+        "amount": total_amount,
+        "total_amount": total_amount,
+        "vendor": vendor,
+        "contract_method": contract_method,
+        "splits": [(code, total_amount)],
+        "cost_code": code,
+    }
+
+
+class ContractScopeMetadataTest(unittest.TestCase):
+    """★Bug1: 无流程合同也必须显「合同金额/供应商/承包方式」完整 metadata, 与有流程合同同款。"""
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+
+    def test_no_flow_contract_shows_full_metadata(self):
+        # Plastering(无流程)合同进入 dicts_by_code → 合同范围 cell 含金额/供应商/承包方式。
+        cdict = _contract_dict(
+            "C-PLAS",
+            "Plastering / Stucco",
+            37775.0,
+            vendor="Keith Stucco LLC",
+            contract_method="Labor and Mat",
+        )
+        set_contract_match_context(
+            {"06-11-0010": ["Plastering / Stucco"]},
+            set(),
+            {"06-11-0010": 37775.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
+        rows = _build([_rec(101, "X", "100", sw_cost_code="06-11-0010")])
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        scope = header.cells["subject_contract_names"]
+        # 完整 metadata 都在 cell 里。
+        self.assertIn("Plastering / Stucco", scope)
+        self.assertIn("合同金额", scope)
+        self.assertIn("37,775.00", scope)
+        self.assertIn("供应商 Keith Stucco LLC", scope)
+        self.assertIn("承包方式 Labor and Mat", scope)
+
+
+class ContractAmountFormatTest(unittest.TestCase):
+    """★Bug2: 合同金额列必须按合同分行显 X/Y; 已付=0 时显「—」。"""
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+
+    def test_no_flow_contract_amount_shows_x_dash(self):
+        # 无流程合同 → 已付=0 → "X / —"。
+        cdict = _contract_dict("C1", "Plastering", 37775.0, vendor="V", contract_method="LM")
+        set_contract_match_context(
+            {"06-11-0010": ["Plastering"]},
+            set(),
+            {"06-11-0010": 37775.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
+        rows = _build([_rec(201, "X", "100", sw_cost_code="06-11-0010")])
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        amount = header.cells["subject_contract_amount"]
+        self.assertEqual(amount, "37,775.00 / —")
+
+    def test_with_flow_contract_amount_shows_x_y(self):
+        # 有流程合同 → X = total_amount, Y = sum(split_amount of attributed flows)。
+        recs = [_rec(301, "v1", "12000", sw_cost_code="06-11-0010")]
+        # 第一遍取 row_id 来对应 contracts_by_row。
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict = _contract_dict(
+            "C-ROOF", "Roofing", 32000.0, vendor="Keith Roofing", contract_method="LM"
+        )
+        contracts_by_row = {rid2row[301]: cdict}
+        set_contract_match_context(
+            {"06-11-0010": ["Roofing"]},
+            set(),
+            {"06-11-0010": 32000.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        amount = header.cells["subject_contract_amount"]
+        self.assertEqual(amount, "32,000.00 / 12,000.00")
+
+    def test_paid_is_sum_of_attributed_split_amount(self):
+        # 同合同 3 笔流程 split_amount 1000/2000/3000 → Y=6000; 别合同流程 4000 → 不计。
+        recs = [
+            _rec(401, "v1", "1000", sw_cost_code="06-11-0010"),
+            _rec(402, "v2", "2000", sw_cost_code="06-11-0010"),
+            _rec(403, "v3", "3000", sw_cost_code="06-11-0010"),
+            _rec(404, "v4", "4000", sw_cost_code="06-11-0010"),
+        ]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict_a = _contract_dict("CA", "A", 50000.0, code="06-11-0010")
+        cdict_b = _contract_dict("CB", "B", 10000.0, code="06-11-0010")
+        contracts_by_row = {
+            rid2row[401]: cdict_a,
+            rid2row[402]: cdict_a,
+            rid2row[403]: cdict_a,
+            rid2row[404]: cdict_b,
+        }
+        set_contract_match_context(
+            {"06-11-0010": ["A", "B"]},
+            set(),
+            {"06-11-0010": 60000.0},
+            dicts_by_code={"06-11-0010": [cdict_a, cdict_b]},
+        )
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        amount = header.cells["subject_contract_amount"]
+        # 两行: A "50,000.00 / 6,000.00", B "10,000.00 / 4,000.00"。
+        lines = amount.split("\n")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("50,000.00 / 6,000.00", lines)
+        self.assertIn("10,000.00 / 4,000.00", lines)
+
+    def test_multi_contract_layout_aligns_scope_and_amount(self):
+        # 同 code 2 合同(甲有流程, 乙无流程) → 合同范围 / 合同金额 各 2 行, 第 N 行同合同。
+        recs = [_rec(501, "v1", "1500", sw_cost_code="06-11-0010")]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict_jia = _contract_dict("J", "甲", 5000.0, vendor="VA", contract_method="LM")
+        cdict_yi = _contract_dict("Y", "乙", 8000.0, vendor="VB", contract_method="L")
+        contracts_by_row = {rid2row[501]: cdict_jia}
+        set_contract_match_context(
+            {"06-11-0010": ["甲", "乙"]},
+            set(),
+            {"06-11-0010": 13000.0},
+            dicts_by_code={"06-11-0010": [cdict_jia, cdict_yi]},
+        )
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        scope_lines = header.cells["subject_contract_names"].split("\n")
+        amount_lines = header.cells["subject_contract_amount"].split("\n")
+        # 合同范围分多行(metadata 用 \n), 合同金额每合同 1 行。
+        # 这里精确断言: 合同金额 2 行(每合同 1 行), 第 1 行是甲(X/Y), 第 2 行是乙(X/—)。
+        self.assertEqual(amount_lines, ["5,000.00 / 1,500.00", "8,000.00 / —"])
+        # 合同范围至少 2 段(每合同含 metadata 时可能 1-2 个 \n 子行); 这里断言两合同名都出现。
+        self.assertIn("甲", "\n".join(scope_lines))
+        self.assertIn("乙", "\n".join(scope_lines))
+        # 顺序: 有流程(甲)排前, 无流程(乙)排后, 与 amount 同。
+        self.assertLess(
+            "\n".join(scope_lines).find("甲"),
+            "\n".join(scope_lines).find("乙"),
+        )
+
+    def test_no_contract_at_all_amount_is_empty(self):
+        # 无任何合同 → 合同金额 cell 留空(回归既有行为)。
+        rows = _build([_rec(601, "X", "100", sw_cost_code="06-11-0010")])
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        self.assertEqual(header.cells.get("subject_contract_amount", ""), "")
+        self.assertEqual(header.cells.get("subject_contract_names", ""), "")
+
+
+class ManualOverrideAttributionTest(unittest.TestCase):
+    """★Owner 拍板的已付口径: contracts_by_row 已是手动覆盖+自动识别去重后的最终生效值;
+    覆盖到合同 B 的流程的 split_amount 计入 B 的已付, 不计入 A。"""
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+
+    def test_manual_override_split_amount_counted_in_overridden_contract(self):
+        # 该流程的最终归属合同 = B(假设 ProjectController 手动覆盖了); contracts_by_row 反映这值。
+        recs = [_rec(701, "v1", "5000", sw_cost_code="06-11-0010")]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict_a = _contract_dict("CA", "A", 9000.0, code="06-11-0010")
+        cdict_b = _contract_dict("CB", "B", 7000.0, code="06-11-0010")
+        # 这里 contracts_by_row[701] = B (而非自动识别的 A) → 模拟手动覆盖后的最终生效值。
+        contracts_by_row = {rid2row[701]: cdict_b}
+        set_contract_match_context(
+            {"06-11-0010": ["A", "B"]},
+            set(),
+            {"06-11-0010": 16000.0},
+            dicts_by_code={"06-11-0010": [cdict_a, cdict_b]},
+        )
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        amount_lines = header.cells["subject_contract_amount"].split("\n")
+        # A 未被任何流程归属 → A 显 "9,000.00 / —"; B 被覆盖到的流程归属 → "7,000.00 / 5,000.00"。
+        # 但 contracts_by_row 的 _ct_for_code 只含 B(因为只有 B 在 contracts_by_row 里), A 走 Branch B。
+        self.assertIn("7,000.00 / 5,000.00", amount_lines)
+        self.assertIn("9,000.00 / —", amount_lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,7 +14,6 @@ from PyQt6.QtCore import QPoint
 from PyQt6.QtWidgets import QMenu, QWidget
 
 from costflow.services.right_click_actions import (
-    ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
     ACTION_TRANSLATE,
@@ -26,15 +25,12 @@ ACTION_LABELS_ZH = {
     ACTION_MODIFY_DETAILS: "查看修改详情 / 公式来源",
     ACTION_TRANSLATE: "翻译所选单元格",
     ACTION_DOWNLOAD: "下载所选行附件",
-    ACTION_AI_ANALYZE: "AI 分析所选行…",
 }
 
 # 条 6(右键梳理): 「查看修改详情/公式来源」已并入「查看单元格历史」, 故标准块去掉 MODIFY_DETAILS;
 # 下载附件去重并限到 流程/科目视角(改由额外区的「下载此行附件」单项), 故标准块去掉 DOWNLOAD。
-STANDARD_ACTION_ORDER = (
-    ACTION_TRANSLATE,
-    ACTION_AI_ANALYZE,
-)
+# 2026-06-24 大改造: 旧「AI 分析所选行」已退役; 新「AI 分析此流程造价」改走额外区右键项。
+STANDARD_ACTION_ORDER = (ACTION_TRANSLATE,)
 
 
 @dataclass

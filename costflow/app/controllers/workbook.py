@@ -389,7 +389,7 @@ class WorkbookMixin:
         if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
             self.update_lark_refresh_stage("正在展示数据", 96)
             self.update_ramp_refresh_stage("正在展示数据", 96)
-        self._v2_load_workbook(path)
+        self._v2_load_workbook(path, silent=silent)
 
     def set_loading_state(self, loading, text=None):
         busy = loading
@@ -459,22 +459,33 @@ class WorkbookMixin:
             )
         self.silent_excel_load = False
 
-    def _v2_load_workbook(self, path):
-        """Kick off the new costflow pipeline on a QThread (Batch A1)."""
+    def _v2_load_workbook(self, path, silent=False):
+        """Kick off the new costflow pipeline on a QThread (Batch A1)。
+
+        修#4 A.5(silent race·2026-06-24): ``silent`` 经闭包**按本次加载捕获**传给 ``_on_v2_loaded``,
+        取代原先读共享实例变量 ``self.silent_excel_load`` —— 后者在「同步重导(silent=True)」与「手动
+        导入(silent=False)」并发时会被对方覆盖, 导致同步重导误弹「导入完成 N 行」模态框(阻塞 UI=卡)。
+        每次加载各看各的 silent, 不再串。flag COSTFLOW_PER_LOAD_SILENT=0 退回老共享变量行为。"""
         self.ensure_costflow()
         if self._costflow_load_worker is not None and self._costflow_load_worker.isRunning():
             self._costflow_load_worker.wait(200)
         worker = LarkProLoadWorker(path, self.script_dir(), self._costflow_db)
-        worker.loaded.connect(self._on_v2_loaded)
+        if os.environ.get("COSTFLOW_PER_LOAD_SILENT", "1") != "0":
+            worker.loaded.connect(lambda *a, _s=silent: self._on_v2_loaded(*a, silent=_s))
+        else:
+            worker.loaded.connect(self._on_v2_loaded)
         worker.failed.connect(self._on_v2_load_failed)
         worker.finished.connect(lambda: self.set_loading_state(False))
         self._costflow_load_worker = worker
         worker.start()
 
     def _on_v2_loaded(
-        self, path, records, cost_codes, projects, vendors, warnings, split_engine=None
+        self, path, records, cost_codes, projects, vendors, warnings, split_engine=None, silent=None
     ):
         """Receiver for ``LarkProLoadWorker.loaded``.
+
+        修#4 A.5: ``silent`` 缺省 None → 回退共享变量 ``self.silent_excel_load``(老行为/兼容其它调用方);
+        由 ``_v2_load_workbook`` 闭包按本次加载传入真值时, 用它判断是否弹「导入完成」框, 不再被并发加载串。
 
         Re-populates both the legacy ``self.all_records`` dict list and the
         new ``self._costflow_records`` Record list, then refreshes both
@@ -570,7 +581,8 @@ class WorkbookMixin:
                 QTimer.singleShot(1200, lambda: self.ramp_refresh_progress.setVisible(False))
                 QTimer.singleShot(1200, lambda: self.speed_refresh_progress.setVisible(False))
                 QTimer.singleShot(1200, lambda: self.payment_refresh_progress.setVisible(False))
-            if not self.silent_excel_load:
+            eff_silent = self.silent_excel_load if silent is None else silent
+            if not eff_silent:
                 QMessageBox.information(
                     self, "导入完成", f"已导入 {len(records)} 行 Lark/Ramp 数据 (v2 管线)。"
                 )

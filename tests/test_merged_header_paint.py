@@ -229,5 +229,176 @@ class FrozenHeaderBandOrderTest(unittest.TestCase):
         self.assertEqual(labels, ["成本科目", "预算", "动态成本"], labels)
 
 
+class HorizontalScrollHeaderRefreshTest(unittest.TestCase):
+    """★横向拖拽冻结表头错乱根治(owner 2026-06-24): Qt `QHeaderView::setOffset` 横滚用
+    `viewport->scroll(dx,0)` 位拷贝, 只对新暴露的右缘条发 paintEvent → 固定 x=[0, frozen_w)
+    那段冻结表头被位拷走、不重画 → 横滚后显成「陈旧滚走的内容」。修法 = scrollContentsBy
+    后强制整刷 `horizontalHeader().viewport()`, 让 _paint_frozen_region 在固定 x 整段重画。
+
+    本测试驱动真实 Grid: 冻结 4 列 → 横滚, 断言头部 viewport `update()` 被调用(否则陈旧)。
+    """
+
+    def _build_grid(self):
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import ViewMode, visible_columns
+
+        cols = visible_columns(ViewMode.COST_CODE)
+        rows = [GridRow(row_id=f"row{r}", record_id=r, level=0) for r in range(5)]
+        for gr in rows:
+            for c in cols:
+                gr.cells[c.key] = c.key[:5]
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        g.apply_state(rows=rows, mode=ViewMode.COST_CODE)
+        g.resize(900, 200)
+        _app.processEvents()
+        return g
+
+    def test_grid_hscroll_invalidates_header_viewport(self):
+        g = self._build_grid()
+        g.set_frozen_count(4)
+        _app.processEvents()
+        hdr_vp = g.horizontalHeader().viewport()
+        calls = {"n": 0}
+        orig = hdr_vp.update
+
+        def spy(*args, **kwargs):
+            calls["n"] += 1
+            return orig(*args, **kwargs)
+
+        hdr_vp.update = spy  # type: ignore[assignment]
+        try:
+            # 横滚, 触发 scrollContentsBy
+            g.horizontalScrollBar().setValue(200)
+            _app.processEvents()
+        finally:
+            hdr_vp.update = orig  # type: ignore[assignment]
+        self.assertGreater(
+            calls["n"], 0, "横滚后头部 viewport 未被整刷 → Qt 位拷贝留陈旧冻结表头像素 (bug)"
+        )
+
+    def test_frozen_paint_view_hscroll_invalidates_header_viewport(self):
+        """指标分析等 _FrozenPaintTableView 同根: 横滚也须整刷头部 viewport。"""
+        from PyQt6.QtGui import QStandardItemModel
+
+        from costflow.views.grid import _FrozenPaintTableView
+
+        v = _FrozenPaintTableView()
+        self.addCleanup(v.deleteLater)
+        m = QStandardItemModel(5, 30)
+        v.setModel(m)
+        for c in range(30):
+            v.setColumnWidth(c, 80)
+        v.resize(400, 200)
+        v.set_frozen_count(3)
+        _app.processEvents()
+        hdr_vp = v.horizontalHeader().viewport()
+        calls = {"n": 0}
+        orig = hdr_vp.update
+
+        def spy(*args, **kwargs):
+            calls["n"] += 1
+            return orig(*args, **kwargs)
+
+        hdr_vp.update = spy  # type: ignore[assignment]
+        try:
+            v.horizontalScrollBar().setValue(500)
+            _app.processEvents()
+        finally:
+            hdr_vp.update = orig  # type: ignore[assignment]
+        self.assertGreater(
+            calls["n"], 0, "_FrozenPaintTableView 横滚后头部 viewport 未被整刷 (bug)"
+        )
+
+
+class MetricsFrozenHeaderBandOrderTest(unittest.TestCase):
+    """★指标分析 冻结表头顺序错乱回归(owner 2026-06-24): MetricsHeaderView._paint_frozen_region
+    曾保留 `cols[j+1]==cols[j]+1` 连续性判据(grid.GroupedHeader 已在 a67de51 去掉同款判据);
+    列级别隐藏列致冻结集逻辑号有缺口时, 同段(如 建筑面积)会被劈成两条相邻同名 band。
+    """
+
+    def _build_header(self):
+        from costflow.views.grid_columns import GridColumn
+        from costflow.views.metrics_header import MetricsHeaderView
+        from costflow.views.metrics_view import G_FIXED
+
+        # 模拟 建面单方 三级表头: 2 固定列 + 项目 P1 (6 列, 含两个 mid 段 各 3 列)
+        cols = [
+            GridColumn(key="code", label="Cost Code", group_id=G_FIXED, width=110),
+            GridColumn(key="desc", label="描述", group_id=G_FIXED, width=180),
+            GridColumn(key="P1_BA_budget", label="预算金额", group_id="P1", width=100),
+            GridColumn(key="P1_BA_dyn", label="动态成本", group_id="P1", width=100),
+            GridColumn(key="P1_BA_unit", label="单方", group_id="P1", width=80),
+            GridColumn(key="P1_LA_budget", label="预算金额", group_id="P1", width=100),
+            GridColumn(key="P1_LA_dyn", label="动态成本", group_id="P1", width=100),
+            GridColumn(key="P1_LA_unit", label="单方", group_id="P1", width=80),
+        ]
+        group_labels = {"P1": "Madrone Project"}
+        mid_labels = {
+            "P1_BA_budget": ("建筑面积", "P1_BA"),
+            "P1_BA_dyn": ("建筑面积", "P1_BA"),
+            "P1_BA_unit": ("建筑面积", "P1_BA"),
+            "P1_LA_budget": ("生活面积", "P1_LA"),
+            "P1_LA_dyn": ("生活面积", "P1_LA"),
+            "P1_LA_unit": ("生活面积", "P1_LA"),
+        }
+        from PyQt6.QtGui import QStandardItemModel
+        from PyQt6.QtWidgets import QTableView
+
+        view = QTableView()
+        self.addCleanup(view.deleteLater)
+        view.setModel(QStandardItemModel(3, len(cols)))
+        hdr = MetricsHeaderView(cols, group_labels, mid_labels, parent=view)
+        view.setHorizontalHeader(hdr)
+        for i, c in enumerate(cols):
+            view.setColumnWidth(i, int(c.width or 110))
+        view.resize(1200, 200)
+        _app.processEvents()
+        return view, hdr
+
+    def test_hidden_column_inside_frozen_run_does_not_split_band(self):
+        # 隐藏 col 3 (P1_BA_dyn) — 它在「建筑面积」段中间 → 冻结集 = [2,4,5,6,7], 段内有缺口
+        # (cols[2]=4, cols[2-1]=2, 2+1≠4)。旧代码用连续性判据会把「建筑面积」劈成 [2] + [4]
+        # 两条相邻同名 band(横滚后表头错乱直接来源)。
+        view, hdr = self._build_header()
+        view.setColumnHidden(3, True)
+        hdr.set_frozen_cols([2, 4, 5, 6, 7])
+        _app.processEvents()
+
+        # 捕获 _paint_frozen_region 内每层的 _draw_text 调用顺序 = band 标签序列。
+        in_frozen = [False]
+        labels_per_level: dict[int, list[str]] = {0: [], 1: [], 2: []}
+        cur_level = [0]
+        orig_region = hdr._paint_frozen_region
+        orig_draw = hdr._draw_text
+
+        def region_spy(painter):
+            in_frozen[0] = True
+            try:
+                return orig_region(painter)
+            finally:
+                in_frozen[0] = False
+
+        def draw_spy(painter, rect, text):
+            if in_frozen[0]:
+                # 据 rect.y 判 level (top = level * _ROW_H)
+                from costflow.views.metrics_header import _ROW_H
+
+                lvl = max(0, min(2, rect.y() // _ROW_H))
+                cur_level[0] = lvl
+                labels_per_level[lvl].append(text)
+            return orig_draw(painter, rect, text)
+
+        hdr._paint_frozen_region = region_spy  # type: ignore[assignment]
+        hdr._draw_text = draw_spy  # type: ignore[assignment]
+        hdr.grab()
+
+        # 中间行(level 1)断言: 应只有「建筑面积」「生活面积」各一条, 不能相邻重复同名。
+        mid = labels_per_level[1]
+        self.assertTrue(mid, "冻结区中间层 band 未画出")
+        for a, b in zip(mid, mid[1:], strict=False):
+            self.assertNotEqual(a, b, f"冻结 mid band 相邻重复(连续性判据 bug 回归): {mid}")
+
+
 if __name__ == "__main__":
     unittest.main()

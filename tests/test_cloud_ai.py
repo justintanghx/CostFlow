@@ -11,7 +11,6 @@ from costflow.services.cloud_ai import (
     GatewayClient,
     GatewayQuotaError,
     GatewayUnavailable,
-    gateway_advice,
     gateway_vision_to_document,
 )
 
@@ -45,12 +44,9 @@ class GatewayClientTest(unittest.TestCase):
         self.assertTrue(url.endswith("/ai/vision"))
         self.assertEqual(headers.get("Authorization"), "Bearer tok123")
 
-    def test_translate_and_chat_hit_right_paths(self):
-        t = FakeTransport(200, json.dumps({"translated": "你好", "provider": "tencent"}))
+    def test_chat_hits_right_path(self):
+        t = FakeTransport(200, json.dumps({"reply": "hi", "provider": "glm"}))
         c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
-        out = c.translate("hello", "zh")
-        self.assertEqual(out["translated"], "你好")
-        self.assertTrue(t.calls[-1][1].endswith("/ai/translate"))
         c.chat([{"role": "user", "content": "hi"}])
         self.assertTrue(t.calls[-1][1].endswith("/ai/chat"))
 
@@ -58,7 +54,7 @@ class GatewayClientTest(unittest.TestCase):
         t = FakeTransport(401, '{"detail":"token rejected"}')
         c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
         with self.assertRaises(GatewayAuthError):
-            c.translate("x")
+            c.chat([{"role": "user", "content": "x"}])
 
     def test_429_raises_quota_error_with_message(self):
         t = FakeTransport(429, '{"detail":"daily vision quota exceeded (101/100)"}')
@@ -71,13 +67,13 @@ class GatewayClientTest(unittest.TestCase):
         c = GatewayClient("", lambda: "tok")
         self.assertFalse(c.is_available())
         with self.assertRaises(GatewayUnavailable):
-            c.translate("x")
+            c.chat([{"role": "user", "content": "x"}])
 
     def test_no_token_not_available_and_auth_error(self):
         c = GatewayClient("https://gw.example", lambda: None, transport=FakeTransport())
         self.assertFalse(c.is_available())  # 没登录 → 不可用 → 调用方退回本地
         with self.assertRaises(GatewayAuthError):
-            c.translate("x")
+            c.chat([{"role": "user", "content": "x"}])
 
     def test_available_when_url_and_token(self):
         c = GatewayClient("https://gw.example", lambda: "tok", transport=FakeTransport())
@@ -210,30 +206,6 @@ class GatewayTlsHealthUrlTest(unittest.TestCase):
         self.assertEqual(c._url, DEFAULT_GATEWAY_URL)  # 缺省指 owner 服务器
         self.assertIn("BEGIN CERTIFICATE", _gateway_ca_pem() or "")  # 自签证书 PEM 随包
         self.assertEqual(c._ca_cert, _gateway_ca_pem())  # 默认钉死它
-
-
-class GatewayAdviceTest(unittest.TestCase):
-    """(6) AI 管理建议: 接网关 /ai/chat; 未登录/出错 → 静默留空(不阻断核对)。"""
-
-    def test_returns_reply_when_available(self):
-        t = FakeTransport(200, json.dumps({"reply": "建议：核对合同台账。", "provider": "glm"}))
-        c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
-        self.assertEqual(gateway_advice(c, "事实…"), "建议：核对合同台账。")
-        self.assertTrue(t.calls[-1][1].endswith("/ai/chat"))
-
-    def test_blank_when_not_logged_in(self):
-        c = GatewayClient("https://gw.example", lambda: None, transport=FakeTransport())
-        self.assertEqual(gateway_advice(c, "事实…"), "")  # 没 token → 不可用 → 空
-
-    def test_blank_on_error(self):
-        t = FakeTransport(500, '{"detail":"boom"}')
-        c = GatewayClient("https://gw.example", lambda: "tok", transport=t)
-        self.assertEqual(gateway_advice(c, "事实…"), "")  # 网关炸 → 吞掉 → 空
-
-    def test_blank_on_empty_prompt_or_no_client(self):
-        self.assertEqual(gateway_advice(None, "x"), "")
-        c = GatewayClient("https://gw.example", lambda: "tok", transport=FakeTransport())
-        self.assertEqual(gateway_advice(c, "  "), "")  # 空提示 → 不调网关
 
 
 if __name__ == "__main__":

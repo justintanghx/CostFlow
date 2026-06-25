@@ -85,27 +85,6 @@ async def health() -> dict:
     return {"ok": True}
 
 
-@app.post("/ai/translate")
-async def translate(req: Request, authorization: str = Header(default="")) -> dict:
-    uid = await _user(authorization)
-    body = await req.json()
-    text = str(body.get("text") or "").strip()
-    target = str(body.get("target") or "zh")
-    if not text:
-        raise HTTPException(status_code=400, detail="empty text")
-    key = store.cache_key("translate", target, text)
-    cached = await store.cache_get(key)
-    if cached:
-        return {**cached, "cached": True}
-    await _charge(uid, "translate", len(text))
-    try:
-        out = await providers.route_translate(text, target)
-    except providers.ProviderError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-    await store.cache_put(key, "translate", out, str(out.get("provider", "")))
-    return {**out, "cached": False}
-
-
 @app.post("/ai/vision")
 async def vision(req: Request, authorization: str = Header(default="")) -> dict:
     uid = await _user(authorization)
@@ -115,13 +94,20 @@ async def vision(req: Request, authorization: str = Header(default="")) -> dict:
     )  # 客户端传**纯 base64**(无 data: 前缀), 已栅格化的 PNG/JPG
     if not img:
         raise HTTPException(status_code=400, detail="missing image_base64")
-    key = store.cache_key("vision", hashlib.sha256(img.encode("utf-8")).hexdigest())
+    # 可选: 客户端传任务提示词(如造价分析); 空 = 网关内置小票 VISION_PROMPT。
+    prompt = str(body.get("prompt") or "")
+    # ★缓存 key 纳入 prompt 指纹: 同一图片不同 prompt 是不同任务, 绝不能命中彼此旧缓存。
+    key = store.cache_key(
+        "vision",
+        hashlib.sha256(img.encode("utf-8")).hexdigest(),
+        hashlib.sha256(prompt.encode("utf-8")).hexdigest() if prompt else "",
+    )
     cached = await store.cache_get(key)
     if cached:
         return {**cached, "cached": True}
     await _charge(uid, "vision", 1)
     try:
-        out = await providers.route_vision(img)
+        out = await providers.route_vision(img, prompt or None)
     except providers.ProviderError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
     await store.cache_put(key, "vision", out, ",".join(out.get("providers_used", [])))

@@ -136,6 +136,14 @@ class MainWindow(
         self.excel_path = ""
         self.all_records = []
         self.filtered_records = []
+        # 修#6(卡顿·用户逃生舱·2026-06-24): 「暂停重算」状态。暂停期间只停界面重算/重画,
+        # 编辑写库/入队/同步全照常(见 _v2_toggle_recompute_pause)。不持久化(重启默认 False,
+        # 防忘了关)。_v2_pending_refresh 记暂停期间是否积累过刷新, 恢复时一次性算清。
+        self._v2_recompute_paused = False
+        self._v2_pending_refresh = False
+        # 修#11(卡顿·弹窗内自动批量编辑·2026-06-24): 「上级完整行」类弹窗打开期间, 编辑只写库+入队
+        # 不重算, 全部弹窗关闭时一次性刷新。计数>0 即处于批量模式(见 _v2_enter/_exit_batch_edit_dialog)。
+        self._v2_batch_edit_dialog_count = 0
         self.task_list = []
         self.active_tasks_by_row = {}
         self.failed_task_list = []
@@ -196,7 +204,7 @@ class MainWindow(
         self._costflow_load_worker = None  # active LarkProLoadWorker, if any
         self._v2_filtered_ids = None  # Optional[Set[int]] from _v2_apply_filters
         self._v2_hidden_keys = {"adjustment_log"}  # column keys hidden in the grid
-        self._v2_view_mode = None  # ViewMode.CONTRACT once Grid is built
+        self._v2_view_mode = None  # set to a real ViewMode once the Grid is built
         self._v2_undo_stack = None  # QUndoStack created in initUI
         self._v2_silent_undo = False  # guard while undo/redo writes
         self._v2_dyn_grid = None  # the new Grid widget
@@ -247,9 +255,6 @@ class MainWindow(
         self._split_precompute_worker = None  # SplitPrecomputeWorker, if running
         self._split_progress_dialog = None  # QProgressDialog, if shown
         self._costflow_split_fingerprint = ""  # current workbook fingerprint for lazy cache writes
-        self._v2_ai_worker = None  # AIAnalyzeWorker, if running
-        self._v2_ai_progress_dialog = None  # QProgressDialog, if shown
-        self._v2_ai_last_results = []  # last AI analysis response payloads
         self._data_source_import_worker = None  # DataSourceImportWorker, if running
         self._data_source_import_progress = None  # QProgressDialog, if shown
         self._translation_worker = None  # TranslationWorker, if running
@@ -525,8 +530,13 @@ class MainWindow(
             return ""
 
     # 各类主数据 → 其镜像表(同步下来变更检测用)。
+    # 修#4 A.2(对抗审查漏洞#4·2026-06-24): 'project' 必含 cloud_project_mapping(项目别名映射)。
+    # 它是识别输入(split_cache._master_data_fingerprint 已计入), 但这里原先漏了 → 别机加项目别名
+    # (写 cloud_project_mapping)+同 sync 拉新流程行时, master_changed 对 'project' 为空 → 走窄化重拆
+    # → 受新别名影响的其余流程停在旧识别直到重启。补上后: 别名变 → master_changed 含 'project'(∈
+    # recog_inputs)→ _v2_on_background_sync_finished 退回全量重拆全部按新别名重识别, 闭合滞后。
     _V2_MASTER_TABLES = {
-        "project": ("cloud_project_master", "cloud_project_profile"),
+        "project": ("cloud_project_master", "cloud_project_profile", "cloud_project_mapping"),
         "vendor": ("cloud_vendor_master", "cloud_vendor_mapping"),
         "cost_code_dict": ("cloud_cost_code_dict",),
         "contract": (
@@ -686,6 +696,12 @@ class MainWindow(
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
             applied = pull.get("source_applied") or pull.get("split_applied")
+            # 修#6(用户逃生舱): 主动「暂停重算」期间, 同步拉到的新源不立即重导(那是最重的
+            # load_default_excel, 整 UI 空白)。数据已落本地 DB, 只标记待办; 恢复(再点按钮 / 切视角 /
+            # 立即重算)时由 _v2_run_pending_source_reload 一次性补做, 不丢任何新数据。
+            if applied and getattr(self, "_v2_recompute_paused", False):
+                self._v2_source_reload_pending = True
+                return
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
                 # ★对抗审查(2026-06-23, 红线): 更新后强制完整重算未完成前, 不立即重导同步拉来的新源——
                 # 重导会替换拆分引擎、与重算 worker 半写 split_rows 打架, 还会经 _on_v2_loaded 起第二个
@@ -722,6 +738,109 @@ class MainWindow(
                     self._v2_source_reload_in_progress = False
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
             print(f"M4.3 源数据重载警告: {e}")
+
+    # ---- 修#6: 暂停重算 用户逃生舱 ----
+    def _v2_toggle_recompute_pause(self) -> None:
+        """切换「暂停重算」。暂停=只停界面重算/重画(_v2_refresh_grid / _v2_refresh_all_views /
+        同步重导 全短路); 编辑写库 + sync_queue 入队 + 推/拉云端 + 审计 全照常。恢复=一次性把
+        暂停期间积累的同步重导 + 视图刷新算清, 看到当前 DB 最新真实状态。数据 100% 安全(只暂停显示层)。"""
+        if getattr(self, "_v2_recompute_paused", False):
+            self._v2_unpause_recompute(do_refresh=True)
+        else:
+            self._v2_recompute_paused = True
+            self._v2_update_pause_ui()
+
+    def _v2_force_recompute_now(self) -> None:
+        """「立即重算」菜单: 解除暂停(若在暂停)并强制把当前数据完整算一遍刷新一次。
+        非暂停时也可用作「手动强制刷新」。"""
+        self._v2_unpause_recompute(do_refresh=True)
+
+    def _v2_unpause_recompute(self, do_refresh: bool = True) -> None:
+        """解除暂停的单一入口(供按钮 / 立即重算 / 切视角 共用)。
+
+        先补做暂停期间被推迟的「同步拉到新源」的重导(它内部会重拆 + 刷新, 不丢新数据),
+        再按需做一次完整视图刷新。``do_refresh=False`` 给「切视角」用——切换流程本身随后会刷新新视角,
+        不必在这里多刷一次。"""
+        self._v2_recompute_paused = False
+        self._v2_update_pause_ui()
+        reloaded = False
+        try:
+            if getattr(self, "_v2_source_reload_pending", False) and hasattr(
+                self, "_v2_run_pending_source_reload"
+            ):
+                self._v2_run_pending_source_reload()  # 内部 load_default_excel → 重拆 + 刷新
+                reloaded = True
+        except Exception as e:  # noqa: BLE001 — 补重导失败不连累恢复
+            print(f"resume recompute reload warning: {e}")
+        pending = bool(getattr(self, "_v2_pending_refresh", False))
+        self._v2_pending_refresh = False
+        if do_refresh and not reloaded and pending:
+            try:
+                # 无参 = 与所有正常编辑路径同款(让 _v2_refresh_grid 用当前 v2 记录源重建);
+                # 不传 self.filtered_records(那是 v1 旧属性, v2 下为空 → 主网格会被清空)。
+                self._v2_refresh_all_views()
+            except Exception as e:  # noqa: BLE001
+                print(f"resume recompute refresh warning: {e}")
+
+    # ---- 修#11: 「上级完整行」弹窗内自动批量编辑 ----
+    def _v2_enter_batch_edit_dialog(self, dlg) -> None:
+        """登记一个「上级完整行」类弹窗进入批量编辑模式。
+
+        期间(计数>0)用户在弹窗里改任何一格: 正常写库 + 入 sync_queue + 推拉云端, 但 _v2_refresh_all_views
+        短路只记 pending(不重算主网格/其它弹窗/本弹窗)。弹窗 ``finished`` 时递减计数, 全关(归零)且这期间
+        有积累改动 → 一次性完整刷新一次。flag COSTFLOW_BATCH_EDIT_DIALOG_PAUSE=0 时是 no-op(退回老行为:
+        每次编辑都全量 refresh)。``finished`` 在已有「从列表移除」槽之后连接, 故刷新时本弹窗已不在列表。"""
+        import os as _os
+
+        if _os.environ.get("COSTFLOW_BATCH_EDIT_DIALOG_PAUSE", "1") == "0":
+            return
+        self._v2_batch_edit_dialog_count = getattr(self, "_v2_batch_edit_dialog_count", 0) + 1
+        try:
+            dlg.finished.connect(lambda _=None: self._v2_exit_batch_edit_dialog())
+        except Exception as e:  # noqa: BLE001 — 连接失败不影响弹窗本身
+            print(f"batch-edit dialog register warning: {e}")
+
+    def _v2_exit_batch_edit_dialog(self) -> None:
+        """弹窗关闭: 递减批量编辑计数; 归零且期间有积累改动 → 一次性完整刷新。"""
+        self._v2_batch_edit_dialog_count = max(
+            0, getattr(self, "_v2_batch_edit_dialog_count", 0) - 1
+        )
+        if self._v2_batch_edit_dialog_count == 0 and getattr(self, "_v2_pending_refresh", False):
+            self._v2_pending_refresh = False
+            try:
+                # 无参 = 与所有正常编辑路径同款(v2 记录源); 不传 self.filtered_records(v1 旧属性, v2 空)。
+                self._v2_refresh_all_views()
+            except Exception as e:  # noqa: BLE001 — 收尾刷新失败不连累关窗
+                print(f"batch-edit dialog flush refresh warning: {e}")
+
+    def _v2_update_pause_ui(self) -> None:
+        """同步「暂停重算」按钮外观 + 状态栏常驻提示。"""
+        paused = getattr(self, "_v2_recompute_paused", False)
+        btn = getattr(self, "_v2_pause_btn", None)
+        if btn is not None:
+            btn.setText("🟠 已暂停重算" if paused else "暂停重算")
+            btn.setStyleSheet(
+                "QToolButton{background:#F59E0B;color:white;font-weight:bold;"
+                "border-radius:4px;padding:2px 8px;}"
+                if paused
+                else ""
+            )
+            btn.setToolTip(
+                "已暂停界面重算 — 改动照常保存和同步, 视图停在暂停那一刻。点这里或切换视角即恢复并一次性算清。"
+                if paused
+                else "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
+                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
+            )
+        try:
+            if paused:
+                self.statusBar().showMessage(
+                    "🟠 已暂停重算 — 改动正常保存和同步, 视图是陈旧的; 点「已暂停重算」或切视角即重算"
+                )
+            elif getattr(self, "_v2_pause_status_active", False):
+                self.statusBar().clearMessage()
+        except Exception:
+            pass
+        self._v2_pause_status_active = paused
 
     def _v2_show_reconcile(self) -> None:
         """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
@@ -1674,23 +1793,19 @@ class MainWindow(
         self.source_box.setMaximumHeight(72)
         # 项目2: 数据源 → 6 类 DISPLAY_FLOW_TYPES。映射 record["display_type"]。
         from costflow.schema import (
-            DEFAULT_FLOW_TYPE_FILTER as _LP_DEFAULT_FLOW_TYPE_FILTER,
-        )
-        from costflow.schema import (
-            DEFAULT_STATUS_FILTER as _LP_DEFAULT_STATUS_FILTER,
-        )
-        from costflow.schema import (
             DISPLAY_FLOW_TYPES as _LP_DISPLAY_FLOW_TYPES,
         )
 
+        # owner 2026-06-24: 数据源/状态筛选默认**全部勾选**——进项目后流程视角显示该项目全部流程
+        # (不分类型/状态)。保留筛选栏供用户手动临时缩小; 全勾时 selected_sources/selected_statuses
+        # 返回空集(=不过滤, 连列表外的新状态也放行)。老用户的旧窄筛选由 _v2_restore_active_filters
+        # 的一次性迁移(show_all_flows_migrated_v1)重置为全勾。
         self.cmb_source_filter = CheckableComboBox("筛选流程类型 (映射流程类型列)")
         for ft in _LP_DISPLAY_FLOW_TYPES:
-            self.cmb_source_filter.add_check_item(ft, ft, ft in _LP_DEFAULT_FLOW_TYPE_FILTER)
+            self.cmb_source_filter.add_check_item(ft, ft, True)
         self.cmb_status_filter = CheckableComboBox("筛选流程状态")
         for status in list(LARK_STATUSES) + ["Ramp"]:
-            self.cmb_status_filter.add_check_item(
-                status, status, status in _LP_DEFAULT_STATUS_FILTER
-            )
+            self.cmb_status_filter.add_check_item(status, status, True)
         # 数据源筛选改为“确认筛选”按钮触发：勾选数据源/状态时只暂存改动，
         # 显示“有待确认改动”提示，点击按钮才真正应用，避免每勾选一行就重新筛选。
         from costflow.views import CONFIRM_FILTER_BTN_LABEL, CONFIRM_FILTER_BTN_STYLE
@@ -2021,8 +2136,28 @@ class MainWindow(
             "数字由正确性裁判保证不变; 如遇异常可在此关闭回到同步。"
         )
         self._v2_fast_path_act.toggled.connect(self._v2_on_toggle_fast_path)
+        # 修#6: 「立即重算」—— 暂停期间(或任何时候)手动强制把当前数据完整算一遍并显示最新。
+        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
+            _act_recompute = cache_menu.addAction("立即重算", self._v2_force_recompute_now)
+            _act_recompute.setToolTip(
+                "立刻把当前数据完整重算一遍并刷新视图(暂停期间用它一次性看最新)。"
+            )
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
+
+        # 修#6(卡顿·用户逃生舱): 「暂停重算」按钮 —— 即使所有提速修都失效, 用户也能一键跳出「被卡」
+        # 状态。点击=只暂停界面重算/重画, 编辑/同步照常; 再点或切视角即恢复并一次性算清。flag
+        # COSTFLOW_PAUSE_RECOMPUTE_BUTTON=0 时不出现(退回零按钮老行为)。
+        self._v2_pause_btn = None
+        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
+            self._v2_pause_btn = QToolButton(self)
+            self._v2_pause_btn.setText("暂停重算")
+            self._v2_pause_btn.setToolTip(
+                "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
+                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
+            )
+            self._v2_pause_btn.clicked.connect(self._v2_toggle_recompute_pause)
+            grid_bar.addWidget(self._v2_pause_btn)
 
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
@@ -2039,6 +2174,10 @@ class MainWindow(
         self._v2_online_action = account_menu.addAction("在线用户…", self._v2_online_sessions)
         # AI 设置(换模型/输入 key/默认额度) 仅超级管理员(服务器端再校验 super_admin)。
         self._v2_ai_settings_action = account_menu.addAction("AI 设置…", self._v2_ai_gateway_admin)
+        # ★Bug2 修改记录入口可见性根治(owner 2026-06-24): 旧版「查看修改记录…」按钮藏在主数据工具条,
+        # owner 在 科目/流程视角根本找不到 → 在账户▾下加入口(所有用户可见, 与「管理日志…」并列)。
+        # 智能 scope: 顶部项目筛选单选时自动按该项目过滤, 否则全局; 对话框内可手动「项目↔全部」切换。
+        self._v2_changelog_action = account_menu.addAction("修改记录…", self._v2_show_change_log_smart)
         # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
         # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
         self._v2_admin_log_action = account_menu.addAction("管理日志…", self._v2_show_admin_log)
@@ -2799,20 +2938,29 @@ class MainWindow(
                         inscope_projects.add(pj)
             # 本批5: 科目视角「合同范围/合同金额」只取当前在册项目的合同台账聚合(按项目分桶),
             # 不再全局聚合(否则 560 会冒出别项目的 SWPPP 合同 + 金额离谱)。
-            scoped_names, scoped_amt = self._v2_scoped_contract_maps(result, inscope_projects)
+            # ★Owner 2026-06-24: scope_dicts 多带回合同 dict 列表(含 vendor/method/total_amount),
+            # 供 presenter 无流程合同分支显完整 metadata。
+            scoped_names, scoped_amt, scoped_dicts = self._v2_scoped_contract_maps(
+                result, inscope_projects
+            )
             _presenter.set_contract_match_context(
                 scoped_names,
                 result.ambiguous_row_ids,
                 scoped_amt,
                 commitment_by_code=self._v2_commitment_by_code(inscope_projects),
+                dicts_by_code=scoped_dicts,
             )
             return {rid: all_out[rid] for rid in visible_ids if rid in all_out}
         # 无 records 限定(全量) → 用全局聚合。
+        # ★Owner 2026-06-24: 全量分支同款带 dicts_by_code(由 _v2_scoped_contract_maps 空 inscope 分支
+        # 跨项目按 contract_id 去重合并; 不直接用 result.dicts_by_project_code 因为它键是 (proj,code))。
+        _, _, _scope_dicts_global = self._v2_scoped_contract_maps(result, set())
         _presenter.set_contract_match_context(
             result.contract_names_by_code,
             result.ambiguous_row_ids,
             result.incurred_by_code,  # R6: 科目视角「合同金额」列(各码台账拆分承诺额)
             commitment_by_code=self._v2_commitment_by_code(None),  # 全量: 所有项目承诺
+            dicts_by_code=_scope_dicts_global,
         )
         return dict(all_out)
 
@@ -2874,14 +3022,32 @@ class MainWindow(
         """本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。
 
         ``inscope_projects`` = 归一化(strip+casefold)的项目名集合(取自可见叶子的 recognized
-        project)。返回 (names_by_code, amount_by_code), 只含这些项目的合同。空集合(无可识别项目)
-        时回退全局, 避免误清空。"""
+        project)。返回 (names_by_code, amount_by_code, dicts_by_code), 只含这些项目的合同。空集合(无可
+        识别项目)时回退全局, 避免误清空。
+
+        ★Owner 2026-06-24 加 dicts_by_code: presenter Branch B 显无流程合同 metadata 用; 全局
+        ContractMatchResult.dicts_by_project_code 在此按 inscope_projects 收敛, 同合同(name)只一份。"""
         from collections import defaultdict
 
         if not inscope_projects:
-            return dict(result.contract_names_by_code), dict(result.incurred_by_code)
+            # 全局: dicts_by_code 由 dicts_by_project_code 跨项目去重(按 contract_id) 合并。
+            dicts: dict = defaultdict(list)
+            seen: dict = defaultdict(set)
+            for (proj, code), ds in (result.dicts_by_project_code or {}).items():
+                for d in ds:
+                    cid = str(d.get("contract_id") or "")
+                    if cid and cid not in seen[code]:
+                        seen[code].add(cid)
+                        dicts[code].append(d)
+            return (
+                dict(result.contract_names_by_code),
+                dict(result.incurred_by_code),
+                dict(dicts),
+            )
         names: dict = defaultdict(list)
         amt: dict = defaultdict(float)
+        dicts: dict = defaultdict(list)
+        seen: dict = defaultdict(set)
         for (proj, code), v in (result.incurred_by_project_code or {}).items():
             if proj in inscope_projects:
                 amt[code] += v
@@ -2890,13 +3056,91 @@ class MainWindow(
                 for n in nms:
                     if n not in names[code]:
                         names[code].append(n)
-        return dict(names), {k: round(v, 2) for k, v in amt.items()}
+        for (proj, code), ds in (result.dicts_by_project_code or {}).items():
+            if proj in inscope_projects:
+                for d in ds:
+                    cid = str(d.get("contract_id") or "")
+                    if cid and cid not in seen[code]:
+                        seen[code].add(cid)
+                        dicts[code].append(d)
+        return (
+            dict(names),
+            {k: round(v, 2) for k, v in amt.items()},
+            dict(dicts),
+        )
+
+    def _v2_contract_match_fingerprint(self, split_engine) -> tuple:
+        """修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。
+
+        match_contracts 是纯函数, 输出仅依赖 (leaves, contracts, overrides)。本指纹 over-key 覆盖
+        全部输入维度, 任一变即重算 (owner 铁律: 宁可多重建, 绝不命中陈旧):
+          1-3. 合同台账 / 科目字典 / 主数据(含别名映射表)指纹 —— 含 sync 拉来的台账/字典/主数据变化
+          4. override 指纹 COUNT+MAX(updated_at)+SUM(revision) —— ★对抗审查漏洞#3: 15ms 时钟分辨率下
+             清空+重选同 row_id 两次 UPDATE 可能同 updated_at, COUNT 也没变 → 加 SUM(revision) 严格单调
+          5. _v2_db_generation —— ★对抗审查漏洞#1/#2: 项目别名(settings)/单格识别码 等编辑路径都 bump 它,
+             而它们不动 cloud_* 表 → 只靠表指纹会漏 (settings 表没 updated_at 列)
+          6. _v2_project_alias_version —— 别名 belt-and-suspenders
+          7. _v2_grid_content_fp() —— flow+split 内容指纹, 捕获叶子 (split_rows) 变化含 sync 拉来的拆分行
+        """
+        db = self._costflow_db
+        ledger_fp = dict_fp = master_fp = ""
+        try:
+            from costflow.services.split_cache import (
+                _contract_ledger_fingerprint,
+                _cost_code_dict_fingerprint,
+                _master_data_fingerprint,
+            )
+
+            ledger_fp = _contract_ledger_fingerprint(db)
+            dict_fp = _cost_code_dict_fingerprint(db)
+            master_fp = _master_data_fingerprint(db)
+        except Exception:
+            pass
+        override_fp = ""
+        try:
+            row = db.fetchone_ro(
+                "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at),'') AS mx, "
+                "COALESCE(SUM(revision),0) AS sr FROM cloud_contract_row_overrides "
+                "WHERE org_id='local' AND COALESCE(is_deleted,0)=0"
+            )
+            if row is not None:
+                override_fp = f"{int(row['n'] or 0)}:{row['mx']}:{int(row['sr'] or 0)}"
+        except Exception:
+            pass
+        return (
+            ledger_fp,
+            dict_fp,
+            master_fp,
+            override_fp,
+            int(getattr(self, "_v2_db_generation", 0)),
+            int(getattr(self, "_v2_project_alias_version", 0)),
+            self._v2_grid_content_fp() if hasattr(self, "_v2_grid_content_fp") else "",
+        )
 
     def _v2_compute_contract_match(self, split_engine):
-        """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。"""
+        """重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。
+
+        修#1: 按 7 段输入指纹缓存 (落实 owner line 2716 自己的 TODO「如需更快再加按输入指纹的缓存」)。
+        命中返回上次 ContractMatchResult (frozen dataclass, 无可变状态, 多次取出值字节相等)。
+        flag COSTFLOW_CONTRACT_MATCH_CACHE=0 退回每次现算。"""
+        import os as _os
+
         from costflow.views import presenter as _presenter  # noqa: F401 (上层已设上下文)
 
+        _cache_on = _os.environ.get("COSTFLOW_CONTRACT_MATCH_CACHE", "1") != "0"
+        _fp = None
+        if _cache_on and split_engine is not None and self._costflow_db is not None:
+            try:
+                _fp = self._v2_contract_match_fingerprint(split_engine)
+                _cached = getattr(self, "_v2_contract_match_cache", None)
+                if _cached is not None and _cached[0] == _fp:
+                    return _cached[1]
+            except Exception:
+                _fp = None
+
         try:
+            import time as _t_mod  # Wave7 instrument A: 合同匹配 4 段计时(仅缓存失效=真算时)
+
             from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
             from costflow.services.contract_matching import (
                 LeafKey,
@@ -2904,6 +3148,7 @@ class MainWindow(
                 match_contracts,
             )
 
+            _t0 = _t_mod.perf_counter()
             rec_by_id = {r.record_id: r for r in (self._costflow_records or [])}
             # 第二验收批·本批3/5: 合同台账 project_id 文本规范成主数据项目名(去 "S0042 " 前缀等),
             # 与叶子的 recognized_project_name 同口径, 让匹配 + 按项目 scoped 聚合对得上。
@@ -2956,9 +3201,32 @@ class MainWindow(
             # 重复合同导致的归属歧义)。台账装配+归一(_canon_project)+去重统一走 load_ledger_contracts。
             from costflow.services.contract_index import load_ledger_contracts
 
+            _t_leaves = _t_mod.perf_counter()
             contracts = load_ledger_contracts(self._costflow_db, "local", _canon_project)
+            _t_ledger = _t_mod.perf_counter()
             overrides = ContractRowOverrideDAO(self._costflow_db).all_overrides("local")
-            return match_contracts(leaves, contracts, overrides)
+            _t_ov = _t_mod.perf_counter()
+            result = match_contracts(leaves, contracts, overrides)
+            _t_match = _t_mod.perf_counter()
+            # Wave7 instrument A: 把 25s/次 的合同匹配拆 4 段写 perf.log, 下次卡顿一回放即知瓶颈在
+            # 收叶子 / 读台账 / 读 override / 匹配本体哪段。0 行为变化, 仅缓存失效真算时记一行。
+            try:
+                from costflow.services import perf_log as _pl
+
+                _pl.write(
+                    f"[perf] contract_match.breakdown "
+                    f"leaves={(_t_leaves - _t0) * 1000:.0f}ms "
+                    f"ledger={(_t_ledger - _t_leaves) * 1000:.0f}ms "
+                    f"overrides={(_t_ov - _t_ledger) * 1000:.0f}ms "
+                    f"match={(_t_match - _t_ov) * 1000:.0f}ms "
+                    f"n_leaves={len(leaves)} n_contracts={len(contracts)}"
+                )
+            except Exception:
+                pass
+            # 修#1: 存缓存 (指纹在函数顶部已算好); 失败/未算指纹时不存, 退回每次现算。
+            if _cache_on and _fp is not None and result is not None:
+                self._v2_contract_match_cache = (_fp, result)
+            return result
         except Exception as e:
             print(f"_v2_compute_contract_match warning: {e}")
             return None
@@ -4376,6 +4644,8 @@ class MainWindow(
                 self._v2_parent_row_dialogs.remove(d) if d in self._v2_parent_row_dialogs else None
             )
         )
+        # 修#11: 弹窗打开期间编辑只写库不重算, 关窗一次性刷新(在「移除列表」槽之后连接, 刷新时已不含本窗)。
+        self._v2_enter_batch_edit_dialog(dlg)
         return dlg
 
     def _v2_show_contract_processes(self, contract_id: str, contract_label: str = "") -> None:
@@ -4470,10 +4740,22 @@ class MainWindow(
         return
 
     def selected_sources(self):
-        return set(self.cmb_source_filter.checked_data())
+        return self._checked_or_unrestricted(self.cmb_source_filter)
 
     def selected_statuses(self):
-        return set(self.cmb_status_filter.checked_data())
+        return self._checked_or_unrestricted(self.cmb_status_filter)
+
+    @staticmethod
+    def _checked_or_unrestricted(box):
+        """勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。
+
+        owner 2026-06-24: 默认全勾=显示全部流程。返回空集而非全量集, 既是不过滤, 又能放行**列表外**
+        的新类型/状态(否则只勾已知项仍会挡掉未登记的状态, 漏流程)。部分勾选时照常按勾选集过滤。
+        """
+        checked = set(box.checked_data())
+        if len(checked) >= box.model().rowCount():
+            return set()
+        return checked
 
     def selected_combo_fields(self):
         return []
@@ -5254,7 +5536,6 @@ class MainWindow(
             "cost_summary": "成本汇总",
             "project_info": "项目信息",
             "flow": "流程视角",
-            "contract": "合约视角",
             "contract_ledger": "合同台账",
             "worker_roster": "工人名单",
             "cost_code": "科目视角",

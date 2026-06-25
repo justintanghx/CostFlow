@@ -317,21 +317,19 @@ class RedesignPhase789Test(unittest.TestCase):
             self.assertGreaterEqual(len(view.rows), 1)
             self.assertGreaterEqual(sum(row.values["flow_count"] for row in view.rows), 3)
 
-    def test_analysis_cost_code_contract_supplier_fee_and_metrics_views(self):
+    def test_analysis_cost_code_supplier_fee_and_metrics_views(self):
+        # owner 2026-06-24: 合约视角(contract planning)已删除, 本测试不再覆盖它。
         self.seed_flow_data()
         presenter = UnifiedAnalysisPresenter(self.db, self.cost_codes())
 
         cost_code_view = presenter.build_cost_code_view()
         unmatched = [row for row in cost_code_view.rows if row.section == "unmatched_scope"]
-        contract_view = presenter.build_contract_planning_view()
         supplier_view = presenter.build_supplier_view()
         fee_view = presenter.build_fee_category_view()
         metrics_view = presenter.build_cost_metrics_view()
 
         self.assertIn("01-00-0010", [row.values["scope_cost_code"] for row in cost_code_view.rows])
         self.assertEqual(unmatched[0].children[0].values["flow_cost_code"], "99-99-9999")
-        uncontracted = next(row for row in contract_view.rows if row.section == "uncontracted")
-        self.assertEqual(uncontracted.values["contract_amount_or_uncontracted_payment"], 500)
         # 两层: 供应商按识别收款单位归类(去映射), vendor_id 取识别 V1, 名取识别名。
         self.assertIn("V1", [row.values["vendor_id"] for row in supplier_view.rows])
         self.assertIn(

@@ -7,7 +7,6 @@ from collections.abc import Callable
 from PyQt6.QtCore import QPoint
 
 from costflow.services.right_click_actions import (
-    ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
     ACTION_TRANSLATE,
@@ -129,10 +128,6 @@ class GridInteractionMixin:
                     continue
                 seen.add(rec_id)
                 self._v2_download_single_row(rec_id)
-        elif action_id == ACTION_AI_ANALYZE:
-            # owner 2026-06-16: 「AI分析所选行」统一走新流程(读附件 → 对账 → 可编辑拆分弹窗 → 写回);
-            # 旧"无附件云端 LLM 分析"已退役; 重复的「本地核对所选行」入口已删。
-            self._v2_local_reconcile(context=context)
         elif action_id == ACTION_MODIFY_DETAILS:
             self._v2_show_right_click_details(
                 row_id,
@@ -433,6 +428,15 @@ class GridInteractionMixin:
                     ("打开下载文件夹", lambda: self._v2_open_row_folder(rec_id), True),
                 ]
             )
+            # AI 分析此流程造价(单条·owner 大改造III): 同 FLOW/COST_CODE 门控 + 取 record_id。
+            if hasattr(self, "_v2_ai_cost_analysis_single"):
+                download_actions.append(
+                    (
+                        "AI 分析此流程造价",
+                        lambda rid=rec_id: self._v2_ai_cost_analysis_single(rid),
+                        True,
+                    )
+                )
         if download_actions:
             sections.append(GridContextMenuSection(actions=download_actions, separator_before=True))
 

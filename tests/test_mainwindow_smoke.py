@@ -47,27 +47,10 @@ def test_construct_main_window(main_window):
     assert main_window._v2_dyn_grid is not None
     assert main_window._v2_view_mode == ViewMode.FLOW
     assert main_window._costflow_db is not None
-
-
-def test_local_ai_wiring_end_to_end(main_window):
-    # 大改造III F: 本地AI 接线冒烟(不需真装 Ollama)——文档抽取器走结构化文件。
-    win = main_window
-    # 文档抽取器: 未启用本地AI → 仍能处理结构化文件(无需模型)。
-    extractor = win._v2_doc_extractor()
-    import tempfile
-
-    from costflow.services.doc_intelligence import SourceKind
-
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".csv", delete=False, encoding="utf-8", newline=""
-    ) as f:
-        f.write("Code,Amt\n01-00-0000,100\n")
-        path = f.name
-    res = extractor(path)
-    assert res.kind == SourceKind.STRUCTURED
-    assert res.rows[0] == ["Code", "Amt"]
     # 选中行助手在无选中时返回空列表(不崩)。
-    assert win._v2_selected_records() == []
+    # (AI 大清洗: 原 test_local_ai_wiring_end_to_end 的文档抽取器接线已退役删除,
+    # 此处保留通用「无选中→空列表」的冒烟断言。)
+    assert main_window._v2_selected_records() == []
 
 
 def test_language_toggle_retranslates_view_bar(main_window):

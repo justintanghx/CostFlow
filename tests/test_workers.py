@@ -8,7 +8,6 @@ import sys
 import types
 
 from costflow.workers import (
-    AIAnalyzeWorker,
     DataSourceImportWorker,
     ExcelLoadWorker,
     LarkProLoadWorker,
@@ -62,12 +61,12 @@ def test_workbook_controller_uses_canonical_workers():
 
 
 def test_analysis_controller_uses_canonical_workers():
-    # The AI / data-source workers moved with the analysis cluster into the
+    # The data-source worker moved with the analysis cluster into the
     # AnalysisMixin module, which must reference the canonical costflow.workers
-    # classes (no divergent local copies).
+    # class (no divergent local copies).
+    # (AI 大清洗: AIAnalyzeWorker 随 ai_worker.py 退役删除, 不再断言。)
     from costflow.app.controllers import analysis
 
-    assert analysis.AIAnalyzeWorker is AIAnalyzeWorker
     assert analysis.DataSourceImportWorker is DataSourceImportWorker
 
 
@@ -168,55 +167,6 @@ def test_split_worker_skips_record_user_modified_midrun(qapp):
     # record 2 被跳过(未进 auto_split), 用户手改行原样保留; 1/3 照常重拆。
     assert engine.split_ids == [1, 3]
     assert isinstance(engine.rows_by_record[2][0], _UserRow)
-
-
-def _fake_ai_module(provider=object()):
-    mod = types.ModuleType("costflow.services.ai")
-
-    class AIAnalysisOptions:
-        def __init__(self, **kw):
-            self.kw = kw
-
-    def build_provider(name, model=None, base_url=None):
-        return provider
-
-    def analyze_row_text(prov, payload, **kw):
-        return f"raw:{payload.get('row_id')}"
-
-    def parse_analysis_response(raw, payload):
-        return {"row_id": payload.get("row_id"), "analysis": raw, "suggestions": []}
-
-    mod.AIAnalysisOptions = AIAnalysisOptions
-    mod.build_provider = build_provider
-    mod.analyze_row_text = analyze_row_text
-    mod.parse_analysis_response = parse_analysis_response
-    return mod
-
-
-def test_ai_worker_runs(qapp, monkeypatch):
-    monkeypatch.setitem(sys.modules, "costflow.services.ai", _fake_ai_module())
-    worker = AIAnalyzeWorker(
-        {"provider": "openai"}, [{"row_id": "1"}, {"row_id": "2"}], {"tasks": ["t"]}
-    )
-    results, progress = [], []
-    worker.finished_ok.connect(lambda r: results.append(r))
-    worker.progress.connect(lambda *a: progress.append(a))
-    worker.run()
-    assert len(results) == 1
-    rows = results[0]
-    assert len(rows) == 2
-    assert all(r["ok"] for r in rows)
-    assert rows[0]["analysis"] == "raw:1"
-    assert progress  # progress was reported
-
-
-def test_ai_worker_provider_none_fails(qapp, monkeypatch):
-    monkeypatch.setitem(sys.modules, "costflow.services.ai", _fake_ai_module(provider=None))
-    worker = AIAnalyzeWorker({}, [{"row_id": "1"}], {})
-    failed = []
-    worker.failed.connect(lambda msg: failed.append(msg))
-    worker.run()
-    assert failed and "Provider" in failed[0]
 
 
 def test_translation_worker_runs(qapp, monkeypatch):

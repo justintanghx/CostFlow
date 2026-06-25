@@ -45,6 +45,34 @@ class ProjectScopedAggregateTest(unittest.TestCase):
         self.assertEqual(res.incurred_by_project_code[("61 irving", "01-56-0011")], 8000.0)
 
 
+class DictsByProjectCodeTest(unittest.TestCase):
+    """★Owner 2026-06-24 科目视角合同范围列 metadata 补漏: dicts_by_project_code 上行完整 dict
+    (含 vendor/contract_method/total_amount), 供 presenter Branch B 显完整 metadata。"""
+
+    def test_dicts_by_project_code_contains_full_metadata(self):
+        contracts = [
+            _c("c1", "Framing", "Inhouse", "560 Madrone", 100000, [("06-11-0000", 40000)]),
+        ]
+        res = match_contracts([], contracts)
+        ds = res.dicts_by_project_code[("560 madrone", "06-11-0000")]
+        self.assertEqual(len(ds), 1)
+        d = ds[0]
+        self.assertEqual(d["name"], "Framing")
+        self.assertEqual(d["vendor"], "Inhouse")
+        self.assertEqual(d["total_amount"], 100000)
+        # contract_method 由 LedgerContract 默认 "" → 不在断言中(但字段存在)。
+        self.assertIn("contract_method", d)
+
+    def test_dicts_by_project_code_dedups_same_contract_per_pkey(self):
+        # 同一合同在同 (项目, 码) 只入一次, 多 split lines 不重复。
+        contracts = [
+            _c("c1", "A", "V", "P", 100, [("06-11-0000", 60), ("06-11-0000", 40)]),
+        ]
+        res = match_contracts([], contracts)
+        ds = res.dicts_by_project_code[("p", "06-11-0000")]
+        self.assertEqual(len(ds), 1)
+
+
 class FlowMatchTest(unittest.TestCase):
     def _contracts(self):
         return [_c("c1", "合同A", "ABC", "P1", 300000, [("04-42-0010", 200000)])]

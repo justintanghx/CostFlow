@@ -12,6 +12,7 @@ from typing import Callable, Optional, Sequence
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
@@ -87,7 +88,11 @@ def _field_label(field_key: str) -> str:
 
 
 class ChangeLogDialog(QDialog):
-    """每项目/全局「修改记录」只读表 + 删除行「恢复」按钮。"""
+    """每项目/全局「修改记录」只读表 + 删除行「恢复」按钮。
+
+    ★Bug2 项目作用域切换(owner 2026-06-24): 接 ``on_reload(project_id) → records`` 回调后, 顶上加
+    「项目↔全部」切换按钮; 入口默认作用域由 ``initial_project_id`` 给定(空=以全局开)。
+    """
 
     def __init__(
         self,
@@ -95,6 +100,9 @@ class ChangeLogDialog(QDialog):
         *,
         title: str = "修改记录",
         on_restore: Optional[Callable[[int], None]] = None,
+        on_reload: Optional[Callable[[str], Sequence[dict]]] = None,
+        initial_project_id: str = "",
+        initial_project_name: str = "",
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -102,9 +110,26 @@ class ChangeLogDialog(QDialog):
         self.setWindowTitle(_lbl(title))
         self.resize(960, 520)
         self._on_restore = on_restore
+        self._on_reload = on_reload
+        self._initial_pid = str(initial_project_id or "")
+        self._initial_pname = str(initial_project_name or "")
+        # 当前作用域: "" = 全局; 非空 = 项目 id。决定切换按钮文案与下次载入数据源。
+        self._current_pid = self._initial_pid
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(_lbl(title + "（删除的行可点「恢复」找回）")))
+        self._heading = QLabel(self._heading_text())
+        layout.addWidget(self._heading)
+        # ★Bug2: 顶部「作用域」工具栏 = 一个切换按钮(只有 on_reload 给到时才显, 否则保持旧静态行为)。
+        if self._on_reload is not None and (self._initial_pid or self._initial_pname):
+            bar = QHBoxLayout()
+            self._scope_btn = QPushButton(self._scope_button_text(), self)
+            self._scope_btn.setToolTip(_lbl("在「本项目」与「全部」修改记录之间切换"))
+            self._scope_btn.clicked.connect(self._on_scope_toggle)
+            bar.addWidget(self._scope_btn)
+            bar.addStretch()
+            layout.addLayout(bar)
+        else:
+            self._scope_btn = None
         table = QTableWidget(0, len(_COLUMNS), self)
         table.setObjectName("change_log_table")
         table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
@@ -113,8 +138,50 @@ class ChangeLogDialog(QDialog):
         self.table = table
         self._fill(records)
         layout.addWidget(table, 1)
-        if not records:
-            layout.addWidget(QLabel(_lbl("（暂无修改记录）")))
+        self._empty_label = QLabel(_lbl("（暂无修改记录）")) if not records else None
+        if self._empty_label is not None:
+            layout.addWidget(self._empty_label)
+
+    # ---- scope toggle helpers (Bug2) ----
+    def _heading_text(self) -> str:
+        if self._current_pid:
+            base = "本项目修改记录"
+            if self._initial_pname:
+                base = f"修改记录（{self._initial_pname}）"
+            return _lbl(base + "（删除的行可点「恢复」找回）")
+        return _lbl("修改记录（删除的行可点「恢复」找回）")
+
+    def _scope_button_text(self) -> str:
+        # 当前按项目展示 → 按钮显「显示全部」; 当前全局 → 按钮显「切回当前项目」。
+        if self._current_pid:
+            return _lbl("显示全部修改记录")
+        if self._initial_pname:
+            return _lbl(f"只看当前项目（{self._initial_pname}）")
+        return _lbl("只看当前项目")
+
+    def _on_scope_toggle(self) -> None:
+        if self._on_reload is None:
+            return
+        # 切换: 全局 ⇄ 入口默认项目。
+        next_pid = "" if self._current_pid else self._initial_pid
+        try:
+            records = self._on_reload(next_pid) or []
+        except Exception as e:  # noqa: BLE001
+            print(f"change log reload warning: {e}")
+            return
+        self._current_pid = next_pid
+        # 重渲染: 表先清空再 _fill; 标题/按钮文案/空提示同步。
+        self.table.setRowCount(0)
+        self._fill(records)
+        if self._empty_label is not None:
+            self._empty_label.setVisible(not records)
+        elif not records:
+            # 入口时有数据现在没数据 → 后置补一个空标签。
+            self._empty_label = QLabel(_lbl("（暂无修改记录）"), self)
+            self.layout().addWidget(self._empty_label)
+        self._heading.setText(self._heading_text())
+        if self._scope_btn is not None:
+            self._scope_btn.setText(self._scope_button_text())
 
     @staticmethod
     def _object_label(rec: dict) -> str:

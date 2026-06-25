@@ -33,6 +33,7 @@ declare tbls text[] := array[
   'cloud_project_master','cloud_vendor_master','cloud_vendor_mapping',
   'cloud_cost_code_dict','cloud_custom_cell_values','cloud_contract_ledger',
   'cloud_contract_ledger_lines','cloud_worker_master','cloud_permission_rules',
+  'cloud_cost_code_overrides',
   'cell_state'
 ];
 begin
@@ -101,10 +102,15 @@ declare handshake_tbls text[] := array[
   'cloud_project_budget_versions','cloud_project_budget_tabs','cloud_budget_import_batches',
   'cloud_budget_rows','cloud_cost_snapshots','cloud_report_versions',
   'cloud_contract_row_overrides','cloud_custom_columns','cloud_user_column_preferences',
-  'cloud_filter_synonyms','cloud_user_project_permissions'
+  'cloud_filter_synonyms','cloud_user_project_permissions',
+  'cloud_cost_code_overrides',
+  -- AI 造价分析结果(本地/远端表名 ai_cost_analysis, 无 cloud_ 前缀; revision 稳定走握手)。
+  'ai_cost_analysis'
 ];
 begin
-  -- 先全卸(含旧误挂的 source_batches/audit_log)
+  -- 先全卸(含旧误挂的 source_batches/audit_log)。注: 下面只扫 cloud_% 前缀;
+  -- 无前缀的握手表(ai_cost_analysis)单独 drop 一次, 保证本块整体幂等可重跑。
+  execute 'drop trigger if exists cf_reject_stale_write on public.ai_cost_analysis';
   for t in
     select table_name from information_schema.columns
      where table_schema='public' and column_name='revision' and table_name like 'cloud_%'

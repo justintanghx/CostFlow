@@ -238,12 +238,21 @@ def budget_leaf_codes(budget_by_code: Dict[str, float]) -> Set[str]:
 
 
 def dynamic_cost(incurred: float, budget: float = 0.0, override_unincurred=None) -> DynamicCost:
+    """动态成本 = 已发生 + 待发生(纯数值, 不返 None)。
+
+    数值口径(与显示口径区分): 此函数永远返浮点 ``unincurred``, 供 dynamic = incurred + unincurred
+    上层进一步求和、与 budget 对账。**显示层的「严格 > 时空白」**由 ``compute_three_cols`` 单独
+    处理 —— 两者数学等价(数值上 budget==incurred 时 unincurred=0, 显示上空白), 互不冲突。
+
+    owner 2026-06-24 大改造起, 公式从 ``max(0, budget-incurred)`` 改为「budget > incurred 严格判断」,
+    数学结果一致(>0 时取差, 否则 0)。``override_unincurred`` 非空时直接覆盖, dynamic 也含覆盖值。
+    """
     if override_unincurred not in (None, ""):
         unincurred = to_float(override_unincurred)
-    elif budget:
-        unincurred = max(0.0, to_float(budget) - to_float(incurred))
     else:
-        unincurred = 0.0
+        b = to_float(budget)
+        i = to_float(incurred)
+        unincurred = (b - i) if b > i else 0.0
     incurred_value = round(to_float(incurred), 2)
     unincurred_value = round(unincurred, 2)
     return DynamicCost(
@@ -251,3 +260,106 @@ def dynamic_cost(incurred: float, budget: float = 0.0, override_unincurred=None)
         unincurred=unincurred_value,
         dynamic=round(incurred_value + unincurred_value, 2),
     )
+
+
+def compute_three_cols(
+    incurred,
+    budget,
+    override_unincurred=None,
+    *,
+    has_budget: Optional[bool] = None,
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """owner 2026-06-24 大改造统一公式: 返叶子的 (待发生, 预算超支, 预算结余) 三元组。
+
+    显示层口径(与数值层 ``dynamic_cost`` 区分):
+      * **待发生** = ``budget - incurred`` 当且仅当 ``budget > incurred``(严格 >), 否则 ``None``(空白)
+        ——除非 override 非空, 则待发生 = 用户手改值(允许 0、负数也按字面值)。
+      * **预算超支** = ``dynamic - budget`` 当且仅当 ``dynamic > budget`` 严格 >, 否则 ``None``;
+        ``dynamic`` = ``incurred + (unincurred or 0)``。覆盖 unincurred 后, 超支按新 dynamic 算
+        (owner 第3条「超支不允许改」: 用户改的是待发生, 超支永远跟随重算)。
+      * **预算结余** = ``budget - dynamic`` 当且仅当 ``budget > dynamic`` 严格 >, 否则 ``None``。
+      * **超支 / 结余 严格互斥**: ``budget == dynamic`` 时两者都 ``None``(空白)。
+
+    ``has_budget`` 为 False(明确传入)且无 override → 三列全 ``None``(无预算的码不显示这些列, 防
+    噪音)。``has_budget=None`` 时自动按 ``budget > 0`` 推断, 与旧逻辑兼容。
+
+    None 语义 ≠ 0: presenter 用 None 显空白, 父级求和把 None 当 0 加但若全 None 父级保 None
+    (见 ``rollup_three_cols_from_leaves``)。纯函数, 无 Qt 依赖, 无副作用。
+    """
+    i = round(to_float(incurred), 2)
+    b = round(to_float(budget), 2)
+    if has_budget is None:
+        has_budget = bool(b)
+    has_override = override_unincurred not in (None, "")
+
+    if has_override:
+        un_val: Optional[float] = round(to_float(override_unincurred), 2)
+    elif not has_budget:
+        un_val = None
+    elif b > i:
+        un_val = round(b - i, 2)
+    else:
+        un_val = None  # budget <= incurred → 待发生空白(严格 >)
+
+    dyn = round(i + (un_val if un_val is not None else 0.0), 2)
+
+    if not has_budget and not has_override:
+        return (un_val, None, None)  # 无预算无覆盖, 三列全空
+
+    overrun: Optional[float] = round(dyn - b, 2) if dyn > b else None
+    surplus: Optional[float] = round(b - dyn, 2) if b > dyn else None
+    return (un_val, overrun, surplus)
+
+
+def rollup_three_cols_from_leaves(
+    leaf_three_by_code: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]],
+    target_codes: Optional[Iterable[str]] = None,
+) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]]:
+    """owner 2026-06-24 大改造铁律「父级 = Σ 叶子」: 把叶子的三元组卷到所有层级父级。
+
+    ``leaf_three_by_code[code]`` = ``(unincurred, overrun, surplus)`` —— 三列各自独立按
+    Cost Code 层级求和。父级(L1/L2)出现在结果里当且仅当: ① 它在 ``target_codes`` 中,
+    或 ② 它是某有数据叶子的祖先(``code_ancestors`` 得出)。叶子原样保留。
+
+    **None 语义**: 求和时 None 当 0 加; 但若**所有**参与求和的值都是 None(该父级整组都空白),
+    父级结果保留 None(继续显空白, 不强行变 0)。常见场景: 某 L2 下全部叶子既未超支也无结余,
+    L2 的 overrun/surplus 应空白而非显 "0.00"。
+
+    **承前**(owner 2026-06-18 #10 修复退役): 旧版 footer 对待发生用 ``max(0, 预算总-已发生)``
+    锚定整范围(P1 唯一口径) 防 "合计待发生 > 预算总额" 的不可能数字; 大改造起 owner 明确接受
+    "合计可能 > 预算总额"(因预算挂叶子/已发生记父级的常见错位, Σ 叶子是干净 Excel 行为)。
+
+    纯函数, 无 Qt 依赖。``target_codes`` 含字典里存在但本期无数据的父级码(为科目视角显小计行)。
+    """
+    targets: Set[str] = set(target_codes or ()) | set(leaf_three_by_code.keys())
+    for code in list(leaf_three_by_code.keys()):
+        targets.update(code_ancestors(code))
+
+    # 每列 (un/ov/su) 分别累加; 各码各列独立 None 跟踪。
+    # 累加器: {code: [sum, has_any_non_none]} 各列一份。
+    acc_un: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
+    acc_ov: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
+    acc_su: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
+
+    for code, (un, ov, su) in leaf_three_by_code.items():
+        nodes = [code] + code_ancestors(code)
+        for node in nodes:
+            if node not in acc_un:
+                continue
+            if un is not None:
+                acc_un[node][0] += float(un)
+                acc_un[node][1] = True
+            if ov is not None:
+                acc_ov[node][0] += float(ov)
+                acc_ov[node][1] = True
+            if su is not None:
+                acc_su[node][0] += float(su)
+                acc_su[node][1] = True
+
+    out: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
+    for c in targets:
+        u_val = round(acc_un[c][0], 2) if acc_un[c][1] else None
+        o_val = round(acc_ov[c][0], 2) if acc_ov[c][1] else None
+        s_val = round(acc_su[c][0], 2) if acc_su[c][1] else None
+        out[c] = (u_val, o_val, s_val)
+    return out

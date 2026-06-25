@@ -67,7 +67,8 @@ class _FakeWin(GridMixin):
         return _Result()
 
     def _v2_scoped_contract_maps(self, result, inscope):
-        return {}, {}
+        # ★Owner 2026-06-24 加 dicts_by_code 第三返回(科目视角合同范围列 metadata 补漏)。
+        return {}, {}, {}
 
     def _v2_commitment_by_code(self, scope):
         return None

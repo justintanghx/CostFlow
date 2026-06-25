@@ -25,7 +25,6 @@ from .project_views import (
 
 VIEW_FLOW = "flow"
 VIEW_COST_CODE = "cost_code"
-VIEW_CONTRACT_PLANNING = "contract_planning"
 VIEW_SUPPLIER = "supplier"
 VIEW_FEE_CATEGORY = "fee_category"
 VIEW_COST_METRICS = "cost_metrics"
@@ -152,91 +151,6 @@ class UnifiedAnalysisPresenter:
                 )
             )
         return AnalysisView(VIEW_COST_CODE, tuple(rows))
-
-    def build_contract_planning_view(self) -> AnalysisView:
-        return self._cached_view("contract", self._build_contract_planning_view_uncached)
-
-    def _build_contract_planning_view_uncached(self) -> AnalysisView:
-        detail_rows = self._detail_rows()
-        contract_rows = _contract_rows_by_split(self.db)
-        grouped: dict[str, list[AnalysisRow]] = {}
-        for row in detail_rows:
-            contract = contract_rows.get(str(row.values.get("split_row_id") or ""))
-            key = (
-                str(contract.get("contract_id") or "__uncontracted__")
-                if contract
-                else "__uncontracted__"
-            )
-            values = dict(row.values)
-            if contract:
-                values.update(
-                    {
-                        "contract_plan_no": contract.get("planned_no") or "",
-                        "contract_plan_name": contract.get("planned_name") or "",
-                        "contract_planned_amount": _to_float(contract.get("planned_amount")),
-                        "contract_name": contract.get("name") or "",
-                        "contract_amount_or_uncontracted_payment": _to_float(
-                            contract.get("amount_override")
-                        ),
-                    }
-                )
-            else:
-                values.update(
-                    {
-                        "contract_plan_no": "",
-                        "contract_plan_name": "",
-                        "contract_planned_amount": 0.0,
-                        "contract_name": "",
-                        "contract_amount_or_uncontracted_payment": _to_float(
-                            row.values.get("split_amount")
-                        ),
-                    }
-                )
-            values["paid_amount"] = _to_float(row.values.get("split_amount"))
-            values["remaining_unpaid_amount"] = round(
-                values["contract_amount_or_uncontracted_payment"] - values["paid_amount"], 2
-            )
-            grouped.setdefault(key, []).append(
-                AnalysisRow(
-                    row_key=f"contract_detail:{row.row_key}",
-                    section="detail",
-                    group_key=key,
-                    values=values,
-                )
-            )
-        out = []
-        for key, children in grouped.items():
-            out.append(
-                AnalysisRow(
-                    row_key=f"contract:{key}",
-                    section="uncontracted" if key == "__uncontracted__" else "confirmed",
-                    group_key=key,
-                    values={
-                        "contract_id": "" if key == "__uncontracted__" else key,
-                        "paid_amount": round(
-                            sum(_to_float(child.values.get("paid_amount")) for child in children), 2
-                        ),
-                        "contract_amount_or_uncontracted_payment": round(
-                            sum(
-                                _to_float(
-                                    child.values.get("contract_amount_or_uncontracted_payment")
-                                )
-                                for child in children
-                            ),
-                            2,
-                        ),
-                        "remaining_unpaid_amount": round(
-                            sum(
-                                _to_float(child.values.get("remaining_unpaid_amount"))
-                                for child in children
-                            ),
-                            2,
-                        ),
-                    },
-                    children=tuple(children),
-                )
-            )
-        return AnalysisView(VIEW_CONTRACT_PLANNING, tuple(out))
 
     def build_supplier_view(self) -> AnalysisView:
         return self._cached_view("supplier", self._build_supplier_view_uncached)

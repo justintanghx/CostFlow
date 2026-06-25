@@ -15,7 +15,6 @@ from costflow.services.permissions import (
 )
 from costflow.services.project_views import CostSummaryPresenter, FormulaLineage
 from costflow.services.right_click_actions import (
-    ACTION_AI_ANALYZE,
     ACTION_DOWNLOAD,
     ACTION_TRANSLATE,
     DownloadResult,
@@ -136,12 +135,10 @@ class RedesignPhase1415Test(unittest.TestCase):
             selected_row_ids=["1-L1"],
         )
         downloader = MockDownloader()
-        ai_provider = MockAIProvider()
         service = RightClickActionService(
             self.db,
             translator=lambda text: f"ZH:{text}",
             downloader=downloader,
-            ai_provider=ai_provider,
         )
 
         translated = service.translate_selection(context)
@@ -169,16 +166,6 @@ class RedesignPhase1415Test(unittest.TestCase):
         self.assertEqual(downloader.requests[0].record_key, "rk1")
         self.assertTrue(self.db.fetchone("SELECT * FROM downloads_index WHERE record_id=1"))
 
-        analyzed = service.ai_analyze_selection(context)
-        self.assertTrue(analyzed.allowed)
-        payload = ai_provider.payloads[0]
-        self.assertEqual(payload["record_key"], "rk1")
-        self.assertEqual(payload["source_key"], "speed_lark")
-        self.assertEqual(payload["request_no"], "REQ-1")
-        self.assertEqual(payload["row_id"], "1-L1")
-        self.assertEqual(payload["field_key"], "flow_reason")
-        self.assertEqual(payload["selected_text"], "install framing")
-
         self.create_user("guest", {ROLE_GUEST})
         PermissionService(self.db).set_project_permission(
             ProjectPermission("guest", "P1", can_view=True)
@@ -187,14 +174,11 @@ class RedesignPhase1415Test(unittest.TestCase):
         self.assertFalse(denied.allowed)
 
         self.create_user("editor", {ROLE_EDITOR})
-        # 权限重做(owner 2026-06-16): 查看「只读非隐藏」对编辑者始终放行(P1 / P2 都能 AI 分析)。
-        self.assertTrue(service.ai_analyze_selection(context, user_id="editor").allowed)
         p2_context = SelectionResolver().resolve(
             view_key="flow",
             rows=rows,
             selected_cells=[("2-L1", "flow_reason")],
         )
-        self.assertTrue(service.ai_analyze_selection(p2_context, user_id="editor").allowed)
         # 但「写回」类编辑受可编辑范围约束: 圈定仅 P1 → P1 可写回翻译, 范围外 P2 只读。
         PermissionService(self.db).set_edit_scope("editor", project_ids=["P1"])
         self.assertTrue(
@@ -209,7 +193,6 @@ class RedesignPhase1415Test(unittest.TestCase):
         }
         self.assertTrue(actions[ACTION_TRANSLATE])
         self.assertTrue(actions[ACTION_DOWNLOAD])
-        self.assertTrue(actions[ACTION_AI_ANALYZE])
 
     def test_phase14_modify_details_manual_formula_override_and_conflict(self):
         rows = self.sample_rows()
@@ -420,15 +403,6 @@ class MockDownloader:
             DownloadResult(request, f"C:/tmp/{request.record_key}.pdf", "success")
             for request in requests
         )
-
-
-class MockAIProvider:
-    def __init__(self):
-        self.payloads = ()
-
-    def analyze(self, payloads):
-        self.payloads = payloads
-        return {"ok": True}
 
 
 def _remove_db_files(path):

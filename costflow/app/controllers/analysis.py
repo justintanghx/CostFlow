@@ -39,6 +39,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow import amount_classifier as ac
 from costflow.app.controllers.editing import CellEditCommand
 from costflow.constants import (
     SOURCE_PAYMENT_LARK,
@@ -47,7 +48,7 @@ from costflow.constants import (
 )
 from costflow.paths import inputs_dir
 from costflow.text_utils import clean_text
-from costflow.workers import AIAnalyzeWorker, DataSourceImportWorker
+from costflow.workers import DataSourceImportWorker
 
 
 class AnalysisMixin:
@@ -1304,6 +1305,14 @@ class AnalysisMixin:
         except Exception:
             ViewMode = None  # noqa: N806
 
+        # --- AI 造价分析(批量 + 汇总窗) ---
+        if action_id == "ai.batch_cost_analysis":
+            self._v2_batch_ai_cost_analysis()
+            return
+        if action_id == "ai.cost_analysis_summary":
+            self._v2_open_ai_cost_summary()
+            return
+
         # --- 自动更新数据库 ---
         if action_id == "auto_update.speed_lark":
             self.start_lark_data_refresh(sources={SOURCE_SPEED_LARK})
@@ -1464,21 +1473,6 @@ class AnalysisMixin:
             return
 
         # --- AI / 翻译 ---
-        if action_id == "ai.analyze_filtered":
-            self._v2_prepare_ai_analysis()
-            return
-        if action_id == "ai.settings":
-            self._open_ai_settings()
-            return
-        if action_id == "ai.local_settings":
-            self._v2_open_local_ai_settings()
-            return
-        if action_id == "ai.health_check":
-            self._v2_open_health_check()
-            return
-        if action_id == "ai.file_translate":
-            self._v2_open_file_translate()
-            return
         if action_id == "ai.install_translation_model":
             self._v2_install_local_translation_model()
             return
@@ -1904,7 +1898,10 @@ class AnalysisMixin:
     def _v2_show_change_log(self, project_id=None) -> None:
         """条23: 打开「修改记录」对话框, 显示增/删/改 + 恢复被删行。
 
-        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。"""
+        ``project_id`` 非空 → 只看该项目(交易行右键入口); 否则全部(主数据工具条入口)。
+        ★Bug2(owner 2026-06-24): 对话框现在带「项目↔全部」切换按钮, 传入 ``on_reload`` 回调让用户在
+        弹窗内手动切换数据源; ``initial_project_id`` 记下入口默认的项目作用域(为空=以全局开)。
+        """
         if self._costflow_db is None:
             return
         try:
@@ -1912,21 +1909,73 @@ class AnalysisMixin:
             from costflow.views.change_log_dialog import ChangeLogDialog
 
             dao = ChangeLogDAO(self._costflow_db)
-            if project_id:
-                records = dao.list_by_project(str(project_id), limit=500)
-                title = "本项目修改记录"
-            else:
-                records = dao.list_global(limit=500)
-                title = "修改记录"
-            records = self._v2_humanize_change_records(records)
+            initial_pid = str(project_id or "")
+
+            def _load(pid: str):
+                if pid:
+                    recs = dao.list_by_project(pid, limit=500)
+                else:
+                    recs = dao.list_global(limit=500)
+                return self._v2_humanize_change_records(recs)
+
+            # 入口默认作用域: 给项目 id → 显本项目; 否则显全局。
+            records = _load(initial_pid)
+            title = "本项目修改记录" if initial_pid else "修改记录"
+            # 给「切回当前项目」按钮一个可读项目名(如有)。
+            initial_pname = ""
+            if initial_pid:
+                try:
+                    res = self._v2_project_resolver().resolve_token(initial_pid) if hasattr(self, "_v2_project_resolver") else None
+                    initial_pname = str(getattr(res, "project_name", "") or "") if res else ""
+                except Exception:
+                    initial_pname = ""
             dlg = ChangeLogDialog(
-                records, title=title, on_restore=self._v2_restore_change, parent=self
+                records,
+                title=title,
+                on_restore=self._v2_restore_change,
+                on_reload=_load,
+                initial_project_id=initial_pid,
+                initial_project_name=initial_pname,
+                parent=self,
             )
             dlg.exec()
         except Exception as e:  # noqa: BLE001
             from PyQt6.QtWidgets import QMessageBox
 
             QMessageBox.warning(self, "修改记录", f"打开失败：\n{e}")
+
+    def _v2_current_changelog_project_id(self):
+        """★Bug2(owner 2026-06-24): 顶部项目筛选**单选 1 个项目**时返回该项目 id(=「当前项目」语义);
+        0 选 / 全部 / 多选 → 返回 None(= 全局)。供「账户▾→修改记录…」智能入口判默认作用域。
+
+        项目筛选 state 里 ``selected_names`` 是项目名集合, 用 ProjectResolver 解析回 project_id。
+        失败一律退化到 None(全局), 永不抛错断送菜单。"""
+        try:
+            pf = getattr(self, "_v2_project_filter", None)
+            if pf is None:
+                return None
+            state = pf.state()
+            names = getattr(state, "selected_names", None) or set()
+            if len(names) != 1:
+                return None
+            name = next(iter(names))
+            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            if resolver is None:
+                return None
+            res = resolver.resolve_token(str(name))
+            pid = str(getattr(res, "project_id", "") or "")
+            return pid or None
+        except Exception:
+            return None
+
+    def _v2_show_change_log_smart(self) -> None:
+        """★Bug2(owner 2026-06-24): 账户▾→「修改记录…」智能入口。
+
+        顶部项目筛选**单选**了 1 个项目 → 默认按该项目作用域打开; 否则 → 默认全局。
+        对话框顶上有「项目↔全部」切换按钮, owner 可手切。
+        """
+        pid = self._v2_current_changelog_project_id()
+        self._v2_show_change_log(project_id=pid)
 
     def _v2_show_admin_log(self) -> None:
         """审计重做 Step3: 打开「管理日志」—— 只显权限/角色/账号等**管理操作**(kind='admin'),
@@ -2302,6 +2351,15 @@ class AnalysisMixin:
             more = f" 等 {len(affected)} 个项目" if len(affected) > 5 else ""
             msg += f"\n涉及项目: {preview}{more}。"
         QMessageBox.information(self, "合同台账导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(行数+文件名), 不淹账本。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="contract_line",
+            row_count=n,
+            file_name=_os.path.basename(path or ""),
+            view_label="合同台账导入",
+            label=f"{verb} 合同台账·{n} 份",
+        )
 
     def _v2_import_project_areas(self) -> None:
         """项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写
@@ -2792,6 +2850,15 @@ class AnalysisMixin:
         if purged:
             msg += f"\n清理历史空工种行 {purged} 条。"
         QMessageBox.information(self, "工人名单导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(新增/更新/清理 行数)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="worker",
+            row_count=int(added + updated),
+            file_name=_os.path.basename(path or ""),
+            view_label="工人名单导入",
+            label=f"工人名单导入·新增{added}·更新{updated}",
+        )
 
     def _v2_import_off_process_cost(self) -> None:
         """无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。
@@ -2923,6 +2990,16 @@ class AnalysisMixin:
         if bad_date:
             msg += f"\n其中 {bad_date} 条支付时间非 8 位 YYYYMMDD(已照原样导入, 但不会进付款视角分月, 请在表里更正)。"
         QMessageBox.information(self, "无流程成本导入", msg)
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 在已有逐行 insert 之上加一条汇总「修改记录」, 方便 owner
+        # 在记录里一眼看到"哪天/谁/从哪个文件导了多少条"——逐行记保留细节, 汇总记给纵览。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="off_process_cost",
+            row_count=added,
+            file_name=_os.path.basename(path or ""),
+            view_label="无流程成本导入",
+            label=f"无流程成本导入·{added} 条",
+        )
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
@@ -3119,17 +3196,6 @@ class AnalysisMixin:
         box.exec()
         return box.clickedButton() is go
 
-    def _v2_open_local_ai_settings(self):
-        """打开本地 AI(Ollama)设置: 地址/模型/检测/启用 → save_config(大改造III F-M1)。"""
-        try:
-            from costflow.views.local_ai_settings_dialog import LocalAISettingsDialog
-
-            LocalAISettingsDialog(self, db=self._costflow_db).exec()
-        except Exception as e:  # noqa: BLE001
-            from PyQt6.QtWidgets import QMessageBox
-
-            QMessageBox.warning(self, "本地 AI 设置", f"打开失败：\n{e}")
-
     def _v2_install_local_translation_model(self):
         """把「随软件附带」的本地翻译模型移植进 Ollama 仓库(纯本地文件拷贝, 免下载)。
 
@@ -3170,36 +3236,6 @@ class AnalysisMixin:
                 self, "本地翻译模型", f"安装未完成：{result.get('detail') or status}"
             )
 
-    def _v2_doc_extractor(self):
-        """造文档抽取器 ``callable(path)->ExtractionResult``: 图片/扫描件由 RapidOCR 读字(纯本机),
-        模型(若启用本地 AI)只把文字组织成结构, 缺则规则抽取; 金额一律代码核对。大改造III F-M1③。"""
-        from costflow.services import local_ai
-        from costflow.services.doc_intelligence import extract_document, get_default_ocr_provider
-
-        cfg = local_ai.load_config(self._costflow_db)
-        model_caller = None
-        if cfg.get("enabled"):
-            provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
-            model_caller = local_ai.make_model_caller(provider)
-        # F-M1: 图片/扫描件由 RapidOCR 当"眼睛"读字(本机多模态跑不动), 模型只组织语言。
-        ocr_provider = get_default_ocr_provider()
-
-        def _extract(path):
-            return extract_document(path, model_caller=model_caller, ocr_provider=ocr_provider)
-
-        return _extract
-
-    def _v2_open_doc_import(self):
-        """打开「AI 识别文档」助手(选文件→抽取→代码校验→复核)。大改造III F-M1③。"""
-        try:
-            from costflow.views.doc_import_dialog import DocImportDialog
-
-            DocImportDialog(self, extractor=self._v2_doc_extractor()).exec()
-        except Exception as e:  # noqa: BLE001
-            from PyQt6.QtWidgets import QMessageBox
-
-            QMessageBox.warning(self, "AI 识别文档", f"打开失败：\n{e}")
-
     def _v2_selected_records(self):
         """当前主网格选中行对应的 Record 列表(去重, 仅有效 record_id)。"""
         grid = getattr(self, "_v2_dyn_grid", None)
@@ -3222,114 +3258,6 @@ class AnalysisMixin:
                         out.append(rec)
         return out
 
-    def _v2_local_ai_review(self):
-        """本地 AI 复核识别(req#8 F-M1④): 所选行(或低置信=识别码空的行)交本地模型二次复核 →
-        建议复用既有 _v2_apply_ai_suggestions 采纳。本地慢 → 后台线程, 限行数。"""
-        from PyQt6.QtWidgets import QMessageBox
-
-        from costflow.services import local_ai
-
-        if getattr(self, "_v2_local_review_worker", None) is not None:
-            QMessageBox.information(self, "本地 AI 复核", "已有复核任务在运行，请稍候。")
-            return
-        cfg = local_ai.load_config(self._costflow_db)
-        if not cfg.get("enabled"):
-            if (
-                QMessageBox.question(
-                    self,
-                    "本地 AI 复核",
-                    "本地 AI 未启用。是否现在打开「本地 AI 设置」配置 Ollama？",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                == QMessageBox.StandardButton.Yes
-            ):
-                self._v2_open_local_ai_settings()
-            return
-        from costflow.services.recognition_review import collect_suggestions, filter_low_confidence
-
-        recs = self._v2_selected_records()
-        payloads = [self._v2_ai_payload_for_record(r) for r in recs]
-        scope = "所选"
-        if not payloads:
-            # 无选中 → 取当前筛选范围内「低置信(识别码空)」行复核, 限量(本地慢)。
-            all_recs = list(getattr(self, "_costflow_records", []) or [])
-            if getattr(self, "_v2_filtered_ids", None) is not None:
-                all_recs = [r for r in all_recs if r.record_id in self._v2_filtered_ids]
-            payloads = filter_low_confidence([self._v2_ai_payload_for_record(r) for r in all_recs])
-            scope = "低置信"
-        LIMIT = 30
-        if not payloads:
-            QMessageBox.information(
-                self, "本地 AI 复核", "没有需要复核的行（所选行/低置信行为空）。"
-            )
-            return
-        if len(payloads) > LIMIT:
-            if (
-                QMessageBox.question(
-                    self,
-                    "本地 AI 复核",
-                    f"{scope}共 {len(payloads)} 行，本地模型较慢，仅复核前 {LIMIT} 行？",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                != QMessageBox.StandardButton.Yes
-            ):
-                return
-            payloads = payloads[:LIMIT]
-        provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
-        cc_ref = self._v2_ai_cost_code_reference()
-        proj_ref = self._v2_ai_project_reference()
-        from costflow.views.doc_import_dialog import _ExtractWorker
-
-        worker = _ExtractWorker(
-            lambda: collect_suggestions(
-                payloads, provider, cost_code_reference=cc_ref, project_reference=proj_ref
-            ),
-            self,
-        )
-        worker.done.connect(self._v2_on_local_review_done)
-        self._v2_local_review_worker = worker
-        QMessageBox.information(
-            self,
-            "本地 AI 复核",
-            f"正在用本地 AI 复核 {len(payloads)} 行（本地较慢，完成后弹出建议）。",
-        )
-        worker.start()
-
-    def _v2_on_local_review_done(self, suggestions):
-        from PyQt6.QtWidgets import QMessageBox
-
-        self._v2_local_review_worker = None
-        if isinstance(suggestions, Exception):
-            QMessageBox.warning(self, "本地 AI 复核", f"复核失败：{suggestions}")
-            return
-        suggestions = list(suggestions or [])
-        if not suggestions:
-            QMessageBox.information(
-                self, "本地 AI 复核", "本地 AI 未给出修改建议（或这些行已识别正确）。"
-            )
-            return
-        lines = [f"本地 AI 复核收到 {len(suggestions)} 条建议："]
-        for s in suggestions[:10]:
-            lines.append(
-                f"  {getattr(s, 'column', '')}: {getattr(s, 'old_value', '')}"
-                f" → {getattr(s, 'new_value', '')}（{str(getattr(s, 'reasoning', ''))[:100]}）"
-            )
-        lines.append("\n是否一键应用？（仍走单元格写入 + 撤销 + 审计日志）")
-        if (
-            QMessageBox.question(
-                self,
-                "本地 AI 复核结果",
-                "\n".join(lines),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            == QMessageBox.StandardButton.Yes
-        ):
-            applied, skipped = self._v2_apply_ai_suggestions(suggestions)
-            QMessageBox.information(
-                self, "本地 AI 复核", f"已应用 {applied} 条，跳过 {skipped} 条。"
-            )
-
-    # ---- req1 本地核对(F-M4): 右键所选行 → OCR + 对账 → 审阅弹窗 → 勾选写回 ----
     def _v2_gateway_token_provider(self):
         """返回 ()->token 回调: 取**当前登录主客户端**的 Supabase access_token(给 AI 网关鉴权;
         未登录/离线/异常 → None → 网关 is_available()=False → vision_eye 自动退回本地)。
@@ -3428,228 +3356,6 @@ class AnalysisMixin:
             except Exception:  # noqa: BLE001
                 pass
         return found
-
-    def _v2_local_reconcile(self, *, context=None) -> None:
-        """req1: 右键「本地核对所选行」→ 取附件 OCR + 本行字段 → 对账 → 审阅弹窗 → 勾选写回。
-
-        OCR/嵌入较慢 → 后台 DocReconcileWorker; 附件缺则可仅做金额/拆分数学体检。"""
-        from PyQt6.QtWidgets import QMessageBox
-
-        if getattr(self, "_v2_reconcile_worker", None) is not None:
-            QMessageBox.information(self, "本地核对", "已有核对任务在运行，请稍候。")
-            return
-        recs = self._v2_selected_records()
-        if not recs and context is not None:
-            ids = [int(getattr(r, "record_id", -1)) for r in getattr(context, "rows", [])]
-            recs = [self._record_by_id(r) for r in dict.fromkeys(i for i in ids if i >= 0)]
-            recs = [r for r in recs if r is not None]
-        if not recs:
-            QMessageBox.information(self, "本地核对", "请先在网格里选中要核对的行。")
-            return
-        limit = 20
-        if len(recs) > limit:
-            if (
-                QMessageBox.question(
-                    self,
-                    "本地核对",
-                    f"选中 {len(recs)} 行，OCR 较慢，只核对前 {limit} 行？",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                )
-                != QMessageBox.StandardButton.Yes
-            ):
-                return
-            recs = recs[:limit]
-        from costflow.db import DownloadsIndexDAO
-
-        di = DownloadsIndexDAO(self._costflow_db) if self._costflow_db is not None else None
-        jobs, labels, with_file = [], {}, 0
-        for rec in recs:
-            rid = rec.record_id
-            path = self._v2_attachment_path_for(rec, di)
-            if path:
-                with_file += 1
-            jobs.append(
-                {"record_id": rid, "system": self._v2_reconcile_system_dict(rec), "path": path}
-            )
-            labels[rid] = str(rec.get("request_no") or rec.get("payee") or rid)[:20]
-        if with_file == 0:
-            # owner 2026-06-16: 没下载附件 → 提醒下载, 不给空结果(读不到文件内容)。
-            QMessageBox.information(
-                self,
-                "本地核对",
-                "所选流程都还没有已下载的附件文件，读不到内容、核对结果会是空的。\n"
-                "请先右键『下载所选行附件』把文件下载到本地（或上传附件），下载后再核对。",
-            )
-            return
-        from costflow.services import local_ai
-
-        cfg = local_ai.load_config(self._costflow_db)
-        model_caller = None
-        if cfg.get("enabled"):
-            try:
-                provider = local_ai.build_local_provider(cfg["base_url"], cfg["model"])
-                model_caller = local_ai.make_model_caller(provider)
-            except Exception:  # noqa: BLE001
-                model_caller = None
-        # 云视觉"眼睛"(可选): owner 在设置开了"云视觉读小票"→ 图片优先云端读(卷边照片更准),
-        # 失败/没配/未登录 → 退回本地 OCR。网关已上线: 带登录 token 走网关(中心 key + 每日限额)。
-        vision_eye = None
-        try:
-            from costflow.services.doc_intelligence.vision_eye import select_vision_eye
-
-            vision_eye = select_vision_eye(
-                self._costflow_db, token_provider=self._v2_gateway_token_provider()
-            )
-        except Exception as e:  # noqa: BLE001 — 选眼睛失败按"用本地 OCR"处理, 不阻断核对
-            print(f"vision eye select warning: {e}")
-        # owner(2026-06-17): 读取小票/发票要走云端 AI。云端没就绪还闷头用本地 → 出垃圾且用户不自知
-        # (收款单位/明细常错)。挑明: 没选上云视觉(未登录 / 未配 key)就先问、让用户决定, 不再静默本地。
-        if vision_eye is None:
-            choice = QMessageBox.question(
-                self,
-                "云端 AI 未就绪",
-                "AI 读取小票/发票本应走云端, 但现在没就绪 —— 多半是「没登录账号」"
-                "(登录后由服务器用团队 key 读, 准得多), 或没配置云视觉。\n\n"
-                "本地读取小票照片很不准(收款单位/明细常错, 就是你刚看到的那种)。\n\n"
-                "建议先登录账号再来分析。仍要用本地凑合读吗?(结果可能要手工大改)",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if choice != QMessageBox.StandardButton.Yes:
-                return
-        from costflow.workers.doc_reconcile_worker import DocReconcileWorker
-
-        worker = DocReconcileWorker(
-            jobs,
-            db=self._costflow_db,
-            cost_code_index=getattr(self, "_costflow_cost_codes", None),
-            model_caller=model_caller,
-            vision_eye=vision_eye,
-            code_matcher=self._v2_gateway_code_matcher(),
-            parent=self,
-        )
-        worker.finished_ok.connect(
-            lambda reviews, lbls=labels: self._v2_on_reconcile_done(reviews, lbls)
-        )
-        worker.failed.connect(self._v2_on_reconcile_failed)
-        self._v2_reconcile_worker = worker
-        eye_note = "云视觉读图 + 本地对账" if vision_eye is not None else "本地 OCR + 语义，较慢"
-        QMessageBox.information(
-            self, "本地核对", f"正在核对 {len(jobs)} 行（{eye_note}，完成后弹出结果）。"
-        )
-        worker.start()
-
-    def _v2_reconcile_system_dict(self, rec) -> dict:
-        """从一行 Record 取对账要用的系统识别值(金额/收款单位/项目/Cost Code)。"""
-        proj = rec.get("sw_project_addr") or rec.get("desc_project_addr")
-        return {
-            "amount": rec.get("amount"),
-            "payee": rec.get("payee"),
-            "project_name": proj,
-            "project_addr": proj,
-            "cost_code": rec.get("sw_cost_code"),
-        }
-
-    def _v2_on_reconcile_done(self, reviews, labels) -> None:
-        """核对完成 → 新核对结果弹窗(每条有附件的流程一个)。没读到附件的提醒下载, 绝不给空结果。"""
-        self._v2_reconcile_worker = None
-        from PyQt6.QtWidgets import QMessageBox
-
-        reviews = list(reviews or [])
-        with_doc = [r for r in reviews if getattr(r, "document", None) is not None]
-        no_doc = [r for r in reviews if getattr(r, "document", None) is None]
-        if not with_doc:
-            QMessageBox.information(
-                self,
-                "本地核对",
-                "这些流程还没读到附件内容（多半是没下载）。请先右键『下载所选行附件』下载后再核对，"
-                "否则结果会是空的。",
-            )
-            return
-        if no_doc:
-            names = "、".join(
-                str(labels.get(getattr(r, "record_id", -1), getattr(r, "record_id", -1)))
-                for r in no_doc
-            )
-            QMessageBox.information(
-                self, "本地核对", f"以下流程没有已下载附件、本次跳过（请先下载再核对）：{names}"
-            )
-        from costflow.services.doc_intelligence.review_result import build_review_result
-        from costflow.services.doc_intelligence.semantic_map import SemanticMapper
-        from costflow.views.doc_analysis_dialog import DocAnalysisDialog
-
-        index = getattr(self, "_costflow_cost_codes", None)
-        advice_provider = self._v2_gateway_advice_provider()
-        projects = self._v2_project_picklist()
-        cost_codes = self._v2_cost_code_picklist()
-        for rr in with_doc:
-            rid = getattr(rr, "record_id", -1)
-            rec = self._record_by_id(rid)
-            mapper = SemanticMapper(index) if index is not None else None
-            try:
-                result = build_review_result(
-                    rid,
-                    files=[(getattr(rr, "file_name", "") or "附件", rr.document)],
-                    flow=self._v2_flow_dict(rec),
-                    index=index,
-                    mapper=mapper,
-                )
-            except Exception as e:  # noqa: BLE001 — 单条组装失败不阻断其余
-                print(f"build review result failed rid={rid}: {e}")
-                continue
-            default_proj = ""
-            flow_total = None
-            if rec is not None:
-                default_proj = str(rec.get("sw_project_addr") or rec.get("desc_project_addr") or "")
-                try:
-                    flow_total = float(rec.get("amount"))
-                except (TypeError, ValueError):
-                    flow_total = None
-            dlg = DocAnalysisDialog(
-                self,
-                result=result,
-                labels=labels,
-                advice_provider=advice_provider,
-                projects=projects,
-                cost_codes=cost_codes,
-                flow_total=flow_total,
-                default_project=default_proj,
-            )
-            dlg.exec()
-            if dlg.applied:
-                self._v2_apply_split_edit(rid, dlg.split_rows())
-
-    def _v2_flow_dict(self, rec) -> dict:
-        """流程侧(原软件识别)值, 给核对结果做对照: 收款单位 / 项目 / 总额 / 主码拆分。"""
-        if rec is None:
-            return {}
-        proj = rec.get("sw_project_addr") or rec.get("desc_project_addr")
-        code = rec.get("sw_cost_code")
-        amt = rec.get("amount")
-        return {
-            "payee": rec.get("payee"),
-            "project": proj,
-            "total": amt,
-            "splits": [(code, amt)] if code else [],
-        }
-
-    def _v2_gateway_advice_provider(self):
-        """(6) 建议生成器: 按需调网关 /ai/chat(未登录/断网/出错→空)。给弹窗"生成建议"按钮用(省 token)。"""
-        try:
-            from costflow.services.cloud_ai import build_gateway_client, gateway_advice
-            from costflow.services.doc_intelligence.review_result import advice_prompt
-
-            client = build_gateway_client(self._costflow_db, self._v2_gateway_token_provider())
-        except Exception:  # noqa: BLE001
-            return None
-
-        def _provide(fa):
-            try:
-                return gateway_advice(client, advice_prompt(fa))
-            except Exception:  # noqa: BLE001
-                return ""
-
-        return _provide
 
     def _v2_gateway_code_matcher(self):
         """AI 按「科目释义」配码的 chat_fn(owner 2026-06-18): 把全本 277 码字典交云端 AI 逐行对号。
@@ -3763,490 +3469,714 @@ class AnalysisMixin:
             self, "本地核对", f"已替换为 {len(rows)} 条拆分（紫色标记、可撤销）。"
         )
 
-    def _v2_on_reconcile_failed(self, msg) -> None:
-        self._v2_reconcile_worker = None
-        from PyQt6.QtWidgets import QMessageBox
+    # =====================================================================
+    # AI 分析此流程造价(单条·owner 大改造III P4, 2026-06-25)
+    # =====================================================================
 
-        QMessageBox.warning(self, "本地核对", f"核对失败：\n{msg}")
+    def _v2_ai_cost_vision_fn(self, client):
+        """视觉适配器: ``analyze_one`` 要 ``(image_bytes, prompt) -> reply_text``(给 ``parse_stage1``
+        当 JSON 文本解析); 但 ``GatewayClient.vision`` 返回 **dict** ``{"result": {...AI出的JSON...}}``。
 
-    def _v2_apply_reconcile_items(self, checked) -> None:
-        from types import SimpleNamespace
+        故适配 = 取 ``result`` 子对象转回 JSON 文本。client 不可用 → 返回 "" → ``analyze_one`` 段一
+        解析空 → 走 error 分支(优雅降级, 不抛)。
+        """
+        import json
 
-        from PyQt6.QtWidgets import QMessageBox
+        if client is None:
+            return None
 
-        sugg = [
-            SimpleNamespace(row_id=str(rid), column=it.field, new_value=it.ai_value)
-            for (rid, it) in (checked or [])
-        ]
-        if not sugg:
-            QMessageBox.information(self, "本地核对", "没有勾选任何要写回的项。")
-            return
-        applied, skipped = self._v2_apply_ai_suggestions(sugg)
-        QMessageBox.information(
-            self, "本地核对", f"已写回 {applied} 项（跳过 {skipped} 项）。紫色标记、可撤销。"
-        )
-
-    def _v2_apply_receipt_splits(self, items) -> None:
-        """req1: 把弹窗里勾选的「一键生成拆分行」落地 —— 每行经引擎 apply_receipt_split 重建拆分,
-        全量替换持久化 + 记调整日志(可撤销)。跨多项目/无码的行跳过并提示原因。"""
-        from PyQt6.QtWidgets import QMessageBox
-
-        items = list(items or [])
-        if not items:
-            return
-        eng = getattr(self, "_costflow_split_engine", None)
-        if eng is None or not hasattr(eng, "apply_receipt_split"):
-            return
-        done, skipped, msgs = 0, 0, []
-        for rid, pairs in items:
-            rec = self._record_by_id(rid)
+        def _vision(image_bytes, prompt):
             try:
-                res = eng.apply_receipt_split(rid, pairs, record=rec)
-            except Exception as e:  # noqa: BLE001
-                skipped += 1
-                msgs.append(f"行{rid}: {e}")
-                continue
-            if not getattr(res, "ok", False):
-                skipped += 1
-                if getattr(res, "reason", ""):
-                    msgs.append(f"行{rid}: {res.reason}")
-                continue
-            self._v2_replace_record_rows([rid])
-            self._v2_log_adjustment(
-                record_id=rid,
-                row_id=f"{rid}-L1",
-                column_key="receipt_split",
-                original_value="",
-                old_value="",
-                new_value=f"{res.leaf_count}行",
-                action="receipt_split",
-            )
-            # 审计(owner 2026-06-16): AI 拍照拆分=新增行 → 进统一「修改记录」(谁=点 AI 的登录用户)。
-            self._v2_log_row_insert(
-                record_id=rid,
-                row_id=f"{rid}-L1",
-                kind="拍照拆分行",
-                note=f"AI 拍照拆成 {res.leaf_count} 行",
-            )
-            done += 1
-        if done:
-            self._v2_refresh_grid()
-        tail = ("\n" + "\n".join(msgs)) if msgs else ""
-        QMessageBox.information(
-            self,
-            "一键生成拆分行",
-            f"已为 {done} 行生成拆分科目行（紫色标记、可撤销）。跳过 {skipped} 行。{tail}",
-        )
+                resp = client.vision(image_bytes, prompt or "")
+                result = (resp or {}).get("result")
+                if result is None:
+                    # 有的供应商把 JSON 直接放在 reply / content; 退而取之。
+                    result = (resp or {}).get("reply") or (resp or {}).get("content")
+                if isinstance(result, (dict, list)):
+                    return json.dumps(result, ensure_ascii=False)
+                return str(result or "")
+            except Exception as e:  # noqa: BLE001 — 视觉失败按空回复处理(段一解析空→error 分支)
+                print(f"_v2_ai_cost_vision_fn warning: {e}")
+                return ""
 
-    def _v2_open_health_check(self) -> None:
-        """AI ▾ → 本地体检 / 附件搜索(F-M5): 规则异常清单 + 附件 OCR 全文搜索(纯本地)。"""
-        from PyQt6.QtWidgets import QMessageBox
+        return _vision
 
-        try:
-            from costflow.db import OcrTextCacheDAO
-            from costflow.services.doc_intelligence.anomaly import scan_anomalies, sort_findings
-            from costflow.views.health_check_dialog import HealthCheckDialog
+    def _v2_ai_cost_analysis_single(self, record_id) -> None:
+        """右键「AI 分析此流程造价」入口(单条; 科目/流程视角)。
 
-            recs = list(getattr(self, "_costflow_records", []) or [])
-            if getattr(self, "_v2_filtered_ids", None) is not None:
-                recs = [r for r in recs if r.record_id in self._v2_filtered_ids]
-            rows = [
-                {
-                    "record_id": r.record_id,
-                    "payee": r.get("payee"),
-                    "amount": r.get("amount"),
-                    "attachment_count": r.get("attachment_count"),
-                }
-                for r in recs
-            ]
-            findings = sort_findings(scan_anomalies(rows))
-            dao = OcrTextCacheDAO(self._costflow_db) if self._costflow_db is not None else None
-            search_fn = (lambda q: dao.search(q)) if dao is not None else None
-            HealthCheckDialog(self, findings=findings, search_fn=search_fn).exec()
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "本地体检", f"打开失败：\n{e}")
+        流程(对齐计划 §3.1): 取 record → 查附件是否下载 → 未下载弹窗[立即下载并分析](复用
+        ``_v2_download_single_row``, 下载完自动续) → 已下载则 ``read_attachment_payload`` → 后台
+        ``analyze_one`` 两段式 → 主线程弹确认窗 → 应用 ``apply_ai_cost_split`` 回填 / 保存待确认。
+        """
+        from costflow.db import DownloadsIndexDAO
 
-    def _v2_open_file_translate(self) -> None:
-        """AI ▾ → 文件翻译(F-M6, req5): 选文件 → 提取文字(图片本机 OCR)→ 逐行翻译双语对照。"""
-        from PyQt6.QtWidgets import QMessageBox
-
-        try:
-            from costflow.services.doc_intelligence import get_default_ocr_provider
-            from costflow.services.translate import translate_text
-            from costflow.views.file_translate_dialog import FileTranslateDialog
-
-            def translator(text, dst):
-                return translate_text(text, db=self._costflow_db, dst=dst).text
-
-            FileTranslateDialog(
-                self, translator=translator, ocr_provider=get_default_ocr_provider()
-            ).exec()
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "文件翻译", f"打开失败：\n{e}")
-
-    def _open_ai_settings(self, preferred_provider=None, preferred_model=None):
-        try:
-            from costflow.views.ai_settings_dialog import AISettingsDialog
-
-            settings = None
-            try:
-                from costflow.db import SettingsDAO
-
-                if self._costflow_db is not None:
-                    settings = SettingsDAO(self._costflow_db)
-            except Exception:
-                settings = None
-            dlg = AISettingsDialog(self, settings_dao=settings)
-            if preferred_provider and hasattr(dlg, "set_provider_model"):
-                dlg.set_provider_model(preferred_provider, preferred_model or "")
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                sel = dlg.selection()
-                try:
-                    if settings is not None:
-                        for key in (
-                            "provider",
-                            "model",
-                            "base_url",
-                            "preset",
-                            "tasks",
-                            "include_attachments",
-                            "batch_enabled",
-                            "batch_mode",
-                            "max_rows",
-                        ):
-                            settings.set(f"ai.{key}", str(sel.get(key, "")))
-                except Exception as e:
-                    print(f"AI settings persist warning: {e}")
-                return True
-        except Exception as e:
-            import traceback
-
-            traceback.print_exc()
-            QMessageBox.warning(self, "AI 设置", f"无法打开 AI 设置：\n{e}")
-        return False
-
-    def _v2_prepare_ai_analysis(self, row_id=None):
-        """Start AI analysis for a single row or the current filtered set."""
-        if self._v2_ai_worker is not None and self._v2_ai_worker.isRunning():
-            QMessageBox.information(self, "AI 分析", "已有 AI 分析任务正在运行，请等待完成或取消。")
+        rid = int(record_id)
+        rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
+        if rec is None:
+            QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
             return
-
-        config = self._v2_read_ai_config()
-        provider = config["provider"]
-        model = config["model"]
-        include_attachments = config["include_attachments"]
-        batch_enabled = config["batch_enabled"]
-        batch_mode = config["batch_mode"]
-        max_rows = config["max_rows"]
-        tasks = config["tasks"]
-        task_labels = config["task_labels"]
-        has_key = config["has_key"]
-
-        if not has_key:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            QMessageBox.warning(self, "AI 造价分析", "数据库未初始化，无法分析。")
+            return
+        di = DownloadsIndexDAO(db)
+        path = self._v2_attachment_path_for(rec, di)
+        if not path:
+            # 未下载 → 弹窗引导先下载, 下载完自动续分析(复用现有下载器与回调链, 不重造)。
             reply = QMessageBox.question(
                 self,
-                "AI 分析",
-                "尚未配置当前 AI 服务商的 API Key。\n\n是否现在打开 AI 设置？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                self._v2_on_toolbar_action("ai.settings", {})
-            return
-
-        if row_id is not None:
-            rec_id = self._v2_row_id_to_record_id(row_id)
-            rec = self._record_by_id(rec_id)
-            records = [rec] if rec is not None else []
-            scope_text = f"单行分析：{row_id}"
-        else:
-            visible_ids = getattr(self, "_v2_filtered_ids", None)
-            if visible_ids is not None:
-                ids = sorted(int(x) for x in visible_ids)
-                records = [self._record_by_id(i) for i in ids]
-            else:
-                records = list(getattr(self, "_costflow_records", []) or [])
-            records = [r for r in records if r is not None]
-            scope_text = f"当前筛选结果：{len(records)} 行"
-
-        row_count = len(records)
-        if row_count <= 0:
-            QMessageBox.information(self, "AI 分析", "没有可分析的记录。")
-            return
-        if not tasks:
-            QMessageBox.information(self, "AI 分析", "请先在 AI 设置中至少选择一个分析事项。")
-            return
-
-        mode_text = "Batch 模式" if batch_enabled and row_count > 1 else "即时模式"
-        if batch_enabled and row_count > 1:
-            mode_text += f"（{batch_mode}）"
-        if row_count > max_rows:
-            reply = QMessageBox.question(
-                self,
-                "AI 批量分析",
-                f"当前选择 {row_count} 行，超过单次批量上限 {max_rows} 行。\n\n"
-                f"是否只分析前 {max_rows} 行？",
+                "AI 造价分析",
+                "该流程附件尚未下载。需要先下载附件才能分析。\n\n是否立即下载并分析？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-            records = records[:max_rows]
-            row_count = len(records)
+            self._v2_ai_cost_download_then_analyze(rid)
+            return
+        self._v2_ai_cost_run_analysis(rid, rec, path)
 
-        reply = QMessageBox.question(
-            self,
-            "开始 AI 分析",
-            f"{scope_text}\n"
-            f"服务商：{provider}\n"
-            f"模型：{model or '默认模型'}\n"
-            f"执行方式：{mode_text}\n"
-            f"读取附件摘要：{'是' if include_attachments else '否'}\n"
-            f"分析事项：{', '.join(task_labels) if task_labels else '未选择'}\n\n"
-            f"将提交 {row_count} 行给 AI，是否继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+    def _v2_ai_cost_download_then_analyze(self, record_id) -> None:
+        """触发单行下载, 并登记「下载完成后自动续分析」一次性钩子(复用现有 ``finished_signal``)。
+
+        ``on_download_finished`` 是所有下载共用的回调; 这里不改它, 而是连到本次 ``self.worker`` 的
+        ``finished_signal`` 一次性槽——下载结束后重新走 ``_v2_ai_cost_analysis_single`` (此时附件已回填
+        ``downloads_index``, 会命中已下载分支)。下载没真正启动(无链接/已在下载)则不挂钩。
+        """
+        rid = int(record_id)
+        self._v2_download_single_row(rid)
+        worker = getattr(self, "worker", None)
+        if worker is None or not getattr(self, "download_active", False):
+            # 下载未真正启动(无链接 / 已有任务在跑 / 找不到行)→ 不挂续分析钩子。
             return
 
-        payloads = [self._v2_ai_payload_for_record(rec) for rec in records]
-        self._v2_start_ai_worker(config, payloads)
-
-    def _v2_read_ai_config(self):
-        settings = None
-        try:
-            from costflow.db import SettingsDAO
-
-            if self._costflow_db is not None:
-                settings = SettingsDAO(self._costflow_db)
-        except Exception:
-            settings = None
-
-        def get_setting(key, default=""):
-            if settings is None:
-                return default
+        def _after():
             try:
-                return str(settings.get(key, default) or default)
-            except Exception:
-                return default
+                worker.finished_signal.disconnect(_after)
+            except (TypeError, RuntimeError):
+                pass
+            # 下载失败(该行仍无附件)时, _v2_ai_cost_analysis_single 会再次提示未下载, 不会死循环
+            # (用户点否即止)。成功则命中已下载分支直接分析。
+            self._v2_ai_cost_analysis_single(rid)
 
-        provider = get_setting("ai.provider", "openai") or "openai"
-        model = get_setting("ai.model", "")
-        preset = get_setting("ai.preset", "quick_check") or "quick_check"
-        tasks_raw = get_setting("ai.tasks", "")
-        include_attachments = get_setting("ai.include_attachments", "0") == "1"
-        batch_enabled = get_setting("ai.batch_enabled", "0") == "1"
-        batch_mode = get_setting("ai.batch_mode", "auto") or "auto"
-        base_url = get_setting("ai.base_url", "")
         try:
-            max_rows = int(get_setting("ai.max_rows", "200") or "200")
-        except ValueError:
-            max_rows = 200
+            worker.finished_signal.connect(_after)
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_ai_cost_download_then_analyze hook warning: {e}")
+
+    def _v2_ai_cost_prepare_fns(self):
+        """构造两段式造价分析所需的共享件 → ``{"index", "vision_fn", "chat_fn", "client"}`` 或 None。
+
+        单条(``_v2_ai_cost_run_analysis``)与批量(``_v2_batch_ai_cost_analysis``)共用同一套构造,
+        避免重复造轮子。段二配码**恒需** ``chat_fn``(归集匹配); 取不到 chat_fn(未登录/网关不可用/
+        断网)→ 返回 ``None``(上层提示登录重试)。``vision_fn``(图片/扫描件段一)可能为 None, 由调用方
+        按附件是否为图片自行判定是否早退。``client`` 供批量 ``usage()`` 预检与 429 判定。
+        """
+        from costflow.cost_code import load_cost_codes_from_db
+        from costflow.services.cloud_ai import build_gateway_client
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        index = load_cost_codes_from_db(db, "local")
+        # chat_fn(段二配码 + 数字 PDF/Excel 文本段一): 复用现有网关 chat 通路。
+        chat_fn = self._v2_gateway_code_matcher()
+        # vision_fn(图片/扫描件段一): 适配 GatewayClient.vision 的 dict 返回 → JSON 文本。
+        client = None
         try:
-            from costflow.services.ai import AI_PRESETS, AI_TASKS, load_api_key
+            client = build_gateway_client(db, self._v2_gateway_token_provider())
+        except Exception as e:  # noqa: BLE001
+            print(f"AI 造价分析 gateway client warning: {e}")
+        vision_fn = self._v2_ai_cost_vision_fn(client)
+        if chat_fn is None:
+            return None
+        return {"index": index, "vision_fn": vision_fn, "chat_fn": chat_fn, "client": client}
 
-            if tasks_raw:
-                tasks = [x.strip() for x in tasks_raw.split(",") if x.strip()]
-            else:
-                meta = AI_PRESETS.get(preset) or AI_PRESETS.get("quick_check") or {}
-                tasks = list(meta.get("tasks") or [])
-                include_attachments = bool(meta.get("include_attachments", include_attachments))
-            task_labels = [AI_TASKS.get(t, t) for t in tasks]
-            has_key = bool(load_api_key(provider))
-        except Exception:
-            tasks = [x.strip() for x in tasks_raw.split(",") if x.strip()]
-            task_labels = tasks
-            has_key = False
-        return {
-            "provider": provider,
-            "model": model,
-            "base_url": base_url,
-            "preset": preset,
-            "tasks": tasks,
-            "task_labels": task_labels,
-            "include_attachments": include_attachments,
-            "batch_enabled": batch_enabled,
-            "batch_mode": batch_mode,
-            "max_rows": max_rows,
-            "has_key": has_key,
-        }
+    def _v2_ai_cost_run_analysis(self, record_id, rec, path) -> None:
+        """已下载: 读附件 → 构造 index/vision_fn/chat_fn → 后台 worker 跑两段式分析。"""
+        from costflow.services.ai_cost_analysis import read_attachment_payload
+        from costflow.workers.ai_cost_worker import AICostAnalysisWorker
 
-    def _v2_ai_payload_for_record(self, rec):
-        return {
-            "row_id": str(rec.record_id),
-            "record_key": getattr(rec, "record_key", ""),
-            "flow_type": rec.get("flow_type"),
-            "request_no": rec.get("request_no"),
-            "status": rec.get("status"),
-            "desc_project": rec.get("desc_project"),
-            "has_attachment": rec.get("has_attachment"),
-            "attachment_count": rec.get("attachment_count"),
-            "url": rec.get("url"),
-            "desc_reason": rec.get("desc_reason"),
-            "desc_details": rec.get("desc_details"),
-            "desc_cost_code": rec.get("desc_cost_code"),
-            "sw_cost_code": rec.get("sw_cost_code"),
-            "payer": rec.get("payer"),
-            "payee": rec.get("payee"),
-            "amount": rec.get("amount"),
-            "flow_split_amount": rec.get("flow_split_amount"),
-            "sw_split_amount": rec.get("sw_split_amount"),
-            "desc_project_addr": rec.get("desc_project_addr"),
-            "sw_project_addr": rec.get("sw_project_addr"),
-            "remark": rec.get("remark"),
-        }
-
-    def _v2_ai_cost_code_reference(self, limit=160):
-        idx = getattr(self, "_costflow_cost_codes", None)
-        entries = list(getattr(idx, "ordered", []) or [])[:limit]
-        lines = []
-        for e in entries:
-            text = " | ".join(
-                x for x in [e.code, e.description, e.desc_zh, e.scope_zh or e.scope_en] if x
+        if getattr(self, "_v2_ai_cost_worker", None) is not None:
+            QMessageBox.information(
+                self, "AI 造价分析", "已有一条流程正在分析，请等它完成后再试。"
             )
-            if text:
-                lines.append(text)
-        return "\n".join(lines)
+            return
+        if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
+            QMessageBox.information(
+                self, "AI 造价分析", "正在批量分析，请等批量完成后再单条分析。"
+            )
+            return
+        payload = read_attachment_payload(path)
+        if not payload or payload.get("kind") == "empty":
+            QMessageBox.warning(
+                self, "AI 造价分析", "附件无法读取或内容为空，无法分析。"
+            )
+            return
 
-    def _v2_ai_project_reference(self, limit=160):
-        idx = getattr(self, "_costflow_projects", None)
-        try:
-            projects = list(idx.parent_projects())[:limit] if idx is not None else []
-        except Exception:
-            projects = []
-        return "\n".join(p.display for p in projects if getattr(p, "display", ""))
+        flow_amount = ac._to_float(rec.get("amount"))
+        fns = self._v2_ai_cost_prepare_fns()
+        # 段二配码恒需 chat_fn(归集匹配); 图片/扫描件段一还需 vision_fn。任一缺位 → 早退, 别白跑/白花
+        # token。文本类(数字 PDF/Excel/txt)只靠 chat_fn 即可两段都走。
+        is_image = payload.get("kind") == "image"
+        if fns is None or (is_image and fns.get("vision_fn") is None):
+            QMessageBox.warning(
+                self,
+                "AI 造价分析",
+                "云端 AI 不可用（未登录或网络/网关不可用）。请登录后重试。",
+            )
+            return
+        index = fns["index"]
+        vision_fn = fns["vision_fn"]
+        chat_fn = fns["chat_fn"]
 
-    def _v2_start_ai_worker(self, config, payloads):
-        provider_config = {
-            "provider": config.get("provider", "openai"),
-            "model": config.get("model", ""),
-            "base_url": config.get("base_url", ""),
-        }
-        options_config = {
-            "tasks": config.get("tasks", []),
-            "preset": config.get("preset", "quick_check"),
-            "batch_enabled": config.get("batch_enabled", False),
-            "batch_mode": config.get("batch_mode", "auto"),
-            "include_attachments": config.get("include_attachments", False),
-            "max_rows": config.get("max_rows", 200),
-        }
-        worker = AIAnalyzeWorker(
-            provider_config,
-            payloads,
-            options_config,
-            cost_code_reference=self._v2_ai_cost_code_reference(),
-            project_reference=self._v2_ai_project_reference(),
+        # 进度提示(不可取消的忙等; 分析在后台线程, 不阻塞 UI)。
+        progress = QProgressDialog("正在分析此流程造价（云端 AI，可能需要几十秒）…", "", 0, 0, self)
+        progress.setWindowTitle("AI 造价分析")
+        progress.setCancelButton(None)
+        progress.setMinimumDuration(0)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.show()
+
+        worker = AICostAnalysisWorker(
+            payload, index, flow_amount, vision_fn=vision_fn, chat_fn=chat_fn, parent=self
+        )
+        self._v2_ai_cost_worker = worker
+        self._v2_ai_cost_progress = progress
+
+        def _cleanup():
+            self._v2_ai_cost_worker = None
+            try:
+                progress.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+        worker.done.connect(lambda result, r=rec, fa=flow_amount: self._v2_ai_cost_on_analyzed(r, fa, result))
+        worker.done.connect(_cleanup)
+        worker.failed.connect(_cleanup)
+        worker.failed.connect(
+            lambda msg: QMessageBox.warning(self, "AI 造价分析", f"分析失败：\n{msg}")
+        )
+        worker.start()
+
+    def _v2_ai_cost_on_analyzed(self, rec, flow_amount, result) -> None:
+        """分析完成(主线程槽): 有 error → 提示退回; 否则弹确认窗 → 应用 / 保存待确认。"""
+        from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
+
+        rid = int(getattr(rec, "record_id", 0) or 0)
+        result = result or {}
+        rows = result.get("rows") or []
+        err = result.get("error")
+        if err and not rows:
+            QMessageBox.warning(self, "AI 造价分析", f"未能完成分析：{err}")
+            return
+        if not rows:
+            QMessageBox.information(
+                self, "AI 造价分析", "AI 未能从附件读出可配码的费用明细。"
+            )
+            return
+
+        label = str(rec.get("desc_project_addr") or rec.get("sw_project_addr") or f"流程 {rid}")
+        dlg = AICostAnalysisDialog(
+            rows,
+            flow_amount,
+            advice=result.get("advice") or "",
+            warnings=result.get("warnings") or {},
+            project_picklist=self._v2_project_picklist(),
+            cost_code_picklist=self._v2_cost_code_picklist(),
+            record_label=label,
             parent=self,
         )
-        self._v2_ai_worker = worker
-        dlg = QProgressDialog("正在 AI 分析…", "取消", 0, len(payloads), self)
-        dlg.setWindowTitle("AI 分析")
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.canceled.connect(worker.request_abort)
-        self._v2_ai_progress_dialog = dlg
-        worker.progress.connect(self._v2_on_ai_progress)
-        worker.finished_ok.connect(self._v2_on_ai_finished)
-        worker.failed.connect(self._v2_on_ai_failed)
-        worker.finished.connect(lambda: setattr(self, "_v2_ai_worker", None))
-        worker.start()
-        dlg.show()
-
-    def _v2_on_ai_progress(self, done, total, message):
-        dlg = getattr(self, "_v2_ai_progress_dialog", None)
-        if dlg is not None:
-            dlg.setMaximum(max(1, int(total or 1)))
-            dlg.setValue(int(done or 0))
-            dlg.setLabelText(message)
-
-    def _v2_on_ai_finished(self, results):
-        dlg = getattr(self, "_v2_ai_progress_dialog", None)
-        if dlg is not None:
-            dlg.close()
-            self._v2_ai_progress_dialog = None
-        self._v2_ai_last_results = list(results or [])
-        self._v2_show_ai_results(self._v2_ai_last_results)
-
-    def _v2_on_ai_failed(self, error):
-        dlg = getattr(self, "_v2_ai_progress_dialog", None)
-        if dlg is not None:
-            dlg.close()
-            self._v2_ai_progress_dialog = None
-        QMessageBox.warning(self, "AI 分析", str(error))
-
-    def _v2_show_ai_results(self, results):
-        ok = [r for r in results if r.get("ok")]
-        failed = [r for r in results if not r.get("ok")]
-        suggestions = []
-        for r in ok:
-            suggestions.extend(r.get("suggestions") or [])
-        lines = [
-            f"完成 {len(ok)} 行，失败 {len(failed)} 行。",
-            f"收到 {len(suggestions)} 条可审阅修改建议。",
-        ]
-        for r in ok[:5]:
-            analysis = clean_text(r.get("analysis", ""))
-            if analysis:
-                lines.append(f"\n行 {r.get('row_id')}: {analysis[:350]}")
-            row_suggestions = r.get("suggestions") or []
-            for s in row_suggestions[:3]:
-                lines.append(
-                    f"  建议 {s.column}: {s.old_value} -> {s.new_value}（{s.reasoning[:120]}）"
-                )
-        if failed:
-            preview = "; ".join(f"行 {r.get('row_id')}: {r.get('error')}" for r in failed[:3])
-            lines.append("\n失败示例：" + preview)
-        if suggestions:
-            lines.append(
-                "\n是否一键应用所有 AI 修改建议？应用后仍会走现有单元格写入、拆分刷新和审计日志。"
-            )
-            reply = QMessageBox.question(
-                self,
-                "AI 分析结果",
-                "\n".join(lines),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply == QMessageBox.StandardButton.Yes:
-                applied, skipped = self._v2_apply_ai_suggestions(suggestions)
-                QMessageBox.information(
-                    self,
-                    "AI 建议应用完成",
-                    f"已应用 {applied} 条建议，跳过 {skipped} 条。",
-                )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        lines.append("\n当前没有可一键应用的修改建议；分析结果已保存在本次会话内。")
-        QMessageBox.information(self, "AI 分析结果", "\n".join(lines))
+        final_rows = dlg.result_rows()
+        if dlg.outcome == "pending":
+            self._v2_ai_cost_save_pending(rid, rec, flow_amount, final_rows, result)
+        elif dlg.outcome == "apply":
+            self._v2_ai_cost_apply(rid, rec, flow_amount, final_rows, result)
 
-    def _v2_apply_ai_suggestions(self, suggestions):
-        allowed = {"sw_cost_code", "sw_project_addr", "sw_split_amount", "payee", "remark"}
-        applied = 0
-        skipped = 0
-        for s in suggestions or []:
+    def _v2_ai_cost_apply(self, record_id, rec, flow_amount, rows, result, dao_id=None) -> None:
+        """应用: ``apply_ai_cost_split`` 落拆分行 → 持久化/刷新/审计 → 落 applied 记录。
+
+        ``dao_id`` 给定(汇总窗确认一条已有 pending)→ 原地把该行更新为 applied(不另建新行);
+        缺省(右键单条首次应用)→ upsert 生成新 uuid。
+        """
+        import json
+
+        from costflow.db import AICostAnalysisDAO
+        from costflow.services.ai_cost_analysis import apply_ai_cost_split
+
+        rid = int(record_id)
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None:
+            QMessageBox.warning(self, "AI 造价分析", "拆分引擎未就绪，无法写回。")
+            return
+        # 写回前快照现有叶子(供审计「替换拆分」一笔)。
+        existing = []
+        try:
+            existing = list(eng._record_leaf_rows(rid))
+        except Exception:  # noqa: BLE001
+            existing = []
+        try:
+            res = apply_ai_cost_split(eng, rid, rows, record=rec, flow_amount=flow_amount)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "AI 造价分析", f"写回失败：\n{e}")
+            return
+        if not res.get("ok"):
+            QMessageBox.information(
+                self, "AI 造价分析", f"未写回：{res.get('reason') or '没有可落账的拆分'}"
+            )
+            return
+        # 持久化拆分行 + 刷新视图(同 _v2_apply_split_edit 的写回链)。
+        self._v2_replace_record_rows([rid])
+        # 审计: 删旧→换新 进统一「修改记录」可读一笔(new_rows 形 (pid, pname, code, amount))。
+        new_for_log = [("", r.get("project", ""), r.get("code", ""), r.get("amount", 0.0)) for r in rows]
+        try:
+            self._v2_log_split_replace(rid, existing, new_for_log)
+        except Exception as e:  # noqa: BLE001
+            print(f"AI 造价分析 audit warning: {e}")
+        self._v2_refresh_grid()
+        # 落 applied 记录(汇总窗可查 + 多机同步)。
+        try:
+            dao = AICostAnalysisDAO(self._costflow_db)
+            dao.upsert(
+                id=str(dao_id or ""),
+                org_id="local",
+                record_id=rid,
+                project_id=self._v2_ai_cost_project_id(rec),
+                status="applied",
+                reported_total=ac._to_float(result.get("total")),
+                rows_json=json.dumps(rows, ensure_ascii=False),
+                advice=str(result.get("advice") or ""),
+                warnings_json=json.dumps(result.get("warnings") or {}, ensure_ascii=False),
+                created_by=self._v2_ai_cost_user_name(),
+            )
+        except Exception as e:  # noqa: BLE001 — 记账失败不连累已落账的拆分
+            print(f"AI 造价分析 DAO upsert(applied) warning: {e}")
+        QMessageBox.information(
+            self,
+            "AI 造价分析",
+            f"已写回 {res.get('leaf_count', 0)} 条拆分（涉及 {res.get('project_count', 0)} 个项目，"
+            f"合计 {ac._to_float(res.get('anchored_total')):,.2f}）。",
+        )
+
+    def _v2_ai_cost_save_pending(self, record_id, rec, flow_amount, rows, result, dao_id=None) -> None:
+        """保存待确认: 只落 pending 记录(不写流程拆分行), 汇总窗可重开继续。
+
+        ``dao_id`` 给定(汇总窗里再存一次)→ 原地更新该 pending 行; 缺省 → 生成新 uuid。
+        """
+        import json
+
+        from costflow.db import AICostAnalysisDAO
+
+        rid = int(record_id)
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            dao = AICostAnalysisDAO(db)
+            dao.upsert(
+                id=str(dao_id or ""),
+                org_id="local",
+                record_id=rid,
+                project_id=self._v2_ai_cost_project_id(rec),
+                status="pending",
+                reported_total=ac._to_float(result.get("total")),
+                rows_json=json.dumps(rows, ensure_ascii=False),
+                advice=str(result.get("advice") or ""),
+                warnings_json=json.dumps(result.get("warnings") or {}, ensure_ascii=False),
+                created_by=self._v2_ai_cost_user_name(),
+            )
+            QMessageBox.information(
+                self, "AI 造价分析", "已保存为待确认（未写回流程）。可稍后在汇总窗继续。"
+            )
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "AI 造价分析", f"保存待确认失败：\n{e}")
+
+    def _v2_ai_cost_project_id(self, rec) -> str:
+        """取该流程的项目 id(落库 project_id 字段; 取不到留空)。"""
+        for attr in ("recognized_project_id", "project_id"):
             try:
-                col = str(getattr(s, "column", "") or "")
-                new_value = str(getattr(s, "new_value", "") or "")
-                if col not in allowed or not new_value:
-                    skipped += 1
-                    continue
-                rec_id = int(str(getattr(s, "row_id", "") or "-1"))
-                rec = self._record_by_id(rec_id)
-                if rec is None:
-                    skipped += 1
-                    continue
-                old_value = rec.get(col)
-                if str(old_value or "") == new_value:
-                    skipped += 1
-                    continue
-                if self._v2_undo_stack is not None:
-                    self._v2_undo_stack.push(
-                        CellEditCommand(self, rec_id, col, old_value, new_value, row_id=str(rec_id))
+                v = rec.get(attr)
+            except Exception:  # noqa: BLE001
+                v = None
+            if v:
+                return str(v)
+        return ""
+
+    def _v2_ai_cost_user_name(self) -> str:
+        if hasattr(self, "_v2_current_user_name"):
+            try:
+                return self._v2_current_user_name()
+            except Exception:  # noqa: BLE001
+                pass
+        return "local"
+
+    def _v2_ai_cost_flow_label(self, rec) -> str:
+        """流程的可读标签(批量列表/汇总窗显示)。取项目地址, 取不到回退「流程 N」。"""
+        rid = int(getattr(rec, "record_id", 0) or 0) if rec is not None else 0
+        if rec is None:
+            return f"流程 {rid}"
+        for attr in ("desc_project_addr", "sw_project_addr"):
+            try:
+                v = rec.get(attr)
+            except Exception:  # noqa: BLE001
+                v = None
+            if v:
+                return str(v).strip()
+        return f"流程 {rid}"
+
+    def _v2_ai_cost_is_downloaded(self, rec, di) -> bool:
+        """批量选流程窗的「附件是否已下载」轻量判定(只查下载索引, 不扫文件夹, 防卡)。
+
+        owner 口径「未下载置灰不可勾」。这里**只看下载索引**(快): 索引里有路径 = 已下载。legacy
+        下载器存盘但没写索引的老数据可能误判为「未下载」→ 用户对那条先右键单条分析(会自愈回填
+        索引)即可在下次批量里点亮; 批量真正起跑时仍用 ``_v2_attachment_path_for`` 全量解析(含自愈)。
+        """
+        rid = getattr(rec, "record_id", None)
+        if rid is None:
+            return False
+        try:
+            return bool(di.first_existing_path(rid))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _v2_visible_flow_records(self):
+        """当前主网格里所有流程对应的 Record(按 record_id 去重; 组头/拆分叶子折叠成一条)。
+
+        批量分析「按当前视角列流程」用(COST_CODE/FLOW 视角)。同 ``_v2_selected_records`` 的取数路径,
+        但不限选中——遍历全部可见行。
+        """
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is None:
+            return []
+        model = grid.grid_model()
+        rows = model.rows() if model is not None else []
+        out, seen = [], set()
+        for r in rows or []:
+            rid = getattr(r, "record_id", -1)
+            if rid is None or rid < 0 or rid in seen:
+                continue
+            seen.add(rid)
+            rec = self._record_by_id(rid)
+            if rec is not None:
+                out.append(rec)
+        return out
+
+    def _v2_batch_ai_cost_analysis(self) -> None:
+        """菜单「批量 AI 分析流程造价」: 按当前视角列流程(未下载置灰)→ 选 → 后台逐条分析 → 落 pending。"""
+        from costflow.db import DownloadsIndexDAO
+        from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
+
+        if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
+            QMessageBox.information(self, "批量 AI 造价分析", "已有批量分析在进行，请等它完成。")
+            return
+        if getattr(self, "_v2_ai_cost_worker", None) is not None:
+            QMessageBox.information(
+                self, "批量 AI 造价分析", "有单条分析正在进行，请等它完成后再批量。"
+            )
+            return
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            QMessageBox.warning(self, "批量 AI 造价分析", "数据库未初始化，无法分析。")
+            return
+        records = self._v2_visible_flow_records()
+        if not records:
+            QMessageBox.information(self, "批量 AI 造价分析", "当前视角没有可分析的流程。")
+            return
+        di = DownloadsIndexDAO(db)
+        rec_by_id = {}
+        flows = []
+        for rec in records:
+            rid = int(getattr(rec, "record_id", 0) or 0)
+            if rid <= 0:
+                continue
+            rec_by_id[rid] = rec
+            flows.append(
+                {
+                    "record_id": rid,
+                    "label": self._v2_ai_cost_flow_label(rec),
+                    "amount": ac._to_float(rec.get("amount")),
+                    "downloaded": self._v2_ai_cost_is_downloaded(rec, di),
+                }
+            )
+        dlg = AICostBatchSelectDialog(flows, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        chosen = list(dict.fromkeys(dlg.selected_record_ids()))  # 去重保序
+        if not chosen:
+            return
+
+        fns = self._v2_ai_cost_prepare_fns()
+        if fns is None:
+            QMessageBox.warning(
+                self,
+                "批量 AI 造价分析",
+                "云端 AI 不可用（未登录或网络/网关不可用）。请登录后重试。",
+            )
+            return
+        # usage() 预检: 已 429(今日额度用完)→ 直接停, 别白跑一圈(其它错误不阻断, 让逐条时再判)。
+        client = fns.get("client")
+        if client is not None:
+            try:
+                client.usage()
+            except Exception as e:  # noqa: BLE001
+                from costflow.services.cloud_ai import GatewayQuotaError
+
+                if isinstance(e, GatewayQuotaError):
+                    QMessageBox.information(
+                        self, "批量 AI 造价分析", "今日云端 AI 额度已用完，请明天再来。"
                     )
-                else:
-                    self._v2_write_cell(
-                        rec_id, col, new_value, row_id=str(rec_id), old_value=old_value
-                    )
-                applied += 1
-            except Exception as e:
-                print(f"_v2_apply_ai_suggestions warning: {e}")
-                skipped += 1
-        return applied, skipped
+                    return
+        # 建 jobs(选中且能解析出真实附件路径的; 全量解析含自愈)。
+        jobs = []
+        for rid in chosen:
+            rec = rec_by_id.get(rid)
+            if rec is None:
+                continue
+            path = self._v2_attachment_path_for(rec, di)
+            if not path:
+                continue  # 选时索引说已下载但此刻找不到文件 → 稳妥跳过
+            jobs.append(
+                {
+                    "record_id": rid,
+                    "path": path,
+                    "flow_amount": ac._to_float(rec.get("amount")),
+                    "label": self._v2_ai_cost_flow_label(rec),
+                }
+            )
+        if not jobs:
+            QMessageBox.information(
+                self, "批量 AI 造价分析", "选中的流程都没有可读的附件，无法分析。"
+            )
+            return
+        self._v2_ai_cost_batch_start(jobs, fns, rec_by_id)
+
+    def _v2_ai_cost_batch_start(self, jobs, fns, rec_by_id) -> None:
+        """启动批量后台 worker + 进度条(可「在后台继续」), 接 per-flow 落 pending 与完成汇总。"""
+        from costflow.workers.ai_cost_worker import AICostBatchWorker
+
+        self._v2_ai_cost_batch_recs = rec_by_id
+        self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0}
+        total = len(jobs)
+
+        progress = QProgressDialog(
+            f"正在批量分析流程造价（共 {total} 条，云端 AI 逐条，可能较久）…",
+            "在后台继续",
+            0,
+            total,
+            self,
+        )
+        progress.setWindowTitle("批量 AI 造价分析")
+        progress.setWindowModality(Qt.WindowModality.NonModal)
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+        progress.canceled.connect(progress.close)  # 「在后台继续」只藏进度条, worker 不停
+        progress.show()
+
+        worker = AICostBatchWorker(
+            jobs,
+            fns["index"],
+            vision_fn=fns["vision_fn"],
+            chat_fn=fns["chat_fn"],
+            parent=self,
+        )
+        self._v2_ai_cost_batch_worker = worker
+        self._v2_ai_cost_batch_progress = progress
+
+        def _on_progress(i, n, label):
+            try:
+                progress.setLabelText(f"正在分析第 {i}/{n} 条：{label}")
+                progress.setValue(max(0, i - 1))
+            except Exception:  # noqa: BLE001
+                pass
+
+        def _cleanup():
+            self._v2_ai_cost_batch_worker = None
+            try:
+                progress.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+        worker.progress.connect(_on_progress)
+        worker.one_done.connect(self._v2_ai_cost_batch_on_one)
+        worker.finished_all.connect(self._v2_ai_cost_batch_on_done)
+        worker.finished_all.connect(lambda *_: _cleanup())
+        worker.failed.connect(lambda *_: _cleanup())
+        worker.failed.connect(
+            lambda msg: QMessageBox.warning(self, "批量 AI 造价分析", f"批量分析失败：\n{msg}")
+        )
+        worker.start()
+
+    def _v2_ai_cost_batch_on_one(self, record_id, result) -> None:
+        """批量逐条完成(主线程槽): 有 rows → 落 pending 表; 无明细 → 计 empty。"""
+        import json
+
+        from costflow.db import AICostAnalysisDAO
+
+        rid = int(record_id or 0)
+        result = result or {}
+        rows = result.get("rows") or []
+        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {"saved": 0, "empty": 0}
+        if not rows:
+            stats["empty"] = int(stats.get("empty", 0)) + 1
+            self._v2_ai_cost_batch_stats = stats
+            return
+        rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            dao = AICostAnalysisDAO(db)
+            dao.upsert(
+                org_id="local",
+                record_id=rid,
+                project_id=self._v2_ai_cost_project_id(rec) if rec is not None else "",
+                status="pending",
+                reported_total=ac._to_float(result.get("total")),
+                rows_json=json.dumps(rows, ensure_ascii=False),
+                advice=str(result.get("advice") or ""),
+                warnings_json=json.dumps(result.get("warnings") or {}, ensure_ascii=False),
+                created_by=self._v2_ai_cost_user_name(),
+            )
+            stats["saved"] = int(stats.get("saved", 0)) + 1
+        except Exception as e:  # noqa: BLE001 — 单条落库失败不连累整批
+            print(f"批量 AI 造价分析 DAO upsert warning rid={rid}: {e}")
+        self._v2_ai_cost_batch_stats = stats
+
+    def _v2_ai_cost_batch_on_done(self, completed, total, quota_stopped) -> None:
+        """批量全部跑完(主线程槽): 弹完成提醒 → 打开汇总窗逐条确认。"""
+        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {}
+        saved = int(stats.get("saved", 0))
+        empty = int(stats.get("empty", 0))
+        parts = [f"批量分析完成：处理 {int(completed)}/{int(total)} 条"]
+        if saved:
+            parts.append(f"成功 {saved} 条已存为待确认")
+        if empty:
+            parts.append(f"{empty} 条未读出可配码费用")
+        msg = "，".join(parts) + "。"
+        if quota_stopped:
+            remain = max(0, int(total) - int(completed))
+            msg += (
+                f"\n\n⚠ 因今日云端 AI 额度用完，已停在第 {int(completed)} 条，"
+                f"剩余 {remain} 条请明日继续。"
+            )
+        msg += "\n\n现在打开汇总窗，逐条「查看并确认」回填到流程。"
+        QMessageBox.information(self, "批量 AI 造价分析", msg)
+        self._v2_open_ai_cost_summary()
+
+    # ---- 汇总窗(可重开; 读 pending 表) ----------------------------------
+
+    def _v2_ai_cost_summary_entries(self):
+        """从 ``AICostAnalysisDAO.list_pending`` 解析出汇总窗要的 entries(含可读流程标签/警告摘要)。"""
+        import json
+
+        from costflow.db import AICostAnalysisDAO
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return []
+        dao = AICostAnalysisDAO(db)
+        out = []
+        for r in dao.list_pending("local"):
+            try:
+                rid = int(r["record_id"] or 0)
+            except Exception:  # noqa: BLE001
+                rid = 0
+            rec = self._record_by_id(rid) if rid and hasattr(self, "_record_by_id") else None
+            try:
+                rows = json.loads(r["rows_json"] or "[]")
+            except Exception:  # noqa: BLE001
+                rows = []
+            try:
+                warns = json.loads(r["warnings_json"] or "{}") or {}
+            except Exception:  # noqa: BLE001
+                warns = {}
+            ood = int(warns.get("out_of_dict") or 0)
+            warn_bits = []
+            if ood:
+                warn_bits.append(f"{ood} 行待人工配码")
+            if warns.get("bad_json"):
+                warn_bits.append("解析异常")
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "record_id": rid,
+                    "label": self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}",
+                    "total": r["reported_total"],
+                    "status": str(r["status"] or "pending"),
+                    "advice": str(r["advice"] or ""),
+                    "warn_text": " · ".join(warn_bits),
+                    "rows": rows,
+                    "warnings": warns,
+                }
+            )
+        return out
+
+    def _v2_open_ai_cost_summary(self) -> None:
+        """打开/重开 AI 造价分析汇总窗(读 pending 表; 逐条确认/丢弃)。菜单与批量完成后均可调。"""
+        from costflow.views.ai_cost_batch_dialog import AICostSummaryDialog
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            QMessageBox.warning(self, "AI 造价分析汇总", "数据库未初始化。")
+            return
+        entries = self._v2_ai_cost_summary_entries()
+        dlg = AICostSummaryDialog(
+            entries,
+            open_cb=self._v2_ai_cost_summary_open,
+            discard_cb=self._v2_ai_cost_summary_discard,
+            reload_cb=self._v2_ai_cost_summary_entries,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _v2_ai_cost_summary_open(self, entry) -> None:
+        """汇总窗「查看并确认」: 用 pending 行重弹确认窗 → 应用回填(标 applied)/再存待确认。"""
+        from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
+
+        rid = int(entry.get("record_id") or 0)
+        rec = self._record_by_id(rid) if rid and hasattr(self, "_record_by_id") else None
+        if rec is None:
+            QMessageBox.information(
+                self, "AI 造价分析", "找不到该流程数据，无法回填。可在汇总窗「丢弃」此结果。"
+            )
+            return
+        flow_amount = ac._to_float(rec.get("amount"))
+        result = {
+            "total": entry.get("total"),
+            "advice": entry.get("advice"),
+            "warnings": entry.get("warnings") or {},
+        }
+        dlg = AICostAnalysisDialog(
+            entry.get("rows") or [],
+            flow_amount,
+            advice=str(entry.get("advice") or ""),
+            warnings=entry.get("warnings") or {},
+            project_picklist=self._v2_project_picklist(),
+            cost_code_picklist=self._v2_cost_code_picklist(),
+            record_label=str(entry.get("label") or f"流程 {rid}"),
+            parent=self,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        final_rows = dlg.result_rows()
+        dao_id = str(entry.get("id") or "")
+        if dlg.outcome == "pending":
+            self._v2_ai_cost_save_pending(rid, rec, flow_amount, final_rows, result, dao_id=dao_id)
+        elif dlg.outcome == "apply":
+            self._v2_ai_cost_apply(rid, rec, flow_amount, final_rows, result, dao_id=dao_id)
+
+    def _v2_ai_cost_summary_discard(self, entry) -> None:
+        """汇总窗「丢弃」: 软删该 pending 记录(status=discarded + is_deleted, 多机同步)。"""
+        from costflow.db import AICostAnalysisDAO
+
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            AICostAnalysisDAO(db).soft_delete(str(entry.get("id") or ""))
+        except Exception as e:  # noqa: BLE001
+            print(f"AI 造价分析丢弃 warning: {e}")
 
     def _v2_translate_selected_cells(self) -> None:
         """Translate selected v2 grid cells in one provider call."""
@@ -4588,6 +4518,15 @@ class AnalysisMixin:
             if wb is not None:
                 wb.reload()
         QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
+        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(导入的预算版本数 + 文件清单)。
+        import os as _os
+        self._v2_log_bulk_import(
+            entity_type="budget",
+            row_count=imported,
+            file_name=", ".join(_os.path.basename(p or "") for p in (paths or [])),
+            view_label="项目预算导入",
+            label=f"项目预算导入·{imported} 个项目",
+        )
 
     def _v2_import_budget_file(self) -> None:
         """Top-toolbar "手动导入 → Budget 文件" entry point.
@@ -4874,11 +4813,15 @@ class AnalysisMixin:
 
             idx = getattr(self, "_costflow_cost_codes", None)
             dao = ProjectBudgetVersionDAO(self._costflow_db)
-            for pid in project_ids or []:
+            pids = [str(p) for p in (project_ids or [])]
+            # 修#9.2: version_override 为空时一次批量取当前版本(替代逐 pid current_for_project
+            # 的 N+1); version_override(后评估选特定历史版本)仍逐 pid get_version(通常单项目)。
+            current_by_pid = {} if version_override else dao.current_for_projects("local", pids)
+            for pid in pids:
                 if version_override:
-                    ver = dao.get_version("local", str(pid), str(version_override))
+                    ver = dao.get_version("local", pid, str(version_override))
                 else:
-                    ver = dao.current_for_project("local", str(pid))
+                    ver = current_by_pid.get(pid)
                 if ver is None or int(ver["is_deleted"] or 0):
                     continue
                 try:
@@ -4973,8 +4916,11 @@ class AnalysisMixin:
             from costflow.db import ProjectBudgetVersionDAO
 
             dao = ProjectBudgetVersionDAO(self._costflow_db)
+            # 修#9.2: 一次批量取当前版本(替代逐 pid current_for_project 的 N+1);
+            # 按 project_ids 原顺序累加, float 求和顺序不变 → 与逐条逐字节相同。
+            ver_by_pid = dao.current_for_projects("local", [str(p) for p in (project_ids or [])])
             for pid in project_ids or []:
-                ver = dao.current_for_project("local", str(pid))
+                ver = ver_by_pid.get(str(pid))
                 if ver is None:
                     continue
                 try:
@@ -4984,6 +4930,36 @@ class AnalysisMixin:
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
             print(f"_v2_budget_grand_total warning: {e}")
         return round(total, 2)
+
+    def _v2_budget_total_by_project(self, project_ids) -> dict:
+        """各项目「合计行金额」(``budget_amount``)逐项目返回 ``{project_id: round(amount, 2)}``。
+
+        修#9.4: 付款视角原先逐 pid 调 ``_v2_budget_grand_total({pid})``(N 次 current_for_project);
+        这里一次批量取当前版本。每项目值 = ``round(float(budget_amount or 0), 2)``, 与
+        ``_v2_budget_grand_total`` 单项目调用**逐字节相同**(单 pid 求和即该值)。无当前版本 / 取数失败
+        的项目记 ``0.0``(与老逐 pid 的 ``continue`` / 异常吞掉返回 0.0 一致)。"""
+        pids = [str(p) for p in (project_ids or [])]
+        if self._costflow_db is None:
+            return {pid: 0.0 for pid in pids}
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+
+            dao = ProjectBudgetVersionDAO(self._costflow_db)
+            ver_by_pid = dao.current_for_projects("local", pids)
+        except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
+            print(f"_v2_budget_total_by_project warning: {e}")
+            ver_by_pid = {}
+        out: dict = {}
+        for pid in pids:
+            ver = ver_by_pid.get(pid)
+            if ver is None:
+                out[pid] = 0.0
+                continue
+            try:
+                out[pid] = round(float(ver["budget_amount"] or 0.0), 2)
+            except (TypeError, ValueError, KeyError):
+                out[pid] = 0.0
+        return out
 
     def _v2_load_external_costs(self) -> dict:
         """Return imported online dynamic-cost snapshots keyed by Cost Code."""
@@ -5023,8 +4999,13 @@ class AnalysisMixin:
         )
 
     def _v2_analysis_overrides_uncached(self) -> dict:
+        """两路合并: 新表 cloud_cost_code_overrides (当前 scope 单项目时, 含 lazy 迁移) 覆盖在
+        旧 settings.analysis_overrides JSON blob (其它范围/历史数据) 之上。owner 2026-06-24 大改造:
+        新表为权威源, 旧 blob 作过渡期兜底; M5 阶段彻底切干净。"""
         if self._costflow_db is None:
             return {}
+        merged: dict = {}
+        # 1) 旧 blob 兜底 (跨项目/历史数据仍可见)
         try:
             import json as _json
 
@@ -5032,10 +5013,27 @@ class AnalysisMixin:
 
             raw = SettingsDAO(self._costflow_db).get("analysis_overrides")
             data = _json.loads(raw) if raw else {}
-            return data if isinstance(data, dict) else {}
+            if isinstance(data, dict):
+                merged.update(data)
         except Exception as e:
-            print(f"_v2_analysis_overrides warning: {e}")
-            return {}
+            print(f"_v2_analysis_overrides legacy warning: {e}")
+        # 2) 新表覆盖 (单项目 scope 才有意义; 顺手触发 lazy 迁移)
+        try:
+            project_id = self._v2_active_scope_single_project_id()
+            if project_id:
+                service = self._v2_cost_code_override_service()
+                if service is not None:
+                    new = service.snapshot_overrides_for_project(
+                        project_id,
+                        legacy_analysis_overrides=merged if merged else None,
+                    )
+                    if isinstance(new, dict):
+                        for k, v in new.items():
+                            if isinstance(v, dict):
+                                merged.setdefault(k, {}).update(v)
+        except Exception as e:
+            print(f"_v2_analysis_overrides new-table warning: {e}")
+        return merged
 
     def _v2_save_analysis_override(self, row_id: str, col_key: str, value: str) -> None:
         if self._costflow_db is None:
@@ -5056,3 +5054,132 @@ class AnalysisMixin:
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
         except Exception as e:
             print(f"_v2_save_analysis_override warning: {e}")
+
+    def _v2_active_scope_single_project_id(self) -> "Optional[str]":  # type: ignore[name-defined]
+        """如果当前导航范围正好锁定到 1 个项目, 返回该 project_id; 否则 None。
+
+        owner 2026-06-24 大改造科目码级覆盖需 project_id 维度持久化(避免跨项目串错)。
+        典型场景: 用户在科目视角浏览某项目时手改某码 → 写入新表 cloud_cost_code_overrides。
+        多项目 scope (全局或多选) 时无法唯一归属 → 回退旧 settings.analysis_overrides 兜底,
+        过渡期保证不丢覆盖功能, M5 阶段彻底切到新表。"""
+        try:
+            scope = getattr(self, "_nav_scope", None)
+            if scope is None:
+                return None
+            resolver = getattr(self, "_nav_resolve_project_ids", None)
+            if resolver is None:
+                return None
+            ids = resolver(scope) or set()
+            if len(ids) == 1:
+                only = next(iter(ids))
+                return str(only) if only else None
+        except Exception:
+            return None
+        return None
+
+    def _v2_cost_code_override_service(self):
+        """惰性初始化 CostCodeOverrideService 单例(与 main_window 同生命周期)。"""
+        if self._costflow_db is None:
+            return None
+        svc = getattr(self, "_cost_code_override_service", None)
+        if svc is not None:
+            return svc
+        try:
+            from costflow.services.cost_code_override_service import CostCodeOverrideService
+
+            def _enqueue(entity_type, entity_key, payload):
+                try:
+                    self._v2_enqueue_sync(entity_type, entity_key, payload)
+                except Exception:
+                    pass
+
+            def _invalidate(namespace):
+                try:
+                    from costflow.services.cache_coordinator import CacheCoordinator
+
+                    CacheCoordinator(self._costflow_db).invalidate(namespace)
+                except Exception:
+                    pass
+
+            svc = CostCodeOverrideService(
+                self._costflow_db,
+                enqueue_sync=_enqueue,
+                invalidate_cache=_invalidate,
+            )
+            self._cost_code_override_service = svc
+            return svc
+        except Exception as e:
+            print(f"cost_code_override_service init warning: {e}")
+            return None
+
+    def _v2_save_cost_code_override(
+        self, row_id: str, col_key: str, value: str
+    ) -> bool:
+        """owner 2026-06-24 大改造: 把科目视角的待发生/已发生/备注手改路由到新表 + 三态切换。
+
+        row_id 形如 ``cc-{code}``; col_key ∈ {subject_unincurred_dynamic_cost,
+        subject_incurred_dynamic_cost, subject_unincurred_remark}。返回 True 表示已落新表;
+        False 表示项目 scope 不唯一无法归属, 调用方应回退到 ``_v2_save_analysis_override``。
+
+        若该码在 cost_codes 字典里有后代 → set_parent(级联软删后代叶子覆盖); 否则 set_leaf
+        (顺手作废祖先覆盖)。两者在 CostCodeOverrideService 内部统一审计 + 同步入队。
+        """
+        try:
+            rid = str(row_id or "")
+            if not rid.startswith("cc-"):
+                return False
+            cost_code = rid[3:]
+            if not cost_code:
+                return False
+            field_map = {
+                "subject_unincurred_dynamic_cost": "unincurred",
+                "subject_incurred_dynamic_cost": "incurred",
+                "subject_unincurred_remark": "unincurred_remark",
+            }
+            fk = field_map.get(str(col_key))
+            if not fk:
+                return False
+            project_id = self._v2_active_scope_single_project_id()
+            if not project_id:
+                return False  # 跨项目 scope, 回退到旧 blob 兜底
+            service = self._v2_cost_code_override_service()
+            if service is None:
+                return False
+            from costflow.cost_rollup import code_ancestors
+
+            # 后代叶子集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
+            cc_idx = getattr(self, "_costflow_cost_codes", None)
+            descendants: list[str] = []
+            if cc_idx is not None:
+                for ent in getattr(cc_idx, "ordered", []) or []:
+                    other = str(getattr(ent, "code", "") or "")
+                    if not other or other == cost_code:
+                        continue
+                    if cost_code in code_ancestors(other):
+                        descendants.append(other)
+            user_id = ""
+            try:
+                user_id = self._current_user_id() or ""
+            except Exception:
+                pass
+            if descendants:
+                service.set_parent(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    all_descendants=descendants,
+                    user_id=user_id,
+                )
+            else:
+                service.set_leaf(
+                    project_id,
+                    cost_code,
+                    fk,
+                    value,
+                    user_id=user_id,
+                )
+            return True
+        except Exception as e:
+            print(f"_v2_save_cost_code_override warning: {e}")
+            return False

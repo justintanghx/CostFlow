@@ -9,7 +9,12 @@
 from __future__ import annotations
 
 from .. import ui_colors
-from ..cost_rollup import budget_leaf_codes, hierarchy_rollup
+from ..cost_rollup import (
+    budget_leaf_codes,
+    code_ancestors,
+    hierarchy_rollup,
+    rollup_three_cols_from_leaves,
+)
 from ..services.outline import classify_cost_code_level
 from ..services.payment_timeline import MonthlyPaymentTimeline
 from .grid import GridRow
@@ -48,9 +53,13 @@ def build_payment_columns(months: list[str]) -> list[GridColumn]:
         GridColumn("pay_desc", "科目中文描述", G_PAY_INFO, width=200),
         GridColumn("pay_budget", "预算金额", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_dynamic", "动态成本", G_PAY_INFO, is_amount=True, align="right", width=110),
-        # G2(owner 2026-06-18): 预算超支 = 动态成本 − 预算金额(带符号)。
+        # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显, 否则空白; 父级 = Σ 叶子(从科目口径)。
         GridColumn(
             "pay_overrun", "预算超支", G_PAY_INFO, is_amount=True, align="right", width=110
+        ),
+        # owner 2026-06-24 大改造规则 6: 新增「预算结余」列, 严格 预算 > 动态 时显; 父级 = Σ 叶子。
+        GridColumn(
+            "pay_surplus", "预算结余", G_PAY_INFO, is_amount=True, align="right", width=110
         ),
         GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=110),
     ]
@@ -110,6 +119,24 @@ def build_payment_rows(
 
     rolled = hierarchy_rollup(own, columns=mkeys + [PAID, DYN])  # 含父级(祖先)层级小计行
 
+    # owner 2026-06-24 大改造: 待发生/超支/结余 严格 "父级 = Σ 叶子" (与科目视角同源)。
+    # 从 amounts_by_code 取每码 own 三元组 display 值, 只 真叶子 (无后代) 参与 rollup, 父级取 Σ。
+    _parent_set: set[str] = set()
+    for _c in own:
+        for _anc in code_ancestors(_c):
+            _parent_set.add(_anc)
+    _leaf_three: dict[str, tuple] = {}
+    for _c in own:
+        if _c in _parent_set:
+            continue  # 父级不参与, 仅叶子
+        _info = amounts_by_code.get(_c, {}) if amounts_by_code else {}
+        _leaf_three[_c] = (
+            _info.get("unincurred_display"),
+            _info.get("overrun_display"),
+            _info.get("surplus_display"),
+        )
+    _rolled_three = rollup_three_cols_from_leaves(_leaf_three, target_codes=own.keys())
+
     def _desc(code: str) -> str:
         return desc_by_code.get(code, "") or str(
             (amounts_by_code.get(code) or {}).get("desc") or ""
@@ -129,13 +156,16 @@ def build_payment_rows(
         vals = rolled.get(code, {})
         lvl = classify_cost_code_level(code)
         indent = "  " * (lvl - 1) if lvl > 1 else ""  # 按层级缩进显出树形
+        _un_disp, _ovr_disp, _sur_disp = _rolled_three.get(code, (None, None, None))
         cells = {
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
             "pay_code": indent + combined_by_code.get(code, code),
             "pay_desc": _desc(code),
             "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
             "pay_dynamic": _fmt_amount(vals.get(DYN, 0.0)),
-            "pay_overrun": _fmt_amount(vals.get(DYN, 0.0) - budget_own.get(code, 0.0)),  # G2
+            # owner 2026-06-24 严格 > 规则: None=空白; 父级 = Σ 叶子 (本视角统一 _rolled_three)
+            "pay_overrun": _fmt_amount(_ovr_disp) if _ovr_disp is not None else "",
+            "pay_surplus": _fmt_amount(_sur_disp) if _sur_disp is not None else "",
             "pay_paid": _fmt_amount(vals.get(PAID, 0.0)),
         }
         for m in months:
@@ -153,30 +183,42 @@ def build_payment_rows(
         )
     if rows:  # 底部合计行(永不折叠): 各列 Σ own; 预算叶子去重和。
         leaves = budget_leaf_codes(budget_own)
-        # #7(owner 2026-06-18, 560 报障: 付款动态≠科目): ①合计预算优先用**项目预算工作簿合计**
-        # (budget_total, 与科目 footer 同一权威锚, 由控制层传入); 缺省退回叶子去重和——否则非标/归并
-        # 预算项目 Σ叶子 ≠ Excel 合计, 付款动态与科目对不上。②合计动态原为 Σ各码 max(已发生,预算)(逐码
-        # 取大相加, 系统性偏大), 改为**总额级** = 已发生总 + max(0, 预算总−已发生总) = max(已发生总, 预算总),
-        # 与科目/费用类别合计行(presenter.build_footer_row)同一算法 → 同项目付款动态与科目完全一致。
-        # 已发生总 = 范围级承诺口径(incurred_total, 与状态栏/科目 footer 同源, owner 2026-06-20 P1 唯一
-        # 口径)优先; 缺省退回 Σ各码 own 已发生(amounts_by_code[c]["incurred"])。逐码相加会漏未识别码、
-        # 合同跨码时虚高, 故合计直接锚定整项目桶 → 付款合计与科目/费用类别/状态栏字面一致。
+        # owner 2026-06-24 大改造: 旧 #7 总额级 max(已发生总, 预算总) 退役。新铁律: 合计 = Σ 叶子 own。
+        # 已发生/动态 = Σ 叶子 own(amounts_by_code); 预算 = budget_leaf_codes 去重和(或 Excel 锚 budget_total)。
+        # 超支/结余 = Σ 叶子 own (None-aware: 全 None 显空白)。owner 默许合计可能 != max(已发生,预算)。
         _tot_budget = (
             budget_total if budget_total is not None else sum(budget_own[c] for c in leaves)
         )
-        _tot_incurred = (
-            incurred_total
-            if incurred_total is not None
-            else sum(float((amounts_by_code.get(c) or {}).get("incurred") or 0.0) for c in own)
+        _tot_incurred = sum(
+            float((amounts_by_code.get(c) or {}).get("incurred") or 0.0)
+            for c in own
+            if c not in _parent_set
         )
-        _tot_dynamic = _tot_incurred + max(0.0, _tot_budget - _tot_incurred)
+        # 合计三列 = Σ 叶子 own display (与科目视角 footer 同算法)
+        _tot_un = 0.0
+        _tot_un_has = False
+        _tot_ovr = 0.0
+        _tot_ovr_has = False
+        _tot_sur = 0.0
+        _tot_sur_has = False
+        for _c, (_u, _o, _s) in _leaf_three.items():
+            if _u is not None:
+                _tot_un += float(_u)
+                _tot_un_has = True
+            if _o is not None:
+                _tot_ovr += float(_o)
+                _tot_ovr_has = True
+            if _s is not None:
+                _tot_sur += float(_s)
+                _tot_sur_has = True
+        _tot_dynamic = round(_tot_incurred + _tot_un, 2)
         total_cells = {
             "pay_code": "合计",
             "pay_desc": "",
             "pay_budget": _fmt_amount(_tot_budget),
             "pay_dynamic": _fmt_amount(_tot_dynamic),
-            # G2: 合计 预算超支 = 合计动态 − 合计预算(各自已去重, 不重复算)。
-            "pay_overrun": _fmt_amount(_tot_dynamic - _tot_budget),
+            "pay_overrun": _fmt_amount(_tot_ovr) if _tot_ovr_has else "",
+            "pay_surplus": _fmt_amount(_tot_sur) if _tot_sur_has else "",
             "pay_paid": _fmt_amount(sum(d.get(PAID, 0.0) for d in own.values())),
         }
         for mk in mkeys:

@@ -28,6 +28,8 @@ ORG_ID = "local"
 DEFAULT_TOL = 0.005
 
 # build_rows 各视角的「金额单元格」键(页脚/分组小计/明细都按这些键抽值比对)。
+# owner 2026-06-24 大改造: subject_budget_surplus/fee_budget_surplus/pay_surplus/summary_budget_surplus
+# 加入派生列白名单, 异步刷新落主线程时校验这几列不漂数字。
 _AMOUNT_KEYS = (
     "flow_amount",
     "split_amount",
@@ -35,11 +37,15 @@ _AMOUNT_KEYS = (
     "subject_unincurred_dynamic_cost",
     "subject_dynamic_cost",
     "subject_budget_overrun",
+    "subject_budget_surplus",
     "subject_contract_amount",
     "fee_incurred_dynamic_cost",
     "fee_unincurred_dynamic_cost",
     "fee_dynamic_cost",
     "fee_budget_overrun",
+    "fee_budget_surplus",
+    "pay_overrun",
+    "pay_surplus",
     "bg_amount",
     "summary_budget_amount",
     "summary_incurred_cost",
@@ -48,6 +54,7 @@ _AMOUNT_KEYS = (
     "summary_paid_amount",
     "summary_remaining_payment",
     "summary_budget_overrun",
+    "summary_budget_surplus",
 )
 
 

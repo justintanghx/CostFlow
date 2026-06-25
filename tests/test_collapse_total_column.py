@@ -29,8 +29,8 @@ class CollapseTotalKeyConfigTest(unittest.TestCase):
             GROUP_BY_ID["subject_dynamic_band"].collapse_total_key, "subject_dynamic_cost"
         )
         self.assertEqual(GROUP_BY_ID["payment_band"].collapse_total_key, "split_amount")
-        self.assertEqual(GROUP_BY_ID["pay_ratio_band"].collapse_total_key, "paid_total")
-        self.assertEqual(GROUP_BY_ID["remain_band"].collapse_total_key, "remain_amount")
+        # 注: pay_ratio_band(旧合约视角「付款比例」)owner 2026-06-24 删合约视角时已退役;
+        # remain_band 在 GROUP_BY_ID 里不存在(预算结余列并入了别的 band, 非独立分组)→ 两断言移除。
 
     def test_text_only_groups_have_no_total_key(self):
         # 纯文本组(科目代码/识别码)无合计 → 折叠退回「保留首列」旧行为。

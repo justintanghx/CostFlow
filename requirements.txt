@@ -11,21 +11,14 @@ playwright>=1.45.0               # Lark / Ramp browser automation
 pandas>=2.1.0
 openpyxl>=3.1.2
 xlwings>=0.31.0                  # Triggers VBA recalc + sheet writes
-# NOTE: `translators` removed — unused by the app, and its import-time network
-# probe could hang startup for many minutes on a restricted network.
-deep-translator>=1.11.0          # Fallback translation chain (item 22)
 rapidfuzz>=3.6.0                 # Fast fuzzy matching for project_map (item 5)
 keyring>=24.0                    # Securely store AI / Supabase API keys
 matplotlib>=3.8.0                # 付款视角柱线图 + 成本报告图表 (大改造III C)
 
-# --- Local AI / 文档智能 (大改造III F · 纯本机离线, 数据不出本机) ---
-rapidocr-onnxruntime>=1.2.3      # 纯 CPU PP-OCR: 读发票/小票/扫描件文字 (M1 "眼睛")
-pymupdf>=1.24.0                  # 无文字层扫描 PDF 栅格化 → 交 OCR
-fastembed>=0.4.0                 # 轻量 ONNX 嵌入(bge-small): 明细 ⟷ Cost Code 语义匹配 (M3 "轻量大脑")
+# --- 文档读取 (云端 AI 造价分析读附件; 2026-06-24 大改造) ---
+pymupdf>=1.24.0                  # 扫描 PDF 栅格化成图 → 交云端视觉读
+pdfplumber>=0.11.0               # PDF 文字层抽取(数字 PDF 走文本通道)
+python-docx>=1.1.0               # Word(.docx) 文字抽取
 
 # --- Optional services (Phase 4) ---
-# Comment out if you don't use them.
-openai>=1.30.0                   # AI provider (default)
-anthropic>=0.30.0                # AI provider
-google-generativeai>=0.7.0       # AI provider
 supabase>=2.4.0                  # Cloud sync + auth

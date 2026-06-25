@@ -53,6 +53,33 @@ def record_in_dynamic(rec) -> bool:
     return effective_in_dynamic(ft, st, override)
 
 
+def include_in_dynamic_overrides(db) -> dict[int, str]:
+    """``record_id`` → 用户对「是否计入动态」的手动覆盖值("是"/"否"); 无覆盖的不在表中。
+
+    **全软件「是否计入动态」覆盖的唯一来源**(owner 2026-06-25 口径统一): 凡按 flow 字典(而非 Record)
+    判定是否计入动态的地方(成本汇总 / 付款视角 / …), 都从这里取覆盖, 再喂给 :func:`effective_in_dynamic`,
+    保证用户手动「是 / 否」**双向**覆盖处处一致生效、口径绝不分叉。Record 路径直接用 :func:`record_in_dynamic`
+    (loader 已把覆盖塞进 ``rec.derived``)。覆盖键 = ``record_id``(由 ``schema.record_id_for_key`` 从
+    ``record_key`` 算得)。
+    """
+    from costflow.db import CellStateDAO  # 延迟导入: 纯口径模块不在加载期耦合持久化层。
+
+    out: dict[int, str] = {}
+    try:
+        for (rid, col), ov in CellStateDAO(db).all_overrides().items():
+            if col == INCLUDE_IN_DYNAMIC_COL:
+                out[int(rid)] = str(getattr(ov, "value", ov) or "")
+    except Exception as e:  # pragma: no cover - defensive
+        print(f"include_in_dynamic_overrides warning: {e}")
+    return out
+
+
 def display_flag(in_dynamic: bool) -> str:
-    """展示文本: 计入=「是」, 否则空(owner: 其他为空)。"""
-    return "是" if in_dynamic else ""
+    """展示文本: 计入=「是」, 不计入=「否」。
+
+    owner 2026-06-24: 统一是/否、永不留空(推翻 2026-06-07「其他为空」旧规)。此前不计入显示空,
+    致用户在科目视角把某流程改「否」后, 流程视角看到的是空而非「否」, 两视角口径不一致。改后与
+    「无流程成本」行既有的是/否显示(presenter.build_off_process_rows)一致。纯展示, 不影响任何金额
+    计算(计算走 record_in_dynamic / effective_in_dynamic)。
+    """
+    return "是" if in_dynamic else "否"
