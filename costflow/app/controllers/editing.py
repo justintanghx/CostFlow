@@ -38,8 +38,8 @@ class CellEditCommand(QUndoCommand):
     the original value back the same way so a Ctrl+Z fully reverses the edit.
     """
 
-    def __init__(self, window, record_id, col_key, old_value, new_value, row_id=None):
-        super().__init__(f"编辑 {col_key}")
+    def __init__(self, window, record_id, col_key, old_value, new_value, row_id=None, label=""):
+        super().__init__(label or f"编辑 {col_key}")
         self.window = window
         self.record_id = int(record_id)
         self.row_id = row_id
@@ -64,6 +64,10 @@ class CellEditCommand(QUndoCommand):
             row_id=self.row_id,
             old_value=self.new_value,
         )
+
+    def target(self):
+        """撤销/重做后跳转高亮的目标格 (row_id, col_key)。"""
+        return (self.row_id, self.col_key)
 
 
 class SplitRestructureCommand(QUndoCommand):
@@ -104,6 +108,9 @@ class SplitRestructureCommand(QUndoCommand):
     def undo(self):
         self.window._v2_restore_record_rows(self.record_id, self._before)
 
+    def target(self):
+        return (self.row_id, self.col_key)
+
 
 class ResetSplitCommand(QUndoCommand):
     """返回初始(item #4 S3)：把一条流程的拆分重置为系统自动拆分(可撤销)。
@@ -138,6 +145,78 @@ class ResetSplitCommand(QUndoCommand):
         self.window._v2_restore_record_rows(self.record_id, self._before)
 
 
+class FieldEditCommand(QUndoCommand):
+    """全量可撤销(owner 2026-06-26): 承接所有原本「直接保存后 return、不进撤销栈」的
+    主数据/附表字段编辑(供应商/科目字典/合同台账/工人/无流程成本/项目信息/归属合同/
+    是否计入动态/analysis 覆盖/合同拆分行等)。
+
+    redo 重做新值、undo 重做旧值, 都走同一条保存派发 ``_v2_apply_cell_edit`` →
+    与用户亲手再改一次完全等价(同样落库 + 同步入队 + 进「修改记录」)。首次 push() 触发的
+    redo() 为 no-op, 因为这次真实编辑的保存已由 ``_v2_on_cell_edited`` 先跑过(含校验/拒绝),
+    避免重复保存、并保证校验弹窗只在用户那次按键时出现。"""
+
+    def __init__(self, window, row_id, col_key, old_value, new_value, label=""):
+        super().__init__(label or f"编辑 {col_key}")
+        self.window = window
+        self.row_id = row_id
+        self.col_key = col_key
+        self.old_value = "" if old_value is None else str(old_value)
+        self.new_value = "" if new_value is None else str(new_value)
+        self._first = True
+
+    def redo(self):
+        if self._first:
+            self._first = False
+            return
+        self.window._v2_apply_cell_edit(self.row_id, self.col_key, self.new_value, self.old_value)
+
+    def undo(self):
+        self.window._v2_apply_cell_edit(self.row_id, self.col_key, self.old_value, self.new_value)
+
+    def target(self):
+        return (self.row_id, self.col_key)
+
+
+class SnapshotOverrideEditCommand(QUndoCommand):
+    """科目码级覆盖(待发生/已发生/备注)的可撤销命令(owner 2026-06-26)。
+
+    父级码手改会**级联软删后代叶子的同字段覆盖**(CostCodeOverrideService.set_parent),
+    回写旧值救不回那些被清空的后代 → 不能用 FieldEditCommand。改用「编辑前对该项目所有
+    覆盖行做快照 → undo 时整体恢复」:
+      redo: 首次 no-op(保存已在 _v2_on_cell_edited 跑过); 再 redo 重跑保存(重新级联)。
+      undo: service.restore_project(project_id, before) 把快照原样写回 + 刷新。
+    project_id 在构造时锁定(撤销时不依赖当前导航 scope)。"""
+
+    def __init__(self, window, row_id, col_key, old_value, new_value, label, project_id, before):
+        super().__init__(label or f"编辑 {col_key}")
+        self.window = window
+        self.row_id = row_id
+        self.col_key = col_key
+        self.old_value = "" if old_value is None else str(old_value)
+        self.new_value = "" if new_value is None else str(new_value)
+        self.project_id = project_id
+        self._before = before  # list[dict]: 编辑前该项目所有覆盖行(含软删态)
+        self._first = True
+
+    def redo(self):
+        if self._first:
+            self._first = False
+            return
+        self.window._v2_apply_cell_edit(self.row_id, self.col_key, self.new_value, self.old_value)
+
+    def undo(self):
+        service = self.window._v2_cost_code_override_service()
+        if service is not None and self.project_id:
+            try:
+                service.restore_project(self.project_id, self._before)
+            except Exception as e:  # pragma: no cover - defensive
+                print(f"SnapshotOverrideEditCommand undo warning: {e}")
+        self.window._v2_refresh_grid()
+
+    def target(self):
+        return (self.row_id, self.col_key)
+
+
 class EditingMixin:
     def _v2_restore_record_rows(self, record_id, rows) -> None:
         """把某流程的拆分行深快照恢复回引擎 + 全量替换持久化 + 刷新所有视图。
@@ -169,7 +248,7 @@ class EditingMixin:
         if self._v2_undo_stack is None:
             ResetSplitCommand(self, record_id).redo()
         else:
-            self._v2_undo_stack.push(ResetSplitCommand(self, record_id))
+            self._v2_push_undo(ResetSplitCommand(self, record_id))
 
     def _v2_split_cell_value(self, split_row, col_key: str) -> str:
         if split_row is None:
@@ -312,7 +391,15 @@ class EditingMixin:
         return {}
 
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
-        """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO."""
+        """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO.
+
+        owner 2026-06-26「全量可撤销」: 三类路由——
+          ① 结构性编辑(识别项目名称 / 流程 Cost Code)→ SplitRestructureCommand(深快照);
+          ② 所有主数据 / 附表 / 覆盖字段编辑 → FieldEditCommand(回写旧值)/ 覆盖父级用
+             SnapshotOverrideEditCommand(快照恢复); 原先这些分支直接保存后 return、不进撤销栈
+             (=owner 报的「改了某格点撤销没反应」), 现一律纳入;
+          ③ 主网格引擎拆分值格(拆分金额 / 项目名称)→ CellEditCommand。
+        """
         if self._v2_silent_undo:
             return
         try:
@@ -331,86 +418,15 @@ class EditingMixin:
         # local/super_admin 永远放行; 主数据 / 全局行无项目上下文不受范围约束。
         if not self._v2_guard_edit("编辑", scope=self._v2_edit_scope_for_row(row_id, col_key)):
             return
-        if str(row_id or "").startswith("project-info-"):
-            # 标准项目主数据列(编号/名称/是否为子行)走主数据写回 + 重识别; 其余(面积/profile)走 profile 服务。
-            if col_key in {
-                "project_info_project_id",
-                "project_info_project_name",
-                "project_info_is_sub_row",
-            }:
-                self._v2_save_project_master_field(row_id, col_key, old, new)
-                return
-            self._v2_save_project_info_field(row_id, col_key, new)
-            self._v2_refresh_grid()
-            return
-        if str(row_id or "").startswith("summary-"):
-            self._v2_save_cost_summary_field(row_id, col_key, new)
-            self._v2_refresh_grid()
-            return
-        if str(row_id or "").startswith("contractsplit-"):
-            self._v2_save_contract_split_row(row_id, col_key, old, new)
-            self._v2_refresh_grid()
-            return
-        if str(row_id or "").startswith("supplier-"):
-            self._v2_save_vendor_master_field(row_id, col_key, old, new)
-            return
-        if str(row_id or "").startswith("cost-code-dict-"):
-            self._v2_save_cost_code_dict_field(row_id, col_key, old, new)
-            return
-        if str(row_id or "").startswith("ledger-"):
-            self._v2_save_contract_ledger_field(row_id, col_key, old, new)
-            return
-        if str(row_id or "").startswith("worker-"):
-            self._v2_save_worker_roster_field(row_id, col_key, old, new)
-            return
-        if str(row_id or "").startswith("offproc-"):
-            self._v2_save_off_process_field(row_id, col_key, old, new)
-            return
-        # 科目视角里「无流程成本」合成行(row_id="OFFPROC:<id>-L0"): 改是否计入动态 → 路由回本表
-        # (不写 cell_state, 否则合成时被表字段覆盖、改了等于没改)。其余列在本表(无流程成本视角)改。
-        from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
-
-        if str(row_id or "").startswith(OFF_PROCESS_KEY_PREFIX):
-            if str(col_key) == "include_in_dynamic":
-                oid = str(row_id).removeprefix(OFF_PROCESS_KEY_PREFIX).removesuffix("-L0")
-                self._v2_save_off_process_field(f"offproc-{oid}", "op_include_dynamic", old, new)
-            return
-        if str(col_key) == "attributed_contract":
-            self._v2_save_attributed_contract(row_id, new)
-            return
         record_id = self._v2_row_id_to_record_id(row_id)
-        if str(col_key) == "include_in_dynamic" and record_id >= 0:
-            self._v2_set_include_in_dynamic(record_id, new)
-            return
-        if record_id < 0:
-            if col_key in {
-                "subject_incurred_dynamic_cost",
-                "subject_unincurred_dynamic_cost",
-                "subject_unincurred_remark",
-            }:
-                # owner 2026-06-24 大改造: 科目码级覆盖优先走新表 + 三态切换 (CostCodeOverrideService)。
-                # 不能确定项目 scope (跨项目) → 回退旧 settings.analysis_overrides 兜底, 过渡期不丢覆盖。
-                if not self._v2_save_cost_code_override(row_id, col_key, new):
-                    self._v2_save_analysis_override(row_id, col_key, new)
-                self._v2_refresh_grid()
-                return
-            if col_key in {
-                "metric_qty",
-                "metric_unit",
-                "metric_area_type",
-                "metric_area",
-            }:
-                self._v2_save_analysis_override(row_id, col_key, new)
-                self._v2_refresh_grid()
-            return
         eng = getattr(self, "_costflow_split_engine", None)
         lvl = (
             eng.all_rows[row_id].level
             if (eng is not None and row_id in getattr(eng, "all_rows", {}))
             else None
         )
-        # 两层: 结构性编辑(识别项目名称 L0/L1/L3; 流程Cost Code L0/L3)走可撤销命令(深快照/恢复)。
-        # (含 level 2 兼容遗留三层用户行。)
+        # ① 结构性编辑(识别项目名称 L0/L1/L3; 流程Cost Code L0/L3)走可撤销命令(深快照/恢复)。
+        # (含 level 2 兼容遗留三层用户行。)只对主网格引擎行成立; 主数据行 lvl=None 不命中。
         structural = lvl is not None and (
             (col_key == "recognized_project_name" and lvl in (0, 1, 2, 3))
             or (col_key == "sw_cost_code" and lvl in (0, 2, 3))
@@ -420,16 +436,327 @@ class EditingMixin:
             if self._v2_undo_stack is None:
                 self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
             else:
-                self._v2_undo_stack.push(
+                self._v2_push_undo(
                     SplitRestructureCommand(self, record_id, row_id, col_key, new, old)
                 )
+            return
+        # ② 主数据 / 附表 / 覆盖 字段编辑 → 全量可撤销。
+        branch = self._v2_field_edit_branch(row_id, col_key, record_id)
+        if branch is not None:
+            label = self._v2_edit_command_label(row_id, col_key)
+            if branch == "override":
+                # 科目码级覆盖: 单项目 scope 走新表(父级级联软删后代)→ 编辑前快照, undo 整体恢复;
+                # 跨项目 scope 回退旧 analysis_overrides blob(单值 JSON 合并)→ 回写旧值即可还原。
+                project_id = self._v2_active_scope_single_project_id()
+                service = self._v2_cost_code_override_service() if project_id else None
+                if project_id and service is not None and self._v2_undo_stack is not None:
+                    before = None
+                    try:
+                        before = service.export_project(project_id)
+                    except Exception as e:  # pragma: no cover - defensive
+                        print(f"override snapshot warning: {e}")
+                    self._v2_apply_cell_edit(row_id, col_key, new, old)
+                    if before is not None:
+                        self._v2_push_undo(
+                            SnapshotOverrideEditCommand(
+                                self, row_id, col_key, old, new, label, project_id, before
+                            )
+                        )
+                    else:
+                        self._v2_push_undo(FieldEditCommand(self, row_id, col_key, old, new, label))
+                    return
+                self._v2_apply_cell_edit(row_id, col_key, new, old)
+                if self._v2_undo_stack is not None:
+                    self._v2_push_undo(FieldEditCommand(self, row_id, col_key, old, new, label))
+                return
+            # branch == "field": 普通字段编辑, 回写旧值可还原。
+            self._v2_apply_cell_edit(row_id, col_key, new, old)
+            if self._v2_undo_stack is not None:
+                self._v2_push_undo(FieldEditCommand(self, row_id, col_key, old, new, label))
+            return
+        # ③ 主网格引擎拆分值格(拆分金额 / 项目名称)走 CellEditCommand(回写旧值)。
+        if record_id < 0:
             return
         if self._v2_undo_stack is None:
             self._v2_write_cell(record_id, col_key, new, row_id=row_id, old_value=old)
             return
-        cmd = CellEditCommand(self, record_id, col_key, old, new, row_id=row_id)
+        cmd = CellEditCommand(
+            self,
+            record_id,
+            col_key,
+            old,
+            new,
+            row_id=row_id,
+            label=self._v2_edit_command_label(row_id, col_key),
+        )
         # push() calls redo() once which writes the value.
-        self._v2_undo_stack.push(cmd)
+        self._v2_push_undo(cmd)
+
+    def _v2_field_edit_branch(self, row_id, col_key, record_id):
+        """把一次非结构性、非引擎拆分值的编辑归类(撤销路由用), 与 ``_v2_apply_cell_edit`` 的
+        派发一一对应:
+          "override" — 科目码级覆盖格(待发生/已发生/备注), 可能需快照;
+          "field"    — 其余主数据/附表/归属合同/计入动态/metric 覆盖等, 用 FieldEditCommand;
+          None       — 不是字段分支(=主网格引擎拆分值格, 走 CellEditCommand)。
+        """
+        rid = str(row_id or "")
+        if rid.startswith(
+            (
+                "project-info-",
+                "summary-",
+                "contractsplit-",
+                "supplier-",
+                "cost-code-dict-",
+                "ledger-",
+                "worker-",
+                "offproc-",
+            )
+        ):
+            return "field"
+        from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
+
+        if rid.startswith(OFF_PROCESS_KEY_PREFIX):
+            # 科目视角合成「无流程成本」行: 只有「是否计入动态」可改并路由回本表; 其余列今天无操作。
+            return "field" if str(col_key) == "include_in_dynamic" else None
+        if str(col_key) == "attributed_contract":
+            return "field"
+        if str(col_key) == "include_in_dynamic" and record_id is not None and record_id >= 0:
+            return "field"
+        if record_id is not None and record_id < 0:
+            if col_key in {
+                "subject_incurred_dynamic_cost",
+                "subject_unincurred_dynamic_cost",
+                "subject_unincurred_remark",
+            }:
+                return "override"
+            if col_key in {"metric_qty", "metric_unit", "metric_area_type", "metric_area"}:
+                return "field"
+            return None
+        return None
+
+    def _v2_apply_cell_edit(self, row_id, col_key, value, prev_value):
+        """执行一次字段编辑的保存 + 刷新, **不碰撤销栈**(FieldEditCommand /
+        SnapshotOverrideEditCommand 的 redo/undo 都调它, 撤销=拿旧值再走一遍保存)。
+
+        ``value`` = 要写入的值; ``prev_value`` = 被它替换掉的旧值(供需要 old/new 的保存函数
+        正确记「修改记录」)。派发逻辑与 ``_v2_on_cell_edited`` 历史上各主数据/覆盖分支保持
+        逐字一致(只把 old→prev_value, new→value)。"""
+        rid = str(row_id or "")
+        if rid.startswith("project-info-"):
+            if col_key in {
+                "project_info_project_id",
+                "project_info_project_name",
+                "project_info_is_sub_row",
+            }:
+                self._v2_save_project_master_field(row_id, col_key, prev_value, value)
+                return
+            self._v2_save_project_info_field(row_id, col_key, value)
+            self._v2_refresh_grid()
+            return
+        if rid.startswith("summary-"):
+            self._v2_save_cost_summary_field(row_id, col_key, value)
+            self._v2_refresh_grid()
+            return
+        if rid.startswith("contractsplit-"):
+            self._v2_save_contract_split_row(row_id, col_key, prev_value, value)
+            self._v2_refresh_grid()
+            return
+        if rid.startswith("supplier-"):
+            self._v2_save_vendor_master_field(row_id, col_key, prev_value, value)
+            return
+        if rid.startswith("cost-code-dict-"):
+            self._v2_save_cost_code_dict_field(row_id, col_key, prev_value, value)
+            return
+        if rid.startswith("ledger-"):
+            self._v2_save_contract_ledger_field(row_id, col_key, prev_value, value)
+            return
+        if rid.startswith("worker-"):
+            self._v2_save_worker_roster_field(row_id, col_key, prev_value, value)
+            return
+        if rid.startswith("offproc-"):
+            self._v2_save_off_process_field(row_id, col_key, prev_value, value)
+            return
+        from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
+
+        if rid.startswith(OFF_PROCESS_KEY_PREFIX):
+            if str(col_key) == "include_in_dynamic":
+                oid = rid.removeprefix(OFF_PROCESS_KEY_PREFIX).removesuffix("-L0")
+                self._v2_save_off_process_field(
+                    f"offproc-{oid}", "op_include_dynamic", prev_value, value
+                )
+            return
+        if str(col_key) == "attributed_contract":
+            self._v2_save_attributed_contract(row_id, value)
+            return
+        record_id = self._v2_row_id_to_record_id(row_id)
+        if str(col_key) == "include_in_dynamic" and record_id >= 0:
+            self._v2_set_include_in_dynamic(record_id, value)
+            return
+        if record_id < 0:
+            if col_key in {
+                "subject_incurred_dynamic_cost",
+                "subject_unincurred_dynamic_cost",
+                "subject_unincurred_remark",
+            }:
+                if not self._v2_save_cost_code_override(row_id, col_key, value):
+                    self._v2_save_analysis_override(row_id, col_key, value)
+                self._v2_refresh_grid()
+                return
+            if col_key in {"metric_qty", "metric_unit", "metric_area_type", "metric_area"}:
+                self._v2_save_analysis_override(row_id, col_key, value)
+                self._v2_refresh_grid()
+            return
+
+    # ---- 撤销/重做下拉 + 跳转高亮 辅助 (owner 2026-06-26) -----------------
+    def _v2_column_label_for(self, col_key) -> str:
+        """col_key → 列中文标题(撤销步骤名用), 查不到回退裸 key。"""
+        try:
+            from costflow.views.grid_columns import COLUMN_BY_KEY
+
+            col = COLUMN_BY_KEY.get(str(col_key))
+            if col is not None and getattr(col, "label", ""):
+                return str(col.label)
+        except Exception:
+            pass
+        return str(col_key)
+
+    def _v2_row_context_label(self, row_id) -> str:
+        """row_id → 该格所属表/区的短名(撤销步骤名前缀), 如「供应商」「合同台账」。"""
+        rid = str(row_id or "")
+        for pre, name in (
+            ("project-info-", "项目信息"),
+            ("summary-", "成本汇总"),
+            ("contractsplit-", "合同金额拆分"),
+            ("supplier-", "供应商"),
+            ("cost-code-dict-", "科目释义"),
+            ("ledger-", "合同台账"),
+            ("worker-", "工人名单"),
+            ("offproc-", "无流程成本"),
+            ("cc-", "科目"),
+        ):
+            if rid.startswith(pre):
+                return name
+        try:
+            from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
+
+            if rid.startswith(OFF_PROCESS_KEY_PREFIX):
+                return "无流程成本"
+        except Exception:
+            pass
+        return ""
+
+    def _v2_edit_command_label(self, row_id, col_key) -> str:
+        """撤销下拉里显示的可读步骤名, 如「供应商：电话」「合同台账：备注」。"""
+        try:
+            col_label = self._v2_column_label_for(col_key)
+            ctx = self._v2_row_context_label(row_id)
+            return f"{ctx}：{col_label}" if ctx else f"编辑 {col_label}"
+        except Exception:
+            return f"编辑 {col_key}"
+
+    def _v2_view_mode_for_row_id(self, row_id):
+        """按 row_id 前缀映射到该格所属视图(撤销跨表跳转用)。无法确定 → None(不强切表)。"""
+        try:
+            from costflow.views.grid_columns import ViewMode
+        except Exception:
+            return None
+        rid = str(row_id or "")
+        for pre, mode in (
+            ("project-info-", ViewMode.PROJECT_INFO),
+            ("summary-", ViewMode.COST_SUMMARY),
+            ("supplier-", ViewMode.SUPPLIER),
+            ("cost-code-dict-", ViewMode.COST_CODE_DICT),
+            ("ledger-", ViewMode.CONTRACT_LEDGER),
+            ("worker-", ViewMode.WORKER_ROSTER),
+            ("offproc-", ViewMode.OFF_PROCESS_COST),
+            ("cc-", ViewMode.COST_CODE),
+        ):
+            if rid.startswith(pre):
+                return mode
+        try:
+            from costflow.services.off_process_cost import OFF_PROCESS_KEY_PREFIX
+
+            if rid.startswith(OFF_PROCESS_KEY_PREFIX):
+                return ViewMode.COST_CODE  # 科目视角里的「无流程成本」合成行
+        except Exception:
+            pass
+        return None
+
+    def _v2_jump_and_highlight(self, row_id, col_key) -> None:
+        """撤销/重做后跳到被改的那一格并亮色高亮(WPS 式)。跨表自动切到该格所属视图;
+        行被筛掉/找不到则静默降级。任何失败都不抛——撤销本身已发生, 跳转只为定位。"""
+        try:
+            from PyQt6.QtCore import QTimer
+            from PyQt6.QtWidgets import QAbstractItemView
+
+            if not row_id:
+                return
+            target_mode = self._v2_view_mode_for_row_id(row_id)
+            if (
+                target_mode is not None
+                and getattr(self, "_v2_view_mode", None) is not None
+                and target_mode != self._v2_view_mode
+            ):
+                self._v2_on_view_mode_changed(target_mode)
+            grid = getattr(self, "_v2_dyn_grid", None)
+            if grid is None:
+                return
+            model = grid.grid_model()
+            if model is None:
+                return
+            row_idx = model.row_for_id(row_id)
+            if row_idx is None:
+                return
+            cols = model.columns()
+            col_idx = next((i for i, c in enumerate(cols) if c.key == col_key), None)
+            if col_idx is None:
+                col_idx = 0
+            index = model.index(row_idx, col_idx)
+            grid.setCurrentIndex(index)
+            grid.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+            model.set_highlight_cell(row_id, col_key)
+            QTimer.singleShot(
+                1800, lambda m=model, r=row_id, c=col_key: m.clear_highlight_cell(r, c)
+            )
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"_v2_jump_and_highlight warning: {e}")
+
+    def _v2_push_undo(self, cmd) -> None:
+        """把一条命令压入撤销栈, 期间置 ``_v2_pushing`` 真——这样 ``_v2_on_undo_index_changed``
+        能区分「新编辑(push)」与「撤销/重做导航」: 只在导航时跳转高亮, 新编辑不打扰。"""
+        if self._v2_undo_stack is None:
+            return
+        self._v2_pushing = True
+        try:
+            self._v2_undo_stack.push(cmd)
+        finally:
+            self._v2_pushing = False
+
+    def _v2_on_undo_index_changed(self, new_index) -> None:
+        """撤销栈位置变化(撤销/重做/下拉多步)→ 高亮落点那一步改的格。
+        ``QUndoStack.indexChanged`` 对一次 setIndex(多步) 只发一次, 故此处只处理边界那条命令。
+        新编辑(push)也会发 indexChanged, 但那不是导航, 不跳转高亮(靠 ``_v2_pushing`` 区分)。"""
+        try:
+            if getattr(self, "_v2_pushing", False):
+                self._v2_undo_prev_index = new_index
+                return
+            prev = getattr(self, "_v2_undo_prev_index", new_index)
+            stack = self._v2_undo_stack
+            if stack is None:
+                self._v2_undo_prev_index = new_index
+                return
+            cmd = None
+            if new_index > prev:  # 重做: 刚重做的是 command(new_index-1)
+                cmd = stack.command(new_index - 1)
+            elif new_index < prev:  # 撤销: 刚撤销的是 command(new_index)
+                cmd = stack.command(new_index)
+            self._v2_undo_prev_index = new_index
+            if cmd is not None and hasattr(cmd, "target"):
+                tgt = cmd.target()
+                if tgt and tgt[0]:
+                    self._v2_jump_and_highlight(tgt[0], tgt[1])
+        except Exception as e:  # pragma: no cover - defensive
+            print(f"_v2_on_undo_index_changed warning: {e}")
 
     def _v2_save_project_info_field(self, row_id: str, col_key: str, value) -> None:
         project_id = str(row_id or "").removeprefix("project-info-")

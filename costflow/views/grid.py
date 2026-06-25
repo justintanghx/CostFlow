@@ -82,6 +82,7 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.services.outline import compute_outline_groups
+from costflow.ui_colors import HIGHLIGHT_JUMP
 
 from .grid_columns import (
     ADMIN_EDITABLE_KEYS,
@@ -572,6 +573,9 @@ class GridModel(QAbstractTableModel):
         self._mode: ViewMode = ViewMode.COST_SUMMARY  # placeholder; set_view_mode 启动即覆盖
         self._hidden_keys: Set[str] = set()
         self._retry_rows: Set[str] = set()  # yellow highlight (item 16)
+        # WPS 式撤销/重做定位: 撤销或重做到某步后高亮被改的那一格(瞬时, ~1.8s 后清)。
+        # (row_id, col_key) or None; data() 的 BG_ROLE 命中即上 HIGHLIGHT_JUMP 亮琥珀。
+        self._highlight_cell: Optional[Tuple[str, str]] = None
         # 多项目矩阵模式开关:为真时 columns() 来自外部注入而非 visible_columns()。
         self._matrix_mode: bool = False
         # ② 管理员放开数据列编辑：为真时 ADMIN_EDITABLE_KEYS 里的数据列在真实数据行
@@ -706,6 +710,27 @@ class GridModel(QAbstractTableModel):
                 self.index(0, 0), self.index(len(self._rows) - 1, len(self._cols) - 1)
             )
 
+    def set_highlight_cell(self, row_id: str, col_key: str) -> None:
+        """WPS 式撤销/重做定位: 高亮被改的那一格(亮琥珀, 瞬时)。重画该行即可。"""
+        self._highlight_cell = (str(row_id), str(col_key))
+        self._emit_row_changed(str(row_id))
+
+    def clear_highlight_cell(self, row_id: Optional[str] = None, col_key: Optional[str] = None) -> None:
+        """清掉定位高亮。给了 (row_id,col_key) 只在仍是该格时清(防清掉后续新的高亮);
+        不给参数则无条件清(视图重置/切换时兜底)。"""
+        if self._highlight_cell is None:
+            return
+        if row_id is not None and self._highlight_cell != (str(row_id), str(col_key)):
+            return
+        prev_row = self._highlight_cell[0]
+        self._highlight_cell = None
+        self._emit_row_changed(prev_row)
+
+    def _emit_row_changed(self, row_id: str) -> None:
+        i = self.row_for_id(row_id)
+        if i is not None and self._cols:
+            self.dataChanged.emit(self.index(i, 0), self.index(i, len(self._cols) - 1))
+
     # ---- QAbstractTableModel API -----------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._rows)
@@ -748,6 +773,9 @@ class GridModel(QAbstractTableModel):
                 val = "　　" * (lvl - 1) + val
             return val
         if role == self.BG_ROLE:
+            # WPS 式撤销/重做定位高亮: 命中那一格时最高优先级(盖过 retry / 行底色), 瞬时。
+            if self._highlight_cell is not None and (r.row_id, c.key) == self._highlight_cell:
+                return QBrush(QColor(HIGHLIGHT_JUMP))
             if r.row_id in self._retry_rows:
                 return QBrush(QColor("#FFF59D"))
             bg = r.cell_backgrounds.get(c.key) or r.background
