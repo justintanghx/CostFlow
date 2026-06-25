@@ -102,25 +102,32 @@ class FeeCategoryAggTest(unittest.TestCase):
 
 
 class SubjectViewCaliberTest(unittest.TestCase):
-    """owner 2026-06-24 大改造: 旧 e0a9982"逐级口径"(报告 totals.dynamic = 已发生 + max(0, 预算-已发生))
-    已退役, 改为 totals = Σ codes own (各码 own 动态之和); 默许合计可能 > 预算总额 (预算挂叶子/已发生
-    记父级是真实数据错位)。报告 helper `total_dynamic` / `aggregate_by_l1/fee_category` 仍按逐级口径
-    内部对账 (历史 owner 钦定"报告不重算各码 own"), 与 snapshot.totals 现在已脱钩。"""
+    """owner 2026-06-26 (560 报障): 报告全程改「二级算·一级汇总二级」(cost_rollup.three_cols_by_level)。
+    snapshot.totals + total_dynamic + aggregate_by_l1 一律 = Σ二级 / 一级汇总二级 (与科目视角合计一致);
+    aggregate_by_fee_category 仍按**费用类别聚合单元**(类预算 vs 类已发生)算 —— 费用类别跨二级边界,
+    不能按二级汇总, 故其总额与按二级汇总的 L1/合计 因分组不同而可能不等 (owner 接受的分组不可加性)。"""
 
     def _snap_mixed(self):
+        # 两个二级码同属人工费; 06-11-0000 在预算内(待发生 800, 动态=预算 1000); 06-12-0000 超支(动态 500)。
         amounts = {
-            "06-11-0010": {
+            "06-11-0000": {
                 "budget": 1000.0,
                 "incurred": 200.0,
                 "dynamic": 1000.0,
+                "unincurred_display": 800.0,
+                "overrun_display": None,
+                "surplus_display": None,
                 "has_budget": True,
                 "desc": "a",
                 "fee_category": "人工费",
             },
-            "06-11-0020": {
+            "06-12-0000": {
                 "budget": 100.0,
                 "incurred": 500.0,
                 "dynamic": 500.0,
+                "unincurred_display": None,
+                "overrun_display": 400.0,
+                "surplus_display": None,
                 "has_budget": True,
                 "desc": "b",
                 "fee_category": "人工费",
@@ -128,34 +135,40 @@ class SubjectViewCaliberTest(unittest.TestCase):
         }
         return build_cost_snapshot("P", "x", amounts)
 
-    def test_snapshot_totals_dynamic_is_sum_of_own(self):
-        # owner 2026-06-24 大改造: snapshot totals.dynamic = Σ codes own = 1000+500 = 1500
+    def test_snapshot_totals_dynamic_is_sum_of_l2(self):
+        # owner 2026-06-26: 合计 = 已发生 + Σ二级待发生 = 700 + 800 = 1500; 待发生 800、超支 400。
         snap = self._snap_mixed()
         self.assertEqual(snap["totals"]["incurred"], 700.0)
-        self.assertEqual(snap["totals"]["dynamic"], 1500.0)  # 退役 e0a9982 1100
+        self.assertEqual(snap["totals"]["unincurred"], 800.0)
+        self.assertEqual(snap["totals"]["overrun"], 400.0)
+        self.assertEqual(snap["totals"]["dynamic"], 1500.0)
 
-    def test_total_dynamic_helper_still_uses_subject_caliber(self):
-        # 报告 total_dynamic helper 仍按 e0a9982 逐级口径算 (helper 没退役, 只 snapshot.totals 改)
+    def test_total_dynamic_helper_takes_snapshot_total(self):
+        # owner 2026-06-26: total_dynamic = 快照 totals['dynamic'](已是 Σ二级口径) = 1500。
         snap = self._snap_mixed()
-        self.assertEqual(total_dynamic(snap["totals"]), 1100.0)
+        self.assertEqual(total_dynamic(snap["totals"]), 1500.0)
 
-    def test_l1_dynamic_helper_still_subject_caliber(self):
+    def test_l1_dynamic_is_sum_of_l2(self):
+        # 一级 06-00-0000 = Σ二级: 已发生 700, 动态 = 700 + 800 = 1500。
         agg = aggregate_by_l1(self._snap_mixed())
         self.assertEqual(agg["06-00-0000"]["incurred"], 700.0)
-        self.assertEqual(agg["06-00-0000"]["dynamic"], 1100.0)
+        self.assertEqual(agg["06-00-0000"]["dynamic"], 1500.0)
 
-    def test_fee_category_helper_still_subject_caliber(self):
+    def test_fee_category_is_category_caliber(self):
+        # 费用类别按类聚合(类已发生 700 + max(0, 类预算 1100 − 700)) = 1100; 与按二级汇总的 L1(1500)
+        # 因分组不同而不等(owner 接受的分组不可加性)。
         agg = aggregate_by_fee_category(self._snap_mixed())
         self.assertEqual(agg["人工费"], 1100.0)
 
 
 class LargeDeviationTest(unittest.TestCase):
     def test_top_deviation_sorted_abs(self):
+        # owner 2026-06-26 (560): 偏差按**二级**算(二级算·一级汇总)。二级待发生填到预算 → 在预算内的
+        # 二级动态=预算、偏差 0(不列); 只 33-70-0000 超支(已发生 90 > 预算 50)→ 偏差 +40。
         rows = large_deviation_rows(_snap(), top_n=2)
-        # 偏差: 06-11 +30, 06-12 -30, 33-70 +40 → |40|,|30|... top2
         self.assertEqual(rows[0]["code"], "33-70-0000")
         self.assertEqual(rows[0]["deviation"], 40.0)
-        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(rows), 1)
 
     def test_zero_deviation_excluded(self):
         amounts = {"A": {"budget": 100.0, "dynamic": 100.0, "has_budget": True, "desc": "a"}}

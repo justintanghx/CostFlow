@@ -2226,7 +2226,9 @@ class MainWindow(
         # ★Bug2 修改记录入口可见性根治(owner 2026-06-24): 旧版「查看修改记录…」按钮藏在主数据工具条,
         # owner 在 科目/流程视角根本找不到 → 在账户▾下加入口(所有用户可见, 与「管理日志…」并列)。
         # 智能 scope: 顶部项目筛选单选时自动按该项目过滤, 否则全局; 对话框内可手动「项目↔全部」切换。
-        self._v2_changelog_action = account_menu.addAction("修改记录…", self._v2_show_change_log_smart)
+        self._v2_changelog_action = account_menu.addAction(
+            "修改记录…", self._v2_show_change_log_smart
+        )
         # 审计重做 Step3: 管理日志(权限/角色/账号 等管理操作)另开一页, 仅管理员可见。
         # 数据改动(改格子/增删行)在主数据工具条「查看修改记录…」, 两者分离不互相糊。
         self._v2_admin_log_action = account_menu.addAction("管理日志…", self._v2_show_admin_log)
@@ -2776,31 +2778,15 @@ class MainWindow(
     # Phase 8.5 — v2 grid selection statistics
     # ------------------------------------------------------------------
 
-    _AMOUNT_COLUMN_KEYS = (
-        "amount",
-        "flow_amount",
-        "split_amount",
-        "sw_split_amount",
-        "contract_total",
-        "contract_amount",
-        "paid_total",
-        "remain_amount",
-        "bg_amount",
-        "bg_price",
-        "metric_budget_amount",
-        "metric_dynamic_cost",
-        "fee_budget_amount",
-        "fee_contract_amount",
-        "fee_incurred_dynamic_cost",
-        "fee_unincurred_dynamic_cost",
-        "fee_dynamic_cost",
-    )
+    # owner 2026-06-26 (560 报障 Bug2): 选区合计原靠写死白名单, 漏了全部 subject_* 金额列(已发生/待发生/
+    # 动态/超支/结余等) → 科目视角选任何成本列都显 0, 看着像全坏。改判 GridColumn.is_amount, 自动覆盖
+    # 现有 + 将来所有金额列(每个金额列定义即带 is_amount=True), 永不再漏。白名单已退役。
 
     def _v2_update_selection_stats(self) -> None:
         """Recompute and display selection-amount statistics for the v2 grid.
 
         Pulls values from the currently selected cells in the dynamic Grid.
-        Only the columns in ``_AMOUNT_COLUMN_KEYS`` are summed — selections
+        Only amount columns (``GridColumn.is_amount``) are summed — selections
         in text columns are ignored. The bottom-right ``lbl_selection_stats``
         label is updated in-place.
         """
@@ -2818,7 +2804,7 @@ class MainWindow(
                 if not ix.isValid():
                     continue
                 col = cols[ix.column()] if 0 <= ix.column() < len(cols) else None
-                if col is None or col.key not in self._AMOUNT_COLUMN_KEYS:
+                if col is None or not getattr(col, "is_amount", False):
                     continue
                 raw = model.data(ix, Qt.ItemDataRole.DisplayRole) or ""
                 text = str(raw).replace(",", "").replace("$", "").strip()
@@ -5194,6 +5180,45 @@ class MainWindow(
         unincurred = max(0.0, budget - incurred)
         return budget, incurred, unincurred, incurred + unincurred
 
+    def _v2_cost_totals_note_from_footer(self, rows) -> str:
+        """owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的
+        合计行**(= Σ二级, 与界面合计行逐字一致), 不再用 CostSummaryPresenter 的项目总额
+        ``max(0, 总预算−总已发生)`` —— 那会把整体超支(已发生 > 预算)的项目待发生夹成 0(560 报障根因)。
+        合计行是 build_footer_row 现成产物(零额外计算, 不违卡顿根治)。其它视角返回 "" → 回退 scope 口径。"""
+        from costflow.views.grid_columns import ViewMode
+
+        mode = getattr(self, "_v2_view_mode", None)
+        if mode == ViewMode.COST_CODE:
+            keys = (
+                "bg_amount",
+                "subject_incurred_dynamic_cost",
+                "subject_unincurred_dynamic_cost",
+                "subject_dynamic_cost",
+            )
+        elif mode == ViewMode.FEE_CATEGORY:
+            keys = (
+                "fee_budget_amount",
+                "fee_incurred_dynamic_cost",
+                "fee_unincurred_dynamic_cost",
+                "fee_dynamic_cost",
+            )
+        else:
+            return ""
+        footer = next(
+            (r for r in (rows or []) if str(getattr(r, "row_id", "")) == "__totals__"), None
+        )
+        if footer is None:
+            return ""
+
+        def _f(k):
+            try:
+                return float(str(footer.cells.get(k) or 0).replace(",", "").replace("$", ""))
+            except (TypeError, ValueError):
+                return 0.0
+
+        b, i, u, d = _f(keys[0]), _f(keys[1]), _f(keys[2]), _f(keys[3])
+        return f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
+
     def _v2_cost_totals_note(self) -> str:
         """状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。"""
         try:
@@ -5289,10 +5314,13 @@ class MainWindow(
                 done = min(total, success + failed + skipped)
                 progress = f"{done}/{total}" if total else "0/0"
                 download_note = f" | 本次下载 {progress} 成功{success} 失败{failed} 跳过{skipped}"
+            # owner 2026-06-26 (560 报障): 科目/费用类别视角优先取合计行(Σ二级, 待发生不再被夹成 0);
+            # 其它视角回退 scope 口径(CostSummaryPresenter 缓存)。
+            cost_note = self._v2_cost_totals_note_from_footer(rows) or self._v2_cost_totals_note()
             self._v2_grid_summary_bar.setText(
                 f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
                 f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}"
-                f"{self._v2_cost_totals_note()}{download_note}"
+                f"{cost_note}{download_note}"
             )
         except Exception as e:
             print(f"_v2_update_grid_summary_bar warning: {e}")

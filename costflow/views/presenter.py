@@ -1097,9 +1097,11 @@ def build_footer_row(
                 if row.is_group:
                     continue
             elif view_mode == ViewMode.FEE_CATEGORY:
-                # 费用类别: 合计只加「明细码」叶子行, 跳过类别小计行(fee-{category}, is_group);
-                # 否则类别小计(=Σ其明细)与明细行重复相加 → 合计翻倍(owner 2026-06-17 报障)。
-                if row.is_group:
+                # owner 2026-06-26 (560 报障): 合计 = Σ **类别行**(每类 compute_three_cols 算待发生/超支/
+                # 结余), 不再 Σ 明细行 —— 明细三列已是层级口径(二级算·一级汇总), 父子(L2/L3)都在明细里
+                # 会双计。类别行 incurred/budget = Σ其明细(各码不重叠), 故 Σ 类别 = 权威总额、且与界面
+                # 可见的类别小计逐项相加吻合。
+                if not row.is_group:
                     continue
             elif view_mode == ViewMode.METRICS:
                 # 审计 B1: 成本列(::dynamic, 卷父级小计)合计**只加叶子**, 跳父级层级小计行(否则 2~3 倍虚高);
@@ -1867,56 +1869,22 @@ def _build_cost_code_view(
     # 父级码集合: 合计去重时, 父级 own 的手改覆盖不进合计(覆盖是对 rolled 小计设的, 若当 own
     # 又与子码 own 相加会双计); 仅叶子码的覆盖才进 __footer_own(叶子 own=rolled, 一致)。
     _footer_parents = _parent_codes(cost_codes)
-    # owner 2026-06-24 大改造铁律: 父级 = Σ 叶子(Excel 自动求和), 不再走条6方案①净额口径。
-    # 旧条6方案① (父级 待发生 = max(0, 含子级预算-已发生)) 已退役。新模型:
-    #   ① 每码各自算 own 三元组 (待发生, 预算超支, 预算结余) - 严格 > 规则, compute_three_cols
-    #   ② 全部喂进 rollup_three_cols_from_leaves: 父级 = Σ 后代叶子 + 父级自身 own (None 求和零)
-    #   ③ 父级 override 通过该码 own 输入参与 rollup, 后代叶子由 CostCodeOverrideService 已清空
-    #      故 rollup 父级 = parent_override + 0 * N (其它后代 None) = 显父级覆盖值
+    # owner 2026-06-26 (560 报障): 待发生/预算超支/预算结余 改「二级行算·一级汇总二级·三级空白」。
+    # 旧「叶子(三级)各自算 → 父级 Σ 叶子」(rollup_three_cols_from_leaves) 已退役 —— 真实库实测对
+    # 「已发生挂二级、预算挂三级(或反之)」的科目算错(虚高待发生、漏报超支)。owner: 「别动预算/已发生
+    # 逻辑, 只把三列用二级行的预算和动态成本算, 三级空, 一级汇总二级」。做法: 主循环照常算每行**显示**的
+    # 预算(budget_amount)/已发生(incurred) 收集进下面 dict; 主循环结束后(所有二级齐了)统一调用
+    # cost_rollup.three_cols_by_level + 回填各行三列/动态 + footer —— 后处理保证 L1=Σ二级, 且三列严格用
+    # 「该行显示的预算/已发生」, 从根上杜绝 待发生≠显示预算−显示已发生 的错位。详见该函数 docstring。
     _overrides_by_row: Dict[str, Dict[str, str]] = analysis_overrides or {}
-    # owner 2026-06-24 严格规则: 「父级行 = 叶子行的待发生金额求和」—— 父级**不**自己贡献到 own 三元组,
-    # 仅真叶子(无后代的 code, 即 NOT in _footer_parents) 参与 leaf_three_by_code。父级覆盖单独处理:
-    # 父级 override 走 _parent_override_three (M2 三态切换语义), 在 rollup 后按 override 覆盖父级显示。
-    _leaf_three_by_code: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
-    _parent_overrides: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
-    for _code_for_own in iter_order:
-        if not _code_for_own or _code_for_own == _NO_COST_CODE_LABEL:
-            continue
-        _own_bucket_for_pre = grouped.get(_code_for_own) or []
-        _own_inc_for_pre = cost_rollup.contract_incurred_amount(
-            _own_bucket_for_pre,
-            contracts_by_row,
-            commitment_by_code=_scope_commitment([_code_for_own]),
-        )
-        _ovs = _overrides_by_row.get(f"cc-{_code_for_own}", {})
-        _ovr_inc = _ovs.get("subject_incurred_dynamic_cost")
-        if _ovr_inc not in (None, ""):
-            _own_inc_for_pre = _to_float(_ovr_inc)
-        _own_bg_for_pre = (
-            _own_budget_by_code.get(_code_for_own, 0.0)
-            if _code_for_own in _budget_leaves
-            else 0.0
-        )
-        _ovr_un_raw = _ovs.get("subject_unincurred_dynamic_cost")
-        _ovr_un = _ovr_un_raw if _ovr_un_raw not in (None, "") else None
-        _three = cost_rollup.compute_three_cols(
-            _own_inc_for_pre,
-            _own_bg_for_pre,
-            _ovr_un,
-            has_budget=bool(_own_bg_for_pre),
-        )
-        if _code_for_own in _footer_parents:
-            # 父级 own 不参与 rollup; 仅当父级被 override 时, 单独记录 → 显示时覆盖 rolled 值。
-            if _ovr_un is not None:
-                _parent_overrides[_code_for_own] = _three
-        else:
-            _leaf_three_by_code[_code_for_own] = _three
-    _rolled_three_by_code = cost_rollup.rollup_three_cols_from_leaves(
-        _leaf_three_by_code, target_codes=iter_order
-    )
-    # 父级 override 覆盖 rolled (M1.4 三态切换语义: 父级覆盖 = Excel 公式覆盖, 后代叶子已清空)
-    for _pcode, _pthree in _parent_overrides.items():
-        _rolled_three_by_code[_pcode] = _pthree
+    _disp_inc_by_code: Dict[str, float] = {}  # 每码显示的已发生(rolled, 含 incurred override)
+    _disp_bud_by_code: Dict[str, float] = {}  # 每码显示的预算(rolled/auto-roll, 与预算列字面一致)
+    _un_override_by_code: Dict[str, object] = {}  # 待发生手改(键=码), 喂 three_cols_by_level
+    _row_by_code: Dict[str, GridRow] = {}  # 码 → 小计行(header), 供后处理回填三列/动态
+    _flow_rows_by_code: Dict[str, List[GridRow]] = {}  # 码 → 其流程明细行(合并块同步显示值)
+    _own_inc_footer_by_code: Dict[
+        str, float
+    ] = {}  # 码 own 已发生(footer: 动态 = Σ own已发生 + Σ待发生)
 
     out: List[GridRow] = []
     # Iterate by Explanation-of-Scope order
@@ -2061,29 +2029,19 @@ def _build_cost_code_view(
                 header.cells["bg_amount"] = _fmt_amount(_rolled_bg)
         budget_amount = _to_float(header.cells.get("bg_amount"))
         has_budget = bool(header.cells.get("bg_amount"))
-        # owner 2026-06-24 大改造: 三列(待发生/预算超支/预算结余)统一从 pre-pass + rollup 取数。
-        # 父级 = Σ 后代叶子(类 Excel 求和); 叶子 = compute_three_cols 严格 > 规则。父级 override 通过
-        # own 输入参与 rollup, 后代叶子由 CostCodeOverrideService 同时清空(三态切换语义)。
-        # 旧条6方案①(父级 max(0, rolled_budget-incurred)) 与 G2(超支带符号) 已彻底退役。
-        _un_disp, _overrun_disp, _surplus_disp = _rolled_three_by_code.get(
-            code, (None, None, None)
+        # owner 2026-06-26 (560 报障): 三列(待发生/超支/结余)不在此逐行算, 改为收集该行**显示**的
+        # 预算/已发生, 主循环后统一 three_cols_by_level(二级算·一级汇总二级·三级空) 回填动态/三列。
+        # 备注此处即填(与待发生同源)。待发生手改(override)按码记下喂 three_cols_by_level。
+        _disp_inc_by_code[code] = round(incurred, 2)
+        _disp_bud_by_code[code] = round(budget_amount, 2)
+        _row_by_code[code] = header
+        _ovr_un_cell = (
+            (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         )
-        unincurred = float(_un_disp) if _un_disp is not None else 0.0
-        header.cells["subject_unincurred_dynamic_cost"] = (
-            _fmt_amount(_un_disp) if _un_disp is not None else ""
-        )
+        if _ovr_un_cell not in (None, ""):
+            _un_override_by_code[code] = _ovr_un_cell
         header.cells["subject_unincurred_remark"] = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_remark", "")
-        )
-        dynamic_total = round(incurred + unincurred, 2)
-        header.cells["subject_dynamic_cost"] = _fmt_amount(dynamic_total)
-        # 预算超支 = 严格 dynamic > budget 时显, 否则空白; 父级 = Σ 叶子 (owner 2026-06-24 规则 3, 不允许改)
-        header.cells["subject_budget_overrun"] = (
-            _fmt_amount(_overrun_disp) if _overrun_disp is not None else ""
-        )
-        # 预算结余 = 严格 budget > dynamic 时显, 否则空白; 父级 = Σ 叶子 (owner 2026-06-24 规则 4, 新列)
-        header.cells["subject_budget_surplus"] = (
-            _fmt_amount(_surplus_disp) if _surplus_disp is not None else ""
         )
         # ★Owner 2026-06-24 双 bug 根治: 合同范围列(所有合同显完整 metadata, 无论有无流程) +
         # 合同金额列(显 X/Y = 合同金额/已付金额; 已付 = 该合同所属流程的识别拆分金额, 0 时显「—」)。
@@ -2172,22 +2130,15 @@ def _build_cost_code_view(
         if incurred_override not in (None, "") and code not in _footer_parents:
             _own_incurred = _to_float(incurred_override)
         _ded_budget = budget_amount if (has_budget and code in _budget_leaves) else 0.0
-        # 三列 own 显示值(预 pass 已算好), None 视为 0 加入合计; footer 直接 Σ own 即得总额。
-        _own_un_disp, _own_ovr_disp, _own_sur_disp = _leaf_three_by_code.get(
-            code, (None, None, None)
-        )
-        _own_un_num = float(_own_un_disp) if _own_un_disp is not None else 0.0
-        _own_dynamic = round(_own_incurred + _own_un_num, 2)
+        _own_inc_footer_by_code[code] = round(_own_incurred, 2)
+        # 三列 + 动态 在主循环后(three_cols_by_level 算好)按「合计 = Σ 二级」口径回填(见下方后处理);
+        # 此处先占位 0/已发生, footer 仍 Σ __footer_own。已发生/预算/合同金额 口径不变(owner: 别动)。
         header.raw_cells["__footer_own"] = {
             "subject_incurred_dynamic_cost": round(_own_incurred, 2),
-            "subject_unincurred_dynamic_cost": round(_own_un_num, 2),
-            "subject_dynamic_cost": _own_dynamic,
-            "subject_budget_overrun": round(
-                float(_own_ovr_disp) if _own_ovr_disp is not None else 0.0, 2
-            ),
-            "subject_budget_surplus": round(
-                float(_own_sur_disp) if _own_sur_disp is not None else 0.0, 2
-            ),
+            "subject_unincurred_dynamic_cost": 0.0,
+            "subject_dynamic_cost": round(_own_incurred, 2),
+            "subject_budget_overrun": 0.0,
+            "subject_budget_surplus": 0.0,
             "subject_contract_amount": round(_g_contract_amount().get(code, 0.0), 2),
             "bg_amount": round(_ded_budget, 2),
         }
@@ -2236,10 +2187,63 @@ def _build_cost_code_view(
             grow.cells["subject_contract_amount"] = header.cells.get("subject_contract_amount", "")
             grow.merge_group = merge_group  # 并入科目块(科目桶内通常一记录一叶, 不损失记录内合并)
             grow.cost_code_level = 4  # 流程行比叶子(≤3)更深 → 折叠该码时一并收起
+            _flow_rows_by_code.setdefault(code, []).append(grow)  # 后处理回填三列/动态(合并块同步)
             out.append(grow)
         # Step 2(owner 2026-06-13): 严格一行一码 —— 去掉内联「预算明细」子节(原多条预算逐行展开)。
         # 该码全部预算明细已存到小计行 raw_cells["__budget_detail"], 改由右键弹窗只读查看
         # (_v2_show_budget_detail_for_code → BudgetDetailDialog), 不再污染表身。
+
+    # ── owner 2026-06-26 (560 报障) 后处理: 待发生/超支/结余/动态 「二级算·一级汇总二级·三级空」 ──
+    # 主循环已收齐每行**显示**的预算(_disp_bud)/已发生(_disp_inc)。这里统一算三列+动态并回填小计行与其
+    # 流程行(合并块同步), 三级三列空白且只读(owner: 只二级/一级可改), footer 按「合计 = Σ 二级」回填。
+    _three_cc = cost_rollup.three_cols_by_level(
+        _disp_inc_by_code,
+        _disp_bud_by_code,
+        unincurred_override_by_code=_un_override_by_code,
+        target_codes=iter_order,
+    )
+    _l1_override_cc = {c for c in _un_override_by_code if cost_rollup.code_level(c) == 1}
+    for _cc, _hdr in _row_by_code.items():
+        _un_v, _ov_v, _su_v, _dyn_v = _three_cc.get(
+            _cc, (None, None, None, _disp_inc_by_code.get(_cc, 0.0))
+        )
+        _lvl_cc = cost_rollup.code_level(_cc)
+        _cells_three = {
+            "subject_unincurred_dynamic_cost": _fmt_amount(_un_v) if _un_v is not None else "",
+            "subject_dynamic_cost": _fmt_amount(_dyn_v),
+            "subject_budget_overrun": _fmt_amount(_ov_v) if _ov_v is not None else "",
+            "subject_budget_surplus": _fmt_amount(_su_v) if _su_v is not None else "",
+        }
+        _hdr.cells.update(_cells_three)
+        for _fr in _flow_rows_by_code.get(_cc, []):  # 合并块: 流程行同步显示值
+            _fr.cells.update(_cells_three)
+        # 三级行(及非标准码)待发生只读 —— owner: 三级这三列空着, 不让手改(只二级/一级可改)。
+        if _lvl_cc not in (1, 2):
+            _hdr.readonly_override.add("subject_unincurred_dynamic_cost")
+            for _fr in _flow_rows_by_code.get(_cc, []):
+                _fr.readonly_override.add("subject_unincurred_dynamic_cost")
+        # footer 归属(合计 = Σ 二级): 二级(未被一级 override 清空)算自己; 一级被手改时算一级; 其余 0。
+        _foot_un = _foot_ov = _foot_su = 0.0
+        if _lvl_cc == 2:
+            _parent_l1 = (cost_rollup.code_ancestors(_cc) or [None])[0]
+            if _parent_l1 not in _l1_override_cc:
+                _foot_un, _foot_ov, _foot_su = (
+                    float(_un_v or 0.0),
+                    float(_ov_v or 0.0),
+                    float(_su_v or 0.0),
+                )
+        elif _lvl_cc == 1 and _cc in _l1_override_cc:
+            _foot_un, _foot_ov, _foot_su = (
+                float(_un_v or 0.0),
+                float(_ov_v or 0.0),
+                float(_su_v or 0.0),
+            )
+        _fo = _hdr.raw_cells.get("__footer_own")
+        if isinstance(_fo, dict):
+            _fo["subject_unincurred_dynamic_cost"] = round(_foot_un, 2)
+            _fo["subject_budget_overrun"] = round(_foot_ov, 2)
+            _fo["subject_budget_surplus"] = round(_foot_su, 2)
+            _fo["subject_dynamic_cost"] = round(_own_inc_footer_by_code.get(_cc, 0.0) + _foot_un, 2)
     return out
 
 
@@ -3152,9 +3156,7 @@ def subject_amounts_for_code_v2(
     if inc_override not in (None, ""):
         incurred = _to_float(inc_override)
     un_override_raw = ov.get("subject_unincurred_dynamic_cost")
-    un_override = (
-        un_override_raw if un_override_raw not in (None, "") else None
-    )
+    un_override = un_override_raw if un_override_raw not in (None, "") else None
     un_disp, overrun_disp, surplus_disp = cost_rollup.compute_three_cols(
         incurred, budget_amount, un_override, has_budget=has_budget
     )
@@ -3205,6 +3207,17 @@ def subject_amounts_by_code(
     # 在此一次性算好挂到每码, 供成本报告拍照定格(报告饼图按费用类别构成, 大改造III D-M2)。
     contract_by_code = _contract_split_amounts_by_code(contracts_by_row, cost_codes)
     out: Dict[str, dict] = {}
+    # owner 2026-06-26 (560 报障): 三列(待发生/超支/结余)改「二级算·一级汇总二级·三级空」, 与科目视角
+    # 同源(cost_rollup.three_cols_by_level)。本函数为全软件单一数据源: budget/incurred/unincurred/dynamic
+    # 保持**每码 own**(各码不重叠, 供消费方按各自分组求和/卷动, 不破坏报告/指标等); 三列 display 字段 +
+    # 新增 dynamic_display 则是**层级口径**(二级算·一级=Σ二级·三级 None), 供逐码显示(付款)与快照定格。
+    # 收集阶段: own incurred(raw, 喂层级卷) + 显示预算(与科目视角逐行同口径:工作簿 own 优先, 父级空则
+    # 按叶子求和) + 待发生/已发生 手改。
+    _raw_own_inc: Dict[str, float] = {}
+    _disp_bud_lvl: Dict[str, float] = {}
+    _un_ov_lvl: Dict[str, object] = {}
+    _inc_ov_lvl: Dict[str, object] = {}
+    _meta_by_code: Dict[str, tuple] = {}  # 暂存每码 own 金额 + 描述, filter 推迟到层级三列算好后
     # owner 2026-06-20(P1 数据错误): 按 iter_order(字典码 + 未识别/空码 extras)迭代, 与科目/费用类别
     # 视角同口径 → 未识别码/无码叶子的金额不再从付款/指标/报告消失(extras 有数据才出, 无预算)。
     seen: Set[str] = set()
@@ -3230,21 +3243,72 @@ def subject_amounts_by_code(
         unincurred = info["unincurred"]
         dynamic = info["dynamic"]
         has_budget = info["has_budget"]
-        # 叶子码一律保留(零回归); 父级码 / 未识别 extras 仅在有自己的数据/预算时才加(不灌空)。
-        if (code in parents or ent is None) and not (budget or incurred or unincurred or dynamic):
+        # 层级卷动用: own 已发生(info["incurred"] 已含 inc override; 非 override 码即 raw own) + 显示预算 +
+        # 手改。**filter 之前**收集 —— 被过滤出 out 的父级/extras 仍要参与层级卷动(否则父级三列丢分子)。
+        _raw_own_inc[code] = _to_float(incurred)
+        _ob = own_budget_by_code.get(code, 0.0)
+        if code in parents and not _ob:  # 父级源空 → 按叶子求和补(与科目视角 bug E1 同口径)
+            _rk = _rollup_cost_code_keys(code, cost_codes)
+            _ob = round(
+                sum(own_budget_by_code.get(_k, 0.0) for _k in _rk if _k in budget_leaves), 2
+            )
+        _disp_bud_lvl[code] = _ob
+        _ovc = (analysis_overrides or {}).get(f"cc-{code}", {})
+        _uc = _ovc.get("subject_unincurred_dynamic_cost")
+        if _uc not in (None, ""):
+            _un_ov_lvl[code] = _uc
+        _ic = _ovc.get("subject_incurred_dynamic_cost")
+        if _ic not in (None, ""):
+            _inc_ov_lvl[code] = _ic
+        # 暂存每码 meta; filter 推迟到层级三列算好后 —— 父级若有 rolled 待发生/超支/结余 也要纳入,
+        # 否则跨视角(付款/快照/报告/状态栏)丢父级三列(如 Framing: 预算/已发生挂三级、二级是纯父级)。
+        _meta_by_code[code] = (
+            budget,
+            incurred,
+            unincurred,
+            dynamic,
+            has_budget,
+            info["override"],
+            ent.description if ent else "",
+        )
+    # ── 层级口径三列(二级算·一级汇总二级·三级空) —— 与科目视角 _build_cost_code_view 同一函数同一结果 ──
+    _rolled_inc_map = cost_rollup.hierarchy_rollup(
+        {c: {"i": v} for c, v in _raw_own_inc.items()}, target_codes=iter_order
+    )
+    _eff_inc_lvl: Dict[str, float] = {}
+    for c in set(_disp_bud_lvl) | set(_rolled_inc_map):
+        _iv = _inc_ov_lvl.get(c)
+        _eff_inc_lvl[c] = (
+            _to_float(_iv) if _iv not in (None, "") else _rolled_inc_map.get(c, {}).get("i", 0.0)
+        )
+    _three_lvl = cost_rollup.three_cols_by_level(
+        _eff_inc_lvl, _disp_bud_lvl, unincurred_override_by_code=_un_ov_lvl, target_codes=iter_order
+    )
+    # 组装 out: 叶子码一律保留(零回归); 父级/extras 在有 own 数据 **或** 有层级三列(rolled 待发生/超支/
+    # 结余) 时纳入(后者保证 Framing 等「预算/已发生挂三级、二级纯父级」的二级待发生不丢)。
+    for code in iter_order:
+        if not code or code in out or code not in _meta_by_code:
             continue
-        _desc = ent.description if ent else ""
+        budget, incurred, unincurred, dynamic, has_budget, _override, _desc = _meta_by_code[code]
+        _un, _ov, _su, _dyn = _three_lvl.get(code, (None, None, None, dynamic))
+        ent = cost_codes.get(code)
+        _is_parent_or_extra = (code in parents) or (ent is None)
+        _has_level = (_un is not None) or (_ov is not None) or (_su is not None)
+        if (
+            _is_parent_or_extra
+            and not (budget or incurred or unincurred or dynamic)
+            and not _has_level
+        ):
+            continue
         out[code] = {
             "budget": budget,
             "incurred": incurred,
             "unincurred": unincurred,
-            # owner 2026-06-24 大改造: 三个 display 字段(Optional[float], None=空白严格 > 语义)。
-            # 全软件视角(费用类别/付款/成本汇总/状态栏/快照/报告)统一从这里取数; 父级/合计走
-            # cost_rollup.rollup_three_cols_from_leaves 卷出 = Σ 叶子(Excel 求和), 不再独立重算。
-            "unincurred_display": info["unincurred_display"],
-            "overrun_display": info["overrun_display"],
-            "surplus_display": info["surplus_display"],
-            "override": info["override"],
+            "unincurred_display": _un,
+            "overrun_display": _ov,
+            "surplus_display": _su,
+            "dynamic_display": _dyn,
+            "override": _override,
             "dynamic": dynamic,
             "has_budget": has_budget,
             "desc": _desc,
@@ -3298,6 +3362,11 @@ def _build_fee_category_view(
     # owner 2026-06-20(P1 数据错误根治): 按 iter_order 迭代; owner 2026-06-24 大改造: 三列(待发生/超支/
     # 结余) 走 subject_amounts_for_code_v2 富版返 None-aware display, 类别行 = Σ 该类下叶子 (None 当 0 加,
     # 但若全 None 类别行保 None=空白)。已发生/动态/预算仍走数值版求和。
+    # owner 2026-06-26 (560 报障): 明细行(逐码)三列 = **层级口径**(二级算·一级汇总二级·三级空), 与科目
+    # 视角逐码一致 → 收集 own 已发生/预算喂 three_cols_by_level; 类别行(总)= 该类 own 合计经
+    # compute_three_cols(类别为聚合单元, 同一公式)。预算/已发生仍按 own 求和(各码不重叠)。
+    _fee_own_inc: Dict[str, float] = {}
+    _fee_own_bud: Dict[str, float] = {}
     seen_codes: Set[str] = set()
     for code in iter_order:
         if code in seen_codes:
@@ -3321,9 +3390,8 @@ def _build_fee_category_view(
         incurred = info["incurred"]
         unincurred = info["unincurred"]
         dynamic = info["dynamic"]
-        un_disp = info["unincurred_display"]
-        overrun_disp = info["overrun_display"]
-        surplus_disp = info["surplus_display"]
+        _fee_own_inc[code] = incurred
+        _fee_own_bud[code] = ded_budget
         if not (budget_amount or incurred or unincurred or dynamic):
             continue  # 金额全空的行默认隐藏
         _desc = ent.description if ent else ""
@@ -3331,16 +3399,6 @@ def _build_fee_category_view(
         bucket = buckets[category]
         bucket["budget"] += budget_amount
         bucket["incurred"] += incurred
-        bucket["unincurred"] += unincurred
-        bucket["dynamic"] += dynamic
-        if un_disp is not None:
-            bucket["has_unincurred"] = True
-        if overrun_disp is not None:
-            bucket["overrun_sum"] += float(overrun_disp)
-            bucket["has_overrun"] = True
-        if surplus_disp is not None:
-            bucket["surplus_sum"] += float(surplus_disp)
-            bucket["has_surplus"] = True
         bucket["codes"] += 1
         bucket["rows"].append(
             {
@@ -3349,13 +3407,20 @@ def _build_fee_category_view(
                 "desc_zh": ent.desc_zh if ent else "",
                 "budget": budget_amount,
                 "incurred": incurred,
-                "unincurred": unincurred,
-                "unincurred_display": un_disp,
-                "overrun_display": overrun_disp,
-                "surplus_display": surplus_disp,
-                "dynamic": dynamic,
             }
         )
+    # 逐码层级三列(与科目视角同源同结果)。
+    _fee_rolled_inc = cost_rollup.hierarchy_rollup(
+        {c: {"i": v} for c, v in _fee_own_inc.items()}, target_codes=iter_order
+    )
+    _fee_rolled_bud = cost_rollup.hierarchy_rollup(
+        {c: {"b": v} for c, v in _fee_own_bud.items()}, target_codes=iter_order
+    )
+    _fee_three = cost_rollup.three_cols_by_level(
+        {c: _fee_rolled_inc.get(c, {}).get("i", 0.0) for c in iter_order},
+        {c: _fee_rolled_bud.get(c, {}).get("b", 0.0) for c in iter_order},
+        target_codes=iter_order,
+    )
 
     out: List[GridRow] = []
     for category in FEE_CATEGORIES:
@@ -3376,18 +3441,19 @@ def _build_fee_category_view(
         row.cells["fee_category"] = category
         row.cells["fee_budget_amount"] = _fmt_amount(round(bucket["budget"], 2))
         row.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(bucket["incurred"], 2))
-        # owner 2026-06-24 大改造: 类别行 待发生/超支/结余 = Σ 该类下叶子 (None 全空则空白)。
-        # 退役 e0a9982 的"逐级口径" (_cat_unincurred = max(0, budget-incurred))。
+        # owner 2026-06-26 (560 报障): 类别行三列 = 该类**聚合单元**口径(类预算 vs 类已发生, compute_three_cols
+        # 同一公式) —— 费用类别跨二级边界(同一二级下三级可属不同类别), 故按类别整体算待发生/超支/结余,
+        # 不逐码相加(逐码相加= 旧叶子模型 虚高)。动态 = 已发生 + 待发生。
+        _cat_un, _cat_ovr, _cat_sur = cost_rollup.compute_three_cols(
+            bucket["incurred"], bucket["budget"], has_budget=bool(bucket["budget"])
+        )
+        _cat_dyn = round(bucket["incurred"] + (float(_cat_un) if _cat_un is not None else 0.0), 2)
         row.cells["fee_unincurred_dynamic_cost"] = (
-            _fmt_amount(round(bucket["unincurred"], 2)) if bucket["has_unincurred"] else ""
+            _fmt_amount(_cat_un) if _cat_un is not None else ""
         )
-        row.cells["fee_dynamic_cost"] = _fmt_amount(round(bucket["dynamic"], 2))
-        row.cells["fee_budget_overrun"] = (
-            _fmt_amount(round(bucket["overrun_sum"], 2)) if bucket["has_overrun"] else ""
-        )
-        row.cells["fee_budget_surplus"] = (
-            _fmt_amount(round(bucket["surplus_sum"], 2)) if bucket["has_surplus"] else ""
-        )
+        row.cells["fee_dynamic_cost"] = _fmt_amount(_cat_dyn)
+        row.cells["fee_budget_overrun"] = _fmt_amount(_cat_ovr) if _cat_ovr is not None else ""
+        row.cells["fee_budget_surplus"] = _fmt_amount(_cat_sur) if _cat_sur is not None else ""
         row.cells["fee_notes"] = f"叶子 Cost Code {int(bucket['codes'])} 项(已去重一级/有子二级)。"
         row.cell_bold.update(
             {
@@ -3415,17 +3481,16 @@ def _build_fee_category_view(
             detail.cells["fee_cc_desc_zh"] = item["desc_zh"]
             detail.cells["fee_budget_amount"] = _fmt_amount(round(item["budget"], 2))
             detail.cells["fee_incurred_dynamic_cost"] = _fmt_amount(round(item["incurred"], 2))
-            # 显示空白严格 > 规则: None = ""
+            # owner 2026-06-26 (560 报障): 逐码 三列+动态 = 层级口径(三级行空白, 与科目视角逐码一致)。
+            _it_un, _it_ovr, _it_sur, _it_dyn = _fee_three.get(
+                item["code"], (None, None, None, item["incurred"])
+            )
             detail.cells["fee_unincurred_dynamic_cost"] = (
-                _fmt_amount(item["unincurred_display"]) if item["unincurred_display"] is not None else ""
+                _fmt_amount(_it_un) if _it_un is not None else ""
             )
-            detail.cells["fee_dynamic_cost"] = _fmt_amount(round(item["dynamic"], 2))
-            detail.cells["fee_budget_overrun"] = (
-                _fmt_amount(item["overrun_display"]) if item["overrun_display"] is not None else ""
-            )
-            detail.cells["fee_budget_surplus"] = (
-                _fmt_amount(item["surplus_display"]) if item["surplus_display"] is not None else ""
-            )
+            detail.cells["fee_dynamic_cost"] = _fmt_amount(_it_dyn)
+            detail.cells["fee_budget_overrun"] = _fmt_amount(_it_ovr) if _it_ovr is not None else ""
+            detail.cells["fee_budget_surplus"] = _fmt_amount(_it_sur) if _it_sur is not None else ""
             detail.raw_cells["fee_cc_code"] = item["code"]
             out.append(detail)
     return out

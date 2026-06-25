@@ -96,20 +96,24 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(total.cells["pay_paid"], "350.00")  # 300 + 50
 
     def test_pay_overrun_and_surplus_strict_greater_split(self):
-        # owner 2026-06-24 大改造: 旧 G2 带符号超支已退役。新规则: 超支与结余严格 > 拆两列, 否则空白。
-        # amounts_by_code 由科目视角传 unincurred_display/overrun_display/surplus_display(M3 跨视角统一)。
+        # owner 2026-06-26 (560 报障): 超支/结余 取**层级口径**(二级算·一级汇总), 逐码直接显示; 合计 = Σ二级。
+        # amounts_by_code 由科目视角传 dynamic_display/overrun_display/surplus_display(单一数据源)。
         amounts = {
-            "06-11-0010": {
+            "06-11-0000": {  # 二级, 超支
                 "budget": 1000.0,
+                "incurred": 1200.0,
                 "dynamic": 1200.0,
-                "desc": "钢筋",
+                "dynamic_display": 1200.0,
+                "desc": "粗木",
                 "unincurred_display": None,
                 "overrun_display": 200.0,  # 1200 > 1000
                 "surplus_display": None,
             },
-            "33-70-0000": {
+            "33-70-0000": {  # 二级, 结余
                 "budget": 500.0,
+                "incurred": 300.0,
                 "dynamic": 300.0,
+                "dynamic_display": 300.0,
                 "desc": "电",
                 "unincurred_display": 200.0,
                 "overrun_display": None,
@@ -118,11 +122,11 @@ class PaymentRowsTest(unittest.TestCase):
         }
         rows = build_payment_rows(self._timeline(), amounts_by_code=amounts)
         by = self._by_token(rows)
-        self.assertEqual(by["06-11-0010"].cells["pay_overrun"], "200.00")
-        self.assertEqual(by["06-11-0010"].cells["pay_surplus"], "")  # 严格 > 结余 None
+        self.assertEqual(by["06-11-0000"].cells["pay_overrun"], "200.00")
+        self.assertEqual(by["06-11-0000"].cells["pay_surplus"], "")  # 严格 > 结余 None
         self.assertEqual(by["33-70-0000"].cells["pay_overrun"], "")  # 严格 > 超支 None
         self.assertEqual(by["33-70-0000"].cells["pay_surplus"], "200.00")
-        # 合计 = Σ 叶子: 超支 200, 结余 200 (分别在不同叶子上, 跨叶子各自有值)
+        # 合计 = Σ二级: 超支 200, 结余 200 (分别在两个二级上)
         self.assertEqual(by["合计"].cells["pay_overrun"], "200.00")
         self.assertEqual(by["合计"].cells["pay_surplus"], "200.00")
 
@@ -172,31 +176,29 @@ class PaymentRowsTest(unittest.TestCase):
         self.assertEqual(by["06-11-0000"].cells["pay_code"], "  06-11-0000")
 
     def test_budget_dynamic_columns_from_amounts(self):
-        # #7(超预算码): 已发生 6000 > 预算 5000 → 动态 = max(已发生, 预算) = 6000(口径自洽)。
+        # owner 2026-06-26 (560 报障): pay_dynamic 取 dynamic_display(层级口径), 逐码直接显示(不再卷 own)。
+        # 二级 06-11-0000: 已发生 6000 > 预算 5000 → 动态 6000(待发生空), 超支 1000。
         amounts = {
-            "06-11-0010": {
+            "06-11-0000": {
                 "budget": 5000.0,
                 "incurred": 6000.0,
                 "dynamic": 6000.0,
+                "dynamic_display": 6000.0,
+                "overrun_display": 1000.0,
                 "desc": "钢筋(口径)",
             },
         }
         rows = build_payment_rows(self._timeline(), {}, amounts)
         by = self._by_token(rows)
-        leaf = by["06-11-0010"]
+        leaf = by["06-11-0000"]
         self.assertEqual(leaf.cells["pay_budget"], "5,000.00")
         self.assertEqual(leaf.cells["pay_dynamic"], "6,000.00")
         # desc 缺主映射时回退科目口径 desc。
         self.assertEqual(leaf.cells["pay_desc"], "钢筋(口径)")
-        # 动态成本卷到父级(L1/L2 = Σ 子级); 预算 own 不卷 → 父级预算空。
-        self.assertEqual(by["06-11-0000"].cells["pay_dynamic"], "6,000.00")
-        self.assertEqual(by["06-00-0000"].cells["pay_dynamic"], "6,000.00")
-        self.assertEqual(by["06-11-0000"].cells["pay_budget"], "")
         # 无口径金额的码 → 预算/动态列空。
         self.assertEqual(by["33-70-0000"].cells["pay_budget"], "")
         self.assertEqual(by["33-70-0000"].cells["pay_dynamic"], "")
-        # #7 合计行: 预算 = 叶子去重和(单叶 5000); 动态 = **总额级** Σ已发生 + max(0,Σ预算−Σ已发生)
-        # = 6000 + max(0, 5000−6000) = 6000(= max(已发生总, 预算总), 与科目 footer 同口径, 不逐码相加)。
+        # 合计行: 预算 = 叶子去重和 5000; 动态 = 已发生 6000 + 待发生 0 = 6000。
         total = by["合计"]
         self.assertEqual(total.cells["pay_budget"], "5,000.00")
         self.assertEqual(total.cells["pay_dynamic"], "6,000.00")

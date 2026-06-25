@@ -19,10 +19,16 @@ from costflow.views.presenter import build_rows
 
 
 def _cc_index():
+    # owner 2026-06-26 (560 报障): 待发生/超支/结余「二级行算·一级汇总二级」需完整层级(一级/二级/三级),
+    # 否则三级的待发生无二级行承载。真实库字典本就是全层级, 这里补齐父级码。
     return CostCodeIndex(
         [
-            CostCodeEntry("04-42-0010", "Framing", desc_zh="框架"),
-            CostCodeEntry("26-05-0010", "Electrical Wiring", desc_zh="电气布线"),
+            CostCodeEntry("04-00-0000", "Masonry", desc_zh="砌体", level=1),
+            CostCodeEntry("04-42-0000", "Stone Veneer", desc_zh="石材饰面", level=2),
+            CostCodeEntry("04-42-0010", "Framing", desc_zh="框架", level=3),
+            CostCodeEntry("26-00-0000", "Electrical", desc_zh="电气", level=1),
+            CostCodeEntry("26-05-0000", "Rough Electrical", desc_zh="电气粗装", level=2),
+            CostCodeEntry("26-05-0010", "Electrical Wiring", desc_zh="电气布线", level=3),
         ]
     )
 
@@ -238,8 +244,13 @@ class CostCodeBudgetFromWorkbookTest(unittest.TestCase):
         self.assertEqual(h.cells.get("bg_qty"), "15.0")  # 同单位 m3 → 工程量求和
         self.assertEqual(h.cells.get("bg_unit"), "m3")
         self.assertEqual(h.cells.get("bg_price"), "100.00")  # 派生 1500/15, 非相加 200
-        # 待发生 = 预算1500 − 已发生(无合同→split 100) = 1400
-        self.assertEqual(float(h.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0)
+        # owner 2026-06-26 (560 报障): 三级行 04-42-0010 待发生空白; 待发生在**二级行** 04-42-0000 算
+        # = 预算1500 − 已发生(无合同→split 100) = 1400。
+        self.assertEqual(h.cells.get("subject_unincurred_dynamic_cost"), "")  # 三级空白
+        h2 = headers["04-42-0000"]  # 二级行
+        self.assertEqual(
+            float(h2.cells["subject_unincurred_dynamic_cost"].replace(",", "")), 1400.0
+        )
 
     def test_single_workbook_row_passes_through(self):
         eng = SplitEngine(_proj_index(), _cc_index())

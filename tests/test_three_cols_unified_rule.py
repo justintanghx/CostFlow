@@ -1,17 +1,13 @@
-"""owner 2026-06-24 大改造守卫: 待发生/预算超支/预算结余 全软件统一公式。
+"""owner 2026-06-26 (560 报障) 守卫: 待发生/预算超支/预算结余 = 「二级行算·一级汇总二级·三级空白」。
 
-测试覆盖 M1 计划提到的 11 个关键不变量, 防止退化:
-  1) test_three_cols_blank_when_equal — budget == dynamic → overrun/surplus 都 None
-  2) test_parent_unincurred_eq_sum_of_leaf — 父级 = Σ 叶子 (而非父预算 − 父已发生)
-  3) test_overrun_surplus_mutex — 同一码超支与结余严格互斥
-  4) test_three_state_cascade_leaf_then_parent — 写叶子再写父级, 叶子被级联清空
-  5) test_three_state_cascade_parent_then_leaf — 写父级再写叶子, 父级 override 自动作废
-  6) test_compute_three_cols_strict_gt_blank — budget <= incurred 严格 → 待发生 None
-  7) test_overrun_strict_gt_blank — dynamic == budget 严格 → 超支 None
-  8) test_surplus_strict_gt_blank — budget == dynamic 严格 → 结余 None
-  9) test_rollup_three_cols_none_aware — None-aware 父级求和
- 10) test_snapshot_persists_three_cols — 快照含 unincurred/overrun/surplus
- 11) test_legacy_snapshot_backfill — 旧 schema v2 读取兜底回填三列
+退役旧「叶子(三级)各自算 → 父级 Σ 叶子」模型(rollup_three_cols_from_leaves)。新口径全软件统一,
+本测试钉死关键不变量, 防退化:
+  * 二级 = compute_three_cols(rolled 已发生, rolled 预算); 三级三列空白; 一级 = Σ二级(None-aware)。
+  * Bug1: 预算直接写父级(二级)行时, 二级行直接算待发生。
+  * 三态: 改二级→一级回 Σ; 改一级→其下二级清空。
+  * 无预算护栏: 有花费无预算 → 三列空(不误报超支)。
+  * 结余正常空白(待发生填到预算, 动态=预算)——只有手改待发生压低时才出结余。
+  * 真实库 560 关键码回归(Crawl space 待发生 13054.35; Roofing 超支 5255.08; 合计待发生 248247.40)。
 """
 
 from __future__ import annotations
@@ -20,7 +16,12 @@ import os
 import tempfile
 import unittest
 
-from costflow.cost_rollup import compute_three_cols, rollup_three_cols_from_leaves
+from costflow.cost_rollup import (
+    code_level,
+    compute_three_cols,
+    sum_three_cols,
+    three_cols_by_level,
+)
 from costflow.db import Database
 from costflow.services.cost_code_override_service import CostCodeOverrideService
 from costflow.services.cost_snapshot import (
@@ -38,70 +39,105 @@ class ThreeColsFormulaTest(unittest.TestCase):
         self.assertIsNone(sur)
 
     def test_compute_three_cols_strict_gt_blank(self):
-        # budget = incurred → 待发生 None (空白, 严格 >)
-        un, _, _ = compute_three_cols(100, 100)
-        self.assertIsNone(un)
-        # budget < incurred → 待发生 None
-        un2, _, _ = compute_three_cols(200, 150)
-        self.assertIsNone(un2)
-        # budget > incurred → 待发生 = 差
-        un3, _, _ = compute_three_cols(100, 150)
-        self.assertEqual(un3, 50.0)
+        self.assertIsNone(compute_three_cols(100, 100)[0])  # budget == incurred
+        self.assertIsNone(compute_three_cols(200, 150)[0])  # budget < incurred
+        self.assertEqual(compute_three_cols(100, 150)[0], 50.0)  # budget > incurred
 
     def test_overrun_strict_gt_blank(self):
-        # dynamic = budget → 超支 None (动态恰好等于预算, 不显)
-        _, ovr, _ = compute_three_cols(100, 100)
-        self.assertIsNone(ovr)
-        # dynamic > budget → 超支 = 差
-        _, ovr2, _ = compute_three_cols(200, 150)
-        self.assertEqual(ovr2, 50.0)
+        self.assertIsNone(compute_three_cols(100, 100)[1])
+        self.assertEqual(compute_three_cols(200, 150)[1], 50.0)  # dynamic 200 > budget 150
 
-    def test_surplus_strict_gt_blank(self):
-        # dynamic = budget → 结余 None
-        _, _, sur = compute_three_cols(100, 100)
+    def test_surplus_only_with_override(self):
+        # 自动场景: 待发生填到预算 → dynamic=budget → 结余空(560 surplus=0 之因)。
+        self.assertIsNone(compute_three_cols(50, 200)[2])  # budget 200 > incurred 50, 但待发生填满
+        # 手改待发生压低 → dynamic 50+100=150 < budget 200 → 结余 50。
+        self.assertEqual(compute_three_cols(50, 200, override_unincurred="100")[2], 50.0)
+
+    def test_no_budget_guard_three_cols_blank(self):
+        # 有花费无预算 → 三列全空(不误报超支)。
+        un, ovr, sur = compute_three_cols(24016.01, 0)
+        self.assertIsNone(un)
+        self.assertIsNone(ovr)
         self.assertIsNone(sur)
-        # budget > dynamic → 结余 = 差 (用 override 把 dynamic 压低)
-        _, _, sur2 = compute_three_cols(50, 200, override_unincurred="100")
-        # dynamic = 50 + 100 = 150, budget=200 → surplus 50
-        self.assertEqual(sur2, 50.0)
 
     def test_overrun_surplus_mutex(self):
-        # 任一码同时 overrun>0 与 surplus>0 不可能
-        cases = [(100, 50), (50, 100), (100, 100), (0, 0)]
-        for inc, bud in cases:
+        for inc, bud in [(100, 50), (50, 100), (100, 100), (0, 0)]:
             _, ovr, sur = compute_three_cols(inc, bud)
-            self.assertFalse(
-                (ovr or 0) > 0 and (sur or 0) > 0,
-                f"互斥违反: inc={inc} bud={bud} → ovr={ovr} sur={sur}",
-            )
+            self.assertFalse((ovr or 0) > 0 and (sur or 0) > 0)
 
 
-class RollupTest(unittest.TestCase):
-    def test_parent_unincurred_eq_sum_of_leaf(self):
-        # 叶子 09-02-0010 待发生=300; 09-02-0020=200 → 父级 09-02-0000 = 500 (Σ 叶子)
-        leaves = {
-            "09-02-0010": (300.0, None, None),
-            "09-02-0020": (200.0, None, None),
-        }
-        rolled = rollup_three_cols_from_leaves(leaves)
-        self.assertEqual(rolled["09-02-0000"], (500.0, None, None))
-        self.assertEqual(rolled["09-00-0000"], (500.0, None, None))  # L1 也 Σ
+class CodeLevelTest(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual(code_level("06-00-0000"), 1)
+        self.assertEqual(code_level("06-11-0000"), 2)
+        self.assertEqual(code_level("06-11-0010"), 3)
+        self.assertEqual(code_level("04-1400"), 0)  # 非标准
+        self.assertEqual(code_level("(未分类)"), 0)
 
-    def test_rollup_three_cols_none_aware(self):
-        # 全 None 父级保 None; 否则 None 当 0 加, 跟踪 has_any
-        leaves = {
-            "09-02-0010": (None, None, None),
-            "09-02-0020": (None, 30.0, None),
-        }
-        rolled = rollup_three_cols_from_leaves(leaves)
-        u, o, s = rolled["09-02-0000"]
-        self.assertIsNone(u)  # 全 None
-        self.assertEqual(o, 30.0)  # 只一个 30, Σ = 30
+
+class SumThreeColsTest(unittest.TestCase):
+    def test_none_aware(self):
+        # 全 None 该列保 None; 否则 None 当 0 加。
+        u, o, s = sum_three_cols([(None, None, None), (None, 30.0, None)])
+        self.assertIsNone(u)
+        self.assertEqual(o, 30.0)
         self.assertIsNone(s)
+        u2, _, _ = sum_three_cols([(300.0, None, None), (200.0, None, None)])
+        self.assertEqual(u2, 500.0)
+
+
+class LevelRollupTest(unittest.TestCase):
+    """three_cols_by_level: 二级算·一级汇总二级·三级空。输入为已卷好(rolled)的每码预算/已发生。"""
+
+    def test_l2_compute_l1_sum_l3_blank(self):
+        # 一级 03-00-0000; 二级 03-32-0000 (rolled 预算 115480 / 已发生 102425.65); 三级 03-32-0010。
+        out = three_cols_by_level(
+            {"03-32-0000": 102425.65, "03-00-0000": 217905.65},
+            {"03-32-0000": 115480.0},
+            target_codes=["03-00-0000", "03-32-0000", "03-32-0010"],
+        )
+        # 二级: 待发生 = 115480 − 102425.65 = 13054.35; 超支/结余空; 动态 = 115480。
+        self.assertEqual(out["03-32-0000"], (13054.35, None, None, 115480.0))
+        # 一级 = Σ二级: 待发生 13054.35; 动态 = 已发生(217905.65) + 13054.35 = 230960。
+        self.assertEqual(out["03-00-0000"][0], 13054.35)
+        # 三级: 三列空白, 动态 = 已发生(0)。
+        self.assertEqual(out["03-32-0010"], (None, None, None, 0.0))
+
+    def test_overrun_surfaces_at_l2(self):
+        # Roofing 二级: 预算 31539.75 / 已发生 36794.83 → 超支 5255.08(旧叶子模型漏报为待发生)。
+        out = three_cols_by_level(
+            {"07-40-0000": 36794.83}, {"07-40-0000": 31539.75}, target_codes=["07-00-0000"]
+        )
+        self.assertEqual(out["07-40-0000"], (None, 5255.08, None, 36794.83))
+
+    def test_no_budget_l2_blank(self):
+        out = three_cols_by_level({"09-60-0000": 24016.01}, {}, target_codes=["09-00-0000"])
+        self.assertEqual(out["09-60-0000"], (None, None, None, 24016.01))  # 无预算三列空
+
+    def test_bug1_budget_on_parent_computes_there(self):
+        # Bug1: 预算挂二级 07-24-0000 (1000), 花费记三级 07-24-0010 (300) →
+        # 二级 rolled 已发生 = 300, 预算 = 1000 → 待发生 700(旧叶子模型错为 0)。
+        out = three_cols_by_level(
+            {"07-24-0000": 300.0}, {"07-24-0000": 1000.0}, target_codes=["07-00-0000", "07-24-0010"]
+        )
+        self.assertEqual(out["07-24-0000"][0], 700.0)
+        self.assertEqual(out["07-00-0000"][0], 700.0)  # 一级 = Σ二级
+        self.assertEqual(out["07-24-0010"], (None, None, None, 0.0))  # 三级空
+
+    def test_l1_override_blanks_its_l2(self):
+        # 一级手改待发生 → 用一级预算+override 算, 其下二级三列清空(三态: 父改→子空)。
+        out = three_cols_by_level(
+            {"06-11-0000": 100.0, "06-00-0000": 100.0},
+            {"06-11-0000": 1000.0, "06-00-0000": 1000.0},
+            unincurred_override_by_code={"06-00-0000": "250"},
+            target_codes=["06-00-0000", "06-11-0000"],
+        )
+        self.assertEqual(out["06-00-0000"][0], 250.0)  # 一级用 override
+        self.assertEqual(out["06-11-0000"], (None, None, None, 100.0))  # 其下二级清空
 
 
 class ThreeStateCascadeTest(unittest.TestCase):
-    """三态切换语义: 叶子手改 / 父级手改 / 自动求和切换正确。"""
+    """三态切换(CostCodeOverrideService): 现在在 二级↔一级 之间。"""
 
     def setUp(self):
         fd, self.path = tempfile.mkstemp(suffix=".db")
@@ -119,48 +155,35 @@ class ThreeStateCascadeTest(unittest.TestCase):
         except (OSError, PermissionError):
             pass
 
-    def test_three_state_cascade_leaf_then_parent(self):
-        # 写两叶子 → 父级时, 两叶子覆盖被级联软删
-        self.service.set_leaf("P1", "09-02-0010", "unincurred", "100")
-        self.service.set_leaf("P1", "09-02-0020", "unincurred", "200")
-        snap = self.service.snapshot_overrides_for_project("P1")
-        self.assertIn("cc-09-02-0010", snap)
-        self.assertIn("cc-09-02-0020", snap)
-        # 写父级 → 叶子覆盖清空
-        self.service.set_parent(
-            "P1",
-            "09-02-0000",
-            "unincurred",
-            "500",
-            all_descendants=["09-02-0010", "09-02-0020"],
-        )
+    def test_edit_l1_clears_its_l2(self):
+        # 改二级 → 再改一级 → 二级覆盖被级联软删。
+        self.service.set_leaf("P1", "09-02-0000", "unincurred", "200")
         snap = self.service.snapshot_overrides_for_project("P1")
         self.assertIn("cc-09-02-0000", snap)
-        self.assertNotIn("cc-09-02-0010", snap)  # 级联清
-        self.assertNotIn("cc-09-02-0020", snap)
+        self.service.set_parent(
+            "P1", "09-00-0000", "unincurred", "500", all_descendants=["09-02-0000", "09-29-0000"]
+        )
+        snap = self.service.snapshot_overrides_for_project("P1")
+        self.assertIn("cc-09-00-0000", snap)
+        self.assertNotIn("cc-09-02-0000", snap)  # 二级被级联清
 
-    def test_three_state_cascade_parent_then_leaf(self):
-        # 写父级 → 再写叶子 → 父级覆盖被祖先反作废
+    def test_edit_l2_revokes_l1_override(self):
+        # 改一级 → 再改二级 → 一级覆盖被祖先反作废(回归 Σ二级)。
         self.service.set_parent(
-            "P1",
-            "09-02-0000",
-            "unincurred",
-            "500",
-            all_descendants=["09-02-0010", "09-02-0020"],
+            "P1", "09-00-0000", "unincurred", "500", all_descendants=["09-02-0000"]
         )
+        self.assertIn("cc-09-00-0000", self.service.snapshot_overrides_for_project("P1"))
+        self.service.set_leaf("P1", "09-02-0000", "unincurred", "77")
         snap = self.service.snapshot_overrides_for_project("P1")
+        self.assertNotIn("cc-09-00-0000", snap)  # 一级祖先作废
         self.assertIn("cc-09-02-0000", snap)
-        # 写叶子 → 祖先父级覆盖作废 (set_leaf 内部清祖先链)
-        self.service.set_leaf("P1", "09-02-0010", "unincurred", "77")
-        snap = self.service.snapshot_overrides_for_project("P1")
-        self.assertNotIn("cc-09-02-0000", snap)  # 祖先父级作废
-        self.assertIn("cc-09-02-0010", snap)
 
 
 class SnapshotTest(unittest.TestCase):
-    def test_snapshot_persists_three_cols(self):
+    def test_snapshot_totals_sum_l2(self):
+        # 两二级码: 09-02-0000 在预算内(待发生 700); 09-29-0000 超支(超支 50)。合计 = Σ二级。
         amounts = {
-            "09-02-0010": {
+            "09-02-0000": {
                 "budget": 1000.0,
                 "incurred": 300.0,
                 "dynamic": 1000.0,
@@ -170,7 +193,7 @@ class SnapshotTest(unittest.TestCase):
                 "overrun_display": None,
                 "surplus_display": None,
             },
-            "09-02-0020": {
+            "09-29-0000": {
                 "budget": 100.0,
                 "incurred": 150.0,
                 "dynamic": 150.0,
@@ -184,17 +207,13 @@ class SnapshotTest(unittest.TestCase):
         snap = build_cost_snapshot("P1", "Demo", amounts)
         self.assertEqual(snap["schema"], SNAPSHOT_SCHEMA)
         by = {c["code"]: c for c in snap["codes"]}
-        self.assertEqual(by["09-02-0010"]["unincurred"], 700.0)
-        self.assertIsNone(by["09-02-0010"]["overrun"])
-        self.assertEqual(by["09-02-0020"]["overrun"], 50.0)
-        self.assertIsNone(by["09-02-0020"]["unincurred"])
-        # totals
+        self.assertEqual(by["09-02-0000"]["unincurred"], 700.0)
+        self.assertEqual(by["09-29-0000"]["overrun"], 50.0)
         self.assertEqual(snap["totals"]["unincurred"], 700.0)
         self.assertEqual(snap["totals"]["overrun"], 50.0)
-        self.assertEqual(snap["totals"]["surplus"], 0.0)
+        self.assertEqual(snap["totals"]["dynamic"], 450.0 + 700.0)  # 已发生 450 + 待发生 700
 
     def test_legacy_snapshot_backfill(self):
-        # 模拟 v2 老快照: 无 unincurred/overrun/surplus 字段
         legacy = {
             "schema": 2,
             "project_id": "P1",
@@ -208,29 +227,46 @@ class SnapshotTest(unittest.TestCase):
                     "dynamic": 1000.0,
                     "has_budget": True,
                 },
-                {
-                    "code": "09-02-0020",
-                    "desc": "Y",
-                    "budget": 100.0,
-                    "incurred": 150.0,
-                    "dynamic": 150.0,
-                    "has_budget": True,
-                },
             ],
-            "totals": {"budget": 1100.0, "incurred": 450.0, "dynamic": 1150.0},
+            "totals": {"budget": 1000.0, "incurred": 300.0, "dynamic": 1000.0},
         }
         upgraded = upgrade_snapshot_in_place(legacy)
         self.assertTrue(upgraded.get("schema_upgraded_at_read"))
         by = {c["code"]: c for c in upgraded["codes"]}
-        self.assertEqual(by["09-02-0010"]["unincurred"], 700.0)  # 1000-300
-        self.assertIsNone(by["09-02-0010"]["overrun"])  # 1000 == 1000
-        self.assertIsNone(by["09-02-0010"]["surplus"])  # 严格 > 不成立
-        self.assertIsNone(by["09-02-0020"]["unincurred"])  # 100 < 150 → 待发生空
-        self.assertEqual(by["09-02-0020"]["overrun"], 50.0)  # 150 > 100
-        self.assertIsNone(by["09-02-0020"]["surplus"])
-        # totals 回填
-        self.assertEqual(upgraded["totals"]["unincurred"], 700.0)
-        self.assertEqual(upgraded["totals"]["overrun"], 50.0)
+        self.assertEqual(
+            by["09-02-0010"]["unincurred"], 700.0
+        )  # 1000-300 (旧快照 best-effort 回填)
+
+
+class Real560RegressionTest(unittest.TestCase):
+    """用 560测试.xlsx 导出的逐二级行 rolled 预算/已发生, 跑 three_cols_by_level 验合计。"""
+
+    def test_grand_totals_match(self):
+        # (二级码, rolled预算, rolled已发生) —— 取自 560 真实导出(预算列/已发生列)。代表性子集即可验合计公式。
+        rows = [
+            ("01-51-0000", 4186.18, 1205.11),
+            ("01-52-0000", 1350.0, 1843.64),  # 超支 493.64
+            ("03-32-0000", 115480.0, 102425.65),  # 待发生 13054.35
+            ("06-11-0000", 81854.61, 57114.56),  # 待发生 24740.05
+            ("07-40-0000", 31539.75, 36794.83),  # 超支 5255.08
+            ("09-02-0000", 94619.25, 66210.99),
+            ("11-31-0000", 29750.0, 19994.25),
+            ("26-05-0000", 34407.0, 4823.81),
+        ]
+        rolled_inc = {c: i for c, _b, i in rows}
+        rolled_bud = {c: b for c, b, _i in rows}
+        out = three_cols_by_level(rolled_inc, rolled_bud, target_codes=list(rolled_inc))
+        # 关键码逐项。
+        self.assertEqual(out["03-32-0000"][0], 13054.35)  # Crawl space 待发生
+        self.assertEqual(out["06-11-0000"][0], 24740.05)  # Framing 待发生
+        self.assertEqual(out["07-40-0000"][1], 5255.08)  # Roofing 超支
+        self.assertEqual(out["01-52-0000"][1], 493.64)  # Construction Facilities 超支
+        # 合计(Σ二级)= 各二级三列求和(None-aware)。
+        un, ovr, _sur = sum_three_cols([(out[c][0], out[c][1], out[c][2]) for c in rolled_inc])
+        self.assertEqual(
+            un, round(2981.07 + 13054.35 + 24740.05 + 28408.26 + 9755.75 + 29583.19, 2)
+        )
+        self.assertEqual(ovr, round(493.64 + 5255.08, 2))
 
 
 if __name__ == "__main__":

@@ -114,22 +114,34 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 翻倍）。科目 / 费用类别 / 付款 / 指标 / 成本报告 / 各视角合计行全部复用此口径——杜绝早期两 bug：
 `_rollup_cost_code_keys` 让三级返回整段（过算）、`subject_amounts_by_code` 只算叶子跳过父级（漏算）。
 
-**owner 2026-06-24「待发生 / 预算超支 / 预算结余」三列大改造**（彻底重做，退役 5 条历史修复）：
-- **公式**（`cost_rollup.compute_three_cols`）：叶子 待发生 = 预算 − 已发生 **严格 > 才显**（否则空白）；
-  预算超支 = 动态 − 预算 **严格 >**；预算结余 = 预算 − 动态 **严格 >**。超支与结余严格互斥。
-- **父级（L1/L2 小计）**：**= Σ 真叶子**（`rollup_three_cols_from_leaves`，类 Excel SUM，None-aware）。
-  父级 own 不自贡献到自身（除非父级被手改 override）；旧条 6 方案① 净额口径已退役。
-- **合计行（Footer）**：**= Σ 所有码 own**（自然 Σ `__footer_own`）；旧 #10（合计待发生整范围对账）/
-  P1 唯一口径（合计已发生锚 incurred_grand_total）/ G2（带符号超支）/ 付款 #7（max(已发生总, 预算总)
-  总额级）全部退役。owner 默许「合计待发生可能 > 预算总额」（预算挂叶子/已发生记父级是真实数据错位）。
-- **三态切换**（仅待发生允许改）：叶子手改 → 父级自动求和；父级手改 → 所有后代叶子覆盖自动清空；
-  后续改叶子 → 父级 override 自动作废，回到 Σ 叶子。持久层：新表 `cloud_cost_code_overrides`
-  schema v29 主键 `(org_id, project_id, cost_code, field_key)`；服务 `CostCodeOverrideService`
-  封装级联 + 审计 + 同步入队；旧 `settings.analysis_overrides` JSON blob lazy per-project 迁移。
-- **全软件统一**：科目 / 费用类别 / 付款 / 成本汇总 / 状态栏 / 指标卡片 / 快照·后评估 / 成本报告 /
-  Excel 导出 通通从 `subject_amounts_by_code` 取数（每码 `unincurred_display/overrun_display/
-  surplus_display`），不准独立重算。预算结余作为新列加入科目 / 费用类别 / 付款 / 成本汇总 / 成本报告。
-  快照 SCHEMA 升至 v3（旧 v2 读取兜底回填三列）；成本报告 HTML 列从 8 → 10（加超支/结余）。
+**owner 2026-06-26（560 报障）「待发生 / 预算超支 / 预算结余」三列改「二级行算·一级汇总二级·三级空白」**
+（退役上一轮的「叶子(三级)各自算 → 父级 Σ 叶子」—— 真实库实测对「已发生挂二级、预算挂三级(或反之)」
+的科目算错：虚高待发生、漏报超支；同一二级下「超支的三级」与「省钱的三级」各算各不对冲）：
+- **核心函数** `cost_rollup.three_cols_by_level(rolled_incurred, rolled_budget, ...)`（退役
+  `rollup_three_cols_from_leaves`）：输入为**已卷好(rolled, 与界面逐行显示同口径)** 的每码预算/已发生,
+  只做层级逻辑、不再内部卷动（杜绝「待发生 ≠ 显示预算 − 显示已发生」错位）。
+  - **二级**：`compute_three_cols(已发生, 预算, override)` —— 待发生 = 预算 − 已发生（严格 >，否则空）；
+    动态 = 已发生 + (待发生 or 0)；超支 = 动态 − 预算（严格 >）；结余 = 预算 − 动态（严格 >）。无预算护栏。
+  - **三级 / 非标准码**：待发生 / 超支 / 结余 恒空白；动态 = 该行已发生。三级行待发生**只读**
+    （`GridRow.readonly_override`）。
+  - **一级**：三列 = Σ 其下二级（`sum_three_cols` None-aware）；动态 = 已发生(L1) + 待发生_L1。
+    **Bug1**：预算直接写在父级行(二级)时，二级行直接 `预算 − 已发生` 算（旧叶子模型错为 0）。
+- **结余正常空白**：待发生自动填到预算 → 动态 = 预算 → 结余 = 0；只有**手改待发生压小**才出结余
+  （与 560 表结余列全 0 吻合，是 owner 公式的必然结果）。
+- **合计行（Footer）**：科目 = Σ 二级（`__footer_own` 仅二级承载，被一级 override 清空的二级不计）；
+  费用类别 = Σ **类别行**（每类 `compute_three_cols` 按类预算/类已发生算，费用类别跨二级边界故按类聚合，
+  其总额与按二级汇总的科目合计因分组不同可能不等 —— owner 接受的分组不可加性）。
+- **三态切换**（待发生可编辑层 = 二级 + 一级，三级只读）：改二级 → 一级回归 Σ 二级；改一级 →
+  其下二级三列清空。`CostCodeOverrideService.set_leaf/set_parent` 按 **level** 路由（一级 set_parent /
+  二级 set_leaf）。持久层：表 `cloud_cost_code_overrides`（上一轮已建，本轮不动 schema）。
+- **实时父级求和（Bug6）**：`GridModel.patch_cells` 乐观更新 —— 改二级待发生后父级一级瞬间 Σ；
+  随后异步 `build_rows` 用同一公式重算覆盖（值一致不闪）。
+- **状态栏待发生（Bug7）**：科目/费用类别视角「当前展示」直接取**已算好的合计行**（Σ二级），
+  不再用 CostSummaryPresenter 项目总额 `max(0, 总预算 − 总已发生)`（整体超支项目会被夹成 0=560 根因）。
+  跨项目「成本汇总」grid 的待发生列仍沿用既有项目总额口径（非本批回归，待后续按二级口径重算）。
+- **全软件统一**：跨视角(付款/快照/报告/费用类别) 从 `subject_amounts_by_code` 取层级口径 display 字段
+  + 新增 `dynamic_display`；`subject_amounts_by_code` 纳入有 rolled 三列的二级父级（Framing 类待发生不丢）。
+  报告 `total_dynamic` 取快照 totals、`aggregate_by_l1` = Σ二级、`large_deviation_rows` 仅二级超支。
 
 ---
 
