@@ -2805,7 +2805,7 @@ _同步重做 集中写入闸 (gated mirror upsert) —— 没变就不写、不
 | function | `_val_eq `(private)`` | 124 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
 | function | `is_noop` | 141 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
 | function | `evaluate_upsert` | 163 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
-| function | `bulk_set_unchanged` | 188 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
+| function | `bulk_set_unchanged` | 194 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
 
 ### `costflow/services/model_provision.py`
 

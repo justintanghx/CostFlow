@@ -169,10 +169,16 @@ def evaluate_upsert(
 ) -> tuple[bool, str]:
     """读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。
 
-    - 可跳过 = ``GATED_UPSERT`` 开 **且** 现有行与 ``resulting`` 逐列相同。flag 关 → 永远 (False, hash)。
-    - 指纹 = ``content_hash(resulting)``, 供调用方写入 ``content_hash`` 列(顺手, 不影响判定)。
+    H1(哈希统一·2026-06-26): **指纹**改用 :func:`row_hash`(统一口径, 供 H2 同步层 + Realtime 用);
+    **判定仍用逐列 :func:`is_noop`**(逐列 _val_eq 成对比较)。为何判定不也用 row_hash: row_hash 是逐值
+    规范化, 对"真数值 vs 数值型文本"跨型列(如 off_process.amount 列 TEXT 亲和、存 '1000.0' 而入参是 float
+    1000.0)会判不同 → 误重写 churn; 而 is_noop 的成对 _val_eq 有 str 兜底正确判等(且对纯文本码 '00'≠'0'
+    仍精确, 不会静默丢)。逐值哈希无法兼顾这两点 → 判定必须成对比较。S2 真库 oracle 已证 is_noop 字节一致。
+    - 可跳过 = ``GATED_UPSERT`` 开 且 现有行与 resulting 逐列相同(``is_noop``)。flag 关 → 永远 (False, hash)。
+    - 指纹 = ``row_hash(业务列, 排除 META_COLS)`` 存入 content_hash 列(顺手, 不参与判定; 供 H2/Realtime)。
     - ``where_sql`` 是参数化片段(如 ``"org_id=? AND id=?"``), 表/列名来自固定 DAO 调用方(非用户输入)。"""
-    chash = content_hash(resulting)
+    biz = {k: v for k, v in resulting.items() if k not in META_COLS}
+    chash = row_hash(biz)  # 规范内容指纹(统一口径), 存 content_hash 列供 H2 同步层判变 + S6 Realtime 广播
     if not GATED_UPSERT:
         return (False, chash)
     try:
