@@ -121,10 +121,50 @@ def evaluate_upsert(
     return (is_noop(existing, resulting), chash)
 
 
+def bulk_set_unchanged(
+    conn,
+    table: str,
+    org_id: str,
+    key_col: str,
+    incoming_by_key: Dict[str, Dict[str, Any]],
+    content_cols: Sequence[str],
+) -> bool:
+    """整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。
+
+    一致 = ① 键集相同(没增没删) **且** ② 每个键的 ``content_cols`` 逐列相同。
+    一致 → 返回 True, 调用方可**整个跳过** DELETE+reinsert(没人改, 几百行不重盖 → 零 churn)。
+    任一增删 / 任一行内容变 → False, 走原整批替换。
+
+    ``content_cols`` 是**真实数据列**, 由调用方指定(故意**不含** import_batch_id/source_file_hash 等
+    每次导入都变的"导入凭证"列 —— 否则同一份 Excel 重导也会因换了批次号被判成"变了"而白白重盖)。
+    ``incoming_by_key[key]`` 必须含 ``content_cols`` 的全部列(本次会写入的结果值)。
+
+    ``GATED_UPSERT`` 关 → 直接返回 False(永不跳过, 回退老的每次都重插)。"""
+    if not GATED_UPSERT:
+        return False
+    cols_sql = ", ".join([key_col] + list(content_cols))
+    existing: Dict[str, Any] = {}
+    for r in conn.execute(
+        f"SELECT {cols_sql} FROM {table} "  # noqa: S608 — 表/列名来自固定 DAO 调用方
+        f"WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+        (org_id,),
+    ):
+        existing[str(r[key_col])] = r
+    if set(existing) != set(incoming_by_key):
+        return False  # 增 / 删了行 → 必须走整批替换
+    for k, biz in incoming_by_key.items():
+        row = existing[k]
+        for col in content_cols:
+            if not _val_eq(row[col], biz.get(col)):
+                return False  # 某行某列变了 → 必须重写
+    return True
+
+
 __all__ = [
     "GATED_UPSERT",
     "META_COLS",
     "content_hash",
     "is_noop",
     "evaluate_upsert",
+    "bulk_set_unchanged",
 ]

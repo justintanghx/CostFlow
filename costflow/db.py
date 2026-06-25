@@ -3152,7 +3152,37 @@ class MasterDataMirrorDAO:
     ) -> int:
         now = str(time.time())
         rows = list(projects)
+        # S2 整批替换闸: 先把"这次会写入每个项目的真实内容"备好(单一真相, 闸与重插共用同一份, 不会分叉);
+        # 若与现有 active 集合完全一致 → 整个跳过 DELETE+reinsert(没人改主数据时几百行不重盖不入队)。
+        # raw_json 与下方 INSERT 用同一份字符串 → 比较口径与落库口径逐字节一致。
+        from .services import mirror_write
+
+        prepared: list = []  # [(pid, project_name, raw_json)]
+        seen: set = set()
+        for project in rows:
+            raw = {
+                "project_id": getattr(project, "project_id", ""),
+                "project_name": getattr(project, "name", ""),
+                "door_number": getattr(project, "door_number", ""),
+                "is_parent": bool(getattr(project, "is_parent", True)),
+                "parent_id": getattr(project, "parent_id", None),
+            }
+            pid = str(raw["project_id"] or "")
+            if not pid or pid in seen:
+                continue  # 跳过空 / 重复 project_id(防 PK 冲突崩)
+            seen.add(pid)
+            prepared.append(
+                (pid, str(raw["project_name"] or ""), json.dumps(raw, ensure_ascii=False, sort_keys=True))
+            )
+        incoming = {pid: {"project_name": pn, "raw_json": rj} for pid, pn, rj in prepared}
         with self.db.transaction() as conn:
+            # 整批没变(键集相同 + 每行 project_name/raw_json 相同)→ 跳过(import_batch_id/source_file_hash
+            # 是导入凭证、每次都变, 故意不纳入比较, 否则同份 Excel 重导也被判"变了"而白白重盖几百行)。
+            if mirror_write.bulk_set_unchanged(
+                conn, "cloud_project_master", org_id, "project_id", incoming,
+                ("project_name", "raw_json"),
+            ):
+                return len(rows)
             # owner 2026-06-21 同步验收: 重导入=删全表重插。①捕获旧版本号(含 tombstone, 防"删过又加回"的
             # 项目 revision 倒退被刚激活的服务器 OCC 拒)→ 重插用「旧版+1」②本次**移除**的项目(旧 active
             # 有、新无)补软删 tombstone(触发器据 is_deleted=1 入队 delete → 别机也删, 杜绝残留孤儿)。
@@ -3173,17 +3203,7 @@ class MasterDataMirrorDAO:
             }
             new_ids: set = set()
             conn.execute("DELETE FROM cloud_project_master WHERE org_id=?", (org_id,))
-            for project in rows:
-                raw = {
-                    "project_id": getattr(project, "project_id", ""),
-                    "project_name": getattr(project, "name", ""),
-                    "door_number": getattr(project, "door_number", ""),
-                    "is_parent": bool(getattr(project, "is_parent", True)),
-                    "parent_id": getattr(project, "parent_id", None),
-                }
-                pid = str(raw["project_id"] or "")
-                if not pid or pid in new_ids:
-                    continue  # 跳过空 / 重复 project_id(防 PK 冲突崩)
+            for pid, project_name, raw_json in prepared:
                 new_ids.add(pid)
                 conn.execute(
                     """
@@ -3195,8 +3215,8 @@ class MasterDataMirrorDAO:
                     (
                         org_id,
                         pid,
-                        str(raw["project_name"] or ""),
-                        json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                        project_name,
+                        raw_json,
                         source_file_hash,
                         import_batch_id,
                         now,
@@ -3221,7 +3241,38 @@ class MasterDataMirrorDAO:
     ) -> int:
         now = str(time.time())
         rows = list(vendors)
+        # S2 整批替换闸(同 replace_projects): 备好"每个供应商会写入的真实内容"(单一真相, 闸与重插共用),
+        # 整批与现有 active 集合完全一致 → 跳过 DELETE+reinsert(供应商主数据没改时几百行不重盖不入队)。
+        from .services import mirror_write
+
+        prepared: list = []  # [(vkey, vendor_name, normalized, raw_json)]
+        seen: set = set()
+        for vendor in rows:
+            vendor_id = str(getattr(vendor, "vendor_id", "") or "").strip()
+            vendor_name = str(getattr(vendor, "name", "") or "").strip()
+            normalized = _normalize_master_name(vendor_name)
+            raw = {
+                "vendor_id": vendor_id,
+                "vendor_name": vendor_name,
+                "normalized_vendor_name": normalized,
+            }
+            vkey = vendor_id or normalized
+            if not vkey or vkey in seen:
+                continue  # 跳过空 / 重复 vendor 键(防 PK 冲突崩)
+            seen.add(vkey)
+            prepared.append(
+                (vkey, vendor_name, normalized, json.dumps(raw, ensure_ascii=False, sort_keys=True))
+            )
+        incoming = {
+            vkey: {"vendor_name": vn, "normalized_vendor_name": nm, "raw_json": rj}
+            for vkey, vn, nm, rj in prepared
+        }
         with self.db.transaction() as conn:
+            if mirror_write.bulk_set_unchanged(
+                conn, "cloud_vendor_master", org_id, "vendor_id", incoming,
+                ("vendor_name", "normalized_vendor_name", "raw_json"),
+            ):
+                return len(rows)
             # owner 2026-06-21 同步验收(同 replace_projects): 旧版本号(含 tombstone)→ 重插「旧版+1」
             # (OCC 单调) + 移除的供应商补软删 tombstone(防别机残留)。供应商主键 = vendor_id(空则归一名)。
             old_rev = {
@@ -3241,18 +3292,7 @@ class MasterDataMirrorDAO:
             }
             new_ids: set = set()
             conn.execute("DELETE FROM cloud_vendor_master WHERE org_id=?", (org_id,))
-            for vendor in rows:
-                vendor_id = str(getattr(vendor, "vendor_id", "") or "").strip()
-                vendor_name = str(getattr(vendor, "name", "") or "").strip()
-                normalized = _normalize_master_name(vendor_name)
-                raw = {
-                    "vendor_id": vendor_id,
-                    "vendor_name": vendor_name,
-                    "normalized_vendor_name": normalized,
-                }
-                vkey = vendor_id or normalized
-                if not vkey or vkey in new_ids:
-                    continue  # 跳过空 / 重复 vendor 键(防 PK 冲突崩)
+            for vkey, vendor_name, normalized, raw_json in prepared:
                 new_ids.add(vkey)
                 conn.execute(
                     """
@@ -3266,7 +3306,7 @@ class MasterDataMirrorDAO:
                         vkey,
                         vendor_name,
                         normalized,
-                        json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                        raw_json,
                         source_file_hash,
                         now,
                         now,

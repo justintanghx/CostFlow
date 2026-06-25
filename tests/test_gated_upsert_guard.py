@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from costflow.db import ContractLedgerDAO, SyncQueueDAO, open_db
+from costflow.db import ContractLedgerDAO, MasterDataMirrorDAO, SyncQueueDAO, open_db
+from costflow.project_map import Project, Vendor
 from costflow.services import mirror_write
 from costflow.services.sync_engine import MIRROR_ENTITIES
 
@@ -167,3 +168,118 @@ def test_is_noop_pure_boundaries():
     assert mirror_write.is_noop({"a": 40000}, {"a": 40000.0}) is True
     # 元数据列即便误塞也不影响判定
     assert mirror_write.is_noop({"a": 1, "updated_at": "9"}, {"a": 1, "updated_at": "1"}) is True
+
+
+# ===========================================================================
+# 整批替换闸: replace_projects / replace_vendors —— 整批没变就不删不重插不入队。
+# 关键: import_batch_id/source_file_hash 是"导入凭证"每次都变, 不纳入比较 → 同份 Excel 重导=no-op。
+# ===========================================================================
+def _projects():
+    return [
+        Project("S1000-00", "2 Lowery Drive", door_number="2", is_parent=True),
+        Project("S2000-00", "9 Oak Avenue", door_number="9", is_parent=True),
+    ]
+
+
+def _vendors():
+    return [Vendor("V-100", "Supply Co"), Vendor("V-200", "Build Partners LLC")]
+
+
+def test_replace_projects_noop_does_not_restamp(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_projects("local", _projects(), source_file_hash="h1", import_batch_id="batch-1")
+    r1 = db.fetchone(
+        "SELECT revision, updated_at FROM cloud_project_master WHERE project_id='S1000-00'"
+    )
+    # 同样的项目, 但换了导入批次号/文件哈希(凭证列) → 真实内容没变 → 整批跳过, revision 不动。
+    dao.replace_projects("local", _projects(), source_file_hash="h2", import_batch_id="batch-2")
+    r2 = db.fetchone(
+        "SELECT revision, updated_at FROM cloud_project_master WHERE project_id='S1000-00'"
+    )
+    assert r2["revision"] == r1["revision"], "★整批没变不应重盖 revision(换批次号不算变)"
+    assert r2["updated_at"] == r1["updated_at"]
+    db.close()
+
+
+def test_replace_projects_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_projects("local", _projects(), import_batch_id="b1")
+    r1 = db.fetchone("SELECT revision FROM cloud_project_master WHERE project_id='S1000-00'")
+    changed = [
+        Project("S1000-00", "2 Lowery Drive RENAMED", door_number="2", is_parent=True),
+        Project("S2000-00", "9 Oak Avenue", door_number="9", is_parent=True),
+    ]
+    dao.replace_projects("local", changed, import_batch_id="b2")
+    r2 = db.fetchone(
+        "SELECT revision, project_name FROM cloud_project_master WHERE project_id='S1000-00'"
+    )
+    assert r2["project_name"] == "2 Lowery Drive RENAMED"
+    assert r2["revision"] == r1["revision"] + 1, "真改了项目名 → 必须重写"
+    db.close()
+
+
+def test_replace_projects_remove_soft_deletes(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_projects("local", _projects(), import_batch_id="b1")
+    # 去掉一个项目 → 键集变了, 不能跳过; 被移除的应软删。
+    dao.replace_projects("local", _projects()[:1], import_batch_id="b2")
+    assert db.fetchone(
+        "SELECT is_deleted FROM cloud_project_master WHERE project_id='S2000-00'"
+    )["is_deleted"] == 1
+    assert dao.project_count("local") == 1
+    db.close()
+
+
+def test_replace_projects_noop_no_enqueue(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.set_outbox_enabled(True)
+    dao = MasterDataMirrorDAO(db)
+    q = SyncQueueDAO(db)
+    dao.replace_projects("local", _projects(), import_batch_id="b1")
+    n1 = len(q.pending())
+    assert n1 >= 1
+    dao.replace_projects("local", _projects(), import_batch_id="b2")  # no-op
+    assert len(q.pending()) == n1, "★整批没变不应入队(根治主数据重导 churn)"
+    db.close()
+
+
+def test_replace_vendors_noop_does_not_restamp(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_vendors("local", _vendors(), source_file_hash="h1")
+    r1 = db.fetchone("SELECT revision FROM cloud_vendor_master WHERE vendor_id='V-100'")
+    dao.replace_vendors("local", _vendors(), source_file_hash="h2")
+    r2 = db.fetchone("SELECT revision FROM cloud_vendor_master WHERE vendor_id='V-100'")
+    assert r2["revision"] == r1["revision"], "★供应商整批没变不应重盖"
+    db.close()
+
+
+def test_replace_vendors_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_vendors("local", _vendors(), source_file_hash="h1")
+    r1 = db.fetchone("SELECT revision FROM cloud_vendor_master WHERE vendor_id='V-100'")
+    dao.replace_vendors(
+        "local", [Vendor("V-100", "Supply Co RENAMED"), Vendor("V-200", "Build Partners LLC")]
+    )
+    r2 = db.fetchone(
+        "SELECT revision, vendor_name FROM cloud_vendor_master WHERE vendor_id='V-100'"
+    )
+    assert r2["vendor_name"] == "Supply Co RENAMED"
+    assert r2["revision"] == r1["revision"] + 1
+    db.close()
+
+
+def test_replace_bulk_flag_off_restamps(tmp_path, monkeypatch):
+    monkeypatch.setattr(mirror_write, "GATED_UPSERT", False)
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.replace_projects("local", _projects(), import_batch_id="b1")
+    r1 = db.fetchone("SELECT revision FROM cloud_project_master WHERE project_id='S1000-00'")
+    dao.replace_projects("local", _projects(), import_batch_id="b2")  # flag 关 → 照旧重插
+    r2 = db.fetchone("SELECT revision FROM cloud_project_master WHERE project_id='S1000-00'")
+    assert r2["revision"] == r1["revision"] + 1, "flag 关应回退到每次都重插"
+    db.close()
