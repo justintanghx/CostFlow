@@ -62,7 +62,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--velopack-setup", required=True, help="Velopack 产物 Setup.exe 路径")
     ap.add_argument("--ca-cer", required=True, help="自签 CA 公钥 costflow_ca.cer 路径")
     ap.add_argument(
-        "--bundle-dir", required=True, help="含 translation_model + ollama_runtime 的目录"
+        "--bundle-dir", default="", help="含 translation_model + ollama_runtime 的目录 (--no-bundle 时不需要)"
     )
     ap.add_argument(
         "--installer-iss", default="installer/CostFlow-Full-Setup.iss", help="Inno Setup 配置"
@@ -71,6 +71,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--pfx", default="", help="可选: 签产物 .exe 的 pfx 路径")
     ap.add_argument("--pfx-password", default="", help="可选: pfx 密码")
     ap.add_argument("--skip-bundle", action="store_true", help="跳过打 bundles.7z (复用上次的)")
+    ap.add_argument(
+        "--no-bundle", action="store_true",
+        help="精简迁移包: 完全不打包/不内嵌大文件 (老用户从本地老 Inno 目录就地复制); 配 installer/CostFlow-Migrate-Setup.iss",
+    )
     args = ap.parse_args(argv[1:])
 
     iscc_path = find_iscc()
@@ -90,7 +94,7 @@ def main(argv: list[str]) -> int:
         print("        先跑 scripts/gen_signing_cert.ps1 生成")
         return 2
 
-    if not os.path.isdir(args.bundle_dir):
+    if not args.no_bundle and not os.path.isdir(args.bundle_dir):
         print(f"[ERROR] bundle dir 找不到: {args.bundle_dir}")
         return 2
 
@@ -101,7 +105,13 @@ def main(argv: list[str]) -> int:
     os.makedirs(dist_full, exist_ok=True)
     bundles_7z = os.path.join(dist_full, "bundles.7z")
 
-    if not args.skip_bundle:
+    if args.no_bundle:
+        # 精简迁移包: 不打包大文件(老用户从老 Inno 目录就地复制)。清掉可能残留的旧 bundles.7z,
+        # 免得被上次 Full Setup 留下的 1.1GB 误打进精简包。
+        if os.path.isfile(bundles_7z):
+            os.remove(bundles_7z)
+        print("[1/3] SKIP bundles 完全不打包 (精简迁移包, 大文件从老 Inno 就地复制)")
+    elif not args.skip_bundle:
         # ★统一用 tar (不用真 7z 格式): .iss 解压器是 `tar -xf`, Win 自带 tar 解不了 7z 容器 →
         # 若这里产真 7z 而用户机 tar 解 → 静默空解压(翻译模型没装上)。tar 是 Win10 1803+ 内置,
         # 无需装 7-Zip。命名仍叫 bundles.7z 只为对齐 .iss 的 [Files] Source。ISCC lzma2/ultra 会压最终包。
