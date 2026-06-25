@@ -872,3 +872,50 @@ def test_resolved_lane_a_conflict_can_reappear(tmp_path):
     eng.pull()  # 仍不一致 → 再记一条
     assert clog.unresolved_count() == 1
     db.close()
+
+
+# ===========================================================================
+# S1 空转闸(同步重做·2026-06-25): 真没写东西的一轮 sync 跳过 WAL checkpoint。
+# 只影响"何时回收 WAL", 不动任何同步内容/水位线/LWW。flag=SYNC_IDLE_GATE。
+# ===========================================================================
+def test_tick_wrote_detects_writes():
+    """_tick_wrote: 任一写动作计数>0 → True; 全 0(空转)→ False; source_applied 是 list 按长度计。"""
+    assert SyncEngine._tick_wrote({"pushed": 0, "deleted": 0}, {"applied": 0}) is False
+    assert SyncEngine._tick_wrote({"pushed": 1}, {}) is True
+    assert SyncEngine._tick_wrote({"deleted": 2}, {}) is True
+    assert SyncEngine._tick_wrote({}, {"applied": 3}) is True
+    assert SyncEngine._tick_wrote({}, {"split_applied": 1}) is True
+    assert SyncEngine._tick_wrote({}, {"source_applied": ["speed", "ramp"]}) is True
+    assert SyncEngine._tick_wrote({"cell_state": 1}, {}) is True
+    # 缺字段/None → 当 0(无数据=没写=不必 checkpoint), 不抛错
+    assert SyncEngine._tick_wrote(None, None) is False
+
+
+def test_idle_sync_skips_checkpoint_active_sync_runs_it(tmp_path):
+    """空转一轮 sync → 不 checkpoint; 有改动可推的一轮 → 照常 checkpoint 一次。"""
+    db = open_db(str(tmp_path / "t.db"))
+    calls = {"n": 0}
+    orig = db.checkpoint
+
+    def _spy(*a, **k):
+        calls["n"] += 1
+        return orig(*a, **k)
+
+    db.checkpoint = _spy  # type: ignore[assignment]
+
+    cloud = _FakeCloud()
+    # 空转: 队列空、远端空 → 这轮不写任何行 → 跳过 checkpoint。
+    SyncEngine(cloud, db).sync()
+    assert calls["n"] == 0
+
+    # 有一条本地改动可推 → 这轮真写(推 1 行)→ checkpoint 跑一次。
+    _seed_profile(db, cost_owner="Amy")
+    SyncQueueDAO(db).enqueue(
+        entity_type="project_profile",
+        entity_key="S0001",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "S0001", "cost_owner": "Amy"},
+    )
+    SyncEngine(cloud, db).sync()
+    assert calls["n"] == 1
+    db.close()

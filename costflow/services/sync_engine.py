@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
@@ -36,6 +37,11 @@ from ..master_data_sync import LOCAL_ORG_ID
 
 #: 同一条队列项试满几次仍失败就跳过(留队列, 不无限重试)。
 MAX_ATTEMPTS = 5
+
+#: S1 空转闸(同步重做·2026-06-25)。开 = 这轮真没写任何东西时跳过 WAL 回收 checkpoint(空转省一次
+#: 独占锁抢夺, 多用户并发时它会阻塞别机读写)。**只影响"何时回收 WAL", 不动任何同步内容/水位线/LWW**。
+#: 置环境变量 ``COSTFLOW_SYNC_IDLE_GATE=0`` 即反向回到"每轮都 checkpoint"老行为(零数据变)。
+SYNC_IDLE_GATE = os.environ.get("COSTFLOW_SYNC_IDLE_GATE", "1") != "0"
 
 
 def _to_float(v) -> float:
@@ -512,11 +518,42 @@ class SyncEngine:
         # 卡顿根治(2026-06-23 用户机日志): 每个同步周期末尾回收 WAL, 不让它被反复重拆/同步写撑到 ~90MB
         # (巨 WAL 会让主线程状态栏的只读全表指纹读放大成几十秒冻结)。TRUNCATE 非阻塞——有读者占用就只
         # checkpoint 不缩文件、绝不挂起; 任何失败都吞掉, 绝不连累同步。只回收 WAL, 不改任何同步内容。
-        try:
-            self.db.checkpoint(truncate=True)
-        except Exception:  # noqa: BLE001 — WAL 回收尽力而为, 失败不影响同步正确性
-            pass
+        # S1 空转闸: 这轮真没写东西(没推/没删/没应用任何行)→ WAL 没增长 → 跳过 checkpoint, 省一次
+        # 独占锁抢夺(空转时它是纯浪费且会阻塞别机)。flag 关 → 恢复每轮都 checkpoint(零数据变)。
+        if (not SYNC_IDLE_GATE) or self._tick_wrote(push_res, pull_res):
+            try:
+                self.db.checkpoint(truncate=True)
+            except Exception:  # noqa: BLE001 — WAL 回收尽力而为, 失败不影响同步正确性
+                pass
         return {"push": push_res, "pull": pull_res}
+
+    @staticmethod
+    def _tick_wrote(push_res: Dict[str, object], pull_res: Dict[str, object]) -> bool:
+        """这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。
+
+        统计**写动作**: 上行 推/删/单元格, 下行 应用/单元格/手改拆分行/整批源替换(source_applied 是 list)。
+        指纹/水位线推进不算"写业务行", 但它们极轻、不撑 WAL, 不纳入即可。任何取数异常 → 保守判 True
+        (照常 checkpoint), 绝不因判断失误漏回收 WAL。"""
+        try:
+            def _n(d: object, k: str) -> int:
+                return int((d or {}).get(k) or 0) if isinstance(d, dict) else 0  # type: ignore[union-attr]
+
+            wrote = (
+                _n(push_res, "pushed")
+                + _n(push_res, "deleted")
+                + _n(push_res, "cell_state")
+                + _n(pull_res, "applied")
+                + _n(pull_res, "cell_state")
+                + _n(pull_res, "split_applied")
+            )
+            sa = pull_res.get("source_applied") if isinstance(pull_res, dict) else None
+            if isinstance(sa, (list, tuple)):
+                wrote += len(sa)
+            elif sa:
+                wrote += 1
+            return wrote > 0
+        except Exception:  # noqa: BLE001 — 判断失误就保守 checkpoint, 不冒漏回收 WAL 的险
+            return True
 
     # ---- pull helpers ----
     def _where(self, mirror: _Mirror) -> str:

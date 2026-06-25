@@ -652,6 +652,44 @@ class MainWindow(
                 pass
             self._v2_sync_status_active = False
 
+    @staticmethod
+    def _v2_sync_count(d, *keys) -> int:
+        """从 push/pull 结果里把若干计数键相加; source_applied 是 list 按长度计。容错: 缺键/非字典→0。"""
+        total = 0
+        if not isinstance(d, dict):
+            return 0
+        for k in keys:
+            v = d.get(k)
+            if isinstance(v, (list, tuple)):
+                total += len(v)
+            else:
+                try:
+                    total += int(v or 0)
+                except (TypeError, ValueError):
+                    pass
+        return total
+
+    def _v2_show_sync_direction(self, push, pull) -> None:
+        """S1(报障 #3): 把「正在导入」笼统提示拆成 ⬆上传 / ⬇下载 两个方向, 短暂显示在状态栏。
+
+        ⬆上传 = 本机改动推上云(推/删/单元格); ⬇下载 = 别人改动拉下来(应用/手改拆分行/整批源/单元格)。
+        都为 0(空转, 绝大多数 tick)→ 不刷屏(保持安静)。纯展示, 不动任何同步数据。"""
+        try:
+            up = self._v2_sync_count(push, "pushed", "deleted", "cell_state")
+            down = self._v2_sync_count(
+                pull, "applied", "split_applied", "source_applied", "cell_state"
+            )
+            if up <= 0 and down <= 0:
+                return  # 空转: 不打扰
+            parts = []
+            if up > 0:
+                parts.append(f"⬆ 上传 {up}")
+            if down > 0:
+                parts.append(f"⬇ 下载 {down}")
+            self.statusBar().showMessage("云端同步：" + " · ".join(parts), 5000)
+        except Exception:  # noqa: BLE001 — 纯展示, 失败绝不连累同步/界面
+            pass
+
     def _v2_on_background_sync_finished(self, result=None) -> None:
         """后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。
 
@@ -668,6 +706,10 @@ class MainWindow(
             self._v2_sync_status_active = False
         try:
             pull = (result.get("pull") or {}) if isinstance(result, dict) else {}
+            push = (result.get("push") or {}) if isinstance(result, dict) else {}
+            # S1(同步重做): 把「正在导入」这一团笼统状态**拆成上行/下行**, owner 一眼看清这轮到底在
+            # ⬆上传自己的改动 还是 ⬇下载别人的改动(报障 #3)。只在真有动静时短暂提示, 空转不刷屏。
+            self._v2_show_sync_direction(push, pull)
             # D3(#8 收尾): 云端同步拉到新主数据(applied>0, 含 cloud_project_master 的项目名)→ 让导航/
             # 标题的项目名缓存失效, 下次取即显最新名字(名字本就在, 失效=刷新即显, 零风险)。
             if pull.get("applied") or pull.get("source_applied") or pull.get("split_applied"):
