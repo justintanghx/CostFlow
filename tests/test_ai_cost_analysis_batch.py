@@ -404,9 +404,40 @@ def test_single_ai_record_not_found_logs_diagnostics(qapp, monkeypatch, tmp_path
         def _record_by_id(self, rid):
             return None
 
+        def _v2_ai_cost_reload_record_from_db(self, rid):
+            return None  # DB 兜底也取不到 → 走「未找到」提示
+
     AnalysisMixin._v2_ai_cost_analysis_single(_S(), 12345)
     body = logfile.read_text(encoding="utf-8")
     assert "record_not_found" in body and "12345" in body
+
+
+def test_ai_reload_record_from_db_recovers(qapp, monkeypatch):
+    """Bug1 兜底: 内存 _record_by_id 取不到时, 从 DB 重取该记录(不死在'未找到')。"""
+    import costflow.loader as loadermod
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _Rec2:
+        record_id = 777
+
+    class _Res:
+        records = [_Rec2()]
+
+    monkeypatch.setattr(loadermod, "load_flow_transactions", lambda db: _Res())
+    monkeypatch.setattr(loadermod, "hydrate_recognition_from_db", lambda db, recs: 0)
+
+    class _S:
+        _costflow_db = object()  # 非 None
+
+    rec = AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 777)
+    assert rec is not None and rec.record_id == 777
+    # 命中不到 → None(走原「未找到」提示)。
+    assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 999) is None
+    # db 缺失 → None, 不抛。
+    class _S2:
+        _costflow_db = None
+
+    assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S2(), 777) is None
 
 
 def test_wrap_logged_reraises_and_logs(qapp, monkeypatch, tmp_path):

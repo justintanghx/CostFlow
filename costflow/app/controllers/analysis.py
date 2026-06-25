@@ -3526,8 +3526,10 @@ class AnalysisMixin:
         rid = int(record_id)
         rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            # owner 真机报障(2026-06-26): 数据层已证此 record_id 可加载, 故 None 必是**运行态取数**问题。
-            # 记下 rid / 当前记录数 / rid 是否在集合内 / 视角, 一次复现即可定位(替代我此前的瞎猜)。
+            # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**(在 flow_transactions 且
+            # load_flow_transactions 收它)、且科目/流程视角 0 条 record_id 落在 _costflow_records 之外、
+            # 0 条无流程成本行 —— 故内存里取不到必是**运行态偶发**(不是数据/逻辑问题, 静态复现不出)。
+            # ① 记诊断日志(rid/记录数/rid是否在集合/视角), 一次真机复现即定位真因(替代瞎猜)。
             recs = getattr(self, "_costflow_records", None) or []
             try:
                 in_set = any(int(getattr(r, "record_id", -1)) == rid for r in recs)
@@ -3540,8 +3542,12 @@ class AnalysisMixin:
                 rid_in_records=in_set,
                 view_mode=str(getattr(self, "_v2_view_mode", "")),
             )
-            QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
-            return
+            # ② 兜底自愈: 不信任单一内存缓存, 直接回**数据库(真理来源)**重取该条记录, 让功能不死在这里。
+            rec = self._v2_ai_cost_reload_record_from_db(rid)
+            if rec is None:
+                QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
+                return
+            log_ai("record_recovered_from_db", record_id=rid)
         db = getattr(self, "_costflow_db", None)
         if db is None:
             QMessageBox.warning(self, "AI 造价分析", "数据库未初始化，无法分析。")
@@ -3561,6 +3567,31 @@ class AnalysisMixin:
             self._v2_ai_cost_download_then_analyze(rid)
             return
         self._v2_ai_cost_run_analysis(rid, rec, path)
+
+    def _v2_ai_cost_reload_record_from_db(self, rid):
+        """兜底: 内存 ``_record_by_id`` 取不到时, 从 DB(真理来源)重取该 record_id 的 Record。
+
+        owner 真机报障(2026-06-26)「未找到该行对应的流程数据」: 实库取证证该记录确实可加载, 内存
+        偶发取不到。本助手用与启动同一管线 ``load_flow_transactions`` 重读 flow_transactions, 按 id
+        命中返回 —— 让单条 AI 分析不死在这一步。仅在 miss(罕见)时调, 一次全量重读(~1-2s)可接受。
+        失败 → None。
+        """
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        try:
+            from costflow.loader import hydrate_recognition_from_db, load_flow_transactions
+
+            recs = load_flow_transactions(db).records
+            hydrate_recognition_from_db(db, recs)
+            for r in recs:
+                if int(getattr(r, "record_id", -1)) == int(rid):
+                    return r
+        except Exception as e:  # noqa: BLE001 — 兜底失败按取不到处理, 不抛
+            from costflow.services.ai_cost_log import log_ai
+
+            log_ai("record_reload_error", record_id=int(rid), error=f"{type(e).__name__}: {e}")
+        return None
 
     def _v2_ai_cost_download_then_analyze(self, record_id) -> None:
         """触发单行下载, 并登记「下载完成后自动续分析」一次性钩子(复用现有 ``finished_signal``)。
