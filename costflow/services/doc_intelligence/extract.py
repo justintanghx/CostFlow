@@ -241,15 +241,19 @@ def read_structured(path: str) -> list:
 
 
 def read_digital_text(path: str) -> str:
-    """抽数字文档文字层(pdfplumber→pdf, python-docx→docx, 否则纯文本)。缺库/失败 → 空串(降级)。"""
+    """抽数字文档文字层(PDF→pymupdf优先/pdfplumber补充, docx→python-docx, 否则纯文本)。
+
+    ★owner 真机报障(2026-06-26)根因: ``pdfplumber`` **未随软件打包**(计划要求但实际未装), 原来
+    PDF 一律抽空 → 有文字层的小票(如 Home Depot 收据)被 ``read_attachment_payload`` 误判成扫描件
+    转图片走视觉, 视觉硬限 1024 token 易截断 → 识别返回空。修: PDF **优先用已打包的 pymupdf(fitz)**
+    抽文字层(``rasterize_pdf`` 也用它, 必在), pdfplumber 仅作可选补充。无文字层(真扫描件)→ 空串,
+    上层再转图片视觉。缺库/失败 → 空串(降级)。
+    """
     p = str(path or "")
     low = p.lower()
     try:
         if low.endswith(".pdf"):
-            import pdfplumber
-
-            with pdfplumber.open(p) as pdf:
-                return "\n".join((page.extract_text() or "") for page in pdf.pages)
+            return _read_pdf_text_layer(p)
         if low.endswith(".docx"):
             import docx
 
@@ -259,4 +263,32 @@ def read_digital_text(path: str) -> str:
                 return f.read()
     except Exception:  # noqa: BLE001 — 抽文字失败按空串降级, 上层可转图片 OCR 或提示
         return ""
+    return ""
+
+
+def _read_pdf_text_layer(p: str) -> str:
+    """PDF 文字层: 先 pymupdf(fitz, 随包必有), 再 pdfplumber(开发环境可选补充)。都取不到 → 空串。"""
+    # 1) pymupdf(fitz) —— 软件已打包(rasterize_pdf 依赖它), 抽文字层稳定。
+    try:
+        import fitz  # PyMuPDF
+
+        doc = fitz.open(p)
+        try:
+            text = "\n".join((doc[i].get_text("text") or "") for i in range(doc.page_count))
+        finally:
+            doc.close()
+        if text.strip():
+            return text
+    except Exception:  # noqa: BLE001 — 缺库/读失败 → 试下一个
+        pass
+    # 2) pdfplumber —— 若环境装了(表格类 PDF 抽得更整齐), 作补充; 没装就跳过(不再因此抽空)。
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(p) as pdf:
+            text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+        if text.strip():
+            return text
+    except Exception:  # noqa: BLE001
+        pass
     return ""

@@ -432,6 +432,27 @@ def test_wrap_logged_reraises_and_logs(qapp, monkeypatch, tmp_path):
     assert "ai_call_reply" in body and "ai_call_error" in body and "gw down" in body
 
 
+def test_read_digital_text_pdf_via_pymupdf(tmp_path):
+    """Bug3 根因守卫: pdfplumber 未装时, 有文字层的 PDF 也要能抽出文字(走 pymupdf), 不被误判扫描件。"""
+    import pytest
+
+    fitz = pytest.importorskip("fitz")
+    from costflow.services.ai_cost_analysis import read_attachment_payload
+    from costflow.services.doc_intelligence.extract import read_digital_text
+
+    pdfp = tmp_path / "receipt.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Home Depot Receipt\nConcrete Mix 60lb 12.98\nTotal 260.66")
+    doc.save(str(pdfp))
+    doc.close()
+
+    text = read_digital_text(str(pdfp))
+    assert "Home Depot" in text and "Concrete" in text  # 文字层抽出(非空)
+    # → read_attachment_payload 走文本/chat 路径(3000 token), 不再误转视觉(1024 截断)。
+    assert read_attachment_payload(str(pdfp)).get("kind") == "text"
+
+
 def test_confirm_dialog_shows_flow_context(qapp):
     """Bug3-1: 确认窗顶部显示本流程上下文(编号/详情/收款单位/识别收款单位/金额)。"""
     from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
