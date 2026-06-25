@@ -3801,6 +3801,33 @@ class ContractLedgerDAO:
         # raw_json 留给 M1 存合同头多选项目清单(project_ids)等扩展; None=不改既有值。
         keep_raw = raw_json is None
         raw = "" if raw_json is None else str(raw_json)
+        # S2 集中写入闸(根治"重导=全新"): 这次要写的业务列结果若与库里现有行逐列全等 → 早返不写、
+        # 不触发器、不入队、不重盖 updated_at/revision(就是它把 2 周前的老合同一次次打"新"标签卡死)。
+        # keep_raw=True 时 raw_json 保持原值故不纳入比较; 否则纳入。is_deleted=0(本次必为活行)纳入 →
+        # 若现有行是软删态则不算 no-op、照常写以"复活"。
+        from .services import mirror_write
+
+        resulting = {
+            "contract_no": contract_no,
+            "contract_name": contract_name,
+            "vendor_id": vendor_id,
+            "vendor_name": vendor_name,
+            "contract_amount": amount,
+            "signed_date": signed_date,
+            "remark": remark,
+            "project_id": project_id,
+            "contract_kind": contract_kind,
+            "contracting_method": contracting_method,
+            "award_status": award_status,
+            "is_deleted": 0,
+        }
+        if not keep_raw:
+            resulting["raw_json"] = raw
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db, "cloud_contract_ledger", "org_id=? AND id=?", (org_id, cid), resulting
+        )
+        if skip:
+            return cid
         with self.db.transaction() as conn:
             conn.execute(
                 """
@@ -3808,8 +3835,8 @@ class ContractLedgerDAO:
                     id, org_id, contract_no, contract_name, vendor_id, vendor_name,
                     contract_amount, signed_date, remark, project_id, contract_kind,
                     contracting_method, award_status, raw_json,
-                    created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET
                     contract_no=excluded.contract_no,
                     contract_name=excluded.contract_name,
@@ -3825,7 +3852,7 @@ class ContractLedgerDAO:
                     raw_json=CASE WHEN ? THEN cloud_contract_ledger.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger.revision+1,
-                    is_deleted=0, deleted_at=NULL
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
                 """,
                 (
                     cid,
@@ -3844,6 +3871,7 @@ class ContractLedgerDAO:
                     raw,
                     now,
                     now,
+                    chash,
                     1 if keep_raw else 0,
                 ),
             )
@@ -3872,13 +3900,31 @@ class ContractLedgerDAO:
         amount = None if split_amount is None else float(split_amount)
         keep_raw = raw_json is None
         raw = "" if raw_json is None else str(raw_json)
+        # S2 集中写入闸: 同一条合同明细重导内容全等 → 早返不写不入队(根治合同明细积压 churn:
+        # owner 库里 572 条 contract_ledger_line dead 多是这条路无谓重写堆出来的)。contract_id 由
+        # ON CONFLICT 保留(不在 SET 里)故不纳入比较; raw_json 同 keep_raw 语义。
+        from .services import mirror_write
+
+        resulting = {
+            "scope_cost_code": scope_cost_code,
+            "split_amount": amount,
+            "project_id": project_id,
+            "is_deleted": 0,
+        }
+        if not keep_raw:
+            resulting["raw_json"] = raw
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db, "cloud_contract_ledger_lines", "org_id=? AND id=?", (org_id, lid), resulting
+        )
+        if skip:
+            return lid
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_contract_ledger_lines(
                     id, org_id, contract_id, scope_cost_code, split_amount, project_id, raw_json,
-                    created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,1,0,NULL)
+                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET
                     scope_cost_code=excluded.scope_cost_code,
                     split_amount=excluded.split_amount,
@@ -3886,7 +3932,7 @@ class ContractLedgerDAO:
                     raw_json=CASE WHEN ? THEN cloud_contract_ledger_lines.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger_lines.revision+1,
-                    is_deleted=0, deleted_at=NULL
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
                 """,
                 (
                     lid,
@@ -3898,6 +3944,7 @@ class ContractLedgerDAO:
                     raw,
                     now,
                     now,
+                    chash,
                     1 if keep_raw else 0,
                 ),
             )
