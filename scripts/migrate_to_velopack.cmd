@@ -57,13 +57,21 @@ if %SZ% LSS 150000000 (
 
 echo(
 echo [2/2] Starting the installer...
-echo   * Click "Yes" on the UAC prompt.
-echo   * If Windows SmartScreen appears, click "More info" then "Run anyway".
-echo   * The installer keeps ALL your data and backups.
+echo   * Click "Yes" on the UAC (security) prompt that appears.
+echo   * If Windows SmartScreen shows, click "More info" then "Run anyway".
+echo   * Then follow the wizard. It keeps ALL your data and backups.
 echo(
-start "" "%OUT%"
-
-echo Installer launched. Follow the installer window to finish.
-echo (If nothing shows up, run this file manually: %OUT%)
-timeout /t 12 >nul
+REM 让刚下载的大文件落盘 + 杀软扫完, 再启动(避免撞 AV 扫描锁导致启动失败)
+ping -n 4 127.0.0.1 >nul
+REM 用 PowerShell Start-Process 启动: 比 cmd 的 start 更可靠地触发 admin 提权(UAC)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%OUT%'"
+echo(
+echo ============================================================
+echo   The installer is opening. Click YES on the UAC prompt.
+echo   *** Do NOT close this window until the wizard appears. ***
+echo   If nothing opened, double-click this file manually:
+echo       %OUT%
+echo ============================================================
+echo(
+pause
 exit /b 0
