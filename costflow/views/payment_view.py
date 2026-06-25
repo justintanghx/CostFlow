@@ -12,8 +12,8 @@ from .. import ui_colors
 from ..cost_rollup import (
     budget_leaf_codes,
     code_ancestors,
+    code_level,
     hierarchy_rollup,
-    rollup_three_cols_from_leaves,
 )
 from ..services.outline import classify_cost_code_level
 from ..services.payment_timeline import MonthlyPaymentTimeline
@@ -54,13 +54,9 @@ def build_payment_columns(months: list[str]) -> list[GridColumn]:
         GridColumn("pay_budget", "预算金额", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_dynamic", "动态成本", G_PAY_INFO, is_amount=True, align="right", width=110),
         # owner 2026-06-24 大改造: 预算超支 = 严格 动态 > 预算 时显, 否则空白; 父级 = Σ 叶子(从科目口径)。
-        GridColumn(
-            "pay_overrun", "预算超支", G_PAY_INFO, is_amount=True, align="right", width=110
-        ),
+        GridColumn("pay_overrun", "预算超支", G_PAY_INFO, is_amount=True, align="right", width=110),
         # owner 2026-06-24 大改造规则 6: 新增「预算结余」列, 严格 预算 > 动态 时显; 父级 = Σ 叶子。
-        GridColumn(
-            "pay_surplus", "预算结余", G_PAY_INFO, is_amount=True, align="right", width=110
-        ),
+        GridColumn("pay_surplus", "预算结余", G_PAY_INFO, is_amount=True, align="right", width=110),
         GridColumn("pay_paid", "累计已付款", G_PAY_INFO, is_amount=True, align="right", width=110),
     ]
     for m in months:
@@ -119,23 +115,13 @@ def build_payment_rows(
 
     rolled = hierarchy_rollup(own, columns=mkeys + [PAID, DYN])  # 含父级(祖先)层级小计行
 
-    # owner 2026-06-24 大改造: 待发生/超支/结余 严格 "父级 = Σ 叶子" (与科目视角同源)。
-    # 从 amounts_by_code 取每码 own 三元组 display 值, 只 真叶子 (无后代) 参与 rollup, 父级取 Σ。
+    # owner 2026-06-26 (560 报障): 待发生/超支/结余/动态 = 「二级算·一级汇总二级·三级空」, 直接取
+    # subject_amounts_by_code 的**层级口径** display 字段(它已统一走 cost_rollup.three_cols_by_level,
+    # 与科目视角同源同结果), 本视角不再自行卷动。父级集合仍留作合计行的已发生去重。
     _parent_set: set[str] = set()
     for _c in own:
         for _anc in code_ancestors(_c):
             _parent_set.add(_anc)
-    _leaf_three: dict[str, tuple] = {}
-    for _c in own:
-        if _c in _parent_set:
-            continue  # 父级不参与, 仅叶子
-        _info = amounts_by_code.get(_c, {}) if amounts_by_code else {}
-        _leaf_three[_c] = (
-            _info.get("unincurred_display"),
-            _info.get("overrun_display"),
-            _info.get("surplus_display"),
-        )
-    _rolled_three = rollup_three_cols_from_leaves(_leaf_three, target_codes=own.keys())
 
     def _desc(code: str) -> str:
         return desc_by_code.get(code, "") or str(
@@ -156,14 +142,16 @@ def build_payment_rows(
         vals = rolled.get(code, {})
         lvl = classify_cost_code_level(code)
         indent = "  " * (lvl - 1) if lvl > 1 else ""  # 按层级缩进显出树形
-        _un_disp, _ovr_disp, _sur_disp = _rolled_three.get(code, (None, None, None))
+        _ainfo = amounts_by_code.get(code, {}) if amounts_by_code else {}
+        _ovr_disp = _ainfo.get("overrun_display")
+        _sur_disp = _ainfo.get("surplus_display")
         cells = {
             # item6: Code 列显 combined(code␠英文描述), 与科目视角一致(不再只显数字码)。
             "pay_code": indent + combined_by_code.get(code, code),
             "pay_desc": _desc(code),
             "pay_budget": _fmt_amount(budget_own.get(code, 0.0)),  # own, 不卷
-            "pay_dynamic": _fmt_amount(vals.get(DYN, 0.0)),
-            # owner 2026-06-24 严格 > 规则: None=空白; 父级 = Σ 叶子 (本视角统一 _rolled_three)
+            # owner 2026-06-26: 动态/超支/结余 取层级口径(二级算·一级汇总二级·三级空), 与科目视角同源。
+            "pay_dynamic": _fmt_amount(_ainfo.get("dynamic_display", 0.0)),
             "pay_overrun": _fmt_amount(_ovr_disp) if _ovr_disp is not None else "",
             "pay_surplus": _fmt_amount(_sur_disp) if _sur_disp is not None else "",
             "pay_paid": _fmt_amount(vals.get(PAID, 0.0)),
@@ -189,19 +177,24 @@ def build_payment_rows(
         _tot_budget = (
             budget_total if budget_total is not None else sum(budget_own[c] for c in leaves)
         )
+        # 合计已发生 = Σ 各码 own 已发生(各码不重叠, 含挂在二级/一级的 own; 不排父级——own 本身去重了)。
         _tot_incurred = sum(
-            float((amounts_by_code.get(c) or {}).get("incurred") or 0.0)
-            for c in own
-            if c not in _parent_set
+            float((_a or {}).get("incurred") or 0.0) for _a in (amounts_by_code or {}).values()
         )
-        # 合计三列 = Σ 叶子 own display (与科目视角 footer 同算法)
-        _tot_un = 0.0
-        _tot_un_has = False
-        _tot_ovr = 0.0
-        _tot_ovr_has = False
-        _tot_sur = 0.0
-        _tot_sur_has = False
-        for _c, (_u, _o, _s) in _leaf_three.items():
+        # owner 2026-06-26 (560 报障): 合计 = Σ 二级(层级口径), 取 amounts_by_code 的 display 字段, 只累加
+        # 二级码(一级已是 Σ 二级 → 不重复加) + 被手改的一级(其下二级已清空, 由一级承载)。None-aware。
+        _tot_un = _tot_ovr = _tot_sur = 0.0
+        _tot_un_has = _tot_ovr_has = _tot_sur_has = False
+        for _c, _ai in (amounts_by_code or {}).items():
+            _lvl = code_level(_c)
+            _is_l1_ov = _lvl == 1 and _ai.get("override") not in (None, "")
+            if _lvl != 2 and not _is_l1_ov:
+                continue
+            _u, _o, _s = (
+                _ai.get("unincurred_display"),
+                _ai.get("overrun_display"),
+                _ai.get("surplus_display"),
+            )
             if _u is not None:
                 _tot_un += float(_u)
                 _tot_un_has = True

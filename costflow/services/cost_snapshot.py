@@ -61,17 +61,19 @@ def build_cost_snapshot(
     fee_category}], totals:{budget, incurred, dynamic, unincurred, overrun, surplus}}``。
     codes 按 Cost Code 升序; totals = Σ 叶子 own (None 当 0 加)。
     """
+    from costflow.cost_rollup import code_level
+
     codes: list = []
-    tot_budget = tot_incurred = tot_dynamic = 0.0
+    tot_budget = tot_incurred = 0.0
     tot_un = 0.0
     tot_ovr = 0.0
     tot_sur = 0.0
     for code in sorted((code_amounts or {}).keys()):
         a = code_amounts[code] or {}
-        budget = _f(a.get("budget"))
-        incurred = _f(a.get("incurred"))
-        dynamic = _f(a.get("dynamic"))
-        # owner 2026-06-24: 三列 display (Optional[float] None=空白)
+        budget = _f(a.get("budget"))  # own (各码不重叠, 供 Σ 合计 + 报告按 L1/费用类别聚合)
+        incurred = _f(a.get("incurred"))  # own
+        dynamic = _f(a.get("dynamic"))  # own (报告 large_deviation/aggregate 用; 不重叠可加)
+        # owner 2026-06-26 (560 报障): 三列 display = 层级口径(二级算·一级汇总二级·三级空, None=空白)
         un_disp = a.get("unincurred_display")
         ovr_disp = a.get("overrun_display")
         sur_disp = a.get("surplus_display")
@@ -82,7 +84,7 @@ def build_cost_snapshot(
                 "budget": budget,
                 "incurred": incurred,
                 "dynamic": dynamic,
-                "unincurred": un_disp,  # None=空白
+                "unincurred": un_disp,  # None=空白 (层级口径)
                 "overrun": ovr_disp,
                 "surplus": sur_disp,
                 "has_budget": bool(a.get("has_budget")),
@@ -92,13 +94,17 @@ def build_cost_snapshot(
         )
         tot_budget += budget
         tot_incurred += incurred
-        tot_dynamic += dynamic
-        if un_disp is not None:
-            tot_un += float(un_disp)
-        if ovr_disp is not None:
-            tot_ovr += float(ovr_disp)
-        if sur_disp is not None:
-            tot_sur += float(sur_disp)
+        # owner 2026-06-26: 合计三列 = Σ 二级(层级口径)。只累加二级码(一级=Σ二级 不重复加) + 被手改的
+        # 一级(其下二级已清空, 由一级承载)。三级为 None 自然不计。动态合计 = 已发生合计 + 待发生合计。
+        _lvl = code_level(code)
+        _is_l1_ov = _lvl == 1 and a.get("override") not in (None, "")
+        if _lvl == 2 or _is_l1_ov:
+            if un_disp is not None:
+                tot_un += float(un_disp)
+            if ovr_disp is not None:
+                tot_ovr += float(ovr_disp)
+            if sur_disp is not None:
+                tot_sur += float(sur_disp)
     return {
         "schema": SNAPSHOT_SCHEMA,
         "project_id": str(project_id or ""),
@@ -111,8 +117,8 @@ def build_cost_snapshot(
         "totals": {
             "budget": round(tot_budget, 2),
             "incurred": round(tot_incurred, 2),
-            # owner 2026-06-24 大改造: totals = Σ 叶子 own (退役 e0a9982 逐级口径); 默许合计可能 > 预算总额
-            "dynamic": round(tot_dynamic, 2),
+            # owner 2026-06-26 大改造(560): 合计 = Σ 二级(退役旧 Σ叶子); 动态 = 已发生 + 待发生(Σ二级)。
+            "dynamic": round(tot_incurred + tot_un, 2),
             "unincurred": round(tot_un, 2),
             "overrun": round(tot_ovr, 2),
             "surplus": round(tot_sur, 2),

@@ -259,7 +259,17 @@ class CostReportBatch2FixTest(unittest.TestCase):
     def test_hierarchy_table_has_summary_row(self):
         from costflow.services.cost_report_html import _hierarchy_table
 
-        snap = {"codes": [{"code": "06-11-0010", "budget": 100.0, "dynamic": 130.0, "desc": "L"}]}
+        snap = {
+            "codes": [
+                {
+                    "code": "06-11-0010",
+                    "budget": 100.0,
+                    "incurred": 130.0,
+                    "dynamic": 130.0,
+                    "desc": "L",
+                }
+            ]
+        }
         html = _hierarchy_table(snap, {}, 0.0)
         self.assertIn("合计", html)
         self.assertIn("130.00", html)  # L1 总动态求和进合计行
@@ -267,7 +277,17 @@ class CostReportBatch2FixTest(unittest.TestCase):
     def test_l1_detail_table_has_summary_row(self):
         from costflow.services.cost_report_html import _l1_detail_table
 
-        snap = {"codes": [{"code": "06-11-0010", "budget": 100.0, "dynamic": 130.0, "desc": "L"}]}
+        snap = {
+            "codes": [
+                {
+                    "code": "06-11-0010",
+                    "budget": 100.0,
+                    "incurred": 130.0,
+                    "dynamic": 130.0,
+                    "desc": "L",
+                }
+            ]
+        }
         html = _l1_detail_table(snap, {}, 0.0)
         self.assertIn("合计", html)
 

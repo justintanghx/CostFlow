@@ -390,6 +390,93 @@ class EditingMixin:
             print(f"_v2_edit_scope_for_row warning: {e}")
         return {}
 
+    def _v2_optimistic_three_cols_patch(self, row_id, col_key, new) -> None:
+        """owner 2026-06-26 (560 报障 Bug6): 改科目视角待发生后, **瞬间**就地更新该行 动态/超支/结余 +
+        父级行(一级=Σ二级)三列/动态, 像 Excel 实时计算; 随后异步 build_rows 用**同一公式**重算覆盖
+        (值一致, 不闪)。只处理 COST_CODE 视角的待发生编辑(二级/一级)。失败静默 → 回退异步重建。"""
+        try:
+            from costflow.cost_rollup import (
+                code_ancestors,
+                code_level,
+                compute_three_cols,
+                sum_three_cols,
+            )
+            from costflow.views.grid_columns import ViewMode
+            from costflow.views.presenter import _fmt_amount, _to_float
+
+            if getattr(self, "_v2_view_mode", None) != ViewMode.COST_CODE:
+                return
+            if str(col_key) != "subject_unincurred_dynamic_cost" or self._v2_dyn_grid is None:
+                return
+            rid = str(row_id or "")
+            if not rid.startswith("cc-"):
+                return
+            code = rid[3:]
+            lvl = code_level(code)
+            if lvl not in (1, 2):
+                return
+            model = self._v2_dyn_grid.grid_model()
+            by_code = {}
+            for r in model.rows():
+                c = str((getattr(r, "raw_cells", None) or {}).get("cc_code") or "")
+                if c and getattr(r, "is_group", False) and c not in by_code:
+                    by_code[c] = r
+            edited = by_code.get(code)
+            if edited is None:
+                return
+            new_ov = new if str(new or "").strip() else None
+
+            def _disp(un, over, sur, dyn):
+                return {
+                    "subject_unincurred_dynamic_cost": _fmt_amount(un) if un is not None else "",
+                    "subject_budget_overrun": _fmt_amount(over) if over is not None else "",
+                    "subject_budget_surplus": _fmt_amount(sur) if sur is not None else "",
+                    "subject_dynamic_cost": _fmt_amount(dyn),
+                }
+
+            def _three_of(row):  # 从行显示单元格读三列(None=空白)
+                def p(k):
+                    t = row.cells.get(k) or ""
+                    return _to_float(t) if str(t).strip() else None
+
+                return (
+                    p("subject_unincurred_dynamic_cost"),
+                    p("subject_budget_overrun"),
+                    p("subject_budget_surplus"),
+                )
+
+            updates: dict = {}
+            b_edit = _to_float(edited.cells.get("bg_amount"))
+            i_edit = _to_float(edited.cells.get("subject_incurred_dynamic_cost"))
+            un, over, sur = compute_three_cols(i_edit, b_edit, new_ov, has_budget=bool(b_edit))
+            updates[edited] = _disp(un, over, sur, round(i_edit + (un or 0.0), 2))
+            l1 = (code_ancestors(code)[-1:] or [None])[0] if lvl == 2 else code
+            if lvl == 2 and l1 is not None and l1 in by_code:
+                # 一级 = Σ 其下二级(编辑后的本二级 + 其它二级当前显示值)。
+                trips = []
+                for c2, r2 in by_code.items():
+                    if code_level(c2) != 2:
+                        continue
+                    if (code_ancestors(c2)[-1:] or [None])[0] != l1:
+                        continue
+                    trips.append((un, over, sur) if c2 == code else _three_of(r2))
+                lun, lover, lsur = sum_three_cols(trips)
+                l1row = by_code[l1]
+                li = _to_float(l1row.cells.get("subject_incurred_dynamic_cost"))
+                updates[l1row] = _disp(lun, lover, lsur, round(li + (lun or 0.0), 2))
+            elif lvl == 1 and new_ov is not None:
+                # 一级手改 → 其下二级三列清空(三态: 父改→子空), 动态=已发生。
+                for c2, r2 in by_code.items():
+                    if code_level(c2) != 2:
+                        continue
+                    if (code_ancestors(c2)[-1:] or [None])[0] != code:
+                        continue
+                    i2 = _to_float(r2.cells.get("subject_incurred_dynamic_cost"))
+                    updates[r2] = _disp(None, None, None, round(i2, 2))
+            model.patch_cells(updates)
+        except Exception as e:
+            print(f"_v2_optimistic_three_cols_patch warning: {e}")
+
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
         """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO.
 
@@ -600,6 +687,8 @@ class EditingMixin:
             }:
                 if not self._v2_save_cost_code_override(row_id, col_key, value):
                     self._v2_save_analysis_override(row_id, col_key, value)
+                # Bug6(560 报障): 父级行像 Excel 般**瞬间**跟随求和(乐观更新), 不等异步重建。
+                self._v2_optimistic_three_cols_patch(row_id, col_key, value)
                 self._v2_refresh_grid()
                 return
             if col_key in {"metric_qty", "metric_unit", "metric_area_type", "metric_area"}:
@@ -993,9 +1082,7 @@ class EditingMixin:
             if col_key == "project_info_project_id" and str(new or "").strip()
             else project_id
         )
-        _new_name = (
-            str(new or "").strip() if col_key == "project_info_project_name" else cur_name
-        )
+        _new_name = str(new or "").strip() if col_key == "project_info_project_name" else cur_name
         self._v2_log_field_edit(
             entity_type="project_profile",
             entity_key=_entity_key,
@@ -1727,9 +1814,7 @@ class EditingMixin:
                 scope_cost_code=code,
                 recognized_name=recognized_override,
             )
-            self._v2_enqueue_sync(
-                "worker_master", saved_wid, {"org_id": "local", "id": saved_wid}
-            )
+            self._v2_enqueue_sync("worker_master", saved_wid, {"org_id": "local", "id": saved_wid})
             _wk_saved_ok = True
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
@@ -1961,6 +2046,7 @@ class EditingMixin:
         _old_label = ""
         try:
             import json as _json
+
             _r = self._costflow_db.fetchone(
                 "SELECT contract_ids_json FROM cloud_contract_row_overrides "
                 "WHERE org_id='local' AND row_id=? AND COALESCE(is_deleted,0)=0",
@@ -1969,7 +2055,11 @@ class EditingMixin:
             _ids = _json.loads(_r["contract_ids_json"] or "[]") if _r is not None else []
             if _ids:
                 _c = next(
-                    (c for c in ContractLedgerDAO(self._costflow_db).list_contracts("local") if str(c["id"]) == str(_ids[0])),
+                    (
+                        c
+                        for c in ContractLedgerDAO(self._costflow_db).list_contracts("local")
+                        if str(c["id"]) == str(_ids[0])
+                    ),
                     None,
                 )
                 if _c is not None:
@@ -2009,7 +2099,11 @@ class EditingMixin:
         # field 用可读名「归属合同」; 项目上下文按所在拆分行解析(全局合同也能见)。
         if _saved_ok:
             try:
-                _rec_id = self._v2_row_id_to_record_id(str(row_id)) if hasattr(self, "_v2_row_id_to_record_id") else -1
+                _rec_id = (
+                    self._v2_row_id_to_record_id(str(row_id))
+                    if hasattr(self, "_v2_row_id_to_record_id")
+                    else -1
+                )
             except Exception:
                 _rec_id = -1
             _proj_id = ""

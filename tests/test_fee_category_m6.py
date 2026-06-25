@@ -73,9 +73,11 @@ class FeeCategoryM6Test(unittest.TestCase):
             amt(sh.cells["subject_unincurred_dynamic_cost"]),
         )
         self.assertEqual(amt(fd.cells["fee_dynamic_cost"]), amt(sh.cells["subject_dynamic_cost"]))
-        # 具体值: 预算1000/已发生100/待发生900/动态1000
+        # owner 2026-06-26 (560 报障): 三级行 06-11-0010 待发生**空白**(逐码与科目视角一致); 待发生 900
+        # 在其二级行 06-11-0000 算。这里验「逐码一致」(上面 fd==sh 各列已断言)+ 三级行已发生/待发生口径。
         self.assertEqual(amt(fd.cells["fee_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(amt(fd.cells["fee_unincurred_dynamic_cost"]), 900.0)
+        self.assertEqual(fd.cells["fee_unincurred_dynamic_cost"], "")  # 三级空白
+        self.assertEqual(sh.cells["subject_unincurred_dynamic_cost"], "")  # 科目视角同(逐码一致)
 
     def test_leaf_only_hides_parent_codes(self):
         fee = self._rows(ViewMode.FEE_CATEGORY)

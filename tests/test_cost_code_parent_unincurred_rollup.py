@@ -76,14 +76,14 @@ class ParentUnincurredRollupTest(unittest.TestCase):
     def _headers(self):
         return {r.raw_cells.get("cc_code"): r for r in self._rows() if r.is_group}
 
-    def test_leaf_values_unchanged(self):
+    def test_leaf_three_cols_blank_dynamic_eq_incurred(self):
+        # owner 2026-06-26 (560 报障): **三级行三列空白**, 动态 = 已发生(待发生空=0)。待发生从二级算。
         by = self._headers()
-        # 叶子: 已发生=流程, 待发生=预算−已发生, 动态=预算(现行 own 逻辑, 不变)。
         self.assertEqual(_amt(by["06-11-0010"].cells["subject_incurred_dynamic_cost"]), 100.0)
-        self.assertEqual(_amt(by["06-11-0010"].cells["subject_unincurred_dynamic_cost"]), 900.0)
-        self.assertEqual(_amt(by["06-11-0010"].cells["subject_dynamic_cost"]), 1000.0)
-        self.assertEqual(_amt(by["06-11-0020"].cells["subject_unincurred_dynamic_cost"]), 450.0)
-        self.assertEqual(_amt(by["06-11-0020"].cells["subject_dynamic_cost"]), 500.0)
+        self.assertEqual(by["06-11-0010"].cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(by["06-11-0010"].cells["subject_dynamic_cost"]), 100.0)
+        self.assertEqual(by["06-11-0020"].cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(by["06-11-0020"].cells["subject_dynamic_cost"]), 50.0)
 
     def test_l2_parent_rolls_unincurred_and_dynamic(self):
         # L2 父级 06-11-0000: 已发生=150, 待发生=900+450=1350(修复前=0), 动态=1500(修复前=150)。
@@ -109,10 +109,10 @@ class ParentUnincurredRollupTest(unittest.TestCase):
 
 
 class ParentBudgetChildIncurredTest(unittest.TestCase):
-    """owner 2026-06-24 大改造: 旧条6方案①(父级 待发生 = max(0, 父预算 − 子已发生)) 已**退役**。
-    新铁律: 「父级行 = 叶子行的待发生金额求和」。本测试场景: 预算挂父级 L2 (1000), 子级 L3 仅有花费 300。
-    新行为: 子级无 own 预算 → 子级 待发生 = 空白; 父级 = Σ 子级 = 空白 (0)。
-    owner 已明确接受此副作用 (合计可能 > 预算总额, 因预算挂错位是真实 Excel 数据形态)。"""
+    """owner 2026-06-26 (560 报障 Bug1+3): 预算直接写在父级行(二级)时, 待发生**直接在二级行算**
+    (= 二级 rolled 预算 − rolled 已发生), 三级行三列空白, 一级汇总二级。本场景: 预算挂二级 07-24-0000
+    (1000), 花费记三级 07-24-0010 (300) → 二级 待发生 = 1000 − 300 = 700(Bug1 修复, 旧叶子模型错为 0);
+    一级 07-00-0000 = Σ二级 = 700; 三级 待发生 空白。"""
 
     def setUp(self):
         set_contract_match_context({}, set())
@@ -140,23 +140,24 @@ class ParentBudgetChildIncurredTest(unittest.TestCase):
         )
         return {r.raw_cells.get("cc_code"): r for r in rows if r.is_group}
 
-    def test_child_leaf_no_unincurred_when_no_own_budget(self):
-        # 子级叶子: 无 own 预算 → 待发生=空白(严格 > 不成立)。
+    def test_child_leaf_three_cols_blank(self):
+        # 三级行(560 新规则): 三列空白; 动态 = 已发生。
         leaf = self._headers()["07-24-0010"]
         self.assertEqual(_amt(leaf.cells["subject_incurred_dynamic_cost"]), 300.0)
-        self.assertEqual(_amt(leaf.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(leaf.cells["subject_unincurred_dynamic_cost"], "")
+        self.assertEqual(_amt(leaf.cells["subject_dynamic_cost"]), 300.0)
 
-    def test_parent_unincurred_is_blank_no_leaves_have_budget(self):
-        # owner 2026-06-24 新规则: 父级 = Σ 叶子。叶子无 own 预算 → 父级 待发生 = 空白 (0)。
-        # 父级 own 预算 1000 不再像旧条6方案①那样被父级独占显示, 因 owner 已退役净额口径。
+    def test_parent_budget_computes_on_l2_bug1(self):
+        # Bug1: 预算挂二级 → 二级行直接算 待发生 = 二级预算 1000 − 二级已发生 300 = 700(旧错为 0)。
         l2 = self._headers()["07-24-0000"]
-        self.assertEqual(_amt(l2.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(_amt(l2.cells["subject_unincurred_dynamic_cost"]), 700.0)
         self.assertEqual(_amt(l2.cells["subject_incurred_dynamic_cost"]), 300.0)
+        self.assertEqual(_amt(l2.cells["subject_dynamic_cost"]), 1000.0)
 
-    def test_l1_unincurred_blank_from_strict_leaf_sum(self):
-        # L1 = Σ 后代叶子 = 0 (无叶子有预算)
+    def test_l1_unincurred_sums_l2(self):
+        # L1 = Σ二级 = 700。
         l1 = self._headers()["07-00-0000"]
-        self.assertEqual(_amt(l1.cells["subject_unincurred_dynamic_cost"]), 0.0)
+        self.assertEqual(_amt(l1.cells["subject_unincurred_dynamic_cost"]), 700.0)
 
 
 if __name__ == "__main__":

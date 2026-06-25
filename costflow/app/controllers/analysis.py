@@ -1925,7 +1925,11 @@ class AnalysisMixin:
             initial_pname = ""
             if initial_pid:
                 try:
-                    res = self._v2_project_resolver().resolve_token(initial_pid) if hasattr(self, "_v2_project_resolver") else None
+                    res = (
+                        self._v2_project_resolver().resolve_token(initial_pid)
+                        if hasattr(self, "_v2_project_resolver")
+                        else None
+                    )
                     initial_pname = str(getattr(res, "project_name", "") or "") if res else ""
                 except Exception:
                     initial_pname = ""
@@ -1959,7 +1963,9 @@ class AnalysisMixin:
             if len(names) != 1:
                 return None
             name = next(iter(names))
-            resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            resolver = (
+                self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+            )
             if resolver is None:
                 return None
             res = resolver.resolve_token(str(name))
@@ -2353,6 +2359,7 @@ class AnalysisMixin:
         QMessageBox.information(self, "合同台账导入", msg)
         # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(行数+文件名), 不淹账本。
         import os as _os
+
         self._v2_log_bulk_import(
             entity_type="contract_line",
             row_count=n,
@@ -2852,6 +2859,7 @@ class AnalysisMixin:
         QMessageBox.information(self, "工人名单导入", msg)
         # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(新增/更新/清理 行数)。
         import os as _os
+
         self._v2_log_bulk_import(
             entity_type="worker",
             row_count=int(added + updated),
@@ -2993,6 +3001,7 @@ class AnalysisMixin:
         # ★Bug1 修改记录补漏(owner 2026-06-24): 在已有逐行 insert 之上加一条汇总「修改记录」, 方便 owner
         # 在记录里一眼看到"哪天/谁/从哪个文件导了多少条"——逐行记保留细节, 汇总记给纵览。
         import os as _os
+
         self._v2_log_bulk_import(
             entity_type="off_process_cost",
             row_count=added,
@@ -3665,14 +3674,10 @@ class AnalysisMixin:
         from costflow.workers.ai_cost_worker import AICostAnalysisWorker
 
         if getattr(self, "_v2_ai_cost_worker", None) is not None:
-            QMessageBox.information(
-                self, "AI 造价分析", "已有一条流程正在分析，请等它完成后再试。"
-            )
+            QMessageBox.information(self, "AI 造价分析", "已有一条流程正在分析，请等它完成后再试。")
             return
         if getattr(self, "_v2_ai_cost_batch_worker", None) is not None:
-            QMessageBox.information(
-                self, "AI 造价分析", "正在批量分析，请等批量完成后再单条分析。"
-            )
+            QMessageBox.information(self, "AI 造价分析", "正在批量分析，请等批量完成后再单条分析。")
             return
         payload = read_attachment_payload(path)
         log_ai(
@@ -3684,9 +3689,7 @@ class AnalysisMixin:
             path=str(path),
         )
         if not payload or payload.get("kind") == "empty":
-            QMessageBox.warning(
-                self, "AI 造价分析", "附件无法读取或内容为空，无法分析。"
-            )
+            QMessageBox.warning(self, "AI 造价分析", "附件无法读取或内容为空，无法分析。")
             return
 
         flow_amount = ac._to_float(rec.get("amount"))
@@ -3726,7 +3729,9 @@ class AnalysisMixin:
             except Exception:  # noqa: BLE001
                 pass
 
-        worker.done.connect(lambda result, r=rec, fa=flow_amount: self._v2_ai_cost_on_analyzed(r, fa, result))
+        worker.done.connect(
+            lambda result, r=rec, fa=flow_amount: self._v2_ai_cost_on_analyzed(r, fa, result)
+        )
         worker.done.connect(_cleanup)
         worker.failed.connect(_cleanup)
         worker.failed.connect(
@@ -3755,9 +3760,7 @@ class AnalysisMixin:
             QMessageBox.warning(self, "AI 造价分析", f"未能完成分析：{err}")
             return
         if not rows:
-            QMessageBox.information(
-                self, "AI 造价分析", "AI 未能从附件读出可配码的费用明细。"
-            )
+            QMessageBox.information(self, "AI 造价分析", "AI 未能从附件读出可配码的费用明细。")
             return
 
         label = str(rec.get("desc_project_addr") or rec.get("sw_project_addr") or f"流程 {rid}")
@@ -3816,7 +3819,9 @@ class AnalysisMixin:
         # 持久化拆分行 + 刷新视图(同 _v2_apply_split_edit 的写回链)。
         self._v2_replace_record_rows([rid])
         # 审计: 删旧→换新 进统一「修改记录」可读一笔(new_rows 形 (pid, pname, code, amount))。
-        new_for_log = [("", r.get("project", ""), r.get("code", ""), r.get("amount", 0.0)) for r in rows]
+        new_for_log = [
+            ("", r.get("project", ""), r.get("code", ""), r.get("amount", 0.0)) for r in rows
+        ]
         try:
             self._v2_log_split_replace(rid, existing, new_for_log)
         except Exception as e:  # noqa: BLE001
@@ -3846,7 +3851,9 @@ class AnalysisMixin:
             f"合计 {ac._to_float(res.get('anchored_total')):,.2f}）。",
         )
 
-    def _v2_ai_cost_save_pending(self, record_id, rec, flow_amount, rows, result, dao_id=None) -> None:
+    def _v2_ai_cost_save_pending(
+        self, record_id, rec, flow_amount, rows, result, dao_id=None
+    ) -> None:
         """保存待确认: 只落 pending 记录(不写流程拆分行), 汇总窗可重开继续。
 
         ``dao_id`` 给定(汇总窗里再存一次)→ 原地更新该 pending 行; 缺省 → 生成新 uuid。
@@ -4695,6 +4702,7 @@ class AnalysisMixin:
         QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
         # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(导入的预算版本数 + 文件清单)。
         import os as _os
+
         self._v2_log_bulk_import(
             entity_type="budget",
             row_count=imported,
@@ -5287,9 +5295,7 @@ class AnalysisMixin:
             print(f"cost_code_override_service init warning: {e}")
             return None
 
-    def _v2_save_cost_code_override(
-        self, row_id: str, col_key: str, value: str
-    ) -> bool:
+    def _v2_save_cost_code_override(self, row_id: str, col_key: str, value: str) -> bool:
         """owner 2026-06-24 大改造: 把科目视角的待发生/已发生/备注手改路由到新表 + 三态切换。
 
         row_id 形如 ``cc-{code}``; col_key ∈ {subject_unincurred_dynamic_cost,
@@ -5320,9 +5326,9 @@ class AnalysisMixin:
             service = self._v2_cost_code_override_service()
             if service is None:
                 return False
-            from costflow.cost_rollup import code_ancestors
+            from costflow.cost_rollup import code_ancestors, code_level
 
-            # 后代叶子集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
+            # 后代集合: 字典里所有 code 的祖先链含本 code 的, 都是后代
             cc_idx = getattr(self, "_costflow_cost_codes", None)
             descendants: list[str] = []
             if cc_idx is not None:
@@ -5337,7 +5343,11 @@ class AnalysisMixin:
                 user_id = self._current_user_id() or ""
             except Exception:
                 pass
-            if descendants:
+            # owner 2026-06-26 (560 报障): 待发生可编辑层 = 二级 + 一级(三级只读)。**按层级路由**(不再按
+            # 有无后代 —— 二级有三级后代会被误判成父级):
+            #   一级 → set_parent: 清空其下后代(二级)的同字段覆盖(三态: 父改→子空)。
+            #   二级 → set_leaf: 作废一级祖先覆盖(三态: 改子→父回归 Σ二级)。三级只读不应到达。
+            if code_level(cost_code) == 1:
                 service.set_parent(
                     project_id,
                     cost_code,

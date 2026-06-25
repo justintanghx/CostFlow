@@ -129,6 +129,7 @@ class GridRow:
     cells: Dict[str, str] = field(default_factory=dict)  # rendered text
     raw_cells: Dict[str, Any] = field(default_factory=dict)  # underlying typed value
     editable_override: Set[str] = field(default_factory=set)  # additional editable keys
+    readonly_override: Set[str] = field(default_factory=set)  # 强制只读列(胜过列级 editable)
     cell_backgrounds: Dict[str, str] = field(default_factory=dict)  # per-cell color
     cell_fg: Dict[str, str] = field(default_factory=dict)
     cell_bold: Set[str] = field(default_factory=set)
@@ -601,6 +602,9 @@ class GridModel(QAbstractTableModel):
         _lvl = getattr(row, "level", None)
         if col.key in ("sw_cost_code", "recognized_cost_code", "attributed_contract") and _lvl == 1:
             return False
+        # owner 2026-06-26 (560 报障): 强制只读列(如三级行的待发生 —— 三级不算这三列)胜过列级 editable。
+        if col.key in getattr(row, "readonly_override", ()):
+            return False
         if col.editable or col.key in row.editable_override:
             return True
         if (
@@ -702,6 +706,25 @@ class GridModel(QAbstractTableModel):
 
     def columns(self) -> List[GridColumn]:
         return list(self._cols)
+
+    def patch_cells(self, updates: "Dict[GridRow, Dict[str, str]]") -> None:
+        """owner 2026-06-26 (560 报障 Bug6): 乐观更新 —— 就地改若干行的若干单元格 + 发 dataChanged,
+        **不重建整表**(无卡顿)。供编辑待发生后, 父级行像 Excel 般瞬间跟随求和; 随后异步 build_rows
+        会用同一公式重算覆盖(值一致, 不闪)。``updates`` = ``{行对象: {列key: 文本值}}``。"""
+        if not self._rows or not self._cols:
+            return
+        ncol = len(self._cols) - 1
+        for row, cells in (updates or {}).items():
+            try:
+                ri = self._rows.index(row)
+            except ValueError:
+                continue
+            row.cells.update(cells)
+            self.dataChanged.emit(
+                self.index(ri, 0),
+                self.index(ri, ncol),
+                [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
+            )
 
     def mark_retry(self, row_ids: Set[str]) -> None:
         self._retry_rows = set(row_ids)

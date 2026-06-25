@@ -47,8 +47,7 @@ def project_recognition_row(leaf, engine):
     if level in (0, 2):
         return leaf
     if level == 3 and (
-        getattr(leaf, "recognized_project_id", "")
-        or getattr(leaf, "recognized_project_state", "")
+        getattr(leaf, "recognized_project_id", "") or getattr(leaf, "recognized_project_state", "")
     ):
         return leaf
     parent_id = getattr(leaf, "parent_row_id", None)
@@ -75,7 +74,9 @@ def flow_amount(bucket: Sequence[Tuple[object, object]]) -> float:
 
 def split_amount(bucket: Sequence[Tuple[object, object]]) -> float:
     """Sum leaf split amounts once."""
-    return round(sum(to_float(getattr(sr, "split_amount", 0.0)) for _rec, sr in leaf_items(bucket)), 2)
+    return round(
+        sum(to_float(getattr(sr, "split_amount", 0.0)) for _rec, sr in leaf_items(bucket)), 2
+    )
 
 
 def contract_incurred_amount(
@@ -137,7 +138,9 @@ def contract_incurred_amount(
     return round(total, 2)
 
 
-def paid_amount(bucket: Sequence[Tuple[object, object]], contracts_by_row: Dict[str, dict]) -> float:
+def paid_amount(
+    bucket: Sequence[Tuple[object, object]], contracts_by_row: Dict[str, dict]
+) -> float:
     """Payment total uses the actual leaf split rows."""
     return split_amount(bucket)
 
@@ -284,7 +287,7 @@ def compute_three_cols(
     噪音)。``has_budget=None`` 时自动按 ``budget > 0`` 推断, 与旧逻辑兼容。
 
     None 语义 ≠ 0: presenter 用 None 显空白, 父级求和把 None 当 0 加但若全 None 父级保 None
-    (见 ``rollup_three_cols_from_leaves``)。纯函数, 无 Qt 依赖, 无副作用。
+    (见 ``sum_three_cols`` / ``rollup_three_cols_by_level``)。纯函数, 无 Qt 依赖, 无副作用。
     """
     i = round(to_float(incurred), 2)
     b = round(to_float(budget), 2)
@@ -311,55 +314,121 @@ def compute_three_cols(
     return (un_val, overrun, surplus)
 
 
-def rollup_three_cols_from_leaves(
-    leaf_three_by_code: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]],
+def code_level(code: str) -> int:
+    """Cost Code 层级: 一级 ``aa-00-0000`` → 1; 二级 ``aa-bb-0000`` → 2; 三级 ``aa-bb-cccc`` → 3;
+    非标准/未识别码(非 aa-bb-cccc 形) → 0(不并入层级, 三列空白)。与 ``code_ancestors`` 同
+    ``_CODE_RE`` 口径。"""
+    m = _CODE_RE.match(str(code or ""))
+    if not m:
+        return 0
+    _aa, bb, cc = m.group(1), m.group(2), m.group(3)
+    if int(bb) == 0 and int(cc) == 0:
+        return 1
+    if int(cc) == 0:
+        return 2
+    return 3
+
+
+def sum_three_cols(
+    triples: Iterable[Tuple[Optional[float], Optional[float], Optional[float]]],
+) -> Tuple[Optional[float], Optional[float], Optional[float]]:
+    """None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。
+
+    供「一级 = Σ 二级」「合计 = Σ 二级」「状态栏/成本汇总 = Σ 项目」复用。纯函数, 无副作用。"""
+    accs: List[List[float]] = [[0.0, False], [0.0, False], [0.0, False]]  # type: ignore[list-item]
+    for triple in triples:
+        if not triple:
+            continue
+        for j in range(3):
+            v = triple[j] if j < len(triple) else None
+            if v is not None:
+                accs[j][0] += float(v)
+                accs[j][1] = True
+    return tuple(round(a[0], 2) if a[1] else None for a in accs)  # type: ignore[return-value]
+
+
+def three_cols_by_level(
+    rolled_incurred_by_code: Dict[str, float],
+    rolled_budget_by_code: Dict[str, float],
+    *,
+    unincurred_override_by_code: Optional[Dict[str, object]] = None,
     target_codes: Optional[Iterable[str]] = None,
-) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]]:
-    """owner 2026-06-24 大改造铁律「父级 = Σ 叶子」: 把叶子的三元组卷到所有层级父级。
+) -> Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]]:
+    """owner 2026-06-26(560 报障): 待发生/预算超支/预算结余 = 「二级行算·一级汇总二级·三级空白」。
 
-    ``leaf_three_by_code[code]`` = ``(unincurred, overrun, surplus)`` —— 三列各自独立按
-    Cost Code 层级求和。父级(L1/L2)出现在结果里当且仅当: ① 它在 ``target_codes`` 中,
-    或 ② 它是某有数据叶子的祖先(``code_ancestors`` 得出)。叶子原样保留。
+    替代旧的「叶子(三级)各自算 → 父级 Σ 叶子」(``rollup_three_cols_from_leaves`` 已退役) —— 真实库
+    实测旧法对「已发生挂二级、预算挂三级(或反之)」的科目算错(虚高待发生、漏报超支): 同一二级下
+    「超支的三级」与「省钱的三级」各算各不对冲、且已发生挂二级时三级看到 ``预算−0=全额预算``。
 
-    **None 语义**: 求和时 None 当 0 加; 但若**所有**参与求和的值都是 None(该父级整组都空白),
-    父级结果保留 None(继续显空白, 不强行变 0)。常见场景: 某 L2 下全部叶子既未超支也无结余,
-    L2 的 overrun/surplus 应空白而非显 "0.00"。
+    **输入为已卷好(rolled, 与科目视角逐行显示完全同口径)的每码已发生与预算**(已发生 override 由调用方
+    预先应用进 ``rolled_incurred_by_code``)。本函数只做层级逻辑, **不再内部卷动/去重** —— 预算与
+    已发生口径全由调用方提供, 从根上杜绝「待发生 ≠ 显示预算 − 显示已发生」的视觉错位(owner: 别动预算/
+    已发生逻辑)。
 
-    **承前**(owner 2026-06-18 #10 修复退役): 旧版 footer 对待发生用 ``max(0, 预算总-已发生)``
-    锚定整范围(P1 唯一口径) 防 "合计待发生 > 预算总额" 的不可能数字; 大改造起 owner 明确接受
-    "合计可能 > 预算总额"(因预算挂叶子/已发生记父级的常见错位, Σ 叶子是干净 Excel 行为)。
+      * **二级**: ``compute_three_cols(已发生, 预算, override)``; 动态 = 已发生 + (待发生 or 0)。
+      * **三级 / 非标准码**: 待发生/超支/结余 恒 None(空白); 动态 = 该行已发生(待发生空=0)。
+      * **一级**: 三列 = Σ 其下二级(``sum_three_cols`` None-aware); 动态 = 已发生(L1)+ (待发生_L1 or 0)。
+        - 一级自身被手改待发生(override) → 用一级预算 + override 算, 且**其下二级三列清空**(三态: 父改→子空)。
+        - **Bug1 兜底**: 一级有预算但其下无任何参与计算的二级(极少见) → 退回用一级自己预算−已发生 算
+          (honor「预算直接写父级行则父级行运算」)。
 
-    纯函数, 无 Qt 依赖。``target_codes`` 含字典里存在但本期无数据的父级码(为科目视角显小计行)。
+    返回 ``{code: (待发生, 超支, 结余, 动态)}``: 前三 ``Optional[float]``(None=空白); **动态恒为浮点**。
+    ``unincurred_override_by_code`` = 用户手改待发生(键 = 去 ``cc-`` 前缀后的码; 空串/None 视为无)。
+    ``target_codes`` 让无数据的父级码也出现(科目视角显小计行)。纯函数, 无 Qt 依赖。
     """
-    targets: Set[str] = set(target_codes or ()) | set(leaf_three_by_code.keys())
-    for code in list(leaf_three_by_code.keys()):
-        targets.update(code_ancestors(code))
+    un_ov = unincurred_override_by_code or {}
+    codes: Set[str] = (
+        set(rolled_incurred_by_code)
+        | set(rolled_budget_by_code)
+        | set(un_ov)
+        | set(target_codes or ())
+    )
+    for c in list(codes):
+        codes.update(code_ancestors(c))
 
-    # 每列 (un/ov/su) 分别累加; 各码各列独立 None 跟踪。
-    # 累加器: {code: [sum, has_any_non_none]} 各列一份。
-    acc_un: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
-    acc_ov: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
-    acc_su: Dict[str, List[float]] = {c: [0.0, False] for c in targets}  # type: ignore[type-arg]
+    def _inc(c: str) -> float:
+        return to_float(rolled_incurred_by_code.get(c, 0.0))
 
-    for code, (un, ov, su) in leaf_three_by_code.items():
-        nodes = [code] + code_ancestors(code)
-        for node in nodes:
-            if node not in acc_un:
-                continue
-            if un is not None:
-                acc_un[node][0] += float(un)
-                acc_un[node][1] = True
-            if ov is not None:
-                acc_ov[node][0] += float(ov)
-                acc_ov[node][1] = True
-            if su is not None:
-                acc_su[node][0] += float(su)
-                acc_su[node][1] = True
+    def _bud(c: str) -> float:
+        return to_float(rolled_budget_by_code.get(c, 0.0))
 
-    out: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
-    for c in targets:
-        u_val = round(acc_un[c][0], 2) if acc_un[c][1] else None
-        o_val = round(acc_ov[c][0], 2) if acc_ov[c][1] else None
-        s_val = round(acc_su[c][0], 2) if acc_su[c][1] else None
-        out[c] = (u_val, o_val, s_val)
+    l1_override = {c for c in codes if code_level(c) == 1 and un_ov.get(c) not in (None, "")}
+
+    # ① 二级三列 + 收集二级到其一级(被一级 override 清空的二级不参与一级求和)。
+    l2_three: Dict[str, Tuple[Optional[float], Optional[float], Optional[float]]] = {}
+    l1_children: Dict[str, List[str]] = {}
+    for c in codes:
+        if code_level(c) != 2:
+            continue
+        anc = code_ancestors(c)
+        l1 = anc[0] if anc else None
+        if l1 is not None and l1 in l1_override:
+            l2_three[c] = (None, None, None)  # 父级一级被手改 → 二级三列清空(三态)
+            continue
+        b = _bud(c)
+        l2_three[c] = compute_three_cols(_inc(c), b, un_ov.get(c), has_budget=bool(b))
+        if l1 is not None:
+            l1_children.setdefault(l1, []).append(c)
+
+    # ② 逐码出结果。
+    out: Dict[str, Tuple[Optional[float], Optional[float], Optional[float], float]] = {}
+    for c in codes:
+        lvl = code_level(c)
+        inc = _inc(c)
+        if lvl == 2:
+            un, over, sur = l2_three.get(c, (None, None, None))
+        elif lvl == 1:
+            b = _bud(c)
+            if c in l1_override:
+                un, over, sur = compute_three_cols(inc, b, un_ov.get(c), has_budget=bool(b))
+            else:
+                kids = l1_children.get(c, [])
+                if not kids and b:  # Bug1 兜底: 预算直接写一级且无参与二级
+                    un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
+                else:
+                    un, over, sur = sum_three_cols(l2_three[k] for k in kids)
+        else:  # 三级 / 非标准码
+            un, over, sur = (None, None, None)
+        dyn = round(inc + (un if un is not None else 0.0), 2)
+        out[c] = (un, over, sur, dyn)
     return out
