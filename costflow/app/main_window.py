@@ -5746,6 +5746,10 @@ class MainWindow(
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            # 导出期间强制网格同步刷新(见 grid_controller._v2_grid_should_async): 否则 data-grid 视角
+            # (流程/科目/供应商/费用类别/工人名单)走异步快路径, export_snapshot 读到未重建的旧网格 →
+            # 流程不全 + 供应商/工人/费用类别 sheet 空。finally 还原前清掉, 让还原刷新回正常异步路径。
+            self._v2_export_in_progress = True
             for pid in pids:
                 try:
                     self._v2_export_scope_to_project(pid, names.get(pid, pid))
@@ -5782,6 +5786,7 @@ class MainWindow(
                 except Exception as e:  # noqa: BLE001 — 单项目失败不连累其余
                     _record_err(f"项目 {pid}", e)
         finally:
+            self._v2_export_in_progress = False  # 还原刷新走正常(异步)路径
             QApplication.restoreOverrideCursor()
             self._v2_export_restore_state(saved)
         if written:

@@ -2263,6 +2263,12 @@ class GridMixin:
                         project_budgets_by_code=self._v2_project_budgets_for_records(records),
                     )
                 self._v2_apply_cost_summary_ui_permissions(rows)
+                if getattr(self, "_v2_export_in_progress", False):
+                    # 导出按所选项目 scope 成本汇总: filters.project_ids 只 scope 已确认行, 未确认散名行
+                    # (每个跨全部项目的未匹配 token 各一行)不受 scope → 单项目导出会泄漏「很多非该项目」行。
+                    # 复用侧栏白名单闸按所选项目名剔除(导出时 pf 已 set_confirmed_names([name]))。仅导出生效,
+                    # 屏显逐字节不变。
+                    rows = self._v2_filter_cost_summary_rows(rows)
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
                 mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -2426,7 +2432,11 @@ class GridMixin:
 
         仅在: 缓存未命中(真要跑重活) + 非成本汇总 + 无打开子窗口 时返回 True。
         缓存命中时同步路径已秒回, 不必起线程; 成本汇总走它自己的缓存口径, 不纳入异步;
-        有子窗口(拆分/父行/范围弹窗)时保持同步以免回调时机与弹窗交互错位。"""
+        有子窗口(拆分/父行/范围弹窗)时保持同步以免回调时机与弹窗交互错位。
+        导出期间一律同步: export_snapshot 紧跟刷新读网格, 导出循环不 processEvents → 异步回调
+        没机会跑(行贴不进网格) → 截图读到旧/空网格(owner 报障: 流程不全 + 供应商/工人/费用类别空)。"""
+        if getattr(self, "_v2_export_in_progress", False):
+            return False
         if ctx.get("cache_hit"):
             return False
         if ctx.get("is_cost_summary"):
