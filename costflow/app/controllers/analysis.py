@@ -3485,6 +3485,12 @@ class AnalysisMixin:
         if client is None:
             return None
 
+        from costflow.services.cloud_ai import (
+            GatewayAuthError,
+            GatewayQuotaError,
+            GatewayUnavailable,
+        )
+
         def _vision(image_bytes, prompt):
             try:
                 resp = client.vision(image_bytes, prompt or "")
@@ -3495,7 +3501,12 @@ class AnalysisMixin:
                 if isinstance(result, (dict, list)):
                     return json.dumps(result, ensure_ascii=False)
                 return str(result or "")
-            except Exception as e:  # noqa: BLE001 — 视觉失败按空回复处理(段一解析空→error 分支)
+            except (GatewayQuotaError, GatewayAuthError, GatewayUnavailable):
+                # owner 报障(2026-06-26): 这些**网关真因**(额度用尽/未登录/网关不可用)原来被吞成空回复,
+                # 用户只看到「未读出费用」泛泛提示, 且批量 429 停机制(靠 _wrap_quota 捕 Quota)失效。
+                # 改为**原样抛出** → analyze_one 捕获带 error 返回(真因可见) + 批量 _wrap_quota 能触发 429 停。
+                raise
+            except Exception as e:  # noqa: BLE001 — 其它意外(解析/IO)仍按空回复降级
                 print(f"_v2_ai_cost_vision_fn warning: {e}")
                 return ""
 
@@ -3510,11 +3521,33 @@ class AnalysisMixin:
         """
         from costflow.db import DownloadsIndexDAO
 
+        from costflow.services.ai_cost_log import log_ai
+
         rid = int(record_id)
         rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
-            return
+            # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**(在 flow_transactions 且
+            # load_flow_transactions 收它)、且科目/流程视角 0 条 record_id 落在 _costflow_records 之外、
+            # 0 条无流程成本行 —— 故内存里取不到必是**运行态偶发**(不是数据/逻辑问题, 静态复现不出)。
+            # ① 记诊断日志(rid/记录数/rid是否在集合/视角), 一次真机复现即定位真因(替代瞎猜)。
+            recs = getattr(self, "_costflow_records", None) or []
+            try:
+                in_set = any(int(getattr(r, "record_id", -1)) == rid for r in recs)
+            except Exception:  # noqa: BLE001
+                in_set = None
+            log_ai(
+                "record_not_found",
+                record_id=rid,
+                n_records=len(recs),
+                rid_in_records=in_set,
+                view_mode=str(getattr(self, "_v2_view_mode", "")),
+            )
+            # ② 兜底自愈: 不信任单一内存缓存, 直接回**数据库(真理来源)**重取该条记录, 让功能不死在这里。
+            rec = self._v2_ai_cost_reload_record_from_db(rid)
+            if rec is None:
+                QMessageBox.information(self, "AI 造价分析", "未找到该行对应的流程数据。")
+                return
+            log_ai("record_recovered_from_db", record_id=rid)
         db = getattr(self, "_costflow_db", None)
         if db is None:
             QMessageBox.warning(self, "AI 造价分析", "数据库未初始化，无法分析。")
@@ -3534,6 +3567,31 @@ class AnalysisMixin:
             self._v2_ai_cost_download_then_analyze(rid)
             return
         self._v2_ai_cost_run_analysis(rid, rec, path)
+
+    def _v2_ai_cost_reload_record_from_db(self, rid):
+        """兜底: 内存 ``_record_by_id`` 取不到时, 从 DB(真理来源)重取该 record_id 的 Record。
+
+        owner 真机报障(2026-06-26)「未找到该行对应的流程数据」: 实库取证证该记录确实可加载, 内存
+        偶发取不到。本助手用与启动同一管线 ``load_flow_transactions`` 重读 flow_transactions, 按 id
+        命中返回 —— 让单条 AI 分析不死在这一步。仅在 miss(罕见)时调, 一次全量重读(~1-2s)可接受。
+        失败 → None。
+        """
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return None
+        try:
+            from costflow.loader import hydrate_recognition_from_db, load_flow_transactions
+
+            recs = load_flow_transactions(db).records
+            hydrate_recognition_from_db(db, recs)
+            for r in recs:
+                if int(getattr(r, "record_id", -1)) == int(rid):
+                    return r
+        except Exception as e:  # noqa: BLE001 — 兜底失败按取不到处理, 不抛
+            from costflow.services.ai_cost_log import log_ai
+
+            log_ai("record_reload_error", record_id=int(rid), error=f"{type(e).__name__}: {e}")
+        return None
 
     def _v2_ai_cost_download_then_analyze(self, record_id) -> None:
         """触发单行下载, 并登记「下载完成后自动续分析」一次性钩子(复用现有 ``finished_signal``)。
@@ -3572,6 +3630,7 @@ class AnalysisMixin:
         按附件是否为图片自行判定是否早退。``client`` 供批量 ``usage()`` 预检与 429 判定。
         """
         from costflow.cost_code import load_cost_codes_from_db
+        from costflow.services.ai_cost_log import log_ai, wrap_logged
         from costflow.services.cloud_ai import build_gateway_client
 
         db = getattr(self, "_costflow_db", None)
@@ -3585,15 +3644,24 @@ class AnalysisMixin:
         try:
             client = build_gateway_client(db, self._v2_gateway_token_provider())
         except Exception as e:  # noqa: BLE001
+            log_ai("gateway_client_error", error=f"{type(e).__name__}: {e}")
             print(f"AI 造价分析 gateway client warning: {e}")
         vision_fn = self._v2_ai_cost_vision_fn(client)
         if chat_fn is None:
+            log_ai("prepare_fns_abort", reason="chat_fn=None(未登录/网关不可用)")
             return None
-        return {"index": index, "vision_fn": vision_fn, "chat_fn": chat_fn, "client": client}
+        # owner 真机报障(2026-06-26): 把视觉/对话**原始回复**落 ai_cost.log, 空/截断/非JSON 一目了然。
+        return {
+            "index": index,
+            "vision_fn": wrap_logged(vision_fn, "vision"),
+            "chat_fn": wrap_logged(chat_fn, "chat"),
+            "client": client,
+        }
 
     def _v2_ai_cost_run_analysis(self, record_id, rec, path) -> None:
         """已下载: 读附件 → 构造 index/vision_fn/chat_fn → 后台 worker 跑两段式分析。"""
         from costflow.services.ai_cost_analysis import read_attachment_payload
+        from costflow.services.ai_cost_log import log_ai
         from costflow.workers.ai_cost_worker import AICostAnalysisWorker
 
         if getattr(self, "_v2_ai_cost_worker", None) is not None:
@@ -3607,6 +3675,14 @@ class AnalysisMixin:
             )
             return
         payload = read_attachment_payload(path)
+        log_ai(
+            "single_start",
+            record_id=int(record_id),
+            attach_kind=str((payload or {}).get("kind")),
+            n_images=len((payload or {}).get("images") or []),
+            text_len=len((payload or {}).get("text") or ""),
+            path=str(path),
+        )
         if not payload or payload.get("kind") == "empty":
             QMessageBox.warning(
                 self, "AI 造价分析", "附件无法读取或内容为空，无法分析。"
@@ -3660,12 +3736,21 @@ class AnalysisMixin:
 
     def _v2_ai_cost_on_analyzed(self, rec, flow_amount, result) -> None:
         """分析完成(主线程槽): 有 error → 提示退回; 否则弹确认窗 → 应用 / 保存待确认。"""
+        from costflow.services.ai_cost_log import log_ai
         from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
 
         rid = int(getattr(rec, "record_id", 0) or 0)
         result = result or {}
         rows = result.get("rows") or []
         err = result.get("error")
+        log_ai(
+            "single_result",
+            record_id=rid,
+            n_items=len(result.get("items") or []),
+            n_rows=len(rows),
+            total=result.get("total"),
+            error=str(err or ""),
+        )
         if err and not rows:
             QMessageBox.warning(self, "AI 造价分析", f"未能完成分析：{err}")
             return
@@ -3676,6 +3761,7 @@ class AnalysisMixin:
             return
 
         label = str(rec.get("desc_project_addr") or rec.get("sw_project_addr") or f"流程 {rid}")
+        engine = getattr(self, "_costflow_split_engine", None)
         dlg = AICostAnalysisDialog(
             rows,
             flow_amount,
@@ -3684,6 +3770,7 @@ class AnalysisMixin:
             project_picklist=self._v2_project_picklist(),
             cost_code_picklist=self._v2_cost_code_picklist(),
             record_label=label,
+            flow_info=self._v2_ai_cost_flow_info(rec, engine=engine),
             parent=self,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -3812,18 +3899,71 @@ class AnalysisMixin:
         return "local"
 
     def _v2_ai_cost_flow_label(self, rec) -> str:
-        """流程的可读标签(批量列表/汇总窗显示)。取项目地址, 取不到回退「流程 N」。"""
+        """流程的可读标签(进度条/汇总窗一列显示)。
+
+        owner 报障(2026-06-26): 原来只取项目地址 → 同项目多条流程标签全一样无法分辨。改为
+        「编号 · 收款单位 · 项目地址」(有啥拼啥), 取不到回退「流程 N」。
+        """
         rid = int(getattr(rec, "record_id", 0) or 0) if rec is not None else 0
         if rec is None:
             return f"流程 {rid}"
-        for attr in ("desc_project_addr", "sw_project_addr"):
+        info = self._v2_ai_cost_flow_info(rec)
+        bits = []
+        if info.get("request_no"):
+            bits.append(str(info["request_no"]))
+        payee = info.get("recognized_payee") or info.get("payee")
+        if payee:
+            bits.append(str(payee))
+        if info.get("project"):
+            bits.append(str(info["project"]))
+        return " · ".join(bits) if bits else f"流程 {rid}"
+
+    def _v2_ai_cost_flow_info(self, rec, *, engine=None, downloaded=None) -> dict:
+        """流程的富信息(批量选流程窗多列显示用)。
+
+        owner 报障(2026-06-26): 批量选流程窗只有「流程(项目地址)/金额/附件」, 无法分辨同项目多条
+        流程。本助手汇集: 流程编号(request_no) / 流程详情(desc_details) / 项目地址 / 收款单位(payee) /
+        识别收款单位(derived.recognized_vendor_name) / 流程金额 / 识别拆分金额(取数叶子求和, 需 engine) /
+        状态。``Record.get`` 只读 effective, 故识别收款单位从 ``rec.derived`` 取。
+        """
+        if rec is None:
+            return {}
+        rid = int(getattr(rec, "record_id", 0) or 0)
+        derived = getattr(rec, "derived", {}) or {}
+
+        def _g(key: str) -> str:
             try:
-                v = rec.get(attr)
+                return str(rec.get(key) or "").strip()
             except Exception:  # noqa: BLE001
-                v = None
-            if v:
-                return str(v).strip()
-        return f"流程 {rid}"
+                return ""
+
+        project = _g("desc_project_addr") or _g("sw_project_addr")
+        try:
+            status = str(getattr(rec, "status_text", "") or "").strip() or _g("status")
+        except Exception:  # noqa: BLE001
+            status = _g("status")
+        # 识别拆分金额 = 该流程取数叶子拆分额之和(需拆分引擎; 取不到留空, 非关键列)。
+        recognized_split = None
+        if engine is not None:
+            try:
+                leaves = engine._record_leaf_rows(rid)
+                recognized_split = round(
+                    sum(float(getattr(lf, "split_amount", 0) or 0) for lf in leaves), 2
+                )
+            except Exception:  # noqa: BLE001
+                recognized_split = None
+        return {
+            "record_id": rid,
+            "request_no": _g("request_no"),
+            "desc": _g("desc_details"),
+            "project": project,
+            "payee": _g("payee"),
+            "recognized_payee": str(derived.get("recognized_vendor_name") or "").strip(),
+            "amount": ac._to_float(rec.get("amount")),
+            "recognized_split": recognized_split,
+            "status": status,
+            "downloaded": (bool(downloaded) if downloaded is not None else None),
+        }
 
     def _v2_ai_cost_is_downloaded(self, rec, di) -> bool:
         """批量选流程窗的「附件是否已下载」轻量判定(只查下载索引, 不扫文件夹, 防卡)。
@@ -3884,6 +4024,7 @@ class AnalysisMixin:
             QMessageBox.information(self, "批量 AI 造价分析", "当前视角没有可分析的流程。")
             return
         di = DownloadsIndexDAO(db)
+        engine = getattr(self, "_costflow_split_engine", None)
         rec_by_id = {}
         flows = []
         for rec in records:
@@ -3891,13 +4032,11 @@ class AnalysisMixin:
             if rid <= 0:
                 continue
             rec_by_id[rid] = rec
+            # 富信息(编号/详情/收款单位/识别收款单位/金额/识别拆分/状态/附件)给选流程窗多列显示。
             flows.append(
-                {
-                    "record_id": rid,
-                    "label": self._v2_ai_cost_flow_label(rec),
-                    "amount": ac._to_float(rec.get("amount")),
-                    "downloaded": self._v2_ai_cost_is_downloaded(rec, di),
-                }
+                self._v2_ai_cost_flow_info(
+                    rec, engine=engine, downloaded=self._v2_ai_cost_is_downloaded(rec, di)
+                )
             )
         dlg = AICostBatchSelectDialog(flows, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -3956,20 +4095,21 @@ class AnalysisMixin:
         from costflow.workers.ai_cost_worker import AICostBatchWorker
 
         self._v2_ai_cost_batch_recs = rec_by_id
-        self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0}
+        self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
         total = len(jobs)
 
+        # owner 报障(2026-06-26)「进度条没动」: 原来用确定型(0..total), 单条批量时值恒为 0 看着像卡死。
+        # 改**不确定型(0,0)忙等动画**——逐条云端调用时长不可知, 动画转圈表示在跑, 标签显「第 i/n 条」。
         progress = QProgressDialog(
-            f"正在批量分析流程造价（共 {total} 条，云端 AI 逐条，可能较久）…",
+            f"正在批量分析流程造价（共 {total} 条，云端 AI 逐条，每条可能十几秒）…",
             "在后台继续",
             0,
-            total,
+            0,
             self,
         )
         progress.setWindowTitle("批量 AI 造价分析")
         progress.setWindowModality(Qt.WindowModality.NonModal)
         progress.setMinimumDuration(0)
-        progress.setValue(0)
         progress.canceled.connect(progress.close)  # 「在后台继续」只藏进度条, worker 不停
         progress.show()
 
@@ -3985,8 +4125,8 @@ class AnalysisMixin:
 
         def _on_progress(i, n, label):
             try:
+                # 不确定型进度条: 只更新标签(忙等动画自转), 不再 setValue(否则会停掉动画停在 0)。
                 progress.setLabelText(f"正在分析第 {i}/{n} 条：{label}")
-                progress.setValue(max(0, i - 1))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -4013,12 +4153,32 @@ class AnalysisMixin:
 
         from costflow.db import AICostAnalysisDAO
 
+        from costflow.services.ai_cost_log import log_ai
+
         rid = int(record_id or 0)
         result = result or {}
         rows = result.get("rows") or []
-        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {"saved": 0, "empty": 0}
+        log_ai(
+            "batch_result",
+            record_id=rid,
+            n_items=len(result.get("items") or []),
+            n_rows=len(rows),
+            total=result.get("total"),
+            error=str(result.get("error") or ""),
+        )
+        stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {
+            "saved": 0,
+            "empty": 0,
+            "failures": [],
+        }
         if not rows:
+            # owner 报障(2026-06-26): 原来空结果被静默计入 empty, 用户看汇总是空的、毫无头绪。
+            # 现收集每条的**真因**(analyze_one 的 error, 缺则泛述), 完成弹窗里逐条列出可诊断。
             stats["empty"] = int(stats.get("empty", 0)) + 1
+            rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
+            reason = str(result.get("error") or "未读出可配码的费用明细")
+            label = self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}"
+            stats.setdefault("failures", []).append((label, reason))
             self._v2_ai_cost_batch_stats = stats
             return
         rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
@@ -4048,12 +4208,19 @@ class AnalysisMixin:
         stats = getattr(self, "_v2_ai_cost_batch_stats", None) or {}
         saved = int(stats.get("saved", 0))
         empty = int(stats.get("empty", 0))
+        failures = list(stats.get("failures") or [])
         parts = [f"批量分析完成：处理 {int(completed)}/{int(total)} 条"]
         if saved:
             parts.append(f"成功 {saved} 条已存为待确认")
         if empty:
             parts.append(f"{empty} 条未读出可配码费用")
         msg = "，".join(parts) + "。"
+        # 失败逐条列真因(最多列 8 条, 防弹窗过长), 让用户能定位是网关/登录还是附件问题。
+        if failures:
+            shown = failures[:8]
+            lines = "\n".join(f"· {lbl}：{reason}" for lbl, reason in shown)
+            more = f"\n…另有 {len(failures) - len(shown)} 条" if len(failures) > len(shown) else ""
+            msg += f"\n\n未成功的流程及原因：\n{lines}{more}"
         if quota_stopped:
             remain = max(0, int(total) - int(completed))
             msg += (
@@ -4097,11 +4264,17 @@ class AnalysisMixin:
                 warn_bits.append(f"{ood} 行待人工配码")
             if warns.get("bad_json"):
                 warn_bits.append("解析异常")
+            # owner 报障(2026-06-26): 汇总窗要能分辨是哪笔流程 → 带流程编号/详情/收款单位/金额。
+            fi = self._v2_ai_cost_flow_info(rec) if rec is not None else {}
             out.append(
                 {
                     "id": str(r["id"]),
                     "record_id": rid,
                     "label": self._v2_ai_cost_flow_label(rec) if rec is not None else f"流程 {rid}",
+                    "request_no": str(fi.get("request_no") or ""),
+                    "desc": str(fi.get("desc") or ""),
+                    "payee": str(fi.get("payee") or fi.get("recognized_payee") or ""),
+                    "flow_amount": fi.get("amount"),
                     "total": r["reported_total"],
                     "status": str(r["status"] or "pending"),
                     "advice": str(r["advice"] or ""),
@@ -4147,6 +4320,7 @@ class AnalysisMixin:
             "advice": entry.get("advice"),
             "warnings": entry.get("warnings") or {},
         }
+        engine = getattr(self, "_costflow_split_engine", None)
         dlg = AICostAnalysisDialog(
             entry.get("rows") or [],
             flow_amount,
@@ -4155,6 +4329,7 @@ class AnalysisMixin:
             project_picklist=self._v2_project_picklist(),
             cost_code_picklist=self._v2_cost_code_picklist(),
             record_label=str(entry.get("label") or f"流程 {rid}"),
+            flow_info=self._v2_ai_cost_flow_info(rec, engine=engine),
             parent=self,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:

@@ -281,3 +281,291 @@ def test_summary_entries_parse_from_dao(tmp_path):
     # 应用后(标 applied)不再出现在 pending 列表。
     dao.mark_applied(e["id"])
     assert AnalysisMixin._v2_ai_cost_summary_entries(_Stub()) == []
+
+
+# ---------------------------------------------------------------------------
+# 5) owner 报障修复(2026-06-26): 富列选流程窗 + 无流程成本行 + 批量失败诊断
+# ---------------------------------------------------------------------------
+
+
+class _Rec:
+    """最小 Record 替身: ``.get`` 读 effective, ``.derived`` 读派生, ``status_text`` 属性。"""
+
+    def __init__(self, rid, effective, derived=None, status_text=""):
+        self.record_id = rid
+        self._eff = dict(effective)
+        self.derived = derived or {}
+        self.status_text = status_text
+
+    def get(self, key, default=""):
+        return self._eff.get(key, default)
+
+
+class _Leaf:
+    def __init__(self, amt):
+        self.split_amount = amt
+
+
+class _Eng:
+    def __init__(self, leaves_by_rid):
+        self._l = leaves_by_rid
+
+    def _record_leaf_rows(self, rid):
+        return self._l.get(rid, [])
+
+
+def test_flow_info_collects_rich_fields(qapp):
+    """Bug2: _v2_ai_cost_flow_info 汇集编号/详情/收款单位/识别收款单位/金额/识别拆分/状态。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    rec = _Rec(
+        100,
+        {
+            "request_no": "RN-7",
+            "desc_details": "买水泥",
+            "desc_project_addr": "560 Madrone Ave",
+            "payee": "ABC Supply",
+            "amount": "1234.5",
+        },
+        derived={"recognized_vendor_name": "ABC 供应商"},
+        status_text="已通过",
+    )
+    eng = _Eng({100: [_Leaf(1000.0), _Leaf(234.5)]})
+    info = AnalysisMixin._v2_ai_cost_flow_info(object(), rec, engine=eng, downloaded=True)
+    assert info["request_no"] == "RN-7"
+    assert info["desc"] == "买水泥"
+    assert info["project"] == "560 Madrone Ave"
+    assert info["payee"] == "ABC Supply"
+    assert info["recognized_payee"] == "ABC 供应商"  # 来自 derived(Record.get 读不到)
+    assert info["amount"] == 1234.5
+    assert info["recognized_split"] == 1234.5  # 取数叶子求和
+    assert info["status"] == "已通过"
+    assert info["downloaded"] is True
+
+
+def test_flow_label_distinguishes_same_project(qapp):
+    """Bug2: 同项目多条流程标签不再雷同 —— 编号·收款单位·项目 拼接。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _S:
+        def _v2_ai_cost_flow_info(self, rec):
+            return {
+                "request_no": "RN-7",
+                "payee": "ABC",
+                "recognized_payee": "",
+                "project": "560 Madrone Ave",
+            }
+
+    label = AnalysisMixin._v2_ai_cost_flow_label(_S(), _Rec(100, {}))
+    assert label == "RN-7 · ABC · 560 Madrone Ave"
+
+
+def test_select_dialog_shows_rich_columns(qapp):
+    """Bug2: 选流程窗渲染富列(编号/详情/收款单位/识别收款单位/状态/附件)。"""
+    from costflow.views.ai_cost_batch_dialog import AICostBatchSelectDialog
+
+    flows = [
+        {
+            "record_id": 1,
+            "request_no": "RN-1",
+            "desc": "买水泥",
+            "project": "560 Madrone Ave",
+            "payee": "ABC Supply",
+            "recognized_payee": "ABC 供应商",
+            "amount": 1234.5,
+            "recognized_split": 1234.5,
+            "status": "已通过",
+            "downloaded": True,
+        }
+    ]
+    dlg = AICostBatchSelectDialog(flows)
+    assert dlg._table.item(0, dlg._COL_PICK).text() == "RN-1"
+    assert dlg._table.item(0, dlg._COL_DESC).text() == "买水泥"
+    assert dlg._table.item(0, dlg._COL_PAYEE).text() == "ABC Supply"
+    assert dlg._table.item(0, dlg._COL_RECOG).text() == "ABC 供应商"
+    assert dlg._table.item(0, dlg._COL_STATUS).text() == "已通过"
+    assert dlg._table.item(0, dlg._COL_DL).text() == "已下载"
+
+
+def test_single_ai_record_not_found_logs_diagnostics(qapp, monkeypatch, tmp_path):
+    """Bug1: rec=None 时记诊断日志(rid/记录数/是否在集合内/视角)供真机复现一次即定位。"""
+    import costflow.app.controllers.analysis as anmod
+    import costflow.services.ai_cost_log as logmod
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    monkeypatch.setattr(anmod.QMessageBox, "information", lambda *a, **k: None)
+    logfile = tmp_path / "ai_cost.log"
+    monkeypatch.setattr(logmod, "_log_path", lambda: str(logfile))
+
+    class _S:
+        _costflow_records = []
+        _v2_view_mode = "COST_CODE"
+
+        def _record_by_id(self, rid):
+            return None
+
+        def _v2_ai_cost_reload_record_from_db(self, rid):
+            return None  # DB 兜底也取不到 → 走「未找到」提示
+
+    AnalysisMixin._v2_ai_cost_analysis_single(_S(), 12345)
+    body = logfile.read_text(encoding="utf-8")
+    assert "record_not_found" in body and "12345" in body
+
+
+def test_record_by_id_linear_scan_recovers_cache_miss():
+    """Bug1 根因兜底(多代理工作流定位): 记录确在 _costflow_records, 但缓存 dict 偶发 miss
+    (后台同步重载重绑 + 事件泵动期的时刻态/键失配)→ 线性扫一遍现网记录回收, 不再死在「未找到」。
+    这一处修在 _record_by_id, 让 AI分析/下载此行/打开文件夹/父行弹窗/汇总栏 所有调用方同时受益。"""
+    from costflow.app.controllers.editing import EditingMixin
+
+    class _R:
+        def __init__(self, rid):
+            self.record_id = rid
+
+    rec = _R(270582915925571850)
+
+    class _S:
+        pass
+
+    s = _S()
+    s._costflow_records = [rec]
+    # 毒化缓存: cache[0] IS records(不触发重建) 但映射为空 → dict.get 必 miss, 精确模拟该偶发。
+    s._v2_record_by_id_cache = (s._costflow_records, {})
+
+    assert EditingMixin._record_by_id(s, 270582915925571850) is rec  # 线性扫兜底命中
+    assert EditingMixin._record_by_id(s, 999) is None  # 真不在 → 仍 None(不引入假阳)
+
+
+def test_ai_reload_record_from_db_recovers(qapp, monkeypatch):
+    """Bug1 兜底: 内存 _record_by_id 取不到时, 从 DB 重取该记录(不死在'未找到')。"""
+    import costflow.loader as loadermod
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _Rec2:
+        record_id = 777
+
+    class _Res:
+        records = [_Rec2()]
+
+    monkeypatch.setattr(loadermod, "load_flow_transactions", lambda db: _Res())
+    monkeypatch.setattr(loadermod, "hydrate_recognition_from_db", lambda db, recs: 0)
+
+    class _S:
+        _costflow_db = object()  # 非 None
+
+    rec = AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 777)
+    assert rec is not None and rec.record_id == 777
+    # 命中不到 → None(走原「未找到」提示)。
+    assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 999) is None
+    # db 缺失 → None, 不抛。
+    class _S2:
+        _costflow_db = None
+
+    assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S2(), 777) is None
+
+
+def test_wrap_logged_reraises_and_logs(qapp, monkeypatch, tmp_path):
+    """Bug3: wrap_logged 记录原始回复; 异常原样抛(不吞), 先记 ai_call_error。"""
+    import pytest
+
+    import costflow.services.ai_cost_log as logmod
+
+    logfile = tmp_path / "ai_cost.log"
+    monkeypatch.setattr(logmod, "_log_path", lambda: str(logfile))
+
+    # 正常回复 → 记 ai_call_reply。
+    wrapped = logmod.wrap_logged(lambda *_a: '{"items":[]}', "vision")
+    assert wrapped(b"x", "p") == '{"items":[]}'
+    # 抛错 → 记 ai_call_error 后原样抛。
+    def _boom(*_a):
+        raise RuntimeError("gw down")
+
+    werr = logmod.wrap_logged(_boom, "chat")
+    with pytest.raises(RuntimeError):
+        werr([])
+    body = logfile.read_text(encoding="utf-8")
+    assert "ai_call_reply" in body and "ai_call_error" in body and "gw down" in body
+
+
+def test_read_digital_text_pdf_via_pymupdf(tmp_path):
+    """Bug3 根因守卫: pdfplumber 未装时, 有文字层的 PDF 也要能抽出文字(走 pymupdf), 不被误判扫描件。"""
+    import pytest
+
+    fitz = pytest.importorskip("fitz")
+    from costflow.services.ai_cost_analysis import read_attachment_payload
+    from costflow.services.doc_intelligence.extract import read_digital_text
+
+    pdfp = tmp_path / "receipt.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Home Depot Receipt\nConcrete Mix 60lb 12.98\nTotal 260.66")
+    doc.save(str(pdfp))
+    doc.close()
+
+    text = read_digital_text(str(pdfp))
+    assert "Home Depot" in text and "Concrete" in text  # 文字层抽出(非空)
+    # → read_attachment_payload 走文本/chat 路径(3000 token), 不再误转视觉(1024 截断)。
+    assert read_attachment_payload(str(pdfp)).get("kind") == "text"
+
+
+def test_confirm_dialog_shows_flow_context(qapp):
+    """Bug3-1: 确认窗顶部显示本流程上下文(编号/详情/收款单位/识别收款单位/金额)。"""
+    from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
+
+    dlg = AICostAnalysisDialog(
+        [{"project": "P", "code": "03-30-0010", "amount": 100, "location": "室内"}],
+        100.0,
+        flow_info={
+            "request_no": "RN-9",
+            "desc": "买水泥",
+            "payee": "Home Depot",
+            "recognized_payee": "Home Depot",
+            "amount": 100.0,
+        },
+    )
+    ctx = dlg._flow_context_text()
+    assert "RN-9" in ctx and "买水泥" in ctx and "Home Depot" in ctx and "流程金额" in ctx
+
+
+def test_vision_fn_reraises_gateway_quota(qapp):
+    """Bug3: vision_fn 不再吞 GatewayQuotaError(让真因冒出 + 批量 429 停生效)。"""
+    import pytest
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+    from costflow.services.cloud_ai import GatewayQuotaError
+
+    class _Client:
+        def vision(self, b, p):
+            raise GatewayQuotaError("额度用尽")
+
+    vfn = AnalysisMixin._v2_ai_cost_vision_fn(object(), _Client())
+    with pytest.raises(GatewayQuotaError):
+        vfn(b"x", "p")
+
+
+def test_vision_fn_swallows_other_errors(qapp):
+    """Bug3: 非网关错(解析/IO)仍降级为空回复, 不连累流程。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _Client:
+        def vision(self, b, p):
+            raise ValueError("boom")
+
+    vfn = AnalysisMixin._v2_ai_cost_vision_fn(object(), _Client())
+    assert vfn(b"x", "p") == ""
+
+
+def test_batch_on_one_records_failure_reason(qapp):
+    """Bug3: 批量逐条空结果收集真因(完成弹窗据此逐条列出可诊断)。"""
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class _S:
+        _v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
+        _v2_ai_cost_batch_recs = {}  # rec=None → 标签回退 f"流程 {rid}"
+
+    s = _S()
+    AnalysisMixin._v2_ai_cost_batch_on_one(s, 7, {"rows": [], "error": "段一分析失败: 网关不可用"})
+    assert s._v2_ai_cost_batch_stats["empty"] == 1
+    fails = s._v2_ai_cost_batch_stats["failures"]
+    assert fails and fails[0][0] == "流程 7"
+    assert "网关不可用" in fails[0][1]

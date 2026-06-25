@@ -2658,7 +2658,22 @@ class EditingMixin:
         if cache is None or cache[0] is not records:
             cache = (records, {r.record_id: r for r in records})
             self._v2_record_by_id_cache = cache
-        return cache[1].get(record_id)
+        rec = cache[1].get(record_id)
+        if rec is None and records:
+            # 兜底(owner 真机报障 2026-06-26「未找到该行对应的流程数据」+ 多代理工作流定位):
+            # 实库取证证目标 record 恒在 _costflow_records(整体重赋值不就地改、id 是 record_key 稳定哈希),
+            # 故缓存 dict 偶发 miss **不是记录没了**, 而是缓存键的**类型/时刻态失配**(如后台同步重载重绑
+            # _costflow_records + 事件循环被泵动期间, 读到与建缓存不同刻的态; 或 id 运行态类型 int↔其它差)。
+            # 缓存未命中时按值(int 归一)线性扫一遍现网记录——只在 miss(罕见)走, O(N)≈1ms, 命中即返回,
+            # 让全部调用方(AI分析/下载此行/打开文件夹/父行弹窗/汇总栏…)都不再死在这种偶发取数失败上。
+            try:
+                target = int(record_id)
+                for r in records:
+                    if int(getattr(r, "record_id", -1)) == target:
+                        return r
+            except (TypeError, ValueError):
+                pass
+        return rec
 
     def _mirror_record_to_legacy(self, rec):
         """After an in-memory edit, refresh the matching legacy dict in

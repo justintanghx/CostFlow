@@ -59,27 +59,53 @@ class AICostBatchSelectDialog(QDialog):
     ``selected_record_ids()`` 回选中(且已下载)流程的 record_id 列表。
     """
 
-    _COL_PICK = 0
-    _COL_AMOUNT = 1
-    _COL_STATUS = 2
-    _HEADERS = ["流程", "金额", "附件"]
+    # owner 报障(2026-06-26): 原来只有「流程(项目地址)/金额/附件」三列, 且标签全是项目地址,
+    # 同项目多条流程显示完全一样无法分辨。改成富列: 编号/详情/收款单位/识别收款单位/金额/识别拆分/状态/附件。
+    _COL_PICK = 0  # 流程编号 + 勾选框
+    _COL_DESC = 1  # 流程详情
+    _COL_PAYEE = 2  # 收款单位
+    _COL_RECOG = 3  # 识别收款单位
+    _COL_AMOUNT = 4  # 流程金额
+    _COL_SPLIT = 5  # 识别拆分金额
+    _COL_STATUS = 6  # 流程状态
+    _COL_DL = 7  # 附件下载状态
+    _HEADERS = [
+        "流程编号",
+        "流程详情",
+        "收款单位",
+        "识别收款单位",
+        "流程金额",
+        "识别拆分金额",
+        "状态",
+        "附件",
+    ]
 
     def __init__(self, flows, *, parent=None):
         super().__init__(parent)
         self._flows = [self._norm(f) for f in (flows or [])]
         self.setObjectName("ai_cost_batch_select_dialog")
         self.setWindowTitle("批量 AI 分析流程造价 — 选择流程")
-        self.resize(720, 520)
+        self.resize(1040, 560)
         self._build()
         self._fill()
 
     @staticmethod
     def _norm(f) -> dict:
         f = f or {}
+        rid = int(f.get("record_id") or 0)
+        # 流程编号(request_no)缺省 → 回退「流程 N」, 始终给勾选框一个可见锚点。
+        request_no = str(f.get("request_no") or "").strip() or f"流程 {rid}"
         return {
-            "record_id": int(f.get("record_id") or 0),
-            "label": str(f.get("label") or f.get("desc") or f"流程 {f.get('record_id')}"),
+            "record_id": rid,
+            # 兼容旧入参(只有 label)→ 当作流程详情兜底。
+            "request_no": request_no,
+            "desc": str(f.get("desc") or f.get("label") or "").strip(),
+            "project": str(f.get("project") or "").strip(),
+            "payee": str(f.get("payee") or "").strip(),
+            "recognized_payee": str(f.get("recognized_payee") or "").strip(),
             "amount": _to_float(f.get("amount")),
+            "recognized_split": f.get("recognized_split"),
+            "status": str(f.get("status") or "").strip(),
             "downloaded": bool(f.get("downloaded")),
         }
 
@@ -112,9 +138,17 @@ class AICostBatchSelectDialog(QDialog):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._table.horizontalHeader()
-        hdr.setSectionResizeMode(self._COL_PICK, QHeaderView.ResizeMode.Stretch)
+        # 流程详情/收款单位/识别收款单位 给伸缩与较宽固定; 数字/状态/附件按内容。
+        hdr.setSectionResizeMode(self._COL_PICK, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(self._COL_DESC, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(self._COL_PAYEE, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(self._COL_RECOG, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(self._COL_AMOUNT, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(self._COL_SPLIT, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(self._COL_DL, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.setColumnWidth(self._COL_PAYEE, 160)
+        self._table.setColumnWidth(self._COL_RECOG, 160)
         self._table.itemChanged.connect(lambda _it: self._refresh_count())
         layout.addWidget(self._table)
 
@@ -135,33 +169,61 @@ class AICostBatchSelectDialog(QDialog):
             for f in self._flows:
                 row = self._table.rowCount()
                 self._table.insertRow(row)
+                dl = f["downloaded"]
 
-                pick = QTableWidgetItem(f["label"])
-                if f["downloaded"]:
+                # 流程编号 + 勾选框(勾选锚点)。未下载 → 不可勾 + 置灰背景。
+                pick = QTableWidgetItem(f["request_no"])
+                if dl:
                     pick.setFlags(
                         Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
                     )
                     pick.setCheckState(Qt.CheckState.Unchecked)
                 else:
-                    # 未下载: 不可勾 + 置灰(owner: 未下载附件无法分析)。
                     pick.setFlags(Qt.ItemFlag.ItemIsSelectable)
-                    pick.setForeground(_GREY)
                     pick.setBackground(_DISABLED_BG)
                 pick.setData(Qt.ItemDataRole.UserRole, f["record_id"])
                 self._table.setItem(row, self._COL_PICK, pick)
+
+                # 流程详情(项目地址放进 tooltip, 便于辨认而不挤占列宽)。
+                desc = QTableWidgetItem(f["desc"])
+                tip_bits = [b for b in (f["desc"], f["project"]) if b]
+                if tip_bits:
+                    desc.setToolTip("\n".join(tip_bits))
+                self._table.setItem(row, self._COL_DESC, desc)
+
+                self._table.setItem(row, self._COL_PAYEE, QTableWidgetItem(f["payee"]))
+                self._table.setItem(
+                    row, self._COL_RECOG, QTableWidgetItem(f["recognized_payee"])
+                )
 
                 amt = QTableWidgetItem(_fmt_amount(f["amount"]))
                 amt.setTextAlignment(
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                 )
-                if not f["downloaded"]:
-                    amt.setForeground(_GREY)
                 self._table.setItem(row, self._COL_AMOUNT, amt)
 
-                st = QTableWidgetItem("已下载" if f["downloaded"] else "未下载")
-                if not f["downloaded"]:
-                    st.setForeground(_GREY)
-                self._table.setItem(row, self._COL_STATUS, st)
+                split_txt = (
+                    _fmt_amount(f["recognized_split"])
+                    if f["recognized_split"] is not None
+                    else ""
+                )
+                split = QTableWidgetItem(split_txt)
+                split.setTextAlignment(
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                )
+                self._table.setItem(row, self._COL_SPLIT, split)
+
+                self._table.setItem(row, self._COL_STATUS, QTableWidgetItem(f["status"]))
+
+                dlcell = QTableWidgetItem("已下载" if dl else "未下载")
+                self._table.setItem(row, self._COL_DL, dlcell)
+
+                # 未下载: 全行置灰(owner: 未下载附件无法分析)。
+                if not dl:
+                    for col in range(len(self._HEADERS)):
+                        it = self._table.item(row, col)
+                        if it is not None:
+                            it.setForeground(_GREY)
         finally:
             self._table.blockSignals(False)
         self._refresh_count()
@@ -220,13 +282,27 @@ class AICostSummaryDialog(QDialog):
       * ``reload_cb()``       —— 返回最新 entries(每次操作后刷新表; 应用/丢弃后该行消失)。
     """
 
-    _COL_FLOW = 0
-    _COL_AMOUNT = 1
-    _COL_STATUS = 2
-    _COL_WARN = 3
-    _COL_ADVICE = 4
-    _COL_OPS = 5
-    _HEADERS = ["流程", "AI 合计", "状态", "提示", "AI 建议摘要", "操作"]
+    # owner 报障(2026-06-26): 原来只一列「流程」(项目地址)无法分辨。加 流程编号/收款单位/流程金额。
+    _COL_NO = 0
+    _COL_FLOW = 1
+    _COL_PAYEE = 2
+    _COL_FLOWAMT = 3
+    _COL_AMOUNT = 4
+    _COL_STATUS = 5
+    _COL_WARN = 6
+    _COL_ADVICE = 7
+    _COL_OPS = 8
+    _HEADERS = [
+        "流程编号",
+        "流程详情",
+        "收款单位",
+        "流程金额",
+        "AI 合计",
+        "状态",
+        "提示",
+        "AI 建议摘要",
+        "操作",
+    ]
 
     _STATUS_ZH = {"pending": "待确认", "applied": "已应用", "discarded": "已弃用"}
 
@@ -253,13 +329,17 @@ class AICostSummaryDialog(QDialog):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._table.horizontalHeader()
+        hdr.setSectionResizeMode(self._COL_NO, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_FLOW, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(self._COL_PAYEE, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(self._COL_FLOWAMT, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_AMOUNT, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_STATUS, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_WARN, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(self._COL_ADVICE, QHeaderView.ResizeMode.Stretch)
         hdr.setSectionResizeMode(self._COL_OPS, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.setColumnWidth(self._COL_FLOW, 240)
+        self._table.setColumnWidth(self._COL_FLOW, 220)
+        self._table.setColumnWidth(self._COL_PAYEE, 150)
         layout.addWidget(self._table)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -286,8 +366,23 @@ class AICostSummaryDialog(QDialog):
         row = self._table.rowCount()
         self._table.insertRow(row)
 
-        flow = QTableWidgetItem(str(entry.get("label") or f"流程 {entry.get('record_id')}"))
+        no = QTableWidgetItem(str(entry.get("request_no") or f"流程 {entry.get('record_id')}"))
+        self._table.setItem(row, self._COL_NO, no)
+
+        # 流程详情缺省回退 label(项目地址)。
+        flow = QTableWidgetItem(
+            str(entry.get("desc") or entry.get("label") or f"流程 {entry.get('record_id')}")
+        )
+        flow.setToolTip(str(entry.get("label") or ""))
         self._table.setItem(row, self._COL_FLOW, flow)
+
+        self._table.setItem(row, self._COL_PAYEE, QTableWidgetItem(str(entry.get("payee") or "")))
+
+        famt = QTableWidgetItem(
+            _fmt_amount(entry.get("flow_amount")) if entry.get("flow_amount") is not None else ""
+        )
+        famt.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._table.setItem(row, self._COL_FLOWAMT, famt)
 
         amt = QTableWidgetItem(_fmt_amount(entry.get("total")))
         amt.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
