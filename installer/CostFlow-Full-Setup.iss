@@ -15,7 +15,7 @@
 ;   一般 1-3 个月一次. 平时 release 走 Velopack 增量.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.12"
+  #define MyAppVersion "2.1.16"
 #endif
 #ifndef OutputDir
   #define OutputDir "release_out"
@@ -81,28 +81,63 @@ Filename: "{tmp}\CostFlow-Setup.exe"; \
     StatusMsg: "正在安装 CostFlow 代码 (Velopack)..."; \
     Flags: waituntilterminated
 
-; Step 4: 启动 CostFlow (装在 %LOCALAPPDATA%\CostFlow\current\)
-Filename: "{userappdata}\..\Local\CostFlow\current\CostFlow.exe"; \
+; Step 4: 启动 CostFlow — 用根 stub (Velopack 稳定入口, 自动解析到 current\; 避免直接指
+; current\CostFlow.exe 在换版本后链接失效的坑)。
+Filename: "{localappdata}\CostFlow\CostFlow.exe"; \
     Description: "Launch CostFlow"; \
     Flags: postinstall nowait
 
 [Code]
-function InitializeSetup(): Boolean;
-var
-  OldInnoCostFlow: String;
-  ResponseCode: Integer;
+// 老 Inno CostFlow_X 的卸载注册表键 (AppId 固定; 见旧 CostFlow.iss + 真机注册表确认)。
+const
+  OLD_INNO_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A14-9B7E-4D2A-AE6F-1A2B3C4D5E6F}_is1';
+
+function StripQuotes(S: String): String;
 begin
+  Result := S;
+  if (Length(Result) >= 2) and (Result[1] = '"') then
+    Result := Copy(Result, 2, Length(Result) - 1);
+  if (Length(Result) >= 1) and (Result[Length(Result)] = '"') then
+    Result := Copy(Result, 1, Length(Result) - 1);
+end;
+
+// 找老 Inno CostFlow_X 的卸载器路径 (per-user HKCU 优先, 兜底 per-machine HKLM 64/32)。
+function GetOldInnoUninstaller(): String;
+var
+  s: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, OLD_INNO_KEY, 'UninstallString', s) then
+    Result := StripQuotes(s)
+  else if RegQueryStringValue(HKLM, OLD_INNO_KEY, 'UninstallString', s) then
+    Result := StripQuotes(s)
+  else if RegQueryStringValue(HKLM32, OLD_INNO_KEY, 'UninstallString', s) then
+    Result := StripQuotes(s);
+end;
+
+// 装新版前自动静默卸载老 Inno CostFlow_X → 用户机上只剩一个 CostFlow(Velopack)。
+// ★安全: 老 CostFlow.iss 无 [UninstallDelete], 数据在 %APPDATA%\CostFlow 与安装目录分家,
+//   卸载只删 D:\...\CostFlow 程序文件, 绝不碰数据; Velopack 读同一个 %APPDATA% → 数据无缝延续。
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  unins: String;
+  rc: Integer;
+begin
+  if CurStep <> ssInstall then
+    exit;
+  unins := GetOldInnoUninstaller();
+  if (unins = '') or (not FileExists(unins)) then
+    exit;  // 没老 Inno (新用户) → 跳过, 直接装
+  // Inno 卸载器静默参数; 尽力等它结束。
+  Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
+       SW_HIDE, ewWaitUntilTerminated, rc);
+  // 老卸载器会复制自身到 temp 异步收尾, 留点时间清掉旧程序目录(不影响新装, 目录不同)。
+  Sleep(3000);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  // 不再弹"请手动卸载"提示 — 安装时自动静默卸载老 Inno (见 CurStepChanged)。
+  // owner 要求: 不允许用户机存在两个 CostFlow + 全程一键。
   Result := True;
-  // 检测老 Inno Setup 装的 CostFlow (大约的几个常见路径)
-  OldInnoCostFlow := ExpandConstant('{localappdata}\Programs\CostFlow\CostFlow.exe');
-  if FileExists(OldInnoCostFlow) then begin
-    ResponseCode := MsgBox(
-      '检测到您机上已有老版 CostFlow (Inno Setup 装在 Programs\CostFlow).' + #13#10 +
-      '新版会装到 %LOCALAPPDATA%\CostFlow\, 您的数据 (%APPDATA%\CostFlow\) 完全不动.' + #13#10 + #13#10 +
-      '装好新版后, 建议您手动到「控制面板 → 卸载程序」卸载老版 CostFlow.' + #13#10 + #13#10 +
-      '是否继续安装新版?',
-      mbConfirmation, MB_YESNO);
-    if ResponseCode = IDNO then
-      Result := False;
-  end;
 end;
