@@ -56,6 +56,24 @@ def find_7z() -> str | None:
     return None
 
 
+def find_signtool() -> str | None:
+    """找 signtool.exe. 优先 vpk 自带的(无需装 Windows SDK), 再退 Windows Kits。"""
+    import glob
+
+    patterns = [
+        os.path.expandvars(
+            r"%USERPROFILE%\.dotnet\tools\.store\vpk\*\vpk\*\vendor\signing\signtool.exe"
+        ),
+        r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe",
+        r"C:\Program Files\Windows Kits\10\bin\*\x64\signtool.exe",
+    ]
+    for pat in patterns:
+        hits = sorted(glob.glob(pat), reverse=True)
+        if hits:
+            return hits[0]
+    return None
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="构建 CostFlow Full Setup 引导器")
     ap.add_argument("version", help="发布版本号 (e.g., 2.1.12)")
@@ -156,26 +174,53 @@ def main(argv: list[str]) -> int:
         f"/dOutputDir={output_dir}",
         os.path.abspath(args.installer_iss),
     ]
-    if args.pfx and args.pfx_password:
-        iscc_args.append(
-            f'/Ssigntool=signtool.exe sign /f "{args.pfx}" /p "{args.pfx_password}" /td sha256 /fd sha256 /tr http://timestamp.digicert.com $f'
-        )
-    # ★安全: 隐去命令行里的 pfx 密码再打印 (signtool 参数含 /p "<password>"), 防泄漏进日志。
-    import re as _re
-
-    _printable = [_re.sub(r'/p\s+"[^"]*"', '/p "***"', a) for a in iscc_args]
-    print("  $", " ".join(_printable))
+    # ★不再用 ISCC 内联 /Ssigntool(需 .iss SignTool= 指令配合 + 易静默失败), 改为构建后 signtool 直接补签。
+    print("  $", " ".join(iscc_args))
     rc = subprocess.call(iscc_args)
     if rc != 0:
         print(f"[ERROR] ISCC 失败 rc={rc}")
         return 4
 
-    setup_exe = os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe")
-    if os.path.isfile(setup_exe):
-        size_mb = os.path.getsize(setup_exe) // (1 << 20)
-        print(f"[ok] Full Setup → {setup_exe} ({size_mb} MB)")
-    else:
-        print(f"[WARN] ISCC 完成但 {setup_exe} 找不到 (检查 OutputBaseFilename)")
+    # OutputBaseFilename 由 .iss 决定; Full Setup 与精简 Migrate 包文件名不同, 这里两个都找。
+    cand = [
+        os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe"),
+        os.path.join(output_dir, f"CostFlow-Migrate-Setup-{args.version}.exe"),
+    ]
+    setup_exe = next((c for c in cand if os.path.isfile(c)), None)
+    if not setup_exe:
+        print(f"[WARN] ISCC 完成但产物找不到 (查过 {cand})")
+        return 0
+    print(f"[ok] 安装器 → {setup_exe} ({os.path.getsize(setup_exe) // (1 << 20)} MB)")
+
+    # ★构建后签名(post-build): pfx 含 CA+子证书俩, 必须 /a 否则 'Multiple certificates' 静默不签。
+    if args.pfx and args.pfx_password:
+        signtool = find_signtool()
+        if not signtool:
+            print("[ERROR] signtool.exe 找不到(vpk vendor / Windows SDK 都没有) → 无法签名, 中止。")
+            return 5
+        sign_cmd = [
+            signtool, "sign", "/a", "/fd", "sha256", "/td", "sha256",
+            "/tr", "http://timestamp.digicert.com",
+            "/f", args.pfx, "/p", args.pfx_password, setup_exe,
+        ]
+        print(f"  $ {signtool} sign /a /fd sha256 /td sha256 /tr ... /f <pfx> /p *** {setup_exe}")
+        src = subprocess.call(sign_cmd)
+        if src != 0:
+            print(f"[ERROR] signtool 签名失败 rc={src}")
+            return 6
+        # 验证真签上了(用 PowerShell Get-AuthenticodeSignature 取 SignerCertificate)
+        ps = (
+            "$s=Get-AuthenticodeSignature -LiteralPath "
+            f"'{setup_exe}'; if($s.SignerCertificate){{Write-Output $s.SignerCertificate.Subject}}else{{Write-Output 'UNSIGNED'}}"
+        )
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        ).stdout.strip()
+        if "UNSIGNED" in out or not out:
+            print(f"[ERROR] 签名后校验仍未签上: {out!r} → 中止。")
+            return 7
+        print(f"[ok] 已签名, 发布者: {out}")
     return 0
 
 
