@@ -1616,26 +1616,26 @@ _Workbook loading and v2-state initialization for the main window.._
 | class | `WorkbookMixin` | 28 | Default/selected workbook load, v2 pipeline wiring and split precompute. |
 | method | `WorkbookMixin.ensure_db_only` | 31 | Open just the SQLite DB + build the cloud client — no heavy warm-up. |
 | method | `WorkbookMixin.ensure_costflow` | 59 | Initialise the costflow package state on first use (item 10 + 14). |
-| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 314 |  |
-| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 321 |  |
-| method | `WorkbookMixin.load_default_excel` | 346 |  |
-| method | `WorkbookMixin.select_excel_file` | 369 |  |
-| method | `WorkbookMixin.load_excel` | 379 |  |
-| method | `WorkbookMixin.set_loading_state` | 394 |  |
-| method | `WorkbookMixin.on_excel_loaded` | 408 |  |
-| method | `WorkbookMixin.on_excel_failed` | 451 |  |
-| method | `WorkbookMixin._v2_load_workbook `(private)`` | 462 | Kick off the new costflow pipeline on a QThread (Batch A1)。 |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 482 | Receiver for ``LarkProLoadWorker.loaded``. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 596 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 607 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 692 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 742 |  |
-| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 759 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
-| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 773 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 789 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 796 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 841 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 867 |  |
+| method | `WorkbookMixin._schedule_presenter_cache_warm `(private)`` | 318 |  |
+| method | `WorkbookMixin._warm_presenter_caches_async `(private)`` | 325 |  |
+| method | `WorkbookMixin.load_default_excel` | 350 |  |
+| method | `WorkbookMixin.select_excel_file` | 373 |  |
+| method | `WorkbookMixin.load_excel` | 383 |  |
+| method | `WorkbookMixin.set_loading_state` | 398 |  |
+| method | `WorkbookMixin.on_excel_loaded` | 412 |  |
+| method | `WorkbookMixin.on_excel_failed` | 455 |  |
+| method | `WorkbookMixin._v2_load_workbook `(private)`` | 466 | Kick off the new costflow pipeline on a QThread (Batch A1)。 |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 486 | Receiver for ``LarkProLoadWorker.loaded``. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 600 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 611 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 696 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 746 |  |
+| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 763 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
+| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 777 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 793 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 800 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 845 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 871 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 

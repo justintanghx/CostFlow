@@ -137,14 +137,18 @@ class WorkbookMixin:
                     if cb_fail is not None:
                         self._costflow_sync_driver.syncFailed.connect(cb_fail)
                     self._costflow_sync_driver.start()
-                    # 开机自动与云端对齐(工作线程, 不卡启动): converge_if_needed 先轻量对账, 不一致才安全补齐。
-                    # ✅ 同步硬化 Phase C1: 重新开回 converge_async(2026-06-18)。当初急停回退 sync_async 是因
-                    # contract/worker 等表用随机 uuid 主键 → 跨机重复, 全量对齐会放大重复。现根因已治:
-                    #   Phase A 确定性内容 id(schema.contract_stable_id 等) + Phase B 存量去重迁移
-                    #   + reconcile_and_converge 全量 pull 后**内置再去重**(_dedup_stable_ids_once force)→
-                    #   全量对齐不再净增重复、反而顺带把云端旧重复收敛。故开回安全, 且让「打开软件=自动对齐+
-                    #   自动收云端重复」, 无需人点「一键全量补齐」。详见 [[costflow-sync-hardening-plan]] Phase C。
-                    self._costflow_sync_driver.converge_async()
+                    # S3 同步重做(2026-06-26): 开机不再「数行数对账 → 不一致就全量重下整库 + 强制去重重拆」。
+                    # owner 报障"每次开机全量重下"的根因 = 本机与云端有效行数几乎总不等(云端 1425 合同 vs 本机
+                    # 活 770、split_rows 只手动行上云等), 故 converge_if_needed 几乎每次都判不一致 →
+                    # reconcile_and_converge 清零水位线全量 pull + _dedup_stable_ids_once(force) 重拆 43k 行 = 卡。
+                    # 改为开机只做**增量 sync**: 首次(空库/水位线=0)仍一次性拉全量(必要), 之后只拉「比水位线新」的
+                    # 几行 → 冷启对齐拉≈0、不重拆。「存量补齐」的罕见需求保留为手动「一键全量补齐」按钮
+                    # (views/reconcile_dialog.ReconcileDialog, 由 main_window 账户菜单开)。
+                    # flag=COSTFLOW_NO_STARTUP_CONVERGE(默认开); 置 0 回到旧的开机自动对齐(零行为差, 供回退)。
+                    if os.environ.get("COSTFLOW_NO_STARTUP_CONVERGE", "1") != "0":
+                        self._costflow_sync_driver.sync_async()
+                    else:
+                        self._costflow_sync_driver.converge_async()
             except Exception as e:
                 print(f"sync driver init warning: {e}")
                 self._costflow_sync_driver = None
