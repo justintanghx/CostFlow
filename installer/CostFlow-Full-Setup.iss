@@ -48,8 +48,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#MyAppName} Full Setup Bootstrap
 
 [Languages]
+; 只用英文 — 本机 Inno 不带 ChineseSimplified.isl, 且 Full Setup 几乎全静默(runhidden),
+; 向导界面极少, 英文可接受。装好的 CostFlow app 本身仍是中文。
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "chinese"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Files]
 ; Build 时通过 scripts/build_full_setup.py 把这些都拷到 ../dist_full/
@@ -59,33 +60,13 @@ Source: "..\dist_full\bundles.7z"; DestDir: "{tmp}"; Flags: deleteafterinstall i
 Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Run]
-; Step 1: 装 CA 到 TrustedPublisher + Root (admin 必需)
-Filename: "powershell.exe"; \
-    Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{tmp}\InstallCert.ps1"" ""{tmp}\costflow_ca.cer"""; \
-    StatusMsg: "正在安装 CostFlow CA 证书 (一次性)..."; \
-    Flags: runhidden waituntilterminated
-
-; Step 2: 解压 bundles.7z 到 %APPDATA%\CostFlow\bundles\
-; 用 PowerShell Expand-7zArchive 或 tar 兜底
-; Inno Setup 没自带 7z, 改用 tar (Win10 1803+ 内置) 处理 .tar.gz / .tar 也能解 7z 格式吗?
-; 不能. 改用 PowerShell + 调用 Windows builtin tar 处理 tar 包.
-; build_full_setup.py 若没装 7z 会用 tar 替代 (重命名为 .7z), 这里用 tar 解.
-Filename: "{cmd}"; \
-    Parameters: "/c if not exist ""{userappdata}\CostFlow\bundles"" md ""{userappdata}\CostFlow\bundles"" && tar -xf ""{tmp}\bundles.7z"" -C ""{userappdata}\CostFlow\bundles"""; \
-    StatusMsg: "正在解压翻译模型和 Ollama 引擎 (约 1.1GB, 2-3 分钟)..."; \
-    Flags: runhidden waituntilterminated
-
-; Step 3: 调 Velopack Setup.exe 静默装代码到 %LOCALAPPDATA%\CostFlow\
-Filename: "{tmp}\CostFlow-Setup.exe"; \
-    Parameters: "--silent"; \
-    StatusMsg: "正在安装 CostFlow 代码 (Velopack)..."; \
-    Flags: waituntilterminated
-
-; Step 4: 启动 CostFlow — 用根 stub (Velopack 稳定入口, 自动解析到 current\; 避免直接指
-; current\CostFlow.exe 在换版本后链接失效的坑)。
+; ★只保留"启动" — CA/bundles/Velopack 装码全挪到 [Code] CurStepChanged(ssPostInstall),
+; 每步检 rc + 失败中止。原因(验证揪出): 老 [Run] runhidden 忽略退出码, CA 装失败会被静默吞
+; → 装出"无证书的 Velopack" → 以后所有更新永久验签失败(正是要根治的"更新不动"那类)。
+; 启动用根 stub (Velopack 稳定入口, 自动解析到 current\; 避免直接指 current\CostFlow.exe 换版本后失效)。
 Filename: "{localappdata}\CostFlow\CostFlow.exe"; \
-    Description: "Launch CostFlow"; \
-    Flags: postinstall nowait
+    Description: "启动 CostFlow"; \
+    Flags: postinstall nowait skipifdoesntexist
 
 [Code]
 // 老 Inno CostFlow_X 的卸载注册表键 (AppId 固定; 见旧 CostFlow.iss + 真机注册表确认)。
@@ -115,29 +96,103 @@ begin
     Result := StripQuotes(s);
 end;
 
-// 装新版前自动静默卸载老 Inno CostFlow_X → 用户机上只剩一个 CostFlow(Velopack)。
-// ★安全: 老 CostFlow.iss 无 [UninstallDelete], 数据在 %APPDATA%\CostFlow 与安装目录分家,
-//   卸载只删 D:\...\CostFlow 程序文件, 绝不碰数据; Velopack 读同一个 %APPDATA% → 数据无缝延续。
+// 跑一步外部命令, 失败(无法启动 或 退出码<>0)即弹错并中止整个安装(绝不留半成品)。
+procedure RunOrAbort(Cmd, Params, StepName: String);
+var
+  rc: Integer;
+begin
+  if not Exec(Cmd, Params, '', SW_HIDE, ewWaitUntilTerminated, rc) then begin
+    MsgBox('安装步骤无法启动: ' + StepName + #13#10#13#10 +
+           '请关闭杀毒软件后重试, 或联系管理员。安装已中止。', mbCriticalError, MB_OK);
+    Abort;
+  end;
+  if rc <> 0 then begin
+    MsgBox('安装步骤失败: ' + StepName + ' (错误码 ' + IntToStr(rc) + ')' + #13#10#13#10 +
+           '为避免装出不可用的版本, 安装已中止。请重试或联系管理员。', mbCriticalError, MB_OK);
+    Abort;
+  end;
+end;
+
+// 装 CA 公钥到 LocalMachine\TrustedPublisher+Root。★必须检 rc: CA 没装 → Velopack 验签
+// 永久失败 → 更新静默死。InstallCert.ps1 失败返 1/2/3, 这里中止安装。
+procedure InstallCA();
+begin
+  RunOrAbort('powershell.exe',
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\InstallCert.ps1') +
+    '" "' + ExpandConstant('{tmp}\costflow_ca.cer') + '"',
+    '安装 CostFlow CA 证书');
+end;
+
+// 解压 bundles 到 %APPDATA%\CostFlow\bundles。临时目录→校验内容→原子 rename, 杜绝半成品/写穿到 db 同级。
+procedure InstallBundles();
+var
+  base, incoming, finalDir: String;
+begin
+  base := ExpandConstant('{userappdata}\CostFlow');
+  incoming := base + '\bundles.incoming';
+  finalDir := base + '\bundles';
+  ForceDirectories(base);
+  if DirExists(incoming) then DelTree(incoming, True, True, True);
+  ForceDirectories(incoming);
+  // 解到 incoming(与 finalDir 同卷便于原子 rename); tar 是 Win10 1803+ 内置。
+  RunOrAbort(ExpandConstant('{cmd}'),
+    '/c tar -xf "' + ExpandConstant('{tmp}\bundles.7z') + '" -C "' + incoming + '"',
+    '解压翻译模型 / Ollama 引擎');
+  // 校验内容真落地(防静默空解压 / 打包器-解压器格式不匹配)。
+  if not DirExists(incoming + '\translation_model') then begin
+    DelTree(incoming, True, True, True);
+    MsgBox('翻译模型解压失败(内容缺失)。安装已中止。', mbCriticalError, MB_OK);
+    Abort;
+  end;
+  // 原子替换: 删旧 → rename incoming→bundles (失败即中止, 不留半成品)。
+  if DirExists(finalDir) then DelTree(finalDir, True, True, True);
+  if not RenameFile(incoming, finalDir) then begin
+    MsgBox('翻译模型就位失败(无法移动到 bundles)。安装已中止。', mbCriticalError, MB_OK);
+    Abort;
+  end;
+end;
+
+// Velopack 静默装代码到 %LOCALAPPDATA%\CostFlow\。
+procedure InstallVelopack();
+begin
+  RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'), '--silent', '安装 CostFlow 程序 (Velopack)');
+end;
+
+// ★只在 CA+bundles+Velopack 全部成功(走到这一步)才写 = 代表"迁移已完成"。
+// 这样过渡 cmd / 用户取消任一步都不会留下"假完成"标记。is_velopack_installed() 才是真护栏。
+procedure WriteMigrationMarker();
+begin
+  SaveStringToFile(ExpandConstant('{userappdata}\CostFlow\inno_migrated.marker'),
+    'migrated to velopack {#MyAppVersion}' + #13#10, False);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   unins: String;
   rc: Integer;
 begin
-  if CurStep <> ssInstall then
-    exit;
-  unins := GetOldInnoUninstaller();
-  if (unins = '') or (not FileExists(unins)) then
-    exit;  // 没老 Inno (新用户) → 跳过, 直接装
-  // Inno 卸载器静默参数; 尽力等它结束。
-  Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
-       SW_HIDE, ewWaitUntilTerminated, rc);
-  // 老卸载器会复制自身到 temp 异步收尾, 留点时间清掉旧程序目录(不影响新装, 目录不同)。
-  Sleep(3000);
+  if CurStep = ssInstall then begin
+    // 装码前: 静默卸载老 Inno CostFlow_X → 机上只剩一个 CostFlow。
+    // ★安全: 老 CostFlow.iss 无 [UninstallDelete], 数据在 %APPDATA%\CostFlow 与安装目录分家,
+    //   卸载只删程序目录绝不碰数据; Velopack 读同一 %APPDATA% → 数据无缝延续。新用户无老 Inno → 跳过。
+    unins := GetOldInnoUninstaller();
+    if (unins <> '') and FileExists(unins) then begin
+      Exec(unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc);
+      Sleep(3000);  // 老卸载器复制自身到 temp 异步收尾, 留点时间(不影响新装, 目录不同)。
+    end;
+  end
+  else if CurStep = ssPostInstall then begin
+    // 此时 [Files] 已解到 {tmp}。按序装 + 每步检 rc, 任一失败中止(绝不留无证书/缺模型的半成品)。
+    InstallCA();
+    InstallBundles();
+    InstallVelopack();
+    WriteMigrationMarker();
+  end;
 end;
 
 function InitializeSetup(): Boolean;
 begin
-  // 不再弹"请手动卸载"提示 — 安装时自动静默卸载老 Inno (见 CurStepChanged)。
+  // 不弹"请手动卸载"提示 — 安装时自动静默卸载老 Inno + 装 CA/bundles/Velopack (见 CurStepChanged)。
   // owner 要求: 不允许用户机存在两个 CostFlow + 全程一键。
   Result := True;
 end;

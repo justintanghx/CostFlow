@@ -102,27 +102,16 @@ def main(argv: list[str]) -> int:
     bundles_7z = os.path.join(dist_full, "bundles.7z")
 
     if not args.skip_bundle:
-        sz = find_7z()
-        if sz:
-            print(f"[1/3] 7z packing bundles: {args.bundle_dir} → bundles.7z (~1.1GB, 5-15 min)")
-            if os.path.isfile(bundles_7z):
-                os.remove(bundles_7z)
-            rc = subprocess.call([sz, "a", "-t7z", "-mx=5", bundles_7z, "*"], cwd=args.bundle_dir)
-            if rc != 0:
-                print(f"[ERROR] 7z 打包失败 rc={rc}")
-                return 3
-        else:
-            print("[1/3] 7z 没装, 退而求 tar (产物会大一些)")
-            # 用 Win 自带 tar (不带压缩)
-            tar_path = os.path.join(dist_full, "bundles.tar")
-            if os.path.isfile(tar_path):
-                os.remove(tar_path)
-            rc = subprocess.call(["tar", "-cf", tar_path, "."], cwd=args.bundle_dir)
-            if rc != 0:
-                print(f"[ERROR] tar 打包失败 rc={rc}")
-                return 3
-            # 重命名让 ISS 找得到
-            shutil.move(tar_path, bundles_7z)
+        # ★统一用 tar (不用真 7z 格式): .iss 解压器是 `tar -xf`, Win 自带 tar 解不了 7z 容器 →
+        # 若这里产真 7z 而用户机 tar 解 → 静默空解压(翻译模型没装上)。tar 是 Win10 1803+ 内置,
+        # 无需装 7-Zip。命名仍叫 bundles.7z 只为对齐 .iss 的 [Files] Source。ISCC lzma2/ultra 会压最终包。
+        print(f"[1/3] tar packing bundles: {args.bundle_dir} → bundles.7z (tar 格式, ~1.1GB, 2-3 min)")
+        if os.path.isfile(bundles_7z):
+            os.remove(bundles_7z)
+        rc = subprocess.call(["tar", "-cf", bundles_7z, "."], cwd=args.bundle_dir)
+        if rc != 0:
+            print(f"[ERROR] tar 打包失败 rc={rc}")
+            return 3
     else:
         if not os.path.isfile(bundles_7z):
             print(f"[ERROR] --skip-bundle 但 {bundles_7z} 不存在")
@@ -161,7 +150,11 @@ def main(argv: list[str]) -> int:
         iscc_args.append(
             f'/Ssigntool=signtool.exe sign /f "{args.pfx}" /p "{args.pfx_password}" /td sha256 /fd sha256 /tr http://timestamp.digicert.com $f'
         )
-    print("  $", " ".join(iscc_args))
+    # ★安全: 隐去命令行里的 pfx 密码再打印 (signtool 参数含 /p "<password>"), 防泄漏进日志。
+    import re as _re
+
+    _printable = [_re.sub(r'/p\s+"[^"]*"', '/p "***"', a) for a in iscc_args]
+    print("  $", " ".join(_printable))
     rc = subprocess.call(iscc_args)
     if rc != 0:
         print(f"[ERROR] ISCC 失败 rc={rc}")
