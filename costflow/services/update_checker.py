@@ -189,7 +189,15 @@ class UpdateCheckService(QObject):
                         "notes": "",
                     }
                     _save_manifest_cache(self._db, fake_manifest)
-                    info = check_for_update(fake_manifest, self._current)
+                    # ★★★2026-06-25 无限循环根治: Velopack 装的版本必须以 Velopack 自己的
+                    # sq.version (result.current_version) 为准, **绝不能**用编译进代码的
+                    # __version__ (self._current)。两者一旦因任何打包/构建问题不一致 (例如某次发版
+                    # dist 的 __version__ 与 packVersion 对不上), 用 __version__ 就会出现
+                    # "sq.version 已是最新 2.1.17 但 __version__ 仍 2.1.16 → 永远判定有新版 →
+                    # 无限弹必须更新" 的死循环 (owner 2026-06-25 真测复现)。改用 sq.version 作为
+                    # 唯一权威当前版本, 让版本来源统一到 Velopack, 对构建不一致天然免疫。
+                    vp_current = result.current_version or self._current
+                    info = check_for_update(fake_manifest, vp_current)
                     self.checkFinished.emit(info)
                     return
                 except NotVelopackInstalled:

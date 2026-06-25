@@ -63,3 +63,5 @@ code_audit_report.txt
 
 # Claude Code runtime locks
 .claude/scheduled_tasks.lock
+release_clean/
+dist_full/
