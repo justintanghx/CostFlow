@@ -100,9 +100,9 @@
 > 标注: **现状**=当前已合代码就存在(✓)还是仅 S5 删安全网后(✗) · **修复**=已修(commit)/待修(task#)。
 
 ### 丢失(loss)
-1. **HIGH · cell_state(Lane A)时钟回拨永久不上推**(同 #8 从 stale 维度) · 现状✓ · 待修 task#61
+1. **HIGH · cell_state(Lane A)时钟回拨永久不上推**(同 #8 从 stale 维度) · 现状✓ · **✅已修 99cacef(task#61)**
    - 场景: 本机钟回拨(NTP步退/手改/VM恢复)后改格, `CellStateDAO.upsert` 写 `updated_at=time.time()`(`db.py:2475`)无单调钳制; push `WHERE updated_at>last_push`(`cloud.py:654-657`)永选不到→永不上推, B 端一直旧值, 墙钟爬回才自愈。护栏均不覆盖(pull 端 max_ts/钟差容差只作用 pull; 行数对账查不出值层丢失)。
-   - 修: cell_state 改结构性入队(同 Lane B)或 `updated_at=max(now,旧值+ε)`单调钳制 + push 加 `OR is_dirty=1`。
+   - 修: `CellStateDAO.upsert` 用户写 `updated_at=max(time.time(), MAX(cell_state.updated_at)+0.001)` 全局单调钳制→严格递增、与本机钟解耦, push 选取永选得到; 云端 cf_stamp_server_time 重盖不影响 LWW。`test_cell_state_clock` 守卫(回拨>水位线/连写严格递增/钟正常≈墙钟)。
 2. **HIGH · 拆分行删除非原子崩溃永久丢** · 现状✓ · **✅已修 f4f0172(task#64)**
    - `split_row` 曾在 `OUTBOX_SKIP_ENTITIES`→豁免触发器; 写库(`editing.py:3208`软删/`persistence.py:763`)与手动入队两步非原子→崩溃/强杀/入队抛异常致删除/编辑永不入队、跨机复活; 删除半 `enqueue_missing_local_rows` 跳过云端仍活键=无恢复。
    - 修: 移出 SKIP + `EXTRA_FIRE_WHEN['split_row']='NEW.is_user_modified=1'`, 给 split_rows 挂触发器但只对手改行开火(自动行短路零churn), 写库即同事务原子入队。
@@ -119,11 +119,11 @@
    - `sync_engine.py:444-454` 批量事务失败退逐条 `try/except pass` 全静默。后果=安全方向(整表重拉不漏行), 唯一危害=运维误判"同步慢"。修: 计 `result['watermark_advance_failed']`+日志。
 
 ### 旧数据(stale · 陈旧覆盖)
-7. **HIGH · 源流水整批零陈旧守卫, 慢机旧源无条件盖新源** · 现状✓ · 待修 task#62
+7. **HIGH · 源流水整批零陈旧守卫, 慢机旧源无条件盖新源** · 现状✓ · **✅已修 41158fe(task#62)**
    - `source_sync.py:62-99` push 只比本地两道指纹(`sig@69`/`content_hash@75`)**不读云端现值**, `revision=1@91` 恒定; `source_sync.sql:48-52` 无 `cf_reject_stale_write`; OCC 白名单不含本表; pull `content_hash` 等值判(变没变非新不新)→`replace_source` 无条件整批替换(`db.py:2929` DELETE+批插)。四道防线全缺。慢同步/离线后上线机重导旧 Excel→别人新流水被整批抹掉+动态成本回退。
-   - 修: push 前 fetch 云端 content_hash 仅云端未变/本地更新才推; 或服务器 BEFORE UPDATE 拒倒退落冲突箱; 或导入单调版本闸。
-8. **MEDIUM · cell_state 本机钟回拨致 push 跳过真编辑**(同 #1, stale 视角) · 现状✓ · 待修 task#61
-   - `cloud.py:727-731` A8 注释自认"彻底修需 push 后回读服务器时间归一本地 updated_at"未实现。pull 方向有 120s 容差+冲突箱, push 方向留坑。(注: DST 不是真触发, `time.time()` 返 UTC epoch 不受夏令时。)
+   - 修(客户端 CAS 兜底): push 前 `_cloud_current_hash` 读云端该源现值(`fetch_one` 加 `columns=("content_hash","is_deleted")` 只取两列不下大 blob); 仅云端为空(首推)/已软删/或云端==我方上次同步态(`srcsync_hash`)才推进; 云端已被他人推进=分叉→跳过本轮 push + `_log_stale_block` 落冲突(去重 `entity_type=source_batch`)告知不静默覆盖, 让 pull 收敛; 取不到现值(网络/未建表)保守跳过不盲推。`test_source_sync` +5 测。**服务器侧 `cf_reject_stale_write`(BEFORE UPDATE 拒倒退)归 owner, 发版前不碰服务器。**
+8. **MEDIUM · cell_state 本机钟回拨致 push 跳过真编辑**(同 #1, stale 视角) · 现状✓ · **✅已修 99cacef(task#61, 同 #1)**
+   - `cloud.py:727-731` A8 注释自认"彻底修需 push 后回读服务器时间归一本地 updated_at"。本机端已由 #1 单调钳制根治(push 永选得到真编辑); pull 方向 120s 容差+冲突箱保持。(注: DST 不是真触发, `time.time()` 返 UTC epoch 不受夏令时。)
 9. **MEDIUM · B 端 pull 应用 off_process/cost_code_override 后不刷视图, 屏显旧动态成本** · 现状✓ · 待修(中优)
    - `_write_remote` 裸 SQL 不 bump `_v2_db_generation`/不清缓存; `_v2_on_background_sync_finished`(`main_window.py:693-782`)纯 applied 情形只刷角标+状态栏+清导航名缓存; `_V2_MASTER_TABLES`(`538-549`)不含 off_process/cost_code_overrides/project_cost_override/custom_cell_value→不触发 `_v2_refresh_grid`/不清 `_v2_cost_summary_cache`。底层正确但 B 端科目/成本汇总/报告显示层持续陈旧到手动切视角/重启。修: applied 涉这些表时清 cost_summary 缓存+调 refresh, 或纳入 `_V2_MASTER_TABLES`。
 
@@ -208,12 +208,14 @@
 |---|---|---|---|
 | #60/S4 | 死队列可视化+重试 | high 遗漏 | ✅ 合 main `67fd908` |
 | #64 | 拆分行删除原子入队 | high 丢失 | ✅ 合 main `f4f0172` |
-| #63 | 无流程成本同额合并(ID) | high 错乱 | ⏳ 待修(下一个) |
-| #61 | cell_state 时钟回拨 | high 遗漏/陈旧 | ⏳ 待修 |
-| #62 | 源流水陈旧覆盖 | high 旧数据 | ⏳ 待修 |
-| — | R1 重导张冠李戴 | high 错乱 | ⏳ 高优可排后 |
+| #63 | 无流程成本同额合并(ID) | high 错乱 | ✅ 合 main `18f50e8` |
+| #61 | cell_state 时钟回拨 | high 遗漏/陈旧 | ✅ 合 main `99cacef` |
+| #62 | 源流水陈旧覆盖 | high 旧数据 | ✅ 合 main `41158fe` |
+| — | R1 重导张冠李戴 | high 错乱 | ⏳ 高优可排后(触发窄) |
 | — | B端拉新不刷视图 / 合同同四元组并 / 入队失败日志 | medium | ⏳ 中低优 |
 | S5 前置 | cell_state 迁镜像 / 冲突箱加采纳按钮 / reconcile 保留 | — | ⏳ 删安全网前必做 |
+
+> **✅ 5 个"现在就有"high 真漏洞全部修复合 origin/main=`41158fe`(2026-06-26)**。余项均非"现在就有 high"(R1 触发窄 + medium 显示/导入层 + S5 删安全网前置)。
 
 **S5 删安全网逐个结论**: 🔴Lane A 绝不直接删(先迁 cell_state 成镜像) · 🔴冲突箱不删(R2/R3 已复用, 反加"采纳云端/本地"按钮) · 🟡reconcile/converge 保留(漏行自愈最后线) · 🟢OCC 可删但先做 S4。
 
