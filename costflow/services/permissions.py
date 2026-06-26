@@ -579,33 +579,57 @@ class PermissionService:
             (self.org_id, subject_type, subject_id, scope_type, scope_value, action),
         )
         rid = str(existing["id"]) if existing else str(uuid.uuid4())
-        if existing:
-            self.db.execute(
-                "UPDATE cloud_permission_rules SET effect=?, updated_at=?, revision=revision+1, "
-                "is_deleted=0, deleted_at=NULL WHERE org_id=? AND id=?",
-                (effect, now, self.org_id, rid),
-            )
-        else:
-            self.db.execute(
-                """
-                INSERT INTO cloud_permission_rules(
-                    id, org_id, subject_type, subject_id, scope_type, scope_value,
-                    action, effect, created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL)
-                """,
-                (
-                    rid,
-                    self.org_id,
-                    subject_type,
-                    subject_id,
-                    scope_type,
-                    scope_value,
-                    action,
-                    effect,
-                    now,
-                    now,
-                ),
-            )
+        # S2 集中写入闸(#50·服务层保留审计): 现有规则 effect 没变(同 主体×范围×操作 再设同 effect)→
+        # **跳 mirror 写 + 跳 enqueue**(去同步 churn), 审计照旧不变(本就每次 set 都 append, 守审计铁律)。
+        # 新规则(existing 为 None, rid 是新 uuid)→ is_noop=False 必写。业务列 = 6 段身份 + effect + is_deleted(=0)。
+        from costflow.services import mirror_write
+
+        resulting = {
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+            "scope_type": scope_type,
+            "scope_value": scope_value,
+            "action": action,
+            "effect": effect,
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_permission_rules",
+            "org_id=? AND id=?",
+            (self.org_id, rid),
+            resulting,
+        )
+        if not skip:
+            if existing:
+                self.db.execute(
+                    "UPDATE cloud_permission_rules SET effect=?, updated_at=?, revision=revision+1, "
+                    "is_deleted=0, deleted_at=NULL, content_hash=? WHERE org_id=? AND id=?",
+                    (effect, now, chash, self.org_id, rid),
+                )
+            else:
+                self.db.execute(
+                    """
+                    INSERT INTO cloud_permission_rules(
+                        id, org_id, subject_type, subject_id, scope_type, scope_value,
+                        action, effect, created_at, updated_at, revision, is_deleted, deleted_at,
+                        content_hash
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
+                    """,
+                    (
+                        rid,
+                        self.org_id,
+                        subject_type,
+                        subject_id,
+                        scope_type,
+                        scope_value,
+                        action,
+                        effect,
+                        now,
+                        now,
+                        chash,
+                    ),
+                )
         self.audit.append(
             entity_type="permission_rule",
             entity_key=rid,
@@ -615,12 +639,13 @@ class PermissionService:
             created_by=updated_by,
             source_window="permissions",
         )
-        self.sync_queue.enqueue(
-            entity_type="permission_rule",
-            entity_key=rid,
-            action="upsert",
-            payload={"org_id": self.org_id, "id": rid},
-        )
+        if not skip:
+            self.sync_queue.enqueue(
+                entity_type="permission_rule",
+                entity_key=rid,
+                action="upsert",
+                payload={"org_id": self.org_id, "id": rid},
+            )
         return rid
 
     def clear_permission_rule(

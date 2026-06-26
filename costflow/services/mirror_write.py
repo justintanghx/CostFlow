@@ -109,6 +109,7 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_custom_columns",  # CustomColumnService.add_column (evaluate_upsert, #50 批6; 保留审计)
         "cloud_user_project_permissions",  # PermissionService.set_project_permission (evaluate_upsert, #50 批7; 保留审计)
         "cloud_project_mapping",  # ProjectMappingService._upsert_mapping (evaluate_upsert, #50 批8; 无独立审计, no-op 整体早返)
+        "cloud_permission_rules",  # PermissionService.set_permission_rule (evaluate_upsert, #50 批9; lookup→UPDATE/INSERT, 保留审计)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -131,7 +132,6 @@ GATE_DEFERRED: Dict[str, str] = {
     "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",
     "cloud_custom_cell_values": "(a)editing.py 3 处写手动 enqueue, 接闸需统一 + no-op 审计语义",
     "ai_cost_analysis": "(b)状态机整条写(applied/discarded)+ 手动 _enqueue, 非重导重写形",
-    "cloud_permission_rules": "(a)permissions.py 服务层手动 enqueue, no-op 语义待定",
     "cloud_project_budget_versions": "(b)预算版本整批写(随预算导入), 非单格重导",
     "cloud_project_budget_tabs": "(b)预算页签整批写, 非单格重导",
     "cloud_budget_import_batches": "(b)预算导入批次, 每次导入本就是新批",

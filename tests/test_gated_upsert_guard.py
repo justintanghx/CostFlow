@@ -849,3 +849,49 @@ def test_project_mapping_noop_skips_sync(tmp_path):
     assert r3["content_hash"] != r1["content_hash"], "真改应换 content_hash(防静默丢真改动)"
     assert _pm_q(db) >= 1, "真改应入队"
     db.close()
+
+
+# ===========================================================================
+# 个性化权限规则(permission_rules)接闸(#50 批9·服务层保留审计): set_permission_rule 走 lookup→UPDATE/INSERT。
+# 同 主体×范围×操作 再设同 effect → 跳 mirror 写+enqueue, 审计照旧。改 effect / 新规则 → 写。主键 (org_id, id)。
+# ===========================================================================
+def _pr_q(db):
+    return db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='permission_rule'")[
+        "n"
+    ]
+
+
+def test_permission_rule_noop_skips_sync_keeps_audit(tmp_path):
+    from costflow.db import AuditLogDAO
+    from costflow.services.permissions import PermissionService
+
+    db = open_db(str(tmp_path / "t.db"))
+    svc = PermissionService(db)
+    audit = AuditLogDAO(db)
+    sql = "SELECT revision, content_hash, updated_at, effect FROM cloud_permission_rules WHERE id=?"
+
+    rid = svc.set_permission_rule(subject_id="u1", action="import_budget", effect="deny")
+    r1 = db.fetchone(sql, (rid,))
+    assert r1["content_hash"], "权限规则接闸后写时应存 content_hash"
+    aud1 = len(audit.for_entity("permission_rule", rid))
+
+    # no-op: 同 主体×范围×操作 再设同 effect → 命中现有规则(同 id), 不重盖 revision/updated_at、不入队, 审计照旧 +1。
+    db.execute("DELETE FROM sync_queue")
+    rid2 = svc.set_permission_rule(subject_id="u1", action="import_budget", effect="deny")
+    assert rid2 == rid, "同 主体×范围×操作 应命中现有规则(同 id)"
+    r2 = db.fetchone(sql, (rid,))
+    assert r2["revision"] == r1["revision"], "★权限规则 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"], "★no-op 不应重盖 updated_at"
+    assert _pr_q(db) == 0, "★no-op 不应入 sync 队列(去 churn)"
+    assert len(audit.for_entity("permission_rule", rid)) == aud1 + 1, (
+        "★审计照旧记录(含 no-op 设权, 不回退覆盖)"
+    )
+
+    # 真改 effect deny→allow → 写 + 自增 revision + content_hash 变 + 入队(防把"跳过"做成"永不写")。
+    svc.set_permission_rule(subject_id="u1", action="import_budget", effect="allow")
+    r3 = db.fetchone(sql, (rid,))
+    assert r3["revision"] == r1["revision"] + 1, "真改 effect 应自增 revision"
+    assert str(r3["effect"]) == "allow", "真改 effect 应写入新值"
+    assert r3["content_hash"] != r1["content_hash"], "真改 effect 应换 content_hash(防静默丢)"
+    assert _pr_q(db) >= 1, "真改应入队"
+    db.close()
