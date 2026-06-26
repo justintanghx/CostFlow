@@ -129,8 +129,10 @@
    - 修: sync_engine pull 结果新增 `applied_entities`(set), `_apply_remote` 落地一行即记其 etype; `_v2_on_background_sync_finished` 在主数据传播探测后加一段——`applied_entities` 命中 `{off_process_cost, cost_code_override, custom_cell_value}` 且本 tick 不走源重导(`source_applied`/`split_applied` 那是超集刷新)、且未暂停重算 → 调 `_v2_recalc_and_refresh`(纯聚合重算, **绝不重拆**)即时刷新各视图。cost_code_override 经 presenter 当 `analysis_overrides` 用、重算即生效。`test_reload_fingerprint` +5 守卫(命中补刷/无关不刷/源重导不双刷/暂停不刷)。
 
 ### 错乱(corruption · 张冠李戴)
-10. **MEDIUM · 合同确定性 ID 元组过窄, 同四元组两份合并成一行** · 现状✓ · 待修(中优)
-    - `contract_stable_id`(`schema.py:174-183`)只取(项目,名,供应商,金额)。**仅 Excel 批量导入路径**(`analysis.py:2321` 不传 contract_no)触发: 同项目+同范围文本+同供应商+同额两份(基础+同额变更单)→同 id→ON CONFLICT 覆盖→台账少一行+承诺少计一半。**手动新建走 uuid4(`analysis.py:2126`)不中招**。修: stable_id 纳入 contract_no/signed_date 或同四元组异单号退 uuid。
+10. **MEDIUM · 合同确定性 ID 元组过窄, 同四元组两份合并成一行** · 现状✓ · **⏸ 待 owner 拍板(实库取证后暂不照原方案改)**
+    - `contract_stable_id`(`schema.py:174`)只取(项目,名,供应商,金额)。**仅 Excel 批量导入路径**(`upsert_contract` 首建走 `contract_stable_id`, `db.py:3864-3868` `ON CONFLICT(id)`)触发: 同项目+同范围文本+同供应商+同额两份(基础+同额变更单)→同 id→覆盖→台账少一行+承诺少计一半。手动新建走 uuid4 不中招。
+    - **★实库取证(`scripts/diag_contract_quad.py`, 2026-06-26)→ 原方案"加 contract_no/signed_date"既无效又危险, 故暂停**: ①**770 份活跃合同 `contract_no` 全空(0/770)**→纳入 contract_no 对 owner 数据**毫无区分作用**(全空, 算同一笔); ②**当前 0 个同四元组冲突**(`HAVING cnt>1` 为空)→该 bug 在 owner 现有数据上**尚未发生**; ③改 `contract_stable_id` 公式会让 **770 份现存合同**重导时算出**新 id ≠ 库里旧公式 id → `ON CONFLICT(id)` 不命中 → 插入重复行 → 承诺翻倍(=数据错乱)**, 除非配套一次性 **770 行重 key 迁移**(级联 lines.parent / 同步键)。signed_date 仅 152/770 有, 且两份同 signed_date 仍撞。
+    - **结论**: 纯前向 bug, 0 现网暴露; 原方案对 owner 无效 + 改公式不带迁移=财务数据错乱风险。**需 owner 拍板**: (a) 两份同(项目/名/供应商/金额)的合同靠什么区分?(签订日期? 备注? 还是录入时本就该填不同合同编号?) (b) 是否值得为此跑 770 行重 key 迁移。在此之前**不擅改 `contract_stable_id`**(铁律: 财务 bug 先实库取证 + 有疑问先确认 + 不能数据错乱)。
 11. **HIGH · 无流程成本 ID 收款方可选, 两笔同额并一笔** · 现状✓ · 待修 task#63
     - `off_process_stable_id`(`schema.py:203-212`)不含 cost_item/cost_desc, payee 可空(`analysis.py:2923` 无 required)。同项目+同码+同额+同付款日+均空收款方、仅"许可费vs检验费"不同两笔→同 id→第二笔覆盖(`db.py:4340` evaluate_upsert 见差异照写=覆盖)→`list` 1 条→动态成本少计。去重迁移(`db.py:2151`)同 key 再合并加剧。修: stable_id 纳入 cost_item/cost_desc 或 payee 空退 uuid; 导入 payee 必填/重复告警。
 12. **HIGH · R1 重导身份迁移可把手改安到另一笔真流程(财务张冠李戴)** · 现状✓ · **✅已修 c5ebd57(task#65)**
@@ -216,7 +218,8 @@
 | #65 | R1 重导张冠李戴 | high 错乱(触发窄) | ✅ 合 main `c5ebd57` |
 | #66 | B端拉新不刷视图 | medium 显示层 | ✅ 合 main `bdf5136` |
 | #13 | 删 Lane A 同格双改分叉 | high(仅 S5 删后) | ⏳ S5 前置(冲突箱加采纳按钮) |
-| — | 合同同四元组并 / 入队失败日志 | medium | ⏳ 中低优 |
+| #10 | 合同同四元组并 | medium 错乱 | ⏸ 待 owner 拍板(实库证原方案无效+改公式有重导重复风险) |
+| — | 入队失败可查日志 | medium 可观测 | ⏳ 中低优 |
 | S5 前置 | cell_state 迁镜像 / 冲突箱加采纳按钮 / reconcile 保留 | — | ⏳ 删安全网前必做 |
 
 > **✅ 5 个"现在就有"high + R1 张冠李戴(触发窄) + #9 B端刷视图(medium)全部修复合 origin/main(最新 `bdf5136`, 2026-06-26)**。余项: #13 删 Lane A 分叉(仅 S5 删安全网后才发生)+ 两个 medium(合同同四元组并·仅导入路径 / 入队失败日志·可观测)。
