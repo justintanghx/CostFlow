@@ -106,8 +106,9 @@
 2. **HIGH · 拆分行删除非原子崩溃永久丢** · 现状✓ · **✅已修 f4f0172(task#64)**
    - `split_row` 曾在 `OUTBOX_SKIP_ENTITIES`→豁免触发器; 写库(`editing.py:3208`软删/`persistence.py:763`)与手动入队两步非原子→崩溃/强杀/入队抛异常致删除/编辑永不入队、跨机复活; 删除半 `enqueue_missing_local_rows` 跳过云端仍活键=无恢复。
    - 修: 移出 SKIP + `EXTRA_FIRE_WHEN['split_row']='NEW.is_user_modified=1'`, 给 split_rows 挂触发器但只对手改行开火(自动行短路零churn), 写库即同事务原子入队。
-3. **MEDIUM · 手动入队失败只 print 不报警** · 现状✓ · 待修(低优)
-   - `main_window.py:380`/`persistence.py:855`/`editing.py:3216` 均 except→print(打包版 stdout 不可见)。**仅 split_row 真受影响**(cloud_* 有触发器冗余覆盖); split_row 现已加触发器(#2修)后此项基本消解, 残留=打包版无可查日志。修: 写入 ai_cost.log 通道。
+3. **MEDIUM · 手动入队失败只 print 不报警** · 现状✓ · **✅已修 f3d6a53(task#67)**
+   - `main_window.py`/`persistence.py`/`editing.py` 均 except→print(打包版 stdout 不可见)。**仅 split_row 真受影响**(cloud_* 有触发器冗余覆盖); split_row 现已加触发器(#2修)后此项基本消解, 残留=打包版无可查日志。
+   - 修: 新增统一助手 `_v2_log_sync_warning(context, exc)` 走既有 `error_guard.log_exception`(写 APPDATA/logs/`error_<date>.log`)。6 处入队/同步写失败点(`_v2_enqueue_sync`/`_v2_enqueue_contract_sync`/`_v2_enqueue_master_table_full`/`_v2_enqueue_split_rows`/split 软删/识别收款单位 cell_state)全改走它。绝不连累本地写入; 记日志再失败也吞掉仅兜底 print。`test_sync_enqueue_log` +4 守卫。
 
 ### 遗漏(omission · "A改了B收不到")
 4. **HIGH · 死队列吞改动无任何 UI 出口** · 现状✓ · **✅已修 caea80d/67fd908(task#60/S4)**
@@ -217,10 +218,13 @@
 | #62 | 源流水陈旧覆盖 | high 旧数据 | ✅ 合 main `41158fe` |
 | #65 | R1 重导张冠李戴 | high 错乱(触发窄) | ✅ 合 main `c5ebd57` |
 | #66 | B端拉新不刷视图 | medium 显示层 | ✅ 合 main `bdf5136` |
+| #67 | 入队失败写可查日志 | medium 可观测 | ✅ 合 main `f3d6a53` |
 | #13 | 删 Lane A 同格双改分叉 | high(仅 S5 删后) | ⏳ S5 前置(冲突箱加采纳按钮) |
 | #10 | 合同同四元组并 | medium 错乱 | ⏸ 待 owner 拍板(实库证原方案无效+改公式有重导重复风险) |
-| — | 入队失败可查日志 | medium 可观测 | ⏳ 中低优 |
+| #6 | 水位线推进失败无日志 | low 可观测 | ⏳ 低优(安全方向, 纯可观测性) |
 | S5 前置 | cell_state 迁镜像 / 冲突箱加采纳按钮 / reconcile 保留 | — | ⏳ 删安全网前必做 |
+
+> **✅ 自主可做的审计修复已全部完成(2026-06-26)**: 5 个"现在就有"high + R1 张冠李戴 + #9 B端刷视图 + #3 入队日志, 共 8 项合 origin/main(最新 `f3d6a53`)。**余项均需 owner 决策或属 S5 重构**: #13 删 Lane A 分叉(仅 S5 删安全网后才发生) · #10 合同同四元组并(待 owner 定区分字段+是否值得 770 行重 key 迁移) · #6 水位线日志(low) · S5 前置三件。
 
 > **✅ 5 个"现在就有"high + R1 张冠李戴(触发窄) + #9 B端刷视图(medium)全部修复合 origin/main(最新 `bdf5136`, 2026-06-26)**。余项: #13 删 Lane A 分叉(仅 S5 删安全网后才发生)+ 两个 medium(合同同四元组并·仅导入路径 / 入队失败日志·可观测)。
 
