@@ -124,10 +124,42 @@ def record_conflicts(db, conflicts: Iterable[ReimportConflict]) -> int:
     return n
 
 
+def adopt_source(db, record_key: str, changed_fields: Iterable[str]) -> int:
+    """R3「采用源值」(owner D6·重导冲突专用·最安全): 清除该流程在**变化字段**上的用户单格手改
+    (``cell_state`` 覆盖), 让重导的源值生效。返回清掉的覆盖行数。
+
+    红线(最安全): ① 只删 ``record_id × 变化列`` 且 ``is_user_modified=1`` 的 cell_state 覆盖(解释列冲突如
+    成本码/项目 → 删掉用户覆盖后源值显出); ② **绝不碰手改拆分行**(``split_rows`` 是用户的金额分配, 太重不
+    自动删 —— 事实列冲突=金额变, 用户应在网格自行重分, 冲突已提醒); ③ 列名不匹配则清 0(安全空操作, 不误删)。
+    复用 R1 ``flow_identity._migrate_one`` 的 cell_state 清除口径(DELETE)。
+
+    注: cell_state 删除经 Lane A **不跨机传播**(同 R1 既有行为; 生产 cell_state ~0 行故影响极小;
+    S5 cell_state 迁镜像 flag 启用后可改进为软删墓碑传播)。调用方负责删后 recalc/刷新视图。
+    """
+    rid = record_id_for_key(str(record_key or ""))
+    cols = [str(f) for f in changed_fields if str(f).strip()]
+    if not rid or not cols:
+        return 0
+    placeholders = ",".join("?" for _ in cols)
+    n = 0
+    with db.transaction() as conn:
+        cur = conn.execute(
+            f"DELETE FROM cell_state WHERE record_id=? AND is_user_modified=1 "  # noqa: S608 — placeholders 仅 '?'
+            f"AND column IN ({placeholders})",
+            (rid, *cols),
+        )
+        try:
+            n = int(cur.rowcount or 0)
+        except (TypeError, ValueError):
+            n = 0
+    return n
+
+
 __all__ = [
     "FACT_FIELDS",
     "INTERP_FIELDS",
     "ReimportConflict",
     "diagnose_conflicts",
     "record_conflicts",
+    "adopt_source",
 ]

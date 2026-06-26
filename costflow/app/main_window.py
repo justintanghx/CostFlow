@@ -535,7 +535,11 @@ class MainWindow(
             sess = getattr(self, "session", None)
             if sess is not None:
                 who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
-            ConflictInboxDialog(db, resolved_by=str(who), parent=self).exec()
+            dlg = ConflictInboxDialog(db, resolved_by=str(who), parent=self)
+            # R3「采用源值」清了本地手改 → 主界面 recalc/刷新(纯聚合不重拆)。
+            if hasattr(self, "_v2_recalc_and_refresh"):
+                dlg.changed_applied.connect(self._v2_recalc_and_refresh)
+            dlg.exec()
         except Exception as e:
             QMessageBox.warning(self, "同步冲突", f"无法打开同步冲突窗口：\n{e}")
         finally:

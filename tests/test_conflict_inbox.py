@@ -84,6 +84,88 @@ def test_inbox_renders_reimport_conflict(qapp, tmp_path):
     db.close()
 
 
+def _reimport_conflict(db, rk, field="sw_cost_code", kind="interp"):
+    _append(
+        db,
+        "flow_transaction",
+        rk,
+        field_key=field,
+        payload={"reimport_kind": kind, "changed": {field: {"old": "03", "new": "05"}}},
+    )
+
+
+def test_inbox_adopt_source_clears_override(qapp, tmp_path, monkeypatch):
+    """R3 采用源值: 清掉变化列的本地手改 + 标记已处理 + 发 changed_applied 信号。"""
+    from costflow.db import CellStateDAO
+    from costflow.schema import record_id_for_key
+    from costflow.views import conflict_inbox_dialog as cid
+
+    monkeypatch.setattr(cid.QMessageBox, "information", lambda *a, **k: None)
+    db = open_db(str(tmp_path / "t.db"))
+    rk = "speed_lark:request:REQ-9"
+    rid = record_id_for_key(rk)
+    CellStateDAO(db).upsert(rid, "sw_cost_code", "07-00-0000", source="user")
+    _reimport_conflict(db, rk)
+
+    dlg = cid.ConflictInboxDialog(db, resolved_by="me")
+    try:
+        assert dlg.btn_adopt.isEnabled() and dlg.btn_keep.isEnabled()  # 有重导冲突 → 可点
+        fired = []
+        dlg.changed_applied.connect(lambda: fired.append(1))
+        dlg.table.selectRow(0)
+        dlg._on_adopt_source()
+        assert (rid, "sw_cost_code") not in CellStateDAO(db).all_overrides(), "采用源值应清掉覆盖"
+        assert ConflictLogDAO(db).unresolved_count() == 0, "应标记已处理"
+        assert fired == [1], "数据变了应发 changed_applied 刷新信号"
+    finally:
+        dlg.close()
+    db.close()
+
+
+def test_inbox_keep_local_keeps_override(qapp, tmp_path, monkeypatch):
+    """R3 保持我的: 保留手改、仅标记已处理、不发刷新信号(没动数据)。"""
+    from costflow.db import CellStateDAO
+    from costflow.schema import record_id_for_key
+    from costflow.views import conflict_inbox_dialog as cid
+
+    monkeypatch.setattr(cid.QMessageBox, "information", lambda *a, **k: None)
+    db = open_db(str(tmp_path / "t.db"))
+    rk = "speed_lark:request:REQ-8"
+    rid = record_id_for_key(rk)
+    CellStateDAO(db).upsert(rid, "sw_cost_code", "07-00-0000", source="user")
+    _reimport_conflict(db, rk)
+
+    dlg = cid.ConflictInboxDialog(db, resolved_by="me")
+    try:
+        fired = []
+        dlg.changed_applied.connect(lambda: fired.append(1))
+        dlg.table.selectRow(0)
+        dlg._on_keep_local()
+        assert (rid, "sw_cost_code") in CellStateDAO(db).all_overrides(), "保持我的应保留覆盖"
+        assert ConflictLogDAO(db).unresolved_count() == 0, "应标记已处理"
+        assert fired == [], "没动数据不应发刷新信号"
+    finally:
+        dlg.close()
+    db.close()
+
+
+def test_inbox_adopt_buttons_disabled_without_reimport(qapp, tmp_path):
+    """非重导冲突(LWW)→ 采用/保持 两键禁用(对它们无意义)。"""
+    from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
+
+    db = open_db(str(tmp_path / "t.db"))
+    _append(db, "cell_state", "1:x")  # 普通 LWW 冲突, 无 reimport_kind
+    dlg = ConflictInboxDialog(db, resolved_by="me")
+    try:
+        assert dlg.table.rowCount() == 1
+        assert not dlg.btn_adopt.isEnabled()
+        assert not dlg.btn_keep.isEnabled()
+        assert dlg.btn_resolve.isEnabled()  # 通用「标记已处理」仍可用
+    finally:
+        dlg.close()
+    db.close()
+
+
 def test_inbox_dialog_renders_and_resolves(qapp, tmp_path):
     from costflow.views.conflict_inbox_dialog import (
         ConflictInboxDialog,

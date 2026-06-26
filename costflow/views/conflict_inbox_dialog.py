@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -64,12 +64,21 @@ def _conflict_note(payload: dict) -> str:
 
 
 class ConflictInboxDialog(QDialog):
-    """列出未处理的同步冲突, 可逐条 / 一键标记已处理。"""
+    """列出未处理的同步冲突, 可逐条 / 一键标记已处理。
+
+    R3(重导冲突复核): 对**重导冲突**(payload 带 ``reimport_kind``)额外给两个动作 ——
+    「采用源值」(清除本地手改让重导源值生效) / 「保持我的」(仅确认不写)。owner D6·最安全:
+    只对重导冲突开放写回, 且只清单格覆盖、绝不碰手改拆分行。采用源值后发 ``changed_applied`` 信号让主窗刷新。
+    """
+
+    #: 「采用源值」清掉了本地覆盖、数据变了 → 主窗连此信号 recalc/刷新视图。
+    changed_applied = pyqtSignal()
 
     COLS = ["时间", "位置", "本地值", "云端值", "说明"]
 
     def __init__(self, db, *, resolved_by: str = "local", parent=None):
         super().__init__(parent)
+        self._db = db
         self._dao = ConflictLogDAO(db)
         self._resolved_by = resolved_by or "local"
         self._rows: list[dict] = []
@@ -96,6 +105,15 @@ class ConflictInboxDialog(QDialog):
         self.btn_resolve_all = QPushButton("全部标记已处理", self)
         self.btn_resolve_all.clicked.connect(self._on_resolve_all)
         bar.addWidget(self.btn_resolve_all)
+        # R3: 重导冲突专用两键(仅对选中的重导冲突生效, 详见 _on_adopt_source / _on_keep_local)。
+        self.btn_adopt = QPushButton("采用源值", self)
+        self.btn_adopt.setToolTip("仅对重导冲突: 清除你在变化字段上的单格手改, 让重导的源值生效(不动手改拆分行)")
+        self.btn_adopt.clicked.connect(self._on_adopt_source)
+        bar.addWidget(self.btn_adopt)
+        self.btn_keep = QPushButton("保持我的", self)
+        self.btn_keep.setToolTip("仅对重导冲突: 保留你的手改, 仅把此冲突标记已处理(不写数据)")
+        self.btn_keep.clicked.connect(self._on_keep_local)
+        bar.addWidget(self.btn_keep)
         bar.addStretch(1)
         btn_refresh = QPushButton("刷新", self)
         btn_refresh.clicked.connect(self.refresh)
@@ -149,6 +167,10 @@ class ConflictInboxDialog(QDialog):
         self.lbl_status.setText("没有未处理的同步冲突。" if not n else f"共 {n} 条未处理冲突。")
         self.btn_resolve.setEnabled(n > 0)
         self.btn_resolve_all.setEnabled(n > 0)
+        # R3 两键只在存在重导冲突时可点(对非重导冲突无意义)。
+        has_reimport = any(self._is_reimport(c) for c in self._rows)
+        self.btn_adopt.setEnabled(has_reimport)
+        self.btn_keep.setEnabled(has_reimport)
 
     def _selected_ids(self) -> list[int]:
         rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
@@ -176,6 +198,59 @@ class ConflictInboxDialog(QDialog):
         ):
             return
         self._dao.resolve_all(resolution="acknowledged", resolved_by=self._resolved_by)
+        self.refresh()
+
+    # ---- R3: 重导冲突复核 -------------------------------------------------
+    @staticmethod
+    def _is_reimport(conflict: dict) -> bool:
+        payload = conflict.get("payload") or {}
+        return isinstance(payload, dict) and bool(payload.get("reimport_kind"))
+
+    def _reimport_selected(self) -> list[dict]:
+        rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
+        return [
+            self._rows[r]
+            for r in sorted(rows)
+            if 0 <= r < len(self._rows) and self._is_reimport(self._rows[r])
+        ]
+
+    def _on_adopt_source(self) -> None:
+        """采用源值: 对选中的重导冲突, 清除变化字段上的本地单格手改(让源值生效), 再标记已处理。"""
+        sel = self._reimport_selected()
+        if not sel:
+            QMessageBox.information(self, "采用源值", "请先选中要采用源值的「重导冲突」行。")
+            return
+        from costflow.services import reimport_conflicts
+
+        cleared, errors = 0, 0
+        for c in sel:
+            payload = c.get("payload") or {}
+            changed = list((payload.get("changed") or {}).keys())
+            record_key = str(c.get("entity_key") or "")
+            try:
+                cleared += reimport_conflicts.adopt_source(self._db, record_key, changed)
+                # 仅在清除成功后才标记已处理(失败则留着供重试, 不静默丢)。
+                self._dao.resolve(
+                    int(c["id"]), resolution="adopt_source", resolved_by=self._resolved_by
+                )
+            except Exception:  # noqa: BLE001 — 单条失败不连累其余, 计数上报
+                errors += 1
+        if cleared:
+            self.changed_applied.emit()  # 数据变了 → 主窗 recalc/刷新
+        self.refresh()
+        msg = f"已对 {len(sel) - errors} 条重导冲突采用源值, 清除 {cleared} 处单格手改。"
+        if errors:
+            msg += f"\n{errors} 条处理失败, 已留在列表供重试。"
+        QMessageBox.information(self, "采用源值", msg)
+
+    def _on_keep_local(self) -> None:
+        """保持我的: 对选中的重导冲突, 保留手改、仅标记已处理(不写数据)。"""
+        sel = self._reimport_selected()
+        if not sel:
+            QMessageBox.information(self, "保持我的", "请先选中要保持本地手改的「重导冲突」行。")
+            return
+        for c in sel:
+            self._dao.resolve(int(c["id"]), resolution="keep_local", resolved_by=self._resolved_by)
         self.refresh()
 
 

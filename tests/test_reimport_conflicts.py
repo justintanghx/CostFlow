@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
-from costflow.db import ConflictLogDAO, open_db
+from costflow.db import CellStateDAO, ConflictLogDAO, SplitRowDAO, open_db
+from costflow.schema import record_id_for_key
 from costflow.services.reimport_conflicts import (
     ReimportConflict,
+    adopt_source,
     diagnose_conflicts,
     record_conflicts,
 )
@@ -127,4 +129,53 @@ def test_resolved_allows_new_conflict(tmp_path):
     ConflictLogDAO(db).resolve_all(resolution="kept_mine", resolved_by="me")
     # 已处理后同流程新冲突可再写(去重只挡未处理)
     assert record_conflicts(db, [ReimportConflict(RK, "fact", {"amount": (1500, 2000)})]) == 1
+    db.close()
+
+
+# ---- R3 adopt_source: 采用源值 = 清变化列上的用户单格手改, 让源值生效(最安全) -----------
+def test_adopt_source_clears_only_changed_user_override(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    rid = record_id_for_key(RK)
+    cs = CellStateDAO(db)
+    cs.upsert(rid, "sw_cost_code", "07-00-0000", source="user")  # 变化列·用户手改 → 应清
+    cs.upsert(rid, "sw_project_addr", "999 Other", source="user")  # 非变化列·用户手改 → 应留
+    cs.upsert(rid, "desc_cost_code", "auto", source="refresh")  # 刷新来源(非用户) → 应留
+    n = adopt_source(db, RK, ["sw_cost_code"])
+    assert n == 1
+    ov = cs.all_overrides()
+    assert (rid, "sw_cost_code") not in ov, "变化列用户覆盖应被清除(源值生效)"
+    assert (rid, "sw_project_addr") in ov, "非变化列覆盖应保留"
+    assert (rid, "desc_cost_code") in ov, "刷新来源(非用户)覆盖应保留"
+    db.close()
+
+
+def test_adopt_source_noop_when_no_override_or_bad_input(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    assert adopt_source(db, RK, ["sw_cost_code"]) == 0  # 没覆盖 → 0
+    assert adopt_source(db, "", ["sw_cost_code"]) == 0  # 空 record_key → 0
+    assert adopt_source(db, RK, []) == 0  # 无字段 → 0
+    db.close()
+
+
+def test_adopt_source_never_touches_split_rows(tmp_path):
+    """红线: 采用源值绝不删手改拆分行(只 DELETE cell_state), 即便传了拆分相关字段名。"""
+    db = open_db(str(tmp_path / "t.db"))
+    rid = record_id_for_key(RK)
+    CellStateDAO(db).upsert(rid, "sw_cost_code", "07-00-0000", source="user")
+    SplitRowDAO(db).replace_for_record(
+        rid,
+        [
+            {
+                "row_id": f"{rid}-L1",
+                "level": 1,
+                "sort_order": 0,
+                "split_amount": 500,
+                "is_user_modified": True,
+            }
+        ],
+    )
+    before = db.fetchone("SELECT COUNT(*) AS n FROM split_rows WHERE record_id=?", (rid,))["n"]
+    adopt_source(db, RK, ["sw_cost_code", "amount", "split_amount"])
+    after = db.fetchone("SELECT COUNT(*) AS n FROM split_rows WHERE record_id=?", (rid,))["n"]
+    assert before == after == 1, "采用源值绝不删手改拆分行"
     db.close()
