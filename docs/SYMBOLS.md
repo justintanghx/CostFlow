@@ -53,8 +53,8 @@ _「软件信息」窗口的中英文内容(单一来源)。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_esc `(private)`` | 259 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
-| function | `about_html` | 264 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
+| function | `_esc `(private)`` | 271 | 最小 HTML 转义(内容里基本只有 & 需要处理)。 |
+| function | `about_html` | 276 | 渲染「软件信息」HTML(供 QTextBrowser)。``version_label`` 由调用方按 schema 版本传入。 |
 
 ### `costflow/amount_classifier.py`
 

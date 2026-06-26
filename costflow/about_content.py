@@ -67,7 +67,7 @@ ZH: dict[str, object] = {
             "并将数据操作与管理操作分开管理。",
         ),
     ],
-    "history_heading": "三、版本演进（V0 → V29）",
+    "history_heading": "三、版本演进（V0 → V31）",
     "history_cols": ("版本", "主要内容"),
     "history": [
         ("V0", "建立本地数据库、数据录入与撤销／重做机制"),
@@ -100,6 +100,8 @@ ZH: dict[str, object] = {
         ("V27", "录入未走线上流程但确已发生的费用，合成虚拟流程计入动态成本"),
         ("V28", "用户手改的拆分行支持跨设备同步（软删墓碑、跨机唯一键）"),
         ("V29", "「待发生 / 预算超支 / 预算结余」全软件统一口径：父级=Σ叶子（类 Excel 求和），新增「预算结余」列，待发生支持类 Excel 公式覆盖（父级手改自动清空后代叶子）"),
+        ("V30", "AI 造价分析结果持久化并多机同步：一台机器分析的拆分建议，其他机器也能打开查看"),
+        ("V31", "同步增量化：为云端镜像表引入内容指纹，仅同步真正变化的数据，避免无谓的重复上传与卡顿；并补强按项目数据恢复与同步失败可视化"),
     ],
 }
 
@@ -169,7 +171,7 @@ EN: dict[str, object] = {
             "and administrative operations kept separate.",
         ),
     ],
-    "history_heading": "Version History (V0 → V29)",
+    "history_heading": "Version History (V0 → V31)",
     "history_cols": ("Version", "Highlights"),
     "history": [
         ("V0", "Established the local database, data entry, and undo/redo."),
@@ -251,6 +253,16 @@ EN: dict[str, object] = {
             "Unified pending/overrun/surplus across every view: parent = sum of leaves (Excel-style); "
             "new \"Budget Surplus\" column; pending cost supports Excel-style override (parent edit "
             "auto-clears descendant leaves).",
+        ),
+        (
+            "V30",
+            "Persist AI cost-analysis results with cross-device sync — analyze on one machine, view on another.",
+        ),
+        (
+            "V31",
+            "Incremental sync: content fingerprints on cloud mirror tables so only genuinely changed "
+            "data is synced, avoiding redundant uploads and lag; plus per-project data recovery and "
+            "sync-failure visibility.",
         ),
     ],
 }
