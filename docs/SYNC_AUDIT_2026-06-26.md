@@ -124,8 +124,9 @@
    - 修(客户端 CAS 兜底): push 前 `_cloud_current_hash` 读云端该源现值(`fetch_one` 加 `columns=("content_hash","is_deleted")` 只取两列不下大 blob); 仅云端为空(首推)/已软删/或云端==我方上次同步态(`srcsync_hash`)才推进; 云端已被他人推进=分叉→跳过本轮 push + `_log_stale_block` 落冲突(去重 `entity_type=source_batch`)告知不静默覆盖, 让 pull 收敛; 取不到现值(网络/未建表)保守跳过不盲推。`test_source_sync` +5 测。**服务器侧 `cf_reject_stale_write`(BEFORE UPDATE 拒倒退)归 owner, 发版前不碰服务器。**
 8. **MEDIUM · cell_state 本机钟回拨致 push 跳过真编辑**(同 #1, stale 视角) · 现状✓ · **✅已修 99cacef(task#61, 同 #1)**
    - `cloud.py:727-731` A8 注释自认"彻底修需 push 后回读服务器时间归一本地 updated_at"。本机端已由 #1 单调钳制根治(push 永选得到真编辑); pull 方向 120s 容差+冲突箱保持。(注: DST 不是真触发, `time.time()` 返 UTC epoch 不受夏令时。)
-9. **MEDIUM · B 端 pull 应用 off_process/cost_code_override 后不刷视图, 屏显旧动态成本** · 现状✓ · 待修(中优)
-   - `_write_remote` 裸 SQL 不 bump `_v2_db_generation`/不清缓存; `_v2_on_background_sync_finished`(`main_window.py:693-782`)纯 applied 情形只刷角标+状态栏+清导航名缓存; `_V2_MASTER_TABLES`(`538-549`)不含 off_process/cost_code_overrides/project_cost_override/custom_cell_value→不触发 `_v2_refresh_grid`/不清 `_v2_cost_summary_cache`。底层正确但 B 端科目/成本汇总/报告显示层持续陈旧到手动切视角/重启。修: applied 涉这些表时清 cost_summary 缓存+调 refresh, 或纳入 `_V2_MASTER_TABLES`。
+9. **MEDIUM · B 端 pull 应用 off_process/cost_code_override 后不刷视图, 屏显旧动态成本** · 现状✓ · **✅已修 bdf5136(task#66)**
+   - `_write_remote` 裸 SQL 不 bump `_v2_db_generation`/不清缓存; `_v2_on_background_sync_finished` 纯 applied 情形只刷角标+状态栏+清导航名缓存; `_V2_MASTER_TABLES` 不含 off_process/cost_code_overrides/custom_cell_value→不触发 refresh/不清 `_v2_cost_summary_cache`。底层正确但 B 端科目/成本汇总/报告显示层持续陈旧到手动切视角/重启。
+   - 修: sync_engine pull 结果新增 `applied_entities`(set), `_apply_remote` 落地一行即记其 etype; `_v2_on_background_sync_finished` 在主数据传播探测后加一段——`applied_entities` 命中 `{off_process_cost, cost_code_override, custom_cell_value}` 且本 tick 不走源重导(`source_applied`/`split_applied` 那是超集刷新)、且未暂停重算 → 调 `_v2_recalc_and_refresh`(纯聚合重算, **绝不重拆**)即时刷新各视图。cost_code_override 经 presenter 当 `analysis_overrides` 用、重算即生效。`test_reload_fingerprint` +5 守卫(命中补刷/无关不刷/源重导不双刷/暂停不刷)。
 
 ### 错乱(corruption · 张冠李戴)
 10. **MEDIUM · 合同确定性 ID 元组过窄, 同四元组两份合并成一行** · 现状✓ · 待修(中优)
@@ -213,11 +214,12 @@
 | #61 | cell_state 时钟回拨 | high 遗漏/陈旧 | ✅ 合 main `99cacef` |
 | #62 | 源流水陈旧覆盖 | high 旧数据 | ✅ 合 main `41158fe` |
 | #65 | R1 重导张冠李戴 | high 错乱(触发窄) | ✅ 合 main `c5ebd57` |
+| #66 | B端拉新不刷视图 | medium 显示层 | ✅ 合 main `bdf5136` |
 | #13 | 删 Lane A 同格双改分叉 | high(仅 S5 删后) | ⏳ S5 前置(冲突箱加采纳按钮) |
-| — | B端拉新不刷视图 / 合同同四元组并 / 入队失败日志 | medium | ⏳ 中低优 |
+| — | 合同同四元组并 / 入队失败日志 | medium | ⏳ 中低优 |
 | S5 前置 | cell_state 迁镜像 / 冲突箱加采纳按钮 / reconcile 保留 | — | ⏳ 删安全网前必做 |
 
-> **✅ 5 个"现在就有"high 真漏洞 + R1 张冠李戴(触发窄)全部修复合 origin/main(最新 `c5ebd57`, 2026-06-26)**。余项: #13 删 Lane A 分叉(仅 S5 删安全网后才发生)+ 三个 medium(显示/导入/可观测)。
+> **✅ 5 个"现在就有"high + R1 张冠李戴(触发窄) + #9 B端刷视图(medium)全部修复合 origin/main(最新 `bdf5136`, 2026-06-26)**。余项: #13 删 Lane A 分叉(仅 S5 删安全网后才发生)+ 两个 medium(合同同四元组并·仅导入路径 / 入队失败日志·可观测)。
 
 **S5 删安全网逐个结论**: 🔴Lane A 绝不直接删(先迁 cell_state 成镜像) · 🔴冲突箱不删(R2/R3 已复用, 反加"采纳云端/本地"按钮) · 🟡reconcile/converge 保留(漏行自愈最后线) · 🟢OCC 可删但先做 S4。
 
