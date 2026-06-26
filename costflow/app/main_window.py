@@ -455,6 +455,7 @@ class MainWindow(
                 "_v2_user_mgmt_action",
                 "_v2_online_action",
                 "_v2_reconcile_action",
+                "_v2_restore_action",
                 "_v2_ai_settings_action",
                 "_v2_admin_log_action",
             ):
@@ -952,6 +953,22 @@ class MainWindow(
         except Exception:
             pass
         self._v2_pause_status_active = paused
+
+    def _v2_show_restore_preview(self) -> None:
+        """§5.5 数据恢复·只读预览: 选项目 + 时间点(本地快照)→ 看会改哪些行。**只预览不写库**。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            import os
+
+            from costflow.paths import state_dir
+            from costflow.views.restore_dialog import RestoreDialog
+
+            cache_dir = os.path.join(state_dir(self.script_dir()), "auto_cache")
+            RestoreDialog(db, cache_dir, parent=self).exec()
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "数据恢复预览", f"无法打开恢复预览窗口：\n{e}")
 
     def _v2_show_reconcile(self) -> None:
         """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
@@ -2309,6 +2326,10 @@ class MainWindow(
         self._v2_dead_action.setVisible(False)
         # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
         self._v2_reconcile_action = account_menu.addAction("数据对账…", self._v2_show_reconcile)
+        # §5.5 数据恢复·只读预览: 选项目+时间点看会改哪些行(仅管理员; 写回待 owner 5 决策)。
+        self._v2_restore_action = account_menu.addAction(
+            "数据恢复预览…", self._v2_show_restore_preview
+        )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
