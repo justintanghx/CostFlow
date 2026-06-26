@@ -46,6 +46,10 @@ _SNAP_RE = re.compile(r"cache_(\d{8})_(\d{6})\.zip$")
 #: 快照 zip 里的整库文件名(见 cache.py snapshot(): arcname='costflow.db')。
 _SNAP_DB_ARCNAME = "costflow.db"
 
+#: 非 MIRROR_ENTITIES 但需纳入按项目恢复的表(主键)。``cell_state``(Lane A 单元格覆盖, 无项目列 → 经
+#: split_rows 反查) —— split_rows 本身已在 MIRROR_ENTITIES。
+_EXTRA_TABLES: List[Tuple[str, Tuple[str, ...]]] = [("cell_state", ("record_id", "column"))]
+
 
 @dataclass(frozen=True)
 class RestoreSnapshot:
@@ -137,16 +141,26 @@ def _row_key(row: Any, key_cols: Sequence[str]) -> Tuple:
 def _scoped_rows(
     conn: sqlite3.Connection, table: str, key_cols: Sequence[str], project_id: str
 ) -> Dict[Tuple, sqlite3.Row]:
-    """某表里**属于该项目**的行(键 → 行)。本增量只处理**带 project_id 列**的表(直接过滤);
-    cell_state/split_rows 无 project_id 须经 record_id JOIN, 留后续增量(见模块说明)。表/列不存在 → 空。"""
+    """某表里**属于该项目**的行(键 → 行)。三种归属判定(实测 schema 2026-06-26):
+    ①带 ``project_id`` 列(多数 cloud_* 表)→ 直接过滤; ②``split_rows`` 自带 ``recognized_project_id`` → 直接过滤;
+    ③``cell_state`` 只有 ``record_id``(无项目列)→ 经 ``split_rows.recognized_project_id`` 反查该项目的 record_id
+    (``flow_transactions`` 无 record_id 列, 故 JOIN 走 split_rows)。判不定归属 → 不纳入(归属未定默认不恢复)。"""
     cols = set(_columns(conn, table))
-    if "project_id" not in cols or not cols:
+    if not cols:
         return {}
+    if "project_id" in cols:
+        sql = f"SELECT * FROM {table} WHERE project_id=?"  # noqa: S608 — table 来自固定注册表
+    elif "recognized_project_id" in cols:  # split_rows: 自带识别项目
+        sql = f"SELECT * FROM {table} WHERE recognized_project_id=?"  # noqa: S608
+    elif "record_id" in cols:  # cell_state: 经 split_rows 反查该项目的 record_id
+        sql = (
+            f"SELECT * FROM {table} WHERE record_id IN "  # noqa: S608
+            "(SELECT record_id FROM split_rows WHERE recognized_project_id=?)"
+        )
+    else:
+        return {}  # 无项目归属列 → 不纳入(归属未定默认不恢复)
     try:
-        rows = conn.execute(
-            f"SELECT * FROM {table} WHERE project_id=?",  # noqa: S608 — table 来自固定注册表
-            (project_id,),
-        ).fetchall()
+        rows = conn.execute(sql, (project_id,)).fetchall()
     except sqlite3.Error:
         return {}
     return {_row_key(r, key_cols): r for r in rows}
@@ -190,7 +204,7 @@ def preview_project_restore(
     - 快照有效 & 当前缺/软删 → ``revive``。
     - 当前有效 & 快照里没有(=快照后新增) → ``soft_delete``(``contested`` = 当前 updated_at > 快照时间)。
     业务内容相同 → 不列(无改动)。**绝不写库**。"""
-    table_list = list(tables) if tables is not None else _mirror_tables()
+    table_list = list(tables) if tables is not None else (_mirror_tables() + _EXTRA_TABLES)
     out: List[RestoreChange] = []
     for table, key_cols in table_list:
         snap = _scoped_rows(snap_conn, table, key_cols, project_id)

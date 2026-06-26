@@ -43,7 +43,30 @@ def _raw(path):
     return c
 
 
-def _preview(tmp_path, seed_snap, seed_live, project="P1", snap_ts=0.0):
+def _seed_split(db, row_id, record_id, project_id, amount, *, deleted=False):
+    from costflow.db import SplitRowDAO
+
+    SplitRowDAO(db).upsert_one(
+        {
+            "row_id": row_id,
+            "record_id": record_id,
+            "recognized_project_id": project_id,
+            "level": 0,
+            "sort_order": 0,
+            "split_amount": amount,
+            "is_user_modified": True,
+            "is_deleted": 1 if deleted else 0,
+        }
+    )
+
+
+def _seed_cell(db, record_id, column, value):
+    from costflow.db import CellStateDAO
+
+    CellStateDAO(db).upsert(record_id, column, value, source="user")
+
+
+def _preview(tmp_path, seed_snap, seed_live, project="P1", snap_ts=0.0, tables=None):
     # 逐个 open→seed→close(open_db 同进程复用单连接, 不能同时开两个 Database 包装)。
     snap_db = open_db(str(tmp_path / "snap.db"))
     seed_snap(snap_db)
@@ -53,7 +76,7 @@ def _preview(tmp_path, seed_snap, seed_live, project="P1", snap_ts=0.0):
     live_db.close()
     rs, rl = _raw(str(tmp_path / "snap.db")), _raw(str(tmp_path / "live.db"))
     try:
-        return pr.preview_project_restore(rl, rs, project, snap_ts, tables=_TABLES)
+        return pr.preview_project_restore(rl, rs, project, snap_ts, tables=tables or _TABLES)
     finally:
         rs.close()
         rl.close()
@@ -142,6 +165,53 @@ def test_list_snapshots_parses_and_sorts(tmp_path):
         "2026-01-02 08:00:00",
         "2026-01-01 01:00:00",
     ]  # 从新到旧
+
+
+_SPLIT = [("split_rows", ("row_id",))]
+_CELL = [("cell_state", ("record_id", "column"))]
+
+
+def test_split_rows_scoped_by_recognized_project(tmp_path):
+    """split_rows 经自带 recognized_project_id 归属项目: 改了金额 → change; 别项目的不进。"""
+    changes = _preview(
+        tmp_path,
+        lambda d: (
+            _seed_split(d, "100-L0", 100, "P1", 50.0),
+            _seed_split(d, "200-L0", 200, "P2", 9.0),
+        ),
+        lambda d: (
+            _seed_split(d, "100-L0", 100, "P1", 88.0),
+            _seed_split(d, "200-L0", 200, "P2", 9.0),
+        ),
+        tables=_SPLIT,
+    )
+    assert [(c.key, c.kind) for c in changes] == [(("100-L0",), "change")]  # P2 不进
+
+
+def test_cell_state_scoped_via_split_rows(tmp_path):
+    """cell_state 无项目列 → 经 split_rows(record_id→recognized_project_id)反查归属。改了值 → change。"""
+
+    def seed(d, val):
+        _seed_split(d, "100-L0", 100, "P1", 50.0)  # 让 record 100 归 P1
+        _seed_cell(d, 100, "sw_cost_code", val)
+
+    changes = _preview(
+        tmp_path, lambda d: seed(d, "03-12"), lambda d: seed(d, "06-11"), tables=_CELL
+    )
+    assert [(c.key, c.kind) for c in changes] == [((100, "sw_cost_code"), "change")]
+
+
+def test_cell_state_orphan_record_excluded(tmp_path):
+    """cell_state 的 record_id 在该项目 split_rows 里查不到(归属未定)→ 不纳入恢复。"""
+
+    def seed(d, val):
+        _seed_split(d, "100-L0", 100, "P1", 50.0)  # P1 只含 record 100
+        _seed_cell(d, 999, "sw_cost_code", val)  # record 999 不属 P1
+
+    changes = _preview(
+        tmp_path, lambda d: seed(d, "03-12"), lambda d: seed(d, "06-11"), tables=_CELL
+    )
+    assert changes == []  # 归属未定 → 默认不恢复
 
 
 def test_open_snapshot_db_readonly(tmp_path):

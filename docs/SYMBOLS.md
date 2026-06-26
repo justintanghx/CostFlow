@@ -3113,19 +3113,19 @@ _按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RestoreSnapshot` | 51 | 一个可恢复时间点(本地快照)。 |
-| class | `RestoreChange` | 60 | 预览里的一条"将发生的改动"。``kind`` ∈ {change, revive, soft_delete}。 |
-| function | `list_snapshots` | 69 | 枚举 ``cache_dir`` 下的快照, 按时间**从新到旧**排序(供"选时间点")。目录不存在 → 空。 |
-| function | `open_snapshot_db` | 94 | 从快照 zip 解出 ``costflow.db`` 到临时文件, **只读**打开(不经迁移, 不动快照)。 |
-| function | `close_snapshot_db` | 107 | 关连接 + 清临时文件(尽力, 不抛)。 |
-| function | `_columns `(private)`` | 120 |  |
-| function | `_business_cols `(private)`` | 127 | 该表业务列(同 mirror_write.business_cols 口径: 全列 − 主键 − 非业务列)—— 用 raw sqlite 算, 免迁移包装。 |
-| function | `_row_key `(private)`` | 133 |  |
-| function | `_scoped_rows `(private)`` | 137 | 某表里**属于该项目**的行(键 → 行)。本增量只处理**带 project_id 列**的表(直接过滤); |
-| function | `_is_active `(private)`` | 155 |  |
-| function | `_updated_at `(private)`` | 162 |  |
-| function | `_mirror_tables `(private)`` | 169 | (表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。 |
-| function | `preview_project_restore` | 179 | **只读**预览: 把该项目从当前库恢复到快照时间点, 会发生哪些改动。 |
+| class | `RestoreSnapshot` | 55 | 一个可恢复时间点(本地快照)。 |
+| class | `RestoreChange` | 64 | 预览里的一条"将发生的改动"。``kind`` ∈ {change, revive, soft_delete}。 |
+| function | `list_snapshots` | 73 | 枚举 ``cache_dir`` 下的快照, 按时间**从新到旧**排序(供"选时间点")。目录不存在 → 空。 |
+| function | `open_snapshot_db` | 98 | 从快照 zip 解出 ``costflow.db`` 到临时文件, **只读**打开(不经迁移, 不动快照)。 |
+| function | `close_snapshot_db` | 111 | 关连接 + 清临时文件(尽力, 不抛)。 |
+| function | `_columns `(private)`` | 124 |  |
+| function | `_business_cols `(private)`` | 131 | 该表业务列(同 mirror_write.business_cols 口径: 全列 − 主键 − 非业务列)—— 用 raw sqlite 算, 免迁移包装。 |
+| function | `_row_key `(private)`` | 137 |  |
+| function | `_scoped_rows `(private)`` | 141 | 某表里**属于该项目**的行(键 → 行)。三种归属判定(实测 schema 2026-06-26): |
+| function | `_is_active `(private)`` | 169 |  |
+| function | `_updated_at `(private)`` | 176 |  |
+| function | `_mirror_tables `(private)`` | 183 | (表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。 |
+| function | `preview_project_restore` | 193 | **只读**预览: 把该项目从当前库恢复到快照时间点, 会发生哪些改动。 |
 
 ### `costflow/services/project_views.py`
 
