@@ -48,7 +48,12 @@ OUTBOX_SKIP_ENTITIES: set[str] = set()
 
 #: 个别实体的额外触发条件(entity_type → WHEN 追加谓词, 放 WHEN **最前**: 廉价列判先短路, 省 subquery)。
 #: ``split_row``: 只对**用户手改行**(is_user_modified=1)入队 —— 自动派生行(=0)立即短路、不进队列。
-EXTRA_FIRE_WHEN: dict[str, str] = {"split_row": "NEW.is_user_modified=1"}
+#: ``cell_state``(S5 迁镜像, flag 开时才在 MIRROR_ENTITIES): 同理只推用户手改格(is_user_modified=1);
+#: 刷新来源的格(=0)是派生态、别机自算, 不入队。
+EXTRA_FIRE_WHEN: dict[str, str] = {
+    "split_row": "NEW.is_user_modified=1",
+    "cell_state": "NEW.is_user_modified=1",
+}
 
 #: 触发器名前缀。`cf` = CostFlow, 与服务器端 `cf_stamp_server_time` 同族。
 _PREFIX = "cf_outbox"
@@ -88,9 +93,7 @@ def _insert_body(entity_type: str, key_cols: Sequence[str], action_expr: str) ->
     )
 
 
-def trigger_statements(
-    entity_type: str, table: str, key_cols: Sequence[str]
-) -> List[str]:
+def trigger_statements(entity_type: str, table: str, key_cols: Sequence[str]) -> List[str]:
     """某实体的 4 条 DDL: drop+create(AFTER INSERT) + drop+create(AFTER UPDATE)。
 
     每次开库 DROP IF EXISTS + CREATE 重刷, 故注册表/列变更自动跟上(无陈旧触发器残留)。

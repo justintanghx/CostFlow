@@ -117,6 +117,14 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "split_row": _Mirror("split_rows", ("row_id",)),
 }
 
+#: S5: cell_state 迁镜像(默认关 = 现状 Lane A 时间戳差量推拉不变)。开(COSTFLOW_CELL_STATE_MIRROR=1)则
+#: cell_state 进 Lane B changes-feed(同步键 record_id+column, 只手改 is_user_modified=1 行入队), Lane A 推拉
+#: 旁路(见 push/pull), 从而可退役 Lane A 那 ~110 行专用代码。需 cell_state 本地列(_ensure_cell_state_sync_columns)
+#: + 服务器侧同款列 + cf_stamp_server_time(owner 另跑 SQL)。import 时读 env(切换需重启进程)。
+CELL_STATE_MIRROR = os.environ.get("COSTFLOW_CELL_STATE_MIRROR", "0") == "1"
+if CELL_STATE_MIRROR:
+    MIRROR_ENTITIES["cell_state"] = _Mirror("cell_state", ("record_id", "column"))
+
 
 class SyncEngine:
     """抽干 `sync_queue` 并推到云端镜像表 + 顺带推 cell_state 水位线。"""
@@ -221,11 +229,13 @@ class SyncEngine:
         except Exception as e:  # noqa: BLE001 — 审计同步失败不连累其余车道
             result["audit_error"] = str(e)
 
-        # 车道 A: cell_state 单元格水位线(沿用既有实现)。
-        try:
-            result["cell_state"] = self.cloud.push_local_changes(progress=progress)
-        except Exception as e:  # noqa: BLE001
-            result["cell_state_error"] = str(e)
+        # 车道 A: cell_state 单元格水位线(沿用既有实现)。S5: flag 开则 cell_state 已走 Lane B changes-feed
+        # (上面抽干队列时推), 这里旁路 Lane A 推送, 防双推。
+        if not CELL_STATE_MIRROR:
+            try:
+                result["cell_state"] = self.cloud.push_local_changes(progress=progress)
+            except Exception as e:  # noqa: BLE001
+                result["cell_state_error"] = str(e)
 
         # B6: 顺手清掉早于 7 天的终态(done/dead)队列行, 防无界增长; dead 计数报警。
         try:
@@ -494,35 +504,38 @@ class SyncEngine:
         except Exception as e:  # noqa: BLE001 — 审计同步失败不连累其余
             result["audit_error"] = str(e)
 
-        # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。
-        try:
-            applied, conflicts = self.cloud.pull_remote_changes(progress=progress)
-            result["cell_state"] = applied
-            result["cell_state_conflicts"] = len(conflicts)
-            # ★B4 冲突收件箱: 车道 A 的冲突过去只计数就丢了(最热的 ~2.6 万格表, 两人改同一格时
-            #   本地保留自己的、云端较新的被无视)。这里落地到 conflict_log 让用户能在「同步冲突」里看到
-            #   「你这格和云端不一致」。去重: 同一格只留一条未处理记录(否则每 ~20 秒拉取重算会膨胀)。
-            clog = ConflictLogDAO(self.db)
-            for cf in conflicts:
-                ekey = f"{cf.record_id}:{cf.column}"
-                if clog.has_unresolved("cell_state", ekey):
-                    continue
-                clog.append(
-                    entity_type="cell_state",
-                    entity_key=ekey,
-                    field_key=cf.column,
-                    local_value=str(cf.local_value),
-                    remote_value=str(cf.remote_value),
-                    payload={
-                        "record_id": cf.record_id,
-                        "column": cf.column,
-                        "local_ts": cf.local_updated_at,
-                        "remote_ts": cf.remote_updated_at,
-                        "note": "本地保留了你的修改; 云端有一条更新的修改未被采用。",
-                    },
-                )
-        except Exception as e:  # noqa: BLE001
-            result["cell_state_error"] = str(e)
+        # 车道 A: cell_state 单元格水位线下行(沿用既有实现, 自带 last_pull 水位线 + 冲突返回)。S5: flag 开则
+        # cell_state 已在上面 Lane B 抽干(_apply_remote 应用), 这里旁路 Lane A 下行, 防双拉/双冲突。
+        result.setdefault("cell_state", 0)
+        if not CELL_STATE_MIRROR:
+            try:
+                applied, conflicts = self.cloud.pull_remote_changes(progress=progress)
+                result["cell_state"] = applied
+                result["cell_state_conflicts"] = len(conflicts)
+                # ★B4 冲突收件箱: 车道 A 的冲突过去只计数就丢了(最热的 ~2.6 万格表, 两人改同一格时
+                #   本地保留自己的、云端较新的被无视)。这里落地到 conflict_log 让用户能在「同步冲突」里看到
+                #   「你这格和云端不一致」。去重: 同一格只留一条未处理记录(否则每 ~20 秒拉取重算会膨胀)。
+                clog = ConflictLogDAO(self.db)
+                for cf in conflicts:
+                    ekey = f"{cf.record_id}:{cf.column}"
+                    if clog.has_unresolved("cell_state", ekey):
+                        continue
+                    clog.append(
+                        entity_type="cell_state",
+                        entity_key=ekey,
+                        field_key=cf.column,
+                        local_value=str(cf.local_value),
+                        remote_value=str(cf.remote_value),
+                        payload={
+                            "record_id": cf.record_id,
+                            "column": cf.column,
+                            "local_ts": cf.local_updated_at,
+                            "remote_ts": cf.remote_updated_at,
+                            "note": "本地保留了你的修改; 云端有一条更新的修改未被采用。",
+                        },
+                    )
+            except Exception as e:  # noqa: BLE001
+                result["cell_state_error"] = str(e)
 
         progress(
             f"同步下行: 应用 {result['applied']} / 冲突 {result['conflicts']} / "

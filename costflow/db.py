@@ -1372,7 +1372,34 @@ class Database:
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
+        self._ensure_cell_state_sync_columns()
         self._ensure_outbox_triggers()
+
+    def _ensure_cell_state_sync_columns(self) -> None:
+        """S5: 给 ``cell_state`` 补镜像同步列(``org_id``/``revision``/``is_deleted``/``content_hash``)——
+        纯增量、守卫式 ALTER、幂等, **不升 SCHEMA_VERSION**(每次开库补, 避开版本号错乱风险)。
+
+        cell_state 原走 Lane A(``cloud.push_local_changes``/``pull_remote_changes`` 时间戳差量, 独立于 Lane B
+        changes-feed)。S5 把它迁成标准镜像表(同步键 ``(record_id, column)``)走 outbox/changes-feed, 从而可
+        退役 Lane A 那 ~110 行专用推拉。这些列的默认值让旧行/默认插入天然 ``org_id='local'``/``revision=1``/
+        ``is_deleted=0`` → **flag(COSTFLOW_CELL_STATE_MIRROR)关时列存在但不参与同步, 完全无害**; flag 开时
+        cell_state 进 MIRROR_ENTITIES、挂 outbox 触发器(只对 is_user_modified=1 开火)。content_hash 由 H2
+        体检守卫归一。需服务器侧 cell_state 表同步加这些列 + cf_stamp_server_time(owner 发版前另跑 SQL)。"""
+        cols = set(self._table_columns("cell_state"))
+        if not cols:
+            return  # 极早期空库, CREATE TABLE 建好后续 open 再补
+        guarded = (
+            ("org_id", "TEXT NOT NULL DEFAULT 'local'"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
+            ("content_hash", "TEXT"),
+        )
+        for name, sql_type in guarded:
+            if name not in cols:
+                try:
+                    self._conn.execute(f"ALTER TABLE cell_state ADD COLUMN {name} {sql_type}")
+                except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
+                    pass
 
     def _ensure_outbox_triggers(self) -> None:
         """同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。
@@ -2970,8 +2997,18 @@ class FlowTransactionDAO:
         R1 身份迁移(align_identities)用 record_key + 收付款/项目/原因/详情/金额; R2 冲突分诊
         (diagnose_conflicts)另用 status + 成本码/项目地址 比对源改。只取这些不拉大 blob。"""
         cols = (
-            "record_key", "payee", "payer", "desc_project", "desc_reason", "desc_details", "amount",
-            "status", "sw_cost_code", "desc_cost_code", "sw_project_addr", "desc_project_addr",
+            "record_key",
+            "payee",
+            "payer",
+            "desc_project",
+            "desc_reason",
+            "desc_details",
+            "amount",
+            "status",
+            "sw_cost_code",
+            "desc_cost_code",
+            "sw_project_addr",
+            "desc_project_addr",
         )
         return [
             {k: r[k] for k in cols}
@@ -3201,14 +3238,22 @@ class MasterDataMirrorDAO:
                 continue  # 跳过空 / 重复 project_id(防 PK 冲突崩)
             seen.add(pid)
             prepared.append(
-                (pid, str(raw["project_name"] or ""), json.dumps(raw, ensure_ascii=False, sort_keys=True))
+                (
+                    pid,
+                    str(raw["project_name"] or ""),
+                    json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                )
             )
         incoming = {pid: {"project_name": pn, "raw_json": rj} for pid, pn, rj in prepared}
         with self.db.transaction() as conn:
             # 整批没变(键集相同 + 每行 project_name/raw_json 相同)→ 跳过(import_batch_id/source_file_hash
             # 是导入凭证、每次都变, 故意不纳入比较, 否则同份 Excel 重导也被判"变了"而白白重盖几百行)。
             if mirror_write.bulk_set_unchanged(
-                conn, "cloud_project_master", org_id, "project_id", incoming,
+                conn,
+                "cloud_project_master",
+                org_id,
+                "project_id",
+                incoming,
                 ("project_name", "raw_json"),
             ):
                 return len(rows)
@@ -3298,7 +3343,11 @@ class MasterDataMirrorDAO:
         }
         with self.db.transaction() as conn:
             if mirror_write.bulk_set_unchanged(
-                conn, "cloud_vendor_master", org_id, "vendor_id", incoming,
+                conn,
+                "cloud_vendor_master",
+                org_id,
+                "vendor_id",
+                incoming,
                 ("vendor_name", "normalized_vendor_name", "raw_json"),
             ):
                 return len(rows)
@@ -4329,7 +4378,9 @@ class OffProcessCostDAO:
         # 审计 H4: 纳入 cost_item/cost_desc → 同额无收款方两笔费用(许可费 vs 检验费)得不同 id 不互相覆盖。
         kid = (
             str(id or "").strip()
-            or off_process_stable_id(project_id, cost_code, amount, pay_date, payee, cost_item, cost_desc)
+            or off_process_stable_id(
+                project_id, cost_code, amount, pay_date, payee, cost_item, cost_desc
+            )
             or uuid.uuid4().hex
         )
         now = str(time.time())
@@ -4435,19 +4486,14 @@ class CostCodeOverrideDAO:
         *,
         include_deleted: bool = False,
     ) -> "List[Dict]":
-        sql = (
-            "SELECT * FROM cloud_cost_code_overrides "
-            "WHERE org_id=? AND project_id=?"
-        )
+        sql = "SELECT * FROM cloud_cost_code_overrides WHERE org_id=? AND project_id=?"
         params: list = [org_id, project_id]
         if not include_deleted:
             sql += " AND is_deleted=0"
         sql += " ORDER BY cost_code, field_key"
         return [dict(r) for r in self.db.fetchall(sql, tuple(params))]
 
-    def get(
-        self, org_id: str, project_id: str, cost_code: str, field_key: str
-    ) -> "Optional[Dict]":
+    def get(self, org_id: str, project_id: str, cost_code: str, field_key: str) -> "Optional[Dict]":
         row = self.db.fetchone(
             "SELECT * FROM cloud_cost_code_overrides "
             "WHERE org_id=? AND project_id=? AND cost_code=? AND field_key=?",
@@ -4498,9 +4544,7 @@ class CostCodeOverrideDAO:
                 ),
             )
 
-    def soft_delete(
-        self, org_id: str, project_id: str, cost_code: str, field_key: str
-    ) -> bool:
+    def soft_delete(self, org_id: str, project_id: str, cost_code: str, field_key: str) -> bool:
         """软删一条覆盖。返回是否真的命中并改了一行(用于父级写入时判级联是否需要)。"""
         now = str(time.time())
         cur = self.db.execute(
