@@ -421,69 +421,69 @@ _Local SQLite store for all user-writable state.._
 | method | `SyncQueueDAO.mark_failed` | 5449 |  |
 | method | `SyncQueueDAO.mark_done` | 5461 |  |
 | method | `SyncQueueDAO.mark_dead` | 5467 | 试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。 |
-| method | `SyncQueueDAO.dead_count` | 5477 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
-| method | `SyncQueueDAO.dead_items` | 5482 | 卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。 |
-| method | `SyncQueueDAO.retry_dead` | 5494 | 把全部卡死(dead)项复活成 pending(attempts 归零、清旧错), 下个同步周期重推。返回复活条数。 |
-| method | `SyncQueueDAO.purge_terminal` | 5505 | 删掉早于 N 秒的**已完成**(done)行, 防队列无界增长。返回删除条数。 |
-| method | `SyncQueueDAO._row_to_dict `(private)`` | 5518 |  |
-| class | `AuditLogDAO` | 5527 | Append-only business audit log for user and sync-visible changes. |
-| method | `AuditLogDAO.__init__ `(private)`` | 5530 |  |
-| method | `AuditLogDAO.append` | 5533 |  |
-| method | `AuditLogDAO.for_entity` | 5575 |  |
-| method | `AuditLogDAO._row_to_dict `(private)`` | 5587 |  |
-| class | `ChangeLogDAO` | 5621 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
-| method | `ChangeLogDAO.__init__ `(private)`` | 5633 |  |
-| method | `ChangeLogDAO.log_insert` | 5637 |  |
-| method | `ChangeLogDAO.log_modify` | 5659 |  |
-| method | `ChangeLogDAO.log_delete` | 5685 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
-| method | `ChangeLogDAO.log_restore` | 5708 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
-| method | `ChangeLogDAO.get` | 5735 |  |
-| method | `ChangeLogDAO._kind_clause `(private)`` | 5740 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
-| method | `ChangeLogDAO.list_by_project` | 5751 |  |
-| method | `ChangeLogDAO.list_global` | 5762 |  |
-| method | `ChangeLogDAO.deleted_restorable` | 5771 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
-| class | `ConflictLogDAO` | 5787 | Local/remote conflict records resolved explicitly by sync code or users. |
-| method | `ConflictLogDAO.__init__ `(private)`` | 5790 |  |
-| method | `ConflictLogDAO.append` | 5793 |  |
-| method | `ConflictLogDAO.unresolved` | 5822 |  |
-| method | `ConflictLogDAO.unresolved_count` | 5832 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
-| method | `ConflictLogDAO.has_unresolved` | 5839 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
-| method | `ConflictLogDAO.resolve` | 5852 |  |
-| method | `ConflictLogDAO.resolve_all` | 5864 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
-| method | `ConflictLogDAO._row_to_dict `(private)`` | 5876 |  |
-| class | `SplitCacheMetaDAO` | 5885 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
-| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5888 |  |
-| method | `SplitCacheMetaDAO.get` | 5891 |  |
-| method | `SplitCacheMetaDAO.set` | 5906 |  |
-| method | `SplitCacheMetaDAO.clear` | 5922 |  |
-| class | `OcrTextCacheDAO` | 5931 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
-| method | `OcrTextCacheDAO.__init__ `(private)`` | 5936 |  |
-| method | `OcrTextCacheDAO.get` | 5939 |  |
-| method | `OcrTextCacheDAO.put` | 5953 |  |
-| method | `OcrTextCacheDAO.search` | 5972 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
-| class | `CostCodeEmbeddingDAO` | 5992 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
-| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 5997 |  |
-| method | `CostCodeEmbeddingDAO.get` | 6000 |  |
-| method | `CostCodeEmbeddingDAO.put` | 6007 |  |
-| method | `CostCodeEmbeddingDAO.all_for_model` | 6027 |  |
-| method | `CostCodeEmbeddingDAO.clear_model` | 6033 |  |
-| method | `CostCodeEmbeddingDAO._row `(private)`` | 6037 |  |
-| class | `ReconciliationResultDAO` | 6049 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
-| method | `ReconciliationResultDAO.__init__ `(private)`` | 6054 |  |
-| method | `ReconciliationResultDAO.get` | 6057 |  |
-| method | `ReconciliationResultDAO.put` | 6063 |  |
-| method | `ReconciliationResultDAO.all` | 6081 |  |
-| method | `ReconciliationResultDAO.clear` | 6089 |  |
-| method | `ReconciliationResultDAO._row `(private)`` | 6093 |  |
-| class | `KnowledgeBaseDAO` | 6104 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
-| method | `KnowledgeBaseDAO.__init__ `(private)`` | 6109 |  |
-| method | `KnowledgeBaseDAO.add` | 6112 |  |
-| method | `KnowledgeBaseDAO.all` | 6133 |  |
-| method | `KnowledgeBaseDAO.search` | 6141 |  |
-| method | `KnowledgeBaseDAO.delete` | 6151 |  |
-| method | `KnowledgeBaseDAO._row `(private)`` | 6155 |  |
-| function | `open_db` | 6176 | Open (or return the cached) database for ``path``. |
-| function | `default_db_path` | 6190 |  |
+| method | `SyncQueueDAO.dead_count` | 5484 | 卡死(dead)的同步项数 —— 非 0 说明有改动同步不出去, 该提醒管理员。 |
+| method | `SyncQueueDAO.dead_items` | 5489 | 卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。 |
+| method | `SyncQueueDAO.retry_dead` | 5501 | 把全部卡死(dead)项复活成 pending(attempts 归零、清旧错), 下个同步周期重推。返回复活条数。 |
+| method | `SyncQueueDAO.purge_terminal` | 5512 | 删掉早于 N 秒的**已完成**(done)行, 防队列无界增长。返回删除条数。 |
+| method | `SyncQueueDAO._row_to_dict `(private)`` | 5525 |  |
+| class | `AuditLogDAO` | 5534 | Append-only business audit log for user and sync-visible changes. |
+| method | `AuditLogDAO.__init__ `(private)`` | 5537 |  |
+| method | `AuditLogDAO.append` | 5540 |  |
+| method | `AuditLogDAO.for_entity` | 5582 |  |
+| method | `AuditLogDAO._row_to_dict `(private)`` | 5594 |  |
+| class | `ChangeLogDAO` | 5628 | 条23 每项目「修改记录 + 恢复被删行」—— 建在既有 append-only ``audit_log`` 之上。 |
+| method | `ChangeLogDAO.__init__ `(private)`` | 5640 |  |
+| method | `ChangeLogDAO.log_insert` | 5644 |  |
+| method | `ChangeLogDAO.log_modify` | 5666 |  |
+| method | `ChangeLogDAO.log_delete` | 5692 | 记一笔删除; ``payload`` = 被删行的整行快照(供恢复, 尤其硬删的拆分行)。 |
+| method | `ChangeLogDAO.log_restore` | 5715 | 把某条 delete 记录标记为「已恢复」(写 ``restored_at/by``), 并追加一条 restore 记录 |
+| method | `ChangeLogDAO.get` | 5742 |  |
+| method | `ChangeLogDAO._kind_clause `(private)`` | 5747 | ``kind`` ∈ {data, admin, all} → 追加的 entity_type 过滤 SQL 片段 + 参数。 |
+| method | `ChangeLogDAO.list_by_project` | 5758 |  |
+| method | `ChangeLogDAO.list_global` | 5769 |  |
+| method | `ChangeLogDAO.deleted_restorable` | 5778 | action=delete 且尚未恢复(``restored_at IS NULL``)的记录 = 可恢复列表。 |
+| class | `ConflictLogDAO` | 5794 | Local/remote conflict records resolved explicitly by sync code or users. |
+| method | `ConflictLogDAO.__init__ `(private)`` | 5797 |  |
+| method | `ConflictLogDAO.append` | 5800 |  |
+| method | `ConflictLogDAO.unresolved` | 5829 |  |
+| method | `ConflictLogDAO.unresolved_count` | 5839 | 未处理冲突条数(给账户菜单角标/收件箱标题用, 比拉全表轻)。 |
+| method | `ConflictLogDAO.has_unresolved` | 5846 | 该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算, |
+| method | `ConflictLogDAO.resolve` | 5859 |  |
+| method | `ConflictLogDAO.resolve_all` | 5871 | 一键把所有未处理冲突标记已处理(收件箱「全部标记已处理」)。返回处理条数。 |
+| method | `ConflictLogDAO._row_to_dict `(private)`` | 5883 |  |
+| class | `SplitCacheMetaDAO` | 5892 | Fingerprint store for the persistent split-row cache (Phase 1.5). |
+| method | `SplitCacheMetaDAO.__init__ `(private)`` | 5895 |  |
+| method | `SplitCacheMetaDAO.get` | 5898 |  |
+| method | `SplitCacheMetaDAO.set` | 5913 |  |
+| method | `SplitCacheMetaDAO.clear` | 5929 |  |
+| class | `OcrTextCacheDAO` | 5938 | 附件 OCR 文字缓存(F-M1): 同一文件只 OCR 一次; 支撑全文搜索(M5)。 |
+| method | `OcrTextCacheDAO.__init__ `(private)`` | 5943 |  |
+| method | `OcrTextCacheDAO.get` | 5946 |  |
+| method | `OcrTextCacheDAO.put` | 5960 |  |
+| method | `OcrTextCacheDAO.search` | 5979 | 全文(子串)搜索 OCR 文字, 返回命中文件(M5 附件全文搜索)。 |
+| class | `CostCodeEmbeddingDAO` | 5999 | 科目释义描述的嵌入向量缓存(F-M3): 字典描述算一次, 之后秒级语义匹配。 |
+| method | `CostCodeEmbeddingDAO.__init__ `(private)`` | 6004 |  |
+| method | `CostCodeEmbeddingDAO.get` | 6007 |  |
+| method | `CostCodeEmbeddingDAO.put` | 6014 |  |
+| method | `CostCodeEmbeddingDAO.all_for_model` | 6034 |  |
+| method | `CostCodeEmbeddingDAO.clear_model` | 6040 |  |
+| method | `CostCodeEmbeddingDAO._row `(private)`` | 6044 |  |
+| class | `ReconciliationResultDAO` | 6056 | 本地对账结果缓存(F-M2/M4): 每行最近一次对账(系统值/AI值/判定/建议 JSON)。 |
+| method | `ReconciliationResultDAO.__init__ `(private)`` | 6061 |  |
+| method | `ReconciliationResultDAO.get` | 6064 |  |
+| method | `ReconciliationResultDAO.put` | 6070 |  |
+| method | `ReconciliationResultDAO.all` | 6088 |  |
+| method | `ReconciliationResultDAO.clear` | 6096 |  |
+| method | `ReconciliationResultDAO._row `(private)`` | 6100 |  |
+| class | `KnowledgeBaseDAO` | 6111 | 本地知识库(F-M7): 对话/笔记条目, 可带嵌入向量做语义检索(RAG)。 |
+| method | `KnowledgeBaseDAO.__init__ `(private)`` | 6116 |  |
+| method | `KnowledgeBaseDAO.add` | 6119 |  |
+| method | `KnowledgeBaseDAO.all` | 6140 |  |
+| method | `KnowledgeBaseDAO.search` | 6148 |  |
+| method | `KnowledgeBaseDAO.delete` | 6158 |  |
+| method | `KnowledgeBaseDAO._row `(private)`` | 6162 |  |
+| function | `open_db` | 6183 | Open (or return the cached) database for ``path``. |
+| function | `default_db_path` | 6197 |  |
 
 ### `costflow/dynamic_cost.py`
 

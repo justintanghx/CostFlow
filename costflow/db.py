@@ -5468,9 +5468,16 @@ class SyncQueueDAO:
         """试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。
 
         否则它永远停在 ``pending``, 每个同步周期被重扫、且它那条改动**永远同步不出去**还无人知晓。
-        置 dead 后离开 pending 扫描; ``dead_count`` 供管理面板报警, ``purge_terminal`` 定期清。"""
+        置 dead 后离开 pending 扫描; ``dead_count`` 供管理面板报警, ``purge_terminal`` 定期清。
+
+        ★S4(2026-06-26 审计): **保留 mark_failed 已存的真实推送错误**(RLS/FK/网络等具体 HTTP 错), 不被
+        本次置 dead 的兜底泛词(如 'exceeded MAX_ATTEMPTS')覆盖 —— 否则「同步失败」面板只显无用泛词、查不到
+        真因。``COALESCE(NULLIF(last_error,''), NULLIF(?,''), 'dead')``: 已有真因则留它, 否则用传入文案, 再否则
+        'dead'。(毒丸项达上限前必经多次 mark_failed, 故 last_error 通常已是真因。)"""
         self.db.execute(
-            "UPDATE sync_queue SET status='dead', last_error=?, updated_at=? WHERE id=?",
+            "UPDATE sync_queue SET status='dead', "
+            "last_error=COALESCE(NULLIF(last_error,''), NULLIF(?,''), 'dead'), "
+            "updated_at=? WHERE id=?",
             (error, time.time(), queue_id),
         )
 

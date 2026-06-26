@@ -65,6 +65,30 @@ def test_purge_keeps_dead_drops_done(tmp_path):
     db.close()
 
 
+def test_mark_dead_preserves_real_error(tmp_path):
+    """S4: mark_failed 已存真实推送错误(RLS/FK), 之后置 dead 的兜底泛词不得覆盖它(否则面板查不到真因)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    dao = SyncQueueDAO(db)
+    qid = dao.enqueue(
+        entity_type="contract_ledger_line", entity_key="L1", action="upsert", payload={}
+    )
+    dao.mark_failed(qid, "PostgREST 403: new row violates row-level security policy")
+    dao.mark_dead(qid, "exceeded MAX_ATTEMPTS")  # 兜底泛词不该覆盖真因
+    items = dao.dead_items()
+    assert len(items) == 1 and "row-level security" in str(items[0]["last_error"])
+    db.close()
+
+
+def test_mark_dead_fallback_when_no_real_error(tmp_path):
+    """从无真实错误(没经 mark_failed)时, 置 dead 落兜底文案。"""
+    db = open_db(str(tmp_path / "t.db"))
+    dao = SyncQueueDAO(db)
+    qid = dao.enqueue(entity_type="vendor", entity_key="v1", action="upsert", payload={})
+    dao.mark_dead(qid, "exceeded MAX_ATTEMPTS")
+    assert dao.dead_items()[0]["last_error"] == "exceeded MAX_ATTEMPTS"
+    db.close()
+
+
 def test_dead_queue_count_helper(tmp_path):
     from costflow.views.dead_queue_dialog import dead_queue_count
 
