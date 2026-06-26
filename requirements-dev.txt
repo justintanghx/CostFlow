@@ -9,5 +9,10 @@
 
 pytest>=8.0          # test runner
 pytest-qt>=4.4       # headless Qt fixtures (offscreen) for GUI tests
-ruff>=0.6            # linter + formatter
+# ruff —— 精确锁版本(不是 >=): pre-commit hook 与 CI(.github/workflows/ci.yml「Ruff (tests/)」)
+# 必须用同一个 ruff, 否则会「hook 过了、CI 却因格式规则不同而红」。ruff 的格式规则在小版本之间也
+# 会变, 所以只能精确锁、范围锁不保证一致。
+# ↓ 想升级 ruff 时: ①改下面这个版本号 → ②跑 `python -m ruff format tests` + `python -m ruff check tests`
+#   把 tests/ 在新版下重新格式化/修干净 → ③再提交(跳过这步 CI 会红)。
+ruff==0.15.15        # linter + formatter(精确锁, 升级步骤见上)
 pre-commit>=3.0      # git pre-commit hooks (see .pre-commit-config.yaml)
