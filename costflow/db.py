@@ -2464,6 +2464,17 @@ class CellStateDAO:
             )
             if existing and existing["is_user_modified"]:
                 return
+        ts = time.time()
+        if is_user:
+            # ★审计 H2 修(2026-06-26): cell_state 走 Lane A 时间戳差量推送(cloud.py push_local_changes
+            # `WHERE updated_at > last_push`)。本机系统钟回拨(NTP 步退/手改时间/VM 恢复)后, time.time() 可能
+            # **小于**已推水位线 last_push → 这条真实编辑永远选不到 → 永不上推、别机永远收不到(数据遗漏)。
+            # 全局单调钳制: 用户写的 updated_at 至少比 cell_state 现有最大值大一点 → 严格递增、永远 > 任何
+            # 历史水位线, 与本机钟回拨彻底解耦。云端 cf_stamp_server_time 落地时会重盖, 不影响跨机 LWW 排序。
+            row = self.db.fetchone("SELECT COALESCE(MAX(updated_at), 0) AS m FROM cell_state")
+            floor = (float(row["m"]) if row and row["m"] is not None else 0.0) + 0.001
+            if ts < floor:
+                ts = floor
         self.db.execute(
             """
             INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified)
@@ -2474,7 +2485,7 @@ class CellStateDAO:
                 updated_at=excluded.updated_at,
                 is_user_modified=excluded.is_user_modified
             """,
-            (record_id, column, value, source, time.time(), is_user),
+            (record_id, column, value, source, ts, is_user),
         )
 
     def all_overrides(self) -> Dict[Tuple[int, str], CellOverride]:
