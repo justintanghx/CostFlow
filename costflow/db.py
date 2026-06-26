@@ -1137,6 +1137,8 @@ class Database:
                 contract_status TEXT,
                 contract_kind TEXT,
                 attachment_url TEXT,
+                preview_url TEXT,
+                download_url TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 revision INTEGER NOT NULL DEFAULT 1,
@@ -1373,6 +1375,7 @@ class Database:
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
         self._ensure_cell_state_sync_columns()
+        self._ensure_contract_ledger_link_columns()
         self._ensure_outbox_triggers()
 
     def _ensure_cell_state_sync_columns(self) -> None:
@@ -1398,6 +1401,25 @@ class Database:
             if name not in cols:
                 try:
                     self._conn.execute(f"ALTER TABLE cell_state ADD COLUMN {name} {sql_type}")
+                except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
+                    pass
+
+    def _ensure_contract_ledger_link_columns(self) -> None:
+        """合同台账「预览链接 / 下载链接」两列(owner 2026-06-27): 守卫式 ALTER、幂等、**不升 SCHEMA_VERSION**
+        (每次开库补, 避开多窗口版本号错乱风险, 同 :meth:`_ensure_cell_state_sync_columns`)。
+
+        两列由用户导入的合同台账表格自带(可空), 随合同头走 Lane B 同步(``business_cols`` 机器派生自动纳入指纹)。
+        旧行/无链接合同天然 NULL, 显示层一律 try/except 兼容。**服务器侧 cloud_contract_ledger 须先加同名两列**
+        (owner 已 ALTER), 否则带新列整行 push 被 PostgREST 以「列不存在」打回变 dead。"""
+        cols = set(self._table_columns("cloud_contract_ledger"))
+        if not cols:
+            return  # 极早期空库, CREATE TABLE 建好后续 open 再补
+        for name in ("preview_url", "download_url"):
+            if name not in cols:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE cloud_contract_ledger ADD COLUMN {name} TEXT"
+                    )
                 except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
                     pass
 
@@ -3903,6 +3925,8 @@ class ContractLedgerDAO:
         contract_kind: str = "",
         contracting_method: str = "",
         award_status: str = "",
+        preview_url: str = "",
+        download_url: str = "",
         raw_json: Optional[str] = None,
     ) -> str:
         import uuid
@@ -3919,6 +3943,11 @@ class ContractLedgerDAO:
         # raw_json 留给 M1 存合同头多选项目清单(project_ids)等扩展; None=不改既有值。
         keep_raw = raw_json is None
         raw = "" if raw_json is None else str(raw_json)
+        # 预览/下载链接(owner 2026-06-27): owner D4「有值更新、空白保留」——导入表格留空的链接绝不清空已有值。
+        # 实现同 keep_raw: 只在**非空**时放进 resulting(否则空白导入会被写入闸误判「变了」而空转写库+入队);
+        # INSERT 存传入值(可空), 冲突时 CASE「excluded 非空才覆盖、否则保留库值」。
+        pv = str(preview_url or "")
+        dl = str(download_url or "")
         # S2 集中写入闸(根治"重导=全新"): 这次要写的业务列结果若与库里现有行逐列全等 → 早返不写、
         # 不触发器、不入队、不重盖 updated_at/revision(就是它把 2 周前的老合同一次次打"新"标签卡死)。
         # keep_raw=True 时 raw_json 保持原值故不纳入比较; 否则纳入。is_deleted=0(本次必为活行)纳入 →
@@ -3941,6 +3970,10 @@ class ContractLedgerDAO:
         }
         if not keep_raw:
             resulting["raw_json"] = raw
+        if pv:
+            resulting["preview_url"] = pv  # 非空才纳入比较(空=保留, 不算变)
+        if dl:
+            resulting["download_url"] = dl
         skip, chash = mirror_write.evaluate_upsert(
             self.db, "cloud_contract_ledger", "org_id=? AND id=?", (org_id, cid), resulting
         )
@@ -3952,9 +3985,9 @@ class ContractLedgerDAO:
                 INSERT INTO cloud_contract_ledger(
                     id, org_id, contract_no, contract_name, vendor_id, vendor_name,
                     contract_amount, signed_date, remark, project_id, contract_kind,
-                    contracting_method, award_status, raw_json,
+                    contracting_method, award_status, preview_url, download_url, raw_json,
                     created_at, updated_at, revision, is_deleted, deleted_at, content_hash
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET
                     contract_no=excluded.contract_no,
                     contract_name=excluded.contract_name,
@@ -3967,6 +4000,10 @@ class ContractLedgerDAO:
                     contract_kind=excluded.contract_kind,
                     contracting_method=excluded.contracting_method,
                     award_status=excluded.award_status,
+                    preview_url=CASE WHEN excluded.preview_url IS NOT NULL AND excluded.preview_url<>''
+                                THEN excluded.preview_url ELSE cloud_contract_ledger.preview_url END,
+                    download_url=CASE WHEN excluded.download_url IS NOT NULL AND excluded.download_url<>''
+                                THEN excluded.download_url ELSE cloud_contract_ledger.download_url END,
                     raw_json=CASE WHEN ? THEN cloud_contract_ledger.raw_json ELSE excluded.raw_json END,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_ledger.revision+1,
@@ -3986,6 +4023,8 @@ class ContractLedgerDAO:
                     contract_kind,
                     contracting_method,
                     award_status,
+                    pv,
+                    dl,
                     raw,
                     now,
                     now,

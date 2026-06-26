@@ -2216,6 +2216,8 @@ class AnalysisMixin:
                 TargetSpec("awarded_flag", "Awarded (1/0)", hint="Apex: 1=中标旗标"),
                 TargetSpec("awarded_bidder", "Awarded Bidder", hint="Apex: 中标供应商"),
                 TargetSpec("signed_date", "报价/签订日期"),
+                TargetSpec("preview_link", "预览链接", hint="可点开的合同预览网址"),
+                TargetSpec("download_link", "下载链接", hint="可点开的合同下载网址"),
                 TargetSpec("remark", "备注"),
             ]
             dlg = ColumnMappingDialog(src_cols, targets, title="合同台账列匹配", parent=self)
@@ -2328,6 +2330,8 @@ class AnalysisMixin:
                 remark=rec.get("remark") or "",
                 project_id=std,
                 award_status=award_label(cat) if has_award else "",
+                preview_url=rec.get("preview_link") or "",  # owner 2026-06-27: 链接两列(空白保留)
+                download_url=rec.get("download_link") or "",
                 raw_json=json.dumps({"project_ids": stds}, ensure_ascii=False),
             )
             # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。

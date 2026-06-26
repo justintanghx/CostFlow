@@ -496,5 +496,128 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(len(self.dao.list_contracts("local")), 2)
 
 
+class ContractLinkColumnsTest(unittest.TestCase):
+    """预览链接/下载链接两列(owner 2026-06-27·D4 有值更新/空白保留)。"""
+
+    def setUp(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = handle.name
+        handle.close()
+        self.db = open_db(self.db_path)
+        self.dao = ContractLedgerDAO(self.db)
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        try:
+            self.db.close()
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(self.db_path + suffix)
+                except FileNotFoundError:
+                    pass
+
+    def _row(self, cid):
+        return self.db.fetchone(
+            "SELECT preview_url, download_url, revision FROM cloud_contract_ledger WHERE id=?",
+            (cid,),
+        )
+
+    def test_columns_exist(self):
+        cols = set(self.db._table_columns("cloud_contract_ledger"))
+        self.assertIn("preview_url", cols)
+        self.assertIn("download_url", cols)
+
+    def test_new_contract_stores_links(self):
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="http://prev/1",
+            download_url="http://dl/1",
+        )
+        r = self._row(cid)
+        self.assertEqual(r["preview_url"], "http://prev/1")
+        self.assertEqual(r["download_url"], "http://dl/1")
+
+    def test_blank_import_keeps_existing(self):
+        """D4 空白保留: 重导链接列留空 → 绝不清空已有链接。"""
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="http://prev/1",
+            download_url="http://dl/1",
+        )
+        r1 = self._row(cid)
+        # 同一合同重导(链接留空), 其它字段不变。
+        self.dao.upsert_contract(
+            "local",
+            contract_id=cid,
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="",
+            download_url="",
+        )
+        r2 = self._row(cid)
+        self.assertEqual(r2["preview_url"], "http://prev/1", "空白导入不应清空预览链接")
+        self.assertEqual(r2["download_url"], "http://dl/1")
+        self.assertEqual(r2["revision"], r1["revision"], "★全等(链接留空=保留)应 no-op 不写")
+
+    def test_nonblank_import_updates(self):
+        """D4 有值更新: 新表格链接非空 → 覆盖已有。"""
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="http://prev/1",
+        )
+        r1 = self._row(cid)
+        self.dao.upsert_contract(
+            "local",
+            contract_id=cid,
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="http://prev/2",
+        )
+        r2 = self._row(cid)
+        self.assertEqual(r2["preview_url"], "http://prev/2")
+        self.assertEqual(r2["revision"], r1["revision"] + 1, "真改链接应写库+revision+1")
+
+    def test_only_link_change_empty_to_value_writes(self):
+        """老合同无链接(空) → 重导补上链接(空→非空)确实写库。"""
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+        )
+        r1 = self._row(cid)
+        self.assertIn(r1["preview_url"], (None, ""))
+        self.dao.upsert_contract(
+            "local",
+            contract_id=cid,
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            download_url="http://dl/new",
+        )
+        r2 = self._row(cid)
+        self.assertEqual(r2["download_url"], "http://dl/new")
+        self.assertEqual(r2["revision"], r1["revision"] + 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,9 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
         "报价/签订日期", "报价签订日期", "签订日期", "报价日期",
         "date proposed", "date requested", "signed date", "日期",
     ],
+    # owner 2026-06-27: 预览链接 / 下载链接(用户导入表格自带、可空; 随合同头同步, 科目视角可点开网址)。
+    "preview_link": ["预览链接", "预览", "preview link", "preview"],
+    "download_link": ["下载链接", "下载", "download link", "download"],
     "remark": ["备注", "说明", "remark", "notes", "note", "quotation remarks"],
 }
 
