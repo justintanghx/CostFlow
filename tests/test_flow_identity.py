@@ -11,7 +11,15 @@ from costflow.schema import record_id_for_key
 from costflow.services.flow_identity import HIGH, REVIEW, align_identities, similarity
 
 
-def _flow(key, payee="Vendor A", payer="Payer1", project="Proj X", reason="材料款", details="发票001", amount=1000):
+def _flow(
+    key,
+    payee="Vendor A",
+    payer="Payer1",
+    project="Proj X",
+    reason="材料款",
+    details="发票001",
+    amount=1000,
+):
     return {
         "record_key": key,
         "payee": payee,
@@ -64,8 +72,13 @@ def test_different_payee_not_migrated():
 def test_genuinely_new_flow_not_migrated():
     old = _flow("s:fingerprint:O", payee="V", details="invoice100")
     new = _flow(  # 同收款方但其余全不同 → 仅 payee 0.4 < REVIEW → 不配
-        "s:fingerprint:N", payee="V", payer="别人", project="别项目", reason="别原因",
-        details="完全不同", amount=99999,
+        "s:fingerprint:N",
+        payee="V",
+        payer="别人",
+        project="别项目",
+        reason="别原因",
+        details="完全不同",
+        amount=99999,
     )
     plan = align_identities([old], [new], {_rid("s:fingerprint:O")})
     assert plan.migrations == [] and plan.reviews == []
@@ -74,7 +87,9 @@ def test_genuinely_new_flow_not_migrated():
 # ---- 中等把握 → 转复核(不自动迁移) ------------------------------------------
 def test_medium_confidence_goes_to_review():
     old = _flow("s:fingerprint:O", payer="P1", reason="R1", details="D1", amount=1000)
-    new = _flow("s:fingerprint:N", payer="P2", reason="R2", details="D2", amount=5000)  # 仅 payee+project 同
+    new = _flow(
+        "s:fingerprint:N", payer="P2", reason="R2", details="D2", amount=5000
+    )  # 仅 payee+project 同
     plan = align_identities([old], [new], {_rid("s:fingerprint:O")})
     assert plan.migrations == []
     assert len(plan.reviews) == 1 and REVIEW <= plan.reviews[0].score < HIGH
@@ -107,7 +122,9 @@ def test_request_keyed_not_considered():
 
 def test_empty_inputs():
     assert align_identities([], [], set()).migrations == []
-    assert align_identities([_flow("s:fingerprint:O")], [], {_rid("s:fingerprint:O")}).migrations == []
+    assert (
+        align_identities([_flow("s:fingerprint:O")], [], {_rid("s:fingerprint:O")}).migrations == []
+    )
 
 
 # ---- similarity 直接边界 ------------------------------------------------------

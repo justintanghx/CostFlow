@@ -214,7 +214,6 @@ def test_override_service_snapshot_restore_roundtrip(loaded_window):
 
 def test_structural_edit_path_unchanged(loaded_window):
     """回归: 结构性编辑(识别项目名称等)仍走 SplitRestructureCommand, 不被全量可撤销改造影响。"""
-    from costflow.app.controllers.editing import SplitRestructureCommand
 
     window = loaded_window
     recs = window._costflow_records

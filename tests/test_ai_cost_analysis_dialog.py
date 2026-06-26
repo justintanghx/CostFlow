@@ -26,7 +26,12 @@ _CODES = [("03-30-0010", "Concrete Slab"), ("06-11-0010", "Framing Labor")]
 def _rows():
     return [
         {"project": "924 Magnolia Dr", "code": "03-30-0010", "amount": 500.0, "location": "室内"},
-        {"project": "924 Magnolia Dr", "code": "06-11-0010", "amount": 500.0, "location": "室外红线场内"},
+        {
+            "project": "924 Magnolia Dr",
+            "code": "06-11-0010",
+            "amount": 500.0,
+            "location": "室外红线场内",
+        },
     ]
 
 

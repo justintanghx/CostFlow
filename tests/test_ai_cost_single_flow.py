@@ -86,7 +86,9 @@ def test_run_analysis_invokes_worker_with_payload_and_flow_amount(
     captured = {}
 
     class _FakeWorker:
-        def __init__(self, payload, index, flow_amount, *, vision_fn=None, chat_fn=None, parent=None):
+        def __init__(
+            self, payload, index, flow_amount, *, vision_fn=None, chat_fn=None, parent=None
+        ):
             captured["payload"] = payload
             captured["flow_amount"] = flow_amount
             captured["index"] = index
@@ -101,11 +103,9 @@ def test_run_analysis_invokes_worker_with_payload_and_flow_amount(
         def start(self):
             captured["started"] = True
 
-    monkeypatch.setattr(
-        "costflow.workers.ai_cost_worker.AICostAnalysisWorker", _FakeWorker
-    )
+    monkeypatch.setattr("costflow.workers.ai_cost_worker.AICostAnalysisWorker", _FakeWorker)
     # chat_fn 可用(避免"云端不可用"早退)。
-    monkeypatch.setattr(window, "_v2_gateway_code_matcher", lambda: (lambda m: "{}"))
+    monkeypatch.setattr(window, "_v2_gateway_code_matcher", lambda: lambda m: "{}")
 
     window._v2_ai_cost_run_analysis(rec.record_id, rec, str(p))
     assert captured.get("started") is True
@@ -134,7 +134,7 @@ def test_run_analysis_blocks_when_gateway_unavailable(loaded_window, tmp_path, m
     monkeypatch.setattr("costflow.workers.ai_cost_worker.AICostAnalysisWorker", _NoStartWorker)
     # 网关不可用: chat_fn=None + 文本 payload → 应早退、不起 worker。
     monkeypatch.setattr(window, "_v2_gateway_code_matcher", lambda: None)
-    monkeypatch.setattr(window, "_v2_gateway_token_provider", lambda: (lambda: None))
+    monkeypatch.setattr(window, "_v2_gateway_token_provider", lambda: lambda: None)
 
     window._v2_ai_cost_run_analysis(rec.record_id, rec, str(p))
     assert started["v"] is False
@@ -161,9 +161,7 @@ def _patch_dialog(monkeypatch, outcome, result_rows):
         def result_rows(self):
             return self._rows
 
-    monkeypatch.setattr(
-        "costflow.views.ai_cost_analysis_dialog.AICostAnalysisDialog", _StubDialog
-    )
+    monkeypatch.setattr("costflow.views.ai_cost_analysis_dialog.AICostAnalysisDialog", _StubDialog)
 
 
 def test_on_analyzed_apply_lands_split_and_records_applied(loaded_window, monkeypatch):
@@ -174,7 +172,12 @@ def test_on_analyzed_apply_lands_split_and_records_applied(loaded_window, monkey
     # AI 两笔合 990(同项目) → 应用时差 +10 吸收末项 → Σ=1000=flow_amount。
     rows = [
         {"project": "100 Main St", "code": "04-02-0010", "amount": 500.0, "location": "室内"},
-        {"project": "100 Main St", "code": "04-02-0010", "amount": 490.0, "location": "室外红线场内"},
+        {
+            "project": "100 Main St",
+            "code": "04-02-0010",
+            "amount": 490.0,
+            "location": "室外红线场内",
+        },
     ]
     _patch_dialog(monkeypatch, "apply", rows)
     result = {"rows": rows, "total": 990.0, "advice": "价格合理", "warnings": {"out_of_dict": 0}}
@@ -230,9 +233,7 @@ def test_on_analyzed_error_no_rows_aborts(loaded_window, monkeypatch):
         def __init__(self, *a, **k):
             called["dialog"] = True
 
-    monkeypatch.setattr(
-        "costflow.views.ai_cost_analysis_dialog.AICostAnalysisDialog", _NeverDialog
-    )
+    monkeypatch.setattr("costflow.views.ai_cost_analysis_dialog.AICostAnalysisDialog", _NeverDialog)
     window._v2_ai_cost_on_analyzed(rec, 1000.0, {"rows": [], "error": "段一失败"})
     assert called["dialog"] is False
 
@@ -250,7 +251,9 @@ def test_single_entry_not_downloaded_prompts_no_analyze(loaded_window, monkeypat
     # 默认 _silence_dialogs 把 question 桩成 No → 点否。
     triggered = {"download": False, "run": False}
     monkeypatch.setattr(
-        window, "_v2_ai_cost_download_then_analyze", lambda rid: triggered.__setitem__("download", True)
+        window,
+        "_v2_ai_cost_download_then_analyze",
+        lambda rid: triggered.__setitem__("download", True),
     )
     monkeypatch.setattr(
         window, "_v2_ai_cost_run_analysis", lambda *a, **k: triggered.__setitem__("run", True)
@@ -266,10 +269,14 @@ def test_single_entry_not_downloaded_yes_triggers_download(loaded_window, monkey
     window = loaded_window
     rec = _first_record(window)
     window.save_dir = ""
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+    )
     triggered = {"download": False}
     monkeypatch.setattr(
-        window, "_v2_ai_cost_download_then_analyze", lambda rid: triggered.__setitem__("download", True)
+        window,
+        "_v2_ai_cost_download_then_analyze",
+        lambda rid: triggered.__setitem__("download", True),
     )
     window._v2_ai_cost_analysis_single(rec.record_id)
     assert triggered["download"] is True

@@ -25,9 +25,7 @@ class FormatIngestSummaryTest(unittest.TestCase):
 
     def test_reimport_migration_and_conflicts(self):
         # R1/R2: 迁移数 + 待复核数追加进摘要。
-        s = format_ingest_summary(
-            "Speed Lark", 100, 0, [], conflicts_logged=3, identity_migrated=2
-        )
+        s = format_ingest_summary("Speed Lark", 100, 0, [], conflicts_logged=3, identity_migrated=2)
         self.assertIn("本次共 100 行", s)
         self.assertIn("自动迁移 2 笔", s)
         self.assertIn("3 笔流程源已变更", s)

@@ -17,33 +17,261 @@ from costflow.services.sync_engine import MIRROR_ENTITIES
 
 # 冻结快照: 各镜像表代码派生的业务列(排序)。新增/删除列会改变它 → 测试红 → 人工分类后更新此快照。
 EXPECTED_BUSINESS_COLS = {
-    "cloud_project_profile": ["adu_balcony_deck_area", "adu_garage_area", "adu_living_area", "adu_porch_area", "area_type", "construction_type", "cost_owner", "floor_count", "house_type", "is_deleted", "latest_progress", "main_balcony_deck_area", "main_exterior_wall_area", "main_floor_1_area", "main_floor_2_area", "main_floor_3_area", "main_garage_area", "main_living_area", "main_porch_area", "main_roof_area", "occupancy_group", "plot_area", "project_type", "raw_json", "zone"],
-    "cloud_project_cost_overrides": ["default_value_at_edit", "is_deleted", "override_value", "raw_json", "reason"],
-    "cloud_cost_code_overrides": ["default_value_at_edit", "is_deleted", "override_value", "raw_json", "reason"],
-    "cloud_project_mapping": ["confidence", "flow_count", "is_deleted", "mapping_method", "mapping_state", "project_id", "raw_json", "split_amount_total"],
+    "cloud_project_profile": [
+        "adu_balcony_deck_area",
+        "adu_garage_area",
+        "adu_living_area",
+        "adu_porch_area",
+        "area_type",
+        "construction_type",
+        "cost_owner",
+        "floor_count",
+        "house_type",
+        "is_deleted",
+        "latest_progress",
+        "main_balcony_deck_area",
+        "main_exterior_wall_area",
+        "main_floor_1_area",
+        "main_floor_2_area",
+        "main_floor_3_area",
+        "main_garage_area",
+        "main_living_area",
+        "main_porch_area",
+        "main_roof_area",
+        "occupancy_group",
+        "plot_area",
+        "project_type",
+        "raw_json",
+        "zone",
+    ],
+    "cloud_project_cost_overrides": [
+        "default_value_at_edit",
+        "is_deleted",
+        "override_value",
+        "raw_json",
+        "reason",
+    ],
+    "cloud_cost_code_overrides": [
+        "default_value_at_edit",
+        "is_deleted",
+        "override_value",
+        "raw_json",
+        "reason",
+    ],
+    "cloud_project_mapping": [
+        "confidence",
+        "flow_count",
+        "is_deleted",
+        "mapping_method",
+        "mapping_state",
+        "project_id",
+        "raw_json",
+        "split_amount_total",
+    ],
     "cloud_project_master": ["is_deleted", "project_name", "raw_json", "source"],
-    "cloud_vendor_master": ["is_deleted", "normalized_vendor_name", "raw_json", "scope_of_work", "source", "vendor_name"],
-    "cloud_vendor_mapping": ["confidence", "is_deleted", "mapping_method", "mapping_state", "raw_json", "vendor_id", "vendor_name"],
-    "cloud_cost_code_dict": ["desc_zh", "description", "is_deleted", "level", "raw_json", "scope_en", "scope_zh", "sort_index", "source"],
+    "cloud_vendor_master": [
+        "is_deleted",
+        "normalized_vendor_name",
+        "raw_json",
+        "scope_of_work",
+        "source",
+        "vendor_name",
+    ],
+    "cloud_vendor_mapping": [
+        "confidence",
+        "is_deleted",
+        "mapping_method",
+        "mapping_state",
+        "raw_json",
+        "vendor_id",
+        "vendor_name",
+    ],
+    "cloud_cost_code_dict": [
+        "desc_zh",
+        "description",
+        "is_deleted",
+        "level",
+        "raw_json",
+        "scope_en",
+        "scope_zh",
+        "sort_index",
+        "source",
+    ],
     "cloud_custom_cell_values": ["is_deleted", "raw_json", "value"],
-    "cloud_contract_ledger": ["attachment_url", "award_status", "contract_amount", "contract_kind", "contract_name", "contract_no", "contract_plan_name", "contract_plan_no", "contract_status", "contract_type", "contracting_method", "is_deleted", "payment_terms", "project_id", "raw_json", "remark", "signed_date", "vendor_id", "vendor_name"],
-    "cloud_contract_ledger_lines": ["contract_id", "is_deleted", "project_id", "raw_json", "scope_cost_code", "split_amount"],
-    "cloud_worker_master": ["day_rate", "effective_date", "hour_rate", "is_deleted", "labor_trade", "raw_json", "scope_cost_code", "worker_name"],
-    "cloud_off_process_cost": ["amount", "cost_code", "cost_desc", "cost_item", "include_in_dynamic", "is_deleted", "pay_date", "payee", "project_id", "project_name", "raw_json", "vendor_id"],
-    "ai_cost_analysis": ["advice", "created_by", "is_deleted", "project_id", "raw_json", "record_id", "reported_total", "rows_json", "status", "warnings_json"],
-    "cloud_permission_rules": ["action", "effect", "is_deleted", "raw_json", "scope_type", "scope_value", "subject_id", "subject_type"],
-    "cloud_project_budget_versions": ["budget_amount", "column_label_map_json", "header_row_number", "imported_by", "is_current", "is_deleted", "original_columns_json", "raw_json", "recognized_json", "snapshot_json", "source_file_name", "source_sheet_name", "summary_row_index", "summary_row_manual"],
+    "cloud_contract_ledger": [
+        "attachment_url",
+        "award_status",
+        "contract_amount",
+        "contract_kind",
+        "contract_name",
+        "contract_no",
+        "contract_plan_name",
+        "contract_plan_no",
+        "contract_status",
+        "contract_type",
+        "contracting_method",
+        "is_deleted",
+        "payment_terms",
+        "project_id",
+        "raw_json",
+        "remark",
+        "signed_date",
+        "vendor_id",
+        "vendor_name",
+    ],
+    "cloud_contract_ledger_lines": [
+        "contract_id",
+        "is_deleted",
+        "project_id",
+        "raw_json",
+        "scope_cost_code",
+        "split_amount",
+    ],
+    "cloud_worker_master": [
+        "day_rate",
+        "effective_date",
+        "hour_rate",
+        "is_deleted",
+        "labor_trade",
+        "raw_json",
+        "scope_cost_code",
+        "worker_name",
+    ],
+    "cloud_off_process_cost": [
+        "amount",
+        "cost_code",
+        "cost_desc",
+        "cost_item",
+        "include_in_dynamic",
+        "is_deleted",
+        "pay_date",
+        "payee",
+        "project_id",
+        "project_name",
+        "raw_json",
+        "vendor_id",
+    ],
+    "ai_cost_analysis": [
+        "advice",
+        "created_by",
+        "is_deleted",
+        "project_id",
+        "raw_json",
+        "record_id",
+        "reported_total",
+        "rows_json",
+        "status",
+        "warnings_json",
+    ],
+    "cloud_permission_rules": [
+        "action",
+        "effect",
+        "is_deleted",
+        "raw_json",
+        "scope_type",
+        "scope_value",
+        "subject_id",
+        "subject_type",
+    ],
+    "cloud_project_budget_versions": [
+        "budget_amount",
+        "column_label_map_json",
+        "header_row_number",
+        "imported_by",
+        "is_current",
+        "is_deleted",
+        "original_columns_json",
+        "raw_json",
+        "recognized_json",
+        "snapshot_json",
+        "source_file_name",
+        "source_sheet_name",
+        "summary_row_index",
+        "summary_row_manual",
+    ],
     "cloud_project_budget_tabs": ["is_deleted", "tab_alias", "tab_order"],
-    "cloud_budget_import_batches": ["column_match_json", "file_hash", "file_name", "header_row_number", "imported_by", "is_deleted", "project_match_json", "raw_json"],
-    "cloud_budget_rows": ["budget_amount", "description", "is_deleted", "item", "project_id", "quantity", "raw_json", "remark", "scope_cost_code", "unit", "unit_price"],
-    "cloud_cost_snapshots": ["author", "budget_version_id", "is_deleted", "label", "project_id", "raw_json", "snapshot_json", "total_budget", "total_dynamic"],
-    "cloud_report_versions": ["generated_at", "generated_by", "is_deleted", "period_key", "raw_json", "report_type", "scope_key", "scope_type"],
+    "cloud_budget_import_batches": [
+        "column_match_json",
+        "file_hash",
+        "file_name",
+        "header_row_number",
+        "imported_by",
+        "is_deleted",
+        "project_match_json",
+        "raw_json",
+    ],
+    "cloud_budget_rows": [
+        "budget_amount",
+        "description",
+        "is_deleted",
+        "item",
+        "project_id",
+        "quantity",
+        "raw_json",
+        "remark",
+        "scope_cost_code",
+        "unit",
+        "unit_price",
+    ],
+    "cloud_cost_snapshots": [
+        "author",
+        "budget_version_id",
+        "is_deleted",
+        "label",
+        "project_id",
+        "raw_json",
+        "snapshot_json",
+        "total_budget",
+        "total_dynamic",
+    ],
+    "cloud_report_versions": [
+        "generated_at",
+        "generated_by",
+        "is_deleted",
+        "period_key",
+        "raw_json",
+        "report_type",
+        "scope_key",
+        "scope_type",
+    ],
     "cloud_contract_row_overrides": ["contract_ids_json", "is_deleted", "raw_json"],
-    "cloud_custom_columns": ["created_by", "is_deleted", "is_fixed", "label", "order_index", "raw_json", "value_type"],
+    "cloud_custom_columns": [
+        "created_by",
+        "is_deleted",
+        "is_fixed",
+        "label",
+        "order_index",
+        "raw_json",
+        "value_type",
+    ],
     "cloud_user_column_preferences": ["is_deleted", "preferences_json", "raw_json"],
     "cloud_filter_synonyms": ["en", "is_deleted", "raw_json", "source", "weight", "zh"],
-    "cloud_user_project_permissions": ["can_edit_contracts", "can_edit_mapping", "can_edit_profile", "can_generate_reports", "can_import_budget", "can_view", "is_deleted", "raw_json"],
-    "split_rows": ["cost_code", "is_deleted", "level", "project_name", "recognized_cost_code", "recognized_cost_code_desc", "recognized_cost_code_state", "recognized_project_id", "recognized_project_name", "recognized_project_state", "sort_order", "split_amount", "split_basis", "warning_flags"],
+    "cloud_user_project_permissions": [
+        "can_edit_contracts",
+        "can_edit_mapping",
+        "can_edit_profile",
+        "can_generate_reports",
+        "can_import_budget",
+        "can_view",
+        "is_deleted",
+        "raw_json",
+    ],
+    "split_rows": [
+        "cost_code",
+        "is_deleted",
+        "level",
+        "project_name",
+        "recognized_cost_code",
+        "recognized_cost_code_desc",
+        "recognized_cost_code_state",
+        "recognized_project_id",
+        "recognized_project_name",
+        "recognized_project_state",
+        "sort_order",
+        "split_amount",
+        "split_basis",
+        "warning_flags",
+    ],
 }
 
 
@@ -52,7 +280,7 @@ def test_business_cols_snapshot(tmp_path):
     """新列冒出/删列 → 本测红 → 人必须分类(更新快照或加进 _NON_BUSINESS_*)。机器枚举、人不穷举。"""
     db = open_db(str(tmp_path / "t.db"))
     mismatches = []
-    for et, m in MIRROR_ENTITIES.items():
+    for _et, m in MIRROR_ENTITIES.items():
         got = mirror_write.business_cols(db, m.table, m.key_cols)
         exp = EXPECTED_BUSINESS_COLS.get(m.table)
         if got != exp:
@@ -60,7 +288,8 @@ def test_business_cols_snapshot(tmp_path):
     db.close()
     assert not mismatches, (
         "镜像表业务列与冻结快照不一致(可能新增/删了列)。请把新列分类: 业务→更新本快照; "
-        "元数据/控制标志→加进 mirror_write._NON_BUSINESS_COMMON 或 _NON_BUSINESS_PER_TABLE。" + "".join(mismatches)
+        "元数据/控制标志→加进 mirror_write._NON_BUSINESS_COMMON 或 _NON_BUSINESS_PER_TABLE。"
+        + "".join(mismatches)
     )
 
 
@@ -68,7 +297,7 @@ def test_business_cols_never_includes_metadata(tmp_path):
     """业务列绝不含同步元数据/分区键/导入凭证(否则同步元数据变也会被判内容变)。"""
     db = open_db(str(tmp_path / "t.db"))
     forbidden = set(mirror_write.META_COLS) | {"org_id", "source_file_hash", "import_batch_id"}
-    for et, m in MIRROR_ENTITIES.items():
+    for _et, m in MIRROR_ENTITIES.items():
         bc = set(mirror_write.business_cols(db, m.table, m.key_cols))
         assert not (bc & forbidden), f"{m.table} 业务列含禁列: {bc & forbidden}"
         assert not (bc & set(m.key_cols)), f"{m.table} 业务列不该含主键: {bc & set(m.key_cols)}"
@@ -78,7 +307,7 @@ def test_business_cols_never_includes_metadata(tmp_path):
 def test_business_cols_includes_is_deleted(tmp_path):
     """is_deleted 是业务状态(活/删), 必在业务列内 —— 否则软删/复活不会让指纹变, 删除不经同步传播。"""
     db = open_db(str(tmp_path / "t.db"))
-    for et, m in MIRROR_ENTITIES.items():
+    for _et, m in MIRROR_ENTITIES.items():
         cols = set(db._table_columns(m.table))
         if "is_deleted" in cols:
             assert "is_deleted" in mirror_write.business_cols(db, m.table, m.key_cols), m.table
