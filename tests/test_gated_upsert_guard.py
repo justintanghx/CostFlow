@@ -719,3 +719,36 @@ def test_project_cost_override_noop_skips_sync_keeps_audit(tmp_path):
     assert r3["revision"] == r1["revision"] + 1, "真改覆盖值应重写"
     assert _pco_q(db) >= 1, "真改应入队"
     db.close()
+
+
+# ===========================================================================
+# 列偏好(user_column_preferences)接闸(#50 批5): 服务层无审计, no-op 可直接早返。主键 (user_id, view_key)。
+# ===========================================================================
+def test_user_column_pref_noop_skips_sync(tmp_path):
+    from costflow.services.project_views import ColumnPreferenceService
+
+    db = open_db(str(tmp_path / "t.db"))
+    svc = ColumnPreferenceService(db, org_id="local")
+    sql = (
+        "SELECT revision, content_hash FROM cloud_user_column_preferences "
+        "WHERE org_id='local' AND user_id='u1' AND view_key='cost_summary'"
+    )
+
+    svc.set_view_preferences("u1", "cost_summary", {"hidden_columns": ["a", "b"]})
+    r1 = db.fetchone(sql)
+    assert r1["content_hash"], "列偏好接闸后写时应存 content_hash"
+
+    db.execute("DELETE FROM sync_queue")
+    # 同内容(顺序无关, set_view_preferences 内部 sorted 归一)→ no-op。
+    svc.set_view_preferences("u1", "cost_summary", {"hidden_columns": ["b", "a"]})
+    r2 = db.fetchone(sql)
+    assert r2["revision"] == r1["revision"], "★列偏好内容全等 no-op 不应自增 revision"
+    n = db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='user_column_pref'")[
+        "n"
+    ]
+    assert n == 0, "★列偏好 no-op 不应入队"
+
+    svc.set_view_preferences("u1", "cost_summary", {"hidden_columns": ["a", "b", "c"]})  # 真改
+    r3 = db.fetchone(sql)
+    assert r3["revision"] == r1["revision"] + 1, "真改列偏好应重写"
+    db.close()

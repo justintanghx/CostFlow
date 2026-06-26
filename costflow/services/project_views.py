@@ -825,21 +825,35 @@ class ColumnPreferenceService:
         hidden = sorted({str(col) for col in preferences.get("hidden_columns") or () if col})
         payload = {k: v for k, v in preferences.items() if k != "hidden_columns"}
         payload["hidden_columns"] = hidden
-        now = str(time.time())
         blob = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        # S2 集中写入闸(#50 批5): 列偏好内容全等重写 → 早返不写/不入队/不重盖(列偏好在切视角/同步拉时常重写
+        # 同值, 去 churn)。无审计路径(ColumnPreferenceService 只有 sync_queue), 故 no-op 可直接早返。
+        from costflow.services import mirror_write
+
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_user_column_preferences",
+            "org_id=? AND user_id=? AND view_key=?",
+            (self.org_id, user_id, view_key),
+            {"preferences_json": blob, "is_deleted": 0},
+        )
+        if skip:
+            return
+        now = str(time.time())
         self.db.execute(
             """
             INSERT INTO cloud_user_column_preferences(
-                org_id, user_id, view_key, preferences_json, created_at, updated_at
-            ) VALUES(?,?,?,?,?,?)
+                org_id, user_id, view_key, preferences_json, created_at, updated_at, content_hash
+            ) VALUES(?,?,?,?,?,?,?)
             ON CONFLICT(org_id, user_id, view_key) DO UPDATE SET
                 preferences_json=excluded.preferences_json,
                 updated_at=excluded.updated_at,
                 revision=revision + 1,
                 is_deleted=0,
-                deleted_at=NULL
+                deleted_at=NULL,
+                content_hash=excluded.content_hash
             """,
-            (self.org_id, user_id, view_key, blob, now, now),
+            (self.org_id, user_id, view_key, blob, now, now, chash),
         )
         self.sync_queue.enqueue(
             entity_type="user_column_pref",
