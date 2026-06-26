@@ -39,7 +39,9 @@ def _minimal_row(db, table, key_vals: dict):
     """按表真实列构造一条最小可插入行: org_id/主键/updated_at/revision/is_deleted + 兜底必填列。"""
     info = db.fetchall(f"PRAGMA table_info({table})")
     preset = {"org_id": "local", "updated_at": "100.0", "revision": 1, "is_deleted": 0}
-    preset.update(key_vals)
+    if table == "split_rows":
+        preset["is_user_modified"] = 1  # 触发器只对手改行开火; 自动行(=0)另有专测 split_row_auto
+    preset.update(key_vals)  # key_vals 可覆盖(如专测把 is_user_modified 改 0)
     cols, params = [], []
     for c in info:
         name = c["name"]
@@ -113,6 +115,27 @@ def test_A_every_mirror_table_enqueues_on_raw_write(tmp_path):
 
         db.execute("DELETE FROM sync_queue")  # 清场给下一张表
     assert not failures, "漏入队/payload 错(加新表却没触发器会到这里):\n" + "\n".join(failures)
+    db.close()
+
+
+# ---- A2: split_row 只对手改行入队(审计 H5 修复: 写库即原子入队, 自动行零 churn) ----
+def test_A2_split_row_only_manual_enqueues_atomically(tmp_path):
+    db = _armed_db(tmp_path)
+    # 自动派生行(is_user_modified=0): WHEN 第一项即短路 → 不入队(避免 4 万自动行 churn)
+    sql, params = _minimal_row(db, "split_rows", {"row_id": "auto-L1", "is_user_modified": 0})
+    db.execute(sql, params)
+    assert _pending(db, "split_row") == [], "自动派生行(is_user_modified=0)不该入队"
+
+    # 手改行(is_user_modified=1): 写库即同事务原子入队 upsert
+    sql2, params2 = _minimal_row(db, "split_rows", {"row_id": "man-L2-0", "is_user_modified": 1})
+    db.execute(sql2, params2)
+    rows = _pending(db, "split_row")
+    assert len(rows) == 1 and rows[0]["action"] == "upsert", "手改行写库即入队 upsert"
+
+    # ★关键(审计 H5 核心): 手改行软删 → tombstone 同事务原子入队 delete(不再靠非原子 dual-write)
+    db.execute("UPDATE split_rows SET is_deleted=1, updated_at='102.0' WHERE row_id='man-L2-0'")
+    rows2 = _pending(db, "split_row")
+    assert len(rows2) == 1 and rows2[0]["action"] == "delete", "手改行软删→墓碑原子入队 delete"
     db.close()
 
 

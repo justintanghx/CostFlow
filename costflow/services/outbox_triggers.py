@@ -37,16 +37,18 @@ ENABLED_GUARD = "(SELECT v FROM sync_runtime WHERE k='outbox_enabled')='1'"
 #: 抑制开关为 '0'(未抑制)才入队。pull 落地 / 重算派生等「非用户改」的写把它置 1 临时抑制(防乒乓)。
 SUPPRESS_GUARD = "(SELECT v FROM sync_runtime WHERE k='suppress_outbox')='0'"
 
-#: **不**生成 outbox 触发器的实体(由 db._ensure_outbox_triggers 与守卫测试共用, 单一真相)。
-#: - ``split_row``: split_rows 是 ~4 万自动派生行的特殊表, 每次重算 ``INSERT OR REPLACE`` 会**重置
-#:   revision**; 给它挂触发器会造成 revision 抖动 + 需在重算各路径包抑制, 弊大于利。它只有用户**手动改过的**
-#:   行(is_user_modified=1)同步, 走既有专用通道 ``persistence._v2_enqueue_split_rows``(Part2, 已测、不动 →
-#:   零回归); 且**第2层内容对账按 updated_at 覆盖 split_rows**, 分叉照样兜底查得出。故此处排除。
-#:   (``cell_state`` 不在 MIRROR_ENTITIES, 走自己的差量通道, 本就不会进这里。)
-OUTBOX_SKIP_ENTITIES = {"split_row"}
+#: **不**生成 outbox 触发器的实体(由 db._ensure_outbox_triggers 与守卫测试共用, 单一真相)。**现为空**:
+#: ``split_row`` 曾在此(怕 ~4 万自动行入队 churn + revision 抖动), 但审计 H5(owner 2026-06-26)证实写
+#: split_rows 与手动入队 ``persistence._v2_enqueue_split_rows`` 是**非原子 dual-write** —— 崩溃/强杀/入队
+#: 抛异常致手改行的**删除/编辑永久不入队、永不上云、别机复活**, 且删除半无任何自动恢复。改为**给
+#: split_rows 挂触发器但只对手动行(``is_user_modified=1``)开火**(见 ``EXTRA_FIRE_WHEN``): 自动派生行
+#: (=0)在 WHEN 第一项即短路、零 churn 零 revision 抖动; 手改/墓碑写库即在**同一事务原子入队**, 结构上
+#: 不可能再漏。(``cell_state`` 不在 MIRROR_ENTITIES, 走自己的差量通道, 本就不进这里。)
+OUTBOX_SKIP_ENTITIES: set[str] = set()
 
-#: 个别实体的额外触发条件(entity_type → WHEN 追加谓词)。预留扩展位, 目前无。
-EXTRA_FIRE_WHEN: dict[str, str] = {}
+#: 个别实体的额外触发条件(entity_type → WHEN 追加谓词, 放 WHEN **最前**: 廉价列判先短路, 省 subquery)。
+#: ``split_row``: 只对**用户手改行**(is_user_modified=1)入队 —— 自动派生行(=0)立即短路、不进队列。
+EXTRA_FIRE_WHEN: dict[str, str] = {"split_row": "NEW.is_user_modified=1"}
 
 #: 触发器名前缀。`cf` = CostFlow, 与服务器端 `cf_stamp_server_time` 同族。
 _PREFIX = "cf_outbox"
@@ -96,8 +98,9 @@ def trigger_statements(
     ins_name = f"{_PREFIX}_{table}_ins"
     upd_name = f"{_PREFIX}_{table}_upd"
     extra = EXTRA_FIRE_WHEN.get(entity_type)
-    # 武装 + 未抑制 两闸都过才入队。武装闸放最前: 单机/测试默认未武装, 一次主键查即短路跳出, 零额外开销。
-    when = f"{ENABLED_GUARD} AND {SUPPRESS_GUARD}" + (f" AND {extra}" if extra else "")
+    # 武装 + 未抑制 两闸都过才入队。**额外谓词(如 split_row 的 is_user_modified=1)放最前**: 它是廉价列判,
+    # 自动派生行立即短路、连 sync_runtime subquery 都不查(~4 万自动行零开销); 无额外谓词的表武装闸仍在前。
+    when = (f"{extra} AND " if extra else "") + f"{ENABLED_GUARD} AND {SUPPRESS_GUARD}"
 
     # INSERT: is_deleted=1(罕见, 通常软删走 UPDATE)→ delete, 否则 upsert。
     ins_action = "CASE WHEN NEW.is_deleted=1 THEN 'delete' ELSE 'upsert' END"

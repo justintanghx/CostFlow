@@ -2911,12 +2911,12 @@ _本地 SQLite「发件箱」触发器生成器(同步根治 第1层 —— 事�
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_entity_key_expr `(private)`` | 55 | `entity_key` 表达式: 各主键列 CAST 成 TEXT 用 ':' 拼接(与手动 `":".join(...)` 完全一致)。 |
-| function | `_payload_expr `(private)`` | 61 | `payload_json` 表达式: json_object('org_id', NEW.org_id, '<k>', NEW.<k>, ...)。 |
-| function | `_insert_body `(private)`` | 74 | 触发器体: 折叠式 upsert 进 sync_queue(同键待推只留最新一条)。 |
-| function | `trigger_statements` | 89 | 某实体的 4 条 DDL: drop+create(AFTER INSERT) + drop+create(AFTER UPDATE)。 |
-| function | `trigger_names` | 124 | 该表两个触发器名(给守卫测试核对「每镜像表都装齐」用)。 |
-| function | `build_all` | 129 | 传入 (entity_type, table, key_cols) 序列, 返回全部 DDL 语句(已含 drop+create)。 |
+| function | `_entity_key_expr `(private)`` | 57 | `entity_key` 表达式: 各主键列 CAST 成 TEXT 用 ':' 拼接(与手动 `":".join(...)` 完全一致)。 |
+| function | `_payload_expr `(private)`` | 63 | `payload_json` 表达式: json_object('org_id', NEW.org_id, '<k>', NEW.<k>, ...)。 |
+| function | `_insert_body `(private)`` | 76 | 触发器体: 折叠式 upsert 进 sync_queue(同键待推只留最新一条)。 |
+| function | `trigger_statements` | 91 | 某实体的 4 条 DDL: drop+create(AFTER INSERT) + drop+create(AFTER UPDATE)。 |
+| function | `trigger_names` | 127 | 该表两个触发器名(给守卫测试核对「每镜像表都装齐」用)。 |
+| function | `build_all` | 132 | 传入 (entity_type, table, key_cols) 序列, 返回全部 DDL 语句(已含 drop+create)。 |
 
 ### `costflow/services/outline.py`
 
