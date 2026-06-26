@@ -5465,11 +5465,37 @@ class SyncQueueDAO:
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE status='dead'")
         return int(row["n"]) if row else 0
 
+    def dead_items(self, *, limit: int = 500) -> List[Dict[str, object]]:
+        """卡死项列表(给「同步失败」面板看): 位置(实体类型+键)+失败真因+尝试次数+时间。最久先列。"""
+        rows = self.db.fetchall(
+            """
+            SELECT id, entity_type, entity_key, action, attempts, last_error, updated_at
+            FROM sync_queue WHERE status='dead'
+            ORDER BY updated_at ASC, id ASC LIMIT ?
+            """,
+            (int(limit),),
+        )
+        return [{key: row[key] for key in row.keys()} for row in rows]
+
+    def retry_dead(self) -> int:
+        """把全部卡死(dead)项复活成 pending(attempts 归零、清旧错), 下个同步周期重推。返回复活条数。
+
+        S4(owner 2026-06-26 审计 H1): dead 原本永不再试 → 改动永久遗漏。提供用户「重试全部」逃生入口。"""
+        cur = self.db.execute(
+            "UPDATE sync_queue SET status='pending', attempts=0, last_error=NULL, updated_at=? "
+            "WHERE status='dead'",
+            (time.time(),),
+        )
+        return int(cur.rowcount or 0)
+
     def purge_terminal(self, *, older_than_seconds: float = 7 * 24 * 3600) -> int:
-        """删掉早于 N 秒的终态行(done/dead), 防队列无界增长。返回删除条数。"""
+        """删掉早于 N 秒的**已完成**(done)行, 防队列无界增长。返回删除条数。
+
+        ★S4(owner 审计 H1): **dead 不再被自动清** —— dead 代表「改动同步不出去」的真实未决问题,
+        7 天清掉会连「曾有东西没传出去」的痕迹都抹了。dead 保留到用户在「同步失败」面板重试/确认。"""
         cutoff = time.time() - max(0.0, float(older_than_seconds))
         cur = self.db.execute(
-            "DELETE FROM sync_queue WHERE status IN ('done','dead') AND updated_at < ?",
+            "DELETE FROM sync_queue WHERE status='done' AND updated_at < ?",
             (cutoff,),
         )
         return int(cur.rowcount or 0)

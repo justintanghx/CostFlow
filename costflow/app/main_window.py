@@ -464,14 +464,31 @@ class MainWindow(
         except Exception:
             return 0
 
-    def _v2_refresh_conflict_badge(self) -> None:
-        """刷新账户按钮的「⚠」角标 + 同步冲突菜单项上的条数(有未处理冲突才显眼)。
+    def _v2_dead_count(self) -> int:
+        """卡死(同步失败)的改动条数(读本地 sync_queue status='dead'; 出错/无库时为 0)。S4。"""
+        try:
+            db = getattr(self, "_costflow_db", None)
+            if db is None:
+                return 0
+            from costflow.views.dead_queue_dialog import dead_queue_count
 
-        启动时、每次后台同步结束、打开账户菜单时各刷一次。纯本地读, 不联网, 失败静默。"""
+            return dead_queue_count(db)
+        except Exception:
+            return 0
+
+    def _v2_refresh_conflict_badge(self) -> None:
+        """刷新账户按钮的「⚠」角标 + 同步冲突/同步失败菜单项上的条数(有未处理才显眼)。
+
+        启动时、每次后台同步结束、打开账户菜单时各刷一次。纯本地读, 不联网, 失败静默。
+        S4(owner 审计 H1): 把死队列条数也接进角标 —— 之前 dead 改动同步不出去**全软件零提示**。"""
         try:
             n = self._v2_conflict_count()
         except Exception:
             n = 0
+        try:
+            dead = self._v2_dead_count()
+        except Exception:
+            dead = 0
         try:
             act = getattr(self, "_v2_conflict_action", None)
             if act is not None:
@@ -479,9 +496,16 @@ class MainWindow(
         except Exception:
             pass
         try:
+            dact = getattr(self, "_v2_dead_action", None)
+            if dact is not None:
+                dact.setText(f"⚠ 同步失败 ({dead})…" if dead else "同步失败…")
+                dact.setVisible(dead > 0)  # 没有失败时不显眼, 有就跳出来
+        except Exception:
+            pass
+        try:
             btn = getattr(self, "_v2_account_btn", None)
             if btn is not None:
-                btn.setText("账户 ⚠▾" if n else "账户 ▾")
+                btn.setText("账户 ⚠▾" if (n or dead) else "账户 ▾")
         except Exception:
             pass
 
@@ -499,6 +523,20 @@ class MainWindow(
             ConflictInboxDialog(db, resolved_by=str(who), parent=self).exec()
         except Exception as e:
             QMessageBox.warning(self, "同步冲突", f"无法打开同步冲突窗口：\n{e}")
+        finally:
+            self._v2_refresh_conflict_badge()
+
+    def _v2_show_dead_queue(self) -> None:
+        """打开「同步失败」面板(死队列): 列出卡死改动 + 失败真因 + 重试全部。S4。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.views.dead_queue_dialog import DeadQueueDialog
+
+            DeadQueueDialog(db, parent=self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "同步失败", f"无法打开同步失败窗口：\n{e}")
         finally:
             self._v2_refresh_conflict_badge()
 
@@ -2235,6 +2273,9 @@ class MainWindow(
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
         self._v2_conflict_action = account_menu.addAction("同步冲突…", self._v2_show_conflict_inbox)
+        # S4(审计 H1): 同步失败(死队列)面板 —— 列出推送失败卡死的改动+真因+重试全部。默认隐藏, 有 dead 才显。
+        self._v2_dead_action = account_menu.addAction("同步失败…", self._v2_show_dead_queue)
+        self._v2_dead_action.setVisible(False)
         # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
         self._v2_reconcile_action = account_menu.addAction("数据对账…", self._v2_show_reconcile)
         account_menu.addSeparator()
