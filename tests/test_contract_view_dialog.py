@@ -45,8 +45,9 @@ def test_no_scroll_area_when_empty(qapp):
 
 
 def test_each_table_height_capped(qapp):
-    from costflow.views.contract_view_dialog import ContractViewDialog
     from PyQt6.QtWidgets import QTableWidget
+
+    from costflow.views.contract_view_dialog import ContractViewDialog
 
     dlg = ContractViewDialog([_fake_contract("Big Contract", 50)])
     tables = dlg.findChildren(QTableWidget)

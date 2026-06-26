@@ -294,8 +294,12 @@ class ParentRowAggregationTest(unittest.TestCase):
         set_contract_match_context({}, set(), {})
         rows0 = _build_nested(recs)
         rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
-        c1 = _contract_dict("C1", "Framing", 14350.0, vendor="VA", contract_method="LM", code="06-11-0010")
-        c2 = _contract_dict("C2", "Sheathing", 4780.0, vendor="VB", contract_method="LM", code="06-12-0010")
+        c1 = _contract_dict(
+            "C1", "Framing", 14350.0, vendor="VA", contract_method="LM", code="06-11-0010"
+        )
+        c2 = _contract_dict(
+            "C2", "Sheathing", 4780.0, vendor="VB", contract_method="LM", code="06-12-0010"
+        )
         contracts_by_row = {rid2row[801]: c1, rid2row[802]: c2}
         set_contract_match_context(
             {"06-11-0010": ["Framing"], "06-12-0010": ["Sheathing"]},
