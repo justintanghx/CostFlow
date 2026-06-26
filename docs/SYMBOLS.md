@@ -3207,46 +3207,46 @@ _Project-level presenters and edit services for the UI redesign.._
 | method | `ProjectMappingService.remove_token_from_project` | 1102 |  |
 | method | `ProjectMappingService.restore_automatic_recognition` | 1139 |  |
 | method | `ProjectMappingService._upsert_mapping `(private)`` | 1199 |  |
-| method | `ProjectMappingService._affected_flow_rows `(private)`` | 1259 |  |
-| function | `fixed_columns_for_view` | 1268 |  |
-| function | `project_info_values` | 1276 |  |
-| function | `_normalize_area_type `(private)`` | 1323 |  |
-| function | `_area_type_label `(private)`` | 1332 |  |
-| function | `_project_is_sub_row `(private)`` | 1339 | 项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定 |
-| function | `_project_master_rows `(private)`` | 1355 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
-| function | `_profile_by_project `(private)`` | 1376 |  |
-| function | `_budget_totals `(private)`` | 1389 | 每项目预算总额。★P1 财务单一口径(#5): 生产口径 = 项目预算工作簿**当前版本**的合计行金额 |
-| function | `_budget_ids `(private)`` | 1422 |  |
-| function | `_signed_contract_totals `(private)`` | 1436 |  |
-| function | `_signed_contract_ids `(private)`` | 1451 |  |
-| function | `ui_analysis_overrides_by_project` | 1465 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
-| function | `_cost_overrides `(private)`` | 1495 |  |
-| function | `_legacy_contract_row_ids `(private)`` | 1510 |  |
-| function | `_cost_summary_cache_key `(private)`` | 1514 |  |
-| function | `_record_ids_for_projects `(private)`` | 1528 |  |
-| function | `_leaf_split_assignments `(private)`` | 1547 |  |
-| class | `_BucketLeaf `(private)`` | 1587 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
-| method | `_BucketLeaf.__init__ `(private)`` | 1593 |  |
-| function | `_commitment_incurred_by_project `(private)`` | 1600 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
-| function | `_budget_own_by_project_code `(private)`` | 1772 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
-| function | `_proj_level_three `(private)`` | 1869 | 单项目 Σ二级 ``(待发生, 超支, 结余)`` —— 与科目视角 ``three_cols_by_level`` 完全同口径 |
-| function | `_row_str `(private)`` | 1904 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
-| function | `_assign_leaf_split `(private)`` | 1912 |  |
-| function | `_unconfirmed_assignment `(private)`` | 2062 |  |
-| function | `_flow_rows_by_record_id `(private)`` | 2084 |  |
-| function | `_project_mappings `(private)`` | 2093 |  |
-| function | `_projects_by_name `(private)`` | 2106 |  |
-| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2120 |  |
-| function | `_source_tokens_from_flow `(private)`` | 2158 |  |
-| function | `_token_flow_stats `(private)`` | 2175 |  |
-| function | `_project_info_lineage `(private)`` | 2188 |  |
-| function | `_metric_or_none `(private)`` | 2215 |  |
-| function | `_summary_field_with_ui_override `(private)`` | 2220 |  |
-| function | `_to_float `(private)`` | 2230 |  |
-| function | `_number_or_none `(private)`` | 2244 |  |
-| function | `_to_int `(private)`` | 2250 |  |
-| function | `_clean_token `(private)`` | 2257 |  |
-| function | `_stringify `(private)`` | 2261 |  |
+| method | `ProjectMappingService._affected_flow_rows `(private)`` | 1285 |  |
+| function | `fixed_columns_for_view` | 1294 |  |
+| function | `project_info_values` | 1302 |  |
+| function | `_normalize_area_type `(private)`` | 1349 |  |
+| function | `_area_type_label `(private)`` | 1358 |  |
+| function | `_project_is_sub_row `(private)`` | 1365 | 项目是否为「子行」(不参与识别/排列): 显式 raw_json.parent_id 非空, 或按编号约定 |
+| function | `_project_master_rows `(private)`` | 1381 | 标准项目表行。``non_sub_row_only=True`` → 只返回非子行(顶层、参与识别)项目 |
+| function | `_profile_by_project `(private)`` | 1402 |  |
+| function | `_budget_totals `(private)`` | 1415 | 每项目预算总额。★P1 财务单一口径(#5): 生产口径 = 项目预算工作簿**当前版本**的合计行金额 |
+| function | `_budget_ids `(private)`` | 1448 |  |
+| function | `_signed_contract_totals `(private)`` | 1462 |  |
+| function | `_signed_contract_ids `(private)`` | 1477 |  |
+| function | `ui_analysis_overrides_by_project` | 1491 | Map project_id -> cost-summary cells stored in the legacy UI override settings. |
+| function | `_cost_overrides `(private)`` | 1521 |  |
+| function | `_legacy_contract_row_ids `(private)`` | 1536 |  |
+| function | `_cost_summary_cache_key `(private)`` | 1540 |  |
+| function | `_record_ids_for_projects `(private)`` | 1554 |  |
+| function | `_leaf_split_assignments `(private)`` | 1573 |  |
+| class | `_BucketLeaf `(private)`` | 1613 | contract_incurred_amount 只读的轻量叶子(纯 DB 无引擎)。承诺口径(v18)按 recognized_cost_code |
+| method | `_BucketLeaf.__init__ `(private)`` | 1619 |  |
+| function | `_commitment_incurred_by_project `(private)`` | 1626 | 承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。 |
+| function | `_budget_own_by_project_code `(private)`` | 1798 | 每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径 |
+| function | `_proj_level_three `(private)`` | 1895 | 单项目 Σ二级 ``(待发生, 超支, 结余)`` —— 与科目视角 ``three_cols_by_level`` 完全同口径 |
+| function | `_row_str `(private)`` | 1930 | 读 sqlite Row / dict 的列, 列缺失或空 → 空串。 |
+| function | `_assign_leaf_split `(private)`` | 1938 |  |
+| function | `_unconfirmed_assignment `(private)`` | 2088 |  |
+| function | `_flow_rows_by_record_id `(private)`` | 2110 |  |
+| function | `_project_mappings `(private)`` | 2119 |  |
+| function | `_projects_by_name `(private)`` | 2132 |  |
+| function | `_flow_unconfirmed_without_split_rows `(private)`` | 2146 |  |
+| function | `_source_tokens_from_flow `(private)`` | 2184 |  |
+| function | `_token_flow_stats `(private)`` | 2201 |  |
+| function | `_project_info_lineage `(private)`` | 2214 |  |
+| function | `_metric_or_none `(private)`` | 2241 |  |
+| function | `_summary_field_with_ui_override `(private)`` | 2246 |  |
+| function | `_to_float `(private)`` | 2256 |  |
+| function | `_number_or_none `(private)`` | 2270 |  |
+| function | `_to_int `(private)`` | 2276 |  |
+| function | `_clean_token `(private)`` | 2283 |  |
+| function | `_stringify `(private)`` | 2287 |  |
 
 ### `costflow/services/reconcile.py`
 

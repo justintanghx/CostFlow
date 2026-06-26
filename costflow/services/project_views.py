@@ -1209,13 +1209,37 @@ class ProjectMappingService:
         token = _clean_token(source_project_token)
         now = str(time.time())
         flow_count, amount_total = _token_flow_stats(self.db, token)
+        # S2 集中写入闸(#50·服务层): 同一映射内容全等重写 → **跳 mirror 写 + 跳 sync enqueue**(去同步 churn)。
+        # 本方法无独立审计(归属变更的审计由调用方记), 故 no-op 时整体早返。业务列 = project_id/mapping_state/
+        # mapping_method/confidence/flow_count/split_amount_total/is_deleted(is_deleted=0 → 软删态因不等而复活;
+        # 派生的 flow_count/split_amount_total 变 → 不等 → 照写, 新统计照传)。
+        from costflow.services import mirror_write
+
+        resulting = {
+            "project_id": project_id,
+            "mapping_state": state,
+            "mapping_method": method,
+            "confidence": confidence,
+            "flow_count": flow_count,
+            "split_amount_total": amount_total,
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_project_mapping",
+            "org_id=? AND source_project_token=?",
+            (self.org_id, token),
+            resulting,
+        )
+        if skip:
+            return
         self.db.execute(
             """
             INSERT INTO cloud_project_mapping(
                 org_id, source_project_token, project_id, mapping_state,
                 mapping_method, confidence, flow_count, split_amount_total,
-                created_at, updated_at, is_deleted, deleted_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL)
+                created_at, updated_at, is_deleted, deleted_at, content_hash
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,?)
             ON CONFLICT(org_id, source_project_token) DO UPDATE SET
                 project_id=excluded.project_id,
                 mapping_state=excluded.mapping_state,
@@ -1226,7 +1250,8 @@ class ProjectMappingService:
                 updated_at=excluded.updated_at,
                 revision=revision + 1,
                 is_deleted=0,
-                deleted_at=NULL
+                deleted_at=NULL,
+                content_hash=excluded.content_hash
             """,
             (
                 self.org_id,
@@ -1239,6 +1264,7 @@ class ProjectMappingService:
                 amount_total,
                 now,
                 now,
+                chash,
             ),
         )
         self.sync_queue.enqueue(

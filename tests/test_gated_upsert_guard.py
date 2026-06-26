@@ -797,3 +797,55 @@ def test_custom_column_noop_skips_sync_keeps_audit(tmp_path):
     assert str(r3["label"]) == "L2", "真改列定义应写新 label"
     assert _cc_q(db) >= 1, "真改应入队"
     db.close()
+
+
+# ===========================================================================
+# 项目映射(project_mapping)接闸(#50 批8): ProjectMappingService._upsert_mapping 无独立审计
+# (归属审计由公开方法 add_token_to_project 记) → no-op 整体早返(跳 mirror 写 + 跳 project_mapping upsert
+# 入队 + 不重盖 updated_at/revision)。主键 (org_id, source_project_token)。
+# ===========================================================================
+def _pm_q(db):
+    return db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='project_mapping'")[
+        "n"
+    ]
+
+
+def test_project_mapping_noop_skips_sync(tmp_path):
+    from costflow.services.project_views import ProjectMappingService
+
+    db = open_db(str(tmp_path / "t.db"))
+    # 两个项目入主数据(add_token_to_project 要求项目存在于 project master)。
+    MasterDataMirrorDAO(db).replace_projects(
+        "local",
+        [
+            Project("P1", "Alpha", door_number="1", is_parent=True),
+            Project("P2", "Beta", door_number="2", is_parent=True),
+        ],
+        source_file_hash="h1",
+        import_batch_id="b1",
+    )
+    svc = ProjectMappingService(db, org_id="local")
+    sql = (
+        "SELECT revision, content_hash, updated_at FROM cloud_project_mapping "
+        "WHERE org_id='local' AND source_project_token='tok-a'"
+    )
+
+    svc.add_token_to_project("tok-a", "P1")
+    r1 = db.fetchone(sql)
+    assert r1 is not None and r1["content_hash"], "项目映射接闸后写时应存 content_hash"
+
+    # no-op: 同 token→同项目再绑 → _upsert_mapping 早返(不重盖 revision/updated_at、不入 project_mapping 队)。
+    db.execute("DELETE FROM sync_queue")
+    svc.add_token_to_project("tok-a", "P1")
+    r2 = db.fetchone(sql)
+    assert r2["revision"] == r1["revision"], "★映射 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"], "★映射 no-op 不应重盖 updated_at"
+    assert _pm_q(db) == 0, "★映射 no-op 不应入 sync 队列(去 churn)"
+
+    # 真改: 改绑到另一项目 → 写 + 自增 revision + content_hash 变 + 入队(防把"跳过"做成"永不写")。
+    svc.add_token_to_project("tok-a", "P2")
+    r3 = db.fetchone(sql)
+    assert r3["revision"] == r1["revision"] + 1, "真改绑定应重写自增 revision"
+    assert r3["content_hash"] != r1["content_hash"], "真改应换 content_hash(防静默丢真改动)"
+    assert _pm_q(db) >= 1, "真改应入队"
+    db.close()

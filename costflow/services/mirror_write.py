@@ -108,6 +108,7 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_user_column_preferences",  # ColumnPreferenceService.set_view_preferences (evaluate_upsert, #50 批5; 无审计)
         "cloud_custom_columns",  # CustomColumnService.add_column (evaluate_upsert, #50 批6; 保留审计)
         "cloud_user_project_permissions",  # PermissionService.set_project_permission (evaluate_upsert, #50 批7; 保留审计)
+        "cloud_project_mapping",  # ProjectMappingService._upsert_mapping (evaluate_upsert, #50 批8; 无独立审计, no-op 整体早返)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -126,7 +127,6 @@ _GATED_TABLES: frozenset = frozenset(
 #: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
 GATE_DEFERRED: Dict[str, str] = {
     "cloud_project_profile": "(a)服务层(editing+project_views 2 处写)手动 audit+enqueue, 多写点待统一接",
-    "cloud_project_mapping": "(a)project_views 服务层手动 enqueue, 待接(同 #50 批4 保留审计法)",
     "cloud_vendor_mapping": "(a)映射写多由 import 派生/服务层手动 enqueue, 写点待定位后再接",
     "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",
     "cloud_custom_cell_values": "(a)editing.py 3 处写手动 enqueue, 接闸需统一 + no-op 审计语义",
