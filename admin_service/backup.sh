@@ -27,6 +27,10 @@ set -euo pipefail
 BACKUP_DIR="${COSTFLOW_BACKUP_DIR:-/opt/costflow/backups}"
 DB_CONTAINER="${COSTFLOW_DB_CONTAINER:-supabase-db}"
 RCLONE_REMOTE="${COSTFLOW_RCLONE_REMOTE:-onedrive:costflow-backups}"
+# ★cron 以 root 跑, root 的 ~/.config/rclone/rclone.conf 没有 onedrive 远程(远程是 owner
+# 用自己的登录用户配的)。COSTFLOW_RCLONE_CONFIG 指向那份真正含 onedrive 的配置文件
+# (用 `rclone config file` 查路径), 下面会以 `--config` 传给 rclone。空 = 用 rclone 默认查找。
+RCLONE_CONFIG_FILE="${COSTFLOW_RCLONE_CONFIG:-}"
 HOURLY_DIR="$BACKUP_DIR/hourly"
 DAILY_DIR="$BACKUP_DIR/daily"
 mkdir -p "$HOURLY_DIR" "$DAILY_DIR"
@@ -48,11 +52,16 @@ find "$HOURLY_DIR" -name 'costflow-*.dump' -mtime +14 -delete
 find "$DAILY_DIR"  -name 'costflow-*.dump' -mtime +60 -delete
 
 # 异地副本 → OneDrive(rclone copy = 只增不删, 本机出 bug 也不抹异地)。rclone 没装/没配则跳过不报错。
+# 含 onedrive 远程的配置在 owner 登录用户家目录, 而 cron 以 root 跑 → 须用 --config 指过去。
 if command -v rclone >/dev/null 2>&1; then
-  if rclone copy "$DAILY_DIR" "$RCLONE_REMOTE/daily" 2>/dev/null; then
+  RCLONE_CFG_ARGS=()
+  if [ -n "$RCLONE_CONFIG_FILE" ]; then
+    RCLONE_CFG_ARGS=(--config "$RCLONE_CONFIG_FILE")
+  fi
+  if rclone "${RCLONE_CFG_ARGS[@]}" copy "$DAILY_DIR" "$RCLONE_REMOTE/daily" 2>/dev/null; then
     echo "$(date '+%F %T') onedrive 异地副本 ok: $RCLONE_REMOTE/daily"
   else
-    echo "$(date '+%F %T') ⚠ onedrive 异地副本失败(查 rclone 配置/网络/OneDrive 授权是否过期)"
+    echo "$(date '+%F %T') ⚠ onedrive 异地副本失败(查 rclone 配置/网络/OneDrive 授权; root 跑须设 COSTFLOW_RCLONE_CONFIG 指向含 onedrive 的配置文件)"
   fi
 else
   echo "$(date '+%F %T') ⚠ rclone 未安装, 跳过异地副本(只有本机备份)"

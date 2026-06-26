@@ -180,6 +180,16 @@ def _updated_at(row: Any) -> float:
         return 0.0
 
 
+def key_cols_for(table: str) -> Tuple[str, ...]:
+    """该表主键列(恢复写回定位行用)。``cell_state`` 等非 MIRROR_ENTITIES 表查 ``_EXTRA_TABLES``; 余查注册表。"""
+    for t, kc in _EXTRA_TABLES:
+        if t == table:
+            return kc
+    from .mirror_write import _key_cols_for
+
+    return _key_cols_for(table)
+
+
 def _mirror_tables() -> List[Tuple[str, Tuple[str, ...]]]:
     """(表名, 主键列) 列表 —— 取自 sync_engine.MIRROR_ENTITIES。取不到 → 空。"""
     try:
@@ -242,4 +252,5 @@ __all__ = [
     "open_snapshot_db",
     "close_snapshot_db",
     "preview_project_restore",
+    "key_cols_for",
 ]
