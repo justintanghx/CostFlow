@@ -39,7 +39,9 @@ def test_user_override_wins_and_status_change_follows_default():
     # D5(2026-06-26 owner 拍板·财务正确): 被打回(Rejected)/撤回(Recalled)硬排除, 用户"是"覆盖也不计入。
     # (此前此处断言 Recalled+"是" → True, 是 D5 之前的旧口径, 已改。)
     assert effective_in_dynamic("Speed Request1", "Recalled", "是") is False  # D5: 撤回硬排除
-    assert effective_in_dynamic("Speed Request1", "Approved", "否") is False  # 非硬排除, 覆盖"否"生效
+    assert (
+        effective_in_dynamic("Speed Request1", "Approved", "否") is False
+    )  # 非硬排除, 覆盖"否"生效
     # 默认不计入(类型不在动态集)+ 覆盖"是" → 计入(覆盖对**非硬排除**仍生效)。
     assert effective_in_dynamic("Payment - Entity Expense", "Approved", "是") is True
     # 空覆盖 = 按默认实时算(状态变自动跟随)。

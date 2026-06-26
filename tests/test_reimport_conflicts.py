@@ -16,12 +16,22 @@ from costflow.services.reimport_conflicts import (
 RK = "speed_lark:request:REQ-1"
 
 
-def _flow(rk=RK, amount=1000, status="Approved", sw_cost_code="03-12-0000", desc_project_addr="123 Main"):
+def _flow(
+    rk=RK, amount=1000, status="Approved", sw_cost_code="03-12-0000", desc_project_addr="123 Main"
+):
     return {
-        "record_key": rk, "amount": amount, "status": status,
-        "sw_cost_code": sw_cost_code, "desc_cost_code": "",
-        "sw_project_addr": desc_project_addr, "desc_project_addr": desc_project_addr,
-        "payee": "V", "payer": "P", "desc_project": "Proj", "desc_reason": "r", "desc_details": "d",
+        "record_key": rk,
+        "amount": amount,
+        "status": status,
+        "sw_cost_code": sw_cost_code,
+        "desc_cost_code": "",
+        "sw_project_addr": desc_project_addr,
+        "desc_project_addr": desc_project_addr,
+        "payee": "V",
+        "payer": "P",
+        "desc_project": "Proj",
+        "desc_reason": "r",
+        "desc_details": "d",
     }
 
 
@@ -46,12 +56,16 @@ def test_status_change_is_fact():
 
 
 def test_cost_code_change_is_interp():
-    cs = diagnose_conflicts([_flow(sw_cost_code="03-12-0000")], [_flow(sw_cost_code="05-00-0000")], _all)
+    cs = diagnose_conflicts(
+        [_flow(sw_cost_code="03-12-0000")], [_flow(sw_cost_code="05-00-0000")], _all
+    )
     assert len(cs) == 1 and cs[0].kind == "interp" and "sw_cost_code" in cs[0].changed
 
 
 def test_project_change_is_interp():
-    cs = diagnose_conflicts([_flow(desc_project_addr="123 Main")], [_flow(desc_project_addr="456 Oak")], _all)
+    cs = diagnose_conflicts(
+        [_flow(desc_project_addr="123 Main")], [_flow(desc_project_addr="456 Oak")], _all
+    )
     assert len(cs) == 1 and cs[0].kind == "interp"
 
 

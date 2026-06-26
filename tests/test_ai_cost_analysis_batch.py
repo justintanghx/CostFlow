@@ -51,7 +51,12 @@ def _make_chat_fn(*, quota_at=None, stage1_reply=_STAGE1_REPLY):
 
 def _jobs(n):
     return [
-        {"record_id": 100 + i, "path": f"/fake/inv{i}.txt", "flow_amount": 1000.0, "label": f"流程{i}"}
+        {
+            "record_id": 100 + i,
+            "path": f"/fake/inv{i}.txt",
+            "flow_amount": 1000.0,
+            "label": f"流程{i}",
+        }
         for i in range(n)
     ]
 
@@ -153,10 +158,28 @@ def test_select_dialog_greys_undownloaded(qapp):
 
 def _entries():
     return [
-        {"id": "x1", "record_id": 1, "label": "A 项目", "total": 100, "status": "pending",
-         "advice": "合理", "warn_text": "", "rows": [], "warnings": {}},
-        {"id": "x2", "record_id": 2, "label": "B 项目", "total": 200, "status": "pending",
-         "advice": "", "warn_text": "1 行待人工配码", "rows": [], "warnings": {"out_of_dict": 1}},
+        {
+            "id": "x1",
+            "record_id": 1,
+            "label": "A 项目",
+            "total": 100,
+            "status": "pending",
+            "advice": "合理",
+            "warn_text": "",
+            "rows": [],
+            "warnings": {},
+        },
+        {
+            "id": "x2",
+            "record_id": 2,
+            "label": "B 项目",
+            "total": 200,
+            "status": "pending",
+            "advice": "",
+            "warn_text": "1 行待人工配码",
+            "rows": [],
+            "warnings": {"out_of_dict": 1},
+        },
     ]
 
 
@@ -256,7 +279,9 @@ def test_summary_entries_parse_from_dao(tmp_path):
         record_id=42,
         status="pending",
         reported_total=1000.0,
-        rows_json=json.dumps([{"project": "P", "code": "03-30-0010", "amount": 1000, "location": "室内"}]),
+        rows_json=json.dumps(
+            [{"project": "P", "code": "03-30-0010", "amount": 1000, "location": "室内"}]
+        ),
         advice="价格合理",
         warnings_json=json.dumps({"bad_json": False, "out_of_dict": 2}),
         created_by="justin",
@@ -457,6 +482,7 @@ def test_ai_reload_record_from_db_recovers(qapp, monkeypatch):
     assert rec is not None and rec.record_id == 777
     # 命中不到 → None(走原「未找到」提示)。
     assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 999) is None
+
     # db 缺失 → None, 不抛。
     class _S2:
         _costflow_db = None
@@ -476,6 +502,7 @@ def test_wrap_logged_reraises_and_logs(qapp, monkeypatch, tmp_path):
     # 正常回复 → 记 ai_call_reply。
     wrapped = logmod.wrap_logged(lambda *_a: '{"items":[]}', "vision")
     assert wrapped(b"x", "p") == '{"items":[]}'
+
     # 抛错 → 记 ai_call_error 后原样抛。
     def _boom(*_a):
         raise RuntimeError("gw down")

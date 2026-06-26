@@ -28,10 +28,23 @@ def _rid(k: str) -> int:
     return record_id_for_key(k)
 
 
-def _flow(key, payee="Vendor A", payer="Payer1", project="Proj X", reason="材料款", details="发票001", amount=1000):
+def _flow(
+    key,
+    payee="Vendor A",
+    payer="Payer1",
+    project="Proj X",
+    reason="材料款",
+    details="发票001",
+    amount=1000,
+):
     return {
-        "record_key": key, "payee": payee, "payer": payer, "desc_project": project,
-        "desc_reason": reason, "desc_details": details, "amount": amount,
+        "record_key": key,
+        "payee": payee,
+        "payer": payer,
+        "desc_project": project,
+        "desc_reason": reason,
+        "desc_details": details,
+        "amount": amount,
     }
 
 
@@ -41,17 +54,35 @@ def _seed_user_edits(db, rid: int) -> None:
     CellStateDAO(db).upsert(rid, "include_in_dynamic", "否", source="user")
     # 自动行(is_user_modified=0): L1 父 —— 迁移不该动它
     SplitRowDAO(db).upsert_one(
-        {"row_id": f"{rid}-L1", "record_id": rid, "parent_row_id": None,
-         "level": 1, "sort_order": 0, "is_user_modified": False}
+        {
+            "row_id": f"{rid}-L1",
+            "record_id": rid,
+            "parent_row_id": None,
+            "level": 1,
+            "sort_order": 0,
+            "is_user_modified": False,
+        }
     )
     # 手改行(is_user_modified=1): L2-0, 父=L1 —— 迁移要改写 row_id + parent + record_id
     SplitRowDAO(db).upsert_one(
-        {"row_id": f"{rid}-L2-0", "record_id": rid, "parent_row_id": f"{rid}-L1",
-         "level": 2, "sort_order": 0, "split_amount": 5000, "is_user_modified": True}
+        {
+            "row_id": f"{rid}-L2-0",
+            "record_id": rid,
+            "parent_row_id": f"{rid}-L1",
+            "level": 2,
+            "sort_order": 0,
+            "split_amount": 5000,
+            "is_user_modified": True,
+        }
     )
     AdjustmentLogDAO(db).append(
-        record_id=rid, row_id=f"{rid}-L2-0", column_key="sw_cost_code",
-        original_value="", old_value="", new_value="03-12-0000", user_name="tester",
+        record_id=rid,
+        row_id=f"{rid}-L2-0",
+        column_key="sw_cost_code",
+        original_value="",
+        old_value="",
+        new_value="03-12-0000",
+        user_name="tester",
     )
 
 
@@ -69,13 +100,16 @@ def test_migrate_remaps_cell_split_and_log(tmp_path):
 
     # cell_state: 旧 id 清空, 全部落到新 id
     assert db.fetchall("SELECT 1 FROM cell_state WHERE record_id=?", (old,)) == []
-    cs = {r["column"]: r["value"] for r in
-          db.fetchall("SELECT column, value FROM cell_state WHERE record_id=?", (new,))}
+    cs = {
+        r["column"]: r["value"]
+        for r in db.fetchall("SELECT column, value FROM cell_state WHERE record_id=?", (new,))
+    }
     assert cs == {"sw_cost_code": "03-12-0000", "include_in_dynamic": "否"}
 
     # split_rows 手改行: row_id + parent + record_id 全前缀改写到新
     user = db.fetchall(
-        "SELECT row_id, parent_row_id, record_id FROM split_rows WHERE is_user_modified=1")
+        "SELECT row_id, parent_row_id, record_id FROM split_rows WHERE is_user_modified=1"
+    )
     assert len(user) == 1
     assert user[0]["row_id"] == f"{new}-L2-0"
     assert user[0]["parent_row_id"] == f"{new}-L1"
@@ -98,8 +132,13 @@ def test_record_ids_with_user_data_excludes_auto_only(tmp_path):
     _seed_user_edits(db, old)
     auto_only = _rid("speed_lark:fingerprint:AUTO")
     SplitRowDAO(db).upsert_one(
-        {"row_id": f"{auto_only}-L1", "record_id": auto_only, "level": 1,
-         "sort_order": 0, "is_user_modified": False}
+        {
+            "row_id": f"{auto_only}-L1",
+            "record_id": auto_only,
+            "level": 1,
+            "sort_order": 0,
+            "is_user_modified": False,
+        }
     )
     ids = record_ids_with_user_data(db)
     assert old in ids
@@ -125,7 +164,8 @@ def test_cell_state_conflict_migrated_user_wins(tmp_path):
     CellStateDAO(db).upsert(new, "sw_cost_code", "STALE_NEW_VAL", source="cloud")
     migrate_identities(db, _hi_plan())
     rows = db.fetchall(
-        "SELECT value FROM cell_state WHERE record_id=? AND column='sw_cost_code'", (new,))
+        "SELECT value FROM cell_state WHERE record_id=? AND column='sw_cost_code'", (new,)
+    )
     assert len(rows) == 1 and rows[0]["value"] == "OLD_USER_VAL"
     db.close()
 
@@ -151,7 +191,9 @@ def test_different_payee_keeps_edits_on_old(tmp_path):
     old = _rid(OLD)
     _seed_user_edits(db, old)
     plan = align_identities(
-        [_flow(OLD, payee="供应商甲")], [_flow(NEW, payee="供应商乙")], record_ids_with_user_data(db)
+        [_flow(OLD, payee="供应商甲")],
+        [_flow(NEW, payee="供应商乙")],
+        record_ids_with_user_data(db),
     )
     assert plan.migrations == [] and plan.reviews == []
     migrate_identities(db, plan)  # 无迁移

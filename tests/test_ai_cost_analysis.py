@@ -123,7 +123,14 @@ class ParseStage2Test(unittest.TestCase):
         out = parse_stage2(reply, idx)
         self.assertEqual(
             out["rows"],
-            [{"project": "924 Magnolia Dr", "code": "03-30-0010", "amount": 500.0, "location": "室内"}],
+            [
+                {
+                    "project": "924 Magnolia Dr",
+                    "code": "03-30-0010",
+                    "amount": 500.0,
+                    "location": "室内",
+                }
+            ],
         )
         self.assertEqual(out["total"], 500.0)
         self.assertEqual(out["advice"], "ok")
@@ -259,7 +266,8 @@ class AnalyzeOneTest(unittest.TestCase):
         self.assertIn("室外红线", seen["prompt"])
         self.assertIn("500", seen["prompt"])
         self.assertEqual(
-            out["rows"], [{"project": "", "code": "03-30-0010", "amount": 500.0, "location": "室内"}]
+            out["rows"],
+            [{"project": "", "code": "03-30-0010", "amount": 500.0, "location": "室内"}],
         )
 
     def test_empty_payload_returns_error(self):
@@ -372,9 +380,7 @@ class ApplyAiCostSplitTest(unittest.TestCase):
         leaves = _leaves(rows)
         self.assertEqual(len(leaves), 2)
         # 两项目各落一条叶子, project_name = 各自项目名。
-        self.assertEqual(
-            {r.project_name for r in leaves}, {"924 Magnolia Dr", "9 Oak Avenue"}
-        )
+        self.assertEqual({r.project_name for r in leaves}, {"924 Magnolia Dr", "9 Oak Avenue"})
         # 各项目识别名回填(set_recognized_project: 命中主数据 → 主数据名; 非空)。
         self.assertTrue(all((r.recognized_project_name or "").strip() for r in leaves))
         self.assertTrue(all(r.recognized_project_state == "user" for r in leaves))

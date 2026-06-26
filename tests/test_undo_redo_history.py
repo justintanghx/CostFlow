@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 
 def _seed_vendor(window, vendor_id="V1", name="Acme Co"):
     from costflow.db import MasterDataMirrorDAO
@@ -212,20 +210,29 @@ def test_override_service_snapshot_restore_roundtrip(loaded_window):
     }
 
 
-def test_structural_edit_path_unchanged(loaded_window):
-    """回归: 结构性编辑(识别项目名称等)仍走 SplitRestructureCommand, 不被全量可撤销改造影响。"""
-    from costflow.app.controllers.editing import SplitRestructureCommand
+def test_structural_vs_field_command_routing(loaded_window):
+    """回归: 全量可撤销改造后命令路由不串——结构性编辑(识别项目名称)走 SplitRestructureCommand,
+    普通主数据字段编辑走 FieldEditCommand。**真断言撤销栈顶的命令类型**(不只看数量), 且不 skip
+    (选中项目物化引擎行后真跑)。"""
+    from costflow.app.controllers.editing import FieldEditCommand, SplitRestructureCommand
 
     window = loaded_window
-    recs = window._costflow_records
-    if not recs:
-        pytest.skip("无样例记录")
-    # 找一条有引擎拆分行的记录, 触发结构性识别编辑。
-    eng = window._costflow_split_engine
-    row_id = next((rid for rid in getattr(eng, "all_rows", {})), None)
-    if row_id is None:
-        pytest.skip("无引擎拆分行")
-    before = window._v2_undo_stack.count()
-    window._v2_on_cell_edited(row_id, "recognized_project_name", "", "某项目")
-    # 至少压了一个命令; 顶上那条是 SplitRestructureCommand。
-    assert window._v2_undo_stack.count() >= before
+    # 选中项目 → REQ-001 可见并 auto_split, 物化引擎拆分行(否则 all_rows 为空)。
+    window._v2_project_filter.set_confirmed_names(["100 Main St"], emit=False)
+    window._v2_apply_filters(immediate=True)
+    engine = window._costflow_split_engine
+    record = next(r for r in window._costflow_records if r.get("request_no") == "REQ-001")
+    l0 = engine.rows_by_record[record.record_id][0]
+    stack = window._v2_undo_stack
+
+    # 结构性编辑(识别项目名称) → 栈顶是 SplitRestructureCommand。
+    window._v2_on_cell_edited(l0.row_id, "recognized_project_name", "", "某手工项目")
+    top_structural = stack.command(stack.index() - 1)
+    assert isinstance(top_structural, SplitRestructureCommand)
+
+    # 普通主数据字段编辑(供应商名) → 栈顶是 FieldEditCommand(全量可撤销新路由), 不是结构命令。
+    _seed_vendor(window)
+    window._v2_on_cell_edited("supplier-V1", "supplier_name", "Acme Co", "Renamed Co")
+    top_field = stack.command(stack.index() - 1)
+    assert isinstance(top_field, FieldEditCommand)
+    assert not isinstance(top_field, SplitRestructureCommand)

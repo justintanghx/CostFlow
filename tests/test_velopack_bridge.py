@@ -376,12 +376,19 @@ def test_vp_download_prefers_delta_when_base_present(monkeypatch, tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     delta = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.17", asset_type="Delta",
-        file_name="CostFlow-2.1.17-delta.nupkg", size=20, sha256="",
+        package_id="CostFlow",
+        version="2.1.17",
+        asset_type="Delta",
+        file_name="CostFlow-2.1.17-delta.nupkg",
+        size=20,
+        sha256="",
     )
     chk = vb.VelopackCheckResult(
-        current_version="2.1.16", latest_version="2.1.17",
-        available=True, delta_asset=delta, full_asset=None,
+        current_version="2.1.16",
+        latest_version="2.1.17",
+        available=True,
+        delta_asset=delta,
+        full_asset=None,
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
     monkeypatch.setattr(vb, "_base_full_present", lambda v: True)
@@ -414,8 +421,11 @@ def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):
         package_id="CostFlow", version="2.1.17", asset_type="Delta", file_name="d.nupkg", size=20
     )
     chk = vb.VelopackCheckResult(
-        current_version="2.1.16", latest_version="2.1.17",
-        available=True, delta_asset=delta, full_asset=None,
+        current_version="2.1.16",
+        latest_version="2.1.17",
+        available=True,
+        delta_asset=delta,
+        full_asset=None,
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
     monkeypatch.setattr(vb, "_base_full_present", lambda v: False)  # 无基线 → 不能下 delta
