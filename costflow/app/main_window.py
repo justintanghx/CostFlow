@@ -449,13 +449,14 @@ class MainWindow(
         except Exception:
             pass
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
+        # ★数据恢复(_v2_restore_action)**不**在此列 —— 决策③: 有该项目写权限者皆可用(执行恢复按项目
+        # 写权限放行, 见 RestoreDialog), 故菜单入口对所有人可见, 只是非授权者点「执行恢复」会被拦。
         try:
             is_admin = self._v2_is_admin_user()
             for name in (
                 "_v2_user_mgmt_action",
                 "_v2_online_action",
                 "_v2_reconcile_action",
-                "_v2_restore_action",
                 "_v2_ai_settings_action",
                 "_v2_admin_log_action",
             ):
@@ -955,7 +956,8 @@ class MainWindow(
         self._v2_pause_status_active = paused
 
     def _v2_show_restore_preview(self) -> None:
-        """§5.5 数据恢复·只读预览: 选项目 + 时间点(本地快照)→ 看会改哪些行。**只预览不写库**。"""
+        """§5.5 数据恢复: 选项目 + 时间点(本地快照)→ 预览会改哪些行 → 勾选 + 输项目名确认 → 执行恢复
+        (经集中闸前向写 + 入队 LWW 传播)。执行恢复按**项目写权限**放行(决策③)。"""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
@@ -966,9 +968,13 @@ class MainWindow(
             from costflow.views.restore_dialog import RestoreDialog
 
             cache_dir = os.path.join(state_dir(self.script_dir()), "auto_cache")
-            RestoreDialog(db, cache_dir, parent=self).exec()
+            dlg = RestoreDialog(
+                db, cache_dir, user_id=self._current_user_id(), parent=self
+            )
+            dlg.restored.connect(self._v2_recalc_and_refresh)  # 恢复改了数据 → 刷新主界面
+            dlg.exec()
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "数据恢复预览", f"无法打开恢复预览窗口：\n{e}")
+            QMessageBox.warning(self, "数据恢复", f"无法打开数据恢复窗口：\n{e}")
 
     def _v2_show_reconcile(self) -> None:
         """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
@@ -2328,7 +2334,7 @@ class MainWindow(
         self._v2_reconcile_action = account_menu.addAction("数据对账…", self._v2_show_reconcile)
         # §5.5 数据恢复·只读预览: 选项目+时间点看会改哪些行(仅管理员; 写回待 owner 5 决策)。
         self._v2_restore_action = account_menu.addAction(
-            "数据恢复预览…", self._v2_show_restore_preview
+            "数据恢复…", self._v2_show_restore_preview
         )
         account_menu.addSeparator()
         account_menu.addAction("退出登录", self._v2_logout)
