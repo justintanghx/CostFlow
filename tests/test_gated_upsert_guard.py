@@ -752,3 +752,48 @@ def test_user_column_pref_noop_skips_sync(tmp_path):
     r3 = db.fetchone(sql)
     assert r3["revision"] == r1["revision"] + 1, "真改列偏好应重写"
     db.close()
+
+
+# ===========================================================================
+# 自定义列定义(custom_columns)接闸(#50 批6·服务层保留审计): add_column 同列定义重写(同步拉/重导)→
+# 只跳 mirror 写+enqueue, 审计照旧。主键 (org_id, view_key, column_key)。
+# ===========================================================================
+def _cc_q(db):
+    return db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='custom_column'")[
+        "n"
+    ]
+
+
+def test_custom_column_noop_skips_sync_keeps_audit(tmp_path):
+    from costflow.db import AuditLogDAO
+    from costflow.services.project_views import CustomColumnService
+
+    db = open_db(str(tmp_path / "t.db"))
+    svc = CustomColumnService(db, org_id="local")
+    audit = AuditLogDAO(db)
+    ek = "cost_summary:c_extra"
+    # 注: add_column 的 ON CONFLICT **不** bump revision(原逻辑如此)→ 用 updated_at(不重盖)+ 入队 + label 作信号。
+    sql = (
+        "SELECT updated_at, content_hash, label FROM cloud_custom_columns "
+        "WHERE org_id='local' AND view_key='cost_summary' AND column_key='c_extra'"
+    )
+
+    svc.add_column("cost_summary", "c_extra", "L1", value_type="text", order_index=5)
+    r1 = db.fetchone(sql)
+    assert r1["content_hash"], "自定义列接闸后写时应存 content_hash"
+    aud1 = len(audit.for_entity("custom_column", ek))
+
+    # no-op: 同列定义重写 → 不重盖 updated_at、不入队, 审计照旧 +1。
+    db.execute("DELETE FROM sync_queue")
+    svc.add_column("cost_summary", "c_extra", "L1", value_type="text", order_index=5)
+    r2 = db.fetchone(sql)
+    assert r2["updated_at"] == r1["updated_at"], "★自定义列 no-op 不应重盖 updated_at(= 跳过写)"
+    assert _cc_q(db) == 0, "★自定义列 no-op 不应入队"
+    assert len(audit.for_entity("custom_column", ek)) == aud1 + 1, "★审计照旧记录(不回退覆盖)"
+
+    # 真改 label → 写(label 变 + 入队)。
+    svc.add_column("cost_summary", "c_extra", "L2", value_type="text", order_index=5)
+    r3 = db.fetchone(sql)
+    assert str(r3["label"]) == "L2", "真改列定义应写新 label"
+    assert _cc_q(db) >= 1, "真改应入队"
+    db.close()

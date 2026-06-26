@@ -926,34 +926,55 @@ class CustomColumnService:
     ) -> None:
         if column_key in fixed_columns_for_view(view_key):
             raise ValueError(f"{column_key} is a fixed column")
-        now = str(time.time())
-        self.db.execute(
-            """
-            INSERT INTO cloud_custom_columns(
-                org_id, view_key, column_key, label, value_type, order_index,
-                created_by, is_fixed, created_at, updated_at, is_deleted, deleted_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL)
-            ON CONFLICT(org_id, view_key, column_key) DO UPDATE SET
-                label=excluded.label,
-                value_type=excluded.value_type,
-                order_index=excluded.order_index,
-                updated_at=excluded.updated_at,
-                is_deleted=0,
-                deleted_at=NULL
-            """,
-            (
-                self.org_id,
-                view_key,
-                column_key,
-                label,
-                value_type,
-                int(order_index),
-                created_by,
-                0,
-                now,
-                now,
-            ),
+        # S2 集中写入闸(#50 批6·服务层): 同一列定义内容全等重写(同步拉/重导常见)→ 只跳 mirror 写+enqueue,
+        # 审计照旧不变(范本同批4/批5)。业务列 = ON CONFLICT 实际覆盖的 label/value_type/order_index/is_deleted;
+        # created_by/is_fixed 是 set-once 不在 ON CONFLICT SET(保留现值)→ 不纳入比较。
+        from costflow.services import mirror_write
+
+        resulting = {
+            "label": label,
+            "value_type": value_type,
+            "order_index": int(order_index),
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_custom_columns",
+            "org_id=? AND view_key=? AND column_key=?",
+            (self.org_id, view_key, column_key),
+            resulting,
         )
+        now = str(time.time())
+        if not skip:
+            self.db.execute(
+                """
+                INSERT INTO cloud_custom_columns(
+                    org_id, view_key, column_key, label, value_type, order_index,
+                    created_by, is_fixed, created_at, updated_at, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,0,NULL,?)
+                ON CONFLICT(org_id, view_key, column_key) DO UPDATE SET
+                    label=excluded.label,
+                    value_type=excluded.value_type,
+                    order_index=excluded.order_index,
+                    updated_at=excluded.updated_at,
+                    is_deleted=0,
+                    deleted_at=NULL,
+                    content_hash=excluded.content_hash
+                """,
+                (
+                    self.org_id,
+                    view_key,
+                    column_key,
+                    label,
+                    value_type,
+                    int(order_index),
+                    created_by,
+                    0,
+                    now,
+                    now,
+                    chash,
+                ),
+            )
         self.audit.append(
             entity_type="custom_column",
             entity_key=f"{view_key}:{column_key}",
@@ -964,7 +985,8 @@ class CustomColumnService:
             source_window=view_key,
             created_by=created_by,
         )
-        self._enqueue_custom_column(view_key, column_key)
+        if not skip:
+            self._enqueue_custom_column(view_key, column_key)
 
     def soft_delete_column(self, view_key: str, column_key: str, *, user_id: str = "local") -> None:
         if column_key in fixed_columns_for_view(view_key):
