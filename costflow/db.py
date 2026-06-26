@@ -2155,6 +2155,8 @@ class Database:
                 rec.get("amount"),
                 rec.get("pay_date"),
                 rec.get("payee"),
+                rec.get("cost_item"),
+                rec.get("cost_desc"),
             )
         return ""
 
@@ -4313,9 +4315,10 @@ class OffProcessCostDAO:
         raw_json=None,
     ) -> str:
         # 首次创建按内容算确定性标识; 编辑回传原 id 故冻结; 全空退回 uuid4。
+        # 审计 H4: 纳入 cost_item/cost_desc → 同额无收款方两笔费用(许可费 vs 检验费)得不同 id 不互相覆盖。
         kid = (
             str(id or "").strip()
-            or off_process_stable_id(project_id, cost_code, amount, pay_date, payee)
+            or off_process_stable_id(project_id, cost_code, amount, pay_date, payee, cost_item, cost_desc)
             or uuid.uuid4().hex
         )
         now = str(time.time())

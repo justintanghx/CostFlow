@@ -200,14 +200,23 @@ def worker_stable_id(worker_name, labor_trade) -> str:
     return stable_hex_id("worker", *parts) if any(parts) else ""
 
 
-def off_process_stable_id(project_id, cost_code, amount, pay_date, payee) -> str:
-    """无流程成本确定性标识 = 项目 + 科目 + 金额 + 付款时间 + 收款单位。"""
+def off_process_stable_id(
+    project_id, cost_code, amount, pay_date, payee, cost_item=None, cost_desc=None
+) -> str:
+    """无流程成本确定性标识 = 项目 + 科目 + 金额 + 付款时间 + 收款单位 + 费用项 + 费用描述。
+
+    ★审计 H4(2026-06-26 修): 原元组(收款单位**可空**且**不含费用项/描述**)→ 同项目+同码+同额+同付款日的
+    两笔**都没填收款方**、仅"许可费 vs 检验费"不同的真实费用算出**同一 id**→第二笔 ON CONFLICT 覆盖第一笔、
+    动态成本少计一笔。纳入 cost_item/cost_desc(费用的真正描述性区分轴)使两笔得到不同 id、各自留存。
+    (cost_item/cost_desc 默认空保旧调用兼容; 两处真实调用均已传入。仍确定性 → 跨机同内容同 id 去重不变。)"""
     parts = [
         _record_key_part(project_id),
         _record_key_part(cost_code),
         _norm_amount(amount),
         _record_key_part(pay_date),
         _record_key_part(payee),
+        _record_key_part(cost_item),
+        _record_key_part(cost_desc),
     ]
     return stable_hex_id("off_process", *parts) if any(parts) else ""
 

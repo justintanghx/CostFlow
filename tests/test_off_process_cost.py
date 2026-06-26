@@ -50,6 +50,41 @@ class KeyTest(unittest.TestCase):
         self.assertFalse(is_off_process_key("request_no:12345"))
 
 
+class OffProcessDedupH4Test(unittest.TestCase):
+    """审计 H4 修: 同项目+码+额+付款日+空收款方但费用项不同的两笔, DAO 落库后都留存(不被同 id 覆盖少计)。"""
+
+    def test_two_same_amount_costs_both_survive(self):
+        import os
+        import tempfile
+
+        from costflow.db import OffProcessCostDAO, open_db
+
+        db = open_db(os.path.join(tempfile.mkdtemp(), "t.db"))
+        dao = OffProcessCostDAO(db)
+        common = dict(
+            project_id="P1",
+            cost_code="03-32",
+            amount="1500",
+            pay_date="20260101",
+            payee="",
+            include_in_dynamic="是",
+        )
+        id1 = dao.upsert("local", cost_item="City permit", cost_desc="许可费", **common)
+        id2 = dao.upsert("local", cost_item="3rd party", cost_desc="检验费", **common)
+        self.assertNotEqual(id1, id2, "两笔不同费用应得不同 id(不再互撞)")
+        n = db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_off_process_cost WHERE COALESCE(is_deleted,0)=0"
+        )["n"]
+        self.assertEqual(n, 2, "两笔同额不同费用应都留存, 否则动态成本少计一笔")
+        # 同一笔重导(全字段同)→ 同 id, 仍 2 行(幂等不增)
+        dao.upsert("local", cost_item="City permit", cost_desc="许可费", **common)
+        n2 = db.fetchone(
+            "SELECT COUNT(*) AS n FROM cloud_off_process_cost WHERE COALESCE(is_deleted,0)=0"
+        )["n"]
+        self.assertEqual(n2, 2, "重导同内容应幂等去重, 不新增")
+        db.close()
+
+
 class SynthShapeTest(unittest.TestCase):
     def test_field_mapping(self):
         recs, splits = build_off_process_synthetics([_row()])

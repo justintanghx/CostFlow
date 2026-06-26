@@ -69,3 +69,15 @@ def test_off_process_id_deterministic():
     a = off_process_stable_id("S1", "01-00", 240, "20260601", "Acme")
     b = off_process_stable_id("S1", "01-00", "240.00", "20260601", "Acme")
     assert a == b and len(a) == 32
+
+
+def test_off_process_id_distinguishes_cost_item_h4():
+    """审计 H4 修: 同项目+码+额+付款日+(空)收款方但**费用项不同**的两笔 → 不同 id(不再互相覆盖少计)。"""
+    permit = off_process_stable_id("S1", "03-32", 1500, "20260101", "", "City permit", "许可费")
+    inspect = off_process_stable_id("S1", "03-32", 1500, "20260101", "", "3rd party", "检验费")
+    assert permit != inspect, "同额无收款方的不同费用必须得不同 id"
+    # 跨机确定性不变: 同内容(含 cost_item/cost_desc)→ 同 id, 32 位
+    again = off_process_stable_id("S1", "03-32", 1500, "20260101", "", "City permit", "许可费")
+    assert permit == again and len(permit) == 32
+    # 旧 5 参调用仍可用(向后兼容) 且与带 cost_item 的不同
+    assert off_process_stable_id("S1", "03-32", 1500, "20260101", "") != permit
