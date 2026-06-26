@@ -673,3 +673,49 @@ def test_contract_row_override_noop_no_enqueue(tmp_path):
     dao.set("local", "r1", ["c1", "c9"])  # 真改
     assert len(q.pending()) >= n1, "真改归属应入队"
     db.close()
+
+
+# ===========================================================================
+# 服务层接闸(#50 批4): project_cost_overrides 由 ProjectProfileService._upsert_override 写, 手动
+# audit+enqueue。接闸只跳 mirror 写+enqueue, **审计照旧不变**(no-op 仍审计 → 不回退审计覆盖)。
+# ===========================================================================
+def _pco_q(db):
+    return db.fetchone(
+        "SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='project_cost_override'"
+    )["n"]
+
+
+def test_project_cost_override_noop_skips_sync_keeps_audit(tmp_path):
+    from costflow.db import AuditLogDAO
+    from costflow.services.project_views import FIELD_OVERRIDE_PENDING_COST, ProjectProfileService
+
+    db = open_db(str(tmp_path / "t.db"))
+    svc = ProjectProfileService(db, org_id="local")
+    audit = AuditLogDAO(db)
+    ek = f"S0001:{FIELD_OVERRIDE_PENDING_COST}"
+    sql = (
+        "SELECT revision, content_hash FROM cloud_project_cost_overrides "
+        "WHERE org_id='local' AND project_id='S0001' AND field_key=?"
+    )
+
+    svc.set_pending_cost_override("S0001", "1500", note="")
+    r1 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    assert r1["content_hash"], "服务层接闸后写时应存 content_hash"
+    aud1 = len(audit.for_entity("project_cost_override", ek))
+
+    # no-op: 清队列后同值再写 → 不重盖 revision、不入队, 但审计照旧 +1。
+    db.execute("DELETE FROM sync_queue")
+    svc.set_pending_cost_override("S0001", "1500", note="")
+    r2 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    assert r2["revision"] == r1["revision"], "★服务层覆盖 no-op 不应自增 revision"
+    assert _pco_q(db) == 0, "★no-op 不应入 sync 队列(去 churn)"
+    assert len(audit.for_entity("project_cost_override", ek)) == aud1 + 1, (
+        "★审计照旧记录(含 no-op 编辑)→ 不回退审计覆盖"
+    )
+
+    # 真改 → 重写 + 入队。
+    svc.set_pending_cost_override("S0001", "2000", note="")
+    r3 = db.fetchone(sql, (FIELD_OVERRIDE_PENDING_COST,))
+    assert r3["revision"] == r1["revision"] + 1, "真改覆盖值应重写"
+    assert _pco_q(db) >= 1, "真改应入队"
+    db.close()

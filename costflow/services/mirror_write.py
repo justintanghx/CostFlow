@@ -103,6 +103,8 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_cost_code_overrides",  # CostCodeOverrideDAO.upsert (evaluate_upsert, #50 批1)
         "cloud_filter_synonyms",  # FilterSynonymDAO.upsert (evaluate_upsert, #50 批2)
         "cloud_contract_row_overrides",  # ContractRowOverrideDAO.set (evaluate_upsert, #50 批3)
+        # 服务层手动 audit+enqueue 写: 接闸只跳 mirror 写+enqueue, 审计照旧不变(no-op 仍审计, 不回退覆盖)。
+        "cloud_project_cost_overrides",  # ProjectProfileService._upsert_override (evaluate_upsert, #50 批4)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -113,16 +115,15 @@ _GATED_TABLES: frozenset = frozenset(
 #: (整批替换 / 拉落地 / 自动派生 —— 不是 upsert 闸适用的形)。接一张就把它从这里挪进 ``_GATED_TABLES``。
 #: ★分两类待办(不是单纯"低优", 是接法不同):
 #:   (a) **服务层手动 audit+enqueue** 写路径(project_views.py / permissions.py / editing.py): 这些不靠
-#:       outbox 触发器, 而是写后手动 ``sync_queue.enqueue(...)`` + ``audit.append(...)``。接闸要决定
-#:       **"no-op 是否也跳过审计记录"** —— 这是审计语义决策, **计划未细化 → 不擅自定, 留 owner 拍板**
-#:       (财务/审计正确优先)。接时只跳 sync 写+enqueue、审计照旧, 还是连审计一起跳, 两种都说得通。
+#:       outbox 触发器, 而是写后手动 ``sync_queue.enqueue(...)`` + ``audit.append(...)``。接法已定(见 #50 批4
+#:       project_cost_overrides 范本): **no-op 只跳 mirror 写+enqueue, 审计照旧不变**(本就每次编辑都审计含
+#:       no-op, 零审计覆盖回退、守 owner 审计铁律)。下列 (a) 表仅剩**机械接入**(逐个 + 多写点统一), 非决策。
 #:   (b) **非 upsert 写形**: cost_code_dict 父子级联多 INSERT / budget·snapshot·report 整批或整条写 /
 #:       split_rows·cell_state 派生表 —— 不是"逐行 upsert"闸适用的形, 各需专门处理。
 #: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
 GATE_DEFERRED: Dict[str, str] = {
-    "cloud_project_profile": "(a)服务层(editing+project_views 2 处)手动 audit+enqueue, no-op 审计语义待 owner 定",
-    "cloud_project_cost_overrides": "(a)project_views._upsert_override 手动 audit+enqueue, no-op 审计语义待 owner 定",
-    "cloud_project_mapping": "(a)project_views 服务层手动 enqueue, no-op 语义待定",
+    "cloud_project_profile": "(a)服务层(editing+project_views 2 处写)手动 audit+enqueue, 多写点待统一接",
+    "cloud_project_mapping": "(a)project_views 服务层手动 enqueue, 待接(同 #50 批4 保留审计法)",
     "cloud_vendor_mapping": "(a)映射写多由 import 派生/服务层手动 enqueue, 写点待定位后再接",
     "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",
     "cloud_custom_cell_values": "(a)editing.py 3 处写手动 enqueue, 接闸需统一 + no-op 审计语义",

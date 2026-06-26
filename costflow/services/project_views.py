@@ -709,33 +709,54 @@ class ProjectProfileService:
             (self.org_id, project_id, field_key),
         )
         old_value = "" if old_row is None else old_row["override_value"]
-        now = str(time.time())
-        self.db.execute(
-            """
-            INSERT INTO cloud_project_cost_overrides(
-                org_id, project_id, field_key, override_value, default_value_at_edit,
-                reason, created_at, updated_at, is_deleted, deleted_at
-            ) VALUES(?,?,?,?,?,?,?,?,0,NULL)
-            ON CONFLICT(org_id, project_id, field_key) DO UPDATE SET
-                override_value=excluded.override_value,
-                default_value_at_edit=excluded.default_value_at_edit,
-                reason=excluded.reason,
-                updated_at=excluded.updated_at,
-                revision=revision + 1,
-                is_deleted=0,
-                deleted_at=NULL
-            """,
-            (
-                self.org_id,
-                project_id,
-                field_key,
-                _stringify(value),
-                _stringify(default_value_at_edit),
-                reason,
-                now,
-                now,
-            ),
+        # S2 集中写入闸(#50 批4·服务层): 同一项目覆盖内容全等重写 → **跳 mirror 写 + 跳 sync enqueue**
+        # (去同步 churn), 但**审计照旧不变**(本就每次编辑都 append 含 no-op, 不动审计覆盖, 守 owner 审计铁律)。
+        # 业务列 = override_value/default_value_at_edit/reason/is_deleted(is_deleted=0 → 软删态因不等而复活)。
+        from costflow.services import mirror_write
+
+        resulting = {
+            "override_value": _stringify(value),
+            "default_value_at_edit": _stringify(default_value_at_edit),
+            "reason": reason,
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_project_cost_overrides",
+            "org_id=? AND project_id=? AND field_key=?",
+            (self.org_id, project_id, field_key),
+            resulting,
         )
+        now = str(time.time())
+        if not skip:
+            self.db.execute(
+                """
+                INSERT INTO cloud_project_cost_overrides(
+                    org_id, project_id, field_key, override_value, default_value_at_edit,
+                    reason, created_at, updated_at, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,0,NULL,?)
+                ON CONFLICT(org_id, project_id, field_key) DO UPDATE SET
+                    override_value=excluded.override_value,
+                    default_value_at_edit=excluded.default_value_at_edit,
+                    reason=excluded.reason,
+                    updated_at=excluded.updated_at,
+                    revision=revision + 1,
+                    is_deleted=0,
+                    deleted_at=NULL,
+                    content_hash=excluded.content_hash
+                """,
+                (
+                    self.org_id,
+                    project_id,
+                    field_key,
+                    _stringify(value),
+                    _stringify(default_value_at_edit),
+                    reason,
+                    now,
+                    now,
+                    chash,
+                ),
+            )
         self.audit.append(
             entity_type="project_cost_override",
             entity_key=f"{project_id}:{field_key}",
@@ -746,19 +767,20 @@ class ProjectProfileService:
             source_window=VIEW_COST_SUMMARY,
             created_by=user_id,
         )
-        self.sync_queue.enqueue(
-            entity_type="project_cost_override",
-            entity_key=f"{project_id}:{field_key}",
-            action="upsert",
-            payload={
-                "org_id": self.org_id,
-                "project_id": project_id,
-                "field_key": field_key,
-                "override_value": _stringify(value),
-                "default_value_at_edit": _stringify(default_value_at_edit),
-                "reason": reason,
-            },
-        )
+        if not skip:
+            self.sync_queue.enqueue(
+                entity_type="project_cost_override",
+                entity_key=f"{project_id}:{field_key}",
+                action="upsert",
+                payload={
+                    "org_id": self.org_id,
+                    "project_id": project_id,
+                    "field_key": field_key,
+                    "override_value": _stringify(value),
+                    "default_value_at_edit": _stringify(default_value_at_edit),
+                    "reason": reason,
+                },
+            )
 
 
 class ColumnPreferenceService:
