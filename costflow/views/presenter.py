@@ -442,6 +442,8 @@ def build_contract_ledger_rows(
         "led_award_status",
         "led_signed_date",
         "led_remark",
+        "led_preview_link",
+        "led_download_link",
     }
     for seq, (contract, lines) in enumerate(ContractLedgerDAO(db).list_with_lines(org_id), start=1):
         cid = str(contract["id"])
@@ -546,6 +548,12 @@ def build_contract_ledger_rows(
             first.cells["led_award_status"] = ""
         first.cells["led_signed_date"] = str(contract["signed_date"] or "")
         first.cells["led_remark"] = str(contract["remark"] or "")
+        # owner 2026-06-27: 预览/下载链接(只读)。try/except 兼容刚迁移、值为 NULL 的老行(同 award_status)。
+        for _key, _col in (("led_preview_link", "preview_url"), ("led_download_link", "download_url")):
+            try:
+                first.cells[_key] = str(contract[_col] or "")
+            except (KeyError, IndexError):
+                first.cells[_key] = ""
         first.cell_bold.add("led_scope")
         if mismatch:
             first.cell_fg["led_contract_amount"] = "#C62828"  # 拆分合计≠合同金额, 标红提示

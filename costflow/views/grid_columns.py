@@ -1620,6 +1620,23 @@ COLUMNS: List[GridColumn] = [
         width=180,
         visible_modes={ViewMode.CONTRACT_LEDGER},
     ),
+    # owner 2026-06-27: 预览链接 / 下载链接(导入表格自带·只读; 科目视角双击/右键可打开网址)。
+    GridColumn(
+        "led_preview_link",
+        "预览链接",
+        G_LEDGER,
+        editable=False,
+        width=200,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
+    GridColumn(
+        "led_download_link",
+        "下载链接",
+        G_LEDGER,
+        editable=False,
+        width=200,
+        visible_modes={ViewMode.CONTRACT_LEDGER},
+    ),
     # ----- 工人名单视角 (动态成本大改造 II, R2) -----
     # 一名工人多工种 = 多行 Cost Code(姓名/已申请金额跨其多行竖向合并); 工人对应Cost Code
     # 据工种自动识别(可手改单选); 已申请支付金额 = 流程视角识别收款单位=工人姓名 的拆分额合计。

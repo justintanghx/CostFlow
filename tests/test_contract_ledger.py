@@ -618,6 +618,36 @@ class ContractLinkColumnsTest(unittest.TestCase):
         self.assertEqual(r2["download_url"], "http://dl/new")
         self.assertEqual(r2["revision"], r1["revision"] + 1)
 
+    def test_build_rows_shows_link_columns(self):
+        """台账视角首行渲染出预览/下载链接两只读列(presenter 接线)。"""
+        from costflow.views.presenter import build_contract_ledger_rows
+
+        cid = self.dao.upsert_contract(
+            "local",
+            contract_name="A",
+            vendor_name="V",
+            contract_amount=100.0,
+            project_id="P1",
+            preview_url="http://prev/1",
+            download_url="http://dl/1",
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100.0, project_id="P1"
+        )
+        rows = build_contract_ledger_rows(self.db)
+        self.assertEqual(rows[0].cells.get("led_preview_link"), "http://prev/1")
+        self.assertEqual(rows[0].cells.get("led_download_link"), "http://dl/1")
+        # 老合同无链接 → 两列空字符串(不崩)。
+        cid2 = self.dao.upsert_contract(
+            "local", contract_name="B", contract_amount=5.0, project_id="P1"
+        )
+        self.dao.upsert_line(
+            "local", cid2, scope_cost_code="03-31-0010", split_amount=5.0, project_id="P1"
+        )
+        rows2 = build_contract_ledger_rows(self.db)
+        for r in rows2:
+            self.assertIn("led_preview_link", r.cells)
+
 
 if __name__ == "__main__":
     unittest.main()

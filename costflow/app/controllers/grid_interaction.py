@@ -506,7 +506,22 @@ class GridInteractionMixin:
                             "查看该笔合同",
                             lambda: self._v2_show_contract_for_row(grid, row_id, col_key),
                             True,
-                        )
+                        ),
+                        # owner 2026-06-27: 合同范围/归属合同右键打开该合同预览/下载网址(全部命中合同各开一个)。
+                        (
+                            "打开预览链接",
+                            lambda: self._v2_open_contract_links(
+                                grid, row_id, col_key, "preview_url"
+                            ),
+                            True,
+                        ),
+                        (
+                            "打开下载链接",
+                            lambda: self._v2_open_contract_links(
+                                grid, row_id, col_key, "download_url"
+                            ),
+                            True,
+                        ),
                     ],
                     separator_before=True,
                 )
