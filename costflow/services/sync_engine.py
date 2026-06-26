@@ -395,6 +395,9 @@ class SyncEngine:
         result: Dict[str, object] = {
             "status": "ok",
             "applied": 0,
+            # #9(B 端刷视图): 本轮真正应用了哪些实体类型(set)。UI 线程据此补刷那几张不在
+            # _V2_MASTER_TABLES、也非 source/split 的显示相关表(off_process/识别覆盖/自定义格)。
+            "applied_entities": set(),
             "conflicts": 0,
             "skipped_stale": 0,
             "protected_local": 0,  # A1: 本地 pending 编辑被保护(未被远端覆盖)的条数
@@ -535,6 +538,7 @@ class SyncEngine:
         指纹/水位线推进不算"写业务行", 但它们极轻、不撑 WAL, 不纳入即可。任何取数异常 → 保守判 True
         (照常 checkpoint), 绝不因判断失误漏回收 WAL。"""
         try:
+
             def _n(d: object, k: str) -> int:
                 return int((d or {}).get(k) or 0) if isinstance(d, dict) else 0  # type: ignore[union-attr]
 
@@ -655,7 +659,10 @@ class SyncEngine:
                 )
                 if (
                     lrow is not None
-                    and int((lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0) == 1
+                    and int(
+                        (lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0
+                    )
+                    == 1
                     and self._split_content_differs(lrow, remote)
                 ):
                     clog = ConflictLogDAO(self.db)
@@ -673,6 +680,10 @@ class SyncEngine:
                     return  # 不覆盖本地手改拆分行(防服务器时间戳竞态静默丢)
         self._write_remote(mirror, remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
+        # #9(B 端刷视图): 记下应用了的实体类型, UI 线程据此补刷显示相关但现有路径不覆盖的表。
+        ents = result.get("applied_entities")
+        if isinstance(ents, set):
+            ents.add(etype)
         # v28: 手动拆分行被拉下来 → 计数, UI 线程据此重水合引擎 + 刷新(否则别机改动要重启才见)。
         if mirror.table == "split_rows":
             result["split_applied"] = int(result.get("split_applied", 0)) + 1

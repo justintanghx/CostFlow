@@ -772,6 +772,24 @@ class MainWindow(
             except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
                 print(f"master propagation detect warning: {e}")
 
+            # 审计 #9 修(B 端拉新不刷视图): off_process_cost / cost_code_override / custom_cell_value
+            # 这几张表既不在 _V2_MASTER_TABLES(不走主数据传播)、也非 source/split(不走整套重导)→ 别机改了
+            # 这些、本机 pull 应用后, 科目/成本汇总/报告/付款的动态成本仍显旧值, 要手动切视角/重启才更新。
+            # 轻量补刷(_v2_recalc_and_refresh: 纯聚合重算, **绝不重拆**)。仅当本 tick 不会因源数据变而走整套
+            # load_default_excel(那已是超集刷新)时才补, 避免双刷; 暂停重算期间不动(解除/切视角时自会算清)。
+            try:
+                aux_ents = set(pull.get("applied_entities") or ())
+                will_reload_source = bool(pull.get("source_applied") or pull.get("split_applied"))
+                if (
+                    aux_ents & {"off_process_cost", "cost_code_override", "custom_cell_value"}
+                    and not will_reload_source
+                    and not getattr(self, "_v2_recompute_paused", False)
+                    and hasattr(self, "_v2_recalc_and_refresh")
+                ):
+                    self._v2_recalc_and_refresh()
+            except Exception as e:  # noqa: BLE001 — 辅助刷新失败不连累其余
+                print(f"#9 辅助视图刷新警告: {e}")
+
             # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
