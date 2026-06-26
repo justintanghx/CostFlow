@@ -32,7 +32,7 @@ import json
 import time
 from typing import Any, Dict, List, Optional
 
-from ..db import FlowTransactionDAO
+from ..db import ConflictLogDAO, FlowTransactionDAO
 from ..master_data_sync import LOCAL_ORG_ID
 
 #: 云端整批表名(每个源一行)。
@@ -72,10 +72,25 @@ class SourceSyncService:
             rows = self._read_source_rows(source_key)
             payload_json, content_hash, row_count = self._encode(rows)
             # 与「已在同步里的指纹」相同(典型: 这批正是刚从云端拉来的)→ 只更签名, 不推回去(防 ping-pong)。
-            if content_hash == self._state(f"srcsync_hash:{source_key}"):
+            last_synced = self._state(f"srcsync_hash:{source_key}")
+            if content_hash == last_synced:
                 self._set_state(f"srcsync_sig:{source_key}", sig)
                 result["skipped"] += 1
                 continue
+            # ── #62 陈旧守卫(CAS·审计 H3): 推前读云端现值, 仅当云端自我方上次同步以来未变才推。
+            # 防慢机用旧 Excel 整批盖掉别人已推的新流水(服务器侧 cf_reject_stale_write 之外的客户端兜底)。
+            cloud_hash = self._cloud_current_hash(source_key)
+            if cloud_hash is None:
+                # 取不到云端现值(网络/未建表)→ 保守不推, 下轮重试(跳过=不丢, 本地源仍在)。
+                result["skipped"] += 1
+                continue
+            if cloud_hash and cloud_hash != last_synced:
+                # 云端已被他人推进、与我方上次同步态分叉 → 不静默整批覆盖。记一条冲突(去重)告知,
+                # 本轮跳过 push, 让 pull 把云端较新版本拉下来收敛(用户若确有更新版可重导后再推)。
+                self._log_stale_block(source_key, local_hash=content_hash, cloud_hash=cloud_hash)
+                result["stale_blocked"] = int(result.get("stale_blocked", 0)) + 1
+                continue
+            # 安全: 云端为空 / 或云端 == 我方已同步态 → 在最新已知云态之上推进。
             now = str(time.time())
             body = {
                 "org_id": self.org_id,
@@ -97,6 +112,42 @@ class SourceSyncService:
             self._set_state(f"srcsync_hash:{source_key}", content_hash)
             result["pushed"] += 1
         return result
+
+    def _cloud_current_hash(self, source_key: str) -> Optional[str]:
+        """云端该源当前 ``content_hash``。无此行 / 已软删 → ``""``(可安全首推); 取不到(网络/未建表) → ``None``。
+
+        只取 ``content_hash`` + ``is_deleted`` 两列(不下载整批大 blob), CAS 守卫用。"""
+        try:
+            row = self.cloud.fetch_one(
+                SOURCE_BATCH_TABLE,
+                columns=("content_hash", "is_deleted"),
+                org_id=self.org_id,
+                source_key=source_key,
+            )
+        except Exception:
+            return None  # 网络/未建表 → 调用方保守跳过本轮 push(不盲推, 不丢)
+        if not row:
+            return ""  # 云端尚无此源 → 首推安全
+        if int(row.get("is_deleted") or 0) == 1:
+            return ""  # 云端该源已软删 → 等价于无, 可推新
+        return str(row.get("content_hash") or "")
+
+    def _log_stale_block(self, source_key: str, *, local_hash: str, cloud_hash: str) -> None:
+        """本地源与云端分叉、本轮拒绝整批覆盖 → 落一条冲突记录(去重)告知用户, 绝不静默丢。"""
+        try:
+            dao = ConflictLogDAO(self.db)
+            if dao.has_unresolved("source_batch", source_key):
+                return  # 同一源已有未处理冲突 → 不重复刷屏(每 ~20s 同步会复算)
+            dao.append(
+                entity_type="source_batch",
+                entity_key=source_key,
+                field_key="payload",
+                local_value=f"本地导入·指纹 {local_hash[:12]}",
+                remote_value=f"云端较新·指纹 {cloud_hash[:12]}",
+                payload={"source_key": source_key, "reason": "stale_overwrite_blocked"},
+            )
+        except Exception:
+            pass  # 冲突记录失败不连累同步主流程(此守卫纯告知)
 
     #: pull 时周期性只拉这几列(轻量), 判断「变没变」; 真变了才单独取那一个源的完整 payload。
     _META_COLUMNS = ("org_id", "source_key", "content_hash", "updated_at", "is_deleted")

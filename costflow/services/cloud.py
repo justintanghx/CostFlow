@@ -40,18 +40,18 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 CONFIG_KEYS = {
-    "url":         "cloud.supabase_url",
-    "anon_key":    "cloud.supabase_anon_key",
-    "user_id":     "cloud.user_id",
-    "user_email":  "cloud.user_email",
-    "username":    "cloud.username",
-    "remember":    "cloud.remember",
+    "url": "cloud.supabase_url",
+    "anon_key": "cloud.supabase_anon_key",
+    "user_id": "cloud.user_id",
+    "user_email": "cloud.user_email",
+    "username": "cloud.username",
+    "remember": "cloud.remember",
     "remember_pw": "cloud.remember_pw",
     "password_enc": "cloud.password_enc",
-    "machine_id":  "cloud.machine_id",
-    "admin_api":   "cloud.admin_api_url",
-    "last_push":   "cloud.last_push_ts",
-    "last_pull":   "cloud.last_pull_ts",
+    "machine_id": "cloud.machine_id",
+    "admin_api": "cloud.admin_api_url",
+    "last_push": "cloud.last_push_ts",
+    "last_pull": "cloud.last_pull_ts",
 }
 
 
@@ -166,6 +166,7 @@ DEFAULT_ADMIN_API_URL = "https://124.223.205.189:8443/admin-api"
 # Conflict representation
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class SyncConflict:
     record_id: int
@@ -184,6 +185,7 @@ _CELL_CLOCK_SKEW_TOLERANCE_S = 120.0
 # ---------------------------------------------------------------------------
 # Client wrapper
 # ---------------------------------------------------------------------------
+
 
 class CloudClient:
     """Lazy Supabase client wrapper.
@@ -458,13 +460,17 @@ class CloudClient:
         role: str = "editor",
     ) -> dict:
         """Create a team account (admin only). Returns the new user's record."""
-        return self._admin_request("POST", "/admin/users", {
-            "username": username,
-            "password": password,
-            "display_name": display_name,
-            "department": department,
-            "role": role,
-        })
+        return self._admin_request(
+            "POST",
+            "/admin/users",
+            {
+                "username": username,
+                "password": password,
+                "display_name": display_name,
+                "department": department,
+                "role": role,
+            },
+        )
 
     def admin_reset_password(self, user_id: str, new_password: str) -> dict:
         """Set a new password for another user (admin only)."""
@@ -474,9 +480,7 @@ class CloudClient:
 
     def admin_set_role(self, user_id: str, role: str) -> dict:
         """Change another user's role (admin only; admin roles need super_admin)."""
-        return self._admin_request(
-            "POST", f"/admin/users/{user_id}/role", {"role": role}
-        )
+        return self._admin_request("POST", f"/admin/users/{user_id}/role", {"role": role})
 
     def admin_update_user(
         self, user_id: str, *, display_name: str = "", department: str = "", role: str = ""
@@ -485,11 +489,15 @@ class CloudClient:
 
         Empty ``role`` leaves the role unchanged.
         """
-        return self._admin_request("POST", f"/admin/users/{user_id}/profile", {
-            "display_name": display_name,
-            "department": department,
-            "role": role,
-        })
+        return self._admin_request(
+            "POST",
+            f"/admin/users/{user_id}/profile",
+            {
+                "display_name": display_name,
+                "department": department,
+                "role": role,
+            },
+        )
 
     def admin_set_active(self, user_id: str, active: bool) -> dict:
         """Enable / disable (ban) another user's login (admin only)."""
@@ -535,12 +543,16 @@ class CloudClient:
         """
         if not (username or "").strip():
             return False
-        self._admin_public_request("POST", "/account-requests", {
-            "username": username.strip(),
-            "display_name": display_name.strip(),
-            "department": department.strip(),
-            "note": note.strip(),
-        })
+        self._admin_public_request(
+            "POST",
+            "/account-requests",
+            {
+                "username": username.strip(),
+                "display_name": display_name.strip(),
+                "department": department.strip(),
+                "note": note.strip(),
+            },
+        )
         return True
 
     def admin_list_account_requests(self) -> List[dict]:
@@ -551,7 +563,8 @@ class CloudClient:
     def admin_approve_request(self, req_id: str, password: str, role: str = "editor") -> dict:
         """Approve a request → create the account with an initial password (admin only)."""
         return self._admin_request(
-            "POST", f"/account-requests/{req_id}/approve",
+            "POST",
+            f"/account-requests/{req_id}/approve",
             {"password": password, "role": role},
         )
 
@@ -599,18 +612,20 @@ class CloudClient:
     def session_heartbeat(self) -> dict:
         """Tell the server this instance is alive (every ~60s). Returns
         ``{others_online, other_devices}`` for the multi-login reminder."""
-        return self._admin_request("POST", "/sessions/heartbeat", {
-            "session_id": self.session_id(),
-            "device_name": self.device_name(),
-            "machine_id": self.machine_id(),
-            "app_version": self.app_version(),
-        })
+        return self._admin_request(
+            "POST",
+            "/sessions/heartbeat",
+            {
+                "session_id": self.session_id(),
+                "device_name": self.device_name(),
+                "machine_id": self.machine_id(),
+                "app_version": self.app_version(),
+            },
+        )
 
     def session_end(self) -> dict:
         """Drop this instance's session row (on logout / close)."""
-        return self._admin_request(
-            "POST", "/sessions/end", {"session_id": self.session_id()}
-        )
+        return self._admin_request("POST", "/sessions/end", {"session_id": self.session_id()})
 
     def admin_list_sessions(self) -> List[dict]:
         """List recent sessions with an online flag (admin only)."""
@@ -660,13 +675,16 @@ class CloudClient:
         if not rows:
             progress("没有需要推送的修改。")
             return 0
-        payload = [{
-            "record_id": r["record_id"],
-            "column": r["column"],
-            "value": r["value"] or "",
-            "updated_at": r["updated_at"],
-            "user_id": self._user_id,
-        } for r in rows]
+        payload = [
+            {
+                "record_id": r["record_id"],
+                "column": r["column"],
+                "value": r["value"] or "",
+                "updated_at": r["updated_at"],
+                "user_id": self._user_id,
+            }
+            for r in rows
+        ]
         progress(f"推送 {len(payload)} 个修改至云端…")
         c.table("cell_state").upsert(payload).execute()
         # ★水位线取「本批已推行的最大 updated_at」, 绝不用本地墙钟 now(审计 #3, 同 Lane B 的 R6 / Lane A
@@ -677,8 +695,9 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["last_push"], str(max_pushed))
         return len(payload)
 
-    def pull_remote_changes(self, progress: Optional[Callable[[str], None]] = None
-                            ) -> Tuple[int, List[SyncConflict]]:
+    def pull_remote_changes(
+        self, progress: Optional[Callable[[str], None]] = None
+    ) -> Tuple[int, List[SyncConflict]]:
         progress = progress or (lambda m: None)
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
@@ -729,20 +748,30 @@ class CloudClient:
                     # 远端真正更晚的编辑会拿到更小 ts 被判「本地较新」而**静默丢**(既不应用也不记冲突)。故:
                     # 远端值与本地不同, 且两 ts 落在钟差容差内(无法确信本地真更晚)→ 也落冲突交人工, 不静默
                     # 保留。远端明显更旧(超容差)才静默 keep。彻底修需 push 后回读服务器时间归一本地 updated_at。
-                    if (local["value"] or "") != remote_val and remote_ts >= lts - _CELL_CLOCK_SKEW_TOLERANCE_S:
-                        conflicts.append(SyncConflict(
-                            record_id=rid, column=col,
-                            local_value=local["value"] or "",
-                            local_updated_at=lts,
-                            remote_value=remote_val, remote_updated_at=remote_ts,
-                        ))
+                    if (
+                        local["value"] or ""
+                    ) != remote_val and remote_ts >= lts - _CELL_CLOCK_SKEW_TOLERANCE_S:
+                        conflicts.append(
+                            SyncConflict(
+                                record_id=rid,
+                                column=col,
+                                local_value=local["value"] or "",
+                                local_updated_at=lts,
+                                remote_value=remote_val,
+                                remote_updated_at=remote_ts,
+                            )
+                        )
                     continue  # keep local(超容差 = 本地确更晚, 静默保留)
-                conflicts.append(SyncConflict(
-                    record_id=rid, column=col,
-                    local_value=local["value"] or "",
-                    local_updated_at=lts,
-                    remote_value=remote_val, remote_updated_at=remote_ts,
-                ))
+                conflicts.append(
+                    SyncConflict(
+                        record_id=rid,
+                        column=col,
+                        local_value=local["value"] or "",
+                        local_updated_at=lts,
+                        remote_value=remote_val,
+                        remote_updated_at=remote_ts,
+                    )
+                )
                 continue
             self.db.execute(
                 "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified) "
@@ -798,9 +827,7 @@ class CloudClient:
         (``_apply_remote`` 数值 LWW 让重放幂等)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
-        return self.pull_rows_columns(
-            table, since, ("*",), order_by=self._mirror_key_cols(table)
-        )
+        return self.pull_rows_columns(table, since, ("*",), order_by=self._mirror_key_cols(table))
 
     def pull_rows_columns(
         self,
@@ -842,12 +869,18 @@ class CloudClient:
             start += page_size
         return out
 
-    def fetch_one(self, table: str, **eq: object) -> Optional[Dict[str, object]]:
-        """按等值过滤取单行完整内容(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。"""
+    def fetch_one(
+        self, table: str, *, columns: Iterable[str] = ("*",), **eq: object
+    ) -> Optional[Dict[str, object]]:
+        """按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。
+
+        ``columns`` 默认取全列; 传指定列(如 ``("content_hash",)``)只取轻量元数据、不下载大 blob
+        —— #62 源流水陈旧守卫: push 前只需读云端现值的 ``content_hash`` 做比对(CAS), 不必把整批
+        payload 下载回来。等值过滤列经 ``**eq`` 传(``org_id=...`` / ``source_key=...``)。"""
         if not self.is_logged_in:
             raise RuntimeError("请先登录云端账号")
         c = self._ensure_client()
-        q = c.table(table).select("*")
+        q = c.table(table).select(",".join(columns))
         for k, v in eq.items():
             q = q.eq(k, v)
         rsp = q.limit(1).execute()

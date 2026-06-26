@@ -47,10 +47,12 @@ class FakeCloud:
             return [dict(r) for r in rows]
         return [{c: r.get(c) for c in columns} for r in rows]
 
-    def fetch_one(self, table, **eq):
+    def fetch_one(self, table, *, columns=("*",), **eq):
         for r in self.server.tables.get(table, {}).values():
             if all(str(r.get(k)) == str(v) for k, v in eq.items()):
-                return dict(r)
+                if "*" in columns:
+                    return dict(r)
+                return {c: r.get(c) for c in columns}
         return None
 
     # 车道 A(cell_state)桩 —— SyncEngine.push/pull 末尾会调一次, 这里空实现。
@@ -169,6 +171,109 @@ def test_sync_engine_wires_source_push_and_pull(tmp_path):
     pull_res = SyncEngine(FakeCloud(server, user_id="bob"), b).pull()
     assert pull_res["source_applied"] == ["speed_lark"]
     assert FlowTransactionDAO(b).count() == 3
+    db_close(a, b)
+
+
+def test_push_blocked_when_cloud_diverged_stale(tmp_path):
+    """#62 陈旧守卫: 慢机用旧源整批盖不掉云端较新源(CAS: 云端现值≠我方上次同步态 → 拒推 + 落冲突)。"""
+    from costflow.db import ConflictLogDAO
+
+    server = FakeServer()
+    # A 机导入并推「新」源(5 行)。云端 = A 的版本。
+    a = Database(str(tmp_path / "a.db"))
+    _seed_source(a, "speed_lark", 5)
+    SourceSyncService(FakeCloud(server, user_id="alice"), a).push()
+    cloud_hash_before = server.tables[SOURCE_BATCH_TABLE][("local", "speed_lark")]["content_hash"]
+
+    # B 机本地有「旧」源(3 行, 内容不同), 且从未与云端同步过(srcsync_hash 为空)→ 模拟慢机/离线。
+    b = Database(str(tmp_path / "b.db"))
+    _seed_source(b, "speed_lark", 3, base_ts=1.0)
+    b_cloud = FakeCloud(server, user_id="bob")
+    res = SourceSyncService(b_cloud, b).push()
+
+    assert res["pushed"] == 0, "云端已被他人推进 → B 不得整批覆盖"
+    assert res.get("stale_blocked") == 1
+    assert b_cloud.push_calls == 0, "CAS 拦截 → 根本没发 push_rows"
+    cloud_hash_after = server.tables[SOURCE_BATCH_TABLE][("local", "speed_lark")]["content_hash"]
+    assert cloud_hash_after == cloud_hash_before, "云端仍是 A 的新源, 没被旧源盖掉"
+    assert ConflictLogDAO(b).has_unresolved("source_batch", "speed_lark"), (
+        "分叉应落冲突告知, 不静默丢"
+    )
+    db_close(a, b)
+
+
+def test_stale_block_conflict_deduped(tmp_path):
+    """连续多轮被陈旧守卫拦截 → 冲突只记一条(去重), 不每 20s 刷屏。"""
+    from costflow.db import ConflictLogDAO
+
+    server = FakeServer()
+    a = Database(str(tmp_path / "a.db"))
+    _seed_source(a, "ramp", 4)
+    SourceSyncService(FakeCloud(server, user_id="alice"), a).push()
+    b = Database(str(tmp_path / "b.db"))
+    _seed_source(b, "ramp", 2, base_ts=1.0)
+    svc = SourceSyncService(FakeCloud(server, user_id="bob"), b)
+    svc.push()
+    svc.push()
+    svc.push()
+    n = b.fetchone(
+        "SELECT COUNT(*) AS n FROM conflict_log WHERE entity_type='source_batch' AND entity_key='ramp'"
+    )["n"]
+    assert n == 1, "同一源的陈旧冲突应去重为一条"
+    assert ConflictLogDAO(b).has_unresolved("source_batch", "ramp")
+    db_close(a, b)
+
+
+def test_push_allowed_after_pull_converges(tmp_path):
+    """收敛后可正常推进: B 先拉到云端最新, 再本地新导入 → CAS 通过(云端==我方已同步态)→ 推上去。"""
+    server = FakeServer()
+    a = Database(str(tmp_path / "a.db"))
+    _seed_source(a, "speed_lark", 4)
+    SourceSyncService(FakeCloud(server, user_id="alice"), a).push()
+
+    b = Database(str(tmp_path / "b.db"))
+    b_cloud = FakeCloud(server, user_id="bob")
+    b_svc = SourceSyncService(b_cloud, b)
+    b_svc.pull()  # B 先收敛到云端最新(srcsync_hash = 云端现值)
+    # B 在云端最新之上做了真实新导入(7 行)→ 应允许推。
+    _seed_source(b, "speed_lark", 7, base_ts=50.0)
+    res = b_svc.push()
+    assert res["pushed"] == 1, "在最新已知云态之上的新导入应允许推进"
+    assert (
+        b.fetchone("SELECT COUNT(*) AS n FROM conflict_log WHERE entity_type='source_batch'")["n"]
+        == 0
+    ), "正常推进不应产生冲突"
+    db_close(a, b)
+
+
+def test_push_first_time_not_blocked_when_cloud_empty(tmp_path):
+    """云端尚无此源(首推)→ CAS 不拦(cloud_hash=''), 正常推。"""
+    server = FakeServer()
+    b = Database(str(tmp_path / "b.db"))
+    _seed_source(b, "payment", 3)
+    res = SourceSyncService(FakeCloud(server, user_id="bob"), b).push()
+    assert res["pushed"] == 1 and "stale_blocked" not in res
+    db_close(b)
+
+
+def test_push_skips_when_cloud_hash_unreadable(tmp_path):
+    """取不到云端现值(网络/未建表)→ 保守跳过本轮 push(不盲推、不丢), 下轮重试。"""
+    server = FakeServer()
+    # 先让云端有一个「别人的」版本(否则 cloud_hash='' 会判为首推放行)。
+    a = Database(str(tmp_path / "a.db"))
+    _seed_source(a, "ramp", 4)
+    SourceSyncService(FakeCloud(server, user_id="alice"), a).push()
+
+    class _FetchFailsCloud(FakeCloud):
+        def fetch_one(self, table, *, columns=("*",), **eq):
+            raise RuntimeError("network down")
+
+    b = Database(str(tmp_path / "b.db"))
+    _seed_source(b, "ramp", 2, base_ts=1.0)
+    b_cloud = _FetchFailsCloud(server, user_id="bob")
+    res = SourceSyncService(b_cloud, b).push()
+    assert res["pushed"] == 0 and res["skipped"] == 1
+    assert b_cloud.push_calls == 0, "读不到云端现值时不得盲推(可能盖新)"
     db_close(a, b)
 
 

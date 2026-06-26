@@ -49,6 +49,7 @@ _TYPE_LABELS = {
     "worker_master": "工人名单",
     "custom_cell_value": "自定义列",
     "flow_transaction": "流程·重导",  # R2: 重导时源改 ∩ 你改过此流程
+    "source_batch": "源流水·整批",  # #62: 本地源与云端分叉、本轮拒绝整批覆盖(防慢机旧源盖新源)
 }
 
 
@@ -145,9 +146,7 @@ class ConflictInboxDialog(QDialog):
                 self.table.setItem(i, j, QTableWidgetItem(text))
         self.table.resizeColumnsToContents()
         n = len(self._rows)
-        self.lbl_status.setText(
-            "没有未处理的同步冲突。" if not n else f"共 {n} 条未处理冲突。"
-        )
+        self.lbl_status.setText("没有未处理的同步冲突。" if not n else f"共 {n} 条未处理冲突。")
         self.btn_resolve.setEnabled(n > 0)
         self.btn_resolve_all.setEnabled(n > 0)
 
