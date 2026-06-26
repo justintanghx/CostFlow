@@ -151,7 +151,11 @@ def _scoped_rows(
     if "project_id" in cols:
         sql = f"SELECT * FROM {table} WHERE project_id=?"  # noqa: S608 — table 来自固定注册表
     elif "recognized_project_id" in cols:  # split_rows: 自带识别项目
-        sql = f"SELECT * FROM {table} WHERE recognized_project_id=?"  # noqa: S608
+        # 只取**手改** split 行(is_user_modified=1): 自动派生行各机由同源重算、不该被恢复触碰(恢复它们
+        # 既不入队传播[触发器只对手改行开火]又会被下次重拆 DELETE WHERE is_user_modified=0 抹掉)。与
+        # split_row 同步铁律"只推手改行"一致。
+        extra = " AND COALESCE(is_user_modified,0)=1" if "is_user_modified" in cols else ""
+        sql = f"SELECT * FROM {table} WHERE recognized_project_id=?{extra}"  # noqa: S608
     elif "record_id" in cols:  # cell_state: 经 split_rows 反查该项目的 record_id
         sql = (
             f"SELECT * FROM {table} WHERE record_id IN "  # noqa: S608
