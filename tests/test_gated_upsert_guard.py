@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from costflow.db import (
     ContractLedgerDAO,
+    CostCodeOverrideDAO,
     MasterDataMirrorDAO,
     OffProcessCostDAO,
     SyncQueueDAO,
@@ -35,6 +36,26 @@ def test_all_mirror_tables_have_content_hash(tmp_path):
     ]
     assert missing == [], f"这些镜像表缺 content_hash 列(S0 迁移漏): {missing}"
     db.close()
+
+
+# ---- ①b 结构守卫: 每张镜像表都被「归类」(已接闸 or 显式登记暂缓) ---------------
+def test_every_mirror_table_is_classified():
+    """#50 结构守卫: 每张 ``MIRROR_ENTITIES`` 镜像表必须**有明确归类** —— 要么已接集中闸
+    (``mirror_write._GATED_TABLES``), 要么**显式登记暂缓**(``mirror_write.GATE_DEFERRED`` 附原因)。
+    新加一张镜像表却忘了决定接不接闸 → 落入"未归类" → 本测试红, 逼人当场拍板(防高 churn 表漏接
+    重演 owner 当初的同步积压卡顿)。两集合互斥, 并集恰好 == 全部镜像表(不多不少)。"""
+    all_tables = {m.table for m in MIRROR_ENTITIES.values()}
+    gated = set(mirror_write._GATED_TABLES)
+    deferred = set(mirror_write.GATE_DEFERRED)
+    assert gated.isdisjoint(deferred), f"表不能既接闸又登记暂缓: {sorted(gated & deferred)}"
+    unclassified = all_tables - gated - deferred
+    assert unclassified == set(), (
+        f"这些镜像表未归类(接闸 or 登记暂缓二选一): {sorted(unclassified)}"
+    )
+    # cell_state 只在 flag COSTFLOW_CELL_STATE_MIRROR 开时才进 MIRROR_ENTITIES(默认关), 但允许它提前
+    # 登记暂缓 —— 故 stale 检查放行它(避免随 flag 翻转一会红一会绿)。
+    stale = (gated | deferred) - all_tables - {"cell_state"}
+    assert stale == set(), f"归类登记了 MIRROR_ENTITIES 里不存在的表(注册表已删?): {sorted(stale)}"
 
 
 # ---- ② 内容全等重导 = no-op(不重盖时间章) -----------------------------------
@@ -418,4 +439,108 @@ def test_off_process_change_restamps(tmp_path):
     r2 = db.fetchone("SELECT revision, amount FROM cloud_off_process_cost WHERE id=?", (kid,))
     assert float(r2["amount"]) == 2000.0  # amount 列 TEXT 亲和, 存为 '2000.0'
     assert r2["revision"] == r1["revision"] + 1
+    db.close()
+
+
+# ===========================================================================
+# 科目码级覆盖(cost_code_overrides)接闸(#50 批1): 主键 (org_id,project_id,cost_code,field_key);
+# COALESCE/keep-current 列(default_value_at_edit/reason 入参 None 时保留现值)→ None 时不纳入比较。
+# ===========================================================================
+_CCO_WHERE = (
+    "org_id='local' AND project_id='S0001' AND cost_code='03-30-0000' AND field_key='unincurred'"
+)
+
+
+def _cco(db):
+    return db.fetchone(
+        "SELECT revision, updated_at, content_hash, override_value, is_deleted "
+        f"FROM cloud_cost_code_overrides WHERE {_CCO_WHERE}"
+    )
+
+
+def test_cost_code_override_reimport_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = CostCodeOverrideDAO(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    r1 = _cco(db)
+    assert r1["content_hash"], "接闸后写时应顺手存 content_hash 指纹"
+    # 同值重写 → no-op。
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    r2 = _cco(db)
+    assert r2["revision"] == r1["revision"], "★覆盖 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"], "★no-op 不应重盖 updated_at"
+    assert r2["content_hash"] == r1["content_hash"]
+    db.close()
+
+
+def test_cost_code_override_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = CostCodeOverrideDAO(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    r1 = _cco(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="2000")  # 真改值
+    r2 = _cco(db)
+    assert str(r2["override_value"]) == "2000"
+    assert r2["revision"] == r1["revision"] + 1, "真改覆盖值 → 必须重写"
+    assert r2["content_hash"] != r1["content_hash"]
+    db.close()
+
+
+def test_cost_code_override_keep_current_cols_not_forced(tmp_path):
+    """default_value_at_edit/reason 入参 None(保留现值)+ override_value 不变 → 仍判 no-op(不被 keep-current 列误判为变)。"""
+    db = open_db(str(tmp_path / "t.db"))
+    dao = CostCodeOverrideDAO(db)
+    dao.upsert(
+        "local",
+        "S0001",
+        "03-30-0000",
+        "unincurred",
+        override_value="1500",
+        default_value_at_edit="900",
+        reason="手改",
+    )
+    r1 = _cco(db)
+    # 第二次只传 override_value(default_value_at_edit/reason 省略 → SQL COALESCE 保留现值)。内容无变化。
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    r2 = _cco(db)
+    assert r2["revision"] == r1["revision"], "★keep-current 列省略不应被判成变(no-op 须成立)"
+    db.close()
+
+
+def test_cost_code_override_revive_on_reimport(tmp_path):
+    """软删后同值重写 → is_deleted 不同 → 不算 no-op, 照写复活。"""
+    db = open_db(str(tmp_path / "t.db"))
+    dao = CostCodeOverrideDAO(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    dao.soft_delete("local", "S0001", "03-30-0000", "unincurred")
+    assert _cco(db)["is_deleted"] == 1
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")  # 同值
+    assert _cco(db)["is_deleted"] == 0, "软删后同值重写应复活"
+    db.close()
+
+
+def test_cost_code_override_noop_no_enqueue(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.set_outbox_enabled(True)
+    dao = CostCodeOverrideDAO(db)
+    q = SyncQueueDAO(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    n1 = len(q.pending())
+    assert n1 >= 1, "新建覆盖应入队"
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")  # no-op
+    assert len(q.pending()) == n1, "★覆盖内容全等不应入队"
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="9999")  # 真改
+    assert len(q.pending()) >= n1, "真改覆盖值应入队"
+    db.close()
+
+
+def test_cost_code_override_flag_off_restamps(tmp_path, monkeypatch):
+    monkeypatch.setattr(mirror_write, "GATED_UPSERT", False)
+    db = open_db(str(tmp_path / "t.db"))
+    dao = CostCodeOverrideDAO(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")
+    r1 = _cco(db)
+    dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")  # flag 关→照写
+    r2 = _cco(db)
+    assert r2["revision"] == r1["revision"] + 1, "flag 关应回退到每次都写"
     db.close()

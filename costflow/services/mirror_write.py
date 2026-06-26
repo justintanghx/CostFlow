@@ -85,6 +85,55 @@ _NON_BUSINESS_PER_TABLE: Dict[str, frozenset] = {
 }
 
 
+#: ===========================================================================
+#: S2 收尾(#50)结构守卫 —— 每张镜像表的写路径必须**有明确归类**: 要么已经集中闸(``_GATED_TABLES``),
+#: 要么**显式登记为暂缓**(``GATE_DEFERRED``, 附一句话原因)。新镜像表冒出而**未归类** → CI 守卫
+#: (tests/test_gated_upsert_guard.py::test_every_mirror_table_is_classified)报红, 逼人当场决定接不接闸 ——
+#: 防"加了张高 churn 表却忘接闸"重演 owner 当初的同步积压卡顿。两集合互斥, 并集 == 全部镜像表。
+#: ===========================================================================
+
+#: 写路径已走 :func:`evaluate_upsert`(逐行)或 :func:`bulk_set_unchanged`(整批)的镜像表 —— 各有
+#: tests/test_gated_upsert_guard.py 里的**运行时 no-op 守卫**证实"内容全等重导真的不重盖/不入队"。
+_GATED_TABLES: frozenset = frozenset(
+    {
+        "cloud_contract_ledger",  # ContractLedgerDAO.upsert_contract (evaluate_upsert)
+        "cloud_contract_ledger_lines",  # ContractLedgerDAO.upsert_line (evaluate_upsert)
+        "cloud_worker_master",  # WorkerRosterDAO.upsert (evaluate_upsert)
+        "cloud_off_process_cost",  # OffProcessCostDAO.upsert (evaluate_upsert)
+        "cloud_cost_code_overrides",  # CostCodeOverrideDAO.upsert (evaluate_upsert, #50 批1)
+        "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
+        "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
+    }
+)
+
+#: 暂未接闸的镜像表 + **一句话原因**(#50 低优 tail —— 按 churn 价值逐批接, 不在一长 turn 仓促全改完
+#: 27 张财务写路径)。多为"单格手改"(一次一写即真改, 闸跳过的机会少 → 接闸边际价值低)或"非标准写形"
+#: (整批替换 / 拉落地 / 自动派生 —— 不是 upsert 闸适用的形)。接一张就把它从这里挪进 ``_GATED_TABLES``。
+GATE_DEFERRED: Dict[str, str] = {
+    "cloud_project_profile": "项目信息·单格手改路径, 接闸边际价值低(一次一写即真改)",
+    "cloud_project_cost_overrides": "项目成本覆盖·单格手改, 低 churn",
+    "cloud_project_mapping": "项目映射·单格手改, 低 churn",
+    "cloud_vendor_mapping": "供应商映射·单格手改, 低 churn",
+    "cloud_cost_code_dict": "科目释义 upsert 含父子级联多 INSERT, 接闸需专门处理, 暂缓",
+    "cloud_custom_cell_values": "自定义单元格·单格手改, 低 churn",
+    "ai_cost_analysis": "AI 成本分析整条写入, 非重导重写路径",
+    "cloud_permission_rules": "权限规则·单条手改, 低 churn",
+    "cloud_project_budget_versions": "预算版本整批写(随预算导入), 非单格重导",
+    "cloud_project_budget_tabs": "预算页签整批写, 非单格重导",
+    "cloud_budget_import_batches": "预算导入批次, 每次导入本就是新批",
+    "cloud_budget_rows": "预算行整批写(随版本), 非单格重导",
+    "cloud_cost_snapshots": "成本拍照整条写, 每次拍照本就是新内容",
+    "cloud_report_versions": "成本报告版本整条写, 每次本就是新内容",
+    "cloud_contract_row_overrides": "合同行覆盖·单格手改, 低 churn",
+    "cloud_custom_columns": "自定义列定义·单条手改, 低 churn",
+    "cloud_user_column_preferences": "列偏好·单条手改, 低 churn",
+    "cloud_filter_synonyms": "筛选同义词·单条手改, 低 churn",
+    "cloud_user_project_permissions": "用户项目权限·单条手改, 低 churn",
+    "split_rows": "自动派生表, 走 replace_for_record 全表替换 + 触发器只对手改行入队(非 upsert 闸形)",
+    "cell_state": "S5 迁镜像(flag); 走 CellStateDAO.upsert 单调钳制 + 触发器只对手改格入队(非 upsert 闸形)",
+}
+
+
 def business_cols(db, table: str, key_cols: Sequence[str] = ()) -> list:
     """**代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。
 
@@ -401,6 +450,7 @@ def verify_content_hash(
 __all__ = [
     "GATED_UPSERT",
     "HASH_HEALTHCHECK",
+    "GATE_DEFERRED",
     "META_COLS",
     "content_hash",
     "is_noop",

@@ -4514,13 +4514,37 @@ class CostCodeOverrideDAO:
         raw_json=None,
     ) -> None:
         now = str(time.time())
+        ov = None if override_value is None else str(override_value)
+        dve = None if default_value_at_edit is None else str(default_value_at_edit)
+        raw = json.dumps(raw_json or {}, ensure_ascii=False)
+        # S2 集中写入闸(#50 批1): 同一覆盖重写内容全等 → 早返不写、不入队、不重盖 updated_at/revision。
+        # COALESCE/keep-current 列(default_value_at_edit/reason 入参为 None 时 SQL 保留现值)→ None 时**不纳入
+        # 比较**(不放进 resulting, 故跳过也不改它, 语义与 COALESCE 一致); override_value/raw_json/is_deleted
+        # 每次必落 → 纳入。is_deleted=0 → 现有行若是软删态会因不等而照写复活。raw_json 入参 None 时 SQL 写 '{}'
+        # (非 NULL, CASE 必落)故 resulting 恒含 raw_json=raw, 与实际落地一致。
+        from .services import mirror_write
+
+        resulting = {"override_value": ov, "raw_json": raw, "is_deleted": 0}
+        if dve is not None:
+            resulting["default_value_at_edit"] = dve
+        if reason is not None:
+            resulting["reason"] = reason
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_cost_code_overrides",
+            "org_id=? AND project_id=? AND cost_code=? AND field_key=?",
+            (org_id, project_id, cost_code, field_key),
+            resulting,
+        )
+        if skip:
+            return
         with self.db.transaction() as conn:
             conn.execute(
                 """INSERT INTO cloud_cost_code_overrides(
                         org_id, project_id, cost_code, field_key,
                         override_value, default_value_at_edit, reason,
-                        created_at, updated_at, revision, is_deleted, raw_json
-                   ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+                        created_at, updated_at, revision, is_deleted, raw_json, content_hash
+                   ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)
                    ON CONFLICT(org_id, project_id, cost_code, field_key) DO UPDATE SET
                         override_value=excluded.override_value,
                         default_value_at_edit=COALESCE(excluded.default_value_at_edit, cloud_cost_code_overrides.default_value_at_edit),
@@ -4529,18 +4553,20 @@ class CostCodeOverrideDAO:
                         revision=cloud_cost_code_overrides.revision+1,
                         is_deleted=0,
                         deleted_at=NULL,
-                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_cost_code_overrides.raw_json END""",
+                        raw_json=CASE WHEN excluded.raw_json IS NOT NULL THEN excluded.raw_json ELSE cloud_cost_code_overrides.raw_json END,
+                        content_hash=excluded.content_hash""",
                 (
                     org_id,
                     project_id,
                     cost_code,
                     field_key,
-                    None if override_value is None else str(override_value),
-                    None if default_value_at_edit is None else str(default_value_at_edit),
+                    ov,
+                    dve,
                     reason,
                     now,
                     now,
-                    json.dumps(raw_json or {}, ensure_ascii=False),
+                    raw,
+                    chash,
                 ),
             )
 
