@@ -107,6 +107,7 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_project_cost_overrides",  # ProjectProfileService._upsert_override (evaluate_upsert, #50 批4)
         "cloud_user_column_preferences",  # ColumnPreferenceService.set_view_preferences (evaluate_upsert, #50 批5; 无审计)
         "cloud_custom_columns",  # CustomColumnService.add_column (evaluate_upsert, #50 批6; 保留审计)
+        "cloud_user_project_permissions",  # PermissionService.set_project_permission (evaluate_upsert, #50 批7; 保留审计)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -137,7 +138,6 @@ GATE_DEFERRED: Dict[str, str] = {
     "cloud_budget_rows": "(b)预算行整批写(随版本), 非单格重导",
     "cloud_cost_snapshots": "(b)成本拍照整条写, 每次拍照本就是新内容",
     "cloud_report_versions": "(b)成本报告版本整条写, 每次本就是新内容",
-    "cloud_user_project_permissions": "(a)permissions.py 服务层手动 enqueue, 待接(同批4/批5 法; 权限变更极低 churn)",
     "split_rows": "(b)自动派生表, 走 replace_for_record 全表替换 + 触发器只对手改行入队(非 upsert 闸形)",
     "cell_state": "(b)S5 迁镜像(flag); 走 CellStateDAO.upsert 单调钳制 + 触发器只对手改格入队(非 upsert 闸形)",
 }

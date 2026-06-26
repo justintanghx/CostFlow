@@ -293,41 +293,65 @@ class PermissionService:
         *,
         updated_by: str = "local",
     ) -> None:
-        now = str(time.time())
-        self.db.execute(
-            """
-            INSERT INTO cloud_user_project_permissions(
-                user_id, org_id, project_id, can_view, can_edit_profile,
-                can_edit_mapping, can_import_budget, can_edit_contracts,
-                can_generate_reports, created_at, updated_at, is_deleted, deleted_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL)
-            ON CONFLICT(user_id, org_id, project_id) DO UPDATE SET
-                can_view=excluded.can_view,
-                can_edit_profile=excluded.can_edit_profile,
-                can_edit_mapping=excluded.can_edit_mapping,
-                can_import_budget=excluded.can_import_budget,
-                can_edit_contracts=excluded.can_edit_contracts,
-                can_generate_reports=excluded.can_generate_reports,
-                updated_at=excluded.updated_at,
-                is_deleted=0,
-                deleted_at=NULL,
-                revision=cloud_user_project_permissions.revision+1
-            """,
-            (
-                permission.user_id,
-                self.org_id,
-                permission.project_id,
-                int(permission.can_view),
-                int(permission.can_edit_profile),
-                int(permission.can_edit_mapping),
-                int(permission.can_import_budget),
-                int(permission.can_edit_contracts),
-                int(permission.can_generate_reports),
-                now,
-                now,
-                0,
-            ),
+        # S2 集中写入闸(#50·服务层): 权限内容全等重设 → 只跳 mirror 写 + 跳 sync enqueue(去 churn),
+        # **审计照旧不变**(本就每次都审计含 no-op, 同 project_cost_overrides/custom_columns 范本)。
+        # 业务列 = 6 个 can_* + is_deleted(权限值始终全列覆盖, 无 keep-current); 全等才跳。
+        from costflow.services import mirror_write
+
+        resulting = {
+            "can_view": int(permission.can_view),
+            "can_edit_profile": int(permission.can_edit_profile),
+            "can_edit_mapping": int(permission.can_edit_mapping),
+            "can_import_budget": int(permission.can_import_budget),
+            "can_edit_contracts": int(permission.can_edit_contracts),
+            "can_generate_reports": int(permission.can_generate_reports),
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_user_project_permissions",
+            "user_id=? AND org_id=? AND project_id=?",
+            (permission.user_id, self.org_id, permission.project_id),
+            resulting,
         )
+        now = str(time.time())
+        if not skip:
+            self.db.execute(
+                """
+                INSERT INTO cloud_user_project_permissions(
+                    user_id, org_id, project_id, can_view, can_edit_profile,
+                    can_edit_mapping, can_import_budget, can_edit_contracts,
+                    can_generate_reports, created_at, updated_at, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)
+                ON CONFLICT(user_id, org_id, project_id) DO UPDATE SET
+                    can_view=excluded.can_view,
+                    can_edit_profile=excluded.can_edit_profile,
+                    can_edit_mapping=excluded.can_edit_mapping,
+                    can_import_budget=excluded.can_import_budget,
+                    can_edit_contracts=excluded.can_edit_contracts,
+                    can_generate_reports=excluded.can_generate_reports,
+                    updated_at=excluded.updated_at,
+                    is_deleted=0,
+                    deleted_at=NULL,
+                    revision=cloud_user_project_permissions.revision+1,
+                    content_hash=excluded.content_hash
+                """,
+                (
+                    permission.user_id,
+                    self.org_id,
+                    permission.project_id,
+                    int(permission.can_view),
+                    int(permission.can_edit_profile),
+                    int(permission.can_edit_mapping),
+                    int(permission.can_import_budget),
+                    int(permission.can_edit_contracts),
+                    int(permission.can_generate_reports),
+                    now,
+                    now,
+                    0,
+                    chash,
+                ),
+            )
         self.audit.append(
             entity_type="user_project_permission",
             entity_key=f"{permission.user_id}:{permission.project_id}",
@@ -335,16 +359,17 @@ class PermissionService:
             created_by=updated_by,
             source_window="permissions",
         )
-        self.sync_queue.enqueue(  # 全量上云: 用户·项目权限镜像同步(多机一致判权)
-            entity_type="user_project_perm",
-            entity_key=f"{permission.user_id}:{permission.project_id}",
-            action="upsert",
-            payload={
-                "org_id": self.org_id,
-                "user_id": permission.user_id,
-                "project_id": permission.project_id,
-            },
-        )
+        if not skip:
+            self.sync_queue.enqueue(  # 全量上云: 用户·项目权限镜像同步(多机一致判权)
+                entity_type="user_project_perm",
+                entity_key=f"{permission.user_id}:{permission.project_id}",
+                action="upsert",
+                payload={
+                    "org_id": self.org_id,
+                    "user_id": permission.user_id,
+                    "project_id": permission.project_id,
+                },
+            )
 
     def user_context(self, user_id: str) -> UserContext:
         profile = self.db.fetchone(

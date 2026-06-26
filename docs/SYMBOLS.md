@@ -2993,25 +2993,25 @@ _Local Supabase Auth and permission abstractions for the UI redesign.._
 | method | `PermissionService.approve_account_request` | 201 |  |
 | method | `PermissionService.set_roles` | 249 |  |
 | method | `PermissionService.set_project_permission` | 290 |  |
-| method | `PermissionService.user_context` | 349 |  |
-| method | `PermissionService.check` | 376 |  |
-| method | `PermissionService._role_decision `(private)`` | 401 | 基础角色矩阵判定(不含 super_admin 直通 / 不含个性化规则层)。 |
-| method | `PermissionService._editor_scope_decision `(private)`` | 445 | 编辑者的「编辑范围」判定(权限重做): 读其 ``edit_scope`` allow 白名单。 |
-| method | `PermissionService._project_type_of `(private)`` | 490 |  |
-| method | `PermissionService._rule_effect `(private)`` | 500 | 该用户对该 action 的个性化规则效果: ``'deny'`` / ``'allow'`` / ``None``(无规则)。 |
-| method | `PermissionService.set_permission_rule` | 531 | 新增/更新一条个性化权限规则(按 主体×范围×操作 唯一: 已存在则原地改 effect, 否则新建)。 |
-| method | `PermissionService.clear_permission_rule` | 601 | 软删一条个性化规则(该用户该操作恢复为基础角色判定)。 |
-| method | `PermissionService.list_permission_rules` | 644 | 列某用户当前生效的个性化规则(供配权 UI 显示当前覆盖项)。 |
-| method | `PermissionService.set_edit_scope` | 666 | 重设某编辑者的「可编辑范围」= 给定项目集 ∪ 项目类型集(allow 白名单)。 |
-| method | `PermissionService.list_edit_scope` | 712 | 读某编辑者当前「可编辑范围」: ``{"projects": [...], "types": [...]}``(都空 = 可编辑全部)。 |
-| method | `PermissionService._check_project_permission `(private)`` | 734 |  |
-| method | `PermissionService._project_flag `(private)`` | 756 |  |
-| method | `PermissionService._allow `(private)`` | 769 |  |
-| method | `PermissionService._deny `(private)`` | 775 |  |
-| function | `distinct_project_types` | 781 | 当前数据里出现过的「项目类型」去重列表(权限重做: 给配权界面动态填类型下拉)。 |
-| function | `distinct_cost_owners` | 795 | 当前数据里出现过的「成本经办人」去重列表(大改造UI Part1 Phase4: 动态成本级联用)。 |
-| function | `distinct_projects` | 809 | 当前所有项目的 ``(project_id, project_name)`` 列表(权限重做: 给配权界面「可编辑项目」多选)。 |
-| function | `_loads `(private)`` | 823 |  |
+| method | `PermissionService.user_context` | 374 |  |
+| method | `PermissionService.check` | 401 |  |
+| method | `PermissionService._role_decision `(private)`` | 426 | 基础角色矩阵判定(不含 super_admin 直通 / 不含个性化规则层)。 |
+| method | `PermissionService._editor_scope_decision `(private)`` | 470 | 编辑者的「编辑范围」判定(权限重做): 读其 ``edit_scope`` allow 白名单。 |
+| method | `PermissionService._project_type_of `(private)`` | 515 |  |
+| method | `PermissionService._rule_effect `(private)`` | 525 | 该用户对该 action 的个性化规则效果: ``'deny'`` / ``'allow'`` / ``None``(无规则)。 |
+| method | `PermissionService.set_permission_rule` | 556 | 新增/更新一条个性化权限规则(按 主体×范围×操作 唯一: 已存在则原地改 effect, 否则新建)。 |
+| method | `PermissionService.clear_permission_rule` | 626 | 软删一条个性化规则(该用户该操作恢复为基础角色判定)。 |
+| method | `PermissionService.list_permission_rules` | 669 | 列某用户当前生效的个性化规则(供配权 UI 显示当前覆盖项)。 |
+| method | `PermissionService.set_edit_scope` | 691 | 重设某编辑者的「可编辑范围」= 给定项目集 ∪ 项目类型集(allow 白名单)。 |
+| method | `PermissionService.list_edit_scope` | 737 | 读某编辑者当前「可编辑范围」: ``{"projects": [...], "types": [...]}``(都空 = 可编辑全部)。 |
+| method | `PermissionService._check_project_permission `(private)`` | 759 |  |
+| method | `PermissionService._project_flag `(private)`` | 781 |  |
+| method | `PermissionService._allow `(private)`` | 794 |  |
+| method | `PermissionService._deny `(private)`` | 800 |  |
+| function | `distinct_project_types` | 806 | 当前数据里出现过的「项目类型」去重列表(权限重做: 给配权界面动态填类型下拉)。 |
+| function | `distinct_cost_owners` | 820 | 当前数据里出现过的「成本经办人」去重列表(大改造UI Part1 Phase4: 动态成本级联用)。 |
+| function | `distinct_projects` | 834 | 当前所有项目的 ``(project_id, project_name)`` 列表(权限重做: 给配权界面「可编辑项目」多选)。 |
+| function | `_loads `(private)`` | 848 |  |
 
 ### `costflow/services/project_area_import.py`
 
