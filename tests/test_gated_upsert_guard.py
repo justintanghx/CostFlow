@@ -11,6 +11,7 @@ from __future__ import annotations
 from costflow.db import (
     ContractLedgerDAO,
     CostCodeOverrideDAO,
+    FilterSynonymDAO,
     MasterDataMirrorDAO,
     OffProcessCostDAO,
     SyncQueueDAO,
@@ -543,4 +544,68 @@ def test_cost_code_override_flag_off_restamps(tmp_path, monkeypatch):
     dao.upsert("local", "S0001", "03-30-0000", "unincurred", override_value="1500")  # flag 关→照写
     r2 = _cco(db)
     assert r2["revision"] == r1["revision"] + 1, "flag 关应回退到每次都写"
+    db.close()
+
+
+# ===========================================================================
+# 筛选同义词(filter_synonyms)接闸(#50 批2): 主键 id(按 org_id+zh+en 查 id), 业务列 zh/en/weight/source。
+# ===========================================================================
+def _syn(db, sid):
+    return db.fetchone(
+        "SELECT revision, updated_at, content_hash, weight, is_deleted "
+        "FROM cloud_filter_synonyms WHERE id=?",
+        (sid,),
+    )
+
+
+def test_filter_synonym_reimport_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = FilterSynonymDAO(db)
+    sid = dao.upsert("local", "木工", "carpentry", weight=1.0)
+    r1 = _syn(db, sid)
+    assert r1["content_hash"], "接闸后写时应顺手存 content_hash"
+    sid2 = dao.upsert("local", "木工", "carpentry", weight=1.0)  # 同内容
+    r2 = _syn(db, sid)
+    assert sid2 == sid
+    assert r2["revision"] == r1["revision"], "★同义词 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"]
+    db.close()
+
+
+def test_filter_synonym_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = FilterSynonymDAO(db)
+    sid = dao.upsert("local", "木工", "carpentry", weight=1.0)
+    r1 = _syn(db, sid)
+    dao.upsert("local", "木工", "carpentry", weight=2.0)  # weight 变
+    r2 = _syn(db, sid)
+    assert float(r2["weight"]) == 2.0
+    assert r2["revision"] == r1["revision"] + 1
+    assert r2["content_hash"] != r1["content_hash"]
+    db.close()
+
+
+def test_filter_synonym_revive_on_reimport(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = FilterSynonymDAO(db)
+    sid = dao.upsert("local", "木工", "carpentry", weight=1.0)
+    dao.soft_delete("local", "木工", "carpentry")
+    assert _syn(db, sid)["is_deleted"] == 1
+    dao.upsert("local", "木工", "carpentry", weight=1.0)  # 同内容重写
+    assert _syn(db, sid)["is_deleted"] == 0, "软删后同内容重写应复活"
+    db.close()
+
+
+def test_filter_synonym_noop_no_enqueue(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.set_outbox_enabled(True)
+    dao = FilterSynonymDAO(db)
+    q = SyncQueueDAO(db)
+    dao.upsert("local", "木工", "carpentry", weight=1.0)
+    n1 = len(q.pending())
+    assert n1 >= 1, "新建同义词应入队"
+    dao.upsert("local", "木工", "carpentry", weight=1.0)  # no-op
+    assert len(q.pending()) == n1, "★同义词内容全等不应入队"
+    dao.upsert("local", "木工", "carpentry", weight=5.0)  # 真改
+    assert len(q.pending()) >= n1, "真改 weight 应入队"
     db.close()

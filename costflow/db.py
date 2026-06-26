@@ -4806,21 +4806,37 @@ class FilterSynonymDAO:
             (org_id, z, e),
         )
         sid = str(existing["id"]) if existing is not None else uuid.uuid4().hex
+        # S2 集中写入闸(#50 批2): 同一同义词内容全等重写 → 早返不写/不入队/不重盖 + 顺手存 content_hash。
+        # 业务列 = zh/en/weight/source/is_deleted(zh/en 对给定 id 恒定; is_deleted=0 → 软删态因不等而复活)。
+        from .services import mirror_write
+
+        resulting = {
+            "zh": z,
+            "en": e,
+            "weight": float(weight),
+            "source": source,
+            "is_deleted": 0,
+        }
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db, "cloud_filter_synonyms", "org_id=? AND id=?", (org_id, sid), resulting
+        )
+        if skip:
+            return sid
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_filter_synonyms(
                     id, org_id, zh, en, weight, source,
-                    created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
+                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(id) DO UPDATE SET
                     weight=excluded.weight,
                     source=excluded.source,
                     updated_at=excluded.updated_at,
                     revision=cloud_filter_synonyms.revision+1,
-                    is_deleted=0, deleted_at=NULL
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
                 """,
-                (sid, org_id, z, e, float(weight), source, now, now),
+                (sid, org_id, z, e, float(weight), source, now, now, chash),
             )
         return sid
 

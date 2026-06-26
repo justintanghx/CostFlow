@@ -101,6 +101,7 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_worker_master",  # WorkerRosterDAO.upsert (evaluate_upsert)
         "cloud_off_process_cost",  # OffProcessCostDAO.upsert (evaluate_upsert)
         "cloud_cost_code_overrides",  # CostCodeOverrideDAO.upsert (evaluate_upsert, #50 批1)
+        "cloud_filter_synonyms",  # FilterSynonymDAO.upsert (evaluate_upsert, #50 批2)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -127,7 +128,6 @@ GATE_DEFERRED: Dict[str, str] = {
     "cloud_contract_row_overrides": "合同行覆盖·单格手改, 低 churn",
     "cloud_custom_columns": "自定义列定义·单条手改, 低 churn",
     "cloud_user_column_preferences": "列偏好·单条手改, 低 churn",
-    "cloud_filter_synonyms": "筛选同义词·单条手改, 低 churn",
     "cloud_user_project_permissions": "用户项目权限·单条手改, 低 churn",
     "split_rows": "自动派生表, 走 replace_for_record 全表替换 + 触发器只对手改行入队(非 upsert 闸形)",
     "cell_state": "S5 迁镜像(flag); 走 CellStateDAO.upsert 单调钳制 + 触发器只对手改格入队(非 upsert 闸形)",
