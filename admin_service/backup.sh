@@ -18,12 +18,15 @@
 #   cat costflow-YYYYMMDD-HHMMSS.dump | sudo docker exec -i supabase-db \
 #       pg_restore -U postgres -d postgres --clean --if-exists --no-owner
 #
-# ⚠ 异地副本(owner 负责, 需第二人留一份凭证): 用 rclone/网盘客户端把 /opt/costflow/backups
-#   同步到**非腾讯**云盘(防腾讯账号丢/机房故障), 凭证由两人分别保管。本脚本只产本机副本。
+# 异地副本(2026-06-26 起本脚本自动做): 用 rclone 把 daily 备份 **copy**(只增不删 —— 本机出 bug 也绝
+#   不会抹掉异地副本)到 OneDrive(**非腾讯**, 防腾讯账号丢/机房故障)。远程默认 onedrive:costflow-backups,
+#   可用 COSTFLOW_RCLONE_REMOTE 覆盖; rclone 没装/没配则**跳过不报错**(只本机副本)。OneDrive 会累积历史
+#   (~7MB/天), 满了 owner 手动清旧即可。
 set -euo pipefail
 
 BACKUP_DIR="${COSTFLOW_BACKUP_DIR:-/opt/costflow/backups}"
 DB_CONTAINER="${COSTFLOW_DB_CONTAINER:-supabase-db}"
+RCLONE_REMOTE="${COSTFLOW_RCLONE_REMOTE:-onedrive:costflow-backups}"
 HOURLY_DIR="$BACKUP_DIR/hourly"
 DAILY_DIR="$BACKUP_DIR/daily"
 mkdir -p "$HOURLY_DIR" "$DAILY_DIR"
@@ -43,5 +46,16 @@ fi
 # 保留窗口: hourly 14 天, daily 60 天。
 find "$HOURLY_DIR" -name 'costflow-*.dump' -mtime +14 -delete
 find "$DAILY_DIR"  -name 'costflow-*.dump' -mtime +60 -delete
+
+# 异地副本 → OneDrive(rclone copy = 只增不删, 本机出 bug 也不抹异地)。rclone 没装/没配则跳过不报错。
+if command -v rclone >/dev/null 2>&1; then
+  if rclone copy "$DAILY_DIR" "$RCLONE_REMOTE/daily" 2>/dev/null; then
+    echo "$(date '+%F %T') onedrive 异地副本 ok: $RCLONE_REMOTE/daily"
+  else
+    echo "$(date '+%F %T') ⚠ onedrive 异地副本失败(查 rclone 配置/网络/OneDrive 授权是否过期)"
+  fi
+else
+  echo "$(date '+%F %T') ⚠ rclone 未安装, 跳过异地副本(只有本机备份)"
+fi
 
 echo "$(date '+%F %T') backup ok: $FILE ($(du -h "$FILE" | cut -f1))"
