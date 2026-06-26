@@ -4148,20 +4148,34 @@ class ContractRowOverrideDAO:
     def set(self, org_id: str, row_id: str, contract_ids: "Sequence[str]") -> None:
         now = str(time.time())
         payload = json.dumps([str(i) for i in (contract_ids or []) if str(i).strip()])
+        # S2 集中写入闸(#50 批3): 同一行归属合同列表全等重写 → 早返不写/不入队/不重盖 + 顺手存 content_hash。
+        # 业务列 = contract_ids_json/is_deleted(is_deleted=0 → 软删态因不等而照写复活)。
+        from .services import mirror_write
+
+        resulting = {"contract_ids_json": payload, "is_deleted": 0}
+        skip, chash = mirror_write.evaluate_upsert(
+            self.db,
+            "cloud_contract_row_overrides",
+            "org_id=? AND row_id=?",
+            (org_id, str(row_id)),
+            resulting,
+        )
+        if skip:
+            return
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO cloud_contract_row_overrides(
                     org_id, row_id, contract_ids_json,
-                    created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,1,0,NULL)
+                    created_at, updated_at, revision, is_deleted, deleted_at, content_hash
+                ) VALUES(?,?,?,?,?,1,0,NULL,?)
                 ON CONFLICT(org_id, row_id) DO UPDATE SET
                     contract_ids_json=excluded.contract_ids_json,
                     updated_at=excluded.updated_at,
                     revision=cloud_contract_row_overrides.revision+1,
-                    is_deleted=0, deleted_at=NULL
+                    is_deleted=0, deleted_at=NULL, content_hash=excluded.content_hash
                 """,
-                (org_id, str(row_id), payload, now, now),
+                (org_id, str(row_id), payload, now, now, chash),
             )
 
     def clear(self, org_id: str, row_id: str) -> None:

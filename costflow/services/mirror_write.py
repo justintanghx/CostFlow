@@ -102,6 +102,7 @@ _GATED_TABLES: frozenset = frozenset(
         "cloud_off_process_cost",  # OffProcessCostDAO.upsert (evaluate_upsert)
         "cloud_cost_code_overrides",  # CostCodeOverrideDAO.upsert (evaluate_upsert, #50 批1)
         "cloud_filter_synonyms",  # FilterSynonymDAO.upsert (evaluate_upsert, #50 批2)
+        "cloud_contract_row_overrides",  # ContractRowOverrideDAO.set (evaluate_upsert, #50 批3)
         "cloud_project_master",  # MasterDataMirrorDAO.replace_projects (bulk_set_unchanged)
         "cloud_vendor_master",  # MasterDataMirrorDAO.replace_vendors (bulk_set_unchanged)
     }
@@ -110,27 +111,34 @@ _GATED_TABLES: frozenset = frozenset(
 #: 暂未接闸的镜像表 + **一句话原因**(#50 低优 tail —— 按 churn 价值逐批接, 不在一长 turn 仓促全改完
 #: 27 张财务写路径)。多为"单格手改"(一次一写即真改, 闸跳过的机会少 → 接闸边际价值低)或"非标准写形"
 #: (整批替换 / 拉落地 / 自动派生 —— 不是 upsert 闸适用的形)。接一张就把它从这里挪进 ``_GATED_TABLES``。
+#: ★分两类待办(不是单纯"低优", 是接法不同):
+#:   (a) **服务层手动 audit+enqueue** 写路径(project_views.py / permissions.py / editing.py): 这些不靠
+#:       outbox 触发器, 而是写后手动 ``sync_queue.enqueue(...)`` + ``audit.append(...)``。接闸要决定
+#:       **"no-op 是否也跳过审计记录"** —— 这是审计语义决策, **计划未细化 → 不擅自定, 留 owner 拍板**
+#:       (财务/审计正确优先)。接时只跳 sync 写+enqueue、审计照旧, 还是连审计一起跳, 两种都说得通。
+#:   (b) **非 upsert 写形**: cost_code_dict 父子级联多 INSERT / budget·snapshot·report 整批或整条写 /
+#:       split_rows·cell_state 派生表 —— 不是"逐行 upsert"闸适用的形, 各需专门处理。
+#: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
 GATE_DEFERRED: Dict[str, str] = {
-    "cloud_project_profile": "项目信息·单格手改路径, 接闸边际价值低(一次一写即真改)",
-    "cloud_project_cost_overrides": "项目成本覆盖·单格手改, 低 churn",
-    "cloud_project_mapping": "项目映射·单格手改, 低 churn",
-    "cloud_vendor_mapping": "供应商映射·单格手改, 低 churn",
-    "cloud_cost_code_dict": "科目释义 upsert 含父子级联多 INSERT, 接闸需专门处理, 暂缓",
-    "cloud_custom_cell_values": "自定义单元格·单格手改, 低 churn",
-    "ai_cost_analysis": "AI 成本分析整条写入, 非重导重写路径",
-    "cloud_permission_rules": "权限规则·单条手改, 低 churn",
-    "cloud_project_budget_versions": "预算版本整批写(随预算导入), 非单格重导",
-    "cloud_project_budget_tabs": "预算页签整批写, 非单格重导",
-    "cloud_budget_import_batches": "预算导入批次, 每次导入本就是新批",
-    "cloud_budget_rows": "预算行整批写(随版本), 非单格重导",
-    "cloud_cost_snapshots": "成本拍照整条写, 每次拍照本就是新内容",
-    "cloud_report_versions": "成本报告版本整条写, 每次本就是新内容",
-    "cloud_contract_row_overrides": "合同行覆盖·单格手改, 低 churn",
-    "cloud_custom_columns": "自定义列定义·单条手改, 低 churn",
-    "cloud_user_column_preferences": "列偏好·单条手改, 低 churn",
-    "cloud_user_project_permissions": "用户项目权限·单条手改, 低 churn",
-    "split_rows": "自动派生表, 走 replace_for_record 全表替换 + 触发器只对手改行入队(非 upsert 闸形)",
-    "cell_state": "S5 迁镜像(flag); 走 CellStateDAO.upsert 单调钳制 + 触发器只对手改格入队(非 upsert 闸形)",
+    "cloud_project_profile": "(a)服务层(editing+project_views 2 处)手动 audit+enqueue, no-op 审计语义待 owner 定",
+    "cloud_project_cost_overrides": "(a)project_views._upsert_override 手动 audit+enqueue, no-op 审计语义待 owner 定",
+    "cloud_project_mapping": "(a)project_views 服务层手动 enqueue, no-op 语义待定",
+    "cloud_vendor_mapping": "(a)映射写多由 import 派生/服务层手动 enqueue, 写点待定位后再接",
+    "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",
+    "cloud_custom_cell_values": "(a)editing.py 3 处写手动 enqueue, 接闸需统一 + no-op 审计语义",
+    "ai_cost_analysis": "(b)状态机整条写(applied/discarded)+ 手动 _enqueue, 非重导重写形",
+    "cloud_permission_rules": "(a)permissions.py 服务层手动 enqueue, no-op 语义待定",
+    "cloud_project_budget_versions": "(b)预算版本整批写(随预算导入), 非单格重导",
+    "cloud_project_budget_tabs": "(b)预算页签整批写, 非单格重导",
+    "cloud_budget_import_batches": "(b)预算导入批次, 每次导入本就是新批",
+    "cloud_budget_rows": "(b)预算行整批写(随版本), 非单格重导",
+    "cloud_cost_snapshots": "(b)成本拍照整条写, 每次拍照本就是新内容",
+    "cloud_report_versions": "(b)成本报告版本整条写, 每次本就是新内容",
+    "cloud_custom_columns": "(a)project_views 服务层手动 enqueue, no-op 语义待定",
+    "cloud_user_column_preferences": "(a)project_views 服务层手动 enqueue, no-op 语义待定",
+    "cloud_user_project_permissions": "(a)permissions.py 服务层手动 enqueue, no-op 语义待定",
+    "split_rows": "(b)自动派生表, 走 replace_for_record 全表替换 + 触发器只对手改行入队(非 upsert 闸形)",
+    "cell_state": "(b)S5 迁镜像(flag); 走 CellStateDAO.upsert 单调钳制 + 触发器只对手改格入队(非 upsert 闸形)",
 }
 
 

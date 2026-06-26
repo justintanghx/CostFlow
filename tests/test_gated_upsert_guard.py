@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from costflow.db import (
     ContractLedgerDAO,
+    ContractRowOverrideDAO,
     CostCodeOverrideDAO,
     FilterSynonymDAO,
     MasterDataMirrorDAO,
@@ -608,4 +609,67 @@ def test_filter_synonym_noop_no_enqueue(tmp_path):
     assert len(q.pending()) == n1, "★同义词内容全等不应入队"
     dao.upsert("local", "木工", "carpentry", weight=5.0)  # 真改
     assert len(q.pending()) >= n1, "真改 weight 应入队"
+    db.close()
+
+
+# ===========================================================================
+# 合同行归属覆盖(contract_row_overrides)接闸(#50 批3): 主键 (org_id,row_id), 业务列 contract_ids_json。
+# ===========================================================================
+def _cro(db, row_id):
+    return db.fetchone(
+        "SELECT revision, updated_at, content_hash, contract_ids_json, is_deleted "
+        "FROM cloud_contract_row_overrides WHERE org_id='local' AND row_id=?",
+        (row_id,),
+    )
+
+
+def test_contract_row_override_reimport_is_noop(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractRowOverrideDAO(db)
+    dao.set("local", "r1", ["c1", "c2"])
+    r1 = _cro(db, "r1")
+    assert r1["content_hash"], "接闸后写时应顺手存 content_hash"
+    dao.set("local", "r1", ["c1", "c2"])  # 同内容
+    r2 = _cro(db, "r1")
+    assert r2["revision"] == r1["revision"], "★行归属 no-op 不应自增 revision"
+    assert r2["updated_at"] == r1["updated_at"]
+    db.close()
+
+
+def test_contract_row_override_change_restamps(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractRowOverrideDAO(db)
+    dao.set("local", "r1", ["c1"])
+    r1 = _cro(db, "r1")
+    dao.set("local", "r1", ["c1", "c2"])  # 归属合同列表变
+    r2 = _cro(db, "r1")
+    assert "c2" in str(r2["contract_ids_json"])
+    assert r2["revision"] == r1["revision"] + 1
+    assert r2["content_hash"] != r1["content_hash"]
+    db.close()
+
+
+def test_contract_row_override_revive_on_reimport(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = ContractRowOverrideDAO(db)
+    dao.set("local", "r1", ["c1"])
+    dao.clear("local", "r1")
+    assert _cro(db, "r1")["is_deleted"] == 1
+    dao.set("local", "r1", ["c1"])  # 同内容重写
+    assert _cro(db, "r1")["is_deleted"] == 0, "软删后同内容重写应复活"
+    db.close()
+
+
+def test_contract_row_override_noop_no_enqueue(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.set_outbox_enabled(True)
+    dao = ContractRowOverrideDAO(db)
+    q = SyncQueueDAO(db)
+    dao.set("local", "r1", ["c1"])
+    n1 = len(q.pending())
+    assert n1 >= 1, "新建行归属应入队"
+    dao.set("local", "r1", ["c1"])  # no-op
+    assert len(q.pending()) == n1, "★行归属内容全等不应入队"
+    dao.set("local", "r1", ["c1", "c9"])  # 真改
+    assert len(q.pending()) >= n1, "真改归属应入队"
     db.close()
