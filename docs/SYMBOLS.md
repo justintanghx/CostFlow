@@ -2860,20 +2860,20 @@ _同步重做 集中写入闸 (gated mirror upsert) —— 没变就不写、不
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
 | function | `content_hash` | 55 | 业务列 → 规范 JSON → sha256。与 ``source_sync._encode`` 同源口径(排序键 + 紧凑分隔 + ``default=str``)。 |
-| function | `business_cols` | 146 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
-| function | `_norm_value `(private)`` | 159 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
-| function | `row_hash` | 178 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
-| function | `_key_cols_for `(private)`` | 200 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
-| function | `_row_keys `(private)`` | 213 | sqlite Row / dict / None → 列名集合。 |
-| function | `_numeric_business_cols `(private)`` | 223 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
-| function | `_coerce_num `(private)`` | 239 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
-| function | `_hash_row_cached `(private)`` | 254 | 用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它, |
-| function | `content_hash_for_db_row` | 263 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
-| function | `_val_eq `(private)`` | 274 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
-| function | `is_noop` | 291 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
-| function | `evaluate_upsert` | 313 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
-| function | `bulk_set_unchanged` | 348 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
-| function | `verify_content_hash` | 387 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
+| function | `business_cols` | 148 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
+| function | `_norm_value `(private)`` | 161 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
+| function | `row_hash` | 180 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
+| function | `_key_cols_for `(private)`` | 202 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
+| function | `_row_keys `(private)`` | 215 | sqlite Row / dict / None → 列名集合。 |
+| function | `_numeric_business_cols `(private)`` | 225 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
+| function | `_coerce_num `(private)`` | 241 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
+| function | `_hash_row_cached `(private)`` | 256 | 用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它, |
+| function | `content_hash_for_db_row` | 265 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
+| function | `_val_eq `(private)`` | 276 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
+| function | `is_noop` | 293 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
+| function | `evaluate_upsert` | 315 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
+| function | `bulk_set_unchanged` | 350 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
+| function | `verify_content_hash` | 389 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
 
 ### `costflow/services/model_provision.py`
 

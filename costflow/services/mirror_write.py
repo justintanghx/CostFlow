@@ -118,17 +118,19 @@ _GATED_TABLES: frozenset = frozenset(
 #: 暂未接闸的镜像表 + **一句话原因**(#50 低优 tail —— 按 churn 价值逐批接, 不在一长 turn 仓促全改完
 #: 27 张财务写路径)。多为"单格手改"(一次一写即真改, 闸跳过的机会少 → 接闸边际价值低)或"非标准写形"
 #: (整批替换 / 拉落地 / 自动派生 —— 不是 upsert 闸适用的形)。接一张就把它从这里挪进 ``_GATED_TABLES``。
-#: ★分两类待办(不是单纯"低优", 是接法不同):
+#: ★分三类待办(不是单纯"低优", 是接法不同):
 #:   (a) **服务层手动 audit+enqueue** 写路径(project_views.py / permissions.py / editing.py): 这些不靠
 #:       outbox 触发器, 而是写后手动 ``sync_queue.enqueue(...)`` + ``audit.append(...)``。接法已定(见 #50 批4
 #:       project_cost_overrides 范本): **no-op 只跳 mirror 写+enqueue, 审计照旧不变**(本就每次编辑都审计含
 #:       no-op, 零审计覆盖回退、守 owner 审计铁律)。下列 (a) 表仅剩**机械接入**(逐个 + 多写点统一), 非决策。
 #:   (b) **非 upsert 写形**: cost_code_dict 父子级联多 INSERT / budget·snapshot·report 整批或整条写 /
 #:       split_rows·cell_state 派生表 —— 不是"逐行 upsert"闸适用的形, 各需专门处理。
+#:   (c) **无本地写路径**: 表存在于 schema/MIRROR_ENTITIES 但本地无任何 INSERT/UPDATE/upsert(功能已去除,
+#:       仅 sync pull 落地)→ 本地零 churn、**无 upsert 调用点可接闸**, 永久留此(不是"待接", 是"无可接")。
 #: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
 GATE_DEFERRED: Dict[str, str] = {
     "cloud_project_profile": "(a)服务层(editing+project_views 2 处写)手动 audit+enqueue, 多写点待统一接",
-    "cloud_vendor_mapping": "(a)映射写多由 import 派生/服务层手动 enqueue, 写点待定位后再接",
+    "cloud_vendor_mapping": "(c)无本地写路径(映射逻辑已去除, 收款单位改取 per-flow recognized_vendor, 见 analysis_views._vendor_for_flow)→ 仅 sync pull 落地, 本地零 churn, 无 upsert 调用点可接闸",
     "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",
     "cloud_custom_cell_values": "(a)editing.py 3 处写手动 enqueue, 接闸需统一 + no-op 审计语义",
     "ai_cost_analysis": "(b)状态机整条写(applied/discarded)+ 手动 _enqueue, 非重导重写形",
