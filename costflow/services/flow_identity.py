@@ -8,8 +8,10 @@
 
 # 设计立场(owner 铁律: 绝不静默丢 / 绝不错配)
 - **漏配可接受**(退化成今天的孤儿, 人工可救); **错配不可接受**(把 A 的手改安到 B 头上 = 财务张冠李戴)。
-  故: 只配**有单号才稳定不动**之外的指纹键流程; 只迁**真带用户数据**的旧流程(缩小误配面); **不同收款方
-  绝不自动迁移**(封顶到复核); 双向唯一匹配 + 高阈值; 全程审计留痕、整事务可回滚。
+  故: 只配**有单号才稳定不动**之外的指纹键流程; 只迁**真带用户数据**的旧流程(缩小误配面); 双向唯一匹配 +
+  高阈值; 全程审计留痕、整事务可回滚。**自动迁移四道硬闸(审计 #12 张冠李戴根治)**: ①空字段不计分(空对空不算同)
+  ②金额必须精确相等(一变即降复核, 去掉原 ±5% 自动容差) ③收款方必须均非空且相等(跨/缺收款方封顶到复核)
+  ④候选有歧义(两个近似分差 < 边界)即降复核, 绝不盲选。任一不满足 → 至多复核, 绝不自动。
 - 纯匹配函数 :func:`align_identities` 无副作用、可单测到位; 落库迁移 :func:`migrate_identities` 另文(R1b)。
 """
 
@@ -27,14 +29,16 @@ _FP_MARK = ":fingerprint:"
 HIGH = 0.85
 REVIEW = 0.60
 
-#: 相似度权重(总和=1.0)。payee(收款方)最强信号; 金额按 ±5% 容差(治"金额小改/纠正")。
+#: 相似度权重(总和=1.0)。payee(收款方)最强信号。
 _W_PAYEE = 0.40
 _W_PAYER = 0.15
 _W_PROJECT = 0.20
 _W_REASON = 0.10
 _W_AMOUNT = 0.10
 _W_DETAILS = 0.05
-_AMOUNT_TOL = 0.05
+
+#: 审计 #12 张冠李戴根治: 头名候选若不比次名高出此分差 → 视为有歧义 → 不自动迁移、只复核。
+_AMBIGUITY_MARGIN = 0.15
 
 
 @dataclass(frozen=True)
@@ -65,39 +69,55 @@ def _t(s: Any) -> str:
     return _record_key_part(s)
 
 
-def _amount_close(a: Any, b: Any, tol: float = _AMOUNT_TOL) -> bool:
-    """金额是否相近(±tol)。无法解析为数 → 退回文本精确比。"""
+def _field_eq(x: Any, y: Any) -> bool:
+    """两侧规范化后**均非空且相等**才算匹配。
+
+    审计 #12 张冠李戴根治: **空==空不计分**。payer/项目/原因/详情这些元数据经常整列缺失, 若空对空也给
+    满分, 仅凭"收款方相同"就能把分数凑到自动迁移阈值 → 把 A 的手改安到另一笔真流程 B 头上(财务张冠李戴)。
+    """
+    nx = _t(x)
+    return bool(nx) and nx == _t(y)
+
+
+def _amount_exact(a: Any, b: Any) -> bool:
+    """金额是否**精确相等**(规范化数值; 非数则文本精确且非空)。
+
+    审计 #12: 去掉原 ±5% 容差。auto 自动迁移要求金额精确相等; 金额一旦不同(哪怕落在 ±5% 内)→ 无法确信
+    是同一笔(可能是同供应商两笔近额付款)→ 至多进复核, 绝不自动(见 :func:`similarity` 封顶逻辑)。
+    """
     try:
         fa = float(str(a).replace(",", "").strip() or "nan")
         fb = float(str(b).replace(",", "").strip() or "nan")
     except (TypeError, ValueError):
-        return _t(a) == _t(b)
-    if fa != fa or fb != fb:  # nan
-        return _t(a) == _t(b)
-    if fa == fb:
-        return True
-    denom = max(abs(fa), abs(fb))
-    return denom == 0 or abs(fa - fb) / denom <= tol
+        return bool(_t(a)) and _t(a) == _t(b)
+    if fa != fa or fb != fb:  # nan(空/非数)→ 退回文本精确且非空
+        return bool(_t(a)) and _t(a) == _t(b)
+    return fa == fb
 
 
 def similarity(v: Dict[str, Any], a: Dict[str, Any]) -> float:
-    """旧流程 ``v`` 与新流程 ``a`` 的相似度 [0,1]。**收款方不同 → 封顶 REVIEW**(跨供应商绝不自动迁移)。"""
-    payee_eq = _t(v.get("payee")) == _t(a.get("payee"))
+    """旧流程 ``v`` 与新流程 ``a`` 的相似度 [0,1]。
+
+    审计 #12 张冠李戴根治三道: ①空字段不计分(:func:`_field_eq` 均非空才算) ②金额非精确相等 → 封顶 REVIEW
+    (近额/改额绝不自动) ③收款方非"均非空且相等"(含两侧皆空)→ 封顶 REVIEW(跨/缺收款方绝不自动迁移)。
+    """
+    payee_eq = _field_eq(v.get("payee"), a.get("payee"))
+    amount_exact = _amount_exact(v.get("amount"), a.get("amount"))
     score = 0.0
     if payee_eq:
         score += _W_PAYEE
-    if _t(v.get("payer")) == _t(a.get("payer")):
+    if _field_eq(v.get("payer"), a.get("payer")):
         score += _W_PAYER
-    if _t(v.get("desc_project")) == _t(a.get("desc_project")):
+    if _field_eq(v.get("desc_project"), a.get("desc_project")):
         score += _W_PROJECT
-    if _t(v.get("desc_reason")) == _t(a.get("desc_reason")):
+    if _field_eq(v.get("desc_reason"), a.get("desc_reason")):
         score += _W_REASON
-    if _amount_close(v.get("amount"), a.get("amount")):
+    if amount_exact:
         score += _W_AMOUNT
-    if _t(v.get("desc_details")) == _t(a.get("desc_details")):
+    if _field_eq(v.get("desc_details"), a.get("desc_details")):
         score += _W_DETAILS
-    if not payee_eq:
-        score = min(score, REVIEW)  # 不同收款方: 至多进复核, 绝不自动迁移
+    if not payee_eq or not amount_exact:
+        score = min(score, REVIEW)  # 收款方不确定 / 金额变了: 至多进复核, 绝不自动迁移
     return score
 
 
@@ -148,6 +168,18 @@ def align_identities(
                 pairs.append((s, v, a))
     pairs.sort(key=lambda t: t[0], reverse=True)
 
+    # 审计 #12 歧义检测: 收集每个 v / a 的全部候选分。某流程若有两个分数相近(差 < _AMBIGUITY_MARGIN)的
+    # 候选 → 无法确信配哪个 → 不自动迁移、只复核(原代码靠 DB 行序破平, 等于盲选一个 = 张冠李戴风险)。
+    v_cands: Dict[str, List[float]] = {}
+    a_cands: Dict[str, List[float]] = {}
+    for s, v, a in pairs:
+        v_cands.setdefault(str(v.get("record_key") or ""), []).append(s)
+        a_cands.setdefault(str(a.get("record_key") or ""), []).append(s)
+
+    def _contested(scores: List[float], top: float) -> bool:
+        """除头名外, 还有候选落在 [top-margin, top] → 有歧义。"""
+        return sum(1 for x in scores if x >= top - _AMBIGUITY_MARGIN) >= 2
+
     used_v: Set[str] = set()
     used_a: Set[str] = set()
     plan = IdentityPlan()
@@ -159,7 +191,9 @@ def align_identities(
         used_v.add(vk)
         used_a.add(ak)
         m = IdentityMatch(vk, ak, record_id_for_key(vk), record_id_for_key(ak), round(s, 4))
-        (plan.migrations if s >= HIGH else plan.reviews).append(m)
+        ambiguous = _contested(v_cands.get(vk, []), s) or _contested(a_cands.get(ak, []), s)
+        auto = s >= HIGH and not ambiguous
+        (plan.migrations if auto else plan.reviews).append(m)
     return plan
 
 
@@ -191,7 +225,7 @@ def record_ids_with_user_data(db) -> Set[int]:
 def _rewrite_prefix(value: Any, old_pre: str, new_pre: str) -> Any:
     """``{old_rid}-…`` 形式的 row_id/parent_row_id 前缀改写成 ``{new_rid}-…``; 不符前缀则原样返回。"""
     s = str(value or "")
-    return new_pre + s[len(old_pre):] if s.startswith(old_pre) else value
+    return new_pre + s[len(old_pre) :] if s.startswith(old_pre) else value
 
 
 def _migrate_one(conn, old_rid: int, new_rid: int) -> None:
@@ -219,7 +253,9 @@ def _migrate_one(conn, old_rid: int, new_rid: int) -> None:
         new_row_id = _rewrite_prefix(old_row_id, old_pre, new_pre)
         new_parent = _rewrite_prefix(old_parent, old_pre, new_pre)
         if new_row_id != old_row_id:
-            conn.execute("DELETE FROM split_rows WHERE row_id=?", (new_row_id,))  # 防御: 新 id 应为空
+            conn.execute(
+                "DELETE FROM split_rows WHERE row_id=?", (new_row_id,)
+            )  # 防御: 新 id 应为空
         conn.execute(
             "UPDATE split_rows SET record_id=?, row_id=?, parent_row_id=? WHERE row_id=?",
             (new_rid, new_row_id, new_parent, old_row_id),

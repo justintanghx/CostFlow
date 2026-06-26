@@ -170,13 +170,16 @@ def test_cell_state_conflict_migrated_user_wins(tmp_path):
     db.close()
 
 
-# ---- 端到端: align → migrate(金额改的同一笔, 手改随身份迁移) --------------------
-def test_align_then_migrate_amount_change(tmp_path):
+# ---- 端到端: align → migrate(仅详情改的同一笔, 手改随身份迁移) ------------------
+# 注: 审计 #12 后金额一变即降复核(不自动迁移); 故端到端自动迁移用"金额精确相等、仅详情变"的同一笔。
+def test_align_then_migrate_details_change(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     old, new = _rid(OLD), _rid(NEW)
     _seed_user_edits(db, old)
     plan = align_identities(
-        [_flow(OLD, amount=1000)], [_flow(NEW, amount=1500)], record_ids_with_user_data(db)
+        [_flow(OLD, details="原始详情")],
+        [_flow(NEW, details="修正后的详情")],  # 金额/收付款/项目/原因全同非空, 仅详情变 → 自动迁移
+        record_ids_with_user_data(db),
     )
     assert len(plan.migrations) == 1
     assert migrate_identities(db, plan) == 1
