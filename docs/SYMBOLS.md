@@ -2855,21 +2855,21 @@ _同步重做 集中写入闸 (gated mirror upsert) —— 没变就不写、不
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `content_hash` | 54 | 业务列 → 规范 JSON → sha256。与 ``source_sync._encode`` 同源口径(排序键 + 紧凑分隔 + ``default=str``)。 |
-| function | `business_cols` | 84 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
-| function | `_norm_value `(private)`` | 97 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
-| function | `row_hash` | 116 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
-| function | `_key_cols_for `(private)`` | 138 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
-| function | `_row_keys `(private)`` | 151 | sqlite Row / dict / None → 列名集合。 |
-| function | `_numeric_business_cols `(private)`` | 161 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
-| function | `_coerce_num `(private)`` | 177 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
-| function | `_hash_business_dict `(private)`` | 192 | 对业务列字典按**列亲和归一数值列**后算 row_hash —— 写时/重算两侧同口径 → 可重算对得上。 |
-| function | `content_hash_for_db_row` | 198 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
-| function | `_val_eq `(private)`` | 209 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
-| function | `is_noop` | 226 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
-| function | `evaluate_upsert` | 248 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
-| function | `bulk_set_unchanged` | 283 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
-| function | `verify_content_hash` | 322 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
+| function | `content_hash` | 55 | 业务列 → 规范 JSON → sha256。与 ``source_sync._encode`` 同源口径(排序键 + 紧凑分隔 + ``default=str``)。 |
+| function | `business_cols` | 85 | **代码派生**某镜像表的业务列(参与内容指纹的列)= 全部列 − 主键 − 非业务列(元数据/凭证/控制标志)。 |
+| function | `_norm_value `(private)`` | 98 | 单值规范化 —— 与 :func:`_val_eq` 的**同类型相等语义对齐**(row_hash(A)==row_hash(B) ⟺ 各列 _val_eq, 同类型时)。 |
+| function | `row_hash` | 117 | 对**业务列字典** ``values``(调用方已投影到业务列)算 sha256 内容指纹 —— 哈希统一方案的核心。 |
+| function | `_key_cols_for `(private)`` | 139 | 某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。 |
+| function | `_row_keys `(private)`` | 152 | sqlite Row / dict / None → 列名集合。 |
+| function | `_numeric_business_cols `(private)`` | 162 | 该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和 |
+| function | `_coerce_num `(private)`` | 178 | 数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样 |
+| function | `_hash_row_cached `(private)`` | 193 | 用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它, |
+| function | `content_hash_for_db_row` | 202 | 从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。 |
+| function | `_val_eq `(private)`` | 213 | 健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。 |
+| function | `is_noop` | 230 | 库里现有行 ``existing``(sqlite Row / dict / None)与即将写入的业务列结果 ``resulting`` 是否**逐列相同**。 |
+| function | `evaluate_upsert` | 252 | 读现有行, 判断这次 upsert 是否 no-op。返回 ``(可跳过?, 本次内容指纹)``。 |
+| function | `bulk_set_unchanged` | 287 | 整批替换闸(replace_projects/replace_vendors 用): 现有 **active** 行集合与传入集合是否**完全一致**。 |
+| function | `verify_content_hash` | 326 | H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。 |
 
 ### `costflow/services/model_provision.py`
 
@@ -3487,30 +3487,30 @@ _统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `_to_float `(private)`` | 47 | 把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。 |
-| class | `_Mirror `(private)`` | 56 | 一类业务实体 → 云端镜像表 的同步描述。 |
-| class | `SyncEngine` | 118 | 抽干 `sync_queue` 并推到云端镜像表 + 顺带推 cell_state 水位线。 |
-| method | `SyncEngine.__init__ `(private)`` | 121 |  |
-| method | `SyncEngine.push` | 127 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
-| method | `SyncEngine._canonical_row `(private)`` | 241 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
-| method | `SyncEngine._val_eq `(private)`` | 267 | OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。 |
-| method | `SyncEngine._split_content_differs `(private)`` | 297 | 本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。 |
-| method | `SyncEngine._handle_occ_reject `(private)`` | 309 | 服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理; False = 未完成(服务器暂不可达/缺行), |
-| method | `SyncEngine.pull` | 385 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
-| method | `SyncEngine.sync` | 515 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
-| method | `SyncEngine._tick_wrote `(private)`` | 534 | 这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。 |
-| method | `SyncEngine._where `(private)`` | 563 |  |
-| method | `SyncEngine._table_has_revision `(private)`` | 574 | 该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。 |
-| method | `SyncEngine._apply_remote `(private)`` | 594 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
-| method | `SyncEngine._write_remote `(private)`` | 691 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
-| method | `SyncEngine.converge_if_needed` | 718 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
-| method | `SyncEngine._pending_keys `(private)`` | 754 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
-| method | `SyncEngine._pull_watermark `(private)`` | 762 |  |
-| method | `SyncEngine._set_pull_watermark `(private)`` | 766 |  |
-| method | `SyncEngine.reset_all_pull_watermarks` | 779 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
-| method | `SyncEngine.enqueue_missing_local_rows` | 784 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
-| method | `SyncEngine.reconcile_and_converge` | 820 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
-| method | `SyncEngine._enqueue_demoted_cloud_manual_split_rows `(private)`` | 877 | ★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。 |
+| function | `_to_float `(private)`` | 50 | 把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。 |
+| class | `_Mirror `(private)`` | 59 | 一类业务实体 → 云端镜像表 的同步描述。 |
+| class | `SyncEngine` | 121 | 抽干 `sync_queue` 并推到云端镜像表 + 顺带推 cell_state 水位线。 |
+| method | `SyncEngine.__init__ `(private)`` | 124 |  |
+| method | `SyncEngine.push` | 130 | 把待同步队列抽干推到云端, 再推一次 cell_state 水位线。返回一份计数小结。 |
+| method | `SyncEngine._canonical_row `(private)`` | 259 | 按队列 payload 里的主键值, 从本地镜像表重读完整当前行(用于 upsert 体)。 |
+| method | `SyncEngine._val_eq `(private)`` | 285 | OCC 内容比较的健壮相等。两边皆 None 相等; 仅一边 None 不等。 |
+| method | `SyncEngine._split_content_differs `(private)`` | 315 | 本地手改拆分行(sqlite Row)与远端(dict)的**内容**是否不同(任一内容列不等即真)。 |
+| method | `SyncEngine._handle_occ_reject `(private)`` | 327 | 服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理; False = 未完成(服务器暂不可达/缺行), |
+| method | `SyncEngine.pull` | 403 | 把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。 |
+| method | `SyncEngine.sync` | 533 | 一键双向: **先 push 后 pull**(先把本地改动推上去, 再拉别人的下来, 减少无谓冲突)。 |
+| method | `SyncEngine._tick_wrote `(private)`` | 552 | 这轮 sync 是否对本地/云端真写了行(决定要不要回收 WAL)。空转(全 0)→ False。 |
+| method | `SyncEngine._where `(private)`` | 581 |  |
+| method | `SyncEngine._table_has_revision `(private)`` | 592 | 该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。 |
+| method | `SyncEngine._apply_remote `(private)`` | 612 | 按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。 |
+| method | `SyncEngine._write_remote `(private)`` | 709 | 整行替换式落地远端行: 先按主键删本地行再插完整远端行(PK 无关, 兼容 org+key / id 两种主键)。 |
+| method | `SyncEngine.converge_if_needed` | 736 | 开机/登录后**自动与云端对齐**: 先轻量对账(各表行数), 有不一致才跑一次安全补齐, 都一致则只做 |
+| method | `SyncEngine._pending_keys `(private)`` | 772 | 该 entity_type 当前仍 ``pending`` 的 entity_key 集合(= 本地脏未推的键, 用于冲突提醒)。 |
+| method | `SyncEngine._pull_watermark `(private)`` | 780 |  |
+| method | `SyncEngine._set_pull_watermark `(private)`` | 784 |  |
+| method | `SyncEngine.reset_all_pull_watermarks` | 797 | 把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。 |
+| method | `SyncEngine.enqueue_missing_local_rows` | 802 | 把「云端没有」的本地镜像行入队上推(安全补缺: 纯新增, 不碰两边都有的行)。返回入队条数。 |
+| method | `SyncEngine.reconcile_and_converge` | 838 | 数据对账「一键全量补齐」: 安全双向补缺口(拉下云端独有 + 上推本地独有), 不覆盖两边都有的行。 |
+| method | `SyncEngine._enqueue_demoted_cloud_manual_split_rows `(private)`` | 895 | ★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。 |
 
 ### `costflow/services/time_format.py`
 

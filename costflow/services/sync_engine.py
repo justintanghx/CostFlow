@@ -43,6 +43,9 @@ MAX_ATTEMPTS = 5
 #: 置环境变量 ``COSTFLOW_SYNC_IDLE_GATE=0`` 即反向回到"每轮都 checkpoint"老行为(零数据变)。
 SYNC_IDLE_GATE = os.environ.get("COSTFLOW_SYNC_IDLE_GATE", "1") != "0"
 
+#: H2 体检守卫每进程只跑一次的标志(首次成功 push 时在后台同步线程归一 content_hash, 之后跳过)。
+_HASH_HC_RAN = False
+
 
 def _to_float(v) -> float:
     """把镜像表里以字符串存的 ``updated_at`` (``str(time.time())``) 安全解析成数值供 LWW 比较。"""
@@ -230,6 +233,21 @@ class SyncEngine:
             result["dead"] = self.queue.dead_count()
         except Exception:  # noqa: BLE001
             pass
+
+        # H2 体检守卫接入(2026-06-26): 每会话首次成功 push 在**后台同步线程**跑一次, 把 content_hash 归一到
+        # 权威可重算口径(content_hash_for_db_row)→ 解锁同步集合判 + H3 Realtime。只读 + 只改 content_hash 元
+        # 数据列(suppress_outbox 不入队、不动 updated_at/revision)→ **财务零影响**; 实测 4.8 万行 ~2s、修复分批
+        # 提交不长锁。flag COSTFLOW_HASH_HEALTHCHECK(默认开)。
+        global _HASH_HC_RAN
+        if not _HASH_HC_RAN:
+            try:
+                from .mirror_write import HASH_HEALTHCHECK, verify_content_hash
+
+                if HASH_HEALTHCHECK:
+                    _HASH_HC_RAN = True
+                    result["hash_healthcheck"] = verify_content_hash(self.db, repair=True)
+            except Exception as e:  # noqa: BLE001 — 体检失败绝不连累同步
+                result["hash_healthcheck_error"] = str(e)
 
         progress(
             f"同步上行: 推 {result['pushed']} / 删 {result['deleted']} / "

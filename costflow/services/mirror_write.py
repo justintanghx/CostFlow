@@ -32,9 +32,10 @@ from typing import Any, Dict, Optional, Sequence
 #: "每次都写"老行为(零数据变, 仅退化为旧的 churn), 供出问题时一键回退。
 GATED_UPSERT = os.environ.get("COSTFLOW_GATED_UPSERT", "1") != "0"
 
-#: H2 content_hash 体检守卫的**自动运行**开关(默认关 —— 函数随时可手动调; 置 ``COSTFLOW_HASH_HEALTHCHECK=1``
-#: 才在启动/周期自动跑全表重算对账)。守卫只读+只改 content_hash 元数据列, 财务零影响。
-HASH_HEALTHCHECK = os.environ.get("COSTFLOW_HASH_HEALTHCHECK", "0") == "1"
+#: H2 content_hash 体检守卫的**自动运行**开关(默认开 —— 每会话首次成功同步时在后台同步线程跑一次全表重算对账,
+#: 把 content_hash 归一到权威可重算口径, 解锁 H3 Realtime/同步集合判)。只读+只改 content_hash 元数据列(财务零
+#: 影响、suppress_outbox 不入队); 实测 4.8 万行 ~2s, 修复分批提交(不长锁); 置 ``COSTFLOW_HASH_HEALTHCHECK=0`` 关。
+HASH_HEALTHCHECK = os.environ.get("COSTFLOW_HASH_HEALTHCHECK", "1") != "0"
 
 #: 同步元数据列 —— 不纳入"业务内容是否变了"的比较(它们本就该随写变, 不代表内容变)。
 META_COLS = frozenset(
@@ -189,10 +190,13 @@ def _coerce_num(v: Any) -> Any:
         return v
 
 
-def _hash_business_dict(db, table: str, biz: Dict[str, Any]) -> str:
-    """对业务列字典按**列亲和归一数值列**后算 row_hash —— 写时/重算两侧同口径 → 可重算对得上。"""
-    nums = _numeric_business_cols(db, table)
-    return row_hash({c: (_coerce_num(v) if c in nums else v) for c, v in biz.items()})
+def _hash_row_cached(cols: Sequence[str], nums: set, row: Any) -> str:
+    """用**预算好的** business_cols(``cols``)+ 数值列集(``nums``)对一行算权威指纹 —— 体检守卫批量循环走它,
+    每表只取一次 schema(免逐行 PRAGMA, 4.8 万行 12s→<2s)。缺列取 None(同新行默认/重算口径)。"""
+    keys = _row_keys(row)
+    return row_hash(
+        {c: (_coerce_num(row[c]) if c in nums else (row[c] if c in keys else None)) for c in cols}
+    )
 
 
 def content_hash_for_db_row(db, table: str, db_row: Any) -> str:
@@ -200,10 +204,10 @@ def content_hash_for_db_row(db, table: str, db_row: Any) -> str:
 
     口径 = ``row_hash(business_cols 投影 of DB 行, 数值列按列亲和归一)``。同一行确定性(跨机/跨次同行同哈希);
     数值列归一使 '1500'(文本)与 1500.0(数值)同哈希, TEXT 列不归一(保 '0030'≠30)。这是 content_hash 的
-    **权威口径**(写时 H1 best-effort 哈希由体检守卫归一到此)。"""
+    **权威口径**(写时 H1 best-effort 哈希由体检守卫归一到此)。单行便利 API; 批量请走 :func:`_hash_row_cached`。"""
     cols = business_cols(db, table, _key_cols_for(table))
-    keys = _row_keys(db_row)
-    return _hash_business_dict(db, table, {c: (db_row[c] if c in keys else None) for c in cols})
+    nums = _numeric_business_cols(db, table)
+    return _hash_row_cached(cols, nums, db_row)
 
 
 def _val_eq(a: Any, b: Any) -> bool:
@@ -344,13 +348,17 @@ def verify_content_hash(
     for table in table_list:
         try:
             rows = db.fetchall(f"SELECT rowid AS _hc_rid, * FROM {table}")  # noqa: S608 — table 来自固定注册表
+            cols = business_cols(
+                db, table, _key_cols_for(table)
+            )  # 每表只取一次 schema(免逐行 PRAGMA)
+            nums = _numeric_business_cols(db, table)
         except Exception:  # noqa: BLE001 — 单表读失败(无表/WITHOUT ROWID)→ 计 error, 不连累其余
             result["errors"] += 1
             continue
         for row in rows:
             result["checked"] += 1
             try:
-                want = content_hash_for_db_row(db, table, row)
+                want = _hash_row_cached(cols, nums, row)
             except Exception:  # noqa: BLE001
                 result["errors"] += 1
                 continue
@@ -360,16 +368,19 @@ def verify_content_hash(
                 if repair:
                     fixes.append((table, row["_hc_rid"], want))
     if repair and fixes:
-        try:
-            with db.transaction(suppress_outbox=True) as conn:
-                for table, rid, want in fixes:
-                    conn.execute(
-                        f"UPDATE {table} SET content_hash=? WHERE rowid=?",  # noqa: S608 — table 来自固定注册表
-                        (want, rid),
-                    )
-            result["repaired"] = len(fixes)
-        except Exception:  # noqa: BLE001 — 修复整批失败 → 计 error(不半修, 体检纯尽力)
-            result["errors"] += 1
+        # 分批提交(每批 ~1000)→ 首跑归一几万行也不长锁写, 不饿死别机/UI。
+        for i in range(0, len(fixes), 1000):
+            batch = fixes[i : i + 1000]
+            try:
+                with db.transaction(suppress_outbox=True) as conn:
+                    for table, rid, want in batch:
+                        conn.execute(
+                            f"UPDATE {table} SET content_hash=? WHERE rowid=?",  # noqa: S608 — table 来自固定注册表
+                            (want, rid),
+                        )
+                result["repaired"] += len(batch)
+            except Exception:  # noqa: BLE001 — 某批失败 → 计 error, 其余批照修(体检尽力)
+                result["errors"] += 1
     if result["mismatched"]:
         try:  # 报警: content_hash 过期意味着写路径漏维护 → 落可查日志, 引起注意。
             from costflow.services.error_guard import log_exception

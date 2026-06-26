@@ -108,6 +108,44 @@ def test_verify_all_mirror_tables_no_errors(tmp_path):
     db.close()
 
 
+def test_healthcheck_wired_once_per_session_in_push(tmp_path):
+    """H2 接入: SyncEngine.push 每会话首次跑一次体检守卫(归一 content_hash), 二次跳过。"""
+    import costflow.services.sync_engine as se
+
+    class _Cloud:
+        is_configured = True
+        is_logged_in = True
+        _user_id = "u"
+
+        def push_rows(self, table, rows):
+            return len(rows)
+
+        def pull_rows(self, table, since=0.0):
+            return []
+
+        def fetch_one(self, table, *, columns=("*",), **eq):
+            return None
+
+        def pull_rows_columns(self, table, since=0.0, columns=("*",), **kw):
+            return []
+
+        def push_local_changes(self, progress=None):
+            return 0
+
+        def pull_remote_changes(self, progress=None):
+            return (0, [])
+
+    db = open_db(str(tmp_path / "t.db"))
+    _seed(db)  # 一行 H1 哈希(与权威口径不同 → 体检会修)
+    se._HASH_HC_RAN = False
+    eng = se.SyncEngine(_Cloud(), db)
+    r1 = eng.push()
+    assert "hash_healthcheck" in r1 and r1["hash_healthcheck"]["repaired"] >= 1
+    r2 = eng.push()
+    assert "hash_healthcheck" not in r2, "每会话只跑一次(模块标志)"
+    db.close()
+
+
 def test_numeric_text_columns_normalized_consistently(tmp_path):
     """数值列('1500' 文本 vs 1500.0 数值)归一同哈希; TEXT 列码('0030')不被强转。"""
     # cloud_off_process_cost.amount 实测为文本列, is_deleted 为整型: 直接验 _coerce_num + _hash_business_dict 口径。
