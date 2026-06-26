@@ -32,6 +32,10 @@ from typing import Any, Dict, Optional, Sequence
 #: "每次都写"老行为(零数据变, 仅退化为旧的 churn), 供出问题时一键回退。
 GATED_UPSERT = os.environ.get("COSTFLOW_GATED_UPSERT", "1") != "0"
 
+#: H2 content_hash 体检守卫的**自动运行**开关(默认关 —— 函数随时可手动调; 置 ``COSTFLOW_HASH_HEALTHCHECK=1``
+#: 才在启动/周期自动跑全表重算对账)。守卫只读+只改 content_hash 元数据列, 财务零影响。
+HASH_HEALTHCHECK = os.environ.get("COSTFLOW_HASH_HEALTHCHECK", "0") == "1"
+
 #: 同步元数据列 —— 不纳入"业务内容是否变了"的比较(它们本就该随写变, 不代表内容变)。
 META_COLS = frozenset(
     {
@@ -121,6 +125,87 @@ def row_hash(values: Dict[str, Any]) -> str:
     return hashlib.sha256(_UNIT_SEP.join(parts).encode("utf-8")).hexdigest()
 
 
+# ===========================================================================
+# H2 哈希统一·可重算口径(2026-06-26): content_hash 须能**从 DB 行重算**(体检守卫 / 同步集合判 / Realtime)。
+# 各 DAO 的写 payload(``resulting``)是为 no-op 逐列比裁剪的, 与实存行**列集/类型不一一对应**(off_process
+# 省 is_deleted、contract 省写 raw_json='' 而非默认…)→ 从 resulting 算的写时哈希**不保证可重算**。故**权威口径
+# = 从 DB 行按 business_cols 投影算**(:func:`content_hash_for_db_row`), 由体检守卫 :func:`verify_content_hash`
+# 维护(规范化各行 content_hash = 重算值)。写时 evaluate_upsert 仍存 H1 best-effort 哈希(顺手, 体检会归一)。
+# 数值列按列亲和归一(amount 写入 '1500' 文本 vs 读回 1500.0 数值同哈希); TEXT 列不归一(保 '0030'≠30)。
+# ===========================================================================
+
+
+def _key_cols_for(table: str) -> tuple:
+    """某镜像表主键列(business_cols 排除用)。惰性查 MIRROR_ENTITIES(免改 evaluate_upsert 签名/调用方)。"""
+    try:
+        from costflow.services.sync_engine import MIRROR_ENTITIES
+
+        for m in MIRROR_ENTITIES.values():
+            if getattr(m, "table", None) == table:
+                return tuple(getattr(m, "key_cols", ()) or ())
+    except Exception:  # noqa: BLE001 — 取不到注册表 → 退化为不排除额外主键(business_cols 仍排 META/org 等)
+        pass
+    return ()
+
+
+def _row_keys(row: Any) -> set:
+    """sqlite Row / dict / None → 列名集合。"""
+    if row is None:
+        return set()
+    try:
+        return set(row.keys())
+    except AttributeError:
+        return set(row) if isinstance(row, dict) else set()
+
+
+def _numeric_business_cols(db, table: str) -> set:
+    """该表里**数值亲和**(INTEGER/REAL/NUMERIC)的列。写时入参常是字符串(如 amount='1500'), DB 按列亲和
+    存成数值(1500.0); 哈希要可重算就得把数值列的值在两侧都归一成数(否则 '1500'(文本)≠1500.0(数值))。
+    TEXT/BLOB 亲和列**不归一**(保住 '0030'≠30、数值型文本码不被强转, 同 :func:`_norm_value` 立场)。"""
+    nums: set = set()
+    try:
+        for r in db.fetchall(f"PRAGMA table_info({table})"):  # noqa: S608 — table 来自固定注册表
+            t = str((r["type"] if "type" in _row_keys(r) else "") or "").upper()
+            if "CHAR" in t or "CLOB" in t or "TEXT" in t or "BLOB" in t or t == "":
+                continue  # TEXT / BLOB / NONE 亲和 → 不强转
+            nums.add(r["name"])  # INT / REAL / NUMERIC 亲和 → 数值列
+    except Exception:  # noqa: BLE001 — 取不到 schema → 当作都不归一(退化, 至少确定性)
+        pass
+    return nums
+
+
+def _coerce_num(v: Any) -> Any:
+    """数值列的值归一: bool/int/float/数字文本 → float(与 DB 存储后读回同型); 非数字文本 → 原样
+    (SQLite 把非数字文本存进数值列时按 TEXT 存, 故保持原样亦与读回一致)。"""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return float(v)
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        return v
+
+
+def _hash_business_dict(db, table: str, biz: Dict[str, Any]) -> str:
+    """对业务列字典按**列亲和归一数值列**后算 row_hash —— 写时/重算两侧同口径 → 可重算对得上。"""
+    nums = _numeric_business_cols(db, table)
+    return row_hash({c: (_coerce_num(v) if c in nums else v) for c, v in biz.items()})
+
+
+def content_hash_for_db_row(db, table: str, db_row: Any) -> str:
+    """从一条 **DB 行**(含全列)按 business_cols 投影算**权威·可重算**内容指纹 —— 体检守卫/同步集合判/Realtime 用。
+
+    口径 = ``row_hash(business_cols 投影 of DB 行, 数值列按列亲和归一)``。同一行确定性(跨机/跨次同行同哈希);
+    数值列归一使 '1500'(文本)与 1500.0(数值)同哈希, TEXT 列不归一(保 '0030'≠30)。这是 content_hash 的
+    **权威口径**(写时 H1 best-effort 哈希由体检守卫归一到此)。"""
+    cols = business_cols(db, table, _key_cols_for(table))
+    keys = _row_keys(db_row)
+    return _hash_business_dict(db, table, {c: (db_row[c] if c in keys else None) for c in cols})
+
+
 def _val_eq(a: Any, b: Any) -> bool:
     """健壮相等(同 ``sync_engine._val_eq`` 口径, 防类型差误判)。
 
@@ -175,10 +260,14 @@ def evaluate_upsert(
     1000.0)会判不同 → 误重写 churn; 而 is_noop 的成对 _val_eq 有 str 兜底正确判等(且对纯文本码 '00'≠'0'
     仍精确, 不会静默丢)。逐值哈希无法兼顾这两点 → 判定必须成对比较。S2 真库 oracle 已证 is_noop 字节一致。
     - 可跳过 = ``GATED_UPSERT`` 开 且 现有行与 resulting 逐列相同(``is_noop``)。flag 关 → 永远 (False, hash)。
-    - 指纹 = ``row_hash(业务列, 排除 META_COLS)`` 存入 content_hash 列(顺手, 不参与判定; 供 H2/Realtime)。
+    - 指纹 = ``row_hash(业务列, 排除 META_COLS)`` 存入 content_hash 列(顺手 best-effort, 不参与判定)。
+      **权威·可重算指纹**由 H2 体检守卫 :func:`verify_content_hash` 按 DB 行(:func:`content_hash_for_db_row`)
+      规范化维护(各 DAO 的 resulting 列集/类型与实存行不一一对应, 故写时只 best-effort, 收端口径以 DB 行为准)。
     - ``where_sql`` 是参数化片段(如 ``"org_id=? AND id=?"``), 表/列名来自固定 DAO 调用方(非用户输入)。"""
     biz = {k: v for k, v in resulting.items() if k not in META_COLS}
-    chash = row_hash(biz)  # 规范内容指纹(统一口径), 存 content_hash 列供 H2 同步层判变 + S6 Realtime 广播
+    chash = row_hash(
+        biz
+    )  # H1 写时best-effort指纹(顺手存); **权威可重算指纹由 H2 体检守卫按 DB 行规范化**(下)
     if not GATED_UPSERT:
         return (False, chash)
     try:
@@ -230,8 +319,74 @@ def bulk_set_unchanged(
     return True
 
 
+def verify_content_hash(
+    db, *, repair: bool = True, tables: Optional[Sequence[str]] = None
+) -> Dict[str, int]:
+    """H2 体检守卫: 逐镜像表逐行用 business_cols 投影重算 content_hash 与存的比, 不一致则(可选)修+计数+报警。
+
+    让 content_hash "永不过期"可信(owner D3): 任何写路径漏更新哈希 / H1 旧口径残留 → 这里重算对账修正,
+    解锁 H2 同步集合判 + H3 Realtime。**只读 + 只改 content_hash 元数据列**(``suppress_outbox`` 不入队,
+    不动 updated_at/revision)→ **财务零影响、不连累同步**。``repair=False`` = 仅体检报数(诊断)。
+    ``tables`` 缺省 = 全部 MIRROR_ENTITIES 镜像表。返回 ``{checked, mismatched, repaired, errors}``。
+    用 ``rowid`` 定位修复行(免组装各表主键); WITHOUT ROWID 表会落入 errors(降级不崩)。"""
+    try:
+        from costflow.services.sync_engine import MIRROR_ENTITIES
+
+        table_list = (
+            list(tables)
+            if tables is not None
+            else sorted({m.table for m in MIRROR_ENTITIES.values()})
+        )
+    except Exception:  # noqa: BLE001 — 取不到注册表 → 没东西可查
+        return {"checked": 0, "mismatched": 0, "repaired": 0, "errors": 1}
+    result = {"checked": 0, "mismatched": 0, "repaired": 0, "errors": 0}
+    fixes: list = []  # (table, rowid, new_hash)
+    for table in table_list:
+        try:
+            rows = db.fetchall(f"SELECT rowid AS _hc_rid, * FROM {table}")  # noqa: S608 — table 来自固定注册表
+        except Exception:  # noqa: BLE001 — 单表读失败(无表/WITHOUT ROWID)→ 计 error, 不连累其余
+            result["errors"] += 1
+            continue
+        for row in rows:
+            result["checked"] += 1
+            try:
+                want = content_hash_for_db_row(db, table, row)
+            except Exception:  # noqa: BLE001
+                result["errors"] += 1
+                continue
+            cur = row["content_hash"] if "content_hash" in _row_keys(row) else None
+            if str(cur or "") != want:
+                result["mismatched"] += 1
+                if repair:
+                    fixes.append((table, row["_hc_rid"], want))
+    if repair and fixes:
+        try:
+            with db.transaction(suppress_outbox=True) as conn:
+                for table, rid, want in fixes:
+                    conn.execute(
+                        f"UPDATE {table} SET content_hash=? WHERE rowid=?",  # noqa: S608 — table 来自固定注册表
+                        (want, rid),
+                    )
+            result["repaired"] = len(fixes)
+        except Exception:  # noqa: BLE001 — 修复整批失败 → 计 error(不半修, 体检纯尽力)
+            result["errors"] += 1
+    if result["mismatched"]:
+        try:  # 报警: content_hash 过期意味着写路径漏维护 → 落可查日志, 引起注意。
+            from costflow.services.error_guard import log_exception
+
+            tail = f"(已修 {result['repaired']})" if repair else "(未修, 诊断模式)"
+            log_exception(
+                RuntimeError(f"content_hash 体检发现 {result['mismatched']} 行指纹过期{tail}"),
+                context="hash healthcheck",
+            )
+        except Exception:  # noqa: BLE001 — 报警失败不连累体检结果
+            pass
+    return result
+
+
 __all__ = [
     "GATED_UPSERT",
+    "HASH_HEALTHCHECK",
     "META_COLS",
     "content_hash",
     "is_noop",
@@ -239,4 +394,6 @@ __all__ = [
     "bulk_set_unchanged",
     "business_cols",
     "row_hash",
+    "content_hash_for_db_row",
+    "verify_content_hash",
 ]
