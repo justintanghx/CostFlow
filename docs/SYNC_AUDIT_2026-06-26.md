@@ -132,8 +132,9 @@
     - `contract_stable_id`(`schema.py:174-183`)只取(项目,名,供应商,金额)。**仅 Excel 批量导入路径**(`analysis.py:2321` 不传 contract_no)触发: 同项目+同范围文本+同供应商+同额两份(基础+同额变更单)→同 id→ON CONFLICT 覆盖→台账少一行+承诺少计一半。**手动新建走 uuid4(`analysis.py:2126`)不中招**。修: stable_id 纳入 contract_no/signed_date 或同四元组异单号退 uuid。
 11. **HIGH · 无流程成本 ID 收款方可选, 两笔同额并一笔** · 现状✓ · 待修 task#63
     - `off_process_stable_id`(`schema.py:203-212`)不含 cost_item/cost_desc, payee 可空(`analysis.py:2923` 无 required)。同项目+同码+同额+同付款日+均空收款方、仅"许可费vs检验费"不同两笔→同 id→第二笔覆盖(`db.py:4340` evaluate_upsert 见差异照写=覆盖)→`list` 1 条→动态成本少计。去重迁移(`db.py:2151`)同 key 再合并加剧。修: stable_id 纳入 cost_item/cost_desc 或 payee 空退 uuid; 导入 payee 必填/重复告警。
-12. **HIGH · R1 重导身份迁移可把手改安到另一笔真流程(财务张冠李戴)** · 现状✓ · 待修(高优)
-    - `flow_identity.py:30-37` 权重和=1.0, 空 reason/details 也判等计分(`schema.py:73` 空串归""), 金额 ±5%(`_AMOUNT_TOL`)内 +0.10。同 payee+payer+project + reason/details 都空 + 金额≤5% → score=1.0≥HIGH(0.85)→自动 `migrate_identities` 把 A 手改(cell_state+手改拆分行含 row_id 前缀+adjustment_log)整体搬到 B。多笔近额(`_bucket` 仅按 payee)全交叉 score=1.0, 配对仅靠 DB 行序破平。`_IDENTITY_MIGRATE` 默认开、每次重导跑。唯一护栏只挡不同收款方。**财务 oracle 假安心**: `diag_r1_identity.py:103` 只验 split_amount 总额守恒, 错配只改 record_id 指针不动金额=隐形。修: 空字段不计分 + 去 ±5% 容差(auto 要金额精确等, 容差只进复核)+ 候选≥2 或分差小一律降复核。
+12. **HIGH · R1 重导身份迁移可把手改安到另一笔真流程(财务张冠李戴)** · 现状✓ · **✅已修 c5ebd57(task#65)**
+    - `flow_identity.py` 原权重和=1.0, 空 reason/details 也判等计分(`schema.py:73` 空串归""), 金额 ±5% 内 +0.10。同 payee+payer+project + reason/details 都空 + 金额≤5% → score=1.0≥HIGH(0.85)→自动 `migrate_identities` 把 A 手改(cell_state+手改拆分行含 row_id 前缀+adjustment_log)整体搬到 B。多笔近额(`_bucket` 仅按 payee)全交叉 score=1.0, 配对仅靠 DB 行序破平。唯一护栏只挡不同收款方。**财务 oracle 假安心**: 只验 split_amount 总额守恒, 错配只改 record_id 指针不动金额=隐形。
+    - 修(自动迁移四道硬闸): ①`_field_eq` 空字段不计分(两侧均非空且相等才算) ②`_amount_exact` 取代 `_amount_close`——金额必须精确相等才给分, 一变即封顶 REVIEW(去掉 ±5% 自动容差, 近额/改额只进复核) ③收款方非"均非空且相等"(含两侧皆空)→ 封顶 REVIEW ④`align_identities` 歧义检测: 某流程有两个分差 < `_AMBIGUITY_MARGIN`(0.15)的候选 → 降复核绝不盲选。**实库取证: 27065 流水全 request-keyed、fingerprint=0 → R1 在 owner 当前数据从不触发, 纯前向安全网零现网变化(`scripts/diag_fp_count.py`)。** 旧"金额改→自动"测改为"金额改→复核"+端到端迁移改详情变场景+4 新守卫。
 13. **HIGH · 删 Lane A 将令 include_in_dynamic+全部单格覆盖只存本地永不跨机** · 现状✗(仅 S5 删后) · S5 前必治
     - cell_state 是**活路径**(`editing.py:2157` include_in_dynamic / `2467` EDITABLE_KEYS / `right_click_actions.py:268`, 均 `is_user_modified=1`), 唯一跨机载体=Lane A(`MIRROR_ENTITIES` 无 cell_state; 无 outbox 触发器)。`custom_cell_value`≠cell_state。`include_in_dynamic` 定金额口径(`dynamic_cost.py:77-95`)。现 0 行≠通道死。S5 删 Lane A 前**必须先把 cell_state 迁成镜像实体**。
 
@@ -211,11 +212,12 @@
 | #63 | 无流程成本同额合并(ID) | high 错乱 | ✅ 合 main `18f50e8` |
 | #61 | cell_state 时钟回拨 | high 遗漏/陈旧 | ✅ 合 main `99cacef` |
 | #62 | 源流水陈旧覆盖 | high 旧数据 | ✅ 合 main `41158fe` |
-| — | R1 重导张冠李戴 | high 错乱 | ⏳ 高优可排后(触发窄) |
+| #65 | R1 重导张冠李戴 | high 错乱(触发窄) | ✅ 合 main `c5ebd57` |
+| #13 | 删 Lane A 同格双改分叉 | high(仅 S5 删后) | ⏳ S5 前置(冲突箱加采纳按钮) |
 | — | B端拉新不刷视图 / 合同同四元组并 / 入队失败日志 | medium | ⏳ 中低优 |
 | S5 前置 | cell_state 迁镜像 / 冲突箱加采纳按钮 / reconcile 保留 | — | ⏳ 删安全网前必做 |
 
-> **✅ 5 个"现在就有"high 真漏洞全部修复合 origin/main=`41158fe`(2026-06-26)**。余项均非"现在就有 high"(R1 触发窄 + medium 显示/导入层 + S5 删安全网前置)。
+> **✅ 5 个"现在就有"high 真漏洞 + R1 张冠李戴(触发窄)全部修复合 origin/main(最新 `c5ebd57`, 2026-06-26)**。余项: #13 删 Lane A 分叉(仅 S5 删安全网后才发生)+ 三个 medium(显示/导入/可观测)。
 
 **S5 删安全网逐个结论**: 🔴Lane A 绝不直接删(先迁 cell_state 成镜像) · 🔴冲突箱不删(R2/R3 已复用, 反加"采纳云端/本地"按钮) · 🟡reconcile/converge 保留(漏行自愈最后线) · 🟢OCC 可删但先做 S4。
 
