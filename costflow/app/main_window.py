@@ -378,7 +378,20 @@ class MainWindow(
                 payload=payload,
             )
         except Exception as e:
-            print(f"_v2_enqueue_sync warning: {e}")
+            self._v2_log_sync_warning("_v2_enqueue_sync", e)
+
+    def _v2_log_sync_warning(self, context: str, exc: Exception) -> None:
+        """同步入队/写失败 → 记到可查错误日志(``error_<date>.log``)。
+
+        审计 #3 残留(2026-06-26): 打包版无控制台、``print`` 无处可见, 致"业务改动没排进同步队列"这类
+        失败彻底无据可查(owner 报障时拿不到日志)。改走既有 ``error_guard.log_exception``(写 APPDATA/logs)。
+        绝不连累本地写入(本地优先, 同步是后台尽力而为); 记日志本身再失败也吞掉、仅兜底 print。"""
+        try:
+            from costflow.services.error_guard import log_exception
+
+            log_exception(exc, context=f"sync enqueue: {context}")
+        except Exception:
+            print(f"{context} warning: {exc}")
 
     def _v2_enqueue_contract_sync(self, cid) -> None:
         """Phase 4 M4.1c: 一条合同改动牵动「合同头 + 它名下全部明细行」, 一起入队(R7)。
@@ -404,7 +417,7 @@ class MainWindow(
                 lid = str(r["id"])
                 self._v2_enqueue_sync("contract_ledger_line", lid, {"org_id": "local", "id": lid})
         except Exception as e:
-            print(f"_v2_enqueue_contract_sync warning: {e}")
+            self._v2_log_sync_warning("_v2_enqueue_contract_sync", e)
 
     def _v2_enqueue_master_table_full(self, entity_type: str, table: str, key_col: str) -> None:
         """Phase 4 M4.1d: 批量导入(可能含「覆盖」软删旧行)后, 把整张镜像表所有行(含已软删的)整体入队。
@@ -425,7 +438,7 @@ class MainWindow(
                 kv = str(r["k"])
                 self._v2_enqueue_sync(entity_type, kv, {"org_id": "local", key_col: kv})
         except Exception as e:
-            print(f"_v2_enqueue_master_table_full warning: {e}")
+            self._v2_log_sync_warning("_v2_enqueue_master_table_full", e)
 
     # ---- Phase 2 账户菜单 ----
     def _v2_refresh_account_menu(self) -> None:

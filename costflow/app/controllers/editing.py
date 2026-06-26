@@ -2637,7 +2637,7 @@ class EditingMixin:
                 dao.upsert(record_id, "recognized_vendor_id", vid)
                 dao.upsert(record_id, "recognized_vendor_name", vname)
         except Exception as e:
-            print(f"_v2_set_recognized_vendor cell_state sync warning: {e}")
+            self._v2_log_sync_warning("_v2_set_recognized_vendor cell_state", e)
 
     def _v2_open_current_project_split_parents(self) -> None:
         """Open a live editable window for split parent rows in current filters."""
@@ -3214,7 +3214,7 @@ class EditingMixin:
                     [record_id]
                 )  # tombstone \u4ee5\u6700\u65b0\u6001\u518d\u5165\u961f\u4e0a\u4e91
             except Exception as e:  # noqa: BLE001 \u2014 \u8f6f\u5220/\u5165\u961f\u5931\u8d25\u4e0d\u963b\u65ad\u672c\u5730\u5220\u9664
-                print(f"split soft-delete sync warning: {e}")
+                self._v2_log_sync_warning("split soft-delete", e)
         if parent_row_id:
             self._v2_log_adjustment(
                 record_id=record_id,

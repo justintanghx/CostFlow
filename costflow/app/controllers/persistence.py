@@ -853,4 +853,4 @@ class PersistenceMixin:
                 rid = str(r["row_id"])
                 enq("split_row", rid, {"org_id": "local", "row_id": rid})
         except Exception as e:  # noqa: BLE001 — 入队失败不阻断本地编辑
-            print(f"_v2_enqueue_split_rows warning: {e}")
+            self._v2_log_sync_warning("_v2_enqueue_split_rows", e)
