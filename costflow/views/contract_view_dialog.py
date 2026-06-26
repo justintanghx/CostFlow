@@ -9,10 +9,12 @@ from __future__ import annotations
 from typing import List, Sequence
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
     QDialog,
     QHeaderView,
     QLabel,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,14 +37,38 @@ class ContractViewDialog(QDialog):
     def __init__(self, contracts: Sequence, *, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(_lbl("查看合同台账"))
-        self.resize(720, 460)
         layout = QVBoxLayout(self)
         if not contracts:
+            # 空: 小固定窗, 不建滚动区。
+            self.resize(420, 140)
             layout.addWidget(QLabel(_lbl("未在合同台账找到对应合同。")))
             return
+        # owner 报障: 合同多份时整窗撑满屏、内容够不到。把各合同块放进 QScrollArea(内层可滚),
+        # 弹窗本身夹到屏幕可用区 ~0.8, 避免超出屏幕。
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        inner = QVBoxLayout(content)
         for head, lines in contracts:
-            layout.addWidget(self._head_label(head))
-            layout.addWidget(self._lines_table(lines))
+            inner.addWidget(self._head_label(head))
+            inner.addWidget(self._lines_table(lines))
+        inner.addStretch(1)
+        scroll.setWidget(content)
+        layout.addWidget(scroll)
+        self._resize_clamped(760, 560)
+
+    def _resize_clamped(self, base_w: int, base_h: int) -> None:
+        """开成 base 尺寸, 但不超过当前屏幕可用区的 ~0.8(防多合同撑满屏)。取不到屏幕→退回 base。"""
+        w, h = base_w, base_h
+        try:
+            scr = QGuiApplication.primaryScreen()
+            avail = scr.availableGeometry() if scr is not None else None
+            if avail is not None:
+                w = min(base_w, int(avail.width() * 0.8))
+                h = min(base_h, int(avail.height() * 0.8))
+        except Exception:
+            w, h = base_w, base_h
+        self.resize(w, h)
 
     def _head_label(self, head) -> QLabel:
         def g(key):
@@ -90,6 +116,12 @@ class ContractViewDialog(QDialog):
                 table.setItem(r, c, item)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        # 每张明细表高度封顶(超出在表内滚), 防单合同明细很多时把整窗顶高 → 外层滚动区+本表内滚双保险。
+        header_h = table.horizontalHeader().height() or 24
+        row_h = table.verticalHeader().defaultSectionSize() or 24
+        wanted = header_h + row_h * max(1, len(lines)) + 4
+        table.setMaximumHeight(min(wanted, 280))
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         return table
 
 

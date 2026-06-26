@@ -54,6 +54,8 @@ _ENTITY_ZH = {
     "custom_cell": "自定义单元格",
     "vendor_scope": "供应商范围",
     "budget": "预算",
+    "project_cost_override": "待发生成本覆盖",
+    "project_mapping": "项目名称映射",
     # 管理日志(另开一页, 仅管理员)的实体类型。
     "user_role": "用户角色",
     "permission_rule": "权限规则",
@@ -119,17 +121,38 @@ class ChangeLogDialog(QDialog):
         layout = QVBoxLayout(self)
         self._heading = QLabel(self._heading_text())
         layout.addWidget(self._heading)
-        # ★Bug2: 顶部「作用域」工具栏 = 一个切换按钮(只有 on_reload 给到时才显, 否则保持旧静态行为)。
-        if self._on_reload is not None and (self._initial_pid or self._initial_pname):
+        # ★Bug3(owner 2026-06-26): 顶部「作用域」工具栏 = 两个显式标签(原为单切换按钮)。
+        #   ①查看全部修改记录(所有用户·所有项目) / ②查看本项目修改记录(只本项目)。
+        #   仅 on_reload 给到时才显(否则保持旧静态行为, 兼容行右键等不带 reload 的入口)。
+        self._tab_all: Optional[QPushButton] = None
+        self._tab_proj: Optional[QPushButton] = None
+        if self._on_reload is not None:
             bar = QHBoxLayout()
-            self._scope_btn = QPushButton(self._scope_button_text(), self)
-            self._scope_btn.setToolTip(_lbl("在「本项目」与「全部」修改记录之间切换"))
-            self._scope_btn.clicked.connect(self._on_scope_toggle)
-            bar.addWidget(self._scope_btn)
+            self._tab_all = QPushButton(_lbl("查看全部修改记录"), self)
+            self._tab_all.setCheckable(True)
+            self._tab_all.setToolTip(_lbl("查看本软件所有用户、所有项目的修改记录"))
+            self._tab_all.clicked.connect(lambda: self._switch_scope(""))
+            bar.addWidget(self._tab_all)
+            proj_label = (
+                _lbl(f"查看本项目修改记录（{self._initial_pname}）")
+                if self._initial_pname
+                else _lbl("查看本项目修改记录")
+            )
+            self._tab_proj = QPushButton(proj_label, self)
+            self._tab_proj.setCheckable(True)
+            self._tab_proj.clicked.connect(lambda: self._switch_scope(self._initial_pid))
+            if not self._initial_pid:
+                # 入口未单选某项目 → 无法按项目查看, 置灰并提示。
+                self._tab_proj.setEnabled(False)
+                self._tab_proj.setToolTip(
+                    _lbl("未选择单个项目时无法按项目查看（请在顶部项目筛选中单选一个项目）")
+                )
+            else:
+                self._tab_proj.setToolTip(_lbl("只查看当前项目的修改记录"))
+            bar.addWidget(self._tab_proj)
             bar.addStretch()
             layout.addLayout(bar)
-        else:
-            self._scope_btn = None
+            self._sync_tab_checks()
         table = QTableWidget(0, len(_COLUMNS), self)
         table.setObjectName("change_log_table")
         table.setHorizontalHeaderLabels([_lbl(c) for c in _COLUMNS])
@@ -151,26 +174,27 @@ class ChangeLogDialog(QDialog):
             return _lbl(base + "（删除的行可点「恢复」找回）")
         return _lbl("修改记录（删除的行可点「恢复」找回）")
 
-    def _scope_button_text(self) -> str:
-        # 当前按项目展示 → 按钮显「显示全部」; 当前全局 → 按钮显「切回当前项目」。
-        if self._current_pid:
-            return _lbl("显示全部修改记录")
-        if self._initial_pname:
-            return _lbl(f"只看当前项目（{self._initial_pname}）")
-        return _lbl("只看当前项目")
+    def _sync_tab_checks(self) -> None:
+        """按当前作用域勾选对应标签(全局→「全部」, 否则→「本项目」)。"""
+        if self._tab_all is not None:
+            self._tab_all.setChecked(not self._current_pid)
+        if self._tab_proj is not None:
+            self._tab_proj.setChecked(bool(self._current_pid))
 
-    def _on_scope_toggle(self) -> None:
+    def _switch_scope(self, next_pid: str) -> None:
+        """切到指定作用域(""=全部, 非空=该项目)并重载。两标签共用。"""
         if self._on_reload is None:
+            self._sync_tab_checks()
             return
-        # 切换: 全局 ⇄ 入口默认项目。
-        next_pid = "" if self._current_pid else self._initial_pid
+        next_pid = str(next_pid or "")
         try:
             records = self._on_reload(next_pid) or []
         except Exception as e:  # noqa: BLE001
             print(f"change log reload warning: {e}")
+            self._sync_tab_checks()  # 失败也把勾选还原回当前实际作用域
             return
         self._current_pid = next_pid
-        # 重渲染: 表先清空再 _fill; 标题/按钮文案/空提示同步。
+        # 重渲染: 表先清空再 _fill; 标题/标签勾选/空提示同步。
         self.table.setRowCount(0)
         self._fill(records)
         if self._empty_label is not None:
@@ -180,8 +204,7 @@ class ChangeLogDialog(QDialog):
             self._empty_label = QLabel(_lbl("（暂无修改记录）"), self)
             self.layout().addWidget(self._empty_label)
         self._heading.setText(self._heading_text())
-        if self._scope_btn is not None:
-            self._scope_btn.setText(self._scope_button_text())
+        self._sync_tab_checks()
 
     @staticmethod
     def _object_label(rec: dict) -> str:

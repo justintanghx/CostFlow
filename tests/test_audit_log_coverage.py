@@ -219,16 +219,12 @@ class CurrentProjectHelperTest(unittest.TestCase):
 
 
 class DialogScopeToggleTest(unittest.TestCase):
-    """★Bug2 ChangeLogDialog 切换: 「项目↔全部」按钮调 ``on_reload`` 重载, 改标题与按钮文案。"""
+    """★Bug3(owner 2026-06-26) ChangeLogDialog 两标签: ①全部 / ②本项目, 各调 ``on_reload`` 重载。"""
 
-    def test_toggle_calls_on_reload_with_correct_pid(self):
-        from costflow.views.change_log_dialog import ChangeLogDialog
-
-        calls = []
-
+    @staticmethod
+    def _reload_factory(calls):
         def _reload(pid):
             calls.append(pid)
-            # 模拟有数据
             return [
                 {
                     "id": 1,
@@ -245,6 +241,13 @@ class DialogScopeToggleTest(unittest.TestCase):
                 }
             ]
 
+        return _reload
+
+    def test_two_tabs_switch_scope(self):
+        from costflow.views.change_log_dialog import ChangeLogDialog
+
+        calls = []
+        _reload = self._reload_factory(calls)
         dlg = ChangeLogDialog(
             records=_reload("PID-A"),
             title="本项目修改记录",
@@ -253,31 +256,95 @@ class DialogScopeToggleTest(unittest.TestCase):
             initial_project_name="A 项目",
         )
         try:
-            # 初始: 项目作用域, 按钮显「显示全部」
+            # 初始: 项目作用域 → 「本项目」标签选中。
             self.assertEqual(dlg._current_pid, "PID-A")
-            self.assertIn("全部", dlg._scope_button_text())
-            # 切换到全局
-            dlg._on_scope_toggle()
+            self.assertIsNotNone(dlg._tab_all)
+            self.assertIsNotNone(dlg._tab_proj)
+            self.assertTrue(dlg._tab_proj.isChecked())
+            self.assertFalse(dlg._tab_all.isChecked())
+            # 点「查看全部修改记录」→ 全局, reload("")
+            dlg._tab_all.click()
             self.assertEqual(dlg._current_pid, "")
-            self.assertEqual(calls[-1], "")  # 重载用空 pid
-            # 按钮反过来显「只看当前项目」
-            self.assertIn("当前项目", dlg._scope_button_text())
-            # 再切回项目
-            dlg._on_scope_toggle()
+            self.assertEqual(calls[-1], "")
+            self.assertTrue(dlg._tab_all.isChecked())
+            self.assertFalse(dlg._tab_proj.isChecked())
+            # 点「查看本项目修改记录」→ 切回 PID-A
+            dlg._tab_proj.click()
             self.assertEqual(dlg._current_pid, "PID-A")
             self.assertEqual(calls[-1], "PID-A")
+            self.assertTrue(dlg._tab_proj.isChecked())
         finally:
             dlg.deleteLater()
 
-    def test_no_toggle_button_when_no_reload_callback(self):
-        # 旧入口(行右键)不传 on_reload → 不显切换按钮, 兼容旧行为。
+    def test_project_tab_disabled_when_no_initial_pid(self):
+        # 全局入口(无单选项目): 「本项目」标签置灰, 默认「全部」选中。
+        from costflow.views.change_log_dialog import ChangeLogDialog
+
+        calls = []
+        dlg = ChangeLogDialog(
+            records=[],
+            title="修改记录",
+            on_reload=self._reload_factory(calls),
+            initial_project_id="",
+        )
+        try:
+            self.assertIsNotNone(dlg._tab_proj)
+            self.assertFalse(dlg._tab_proj.isEnabled())
+            self.assertTrue(dlg._tab_all.isChecked())
+        finally:
+            dlg.deleteLater()
+
+    def test_no_tabs_when_no_reload_callback(self):
+        # 旧入口(行右键)不传 on_reload → 不显标签栏, 兼容旧行为。
         from costflow.views.change_log_dialog import ChangeLogDialog
 
         dlg = ChangeLogDialog(records=[], title="修改记录", on_reload=None, initial_project_id="")
         try:
-            self.assertIsNone(dlg._scope_btn)
+            self.assertIsNone(dlg._tab_all)
+            self.assertIsNone(dlg._tab_proj)
         finally:
             dlg.deleteLater()
+
+
+class HiddenAuditTypesNowVisibleTest(unittest.TestCase):
+    """★Bug3(a)(owner 2026-06-26): 这两类已写 audit_log 但此前被「修改记录」过滤掉 → 补显守卫。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.db = Database(os.path.join(self.tmp, "t.db"))
+
+    def tearDown(self):
+        self.db.close()
+
+    def _append(self, entity_type: str, project_id: str = "P1"):
+        from costflow.db import AuditLogDAO
+
+        AuditLogDAO(self.db).append(
+            entity_type=entity_type,
+            entity_key=f"{project_id}:x",
+            action="modify",
+            field_key="待发生成本",
+            old_value="0",
+            new_value="100",
+            project_id=project_id,
+            created_by="u",
+        )
+
+    def test_pending_cost_override_visible_in_changelog(self):
+        self._append("project_cost_override")
+        recs = ChangeLogDAO(self.db).list_global(kind="data")
+        self.assertTrue(
+            any(r["entity_type"] == "project_cost_override" for r in recs),
+            "成本汇总待发生成本覆盖应在修改记录(kind=data)里可见",
+        )
+
+    def test_project_mapping_visible_in_changelog(self):
+        self._append("project_mapping")
+        recs = ChangeLogDAO(self.db).list_global(kind="data")
+        self.assertTrue(
+            any(r["entity_type"] == "project_mapping" for r in recs),
+            "识别项目名称映射应在修改记录(kind=data)里可见",
+        )
 
 
 class EditingPathLogsTest(unittest.TestCase):

@@ -24,12 +24,14 @@ class _FakeCloud:
 
     def push_rows(self, table, rows):
         self.pushed.append((table, [dict(r) for r in rows]))
-        # 真实地把推上来的行 upsert 进远端镜像(按 id)→ 可断言云端最终收敛(墓碑/幸存都落地)。
+        # 真实地把推上来的行 upsert 进远端镜像 → 可断言云端最终收敛(墓碑/幸存都落地)。
+        # split_rows 主键是 row_id(其余镜像表是 id), 按表选键否则会误当新行追加。
         store = self.remote.setdefault(table, [])
+        key = "row_id" if table == "split_rows" else "id"
         for r in rows:
-            rid = r.get("id")
+            kv = r.get(key)
             for i, ex in enumerate(store):
-                if ex.get("id") == rid:
+                if ex.get(key) == kv:
                     store[i] = dict(r)
                     break
             else:
@@ -45,6 +47,15 @@ class _FakeCloud:
             for r in self.remote.get(table, [])
             if float(r.get("updated_at") or 0) >= float(since or 0)
         ]
+
+    def pull_rows_columns(self, table, since=0.0, columns=("*",), *, page_size=1000, order_by=()):
+        rows = [dict(r) for r in self.remote.get(table, [])]
+        cols = list(columns or ())
+        if cols and tuple(cols) != ("*",):
+            rows = [{c: r.get(c) for c in cols} for r in rows]
+        for key in reversed(list(order_by or ())):
+            rows.sort(key=lambda r: str(r.get(key)))
+        return rows
 
     def pull_remote_changes(self, progress=None):
         return (0, [])
@@ -223,6 +234,123 @@ def test_enqueue_missing_only_pushes_manual_split_rows(tmp_path):
         for r in db.fetchall("SELECT entity_key FROM sync_queue WHERE entity_type='split_row'")
     }
     assert keys == {"r-man"}  # 只手动行入队, 自动行 r-auto 不入队
+    db.close()
+
+
+def _remote_split_manual(row_id="cm1", rec=1, amount=14350.0, ts="100.0"):
+    return {
+        "row_id": row_id,
+        "org_id": LOCAL_ORG_ID,
+        "record_id": rec,
+        "parent_row_id": None,
+        "level": 3,
+        "sort_order": 0,
+        "project_name": "P",
+        "cost_code": "06-11-0010",
+        "split_amount": amount,
+        "is_user_modified": 1,
+        "is_deleted": 0,
+        "updated_at": ts,
+        "revision": 1,
+    }
+
+
+def test_converge_pulls_cloud_only_manual_split_rows(tmp_path):
+    # ★Bug5 守卫(owner 2026-06-26): 本机 0 手改拆分行, 云端有 1 手改行(is_user_modified=1) →
+    # 「一键全量补齐」须把云端独有手改拆分行真正落到本机库, 裸 DB 本机数应到 1(对账才会一致)。
+    # 真实库 -57 对不上是 dedup/身份漂移/孤儿等真实形态(取证脚本 diag_split_reconcile.py 分类),
+    # 本测试钉「干净单行能拉到本机」这一基本能力, 防回归。
+    from costflow.services.reconcile import _local_count
+
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud({"split_rows": [_remote_split_manual("cm1")]})
+    res = SyncEngine(cloud, db).reconcile_and_converge()
+    assert res.get("status") == "ok"
+    assert _local_count(db, "split_rows") == 1
+    db.close()
+
+
+def _add_local_split(db, row_id, *, is_user_modified, is_deleted=0, revision=1, rec=1):
+    from costflow.db import SplitRowDAO
+
+    SplitRowDAO(db).upsert_one(
+        {
+            "row_id": row_id,
+            "record_id": rec,
+            "level": 3,
+            "sort_order": 0,
+            "cost_code": "06-11-0010",
+            "split_amount": 1.0,
+            "is_user_modified": is_user_modified,
+        }
+    )
+    db.execute(
+        "UPDATE split_rows SET revision=?, is_deleted=?, org_id='local' WHERE row_id=?",
+        (revision, is_deleted, row_id),
+    )
+
+
+def _cloud_manual_split(row_id, *, revision=1, ts="50.0", rec=1):
+    return {
+        "row_id": row_id,
+        "org_id": LOCAL_ORG_ID,
+        "record_id": rec,
+        "level": 3,
+        "sort_order": 0,
+        "cost_code": "06-11-0010",
+        "split_amount": 1.0,
+        "is_user_modified": 1,
+        "is_deleted": 0,
+        "revision": revision,
+        "updated_at": ts,
+    }
+
+
+def test_converge_demotes_stale_cloud_manual_split_row(tmp_path):
+    # ★Bug5 核心修复守卫(owner 2026-06-26): 本机已把该手改行撤销回自动(is_user_modified=0, revision 更新),
+    # 云端仍是有效手改 → 「一键全量补齐」应把本机降级态推上云, 使云端该行从手改集掉出, 对账收敛。
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_split(db, "r1", is_user_modified=0, revision=5)  # 本机已降级, 比云端新
+    cloud = _FakeCloud({"split_rows": [_cloud_manual_split("r1", revision=1)]})
+    res = SyncEngine(cloud, db).reconcile_and_converge()
+    assert res.get("status") == "ok"
+    assert int(res.get("demoted_stale") or 0) >= 1
+    # 云端有效手改计数收敛到 0(那条被本机自动态覆盖)。
+    assert cloud.remote_count("split_rows", exclude_deleted=True, user_modified_only=True) == 0
+    # 本机未被云端旧手改复活(LWW 保护): 仍是自动。
+    local = db.fetchone("SELECT is_user_modified FROM split_rows WHERE row_id='r1'")
+    assert int(local["is_user_modified"] or 0) == 0
+    db.close()
+
+
+def test_demote_skips_when_local_absent(tmp_path):
+    # 闸①: 云端有手改行但本机**没有**该 row_id → 绝不入队(不对未载入记录的行推删)。
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud({"split_rows": [_cloud_manual_split("ghost")]})
+    n = SyncEngine(cloud, db)._enqueue_demoted_cloud_manual_split_rows()
+    assert n == 0
+    rows = db.fetchall("SELECT COUNT(*) AS c FROM sync_queue WHERE entity_type='split_row'")
+    assert rows[0]["c"] == 0
+    db.close()
+
+
+def test_demote_skips_when_local_revision_older(tmp_path):
+    # 闸③: 本机降级态的 revision 比云端手改旧 → 不旧盖新(多机冲突由 LWW 仲裁, 此为兜底)。
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_split(db, "r3", is_user_modified=0, revision=2)  # 本机自动但 revision 旧
+    cloud = _FakeCloud({"split_rows": [_cloud_manual_split("r3", revision=9)]})
+    n = SyncEngine(cloud, db)._enqueue_demoted_cloud_manual_split_rows()
+    assert n == 0
+    db.close()
+
+
+def test_demote_keeps_active_manual_row(tmp_path):
+    # 闸②: 本机仍是有效手改(is_user_modified=1, 未删)→ 两边一致, 不动。
+    db = open_db(str(tmp_path / "t.db"))
+    _add_local_split(db, "r4", is_user_modified=1, revision=5)
+    cloud = _FakeCloud({"split_rows": [_cloud_manual_split("r4", revision=1)]})
+    n = SyncEngine(cloud, db)._enqueue_demoted_cloud_manual_split_rows()
+    assert n == 0
     db.close()
 
 

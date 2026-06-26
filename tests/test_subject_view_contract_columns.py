@@ -251,5 +251,87 @@ class ManualOverrideAttributionTest(unittest.TestCase):
         self.assertIn("9,000.00 / —", amount_lines)
 
 
+def _cc_index_nested():
+    # 一级 06-00-0000 + 二级 06-11-0000 + 两个三级叶子(_parent_codes 要父码本身在索引里)。
+    return CostCodeIndex(
+        [
+            CostCodeEntry("06-00-0000", "Wood & Plastics", desc_zh="木作", level=1),
+            CostCodeEntry("06-11-0000", "Framing", desc_zh="框架", level=2),
+            CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工", level=3),
+            CostCodeEntry("06-12-0010", "Sheathing", desc_zh="板材", level=3),
+        ]
+    )
+
+
+def _build_nested(records, **kw):
+    idx = _cc_index_nested()
+    eng = SplitEngine(_proj(), idx)
+    for r in records:
+        eng.auto_split(r)
+    return build_rows(
+        records,
+        eng,
+        idx,
+        view_mode=ViewMode.COST_CODE,
+        project_resolver=ProjectResolver(_proj()),
+        **kw,
+    )
+
+
+class ParentRowAggregationTest(unittest.TestCase):
+    """★Bug1(owner 2026-06-26): 一级行(_cc_level==1)把下属合同的合同额/已付**求和成一行**;
+    已付**汇总下级所有已付**(原传本码直接 bucket→父级无直接流程致恒「—」, 现改 total_bucket)。
+    二级/三级仍逐合同显示。截图场景: 一级 = 14,350 + 4,780 = 19,130 / 19,130。"""
+
+    def setUp(self):
+        set_contract_match_context({}, set())
+
+    def _build_with_two_contracts(self):
+        recs = [
+            _rec(801, "v1", "14350", sw_cost_code="06-11-0010"),
+            _rec(802, "v2", "4780", sw_cost_code="06-12-0010"),
+        ]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build_nested(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        c1 = _contract_dict("C1", "Framing", 14350.0, vendor="VA", contract_method="LM", code="06-11-0010")
+        c2 = _contract_dict("C2", "Sheathing", 4780.0, vendor="VB", contract_method="LM", code="06-12-0010")
+        contracts_by_row = {rid2row[801]: c1, rid2row[802]: c2}
+        set_contract_match_context(
+            {"06-11-0010": ["Framing"], "06-12-0010": ["Sheathing"]},
+            set(),
+            {"06-11-0010": 14350.0, "06-12-0010": 4780.0},
+            dicts_by_code={"06-11-0010": [c1], "06-12-0010": [c2]},
+        )
+        return _build_nested(recs, contracts_by_row=contracts_by_row)
+
+    def test_l1_row_sums_amount_and_paid_single_line(self):
+        rows = self._build_with_two_contracts()
+        l1 = next(r for r in rows if r.row_id == "cc-06-00-0000")
+        amount = l1.cells["subject_contract_amount"]
+        self.assertNotIn("\n", amount)  # 单行, 不再分行列出
+        self.assertEqual(amount, "19,130.00 / 19,130.00")
+        self.assertEqual(l1.cells["subject_contract_names"], "2 份合同")
+
+    def test_l1_paid_rolls_up_over_descendants(self):
+        # 核心回归: 一级行无直接流程, 已付须汇总下级(原传 bucket 致恒 0/「—」)。
+        rows = self._build_with_two_contracts()
+        l1 = next(r for r in rows if r.row_id == "cc-06-00-0000")
+        paid_part = l1.cells["subject_contract_amount"].split(" / ")[1]
+        self.assertEqual(paid_part, "19,130.00")
+        self.assertNotEqual(paid_part, "—")
+
+    def test_l2_and_leaf_still_per_contract(self):
+        rows = self._build_with_two_contracts()
+        # 三级叶子: 逐合同(单合同 1 行), 已付=本码流程。
+        leaf = next(r for r in rows if r.row_id == "cc-06-11-0010")
+        self.assertEqual(leaf.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
+        self.assertNotIn("份合同", leaf.cells["subject_contract_names"])
+        # 二级: 仍逐合同(非求和单行), 但已付走 total_bucket 汇总下级 → 非「—」。
+        l2 = next(r for r in rows if r.row_id == "cc-06-11-0000")
+        self.assertEqual(l2.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
+        self.assertNotIn("份合同", l2.cells["subject_contract_names"])
+
+
 if __name__ == "__main__":
     unittest.main()

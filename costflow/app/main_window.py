@@ -4784,11 +4784,33 @@ class MainWindow(
         反查: 合同匹配引擎给出的 contracts_by_row(row_id→合同), 收集 contract_id 命中的拆分行,
         连带其父流程行, 跨涉及的 record 用流程视角列重建展示。
         """
-        eng = getattr(self, "_costflow_split_engine", None)
-        cost_codes = getattr(self, "_costflow_cost_codes", None)
         cid = str(contract_id or "").strip()
-        if eng is None or cost_codes is None or not cid:
-            QMessageBox.information(self, "合同涉及流程", "数据尚未加载或合同无效，无法展示。")
+        if not cid:
+            QMessageBox.information(self, "合同涉及流程", "未指定合同，无法展示。")
+            return
+        # owner 2026-06-26 报障: 合同台账视角(只读 DB 台账、不建 split engine)右键此项时
+        # _costflow_split_engine 可能为 None → 旧守卫误报「数据尚未加载或合同无效」。这里诚实区分:
+        # cost_codes 缺则懒加载(复用 _v2_reload_cost_code_index 同款 load_cost_codes_from_db);
+        # 引擎缺则明示「流程数据尚未加载」(无流程数据无法反查合同涉及流程, 引导先加载/同步数据源)。
+        cost_codes = getattr(self, "_costflow_cost_codes", None)
+        if cost_codes is None and getattr(self, "_costflow_db", None) is not None:
+            try:
+                from costflow.cost_code import load_cost_codes_from_db
+
+                cost_codes = load_cost_codes_from_db(self._costflow_db)
+                self._costflow_cost_codes = cost_codes
+            except Exception as e:  # noqa: BLE001 — 懒加载失败不崩, 走下方诚实提示
+                print(f"_v2_show_contract_processes load cost_codes warning: {e}")
+        eng = getattr(self, "_costflow_split_engine", None)
+        if eng is None:
+            QMessageBox.information(
+                self,
+                "合同涉及流程",
+                "流程数据尚未加载（请先加载/同步数据源后再查看该合同涉及的流程）。",
+            )
+            return
+        if cost_codes is None:
+            QMessageBox.information(self, "合同涉及流程", "科目字典尚未加载，无法展示。")
             return
         contracts_by_row = self._v2_build_contracts_by_row(eng)
         matched_leaf_ids = {

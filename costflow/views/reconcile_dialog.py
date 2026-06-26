@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
@@ -43,6 +45,27 @@ _TABLE_LABELS = {
     "split_rows": "拆分行(仅手动)",
     "cell_state": "单元格修改",
 }
+
+
+class _ProgressThrottle:
+    """★Bug5 卡顿(owner 2026-06-26): 「一键全量补齐」在 UI 线程同步跑全量重拉+去重+push, 原 _progress
+    回调**每条**进度都 ``processEvents()`` → 频繁上下文切换更卡。这里把文案更新照常做, 但 processEvents
+    按 ``interval`` 节流(默认 0.3s 才泵一次)。注: 不改 sync 的拉/推/去重逻辑(那部分是 Bug5 取证后单独批)。
+    """
+
+    def __init__(self, set_text, pump, *, interval: float = 0.3, clock=None):
+        self._set_text = set_text
+        self._pump = pump
+        self._interval = interval
+        self._clock = clock or time.monotonic
+        self._last = 0.0
+
+    def __call__(self, msg: str) -> None:
+        self._set_text(msg)
+        now = self._clock()
+        if now - self._last >= self._interval:
+            self._last = now
+            self._pump()
 
 
 class ReconcileDialog(QDialog):
@@ -205,10 +228,10 @@ class ReconcileDialog(QDialog):
         try:
             from costflow.services.sync_engine import SyncEngine
 
-            def _progress(msg: str) -> None:
-                self.lbl_status.setText(msg)
-                QGuiApplication.processEvents()
-
+            # 文案每次更新, processEvents 按 0.3s 节流(防全量重拉时每条进度都切上下文更卡)。
+            _progress = _ProgressThrottle(
+                self.lbl_status.setText, QGuiApplication.processEvents
+            )
             res = SyncEngine(self._cloud, self._db).reconcile_and_converge(progress=_progress)
         except Exception as e:  # noqa: BLE001 — 补齐失败友好提示, 不崩溃
             QGuiApplication.restoreOverrideCursor()

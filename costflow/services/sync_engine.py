@@ -834,6 +834,11 @@ class SyncEngine:
         # ② 再把云端仍缺的本地行入队上推(纯补缺)。
         progress("核对本地独有数据 …")
         enqueued = self.enqueue_missing_local_rows(progress=progress)
+        # ②.5 收口「云端过期手改拆分行」(owner 2026-06-26, 数据对账 -57 取证根因 ①b): 手改行被改回
+        #      自动/重识别重置后, 本机变 is_user_modified=0, 但 split_rows 铁律「只推手改行」致这转变
+        #      传不上云 → 云端死守旧手改副本(本机 68 / 云端 125 永久对不上)。这里把这类「云端仍是
+        #      有效手改、本机已降级」的行入队, push 重读本机当前态覆盖云端 → 云端从手改集掉出、对账收敛。
+        demoted_stale = self._enqueue_demoted_cloud_manual_split_rows(progress=progress)
         # 反复抽干队列直到清空: 单次 push 上限 200, 而存量补传可能上千条 → 一次 push 推不完。
         # 每轮推不动(失败/无 pending)即停, 绝不死循环。
         progress("上传本地缺失数据 …")
@@ -854,5 +859,70 @@ class SyncEngine:
             "pulled_first": pull_res,
             "dedup": dedup_res,
             "enqueued_missing": enqueued,
+            "demoted_stale": demoted_stale,
             "push": {**last, "pushed": pushed_total, "deleted": deleted_total},
         }
+
+    def _enqueue_demoted_cloud_manual_split_rows(
+        self, *, progress: Optional[Callable[[str], None]] = None
+    ) -> int:
+        """★Bug5 收口(owner 2026-06-26): 修「手改→自动(或删)的转变没传到云端」造成的云端过期手改孤儿。
+
+        数据对账 ``拆分行(仅手动)`` 本机 68 / 云端 125 / -57, 取证铁证 57 行全是「本机已撤销回自动
+        (is_user_modified=0), 云端仍是有效手改」。根因: split_rows 铁律「只推 is_user_modified=1」→ 行从
+        手改变回自动后不再入队, 「它已不是手改」传不上云。本机正向修 ``_v2_reconcile_reverted_manual_rows``
+        只管之后的转变, 不回头清存量(且当时可能卡同步积压没送达)。这里在 converge 收尾扫云端有效手改行,
+        把「本机已降级」的入队 → push 走 ``_canonical_row`` 重读本机当前整行覆盖云端 → 云端该行变
+        is_user_modified=0(或墓碑) → ``remote_count(user_modified_only)`` 掉出 → 对账收敛。返回入队条数。
+
+        安全三闸(owner 红线: 不错乱/不遗漏/不旧盖新):
+        ① 本机**没有**该 row_id → 跳过不碰(绝不对未载入记录的行推删);
+        ② 本机仍是**有效手改**(is_user_modified=1 且未删) → 跳过保留(两边一致);
+        ③ 仅 ``本机 revision >= 云端 revision`` 才入队(防用旧本机态覆盖更新的云端手改; 多机冲突已由
+           前面全量 pull 的 LWW 仲裁——本机降级若更旧, pull 阶段已被云端手改覆盖回 is_user_modified=1,
+           本步自然在闸②跳过)。
+        幂等: push 重读 canonical; 跑第二次云端已 is_user_modified=0 → 不再命中下面的「有效手改」过滤。
+        """
+        progress = progress or (lambda m: None)
+        mirror = MIRROR_ENTITIES.get("split_row")
+        if mirror is None:
+            return 0
+        progress("收口云端过期手改拆分行 …")
+        try:
+            cloud_rows = self.cloud.pull_rows_columns(
+                "split_rows",
+                0.0,
+                ["row_id", "is_user_modified", "is_deleted", "revision"],
+                order_by=("row_id",),
+            )
+        except Exception as e:  # noqa: BLE001 — 云端无此表/网络/旧客户端无 pull_rows_columns → 跳过收口
+            # 打日志(非静默): 否则旧客户端/网络异常时本步悄悄跳过, 用户/支持无法诊断为何 -57 没收敛。
+            print(f"_enqueue_demoted_cloud_manual_split_rows 跳过(云端取数失败): {e}")
+            return 0
+        n = 0
+        for cr in cloud_rows:
+            if int(cr.get("is_user_modified") or 0) != 1 or int(cr.get("is_deleted") or 0) != 0:
+                continue  # 只看云端「有效手改行」(is_user_modified=1 且未删)
+            rid = str(cr.get("row_id") or "")
+            if not rid:
+                continue
+            local = self.db.fetchone(
+                "SELECT is_user_modified AS m, COALESCE(is_deleted,0) AS d, "
+                "COALESCE(revision,0) AS rev FROM split_rows WHERE org_id=? AND row_id=?",
+                (LOCAL_ORG_ID, rid),
+            )
+            if local is None:
+                continue  # 闸①: 本机没有该行 → 不碰(可能是未载入记录)
+            if int(local["m"] or 0) == 1 and int(local["d"] or 0) == 0:
+                continue  # 闸②: 本机仍是有效手改 → 两边一致, 保留
+            if int(local["rev"] or 0) < int(cr.get("revision") or 0):
+                continue  # 闸③: 本机态比云端旧 → 不旧盖新(LWW 已仲裁, 此为显式兜底)
+            # 本机已降级(撤销回自动 is_user_modified=0 / 已删 is_deleted=1) 且不比云端旧 → 入队收口。
+            self.queue.enqueue(
+                entity_type="split_row",
+                entity_key=rid,
+                action="upsert",
+                payload={"org_id": LOCAL_ORG_ID, "row_id": rid},
+            )
+            n += 1
+        return n

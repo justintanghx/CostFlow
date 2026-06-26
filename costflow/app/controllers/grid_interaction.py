@@ -545,13 +545,26 @@ class GridInteractionMixin:
             if _lid.startswith("ct-"):
                 _lid = _lid[3:]
             _cid = _lid.split("::", 1)[0]
+            # 取该合同的范围名(=合同台账 contract_name, 落在该合同块首行 cells["led_scope"]),
+            # 传给「涉及流程」弹窗当标题(否则只显裸 contract_id)。明细行无 led_scope → 扫同 cid 行兜底。
+            _clabel = ""
+            try:
+                if grid is not None:
+                    for _r in grid.grid_model().rows():
+                        if str(_r.raw_cells.get("contract_id") or "") == _cid:
+                            _nm = str(_r.cells.get("led_scope") or "").strip()
+                            if _nm:
+                                _clabel = _nm
+                                break
+            except Exception:
+                _clabel = ""
             sections.append(
                 GridContextMenuSection(
                     actions=[
                         ("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True),
                         (
                             "打开该合同涉及流程…",
-                            lambda c=_cid: self._v2_show_contract_processes(c),
+                            lambda c=_cid, lb=_clabel: self._v2_show_contract_processes(c, lb),
                             True,
                         ),
                     ],

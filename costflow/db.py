@@ -5612,6 +5612,9 @@ DATA_AUDIT_ENTITY_TYPES: tuple[str, ...] = (
     "budget",
     "off_process_cost",
     "cost_code_override",
+    # owner 2026-06-26: 这两类已写 audit_log 但此前被「修改记录」过滤掉看不到, 补进来。
+    "project_cost_override",  # 成本汇总「待发生成本」覆盖 + 备注(project_views._upsert_override)
+    "project_mapping",  # 识别项目名称映射 add/remove/auto(ProjectMapping*Service)
 )
 
 

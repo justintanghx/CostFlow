@@ -2066,14 +2066,25 @@ def _build_cost_code_view(
         _scope_lines: List[str] = []
         _amount_lines: List[str] = []
         _have_names: Set[str] = set()  # 同一段循环里两列共用去重集, 保证逐行对齐。
-        # Branch A: 有流程合同 — 完整 metadata + 已付按 _paid_for_contract 反查 bucket 的拆分金额。
+        # owner 2026-06-26 (Bug1): **一级行**(_cc_level==1)把下属各合同的合同额/已付**求和成一行**,
+        # 不再逐合同分行列出(截图: 一级行原显两行 4,780/— 与 14,350/—, 应合成 19,130/19,130)。
+        # 二级/三级仍逐合同显示。翻成 `code in _footer_parents` 即可扩到二级(owner 现仅要一级)。
+        _aggregate_contract_row = _cc_level == 1
+        _sum_x = 0.0  # Σ 下属合同合同额(去重后)
+        _sum_y = 0.0  # Σ 下属合同已付
+        _n_ct = 0  # 去重后合同份数
+        # Branch A: 有流程合同 — 完整 metadata + 已付按 _paid_for_contract 反查**含 rollup 的** total_bucket
+        # 的拆分金额(原传 bucket=本码直接流程, 父级无直接流程致已付恒 0 显「—」, 现按下级汇总)。
         for _c in _ct_for_code.values():
             _nm = str(_c.get("name") or "")
             _scope_lines.append(_format_contract_scope_line(_c))
             _x = _to_float(_c.get("total_amount"))
-            _y = _paid_for_contract(bucket, contracts_by_row, _c.get("contract_id") or "")
+            _y = _paid_for_contract(total_bucket, contracts_by_row, _c.get("contract_id") or "")
             _amount_lines.append(f"{_fmt_amount(_x)} / {_format_amount_or_dash(_y)}")
             _have_names.add(_nm)
+            _sum_x += _x
+            _sum_y += _y
+            _n_ct += 1
         # Branch B: 无流程合同 — 优先 _g_contract_dicts(完整 metadata, 含 vendor/method/total_amount);
         # 回退 _g_contract_names(只有 name, 上下文未上行 dicts 时的兼容路径——保留旧 B1 显示能力, 但
         # 缺失字段 formatter 自动跳过, 金额行显 "— / —" 表示金额未知)。已付一定为 0 → "—"。
@@ -2094,8 +2105,17 @@ def _build_cost_code_view(
                 # total_amount 缺/为 0 → "— / —"(金额未知, 区别于"已签 0 元已付 0"的非常态)。
                 _amount_lines.append(f"{_fmt_amount(_x)} / —" if _x else "— / —")
                 _have_names.add(_nm)
-        header.cells["subject_contract_names"] = "\n".join(_scope_lines)
-        header.cells["subject_contract_amount"] = "\n".join(_amount_lines)
+                _sum_x += _x  # 无流程合同已付恒 0, 只累计合同额(缺/0 计 0)
+                _n_ct += 1
+        if _aggregate_contract_row and _scope_lines:
+            # 一级行: 两列各合并成一行(Σ合同额 / Σ已付), 保持逐行严格对齐(各 1 行)。
+            header.cells["subject_contract_names"] = f"{_n_ct} 份合同"
+            header.cells["subject_contract_amount"] = (
+                f"{_fmt_amount(_sum_x)} / {_format_amount_or_dash(_sum_y)}"
+            )
+        else:
+            header.cells["subject_contract_names"] = "\n".join(_scope_lines)
+            header.cells["subject_contract_amount"] = "\n".join(_amount_lines)
         _n_flows = len(bucket)
         if _n_flows:
             header.cells["flow_detail"] = f"流程合计{_n_flows}笔"
