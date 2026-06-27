@@ -285,8 +285,11 @@ class GridMixin:
         if engine is None or db is None or not hasattr(engine, "re_recognize_flows"):
             return 0
         try:
+            import time as _t
+
             from costflow.cost_code import load_cost_codes_from_db
 
+            _t0 = _t.perf_counter()
             self._costflow_cost_codes = load_cost_codes_from_db(db)
             engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
             self._v2_attach_contract_index(engine)  # 用最新台账重建对齐索引
@@ -300,6 +303,19 @@ class GridMixin:
                 self._v2_persist_split_records(rids)  # 落库, 合计/状态栏与明细同源
             # 全部非冻结 record 已重识别并落库 → 推进指纹(仅全覆盖才推进, 治"导入完成"风暴)。
             self._v2_advance_recog_fingerprint_if_full_coverage()
+            # P3 可见标记(发版验证用): 这是「就地增量重识别」(不重拆/不动 split_amount)。owner perf.log
+            # 据此确认字典/合同变**没有**触发全量重拆 —— 对照: 若同期出现 `split_worker.split` 的几十秒
+            # 大耗时, 才是走了旧的全量重拆 30k(导入风暴)。两者不会同时出现, 这行=P3 生效的正面证据。
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(
+                    f"[perf] incremental_recog_realign reason={reason} "
+                    f"changed={changed} records={len(records_by_id)} "
+                    f"{(_t.perf_counter() - _t0) * 1000:.0f}ms (no full resplit)"
+                )
+            except Exception:
+                pass
             return changed
         except Exception as e:  # noqa: BLE001 — 重对齐失败不应中断
             print(f"_v2_incremental_recog_realign({reason}) warning: {e}")
@@ -2292,7 +2308,9 @@ class GridMixin:
                         build_contract_ledger_rows,
                     )
 
-                    _set_cost_code_combined_map(_cc)  # 本线程显式建 _TLS 映射(唯一依赖·presenter.py:368)
+                    _set_cost_code_combined_map(
+                        _cc
+                    )  # 本线程显式建 _TLS 映射(唯一依赖·presenter.py:368)
                     return build_contract_ledger_rows(
                         _db, cost_codes=_cc, project_resolver=_pr, vendor_resolver=_vr
                     )
@@ -2669,9 +2687,7 @@ class GridMixin:
                 project_resolver=self._v2_project_resolver(),
                 vendor_resolver=self._v2_vendor_resolver(),
             )
-            self._v2_apply_contract_ledger_rows(
-                raw, getattr(self, "_v2_ledger_build_records", [])
-            )
+            self._v2_apply_contract_ledger_rows(raw, getattr(self, "_v2_ledger_build_records", []))
         except Exception as e:  # noqa: BLE001
             import traceback
 

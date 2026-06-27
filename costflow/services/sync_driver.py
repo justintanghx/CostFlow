@@ -30,7 +30,9 @@ SHUTDOWN_PUSH_TIMEOUT_S = 3.0
 class SyncDriverService(QObject):
     """定时 / 手动 / 关机 触发 ``SyncEngine.sync()`` 的后台驱动(工作线程执行)。"""
 
-    syncStarted = pyqtSignal()  # 开机自动对齐(converge)开始 —— 供 UI 显示「正在从云端同步…」提示(A2)
+    syncStarted = (
+        pyqtSignal()
+    )  # 开机自动对齐(converge)开始 —— 供 UI 显示「正在从云端同步…」提示(A2)
     syncFinished = pyqtSignal(dict)  # 一次 sync() 的结果小结({"push": {...}, "pull": {...}})
     syncFailed = pyqtSignal(str)  # 后台同步异常(只通知, 不弹错)
 
@@ -80,6 +82,9 @@ class SyncDriverService(QObject):
                     _pull = _r.get("pull") or {}
                     _pl.write(
                         f"[perf] sync.tick.end {(_t.perf_counter() - _t0) * 1000:.0f}ms "
+                        # P1 可见标记(发版验证用): idle_skipped=True = 本 tick 服务器答"无变化"、
+                        # 跳过了 27 表逐表 pull。空转时该值应频繁为 True 且 tick 总耗时从 ~1.4s 掉到几十 ms。
+                        f"idle_skipped={bool(_pull.get('idle_skipped'))} "
                         f"applied={_pull.get('applied', 0)} "
                         f"source_applied={len(_pull.get('source_applied') or [])} "
                         f"split_applied={_pull.get('split_applied', 0)} "
