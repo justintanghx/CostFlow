@@ -19,6 +19,7 @@ import types
 from costflow.schema import record_id_for_key
 from costflow.services.split_cache import (
     record_ids_for_sources,
+    staleness_is_recognition_only,
     staleness_is_source_content_only,
 )
 
@@ -72,6 +73,58 @@ def test_staleness_source_content_only_guard():
     # 非 sqlite 形态(文件指纹)/ 空 → 不能证明安全 → False。
     assert staleness_is_source_content_only(base, "split-rules-v17|123|456|abcdef") is False
     assert staleness_is_source_content_only("", base) is False
+
+
+# ── P3 staleness_is_recognition_only: 仅识别输入(字典/台账)变 → 可增量重识别 ──────
+def test_staleness_recognition_only_guard():
+    # 7 段: version|sqlite|flow_count|imported_mx|fp_hash|dict_fp|ledger_fp
+    base = "split-rules-v19|sqlite|100|5.0|10|3:9|3:9,2:8"
+    # 仅 dict_fp(idx5)变, 版本+源三段+ledger 同 → 识别输入变 → True(可秒级增量重识别)。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|5.0|10|4:11|3:9,2:8")
+        is True
+    )
+    # 仅 ledger_fp(idx6)变 → True。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|5.0|10|3:9|4:11,2:8")
+        is True
+    )
+    # dict_fp + ledger_fp 同帧都变(一次同步同时改字典+台账)→ 仍 True(hole#6: 必须判 True 走增量)。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|5.0|10|4:11|4:11,2:8")
+        is True
+    )
+
+    # 算法版本变(app 升级)→ 结构可能变 → False(必全量, 危险方向绝不能放行)。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v20|sqlite|100|5.0|10|4:11|3:9,2:8")
+        is False
+    )
+    # 源内容三段任一变(flow_count / imported_mx / fp_hash)→ 结构可能变 → False。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|120|5.0|10|4:11|3:9,2:8")
+        is False
+    )
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|7.0|10|4:11|3:9,2:8")
+        is False
+    )
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|5.0|12|4:11|3:9,2:8")
+        is False
+    )
+
+    # 指纹完全相同(没过期)→ False(无需任何动作, 由 status.fresh 处理)。
+    assert staleness_is_recognition_only(base, base) is False
+    # 纯源内容变(dict/ledger 同)→ 这是 source_content_only 的活, recognition_only 应 False(互斥)。
+    assert (
+        staleness_is_recognition_only(base, "split-rules-v19|sqlite|120|7.0|12|3:9|3:9,2:8")
+        is False
+    )
+    # 非 sqlite / 段数<7 / 空 → False。
+    assert staleness_is_recognition_only(base, "split-rules-v19|123|456|abcdef") is False
+    assert staleness_is_recognition_only(base, "split-rules-v19|sqlite|100|5.0|10|4:11") is False
+    assert staleness_is_recognition_only("", base) is False
 
 
 # ── ③ 同步钩子: 只在识别输入未变时设窄化提示 ──────────────────────────────

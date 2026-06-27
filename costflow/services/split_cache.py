@@ -440,6 +440,41 @@ def staleness_is_source_content_only(cached_fp: str, current_fp: str) -> bool:
     return cached[0] == current[0] and cached[5] == current[5] and cached[6] == current[6]
 
 
+def staleness_is_recognition_only(cached_fp: str, current_fp: str) -> bool:
+    """P3 增量重识别安全闸(增补15): 判定拆分缓存「过期」是否**仅由识别输入(科目字典/合同台账)变化**
+    引起, 而源流程内容与算法版本都没变。
+
+    SQLite 拆分指纹 = ``version|sqlite|flow_count|imported_mx|fp_hash|dict_fp|ledger_fp``(7 段)。返回 True
+    当且仅当: **算法版本(idx0) 与 源内容三段(flow_count idx2 / imported_mx idx3 / fp_hash idx4) 全相同**,
+    且 dict_fp(idx5) 或 ledger_fp(idx6) **至少一个不同**。
+
+    ★关键不变量(已码证): split_rows 的**结构字段**(level/parent/project_name/cost_code/split_amount/
+    basis/flags)只由流程记录内容经 ``auto_split`` 派生, **不依赖字典/合同台账**; 后两者**只**影响识别字段
+    (recognized_cost_code/_state/_desc)。故此种过期下「对全部非冻结 record 就地重识别(``re_recognize_flows``)」
+    与「全量 ``store_all`` 重拆」产出 split_rows **逐字节相同**(结构不变只识别变、split_amount 守恒)→ 可用
+    秒级增量重识别替代 1-3min 全量重拆(owner 报的「导入完成风暴」)。
+
+    安全方向(铁律「不漏算/不旧数据」): 算法版本一变(app 升级换拆分规则)或源内容任一段变 → 结构可能变 →
+    返回 False(退回原全量/Stage-B 路径)。非 sqlite / 段数<7 → False。两指纹完全相同(没过期)→ False(无需
+    动作, 由 status.fresh 处理)。**调用方铁律**: 据此走增量后, 推进指纹**当且仅当**已对全部非冻结 record
+    重识别并落库(见增补15 护栏); 部分覆盖路径禁止推进。
+    """
+    cached = str(cached_fp or "").split("|")
+    current = str(current_fp or "").split("|")
+    # 两者都须是 sqlite 形态且字段齐全(7 段); 任一不是 → 不能证明结构等价 → False。
+    if len(cached) < 7 or len(current) < 7:
+        return False
+    if cached[1] != "sqlite" or current[1] != "sqlite":
+        return False
+    # 算法版本(idx0) + 源内容三段(idx2/3/4)必须全同 —— 这是「结构不变」的前提。
+    if cached[0] != current[0]:
+        return False
+    if cached[2] != current[2] or cached[3] != current[3] or cached[4] != current[4]:
+        return False
+    # 且 dict_fp(idx5) 或 ledger_fp(idx6) 至少一个不同(确有识别输入变化, 才需重识别)。
+    return cached[5] != current[5] or cached[6] != current[6]
+
+
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
