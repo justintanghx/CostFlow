@@ -462,6 +462,31 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertEqual(after, [("99-99-9999", 100.0)])
 
+    def test_ledger_delete_line_persists_frozen(self):
+        # bug#4 4d(owner): 右键删除明细行 → 软删 + user_edited 墓碑 → 合同冻结 → 重算/切视角不把删掉的码
+        # 补回(删除持久, 治"删了又还原")。复用 is_deleted + user_edited, 不新增机制。
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="03-31-0010", split_amount=100, project_id="S0001"
+        )
+        lid = str(self.dao.lines_for(cid)[0]["id"])
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        w._v2_ledger_mark_just_added = lambda *a, **k: None
+        w._v2_ledger_delete_line(f"ledger-{cid}::{lid}")
+        # 明细行已软删(active 不含); 墓碑带 user_edited=True + is_deleted=1。
+        self.assertEqual(self.dao.lines_for(cid), [])
+        tomb = self.db.fetchone(
+            "SELECT is_deleted, raw_json FROM cloud_contract_ledger_lines WHERE id=?", (lid,)
+        )
+        self.assertEqual(int(tomb["is_deleted"]), 1)
+        self.assertTrue(json.loads(tomb["raw_json"])["user_edited"])
+        # ★重算不把删掉的码 03-31-0010 补回(合同冻结)= 删除持久。
+        w._v2_recognize_all_contract_scopes()
+        self.assertEqual(self.dao.lines_for(cid), [], "★删除的明细行不应被重识别补回(删除持久)")
+
     def test_recognize_all_still_runs_for_untouched_contract(self):
         # 反向守卫: 没被用户碰过的合同, 自动重识别照常(空码 → 识别成 03-31-0010), 冻结闸不误伤。
         cid = self.dao.upsert_contract(

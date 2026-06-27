@@ -573,16 +573,25 @@ class GridInteractionMixin:
                                 break
             except Exception:
                 _clabel = ""
+            # bug#4 4d(owner): 明细行(有 ::line_id)右键加「删除明细行」; 合同头行(无 line_id)不显。
+            _line_id = (_lid.split("::", 1)[1] if "::" in _lid else "").strip()
+            _ledger_actions: list = [
+                ("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True),
+            ]
+            if _line_id:
+                _ledger_actions.append(
+                    ("－ 删除明细行", lambda r=row_id: self._v2_ledger_delete_line(r), True)
+                )
+            _ledger_actions.append(
+                (
+                    "打开该合同涉及流程…",
+                    lambda c=_cid, lb=_clabel: self._v2_show_contract_processes(c, lb),
+                    True,
+                )
+            )
             sections.append(
                 GridContextMenuSection(
-                    actions=[
-                        ("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True),
-                        (
-                            "打开该合同涉及流程…",
-                            lambda c=_cid, lb=_clabel: self._v2_show_contract_processes(c, lb),
-                            True,
-                        ),
-                    ],
+                    actions=_ledger_actions,
                     separator_before=True,
                 )
             )

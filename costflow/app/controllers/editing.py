@@ -1536,6 +1536,42 @@ class EditingMixin:
         self._v2_enqueue_contract_sync(cid)  # M4.1c
         self._v2_recalc_and_refresh()
 
+    def _v2_ledger_delete_line(self, row_id: str) -> None:
+        """合同台账右键「删除明细行」(bug#4 4d): 软删该明细 + 置 ``user_edited`` 墓碑 → 该合同被"碰过"
+        冻结(场景1 ``_v2_recognize_all_contract_scopes`` 跳过它)→ **删除持久**, 重算/切视角的重识别不再
+        把它补回(=owner 报的"删了又还原"根)。复用既有 ``is_deleted`` 软删 + ``user_edited`` 标记,
+        **不新增机制/对话框**。直接 UPDATE(绕过 S2 no-op 闸——``is_deleted`` 变是真改动): DB 级 outbox
+        触发器自动入队同步, 再显式入队合同保险。"""
+        import json
+        import time as _t
+
+        if self._costflow_db is None:
+            return
+        if not self._v2_guard_edit("合同台账"):
+            return
+        body = str(row_id or "").removeprefix("ledger-")
+        if body.startswith("ct-"):
+            body = body[3:]
+        cid, _sep, lid = body.partition("::")
+        cid, lid = cid.strip(), lid.strip()
+        if not cid or not lid:
+            return  # 只删具体明细行(合同头行无 lid)
+        try:
+            now = str(_t.time())
+            self._costflow_db.execute(
+                "UPDATE cloud_contract_ledger_lines SET is_deleted=1, deleted_at=?, "
+                "raw_json=?, updated_at=?, revision=revision+1 WHERE org_id='local' AND id=?",
+                (now, json.dumps({"user_edited": True}), now, lid),
+            )
+        except Exception as e:
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(self, "合同台账", f"删除明细行失败：\n{e}")
+            return
+        self._v2_ledger_mark_just_added(cid)  # 删后该合同块仍显示, 用户即时看到该行已消失
+        self._v2_enqueue_contract_sync(cid)
+        self._v2_recalc_and_refresh()
+
     def _v2_contract_area_by_project(self, pids) -> dict:
         """合同各项目(地址名)→ 建筑面积; 供按面积比例拆分合同金额(反馈4 决策①)。
 
