@@ -654,6 +654,36 @@ class WorkbookMixin:
         if status.fresh and hydrated > 0:
             return False
 
+        # ★P3 hole#5(增补15) startup 短路: 缓存过期但**仅识别输入(字典/台账)变**(源内容/算法版本未变),
+        # 且引擎已对**全量** records 完整 hydrate → 不起 30k 全量重拆 worker, 在 UI 线程秒级增量重识别
+        # (re_recognize_flows 不动结构/金额)+ 推进指纹 + 刷新即可; 与全量重拆产出 split_rows 逐字节相同。
+        # 硬不变量(铁律 漏拆=旧数据): 必须全量完整 hydrate 才短路(try_hydrate 可能部分失败/孤儿/record_id
+        # 失配 → 部分 hydrate 时推进指纹=漏拆); 否则退回原全量路径(不推进指纹, 下次启动自愈)。
+        if not status.fresh and hydrated > 0:
+            try:
+                from costflow.app.controllers.grid_controller import (
+                    _INCREMENTAL_RECOG_RESPLIT,
+                )
+                from costflow.services.split_cache import staleness_is_recognition_only
+
+                cached_fp = cache.cached_fingerprint(excel_path)
+                if (
+                    _INCREMENTAL_RECOG_RESPLIT
+                    and staleness_is_recognition_only(cached_fp, status.fingerprint)
+                    and hasattr(self, "_v2_engine_fully_hydrated")
+                    and self._v2_engine_fully_hydrated()
+                ):
+                    self._v2_incremental_recog_realign("startup")  # 重识别+落库+推进指纹
+                    print(
+                        "split cache: P3 startup 短路 — 仅识别输入变 + 全量已 hydrate → "
+                        "增量重识别替代全量重拆"
+                    )
+                    if hasattr(self, "_v2_recalc_and_refresh"):
+                        self._v2_recalc_and_refresh()
+                    return False  # 不起 worker
+            except Exception as e:  # noqa: BLE001 — 短路失败退回原全量路径(安全)
+                print(f"P3 startup 短路 fallback to full resplit: {e}")
+
         if status.fresh:
             missing = [r for r in records if r.record_id not in engine.rows_by_record]
         else:

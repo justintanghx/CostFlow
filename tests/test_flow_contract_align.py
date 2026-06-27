@@ -44,6 +44,10 @@ class _Row:
         self.is_user_modified = user
         self.recognized_project_name = proj
         self.level = 3
+        # P3: re_recognize_flows 现会按当前字典重标 unknown_cost_code 黄旗(基于裸 cost_code)。
+        # 真 SplitRow 恒有这两个字段; 补到 stub 上(_StubCI 无字典含义, cost_code 留空=不标旗)。
+        self.warning_flags = []
+        self.cost_code = ""
 
 
 class _Rec:

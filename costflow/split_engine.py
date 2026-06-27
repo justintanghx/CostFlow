@@ -34,6 +34,11 @@ from .cost_code import CostCodeIndex
 from .project_map import ProjectIndex, ProjectMatch
 from .schema import Record, split_multi_token
 
+# P3(增补15/16) 增量重识别 + un-sign 回退 总开关。默认开('1'); 置 "0" 退回原行为(align-only
+# 不回退)做全量对照。同一 flag 管 re_recognize_flows 里 is_user_modified 自动码行在「合同被取消/
+# 删除」时从 raw 重识别退回兄弟码(owner 2026-06-27 选 b·防卡在已取消合同码=承诺/实付双兄弟码双计)。
+_INCREMENTAL_RECOG_RESPLIT = os.environ.get("COSTFLOW_INCREMENTAL_RECOG_RESPLIT", "1") != "0"
+
 
 # Row-type labels written into 流程拆分行 column.
 # 方案甲(owner 2026-06-07): 一级行→流程行, 二级行→拆分项目行, 三级行→拆分科目行。
@@ -303,6 +308,35 @@ class SplitEngine:
         row.recognized_cost_code_state = state
         self._align_to_contract(row, record)
 
+    def _contract_hit_for_row(self, row: SplitRow, record=None):
+        """P3-3b: 按 ``_align_to_contract`` **同一口径**找该行当前码对应的已签合同(``RecognizedContract``)
+        或 ``None``。抽出供 ``re_recognize_flows`` 判定「该行的合同是否仍签着」——决定 is_user_modified
+        自动码行是维持 align-only(有签约) 还是从 raw 重识别退回兄弟码(已 un-sign/删除)。
+
+        与对齐完全同一路径(同 vk 基准 / 同 ``ci.align``), 故「有 hit」恒等价于「对齐会把码归到合同」、
+        「无 hit」恒等价于「无可对齐合同」(含合同被取消/删除使该 section 不再有签约)。state=='user'
+        显式行不在此判定内(调用方已先跳过)。"""
+        ci = self.contract_index
+        if ci is None:
+            return None
+        code = str(row.recognized_cost_code or "").strip()
+        if len(code.split("-")) != 3:
+            return None  # 非标准三段码 → 不参与对齐
+        derived = (getattr(record, "derived", None) or {}) if record is not None else {}
+        vid = str(derived.get("recognized_vendor_id") or "")
+        vname = str(derived.get("recognized_vendor_name") or "")
+        if not vname and record is not None:
+            try:
+                vname = str(record.get("payee") or "")
+            except Exception:  # noqa: BLE001
+                vname = ""
+        from .services.contract_matching import _norm
+
+        vk = vid or (_norm(vname) if vname else "")  # 与 ContractIndex.vendor_key 同基准
+        if not vk:
+            return None  # 无收款单位 → 无法匹配 → 各算各的
+        return ci.align(str(getattr(row, "recognized_project_name", "") or ""), code, vk)
+
     def _align_to_contract(self, row: SplitRow, record=None) -> None:
         """流程识别码「向合同对齐」(owner 2026-06-20, 防虚高)。
 
@@ -319,22 +353,7 @@ class SplitEngine:
             # 应继续向合同对齐——否则它停在与合同不同的兄弟码上, 承诺与实付落两个键被 max 各算一次 = 双计
             # (审计 #1, 2026-06-21; 与 owner「显性所算」一致: auto 码该归合同, 唯独用户显式码不动)。
         code = str(row.recognized_cost_code or "").strip()
-        if len(code.split("-")) != 3:
-            return  # 非标准三段码 → 不对齐(归类/层级规则由 ContractIndex.align 处理)
-        derived = (getattr(record, "derived", None) or {}) if record is not None else {}
-        vid = str(derived.get("recognized_vendor_id") or "")
-        vname = str(derived.get("recognized_vendor_name") or "")
-        if not vname and record is not None:
-            try:
-                vname = str(record.get("payee") or "")
-            except Exception:  # noqa: BLE001
-                vname = ""
-        from .services.contract_matching import _norm
-
-        vk = vid or (_norm(vname) if vname else "")  # 与 ContractIndex.vendor_key 同基准
-        if not vk:
-            return  # 无收款单位 → 无法匹配 → 各算各的
-        hit = ci.align(str(getattr(row, "recognized_project_name", "") or ""), code, vk)
+        hit = self._contract_hit_for_row(row, record)
         if hit is not None and hit.leaf_code and hit.leaf_code != code:
             row.recognized_cost_code = hit.leaf_code
             ent = self.cost_code_index.get(hit.leaf_code)
@@ -363,16 +382,52 @@ class SplitEngine:
                 if row.recognized_cost_code_state == "user":
                     continue  # 用户显式识别的 Cost Code 冻结, 绝不覆盖
                 before = row.recognized_cost_code
+                # ★P3 MED③(增补15)+ warning_flags(实测补漏): 持久化判据须纳入 (code, state, desc,
+                # warning_flags) ——否则「仅 desc 变」(字典改了同码中文描述, code 不变)或「unknown_cost_code
+                # 黄旗随字典增删」不记入 changed_rids → DB 不落 → 增量路与全量重拆字节分歧。code 计数仍只
+                # 算 code 变(供调用方日志/返回, 行为不变)。
+                before_state = row.recognized_cost_code_state
+                before_desc = row.recognized_cost_code_desc
+                before_flags = list(row.warning_flags or [])
                 if row.is_user_modified:
-                    # 行因别字段(项目/金额)被改而冻结, 但 Cost Code 仍是 auto → **只向合同对齐**(防双计,
-                    # 审计 #1), 不从原始码重新识别(不动用户已审过这行的其它识别)。
-                    self._align_to_contract(row, record)
+                    # 行因别字段(项目/金额)被改而冻结, 但 Cost Code 仍是 auto。
+                    # 默认(有签约): **只向合同对齐**(防双计, 审计 #1)——不从原始码重识别, 不动用户已审过
+                    # 这行的其它识别。这维持落地前现状(对齐把码归回合同叶子码)。
+                    # ★P3-3b(owner 2026-06-27 选 b·防卡在已取消合同码): 当该行的合同被**取消/删除**
+                    # (``_contract_hit_for_row`` 返 None = 该 section 不再有签约) → 仅此时从 raw 重识别退回
+                    # 兄弟码, 否则它永远停在已失效的旧合同叶子码上 → 承诺(已无)与实付落两键被 max 双计/旧
+                    # 数据。**绝不破审计 #1**: 有签约时 hit≠None → 走 align-only(与原行为字节一致), 只有真
+                    # un-sign 才退回。``_recognize_cost_code_row`` 内部仍会再 align 一次(无签约→停 raw 兄弟码)。
+                    if (
+                        _INCREMENTAL_RECOG_RESPLIT
+                        and self.contract_index is not None
+                        and self._contract_hit_for_row(row, record) is None
+                    ):
+                        self._recognize_cost_code_row(row, record)
+                    else:
+                        self._align_to_contract(row, record)
                 else:
                     self._recognize_cost_code_row(row, record)
+                # ★unknown_cost_code 黄旗依赖字典(裸 cost_code 是否在 cost_code_index): 字典增删该码会让
+                # 黄旗出现/消失。全量重拆(auto_split)对每个**非冻结**叶子现算这旗, 故增量也须**清旧旗 +
+                # 按当前字典重标**(与 on_cell_changed cost_code 路同款), 否则增量保留旧旗 ≠ 全量。
+                # **仅对 not is_user_modified 行重标**: 全量重拆把 is_user_modified 整记录冻结(保留 DB 旧
+                # 行不重建), 其黄旗也不重算; 故增量对手改行同样不动黄旗, 两路才字节一致。
+                if not row.is_user_modified:
+                    row.warning_flags = [
+                        f for f in (row.warning_flags or []) if f != "unknown_cost_code"
+                    ]
+                    self._mark_unknown_cost_codes(row)
                 if row.recognized_cost_code != before:
                     changed += 1
-                    changed_rids.add(rid)
-        # 本次实际改了码的 record 集合, 供控制器 _v2_persist_split_records 落库(成本汇总/合计走 DB 读码)。
+                if (
+                    row.recognized_cost_code != before
+                    or row.recognized_cost_code_state != before_state
+                    or row.recognized_cost_code_desc != before_desc
+                    or list(row.warning_flags or []) != before_flags
+                ):
+                    changed_rids.add(rid)  # 码/态/描述任一变 → 该 record 落库(与全量重拆 DB 字节对齐)
+        # 本次实际改了码/态/描述的 record 集合, 供控制器 _v2_persist_split_records 落库(成本汇总/合计走 DB 读码)。
         self.last_realigned_record_ids = changed_rids
         return changed
 

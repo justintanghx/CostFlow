@@ -29,6 +29,10 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+# P3(增补15) 增量重识别替代「导入完成」全量重拆 总开关。默认开('1'); 置 "0" 退回原行为(不推进
+# 指纹, 下次启动照常全量重拆)做全量对照。这里管 runtime 字典/台账变后『重识别+推进指纹』的护栏路径。
+_INCREMENTAL_RECOG_RESPLIT = os.environ.get("COSTFLOW_INCREMENTAL_RECOG_RESPLIT", "1") != "0"
+
 
 class GridMixin:
     """v2 grid refresh, view modes, matrix expansion, freeze and column state."""
@@ -190,6 +194,92 @@ class GridMixin:
         读 recognized_cost_code。只改内存不落库 → 合计读旧兄弟码 → 承诺与实付落两键被 max 各算一次 = 双计,
         且明细(已对齐)≠合计。故重识别后必须把改了码的 record 落库, 两条路径同源。只有自动行码会变, 手动行
         冻结; 自动行不入同步队列(_v2_enqueue_split_rows 仅手动行)→ 各机各自对齐, 无 ping-pong。"""
+        return self._v2_incremental_recog_realign("contract")
+
+    # ------------------------------------------------------------------ P3 增量重识别 ----
+    def _v2_engine_fully_hydrated(self) -> bool:
+        """P3 hole#5 硬不变量: 引擎是否已对**全量** records 完整 hydrate(每个 rec 的 record_id 都在
+        ``engine.rows_by_record``)。**仅**全覆盖才允许推进指纹/startup 短路, 否则部分 hydrate 推进
+        =谎报 fresh→DB 留旧码→永久旧数据(踩铁律)。
+
+        records_by_id 必须用完整 ``_costflow_records``(禁 filtered 子集)。无引擎/无 records → False
+        (保守, 退回全量)。"""
+        engine = getattr(self, "_costflow_split_engine", None)
+        records = list(getattr(self, "_costflow_records", None) or [])
+        if engine is None or not records:
+            return False
+        rows_by_record = getattr(engine, "rows_by_record", None)
+        if not isinstance(rows_by_record, dict):
+            return False
+        for rec in records:
+            try:
+                rid = int(getattr(rec, "record_id", 0) or 0)
+            except (TypeError, ValueError):
+                return False
+            if rid <= 0 or rid not in rows_by_record:
+                return False  # 任一全量 record 不在引擎里 → 未完整 hydrate → 不许推进
+        return True
+
+    def _v2_advance_recog_fingerprint_if_full_coverage(self) -> bool:
+        """P3(增补15·共享护栏) 重识别落库后, **仅在全覆盖**时把拆分缓存指纹推进到当前值, 使下次启动
+        ``status.fresh=True`` 不再全量重拆(治"导入完成"风暴)。
+
+        ★铁律(漏拆=旧数据, 绝不可破): 推进指纹**当且仅当** 引擎已对全量 records 完整 hydrate
+        (``_v2_engine_fully_hydrated``) 且本轮已对全部非冻结 record 调过 ``re_recognize_flows`` 并落库。
+        部分 hydrate / 单格编辑 / 只换 index → 返回 False 不推进(下次启动照常全量, 安全)。
+
+        步骤: clear_revision_cache(丢进程内旧指纹缓存) → compute_cache_fingerprint 取**新**指纹(已含
+        新 dict_fp/ledger_fp) → 仅当 ``staleness_is_recognition_only(cached, 新fp)`` 为真(确认过期只来自
+        识别输入变, 结构不变) → ``finalize_recognition_realign``(只刷 meta 指纹, 不写/删任何 split_rows)。
+        返回是否推进了指纹。"""
+        if not _INCREMENTAL_RECOG_RESPLIT:
+            return False
+        cache = getattr(self, "_costflow_split_cache", None)
+        db = getattr(self, "_costflow_db", None)
+        engine = getattr(self, "_costflow_split_engine", None)
+        path = (
+            getattr(self, "_costflow_excel_path", None) or getattr(self, "excel_path", None) or ""
+        )
+        if cache is None or db is None or engine is None or not path:
+            return False
+        # hole#5: 未对全量 records 完整 hydrate → 绝不推进(部分覆盖会谎报 fresh)。
+        if not self._v2_engine_fully_hydrated():
+            return False
+        try:
+            from costflow.services.split_cache import (
+                SQLITE_FLOW_SOURCE,
+                clear_revision_cache,
+                compute_cache_fingerprint,
+                staleness_is_recognition_only,
+            )
+
+            cached_fp = cache.cached_fingerprint(path)
+            clear_revision_cache(db)  # 丢进程内旧指纹, 取最新(含新 dict_fp/ledger_fp)
+            new_fp = compute_cache_fingerprint(db, SQLITE_FLOW_SOURCE)
+            if not new_fp:
+                return False
+            # 仅当过期纯来自识别输入(dict/ledger)变、结构未变, 才用指纹推进替代全量重拆。
+            # 源内容/算法版本变 → 留给全量路径(staleness 判 False), 这里不推进(安全方向)。
+            if not staleness_is_recognition_only(cached_fp, new_fp):
+                return False
+            cache.finalize_recognition_realign(SQLITE_FLOW_SOURCE, new_fp, engine)
+            self._costflow_split_fingerprint = new_fp
+            return True
+        except Exception as e:  # noqa: BLE001 — 推进指纹失败不应中断(下次启动全量自愈)
+            print(f"_v2_advance_recog_fingerprint warning: {e}")
+            return False
+
+    def _v2_incremental_recog_realign(self, reason: str) -> int:
+        """P3(增补15) 字典/台账变后的**就地增量重识别**(dict/contract 两路共用·hole#1)。
+
+        用当前字典 + 台账对**全部非冻结** record 就地重识别 Cost Code 并向合同对齐(``re_recognize_flows``,
+        不重拆/不动结构/不动 split_amount), 把改了码的 record 落库(审计 A2: 合计/状态栏读 DB 码, 须同源),
+        然后调共享护栏 ``_v2_advance_recog_fingerprint_if_full_coverage`` 推进指纹(仅全覆盖才推进)。
+
+        ★hole#1(字典路): 字典真实 runtime 入口 ``_v2_reload_cost_code_index`` 原**重建空引擎**、从不
+        re_recognize_flows 也不落 flow split_rows → 字典变后 DB 留旧码、下次启动全量重拆。本方法是字典/
+        台账**唯一**的『重识别+落库+推进指纹』钩子, dict 路改为复用现有 hydrate 引擎走本方法(不重建空)。
+        返回改动行数。"""
         engine = getattr(self, "_costflow_split_engine", None)
         db = getattr(self, "_costflow_db", None)
         if engine is None or db is None or not hasattr(engine, "re_recognize_flows"):
@@ -200,6 +290,7 @@ class GridMixin:
             self._costflow_cost_codes = load_cost_codes_from_db(db)
             engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
             self._v2_attach_contract_index(engine)  # 用最新台账重建对齐索引
+            # records_by_id 用完整 _costflow_records(禁 filtered 子集): 模糊兜底取流程详情 + 全覆盖判定。
             records_by_id = {
                 rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
             }
@@ -207,9 +298,11 @@ class GridMixin:
             rids = sorted(getattr(engine, "last_realigned_record_ids", None) or ())
             if rids and hasattr(self, "_v2_persist_split_records"):
                 self._v2_persist_split_records(rids)  # 落库, 合计/状态栏与明细同源
+            # 全部非冻结 record 已重识别并落库 → 推进指纹(仅全覆盖才推进, 治"导入完成"风暴)。
+            self._v2_advance_recog_fingerprint_if_full_coverage()
             return changed
         except Exception as e:  # noqa: BLE001 — 重对齐失败不应中断
-            print(f"_v2_realign_flows_to_contracts warning: {e}")
+            print(f"_v2_incremental_recog_realign({reason}) warning: {e}")
             return 0
 
     def _v2_force_resplit(self, auto: bool = False) -> None:

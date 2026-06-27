@@ -4499,15 +4499,39 @@ class AnalysisMixin:
         except Exception as e:
             print(f"_v2_reload_cost_code_index load warning: {e}")
             return
-        # SplitEngine 持有 cost_codes 引用 → 用新 index 重建(projects 不变)。
-        projects = getattr(self, "_costflow_projects", None)
-        if projects is not None:
-            try:
-                from costflow.split_engine import SplitEngine
+        # ★P3 hole#1(增补15): 字典变是「导入完成」全量重拆的真实 runtime 触发——原先这里**重建空
+        # SplitEngine**(丢掉已 hydrate 的全部 flow 拆分行)、从不 re_recognize_flows 也不落 flow split_rows
+        # → DB 留旧码、下次启动 compute_source_revision 含新 dict_fp → status.fresh=False → 全量重拆 30k(卡)。
+        # 修: flag 开且引擎已对全量 records 完整 hydrate 时, **复用现有引擎**(换字典→re_recognize_flows
+        # →落库→推进指纹), 秒级增量重识别替代全量重拆; 仅当 flag 关或未 hydrate 才退回原「重建空引擎」
+        # 行为(不推进指纹→下次启动全量自愈, 安全)。
+        from costflow.app.controllers.grid_controller import _INCREMENTAL_RECOG_RESPLIT
 
-                self._costflow_split_engine = SplitEngine(projects, self._costflow_cost_codes)
-            except Exception as e:
-                print(f"_v2_reload_cost_code_index split engine warning: {e}")
+        used_incremental = False
+        if (
+            _INCREMENTAL_RECOG_RESPLIT
+            and hasattr(self, "_v2_incremental_recog_realign")
+            and getattr(self, "_costflow_split_engine", None) is not None
+            and self._v2_engine_fully_hydrated()
+        ):
+            try:
+                # 复用现有 hydrate 引擎: 换字典在 _v2_incremental_recog_realign 内做(engine.cost_code_index
+                # 刷新 + 重对齐索引 + re_recognize_flows + 落库 + 推进指纹)。不重建空引擎=不丢 flow 拆分行。
+                self._v2_incremental_recog_realign("dict")
+                used_incremental = True
+            except Exception as e:  # noqa: BLE001 — 增量失败退回重建空引擎(全量自愈)
+                print(f"_v2_reload_cost_code_index incremental warning: {e}")
+        if not used_incremental:
+            # 退回原行为: SplitEngine 持有 cost_codes 引用 → 用新 index 重建空引擎(projects 不变)。
+            # 不推进指纹 → 下次启动按指纹失配走全量重拆(旧路径, 安全但慢)。
+            projects = getattr(self, "_costflow_projects", None)
+            if projects is not None:
+                try:
+                    from costflow.split_engine import SplitEngine
+
+                    self._costflow_split_engine = SplitEngine(projects, self._costflow_cost_codes)
+                except Exception as e:
+                    print(f"_v2_reload_cost_code_index split engine warning: {e}")
         # 成本汇总/费用类别等聚合缓存失效。
         try:
             from costflow.services.cache_coordinator import CacheCoordinator
