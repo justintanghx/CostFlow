@@ -697,6 +697,13 @@ class EditingMixin:
             }:
                 if not self._v2_save_cost_code_override(row_id, col_key, value):
                     self._v2_save_analysis_override(row_id, col_key, value)
+                # bug#3(perf·正确性·owner 2026-06-27 删待发生): 科目码覆盖(待发生/已发生/备注)写后**必 bump
+                # data_gen**, 否则 grid_sig 不变(内容指纹 grid_controller.py:1844 只含 flow/split, **不含**
+                # cloud_cost_code_overrides 表)→ _v2_refresh_grid 命中 base-rows 缓存 → 返回旧行**盖掉乐观补丁**
+                # = 清空/改了又显旧(=待发生"删了又还原"的显示根)。_v2_bump_data_gen 不调 mark_dirty(覆盖不改
+                # 拆分行→不触发重拆, 零额外卡顿; EXE 重建走 fast-path 异步不冻 UI)。与场景2 honor-empty 修配合:
+                # 清空既算空白又真重建显示。
+                self._v2_bump_data_gen()
                 # Bug6(560 报障): 父级行像 Excel 般**瞬间**跟随求和(乐观更新), 不等异步重建。
                 self._v2_optimistic_three_cols_patch(row_id, col_key, value)
                 self._v2_refresh_grid()
