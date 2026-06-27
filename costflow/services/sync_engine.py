@@ -141,6 +141,9 @@ class SyncEngine:
         self.cloud = cloud
         self.db = db
         self.queue = SyncQueueDAO(db)
+        # #6(水位线 held-back 可观测·2026-06-27): 已写过持久警告的 etype(本会话内去重, 防每 ~20s
+        # 一个 tick 把同一张卡住的表重复刷屏)。新会话重置 → 慢性卡住每次开 app 仍重新浮现一次。
+        self._held_back_logged: set = set()
 
     # ---- push (车道 B 抽干 + 车道 A 顺带) ----
     def push(
@@ -495,6 +498,7 @@ class SyncEngine:
             pending = self._pending_keys(etype)
             max_ts = wm
             had_failure = False
+            apply_failures = 0
             for remote in remote_rows:
                 rts = _to_float(remote.get("updated_at"))
                 if rts > max_ts:
@@ -503,6 +507,7 @@ class SyncEngine:
                     self._apply_remote(mirror, etype, remote, rts, pending, result)
                 except Exception as e:  # noqa: BLE001 — 单行失败不连累其余
                     had_failure = True
+                    apply_failures += 1
                     result.setdefault("errors", []).append(  # type: ignore[attr-defined]
                         f"{etype} apply: {e}"
                     )
@@ -511,6 +516,12 @@ class SyncEngine:
             #   绝不让某行 apply 失败却被水位线越过 → 该行永远 .gte 不到 → 永久漏行(审计 critical)。
             if not had_failure:
                 watermarks_to_advance.append((etype, max_ts))
+            else:
+                # #6(纯可观测·2026-06-27): 该表有行 apply 失败 → 水位线按设计 held-back(下次整表重拉,
+                # 绝不越过失败行=不漏行, 上面语义不变)。但若某表每轮都失败则水位线会**永久卡住**, 现状
+                # 只在 in-memory result['errors'] 记录、打包版不可查 → 慢性卡住无人知晓。这里补一条**持久**
+                # 警告日志(同 #3 入队失败日志范式), 让打包版可诊断。绝不改任何同步行为/数据(只多一条日志)。
+                self._log_watermark_held_back(etype, wm, apply_failures)
 
         # 卡顿根治: 各表水位线推进合并成一个事务一次提交(只把 N 次抢锁并成 1 次)。不改写入内容、不改
         # 「只在该表全部行成功应用才推进」的语义(had_failure 的表本就没进 watermarks_to_advance)。
@@ -893,13 +904,35 @@ class SyncEngine:
         水位线用与 pull 循环**同一** ``_pull_watermark``, 服务器逐表 ``exists(updated_at>wm)`` 与本地逐表
         pull 判定一致; 空表(无行)→服务器 exists=false 不误报、慢表(水位线低)→exists 查得到不漏报。"""
         try:
-            wms = {
-                MIRROR_ENTITIES[et].table: self._pull_watermark(et) for et in MIRROR_ENTITIES
-            }
+            wms = {MIRROR_ENTITIES[et].table: self._pull_watermark(et) for et in MIRROR_ENTITIES}
             changed = self.cloud.any_changes_since(wms)
         except Exception:  # noqa: BLE001 — 取水位线/RPC 调用失败(含 cloud 无此方法)→ 不跳过(fail-safe)
             return False
         return changed is False
+
+    def _log_watermark_held_back(self, etype: str, wm: float, n_failures: int) -> None:
+        """#6: 某表 pull 水位线因 apply 失败 held-back 时写一条**持久**警告日志(打包版可查)。
+
+        语义零变化——水位线本就该停在原处(下次整表重拉=不漏行); 这里只把「停住了」这件事写到
+        ``error_guard`` 的日志文件, 否则慢性卡住(每轮都失败)只在内存 result 里、关 app 即丢、无人知晓。
+        本会话内同一 etype 只写一次(去重防每 ~20s 一个 tick 刷屏)。日志本身全程 try-wrap —— 可观测性
+        **绝不**允许连累同步主流程(写日志失败也得当没事继续)。"""
+        try:
+            if etype in self._held_back_logged:
+                return
+            self._held_back_logged.add(etype)
+            from . import error_guard
+
+            error_guard.log_exception(
+                RuntimeError(
+                    f"pull 水位线 held-back: 表 {etype} 在水位线 {wm} 处有 {n_failures} 行 apply 失败, "
+                    f"水位线按设计停在原处(下次整表重拉, 不漏行); 若每轮都失败则会永久卡住, 请查 "
+                    f"result['errors'] 里 '{etype} apply:' 的具体原因(疑 RLS/FK/schema)。"
+                ),
+                context="sync pull watermark held-back (#6 可观测)",
+            )
+        except Exception:  # noqa: BLE001 — 纯可观测, 写日志失败绝不连累同步
+            pass
 
     def _pull_watermark(self, etype: str) -> float:
         row = self.db.fetchone("SELECT value FROM sync_state WHERE key=?", (f"pull_wm:{etype}",))

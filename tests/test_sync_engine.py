@@ -772,6 +772,41 @@ def test_pull_leaves_watermark_when_a_row_fails_to_apply(tmp_path):
     db.close()
 
 
+def test_pull_watermark_held_back_logs_persistently_and_dedups(tmp_path, monkeypatch):
+    """#6(纯可观测): 某表 apply 失败致水位线 held-back → 写一条**持久**警告日志(打包版可查),
+    本会话内同表去重只写一次(防每 ~20s 一个 tick 刷屏)。语义不变=水位线仍不推进(不漏行)。"""
+    from costflow.services import error_guard
+
+    calls: list = []
+    monkeypatch.setattr(
+        error_guard, "log_exception", lambda exc, context="": calls.append((str(exc), context))
+    )
+
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(
+        remote={"cloud_project_profile": [_remote_profile(project_id="BOOM", updated_at="20.0")]}
+    )
+
+    class _BoomEngine(SyncEngine):
+        def _apply_remote(self, mirror, etype, remote, rts, pending, result):
+            raise RuntimeError("boom apply")
+
+    eng = _BoomEngine(cloud, db)
+    eng.pull()
+    # 写了一条持久日志(含表名 + held-back 上下文标识)
+    assert len(calls) == 1
+    assert "project_profile" in calls[0][0]
+    assert "held-back" in calls[0][1]
+    # 语义不变: 水位线没推进(下次整表重拉=不漏行)
+    wm = db.fetchone("SELECT value FROM sync_state WHERE key='pull_wm:project_profile'")
+    assert wm is None or float(wm["value"]) == 0.0
+
+    # 第二轮同样失败 → 去重, 不再重复写(防刷屏)
+    eng.pull()
+    assert len(calls) == 1
+    db.close()
+
+
 def test_pull_gte_boundary_row_not_dropped(tmp_path):
     """边界 tie: 新行与水位线 ts 相等, .gte 仍能取到(用 .gt 会永久漏)。"""
     db = open_db(str(tmp_path / "t.db"))
