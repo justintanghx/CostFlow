@@ -46,8 +46,10 @@ SYNC_IDLE_GATE = os.environ.get("COSTFLOW_SYNC_IDLE_GATE", "1") != "0"
 #: P1 空转预检(2026-06-27): pull 前先一次 RPC ``cf_any_changes`` 问服务器「任一镜像表有没有新行」,
 #: 全无才跳过 27 表逐表 pull(实测空转 tick 27 round-trip ≈1.4s → 一次 RPC ≈ms)。**需服务器先跑
 #: admin_service/sync_idle_precheck.sql** 建该 RPC; 没建/出错 → any_changes_since 返 None → 不跳过照常
-#: 全量 pull(fail-safe 不遗漏)。默认**关**(=1 开): 服务器建好 RPC + owner 真机验空转降幅后再翻默认开。
-SYNC_IDLE_PRECHECK = os.environ.get("COSTFLOW_SYNC_IDLE_PRECHECK", "0") == "1"
+#: 全量 pull(fail-safe 不遗漏)。★默认**开**(owner 2026-06-27 服务器已建 cf_any_changes 并验证返回正确):
+#: 置 ``COSTFLOW_SYNC_IDLE_PRECHECK=0`` 即关回老行为(每 tick 全量 27 表 pull)。owner 真机验空转 tick
+#: 1.4s→ms; 即便服务器没这 RPC, fail-safe 也只是多一次返 None 的 RPC 调用、照常全量 pull, 不漏同步。
+SYNC_IDLE_PRECHECK = os.environ.get("COSTFLOW_SYNC_IDLE_PRECHECK", "1") != "0"
 
 #: H2 体检守卫每进程只跑一次的标志(首次成功 push 时在后台同步线程归一 content_hash, 之后跳过)。
 _HASH_HC_RAN = False
@@ -340,6 +342,34 @@ class SyncEngine:
                 return True
         return False
 
+    #: S5: 判断手改单元格远端是否真与本地不同的内容列(不比 updated_at/revision/source 等元数据)。
+    #: cell_state 的「内容」= 单元格值 value + 软删标志 is_deleted; 与 Lane A 比对一致(它只比 value)。
+    _CELL_STATE_CONTENT_COLS = ("value", "is_deleted")
+
+    @classmethod
+    def _cell_state_content_differs(cls, local, remote: Dict[str, object]) -> bool:
+        """本地手改单元格(sqlite Row)与远端(dict)的**内容**是否不同(value/is_deleted 任一不等即真)。
+
+        S5: 与 ``_split_content_differs`` 同款, 用 ``_val_eq`` 健壮相等(数值型文本如 '00' vs '0' 精确比,
+        绝不 float 强转误判等而静默 adopt 丢真实编辑)。value 用 ``'' is None`` 归一(Lane A 写 ``value or ''``)。"""
+        try:
+            lkeys = set(local.keys())
+        except Exception:  # noqa: BLE001
+            lkeys = set()
+        for c in cls._CELL_STATE_CONTENT_COLS:
+            lv = local[c] if c in lkeys else None
+            rv = remote.get(c)
+            if c == "value":
+                # Lane A 口径: 空与 None 等价(它一律 ``value or ''``); 避免 ''/None 抖动当成内容差。
+                lv = "" if lv is None else lv
+                rv = "" if rv is None else rv
+            elif c == "is_deleted":
+                lv = int(lv or 0)
+                rv = int(rv or 0)
+            if not cls._val_eq(lv, rv):
+                return True
+        return False
+
     def _handle_occ_reject(
         self,
         mirror: _Mirror,
@@ -613,7 +643,13 @@ class SyncEngine:
     # 在同一 row_id 上**非单调**, 拿来当 OCC 主序会比错。服务器也**未**对 split_rows 挂 OCC(它不在握手
     # 白名单)→ 客户端必须同样退回墙钟, 两侧口径才一致。审计 #4(2026-06-21): 此前 _table_has_revision
     # 误返回 True 致 pull 走 revision OCC, 与注释/服务器漂移。
-    _WALL_CLOCK_ONLY_TABLES = frozenset({"split_rows"})
+    # S5(cell_state 迁 Lane B): cell_state 的 revision 列由 _ensure_cell_state_sync_columns 补, 但
+    # CellStateDAO.upsert(db.py)**从不 +1**(永远停在 DEFAULT 1)→ 非单调、不可作 OCC 主序; 服务器侧
+    # cloud_cell_state_mirror.sql 明确「cell_state 走『后写赢』LWW, 不挂 OCC cf_reject_stale_write(不在
+    # handshake_tbls 白名单)」。故客户端必须同 split_rows 退回纯墙钟 LWW, 与服务器口径一致——否则 pull 走
+    # revision 主序(全 1 平局后再比墙钟, 看似无害), 而 push 在「忠实复刻服务器」演练里会被 revision<=cur OCC
+    # 误拒、每次重编辑都触发一次伪冲突握手。墙钟口径 = cell_state 单元格每次重编辑都按 updated_at 后写赢。
+    _WALL_CLOCK_ONLY_TABLES = frozenset({"split_rows", "cell_state"})
 
     def _table_has_revision(self, table: str) -> bool:
         """该镜像表的 ``revision`` 列是否可作 pull 比较的**权威主序**(A3: revision OCC vs 纯墙钟)。
@@ -722,7 +758,52 @@ class SyncEngine:
                         result["conflicts"] = int(result["conflicts"]) + 1
                     result["protected_local"] = int(result.get("protected_local", 0)) + 1
                     return  # 不覆盖本地手改拆分行(防服务器时间戳竞态静默丢)
-        self._write_remote(mirror, remote, org_id, keyvals)
+            # ★S5(cell_state 迁 Lane B): 与 split_rows 同款「用户手改格永不被静默覆盖」护栏, **对齐 Lane A 语义**。
+            # Lane A(cloud.pull_remote_changes)对本地 is_user_modified=1 的格: 远端值不同时一律落 conflict_log
+            # 保留本地(A8 钟差容差: cell_state.updated_at 是本机钟而远端被服务器钟重盖, 跨钟比较不可信)→ 绝不
+            # 静默盖掉用户手改格。Lane B 走标准镜像 LWW(_write_remote)会在「远端较新」时直接盖掉已推过的手改格
+            # (不在 pending), 造成与 Lane A 不等价的「丢格」。这里补齐: 本地已推手改格(is_user_modified=1 且未删)、
+            # 远端内容(value/is_deleted)确实不同 → 落 conflict_log + 保留本地, 不覆盖。自动/刷新来源格
+            # (is_user_modified=0)不受护、覆盖无害(它本就该跟随云端)。
+            if mirror.table == "cell_state":
+                lrow = self.db.fetchone(
+                    f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+                    (org_id, *keyvals),
+                )
+                if (
+                    lrow is not None
+                    and int(
+                        (lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0
+                    )
+                    == 1
+                    and int((lrow["is_deleted"] if "is_deleted" in lrow.keys() else 0) or 0) == 0
+                    and self._cell_state_content_differs(lrow, remote)
+                ):
+                    clog = ConflictLogDAO(self.db)
+                    if not clog.has_unresolved(etype, ekey):
+                        clog.append(
+                            entity_type=etype,
+                            entity_key=ekey,
+                            field_key=str(keyvals[1]) if len(keyvals) > 1 else "",
+                            local_value="(本地手改单元格·已保留)",
+                            remote_value="(云端较新但服务器时间戳非编辑序→保留本地手改, 交人工核对)",
+                            payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
+                        )
+                        result["conflicts"] = int(result["conflicts"]) + 1
+                    result["protected_local"] = int(result.get("protected_local", 0)) + 1
+                    return  # 不覆盖本地手改单元格(对齐 Lane A: 用户改的永不被静默盖, 落冲突箱)
+        # ★S5(cell_state 迁 Lane B): 落地远端单元格时**强制 is_user_modified=0 + source='cloud'**, 对齐
+        # Lane A(cloud.pull_remote_changes 把拉下来的格写成 is_user_modified=0)。镜像表通用 _write_remote 做
+        # 整行复制, 会把推送方的 is_user_modified=1 一并搬到接收方 → 接收方误把「云端来的格」当成「我自己手改
+        # 的格」, 之后本机护栏(上面 cell_state 分支)就会拒绝后续云端更新、且该格被误推回云 → 乒乓 + 真实编辑
+        # 被挡。故 cell_state 接收侧统一降为 0(本机用户没碰过它); 只有本机用户**真手改**才会经 CellStateDAO 置 1。
+        write_remote = remote
+        if mirror.table == "cell_state":
+            write_remote = dict(remote)
+            write_remote["is_user_modified"] = 0
+            if "source" in write_remote:
+                write_remote["source"] = "cloud"
+        self._write_remote(mirror, write_remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
         # #9(B 端刷视图): 记下应用了的实体类型, UI 线程据此补刷显示相关但现有路径不覆盖的表。
         ents = result.get("applied_entities")
@@ -815,9 +896,9 @@ class SyncEngine:
             wms = {
                 MIRROR_ENTITIES[et].table: self._pull_watermark(et) for et in MIRROR_ENTITIES
             }
-        except Exception:  # noqa: BLE001 — 取水位线失败 → 不跳过(fail-safe)
+            changed = self.cloud.any_changes_since(wms)
+        except Exception:  # noqa: BLE001 — 取水位线/RPC 调用失败(含 cloud 无此方法)→ 不跳过(fail-safe)
             return False
-        changed = self.cloud.any_changes_since(wms)
         return changed is False
 
     def _pull_watermark(self, etype: str) -> float:

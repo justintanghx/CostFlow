@@ -108,8 +108,11 @@ def test_idle_precheck_fail_safe_does_not_skip(tmp_path, monkeypatch):
     assert res_unavail.get("idle_skipped") is None  # RPC 不可用 → fail-safe 不跳过
 
 
-def test_idle_precheck_off_by_default_no_rpc_call(tmp_path):
-    # 默认 flag 关 → 不调预检 RPC、不跳过(零行为变化, 服务器没建 RPC 时也安全)。
+def test_idle_precheck_explicit_off_no_rpc_call(tmp_path, monkeypatch):
+    # flag 显式关(COSTFLOW_SYNC_IDLE_PRECHECK=0)→ 不调预检 RPC、不跳过(可一键回退老行为)。
+    import costflow.services.sync_engine as se
+
+    monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", False)
     db = open_db(str(tmp_path / "t.db"))
     cloud = _FakeCloud(any_changes=False)
     res = SyncEngine(cloud, db).pull()
