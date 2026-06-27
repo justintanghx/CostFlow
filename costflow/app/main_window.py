@@ -656,6 +656,10 @@ class MainWindow(
 
         Stage A 保守: 按变化的主数据类型沿其依赖链全量重识别(项目/供应商/科目→重识别未识别流程; 合同/预算/工人
         →重算聚合)。Stage C 再按具体变化点收窄受影响集。"""
+        # 修#6(bug#2): 暂停期间到点也不跑(防抖 timer 可能在暂停前已起)→ **保留** _v2_pending_master_propagation
+        # 不清, 解除暂停时由 _v2_unpause_recompute 补做。这是 schedule 处闸的安全网(覆盖"暂停前已起 timer")。
+        if getattr(self, "_v2_recompute_paused", False):
+            return
         types = set(getattr(self, "_v2_pending_master_propagation", None) or ())
         self._v2_pending_master_propagation = set()
         if not types:
@@ -787,7 +791,17 @@ class MainWindow(
                     master_changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
                     if master_changed:
                         self._v2_loaded_master_fingerprints = cur_m
-                        self._v2_schedule_master_propagation(master_changed)
+                        # 修#6(bug#2·暂停重算 escape hatch): 暂停期间**不调度**主数据传播(它会重识别/重对齐/
+                        # 重算 = owner 报"暂停也卡"的根)。仅累积待办类型、不起 timer; 解除暂停时由
+                        # _v2_unpause_recompute 一次性补做(复用 _v2_pending_master_propagation, 不丢变更)。
+                        if getattr(self, "_v2_recompute_paused", False):
+                            _p = getattr(self, "_v2_pending_master_propagation", None)
+                            if _p is None:
+                                _p = set()
+                                self._v2_pending_master_propagation = _p
+                            _p.update(master_changed)
+                        else:
+                            self._v2_schedule_master_propagation(master_changed)
             except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
                 print(f"master propagation detect warning: {e}")
 
@@ -880,6 +894,14 @@ class MainWindow(
         不必在这里多刷一次。"""
         self._v2_recompute_paused = False
         self._v2_update_pause_ui()
+        # 修#6(bug#2): 补做暂停期间累积的主数据传播(重识别/重对齐/重算)。复用 schedule(起防抖 timer,
+        # 与正常路径同款 → 结果与从不暂停逐字节一致, 幂等)。源重导在下方另行补做; 两者皆 gen 守卫幂等。
+        try:
+            _pend_master = set(getattr(self, "_v2_pending_master_propagation", None) or ())
+            if _pend_master:
+                self._v2_schedule_master_propagation(_pend_master)
+        except Exception as e:  # noqa: BLE001 — 补传播失败不连累恢复
+            print(f"resume master propagation warning: {e}")
         reloaded = False
         try:
             if getattr(self, "_v2_source_reload_pending", False) and hasattr(

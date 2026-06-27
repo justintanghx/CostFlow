@@ -882,182 +882,182 @@ _CostFlow desktop application window and entry point.._
 | method | `MainWindow._v2_master_data_fingerprints `(private)`` | 608 | C3+ Stage A(信息数据网络): 每类主数据的廉价内容指纹(count:max(updated_at))。 |
 | method | `MainWindow._v2_schedule_master_propagation `(private)`` | 631 | C3+ Stage A: 防抖调度「主数据变更 → 沿依赖链传播重识别」(累积类型, 停手 ~400ms 跑一次)。 |
 | method | `MainWindow._v2_run_master_propagation `(private)`` | 653 | 防抖到点: 沿依赖链重算受影响的识别/匹配/rollup。**复用与「重算」完全相同的现成函数**, 故传播结果 |
-| method | `MainWindow._v2_on_background_sync_started `(private)`` | 692 | A2(#11/#12): 开机自动对齐(converge)开始 → 状态栏提示「正在从云端同步数据…」。 |
-| method | `MainWindow._v2_on_background_sync_failed `(private)`` | 703 | A2: 后台同步/对齐失败也要清掉「正在从云端同步…」提示(否则卡在屏上)。 |
-| method | `MainWindow._v2_sync_count `(private)`` | 713 | 从 push/pull 结果里把若干计数键相加; source_applied 是 list 按长度计。容错: 缺键/非字典→0。 |
-| method | `MainWindow._v2_show_sync_direction `(private)`` | 729 | S1(报障 #3): 把「正在导入」笼统提示拆成 ⬆上传 / ⬇下载 两个方向, 短暂显示在状态栏。 |
-| method | `MainWindow._v2_on_background_sync_finished `(private)`` | 750 | 后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。 |
-| method | `MainWindow._v2_toggle_recompute_pause `(private)`` | 860 | 切换「暂停重算」。暂停=只停界面重算/重画(_v2_refresh_grid / _v2_refresh_all_views / |
-| method | `MainWindow._v2_force_recompute_now `(private)`` | 870 | 「立即重算」菜单: 解除暂停(若在暂停)并强制把当前数据完整算一遍刷新一次。 |
-| method | `MainWindow._v2_unpause_recompute `(private)`` | 875 | 解除暂停的单一入口(供按钮 / 立即重算 / 切视角 共用)。 |
-| method | `MainWindow._v2_enter_batch_edit_dialog `(private)`` | 903 | 登记一个「上级完整行」类弹窗进入批量编辑模式。 |
-| method | `MainWindow._v2_exit_batch_edit_dialog `(private)`` | 920 | 弹窗关闭: 递减批量编辑计数; 归零且期间有积累改动 → 一次性完整刷新。 |
-| method | `MainWindow._v2_update_pause_ui `(private)`` | 933 | 同步「暂停重算」按钮外观 + 状态栏常驻提示。 |
-| method | `MainWindow._v2_show_restore_preview `(private)`` | 962 | §5.5 数据恢复: 选项目 + 时间点(本地快照)→ 预览会改哪些行 → 勾选 + 输项目名确认 → 执行恢复 |
-| method | `MainWindow._v2_show_reconcile `(private)`` | 983 | C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。 |
-| method | `MainWindow._v2_on_update_check `(private)`` | 1002 | 硬化 A4: 后台更新检查结果回 UI 线程。版本过旧 → 切只读 + 提示; 有新版 → 提醒一次。 |
-| method | `MainWindow._v2_on_update_check_failed `(private)`` | 1074 | 更新检查失败(读不到清单/离线/没配地址)→ 安静降级, 绝不锁只读、不打扰。 |
-| method | `MainWindow._v2_enter_readonly_old_version `(private)`` | 1078 | 兜底: 进入只读模式(可看不可改)。用于「强制更新」但更新不可行时, 绝不把人锁死在数据外。 |
-| method | `MainWindow._v2_force_update_or_readonly `(private)`` | 1086 | ★强制更新闸(owner 2026-06-23): 版本过旧(低于 min_supported)→ 必须更新才能继续使用, |
-| method | `MainWindow._v2_start_forced_update `(private)`` | 1124 | 模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。 |
-| method | `MainWindow._v2_start_update_download `(private)`` | 1221 | 一键更新: 下载更新包→校验→换码→重启(Phase 6)。仅打包(冻结)版可用。 |
-| method | `MainWindow._v2_manual_check_update `(private)`` | 1317 | 手动「检查更新…」: 取清单地址(超管可现场填并存)→ 后台检查 → 复用 _v2_on_update_check。 |
-| method | `MainWindow._v2_user_management `(private)`` | 1368 |  |
-| method | `MainWindow._v2_ai_gateway_admin `(private)`` | 1381 | 超管「AI 设置」: 换供应商/模型 + 输入各家 key(只存服务器/打码) + 看默认额度。 |
-| method | `MainWindow._v2_online_sessions `(private)`` | 1399 |  |
-| method | `MainWindow._v2_start_presence `(private)`` | 1409 | Begin heartbeating this session to the server (so admins see who's online). |
-| method | `MainWindow._v2_flush_presence_warning `(private)`` | 1435 | Show a pending multi-login reminder (always called on the UI thread). |
-| method | `MainWindow._v2_heartbeat_tick `(private)`` | 1448 |  |
-| method | `MainWindow._v2_stop_presence `(private)`` | 1471 | Stop the heartbeat and drop this session (logout / close). Best-effort. |
-| method | `MainWindow._v2_change_password `(private)`` | 1487 |  |
-| method | `MainWindow._v2_logout `(private)`` | 1496 |  |
-| method | `MainWindow._v2_perf `(private)`` | 1529 |  |
-| method | `MainWindow._v2_on_toggle_fast_path `(private)`` | 1541 | 切换「编辑提速(后台重算)」: 写本地设置 perf.fast_path + 即时更新缓存(下次刷新按新值)。 |
-| method | `MainWindow._load_source_meta `(private)`` | 1554 |  |
-| method | `MainWindow._set_source_meta `(private)`` | 1568 |  |
-| method | `MainWindow._format_source_meta_text `(private)`` | 1584 |  |
-| method | `MainWindow._update_source_meta_label `(private)`` | 1597 |  |
-| method | `MainWindow.closeEvent` | 1611 |  |
-| method | `MainWindow.script_dir` | 1693 |  |
-| method | `MainWindow.initUI` | 1696 |  |
-| method | `MainWindow.apply_branding` | 2717 |  |
-| method | `MainWindow.excel_requirements_text` | 2722 |  |
-| method | `MainWindow.show_excel_requirements` | 2738 |  |
-| method | `MainWindow.add_combo_condition_row` | 2743 |  |
-| method | `MainWindow.remove_combo_condition_row` | 2746 |  |
-| method | `MainWindow.combo_conditions` | 2749 |  |
-| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 2752 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
-| method | `MainWindow.adjust_controls_splitter_height` | 2763 |  |
-| method | `MainWindow.show_detached_table` | 2779 |  |
-| method | `MainWindow._toggle_row_height `(private)`` | 2808 |  |
-| method | `MainWindow.apply_auto_row_height` | 2816 |  |
-| method | `MainWindow.reset_row_height` | 2831 |  |
-| method | `MainWindow.set_table_sorting_enabled` | 2848 |  |
-| method | `MainWindow.refresh_table_row_heights` | 2853 |  |
-| method | `MainWindow._v2_wire_widget_tables `(private)`` | 2888 | owner 2026-06-26 (560 后续): 给 widget 视图(付款/项目预算/指标)内所有 QTableView 接选区合计。 |
-| method | `MainWindow._v2_wire_selection_stats `(private)`` | 2900 | owner 2026-06-26 (560 后续): 给任意 QTableView 接选区合计 —— 选区变化即更新底部 |
-| method | `MainWindow._selection_amount_values `(private)`` | 2917 | 选中单元格的数值列表(选区合计纯逻辑, 易测): ``cols`` 非 None(主网格 GridModel) 只取 |
-| method | `MainWindow._v2_update_selection_stats `(private)`` | 2941 | Recompute and display selection-amount statistics for ``grid`` (默认主网格)。 |
-| method | `MainWindow._apply_default_combo_conditions `(private)`` | 2982 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
-| method | `MainWindow._scope_bar_action `(private)`` | 3021 | Open the Excel file backing the clicked scope-bar button. |
-| method | `MainWindow._show_scope_file_menu `(private)`` | 3074 |  |
-| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 3088 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
-| method | `MainWindow._v2_commitment_by_code `(private)`` | 3158 | v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」, 供 presenter 各视角逐码 |
-| method | `MainWindow._v2_on_zoom_changed `(private)`` | 3181 | 主网格缩放倍率变化 → 状态栏显示 %(Excel 式)。 |
-| method | `MainWindow._v2_reset_zoom `(private)`` | 3190 | 点状态栏缩放标签 / 工具菜单 → 主网格复位 100%。 |
-| method | `MainWindow._v2_toggle_frameless `(private)`` | 3199 | 切换无边框窗口(owner 2026-06-20, **默认关**)。开 → 既有深色顶栏(menuWidget)当标题栏 |
-| method | `MainWindow._v2_scoped_contract_maps `(private)`` | 3212 | 本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。 |
-| method | `MainWindow._v2_contract_match_fingerprint `(private)`` | 3263 | 修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。 |
-| method | `MainWindow._v2_compute_contract_match `(private)`` | 3311 | 重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。 |
-| method | `MainWindow._v2_on_row_clicked `(private)`` | 3433 |  |
-| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 3436 | Placeholder double-click handler (Batch B will wire this up |
-| method | `MainWindow._v2_grid_row_by_id `(private)`` | 3462 |  |
-| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 3471 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
-| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 3519 | 读取 token → 目标 bucket project_key 的映射 override。 |
-| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 3541 |  |
-| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 3555 | Persist mapping-editor changes through the redesign service layer. |
-| method | `MainWindow._v2_project_mapping_service `(private)`` | 3597 | Build the project mapping service with live auto-recognition support. |
-| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 3622 |  |
-| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 3641 |  |
-| method | `MainWindow._v2_open_mapping_editor `(private)`` | 3664 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
-| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 3916 |  |
-| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 3937 |  |
-| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 3952 |  |
-| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 3962 |  |
-| method | `MainWindow._v2_right_click_service_actions `(private)`` | 4018 |  |
-| method | `MainWindow._v2_show_right_click_details `(private)`` | 4041 |  |
-| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 4079 |  |
-| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 4134 |  |
-| method | `MainWindow._v2_show_contract_for_row `(private)`` | 4162 | 第二验收批·本批5: 科目视角右键「查看该笔合同」→ 弹只读窗看该合同台账内容。 |
-| method | `MainWindow._v2_open_contract_links `(private)`` | 4188 | owner 2026-06-27: 科目视角双击「合同范围」/右键 → 打开该格对应合同的预览/下载链接(可多合同各开一个)。 |
-| method | `MainWindow._v2_show_budget_detail_for_code `(private)`` | 4230 | 科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。 |
-| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 4256 |  |
-| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 4271 |  |
-| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 4308 |  |
-| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 4357 |  |
-| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 4385 |  |
-| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 4402 |  |
-| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 4450 |  |
-| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 4492 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
-| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 4541 |  |
-| method | `MainWindow._v2_hide_selected_columns `(private)`` | 4594 |  |
-| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 4615 | Popup the English + Chinese explanation for the cell's cost code. |
-| method | `MainWindow._v2_is_admin_user `(private)`` | 4644 | 当前操作者是否 admin/super_admin（放开数据列编辑 + 管理员菜单可见性）。 |
-| method | `MainWindow._v2_show_parent_row_content `(private)`` | 4666 | 条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分 |
-| method | `MainWindow._v2_open_rowset_dialog `(private)`` | 4744 | 条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回 |
-| method | `MainWindow._v2_show_contract_processes `(private)`` | 4889 | 条 5: 弹窗展示某合同涉及的全部流程(及其拆分行), 按 流程→cost code 顺序平铺, |
-| method | `MainWindow.refresh_door_filter_options` | 4999 |  |
-| method | `MainWindow.selected_sources` | 5002 |  |
-| method | `MainWindow.selected_statuses` | 5005 |  |
-| method | `MainWindow._checked_or_unrestricted `(private)`` | 5009 | 勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。 |
-| method | `MainWindow.selected_combo_fields` | 5020 |  |
-| method | `MainWindow.clear_combo_filter` | 5024 |  |
-| method | `MainWindow.on_project_filter_changed` | 5034 |  |
-| method | `MainWindow.reset_dependent_filters` | 5040 |  |
-| method | `MainWindow.apply_filters_from_user` | 5052 |  |
-| method | `MainWindow._on_source_filter_pending `(private)`` | 5062 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
-| method | `MainWindow._on_source_filter_confirmed `(private)`` | 5070 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
-| method | `MainWindow.records_with_cost_subtotals` | 5077 |  |
-| method | `MainWindow.cost_subtotal_record` | 5100 |  |
-| method | `MainWindow.sort_value_for_record` | 5130 |  |
-| method | `MainWindow.apply_sort_columns` | 5140 |  |
-| method | `MainWindow.current_filter_context` | 5148 |  |
-| method | `MainWindow.accepts_primary_filters` | 5154 |  |
-| method | `MainWindow.record_matches_combo_condition` | 5175 |  |
-| method | `MainWindow.record_matches_date_condition` | 5195 |  |
-| method | `MainWindow.accepts_column_filters` | 5214 |  |
-| method | `MainWindow.header_filter_source_records` | 5243 |  |
-| method | `MainWindow.update_selected_doors_label` | 5253 |  |
-| method | `MainWindow.refresh_header_filter_styles` | 5256 |  |
-| method | `MainWindow._v2_widget_view_summary_bar `(private)`` | 5261 | 付款/指标/成本报告/项目预算 等 widget 视图的底部「当前展示」文案; 处理了返回 True。 |
-| method | `MainWindow._v2_update_metric_strip `(private)`` | 5299 | Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。 |
-| method | `MainWindow._v2_scope_cost_totals `(private)`` | 5350 | F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态 |
-| method | `MainWindow._v2_cost_totals_note_from_footer `(private)`` | 5398 | owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的 |
-| method | `MainWindow._v2_cost_totals_note `(private)`` | 5437 | 状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。 |
-| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 5448 |  |
-| method | `MainWindow.update_data_stats` | 5543 |  |
-| method | `MainWindow.update_selection_stats` | 5608 |  |
-| method | `MainWindow.selection_stats_text` | 5613 |  |
-| method | `MainWindow.show_column_menu` | 5633 |  |
-| method | `MainWindow.toggle_cost_grouping` | 5644 |  |
-| method | `MainWindow.record_at_model_row` | 5651 |  |
-| method | `MainWindow.open_scope_excel` | 5659 |  |
-| method | `MainWindow.show_header_menu` | 5666 |  |
-| method | `MainWindow.sort_table_by_column` | 5703 |  |
-| method | `MainWindow.clear_sort_for_column` | 5711 |  |
-| method | `MainWindow.clear_all_sorts` | 5717 |  |
-| method | `MainWindow.refresh_sort_indicators` | 5722 |  |
-| method | `MainWindow.show_header_filter_dialog` | 5739 |  |
-| method | `MainWindow.column_filter_is_active` | 5764 |  |
-| method | `MainWindow.handle_table_double_click` | 5773 |  |
-| method | `MainWindow.show_table_context_menu` | 5782 |  |
-| method | `MainWindow.copy_selection` | 5814 |  |
-| method | `MainWindow.copy_selection_from_table` | 5817 |  |
-| method | `MainWindow._v2_current_view_label `(private)`` | 5838 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
-| method | `MainWindow._v2_export_project_profiles_for_picker `(private)`` | 5858 | [{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。 |
-| method | `MainWindow._v2_export_resolve_pids `(private)`` | 5880 | 解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目); |
-| method | `MainWindow._v2_export_grid_view_specs `(private)`` | 5941 | 供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。 |
-| method | `MainWindow._v2_export_project_hierarchy `(private)`` | 5955 | #15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'\|'all'。 |
-| method | `MainWindow._v2_export_write_workbook `(private)`` | 6072 | 写一个项目的多-sheet xlsx; 同名文件被占用(多半在 Excel 里开着)→ 自动加 (1)/(2)… 后缀重试, |
-| method | `MainWindow._v2_export_capture_state `(private)`` | 6091 |  |
-| method | `MainWindow._v2_export_restore_state `(private)`` | 6103 |  |
-| method | `MainWindow._v2_export_scope_to_project `(private)`` | 6136 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
-| method | `MainWindow._v2_export_render_view `(private)`` | 6155 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
-| method | `MainWindow._v2_export_budget_sheet `(private)`` | 6168 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
-| method | `MainWindow._v2_export_payment_sheet `(private)`` | 6200 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
-| method | `MainWindow._v2_export_pick_columns `(private)`` | 6233 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
-| method | `MainWindow.export_data` | 6286 |  |
-| method | `MainWindow._v2_grid_export_rows `(private)`` | 6377 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
-| method | `MainWindow.export_rows` | 6430 |  |
-| method | `MainWindow.translate_selected_legacy_cells` | 6454 |  |
-| method | `MainWindow.translate_cell_text` | 6474 |  |
-| method | `MainWindow.translate_cell_texts` | 6477 |  |
-| method | `MainWindow._on_translation_finished `(private)`` | 6496 |  |
-| method | `MainWindow._on_translation_failed `(private)`` | 6507 |  |
-| method | `MainWindow.show_about` | 6519 |  |
-| function | `_write_boot_log `(private)`` | 6563 | 每次启动写一行到 %APPDATA%\CostFlow\boot.log: 时间+版本+sys.executable+install_dir+ |
-| function | `_close_splash `(private)`` | 6641 | 关闭 PyInstaller 启动闪屏 (pyi_splash). 永不抛 — 源码运行/无闪屏时静默跳过。 |
-| function | `main` | 6656 |  |
+| method | `MainWindow._v2_on_background_sync_started `(private)`` | 696 | A2(#11/#12): 开机自动对齐(converge)开始 → 状态栏提示「正在从云端同步数据…」。 |
+| method | `MainWindow._v2_on_background_sync_failed `(private)`` | 707 | A2: 后台同步/对齐失败也要清掉「正在从云端同步…」提示(否则卡在屏上)。 |
+| method | `MainWindow._v2_sync_count `(private)`` | 717 | 从 push/pull 结果里把若干计数键相加; source_applied 是 list 按长度计。容错: 缺键/非字典→0。 |
+| method | `MainWindow._v2_show_sync_direction `(private)`` | 733 | S1(报障 #3): 把「正在导入」笼统提示拆成 ⬆上传 / ⬇下载 两个方向, 短暂显示在状态栏。 |
+| method | `MainWindow._v2_on_background_sync_finished `(private)`` | 754 | 后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。 |
+| method | `MainWindow._v2_toggle_recompute_pause `(private)`` | 874 | 切换「暂停重算」。暂停=只停界面重算/重画(_v2_refresh_grid / _v2_refresh_all_views / |
+| method | `MainWindow._v2_force_recompute_now `(private)`` | 884 | 「立即重算」菜单: 解除暂停(若在暂停)并强制把当前数据完整算一遍刷新一次。 |
+| method | `MainWindow._v2_unpause_recompute `(private)`` | 889 | 解除暂停的单一入口(供按钮 / 立即重算 / 切视角 共用)。 |
+| method | `MainWindow._v2_enter_batch_edit_dialog `(private)`` | 925 | 登记一个「上级完整行」类弹窗进入批量编辑模式。 |
+| method | `MainWindow._v2_exit_batch_edit_dialog `(private)`` | 942 | 弹窗关闭: 递减批量编辑计数; 归零且期间有积累改动 → 一次性完整刷新。 |
+| method | `MainWindow._v2_update_pause_ui `(private)`` | 955 | 同步「暂停重算」按钮外观 + 状态栏常驻提示。 |
+| method | `MainWindow._v2_show_restore_preview `(private)`` | 984 | §5.5 数据恢复: 选项目 + 时间点(本地快照)→ 预览会改哪些行 → 勾选 + 输项目名确认 → 执行恢复 |
+| method | `MainWindow._v2_show_reconcile `(private)`` | 1005 | C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。 |
+| method | `MainWindow._v2_on_update_check `(private)`` | 1024 | 硬化 A4: 后台更新检查结果回 UI 线程。版本过旧 → 切只读 + 提示; 有新版 → 提醒一次。 |
+| method | `MainWindow._v2_on_update_check_failed `(private)`` | 1096 | 更新检查失败(读不到清单/离线/没配地址)→ 安静降级, 绝不锁只读、不打扰。 |
+| method | `MainWindow._v2_enter_readonly_old_version `(private)`` | 1100 | 兜底: 进入只读模式(可看不可改)。用于「强制更新」但更新不可行时, 绝不把人锁死在数据外。 |
+| method | `MainWindow._v2_force_update_or_readonly `(private)`` | 1108 | ★强制更新闸(owner 2026-06-23): 版本过旧(低于 min_supported)→ 必须更新才能继续使用, |
+| method | `MainWindow._v2_start_forced_update `(private)`` | 1146 | 模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。 |
+| method | `MainWindow._v2_start_update_download `(private)`` | 1243 | 一键更新: 下载更新包→校验→换码→重启(Phase 6)。仅打包(冻结)版可用。 |
+| method | `MainWindow._v2_manual_check_update `(private)`` | 1339 | 手动「检查更新…」: 取清单地址(超管可现场填并存)→ 后台检查 → 复用 _v2_on_update_check。 |
+| method | `MainWindow._v2_user_management `(private)`` | 1390 |  |
+| method | `MainWindow._v2_ai_gateway_admin `(private)`` | 1403 | 超管「AI 设置」: 换供应商/模型 + 输入各家 key(只存服务器/打码) + 看默认额度。 |
+| method | `MainWindow._v2_online_sessions `(private)`` | 1421 |  |
+| method | `MainWindow._v2_start_presence `(private)`` | 1431 | Begin heartbeating this session to the server (so admins see who's online). |
+| method | `MainWindow._v2_flush_presence_warning `(private)`` | 1457 | Show a pending multi-login reminder (always called on the UI thread). |
+| method | `MainWindow._v2_heartbeat_tick `(private)`` | 1470 |  |
+| method | `MainWindow._v2_stop_presence `(private)`` | 1493 | Stop the heartbeat and drop this session (logout / close). Best-effort. |
+| method | `MainWindow._v2_change_password `(private)`` | 1509 |  |
+| method | `MainWindow._v2_logout `(private)`` | 1518 |  |
+| method | `MainWindow._v2_perf `(private)`` | 1551 |  |
+| method | `MainWindow._v2_on_toggle_fast_path `(private)`` | 1563 | 切换「编辑提速(后台重算)」: 写本地设置 perf.fast_path + 即时更新缓存(下次刷新按新值)。 |
+| method | `MainWindow._load_source_meta `(private)`` | 1576 |  |
+| method | `MainWindow._set_source_meta `(private)`` | 1590 |  |
+| method | `MainWindow._format_source_meta_text `(private)`` | 1606 |  |
+| method | `MainWindow._update_source_meta_label `(private)`` | 1619 |  |
+| method | `MainWindow.closeEvent` | 1633 |  |
+| method | `MainWindow.script_dir` | 1715 |  |
+| method | `MainWindow.initUI` | 1718 |  |
+| method | `MainWindow.apply_branding` | 2739 |  |
+| method | `MainWindow.excel_requirements_text` | 2744 |  |
+| method | `MainWindow.show_excel_requirements` | 2760 |  |
+| method | `MainWindow.add_combo_condition_row` | 2765 |  |
+| method | `MainWindow.remove_combo_condition_row` | 2768 |  |
+| method | `MainWindow.combo_conditions` | 2771 |  |
+| method | `MainWindow._v2_on_project_filter_expand `(private)`` | 2774 | 项目筛选浮层下拉开/关时, 抑制/恢复 ribbon "点外部自动收起"。 |
+| method | `MainWindow.adjust_controls_splitter_height` | 2785 |  |
+| method | `MainWindow.show_detached_table` | 2801 |  |
+| method | `MainWindow._toggle_row_height `(private)`` | 2830 |  |
+| method | `MainWindow.apply_auto_row_height` | 2838 |  |
+| method | `MainWindow.reset_row_height` | 2853 |  |
+| method | `MainWindow.set_table_sorting_enabled` | 2870 |  |
+| method | `MainWindow.refresh_table_row_heights` | 2875 |  |
+| method | `MainWindow._v2_wire_widget_tables `(private)`` | 2910 | owner 2026-06-26 (560 后续): 给 widget 视图(付款/项目预算/指标)内所有 QTableView 接选区合计。 |
+| method | `MainWindow._v2_wire_selection_stats `(private)`` | 2922 | owner 2026-06-26 (560 后续): 给任意 QTableView 接选区合计 —— 选区变化即更新底部 |
+| method | `MainWindow._selection_amount_values `(private)`` | 2939 | 选中单元格的数值列表(选区合计纯逻辑, 易测): ``cols`` 非 None(主网格 GridModel) 只取 |
+| method | `MainWindow._v2_update_selection_stats `(private)`` | 2963 | Recompute and display selection-amount statistics for ``grid`` (默认主网格)。 |
+| method | `MainWindow._apply_default_combo_conditions `(private)`` | 3004 | Seed the v2 ComboFilterPanel with the user's preferred defaults. |
+| method | `MainWindow._scope_bar_action `(private)`` | 3043 | Open the Excel file backing the clicked scope-bar button. |
+| method | `MainWindow._show_scope_file_menu `(private)`` | 3096 |  |
+| method | `MainWindow._v2_build_contracts_by_row `(private)`` | 3110 | Return a ``row_id -> contract dict`` mapping the presenter accepts. |
+| method | `MainWindow._v2_commitment_by_code `(private)`` | 3180 | v18 承诺口径(owner 2026-06-20): 当前范围每叶子码「已签合同承诺额」, 供 presenter 各视角逐码 |
+| method | `MainWindow._v2_on_zoom_changed `(private)`` | 3203 | 主网格缩放倍率变化 → 状态栏显示 %(Excel 式)。 |
+| method | `MainWindow._v2_reset_zoom `(private)`` | 3212 | 点状态栏缩放标签 / 工具菜单 → 主网格复位 100%。 |
+| method | `MainWindow._v2_toggle_frameless `(private)`` | 3221 | 切换无边框窗口(owner 2026-06-20, **默认关**)。开 → 既有深色顶栏(menuWidget)当标题栏 |
+| method | `MainWindow._v2_scoped_contract_maps `(private)`` | 3234 | 本批5: 把合同匹配结果的「按(项目,码)」聚合, 收敛成当前在册项目的「按码」聚合。 |
+| method | `MainWindow._v2_contract_match_fingerprint `(private)`` | 3285 | 修#1 (卡顿·合同匹配缓存·2026-06-24): match_contracts 全部输入的廉价指纹。 |
+| method | `MainWindow._v2_compute_contract_match `(private)`` | 3333 | 重算合同匹配(重活, 仅缓存失效时调用)。取全部叶子 + 全部合同 → match_contracts。 |
+| method | `MainWindow._v2_on_row_clicked `(private)`` | 3455 |  |
+| method | `MainWindow._v2_on_row_double_clicked `(private)`` | 3458 | Placeholder double-click handler (Batch B will wire this up |
+| method | `MainWindow._v2_grid_row_by_id `(private)`` | 3484 |  |
+| method | `MainWindow._v2_open_cost_summary_project `(private)`` | 3493 | 双击成本汇总某行 → 严格按照该 bucket 的 record_ids 钻取展示。 |
+| method | `MainWindow._v2_get_cost_summary_token_overrides `(private)`` | 3541 | 读取 token → 目标 bucket project_key 的映射 override。 |
+| method | `MainWindow._v2_set_cost_summary_token_overrides `(private)`` | 3563 |  |
+| method | `MainWindow._v2_commit_project_mapping_service_changes `(private)`` | 3577 | Persist mapping-editor changes through the redesign service layer. |
+| method | `MainWindow._v2_project_mapping_service `(private)`` | 3619 | Build the project mapping service with live auto-recognition support. |
+| method | `MainWindow._v2_project_mapping_metadata `(private)`` | 3644 |  |
+| method | `MainWindow._v2_project_mapping_item_text `(private)`` | 3663 |  |
+| method | `MainWindow._v2_open_mapping_editor `(private)`` | 3686 | 成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。 |
+| method | `MainWindow._v2_cost_summary_mapping_allowed `(private)`` | 3938 |  |
+| method | `MainWindow._v2_grid_row_values_for_context `(private)`` | 3959 |  |
+| method | `MainWindow._v2_record_id_for_grid_row `(private)`` | 3974 |  |
+| method | `MainWindow._v2_selection_context_for_action_service `(private)`` | 3984 |  |
+| method | `MainWindow._v2_right_click_service_actions `(private)`` | 4040 |  |
+| method | `MainWindow._v2_show_right_click_details `(private)`` | 4063 |  |
+| method | `MainWindow._v2_format_modify_details_payload `(private)`` | 4101 |  |
+| method | `MainWindow._v2_show_cost_code_explanation_for_grid `(private)`` | 4156 |  |
+| method | `MainWindow._v2_show_contract_for_row `(private)`` | 4184 | 第二验收批·本批5: 科目视角右键「查看该笔合同」→ 弹只读窗看该合同台账内容。 |
+| method | `MainWindow._v2_open_contract_links `(private)`` | 4210 | owner 2026-06-27: 科目视角双击「合同范围」/右键 → 打开该格对应合同的预览/下载链接(可多合同各开一个)。 |
+| method | `MainWindow._v2_show_budget_detail_for_code `(private)`` | 4252 | 科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。 |
+| method | `MainWindow._v2_open_scoped_project_window `(private)`` | 4278 |  |
+| method | `MainWindow._v2_scoped_summary_rows `(private)`` | 4293 |  |
+| method | `MainWindow._v2_main_grid_cost_summary_rows_for_scope `(private)`` | 4330 |  |
+| method | `MainWindow._v2_record_ids_matching_scope `(private)`` | 4379 |  |
+| method | `MainWindow._v2_resolve_project_id_for_token `(private)`` | 4407 |  |
+| method | `MainWindow._v2_record_ids_from_engine_for_scope `(private)`` | 4424 |  |
+| method | `MainWindow._v2_sync_flow_recognition_for_scope `(private)`` | 4472 |  |
+| method | `MainWindow._v2_prepare_scoped_workbench_data `(private)`` | 4514 | Persist in-memory split rows so scoped analysis presenters can read SQLite. |
+| method | `MainWindow._v2_open_scoped_cost_summary_window `(private)`` | 4563 |  |
+| method | `MainWindow._v2_hide_selected_columns `(private)`` | 4616 |  |
+| method | `MainWindow._v2_show_cost_code_explanation `(private)`` | 4637 | Popup the English + Chinese explanation for the cell's cost code. |
+| method | `MainWindow._v2_is_admin_user `(private)`` | 4666 | 当前操作者是否 admin/super_admin（放开数据列编辑 + 管理员菜单可见性）。 |
+| method | `MainWindow._v2_show_parent_row_content `(private)`` | 4688 | 条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分 |
+| method | `MainWindow._v2_open_rowset_dialog `(private)`` | 4766 | 条 1/5/15: 可复用「行集」弹窗。``build_rows_fn(show_all_columns)`` 返回 |
+| method | `MainWindow._v2_show_contract_processes `(private)`` | 4911 | 条 5: 弹窗展示某合同涉及的全部流程(及其拆分行), 按 流程→cost code 顺序平铺, |
+| method | `MainWindow.refresh_door_filter_options` | 5021 |  |
+| method | `MainWindow.selected_sources` | 5024 |  |
+| method | `MainWindow.selected_statuses` | 5027 |  |
+| method | `MainWindow._checked_or_unrestricted `(private)`` | 5031 | 勾选的数据集; 全部勾选 → 空集(accepts_primary_filters 视空集为不过滤)。 |
+| method | `MainWindow.selected_combo_fields` | 5042 |  |
+| method | `MainWindow.clear_combo_filter` | 5046 |  |
+| method | `MainWindow.on_project_filter_changed` | 5056 |  |
+| method | `MainWindow.reset_dependent_filters` | 5062 |  |
+| method | `MainWindow.apply_filters_from_user` | 5074 |  |
+| method | `MainWindow._on_source_filter_pending `(private)`` | 5084 | 勾选数据源/状态时只显示“有待确认改动”，不立即重新筛选。 |
+| method | `MainWindow._on_source_filter_confirmed `(private)`` | 5092 | 点击数据源/状态的『确认筛选』后真正应用筛选。 |
+| method | `MainWindow.records_with_cost_subtotals` | 5099 |  |
+| method | `MainWindow.cost_subtotal_record` | 5122 |  |
+| method | `MainWindow.sort_value_for_record` | 5152 |  |
+| method | `MainWindow.apply_sort_columns` | 5162 |  |
+| method | `MainWindow.current_filter_context` | 5170 |  |
+| method | `MainWindow.accepts_primary_filters` | 5176 |  |
+| method | `MainWindow.record_matches_combo_condition` | 5197 |  |
+| method | `MainWindow.record_matches_date_condition` | 5217 |  |
+| method | `MainWindow.accepts_column_filters` | 5236 |  |
+| method | `MainWindow.header_filter_source_records` | 5265 |  |
+| method | `MainWindow.update_selected_doors_label` | 5275 |  |
+| method | `MainWindow.refresh_header_filter_styles` | 5278 |  |
+| method | `MainWindow._v2_widget_view_summary_bar `(private)`` | 5283 | 付款/指标/成本报告/项目预算 等 widget 视图的底部「当前展示」文案; 处理了返回 True。 |
+| method | `MainWindow._v2_update_metric_strip `(private)`` | 5321 | Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。 |
+| method | `MainWindow._v2_scope_cost_totals `(private)`` | 5372 | F2改(#18, owner 2026-06-18): 当前范围(nav 级联范围; 全局=全部项目)的 预算/已发生/待发生/动态 |
+| method | `MainWindow._v2_cost_totals_note_from_footer `(private)`` | 5420 | owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的 |
+| method | `MainWindow._v2_cost_totals_note `(private)`` | 5459 | 状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。 |
+| method | `MainWindow._v2_update_grid_summary_bar `(private)`` | 5470 |  |
+| method | `MainWindow.update_data_stats` | 5565 |  |
+| method | `MainWindow.update_selection_stats` | 5630 |  |
+| method | `MainWindow.selection_stats_text` | 5635 |  |
+| method | `MainWindow.show_column_menu` | 5655 |  |
+| method | `MainWindow.toggle_cost_grouping` | 5666 |  |
+| method | `MainWindow.record_at_model_row` | 5673 |  |
+| method | `MainWindow.open_scope_excel` | 5681 |  |
+| method | `MainWindow.show_header_menu` | 5688 |  |
+| method | `MainWindow.sort_table_by_column` | 5725 |  |
+| method | `MainWindow.clear_sort_for_column` | 5733 |  |
+| method | `MainWindow.clear_all_sorts` | 5739 |  |
+| method | `MainWindow.refresh_sort_indicators` | 5744 |  |
+| method | `MainWindow.show_header_filter_dialog` | 5761 |  |
+| method | `MainWindow.column_filter_is_active` | 5786 |  |
+| method | `MainWindow.handle_table_double_click` | 5795 |  |
+| method | `MainWindow.show_table_context_menu` | 5804 |  |
+| method | `MainWindow.copy_selection` | 5836 |  |
+| method | `MainWindow.copy_selection_from_table` | 5839 |  |
+| method | `MainWindow._v2_current_view_label `(private)`` | 5860 | 当前视图的中文名(给导出 sheet 命名); 取不到时回退"数据"。 |
+| method | `MainWindow._v2_export_project_profiles_for_picker `(private)`` | 5880 | [{pid,name,project_type,cost_owner}] 供 ProjectPickerDialog(它按类型/经办人二级筛选)。 |
+| method | `MainWindow._v2_export_resolve_pids `(private)`` | 5902 | 解析要导出的项目: 'selected'=弹 ProjectPickerDialog 让用户选(预选当前筛选的项目); |
+| method | `MainWindow._v2_export_grid_view_specs `(private)`` | 5963 | 供选列对话框/测试: 走主 grid 的视角 (ViewMode, 名)。 |
+| method | `MainWindow._v2_export_project_hierarchy `(private)`` | 5977 | #15: 每个选中项目导出一个多-sheet Excel(各视角, **所见即所得**)。mode='selected'\|'all'。 |
+| method | `MainWindow._v2_export_write_workbook `(private)`` | 6094 | 写一个项目的多-sheet xlsx; 同名文件被占用(多半在 Excel 里开着)→ 自动加 (1)/(2)… 后缀重试, |
+| method | `MainWindow._v2_export_capture_state `(private)`` | 6113 |  |
+| method | `MainWindow._v2_export_restore_state `(private)`` | 6125 |  |
+| method | `MainWindow._v2_export_scope_to_project `(private)`` | 6158 | 把 live grid scope 到单个项目(与级联下钻同一口径): nav_scope + 项目筛选 + 成本汇总维度。 |
+| method | `MainWindow._v2_export_render_view `(private)`` | 6177 | 切到该视角并渲染进 live grid(供 export_snapshot 读真实合并/样式)。``drop_columns`` = 本视角 |
+| method | `MainWindow._v2_export_budget_sheet `(private)`` | 6190 | 项目预算 sheet(所见即所得): 把预算工作簿 scope 到该项目、重载, 取当前预算版本表(BudgetSheetWidget |
+| method | `MainWindow._v2_export_payment_sheet `(private)`` | 6222 | 付款视角 sheet(所见即所得): 已 scope 到该项目, 切到付款视角(载入付款控件)再用其自身 |
+| method | `MainWindow._v2_export_pick_columns `(private)`` | 6255 | owner #4(2026-06-19): 导出前按视角选列(默认全选, 取消勾选=不导该列, 尤其科目视角)。 |
+| method | `MainWindow.export_data` | 6308 |  |
+| method | `MainWindow._v2_grid_export_rows `(private)`` | 6399 | Build dict-rows for a WYSIWYG export from the active v2 grid. |
+| method | `MainWindow.export_rows` | 6452 |  |
+| method | `MainWindow.translate_selected_legacy_cells` | 6476 |  |
+| method | `MainWindow.translate_cell_text` | 6496 |  |
+| method | `MainWindow.translate_cell_texts` | 6499 |  |
+| method | `MainWindow._on_translation_finished `(private)`` | 6518 |  |
+| method | `MainWindow._on_translation_failed `(private)`` | 6529 |  |
+| method | `MainWindow.show_about` | 6541 |  |
+| function | `_write_boot_log `(private)`` | 6585 | 每次启动写一行到 %APPDATA%\CostFlow\boot.log: 时间+版本+sys.executable+install_dir+ |
+| function | `_close_splash `(private)`` | 6663 | 关闭 PyInstaller 启动闪屏 (pyi_splash). 永不抛 — 源码运行/无闪屏时静默跳过。 |
+| function | `main` | 6678 |  |
 
 ## Cluster: `costflow/app/controllers` {#cluster-costflow-app-controllers}
 
