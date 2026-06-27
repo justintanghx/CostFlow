@@ -43,6 +43,12 @@ MAX_ATTEMPTS = 5
 #: 置环境变量 ``COSTFLOW_SYNC_IDLE_GATE=0`` 即反向回到"每轮都 checkpoint"老行为(零数据变)。
 SYNC_IDLE_GATE = os.environ.get("COSTFLOW_SYNC_IDLE_GATE", "1") != "0"
 
+#: P1 空转预检(2026-06-27): pull 前先一次 RPC ``cf_any_changes`` 问服务器「任一镜像表有没有新行」,
+#: 全无才跳过 27 表逐表 pull(实测空转 tick 27 round-trip ≈1.4s → 一次 RPC ≈ms)。**需服务器先跑
+#: admin_service/sync_idle_precheck.sql** 建该 RPC; 没建/出错 → any_changes_since 返 None → 不跳过照常
+#: 全量 pull(fail-safe 不遗漏)。默认**关**(=1 开): 服务器建好 RPC + owner 真机验空转降幅后再翻默认开。
+SYNC_IDLE_PRECHECK = os.environ.get("COSTFLOW_SYNC_IDLE_PRECHECK", "0") == "1"
+
 #: H2 体检守卫每进程只跑一次的标志(首次成功 push 时在后台同步线程归一 content_hash, 之后跳过)。
 _HASH_HC_RAN = False
 
@@ -435,6 +441,13 @@ class SyncEngine:
             result["status"] = "offline"
             return result
 
+        # P1 空转预检(2026-06-27): 先一次 RPC 问服务器「有没有任何镜像表有新行」, 确认**全无变化**才跳过
+        # 下面 27 表逐表 pull(实测空转 tick 27 round-trip ≈1.4s → 一次 RPC ≈ms)。★fail-safe(铁律 不遗漏):
+        # 仅当服务器**明确**答"无变化"才跳过; RPC 不可用/出错/不确定 → 照常全量 pull, 绝不因预检漏拉。
+        if SYNC_IDLE_PRECHECK and self._idle_precheck_says_no_changes():
+            result["idle_skipped"] = True
+            return result
+
         # 卡顿根治(2026-06-23): 收集本周期要推进的各表水位线, 循环结束后**一个事务一次性写**。原先
         # 每表一条独立 INSERT OR REPLACE INTO sync_state 各抢一次全局写锁 → 十几条串行抢锁、每条等 1-6s,
         # 把主线程的状态栏刷新饿死几十秒(日志 _safe_sync 写风暴)。批量只把 N 次抢锁并成 1 次, 不改写入内容。
@@ -789,6 +802,23 @@ class SyncEngine:
             (etype,),
         )
         return {str(r["entity_key"]) for r in rows}
+
+    def _idle_precheck_says_no_changes(self) -> bool:
+        """P1 空转预检: 服务器是否**确认**「无任何镜像表有 ``updated_at > 本表水位线`` 的行」(可跳过 27
+        表逐表 pull)。
+
+        ★fail-safe(铁律 不遗漏): 仅当服务器 RPC **明确**返回 ``False``(无变化)才返 True(可跳过); RPC
+        不可用/出错/不确定(``None``)或答有变化(``True``)→ 返 False(调用方照常全量 pull, 绝不漏拉)。
+        水位线用与 pull 循环**同一** ``_pull_watermark``, 服务器逐表 ``exists(updated_at>wm)`` 与本地逐表
+        pull 判定一致; 空表(无行)→服务器 exists=false 不误报、慢表(水位线低)→exists 查得到不漏报。"""
+        try:
+            wms = {
+                MIRROR_ENTITIES[et].table: self._pull_watermark(et) for et in MIRROR_ENTITIES
+            }
+        except Exception:  # noqa: BLE001 — 取水位线失败 → 不跳过(fail-safe)
+            return False
+        changed = self.cloud.any_changes_since(wms)
+        return changed is False
 
     def _pull_watermark(self, etype: str) -> float:
         row = self.db.fetchone("SELECT value FROM sync_state WHERE key=?", (f"pull_wm:{etype}",))

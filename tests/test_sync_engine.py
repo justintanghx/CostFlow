@@ -19,13 +19,26 @@ from costflow.services.sync_engine import MAX_ATTEMPTS, SyncEngine
 class _FakeCloud:
     """Records PostgREST upserts and serves canned remote rows instead of hitting a server."""
 
-    def __init__(self, *, configured: bool = True, logged_in: bool = True, remote: dict = None):
+    def __init__(
+        self,
+        *,
+        configured: bool = True,
+        logged_in: bool = True,
+        remote: dict = None,
+        any_changes=None,
+    ):
         self.is_configured = configured
         self.is_logged_in = logged_in
         self.pushed: list[tuple[str, list[dict]]] = []
         self.cell_state_calls = 0
         self.remote: dict = remote or {}  # table -> list[dict] (each dict has updated_at)
         self.pull_remote_calls = 0
+        self._any_changes = any_changes  # P1 预检 RPC 返回: True/False/None
+        self.any_changes_calls = 0
+
+    def any_changes_since(self, watermarks):
+        self.any_changes_calls += 1
+        return self._any_changes
 
     def push_rows(self, table, rows):
         self.pushed.append((table, [dict(r) for r in rows]))
@@ -68,6 +81,40 @@ def _seed_profile(db, project_id="S0001", **cols):
     keys = ", ".join(base)
     qs = ", ".join("?" for _ in base)
     db.execute(f"INSERT INTO cloud_project_profile({keys}) VALUES({qs})", tuple(base.values()))
+
+
+def test_idle_precheck_skips_pull_when_server_says_no_changes(tmp_path, monkeypatch):
+    # P1: flag 开 + 服务器明确答"无变化"→ 跳过 27 表逐表 pull(空转止血)。
+    import costflow.services.sync_engine as se
+
+    monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", True)
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(any_changes=False, remote={"cloud_project_master": [{"updated_at": "9.0"}]})
+    res = SyncEngine(cloud, db).pull()
+    assert res.get("idle_skipped") is True
+    assert res["applied"] == 0
+    assert cloud.any_changes_calls == 1  # 调了一次预检 RPC
+
+
+def test_idle_precheck_fail_safe_does_not_skip(tmp_path, monkeypatch):
+    # P1 fail-safe(铁律 不遗漏): 服务器答"有变化"(True)或 RPC 不可用(None)→ 绝不跳过, 照常全量 pull。
+    import costflow.services.sync_engine as se
+
+    monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", True)
+    db = open_db(str(tmp_path / "t.db"))
+    res_changes = SyncEngine(_FakeCloud(any_changes=True), db).pull()
+    assert res_changes.get("idle_skipped") is None  # 有变化 → 不跳过
+    res_unavail = SyncEngine(_FakeCloud(any_changes=None), db).pull()
+    assert res_unavail.get("idle_skipped") is None  # RPC 不可用 → fail-safe 不跳过
+
+
+def test_idle_precheck_off_by_default_no_rpc_call(tmp_path):
+    # 默认 flag 关 → 不调预检 RPC、不跳过(零行为变化, 服务器没建 RPC 时也安全)。
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _FakeCloud(any_changes=False)
+    res = SyncEngine(cloud, db).pull()
+    assert res.get("idle_skipped") is None
+    assert cloud.any_changes_calls == 0
 
 
 def test_partial_payload_pushes_full_canonical_row(tmp_path):

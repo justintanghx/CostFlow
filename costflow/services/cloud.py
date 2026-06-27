@@ -813,6 +813,24 @@ class CloudClient:
             pass
         return ()
 
+    def any_changes_since(self, watermarks: Dict[str, float]) -> Optional[bool]:
+        """P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有
+        ``updated_at > 本表水位线`` 的行」。``True`` = 有(需拉); ``False`` = 全无(可跳过 27 表逐表 pull,
+        把空转 tick 的 27 round-trip ≈1.4s 砍成一次 ≈ms)。
+
+        ★返回 ``None`` = RPC 不存在(服务器还没跑 SQL)/网络错/未登录 —— 调用方据此 **fail-safe**: 一律
+        照常全量 pull, 绝不因预检漏拉(铁律 不遗漏)。``watermarks`` 必须是调用方 pull 循环用的**同一**
+        每表水位线 {table: wm}, 这样服务器逐表 ``exists(updated_at>wm)`` 与本地逐表 pull 判定完全一致。"""
+        if not (self.is_configured and self.is_logged_in):
+            return None
+        try:
+            c = self._ensure_client()
+            resp = c.rpc("cf_any_changes", {"wms": watermarks}).execute()
+            val = getattr(resp, "data", None)
+            return val if isinstance(val, bool) else None
+        except Exception:  # noqa: BLE001 — RPC 缺失/网络错 → None → 调用方全量 pull(fail-safe)
+            return None
+
     def pull_rows(self, table: str, since: float = 0.0) -> List[Dict[str, object]]:
         """拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。
 
