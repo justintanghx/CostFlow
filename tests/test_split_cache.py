@@ -122,6 +122,22 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.assertEqual(restored.all_rows["1-L2-0"].warning_flags, ["check"])
         self.assertEqual(restored.all_rows["1-L2-1"].split_amount, 200.0)
 
+    def test_finalize_recognition_realign_advances_fp_without_touching_rows(self):
+        # P3(增补16·P3-2): 增量重识别收口只把 meta 指纹推进到新值(下次启动判 fresh 不再全量重拆),
+        # 且**绝不删/改任何 split_rows**(契约: 不写不删行)。
+        engine = self._engine_with_rows()
+        self.service.store_all(self.excel_path, "fp-old", engine)
+        self.assertEqual(self.service.persisted_row_count(), 3)
+        self.assertEqual(self.service.cached_fingerprint(self.excel_path), "fp-old")
+
+        self.service.finalize_recognition_realign(self.excel_path, "fp-new-dict", engine)
+        self.assertEqual(self.service.cached_fingerprint(self.excel_path), "fp-new-dict")
+        self.assertEqual(
+            self.service.persisted_row_count(),
+            3,
+            "★finalize_recognition_realign 不得动任何 split_rows",
+        )
+
     def test_sqlite_source_revision_stable_and_changes_on_import(self):
         first = compute_source_revision(self.db, SQLITE_FLOW_SOURCE)
         self.assertTrue(first)

@@ -666,6 +666,30 @@ class SplitCacheService:
         self._meta.set(excel_path, fingerprint, row_count, record_count)
         clear_revision_cache(self.db)
 
+    def finalize_recognition_realign(
+        self,
+        excel_path: str,
+        fingerprint: str,
+        engine: SplitEngine,
+    ) -> None:
+        """P3(增补16): 增量重识别(``re_recognize_flows`` 对**全部非冻结 record** 重识别并落库)后,
+        把缓存指纹推进到**当前**值, 使下次启动 ``status.fresh=True`` 不再全量重拆(治"导入完成"风暴)。
+
+        ★调用契约(铁律·漏拆=旧数据, 绝不可破): **仅**在『已对全部非冻结 record 调过
+        ``re_recognize_flows`` 且把改了码的 record 落库』之后调用。任何只覆盖部分 record 的路径
+        (单格编辑、部分 hydrate、只换 index 未重识别)**禁止**调用——否则指纹被谎报成新值, 未重识别的
+        record 在 DB 里留旧码 → 下次启动判 fresh 跳过重拆 → 永久旧数据(踩红线)。``fingerprint`` 必须是
+        ``compute_cache_fingerprint(db, source)`` 的最新值(已含新 dict_fp/ledger_fp)。
+
+        与 ``finalize_incremental`` 的区别: 重识别**不改结构**(不增删 record/不动 split_amount), 故
+        **不做孤儿清理**(那是源行删除场景, 此处无源行变化, 跳过更安全=绝不删任何 split_rows); 只刷
+        meta 指纹 + 清进程内指纹缓存。本方法**不写/不删任何 split_rows**。
+        """
+        row_count = self.persisted_row_count()
+        record_count = len(getattr(engine, "rows_by_record", {}) or {})
+        self._meta.set(excel_path, fingerprint, row_count, record_count)
+        clear_revision_cache(self.db)
+
     # ---- incremental update ----------------------------------------------
     def update_for_records(
         self,
