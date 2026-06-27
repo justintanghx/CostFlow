@@ -163,22 +163,22 @@ _Shared cost rollup helpers for all v2 grid views.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `to_float` | 17 |  |
-| function | `leaf_items` | 24 | Return leaf split rows from a bucket, excluding visible parents. |
-| function | `project_recognition_row` | 42 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
-| function | `flow_amount` | 61 | Sum source flow Amount once per record. |
-| function | `split_amount` | 75 | Sum leaf split amounts once. |
-| function | `contract_incurred_amount` | 82 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
-| function | `paid_amount` | 141 | Payment total uses the actual leaf split rows. |
-| class | `DynamicCost` | 149 |  |
-| function | `code_ancestors` | 161 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
-| function | `hierarchy_rollup` | 180 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
-| function | `budget_leaf_codes` | 221 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
-| function | `dynamic_cost` | 243 | 动态成本 = 已发生 + 待发生(纯数值, 不返 None)。 |
-| function | `compute_three_cols` | 268 | owner 2026-06-24 大改造统一公式: 返叶子的 (待发生, 预算超支, 预算结余) 三元组。 |
-| function | `code_level` | 317 | Cost Code 层级: 一级 ``aa-00-0000`` → 1; 二级 ``aa-bb-0000`` → 2; 三级 ``aa-bb-cccc`` → 3; |
-| function | `sum_three_cols` | 332 | None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。 |
-| function | `three_cols_by_level` | 350 | owner 2026-06-26(560 报障): 待发生/预算超支/预算结余 = 「二级行算·一级汇总二级·三级空白」。 |
+| function | `to_float` | 24 |  |
+| function | `leaf_items` | 31 | Return leaf split rows from a bucket, excluding visible parents. |
+| function | `project_recognition_row` | 49 | 两层: 项目识别落在取数叶子(无需拆分行 L0 / 拆分科目行 L3)自身。 |
+| function | `flow_amount` | 68 | Sum source flow Amount once per record. |
+| function | `split_amount` | 82 | Sum leaf split amounts once. |
+| function | `contract_incurred_amount` | 89 | 已发生成本（动态成本大改造 II, R16; 承诺口径统一 owner 2026-06-20）。 |
+| function | `paid_amount` | 148 | Payment total uses the actual leaf split rows. |
+| class | `DynamicCost` | 156 |  |
+| function | `code_ancestors` | 168 | 该 Cost Code 的上级码（不含自身）: 三级 ``aa-bb-cccc`` → [``aa-bb-0000``, ``aa-00-0000``]; |
+| function | `hierarchy_rollup` | 187 | 把「每个码自己的金额」按 Cost Code 层级**纯求和**卷成「每个码的汇总金额」。 |
+| function | `budget_leaf_codes` | 228 | 返回「应计入预算合计的码」——每条预算只在其**最细层级**算一次, 防小计行与明细行预算翻倍。 |
+| function | `dynamic_cost` | 250 | 动态成本 = 已发生 + 待发生(纯数值, 不返 None)。 |
+| function | `compute_three_cols` | 275 | owner 2026-06-24 大改造统一公式: 返叶子的 (待发生, 预算超支, 预算结余) 三元组。 |
+| function | `code_level` | 332 | Cost Code 层级: 一级 ``aa-00-0000`` → 1; 二级 ``aa-bb-0000`` → 2; 三级 ``aa-bb-cccc`` → 3; |
+| function | `sum_three_cols` | 347 | None-aware 求和三元组 (待发生, 超支, 结余): None 当 0 加, 但某列**全** None → 该列保 None(空白)。 |
+| function | `three_cols_by_level` | 365 | owner 2026-06-26(560 报障): 待发生/预算超支/预算结余 = 「二级行算·一级汇总二级·三级空白」。 |
 
 ### `costflow/db.py`
 

@@ -7,11 +7,18 @@ should format the returned numbers, not recalculate them independently.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 _CODE_RE = re.compile(r"^\s*(\d+)-(\d+)-(\d+)\s*$")
+
+#: bug#4 场景2(owner 铁律「用户改过的单元格永不被重算覆盖」): 用户把"待发生"清空(override_value='')是
+#: **用户值**(=该码无待发生), 必须当覆盖 honored、绝不当"无覆盖"去重 derive b-i(否则删了过会又被重算补回
+#: =还原)。纯函数判定改动、**零额外查询/循环**(O(1) 比较, 不增任何卡顿)。默认开; 置
+#: ``COSTFLOW_HONOR_EMPTY_OVERRIDE=0`` 回退旧"空串=无覆盖"语义。
+_HONOR_EMPTY_OVERRIDE = os.environ.get("COSTFLOW_HONOR_EMPTY_OVERRIDE", "1") != "0"
 
 
 def to_float(value) -> float:
@@ -293,10 +300,16 @@ def compute_three_cols(
     b = round(to_float(budget), 2)
     if has_budget is None:
         has_budget = bool(b)
-    has_override = override_unincurred not in (None, "")
+    # bug#4 场景2: 用户清空待发生(override='')= 用户值(空), honored、不重 derive(见 _HONOR_EMPTY_OVERRIDE)。
+    if _HONOR_EMPTY_OVERRIDE:
+        has_override = override_unincurred is not None
+    else:
+        has_override = override_unincurred not in (None, "")
 
-    if has_override:
-        un_val: Optional[float] = round(to_float(override_unincurred), 2)
+    if has_override and str(override_unincurred).strip() == "":
+        un_val: Optional[float] = None  # 用户显式清空待发生 → 空白, 绝不回退 b-i 重算
+    elif has_override:
+        un_val = round(to_float(override_unincurred), 2)
     elif not has_budget:
         un_val = None
     elif b > i:
@@ -306,8 +319,10 @@ def compute_three_cols(
 
     dyn = round(i + (un_val if un_val is not None else 0.0), 2)
 
-    if not has_budget and not has_override:
-        return (un_val, None, None)  # 无预算无覆盖, 三列全空
+    # 无预算且待发生空(无覆盖 or 用户清空)→ 三列全空。``un_val is None`` 在旧逻辑下恒等于 ``not has_override``
+    # (旧非空覆盖 un_val 必为 float), 仅在"用户清空覆盖"时额外命中 → 防 honor-empty 给无预算码造出假超支。
+    if not has_budget and un_val is None:
+        return (un_val, None, None)
 
     overrun: Optional[float] = round(dyn - b, 2) if dyn > b else None
     surplus: Optional[float] = round(b - dyn, 2) if b > dyn else None

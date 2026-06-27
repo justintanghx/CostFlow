@@ -65,6 +65,24 @@ class ThreeColsFormulaTest(unittest.TestCase):
             _, ovr, sur = compute_three_cols(inc, bud)
             self.assertFalse((ovr or 0) > 0 and (sur or 0) > 0)
 
+    # ---- bug#4 场景2(owner 2026-06-27): 清空待发生不被重算补回 ------------------
+    def test_cleared_unincurred_override_stays_blank_not_rederived(self):
+        # 用户把待发生清空(override='')→ 必须保持空白, 绝不回退 b-i 重算(=owner 报的"删了又还原")。
+        un, ovr, sur = compute_three_cols(50, 200, override_unincurred="")
+        self.assertIsNone(un, "★清空待发生应空白, 不回退 200-50=150")
+        self.assertIsNone(ovr)
+        self.assertEqual(sur, 150.0)  # dyn=incurred50, budget200>50 → 结余150, 无超支
+
+    def test_cleared_unincurred_no_budget_all_blank(self):
+        # 无预算码清空待发生 → 三列全空(honor-empty 不可给无预算码造假超支)。
+        self.assertEqual(compute_three_cols(50, 0, override_unincurred=""), (None, None, None))
+
+    def test_explicit_zero_override_is_zero_not_blank(self):
+        # 显式输入 0(非清空)→ 待发生 0(区别于清空的空白); dyn=incurred → 结余跟随。
+        un, ovr, sur = compute_three_cols(50, 200, override_unincurred="0")
+        self.assertEqual(un, 0.0)
+        self.assertEqual(sur, 150.0)
+
 
 class CodeLevelTest(unittest.TestCase):
     def test_levels(self):
