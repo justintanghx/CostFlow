@@ -1310,36 +1310,36 @@ _Cell-editing, split-row, contract and undo behavior for the main window.._
 | method | `EditingMixin._v2_save_contract_ledger_field `(private)`` | 1353 | 编辑合同台账单元格（动态成本大改造 II, R1: 两层嵌套）。 |
 | method | `EditingMixin._v2_ledger_add_line `(private)`` | 1499 | 合同台账右键「新增明细行」(反馈4a): 给该合同插入一条空明细(归属合同首项目), 供手填码/金额。 |
 | method | `EditingMixin._v2_contract_area_by_project `(private)`` | 1539 | 合同各项目(地址名)→ 建筑面积; 供按面积比例拆分合同金额(反馈4 决策①)。 |
-| method | `EditingMixin._v2_contract_has_user_edited_lines `(private)`` | 1572 | 该合同是否有任一**用户碰过**的明细行 → 自动重识别须整单跳过(owner 铁律)。 |
-| method | `EditingMixin._v2_recognize_all_contract_scopes `(private)`` | 1600 | 用当前字典重识别**所有合同**的「合同范围→Cost Code」并重建明细(item10: 导入科目释义后 |
-| method | `EditingMixin._v2_recognize_all_budgets `(private)`` | 1644 | 用当前字典重识别**所有 current 预算版本**的 Cost Code(item5/owner: 导入科目释义/完整重算后 |
-| method | `EditingMixin._v2_recognize_all_workers `(private)`` | 1694 | 重算(#3, owner 2026-06-18): 用当前科目释义字典批量重识别**工人名单**的 Cost Code(工种→码)。 |
-| method | `EditingMixin._v2_regenerate_contract_lines `(private)`` | 1744 | 按 项目×合同范围识别码 重建一份合同的明细(R1)。 |
-| method | `EditingMixin._v2_save_worker_roster_field `(private)`` | 1802 | 编辑工人名单单元格（动态成本大改造 II, R2）。 |
-| method | `EditingMixin._v2_save_off_process_field `(private)`` | 1881 | 编辑无流程成本单元格(``row_id`` = ``offproc-{id}``, id 空=尾部「新增」行→新建)。 |
-| method | `EditingMixin._v2_contract_options_for_project `(private)`` | 1990 | 归属合同下拉(bug5): 当前项目台账合同 → ``[(label, contract_id)]``。 |
-| method | `EditingMixin._v2_row_project_id `(private)`` | 2050 | 取「归属合同」所在拆分行的项目编码: 识别项目 id 优先, 回退项目名解析。 |
-| method | `EditingMixin._v2_save_attributed_contract `(private)`` | 2072 | 人工指定/清除某条流程的「归属合同」（动态成本大改造 M5 + bug2/bug5 改造）。 |
-| method | `EditingMixin._v2_set_include_in_dynamic `(private)`` | 2175 | 用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。 |
-| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 2249 |  |
-| method | `EditingMixin._v2_write_cell `(private)`` | 2352 | Persist a single cell value and refresh the affected row. |
-| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 2633 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
-| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 2683 | Open a live editable window for split parent rows in current filters. |
-| method | `EditingMixin._v2_save_contract_name `(private)`` | 2825 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
-| method | `EditingMixin._v2_save_contract_planned `(private)`` | 2851 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
-| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 2881 |  |
-| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 2895 |  |
-| method | `EditingMixin._v2_save_contract_amount `(private)`` | 2910 |  |
-| method | `EditingMixin._v2_save_contract_split `(private)`` | 2925 |  |
-| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 2980 |  |
-| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 3042 |  |
-| method | `EditingMixin._v2_save_contract_flags `(private)`` | 3086 |  |
-| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 3099 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
-| method | `EditingMixin._record_by_id `(private)`` | 3113 |  |
-| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 3140 | After an in-memory edit, refresh the matching legacy dict in |
-| method | `EditingMixin._v2_insert_split_child `(private)`` | 3161 |  |
-| method | `EditingMixin._v2_delete_split_row `(private)`` | 3189 |  |
-| method | `EditingMixin._v2_open_batch_replace `(private)`` | 3271 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
+| method | `EditingMixin._v2_user_edited_contract_ids `(private)`` | 1572 | **一次**查出所有"用户碰过"的 ``contract_id`` 集合 → 自动重识别据此整单跳过(owner 铁律)。 |
+| method | `EditingMixin._v2_recognize_all_contract_scopes `(private)`` | 1599 | 用当前字典重识别**所有合同**的「合同范围→Cost Code」并重建明细(item10: 导入科目释义后 |
+| method | `EditingMixin._v2_recognize_all_budgets `(private)`` | 1646 | 用当前字典重识别**所有 current 预算版本**的 Cost Code(item5/owner: 导入科目释义/完整重算后 |
+| method | `EditingMixin._v2_recognize_all_workers `(private)`` | 1696 | 重算(#3, owner 2026-06-18): 用当前科目释义字典批量重识别**工人名单**的 Cost Code(工种→码)。 |
+| method | `EditingMixin._v2_regenerate_contract_lines `(private)`` | 1746 | 按 项目×合同范围识别码 重建一份合同的明细(R1)。 |
+| method | `EditingMixin._v2_save_worker_roster_field `(private)`` | 1804 | 编辑工人名单单元格（动态成本大改造 II, R2）。 |
+| method | `EditingMixin._v2_save_off_process_field `(private)`` | 1883 | 编辑无流程成本单元格(``row_id`` = ``offproc-{id}``, id 空=尾部「新增」行→新建)。 |
+| method | `EditingMixin._v2_contract_options_for_project `(private)`` | 1992 | 归属合同下拉(bug5): 当前项目台账合同 → ``[(label, contract_id)]``。 |
+| method | `EditingMixin._v2_row_project_id `(private)`` | 2052 | 取「归属合同」所在拆分行的项目编码: 识别项目 id 优先, 回退项目名解析。 |
+| method | `EditingMixin._v2_save_attributed_contract `(private)`` | 2074 | 人工指定/清除某条流程的「归属合同」（动态成本大改造 M5 + bug2/bug5 改造）。 |
+| method | `EditingMixin._v2_set_include_in_dynamic `(private)`` | 2177 | 用户改某流程「是否计入动态」: 存 cell_state(受保护) + 同步内存 + 失效成本汇总缓存 + 刷新所有视图。 |
+| method | `EditingMixin._v2_save_cost_summary_field `(private)`` | 2251 |  |
+| method | `EditingMixin._v2_write_cell `(private)`` | 2354 | Persist a single cell value and refresh the affected row. |
+| method | `EditingMixin._v2_set_recognized_vendor `(private)`` | 2635 | ② 人工确认/修改一条流程的识别收款单位(per-flow)。 |
+| method | `EditingMixin._v2_open_current_project_split_parents `(private)`` | 2685 | Open a live editable window for split parent rows in current filters. |
+| method | `EditingMixin._v2_save_contract_name `(private)`` | 2827 | Persist 合同名称 edits to ContractEngine so refresh keeps the value. |
+| method | `EditingMixin._v2_save_contract_planned `(private)`` | 2853 | 项目 8.5 — 把「合约规划金额」写回 ContractEngine.set_planned_amount。 |
+| method | `EditingMixin._v2_save_contract_planned_text `(private)`` | 2883 |  |
+| method | `EditingMixin._v2_contract_meta_for_row `(private)`` | 2897 |  |
+| method | `EditingMixin._v2_save_contract_amount `(private)`` | 2912 |  |
+| method | `EditingMixin._v2_save_contract_split `(private)`` | 2927 |  |
+| method | `EditingMixin._v2_save_contract_split_row `(private)`` | 2982 |  |
+| method | `EditingMixin._v2_insert_contract_split_row `(private)`` | 3044 |  |
+| method | `EditingMixin._v2_save_contract_flags `(private)`` | 3088 |  |
+| method | `EditingMixin._v2_row_id_to_record_id `(private)`` | 3101 | Map a SplitRow row_id (e.g. "42-L1", "42-L2-0", "cc-…", "contract-…") |
+| method | `EditingMixin._record_by_id `(private)`` | 3115 |  |
+| method | `EditingMixin._mirror_record_to_legacy `(private)`` | 3142 | After an in-memory edit, refresh the matching legacy dict in |
+| method | `EditingMixin._v2_insert_split_child `(private)`` | 3163 |  |
+| method | `EditingMixin._v2_delete_split_row `(private)`` | 3191 |  |
+| method | `EditingMixin._v2_open_batch_replace `(private)`` | 3273 | Phase 3.5 — minimal batch-replace dialog scoped to one column. |
 
 ### `costflow/app/controllers/filtering.py`
 

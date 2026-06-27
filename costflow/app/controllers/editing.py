@@ -1569,33 +1569,32 @@ class EditingMixin:
             print(f"_v2_contract_area_by_project warning: {e}")
         return out
 
-    def _v2_contract_has_user_edited_lines(self, cid: str) -> bool:
-        """该合同是否有任一**用户碰过**的明细行 → 自动重识别须整单跳过(owner 铁律)。
+    def _v2_user_edited_contract_ids(self) -> set:
+        """**一次**查出所有"用户碰过"的 ``contract_id`` 集合 → 自动重识别据此整单跳过(owner 铁律)。
 
-        复用既有 ``raw_json {"user_edited":true}`` 标记(改码/清空金额或码/未来「删除明细行」墓碑都置它),
-        **不新增机制/按钮**。扫**含软删**的行: 改/清空行是 active 的 user_edited 行; 用户「删除明细行」留
-        ``is_deleted=1 + user_edited=true`` 墓碑(同样冻结, 使删除持久)。自动行(user_edited=false)/重识别
-        软删的自动行不触发。读失败保守返 False(不冻结, 退回旧行为, 绝不因读错漏识别全新合同)。"""
+        ★卡顿铁律: 单查全表一次 + Python 建集, **绝不**在合同循环里逐合同查(避免 N+1)。复用既有
+        ``raw_json {"user_edited":true}`` 标记(改码/清空金额或码/未来「删除明细行」墓碑都置它),
+        **不新增机制/按钮**。扫**含软删**的行: 改/清空行 active; 用户删除留 ``is_deleted=1 +
+        user_edited=true`` 墓碑(同样冻结, 使删除持久)。读失败保守返空集(不冻结, 退回旧行为, 绝不误伤全新合同)。"""
         import json
 
         db = self._costflow_db
         if db is None:
-            return False
+            return set()
         try:
             rows = db.fetchall(
-                "SELECT raw_json FROM cloud_contract_ledger_lines "
-                "WHERE org_id='local' AND contract_id=?",
-                (str(cid),),
+                "SELECT contract_id, raw_json FROM cloud_contract_ledger_lines WHERE org_id='local'"
             )
         except Exception:  # noqa: BLE001
-            return False
+            return set()
+        out: set = set()
         for r in rows:
             try:
                 if json.loads(r["raw_json"] or "{}").get("user_edited"):
-                    return True
+                    out.add(str(r["contract_id"]))
             except (ValueError, TypeError, AttributeError, KeyError, IndexError):
                 continue
-        return False
+        return out
 
     def _v2_recognize_all_contract_scopes(self) -> int:
         """用当前字典重识别**所有合同**的「合同范围→Cost Code」并重建明细(item10: 导入科目释义后
@@ -1625,12 +1624,15 @@ class EditingMixin:
         except Exception as e:  # noqa: BLE001
             print(f"_v2_recognize_all_contract_scopes area-ctx warning: {e}")
             self._v2_bulk_area_ctx = None
+        # bug#4(owner 铁律): 用户碰过的合同 → 自动重识别一律跳过(不覆盖手改/清空/删除)。
+        # ★卡顿铁律: **一次**查出全部"用户碰过"的合同集(O(1) 集合判), 绝不在合同循环里逐合同查(N+1 卡顿)。
+        # 且跳过用户合同还**省掉**其昂贵的 recognize_contract_scope+rebuild → 净更快, 不增卡顿。
+        touched = self._v2_user_edited_contract_ids() if _FREEZE_USER_EDITED_CONTRACTS else set()
         n = 0
         try:
             for cid in cids:
                 try:
-                    # bug#4(owner 铁律): 用户碰过的合同 → 自动重识别一律跳过, 不覆盖手改/清空/删除。
-                    if _FREEZE_USER_EDITED_CONTRACTS and self._v2_contract_has_user_edited_lines(cid):
+                    if cid in touched:
                         continue
                     self._v2_regenerate_contract_lines(cid)
                     self._v2_enqueue_contract_sync(cid)  # M4.1c: 批量重识别后同步各合同明细
