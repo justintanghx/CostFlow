@@ -26,8 +26,18 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+import os
+
 from costflow.text_utils import clean_text, parse_amount
 from costflow.views.app_widgets import SearchDialog
+
+#: bug#4 修复闸(owner 2026-06-27 铁律「整个软件用户改过的单元格永不被重算覆盖, 无论拆分行还是父行」):
+#: 自动重识别 ``_v2_recognize_all_contract_scopes``(由 重算/切视角 触发)**跳过"用户碰过的合同"**——任一
+#: 明细行 ``raw_json {"user_edited":true}``(含改码/清空/删除墓碑)即视为用户管理, 不再从合同名重识别覆盖。
+#: 复用既有 user_edited 标记、不新增按钮/机制。**用户主动改合同头(金额/项目/名)仍走 _v2_regenerate_contract_lines
+#: 正常重算**(test_edit_line_marks_user_edited_and_survives_amount_regen 保持绿)。默认开; 置
+#: ``COSTFLOW_FREEZE_USER_CONTRACT=0`` 应急回退旧行为。
+_FREEZE_USER_EDITED_CONTRACTS = os.environ.get("COSTFLOW_FREEZE_USER_CONTRACT", "1") != "0"
 
 
 class CellEditCommand(QUndoCommand):
@@ -1559,6 +1569,34 @@ class EditingMixin:
             print(f"_v2_contract_area_by_project warning: {e}")
         return out
 
+    def _v2_contract_has_user_edited_lines(self, cid: str) -> bool:
+        """该合同是否有任一**用户碰过**的明细行 → 自动重识别须整单跳过(owner 铁律)。
+
+        复用既有 ``raw_json {"user_edited":true}`` 标记(改码/清空金额或码/未来「删除明细行」墓碑都置它),
+        **不新增机制/按钮**。扫**含软删**的行: 改/清空行是 active 的 user_edited 行; 用户「删除明细行」留
+        ``is_deleted=1 + user_edited=true`` 墓碑(同样冻结, 使删除持久)。自动行(user_edited=false)/重识别
+        软删的自动行不触发。读失败保守返 False(不冻结, 退回旧行为, 绝不因读错漏识别全新合同)。"""
+        import json
+
+        db = self._costflow_db
+        if db is None:
+            return False
+        try:
+            rows = db.fetchall(
+                "SELECT raw_json FROM cloud_contract_ledger_lines "
+                "WHERE org_id='local' AND contract_id=?",
+                (str(cid),),
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        for r in rows:
+            try:
+                if json.loads(r["raw_json"] or "{}").get("user_edited"):
+                    return True
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+                continue
+        return False
+
     def _v2_recognize_all_contract_scopes(self) -> int:
         """用当前字典重识别**所有合同**的「合同范围→Cost Code」并重建明细(item10: 导入科目释义后
         合同拆分 Cost Code 自动重算)。``rebuild_contract_lines`` 保留 user_edited 行(手改不丢)。
@@ -1591,6 +1629,9 @@ class EditingMixin:
         try:
             for cid in cids:
                 try:
+                    # bug#4(owner 铁律): 用户碰过的合同 → 自动重识别一律跳过, 不覆盖手改/清空/删除。
+                    if _FREEZE_USER_EDITED_CONTRACTS and self._v2_contract_has_user_edited_lines(cid):
+                        continue
                     self._v2_regenerate_contract_lines(cid)
                     self._v2_enqueue_contract_sync(cid)  # M4.1c: 批量重识别后同步各合同明细
                     n += 1

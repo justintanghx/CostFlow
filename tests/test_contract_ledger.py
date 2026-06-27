@@ -434,6 +434,47 @@ class ContractLedgerDAOTest(unittest.TestCase):
         autos = [ln for ln in after if str(ln["id"]) != lid]
         self.assertTrue(all(abs(float(ln["split_amount"]) - 200.0) < 0.01 for ln in autos))
 
+    def test_recognize_all_skips_user_edited_contract(self):
+        # bug#4(owner 铁律 2026-06-27): 用户改过明细码的合同, 自动重识别(重算/切视角触发)不再从
+        # 合同名重识别覆盖。"Slab on grade Labor" 自动→03-31-0010; 用户改成别码 99-99-9999(user_edited)。
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+        )
+        self.dao.upsert_line(
+            "local",
+            cid,
+            scope_cost_code="99-99-9999",
+            split_amount=100,
+            project_id="S0001",
+            raw_json=json.dumps({"user_edited": True}),
+        )
+        w = self._stub_window()
+        before = [
+            (str(ln["scope_cost_code"]), float(ln["split_amount"] or 0))
+            for ln in self.dao.lines_for(cid)
+        ]
+        w._v2_recognize_all_contract_scopes()
+        after = [
+            (str(ln["scope_cost_code"]), float(ln["split_amount"] or 0))
+            for ln in self.dao.lines_for(cid)
+        ]
+        # ★冻结: 用户行原样保留, 不被重识别补回 03-31-0010、不软删、不改金额(无旧值还原)。
+        self.assertEqual(after, before)
+        self.assertEqual(after, [("99-99-9999", 100.0)])
+
+    def test_recognize_all_still_runs_for_untouched_contract(self):
+        # 反向守卫: 没被用户碰过的合同, 自动重识别照常(空码 → 识别成 03-31-0010), 冻结闸不误伤。
+        cid = self.dao.upsert_contract(
+            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+        )
+        self.dao.upsert_line(
+            "local", cid, scope_cost_code="", split_amount=None, project_id="S0001"
+        )
+        w = self._stub_window()
+        w._v2_recognize_all_contract_scopes()
+        codes = [str(ln["scope_cost_code"] or "") for ln in self.dao.lines_for(cid)]
+        self.assertIn("03-31-0010", codes)
+
     # ---- 稳定标识 / 跨机去重 (2026-06-18) ----------------------------------
     def test_create_same_contract_twice_is_idempotent_one_row(self):
         # 同内容合同创建两次(都不传 id)→ 确定性 id 相同 → 第二次 UPSERT 到同行, 不生成孪生。
