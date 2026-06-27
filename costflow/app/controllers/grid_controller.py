@@ -2180,51 +2180,55 @@ class GridMixin:
                     self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
                 return
             if getattr(self._v2_view_mode, "value", "") == "contract_ledger":
-                rows = (
-                    build_contract_ledger_rows(
-                        self._costflow_db,
-                        cost_codes=self._costflow_cost_codes,
-                        project_resolver=self._v2_project_resolver(),
-                        vendor_resolver=self._v2_vendor_resolver(),
-                    )
-                    if self._costflow_db is not None
-                    else []
-                )
-                rows = self._nav_filter_master_rows(rows, "contract_ledger")  # Phase5: 接范围
-                self._v2_base_grid_rows = list(rows)
-                rows = self._v2_apply_header_filters_to_rows(rows)
-                mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
-                frozen_count = int(
-                    (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
-                )
-                # 条7: 合同台账加固定合计行(合同金额 / 拆分合同金额 求和, 随筛选动态)。
-                try:
-                    from costflow.views.grid_columns import visible_columns
+                # perf bug#1(owner「插明细行卡」): 原同步 build_contract_ledger_rows(O(合同×明细)+解析器)
+                # 在界面线程跑 = 冻 UI。拆 GATHER(界面线程·建 fresh resolver)→COMPUTE(可后台·只读)
+                # →APPLY(界面线程·贴 Qt)。线程安全已审计=GREEN(只读/RO 连接/fresh resolver 各线程一份/
+                # 唯一 _TLS 依赖 _g_cost_code_combined 在 build_fn 内显式建)。EXE fast-path 异步不冻;
+                # 测试/源码默认同步(逐字节可验)。令牌弃陈旧 + failed 槽同步兜底。
+                if self._costflow_db is None:
+                    self._v2_apply_contract_ledger_rows([], records)
+                    return
+                _db = self._costflow_db
+                _cc = self._costflow_cost_codes
+                _pr = self._v2_project_resolver()  # 每次 new 实例 → 后台线程各自一份不竞争
+                _vr = self._v2_vendor_resolver()
 
-                    ledger_footer = build_footer_row(
-                        rows,
-                        visible_columns(self._v2_view_mode, self._v2_hidden_keys),
-                        self._v2_view_mode,
+                def _ledger_build(_cancel=None):
+                    from costflow.views.presenter import (
+                        _set_cost_code_combined_map,
+                        build_contract_ledger_rows,
                     )
-                except Exception as e:
-                    print(f"contract ledger footer warning: {e}")
-                    ledger_footer = None
-                self._v2_dyn_grid.apply_state(
-                    rows=rows,
-                    footer=ledger_footer,
-                    mode=self._v2_view_mode,
-                    hidden_keys=self._v2_hidden_keys,
-                    frozen_count=frozen_count,
-                    collapsed_groups=self._v2_collapsed_groups_for_mode(),
-                )
-                self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
-                self._v2_update_header_markers()
-                self._v2_update_grid_summary_bar(records, rows)
-                if hasattr(self, "lbl_table_hint"):
-                    self.lbl_table_hint.setText(
-                        f"合同台账：共 {len(self._v2_base_grid_rows):,} 行。"
+
+                    _set_cost_code_combined_map(_cc)  # 本线程显式建 _TLS 映射(唯一依赖·presenter.py:368)
+                    return build_contract_ledger_rows(
+                        _db, cost_codes=_cc, project_resolver=_pr, vendor_resolver=_vr
                     )
-                    self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+
+                if self._v2_fast_path_enabled() and self._v2_ledger_should_async():
+                    self._v2_refresh_token = getattr(self, "_v2_refresh_token", 0) + 1
+                    token = self._v2_refresh_token
+                    self._v2_ledger_build_records = records  # done 槽 APPLY 用
+                    import os as _os
+
+                    if _os.environ.get("COSTFLOW_GRID_WORKER_CANCEL", "1") != "0":
+                        _old = getattr(self, "_v2_grid_build_worker", None)
+                        if _old is not None:
+                            try:
+                                if _old.isRunning():
+                                    _old.cancel()
+                            except (RuntimeError, AttributeError):
+                                pass
+                    from costflow.workers.grid_build_worker import GridBuildWorker
+
+                    worker = GridBuildWorker(token, _ledger_build, label="contract_ledger")
+                    # ★线程安全要害: done/failed 连 self(界面线程 QObject)绑定方法 → QueuedConnection
+                    # → 回界面线程贴 Qt 才安全。
+                    worker.done.connect(self._v2_on_contract_ledger_build_done)
+                    worker.failed.connect(self._v2_on_contract_ledger_build_failed)
+                    self._v2_grid_build_worker = worker
+                    worker.start()
+                    return
+                self._v2_apply_contract_ledger_rows(_ledger_build(), records)
                 return
             if is_cost_summary:
                 filters = None
@@ -2487,6 +2491,99 @@ class GridMixin:
 
             traceback.print_exc()
             print(f"_v2_on_grid_build_failed error: {e}")
+
+    # ---- perf bug#1: 合同台账异步 build(同 data-grid worker 范式)----------------
+    def _v2_ledger_should_async(self) -> bool:
+        """合同台账异步 COMPUTE 二次判定: 导出期间 / 有子窗口 → 同步(同 _v2_grid_should_async 口径,
+        防异步回调时机与导出截图 / 弹窗交互错位)。"""
+        if getattr(self, "_v2_export_in_progress", False):
+            return False
+        if any(
+            getattr(self, a, None)
+            for a in ("_v2_parent_row_dialogs", "_v2_split_parent_dialogs", "_v2_scoped_dialogs")
+        ):
+            return False
+        return True
+
+    def _v2_apply_contract_ledger_rows(self, raw_rows, records) -> None:
+        """合同台账 APPLY 段(界面线程·贴 Qt): nav 范围过滤 + 列筛选 + 页脚 + apply_state + 状态/提示。
+        从原 _v2_refresh_grid 内联分支**逐字抽出**, 同步路径与后台 worker done 槽共用(行为不变)。"""
+        from costflow.views.grid_columns import visible_columns
+
+        rows = self._nav_filter_master_rows(raw_rows, "contract_ledger")  # Phase5: 接范围
+        self._v2_base_grid_rows = list(rows)
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        frozen_count = int(
+            (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+        )
+        # 条7: 合同台账加固定合计行(合同金额 / 拆分合同金额 求和, 随筛选动态)。
+        try:
+            ledger_footer = build_footer_row(
+                rows,
+                visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                self._v2_view_mode,
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"contract ledger footer warning: {e}")
+            ledger_footer = None
+        self._v2_dyn_grid.apply_state(
+            rows=rows,
+            footer=ledger_footer,
+            mode=self._v2_view_mode,
+            hidden_keys=self._v2_hidden_keys,
+            frozen_count=frozen_count,
+            collapsed_groups=self._v2_collapsed_groups_for_mode(),
+        )
+        self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+        self._v2_update_header_markers()
+        self._v2_update_grid_summary_bar(records, rows)
+        if hasattr(self, "lbl_table_hint"):
+            self.lbl_table_hint.setText(f"合同台账：共 {len(self._v2_base_grid_rows):,} 行。")
+            self.lbl_table_hint.setStyleSheet("color: #107c41; font-weight: bold;")
+
+    def _v2_on_contract_ledger_build_done(self, token, raw_rows) -> None:
+        """合同台账后台 build 完(界面线程槽): 令牌仍最新才 APPLY; 否则弃陈旧结果。"""
+        if token != getattr(self, "_v2_refresh_token", None):
+            return  # 用户又改/又切, 这是陈旧结果
+        if raw_rows is None:
+            return  # worker 被取消(检查点返回 None)
+        try:
+            self._v2_apply_contract_ledger_rows(
+                raw_rows, getattr(self, "_v2_ledger_build_records", [])
+            )
+        except Exception as e:  # noqa: BLE001 — 贴行失败不崩主循环
+            import traceback
+
+            traceback.print_exc()
+            print(f"_v2_on_contract_ledger_build_done error: {e}")
+
+    def _v2_on_contract_ledger_build_failed(self, token, err) -> None:
+        """合同台账后台 build 抛错(界面线程槽): 回退同步 build+APPLY(仍最新时), 绝不留空网格。"""
+        print(f"contract ledger worker failed, fallback sync: {err}")
+        if token != getattr(self, "_v2_refresh_token", None):
+            return
+        try:
+            from costflow.views.presenter import (
+                _set_cost_code_combined_map,
+                build_contract_ledger_rows,
+            )
+
+            _set_cost_code_combined_map(self._costflow_cost_codes)
+            raw = build_contract_ledger_rows(
+                self._costflow_db,
+                cost_codes=self._costflow_cost_codes,
+                project_resolver=self._v2_project_resolver(),
+                vendor_resolver=self._v2_vendor_resolver(),
+            )
+            self._v2_apply_contract_ledger_rows(
+                raw, getattr(self, "_v2_ledger_build_records", [])
+            )
+        except Exception as e:  # noqa: BLE001
+            import traceback
+
+            traceback.print_exc()
+            print(f"_v2_on_contract_ledger_build_failed error: {e}")
 
     def _v2_grid_gather_ctx(self, records):
         """data-grid 分支 GATHER 段(有副作用, 必须在界面线程跑)。
