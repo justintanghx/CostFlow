@@ -123,6 +123,34 @@ class Bug4CostCodeRevertRepro(unittest.TestCase):
         )
         self.assertEqual(row.recognized_cost_code_state, "user")
 
+    # ⑤ _recognize_cost_code_row 入口兜底: 冻结 state='user'(全软件 defense-in-depth) --------
+    def test_recognize_cost_code_row_freezes_user_state(self):
+        eng = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        row = SplitRow(
+            "rec9-L1", 9, None, 0, 0, project_name="P", cost_code=AUTO_CODE, split_amount=100.0
+        )
+        row.recognized_cost_code = USER_CODE
+        row.recognized_cost_code_state = "user"
+        eng.rows_by_record[9] = [row]
+        eng.all_rows = {row.row_id: row}
+        eng._recognize_cost_code_row(row, None)
+        self.assertEqual(row.recognized_cost_code, USER_CODE, "★直接调用不应覆盖 state='user' 的码")
+        self.assertEqual(row.recognized_cost_code_state, "user")
+
+    def test_recognize_cost_code_row_runs_for_non_user(self):
+        # 反向守卫: 非 user 行照常重识别(入口闸不误伤)。
+        eng = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
+        row = SplitRow(
+            "rec9-L1", 9, None, 0, 0, project_name="P", cost_code=AUTO_CODE, split_amount=100.0
+        )
+        row.recognized_cost_code = "OLDVALUE"
+        row.recognized_cost_code_state = "confirmed"
+        eng.rows_by_record[9] = [row]
+        eng.all_rows = {row.row_id: row}
+        eng._recognize_cost_code_row(row, None)
+        self.assertNotEqual(row.recognized_cost_code, "OLDVALUE", "★非 user 行应照常重识别")
+        self.assertNotEqual(row.recognized_cost_code_state, "user")
+
 
 if __name__ == "__main__":
     unittest.main()

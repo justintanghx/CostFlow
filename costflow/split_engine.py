@@ -281,6 +281,13 @@ class SplitEngine:
         L1 汇总行不识别。"""
         if row.level not in (0, 3):
             return
+        # bug#4(owner 铁律「用户改过的成本码永不被重识别覆盖」·全软件 defense-in-depth): 用户显式识别的码
+        # (state='user')冻结, **任何**调用方(含 _restamp_recognized_after_restructure 等非 re_recognize_flows
+        # 路径)都不得就地重识别覆盖。re_recognize_flows 已在外层守(356), 此为入口兜底。per-cell: 仅认
+        # state=='user'(不认 is_user_modified——改金额没碰成本码 cell)。_restamp 的行是重构新建(state 空)→
+        # 不命中本闸 → 照常识别后再按 user_codes 盖章, 行为不变。
+        if (getattr(row, "recognized_cost_code_state", "") or "") == "user":
+            return
         from .services.budget_recognition import recognize_split_cost_code
 
         detail = ""
