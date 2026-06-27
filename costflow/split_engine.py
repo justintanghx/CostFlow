@@ -39,6 +39,16 @@ from .schema import Record, split_multi_token
 # 删除」时从 raw 重识别退回兄弟码(owner 2026-06-27 选 b·防卡在已取消合同码=承诺/实付双兄弟码双计)。
 _INCREMENTAL_RECOG_RESPLIT = os.environ.get("COSTFLOW_INCREMENTAL_RECOG_RESPLIT", "1") != "0"
 
+# 增补12 修(默认开; 置 "0" 退回原行为做对照): 重构(改项目/raw 码触发 rebuild_record_structure)会生成
+# 全新 SplitRow(识别字段清空)。若某叶子先前有 state='user' 的**手改识别 Cost Code**, 重构后会被清掉 →
+# 下次重识别按 raw 码自动覆盖 = owner「改了识别码、再改别的、识别码自己还原」(增补12 narrow·非报障)。
+# 修=重构**前**按 (项目key, 裸 cost_code) 快照现有 state='user' 识别码 mark, 重构**后**仅对 (项目key,
+# 裸码) **逐字精确命中**的新叶子 restamp(保守: 项目或裸码任一变即不套用→交回重识别, 绝不张冠李戴)。
+# ★只动识别 mark 两列(recognized_cost_code / _state), 金额/项目/raw 列**零动作** → 财务字节 oracle 必过。
+_PRESERVE_USER_RECOG_ACROSS_REBUILD = (
+    os.environ.get("COSTFLOW_PRESERVE_USER_RECOG_ACROSS_REBUILD", "1") != "0"
+)
+
 
 # Row-type labels written into 流程拆分行 column.
 # 方案甲(owner 2026-06-07): 一级行→流程行, 二级行→拆分项目行, 三级行→拆分科目行。
@@ -373,7 +383,9 @@ class SplitEngine:
         取流程详情(缺则只按裸码识别)。返回改动行数。"""
         records_by_id = records_by_id or {}
         changed = 0
-        changed_rids: set = set()  # 审计 A2: 供调用方持久化这些 record 的拆分行(否则 DB 留旧码→合计双计)
+        changed_rids: set = (
+            set()
+        )  # 审计 A2: 供调用方持久化这些 record 的拆分行(否则 DB 留旧码→合计双计)
         for rid, rows in self.rows_by_record.items():
             record = records_by_id.get(rid)
             for row in rows:
@@ -426,7 +438,9 @@ class SplitEngine:
                     or row.recognized_cost_code_desc != before_desc
                     or list(row.warning_flags or []) != before_flags
                 ):
-                    changed_rids.add(rid)  # 码/态/描述任一变 → 该 record 落库(与全量重拆 DB 字节对齐)
+                    changed_rids.add(
+                        rid
+                    )  # 码/态/描述任一变 → 该 record 落库(与全量重拆 DB 字节对齐)
         # 本次实际改了码/态/描述的 record 集合, 供控制器 _v2_persist_split_records 落库(成本汇总/合计走 DB 读码)。
         self.last_realigned_record_ids = changed_rids
         return changed
@@ -660,6 +674,56 @@ class SplitEngine:
             for i, pick in enumerate(names)
         ]
 
+    def _user_recog_key(self, row) -> tuple:
+        """(项目key, 裸 cost_code) 稳定配对键 —— 项目用冻结 ``recognized_project_id`` 否则项目名 casefold
+        (同 :meth:`_kid_key` 口径), 成本码用裸 ``cost_code``(strip)。重构前后用它对齐"同一片叶子"。"""
+        proj = (
+            getattr(row, "recognized_project_id", "")
+            or (getattr(row, "project_name", "") or "").strip().casefold()
+        )
+        code = (getattr(row, "cost_code", "") or "").strip()
+        return (proj, code)
+
+    def _snapshot_user_recog_marks(self, record_id: int) -> dict:
+        """重构前: 快照该流程现有取数叶子(L0/L3)中 ``state='user'`` 的手改识别 Cost Code,
+        键 = (项目key, 裸码)。空快照(没有任何手改识别码)→ {} → 后续 restamp 为 no-op。
+
+        ★冲突保守(对抗审查 Finding#1): 若两片叶子 (项目key,裸码) **相同**却手改成**不同**识别码
+        (手动插入重复行可造成), 映射到重构后哪片叶子有歧义 → **不猜, 整个键丢弃**(交回重识别),
+        绝不用 dict 末位胜出去任意挑一个。相同键+相同码=无歧义, 保留。"""
+        snap: dict = {}
+        ambiguous: set = set()
+        for r in self.rows_by_record.get(record_id, []) or []:
+            if getattr(r, "level", None) not in (0, 3):
+                continue
+            if (getattr(r, "recognized_cost_code_state", "") or "") != "user":
+                continue
+            rc = (getattr(r, "recognized_cost_code", "") or "").strip()
+            if not rc:
+                continue
+            key = self._user_recog_key(r)
+            if key in snap and snap[key] != rc:
+                ambiguous.add(key)
+            else:
+                snap[key] = rc
+        for k in ambiguous:
+            snap.pop(k, None)
+        return snap
+
+    def _restamp_preexisting_user_recog(self, record_id: int, snapshot: dict) -> None:
+        """重构后: 仅对 (项目key, 裸码) **逐字精确命中**快照的新叶子 restamp 旧手改识别码(state='user')。
+        保守 —— 项目或裸码任一变即不命中 → 交回重识别(绝不张冠李戴); 且只在新叶子识别码**仍空**(没被本次
+        编辑显式赋值)时套用, 不覆盖本次编辑的新识别。只动识别 mark 两列, 金额/项目/raw 零动作。"""
+        if not snapshot:
+            return
+        for r in self.rows_by_record.get(record_id, []) or []:
+            if getattr(r, "level", None) not in (0, 3):
+                continue
+            rc = snapshot.get(self._user_recog_key(r))
+            if rc and not (getattr(r, "recognized_cost_code", "") or "").strip():
+                r.recognized_cost_code = rc
+                r.recognized_cost_code_state = "user"
+
     def rebuild_record_structure(self, record_id: int, branches) -> None:
         """两层中枢: 按 branches 重建一条流程(编辑路径与 auto_split 同构)。
         branches: [{"name":项目显示名, "pick":识别串, "codes":[(code,amount,basis,flags)]}]。
@@ -669,6 +733,11 @@ class SplitEngine:
         branches = [b for b in (branches or []) if b]
         if not branches:
             return
+        # 增补12 修(flag-gated): 重构会清空识别字段。先快照该流程现有 state='user' 手改识别码,
+        # 重建后对 (项目key,裸码) 精确命中的新叶子 restamp(保守, 防"改项目/raw码后手改识别码自己还原")。
+        _recog_snap = (
+            self._snapshot_user_recog_marks(rid) if _PRESERVE_USER_RECOG_ACROSS_REBUILD else {}
+        )
         # 收敛: 单项目且≤1科目 → 无需拆分行(L0)。
         if len(branches) == 1 and len(branches[0].get("codes") or []) <= 1:
             b = branches[0]
@@ -692,6 +761,7 @@ class SplitEngine:
             self._mark_unknown_cost_codes(l0)
             self._install(rid, [l0])
             self.set_recognized_project(l0.row_id, b["pick"])
+            self._restamp_preexisting_user_recog(rid, _recog_snap)
             return
         # 两层: 流程行 → 每 branch 的每 code 一条拆分科目行(叶子, 自带项目+识别)。
         l1 = SplitRow(
@@ -734,6 +804,7 @@ class SplitEngine:
         self._install(rid, children)
         for leaf_id, pick in leaf_picks:
             self.set_recognized_project(leaf_id, pick)
+        self._restamp_preexisting_user_recog(rid, _recog_snap)
 
     @staticmethod
     def _kid_key(kid: SplitRow) -> str:
