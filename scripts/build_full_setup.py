@@ -181,14 +181,14 @@ def main(argv: list[str]) -> int:
         print(f"[ERROR] ISCC 失败 rc={rc}")
         return 4
 
-    # OutputBaseFilename 由 .iss 决定; Full Setup 与精简 Migrate 包文件名不同, 这里两个都找。
-    cand = [
-        os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe"),
-        os.path.join(output_dir, f"CostFlow-Migrate-Setup-{args.version}.exe"),
-    ]
-    setup_exe = next((c for c in cand if os.path.isfile(c)), None)
-    if not setup_exe:
-        print(f"[WARN] ISCC 完成但产物找不到 (查过 {cand})")
+    # ★产物名按 installer-iss 决定(不能"两个都找取第一个": 构建 Migrate 时 release_out 里 Full
+    #   也在 → 会误挑 Full 去重签那 1.2GB 包, 既慢又把 Migrate 漏签 = 真发生过的 bug)。
+    if "Migrate" in os.path.basename(args.installer_iss):
+        setup_exe = os.path.join(output_dir, f"CostFlow-Migrate-Setup-{args.version}.exe")
+    else:
+        setup_exe = os.path.join(output_dir, f"CostFlow-Full-Setup-{args.version}.exe")
+    if not os.path.isfile(setup_exe):
+        print(f"[WARN] ISCC 完成但产物找不到: {setup_exe}")
         return 0
     print(f"[ok] 安装器 → {setup_exe} ({os.path.getsize(setup_exe) // (1 << 20)} MB)")
 
@@ -198,15 +198,26 @@ def main(argv: list[str]) -> int:
         if not signtool:
             print("[ERROR] signtool.exe 找不到(vpk vendor / Windows SDK 都没有) → 无法签名, 中止。")
             return 5
-        sign_cmd = [
-            signtool, "sign", "/a", "/fd", "sha256", "/td", "sha256",
-            "/tr", "http://timestamp.digicert.com",
-            "/f", args.pfx, "/p", args.pfx_password, setup_exe,
+        # ★时间戳服务器加备用 + 重试: digicert 连签多个文件后会瞬时限流/不可达(真发生过),
+        #   轮换备用服务器直到成功, 避免整个 build 因一次时间戳抖动失败。
+        timestamp_servers = [
+            "http://timestamp.digicert.com",
+            "http://timestamp.sectigo.com",
+            "http://time.certum.pl",
         ]
-        print(f"  $ {signtool} sign /a /fd sha256 /td sha256 /tr ... /f <pfx> /p *** {setup_exe}")
-        src = subprocess.call(sign_cmd)
+        src = 1
+        for ts in timestamp_servers:
+            sign_cmd = [
+                signtool, "sign", "/a", "/fd", "sha256", "/td", "sha256",
+                "/tr", ts, "/f", args.pfx, "/p", args.pfx_password, setup_exe,
+            ]
+            print(f"  $ {signtool} sign /a /fd sha256 /td sha256 /tr {ts} /f <pfx> /p *** {setup_exe}")
+            src = subprocess.call(sign_cmd)
+            if src == 0:
+                break
+            print(f"[WARN] 时间戳 {ts} 签名失败 rc={src}, 试下一个服务器")
         if src != 0:
-            print(f"[ERROR] signtool 签名失败 rc={src}")
+            print(f"[ERROR] signtool 签名失败(所有时间戳服务器都不可达) rc={src}")
             return 6
         # 验证真签上了(用 PowerShell Get-AuthenticodeSignature 取 SignerCertificate)
         ps = (
