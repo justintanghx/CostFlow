@@ -15,7 +15,7 @@
 ;   一般 1-3 个月一次. 平时 release 走 Velopack 增量.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.16"
+  #define MyAppVersion "2.1.17"
 #endif
 #ifndef OutputDir
   #define OutputDir "release_out"
@@ -32,10 +32,14 @@ AppId={{A4E8B2F1-9C3D-4A5E-8F1B-2C3D4E5F6A7B}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-; 这是引导器, 不在正式安装目录留东西, 临时解到 tmp 跑完就清掉
-DefaultDirName={tmp}\CostFlowFullSetup
+; ★新用户可自选安装位置(还原老 Inno 体验): 默认 %LOCALAPPDATA%\CostFlow, 向导可改盘/改文件夹,
+;   选的路径 = {app}, 传给 Velopack Setup.exe 的 --installto。引导器本身 [Files] 全解到 {tmp},
+;   不往 {app} 留东西(Uninstallable=no 避免在选的目录里产 unins000.exe 污染 Velopack 结构)。
+DefaultDirName={localappdata}\CostFlow
 DisableProgramGroupPage=yes
-DisableDirPage=yes
+DisableDirPage=no
+DirExistsWarning=no
+Uninstallable=no
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
@@ -72,7 +76,7 @@ Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafteri
 ; 每步检 rc + 失败中止。原因(验证揪出): 老 [Run] runhidden 忽略退出码, CA 装失败会被静默吞
 ; → 装出"无证书的 Velopack" → 以后所有更新永久验签失败(正是要根治的"更新不动"那类)。
 ; 启动用根 stub (Velopack 稳定入口, 自动解析到 current\; 避免直接指 current\CostFlow.exe 换版本后失效)。
-Filename: "{localappdata}\CostFlow\CostFlow.exe"; \
+Filename: "{app}\CostFlow.exe"; \
     Description: "启动 CostFlow"; \
     Flags: postinstall nowait skipifdoesntexist
 
@@ -160,10 +164,23 @@ begin
   end;
 end;
 
-// Velopack 静默装代码到 %LOCALAPPDATA%\CostFlow\。
+// Velopack 静默装代码到用户选的目录 {app}(默认 %LOCALAPPDATA%\CostFlow)。
 procedure InstallVelopack();
 begin
-  RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'), '--silent', '安装 CostFlow 程序 (Velopack)');
+  RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'),
+    '--silent --installto "' + ExpandConstant('{app}') + '"', '安装 CostFlow 程序 (Velopack)');
+end;
+
+// ★把安装目录写权限一次性授给当前用户(内置 Users 组 SID, 跨语言), 让之后 Velopack 每用户
+//   Update.exe 静默换码不弹 UAC。Full Setup 本就提权(装 CA), 此刻顺手改 ACL。
+procedure GrantUserWriteAccess(dir: String);
+var
+  ec: Integer;
+begin
+  if dir = '' then exit;
+  Exec(ExpandConstant('{cmd}'),
+    '/c icacls "' + dir + '" /grant "*S-1-5-32-545:(OI)(CI)M" /T /C /Q',
+    '', SW_HIDE, ewWaitUntilTerminated, ec);
 end;
 
 // ★只在 CA+bundles+Velopack 全部成功(走到这一步)才写 = 代表"迁移已完成"。
@@ -193,7 +210,8 @@ begin
     // 此时 [Files] 已解到 {tmp}。按序装 + 每步检 rc, 任一失败中止(绝不留无证书/缺模型的半成品)。
     InstallCA();
     InstallBundles();
-    InstallVelopack();
+    InstallVelopack();                            // ★装到用户选的 {app}
+    GrantUserWriteAccess(ExpandConstant('{app}')); // ★授写权限 → 之后自动更新静默不弹 UAC
     WriteMigrationMarker();
   end;
 end;

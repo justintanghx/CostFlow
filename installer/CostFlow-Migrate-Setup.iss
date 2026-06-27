@@ -10,7 +10,7 @@
 ; 若机上无老 Inno / 无大文件: 复制步跳过, app 翻译走云端兜底(不致命)。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.16"
+  #define MyAppVersion "2.1.17"
 #endif
 #ifndef OutputDir
   #define OutputDir "release_out"
@@ -56,13 +56,17 @@ Source: "..\dist_full\InstallCert.ps1"; DestDir: "{tmp}"; Flags: deleteafterinst
 Source: "..\dist_full\CostFlow-Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Run]
-Filename: "{localappdata}\CostFlow\CostFlow.exe"; \
+; ★装到哪就从哪启动(老用户=老 Inno 原位置)。用 {code:GetLaunchPath} 取运行期决定的目标目录。
+Filename: "{code:GetLaunchPath}"; \
     Description: "启动 CostFlow"; \
     Flags: postinstall nowait skipifdoesntexist
 
 [Code]
 const
   OLD_INNO_KEY = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A14-9B7E-4D2A-AE6F-1A2B3C4D5E6F}_is1';
+
+var
+  TargetDir: String;  // ★Velopack 安装目标: 老用户=老 Inno 原确切路径; 无老 Inno → 兜底 %LOCALAPPDATA%\CostFlow
 
 function StripQuotes(S: String): String;
 begin
@@ -84,6 +88,42 @@ begin
     Result := StripQuotes(s)
   else if RegQueryStringValue(HKLM32, OLD_INNO_KEY, ValueName, s) then
     Result := StripQuotes(s);
+end;
+
+// ★决定 Velopack 安装目标: 老 Inno 装哪就装哪(读注册表 InstallLocation, 确切原路径, 一字不改);
+//   无老 Inno(纯新装走 Full Setup, 不该到这) → 兜底默认 %LOCALAPPDATA%\CostFlow。
+function ResolveTargetDir(): String;
+var
+  loc: String;
+begin
+  loc := RegReadOldInno('InstallLocation');
+  if loc <> '' then begin
+    if (Length(loc) >= 1) and (loc[Length(loc)] = '\') then
+      loc := Copy(loc, 1, Length(loc) - 1);
+    Result := loc;
+  end else
+    Result := ExpandConstant('{localappdata}\CostFlow');
+end;
+
+// [Run] 启动路径: 装到哪就从哪启动(根 stub CostFlow.exe = Velopack 稳定入口, 自动解析 current\)。
+function GetLaunchPath(Param: String): String;
+begin
+  if TargetDir = '' then
+    TargetDir := ResolveTargetDir();
+  Result := TargetDir + '\CostFlow.exe';
+end;
+
+// ★把目标目录写权限一次性授给当前用户(内置 Users 组 SID S-1-5-32-545, 跨语言), 让之后
+//   Velopack 每用户 Update.exe 以普通权限就地换码、自动更新静默不弹 UAC。迁移安装器本就提权
+//   (卸老 Inno + 装 CA), 此刻顺手改 ACL = 一次提权换来后续永久静默更新(同 Chrome 等大厂做法)。
+procedure GrantUserWriteAccess(dir: String);
+var
+  ec: Integer;
+begin
+  if dir = '' then exit;
+  Exec(ExpandConstant('{cmd}'),
+    '/c icacls "' + dir + '" /grant "*S-1-5-32-545:(OI)(CI)M" /T /C /Q',
+    '', SW_HIDE, ewWaitUntilTerminated, ec);
 end;
 
 procedure RunOrAbort(Cmd, Params, StepName: String);
@@ -137,7 +177,9 @@ end;
 
 procedure InstallVelopack();
 begin
-  RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'), '--silent', '安装 CostFlow 程序 (Velopack)');
+  // ★装到确切目标目录(老用户=老 Inno 原位置, 一字不改)。--installto 是 Velopack 官方标志。
+  RunOrAbort(ExpandConstant('{tmp}\CostFlow-Setup.exe'),
+    '--silent --installto "' + TargetDir + '"', '安装 CostFlow 程序 (Velopack)');
 end;
 
 procedure WriteMigrationMarker();
@@ -152,6 +194,8 @@ var
   rc: Integer;
 begin
   if CurStep = ssInstall then begin
+    // ★先定下安装目标(必须在卸载老 Inno、注册表键被删之前读 InstallLocation)。
+    TargetDir := ResolveTargetDir();
     // ★先就地复制大文件(趁老 Inno 目录还在), 再卸老 Inno。
     CopyLocalBundles();
     unins := RegReadOldInno('UninstallString');
@@ -163,7 +207,8 @@ begin
   else if CurStep = ssPostInstall then begin
     // 只装 CA + Velopack 代码(大文件已就地复制, 无需解压/下载)。每步检 rc, 失败中止。
     InstallCA();
-    InstallVelopack();
+    InstallVelopack();                // ★装到 TargetDir(老用户=老 Inno 原确切路径)
+    GrantUserWriteAccess(TargetDir);  // ★授写权限 → 之后 Velopack 自动更新静默不弹 UAC
     WriteMigrationMarker();
   end;
 end;
