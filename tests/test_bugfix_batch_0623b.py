@@ -276,6 +276,113 @@ class K1WorkerRecognizedCodeTest(_CostCodeViewCase):
         self.assertFalse(any("07-21-0010" in c for c in cells))  # 不再显原码 A
 
 
+class Scenario3WorkerManualOverrideTest(unittest.TestCase):
+    """场景3/4e(owner 2026-06-27 裁决 A·手改优先): 工人付款行**手动**改识别 Cost Code(state='user')
+    → 以用户码为准(显示用户码+紫色 4e + 科目归集归用户码), 工人自动码(2026-06-15)只在没手改时生效。
+    flag COSTFLOW_HONOR_USER_RECOG_CODE=0 → 退回裁决 B(工人码恒覆盖)。"""
+
+    USER_CODE = "07-21-0010"  # 用户手改成的码 A
+    WORKER_CODE = "06-11-0010"  # 工人对应码 B
+
+    def _setup(self):
+        cc = CostCodeIndex(
+            [
+                CostCodeEntry("07-21-0010", "Insulation Labor", desc_zh="保温人工", level=3),
+                CostCodeEntry("06-11-0010", "Framing Labor", desc_zh="框架人工", level=3),
+            ]
+        )
+        eng = SplitEngine(ProjectIndex([]), cc)
+        rec = _rec(
+            1,
+            sw_project_addr="P",
+            sw_cost_code="07-21-0010",
+            amount="500",
+            payee="Bob",
+            flow_type="Speed Lark",
+            status="Approved",
+        )
+        rec.derived["recognized_vendor_name"] = "Bob"
+        leaf = next(r for r in eng.auto_split(rec) if r.level in (0, 3))
+        return cc, eng, rec, leaf
+
+    def _build(self, cc, eng, rec):
+        return build_rows(
+            [rec],
+            eng,
+            cc,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+            worker_codes_by_name={"bob": [self.WORKER_CODE]},
+        )
+
+    @staticmethod
+    def _cc_row(rows, code):
+        return next((r for r in rows if (r.raw_cells or {}).get("cc_code") == code), None)
+
+    def test_user_edited_code_wins_over_worker_and_shows_purple(self):
+        cc, eng, rec, leaf = self._setup()
+        leaf.recognized_cost_code = self.USER_CODE  # 用户手改成 A
+        leaf.recognized_cost_code_state = "user"
+        rows = self._build(cc, eng, rec)
+        flow_rows = [r for r in rows if getattr(r, "record_id", -1) >= 0]
+        cells = [fr.cells.get("recognized_cost_code") or "" for fr in flow_rows]
+        self.assertTrue(any(self.USER_CODE in c for c in cells), "★手改优先: 显示用户码 A")
+        self.assertFalse(any(self.WORKER_CODE in c for c in cells), "★不再被工人码 B 覆盖")
+        grow = next(fr for fr in flow_rows if fr.row_id == leaf.row_id)
+        self.assertEqual(
+            grow.cell_backgrounds.get("recognized_cost_code"),
+            ui_colors.USER_MODIFIED,
+            "★4e: 手改识别码单元格应变紫",
+        )
+
+    def test_worker_code_still_wins_when_not_user_edited(self):
+        # K1(2026-06-15)未被破坏: 没手改(state!='user')→ 工人码仍覆盖(回归守卫)。
+        cc, eng, rec, leaf = self._setup()
+        leaf.recognized_cost_code = self.USER_CODE
+        leaf.recognized_cost_code_state = "confirmed"  # 自动识别态(非手改)
+        rows = self._build(cc, eng, rec)
+        cells = [
+            r.cells.get("recognized_cost_code") or ""
+            for r in rows
+            if getattr(r, "record_id", -1) >= 0
+        ]
+        self.assertTrue(any(self.WORKER_CODE in c for c in cells), "未手改 → 工人码 B 仍覆盖")
+        self.assertFalse(any(self.USER_CODE in c for c in cells))
+
+    def test_grouping_and_amount_under_user_code_not_worker(self):
+        # 科目归集 + 财务守恒: 手改后 500 归到用户码 A 行, 工人码 B 行无金额(只换组不丢不重)。
+        cc, eng, rec, leaf = self._setup()
+        leaf.recognized_cost_code = self.USER_CODE
+        leaf.recognized_cost_code_state = "user"
+        rows = self._build(cc, eng, rec)
+        row_a = self._cc_row(rows, self.USER_CODE)
+        row_b = self._cc_row(rows, self.WORKER_CODE)
+        self.assertIsNotNone(row_a, "用户码 A 应有科目行")
+        self.assertEqual(
+            _to_f(row_a.cells.get("subject_incurred_dynamic_cost")), 500.0, "★500 归 A"
+        )
+        if row_b is not None:
+            self.assertEqual(
+                _to_f(row_b.cells.get("subject_incurred_dynamic_cost")), 0.0, "★工人码 B 无金额"
+            )
+
+    def test_flag_off_reverts_to_worker_code(self):
+        # COSTFLOW_HONOR_USER_RECOG_CODE=0 → 退回裁决 B(工人码恒覆盖, 即便手改)。可回退闸守卫。
+        from unittest import mock
+
+        cc, eng, rec, leaf = self._setup()
+        leaf.recognized_cost_code = self.USER_CODE
+        leaf.recognized_cost_code_state = "user"
+        with mock.patch("costflow.views.presenter._HONOR_USER_RECOGNIZED_CODE", False):
+            rows = self._build(cc, eng, rec)
+        cells = [
+            r.cells.get("recognized_cost_code") or ""
+            for r in rows
+            if getattr(r, "record_id", -1) >= 0
+        ]
+        self.assertTrue(any(self.WORKER_CODE in c for c in cells), "flag off → 退回工人码 B")
+
+
 class D5UnmatchedShowsOriginalTest(unittest.TestCase):
     def test_door_mismatch_shows_original_name_yellow_not_blank(self):
         # D5 续(owner 2026-06-23): 门牌号不符 → 不硬认成同一项目, 但**不是留空**, 而是显示原流程项目名称 + 黄(unmatched)。

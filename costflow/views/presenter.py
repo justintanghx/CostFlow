@@ -683,6 +683,11 @@ _TLS = threading.local()
 # =0 退回老行为 (全部计算, 回退用)。详见 plan 8.6/8.7/8.9。
 _DEAD_CODE_CLEANUP = os.environ.get("COSTFLOW_DEAD_CODE_CLEANUP", "1") != "0"
 
+# 场景3/4e(owner 2026-06-27 裁决 A·手改优先): 工人付款行上用户**手动**改了识别 Cost Code
+# (state='user') → 以用户码为准, 跳过工人自动归集码; 工人码(owner 2026-06-15「工人码为准」)
+# 只在用户没手改时生效。=0 退回老行为(工人码恒覆盖, 即裁决 B)。详见 plan 增补11/增补13。
+_HONOR_USER_RECOGNIZED_CODE = os.environ.get("COSTFLOW_HONOR_USER_RECOG_CODE", "1") != "0"
+
 # 8.6: _set_l1_recognized_map 的结果 _g_l1_recognized() 只在 FLOW 视角的 L1 父行被读(旧 CONTRACT
 # 合约视角 owner 2026-06-24 已退役删除), 其他视角隐藏 L1 → 纯死代码。只在 FLOW 视角下建。
 _L1_MAP_VIEWS = frozenset({ViewMode.FLOW})
@@ -1729,7 +1734,17 @@ def _grouping_code_with_worker(rec, sr) -> str:
     """分组码: 「识别收款单位是工人名单里的工人」时, **工人工种码优先于流程自己识别的码**
     (条11 后续·owner 2026-06-15: 部分流程源头选的 Cost Code 本身就错, 故付给工人的流程
     一律以工人码为准)。工人单工种→用其码(覆盖流程码); 多工种→歧义无法自动选, 退回流程识别码。
-    非工人流程不受影响, 仍按流程识别码 → 原码。"""
+    非工人流程不受影响, 仍按流程识别码 → 原码。
+
+    ★场景3/4e(owner 2026-06-27 裁决 A·手改优先): 用户在工人付款行上**手动**改了识别 Cost Code
+    (state='user' 且非空)→ 以用户码为准, 短路在工人码之前返回。一处短路同时修好显示
+    (presenter.py:1238 → _eff==_rcc → 走上紫分支)+ 科目归集 rollup(本函数也是 _group_flat_by_cost_code
+    的归集口径)。工人自动码(2026-06-15)只在用户没手改时生效。owner 理由: 手改=深思熟虑的显式纠正,
+    与「源头自动选错码」性质不同。flag COSTFLOW_HONOR_USER_RECOG_CODE=0 退回裁决 B(工人码恒覆盖)。"""
+    if _HONOR_USER_RECOGNIZED_CODE and (getattr(sr, "recognized_cost_code_state", "") or "") == "user":
+        _user_code = getattr(sr, "recognized_cost_code", "") or ""
+        if _user_code:
+            return _user_code
     _worker_codes = _g_worker_codes()
     if _worker_codes and rec is not None:
         from costflow.services.worker_attribution import attribute_code
