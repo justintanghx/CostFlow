@@ -316,6 +316,51 @@ def _base_full_present(current_version: str) -> bool:
     return False
 
 
+def _velopack_log_path() -> str:
+    """Velopack patch/apply 自身日志落到 %APPDATA%\\CostFlow\\velopack.log (--log), 让失败可查。
+
+    ★2026-06-28 教训: apply/patch 之前 Popen 用 DEVNULL 且不传 --log, 一旦 delta apply 失败
+    (shasum/patch 失败), 失败原因无任何落盘, 完全黑盒(本机连 Velopack .log 都搜不到)。
+    """
+    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+    log_dir = os.path.join(appdata, "CostFlow")
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+    except OSError:
+        pass
+    return os.path.join(log_dir, "velopack.log")
+
+
+def _find_base_full_for_delta(all_assets, latest_version: str):
+    """★delta 的基线 = feed 里版本 **低于 latest 的最高 full**(Velopack delta 总相对紧邻上一版算)。
+    返回 ``(base_version, packages 里那个 base full 的绝对路径)``; 基线 full 不在本地 packages → None。
+
+    ★2026-06-28 修真 bug: 旧 ``_base_full_present`` 只查"有没有 current_version 的 full", 但 delta 的
+    真实基线未必 == current(实测本机 current=2.1.16 而 2.1.18-delta 基线=2.1.17), 导致放行了必败的
+    delta(apply 时基线不符 → 失败 → 不重启 = owner 报的"没自动打开")。这里改成按 delta **真实基线版本**
+    找 full, 找不到就回退下整包。
+    """
+    from .updater import is_newer
+
+    pkgs = _velopack_packages_dir()
+    if not pkgs or not os.path.isdir(pkgs) or not latest_version:
+        return None
+    base_ver = None
+    for a in all_assets or []:
+        if a.asset_type.lower() == "full" and is_newer(latest_version, a.version):
+            if base_ver is None or is_newer(a.version, base_ver):
+                base_ver = a.version
+    if not base_ver:
+        return None
+    try:
+        for fn in os.listdir(pkgs):
+            if fn.lower().endswith("-full.nupkg") and base_ver in fn:
+                return (base_ver, os.path.join(pkgs, fn))
+    except OSError:
+        return None
+    return None
+
+
 def _download_asset_httpx(
     base_url: str,
     asset: VelopackAsset,
@@ -400,18 +445,61 @@ def vp_download(
     if prefer_delta:
         try:
             chk = vp_check(url)
-            if chk.delta_asset and _base_full_present(chk.current_version):
-                nupkg = _download_asset_httpx(url, chk.delta_asset, output_dir, on_progress, timeout)
-                try:
-                    _sz = os.path.getsize(nupkg)
-                except OSError:
-                    _sz = -1
-                log_update_phase(f"vp_download DONE (delta) {os.path.basename(nupkg)} size={_sz}")
-                return nupkg
-            log_update_phase(
-                f"vp_download delta skip (delta_asset={bool(chk.delta_asset)} "
-                f"base_full={_base_full_present(chk.current_version)}) → full"
+            base = (
+                _find_base_full_for_delta(chk.all_assets, chk.latest_version)
+                if chk.delta_asset
+                else None
             )
+            if chk.delta_asset and base:
+                base_ver, base_full = base
+                delta_path = _download_asset_httpx(
+                    url, chk.delta_asset, output_dir, on_progress, timeout
+                )
+                # ★2026-06-28 核心修复: delta **不能直接 apply** —— Velopack `apply --package` 把包当
+                # 完整自包含包(load_bundle→extract_lib_contents 整盘铺), delta 只含差分会失败、被删,
+                # apply 报错且不重启 = owner 报的"自动更新没自动打开"。正解(实测 Update.exe patch 可用):
+                # 先把"基线 full + delta"重建成新 full(逐文件 zsdiff + shasum 校验), 再 apply 那个 **full**。
+                root = velopack_install_root()
+                update_exe = os.path.join(root, "Update.exe") if root else ""
+                recon_full = os.path.join(output_dir, f"CostFlow-{chk.latest_version}-full.nupkg")
+                log_update_phase(
+                    f"vp_download delta got {os.path.basename(delta_path)}; "
+                    f"patch base={base_ver} → reconstruct full"
+                )
+                creation_flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+                pr = subprocess.run(
+                    [
+                        update_exe, "--verbose", "--log", _velopack_log_path(),
+                        "patch", "--old", base_full, "--delta", delta_path,
+                        "--output", recon_full,
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    creationflags=creation_flags,
+                )
+                if pr.returncode == 0 and os.path.isfile(recon_full):
+                    try:
+                        _sz = os.path.getsize(recon_full)
+                    except OSError:
+                        _sz = -1
+                    log_update_phase(
+                        f"vp_download DONE (delta→recon full) {os.path.basename(recon_full)} "
+                        f"size={_sz} base={base_ver}"
+                    )
+                    return recon_full
+                log_update_phase(
+                    f"vp_download delta patch FAILED rc={pr.returncode} → full fallback; "
+                    f"stderr={(pr.stderr or '')[-300:]}"
+                )
+            else:
+                log_update_phase(
+                    f"vp_download delta skip (delta_asset={bool(chk.delta_asset)} "
+                    f"base_full={'yes' if base else 'no'}) → full"
+                )
         except Exception as e:  # noqa: BLE001 — delta 尝试失败一律回退 full, 不让用户卡死
             log_update_phase(f"vp_download delta attempt failed → full fallback: {e}")
 
@@ -517,13 +605,17 @@ def vp_spawn_apply(
             raise UpdateApplyFailed(f"Failed to copy nupkg to packages: {e}") from e
 
     update_exe = os.path.join(root, "Update.exe")
-    args = [update_exe, "apply", "--package", target]
+    # ★2026-06-28 可观测性: 加 --verbose --log 让 Velopack apply 失败原因落盘(之前 DEVNULL 无 --log,
+    # delta apply 失败全黑盒)。--verbose/--log/--silent 是全局选项放 apply 前; --package/--waitPid/
+    # --norestart 是 apply 子命令选项放 apply 后(顺序按 Update.exe --help)。
+    args = [update_exe, "--verbose", "--log", _velopack_log_path()]
+    if silent:
+        args.append("--silent")
+    args += ["apply", "--package", target]
     if wait_pid is not None:
         args += ["--waitPid", str(int(wait_pid))]
-    if silent:
-        args.insert(2, "--silent")
     if norestart:
-        args.insert(2, "--norestart")
+        args.append("--norestart")
     log_update_phase(
         f"vp_spawn_apply Popen waitPid={wait_pid} silent={silent} norestart={norestart} "
         f"pkg={os.path.basename(target)}"

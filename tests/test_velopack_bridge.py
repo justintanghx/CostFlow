@@ -371,31 +371,52 @@ def test_base_full_present_detects_current_full(monkeypatch, tmp_path):
     assert vb._base_full_present("2.1.99") is False
 
 
-def test_vp_download_prefers_delta_when_base_present(monkeypatch, tmp_path):
-    """有 delta + 本地有基线 full → httpx 下 delta, 不碰 vpk。"""
+def test_find_base_full_for_delta(monkeypatch, tmp_path):
+    """delta 基线 = feed 里 < latest 的最高 full; 返回该 full 在 packages 的路径; 不在则 None。"""
+    install_root = _setup_velopack_env(monkeypatch, tmp_path, "2.1.17")
+    pkgs = os.path.join(install_root, "packages")
+    os.makedirs(pkgs)
+    open(os.path.join(pkgs, "CostFlow-2.1.17-full.nupkg"), "wb").close()
+    full217 = vb.VelopackAsset(
+        package_id="CostFlow", version="2.1.17", asset_type="Full",
+        file_name="CostFlow-2.1.17-full.nupkg", size=100,
+    )
+    delta = vb.VelopackAsset(
+        package_id="CostFlow", version="2.1.18", asset_type="Delta",
+        file_name="CostFlow-2.1.18-delta.nupkg", size=20,
+    )
+    got = vb._find_base_full_for_delta([delta, full217], "2.1.18")
+    assert got is not None and got[0] == "2.1.17"
+    assert got[1].endswith("CostFlow-2.1.17-full.nupkg")
+    # 基线 full 不在本地 packages → None
+    assert vb._find_base_full_for_delta([delta], "2.1.18") is None  # all_assets 无 full
+
+
+def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
+    """★核心修复: 有 delta + 本地有基线 full → httpx 下 delta → Update.exe patch 重建出 FULL →
+    返回**重建的 full**(不是 delta)。绝不把 delta 直接交给 apply。"""
+    install_root = _setup_velopack_env(monkeypatch, tmp_path, "2.1.17")
+    pkgs = os.path.join(install_root, "packages")
+    os.makedirs(pkgs)
+    open(os.path.join(pkgs, "CostFlow-2.1.17-full.nupkg"), "wb").close()  # 基线 full
     out = tmp_path / "out"
     out.mkdir()
     delta = vb.VelopackAsset(
-        package_id="CostFlow",
-        version="2.1.17",
-        asset_type="Delta",
-        file_name="CostFlow-2.1.17-delta.nupkg",
-        size=20,
-        sha256="",
+        package_id="CostFlow", version="2.1.18", asset_type="Delta",
+        file_name="CostFlow-2.1.18-delta.nupkg", size=20, sha256="",
+    )
+    full217 = vb.VelopackAsset(
+        package_id="CostFlow", version="2.1.17", asset_type="Full",
+        file_name="CostFlow-2.1.17-full.nupkg", size=100,
     )
     chk = vb.VelopackCheckResult(
-        current_version="2.1.16",
-        latest_version="2.1.17",
-        available=True,
-        delta_asset=delta,
-        full_asset=None,
+        current_version="2.1.17", latest_version="2.1.18", available=True,
+        delta_asset=delta, full_asset=None, all_assets=[delta, full217],
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
-    monkeypatch.setattr(vb, "_base_full_present", lambda v: True)
-    captured = {}
 
     def fake_dl(base, asset, odir, prog, to):
-        captured["type"] = asset.asset_type
+        assert asset.asset_type == "Delta"
         p = os.path.join(odir, asset.file_name)
         with open(p, "wb") as fh:
             fh.write(b"delta")
@@ -403,36 +424,47 @@ def test_vp_download_prefers_delta_when_base_present(monkeypatch, tmp_path):
 
     monkeypatch.setattr(vb, "_download_asset_httpx", fake_dl)
 
+    def fake_run(args, **k):
+        # 模拟 Update.exe patch: 按 --output 造出重建的 full 包
+        assert "patch" in args, f"应调 Update.exe patch, 实际 args={args}"
+        oidx = args.index("--output")
+        with open(args[oidx + 1], "wb") as fh:
+            fh.write(b"reconstructed-full")
+        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
     def boom():
         raise AssertionError("vpk should NOT be called on delta path")
 
     monkeypatch.setattr(vb, "vpk_executable", boom)
     nupkg = vb.vp_download("http://srv", output_dir=str(out))
-    assert captured["type"] == "Delta"
-    assert nupkg.endswith("delta.nupkg")
+    assert nupkg.endswith("CostFlow-2.1.18-full.nupkg")  # ★返回重建的 FULL, 不是 delta
+    assert os.path.isfile(nupkg)
 
 
 def test_vp_download_falls_back_to_full_when_no_base(monkeypatch, tmp_path):
-    """无基线 full → 不下 delta, 回退 vpk full(稳)。"""
+    """无 delta 基线(基线 full 不在本地) → 不下 delta, 回退 vpk full(稳)。"""
     fake_vpk = tmp_path / "vpk.exe"
     fake_vpk.write_bytes(b"x")
     monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
     delta = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.17", asset_type="Delta", file_name="d.nupkg", size=20
+        package_id="CostFlow", version="2.1.18", asset_type="Delta", file_name="d.nupkg", size=20
     )
     chk = vb.VelopackCheckResult(
         current_version="2.1.16",
-        latest_version="2.1.17",
+        latest_version="2.1.18",
         available=True,
         delta_asset=delta,
         full_asset=None,
+        all_assets=[delta],
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
-    monkeypatch.setattr(vb, "_base_full_present", lambda v: False)  # 无基线 → 不能下 delta
+    monkeypatch.setattr(vb, "_find_base_full_for_delta", lambda assets, latest: None)  # 无基线
 
     def fake_run(args, **k):
         odir = args[args.index("--outputDir") + 1]
-        with open(os.path.join(odir, "CostFlow-2.1.17-full.nupkg"), "wb") as fh:
+        with open(os.path.join(odir, "CostFlow-2.1.18-full.nupkg"), "wb") as fh:
             fh.write(b"full")
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
