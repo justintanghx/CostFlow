@@ -9,7 +9,7 @@ REM  Your data and backups (%APPDATA%\CostFlow) are NOT touched.
 REM  Pure ASCII + CRLF. Writes a step log to %TEMP%\costflow_migrate_log.txt.
 REM ============================================================
 
-set "URL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Migrate-Setup-2.1.17.exe"
+set "URL=https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/velopack/CostFlow-Migrate-Setup-2.1.18.exe"
 set "OUT=%TEMP%\CostFlow-Migrate-Setup.exe"
 set "LOG=%TEMP%\costflow_migrate_log.txt"
 
