@@ -893,6 +893,53 @@ class VendorIndex:
 DEFAULT_FUZZY_BLOCK_TOKENS = frozenset({"supereva", "geoengineering"})
 
 
+# ★性能根治(2026-06-28): VendorResolver.resolve 结果按**内容指纹**跨实例共享 memo。
+# 真机实测: 成本汇总承诺已发生锚 (_commitment_incurred_by_project) 每次新建一个**冷** VendorResolver
+# 解析 ~724 合同收款单位 → 冷模糊 ~16s/次(切科目视角的 footer 卡)。解析结果是纯函数(只依赖
+# 供应商 id+名 / 别名 / 模糊排除 token)→ 同内容跨实例复用已算结果。安全性: ① 结果 VendorResolution
+# **不可变** → 跨线程读安全; ② 写同键幂等(GIL 下 dict 赋值原子) → 跨线程写安全; ③ 指纹覆盖全部
+# 解析输入(resolve_one 只用 by_id/by_name_lower/_vendor_profile(name), 都源自 vendors) → 绝不串内容。
+# 守卫测试(test_resolver_shared_memo)钉死"memo 命中结果 == 全新实例结果"。
+_VENDOR_RESOLVE_MEMO: "Dict[str, Dict[str, VendorResolution]]" = {}
+_VENDOR_RESOLVE_MEMO_ORDER: "List[str]" = []
+_RESOLVE_MEMO_MAX = 4  # 同时只留最近几套主数据的 memo(换主数据/别名即换指纹, 旧的淘汰)
+
+
+def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str, VendorResolution]":
+    """按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回
+    独立空 dict(行为同旧, 不共享但不出错)。"""
+    try:
+        import hashlib
+
+        vendors = getattr(index, "all", None) or []
+        sig = repr(
+            (
+                tuple(
+                    sorted(
+                        (
+                            str(getattr(v, "vendor_id", "") or ""),
+                            str(getattr(v, "name", "") or ""),
+                        )
+                        for v in vendors
+                    )
+                ),
+                tuple(sorted((aliases or {}).items())),
+                tuple(sorted(fuzzy_block_tokens or ())),
+            )
+        )
+        fp = hashlib.sha1(sig.encode("utf-8")).hexdigest()
+    except Exception:  # noqa: BLE001 — 指纹失败不共享(退回独立 memo), 绝不影响正确性
+        return {}
+    memo = _VENDOR_RESOLVE_MEMO.get(fp)
+    if memo is None:
+        memo = {}
+        _VENDOR_RESOLVE_MEMO[fp] = memo
+        _VENDOR_RESOLVE_MEMO_ORDER.append(fp)
+        while len(_VENDOR_RESOLVE_MEMO_ORDER) > _RESOLVE_MEMO_MAX:
+            _VENDOR_RESOLVE_MEMO.pop(_VENDOR_RESOLVE_MEMO_ORDER.pop(0), None)
+    return memo
+
+
 class VendorResolver:
     def __init__(
         self,
@@ -912,7 +959,10 @@ class VendorResolver:
             for t in (fuzzy_block_tokens or ())
             if str(t or "").strip()
         }
-        self._cache: Dict[str, VendorResolution] = {}
+        # 按内容指纹共享 memo(见上): 同主数据的"每次新建冷解析器"复用已算结果 → 去掉冷模糊重算。
+        self._cache: Dict[str, VendorResolution] = _shared_vendor_resolve_memo(
+            self.index, self.aliases, self.fuzzy_block_tokens
+        )
 
     def _fuzzy_blocked(self, key: str) -> bool:
         """raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。"""

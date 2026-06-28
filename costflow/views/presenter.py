@@ -2061,7 +2061,12 @@ def _build_cost_code_view(
         _ovr_un_cell = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_dynamic_cost")
         )
-        if _ovr_un_cell not in (None, ""):
+        # ★bug 根治(owner 2026-06-28 复报「删待发生, 十几秒后又变回来」): 用户**清空**待发生写的是
+        # override_value=""(set_leaf, active 空串)= "该码无待发生" 的用户值, 必须传给 three_cols_by_level
+        # (compute_three_cols 已 honor 空串=空白)。旧代码 `not in (None, "")` 把空串当"无覆盖"丢弃 →
+        # 重算 预算−已发生 = 旧值回来(=还原)。改为仅 None(根本没覆盖)才跳过, 空串(用户清空)保留。
+        # 这是 e36ad6f(compute_three_cols honor-empty)+ bump_data_gen 一直没盖住的真正读取路(presenter 这层先把空串滤掉了)。
+        if _ovr_un_cell is not None:
             _un_override_by_code[code] = _ovr_un_cell
         header.cells["subject_unincurred_remark"] = (
             (analysis_overrides or {}).get(header.row_id, {}).get("subject_unincurred_remark", "")
@@ -2245,7 +2250,13 @@ def _build_cost_code_view(
         unincurred_override_by_code=_un_override_by_code,
         target_codes=iter_order,
     )
-    _l1_override_cc = {c for c in _un_override_by_code if cost_rollup.code_level(c) == 1}
+    # L1 空串覆盖(用户清空一级待发生)= 无覆盖语义(与 three_cols_by_level 的 l1_override 同口径: 回 Σ二级);
+    # 仅 L1 有**非空**手改才算父级 override(其下二级清空)。与上面"保留空串到 map"配合, 不把 L1 清空误判成父级覆盖。
+    _l1_override_cc = {
+        c
+        for c in _un_override_by_code
+        if cost_rollup.code_level(c) == 1 and str(_un_override_by_code.get(c) or "").strip() != ""
+    }
     for _cc, _hdr in _row_by_code.items():
         _un_v, _ov_v, _su_v, _dyn_v = _three_cc.get(
             _cc, (None, None, None, _disp_inc_by_code.get(_cc, 0.0))

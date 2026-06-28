@@ -488,17 +488,17 @@ class EditingMixin:
             print(f"_v2_optimistic_three_cols_patch warning: {e}")
 
     def _v2_on_cell_edited(self, row_id, col_key, old, new):
-        """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO.
+        """Grid.cellEdited 桥接 + **改格计时包装**(owner 2026-06-28「改单元格也卡, 加日志便于查」)。
 
-        owner 2026-06-26「全量可撤销」: 三类路由——
-          ① 结构性编辑(识别项目名称 / 流程 Cost Code)→ SplitRestructureCommand(深快照);
-          ② 所有主数据 / 附表 / 覆盖字段编辑 → FieldEditCommand(回写旧值)/ 覆盖父级用
-             SnapshotOverrideEditCommand(快照恢复); 原先这些分支直接保存后 return、不进撤销栈
-             (=owner 报的「改了某格点撤销没反应」), 现一律纳入;
-          ③ 主网格引擎拆分值格(拆分金额 / 项目名称)→ CellEditCommand。
-        """
+        记 ``EDIT-START`` + 同步段总耗时 ``edit.sync``: 同步段 = 主线程阻塞部分(保存/入队/乐观补丁/
+        派发), 是"改格手感卡"的直接来源; 异步重建另由 ``grid_build_worker`` / ``v2_refresh.*`` 计时。
+        两者对照即可判定改格卡在"存"(edit.sync 大)还是"重建"(grid_build_worker 大)。perf_log 默认开、
+        微秒级开销, 不引入卡顿。"""
         if self._v2_silent_undo:
             return
+        import time as _t
+
+        _edit_t0 = _t.perf_counter()
         try:
             from costflow.services import perf_log
 
@@ -510,6 +510,29 @@ class EditingMixin:
             )
         except Exception:
             pass
+        try:
+            self._v2_on_cell_edited_impl(row_id, col_key, old, new)
+        finally:
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(
+                    f"[perf] edit.sync {(_t.perf_counter() - _edit_t0) * 1000:.0f}ms "
+                    f"col={col_key} view={getattr(self._v2_view_mode, 'value', '?')}"
+                )
+            except Exception:
+                pass
+
+    def _v2_on_cell_edited_impl(self, row_id, col_key, old, new):
+        """Bridge from Grid.cellEdited to QUndoStack + CellStateDAO.
+
+        owner 2026-06-26「全量可撤销」: 三类路由——
+          ① 结构性编辑(识别项目名称 / 流程 Cost Code)→ SplitRestructureCommand(深快照);
+          ② 所有主数据 / 附表 / 覆盖字段编辑 → FieldEditCommand(回写旧值)/ 覆盖父级用
+             SnapshotOverrideEditCommand(快照恢复); 原先这些分支直接保存后 return、不进撤销栈
+             (=owner 报的「改了某格点撤销没反应」), 现一律纳入;
+          ③ 主网格引擎拆分值格(拆分金额 / 项目名称)→ CellEditCommand。
+        """
         # Phase 1.5 + 权限重做 Step4 权限闸: 所有单元格编辑的统一总闸(无权限者改不动任何业务列)。
         # 传该行的项目上下文 scope → 编辑者的「编辑范围」按项目 / 类型生效(范围外只读);
         # local/super_admin 永远放行; 主数据 / 全局行无项目上下文不受范围约束。

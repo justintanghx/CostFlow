@@ -6692,10 +6692,14 @@ def main():
     try:
         from costflow.services.error_guard import (
             build_safe_application_class,
+            install_crash_forensics,
             install_global_exception_guard,
         )
 
         install_global_exception_guard(logs_dir())
+        # ★闪退取证(2026-06-28): faulthandler + Qt 消息钩子 → crash.log。捕获
+        # sys.excepthook 接不住的 C++ 级致命崩溃(Qt6Core.dll 0xc0000409), 让下次"突然关闭"留栈。
+        install_crash_forensics(logs_dir())
         QApplicationClass = build_safe_application_class(QApplication)
     except Exception:
         QApplicationClass = QApplication

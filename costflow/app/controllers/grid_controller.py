@@ -33,6 +33,11 @@ from PyQt6.QtWidgets import (
 # 指纹, 下次启动照常全量重拆)做全量对照。这里管 runtime 字典/台账变后『重识别+推进指纹』的护栏路径。
 _INCREMENTAL_RECOG_RESPLIT = os.environ.get("COSTFLOW_INCREMENTAL_RECOG_RESPLIT", "1") != "0"
 
+# async footer(2026-06-28 owner 选「异步显示合计行」): 科目/费用类别合计行的「承诺已发生」锚需重建
+# 整个成本汇总(真机实测 ~12s)。fast-path 下用 cached_only 取锚, 缓存冷时返回本哨兵 → 合计行先用
+# 回退值(逐码 own 求和)秒显, 后台暖好缓存再重刷补正确锚。绝不阻塞网格显示, 不动任何财务口径。
+_INCURRED_PENDING = object()
+
 
 class GridMixin:
     """v2 grid refresh, view modes, matrix expansion, freeze and column state."""
@@ -287,12 +292,23 @@ class GridMixin:
         try:
             import time as _t
 
-            from costflow.cost_code import load_cost_codes_from_db
-
             _t0 = _t.perf_counter()
-            self._costflow_cost_codes = load_cost_codes_from_db(db)
-            engine.cost_code_index = self._costflow_cost_codes  # 刷新到最新字典
-            self._v2_attach_contract_index(engine)  # 用最新台账重建对齐索引
+            # ★性能根治(2026-06-28 真机实测·owner 报"改合同 CostCode 卡 33-50s"头号真凶):
+            # 仅当**字典本身可能变了**(reason='dict'/'startup')才重载字典并替换 cost_code_index。
+            # 合同/工人变时字典没变 —— 旧实现每次都 load_cost_codes_from_db + 换新 index 对象, 把 index 上的
+            # `_fuzzy_cands`/`_recog_split_memo` 暖缓存(SequenceMatcher × 字典每条描述)整丢 → 下次
+            # re_recognize_flows 冷建。实测: 换 index 后重识别 ~21s; 复用暖 index 仅 ~0.4s(40304 叶子)。
+            # 故按 reason 决定是否重载; 合同变只需重建合同对齐索引(下行), 字典暖缓存保留。
+            if (
+                reason in ("dict", "startup")
+                or getattr(engine, "cost_code_index", None) is None
+                or getattr(self, "_costflow_cost_codes", None) is None
+            ):
+                from costflow.cost_code import load_cost_codes_from_db
+
+                self._costflow_cost_codes = load_cost_codes_from_db(db)
+                engine.cost_code_index = self._costflow_cost_codes  # 字典真变了才换(否则毁暖缓存)
+            self._v2_attach_contract_index(engine)  # 用最新台账重建对齐索引(合同变必做)
             # records_by_id 用完整 _costflow_records(禁 filtered 子集): 模糊兜底取流程详情 + 全覆盖判定。
             records_by_id = {
                 rec.record_id: rec for rec in (getattr(self, "_costflow_records", None) or [])
@@ -592,23 +608,30 @@ class GridMixin:
                     pids.add(pid)
         return self._v2_budget_grand_total(pids) if pids else 0.0
 
-    def _v2_canonical_incurred_by_project(self) -> dict:
+    def _v2_canonical_incurred_by_project(self, cached_only: bool = False):
         """每项目「承诺口径已发生」(P1 财务唯一口径, owner 2026-06-20)。
 
         与底部「当前展示」状态栏、成本汇总视角**完全同源**——直接取 ``CostSummaryPresenter``(带缓存,
         承诺口径 = 每合同每码 max(台账, 实付) + 无合同付款, **整项目桶算一次**)。供各视角合计行 + 付款
         视角锚定, 使合计行 == 状态栏 by construction; 逐码相加会漏未识别码/合同跨码取大虚高, 故不逐码加。
-        返回 ``{project_id: 已发生}``。"""
+        返回 ``{project_id: 已发生}``。
+
+        ``cached_only=True``(async footer): 只取已缓存结果, 缓存未命中返回 ``None``(不在当前线程同步
+        重建整个成本汇总 ~12s)→ 调用方据此走"合计行先显示回退值、后台暖好再补"。"""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return {}
         try:
             from costflow.services.project_views import CostSummaryPresenter
 
-            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+            view = CostSummaryPresenter(db).build_view(
+                include_unconfirmed=False, cached_only=cached_only
+            )
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
             print(f"_v2_canonical_incurred_by_project warning: {e}")
             return {}
+        if view is None:
+            return None  # cached_only 且缓存冷 → 让调用方延后(async footer), 绝不同步卡 12s
 
         def _f(x):
             try:
@@ -623,11 +646,14 @@ class GridMixin:
                 out[pid] = _f((getattr(r, "values", None) or {}).get("summary_incurred_cost"))
         return out
 
-    def _v2_incurred_grand_total_for_records(self, records, hide_split_row_ids=None):
+    def _v2_incurred_grand_total_for_records(self, records, hide_split_row_ids=None, cached_only=False):
         """科目/费用类别合计行「已发生」锚 = 涉及项目承诺口径已发生之和(与状态栏同源, P1 唯一口径)。
 
         ★只在**无表头筛选**时锚定(全量看项目 → 合计=承诺口径); 有表头筛选返回 ``None`` → build_footer_row
-        退回逐码 own 求和(只统计可见子集)。项目集与 :meth:`_v2_budget_grand_total_for_records` 同口径。"""
+        退回逐码 own 求和(只统计可见子集)。项目集与 :meth:`_v2_budget_grand_total_for_records` 同口径。
+
+        ``cached_only=True`` 且承诺已发生缓存冷 → 返回 ``_INCURRED_PENDING`` 哨兵(async footer): 调用方
+        先用回退合计秒显, 后台暖好缓存再重刷补正确锚, 不在网格 worker 里同步卡 ~12s。"""
         if getattr(self._v2_view_mode, "value", "") not in ("cost_code", "fee_category"):
             return None
         mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -647,7 +673,9 @@ class GridMixin:
                     pids.add(pid)
         if not pids:
             return None
-        by_pid = self._v2_canonical_incurred_by_project()
+        by_pid = self._v2_canonical_incurred_by_project(cached_only=cached_only)
+        if by_pid is None:
+            return _INCURRED_PENDING  # 缓存冷 + cached_only → 延后(async footer)
         return round(sum(by_pid.get(pid, 0.0) for pid in pids), 2)
 
     def _v2_load_payment_view(self, records=None):
@@ -2842,6 +2870,7 @@ class GridMixin:
         # footer + 预算/已发生锚值, 仅当**列显隐(footer_key)也没变**才复用(列隐藏会改 visible_columns)。
         footer_key = frozenset(getattr(self, "_v2_hidden_keys", None) or ())
         footer = budget_anchor = incurred_anchor = None
+        incurred_pending = False  # async footer: 本次合计行承诺已发生锚是否走了回退(待后台暖好补正)
         footer_cached = False
         cs_cache = getattr(self, "_v2_cost_summary_cache", None)
         gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
@@ -2925,9 +2954,17 @@ class GridMixin:
             budget_anchor = self._v2_budget_grand_total_for_records(
                 records, hide_split_row_ids=hide_split_ids
             )
+            # async footer: fast-path 下用 cached_only 取承诺已发生锚, 缓存冷 → 哨兵, 不在 worker 同步卡 ~12s。
+            # _v2_footer_just_warmed(后台暖好后由 done 槽置位)→ 本次强制全量(此时缓存已暖, 取锚秒回)补正且断循环。
+            _force_full = bool(getattr(self, "_v2_footer_just_warmed", False))
             incurred_anchor = self._v2_incurred_grand_total_for_records(
-                records, hide_split_row_ids=hide_split_ids
+                records,
+                hide_split_row_ids=hide_split_ids,
+                cached_only=self._v2_fast_path_enabled() and not _force_full,
             )
+            if incurred_anchor is _INCURRED_PENDING:
+                incurred_pending = True
+                incurred_anchor = None  # 本次合计用回退(逐码 own 求和)显示, 后台暖好缓存后重刷补正
             try:
                 footer = build_footer_row(
                     rows,
@@ -2941,7 +2978,8 @@ class GridMixin:
                 footer = None
             self._v2_perf("v2_refresh.footer", t_ft, rows=len(rows))
             # 存进该视角缓存条目 → 下次同视角同列态秒回(跳过本段)。仅非成本汇总且 sig 有效。
-            if not is_cost_summary and grid_sig is not None:
+            # ★async footer: pending(回退锚)时**绝不缓存** footer/锚 —— 否则切回该视角会复用临时回退值不再补正。
+            if (not incurred_pending) and not is_cost_summary and grid_sig is not None:
                 _entry = (getattr(self, "_v2_grid_rows_cache", None) or {}).get(view_val)
                 if _entry is not None and _entry.get("sig") == grid_sig:
                     _entry["footer"] = footer
@@ -2954,6 +2992,7 @@ class GridMixin:
             "footer": footer,
             "budget_anchor": budget_anchor,
             "incurred_anchor": incurred_anchor,
+            "incurred_pending": incurred_pending,
         }
 
     def _v2_grid_apply_rows(self, ctx, payload):
@@ -3039,6 +3078,51 @@ class GridMixin:
             else:
                 self.lbl_table_hint.setText("")
                 self.lbl_table_hint.setStyleSheet("")
+        # ★async footer(2026-06-28 owner 选「异步显示合计行」): 本次合计行的承诺已发生锚走了回退(缓存冷)
+        # → 网格已秒显, 现起后台 worker 暖好成本汇总缓存, 暖好再重刷把正确锚补上(行走缓存秒回, 不冻屏)。
+        # _v2_footer_just_warmed 一次性消费完(本次刷新已读过它), 这里清掉防后续永久强制全量。
+        self._v2_footer_just_warmed = False
+        if payload.get("incurred_pending"):
+            self._v2_schedule_footer_anchor_warm()
+
+    def _v2_schedule_footer_anchor_warm(self) -> None:
+        """async footer: 后台暖「承诺已发生」缓存(CostSummaryPresenter 整算 ~12s)。暖好后重刷合计行补正。
+        只在 fast-path(异步)下起线程; 同步路径(测试/源码)不会产生 pending, 不会到这。一次只跑一个。"""
+        if getattr(self, "_v2_footer_warm_in_progress", False):
+            return
+        if not self._v2_fast_path_enabled():
+            return
+        try:
+            from costflow.workers.grid_build_worker import GridBuildWorker
+        except Exception:  # noqa: BLE001 — 无 worker 模块则放弃暖(合计行停在回退值, 不崩)
+            return
+        self._v2_footer_warm_in_progress = True
+        tok = getattr(self, "_v2_footer_warm_token", 0) + 1
+        self._v2_footer_warm_token = tok
+        # fn 在后台线程跑: cached_only=False 真重建并写 CacheCoordinator 缓存(与原网格 worker 同款 DB 安全口径)。
+        fn = lambda _cc=None: self._v2_canonical_incurred_by_project()  # noqa: E731
+        worker = GridBuildWorker(tok, fn, label="footer_anchor_warm")
+        worker.done.connect(self._v2_on_footer_warm_done)
+        worker.failed.connect(self._v2_on_footer_warm_failed)
+        self._v2_footer_warm_worker = worker  # 留引用防 GC
+        worker.start()
+
+    def _v2_on_footer_warm_done(self, token, result) -> None:
+        """承诺已发生缓存暖好(界面线程槽): 仍最新且仍在需锚视角 → 重刷(行走缓存秒回, 锚现命中暖缓存补正)。"""
+        self._v2_footer_warm_in_progress = False
+        if token != getattr(self, "_v2_footer_warm_token", None):
+            return
+        if getattr(self._v2_view_mode, "value", "") in ("cost_code", "fee_category"):
+            # 下次 compute 强制全量取锚(缓存已暖 → 秒回): 补正合计且打破"暖→刷→又 pending"的循环。
+            self._v2_footer_just_warmed = True
+            try:
+                self._v2_refresh_grid()
+            except Exception as e:  # noqa: BLE001
+                print(f"footer warm refresh warning: {e}")
+
+    def _v2_on_footer_warm_failed(self, token, err) -> None:
+        self._v2_footer_warm_in_progress = False
+        print(f"footer anchor warm failed: {err}")
 
     def _v2_on_view_mode_changed(self, mode=None):
         """Switch between 流程视角 / 科目视角 / 供应商视角 等. ``mode`` is a

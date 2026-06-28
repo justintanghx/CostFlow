@@ -11,6 +11,7 @@ from typing import Optional
 
 _showing_error = False
 _log_dir = ""
+_crash_fh = None  # 保持 crash.log 句柄进程级存活, faulthandler 直接写其 fd(崩溃时不经 Python 缓冲)
 
 
 def install_global_exception_guard(log_dir: str = "") -> None:
@@ -21,6 +22,69 @@ def install_global_exception_guard(log_dir: str = "") -> None:
     sys.excepthook = _handle_excepthook
     if hasattr(threading, "excepthook"):
         threading.excepthook = _handle_thread_excepthook
+
+
+def install_crash_forensics(log_dir: str = "") -> None:
+    """捕获**原生层致命崩溃**(C/C++ abort、段错误)到 ``crash.log`` + 路由 Qt 自身的
+    warning/critical/fatal 消息。
+
+    ★为何需要(2026-06-28 实测): owner 报"筛选列时软件突然自动关闭、不是第一次"。Windows
+    应用程序错误日志确认 CostFlow.exe 在 ``Qt6Core.dll`` 崩溃、异常码 ``0xc0000409``
+    (=``__fastfail``, C++ 级致命)。这种崩溃**绕过** ``sys.excepthook`` 与
+    ``SafeApplication.notify`` 的 try/except(它们只接得住 Python 异常)→ 无声退出、零日志。
+    ``faulthandler`` 在 fault 时直接往 fd 写**原生 + Python 全线程栈**, 让下次崩溃可定位
+    (死在哪个槽/控件/线程); ``qInstallMessageHandler`` 把 Qt 的 qFatal/qCritical 落盘
+    (qFatal 写完即 abort)。两者都不改任何行为, 纯取证。
+    """
+    global _crash_fh
+    try:
+        import faulthandler
+
+        d = log_dir or _log_dir or os.path.join(os.getcwd(), "logs")
+        os.makedirs(d, exist_ok=True)
+        # 行缓冲 + 进程级保活; faulthandler 用 fileno() 直写, 崩溃时不依赖 Python 刷新。
+        _crash_fh = open(  # noqa: SIM115 — 故意进程级常开, 不能 with 关掉
+            os.path.join(d, "crash.log"), "a", encoding="utf-8", buffering=1
+        )
+        _crash_fh.write(
+            f"\n===== session start {datetime.now():%Y-%m-%d %H:%M:%S} pid={os.getpid()} =====\n"
+        )
+        _crash_fh.flush()
+        faulthandler.enable(file=_crash_fh, all_threads=True)
+    except Exception:  # noqa: BLE001 — 取证装不上也绝不能拦启动
+        pass
+    try:
+        from PyQt6.QtCore import QtMsgType, qInstallMessageHandler
+
+        _serious = {QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg}
+        _tag = {
+            QtMsgType.QtDebugMsg: "QtDebug",
+            QtMsgType.QtInfoMsg: "QtInfo",
+            QtMsgType.QtWarningMsg: "QtWarning",
+            QtMsgType.QtCriticalMsg: "QtCritical",
+            QtMsgType.QtFatalMsg: "QtFatal",
+        }
+
+        def _qt_message_handler(mode, context, message):  # pragma: no cover - GUI 运行期
+            try:
+                if mode not in _serious:
+                    return
+                loc = ""
+                try:
+                    if context is not None and getattr(context, "file", None):
+                        loc = f" ({context.file}:{context.line})"
+                except Exception:
+                    loc = ""
+                line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] [{_tag.get(mode, 'Qt')}]{loc} {message}\n"
+                if _crash_fh is not None:
+                    _crash_fh.write(line)
+                    _crash_fh.flush()
+            except Exception:
+                pass
+
+        qInstallMessageHandler(_qt_message_handler)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class SafeWorkerMixin:
