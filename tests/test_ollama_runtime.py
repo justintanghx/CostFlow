@@ -9,6 +9,12 @@ from __future__ import annotations
 from costflow.services import ollama_runtime as ort
 
 
+def _hide_bundled_runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(ort, "_script_dir", lambda: str(tmp_path / "install"))
+    monkeypatch.setattr(ort, "_bundles_appdata_dir", lambda: str(tmp_path / "bundles"))
+    monkeypatch.setattr(ort, "_base", None)
+
+
 def test_has_model_matches_name_and_stem():
     tags = {"models": [{"name": "maternion/hy-mt2:1.8b"}, {"name": "qwen2.5:3b"}]}
     assert ort._has_model(tags, "maternion/hy-mt2:1.8b")
@@ -19,20 +25,20 @@ def test_has_model_matches_name_and_stem():
 
 
 def test_bundled_paths_none_when_absent(tmp_path, monkeypatch):
-    monkeypatch.setattr(ort, "_script_dir", lambda: str(tmp_path))
+    _hide_bundled_runtime(tmp_path, monkeypatch)
     assert ort.bundled_ollama_exe() is None
     assert ort.bundled_models_dir() is None
 
 
 def test_ensure_engine_falls_back_when_no_bundle(tmp_path, monkeypatch):
     # 无附带运行时 + 指向不可达地址 → 直接回退该地址(不抛、不 spawn)。
-    monkeypatch.setattr(ort, "_script_dir", lambda: str(tmp_path))
+    _hide_bundled_runtime(tmp_path, monkeypatch)
     unreachable = "http://127.0.0.1:9"
     assert ort.ensure_engine(unreachable, "maternion/hy-mt2:1.8b") == unreachable
 
 
 def test_warm_engine_async_noop_without_bundle(tmp_path, monkeypatch):
-    monkeypatch.setattr(ort, "_script_dir", lambda: str(tmp_path))
+    _hide_bundled_runtime(tmp_path, monkeypatch)
     ort.warm_engine_async("http://127.0.0.1:9")  # 不应起线程/不应抛
 
 

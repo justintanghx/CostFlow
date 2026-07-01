@@ -200,6 +200,8 @@ COLUMN_LABELS: Dict[str, str] = {
     "合同金额": "Contract Amount",
     "合同金额合计": "Contract Amount Total",
     "合同金额拆分": "Contract Amount Split",
+    "预览链接": "Preview Link",
+    "下载链接": "Download Link",
     "合约规划名称": "Contract Plan Name",
     "合约规划编号": "Contract Plan No.",
     "合约规划金额": "Contract Plan Amount",

@@ -82,10 +82,12 @@ class SyncDriverService(QObject):
                     _pull = _r.get("pull") or {}
                     _pl.write(
                         f"[perf] sync.tick.end {(_t.perf_counter() - _t0) * 1000:.0f}ms "
+                        # idle_skipped only means the MIRROR_ENTITIES pull loop was skipped; side lanes still run.
                         # P1 可见标记(发版验证用): idle_skipped=True = 本 tick 服务器答"无变化"、
                         # 跳过了 27 表逐表 pull。空转时该值应频繁为 True 且 tick 总耗时从 ~1.4s 掉到几十 ms。
                         f"idle_skipped={bool(_pull.get('idle_skipped'))} "
                         f"applied={_pull.get('applied', 0)} "
+                        f"cell_state={_pull.get('cell_state', 0)} "
                         f"source_applied={len(_pull.get('source_applied') or [])} "
                         f"split_applied={_pull.get('split_applied', 0)} "
                         f"enqueued_missing={_r.get('enqueued_missing', 0)}"

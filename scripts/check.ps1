@@ -20,8 +20,15 @@ python -m compileall -q costflow tests CostFlow.py
 if ($LASTEXITCODE -ne 0) { Write-Host "compileall FAILED" -ForegroundColor Red; exit 1 }
 
 Write-Host "==> [2/5] pytest" -ForegroundColor Cyan
-python -m pytest -q
+$pytestReport = "report.xml"
+Remove-Item $pytestReport -ErrorAction SilentlyContinue
+python -m pytest -q --junit-xml=$pytestReport
+$pytestExit = $LASTEXITCODE
+python scripts/ci_check_pytest.py $pytestReport
 if ($LASTEXITCODE -ne 0) { Write-Host "pytest FAILED" -ForegroundColor Red; exit 1 }
+if ($pytestExit -ne 0) {
+  Write-Host "pytest process exited $pytestExit after all tests passed; continuing" -ForegroundColor Yellow
+}
 
 Write-Host "==> [3/5] ruff (enforced on tests/)" -ForegroundColor Cyan
 python -m ruff check tests

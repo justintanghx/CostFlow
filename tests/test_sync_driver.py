@@ -62,6 +62,25 @@ def test_safe_sync_invokes_engine_and_resets_running(qapp):
     assert drv._running is False
 
 
+def test_safe_sync_perf_log_includes_cell_state_count(qapp, monkeypatch):
+    from costflow.services import perf_log
+
+    class _CellStateEngine(_FakeEngine):
+        def sync(self):
+            self.sync_calls += 1
+            return {
+                "pull": {"idle_skipped": True, "applied": 0, "cell_state": 2, "source_applied": []}
+            }
+
+    lines: list[str] = []
+    monkeypatch.setattr(perf_log, "write", lines.append)
+
+    drv = SyncDriverService(_CellStateEngine(), interval_ms=100_000)
+    drv._safe_sync()
+
+    assert any("cell_state=2" in line for line in lines)
+
+
 def test_sync_async_guard_skips_when_already_running(qapp):
     """上一次还在跑(``_running=True``)→ 再触发直接跳过, 不堆积(慢网下不雪崩)。"""
     eng = _FakeEngine()

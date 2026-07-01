@@ -84,7 +84,7 @@ def _seed_profile(db, project_id="S0001", **cols):
 
 
 def test_idle_precheck_skips_pull_when_server_says_no_changes(tmp_path, monkeypatch):
-    # P1: flag 开 + 服务器明确答"无变化"→ 跳过 27 表逐表 pull(空转止血)。
+    # P1: flag 开 + 服务器明确答"无变化"→ 只跳过 MIRROR_ENTITIES 逐表 pull(空转止血)。
     import costflow.services.sync_engine as se
 
     monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", True)
@@ -94,6 +94,7 @@ def test_idle_precheck_skips_pull_when_server_says_no_changes(tmp_path, monkeypa
     assert res.get("idle_skipped") is True
     assert res["applied"] == 0
     assert cloud.any_changes_calls == 1  # 调了一次预检 RPC
+    assert cloud.pull_remote_calls == 1  # 但 Lane A cell_state 仍必须拉
 
 
 def test_idle_precheck_fail_safe_does_not_skip(tmp_path, monkeypatch):
@@ -118,6 +119,32 @@ def test_idle_precheck_explicit_off_no_rpc_call(tmp_path, monkeypatch):
     res = SyncEngine(cloud, db).pull()
     assert res.get("idle_skipped") is None
     assert cloud.any_changes_calls == 0
+
+
+def test_idle_precheck_does_not_skip_cell_state_lane(tmp_path, monkeypatch):
+    # 普通单元格编辑走 Lane A cell_state, 不在 cf_any_changes 的 MIRROR_ENTITIES 预检范围内。
+    import costflow.services.sync_engine as se
+
+    class _CellStateCloud(_FakeCloud):
+        def pull_remote_changes(self, progress=None):
+            self.pull_remote_calls += 1
+            return (1, [])
+
+    monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", True)
+    db = open_db(str(tmp_path / "t.db"))
+    cloud = _CellStateCloud(
+        any_changes=False,
+        remote={"cloud_project_master": [{"project_id": "SHOULD_NOT_PULL", "updated_at": "9.0"}]},
+    )
+    res = SyncEngine(cloud, db).pull()
+
+    assert res.get("idle_skipped") is True
+    assert res["applied"] == 0
+    assert res["cell_state"] == 1
+    assert cloud.pull_remote_calls == 1
+    assert (
+        db.fetchone("SELECT 1 FROM cloud_project_master WHERE project_id='SHOULD_NOT_PULL'") is None
+    )
 
 
 def test_partial_payload_pushes_full_canonical_row(tmp_path):

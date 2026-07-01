@@ -24,23 +24,27 @@ def test_cost_totals_note_empty_when_none(main_window, monkeypatch):
     assert win._v2_cost_totals_note() == ""
 
 
-def test_scope_cost_totals_uses_aggregate_unincurred(main_window, monkeypatch):
-    # 待发生按**合计口径** max(0, 预算总额−已发生总额)(与科目视角合计一致),
-    # 不是 Σ各项目 max(0,...)。P1 100/30、P2 50/80(超支): 合计=max(0,150−110)=40, 非 70。
+def test_scope_cost_totals_sums_project_pending_cost(main_window, monkeypatch):
+    # 2026-06-26 口径: 状态栏待发生直接汇总成本汇总行的 summary_pending_cost,
+    # 与科目视角/成本汇总已算好的 Σ二级待发生保持一致。
     import costflow.services.project_views as pv
 
     class _Row:
-        def __init__(self, pid, b, i):
+        def __init__(self, pid, b, i, p):
             self.row_key = pid
-            self.values = {"summary_budget_amount": b, "summary_incurred_cost": i}
+            self.values = {
+                "summary_budget_amount": b,
+                "summary_incurred_cost": i,
+                "summary_pending_cost": p,
+            }
 
     class _View:
-        rows = [_Row("P1", 100.0, 30.0), _Row("P2", 50.0, 80.0)]
+        rows = [_Row("P1", 100.0, 30.0, 70.0), _Row("P2", 50.0, 80.0, 0.0)]
 
     monkeypatch.setattr(pv.CostSummaryPresenter, "build_view", lambda self, **k: _View())
     win = main_window
     win._nav_scope = None  # 全局 = 全部项目
     b, i, u, d = win._v2_scope_cost_totals()
     assert (b, i) == (150.0, 110.0)
-    assert u == 40.0  # max(0, 150−110), 非 Σ各项目(70+0)
-    assert d == 150.0  # 已发生 + 待发生
+    assert u == 70.0
+    assert d == 180.0  # 已发生 + 待发生

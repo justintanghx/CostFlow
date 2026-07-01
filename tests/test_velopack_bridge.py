@@ -378,12 +378,18 @@ def test_find_base_full_for_delta(monkeypatch, tmp_path):
     os.makedirs(pkgs)
     open(os.path.join(pkgs, "CostFlow-2.1.17-full.nupkg"), "wb").close()
     full217 = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.17", asset_type="Full",
-        file_name="CostFlow-2.1.17-full.nupkg", size=100,
+        package_id="CostFlow",
+        version="2.1.17",
+        asset_type="Full",
+        file_name="CostFlow-2.1.17-full.nupkg",
+        size=100,
     )
     delta = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.18", asset_type="Delta",
-        file_name="CostFlow-2.1.18-delta.nupkg", size=20,
+        package_id="CostFlow",
+        version="2.1.18",
+        asset_type="Delta",
+        file_name="CostFlow-2.1.18-delta.nupkg",
+        size=20,
     )
     got = vb._find_base_full_for_delta([delta, full217], "2.1.18")
     assert got is not None and got[0] == "2.1.17"
@@ -402,16 +408,27 @@ def test_vp_download_delta_reconstructs_full_via_patch(monkeypatch, tmp_path):
     out = tmp_path / "out"
     out.mkdir()
     delta = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.18", asset_type="Delta",
-        file_name="CostFlow-2.1.18-delta.nupkg", size=20, sha256="",
+        package_id="CostFlow",
+        version="2.1.18",
+        asset_type="Delta",
+        file_name="CostFlow-2.1.18-delta.nupkg",
+        size=20,
+        sha256="",
     )
     full217 = vb.VelopackAsset(
-        package_id="CostFlow", version="2.1.17", asset_type="Full",
-        file_name="CostFlow-2.1.17-full.nupkg", size=100,
+        package_id="CostFlow",
+        version="2.1.17",
+        asset_type="Full",
+        file_name="CostFlow-2.1.17-full.nupkg",
+        size=100,
     )
     chk = vb.VelopackCheckResult(
-        current_version="2.1.17", latest_version="2.1.18", available=True,
-        delta_asset=delta, full_asset=None, all_assets=[delta, full217],
+        current_version="2.1.17",
+        latest_version="2.1.18",
+        available=True,
+        delta_asset=delta,
+        full_asset=None,
+        all_assets=[delta, full217],
     )
     monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
 

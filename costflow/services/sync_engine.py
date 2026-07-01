@@ -477,16 +477,20 @@ class SyncEngine:
         # P1 空转预检(2026-06-27): 先一次 RPC 问服务器「有没有任何镜像表有新行」, 确认**全无变化**才跳过
         # 下面 27 表逐表 pull(实测空转 tick 27 round-trip ≈1.4s → 一次 RPC ≈ms)。★fail-safe(铁律 不遗漏):
         # 仅当服务器**明确**答"无变化"才跳过; RPC 不可用/出错/不确定 → 照常全量 pull, 绝不因预检漏拉。
+        mirror_pull_skipped = False
         if SYNC_IDLE_PRECHECK and self._idle_precheck_says_no_changes():
             result["idle_skipped"] = True
-            return result
+            # The precheck only covers MIRROR_ENTITIES. Do not return here:
+            # source batches, audit rows, and Lane A cell_state have separate
+            # watermarks/tables and must still run even when mirror tables are idle.
+            mirror_pull_skipped = True
 
         # 卡顿根治(2026-06-23): 收集本周期要推进的各表水位线, 循环结束后**一个事务一次性写**。原先
         # 每表一条独立 INSERT OR REPLACE INTO sync_state 各抢一次全局写锁 → 十几条串行抢锁、每条等 1-6s,
         # 把主线程的状态栏刷新饿死几十秒(日志 _safe_sync 写风暴)。批量只把 N 次抢锁并成 1 次, 不改写入内容。
         watermarks_to_advance: List[tuple] = []
         # 注册表顺序即「主表先于子表」(contract_ledger 在 lines 前), dict 保序。
-        for etype, mirror in MIRROR_ENTITIES.items():
+        for etype, mirror in (() if mirror_pull_skipped else MIRROR_ENTITIES.items()):
             try:
                 wm = self._pull_watermark(etype)
                 remote_rows = self.cloud.pull_rows(mirror.table, wm)

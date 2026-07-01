@@ -253,7 +253,7 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 | 主窗 / 控制器 | `costflow/app/main_window.py` + `costflow/app/controllers/`（grid_controller / analysis / editing / filtering / workbook / project_resolution / persistence / refresh）|
 | 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py`（候选区=**浮层下拉**：点输入框/列表把 `_candidate_panel` 从内联 `_panel_slot` 移入独立顶层 Tool 窗，高度按屏幕算、不受 ribbon 限制；确认筛选/失焦即收起。ribbon 用 `set_autocollapse_suppressed` 防误收。）|
 | 冻结 | `costflow/integrations/legacy_lark_ramp_transformer.py`（VBA 移植，勿改）|
-| 同步 | `costflow/services/sync_engine.py`（镜像 push/pull＋OCC 握手）、`cloud.py`（Lane A cell_state＋传输分页）、`reconcile.py`（内容对账）、`outbox_triggers.py`（发件箱触发器）、`source_sync.py` / `audit_sync.py`（源/审计车道）；服务器 SQL 在 `admin_service/sync_hardening.sql` |
+| 同步 | `costflow/services/sync_engine.py`（镜像 push/pull＋OCC 握手）、`cloud.py`（Lane A cell_state＋传输分页）、`reconcile.py`（内容对账）、`outbox_triggers.py`（发件箱触发器）、`source_sync.py` / `audit_sync.py`（源/审计车道）；服务器 SQL 在 `admin_service/sync_hardening.sql`。空转预检只裁剪镜像表 pull，Lane A cell_state、源数据、审计车道继续执行；Lane A 对 `.gte` 边界重放做幂等跳过，并拒绝旧远端行覆盖本地较新值。 |
 | 不变量防线 | `tests/test_invariants.py`（重算/同步关键不变量的 CI 守卫，见第 7 节）|
 | 科目释义 / 项目预算 | `costflow/cost_code.py`（DB 字典载入 / 播种）、`costflow/services/budget_recognition.py`（识别）、`costflow/services/project_budget_workbook.py`（读表 + 公式计算器 + 扫描 + 版本载荷 + 分项合计）、`costflow/views/budget_workbook.py` + `budget_sheet.py`（工作簿 / Excel 保真渲染）；DAO 在 `db.py`（`CostCodeDictDAO` / `ProjectBudgetVersionDAO`，schema v17）|
 

@@ -11,10 +11,10 @@
 ## 2. 三块各看哪一行
 
 ### ① P1 空转(后台同步不再每 20 秒卡)
-找:`[perf] sync.tick.end <ms> idle_skipped=<True/False> applied=<n> ...`
+找:`[perf] sync.tick.end <ms> idle_skipped=<True/False> applied=<n> cell_state=<n> ...`
 - **好**:没人改东西的那些 tick,`idle_skipped=True` 且 `<ms>` 是**几十 ms**(如 `30ms`)。
 - **坏(P1 没生效)**:`idle_skipped=False` 且 `<ms>` 仍是 **~1000–1400ms**,频繁出现。
-- 备注:`idle_skipped=True` 需要服务器那条 `cf_any_changes` RPC 已建(你已跑过、验过返回 `t`)。
+- 备注:`idle_skipped=True` 需要服务器那条 `cf_any_changes` RPC 已建(你已跑过、验过返回 `t`)；它只表示镜像表逐表 pull 被跳过，`cell_state` / 源数据 / 审计车道仍会继续跑。若别的电脑只改了单元格，看这一行的 `cell_state=<n>`。
 
 ### ② P3 导入风暴(改字典/合同不再"导入完成"全量重拆 30k)
 改一次字典(科目释义)或合同台账后,找:

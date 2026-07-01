@@ -26,7 +26,6 @@ Login uses Supabase email/password (``supabase.auth.sign_in_with_password``).
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -773,6 +772,13 @@ class CloudClient:
                     )
                 )
                 continue
+            if local:
+                lts = float(local["updated_at"] or 0.0)
+                local_val = local["value"] or ""
+                if lts > remote_ts:
+                    continue  # stale remote row must never roll a newer local cloud/refresh value back
+                if lts == remote_ts and local_val == remote_val:
+                    continue  # idempotent .gte boundary replay; do not rewrite or count as a new pull
             self.db.execute(
                 "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified) "
                 "VALUES(?,?,?,?,?,0) "
