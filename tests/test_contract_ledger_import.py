@@ -84,10 +84,11 @@ class ContractLedgerImportTest(unittest.TestCase):
         self.assertIsNone(resolve_amount({}))
 
     def test_resolve_vendor_parent_priority(self):
-        # owner #9: 父供应商(最后一个非空 Parent items)优先。
+        # 显式供应商列优先；Parent items 只作为缺显式供应商时的兜底。
         from costflow.services.contract_ledger_import import resolve_vendor
 
-        self.assertEqual(resolve_vendor({"vendor": "老王", "_parents": ["父甲", "父乙"]}), "父乙")
+        self.assertEqual(resolve_vendor({"vendor": "老王", "_parents": ["父甲", "父乙"]}), "老王")
+        self.assertEqual(resolve_vendor({"vendor": "", "_parents": ["父甲", "父乙"]}), "父乙")
         self.assertEqual(resolve_vendor({"vendor": "老王", "_parents": []}), "老王")
 
     def test_detect_parent_items_columns(self):

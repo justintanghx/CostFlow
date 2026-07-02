@@ -92,6 +92,10 @@ def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):
             "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
             "VALUES('local','P1','Proj One','1','1')"
         )
+        db.execute(
+            "INSERT INTO cloud_project_profile(org_id, project_id, show_in_cost_summary, created_at, updated_at) "
+            "VALUES('local','P1','是','1','1')"
+        )
         FlowTransactionDAO(db).replace_source(
             "speed_lark",
             [
@@ -161,6 +165,11 @@ def test_cost_summary_buckets_each_leaf_by_its_own_recognition(tmp_path):
                 "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
                 "VALUES('local', ?, ?, '1','1')",
                 (pid, pid + " name"),
+            )
+            db.execute(
+                "INSERT INTO cloud_project_profile(org_id, project_id, show_in_cost_summary, created_at, updated_at) "
+                "VALUES('local', ?, '是', '1','1')",
+                (pid,),
             )
         FlowTransactionDAO(db).replace_source(
             "speed_lark",

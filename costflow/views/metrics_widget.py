@@ -16,10 +16,13 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QStyledItemDelegate,
+    QTabBar,
     QTableView,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -31,7 +34,7 @@ _EDIT_ROLE = Qt.ItemDataRole.UserRole + 1
 _CONTRACT_ID_ROLE = Qt.ItemDataRole.UserRole + 2  # 条 5: 合同单方行携带 contract_id 供右键
 
 # 基准指标可选面积类型(owner 决策 17 确认、project_info_values 有值的): 下拉项 + 默认。
-BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "一层建筑面积", "外墙面积", "地块面积"]
+BENCHMARK_OPTIONS = ["建筑面积", "生活面积", "车库面积", "外墙面积", "屋面面积"]
 
 
 class _AreaTypeDelegate(QStyledItemDelegate):
@@ -73,6 +76,7 @@ class MetricsViewWidget(QWidget):
     contractProcessesRequested = pyqtSignal(str)
     # #16: 冻结状态变化(切子标签/冻结/取消)→ 控制器据此刷新工具条「冻结」按钮文案。
     freezeStateChanged = pyqtSignal()
+    contractFilterChanged = pyqtSignal()
 
     TAB_BUILDING = "建面单方"
     TAB_BENCHMARK = "基准单方"
@@ -96,6 +100,9 @@ class MetricsViewWidget(QWidget):
         # #16(owner 2026-06-18): 每子标签各记自己的冻结列数(Excel 式), 重建视图后重新套用。
         self._frozen_by_kind: dict[str, int] = {}
         self._frozen_ctls: dict = {}  # kind → 当前 _FrozenPaintTableView(单控件冻结, 随视图重建替换)
+        self._contract_filter_options: list[tuple[str, str]] = []
+        self._contract_filter_keys: set[str] = set()
+        self._contract_filter_btn: QToolButton | None = None
         # 切子标签 → 通知外部(控制器)更新冻结按钮文案为该 tab 的冻结状态。
         self._tabs.currentChanged.connect(lambda _i: self.freezeStateChanged.emit())
 
@@ -161,6 +168,70 @@ class MetricsViewWidget(QWidget):
         self._tabs.addTab(
             self._make_tab("contract", contract, two_line=False), t("wd.metrics.tab_contract")
         )
+        self._install_contract_filter_button()
+
+    def set_contract_filter_options(self, options) -> None:
+        clean: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for key, label in options or ():
+            k = str(key or "").strip()
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            clean.append((k, str(label or k)))
+        self._contract_filter_options = clean
+        valid = {k for k, _label in clean}
+        self._contract_filter_keys = {k for k in self._contract_filter_keys if k in valid}
+        self._install_contract_filter_button()
+
+    def contract_filter_keys(self) -> set[str]:
+        return set(self._contract_filter_keys)
+
+    def _install_contract_filter_button(self) -> None:
+        if self._tabs.count() < 3:
+            return
+        old_btn = self._contract_filter_btn
+        if old_btn is not None:
+            old_btn.deleteLater()
+        btn = QToolButton(self._tabs)
+        btn.setText("▾")
+        btn.setAutoRaise(True)
+        btn.setToolTip("筛选合同单方 Cost Code")
+        btn.setEnabled(bool(self._contract_filter_options))
+        btn.clicked.connect(self._open_contract_filter_menu)
+        self._contract_filter_btn = btn
+        self._tabs.tabBar().setTabButton(2, QTabBar.ButtonPosition.RightSide, btn)
+
+    def _open_contract_filter_menu(self) -> None:
+        btn = self._contract_filter_btn
+        if btn is None:
+            return
+        menu = QMenu(self)
+        all_action = menu.addAction("全部")
+        all_action.setCheckable(True)
+        all_action.setChecked(not self._contract_filter_keys)
+        all_action.triggered.connect(self._clear_contract_filter)
+        menu.addSeparator()
+        for key, label in self._contract_filter_options:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key in self._contract_filter_keys)
+            action.triggered.connect(
+                lambda _checked=False, k=key: self._toggle_contract_filter(k)
+            )
+        menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _clear_contract_filter(self) -> None:
+        if self._contract_filter_keys:
+            self._contract_filter_keys.clear()
+            self.contractFilterChanged.emit()
+
+    def _toggle_contract_filter(self, key: str) -> None:
+        if key in self._contract_filter_keys:
+            self._contract_filter_keys.remove(key)
+        else:
+            self._contract_filter_keys.add(key)
+        self.contractFilterChanged.emit()
 
     def _make_tab(self, kind: str, table: MetricTable | None, two_line: bool) -> QWidget:
         if table is None or not table.rows:
@@ -228,7 +299,15 @@ class MetricsViewWidget(QWidget):
             if gid.startswith("mx_p::") and gid not in seen:
                 seen.add(gid)
                 pid = gid[len("mx_p::") :]
-                out.append({"pid": pid, "name": str(table.group_labels.get(gid, "") or pid)})
+                meta = dict((getattr(table, "project_meta", {}) or {}).get(pid) or {})
+                out.append(
+                    {
+                        "pid": pid,
+                        "name": str(table.group_labels.get(gid, "") or pid),
+                        "project_type": str(meta.get("project_type") or ""),
+                        "cost_owner": str(meta.get("cost_owner") or ""),
+                    }
+                )
         return out
 
     def _jump_to_project(self, kind: str) -> None:
@@ -278,7 +357,11 @@ class MetricsViewWidget(QWidget):
             else {}
         )
         return MetricTable(
-            columns=cols, rows=table.rows, group_labels=table.group_labels, mid_labels=mid
+            columns=cols,
+            rows=table.rows,
+            group_labels=table.group_labels,
+            mid_labels=mid,
+            project_meta=getattr(table, "project_meta", {}) or {},
         )
 
     def _apply_measure_mode(self, kind: str, mode: str) -> None:
@@ -336,7 +419,9 @@ class MetricsViewWidget(QWidget):
                     ident.setdefault("cost_code", row.cells.get("mx_code", ""))
                     item.setData({"kind": kind, "key": col.key, "ident": ident}, _EDIT_ROLE)
                 if kind == "contract":  # 条 5: 每格记 contract_id, 右键任意单元格都能取到该合同。
-                    item.setData(str(row.raw_cells.get("contract_id") or ""), _CONTRACT_ID_ROLE)
+                    ids = row.raw_cells.get("contract_ids") or []
+                    cid = "" if len(ids) > 1 else str(row.raw_cells.get("contract_id") or "")
+                    item.setData(cid, _CONTRACT_ID_ROLE)
                 model.setItem(r, ci, item)
         self._suppress = False
         model.itemChanged.connect(self._on_item_changed)
@@ -450,6 +535,40 @@ class MetricsViewWidget(QWidget):
         if not payload:
             return
         self.edited.emit(payload["kind"], payload["ident"], payload["key"], item.text())
+
+    def export_current_sheet(self) -> list:
+        """Return a single ExportSheet for the currently visible metrics tab."""
+        from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+
+        kind = self.current_kind()
+        names = {
+            "building": self.TAB_BUILDING,
+            "benchmark": self.TAB_BENCHMARK,
+            "contract": self.TAB_CONTRACT,
+        }
+        table = self._loaded.get(kind)
+        st = self._tab_state.get(kind)
+        if st:
+            table = self._filtered_table(st["table"], st.get("mode", "all"))
+        if table is None or not table.rows:
+            return []
+        ecols = []
+        for c in table.columns:
+            grp = table.group_labels.get(c.group_id, "")
+            label = f"{grp} {c.label}".strip() if (grp and c.group_id != G_FIXED) else c.label
+            ecols.append(
+                ExportColumn(
+                    c.key,
+                    label,
+                    width_chars=max(4.0, round((getattr(c, "width", 100) or 100) / 7.0, 1)),
+                    align=getattr(c, "align", "left"),
+                )
+            )
+        erows = [
+            [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
+            for row in table.rows
+        ]
+        return [ExportSheet(name=names.get(kind, "指标分析"), columns=ecols, rows=erows, freeze_header_rows=1)]
 
     def export_sheets(self) -> list:
         """三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。"""

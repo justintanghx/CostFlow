@@ -72,9 +72,14 @@ _PROJECT_INFO_FIELD_MAP = {
     "area_type": "project_info_area_type",
     "house_type": "project_info_house_type",
     "floor_count": "project_info_floor_count",
+    "construction_type": "project_info_construction_type",
+    "zone": "project_info_zone",
+    "occupancy_group": "project_info_occupancy_group",
+    "plot_area": "project_info_plot_area",
     "main_living_area": "project_info_main_living_area",
     "main_floor_1_area": "project_info_main_floor_1_area",
     "main_floor_2_area": "project_info_main_floor_2_area",
+    "main_floor_3_area": "project_info_main_floor_3_area",
     "main_garage_area": "project_info_main_garage_area",
     "main_porch_area": "project_info_main_porch_area",
     "main_balcony_deck_area": "project_info_main_balcony_deck_area",
@@ -84,6 +89,8 @@ _PROJECT_INFO_FIELD_MAP = {
     "adu_garage_area": "project_info_adu_garage_area",
     "adu_porch_area": "project_info_adu_porch_area",
     "adu_balcony_deck_area": "project_info_adu_balcony_deck_area",
+    "adu_exterior_wall_area": "project_info_adu_exterior_wall_area",
+    "adu_roof_area": "project_info_adu_roof_area",
     "main_building_area": "project_info_main_building_area",
     "adu_building_area": "project_info_adu_building_area",
     "building_area": "project_info_building_area",
@@ -92,6 +99,7 @@ _PROJECT_INFO_FIELD_MAP = {
     "porch_balcony_deck_area": "project_info_porch_balcony_deck_area",
     "exterior_wall_area": "project_info_exterior_wall_area",
     "roof_area": "project_info_roof_area",
+    "show_in_cost_summary": "project_info_show_in_cost_summary",
     "is_sub_row": "project_info_is_sub_row",
 }
 
@@ -105,9 +113,14 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
     "project_info_area_type",
     "project_info_house_type",
     "project_info_floor_count",
+    "project_info_construction_type",
+    "project_info_zone",
+    "project_info_occupancy_group",
+    "project_info_plot_area",
     "project_info_main_living_area",
     "project_info_main_floor_1_area",
     "project_info_main_floor_2_area",
+    "project_info_main_floor_3_area",
     "project_info_main_garage_area",
     "project_info_main_porch_area",
     "project_info_main_balcony_deck_area",
@@ -117,6 +130,9 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
     "project_info_adu_garage_area",
     "project_info_adu_porch_area",
     "project_info_adu_balcony_deck_area",
+    "project_info_adu_exterior_wall_area",
+    "project_info_adu_roof_area",
+    "project_info_show_in_cost_summary",
 }
 
 
@@ -182,6 +198,48 @@ def build_project_info_rows(db) -> List[GridRow]:
         row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
         rows.append(row)
     return rows
+
+
+def build_project_info_draft_row(draft: dict, ordinal: int) -> GridRow:
+    """Build one unsaved project-info draft row for direct in-grid entry."""
+    from costflow.services.project_views import project_info_values
+
+    project = {
+        "project_id": str(draft.get("project_id") or ""),
+        "project_name": str(draft.get("project_name") or ""),
+        "raw_json": "",
+    }
+    values = project_info_values(project, draft)
+    row = GridRow(
+        row_id=f"project-info-draft-{ordinal}",
+        record_id=-1,
+        level=0,
+        is_group=False,
+        background="#FFFDF2",
+    )
+    for source_key, grid_key in _PROJECT_INFO_FIELD_MAP.items():
+        value = values.get(source_key)
+        row.cells[grid_key] = _fmt_amount(value) if isinstance(value, (int, float)) else str(value or "")
+    if "is_sub_row" in draft:
+        row.cells["project_info_is_sub_row"] = str(draft.get("is_sub_row") or "")
+    if "show_in_cost_summary" in draft:
+        row.cells["project_info_show_in_cost_summary"] = str(
+            draft.get("show_in_cost_summary") or ""
+        )
+    row.editable_override.update(_PROJECT_INFO_EDITABLE_GRID_KEYS)
+    row.raw_cells.update(
+        {
+            "project_id": project["project_id"],
+            "project_name": project["project_name"],
+            "view_key": "project_info",
+            "is_blank_add": True,
+            "is_project_info_draft": True,
+            "draft_index": ordinal,
+        }
+    )
+    row.tooltips["project_info_project_id"] = "在此行直接输入项目编号和项目名称后自动创建项目"
+    row.cell_bold.update({"project_info_project_id", "project_info_project_name"})
+    return row
 
 
 _COST_CODE_DICT_GRID_KEYS = ("ccd_code", "ccd_desc", "ccd_desc_zh", "ccd_scope_en", "ccd_scope_zh")
@@ -1239,10 +1297,10 @@ def _populate(
         _rcc = sr.recognized_cost_code or ""
         # K1(owner 2026-06-23): 付给工人的流程, 科目视角按「工人对应Cost Code」归集到该码行;
         # 识别Cost Code 单元格也必须显示同一码(=归集码), 否则会「归集到 B 码行、识别码却仍显 A」造成歧义。
-        # _grouping_code_with_worker 即归集口径: 工人单工种→其码(覆盖流程识别码); 非工人/多工种→流程识别码。
+        # _grouping_code_with_worker 即归集口径: 已有识别码先保留; 识别码为空且工人单工种时才补工人码。
         _eff = _grouping_code_with_worker(rec, sr)
         if _eff and _eff != _rcc:
-            # 工人覆盖码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
+            # 工人补空码(字典码→正常显示) 或 未识别回退原码(不在字典→黄底待确认)。
             _combined = _g_cost_code_combined().get(_eff, "")
             cells["recognized_cost_code"] = _combined or _eff
             if not _combined:
@@ -1745,6 +1803,9 @@ def _grouping_code_with_worker(rec, sr) -> str:
         _user_code = getattr(sr, "recognized_cost_code", "") or ""
         if _user_code:
             return _user_code
+    recognized = getattr(sr, "recognized_cost_code", "") or ""
+    if recognized:
+        return recognized
     _worker_codes = _g_worker_codes()
     if _worker_codes and rec is not None:
         from costflow.services.worker_attribution import attribute_code

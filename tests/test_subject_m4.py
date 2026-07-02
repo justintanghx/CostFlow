@@ -189,16 +189,14 @@ class SubjectM4Test(unittest.TestCase):
         )
         self.assertEqual(self._split(rows, "06-11-0010"), 0.0)
 
-    def test_r4_single_trade_worker_code_overrides_flow_code(self):
-        # owner 2026-06-15 改口径: 收款单位是工人的流程, 工人**单工种码覆盖流程自身识别码**
-        # (因部分流程源头选的 Cost Code 本身就错)。流程识别 09-91-0010 + 工人码 06-11-0010
-        # → 归到 06-11-0010(工人码为准)。
+    def test_r4_single_trade_worker_code_does_not_override_existing_flow_code(self):
+        # 新口径: 识别 Cost Code 已有值时保留；工人单工种码只补空白。
         rows = _build(
             [_rec(52, "张三", "100", sw_cost_code="09-91-0010")],
             worker_codes_by_name={"张三": ["06-11-0010"]},
         )
-        self.assertEqual(self._split(rows, "06-11-0010"), 100.0)
-        self.assertEqual(self._split(rows, "09-91-0010"), 0.0)
+        self.assertEqual(self._split(rows, "06-11-0010"), 0.0)
+        self.assertEqual(self._split(rows, "09-91-0010"), 100.0)
 
 
 if __name__ == "__main__":

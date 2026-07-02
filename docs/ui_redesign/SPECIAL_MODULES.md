@@ -122,6 +122,9 @@ The contract ledger supports manual entry and flexible Excel/CSV import.
 - Ask user to confirm column mapping.
 - Ask user to confirm project mapping.
 - Ask user to confirm vendor mapping.
+- Resolve vendor from explicit supplier/vendor/awarded-bidder columns before
+  using `Parent items`; `Parent items` is only a fallback when no explicit
+  supplier value exists.
 - Match contract split cost code to `scope_cost_code`.
 - If only `flow_cost_code` is present, ask user to confirm conversion.
 - Duplicate contract no prompts update, skip or import as new revision.
@@ -186,6 +189,9 @@ cells show both.
 - Labor parser never silently drops ambiguous text.
 - Contract ledger import never writes rows before column/project/vendor mapping
   is confirmed.
+- Contract ledger import does not auto-generate recognized split
+  project/code/amount detail lines when source project, contract scope or vendor
+  is missing; existing user-owned lines are preserved.
 - Supplier mapping changes are immediately reflected in supplier view and flow
   details after refresh.
 - Right-click actions respect user permissions.

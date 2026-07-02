@@ -432,6 +432,11 @@ def flow_rows_from_legacy_analysis(
         if source_key == SOURCE_PAYMENT_LARK
         else {}
     )
+    attachment_map = (
+        load_lark_attachment_map(source_key, artifact_path)
+        if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+        else {}
+    )
     for source_row, raw in enumerate(raw_rows, start=2):
         cleaned = {header: clean_cell(raw.get(header)) for header in LEGACY_TOTAL_HEADERS}
         if not any(cleaned.values()):
@@ -444,6 +449,16 @@ def flow_rows_from_legacy_analysis(
             detailed = level_map.get(request_no)
             if detailed:
                 row["flow_type"] = detailed
+            attachment = attachment_map.get(request_no) or {}
+            if attachment:
+                url = clean_cell(attachment.get("url"))
+                count = clean_cell(attachment.get("attachment_count"))
+                if url and not clean_cell(row.get("url")):
+                    row["url"] = url
+                if count and not clean_cell(row.get("attachment_count")):
+                    row["attachment_count"] = count
+                if url or count:
+                    row["has_attachment"] = "Yes"
             rows.append(row)
     ensure_unique_record_keys(rows)
     return rows
@@ -457,6 +472,20 @@ PAYMENT_LEVEL_TO_FLOW_TYPE = {
     "project expense (hard cost)": "Payment - Project Expense (Hard Cost)",
     "project expense (soft cost)": "Payment - Project Expense (Soft Cost)",
 }
+
+_URL_RE = re.compile(r"https?://[^\"')\s,]+")
+_ATTACHMENT_COUNT_RE = re.compile(r"(\d+(?:\.0+)?)\s*attachment(?:\(s\)|s)?", re.IGNORECASE)
+_CELL_REF_RE = re.compile(
+    r"(?:'([^']+)'|([A-Za-z0-9_ \-（）()&]+))!\$?([A-Z]{1,3})\$?(\d+)"
+)
+_ATTACHMENT_HEADER_TERMS = (
+    "attachment",
+    "attachments",
+    "invoice/receipt",
+    "receipt",
+    "invoice",
+    "附件",
+)
 
 
 def load_payment_level_map(artifact_path: str) -> dict[str, str]:
@@ -511,6 +540,181 @@ def load_payment_level_map(artifact_path: str) -> dict[str, str]:
         return result
     finally:
         wb.close()
+
+
+def _extract_attachment_url_from_formula(value: object) -> str:
+    text = clean_cell(value)
+    if not text:
+        return ""
+    if text.startswith("="):
+        match = re.search(r'HYPERLINK\(\s*"([^"]+)"', text, flags=re.IGNORECASE)
+        if match:
+            target = clean_cell(match.group(1))
+            return target if _URL_RE.search(target) else ""
+    match = _URL_RE.search(text)
+    return clean_cell(match.group(0)) if match else ""
+
+
+def _extract_attachment_count(value: object) -> str:
+    text = clean_cell(value)
+    if not text:
+        return ""
+    match = _ATTACHMENT_COUNT_RE.search(text)
+    if not match:
+        return ""
+    try:
+        return str(int(float(match.group(1))))
+    except ValueError:
+        return clean_cell(match.group(1))
+
+
+def _clean_external_hyperlink(target: object) -> str:
+    text = clean_cell(target)
+    if not text or text.startswith("#"):
+        return ""
+    return text if _URL_RE.search(text) else ""
+
+
+def _referenced_cells(formula_text: object, wb_formula, wb_values) -> list[tuple[object, object]]:
+    text = clean_cell(formula_text)
+    if not text:
+        return []
+    refs: list[tuple[object, object]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in _CELL_REF_RE.finditer(text):
+        sheet_name = clean_cell(match.group(1) or match.group(2))
+        coord = f"{match.group(3)}{match.group(4)}"
+        if not sheet_name or (sheet_name, coord) in seen:
+            continue
+        seen.add((sheet_name, coord))
+        if sheet_name not in wb_formula.sheetnames:
+            continue
+        try:
+            f_cell = wb_formula[sheet_name][coord]
+            v_cell = wb_values[sheet_name][coord] if sheet_name in wb_values.sheetnames else None
+            refs.append((f_cell, v_cell))
+        except Exception:
+            continue
+    return refs
+
+
+def _attachment_from_cell(cell, value_cell, wb_formula, wb_values, *, depth: int = 0) -> dict[str, str]:
+    if cell is None and value_cell is None:
+        return {}
+    url = ""
+    count = ""
+    for cur in (cell, value_cell):
+        if cur is None:
+            continue
+        if not url and getattr(cur, "hyperlink", None) is not None:
+            url = _clean_external_hyperlink(getattr(cur.hyperlink, "target", ""))
+        if not url:
+            url = _extract_attachment_url_from_formula(getattr(cur, "value", ""))
+        if not count:
+            count = _extract_attachment_count(getattr(cur, "value", ""))
+    if depth < 2:
+        for ref_cell, ref_value_cell in _referenced_cells(
+            getattr(cell, "value", ""), wb_formula, wb_values
+        ):
+            child = _attachment_from_cell(
+                ref_cell, ref_value_cell, wb_formula, wb_values, depth=depth + 1
+            )
+            if not url:
+                url = child.get("url", "")
+            if not count:
+                count = child.get("attachment_count", "")
+            if url and count:
+                break
+    if url or count:
+        return {"url": url, "attachment_count": count}
+    return {}
+
+
+def _attachment_candidate_indexes(headers: list[str], row_len: int) -> list[int]:
+    candidates = [
+        i
+        for i, header in enumerate(headers)
+        if header and any(term in header for term in _ATTACHMENT_HEADER_TERMS)
+    ]
+    if candidates:
+        return candidates
+    return list(range(row_len))
+
+
+def _request_no_index(headers: list[str]) -> int | None:
+    aliases = {"request no.", "request no", "request number", "流程编号/时间", "流程编号"}
+    for i, header in enumerate(headers):
+        if header in aliases:
+            return i
+    return None
+
+
+def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, dict[str, str]]:
+    """Backfill Speed/Payment attachment URLs and counts from source cells."""
+    ext = os.path.splitext(artifact_path)[1].lower()
+    if ext not in {".xlsx", ".xlsm"}:
+        return {}
+    try:
+        wb_formula = load_workbook(artifact_path, read_only=False, data_only=False)
+        wb_values = load_workbook(artifact_path, read_only=False, data_only=True)
+    except Exception:
+        return {}
+    try:
+        result: dict[str, dict[str, str]] = {}
+        expected = SOURCE_TO_EXPECTED_SHEETS.get(source_key, ())
+        sheet_names = [name for name in expected if name in wb_formula.sheetnames]
+        if not sheet_names:
+            sheet_names = list(wb_formula.sheetnames)
+        for sheet_name in sheet_names:
+            ws_formula = wb_formula[sheet_name]
+            ws_values = wb_values[sheet_name] if sheet_name in wb_values.sheetnames else None
+            try:
+                ws_formula.reset_dimensions()
+                if ws_values is not None:
+                    ws_values.reset_dimensions()
+            except AttributeError:
+                pass
+            header_cells = next(ws_formula.iter_rows(min_row=1, max_row=1), ())
+            headers = [clean_cell(c.value).casefold() for c in header_cells]
+            req_idx = _request_no_index(headers)
+            if req_idx is None:
+                continue
+            candidates = _attachment_candidate_indexes(headers, len(header_cells))
+            for row_idx, row in enumerate(ws_formula.iter_rows(min_row=2), start=2):
+                if req_idx >= len(row):
+                    continue
+                request_no = clean_cell(row[req_idx].value)
+                if not request_no:
+                    continue
+                value_row = (
+                    next(ws_values.iter_rows(min_row=row_idx, max_row=row_idx), ())
+                    if ws_values is not None
+                    else ()
+                )
+                merged: dict[str, str] = {}
+                for idx in candidates:
+                    if idx >= len(row):
+                        continue
+                    value_cell = value_row[idx] if idx < len(value_row) else None
+                    attachment = _attachment_from_cell(row[idx], value_cell, wb_formula, wb_values)
+                    if attachment:
+                        if not merged.get("url"):
+                            merged["url"] = attachment.get("url", "")
+                        if not merged.get("attachment_count"):
+                            merged["attachment_count"] = attachment.get("attachment_count", "")
+                    if merged.get("url") and merged.get("attachment_count"):
+                        break
+                if merged.get("url") or merged.get("attachment_count"):
+                    result[request_no] = merged
+        return result
+    finally:
+        wb_formula.close()
+        wb_values.close()
+
+
+def load_payment_attachment_map(artifact_path: str) -> dict[str, dict[str, str]]:
+    """Backward-compatible wrapper for older tests/import paths."""
+    return load_lark_attachment_map(SOURCE_PAYMENT_LARK, artifact_path)
 
 
 _DOOR_RE = re.compile(r"^(\d+)\s*(.*)$")

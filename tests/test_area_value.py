@@ -47,9 +47,9 @@ class AvailableAreaTypesTest(unittest.TestCase):
     """req#13: 基准指标下拉随项目信息表面积列动态裁剪。"""
 
     def test_only_present_fields_in_canonical_order(self):
-        # 仅 building_area / plot_area 有值 → 下拉只列「建筑面积/地块面积」(按候选顺序)。
+        # 基准指标只列当前业务允许的五类面积；地块面积不进入指标下拉。
         opts = available_area_types([{"building_area": 2000, "plot_area": 5000}])
-        self.assertEqual(opts, ["建筑面积", "地块面积"])
+        self.assertEqual(opts, ["建筑面积"])
 
     def test_zero_or_blank_fields_excluded(self):
         # 0/空/"-" 不算「有值」→ 不进下拉(避免列出项目没填的面积类型)。

@@ -38,6 +38,116 @@ def build_name_to_code(rows: list) -> dict:
     return out
 
 
+def contract_unit_rates(
+    contracts: list,
+    areas_by_project: dict,
+    names_by_project: dict | None = None,
+    desc_by_code: dict | None = None,
+    benchmark_by_contract: dict | None = None,
+    combined_by_code: dict | None = None,
+) -> list:
+    """Contract unit-rate rows grouped by project and one Cost Code."""
+    names_by_project = names_by_project or {}
+    desc_by_code = desc_by_code or {}
+    benchmark_by_contract = benchmark_by_contract or {}
+    combined_by_code = combined_by_code or {}
+
+    def _lookup(pid: str):
+        info = areas_by_project.get(pid)
+        if info is None:
+            info = areas_by_project.get(_norm_name(pid))
+        name = names_by_project.get(pid) or names_by_project.get(_norm_name(pid)) or str(pid)
+        return (info or {}), name
+
+    def _unique(values) -> str:
+        out: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            text = str(value or "").strip()
+            key = text.casefold()
+            if text and key not in seen:
+                seen.add(key)
+                out.append(text)
+        return "/".join(out)
+
+    grouped: dict[tuple[str, str], dict] = {}
+    order: list[tuple[str, str]] = []
+    for ct in contracts or []:
+        cid = str(ct.get("id") or "")
+        fallback_pid = str(ct.get("fallback_project_id") or "")
+        lines = list(ct.get("lines") or [])
+        if not lines:
+            lines = [{"project_id": fallback_pid, "code": "", "amount": 0.0}]
+        for ln in lines:
+            pid = str(ln.get("project_id") or "").strip() or fallback_pid
+            code = str(ln.get("code") or "").strip()
+            key = (pid, code)
+            if key not in grouped:
+                grouped[key] = {
+                    "project_id": pid,
+                    "cost_code": code,
+                    "amount": 0.0,
+                    "contract_ids": [],
+                    "contract_names": [],
+                    "vendors": [],
+                    "signed_dates": [],
+                    "remarks": [],
+                }
+                order.append(key)
+            row = grouped[key]
+            amount = float(ln.get("amount") or 0.0)
+            row["amount"] += amount
+            row["contract_ids"].append(cid)
+            row["contract_names"].append(str(ct.get("name") or ""))
+            row["vendors"].append(str(ct.get("vendor_name") or ""))
+            row["signed_dates"].append(str(ct.get("signed_date") or ""))
+            row["remarks"].append(str(ct.get("remark") or ""))
+
+    out: list = []
+    for pid, code in order:
+        row = grouped[(pid, code)]
+        info, display_name = _lookup(pid)
+        building = area_value(info, "建筑面积")
+        living = area_value(info, "生活面积")
+        contract_ids = [c for c in dict.fromkeys(row["contract_ids"]) if c]
+        metric_key = f"{pid}|{code}"
+        benchmark = str(benchmark_by_contract.get(metric_key) or "")
+        if not benchmark and len(contract_ids) == 1:
+            benchmark = str(benchmark_by_contract.get(contract_ids[0]) or "")
+        bench_qty = area_value(info, benchmark) if benchmark else None
+        amount = float(row["amount"] or 0.0)
+        desc = desc_by_code.get(code, "")
+        out.append(
+            {
+                "contract_id": contract_ids[0] if len(contract_ids) == 1 else metric_key,
+                "contract_ids": contract_ids,
+                "metric_key": metric_key,
+                "project_id": pid,
+                "cost_code": code,
+                "contract_name": _unique(row["contract_names"]),
+                "project_name": str(display_name or ""),
+                "vendor_name": _unique(row["vendors"]),
+                "signed_date": _unique(row["signed_dates"]),
+                "remark": _unique(row["remarks"]),
+                "contract_amount": amount,
+                "cost_codes": [{"code": code, "desc": desc, "amount": amount}] if code else [],
+                "cost_code_label": combined_by_code.get(code, code) if code else "",
+                "desc_label": desc,
+                "amount": amount,
+                "building_area": building,
+                "living_area": living,
+                "amount_per_building": compute_area_metric(amount, building).value,
+                "amount_per_living": compute_area_metric(amount, living).value,
+                "benchmark": benchmark,
+                "benchmark_qty": bench_qty,
+                "amount_per_benchmark": (
+                    compute_area_metric(amount, bench_qty).value if benchmark else None
+                ),
+            }
+        )
+    return out
+
+
 def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> str:
     """把合同台账里的项目标识(常是地址名, 偶带编码前缀)解析成项目主数据编码。
 
@@ -68,9 +178,8 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
 
     指标矩阵(建面/基准单方)owner 2026-06-12 拍板「全码表 + 缩进 + 父级显求和小计」(像科目视角)。
     口径与科目视角 ``_build_cost_code_view`` 完全一致(不另算):
-    - **成本列**(incurred/unincurred/dynamic)按层级**纯求和**: 一级=Σ二级=Σ三级、直接挂父级的也算
+    - **成本列**(budget/incurred/unincurred/dynamic)按层级**纯求和**: 一级=Σ二级=Σ三级、直接挂父级的也算
       (走 SUMFIX 统一引擎 ``cost_rollup.hierarchy_rollup``, 各列独立, 不双计)。
-    - **预算(budget)保持 own 不卷**(owner 锁定「预算不参与层级汇总」; 科目视角父级行预算亦取 own)。
     父级行(层级小计)自动出现——即便字典里父级本期无 own 数据。
 
     ``own_amounts`` = ``{code: {budget, incurred, unincurred, dynamic, has_budget, desc, ...}}``
@@ -81,7 +190,7 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
 
     own_amounts = own_amounts or {}
     desc_by_code = desc_by_code or {}
-    cost_cols = ("incurred", "unincurred", "dynamic")
+    cost_cols = ("budget", "incurred", "unincurred", "dynamic")
     own_cost = {
         code: {k: float(v.get(k) or 0.0) for k in cost_cols} for code, v in own_amounts.items()
     }
@@ -89,7 +198,7 @@ def rollup_subject_amounts(own_amounts: dict, desc_by_code: dict | None = None) 
     out: dict = {}
     for code, costs in rolled.items():
         src = own_amounts.get(code, {})
-        budget = float(src.get("budget") or 0.0)  # own, 不卷(与科目视角父级行同口径)
+        budget = float(costs.get("budget") or 0.0)
         out[code] = {
             "budget": budget,
             "incurred": costs.get("incurred", 0.0),
@@ -149,7 +258,7 @@ def benchmark_unit_rates_for_project(code_amounts: dict, info_values: dict, benc
     return out
 
 
-def contract_unit_rates(
+def _contract_unit_rates_legacy(
     contracts: list,
     areas_by_project: dict,
     names_by_project: dict | None = None,

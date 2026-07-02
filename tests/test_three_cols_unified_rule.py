@@ -128,9 +128,14 @@ class LevelRollupTest(unittest.TestCase):
         )
         self.assertEqual(out["07-40-0000"], (None, 5255.08, None, 36794.83))
 
-    def test_no_budget_l2_blank(self):
+    def test_no_budget_l2_shows_overrun(self):
         out = three_cols_by_level({"09-60-0000": 24016.01}, {}, target_codes=["09-00-0000"])
-        self.assertEqual(out["09-60-0000"], (None, None, None, 24016.01))  # 无预算三列空
+        self.assertEqual(out["09-60-0000"], (None, 24016.01, None, 24016.01))
+        self.assertEqual(out["09-00-0000"][1], 24016.01)
+
+    def test_no_budget_l1_direct_cost_shows_overrun(self):
+        out = three_cols_by_level({"09-00-0000": 62.0}, {}, target_codes=["09-00-0000"])
+        self.assertEqual(out["09-00-0000"], (None, 62.0, None, 62.0))
 
     def test_bug1_budget_on_parent_computes_there(self):
         # Bug1: 预算挂二级 07-24-0000 (1000), 花费记三级 07-24-0010 (300) →

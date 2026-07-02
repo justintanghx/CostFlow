@@ -37,7 +37,7 @@ import uuid
 from datetime import datetime, timedelta
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from .schema import (
     contract_line_stable_id,
@@ -47,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 32
 
 # 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
@@ -839,6 +839,9 @@ class Database:
                 adu_garage_area REAL,
                 adu_porch_area REAL,
                 adu_balcony_deck_area REAL,
+                adu_exterior_wall_area REAL,
+                adu_roof_area REAL,
+                show_in_cost_summary TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 revision INTEGER NOT NULL DEFAULT 1,
@@ -1373,6 +1376,7 @@ class Database:
         self._apply_v29()
         self._apply_v30()
         self._apply_v31()
+        self._apply_v32()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -2147,6 +2151,25 @@ class Database:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN content_hash TEXT")
             except Exception:
                 pass  # 表尚未建/迁移顺序 → 下次开库 _ensure_current_schema 重跑补上
+
+    def _apply_v32(self) -> None:
+        """v32 - project profile display flag and ADU exterior/roof area fields."""
+        guarded = (
+            ("adu_exterior_wall_area", "REAL"),
+            ("adu_roof_area", "REAL"),
+            ("show_in_cost_summary", "TEXT"),
+        )
+        existing = set(self._table_columns("cloud_project_profile"))
+        if not existing:
+            return
+        for col, sql_type in guarded:
+            if col not in existing:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE cloud_project_profile ADD COLUMN {col} {sql_type}"
+                    )
+                except Exception:
+                    pass
 
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))

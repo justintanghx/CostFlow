@@ -110,6 +110,7 @@ columns after sync.
 | `cost_owner` | Cost Owner | `project_profile` | Yes | Audit |
 | `project_latest_progress` | Latest Progress | `project_profile` | Yes | Audit |
 | `project_area_type` | Area Type | `project_profile` | Yes, dropdown | Audit |
+| `show_in_cost_summary` | 是否展示 | `project_profile` | Yes, dropdown | Audit |
 | `project_area` | Area | Formula | No | Lineage |
 
 Allowed `project_area_type` values:
@@ -123,9 +124,11 @@ Allowed `project_area_type` values:
 | --- | --- | --- | --- |
 | `house_type` | 户型 | `project_profile` | Yes |
 | `floor_count` | 层数 | `project_profile` | Yes |
+| `plot_area` | 地块面积 | `project_profile` | Yes |
 | `main_living_area` | 主屋生活面积 | `project_profile` | Yes |
 | `main_floor_1_area` | 主屋一层面积 | `project_profile` | Yes |
 | `main_floor_2_area` | 主屋二层面积 | `project_profile` | Yes |
+| `main_floor_3_area` | 主屋三层面积 | `project_profile` | Yes |
 | `main_garage_area` | 主屋车库面积 | `project_profile` | Yes |
 | `main_porch_area` | 主屋门廊面积 | `project_profile` | Yes |
 | `main_balcony_deck_area` | 主屋阳台露台面积 | `project_profile` | Yes |
@@ -135,6 +138,8 @@ Allowed `project_area_type` values:
 | `adu_garage_area` | ADU车库面积 | `project_profile` | Yes |
 | `adu_porch_area` | ADU门廊面积 | `project_profile` | Yes |
 | `adu_balcony_deck_area` | ADU阳台露天面积 | `project_profile` | Yes |
+| `adu_exterior_wall_area` | ADU外墙面积 | `project_profile` | Yes |
+| `adu_roof_area` | ADU屋面面积 | `project_profile` | Yes |
 | `main_building_area` | 主屋建筑面积 | Formula | No |
 | `adu_building_area` | ADU建筑面积 | Formula | No |
 | `building_area` | 建筑面积 | Formula | No |

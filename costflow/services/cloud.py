@@ -783,6 +783,8 @@ class CloudClient:
                             remote_updated_at=remote_ts,
                         )
                     )
+                    if remote_ts <= lts:
+                        continue
                 elif (
                     lts > remote_ts
                     and local_val != remote_val
@@ -799,6 +801,7 @@ class CloudClient:
                             remote_updated_at=remote_ts,
                         )
                     )
+                    continue
                 elif lts > remote_ts and local_val != remote_val:
                     continue  # stale remote row must never roll a newer local cloud/refresh value back
                 if lts == remote_ts and local_val == remote_val:

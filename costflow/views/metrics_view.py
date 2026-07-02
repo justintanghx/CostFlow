@@ -50,6 +50,7 @@ class MetricTable:
     rows: list[GridRow]
     group_labels: dict[str, str] = field(default_factory=dict)
     mid_labels: dict[str, tuple[str, str]] = field(default_factory=dict)
+    project_meta: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def _all_codes(per_project: dict, project_order: list[str]) -> list[str]:
@@ -121,6 +122,7 @@ def build_building_matrix(
     code_list: list | None = None,
     areas_by_project: dict | None = None,
     combined_by_code: dict | None = None,
+    project_meta: dict | None = None,
 ) -> MetricTable:
     """建面单方矩阵: 固定列[Cost Code, 科目中文描述] + 每项目 6 列。
 
@@ -198,7 +200,13 @@ def build_building_matrix(
         brow.raw_cells["cost_code"] = code  # 裸码(mx_code 现显 combined, 编辑/定位仍用裸码)
         rows.append(brow)
     _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
-    return MetricTable(columns=columns, rows=rows, group_labels=group_labels, mid_labels=mid_labels)
+    return MetricTable(
+        columns=columns,
+        rows=rows,
+        group_labels=group_labels,
+        mid_labels=mid_labels,
+        project_meta=project_meta or {},
+    )
 
 
 def build_benchmark_matrix(
@@ -211,6 +219,7 @@ def build_benchmark_matrix(
     desc_by_code: dict | None = None,
     code_list: list | None = None,
     combined_by_code: dict | None = None,
+    project_meta: dict | None = None,
 ) -> MetricTable:
     """基准单方矩阵: 固定列[Cost Code, 科目中文描述, 基准指标] + 每项目 5 列。
 
@@ -283,7 +292,12 @@ def build_benchmark_matrix(
         row.editable_override.add("mx_benchmark")
         rows.append(row)
     _append_metric_total(rows, columns)  # 条7: 尾部固定合计行
-    return MetricTable(columns=columns, rows=rows, group_labels=group_labels)
+    return MetricTable(
+        columns=columns,
+        rows=rows,
+        group_labels=group_labels,
+        project_meta=project_meta or {},
+    )
 
 
 def visible_measure_keys(columns, mode: str) -> set:
@@ -316,6 +330,7 @@ def visible_measure_keys(columns, mode: str) -> set:
 
 # 合同单方竖表 14 列: (key, label, 是否金额, 是否可编辑)。
 _CONTRACT_COLS = [
+    ("mc_seq", "序号", False, False),
     ("mc_scope", "合同范围", False, False),
     ("mc_code", "对应Cost Code", False, False),
     ("mc_desc", "科目中文描述", False, False),
@@ -329,7 +344,7 @@ _CONTRACT_COLS = [
     ("mc_living", "生活面积", True, False),
     ("mc_vendor", "供应商单位", False, False),
     ("mc_signed", "签约报价时间", False, False),
-    ("mc_remark", "备注", False, True),
+    ("mc_remark", "备注", False, False),
 ]
 
 
@@ -358,6 +373,7 @@ def build_contract_table(contract_rows: list) -> MetricTable:
     rows: list[GridRow] = []
     for i, r in enumerate(contract_rows or []):
         cells = {
+            "mc_seq": str(i + 1),
             "mc_scope": str(r.get("contract_name") or ""),
             "mc_code": str(r.get("cost_code_label") or ""),
             "mc_desc": str(r.get("desc_label") or ""),
@@ -375,16 +391,30 @@ def build_contract_table(contract_rows: list) -> MetricTable:
         }
         cid = str(r.get("contract_id") or "")
         pid = str(r.get("project_id") or "")
+        contract_ids = [str(x) for x in (r.get("contract_ids") or []) if str(x or "")]
+        metric_key = str(r.get("metric_key") or f"{pid}|{r.get('cost_code') or ''}")
         row = GridRow(
-            row_id=f"mc-{cid}-{pid}-{i}",
+            row_id=f"mc-{metric_key}-{i}",
             record_id=-1,
             level=0,
             cells=cells,
         )
         row.raw_cells.update(
-            {"contract_id": cid, "project_id": pid, "view_key": "metrics_contract"}
+            {
+                "contract_id": cid,
+                "contract_ids": contract_ids,
+                "metric_key": metric_key,
+                "project_id": pid,
+                "cost_code": str(r.get("cost_code") or ""),
+                "contract_code_filter_key": (
+                    f"{r.get('cost_code') or ''}|{r.get('desc_label') or ''}"
+                ),
+                "view_key": "metrics_contract",
+            }
         )
-        row.editable_override.update({"mc_remark", "mc_benchmark"})
+        row.editable_override.add("mc_benchmark")
+        if len(contract_ids) <= 1:
+            row.editable_override.add("mc_remark")
         rows.append(row)
     _append_metric_total(rows, columns)  # 条7: 尾部固定合计行(只合计合同拆分金额)
     return MetricTable(columns=columns, rows=rows, group_labels={G_CONTRACT: ""})

@@ -93,6 +93,7 @@ def rebuild_contract_lines(
     contract_amount: Optional[float],
     existing: Sequence[Dict],
     area_by_project: Optional[Dict[str, float]] = None,
+    allow_auto: bool = True,
 ) -> List[LedgerLineSpec]:
     """重建一份合同的目标明细行集合。见模块 docstring 的规则。
 
@@ -137,6 +138,9 @@ def rebuild_contract_lines(
 
     if not projects:
         return result  # 没选项目 → 不自动生成, 只留用户行。
+
+    if not allow_auto:
+        return result
 
     if code_list:
         # 有识别码: 叶子 = 项目 × 码; 已被用户行(项目,码)占用的不再自动生成。

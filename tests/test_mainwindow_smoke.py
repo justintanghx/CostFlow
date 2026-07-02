@@ -324,6 +324,13 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window):
     )
     db.execute(
         """
+        INSERT OR REPLACE INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at
+        ) VALUES('local', 'RO-1', '是', '1', '1')
+        """
+    )
+    db.execute(
+        """
         INSERT OR REPLACE INTO cloud_user_project_permissions(
             user_id, org_id, project_id, can_view, can_edit_profile,
             can_edit_mapping, can_import_budget, can_edit_contracts,
@@ -356,6 +363,13 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
         INSERT OR IGNORE INTO cloud_project_master(
             org_id, project_id, project_name, created_at, updated_at
         ) VALUES('local', 'LINE-1', 'Lineage Project', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at
+        ) VALUES('local', 'LINE-1', '是', '1', '1')
         """
     )
     FlowTransactionDAO(db).replace_source(
@@ -444,6 +458,13 @@ def test_project_info_area_edit_refreshes_cost_summary_metric(loaded_window):
         INSERT OR IGNORE INTO cloud_project_master(
             org_id, project_id, project_name, created_at, updated_at
         ) VALUES('local', 'AREA-1', 'Area Smoke', '1', '1')
+        """
+    )
+    db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at
+        ) VALUES('local', 'AREA-1', '是', '1', '1')
         """
     )
     db.execute(
@@ -636,6 +657,13 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
         INSERT OR IGNORE INTO cloud_project_master(
             org_id, project_id, project_name, created_at, updated_at
         ) VALUES('local', 'PMAP-1', 'Project Mapping Smoke', '1', '1')
+        """
+    )
+    window._costflow_db.execute(
+        """
+        INSERT OR REPLACE INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at
+        ) VALUES('local', 'PMAP-1', '是', '1', '1')
         """
     )
     window._costflow_db.execute(

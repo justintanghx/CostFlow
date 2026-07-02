@@ -326,6 +326,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
             "local",
             contract_name="Slab on grade Labor, Slab on grade Material",
             contract_amount=400,
+            vendor_name="ACME",
         )
         w = self._stub_window()
         w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_projects", "", "S0001 | S0002")
@@ -339,7 +340,11 @@ class ContractLedgerDAOTest(unittest.TestCase):
     def test_recognize_all_contract_scopes_populates_codes(self):
         # item10: 导入科目释义后 _v2_recognize_all_contract_scopes 用字典重识别所有合同范围→Cost Code。
         cid = self.dao.upsert_contract(
-            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+            "local",
+            contract_name="Slab on grade Labor",
+            contract_amount=100,
+            project_id="S0001",
+            vendor_name="ACME",
         )
         self.dao.upsert_line(
             "local", cid, scope_cost_code="", split_amount=None, project_id="S0001"
@@ -410,6 +415,7 @@ class ContractLedgerDAOTest(unittest.TestCase):
             "local",
             contract_name="Slab on grade Labor, Slab on grade Material",
             contract_amount=400,
+            vendor_name="ACME",
         )
         w = self._stub_window()
         w._v2_save_contract_ledger_field(f"ledger-{cid}::", "led_projects", "", "S0001 | S0002")
@@ -438,7 +444,11 @@ class ContractLedgerDAOTest(unittest.TestCase):
         # bug#4(owner 铁律 2026-06-27): 用户改过明细码的合同, 自动重识别(重算/切视角触发)不再从
         # 合同名重识别覆盖。"Slab on grade Labor" 自动→03-31-0010; 用户改成别码 99-99-9999(user_edited)。
         cid = self.dao.upsert_contract(
-            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+            "local",
+            contract_name="Slab on grade Labor",
+            contract_amount=100,
+            project_id="S0001",
+            vendor_name="ACME",
         )
         self.dao.upsert_line(
             "local",
@@ -490,7 +500,11 @@ class ContractLedgerDAOTest(unittest.TestCase):
     def test_recognize_all_still_runs_for_untouched_contract(self):
         # 反向守卫: 没被用户碰过的合同, 自动重识别照常(空码 → 识别成 03-31-0010), 冻结闸不误伤。
         cid = self.dao.upsert_contract(
-            "local", contract_name="Slab on grade Labor", contract_amount=100, project_id="S0001"
+            "local",
+            contract_name="Slab on grade Labor",
+            contract_amount=100,
+            project_id="S0001",
+            vendor_name="ACME",
         )
         self.dao.upsert_line(
             "local", cid, scope_cost_code="", split_amount=None, project_id="S0001"

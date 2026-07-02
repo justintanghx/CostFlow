@@ -19,9 +19,11 @@ from costflow.services.sync_engine import MIRROR_ENTITIES
 EXPECTED_BUSINESS_COLS = {
     "cloud_project_profile": [
         "adu_balcony_deck_area",
+        "adu_exterior_wall_area",
         "adu_garage_area",
         "adu_living_area",
         "adu_porch_area",
+        "adu_roof_area",
         "area_type",
         "construction_type",
         "cost_owner",
@@ -42,6 +44,7 @@ EXPECTED_BUSINESS_COLS = {
         "plot_area",
         "project_type",
         "raw_json",
+        "show_in_cost_summary",
         "zone",
     ],
     "cloud_project_cost_overrides": [

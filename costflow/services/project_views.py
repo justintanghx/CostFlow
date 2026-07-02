@@ -53,6 +53,9 @@ PROFILE_EDITABLE_FIELDS = {
     "adu_garage_area",
     "adu_porch_area",
     "adu_balcony_deck_area",
+    "adu_exterior_wall_area",
+    "adu_roof_area",
+    "show_in_cost_summary",
 }
 
 COST_SUMMARY_FIXED_FIELDS = (
@@ -97,6 +100,8 @@ PROJECT_INFO_FIXED_FIELDS = (
     "adu_garage_area",
     "adu_porch_area",
     "adu_balcony_deck_area",
+    "adu_exterior_wall_area",
+    "adu_roof_area",
     "main_building_area",
     "adu_building_area",
     "building_area",
@@ -105,6 +110,7 @@ PROJECT_INFO_FIXED_FIELDS = (
     "porch_balcony_deck_area",
     "exterior_wall_area",
     "roof_area",
+    "show_in_cost_summary",
     "is_sub_row",
 )
 
@@ -268,15 +274,31 @@ class CostSummaryPresenter:
         user_id: str = "local",
         include_unconfirmed: bool = True,
     ) -> PresentedView:
-        projects = _project_master_rows(self.db, self.org_id, non_sub_row_only=True)
         profiles = _profile_by_project(self.db, self.org_id)
+        ui_overrides_by_project = ui_analysis_overrides_by_project(self.db)
+
+        def _show_project(row) -> bool:
+            project_id = str(row["project_id"])
+            profile = dict(profiles.get(project_id, {}))
+            overrides = ui_overrides_by_project.get(project_id, {})
+            if str(profile.get("show_in_cost_summary") or "").strip():
+                return _effective_show_in_cost_summary(profile) == "是"
+            owner_override = str(overrides.get("summary_cost_owner") or "").strip()
+            if owner_override:
+                profile["cost_owner"] = owner_override
+            return _effective_show_in_cost_summary(profile) == "是"
+
+        projects = [
+            row
+            for row in _project_master_rows(self.db, self.org_id, non_sub_row_only=True)
+            if _show_project(row)
+        ]
         project_ids = {str(row["project_id"]) for row in projects}
         budgets = _budget_totals(self.db, self.org_id)
         budget_ids = _budget_ids(self.db, self.org_id)
         signed_contracts = _signed_contract_totals(self.db, self.org_id)
         contract_ids = _signed_contract_ids(self.db, self.org_id)
         overrides = _cost_overrides(self.db, self.org_id)
-        ui_overrides_by_project = ui_analysis_overrides_by_project(self.db)
         contract_row_ids = _legacy_contract_row_ids(self.db)
         scoped_record_ids = None
         if filters.project_ids:
@@ -1326,6 +1348,9 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
         "adu_garage_area": _to_float(profile.get("adu_garage_area")),
         "adu_porch_area": _to_float(profile.get("adu_porch_area")),
         "adu_balcony_deck_area": _to_float(profile.get("adu_balcony_deck_area")),
+        "adu_exterior_wall_area": _to_float(profile.get("adu_exterior_wall_area")),
+        "adu_roof_area": _to_float(profile.get("adu_roof_area")),
+        "show_in_cost_summary": _effective_show_in_cost_summary(profile),
     }
     values["main_building_area"] = values["main_living_area"] + values["main_garage_area"]
     values["adu_building_area"] = values["adu_living_area"] + values["adu_garage_area"]
@@ -1338,12 +1363,26 @@ def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) 
         + values["adu_porch_area"]
         + values["adu_balcony_deck_area"]
     )
-    values["exterior_wall_area"] = values["main_exterior_wall_area"]
-    values["roof_area"] = values["main_roof_area"]
+    values["exterior_wall_area"] = (
+        values["main_exterior_wall_area"] + values["adu_exterior_wall_area"]
+    )
+    values["roof_area"] = values["main_roof_area"] + values["adu_roof_area"]
     # owner 2026-06-07: 项目信息视角 = 可编辑的标准项目主数据表, 显示全部行(含子行),
     # 末列「是否为子行」标记该项目是否为子行(子行不参与识别/排列)。
     values["is_sub_row"] = "子行" if _project_is_sub_row(project) else ""
     return values
+
+
+def _effective_show_in_cost_summary(profile: Mapping[str, Any]) -> str:
+    text = str((profile or {}).get("show_in_cost_summary") or "").strip()
+    if text in {"是", "否"}:
+        return text
+    folded = text.casefold()
+    if folded in {"yes", "y", "true", "1"}:
+        return "是"
+    if folded in {"no", "n", "false", "0"}:
+        return "否"
+    return "是" if str((profile or {}).get("cost_owner") or "").strip() else "否"
 
 
 def _normalize_area_type(value: Any) -> str:

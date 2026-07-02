@@ -663,6 +663,9 @@ class EditingMixin:
         逐字一致(只把 old→prev_value, new→value)。"""
         rid = str(row_id or "")
         if rid.startswith("project-info-"):
+            if rid.startswith("project-info-draft-"):
+                self._v2_save_project_info_draft_field(row_id, col_key, prev_value, value)
+                return
             if col_key in {
                 "project_info_project_id",
                 "project_info_project_name",
@@ -887,6 +890,101 @@ class EditingMixin:
         except Exception as e:  # pragma: no cover - defensive
             print(f"_v2_on_undo_index_changed warning: {e}")
 
+    def _v2_save_project_info_draft_field(self, row_id: str, col_key: str, old, new) -> None:
+        if self._costflow_db is None:
+            return
+        try:
+            idx = int(str(row_id or "").removeprefix("project-info-draft-"))
+        except ValueError:
+            self._v2_refresh_grid()
+            return
+        drafts = getattr(self, "_v2_project_info_drafts", None)
+        if drafts is None:
+            self._v2_project_info_drafts = []
+            drafts = self._v2_project_info_drafts
+        while len(drafts) <= idx:
+            drafts.append({})
+        draft = drafts[idx]
+        field_by_col = {
+            "project_info_project_id": "project_id",
+            "project_info_project_name": "project_name",
+            "project_info_is_sub_row": "is_sub_row",
+            "project_info_project_type": "project_type",
+            "project_info_cost_owner": "cost_owner",
+            "project_info_latest_progress": "latest_progress",
+            "project_info_area_type": "area_type",
+            "project_info_house_type": "house_type",
+            "project_info_floor_count": "floor_count",
+            "project_info_plot_area": "plot_area",
+            "project_info_main_living_area": "main_living_area",
+            "project_info_main_floor_1_area": "main_floor_1_area",
+            "project_info_main_floor_2_area": "main_floor_2_area",
+            "project_info_main_floor_3_area": "main_floor_3_area",
+            "project_info_main_garage_area": "main_garage_area",
+            "project_info_main_porch_area": "main_porch_area",
+            "project_info_main_balcony_deck_area": "main_balcony_deck_area",
+            "project_info_main_exterior_wall_area": "main_exterior_wall_area",
+            "project_info_main_roof_area": "main_roof_area",
+            "project_info_adu_living_area": "adu_living_area",
+            "project_info_adu_garage_area": "adu_garage_area",
+            "project_info_adu_porch_area": "adu_porch_area",
+            "project_info_adu_balcony_deck_area": "adu_balcony_deck_area",
+            "project_info_adu_exterior_wall_area": "adu_exterior_wall_area",
+            "project_info_adu_roof_area": "adu_roof_area",
+            "project_info_show_in_cost_summary": "show_in_cost_summary",
+        }
+        field_key = field_by_col.get(str(col_key or ""))
+        if not field_key:
+            return
+        draft[field_key] = str(new or "").strip()
+        project_id = str(draft.get("project_id") or "").strip()
+        project_name = str(draft.get("project_name") or "").strip()
+        if not project_id or not project_name:
+            self._v2_refresh_grid()
+            return
+        try:
+            from costflow.db import MasterDataMirrorDAO
+            from costflow.master_data_sync import LOCAL_ORG_ID
+            from costflow.services.master_data_edit import derive_parent_id, name_conflict
+            from costflow.services.project_views import PROFILE_EDITABLE_FIELDS, ProjectProfileService
+
+            dao = MasterDataMirrorDAO(self._costflow_db)
+            rows = list(dao.list_projects(LOCAL_ORG_ID))
+            if any(str(r["project_id"]) == project_id for r in rows):
+                QMessageBox.warning(self, "项目信息表", f"项目编号“{project_id}”已存在。")
+                self._v2_refresh_grid()
+                return
+            if name_conflict(project_name, [str(r["project_name"] or "") for r in rows]):
+                QMessageBox.warning(self, "项目信息表", f"已存在同名“{project_name}”。")
+                self._v2_refresh_grid()
+                return
+            parent = (
+                derive_parent_id(project_id) or "__child__"
+                if str(draft.get("is_sub_row") or "").strip() == "子行"
+                else ""
+            )
+            dao.upsert_project(LOCAL_ORG_ID, project_id, project_name, parent)
+            profile = ProjectProfileService(self._costflow_db)
+            for key, val in list(draft.items()):
+                if key in {"project_id", "project_name", "is_sub_row"} or key not in PROFILE_EDITABLE_FIELDS:
+                    continue
+                if str(val or "").strip():
+                    profile.update_field(
+                        project_id,
+                        key,
+                        val,
+                        user_id=self._current_user_id(),
+                        source_window="project_info",
+                    )
+            drafts.pop(idx)
+            self._v2_enqueue_sync(
+                "project_master", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
+            )
+            self._v2_after_master_data_changed()
+        except Exception as e:
+            QMessageBox.warning(self, "项目信息表", f"新增项目失败：\n{e}")
+            self._v2_refresh_grid()
+
     def _v2_save_project_info_field(self, row_id: str, col_key: str, value) -> None:
         project_id = str(row_id or "").removeprefix("project-info-")
         if not project_id or self._costflow_db is None:
@@ -944,9 +1042,14 @@ class EditingMixin:
             "project_info_area_type": "area_type",
             "project_info_house_type": "house_type",
             "project_info_floor_count": "floor_count",
+            "project_info_construction_type": "construction_type",
+            "project_info_zone": "zone",
+            "project_info_occupancy_group": "occupancy_group",
+            "project_info_plot_area": "plot_area",
             "project_info_main_living_area": "main_living_area",
             "project_info_main_floor_1_area": "main_floor_1_area",
             "project_info_main_floor_2_area": "main_floor_2_area",
+            "project_info_main_floor_3_area": "main_floor_3_area",
             "project_info_main_garage_area": "main_garage_area",
             "project_info_main_porch_area": "main_porch_area",
             "project_info_main_balcony_deck_area": "main_balcony_deck_area",
@@ -956,6 +1059,9 @@ class EditingMixin:
             "project_info_adu_garage_area": "adu_garage_area",
             "project_info_adu_porch_area": "adu_porch_area",
             "project_info_adu_balcony_deck_area": "adu_balcony_deck_area",
+            "project_info_adu_exterior_wall_area": "adu_exterior_wall_area",
+            "project_info_adu_roof_area": "adu_roof_area",
+            "project_info_show_in_cost_summary": "show_in_cost_summary",
         }
         field_key = field_by_col.get(str(col_key or ""))
         if not field_key:
@@ -1827,9 +1933,13 @@ class EditingMixin:
             return
         pids = contract_project_ids(cur)
         scope = str(cur["contract_name"] or "")
+        vendor = str(cur["vendor_name"] or "").strip()
         amount = cur["contract_amount"]
         index = getattr(self, "_costflow_cost_codes", None)
-        recognized = recognize_contract_scope(scope, index) if index is not None else []
+        allow_auto = bool(pids and scope.strip() and vendor and amount is not None)
+        recognized = (
+            recognize_contract_scope(scope, index) if allow_auto and index is not None else []
+        )
         codes = [c for c, _ in recognized]
         fallback = pids[0] if pids else ""
         existing = []
@@ -1850,7 +1960,12 @@ class EditingMixin:
         # 各项目建筑面积(按地址→编码→project_info), 供按面积比例拆分(反馈4 决策①)。
         area_by_project = self._v2_contract_area_by_project(pids)
         specs = rebuild_contract_lines(
-            pids, codes, amount, existing, area_by_project=area_by_project
+            pids,
+            codes,
+            amount,
+            existing,
+            area_by_project=area_by_project,
+            allow_auto=allow_auto,
         )
         keep_ids = {s.line_id for s in specs if s.line_id}
         for ln in dao.lines_for(cid):

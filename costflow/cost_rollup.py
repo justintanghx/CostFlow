@@ -421,7 +421,7 @@ def three_cols_by_level(
             l2_three[c] = (None, None, None)  # 父级一级被手改 → 二级三列清空(三态)
             continue
         b = _bud(c)
-        l2_three[c] = compute_three_cols(_inc(c), b, un_ov.get(c), has_budget=bool(b))
+        l2_three[c] = compute_three_cols(_inc(c), b, un_ov.get(c), has_budget=True)
         if l1 is not None:
             l1_children.setdefault(l1, []).append(c)
 
@@ -438,6 +438,10 @@ def three_cols_by_level(
                 un, over, sur = compute_three_cols(inc, b, un_ov.get(c), has_budget=bool(b))
             else:
                 kids = l1_children.get(c, [])
+                if not kids and not b and inc:
+                    un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
+                    out[c] = (un, over, sur, round(inc + (un if un is not None else 0.0), 2))
+                    continue
                 if not kids and b:  # Bug1 兜底: 预算直接写一级且无参与二级
                     un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
                 else:

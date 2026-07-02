@@ -6,9 +6,12 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-from costflow.constants import SOURCE_RAMP, SOURCE_SPEED_LARK
+from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 from costflow.integrations import legacy_lark_ramp_transformer
-from costflow.integrations.source_ingestion import transform_artifact_to_flow_rows
+from costflow.integrations.source_ingestion import (
+    load_lark_attachment_map,
+    transform_artifact_to_flow_rows,
+)
 
 
 class SourceIngestionTest(unittest.TestCase):
@@ -128,6 +131,69 @@ class SourceIngestionTest(unittest.TestCase):
         self.assertEqual(rows[0]["source_key"], SOURCE_RAMP)
         self.assertEqual(rows[0]["flow_type"], "Ramp")
         self.assertEqual(rows[0]["request_no"], "20260531")
+
+    def test_payment_formula_attachment_url_is_backfilled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(
+                [
+                    "202602130135",
+                    "Entity Expense",
+                    '=HYPERLINK("https://example.com/invoice.pdf","invoice")',
+                ]
+            )
+            wb.save(path)
+
+            with patch(
+                "costflow.integrations.source_ingestion.legacy_lark_ramp_transformer.analyze_workbook",
+                return_value=[
+                    {
+                        "流程编号/时间": "202602130135",
+                        "流程状态": "Under Review",
+                        "流程是否有附件": "",
+                        "流程附件URL": "",
+                        "流程附件数量": "",
+                    }
+                ],
+            ):
+                rows = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, path)
+
+        self.assertEqual(rows[0]["url"], "https://example.com/invoice.pdf")
+        self.assertEqual(rows[0]["has_attachment"], "Yes")
+        self.assertEqual(rows[0]["attachment_count"], "")
+
+    def test_lark_internal_attachment_reference_reads_display_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "speed.xlsx")
+            wb = Workbook()
+            wb.remove(wb.active)
+            for sheet_name in [
+                "Construction Cost Request",
+                "Construction Cost Request（1）",
+                "Construction Cost Request（1）（2）",
+            ]:
+                ws = wb.create_sheet(sheet_name)
+                ws.append(["Request No.", "Status", "Invoice/Receipt Attachments"])
+            ws = wb["Construction Cost Request"]
+            ws.append(
+                [
+                    "REQ-COUNT",
+                    "Approved",
+                    "=HYPERLINK(\"#'Construction Cost Request'!$AP$2\","
+                    "'Construction Cost Request'!$AP$2)",
+                ]
+            )
+            ws["AP2"] = "2 attachment(s)"
+            wb.save(path)
+
+            attachments = load_lark_attachment_map(SOURCE_SPEED_LARK, path)
+
+        self.assertEqual(attachments["REQ-COUNT"]["attachment_count"], "2")
+        self.assertEqual(attachments["REQ-COUNT"].get("url") or "", "")
 
 
 if __name__ == "__main__":

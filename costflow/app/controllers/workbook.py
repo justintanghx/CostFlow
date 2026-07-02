@@ -570,7 +570,7 @@ class WorkbookMixin:
             self._v2_startup_apply_filters()
             self._schedule_presenter_cache_warm()
 
-            self.lbl_excel_status.setText(f"已分析 {len(records)} 条数据 (v2)")
+            self.lbl_excel_status.setText(f"已导入 {len(records)} 条源数据 (v2)")
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
             if warnings:
                 preview = "\n".join(warnings[:5])
@@ -855,7 +855,7 @@ class WorkbookMixin:
         # Update status label so the user sees the cache landed.
         try:
             self.lbl_excel_status.setText(
-                f"已分析 {record_count:,} 条数据 (v2，拆分行 {row_count:,})"
+                f"已导入 {record_count:,} 条源数据 (v2，拆分行 {row_count:,})"
             )
             self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
         except Exception:

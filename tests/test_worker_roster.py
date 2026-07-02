@@ -220,8 +220,8 @@ class WorkerRosterViewTest(unittest.TestCase):
 
 
 class WorkerCodeOverridesFlowCodeTest(unittest.TestCase):
-    """条11 后续(owner 2026-06-15): 收款单位是工人的流程, 工人工种码**覆盖**流程识别码
-    (因部分流程源头码本身就错)。多工种歧义→退回流程码; 非工人→不受影响。"""
+    """收款单位是工人的流程, 工人工种码只补空白识别码。
+    多工种歧义→退回流程码; 非工人→不受影响。"""
 
     class _SR:
         def __init__(self, recognized, cost_code=""):
@@ -233,7 +233,7 @@ class WorkerCodeOverridesFlowCodeTest(unittest.TestCase):
         rec.derived["recognized_vendor_name"] = name  # 流程识别收款单位=标准名
         return rec
 
-    def test_single_trade_worker_overrides_wrong_flow_code(self):
+    def test_single_trade_worker_keeps_existing_recognized_code(self):
         from costflow.views import presenter
 
         presenter._set_worker_codes_map({"张三": ["06-11-0010"]})
@@ -241,7 +241,17 @@ class WorkerCodeOverridesFlowCodeTest(unittest.TestCase):
             code = presenter._grouping_code_with_worker(
                 self._rec_payee("张三"), self._SR("09-91-0010")
             )
-            self.assertEqual(code, "06-11-0010")  # 工人码覆盖流程的(可能错的)码
+            self.assertEqual(code, "09-91-0010")
+        finally:
+            presenter._set_worker_codes_map({})
+
+    def test_single_trade_worker_fills_blank_recognized_code(self):
+        from costflow.views import presenter
+
+        presenter._set_worker_codes_map({"张三": ["06-11-0010"]})
+        try:
+            code = presenter._grouping_code_with_worker(self._rec_payee("张三"), self._SR(""))
+            self.assertEqual(code, "06-11-0010")
         finally:
             presenter._set_worker_codes_map({})
 

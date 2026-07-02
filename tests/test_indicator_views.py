@@ -142,6 +142,60 @@ class ContractUnitRatesTest(unittest.TestCase):
         self.assertEqual(by_pid["P2"]["amount"], 100000.0)
         self.assertEqual(by_pid["P2"]["amount_per_building"], 100.0)  # 100000/1000
 
+    def test_same_project_same_code_multiple_contracts_are_aggregated(self):
+        contracts = [
+            {
+                "id": "C6",
+                "name": "给排水合同",
+                "vendor_name": "甲供应商",
+                "fallback_project_id": "P1",
+                "lines": [{"code": "22-05-0030", "amount": 100000.0, "project_id": "P1"}],
+            },
+            {
+                "id": "C7",
+                "name": "给排水补充合同",
+                "vendor_name": "乙供应商",
+                "fallback_project_id": "P1",
+                "lines": [{"code": "22-05-0030", "amount": 50000.0, "project_id": "P1"}],
+            },
+        ]
+        rows = contract_unit_rates(
+            contracts,
+            self._areas(),
+            {"P1": "Project One"},
+            {"22-05-0030": "给排水工程"},
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["contract_ids"], ["C6", "C7"])
+        self.assertEqual(rows[0]["amount"], 150000.0)
+        self.assertEqual(rows[0]["vendor_name"], "甲供应商/乙供应商")
+        self.assertEqual(rows[0]["contract_name"], "给排水合同/给排水补充合同")
+        self.assertEqual(rows[0]["cost_code"], "22-05-0030")
+        self.assertEqual(rows[0]["desc_label"], "给排水工程")
+
+    def test_single_contract_multiple_cost_codes_split_into_rows(self):
+        contracts = [
+            {
+                "id": "C8",
+                "name": "组合合同",
+                "vendor_name": "甲供应商",
+                "fallback_project_id": "P1",
+                "lines": [
+                    {"code": "22-05-0030", "amount": 100000.0, "project_id": "P1"},
+                    {"code": "26-05-0030", "amount": 70000.0, "project_id": "P1"},
+                ],
+            }
+        ]
+        rows = contract_unit_rates(contracts, self._areas())
+
+        self.assertEqual(len(rows), 2)
+        by_code = {r["cost_code"]: r for r in rows}
+        self.assertEqual(by_code["22-05-0030"]["amount"], 100000.0)
+        self.assertEqual(by_code["26-05-0030"]["amount"], 70000.0)
+        self.assertEqual(by_code["22-05-0030"]["contract_ids"], ["C8"])
+        self.assertEqual(by_code["26-05-0030"]["contract_ids"], ["C8"])
+
     def test_benchmark_metric_per_contract(self):
         contracts = [
             {
@@ -194,8 +248,7 @@ class ContractUnitRatesTest(unittest.TestCase):
 
 
 class RollupSubjectAmountsTest(unittest.TestCase):
-    """owner 2026-06-12: 建面/基准矩阵「全码表 + 缩进 + 父级显求和小计」。成本列按层级求和、
-    预算保持 own(不卷), 与科目视角父级行同口径。"""
+    """建面/基准矩阵：预算、已发生、待发生、动态成本按相同层级口径汇总。"""
 
     def test_parents_get_rolled_cost_own_budget(self):
         own = {
@@ -222,10 +275,9 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         self.assertEqual(out["06-00-0000"]["dynamic"], 100000.0)
         self.assertEqual(out["06-11-0000"]["incurred"], 80000.0)
         self.assertEqual(out["06-11-0000"]["unincurred"], 20000.0)
-        # 预算保持 own: 纯父级本身无 own 预算 → 0(绝不卷子级预算, owner 锁定)。
-        self.assertEqual(out["06-11-0000"]["budget"], 0.0)
-        self.assertEqual(out["06-00-0000"]["budget"], 0.0)
-        self.assertFalse(out["06-00-0000"]["has_budget"])
+        self.assertEqual(out["06-11-0000"]["budget"], 100000.0)
+        self.assertEqual(out["06-00-0000"]["budget"], 100000.0)
+        self.assertTrue(out["06-00-0000"]["has_budget"])
         # 纯父级中文描述从 desc_by_code 补。
         self.assertEqual(out["06-00-0000"]["desc"], "木作")
         # 叶子原样保留。
@@ -234,7 +286,7 @@ class RollupSubjectAmountsTest(unittest.TestCase):
         self.assertTrue(out["06-11-0010"]["has_budget"])
 
     def test_parent_with_own_data_keeps_own_budget_adds_children(self):
-        # 二级码自己直接挂了一笔预算 + 流程; 其成本列 = own + 子级, 预算仍取自己的 own。
+        # 二级码自己直接挂了一笔预算 + 流程; 预算和成本列都 = own + 子级。
         own = {
             "06-11-0000": {
                 "budget": 5000.0,
@@ -251,7 +303,7 @@ class RollupSubjectAmountsTest(unittest.TestCase):
             },
         }
         out = rollup_subject_amounts(own)
-        self.assertEqual(out["06-11-0000"]["budget"], 5000.0)  # own 保留
+        self.assertEqual(out["06-11-0000"]["budget"], 45000.0)
         self.assertEqual(out["06-11-0000"]["dynamic"], 32000.0)  # 2000 own + 30000 子
         self.assertEqual(out["06-11-0000"]["incurred"], 32000.0)
 

@@ -32,6 +32,13 @@ class StatusRecomputeTest(unittest.TestCase):
             ) VALUES('local', 'P1', 'Project One', '1', '1')
             """
         )
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_profile(
+                org_id, project_id, show_in_cost_summary, created_at, updated_at
+            ) VALUES('local', 'P1', '是', '1', '1')
+            """
+        )
 
     def _cleanup(self):
         try:

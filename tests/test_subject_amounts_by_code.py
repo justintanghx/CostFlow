@@ -108,7 +108,8 @@ class SubjectAmountsParentInclusionTest(unittest.TestCase):
         )
         self.assertIn("06-11-0000", out)
         self.assertEqual(out["06-11-0000"]["incurred"], 100.0)
-        self.assertNotIn("06-00-0000", out)  # L1 无 own 数据 → 仍不灌空
+        self.assertIn("06-00-0000", out)  # L1 汇总二级动态成本，用于预算超支展示
+        self.assertEqual(out["06-00-0000"]["overrun_display"], 100.0)
 
     def test_budget_deduped_parent_subtotal_zero(self):
         # 二级段小计预算 600(下有三级 400)→ 父级 budget 去重置 0; 三级保留 400; 合计 400 非 1000。

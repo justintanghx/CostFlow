@@ -1687,6 +1687,15 @@ class AnalysisMixin:
         if kind == "vendor":
             self._v2_scroll_to_add_row()  # 条8: 末尾空白行直接编辑, 不弹窗
             return
+        if kind == "project":
+            drafts = getattr(self, "_v2_project_info_drafts", None)
+            if drafts is None:
+                self._v2_project_info_drafts = []
+                drafts = self._v2_project_info_drafts
+            drafts.append({})
+            self._v2_refresh_grid()
+            self._v2_scroll_to_add_row()
+            return
         if kind != "project" or self._costflow_db is None:
             return
         from PyQt6.QtWidgets import QInputDialog, QMessageBox
@@ -2317,13 +2326,14 @@ class AnalysisMixin:
             if pname:
                 affected.add(pname)
             scope = rec.get("scope") or ""
+            vendor_name = resolve_vendor(rec)
             amount = resolve_amount(rec)  # owner #7 Final Price 优先
             # 不传 contract_id → upsert_contract 按内容(项目+范围+供应商+金额)算**确定性** id:
             # 重导同一份合同表 / 别台机各自导入 → 算出同 id → ON CONFLICT UPSERT 到同一行, 不再生成孪生(幂等)。
             cid = dao.upsert_contract(
                 "local",
                 contract_name=scope,
-                vendor_name=resolve_vendor(rec),  # owner #9 父供应商优先
+                vendor_name=vendor_name,
                 contract_amount=amount,
                 signed_date=rec.get("signed_date") or "",
                 contracting_method=rec.get("method") or "",
@@ -2338,14 +2348,45 @@ class AnalysisMixin:
             codes = [
                 c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])
             ]
-            for s in rebuild_contract_lines(stds, codes, amount, []):
+            existing_lines = []
+            for ln in dao.lines_for(str(cid), include_deleted=True):
+                try:
+                    user_edited = bool(json.loads(ln["raw_json"] or "{}").get("user_edited"))
+                except (ValueError, TypeError, AttributeError):
+                    user_edited = False
+                existing_lines.append(
+                    {
+                        "id": str(ln["id"]),
+                        "project_id": str(ln["project_id"] or ""),
+                        "scope_cost_code": str(ln["scope_cost_code"] or ""),
+                        "split_amount": ln["split_amount"],
+                        "user_edited": user_edited,
+                        "is_deleted": bool(ln["is_deleted"]),
+                    }
+                )
+            allow_auto_lines = bool(
+                stds and str(scope or "").strip() and str(vendor_name or "").strip()
+            )
+            specs = rebuild_contract_lines(
+                stds, codes, amount, existing_lines, allow_auto=allow_auto_lines
+            )
+            keep_ids = {s.line_id for s in specs if s.line_id}
+            for ln in existing_lines:
+                if (
+                    not ln.get("user_edited")
+                    and not ln.get("is_deleted")
+                    and str(ln.get("id") or "") not in keep_ids
+                ):
+                    dao.soft_delete_line("local", str(ln.get("id") or ""))
+            for s in specs:
                 dao.upsert_line(
                     "local",
                     cid,
+                    line_id=(s.line_id or None),
                     scope_cost_code=s.scope_cost_code,
                     split_amount=s.split_amount,
                     project_id=s.project_id,
-                    raw_json=json.dumps({"user_edited": False}),
+                    raw_json=json.dumps({"user_edited": bool(s.user_edited)}),
                 )
             touched_cids.append(str(cid))
             n += 1
@@ -5266,7 +5307,7 @@ class AnalysisMixin:
         except Exception as e:
             print(f"_v2_save_analysis_override warning: {e}")
 
-    def _v2_active_scope_single_project_id(self) -> "Optional[str]":  # type: ignore[name-defined]
+    def _v2_active_scope_single_project_id(self) -> str | None:
         """如果当前导航范围正好锁定到 1 个项目, 返回该 project_id; 否则 None。
 
         owner 2026-06-24 大改造科目码级覆盖需 project_id 维度持久化(避免跨项目串错)。

@@ -101,6 +101,32 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         )
         self.assertTrue(all(s.rows for s in sheets))
 
+    def test_export_current_sheet_uses_active_metrics_tab(self):
+        w = MetricsViewWidget()
+        w.load(*_tables())
+        w._tabs.setCurrentIndex(2)
+
+        sheets = w.export_current_sheet()
+
+        self.assertEqual([s.name for s in sheets], [w.TAB_CONTRACT])
+        self.assertTrue(sheets[0].rows)
+
+    def test_contract_filter_button_is_small_tab_button(self):
+        w = MetricsViewWidget()
+        w.load(*_tables())
+        captured = []
+        w.contractFilterChanged.connect(lambda: captured.append(True))
+        w.set_contract_filter_options([("01-11-0010|钢筋", "01-11-0010 钢筋")])
+
+        btn = w._contract_filter_btn
+        self.assertIsNotNone(btn)
+        self.assertEqual(btn.text(), "▾")
+        self.assertTrue(btn.isEnabled())
+
+        w._toggle_contract_filter("01-11-0010|钢筋")
+        self.assertEqual(w.contract_filter_keys(), {"01-11-0010|钢筋"})
+        self.assertTrue(captured)
+
     def test_cost_code_column_indented_by_level(self):
         # owner 2026-06-12: 建面/基准矩阵 Cost Code 列按一/二/三级缩进显示(像科目视角缩进树);
         # 只改显示, raw_cells 裸码不带缩进。
@@ -183,6 +209,10 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
             ["P1", "P2"],
             {"P1": "Alpha", "P2": "Beta"},
             code_list=[("01-11-0010", 3)],
+            project_meta={
+                "P1": {"project_type": "SFH", "cost_owner": "Alice"},
+                "P2": {"project_type": "ADU", "cost_owner": "Bob"},
+            },
         )
         w = MetricsViewWidget()
         self.addCleanup(w.deleteLater)
@@ -191,6 +221,8 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         choices = w._project_choices(disp)
         self.assertEqual([c["pid"] for c in choices], ["P1", "P2"])
         self.assertEqual(choices[1]["name"], "Beta")
+        self.assertEqual(choices[0]["project_type"], "SFH")
+        self.assertEqual(choices[1]["cost_owner"], "Bob")
 
         class _FakePicker:
             def __init__(self, ch, multi=False, title="", parent=None):

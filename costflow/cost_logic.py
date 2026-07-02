@@ -110,7 +110,7 @@ AREA_TYPE_FIELD: Dict[str, str] = {
     "内墙面积": "interior_wall_area",
     "地块面积": "plot_area",
     "车库面积": "garage_area",
-    "屋面面积": "main_roof_area",
+    "屋面面积": "roof_area",
 }
 
 
@@ -133,12 +133,9 @@ def area_value(info_values, area_type) -> Optional[float]:
 BENCHMARK_AREA_TYPES: Tuple[str, ...] = (
     "建筑面积",
     "生活面积",
-    "一层建筑面积",
-    "外墙面积",
-    "地块面积",
     "车库面积",
+    "外墙面积",
     "屋面面积",
-    "内墙面积",
 )
 
 

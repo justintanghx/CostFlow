@@ -1133,6 +1133,17 @@ class GridMixin:
             pid: area_unit_rates_for_project(amounts, areas_by_project.get(pid) or {})
             for pid, amounts in per_project_amounts.items()
         }
+        project_meta = {
+            pid: {
+                "project_type": str((areas_by_project.get(pid) or {}).get("project_type") or ""),
+                "cost_owner": str(
+                    (areas_by_project.get(pid) or {}).get("project_cost_owner")
+                    or (areas_by_project.get(pid) or {}).get("cost_owner")
+                    or ""
+                ),
+            }
+            for pid in project_order
+        }
         bench_by_code = getattr(self, "_v2_metrics_benchmark_by_code", {}) or {}
         bench_by_contract = getattr(self, "_v2_metrics_benchmark_by_contract", {}) or {}
         building = build_building_matrix(
@@ -1143,6 +1154,7 @@ class GridMixin:
             code_list=code_list,
             areas_by_project=areas_by_project,
             combined_by_code=combined_by_code,
+            project_meta=project_meta,
         )
         benchmark = build_benchmark_matrix(
             per_project_amounts,
@@ -1153,6 +1165,7 @@ class GridMixin:
             desc_by_code=desc_by_code,
             code_list=code_list,
             combined_by_code=combined_by_code,
+            project_meta=project_meta,
         )
         contract_inputs = self._v2_metrics_contract_inputs()
         if scope_pids is not None:  # #16a: 合同单方也按范围筛(命中 scope 项目的合同)。
@@ -1164,16 +1177,30 @@ class GridMixin:
                     str(ln.get("project_id") or "") in scope_pids for ln in (c.get("lines") or [])
                 )
             ]
-        contract = build_contract_table(
-            contract_unit_rates(
-                contract_inputs,
-                areas_by_project,
-                names_by_project,
-                desc_by_code,
-                bench_by_contract,
-                combined_by_code=combined_by_code,
-            )
+        contract_rows = contract_unit_rates(
+            contract_inputs,
+            areas_by_project,
+            names_by_project,
+            desc_by_code,
+            bench_by_contract,
+            combined_by_code=combined_by_code,
         )
+        filter_options = []
+        for r in contract_rows:
+            code = str(r.get("cost_code") or "")
+            desc = str(r.get("desc_label") or "")
+            if code:
+                filter_options.append((f"{code}|{desc}", f"{code} {desc}".strip()))
+        if hasattr(mw, "set_contract_filter_options"):
+            mw.set_contract_filter_options(filter_options)
+        selected_filters = mw.contract_filter_keys() if hasattr(mw, "contract_filter_keys") else set()
+        if selected_filters:
+            contract_rows = [
+                r
+                for r in contract_rows
+                if f"{r.get('cost_code') or ''}|{r.get('desc_label') or ''}" in selected_filters
+            ]
+        contract = build_contract_table(contract_rows)
         mw.load(building, benchmark, contract)
 
     # ---- #16a 指标分析范围筛选(默认全部, 可按项目类型/成本经办人/批量项目缩) ---------------
@@ -1298,6 +1325,9 @@ class GridMixin:
         try:
             if col_key == "mc_remark" and kind == "contract":
                 cid = str(ident.get("contract_id") or "")
+                contract_ids = [str(x) for x in (ident.get("contract_ids") or []) if str(x or "")]
+                if len(contract_ids) > 1:
+                    return
                 if cid and getattr(self, "_costflow_db", None) is not None:
                     from costflow.db import ContractLedgerDAO
 
@@ -1306,7 +1336,7 @@ class GridMixin:
                         "local", cid, str(new_value or "")
                     )
             elif col_key == "mc_benchmark" and kind == "contract":
-                cid = str(ident.get("contract_id") or "")
+                cid = str(ident.get("metric_key") or ident.get("contract_id") or "")
                 store = getattr(self, "_v2_metrics_benchmark_by_contract", None)
                 if store is not None and cid:
                     store[cid] = str(new_value or "")
@@ -2131,6 +2161,7 @@ class GridMixin:
                 build_cost_summary_rows,
                 build_footer_row,
                 build_off_process_rows,
+                build_project_info_draft_row,
                 build_project_info_rows,
                 build_rows,
             )
@@ -2180,8 +2211,13 @@ class GridMixin:
                     if self._costflow_db is not None
                     else []
                 )
-                self._v2_apply_project_info_ui_permissions(rows)
+                drafts = getattr(self, "_v2_project_info_drafts", []) or []
+                rows.extend(
+                    build_project_info_draft_row(draft, i)
+                    for i, draft in enumerate(drafts)
+                )
                 rows = self._nav_filter_master_rows(rows, "project_info")  # Phase5: 接范围
+                self._v2_apply_project_info_ui_permissions(rows)
                 self._v2_base_grid_rows = list(rows)
                 rows = self._v2_apply_header_filters_to_rows(rows)
                 mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -2648,6 +2684,7 @@ class GridMixin:
         """合同台账 APPLY 段(界面线程·贴 Qt): nav 范围过滤 + 列筛选 + 页脚 + apply_state + 状态/提示。
         从原 _v2_refresh_grid 内联分支**逐字抽出**, 同步路径与后台 worker done 槽共用(行为不变)。"""
         from costflow.views.grid_columns import visible_columns
+        from costflow.views.presenter import build_footer_row
 
         rows = self._nav_filter_master_rows(raw_rows, "contract_ledger")  # Phase5: 接范围
         self._v2_base_grid_rows = list(rows)
@@ -3394,23 +3431,11 @@ class GridMixin:
 
     def _v2_update_metric_mode_button(self) -> None:
         btn = getattr(self, "_v2_metric_mode_btn", None)
-        if btn is None:
-            return
-        try:
-            from costflow.views.grid_columns import ViewMode
-
-            is_metrics = self._v2_view_mode == ViewMode.METRICS
-        except Exception:
-            is_metrics = False
-        btn.setVisible(is_metrics)
-        btn.blockSignals(True)
-        is_area = getattr(self, "_v2_metric_mode", "unit_price") == "area"
-        btn.setChecked(is_area)
-        btn.setText("指标：单方" if is_area else "指标：单价")
-        btn.blockSignals(False)
+        if btn is not None:
+            btn.setVisible(False)
 
     def _v2_on_metric_mode_toggled(self, checked: bool) -> None:
-        self._v2_metric_mode = "area" if checked else "unit_price"
+        self._v2_metric_mode = "area"
         self._v2_hidden_keys = self._v2_hidden_keys_for_mode(self._v2_view_mode)
         self._v2_update_metric_mode_button()
         self._v2_refresh_grid()
@@ -3851,9 +3876,11 @@ class GridMixin:
                 "project_info_area_type",
                 "project_info_house_type",
                 "project_info_floor_count",
+                "project_info_plot_area",
                 "project_info_main_living_area",
                 "project_info_main_floor_1_area",
                 "project_info_main_floor_2_area",
+                "project_info_main_floor_3_area",
                 "project_info_main_garage_area",
                 "project_info_main_porch_area",
                 "project_info_main_balcony_deck_area",
@@ -3863,8 +3890,13 @@ class GridMixin:
                 "project_info_adu_garage_area",
                 "project_info_adu_porch_area",
                 "project_info_adu_balcony_deck_area",
+                "project_info_adu_exterior_wall_area",
+                "project_info_adu_roof_area",
+                "project_info_show_in_cost_summary",
             }
             for row in rows:
+                if row.raw_cells.get("is_project_info_draft"):
+                    continue
                 project_id = str(row.raw_cells.get("project_id") or "")
                 if not project_id:
                     row.editable_override.difference_update(editable_keys)

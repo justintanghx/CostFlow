@@ -1,6 +1,6 @@
 """第二轮深度审计(2026-06-21, 不变量 harness 第二遍)挖到并修的真洞守卫:
 - A1: 成本汇总缓存指纹纳入 cloud_project_cost_overrides(待发生成本)/cloud_project_profile(项目类型/面积);
-- A6: split_rows 远端较新但本地手改行内容不同 → 落 conflict_log 保留本地, 不静默覆盖(服务器时间戳竞态);
+- A6: split_rows 远端较新但本地手改行内容不同 → 落 conflict_log 保存本地草稿, 当前显示采用云端较新行;
 - A8: cell_state 跨钟本地判赢但值不同且在容差内 → 落冲突, 不静默丢远端更晚编辑。
 (A2 staleness idx6 见 test_stage_b; A3 align 见 test_contract_index; A7 分页见 audit/source sync。)
 """
@@ -43,7 +43,7 @@ class _FakeCloud:
     is_configured = True
 
 
-def test_a6_split_manual_row_protected_from_silent_overwrite(tmp_path):
+def test_a6_split_manual_row_cloud_newer_wins_with_conflict_draft(tmp_path):
     from costflow.services.sync_engine import SyncEngine
 
     db = open_db(str(tmp_path / "t.db"))
@@ -56,7 +56,7 @@ def test_a6_split_manual_row_protected_from_silent_overwrite(tmp_path):
     eng = SyncEngine(_FakeCloud(), db)
     mirror = _split_mirror()
     result = {"applied": 0, "skipped_stale": 0, "conflicts": 0}
-    # 远端较新(rts=20>10)但内容不同(金额/码不同)→ 应保留本地 + 记冲突, 不覆盖。
+    # 远端较新(rts=20>10)且内容不同(金额/码不同)→ 当前显示采用云端, 本地手改进 conflict_log。
     remote = {
         "org_id": "local",
         "row_id": "42-L3-0",
@@ -74,10 +74,10 @@ def test_a6_split_manual_row_protected_from_silent_overwrite(tmp_path):
     row = db.fetchone(
         "SELECT split_amount, recognized_cost_code FROM split_rows WHERE row_id='42-L3-0'"
     )
-    assert float(row["split_amount"]) == 100.0, "本地手改拆分行不应被远端静默覆盖(A6)"
-    assert str(row["recognized_cost_code"]) == "06-11-0010"
+    assert float(row["split_amount"]) == 999.0, "远端较新拆分行应成为当前显示(A6)"
+    assert str(row["recognized_cost_code"]) == "06-11-0030"
     assert int(result["conflicts"]) == 1, "应记一条冲突交人工(A6)"
-    assert int(result["applied"]) == 0
+    assert int(result["applied"]) == 1
     db.close()
 
 

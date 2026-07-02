@@ -12,10 +12,11 @@ from typing import Dict, List
 
 # 目标字段 → 表头别名(子串匹配, 大小写/空白无关)。顺序即列匹配对话框的展示顺序。
 CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
-    "project": ["项目名称", "项目名", "项目", "project"],
+    "project": ["项目名称", "项目名", "项目", "project name", "project"],
     "scope": ["合同范围", "合同名称", "承包范围", "范围", "scope of work", "scope"],
     "vendor": [
-        "供应商名称", "供应商", "收款单位", "vendor", "供方", "供货商", "payee",
+        "供应商名称", "供应商", "供应商公司", "收款单位", "vendor name", "vendor",
+        "supplier", "supplier name", "供方", "供货商", "payee",
         "contractor/company", "contractor", "company",
     ],
     "method": ["承包方式", "方式", "contracting method", "contract type", "labor and/or material", "labor and"],
@@ -41,7 +42,8 @@ CONTRACT_FIELD_ALIASES: Dict[str, List[str]] = {
 
 REQUIRED_FIELDS = ("scope", "vendor")  # 合同范围 / 供应商 任一识别不到 → 走列匹配对话框
 
-# owner #9: 「Parent items 5/6…」列填父供应商; 非空时供应商以(最后一个非空的)Parent items 为准。
+# 「Parent items」历史上曾被当作父供应商兜底；现在显式供应商列优先，Parent 只在没有
+# 显式供应商/中标方时兜底，避免项目层级文本串到供应商列。
 _PARENT_ITEMS_RE = re.compile(r"parent\s*items?\s*\d*", re.IGNORECASE)
 # Award Status 分类标签。
 _AWARD_LABEL = {"won": "中标", "reviewing": "在投标中"}
@@ -118,16 +120,45 @@ def resolve_amount(rec: dict):
 
 
 def resolve_vendor(rec: dict) -> str:
-    """owner #9: 父供应商(最后一个非空 Parent items)优先, 否则供应商列;
-    条2: Apex 无独立供应商列时, 兜底用中标供应商(Awarded Bidder)。"""
-    parents = rec.get("_parents") or []
-    if parents:
-        return parents[-1]
-    return rec.get("vendor") or rec.get("awarded_bidder") or ""
+    """供应商显式列优先；Parent items 仅在没有显式供应商/中标方时兜底。"""
+    vendor = str(rec.get("vendor") or "").strip()
+    if vendor:
+        return vendor
+    bidder = str(rec.get("awarded_bidder") or "").strip()
+    if bidder:
+        return bidder
+    parents = [str(p).strip() for p in (rec.get("_parents") or []) if str(p).strip()]
+    return parents[-1] if parents else ""
+
+
+_EXACT_ONLY_ALIASES = {
+    "project",
+    "项目",
+    "scope",
+    "范围",
+    "vendor",
+    "supplier",
+    "company",
+    "amount",
+    "金额",
+    "日期",
+    "状态",
+    "方式",
+}
+
+
+def _alias_matches(cell: str, alias: str) -> bool:
+    if not cell or not alias:
+        return False
+    if cell == alias:
+        return True
+    if alias in _EXACT_ONLY_ALIASES or len(alias) < 4:
+        return False
+    return alias in cell
 
 
 def detect_contract_columns(header: List) -> Dict[str, int]:
-    """表头行 → ``{字段: 列号}``。按别名子串匹配, 每字段取最先命中的列。"""
+    """表头行 → ``{字段: 列号}``。先精确匹配，再用安全长别名子串匹配。"""
     out: Dict[str, int] = {}
     cells = [_norm(h) for h in header]
     for field, aliases in CONTRACT_FIELD_ALIASES.items():
@@ -138,7 +169,7 @@ def detect_contract_columns(header: List) -> Dict[str, int]:
             # 条2 护栏: "awarded" 旗标列不能匹配 "awarded bidder"(那是中标供应商列)。
             if field == "awarded_flag" and "bidder" in cell:
                 continue
-            if any(a in cell for a in norm_aliases):
+            if any(_alias_matches(cell, a) for a in norm_aliases):
                 out[field] = i
                 break
     return out

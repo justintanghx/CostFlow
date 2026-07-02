@@ -115,6 +115,11 @@ Return blank on zero/blank area.
 
 `summary_budget_overrun = max(summary_dynamic_cost - summary_budget_amount, 0)`
 
+In the subject hierarchy display, L1 and L2 rows treat a missing budget as zero
+for overrun/remaining display when dynamic cost exists. L3 rows keep overrun and
+remaining blank because they are leaf detail display rows, not the summary level
+used for budget exception review.
+
 ### Paid Amount
 
 `summary_paid_amount = sum(leaf split_amount where project matches current project and source filters match)`
@@ -147,12 +152,13 @@ If negative, mark as possible overpayment.
 
 `porch_balcony_deck_area = main_porch_area + main_balcony_deck_area + adu_porch_area + adu_balcony_deck_area`
 
-`exterior_wall_area = main_exterior_wall_area`
+`exterior_wall_area = main_exterior_wall_area + adu_exterior_wall_area`
 
-`roof_area = main_roof_area`
+`roof_area = main_roof_area + adu_roof_area`
 
-If ADU exterior wall or roof area is later required, new fields must be added
-before they are included in these formulas.
+`show_in_cost_summary` controls only the Cost Summary view: explicit `是` shows
+the project, explicit `否` hides it, and blank defaults to `是` when the project
+has a cost owner and `否` otherwise.
 
 ## Cost Code View
 

@@ -17,6 +17,7 @@ from costflow.services.project_views import (
     ProjectMappingService,
     ProjectProfileService,
 )
+from costflow.views.presenter import build_project_info_draft_row
 
 
 class ProjectViewsTest(unittest.TestCase):
@@ -250,7 +251,7 @@ class ProjectViewsTest(unittest.TestCase):
 
         self.assertEqual(
             [row.values["summary_project_id"] for row in view.confirmed_rows],
-            ["P1", "P2", "P3"],
+            ["P1", "P2"],
         )
         # 两层: 未确认行按其「识别项目名称」字面值标注(各成一行)。
         names = {row.values["summary_project_name"] for row in view.unconfirmed_rows}
@@ -325,9 +326,17 @@ class ProjectViewsTest(unittest.TestCase):
             [row.values["summary_project_id"] for row in type_view.confirmed_rows], ["P2"]
         )
         self.assertEqual(
-            [row.values["summary_project_id"] for row in selected_view.confirmed_rows], ["P1", "P3"]
+            [row.values["summary_project_id"] for row in selected_view.confirmed_rows], ["P1"]
         )
-        self.assertEqual(len(cleared_view.confirmed_rows), 3)
+        self.assertEqual(len(cleared_view.confirmed_rows), 2)
+
+        ProjectProfileService(self.db).update_field(
+            "P3", "show_in_cost_summary", "是", user_id="tester"
+        )
+        shown_view = presenter.build_view(CostSummaryFilter(project_ids=frozenset({"P3"})))
+        self.assertEqual(
+            [row.values["summary_project_id"] for row in shown_view.confirmed_rows], ["P3"]
+        )
 
     def test_custom_columns_and_column_preferences_are_view_scoped(self):
         columns = CustomColumnService(self.db)
@@ -409,6 +418,14 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(info_row.values["exterior_wall_area"], 120)
         self.assertEqual(info_row.values["roof_area"], 130)
 
+        ProjectProfileService(self.db).update_field(
+            "P1", "adu_exterior_wall_area", 15, user_id="tester"
+        )
+        ProjectProfileService(self.db).update_field("P1", "adu_roof_area", 25, user_id="tester")
+        info_row = ProjectInfoPresenter(self.db).build_view().confirmed_rows[0]
+        self.assertEqual(info_row.values["exterior_wall_area"], 135)
+        self.assertEqual(info_row.values["roof_area"], 155)
+
         self.seed_cost_summary_data()
         ProjectProfileService(self.db).update_field("P1", "area_type", "生活面积", user_id="tester")
         saved = self.db.fetchone(
@@ -420,7 +437,25 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(row.values["summary_area"], 80)
         self.assertEqual(row.values["summary_budget_unit_metric"], 12.5)
         self.assertEqual(row.values["summary_dynamic_unit_metric"], 12.5)
-        self.assertIsNone(self.cost_summary_row("P3").values["summary_dynamic_unit_metric"])
+        self.assertNotIn(
+            "P3",
+            [
+                r.values["summary_project_id"]
+                for r in CostSummaryPresenter(self.db).build_view().confirmed_rows
+            ],
+        )
+
+    def test_project_info_draft_row_is_editable_and_not_persisted(self):
+        row = build_project_info_draft_row({"show_in_cost_summary": "是"}, 3)
+
+        self.assertEqual(row.row_id, "project-info-draft-3")
+        self.assertTrue(row.raw_cells["is_blank_add"])
+        self.assertTrue(row.raw_cells["is_project_info_draft"])
+        self.assertEqual(row.raw_cells["draft_index"], 3)
+        self.assertIn("project_info_project_id", row.editable_override)
+        self.assertIn("project_info_project_name", row.editable_override)
+        self.assertIn("project_info_show_in_cost_summary", row.editable_override)
+        self.assertEqual(row.cells["project_info_show_in_cost_summary"], "是")
 
     def test_project_info_includes_all_rows_with_sub_row_flag(self):
         # owner 2026-06-07: 项目信息视角 = 可编辑标准项目主数据表, 显示全部行(含子行),

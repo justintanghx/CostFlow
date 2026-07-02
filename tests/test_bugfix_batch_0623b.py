@@ -272,14 +272,12 @@ class K1WorkerRecognizedCodeTest(_CostCodeViewCase):
         )
         flow_rows = [r for r in rows if getattr(r, "record_id", -1) >= 0]
         cells = [fr.cells.get("recognized_cost_code") or "" for fr in flow_rows]
-        self.assertTrue(any("06-11-0010" in c for c in cells))  # 识别码跟随工人码 B
-        self.assertFalse(any("07-21-0010" in c for c in cells))  # 不再显原码 A
+        self.assertTrue(any("07-21-0010" in c for c in cells))  # 已有识别码 A 保留
+        self.assertFalse(any("06-11-0010" in c for c in cells))  # 工人码 B 只补空白
 
 
 class Scenario3WorkerManualOverrideTest(unittest.TestCase):
-    """场景3/4e(owner 2026-06-27 裁决 A·手改优先): 工人付款行**手动**改识别 Cost Code(state='user')
-    → 以用户码为准(显示用户码+紫色 4e + 科目归集归用户码), 工人自动码(2026-06-15)只在没手改时生效。
-    flag COSTFLOW_HONOR_USER_RECOG_CODE=0 → 退回裁决 B(工人码恒覆盖)。"""
+    """工人付款行已有识别 Cost Code 时保留；工人自动码只补空白识别码。"""
 
     USER_CODE = "07-21-0010"  # 用户手改成的码 A
     WORKER_CODE = "06-11-0010"  # 工人对应码 B
@@ -335,8 +333,8 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
             "★4e: 手改识别码单元格应变紫",
         )
 
-    def test_worker_code_still_wins_when_not_user_edited(self):
-        # K1(2026-06-15)未被破坏: 没手改(state!='user')→ 工人码仍覆盖(回归守卫)。
+    def test_existing_confirmed_code_still_wins_when_not_user_edited(self):
+        # 新口径: 即使非手改，只要已有识别 Cost Code，就不再被工人码覆盖。
         cc, eng, rec, leaf = self._setup()
         leaf.recognized_cost_code = self.USER_CODE
         leaf.recognized_cost_code_state = "confirmed"  # 自动识别态(非手改)
@@ -346,8 +344,8 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
             for r in rows
             if getattr(r, "record_id", -1) >= 0
         ]
-        self.assertTrue(any(self.WORKER_CODE in c for c in cells), "未手改 → 工人码 B 仍覆盖")
-        self.assertFalse(any(self.USER_CODE in c for c in cells))
+        self.assertTrue(any(self.USER_CODE in c for c in cells), "已有识别码 A 保留")
+        self.assertFalse(any(self.WORKER_CODE in c for c in cells))
 
     def test_grouping_and_amount_under_user_code_not_worker(self):
         # 科目归集 + 财务守恒: 手改后 500 归到用户码 A 行, 工人码 B 行无金额(只换组不丢不重)。
@@ -366,8 +364,8 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
                 _to_f(row_b.cells.get("subject_incurred_dynamic_cost")), 0.0, "★工人码 B 无金额"
             )
 
-    def test_flag_off_reverts_to_worker_code(self):
-        # COSTFLOW_HONOR_USER_RECOG_CODE=0 → 退回裁决 B(工人码恒覆盖, 即便手改)。可回退闸守卫。
+    def test_flag_off_still_keeps_existing_code(self):
+        # COSTFLOW_HONOR_USER_RECOG_CODE 只控制手改优先旧闸；新口径仍不允许工人码覆盖已有识别码。
         from unittest import mock
 
         cc, eng, rec, leaf = self._setup()
@@ -380,7 +378,8 @@ class Scenario3WorkerManualOverrideTest(unittest.TestCase):
             for r in rows
             if getattr(r, "record_id", -1) >= 0
         ]
-        self.assertTrue(any(self.WORKER_CODE in c for c in cells), "flag off → 退回工人码 B")
+        self.assertTrue(any(self.USER_CODE in c for c in cells), "flag off 仍保留已有识别码 A")
+        self.assertFalse(any(self.WORKER_CODE in c for c in cells))
 
 
 class D5UnmatchedShowsOriginalTest(unittest.TestCase):

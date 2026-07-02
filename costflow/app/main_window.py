@@ -214,6 +214,7 @@ class MainWindow(
         self._v2_hide_split_rows = True  # 默认隐藏被拆分父行
         self._v2_flow_group_by_cost_code = True  # 流程视角专属：按动态成本 Cost Code 展示
         self._v2_metric_mode = "unit_price"  # 指标分析：unit_price / area
+        self._v2_project_info_drafts = []
         self._v2_download_status_by_record = {}  # record_id -> v2 download status dict
         self._v2_last_project_filter_signature = None
         self._v2_hidden_keys_by_mode = {}
@@ -2175,12 +2176,7 @@ class MainWindow(
         self._v2_columns_btn.setToolTip("显示 / 隐藏列(按当前视角)；选择会被记住，重开软件后恢复。")
         self._v2_columns_btn.clicked.connect(self._v2_open_column_dialog)
         grid_bar.addWidget(self._v2_columns_btn)
-        self._v2_metric_mode_btn = QPushButton("指标：单价")
-        self._v2_metric_mode_btn.setCheckable(True)
-        self._v2_metric_mode_btn.setToolTip("指标分析专属：切换单价指标 / 单方指标")
-        self._v2_metric_mode_btn.toggled.connect(self._v2_on_metric_mode_toggled)
-        self._v2_metric_mode_btn.setVisible(False)
-        grid_bar.addWidget(self._v2_metric_mode_btn)
+        self._v2_metric_mode_btn = None
         self._v2_summary_filter_btn = self._v2_create_summary_filter_button(self)
         self._v2_summary_filter_btn.setVisible(False)
         grid_bar.addWidget(self._v2_summary_filter_btn)
@@ -2512,6 +2508,9 @@ class MainWindow(
                 # #16: 指标分析冻结状态变化(切子标签/冻结/取消)→ 刷新工具条「冻结」按钮文案。
                 self._v2_metrics_widget.freezeStateChanged.connect(
                     lambda: self._v2_update_freeze_status(0)
+                )
+                self._v2_metrics_widget.contractFilterChanged.connect(
+                    lambda: self._v2_load_metrics_view()
                 )
                 self._v2_center_stack.addWidget(self._v2_metrics_widget)
             except Exception as e:
@@ -5302,10 +5301,7 @@ class MainWindow(
             self.table_model.headerDataChanged.emit(Qt.Orientation.Horizontal, 0, last_col)
 
     def _v2_widget_view_summary_bar(self) -> bool:
-        """付款/指标/成本报告/项目预算 等 widget 视图的底部「当前展示」文案; 处理了返回 True。
-
-        这些视图不走主 Grid, 读主网格 rows 会全 0(owner 反馈2)。付款视角委托其自身 summary_text
-        给出 项目/Cost Code/已付款/粒度; 其余给中性视角名, 避免误导。"""
+        """Clear the main-grid "当前展示" text for widget-backed views."""
         bar = getattr(self, "_v2_grid_summary_bar", None)
         if bar is None:
             return False
@@ -5313,31 +5309,17 @@ class MainWindow(
             from costflow.views.grid_columns import ViewMode
 
             mode = getattr(self, "_v2_view_mode", None)
+            if mode in {
+                ViewMode.PAYMENT,
+                ViewMode.METRICS,
+                ViewMode.COST_REPORT,
+                ViewMode.PROJECT_BUDGET,
+            }:
+                bar.setText("")
+                return True
         except Exception:
             return False
-        if mode is None:
-            return False
-        text = None
-        cost_note = ""  # F2改(#18): 付款/指标也带 预算/已发生/待发生/动态(当前范围)。
-        if mode == ViewMode.PAYMENT:
-            pw = getattr(self, "_v2_payment_widget", None)
-            if pw is not None:
-                try:
-                    text = pw.summary_text()
-                except Exception:
-                    text = "当前展示：付款视角"
-            cost_note = self._v2_cost_totals_note()
-        elif mode == ViewMode.METRICS:
-            text = "当前展示：指标分析（建面单方 / 基准单方 / 合同单方）"
-            cost_note = self._v2_cost_totals_note()
-        elif mode == ViewMode.COST_REPORT:
-            text = "当前展示：成本报告（动态成本报告 / 成本后评估）"
-        elif mode == ViewMode.PROJECT_BUDGET:
-            text = "当前展示：项目预算工作簿"
-        if text is None:
-            return False
-        bar.setText(text + cost_note)
-        return True
+        return False
 
     def _v2_update_metric_strip(self, rows=None, footer=None):
         """Phase6: 成本汇总顶部 KPI 指标卡条。数值取自合计行(footer)口径, 与表底合计一致。
@@ -5491,6 +5473,14 @@ class MainWindow(
     def _v2_update_grid_summary_bar(self, records=None, rows=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
             return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            if self._v2_view_mode not in {ViewMode.COST_CODE, ViewMode.FLOW}:
+                self._v2_grid_summary_bar.setText("")
+                return
+        except Exception:
+            pass
         # widget 视图(付款/指标/成本报告/项目预算)不走主 Grid → 主网格 rows 为空会显示误导性
         # 「流程 0/...」(owner 反馈2)。这里给出各 widget 视角自己的汇总, 不再读主网格。
         if self._v2_widget_view_summary_bar():
@@ -6356,6 +6346,41 @@ class MainWindow(
             QMessageBox.information(self, "导出完成", f"已导出：\n{path}")
             return
         # Phase 15 — prefer the v2 grid as the export source when it's active.
+        try:
+            from costflow.views.grid_columns import ViewMode as _VMExp
+
+            _is_metrics = self._v2_view_mode == _VMExp.METRICS
+        except Exception:
+            _is_metrics = False
+        mw = getattr(self, "_v2_metrics_widget", None)
+        if _is_metrics and mw is not None:
+            sheets = mw.export_current_sheet()
+            if not sheets:
+                QMessageBox.information(self, "导出", "当前指标分析页没有可导出的数据。")
+                return
+            sheet = sheets[0]
+            if mode == "excel":
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "导出指标分析当前页 (Excel)", self.script_dir(), "Excel Files (*.xlsx)"
+                )
+                if not path:
+                    return
+                from costflow.services.excel_workbook_export import export_views
+
+                export_views(sheets, path)
+            else:
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "导出指标分析当前页 (CSV)", self.script_dir(), "CSV Files (*.csv)"
+                )
+                if not path:
+                    return
+                with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.writer(f)
+                    writer.writerow([c.label for c in sheet.columns])
+                    for row in sheet.rows:
+                        writer.writerow([cell.value for cell in row])
+            QMessageBox.information(self, "导出完成", f"已导出：\n{path}")
+            return
         # That way the user gets exactly the columns/rows/formatted text shown
         # on screen (hidden columns excluded, splits respected, "$1,234.50"
         # style formatting preserved).
@@ -6482,9 +6507,16 @@ class MainWindow(
                     if record.get("_row_type") == "cost_subtotal":
                         row[label] = record.get("attachment_display", "")
                     else:
-                        row[label] = (
-                            f"{record.get('has_attachment', '')} / {record.get('attachment_count') or '未提供'}"
-                        )
+                        cnt_raw = str(record.get("attachment_count") or "").strip()
+                        has_raw = str(record.get("has_attachment") or "").strip().casefold()
+                        try:
+                            cnt_int = int(float(cnt_raw)) if cnt_raw else 0
+                        except ValueError:
+                            cnt_int = 0
+                        if has_raw in {"yes", "是", "有", "true", "1"} or cnt_int > 0:
+                            row[label] = f"有/{cnt_int}" if cnt_int > 0 else "有"
+                        else:
+                            row[label] = "无"
                 elif key == "link_action":
                     row[label] = record.get("link", "")
                 elif key == "folder_action":

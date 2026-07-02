@@ -228,12 +228,13 @@ class ContractTableTest(unittest.TestCase):
             {"01-11-0010": "钢筋"},
         )
         t = build_contract_table(rates)
-        self.assertEqual(len(t.columns), 14)
+        self.assertEqual(len(t.columns), 15)
         self.assertEqual(len(t.rows), 2)  # 1 数据行 + 条7 合计行
         self.assertEqual(t.rows[-1].row_id, "__metric_total__")
         self.assertEqual(t.rows[-1].cells["mc_amount"], "400,000.00")  # 只合计合同拆分金额
         self.assertNotIn("mc_per_building", t.rows[-1].cells)  # 单方不进合计
         row = t.rows[0]
+        self.assertEqual(row.cells["mc_seq"], "1")
         self.assertEqual(row.cells["mc_scope"], "框架合同")
         self.assertEqual(row.cells["mc_code"], "01-11-0010")
         self.assertEqual(row.cells["mc_amount"], "400,000.00")

@@ -159,6 +159,28 @@ class RebuildContractLinesTest(unittest.TestCase):
         self.assertEqual(specs[0].line_id, "A1")  # 复用既有自动行 id
         self.assertEqual(specs[0].split_amount, 100.0)  # 但金额按新平均刷新
 
+    def test_allow_auto_false_keeps_only_user_lines(self):
+        existing = [
+            {
+                "id": "U1",
+                "project_id": "S0001",
+                "scope_cost_code": "03-31-0010",
+                "split_amount": 250.0,
+                "user_edited": True,
+            },
+            {
+                "id": "A1",
+                "project_id": "S0001",
+                "scope_cost_code": "03-31-0020",
+                "split_amount": 100.0,
+                "user_edited": False,
+            },
+        ]
+        specs = rebuild_contract_lines(
+            ["S0001"], ["03-31-0010", "03-31-0020"], 500.0, existing, allow_auto=False
+        )
+        self.assertEqual([s.line_id for s in specs], ["U1"])
+
 
 class AreaWeightedAmountsTest(unittest.TestCase):
     """owner 反馈4 决策①: 多项目合同金额按建筑面积比例分摊。"""
