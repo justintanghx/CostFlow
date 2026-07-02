@@ -535,7 +535,23 @@ class MainWindow(
             sess = getattr(self, "session", None)
             if sess is not None:
                 who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
-            dlg = ConflictInboxDialog(db, resolved_by=str(who), parent=self)
+            can_force_local = False
+            try:
+                from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+                can_force_local = PermissionService(db).check(
+                    self._current_user_id(),
+                    ACTION_EDIT_BUSINESS,
+                    scope={},
+                ).allowed
+            except Exception:
+                can_force_local = False
+            dlg = ConflictInboxDialog(
+                db,
+                resolved_by=str(who),
+                can_force_local=can_force_local,
+                parent=self,
+            )
             # R3「采用源值」清了本地手改 → 主界面 recalc/刷新(纯聚合不重拆)。
             if hasattr(self, "_v2_recalc_and_refresh"):
                 dlg.changed_applied.connect(self._v2_recalc_and_refresh)
@@ -4695,6 +4711,11 @@ class MainWindow(
         sr = eng.all_rows[row_id]
         parent_id = getattr(sr, "parent_row_id", None)
         parent = eng.all_rows.get(parent_id) if parent_id else None
+        while parent is not None and getattr(parent, "parent_row_id", None):
+            ancestor = eng.all_rows.get(parent.parent_row_id)
+            if ancestor is None:
+                break
+            parent = ancestor
         if parent is None:
             QMessageBox.information(self, "上级行内容", "当前行没有可展示的上级行。")
             return

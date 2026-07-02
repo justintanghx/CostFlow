@@ -648,10 +648,8 @@ def test_a3_table_without_revision_falls_back_to_wallclock(tmp_path):
     db.close()
 
 
-def test_pull_protects_local_pending_edit(tmp_path):
-    """A1(owner 2026-06-18, 修#14/#8/#13): 远端较新, 但本地此键仍 pending(用户刚改未推)→
-    **保留本地、绝不覆盖**(用户改动 > 旧云端值), 记一条提醒, 稍后由 push 把本地推上覆盖云端。
-    旧逻辑在此会"后写赢"盖掉本地 pending 编辑 → 云端清空+多机时吃掉用户刚改的项目名。"""
+def test_pull_applies_cloud_over_local_pending_edit_with_conflict(tmp_path):
+    """远端较新且本地仍 pending → 显示采用云端, 本地 pending 草稿进冲突箱并退休队列。"""
     db = open_db(str(tmp_path / "t.db"))
     _seed_profile(db, cost_owner="Amy", updated_at="1.0")
     SyncQueueDAO(db).enqueue(
@@ -664,14 +662,20 @@ def test_pull_protects_local_pending_edit(tmp_path):
         remote={"cloud_project_profile": [_remote_profile(cost_owner="Bob", updated_at="9.0")]}
     )
     res = SyncEngine(cloud, db).pull()
-    assert res["applied"] == 0  # 远端没被应用(本地 pending 受保护)
-    assert res["protected_local"] == 1 and res["conflicts"] == 1
+    assert res["applied"] == 1
+    assert res["cloud_overrode_local"] == 1 and res["conflicts"] == 1
     conflicts = ConflictLogDAO(db).unresolved()
     assert len(conflicts) == 1
     assert conflicts[0]["entity_type"] == "project_profile"
     assert conflicts[0]["entity_key"] == "S0001"
+    assert "Amy" in (conflicts[0].get("payload_json") or "")
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
-    assert row["cost_owner"] == "Amy"  # ★本地 pending 编辑被保留, 没被云端覆盖
+    assert row["cost_owner"] == "Bob"
+    pending = db.fetchone(
+        "SELECT COUNT(*) AS n FROM sync_queue WHERE entity_type='project_profile' "
+        "AND entity_key='S0001' AND status='pending'"
+    )
+    assert int(pending["n"]) == 0
     db.close()
 
 
@@ -949,6 +953,29 @@ class _ConflictCloud(_FakeCloud):
         )
 
 
+class _ChangingConflictCloud(_FakeCloud):
+    """同一格的本地草稿值变化时, 应追加新的冲突草稿。"""
+
+    def pull_remote_changes(self, progress=None):
+        from costflow.services.cloud import SyncConflict
+
+        self.pull_remote_calls += 1
+        local_value = "100" if self.pull_remote_calls == 1 else "101"
+        return (
+            0,
+            [
+                SyncConflict(
+                    record_id=42,
+                    column="amount",
+                    local_value=local_value,
+                    local_updated_at=5.0 + self.pull_remote_calls,
+                    remote_value="200",
+                    remote_updated_at=9.0,
+                )
+            ],
+        )
+
+
 def test_pull_persists_lane_a_conflict_to_inbox(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     res = SyncEngine(_ConflictCloud(), db).pull()
@@ -963,13 +990,25 @@ def test_pull_persists_lane_a_conflict_to_inbox(tmp_path):
 
 
 def test_pull_dedupes_lane_a_conflict_across_pulls(tmp_path):
-    """同一格冲突每 ~20 秒拉取都会重算; 去重护栏保证收件箱只留一条未处理。"""
+    """同一格完全相同的冲突每 ~20 秒拉取都会重算; 收件箱只留一条未处理。"""
     db = open_db(str(tmp_path / "t.db"))
     eng = SyncEngine(_ConflictCloud(), db)
     eng.pull()
     eng.pull()
     eng.pull()
     assert ConflictLogDAO(db).unresolved_count() == 1
+    db.close()
+
+
+def test_pull_keeps_new_lane_a_draft_on_same_key(tmp_path):
+    """同一格后续产生新的本地草稿值时, 不得被旧未处理冲突吞掉。"""
+    db = open_db(str(tmp_path / "t.db"))
+    eng = SyncEngine(_ChangingConflictCloud(), db)
+    eng.pull()
+    eng.pull()
+    eng.pull()
+    rows = ConflictLogDAO(db).unresolved()
+    assert [r["local_value"] for r in rows] == ["100", "101"]
     db.close()
 
 

@@ -65,11 +65,11 @@ $do$;
 --   永不触发(每条都"最新"); revision 是客户端内容版本(每次内容变更 +1), push 原样带上、pull 原样写回,
 --   故同一逻辑版本两边相等, 是干净的并发裁判键。只挂 BEFORE **UPDATE**(新行 INSERT 永远放行)。
 --
--- ⚠ 必须与客户端「后改赢+留底」握手**同批**上, 不可单独上服务器:
+-- ⚠ 必须与客户端「云端权威+冲突草稿」处理**同批**上, 不可单独上服务器:
 --   单上拒写会误伤"还没拉到最新就编辑"的正常用户(本地 revision 落后服务器)→ 合法修改被拒丢失。
---   客户端 sync_engine.push 收到 'stale write (occ)' 后执行: 重拉服务器当前行 → 把它(被覆盖的先改值)
---   写进 conflict_log 留底 → 本地 revision 提到「服务器 revision + 1」、保留本地(后改)内容 → 重推成功。
---   于是"后改者赢、先改值进冲突收件箱可查、绝不静默丢"。见 sync_engine._handle_occ_reject。
+--   客户端 sync_engine.push 收到 'stale write (occ)' 后执行: 重拉服务器当前行 → 采用云端当前行作为本地
+--   显示版本 → 把本地旧写存进 conflict_log 草稿 → 销账原 pending。只有用户在冲突箱显式选择
+--   "用我的覆盖云端"时, 客户端才基于服务器 revision + 1 生成新的写入。见 sync_engine._handle_occ_reject。
 --
 -- 覆盖: public 里**所有带 revision 列的镜像表**(自动含将来新表), 但**排除 split_rows**
 --   (它的 revision 被本地重算重置, 不是稳定裁判键, 仍走 updated_at LWW)。幂等, 可重跑。

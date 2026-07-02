@@ -5,7 +5,7 @@
 --   (或把本文件内容粘进 Supabase Studio → SQL Editor)。幂等, 可重跑。
 --
 -- 作用: 让「一人导入 Speed/Payment/Ramp 源数据、全员自动同步」(目标 D10)。客户端把每个源的整批
---       原始流水打包(JSON→gzip→base64)放进本表(每个源一行, 后写赢); 别机拉到、内容变了就整批
+--       原始流水打包(JSON→gzip→base64)放进本表(每个源一行, 客户端 hash/CAS 防旧批次覆盖); 别机拉到、内容变了就整批
 --       替换本地该源并重拆。配套客户端见 costflow/services/source_sync.py + sync_engine.py M4.3 块。
 --
 -- 安全: 与其余 13 张 cloud_* 镜像表同款 —— RLS 开 + 策略限 {authenticated} USING(true)(单组织

@@ -1,4 +1,4 @@
-"""硬化 B4 同步冲突收件箱 —— 列出「被覆盖 / 与云端不一致」记录, 可逐条 / 一键标记已处理。
+"""硬化 B4 同步冲突收件箱 —— 列出「云端显示 / 本地草稿」记录, 可逐条 / 一键处理。
 
 DAO 层(unresolved_count / has_unresolved / resolve_all)纯本地, 无网络; 对话框用 qapp 冒烟。
 """
@@ -150,17 +150,33 @@ def test_inbox_keep_local_keeps_override(qapp, tmp_path, monkeypatch):
 
 
 def test_inbox_adopt_buttons_disabled_without_reimport(qapp, tmp_path):
-    """非重导冲突(LWW)→ 采用/保持 两键禁用(对它们无意义)。"""
+    """非重导同步冲突 → 采用/保持源值两键禁用(对它们无意义)。"""
     from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
 
     db = open_db(str(tmp_path / "t.db"))
-    _append(db, "cell_state", "1:x")  # 普通 LWW 冲突, 无 reimport_kind
+    _append(db, "cell_state", "1:x")  # 普通同步冲突, 无 reimport_kind
     dlg = ConflictInboxDialog(db, resolved_by="me")
     try:
         assert dlg.table.rowCount() == 1
         assert not dlg.btn_adopt.isEnabled()
         assert not dlg.btn_keep.isEnabled()
         assert dlg.btn_resolve.isEnabled()  # 通用「标记已处理」仍可用
+    finally:
+        dlg.close()
+    db.close()
+
+
+def test_inbox_force_local_requires_edit_permission(qapp, tmp_path):
+    from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
+
+    db = open_db(str(tmp_path / "t.db"))
+    _append(db, "cell_state", "1:x")
+    dlg = ConflictInboxDialog(db, resolved_by="viewer", can_force_local=False)
+    try:
+        assert dlg.table.rowCount() == 1
+        assert dlg.btn_adopt_cloud.isEnabled()
+        assert dlg.btn_copy_local.isEnabled()
+        assert not dlg.btn_force_local.isEnabled()
     finally:
         dlg.close()
     db.close()

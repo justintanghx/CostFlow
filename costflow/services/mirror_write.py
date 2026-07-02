@@ -48,6 +48,8 @@ META_COLS = frozenset(
         "imported_at",
         "last_pull",
         "synced_at",
+        "sync_dirty",
+        "server_updated_at",
     }
 )
 
@@ -80,7 +82,7 @@ _NON_BUSINESS_PER_TABLE: Dict[str, frozenset] = {
     # 「属于哪条流程/父行」的身份与结构; is_user_modified = 控制标志 —— 都非内容。
     "split_rows": frozenset({"record_id", "record_key", "parent_row_id", "is_user_modified"}),
     # cell_state(S5 迁镜像): 主键 (record_id, column); 业务内容只有 ``value``。``source``(user/refresh 来源)
-    # 与 ``is_user_modified``(控制标志)非内容, 排除 → 内容指纹只随真实值变。
+    # 与 ``is_user_modified``(业务覆盖标记, 非同步 dirty)非内容, 排除 → 内容指纹只随真实值变。
     "cell_state": frozenset({"source", "is_user_modified"}),
 }
 

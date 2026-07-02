@@ -48,11 +48,11 @@ OUTBOX_SKIP_ENTITIES: set[str] = set()
 
 #: 个别实体的额外触发条件(entity_type → WHEN 追加谓词, 放 WHEN **最前**: 廉价列判先短路, 省 subquery)。
 #: ``split_row``: 只对**用户手改行**(is_user_modified=1)入队 —— 自动派生行(=0)立即短路、不进队列。
-#: ``cell_state``(S5 迁镜像, flag 开时才在 MIRROR_ENTITIES): 同理只推用户手改格(is_user_modified=1);
-#: 刷新来源的格(=0)是派生态、别机自算, 不入队。
+#: ``cell_state``(S5 迁镜像, flag 开时才在 MIRROR_ENTITIES): 只推本机仍 dirty 的用户手改格。
+#: 云端拉下来的人工覆盖也会保留 is_user_modified=1, 但 sync_dirty=0, 不应回推。
 EXTRA_FIRE_WHEN: dict[str, str] = {
     "split_row": "NEW.is_user_modified=1",
-    "cell_state": "NEW.is_user_modified=1",
+    "cell_state": "NEW.is_user_modified=1 AND NEW.sync_dirty=1",
 }
 
 #: 触发器名前缀。`cf` = CostFlow, 与服务器端 `cf_stamp_server_time` 同族。

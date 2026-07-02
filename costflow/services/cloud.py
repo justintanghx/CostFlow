@@ -9,16 +9,16 @@ Tables mirrored to Supabase Postgres:
 
 Sync algorithm:
 
-  1. ``push_local_changes`` — for each row in local SQLite where
-     ``updated_at`` > ``sync_state.last_push_ts``, upsert to Supabase with
-     the current user_id. Update ``last_push_ts``.
-  2. ``pull_remote_changes`` — for each row in Supabase where
-     ``updated_at`` > ``sync_state.last_pull_ts``, write into local SQLite
-     **with source='cloud'** so user-modified cells take precedence. Surface
-     conflicts (local user-modified vs. remote updated_at newer) into the
-     conflict log so the UI can prompt.
-  3. Each conflict is recorded in ``cell_state`` only when the user accepts
-     the remote value — otherwise we keep the local user version.
+  1. ``push_local_changes`` — for each local ``cell_state`` row with
+     ``sync_dirty=1`` (plus a legacy timestamp fallback), upsert to Supabase
+     with the current user_id, then clear ``sync_dirty`` for rows that still
+     match the pushed value.
+  2. ``pull_remote_changes`` — for each cloud row newer than the last seen
+     server version, write the cloud value into local SQLite as the displayed
+     value. If a local user draft differs, return a conflict so the inbox can
+     keep that draft.
+  3. Conflicts default to cloud display. A local draft only overwrites cloud
+     after the user explicitly chooses that action in the conflict inbox.
 
 Login uses Supabase email/password (``supabase.auth.sign_in_with_password``).
 """
@@ -176,8 +176,8 @@ class SyncConflict:
     remote_updated_at: float
 
 
-#: 审计 A8: cell_state 跨钟(本机墙钟 vs 服务器墙钟)LWW 的钟差容差(秒)。pull 时本地判赢(local_ts>=remote_ts)
-#: 但远端值不同且两 ts 落在此容差内 → 无法确信本地真更晚 → 落冲突交人工, 不静默丢。超容差才静默保留本地。
+#: 旧库兼容: cell_state 早期没有 server_updated_at, 只能临时比较本机墙钟和服务器墙钟。两 ts 落在此
+#: 容差内且值不同 → 无法确信本地真更晚, 记录冲突并采用云端显示。超容差才视为确实旧远端。
 _CELL_CLOCK_SKEW_TOLERANCE_S = 120.0
 
 
@@ -667,8 +667,12 @@ class CloudClient:
         c = self._ensure_client()
         last = float(self._setting(CONFIG_KEYS["last_push"]) or 0.0)
         rows = self.db.fetchall(
-            "SELECT record_id, column, value, updated_at, is_user_modified "
-            "FROM cell_state WHERE updated_at > ? AND is_user_modified = 1",
+            """
+            SELECT record_id, column, value, updated_at, is_user_modified, sync_dirty
+            FROM cell_state
+            WHERE sync_dirty=1
+               OR (updated_at > ? AND is_user_modified=1 AND source='user')
+            """,
             (last,),
         )
         if not rows:
@@ -685,13 +689,33 @@ class CloudClient:
             for r in rows
         ]
         progress(f"推送 {len(payload)} 个修改至云端…")
-        c.table("cell_state").upsert(payload).execute()
+        rsp = c.table("cell_state").upsert(payload).execute()
         # ★水位线取「本批已推行的最大 updated_at」, 绝不用本地墙钟 now(审计 #3, 同 Lane B 的 R6 / Lane A
         # pull 端 max_ts 纪律)。旧 now=time.time() 有竞态: 若某格在上面 SELECT 之后、此处之前被改写
         # (updated_at 落在 (last, now) 区间但未进本批), 下次 push 用 updated_at>now 会**永久跳过**它。
         # 改取本批 max(updated_at): 该并发格的 updated_at 必 > 本批所有行(它写得更晚)→ 下次 push 仍取到。
         max_pushed = max(float(r["updated_at"] or 0.0) for r in rows)
         self._save_setting(CONFIG_KEYS["last_push"], str(max_pushed))
+        returned = {
+            (int(r.get("record_id")), str(r.get("column"))): float(r.get("updated_at") or 0.0)
+            for r in list(getattr(rsp, "data", None) or [])
+            if r.get("record_id") is not None and r.get("column") is not None
+        }
+        with self.db.transaction(suppress_outbox=True) as conn:
+            for r in rows:
+                rid = int(r["record_id"])
+                col = str(r["column"])
+                server_ts = returned.get((rid, col))
+                if server_ts is None:
+                    server_ts = float(r["updated_at"] or 0.0)
+                conn.execute(
+                    """
+                    UPDATE cell_state
+                    SET sync_dirty=0, server_updated_at=?
+                    WHERE record_id=? AND column=? AND value=?
+                    """,
+                    (server_ts, rid, col, r["value"] or ""),
+                )
         return len(payload)
 
     def pull_remote_changes(
@@ -703,7 +727,7 @@ class CloudClient:
         c = self._ensure_client()
         last = float(self._setting(CONFIG_KEYS["last_pull"]) or 0.0)
         # .gte(非 .gt): 批量写常共享同一 now 时间戳, 用 > 会把恰好等于水位线的边界行永久漏掉;
-        # 用 >= 重取边界行无害(下面 is_user_modified=0 守卫 + 幂等 upsert 重放安全)。
+        # 用 >= 重取边界行无害(server_updated_at + 幂等 upsert 重放安全)。
         # 分页拉(审计 H3 修复, 同 Lane B): 单次 select 超 PostgREST ~1000 行会静默截断 + 水位线越过未取行
         # → 永久漏行; cell_state 是最大的表(~2.6万格)。order_by=主键(record_id,column)稳定全序, 跨页不跳/不重。
         rows: List[dict] = []
@@ -735,57 +759,59 @@ class CloudClient:
             if remote_ts > max_ts:
                 max_ts = remote_ts
             local = self.db.fetchone(
-                "SELECT value, updated_at, is_user_modified "
+                "SELECT value, source, updated_at, is_user_modified, sync_dirty, server_updated_at "
                 "FROM cell_state WHERE record_id=? AND column=?",
                 (rid, col),
             )
-            if local and local["is_user_modified"]:
-                lts = float(local["updated_at"] or 0.0)
-                if lts >= remote_ts:
-                    # ★审计 A8(2026-06-21): 本机 user 编辑写**本机**时钟(CellStateDAO.upsert time.time()),
-                    # 远端 cell_state.updated_at 被服务器盖**服务器**时钟 → 这里是跨钟比较。本机时钟偏快时,
-                    # 远端真正更晚的编辑会拿到更小 ts 被判「本地较新」而**静默丢**(既不应用也不记冲突)。故:
-                    # 远端值与本地不同, 且两 ts 落在钟差容差内(无法确信本地真更晚)→ 也落冲突交人工, 不静默
-                    # 保留。远端明显更旧(超容差)才静默 keep。彻底修需 push 后回读服务器时间归一本地 updated_at。
-                    if (
-                        local["value"] or ""
-                    ) != remote_val and remote_ts >= lts - _CELL_CLOCK_SKEW_TOLERANCE_S:
-                        conflicts.append(
-                            SyncConflict(
-                                record_id=rid,
-                                column=col,
-                                local_value=local["value"] or "",
-                                local_updated_at=lts,
-                                remote_value=remote_val,
-                                remote_updated_at=remote_ts,
-                            )
-                        )
-                    continue  # keep local(超容差 = 本地确更晚, 静默保留)
-                conflicts.append(
-                    SyncConflict(
-                        record_id=rid,
-                        column=col,
-                        local_value=local["value"] or "",
-                        local_updated_at=lts,
-                        remote_value=remote_val,
-                        remote_updated_at=remote_ts,
-                    )
-                )
-                continue
             if local:
                 lts = float(local["updated_at"] or 0.0)
                 local_val = local["value"] or ""
-                if lts > remote_ts:
+                server_seen = float(local["server_updated_at"] or 0.0)
+                if remote_ts <= server_seen:
+                    continue  # already saw this cloud version; do not roll local drafts back
+                if (
+                    (int(local["sync_dirty"] or 0) or str(local["source"] or "") == "user")
+                    and local_val != remote_val
+                ):
+                    conflicts.append(
+                        SyncConflict(
+                            record_id=rid,
+                            column=col,
+                            local_value=local_val,
+                            local_updated_at=lts,
+                            remote_value=remote_val,
+                            remote_updated_at=remote_ts,
+                        )
+                    )
+                elif (
+                    lts > remote_ts
+                    and local_val != remote_val
+                    and str(local["source"] or "") == "user"
+                    and remote_ts >= lts - _CELL_CLOCK_SKEW_TOLERANCE_S
+                ):
+                    conflicts.append(
+                        SyncConflict(
+                            record_id=rid,
+                            column=col,
+                            local_value=local_val,
+                            local_updated_at=lts,
+                            remote_value=remote_val,
+                            remote_updated_at=remote_ts,
+                        )
+                    )
+                elif lts > remote_ts and local_val != remote_val:
                     continue  # stale remote row must never roll a newer local cloud/refresh value back
                 if lts == remote_ts and local_val == remote_val:
                     continue  # idempotent .gte boundary replay; do not rewrite or count as a new pull
             self.db.execute(
-                "INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified) "
-                "VALUES(?,?,?,?,?,0) "
+                "INSERT INTO cell_state("
+                "record_id, column, value, source, updated_at, is_user_modified, sync_dirty, server_updated_at"
+                ") "
+                "VALUES(?,?,?,?,?,1,0,?) "
                 "ON CONFLICT(record_id, column) DO UPDATE SET "
-                "  value=excluded.value, source='cloud', updated_at=excluded.updated_at "
-                "WHERE is_user_modified = 0",
-                (rid, col, remote_val, "cloud", remote_ts),
+                "  value=excluded.value, source='cloud', updated_at=excluded.updated_at, "
+                "  is_user_modified=1, sync_dirty=0, server_updated_at=excluded.server_updated_at",
+                (rid, col, remote_val, "cloud", remote_ts, remote_ts),
             )
             applied += 1
         self._save_setting(CONFIG_KEYS["last_pull"], str(max_ts))

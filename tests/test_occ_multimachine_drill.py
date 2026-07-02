@@ -1,10 +1,11 @@
-"""同步根治 第3层 多机 OCC 演练 —— 证明「先改后改」无静默丢: 后改赢 + 先改值留底。
+"""同步根治 第3层 多机 OCC 演练 —— 云端权威显示 + 本地草稿留底。
 
-owner 选定策略「后改的赢, 但留底可查」。本演练用一个**在 Python 里复刻服务器 OCC**(拒 NEW.revision
+当前策略: 云端当前版本为显示权威, 旧本地写不自动覆盖云端; 本地草稿留在冲突箱。显式选择
+「用我的覆盖云端」才会提交 revision+1。本演练用一个**在 Python 里复刻服务器 OCC**(拒 NEW.revision
 ≤ 库存 revision)的假服务器 + 两台机(两个独立本地库共享同一服务器状态), 离线各改同一行后联网:
 - A 先推成功(服务器=A 的值);
-- B(还在旧版本)推被拒 → 客户端握手: 重拉看到 A 的值、把它写进 conflict_log 留底、本地提版保留 B 的内容、
-  重推成功 → **服务器最终=B 的值(后改赢)**, B 的收件箱有 A 的旧值(无静默丢)。
+- B(还在旧版本)推被拒 → 客户端采用 A 的云端值显示, B 的本地草稿进 conflict_log;
+- 用户显式覆盖后, B 的草稿才作为新 revision 推到服务器。
 - 顺序场景(B 先拉到 A 的值再编辑)→ 干净收敛、无冲突。
 - 内容相同只是版本落后 → adopt 对齐版本号, 不误记冲突。
 """
@@ -12,6 +13,7 @@ owner 选定策略「后改的赢, 但留底可查」。本演练用一个**在 
 from __future__ import annotations
 
 from costflow.db import ConflictLogDAO, Database
+from costflow.services.conflict_resolution import force_local_over_cloud
 from costflow.services.sync_engine import SyncEngine
 
 
@@ -90,7 +92,7 @@ def _drain_push(engine, rounds=4):
         engine.push()
 
 
-def test_concurrent_edit_later_writer_wins_with_audit_trail(tmp_path):
+def test_concurrent_edit_cloud_wins_until_explicit_overwrite(tmp_path):
     server = _OccCloud({"cloud_worker_master": ("id",)})
     _seed_server(server)
 
@@ -110,22 +112,31 @@ def test_concurrent_edit_later_writer_wins_with_audit_trail(tmp_path):
     assert _server_name(server) == "A-edit"
     assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 2
 
-    # B(还在 rev1)改 → rev2 → 推被拒 → 握手(留底 + 提版)→ 重推 → 后改赢
+    # B(还在 rev1)改 → rev2 → 推被拒 → 云端版本显示为准, B 的本地草稿进冲突箱。
     _edit_worker(dbB, "B-edit")
     _drain_push(engB)
 
-    # 后改者 B 为准
-    assert _server_name(server) == "B-edit", "后改者应赢"
-    assert server.tables["cloud_worker_master"][("w1",)]["revision"] >= 3
+    assert _server_name(server) == "A-edit", "旧本地写不能自动覆盖云端新版本"
+    assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 2
+    assert (
+        dbB.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
+        == "A-edit"
+    )
 
-    # B 的收件箱留底了被覆盖的先改值(A-edit), 无静默丢
+    # B 的本地草稿留在冲突箱, 不静默丢。
     conflicts = ConflictLogDAO(dbB).unresolved()
     assert len(conflicts) == 1, conflicts
     c = conflicts[0]
     assert c["entity_type"] == "worker_master" and c["entity_key"] == "w1"
-    assert "A-edit" in (c.get("payload_json") or ""), "先改值应留底可查"
+    blob = c.get("payload_json") or ""
+    assert "B-edit" in blob and "A-edit" in blob, "本地草稿和云端行都应可查"
 
-    # A 此后再拉, 看到 B 的最终值, 收敛
+    assert force_local_over_cloud(dbB, c, resolved_by="tester") is True
+    _drain_push(engB)
+    assert _server_name(server) == "B-edit", "只有显式覆盖动作才可把本地草稿写回云端"
+    assert server.tables["cloud_worker_master"][("w1",)]["revision"] == 3
+
+    # A 此后再拉, 看到 B 的显式覆盖值, 收敛
     engA.pull()
     assert (
         dbA.fetchone("SELECT worker_name FROM cloud_worker_master WHERE id='w1'")["worker_name"]
@@ -231,9 +242,8 @@ def test_occ_unreachable_handshake_eventually_dead_not_infinite(tmp_path):
     db.close()
 
 
-def test_occ_each_distinct_overwrite_is_logged_not_deduped(tmp_path):
-    """评审 REAL#5 回归: 同键先后两个**不同**先改值都被覆盖 → 留底两条(不按 has_unresolved 去重),
-    否则第二个先改值静默丢、违背「留底可查」。"""
+def test_occ_stale_write_is_retired_after_cloud_adopt(tmp_path):
+    """陈旧写被拒后销账并采用云端, 不再自动提版重推旧本地值。"""
     server = _OccCloud({"cloud_worker_master": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bx.db")
@@ -249,10 +259,10 @@ def test_occ_each_distinct_overwrite_is_logged_not_deduped(tmp_path):
         "revision": 2,
         "is_deleted": 0,
     }
-    # B 改 'B1' → 推被拒 → 留底 'A1'(冲突1) → 提版 rev3 重入队
+    # B 改 'B1' → 推被拒 → 本地显示采用 A1, B1 留作冲突草稿, 队列销账。
     _edit_worker(dbB, "B1")
     engB.push()
-    # B 重推前, 又一台 C 把服务器推到 rev3 'C1'
+    # 又一台 C 把服务器推到 rev3; B 已没有自动重推入口, 不会覆盖 C。
     server.tables["cloud_worker_master"][("w1",)] = {
         "id": "w1",
         "org_id": "local",
@@ -261,21 +271,20 @@ def test_occ_each_distinct_overwrite_is_logged_not_deduped(tmp_path):
         "revision": 3,
         "is_deleted": 0,
     }
-    # B 重推(rev3)→ 再被拒(3<=3)→ 留底 'C1'(冲突2) → 提版 rev4 → 最终推成功
     for _ in range(4):
         engB.push()
 
     conflicts = ConflictLogDAO(dbB).unresolved()
-    assert len(conflicts) == 2, f"两个不同先改值应各留一条底, got {len(conflicts)}"
+    assert len(conflicts) == 1, f"旧 pending 应被退休, got {len(conflicts)}"
     blob = " ".join((c.get("payload_json") or "") for c in conflicts)
-    assert "A1" in blob and "C1" in blob, "两个被覆盖的先改值都应可查"
-    assert _server_name(server) == "B1", "后改 B 最终为准"
+    assert "A1" in blob and "B1" in blob, "云端行与本地草稿都应可查"
+    assert _server_name(server) == "C1", "B 的旧草稿不应自动覆盖后续云端版本"
+    assert dbB.fetchone("SELECT COUNT(*) c FROM sync_queue WHERE status='pending'")["c"] == 0
     dbB.close()
 
 
 def test_occ_numeric_text_difference_is_conflict_not_silently_adopted(tmp_path):
-    """复审 REAL#1/#5 回归: 数值型文本的真实差异('00' vs '0')必须当冲突留底+后改赢,
-    不能被 _val_eq 的 float 强转误判相同→静默 adopt 丢掉真实编辑。"""
+    """数值型文本差异('00' vs '0')必须进冲突草稿, 不能被误判相同而丢失。"""
     server = _OccCloud({"cloud_worker_master": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bnum.db")
@@ -292,13 +301,16 @@ def test_occ_numeric_text_difference_is_conflict_not_silently_adopted(tmp_path):
     _edit_worker(dbB, "00")  # 与服务器 '0' 数值相等、文本不同
     _drain_push(engB)
     assert ConflictLogDAO(dbB).unresolved_count() == 1, "数值型文本差异应冲突留底, 不该静默 adopt"
-    assert _server_name(server) == "00", "后改 '00' 应为准(没被静默丢)"
+    assert _server_name(server) == "0", "旧本地文本不能自动覆盖云端"
+    c = ConflictLogDAO(dbB).unresolved()[0]
+    assert force_local_over_cloud(dbB, c, resolved_by="tester") is True
+    _drain_push(engB)
+    assert _server_name(server) == "00", "显式覆盖后才提交本地草稿"
     dbB.close()
 
 
 def test_occ_conflict_write_throw_does_not_orphan(tmp_path, monkeypatch):
-    """复审 REAL#2/#3 回归: 冲突握手提版写中途抛错(模拟 'database is locked')→ qid 仍 pending 待重试,
-    本地后改内容不丢, 绝不先销账留孤儿。"""
+    """应用云端行中途抛错(模拟 'database is locked')→ qid 仍 pending 待重试, 不先销账留孤儿。"""
     server = _OccCloud({"cloud_worker_master": ("id",)})
     _seed_server(server)
     dbB = _machine(tmp_path, "Bthrow.db")
@@ -317,7 +329,7 @@ def test_occ_conflict_write_throw_does_not_orphan(tmp_path, monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("database is locked")
 
-    monkeypatch.setattr(dbB, "suppress_outbox", _boom)  # 提版写一进入即抛
+    monkeypatch.setattr(engB, "_write_remote", _boom)
     engB.push()
 
     pend = dbB.fetchone(

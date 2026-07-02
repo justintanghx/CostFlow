@@ -1,9 +1,8 @@
 """同步冲突收件箱 (硬化 B4 ·「提醒被覆盖者」).
 
 # 大白话
-两个人改了同一处, 后写的赢(LWW), 先写的那一份就被盖了。过去这种「被覆盖」只在同步弹窗里
-一句话带过、看不到细节。这个窗口把所有「冲突」(被覆盖 / 与云端不一致)列出来, 让用户能
-一条条看清「哪处、本地值是什么、云端值是什么」, 看过了就「标记已处理」清掉。
+两个人改了同一处时, 当前显示以云端版本为准; 本机输掉的修改不会静默丢失, 会作为草稿进入
+这个窗口。用户可以确认采用云端, 也可以在有编辑权限时显式「用我的覆盖云端」生成一次新写入。
 
 数据来自本地 ``conflict_log`` 表(车道 A cell_state + 车道 B 镜像表的冲突都汇总到这里), 纯本地
 读写、不需要联网。``resolved_by`` 是当前登录用户名(谁点的已处理)。
@@ -11,10 +10,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -76,11 +74,19 @@ class ConflictInboxDialog(QDialog):
 
     COLS = ["时间", "位置", "本地值", "云端值", "说明"]
 
-    def __init__(self, db, *, resolved_by: str = "local", parent=None):
+    def __init__(
+        self,
+        db,
+        *,
+        resolved_by: str = "local",
+        can_force_local: bool = True,
+        parent=None,
+    ):
         super().__init__(parent)
         self._db = db
         self._dao = ConflictLogDAO(db)
         self._resolved_by = resolved_by or "local"
+        self._can_force_local = bool(can_force_local)
         self._rows: list[dict] = []
         self.setWindowTitle("同步冲突")
         self.setMinimumSize(820, 440)
@@ -90,8 +96,8 @@ class ConflictInboxDialog(QDialog):
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         hint = QLabel(
-            "下面是「同一处被两个人先后修改、后写的赢」留下的记录。看过后点「标记已处理」清掉。\n"
-            "（这只是提醒，数据已按最后一次修改保存；如需改回旧值，请在对应视角手动重填。）",
+            "下面是同步时发现的本机草稿与云端当前版本差异。当前显示已采用云端版本；"
+            "本机草稿保留在这里，可确认采用云端或显式提交覆盖云端。",
             self,
         )
         hint.setStyleSheet("color:#5f6368;")
@@ -105,6 +111,19 @@ class ConflictInboxDialog(QDialog):
         self.btn_resolve_all = QPushButton("全部标记已处理", self)
         self.btn_resolve_all.clicked.connect(self._on_resolve_all)
         bar.addWidget(self.btn_resolve_all)
+        self.btn_adopt_cloud = QPushButton("采用云端", self)
+        self.btn_adopt_cloud.setToolTip("确认当前云端显示版本, 关闭选中的同步冲突。")
+        self.btn_adopt_cloud.clicked.connect(self._on_adopt_cloud)
+        bar.addWidget(self.btn_adopt_cloud)
+        self.btn_force_local = QPushButton("用我的覆盖云端", self)
+        self.btn_force_local.setToolTip("把冲突记录里保存的本地草稿作为一次新的显式写入提交。")
+        if not self._can_force_local:
+            self.btn_force_local.setToolTip("当前账号没有编辑权限, 不能覆盖云端。")
+        self.btn_force_local.clicked.connect(self._on_force_local)
+        bar.addWidget(self.btn_force_local)
+        self.btn_copy_local = QPushButton("复制本地值", self)
+        self.btn_copy_local.clicked.connect(self._on_copy_local)
+        bar.addWidget(self.btn_copy_local)
         # R3: 重导冲突专用两键(仅对选中的重导冲突生效, 详见 _on_adopt_source / _on_keep_local)。
         self.btn_adopt = QPushButton("采用源值", self)
         self.btn_adopt.setToolTip("仅对重导冲突: 清除你在变化字段上的单格手改, 让重导的源值生效(不动手改拆分行)")
@@ -167,6 +186,9 @@ class ConflictInboxDialog(QDialog):
         self.lbl_status.setText("没有未处理的同步冲突。" if not n else f"共 {n} 条未处理冲突。")
         self.btn_resolve.setEnabled(n > 0)
         self.btn_resolve_all.setEnabled(n > 0)
+        self.btn_adopt_cloud.setEnabled(n > 0)
+        self.btn_force_local.setEnabled(n > 0 and self._can_force_local)
+        self.btn_copy_local.setEnabled(n > 0)
         # R3 两键只在存在重导冲突时可点(对非重导冲突无意义)。
         has_reimport = any(self._is_reimport(c) for c in self._rows)
         self.btn_adopt.setEnabled(has_reimport)
@@ -175,6 +197,10 @@ class ConflictInboxDialog(QDialog):
     def _selected_ids(self) -> list[int]:
         rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
         return [int(self._rows[r]["id"]) for r in sorted(rows) if 0 <= r < len(self._rows)]
+
+    def _selected_conflicts(self) -> list[dict]:
+        rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
+        return [self._rows[r] for r in sorted(rows) if 0 <= r < len(self._rows)]
 
     def _on_resolve_selected(self) -> None:
         ids = self._selected_ids()
@@ -199,6 +225,55 @@ class ConflictInboxDialog(QDialog):
             return
         self._dao.resolve_all(resolution="acknowledged", resolved_by=self._resolved_by)
         self.refresh()
+
+    def _on_adopt_cloud(self) -> None:
+        sel = self._selected_conflicts()
+        if not sel:
+            QMessageBox.information(self, "采用云端", "请先选中要确认的同步冲突。")
+            return
+        from costflow.services.conflict_resolution import adopt_cloud
+
+        for c in sel:
+            adopt_cloud(self._db, c, resolved_by=self._resolved_by)
+        self.refresh()
+
+    def _on_force_local(self) -> None:
+        if not self._can_force_local:
+            QMessageBox.warning(self, "用我的覆盖云端", "当前账号没有编辑权限, 不能覆盖云端。")
+            return
+        sel = self._selected_conflicts()
+        if not sel:
+            QMessageBox.information(self, "用我的覆盖云端", "请先选中要覆盖云端的同步冲突。")
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "用我的覆盖云端",
+                f"确定把选中的 {len(sel)} 条本地草稿作为新修改提交到云端吗？",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        from costflow.services.conflict_resolution import force_local_over_cloud
+
+        ok, failed = 0, 0
+        for c in sel:
+            if force_local_over_cloud(self._db, c, resolved_by=self._resolved_by):
+                ok += 1
+            else:
+                failed += 1
+        self.refresh()
+        msg = f"已提交 {ok} 条本地草稿。"
+        if failed:
+            msg += f"\n{failed} 条缺少可恢复的本地草稿, 已保留在列表中。"
+        QMessageBox.information(self, "用我的覆盖云端", msg)
+
+    def _on_copy_local(self) -> None:
+        sel = self._selected_conflicts()
+        if not sel:
+            QMessageBox.information(self, "复制本地值", "请先选中要复制的同步冲突。")
+            return
+        QApplication.clipboard().setText("\n".join(str(c.get("local_value") or "") for c in sel))
 
     # ---- R3: 重导冲突复核 -------------------------------------------------
     @staticmethod

@@ -158,7 +158,7 @@ class _EntityCloud(CloudClient):
 
 def _cell(db, record_id: int, column: str):
     return db.fetchone(
-        "SELECT value, source, updated_at, is_user_modified "
+        "SELECT value, source, updated_at, is_user_modified, sync_dirty, server_updated_at "
         "FROM cell_state WHERE record_id=? AND column=?",
         (record_id, column),
     )
@@ -202,7 +202,8 @@ def test_two_machine_cell_edit_syncs_under_idle_precheck_without_replay(tmp_path
     row = _cell(db_b, 101, "amount")
     assert row["value"] == "123.45"
     assert row["source"] == "cloud"
-    assert int(row["is_user_modified"]) == 0
+    assert int(row["is_user_modified"]) == 1
+    assert int(row["sync_dirty"]) == 0
 
     # The .gte(last_pull) boundary row is fetched again, but it is a no-op:
     # no rewrite, no cell_state count, and no visible "download" tick.
@@ -320,7 +321,7 @@ def test_idle_precheck_still_pulls_audit_rows_without_mirror_table_work(tmp_path
     db_b.close()
 
 
-def test_remote_user_conflict_is_logged_without_overwriting_local_edit(tmp_path, monkeypatch):
+def test_remote_user_conflict_is_logged_and_cloud_displayed(tmp_path, monkeypatch):
     import costflow.services.sync_engine as se
 
     monkeypatch.setattr(se, "SYNC_IDLE_PRECHECK", True)
@@ -334,9 +335,9 @@ def test_remote_user_conflict_is_logged_without_overwriting_local_edit(tmp_path,
 
     pull = SyncEngine(_EntityCloud(db, server, "user-b"), db).pull()
 
-    assert pull["cell_state"] == 0
+    assert pull["cell_state"] == 1
     assert pull["cell_state_conflicts"] == 1
-    assert _cell(db, 303, "scope")["value"] == "local-edit"
+    assert _cell(db, 303, "scope")["value"] == "remote-edit"
     conflicts = ConflictLogDAO(db).unresolved()
     assert len(conflicts) == 1
     assert conflicts[0]["entity_type"] == "cell_state"

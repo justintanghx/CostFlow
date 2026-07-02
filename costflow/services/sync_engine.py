@@ -19,8 +19,8 @@
 - 不在本引擎处理的 entity_type(如 `account_request`/`*_session` 走服务器 service_role 通道, 源数据
   `flow_transaction`/预算批次走后续子步的整批通道)→ **跳过且留在队列**, 计入 `skipped_unknown`。
 
-车道 B 的 pull(M4.2)= 各镜像表按 ``updated_at`` 拉远端新行 → **数值 LWW**(远端较新则覆盖本地,
-否则保留本地) → 若被覆盖的本地键仍在队列 ``pending``(本地脏未推)则记 ``conflict_log`` 提醒被覆盖者
+车道 B 的 pull(M4.2)= 各镜像表按 ``updated_at`` 拉远端新行 → **云端当前版本为显示权威**
+→ 若本地有 pending/手改草稿, 先写入 ``conflict_log`` 再应用云端并退休旧 pending, 不自动反推覆盖云端
 → **每表水位线存 ``sync_state``, 取「已见最大远端 ts」**(R6: 绝不用本地墙钟, 防时钟偏移漏行)。
 ``sync()`` = 先 push 后 pull。端到端跨机验证待服务器镜像表上线(M4.5); 本文件用 FakeCloud 单测固化契约。
 """
@@ -207,11 +207,11 @@ class SyncEngine:
                     result["pushed"] = int(result["pushed"]) + 1
             except Exception as e:  # noqa: BLE001 — 单条失败不连累整批
                 msg = str(e)
-                # 第3层 OCC: 服务器拒了「陈旧」写(NEW.revision<=OLD)→ 后改赢+留底握手, 不当失败重试。
+                # 第3层 OCC: 服务器拒了「陈旧」写(NEW.revision<=OLD)→ 云端当前版本为显示权威,
+                # 本地旧写进入冲突箱, 不再自动提版重推覆盖云端。
                 if "stale write (occ)" in msg.lower():
-                    # 握手**自己**负责销账本条 qid: 成功(adopt 或冲突)在内部 mark_done(冲突时在重入队**之前**销账,
-                    # 故重排是干净新条、不会被折叠后又销)。握手未完成(服务器暂不可达/缺行)→ 返回 False, 这里
-                    # mark_failed 累计 attempts → 持续失败终将 dead 报警(评审 REAL#2/#4: 旧法每轮重排 attempts=0 永不 dead)。
+                    # 握手**自己**负责销账本条 qid: 成功(adopt 或冲突)在内部 mark_done。握手未完成
+                    # (服务器暂不可达/缺行)→ 返回 False, 这里 mark_failed 累计 attempts → 持续失败终将 dead 报警。
                     if self._handle_occ_reject(mirror, etype, body, qid, result):
                         result["occ_resolved"] = int(result.get("occ_resolved", 0)) + 1
                     else:
@@ -300,7 +300,12 @@ class SyncEngine:
         )
         if canon is None:
             return None
-        return {key: canon[key] for key in canon.keys()}
+        out = {key: canon[key] for key in canon.keys()}
+        if mirror.table == "cell_state":
+            # Local-only sync metadata; the cloud row stores the business cell value.
+            out.pop("sync_dirty", None)
+            out.pop("server_updated_at", None)
+        return out
 
     @staticmethod
     def _val_eq(a: object, b: object) -> bool:
@@ -373,6 +378,23 @@ class SyncEngine:
                 return True
         return False
 
+    @staticmethod
+    def _row_to_plain_dict(row) -> Dict[str, object]:
+        return {key: row[key] for key in row.keys()}
+
+    def _conflict_actor(self) -> str:
+        try:
+            label = self.cloud.current_user_label()
+        except Exception:
+            label = ""
+        if label:
+            return str(label)
+        try:
+            user_id = self.cloud.current_user_id()
+        except Exception:
+            user_id = ""
+        return str(user_id or "local")
+
     def _handle_occ_reject(
         self,
         mirror: _Mirror,
@@ -381,16 +403,13 @@ class SyncEngine:
         qid: int,
         result: Dict[str, object],
     ) -> bool:
-        """服务器 OCC 拒了陈旧写 → 「后改赢 + 留底」握手。返回 True = 已处理; False = 未完成(服务器暂不可达/缺行),
+        """服务器 OCC 拒了陈旧写 → 云端权威 + 本地草稿留底。
+
+        返回 True = 已处理; False = 未完成(服务器暂不可达/缺行),
         调用方 mark_failed 累计 attempts 终将 dead 报警。
 
-        owner 选定策略: 后保存者为准、被覆盖的先改值进冲突收件箱可查、绝不静默丢。
-        - **真冲突**: 留底服务器当前(先改)值 → 提版本地 revision 到 srev+1(保留后改内容, 抑制触发器)→
-          **保留本条 qid 仍 pending 当重推入口**, 不 mark_done、不另入队。下轮 push 重读已提版的本地内容、按
-          revision=srev+1 重推被接受(后改赢), 由正常成功路径 mark_done。**任何一步抛错都不会先销账留孤儿**
-          (qid 始终 pending; 抛错则调用方 mark_failed 累计, 不丢, 复审 REAL#2/#3)。
-        - **内容其实相同**(只是本地版本落后): 把本地 revision 对齐服务器(adopt)并 mark_done, 不留底、不再被拒。
-        单调收敛(每次真冲突 revision 严格 +1), 不死循环。"""
+        云端当前行立即写回本地显示层; 本地旧写只作为冲突草稿保存。只有用户在冲突箱显式选择
+        “用我的覆盖云端”时, 才会基于当前服务器 revision 生成一条新的写入。"""
         if not body:
             return False
         try:
@@ -404,46 +423,40 @@ class SyncEngine:
             if not server:
                 return False  # 服务器没这行却拒写 → 异常, 交给调用方累计重试(终将 dead 报警)
             srev = int(server.get("revision") or 0)
-            where = " AND ".join(f"{c}=?" for c in mirror.key_cols)
             ignore = {"revision", "updated_at", "created_at", "deleted_at", "org_id"}
             differs = any(
                 not self._val_eq(body.get(k), server.get(k))
                 for k in (set(body) | set(server)) - ignore
             )
+            # 内容本就相同, 只是本地版本落后 → 采用服务器元数据即可(不算冲突)。销账本条。
             if not differs:
-                # 内容本就相同, 只是本地版本落后 → 对齐版本号即可(不算冲突)。销账本条。
-                # **抑制**这条对齐写: 它不该再入队重推(否则推 rev=srev 又被拒 → adopt → 死循环)。
-                with self.db.suppress_outbox() as conn:
-                    conn.execute(
-                        f"UPDATE {mirror.table} SET revision=? WHERE org_id=? AND {where}",  # noqa: S608
-                        (srev, org_id, *keyvals),
-                    )
+                self._write_remote(mirror, server, org_id, keyvals)
                 self.queue.mark_done(qid)
                 return True
-            # 真冲突: 留底服务器当前(先改)值。OCC 是「每次被拒一次=一次真覆盖事件」(非每 20s 重算),
-            # 故**每条都留底**、不按 has_unresolved 去重(否则同键第二个不同先改值会被静默丢, 违背「留底可查」, 评审 REAL#5)。
+
             ekey = ":".join(str(v) for v in keyvals)
             ConflictLogDAO(self.db).append(
                 entity_type=etype,
                 entity_key=ekey,
                 field_key="",
-                local_value="(本机后改值·将为准)",
-                remote_value=f"(被覆盖的先改值·留底, 服务器 revision={srev})",
+                local_value="(本机未同步草稿·已保留到冲突记录)",
+                remote_value=f"(云端当前显示版本, 服务器 revision={srev})",
                 payload={
                     "table": mirror.table,
+                    "entity_type": etype,
+                    "entity_key": ekey,
+                    "key_cols": list(mirror.key_cols),
+                    "key_values": keyvals,
                     "server_revision": srev,
+                    "conflict_user": self._conflict_actor(),
+                    "local_row": {k: body.get(k) for k in body if k != "raw_json"},
                     "server_row": {k: server.get(k) for k in server if k != "raw_json"},
+                    "note": "云端当前版本已显示; 本机未同步修改已保存为冲突草稿, 不会自动覆盖云端。",
                 },
             )
             result["occ_conflicts"] = int(result.get("occ_conflicts", 0)) + 1
-            # 提版保留本地(后改)内容(抑制触发器避免乒乓)。**不 mark_done、不另入队**: 本条 qid 仍 pending,
-            # 它就是重推入口——下轮 push 重读已提版的本地内容按 revision=srev+1 重推, 服务器接受(后改赢),
-            # 由正常成功路径 mark_done。任何一步抛错 → qid 仍 pending → 调用方 mark_failed 累计, 绝不孤儿/不丢。
-            with self.db.suppress_outbox() as conn:
-                conn.execute(
-                    f"UPDATE {mirror.table} SET revision=?, updated_at=? WHERE org_id=? AND {where}",  # noqa: S608
-                    (srev + 1, str(time.time()), org_id, *keyvals),
-                )
+            self._write_remote(mirror, server, org_id, keyvals)
+            self.queue.mark_done(qid)
             return True
         except Exception:  # noqa: BLE001 — 握手失败退回普通重试(不销账), 绝不静默丢
             return False
@@ -455,7 +468,7 @@ class SyncEngine:
         progress: Optional[Callable[[str], None]] = None,
         limit: int = 500,
     ) -> Dict[str, object]:
-        """把云端镜像表的新行拉下来按 LWW 应用本地, 再拉一次 cell_state 水位线。返回计数小结。
+        """拉取云端镜像表并按云端权威显示/冲突草稿策略应用本地, 再拉一次 cell_state。
 
         未配置 / 未登录 → ``status='offline'`` 空转。``limit`` 透传给 cloud(每表上限)。"""
         progress = progress or (lambda m: None)
@@ -467,7 +480,8 @@ class SyncEngine:
             "applied_entities": set(),
             "conflicts": 0,
             "skipped_stale": 0,
-            "protected_local": 0,  # A1: 本地 pending 编辑被保护(未被远端覆盖)的条数
+            "protected_local": 0,  # legacy counter; kept for callers that display it
+            "cloud_overrode_local": 0,
             "cell_state": 0,
         }
         if not (self.cloud.is_configured and self.cloud.is_logged_in):
@@ -570,13 +584,18 @@ class SyncEngine:
                 applied, conflicts = self.cloud.pull_remote_changes(progress=progress)
                 result["cell_state"] = applied
                 result["cell_state_conflicts"] = len(conflicts)
-                # ★B4 冲突收件箱: 车道 A 的冲突过去只计数就丢了(最热的 ~2.6 万格表, 两人改同一格时
-                #   本地保留自己的、云端较新的被无视)。这里落地到 conflict_log 让用户能在「同步冲突」里看到
-                #   「你这格和云端不一致」。去重: 同一格只留一条未处理记录(否则每 ~20 秒拉取重算会膨胀)。
+                # ★B4 冲突收件箱: 车道 A 的冲突过去只计数就丢了。现在云端版本先显示, 本地草稿
+                #   写入 conflict_log。只跳过完全相同的未处理值对; 同一格后续产生的新草稿必须保留。
                 clog = ConflictLogDAO(self.db)
                 for cf in conflicts:
                     ekey = f"{cf.record_id}:{cf.column}"
-                    if clog.has_unresolved("cell_state", ekey):
+                    if clog.has_unresolved_value(
+                        "cell_state",
+                        ekey,
+                        field_key=cf.column,
+                        local_value=str(cf.local_value),
+                        remote_value=str(cf.remote_value),
+                    ):
                         continue
                     clog.append(
                         entity_type="cell_state",
@@ -589,7 +608,8 @@ class SyncEngine:
                             "column": cf.column,
                             "local_ts": cf.local_updated_at,
                             "remote_ts": cf.remote_updated_at,
-                            "note": "本地保留了你的修改; 云端有一条更新的修改未被采用。",
+                            "conflict_user": self._conflict_actor(),
+                            "note": "云端当前版本已显示; 本地修改已保存为冲突草稿。",
                         },
                     )
             except Exception as e:  # noqa: BLE001
@@ -652,6 +672,52 @@ class SyncEngine:
     def _where(self, mirror: _Mirror) -> str:
         return " AND ".join(f"{c}=?" for c in mirror.key_cols)
 
+    def _local_row_dict(
+        self, mirror: _Mirror, org_id: str, keyvals: List[object]
+    ) -> Optional[Dict[str, object]]:
+        row = self.db.fetchone(
+            f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
+            (org_id, *keyvals),
+        )
+        return self._row_to_plain_dict(row) if row is not None else None
+
+    def _record_cloud_authority_conflict(
+        self,
+        *,
+        mirror: _Mirror,
+        etype: str,
+        ekey: str,
+        field_key: str,
+        local_row: Optional[Dict[str, object]],
+        remote: Dict[str, object],
+        local_value: str,
+        remote_value: str,
+        lts: float,
+        rts: float,
+        result: Dict[str, object],
+    ) -> None:
+        ConflictLogDAO(self.db).append(
+            entity_type=etype,
+            entity_key=ekey,
+            field_key=field_key,
+            local_value=local_value,
+            remote_value=remote_value,
+            payload={
+                "table": mirror.table,
+                "entity_type": etype,
+                "entity_key": ekey,
+                "key_cols": list(mirror.key_cols),
+                "local_row": local_row or {},
+                "server_row": {k: remote.get(k) for k in remote if k != "raw_json"},
+                "server_revision": int(remote.get("revision") or 0),
+                "conflict_user": self._conflict_actor(),
+                "local_ts": lts,
+                "remote_ts": rts,
+                "note": "云端当前版本已显示; 本机修改已保存为冲突草稿, 不会自动覆盖云端。",
+            },
+        )
+        result["conflicts"] = int(result["conflicts"]) + 1
+
     # revision 列存在但**非权威裁判键**的表 → 强制走墙钟 LWW(不可用 revision 主序 OCC)。
     # ``split_rows``: v28 给它加了 revision 列(辅助写入计数), 但其多条写路径(_insert_split_row 的
     # INSERT OR REPLACE 把 revision 重置回 DEFAULT 1, 手动编辑/软删才 revision=revision+1)使 revision
@@ -660,10 +726,10 @@ class SyncEngine:
     # 误返回 True 致 pull 走 revision OCC, 与注释/服务器漂移。
     # S5(cell_state 迁 Lane B): cell_state 的 revision 列由 _ensure_cell_state_sync_columns 补, 但
     # CellStateDAO.upsert(db.py)**从不 +1**(永远停在 DEFAULT 1)→ 非单调、不可作 OCC 主序; 服务器侧
-    # cloud_cell_state_mirror.sql 明确「cell_state 走『后写赢』LWW, 不挂 OCC cf_reject_stale_write(不在
-    # handshake_tbls 白名单)」。故客户端必须同 split_rows 退回纯墙钟 LWW, 与服务器口径一致——否则 pull 走
+    # cloud_cell_state_mirror.sql 明确「cell_state 不挂 OCC cf_reject_stale_write(不在 handshake_tbls 白名单)」。
+    # 故客户端必须同 split_rows 退回服务器 updated_at 口径, 与服务器一致——否则 pull 走
     # revision 主序(全 1 平局后再比墙钟, 看似无害), 而 push 在「忠实复刻服务器」演练里会被 revision<=cur OCC
-    # 误拒、每次重编辑都触发一次伪冲突握手。墙钟口径 = cell_state 单元格每次重编辑都按 updated_at 后写赢。
+    # 误拒、每次重编辑都触发一次伪冲突握手。
     _WALL_CLOCK_ONLY_TABLES = frozenset({"split_rows", "cell_state"})
 
     def _table_has_revision(self, table: str) -> bool:
@@ -695,7 +761,7 @@ class SyncEngine:
         pending: set,
         result: Dict[str, object],
     ) -> None:
-        """按 LWW 把一条远端行应用到本地镜像表; 远端覆盖本地脏键时记冲突提醒。"""
+        """把一条远端行应用到本地镜像表; 远端覆盖本地草稿时先记冲突。"""
         org_id = str(remote.get("org_id") or LOCAL_ORG_ID)
         keyvals: List[object] = []
         for c in mirror.key_cols:
@@ -724,100 +790,85 @@ class SyncEngine:
             if not remote_newer:
                 result["skipped_stale"] = int(result["skipped_stale"]) + 1
                 return  # 本地更新或一样新 → 保留本地(revision 优先, 墙钟兜底)
-            # 远端较新 —— 但若本地此键仍 pending(用户刚改、还没推上去)→ **本地编辑优先, 绝不被远端覆盖**。
-            # owner 2026-06-18 A1(修#14/#8/#13): 旧逻辑这里只记冲突却仍 _write_remote 盖掉本地, 导致
-            # 「云端清空后多机同步, 陈旧/别机云端行(墙钟较新)悄悄吃掉用户刚改的项目名」。改为: pending
-            # 键保留本地、不覆盖, 让它稍后推送上云端成为真相(落实「用户改动 > 旧云端值」)。
             ekey = ":".join(str(v) for v in keyvals)
+            local_row = self._local_row_dict(mirror, org_id, keyvals)
+            conflict_recorded = False
             if ekey in pending:
-                clog = ConflictLogDAO(self.db)
-                if not clog.has_unresolved(etype, ekey):  # 去重: 同一键只留一条未处理
-                    clog.append(
-                        entity_type=etype,
-                        entity_key=ekey,
-                        field_key="",
-                        local_value="(本地待同步修改·已保留)",
-                        remote_value="(云端较新, 但本地有未推改动→保留本地, 稍后推送覆盖云端)",
-                        payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
-                    )
-                    result["conflicts"] = int(result["conflicts"]) + 1
-                result["protected_local"] = int(result.get("protected_local", 0)) + 1
-                return  # ★不覆盖本地 pending 编辑(用户刚改的赢)
-            # ★审计 A6(2026-06-21): split_rows 的 updated_at 被服务器 cf_stamp_server_time 重盖成「到达
-            # 时刻」, 墙钟 LWW 实为按推送先后判赢(非编辑先后)。若本地是用户手改行(is_user_modified=1, 且已
-            # 推过→不在 pending)、远端内容确实不同 → **不静默覆盖**, 落 conflict_log 保留本地交人工(对齐 Lane A
-            # 语义)。自动行(各机同源、内容相同)不受此护, 覆盖无害。彻底修需服务器侧对 split_rows 不重盖编辑时刻。
+                self._record_cloud_authority_conflict(
+                    mirror=mirror,
+                    etype=etype,
+                    ekey=ekey,
+                    field_key="",
+                    local_row=local_row,
+                    remote=remote,
+                    local_value="(本地待同步修改·已保存为冲突草稿)",
+                    remote_value="(云端较新版本·当前已显示)",
+                    lts=lts,
+                    rts=rts,
+                    result=result,
+                )
+                conflict_recorded = True
+                self.queue.mark_done_for_entity(etype, ekey)
+                result["cloud_overrode_local"] = int(result.get("cloud_overrode_local", 0)) + 1
+            # split_rows 暂按云端时间权威: 远端较新时显示云端, 本地手改差异只进冲突草稿。
             if mirror.table == "split_rows":
-                lrow = self.db.fetchone(
-                    f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
-                    (org_id, *keyvals),
-                )
                 if (
-                    lrow is not None
+                    not conflict_recorded
+                    and local_row is not None
                     and int(
-                        (lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0
+                        (local_row.get("is_user_modified") if local_row else 0) or 0
                     )
                     == 1
-                    and self._split_content_differs(lrow, remote)
+                    and self._split_content_differs(local_row, remote)
                 ):
-                    clog = ConflictLogDAO(self.db)
-                    if not clog.has_unresolved(etype, ekey):
-                        clog.append(
-                            entity_type=etype,
-                            entity_key=ekey,
-                            field_key="",
-                            local_value="(本地手改拆分行·已保留)",
-                            remote_value="(云端较新但服务器时间戳非编辑序→保留本地手改, 交人工核对)",
-                            payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
-                        )
-                        result["conflicts"] = int(result["conflicts"]) + 1
-                    result["protected_local"] = int(result.get("protected_local", 0)) + 1
-                    return  # 不覆盖本地手改拆分行(防服务器时间戳竞态静默丢)
-            # ★S5(cell_state 迁 Lane B): 与 split_rows 同款「用户手改格永不被静默覆盖」护栏, **对齐 Lane A 语义**。
-            # Lane A(cloud.pull_remote_changes)对本地 is_user_modified=1 的格: 远端值不同时一律落 conflict_log
-            # 保留本地(A8 钟差容差: cell_state.updated_at 是本机钟而远端被服务器钟重盖, 跨钟比较不可信)→ 绝不
-            # 静默盖掉用户手改格。Lane B 走标准镜像 LWW(_write_remote)会在「远端较新」时直接盖掉已推过的手改格
-            # (不在 pending), 造成与 Lane A 不等价的「丢格」。这里补齐: 本地已推手改格(is_user_modified=1 且未删)、
-            # 远端内容(value/is_deleted)确实不同 → 落 conflict_log + 保留本地, 不覆盖。自动/刷新来源格
-            # (is_user_modified=0)不受护、覆盖无害(它本就该跟随云端)。
+                    self._record_cloud_authority_conflict(
+                        mirror=mirror,
+                        etype=etype,
+                        ekey=ekey,
+                        field_key="",
+                        local_row=local_row,
+                        remote=remote,
+                        local_value="(本地手改拆分行·已保存为冲突草稿)",
+                        remote_value="(云端较新版本·当前已显示)",
+                        lts=lts,
+                        rts=rts,
+                        result=result,
+                    )
+                    result["cloud_overrode_local"] = int(result.get("cloud_overrode_local", 0)) + 1
+            # cell_state 迁 Lane B 时同样云端显示权威; is_user_modified 只保留业务含义, 不再挡同步。
             if mirror.table == "cell_state":
-                lrow = self.db.fetchone(
-                    f"SELECT * FROM {mirror.table} WHERE org_id=? AND {self._where(mirror)}",  # noqa: S608
-                    (org_id, *keyvals),
-                )
                 if (
-                    lrow is not None
+                    not conflict_recorded
+                    and local_row is not None
                     and int(
-                        (lrow["is_user_modified"] if "is_user_modified" in lrow.keys() else 0) or 0
+                        (local_row.get("is_user_modified") if local_row else 0) or 0
                     )
                     == 1
-                    and int((lrow["is_deleted"] if "is_deleted" in lrow.keys() else 0) or 0) == 0
-                    and self._cell_state_content_differs(lrow, remote)
+                    and int((local_row.get("is_deleted") if local_row else 0) or 0) == 0
+                    and self._cell_state_content_differs(local_row, remote)
                 ):
-                    clog = ConflictLogDAO(self.db)
-                    if not clog.has_unresolved(etype, ekey):
-                        clog.append(
-                            entity_type=etype,
-                            entity_key=ekey,
-                            field_key=str(keyvals[1]) if len(keyvals) > 1 else "",
-                            local_value="(本地手改单元格·已保留)",
-                            remote_value="(云端较新但服务器时间戳非编辑序→保留本地手改, 交人工核对)",
-                            payload={"table": mirror.table, "local_ts": lts, "remote_ts": rts},
-                        )
-                        result["conflicts"] = int(result["conflicts"]) + 1
-                    result["protected_local"] = int(result.get("protected_local", 0)) + 1
-                    return  # 不覆盖本地手改单元格(对齐 Lane A: 用户改的永不被静默盖, 落冲突箱)
-        # ★S5(cell_state 迁 Lane B): 落地远端单元格时**强制 is_user_modified=0 + source='cloud'**, 对齐
-        # Lane A(cloud.pull_remote_changes 把拉下来的格写成 is_user_modified=0)。镜像表通用 _write_remote 做
-        # 整行复制, 会把推送方的 is_user_modified=1 一并搬到接收方 → 接收方误把「云端来的格」当成「我自己手改
-        # 的格」, 之后本机护栏(上面 cell_state 分支)就会拒绝后续云端更新、且该格被误推回云 → 乒乓 + 真实编辑
-        # 被挡。故 cell_state 接收侧统一降为 0(本机用户没碰过它); 只有本机用户**真手改**才会经 CellStateDAO 置 1。
+                    self._record_cloud_authority_conflict(
+                        mirror=mirror,
+                        etype=etype,
+                        ekey=ekey,
+                        field_key=str(keyvals[1]) if len(keyvals) > 1 else "",
+                        local_row=local_row,
+                        remote=remote,
+                        local_value="(本地手改单元格·已保存为冲突草稿)",
+                        remote_value="(云端较新版本·当前已显示)",
+                        lts=lts,
+                        rts=rts,
+                        result=result,
+                    )
+                    result["cloud_overrode_local"] = int(result.get("cloud_overrode_local", 0)) + 1
+        # cell_state 落地远端时保留人工覆盖业务含义, 但清同步 dirty; 后续不会因 is_user_modified=1 自动回推。
         write_remote = remote
         if mirror.table == "cell_state":
             write_remote = dict(remote)
-            write_remote["is_user_modified"] = 0
-            if "source" in write_remote:
-                write_remote["source"] = "cloud"
+            write_remote["is_user_modified"] = int(write_remote.get("is_user_modified") or 1)
+            write_remote["sync_dirty"] = 0
+            write_remote["server_updated_at"] = rts
+            write_remote["source"] = "cloud"
         self._write_remote(mirror, write_remote, org_id, keyvals)
         result["applied"] = int(result["applied"]) + 1
         # #9(B 端刷视图): 记下应用了的实体类型, UI 线程据此补刷显示相关但现有路径不覆盖的表。

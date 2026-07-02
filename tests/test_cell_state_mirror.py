@@ -17,13 +17,22 @@ from costflow.services import outbox_triggers as ob
 def test_cell_state_sync_columns_present(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     cols = set(db._table_columns("cell_state"))
-    assert {"org_id", "revision", "is_deleted", "content_hash"}.issubset(cols)
+    assert {
+        "org_id",
+        "revision",
+        "is_deleted",
+        "content_hash",
+        "sync_dirty",
+        "server_updated_at",
+    }.issubset(cols)
     # 默认值: 旧/默认插入天然 org_id='local' / revision=1 / is_deleted=0(flag 关无害)。
     CellStateDAO(db).upsert(1, "c", "v", source="user")
     r = db.fetchone(
-        "SELECT org_id, revision, is_deleted FROM cell_state WHERE record_id=1 AND column='c'"
+        "SELECT org_id, revision, is_deleted, sync_dirty "
+        "FROM cell_state WHERE record_id=1 AND column='c'"
     )
     assert str(r["org_id"]) == "local" and int(r["revision"]) == 1 and int(r["is_deleted"]) == 0
+    assert int(r["sync_dirty"]) == 1
     db.close()
 
 
@@ -40,7 +49,7 @@ def test_cell_state_trigger_only_user_modified():
     stmts = ob.trigger_statements("cell_state", "cell_state", ("record_id", "column"))
     create = " ".join(stmts)
     assert "is_user_modified=1" in create
-    assert ob.EXTRA_FIRE_WHEN.get("cell_state") == "NEW.is_user_modified=1"
+    assert ob.EXTRA_FIRE_WHEN.get("cell_state") == "NEW.is_user_modified=1 AND NEW.sync_dirty=1"
 
 
 def test_cell_state_mirror_flag_enqueues(tmp_path, monkeypatch):

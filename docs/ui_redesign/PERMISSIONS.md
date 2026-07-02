@@ -107,6 +107,9 @@ Guest access must also be approved. Unapproved guests cannot enter the system.
 - Special editors see business edit actions but not user/permission management.
 - Admins see user and template management.
 - Super admins see protected system settings.
+- Existing source fields from imported flows are admin-only in grid editing:
+  flow project, flow Cost Code, flow amount, payer and payee stay read-only for
+  non-admin users. Recognized/split fields keep their normal business edit rules.
 
 ## Audit Log Requirements
 
@@ -182,14 +185,22 @@ Show:
 
 ## Conflict Policy
 
-Default policy is non-realtime, last writer wins with history.
+Default sync policy is non-realtime, cloud-authoritative display with retained
+local drafts.
 
 When remote data differs from a local pending edit:
 
 1. Do not silently discard local data.
 2. Record `conflict_log`.
 3. Present conflict if it affects visible business cells.
-4. Allow keep local, accept remote, or create new version when relevant.
+4. Display the current cloud value after sync.
+5. Allow accepting cloud, copying the local draft, or creating a new overwrite
+   only through an explicit user action.
+
+The conflict inbox action **Use mine to overwrite cloud** requires normal
+business edit permission (`edit_business_data`). Guests/read-only users may
+review conflicts, accept the cloud value, and copy the local draft, but cannot
+queue a new cloud overwrite.
 
 Source refresh conflicts:
 

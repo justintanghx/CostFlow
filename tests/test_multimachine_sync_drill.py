@@ -5,14 +5,15 @@
 PostgREST, 两台**已武装**本地库共享它, 走 SyncEngine 的真实 push()/pull(), 覆盖:
 - 场景1: **两个原始漏洞之一**——【成本汇总】视角自定义格(裸 INSERT cloud_custom_cell_values)A 改 → B 见。
 - 场景2: 主数据创建 + **软删 tombstone** 传播(A 建供应商→B 见; A 删→B 见删)。
-- 场景3: **并发改同一行**(项目主数据)→ 后改赢 + 先改值留底 + 双方收敛(走完整 push/pull, 非仅握手)。
+- 场景3: **并发改同一行**(项目主数据)→ 云端默认赢 + 本地草稿留底 + 显式覆盖后双方收敛。
 - 场景4: **内容对账端到端**——推送后一致; 改而不推 → content_reconcile 抓 rev_mismatch。
-证明 owner 三大关切(改了没同步 / 同数不同内容 / 先改后改)在真实同步循环里都过关。
+证明 owner 三大关切(改了没同步 / 同数不同内容 / 旧本地值覆盖新云端)在真实同步循环里都过关。
 """
 
 from __future__ import annotations
 
 from costflow.db import ConflictLogDAO, Database
+from costflow.services.conflict_resolution import force_local_over_cloud
 from costflow.services.reconcile import content_reconcile
 from costflow.services.sync_engine import MIRROR_ENTITIES, SyncEngine
 
@@ -159,8 +160,8 @@ def test_drill_master_create_and_soft_delete_propagate(tmp_path):
     dbB.close()
 
 
-# ---- 场景3: 并发改同一行 → 后改赢 + 留底 + 收敛(完整 push/pull) ----------
-def test_drill_concurrent_master_edit_later_wins_and_converges(tmp_path):
+# ---- 场景3: 并发改同一行 → 云端默认赢 + 显式覆盖 + 收敛(完整 push/pull) ----
+def test_drill_concurrent_master_edit_cloud_wins_until_explicit_overwrite(tmp_path):
     srv = _FakeServer()
     dbA, dbB = _machine(tmp_path, "A.db"), _machine(tmp_path, "B.db")
     engA, engB = SyncEngine(srv, dbA), SyncEngine(srv, dbB)
@@ -184,13 +185,19 @@ def test_drill_concurrent_master_edit_later_wins_and_converges(tmp_path):
         "UPDATE cloud_project_master SET project_name='B-name', revision=revision+1, updated_at='2.0' WHERE project_id='P1'"
     )
     engA.push()  # A 先推成功
-    _drain(engB)  # B 被拒 → 握手(留底 A-name + 提版)→ 重推赢
+    _drain(engB)  # B 被拒 → 显示采用 A-name, B-name 留作冲突草稿
 
     srv_row = srv.fetch_one("cloud_project_master", org_id="local", project_id="P1")
-    assert srv_row["project_name"] == "B-name", "后改 B 应为服务器最终值"
-    assert ConflictLogDAO(dbB).unresolved_count() >= 1, "被覆盖的先改值 A-name 应留底"
+    assert srv_row["project_name"] == "A-name", "陈旧 B 写不应自动覆盖云端 A"
+    assert ConflictLogDAO(dbB).unresolved_count() >= 1, "B-name 本地草稿应留底"
     blob = " ".join((c.get("payload_json") or "") for c in ConflictLogDAO(dbB).unresolved())
-    assert "A-name" in blob, "留底应含 A 的先改值"
+    assert "A-name" in blob and "B-name" in blob, "留底应同时含云端行与本地草稿"
+
+    c = ConflictLogDAO(dbB).unresolved()[0]
+    assert force_local_over_cloud(dbB, c, resolved_by="tester") is True
+    _drain(engB)
+    srv_row = srv.fetch_one("cloud_project_master", org_id="local", project_id="P1")
+    assert srv_row["project_name"] == "B-name", "显式覆盖后 B 才成为服务器最终值"
 
     engA.pull()  # A 再拉 → 收敛到 B-name
     assert (

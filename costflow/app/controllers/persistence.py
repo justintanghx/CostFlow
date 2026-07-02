@@ -720,8 +720,8 @@ class PersistenceMixin:
                 msg = f"已上传 {up} 个、下载 {down} 个修改。"
                 if conflicts:
                     msg += (
-                        f"\n冲突 {conflicts} 条已按后写赢处理"
-                        "(可在「账户 ▾ → 同步冲突」里查看被覆盖项)。"
+                        f"\n冲突 {conflicts} 条已采用云端当前版本显示"
+                        "(本机草稿可在「账户 ▾ → 同步冲突」里查看/处理)。"
                     )
                 QMessageBox.information(self, "同步完成", msg)
             else:  # pull / 其它 → 拉取
@@ -731,8 +731,8 @@ class PersistenceMixin:
                 msg = f"已同步 {applied} 个云端修改。"
                 if conflicts:
                     msg += (
-                        f"\n冲突 {conflicts} 条已按后写赢处理"
-                        "(可在「账户 ▾ → 同步冲突」里查看被覆盖项)。"
+                        f"\n冲突 {conflicts} 条已采用云端当前版本显示"
+                        "(本机草稿可在「账户 ▾ → 同步冲突」里查看/处理)。"
                     )
                 QMessageBox.information(self, "同步完成", msg)
         except Exception as e:

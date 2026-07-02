@@ -12,11 +12,11 @@
   * 场景1: A 设值 → push → B pull → **B 该格 value 与 A 逐字节相同**;
   * 场景2: A 改值(覆盖) → B 收到新值, 旧值不残留;
   * 场景3: A 软删(is_deleted=1) → B 见删;
-  * 场景4: A/B 并发改同一格 → 服务器 LWW 后改赢 + 先改方留底冲突箱(对齐 Lane A 语义, 不静默丢);
+  * 场景4: A/B 并发改同一格 → 云端当前值显示 + 本地草稿留底冲突箱;
   * 场景5: **逐格全表扫描 oracle** —— 多格(含数值型文本 '00'/'0'、空串、软删)A→B 后
     **每格 (record_id, column) 的 value/is_deleted 都不丢不错**, 与 A 端逐字节一致;
-  * 场景6: 拉下来的云端格存为 ``is_user_modified=0``(对齐 Lane A; 否则被误当本机手改 → 拒后续云端更新/乒乓);
-  * 场景7: 已推手改格被远端较新值覆盖 → **护栏保留本地手改 + 落冲突箱**(与 Lane A 等价, 不静默盖)。
+  * 场景6: 拉下来的云端人工格保留 ``is_user_modified=1`` 的业务含义, 但 ``sync_dirty=0`` 不回推;
+  * 场景7: 已推手改格被远端较新值覆盖 → 云端显示 + 本地草稿落冲突箱。
 
 # ★flag import-time 处理
 ``COSTFLOW_CELL_STATE_MIRROR`` 在 ``sync_engine`` import 时读一次决定 cell_state 是否进
@@ -80,7 +80,7 @@ class _FakeServer:
     """忠实复刻服务器: 存全部镜像表 + 盖服务器 updated_at + 按各表主键 + 水位线 pull。
 
     ★cell_state OCC 口径(对齐 admin_service/cloud_cell_state_mirror.sql): cell_state **不挂** OCC
-    cf_reject_stale_write(它不在 sync_hardening.sql 的 handshake 白名单)→ 走纯「后写赢」墙钟 LWW。
+    cf_reject_stale_write(它不在 sync_hardening.sql 的 handshake 白名单)→ 服务器按到达时间盖 updated_at。
     故本假服务器对 cell_state / split_rows **不做** revision OCC 拒写, 与真服务器一致; 其余握手白名单
     表仍按 revision OCC 拒陈旧写(与 test_multimachine_sync_drill 同款)。
     """
@@ -88,21 +88,21 @@ class _FakeServer:
     is_configured = True
     is_logged_in = True
 
-    #: 服务器侧不挂 OCC 的表（走纯墙钟 LWW, 与客户端 _WALL_CLOCK_ONLY_TABLES 对齐）。
+    #: 服务器侧不挂 OCC 的表（按服务器 updated_at 收敛, 与客户端 _WALL_CLOCK_ONLY_TABLES 对齐）。
     _NO_OCC_TABLES = frozenset({"cell_state", "split_rows"})
 
     def __init__(self):
         self.t: dict = {}  # table -> {key_tuple: row}
         # ★服务器时钟用**真实 epoch** 基准 + 严格递增: cell_state 本地经 CellStateDAO.upsert 写真 epoch
         #   时间戳, 真服务器 cf_stamp_server_time 也盖真服务器时间(arrival 时刻, 晚于编辑时刻)。故假服务器
-        #   时钟须与本地 epoch 同量纲, 否则墙钟 LWW 用 1000 基小数会被本地 epoch 大数恒判「本地更新」→ 远端
+        #   时钟须与本地 epoch 同量纲, 否则 updated_at 比较用 1000 基小数会被本地 epoch 大数恒判「本地更新」→ 远端
         #   永远 skipped_stale、护栏/收敛分支测不到(与真实跨机行为不符)。每次 _now 步进保证「后到的写时间
-        #   戳更大」(LWW 后写赢); 步进 0.001 模拟 arrival 紧贴编辑、又严格大于上一条服务器戳。
+        #   戳更大」; 步进 0.001 模拟 arrival 紧贴编辑、又严格大于上一条服务器戳。
         self.clock = time.time()
 
     def _now(self, incoming=0.0):
         # arrival 时刻必严格大于「自己上一条戳」**和**「这条客户端写时间戳」(服务器晚于客户端写)。
-        # 这样跨机 LWW 确定性: 后 push 的行其服务器戳必更大 → 后写赢; 也消除真实 wall-clock 抖动致的偶发
+        # 这样跨机确定性: 后 push 的行其服务器戳必更大; 也消除真实 wall-clock 抖动致的偶发
         # 相等/倒序(本地 CellStateDAO.upsert 与 time.time() 极接近)。
         base = max(self.clock, float(incoming or 0.0))
         self.clock = base + 0.001
@@ -196,7 +196,8 @@ def _soft_delete_cell(db, rid, col):
 
 def _cell(db, rid, col):
     return db.fetchone(
-        "SELECT value, is_deleted, is_user_modified FROM cell_state WHERE record_id=? AND column=?",
+        "SELECT value, is_deleted, is_user_modified, sync_dirty "
+        "FROM cell_state WHERE record_id=? AND column=?",
         (rid, col),
     )
 
@@ -263,7 +264,7 @@ def test_cell_state_soft_delete_propagates(tmp_path):
     dbB.close()
 
 
-# ---- 场景4: A/B 并发改同一格 → 后改赢 + 先改留底冲突箱(对齐 Lane A) -------
+# ---- 场景4: A/B 并发改同一格 → 云端显示权威 + 本地草稿留底 ---------------
 def test_cell_state_concurrent_edit_later_wins_loser_kept(tmp_path):
     srv = _FakeServer()
     dbA, dbB = _machine(tmp_path, "A.db"), _machine(tmp_path, "B.db")
@@ -277,12 +278,12 @@ def test_cell_state_concurrent_edit_later_wins_loser_kept(tmp_path):
     _set_cell(dbA, 100, "col", "A-val", source="user")
     _set_cell(dbB, 100, "col", "B-val", source="user")
     engA.push()  # A 先推（服务器先得 A-val）
-    engB.push()  # B 后推（服务器墙钟 LWW → B-val 赢, cell_state 无 OCC 故直接接受）
+    engB.push()  # B 后推（服务器时间更晚 → B-val 成为云端当前版本, cell_state 无 OCC 故直接接受）
     srv_row = srv.fetch_one("cell_state", org_id="local", record_id=100, column="col")
-    assert srv_row["value"] == "B-val", "后改 B 应为服务器最终值（墙钟 LWW）"
-    # A 拉 → 见 B-val 较新, 但 A 本地是已推手改格（不在 pending）→ 护栏保留本地 A-val + 落冲突箱
+    assert srv_row["value"] == "B-val", "B 应为云端当前版本"
+    # A 拉 → 见 B-val 较新, 显示采用云端 B-val, A-val 作为本地草稿进冲突箱。
     engA.pull()
-    assert _cell(dbA, 100, "col")["value"] == "A-val", "A 本地手改不被静默覆盖（对齐 Lane A）"
+    assert _cell(dbA, 100, "col")["value"] == "B-val", "A 应显示云端当前版本"
     assert ConflictLogDAO(dbA).unresolved_count() >= 1, "被覆盖的先改值应留底冲突箱（不丢格）"
     dbA.close()
     dbB.close()
@@ -331,11 +332,10 @@ def test_cell_state_full_table_oracle_every_cell_intact(tmp_path):
     dbB.close()
 
 
-# ---- 场景6: 拉下来的云端格存为 is_user_modified=0(对齐 Lane A, 不被误当本机手改) ----
-def test_cell_state_pulled_cell_marked_not_user_modified(tmp_path):
-    """★关键不变量: 接收方落地远端格必须 is_user_modified=0(云端来源), 否则后续:
-    ①本机护栏误把它当「我的手改」拒绝下一次云端更新(真实编辑被挡)、②它会被误推回云端(乒乓)。
-    对齐 Lane A(cloud.pull_remote_changes 写 is_user_modified=0)。"""
+# ---- 场景6: 拉下来的云端人工格保留业务覆盖, 但不再 dirty 回推 ----------------
+def test_cell_state_pulled_cell_is_user_modified_but_not_dirty(tmp_path):
+    """接收方落地远端人工格应保留 is_user_modified=1 的业务覆盖含义,
+    同时 sync_dirty=0, 防止未触碰的云端格被本机误推回云端。"""
     srv = _FakeServer()
     dbA, dbB = _machine(tmp_path, "A.db"), _machine(tmp_path, "B.db")
     engA, engB = SyncEngine(srv, dbA), SyncEngine(srv, dbB)
@@ -344,13 +344,12 @@ def test_cell_state_pulled_cell_marked_not_user_modified(tmp_path):
     engB.pull()
     rb = _cell(dbB, 300, "col")
     assert rb["value"] == "v1"
-    assert int(rb["is_user_modified"] or 0) == 0, (
-        "B 拉下来的云端格应 is_user_modified=0(不是 B 的手改)"
-    )
+    assert int(rb["is_user_modified"] or 0) == 1
+    assert int(rb["sync_dirty"] or 0) == 0
     # 它不该被 B 误推回云端（B 没碰过它 → 队列里没有这格）。
     q = dbB.fetchall("SELECT entity_key FROM sync_queue WHERE entity_type='cell_state'")
     assert "300:col" not in {r["entity_key"] for r in q}, "拉下来的云端格不该被本机误推回(乒乓)"
-    # A 再改 → B 拉到新值(因 B 本地是云端格非手改 → 护栏不挡, 正常 LWW 跟随)。
+    # A 再改 → B 拉到新值(B 本地格不 dirty, 直接跟随云端当前版本)。
     _set_cell(dbA, 300, "col", "v2", source="user")
     engA.push()
     engB.pull()
@@ -359,23 +358,22 @@ def test_cell_state_pulled_cell_marked_not_user_modified(tmp_path):
     dbB.close()
 
 
-# ---- 场景7: 已推手改格被远端较新覆盖 → 护栏保留 + 冲突箱(Lane A 等价) -----
-def test_cell_state_pushed_user_cell_not_silently_overwritten(tmp_path):
+# ---- 场景7: 已推手改格被远端较新覆盖 → 云端显示 + 本地草稿进冲突箱 ---------
+def test_cell_state_pushed_user_cell_cloud_displayed_with_conflict(tmp_path):
     srv = _FakeServer()
     dbA, dbB = _machine(tmp_path, "A.db"), _machine(tmp_path, "B.db")
     engA, engB = SyncEngine(srv, dbA), SyncEngine(srv, dbB)
     # 共同起点 + A 已推自己的手改 A-edit。
     _set_cell(dbA, 200, "col", "A-edit", source="user")
     engA.push()
-    engB.pull()  # B 拉到 A-edit(B 本地 is_user_modified=0)
+    engB.pull()  # B 拉到 A-edit(B 本地 is_user_modified=1, sync_dirty=0)
     # B 独立改成 B-edit2 并推 → 服务器最终是 B-edit2(墙钟更晚)。
     _set_cell(dbB, 200, "col", "B-edit2", source="user")
     engB.push()
-    # A 拉: 服务器 B-edit2 较新, 但 A 本地 A-edit 是**本机已推手改格**(is_user_modified=1, 不在 pending)
-    # → 护栏保留 A-edit + 落冲突箱(对齐 Lane A: 用户手改永不被静默盖)。
+    # A 拉: 服务器 B-edit2 较新 → 显示采用云端, A-edit 作为本地草稿进冲突箱。
     n0 = ConflictLogDAO(dbA).unresolved_count()
     engA.pull()
-    assert _cell(dbA, 200, "col")["value"] == "A-edit", "已推手改格不被远端较新值静默覆盖"
+    assert _cell(dbA, 200, "col")["value"] == "B-edit2", "应显示云端当前版本"
     assert ConflictLogDAO(dbA).unresolved_count() > n0, "远端较新覆盖手改格应落冲突箱(不丢格)"
     dbA.close()
     dbB.close()

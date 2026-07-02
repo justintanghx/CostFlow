@@ -424,6 +424,8 @@ class Database:
                 source    TEXT    NOT NULL DEFAULT 'user',
                 updated_at REAL   NOT NULL,
                 is_user_modified INTEGER NOT NULL DEFAULT 0,
+                sync_dirty INTEGER NOT NULL DEFAULT 0,
+                server_updated_at REAL,
                 PRIMARY KEY (record_id, column)
             );
             CREATE INDEX IF NOT EXISTS idx_cell_state_user
@@ -1396,6 +1398,8 @@ class Database:
             ("revision", "INTEGER NOT NULL DEFAULT 1"),
             ("is_deleted", "INTEGER NOT NULL DEFAULT 0"),
             ("content_hash", "TEXT"),
+            ("sync_dirty", "INTEGER NOT NULL DEFAULT 0"),
+            ("server_updated_at", "REAL"),
         )
         for name, sql_type in guarded:
             if name not in cols:
@@ -2526,15 +2530,18 @@ class CellStateDAO:
                 ts = floor
         self.db.execute(
             """
-            INSERT INTO cell_state(record_id, column, value, source, updated_at, is_user_modified)
-            VALUES(?, ?, ?, ?, ?, ?)
+            INSERT INTO cell_state(
+                record_id, column, value, source, updated_at, is_user_modified, sync_dirty
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(record_id, column) DO UPDATE SET
                 value=excluded.value,
                 source=excluded.source,
                 updated_at=excluded.updated_at,
-                is_user_modified=excluded.is_user_modified
+                is_user_modified=excluded.is_user_modified,
+                sync_dirty=excluded.sync_dirty
             """,
-            (record_id, column, value, source, ts, is_user),
+            (record_id, column, value, source, ts, is_user, 1 if is_user else 0),
         )
 
     def all_overrides(self) -> Dict[Tuple[int, str], CellOverride]:
@@ -3928,6 +3935,7 @@ class ContractLedgerDAO:
         preview_url: str = "",
         download_url: str = "",
         raw_json: Optional[str] = None,
+        resurrect_deleted: bool = True,
     ) -> str:
         import uuid
 
@@ -3939,6 +3947,13 @@ class ContractLedgerDAO:
             or contract_stable_id(project_id, contract_name, vendor_name, contract_amount)
             or uuid.uuid4().hex
         )
+        if not resurrect_deleted:
+            existing = self.db.fetchone(
+                "SELECT is_deleted FROM cloud_contract_ledger WHERE org_id=? AND id=?",
+                (org_id, cid),
+            )
+            if existing is not None and int(existing["is_deleted"] or 0):
+                return cid
         amount = None if contract_amount is None else float(contract_amount)
         # raw_json 留给 M1 存合同头多选项目清单(project_ids)等扩展; None=不改既有值。
         keep_raw = raw_json is None
@@ -5603,6 +5618,17 @@ class SyncQueueDAO:
             (time.time(), queue_id),
         )
 
+    def mark_done_for_entity(self, entity_type: str, entity_key: str) -> int:
+        """Retire pending writes for one entity key after cloud-authoritative convergence."""
+        cur = self.db.execute(
+            """
+            UPDATE sync_queue SET status='done', updated_at=?
+            WHERE entity_type=? AND entity_key=? AND status='pending'
+            """,
+            (time.time(), entity_type, entity_key),
+        )
+        return int(cur.rowcount or 0)
+
     def mark_dead(self, queue_id: int, error: str = "") -> None:
         """试满 MAX_ATTEMPTS 仍失败的「毒丸」项 → 终态 ``dead``(同步硬化B6)。
 
@@ -5983,8 +6009,10 @@ class ConflictLogDAO:
         return int(row["n"]) if row else 0
 
     def has_unresolved(self, entity_type: str, entity_key: str) -> bool:
-        """该 (类型, 键) 是否已有未处理冲突——去重护栏: Lane A 冲突会每次拉取重算,
-        不去重会让 conflict_log 每 ~20 秒膨胀一行。一个键只保留一条未处理记录。"""
+        """该 (类型, 键) 是否已有未处理冲突。
+
+        旧同步路径曾用它给反复重算的冲突去重; 新的云端权威同步路径应保留每次新的本地草稿。
+        """
         row = self.db.fetchone(
             """
             SELECT 1 FROM conflict_log
@@ -5992,6 +6020,28 @@ class ConflictLogDAO:
             LIMIT 1
             """,
             (entity_type, entity_key),
+        )
+        return row is not None
+
+    def has_unresolved_value(
+        self,
+        entity_type: str,
+        entity_key: str,
+        *,
+        field_key: str = "",
+        local_value: str = "",
+        remote_value: str = "",
+    ) -> bool:
+        """Whether the exact same unresolved conflict value pair is already recorded."""
+        row = self.db.fetchone(
+            """
+            SELECT 1 FROM conflict_log
+            WHERE entity_type=? AND entity_key=? AND field_key=?
+              AND local_value=? AND remote_value=?
+              AND (resolution IS NULL OR resolution='')
+            LIMIT 1
+            """,
+            (entity_type, entity_key, field_key, local_value, remote_value),
         )
         return row is not None
 
