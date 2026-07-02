@@ -486,3 +486,43 @@ def test_grace_period_success_refreshes_cache(tmp_path, monkeypatch, qapp):
     assert ts_now is not None and int(float(ts_now)) > 0
     assert abs(time.time() - float(ts_now)) < 5
     db.close()
+
+
+def test_cache_fallback_uses_velopack_current_version(tmp_path, monkeypatch, qapp):
+    import time
+
+    from costflow.db import open_db
+    from costflow.services import update_checker
+    from costflow.services.update_checker import UpdateCheckService
+    from costflow.services.updater import UpdateInfo
+
+    db = open_db(str(tmp_path / "t.db"))
+    monkeypatch.setattr(
+        update_checker,
+        "_load_manifest_cache",
+        lambda db_: ({"latest_version": "2.1.20"}, time.time()),
+    )
+    monkeypatch.setattr(
+        "costflow.services.velopack_bridge.is_velopack_installed",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        "costflow.services.velopack_bridge.velopack_current_version",
+        lambda: "2.1.20",
+    )
+    seen = []
+
+    def fake_check_for_update(manifest, current):
+        seen.append(current)
+        return UpdateInfo(False, current, manifest["latest_version"])
+
+    monkeypatch.setattr(update_checker, "check_for_update", fake_check_for_update)
+    svc = UpdateCheckService("2.1.19", "https://x/manifest.json", db=db)
+    got = []
+    svc.checkFinished.connect(lambda info: got.append(info))
+
+    svc._handle_cache_fallback("network down")
+
+    assert seen == ["2.1.20"]
+    assert got[0].current_version == "2.1.20"
+    db.close()

@@ -10,6 +10,52 @@ import pytest
 
 from costflow.services import velopack_bridge as vb
 
+
+def test_vp_download_uses_direct_full_before_vpk_when_no_base(monkeypatch, tmp_path):
+    fake_vpk = tmp_path / "vpk.exe"
+    fake_vpk.write_bytes(b"x")
+    monkeypatch.setattr(vb, "vpk_executable", lambda: str(fake_vpk))
+    delta = vb.VelopackAsset(
+        package_id="CostFlow", version="2.1.21", asset_type="Delta", file_name="d.nupkg", size=20
+    )
+    full = vb.VelopackAsset(
+        package_id="CostFlow",
+        version="2.1.21",
+        asset_type="Full",
+        file_name="CostFlow-2.1.21-full.nupkg",
+        size=100,
+    )
+    chk = vb.VelopackCheckResult(
+        current_version="2.1.20",
+        latest_version="2.1.21",
+        available=True,
+        delta_asset=delta,
+        full_asset=full,
+        all_assets=[delta, full],
+    )
+    monkeypatch.setattr(vb, "vp_check", lambda *a, **k: chk)
+    monkeypatch.setattr(vb, "_find_base_full_for_delta", lambda assets, latest: None)
+    monkeypatch.setattr(
+        "subprocess.run",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("vpk should not be called")),
+    )
+
+    def fake_dl(base, asset, odir, prog, to):
+        assert asset is full
+        p = os.path.join(odir, asset.file_name)
+        with open(p, "wb") as fh:
+            fh.write(b"full")
+        return p
+
+    monkeypatch.setattr(vb, "_download_asset_httpx", fake_dl)
+    out = tmp_path / "o3"
+    out.mkdir()
+
+    nupkg = vb.vp_download("http://srv", output_dir=str(out))
+
+    assert nupkg.endswith("CostFlow-2.1.21-full.nupkg")
+
+
 # ============================================================================
 # 路径解析
 # ============================================================================
@@ -565,6 +611,15 @@ def test_vp_spawn_apply_raises_when_nupkg_missing(monkeypatch, tmp_path):
     _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
     with pytest.raises(vb.UpdateApplyFailed):
         vb.vp_spawn_apply(str(tmp_path / "nonexistent.nupkg"))
+
+
+def test_vp_spawn_apply_rejects_raw_delta(monkeypatch, tmp_path):
+    _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-delta.nupkg"
+    nupkg.write_bytes(b"pkg")
+
+    with pytest.raises(vb.UpdateApplyFailed, match="raw delta"):
+        vb.vp_spawn_apply(str(nupkg))
 
 
 def test_vp_apply_and_restart_calls_spawn_with_self_pid_then_exits(monkeypatch, tmp_path):

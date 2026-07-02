@@ -222,21 +222,32 @@ class UpdateCheckService(QObject):
 
         self._handle_cache_fallback(net_msg)
 
+    def _effective_current_version(self) -> str:
+        try:
+            from .velopack_bridge import is_velopack_installed, velopack_current_version
+
+            if is_velopack_installed():
+                return velopack_current_version() or self._current
+        except Exception:  # noqa: BLE001 - cache fallback must remain best-effort
+            pass
+        return self._current
+
     def _handle_cache_fallback(self, net_msg: str) -> None:
         """共用的缓存兜底分支: 在线失败 → 看缓存 → 走 7 天宽限期或 emit checkFailed."""
         # ★第二步: 在线拿不到, 看缓存。
         cached_manifest, cached_ts = _load_manifest_cache(self._db)
         if cached_manifest is not None and cached_ts > 0:
+            current_version = self._effective_current_version()
             # 对抗 review M5: cached_ts > now(时钟向前漂)→ age 负数 → 永远不过期。
             # 视为「时间不可信」, 取 |age| 后续走宽限期判定; 真未来戳照样会被 >7天 触发过期。
             age = abs(time.time() - cached_ts)
             if age <= self._grace:
                 # 宽限期内: 用缓存的 manifest 当结果, 用户照常工作。
-                info = check_for_update(cached_manifest, self._current)
+                info = check_for_update(cached_manifest, current_version)
                 self.checkFinished.emit(info)
                 return
             # 宽限期已过: 强制只读 + 单独标志让 UI 弹「请联网」。
-            info = check_for_update(cached_manifest, self._current)
+            info = check_for_update(cached_manifest, current_version)
             expired = UpdateInfo(
                 available=info.available,
                 current_version=info.current_version,

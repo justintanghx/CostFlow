@@ -35,7 +35,6 @@ def log_update_phase(msg: str) -> None:
     不再依赖截图。永不抛 (日志失败绝不能拖累升级本身)。
     """
     try:
-        import time
         from datetime import datetime
 
         appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
@@ -407,6 +406,21 @@ def _download_asset_httpx(
     return dest
 
 
+def _asset_sha256_matches(path: str, asset: VelopackAsset | None) -> bool:
+    if not asset or not asset.sha256:
+        return True
+    try:
+        import hashlib
+
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest().lower() == asset.sha256.lower()
+    except OSError:
+        return False
+
+
 def vp_download(
     url: str,
     *,
@@ -490,7 +504,12 @@ def vp_download(
                         f"vp_download DONE (delta→recon full) {os.path.basename(recon_full)} "
                         f"size={_sz} base={base_ver}"
                     )
-                    return recon_full
+                    if _asset_sha256_matches(recon_full, chk.full_asset):
+                        return recon_full
+                    log_update_phase(
+                        f"vp_download delta patch SHA256 mismatch size={_sz} "
+                        "-> direct full fallback"
+                    )
                 log_update_phase(
                     f"vp_download delta patch FAILED rc={pr.returncode} → full fallback; "
                     f"stderr={(pr.stderr or '')[-300:]}"
@@ -500,6 +519,11 @@ def vp_download(
                     f"vp_download delta skip (delta_asset={bool(chk.delta_asset)} "
                     f"base_full={'yes' if base else 'no'}) → full"
                 )
+            if chk.full_asset:
+                log_update_phase(
+                    f"vp_download direct full asset {chk.full_asset.file_name} before vpk fallback"
+                )
+                return _download_asset_httpx(url, chk.full_asset, output_dir, on_progress, timeout)
         except Exception as e:  # noqa: BLE001 — delta 尝试失败一律回退 full, 不让用户卡死
             log_update_phase(f"vp_download delta attempt failed → full fallback: {e}")
 
@@ -594,6 +618,8 @@ def vp_spawn_apply(
         raise NotVelopackInstalled()
     if not os.path.isfile(nupkg_path):
         raise UpdateApplyFailed(f"nupkg not found: {nupkg_path}")
+    if os.path.basename(nupkg_path).lower().endswith("-delta.nupkg"):
+        raise UpdateApplyFailed("refusing to apply raw delta package; expected full nupkg")
 
     packages_dir = os.path.join(root, "packages")
     os.makedirs(packages_dir, exist_ok=True)
