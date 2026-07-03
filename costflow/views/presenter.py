@@ -1917,6 +1917,17 @@ _COST_CODE_LEVEL_BG = ui_colors.COST_CODE_LEVEL_BG  # 单一来源(付款视角�
 _COST_CODE_DETAIL_BG = "#F5F6F8"  # 旧预算明细子节底色; Step 2 起明细移右键弹窗, 已不再用
 
 
+def _cost_code_outline_level(code: str, semantic_level: int) -> int:
+    """科目视角左侧折叠层级。
+
+    未分类不是标准三级科目；它是独立兜底组。折叠到一级/二级时小计行必须仍可见，
+    否则 footer 仍含未分类金额但用户可见表格看不到对应汇总。
+    """
+    if code == _NO_COST_CODE_LABEL:
+        return 1
+    return semantic_level or 3
+
+
 def _build_cost_code_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -1979,15 +1990,16 @@ def _build_cost_code_view(
         # 动态成本大改造 M6/需求3: Cost Code 列显示 "码␠描述"(合并); 裸码存 raw_cells 供分组/键用。
         cc_combined = ent.combined if ent else code
         # Group header row。科目视角重做 Step B: 给每个码的小计行打 cost_code_level(L1/L2/L3),
-        # 主 Grid 的 OutlineHeader 据此画左侧 +/- 缩进树折叠(默认全展开); 非标/未识别码当叶子(3)。
-        _cc_level = classify_cost_code_level(code) or (ent.level if ent and ent.level else 3)
+        # 主 Grid 的 OutlineHeader 据此画左侧 +/- 缩进树折叠(默认全展开)。
+        _cc_semantic_level = classify_cost_code_level(code) or (ent.level if ent and ent.level else 0)
+        _cc_outline_level = _cost_code_outline_level(code, _cc_semantic_level)
         header = GridRow(
             row_id=f"cc-{code}",
             record_id=-1,
             level=0,
             is_group=True,
-            background=_COST_CODE_LEVEL_BG.get(_cc_level, "#FFFFFF"),  # Step C: 清爽层级底色
-            cost_code_level=_cc_level,
+            background=_COST_CODE_LEVEL_BG.get(_cc_outline_level, "#FFFFFF"),  # Step C: 清爽层级底色
+            cost_code_level=_cc_outline_level,
         )
         header.cells["cc_code"] = cc_combined
         header.cells["cc_desc"] = cc_desc
@@ -2148,10 +2160,10 @@ def _build_cost_code_view(
         _scope_lines: List[str] = []
         _amount_lines: List[str] = []
         _have_names: Set[str] = set()  # 同一段循环里两列共用去重集, 保证逐行对齐。
-        # owner 2026-06-26 (Bug1): **一级行**(_cc_level==1)把下属各合同的合同额/已付**求和成一行**,
+        # owner 2026-06-26 (Bug1): **一级行**(_cc_semantic_level==1)把下属各合同的合同额/已付**求和成一行**,
         # 不再逐合同分行列出(截图: 一级行原显两行 4,780/— 与 14,350/—, 应合成 19,130/19,130)。
         # 二级/三级仍逐合同显示。翻成 `code in _footer_parents` 即可扩到二级(owner 现仅要一级)。
-        _aggregate_contract_row = _cc_level == 1
+        _aggregate_contract_row = _cc_semantic_level == 1
         _sum_x = 0.0  # Σ 下属合同合同额(去重后)
         _sum_y = 0.0  # Σ 下属合同已付
         _n_ct = 0  # 去重后合同份数

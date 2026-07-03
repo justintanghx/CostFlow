@@ -14,7 +14,7 @@ from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
 from costflow.services.outline import compute_outline_groups
 from costflow.split_engine import SplitEngine
-from costflow.views.grid import GridModel
+from costflow.views.grid import Grid, GridModel
 from costflow.views.grid_columns import ViewMode
 from costflow.views.presenter import build_rows, set_contract_match_context
 
@@ -91,6 +91,41 @@ class CostCodeTreeTest(unittest.TestCase):
         s, e = groups[idx["cc-06-00-0000"]]
         self.assertLessEqual(s, idx["cc-06-11-0010"])
         self.assertGreaterEqual(e, idx["cc-06-11-0010"])
+
+    def test_unclassified_summary_visible_when_collapsed_to_level_two(self):
+        recs = [_rec(90, "50", "")]
+        eng = SplitEngine(_proj(), self.idx)
+        for rec in recs:
+            eng.auto_split(rec)
+        rows = build_rows(
+            recs,
+            eng,
+            self.idx,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(_proj()),
+        )
+        unclassified_idx = next(
+            i for i, row in enumerate(rows) if row.raw_cells.get("cc_code") == "(未分类)"
+        )
+        unclassified = rows[unclassified_idx]
+        self.assertTrue(unclassified.is_group)
+        self.assertEqual(unclassified.cost_code_level, 1)
+        self.assertEqual(unclassified.cells.get("flow_amount"), "50.00")
+        self.assertEqual(unclassified.cells.get("split_amount"), "50.00")
+
+        grid = Grid()
+        grid.set_view_mode(ViewMode.COST_CODE)
+        grid.set_rows(rows)
+        grid.collapse_to_level(2)
+
+        self.assertFalse(grid.isRowHidden(unclassified_idx))
+        detail_rows = [
+            i
+            for i, row in enumerate(rows)
+            if row.record_id >= 0 and row.raw_cells.get("cc_code") == "(未分类)"
+        ]
+        self.assertTrue(detail_rows)
+        self.assertTrue(all(grid.isRowHidden(i) for i in detail_rows))
 
     def test_display_indentation(self):
         model = GridModel()
