@@ -420,10 +420,11 @@ class BackgroundRefreshService:
 
 
 def compute_row_hash(row: Mapping[str, Any]) -> str:
+    volatile_keys = {"imported_at", "updated_at", "source_artifact_path", "source_row", "raw_json"}
     normalized = {
         key: row.get(key)
         for key in sorted(row)
-        if key not in {"imported_at", "updated_at", "source_artifact_path", "raw_json"}
+        if key not in volatile_keys
     }
     return sha256_bytes(json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode("utf-8"))
 

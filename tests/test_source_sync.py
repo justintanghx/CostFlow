@@ -157,20 +157,23 @@ def test_pull_offline_when_table_missing(tmp_path):
     db.close()
 
 
-def test_sync_engine_wires_source_push_and_pull(tmp_path):
-    """SyncEngine.push/pull 把源数据整批通道接上: push 报 source_pushed, pull 报 source_applied。"""
+def test_sync_engine_does_not_auto_publish_source_cache(tmp_path):
+    """SyncEngine.push must not scan local flow_transactions and publish source batches."""
     from costflow.services.sync_engine import SyncEngine
 
     server = FakeServer()
     a = Database(str(tmp_path / "a.db"))
     _seed_source(a, "speed_lark", 3)
     push_res = SyncEngine(FakeCloud(server, user_id="alice"), a).push()
-    assert push_res["source_pushed"] == 1
+    assert push_res["source_pushed"] == 0
+    assert push_res["source_background_push_disabled"] is True
+    assert push_res["push_skipped_reason"] == "background_source_publish_disabled"
+    assert SOURCE_BATCH_TABLE not in server.tables
 
     b = Database(str(tmp_path / "b.db"))
     pull_res = SyncEngine(FakeCloud(server, user_id="bob"), b).pull()
-    assert pull_res["source_applied"] == ["speed_lark"]
-    assert FlowTransactionDAO(b).count() == 3
+    assert pull_res["source_applied"] == []
+    assert FlowTransactionDAO(b).count() == 0
     db_close(a, b)
 
 

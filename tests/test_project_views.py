@@ -2,10 +2,11 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import AuditLogDAO, Database, FlowTransactionDAO
+from costflow.db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
 from costflow.master_data_sync import FlowRecognitionService
 from costflow.project_map import Project, ProjectIndex, VendorIndex
 from costflow.schema import record_id_for_key
+from costflow.services.business_edit_service import CHANGE_ENVELOPE_PAYLOAD_KEY
 from costflow.services.project_views import (
     VIEW_COST_SUMMARY,
     VIEW_PROJECT_INFO,
@@ -309,6 +310,38 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(row.values["summary_dynamic_cost"], 1300)
         self.assertEqual(row.values["summary_budget_overrun"], 300)
         self.assertEqual(audits[-1]["new_value"], "700")
+
+    def test_project_profile_service_queues_change_envelopes(self):
+        service = ProjectProfileService(self.db)
+
+        service.update_field("P1", "cost_owner", "Dana", user_id="tester")
+        service.set_pending_cost_note("P1", "owner review", user_id="tester")
+        pending = SyncQueueDAO(self.db).pending(limit=10)
+        by_entity = {(row["entity_type"], row["entity_key"]): row["payload"] for row in pending}
+
+        profile_payload = by_entity[("project_profile", "P1")]
+        profile_envelope = profile_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
+        self.assertEqual(profile_envelope["entity"], "project_profile")
+        self.assertEqual(profile_envelope["primary_key"], {"org_id": "local", "project_id": "P1"})
+        self.assertEqual(profile_envelope["patch"], {"cost_owner": "Dana"})
+        self.assertEqual(profile_envelope["actor_user_id"], "tester")
+        self.assertEqual(profile_envelope["action"], "project_profile.update_field")
+        self.assertEqual(profile_envelope["base_revision"], 1)
+        self.assertTrue(profile_envelope["client_request_id"])
+
+        override_payload = by_entity[("project_cost_override", "P1:override_pending_cost_note")]
+        override_envelope = override_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
+        self.assertEqual(override_envelope["entity"], "project_cost_override")
+        self.assertEqual(
+            override_envelope["primary_key"],
+            {
+                "org_id": "local",
+                "project_id": "P1",
+                "field_key": "override_pending_cost_note",
+            },
+        )
+        self.assertEqual(override_envelope["patch"]["override_value"], "owner review")
+        self.assertEqual(override_envelope["reason"], "owner review")
 
     def test_cost_summary_filters_can_be_combined_and_cleared(self):
         self.seed_cost_summary_data()

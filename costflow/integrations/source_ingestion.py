@@ -22,7 +22,7 @@ from typing import Iterable
 from openpyxl import Workbook, load_workbook
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
-from costflow.db import DataSourceMetaDAO, Database, FlowTransactionDAO, open_db
+from costflow.db import Database, DataSourceMetaDAO, FlowTransactionDAO, open_db
 from costflow.paths import db_path
 
 from . import legacy_lark_ramp_transformer
@@ -101,11 +101,13 @@ def find_suspicious_amounts(rows) -> list[dict]:
         except (TypeError, ValueError):
             continue
         if abs(val) > SUSPICIOUS_AMOUNT_THRESHOLD:
-            out.append({
-                "request_no": str(row.get("request_no") or ""),
-                "amount": raw,
-                "reason": str(row.get("desc_reason") or "").strip()[:60],
-            })
+            out.append(
+                {
+                    "request_no": str(row.get("request_no") or ""),
+                    "amount": raw,
+                    "reason": str(row.get("desc_reason") or "").strip()[:60],
+                }
+            )
     return out
 
 
@@ -121,6 +123,7 @@ class SourceIngestionReport:
     identity_migrated: int = 0  # R1: 自动迁移手改的"消失旧流程→新出现同一笔"对数
     identity_reviews: int = 0  # R1: 中等把握、转人工复核的对数
     conflicts_logged: int = 0  # R2: 源改∩手改 写入 conflict_log 的待复核流程数
+    source_rows_queued: int = 0
     warnings: list[str] = field(default_factory=list)  # 非致命提示(不影响 ok)
 
     @property
@@ -179,6 +182,29 @@ def ingest_source_artifact(
             except Exception as e:  # noqa: BLE001 — 重导诊断是增益, 失败只记 warning 不阻断导入
                 report.warnings.append(f"重导诊断跳过(不影响导入数据): {e}")
         dao.replace_source(source_key, rows)
+        try:
+            from costflow.services.source_change_service import (
+                SourceChangeService,
+                source_row_delta_enabled,
+            )
+            from costflow.services.sync_contracts import MutationContext
+
+            if source_row_delta_enabled(db):
+                context = MutationContext.user_action(
+                    actor_user_id="local",
+                    action="source_import",
+                    entity_type="source",
+                    entity_key=source_key,
+                )
+                delta = SourceChangeService(db).record_source_snapshot(
+                    source_key,
+                    rows,
+                    context=context,
+                    import_batch_id=context.client_request_id,
+                )
+                report.source_rows_queued = int(delta.get("queued") or 0)
+        except Exception as e:  # noqa: BLE001 — row-delta staging must not block import
+            report.warnings.append(f"source row delta staging skipped: {e}")
         try:
             from costflow.services.split_cache import invalidate_source_split_cache
 
@@ -427,11 +453,7 @@ def flow_rows_from_legacy_analysis(
     imported_at = time.time()
     # ⑤ Payment 细分：冻结的 transformer 丢掉了源表 Level 列，这里按 Request No.
     # 把 4 个 Payment 细分类型补回去（仅 payment 源）。
-    level_map = (
-        load_payment_level_map(artifact_path)
-        if source_key == SOURCE_PAYMENT_LARK
-        else {}
-    )
+    level_map = load_payment_level_map(artifact_path) if source_key == SOURCE_PAYMENT_LARK else {}
     attachment_map = (
         load_lark_attachment_map(source_key, artifact_path)
         if source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
@@ -475,9 +497,7 @@ PAYMENT_LEVEL_TO_FLOW_TYPE = {
 
 _URL_RE = re.compile(r"https?://[^\"')\s,]+")
 _ATTACHMENT_COUNT_RE = re.compile(r"(\d+(?:\.0+)?)\s*attachment(?:\(s\)|s)?", re.IGNORECASE)
-_CELL_REF_RE = re.compile(
-    r"(?:'([^']+)'|([A-Za-z0-9_ \-（）()&]+))!\$?([A-Z]{1,3})\$?(\d+)"
-)
+_CELL_REF_RE = re.compile(r"(?:'([^']+)'|([A-Za-z0-9_ \-（）()&]+))!\$?([A-Z]{1,3})\$?(\d+)")
 _ATTACHMENT_HEADER_TERMS = (
     "attachment",
     "attachments",
@@ -598,7 +618,9 @@ def _referenced_cells(formula_text: object, wb_formula, wb_values) -> list[tuple
     return refs
 
 
-def _attachment_from_cell(cell, value_cell, wb_formula, wb_values, *, depth: int = 0) -> dict[str, str]:
+def _attachment_from_cell(
+    cell, value_cell, wb_formula, wb_values, *, depth: int = 0
+) -> dict[str, str]:
     if cell is None and value_cell is None:
         return {}
     url = ""

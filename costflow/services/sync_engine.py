@@ -34,6 +34,12 @@ from typing import Callable, Dict, List, Optional
 
 from ..db import ConflictLogDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
+from .source_change_service import (
+    SOURCE_ROW_ENTITY,
+    SOURCE_ROW_TABLE,
+    apply_cloud_source_row_to_flow,
+    source_row_delta_enabled,
+)
 
 #: 同一条队列项试满几次仍失败就跳过(留队列, 不无限重试)。
 MAX_ATTEMPTS = 5
@@ -132,6 +138,8 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
 CELL_STATE_MIRROR = os.environ.get("COSTFLOW_CELL_STATE_MIRROR", "0") == "1"
 if CELL_STATE_MIRROR:
     MIRROR_ENTITIES["cell_state"] = _Mirror("cell_state", ("record_id", "column"))
+if source_row_delta_enabled():
+    MIRROR_ENTITIES[SOURCE_ROW_ENTITY] = _Mirror(SOURCE_ROW_TABLE, ("source_key", "record_key"))
 
 
 class SyncEngine:
@@ -144,6 +152,14 @@ class SyncEngine:
         # #6(水位线 held-back 可观测·2026-06-27): 已写过持久警告的 etype(本会话内去重, 防每 ~20s
         # 一个 tick 把同一张卡住的表重复刷屏)。新会话重置 → 慢性卡住每次开 app 仍重新浮现一次。
         self._held_back_logged: set = set()
+
+    def _mirror_entities(self) -> dict[str, _Mirror]:
+        """Return active mirror entities for this client, including gray-gated lanes."""
+
+        mirrors = dict(MIRROR_ENTITIES)
+        if source_row_delta_enabled(self.db):
+            mirrors[SOURCE_ROW_ENTITY] = _Mirror(SOURCE_ROW_TABLE, ("source_key", "record_key"))
+        return mirrors
 
     # ---- push (车道 B 抽干 + 车道 A 顺带) ----
     def push(
@@ -177,7 +193,7 @@ class SyncEngine:
             qid = int(row["id"])
             etype = str(row["entity_type"] or "")
             attempts = int(row.get("attempts") or 0)
-            mirror = MIRROR_ENTITIES.get(etype)
+            mirror = self._mirror_entities().get(etype)
             if mirror is None:
                 # 别处处理 / 后续子步处理 → 留在队列, 不动。
                 result["skipped_unknown"] = int(result["skipped_unknown"]) + 1
@@ -221,16 +237,11 @@ class SyncEngine:
                     self.queue.mark_failed(qid, msg)
                     result["failed"] = int(result["failed"]) + 1
 
-        # M4.3 源数据整批同步: 检测各源(Speed/Payment/Ramp)是否变了, 变了就整批序列化推云。
-        try:
-            from .source_sync import SourceSyncService
-
-            src = SourceSyncService(
-                self.cloud, self.db, imported_by=str(getattr(self.cloud, "_user_id", "") or "local")
-            ).push()
-            result["source_pushed"] = src["pushed"]
-        except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
-            result["source_error"] = str(e)
+        # Cloud-ready hotfix: never infer source writes by scanning local cache.
+        # Source rows may only be queued by explicit user import/refresh services.
+        result["source_pushed"] = 0
+        result["source_background_push_disabled"] = True
+        result["push_skipped_reason"] = "background_source_publish_disabled"
 
         # 审计重做 Step2: 把本机新产生的审计行(修改记录/管理日志/单元格历史)追加推到云端。
         try:
@@ -431,6 +442,7 @@ class SyncEngine:
             # 内容本就相同, 只是本地版本落后 → 采用服务器元数据即可(不算冲突)。销账本条。
             if not differs:
                 self._write_remote(mirror, server, org_id, keyvals)
+                self._apply_source_row_display_if_needed(mirror, server, result)
                 self.queue.mark_done(qid)
                 return True
 
@@ -456,6 +468,7 @@ class SyncEngine:
             )
             result["occ_conflicts"] = int(result.get("occ_conflicts", 0)) + 1
             self._write_remote(mirror, server, org_id, keyvals)
+            self._apply_source_row_display_if_needed(mirror, server, result)
             self.queue.mark_done(qid)
             return True
         except Exception:  # noqa: BLE001 — 握手失败退回普通重试(不销账), 绝不静默丢
@@ -504,7 +517,7 @@ class SyncEngine:
         # 把主线程的状态栏刷新饿死几十秒(日志 _safe_sync 写风暴)。批量只把 N 次抢锁并成 1 次, 不改写入内容。
         watermarks_to_advance: List[tuple] = []
         # 注册表顺序即「主表先于子表」(contract_ledger 在 lines 前), dict 保序。
-        for etype, mirror in (() if mirror_pull_skipped else MIRROR_ENTITIES.items()):
+        for etype, mirror in () if mirror_pull_skipped else self._mirror_entities().items():
             try:
                 wm = self._pull_watermark(etype)
                 remote_rows = self.cloud.pull_rows(mirror.table, wm)
@@ -561,8 +574,9 @@ class SyncEngine:
         try:
             from .source_sync import SourceSyncService
 
+            row_sources = list(result.get("source_applied") or [])
             src = SourceSyncService(self.cloud, self.db).pull()
-            result["source_applied"] = src["applied"]
+            result["source_applied"] = list(dict.fromkeys(row_sources + list(src["applied"])))
         except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
             result["source_error"] = str(e)
 
@@ -815,10 +829,7 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
-                    and int(
-                        (local_row.get("is_user_modified") if local_row else 0) or 0
-                    )
-                    == 1
+                    and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and self._split_content_differs(local_row, remote)
                 ):
                     self._record_cloud_authority_conflict(
@@ -840,10 +851,7 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
-                    and int(
-                        (local_row.get("is_user_modified") if local_row else 0) or 0
-                    )
-                    == 1
+                    and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and int((local_row.get("is_deleted") if local_row else 0) or 0) == 0
                     and self._cell_state_content_differs(local_row, remote)
                 ):
@@ -870,6 +878,12 @@ class SyncEngine:
             write_remote["server_updated_at"] = rts
             write_remote["source"] = "cloud"
         self._write_remote(mirror, write_remote, org_id, keyvals)
+        if mirror.table == SOURCE_ROW_TABLE:
+            changed_source = apply_cloud_source_row_to_flow(self.db, write_remote)
+            if changed_source:
+                applied_sources = result.setdefault("source_applied", [])
+                if isinstance(applied_sources, list) and changed_source not in applied_sources:
+                    applied_sources.append(changed_source)
         result["applied"] = int(result["applied"]) + 1
         # #9(B 端刷视图): 记下应用了的实体类型, UI 线程据此补刷显示相关但现有路径不覆盖的表。
         ents = result.get("applied_entities")
@@ -905,6 +919,20 @@ class SyncEngine:
                 f"VALUES({', '.join('?' for _ in names)})",
                 tuple(data[c] for c in names),
             )
+
+    def _apply_source_row_display_if_needed(
+        self, mirror: _Mirror, row: Dict[str, object], result: Dict[str, object]
+    ) -> None:
+        """Keep source-row OCC resolution aligned with the visible source cache."""
+
+        if mirror.table != SOURCE_ROW_TABLE:
+            return
+        source_key = apply_cloud_source_row_to_flow(self.db, row)
+        if not source_key:
+            return
+        sources = list(result.get("source_applied") or [])
+        sources.append(source_key)
+        result["source_applied"] = list(dict.fromkeys(sources))
 
     def converge_if_needed(
         self, *, progress: Optional[Callable[[str], None]] = None
@@ -959,7 +987,8 @@ class SyncEngine:
         水位线用与 pull 循环**同一** ``_pull_watermark``, 服务器逐表 ``exists(updated_at>wm)`` 与本地逐表
         pull 判定一致; 空表(无行)→服务器 exists=false 不误报、慢表(水位线低)→exists 查得到不漏报。"""
         try:
-            wms = {MIRROR_ENTITIES[et].table: self._pull_watermark(et) for et in MIRROR_ENTITIES}
+            mirrors = self._mirror_entities()
+            wms = {mirrors[et].table: self._pull_watermark(et) for et in mirrors}
             changed = self.cloud.any_changes_since(wms)
         except Exception:  # noqa: BLE001 — 取水位线/RPC 调用失败(含 cloud 无此方法)→ 不跳过(fail-safe)
             return False
@@ -1008,7 +1037,7 @@ class SyncEngine:
     # 「两边都有但内容不同」的并发冲突 = 留给后续「版本号乐观锁(OCC)」阶段处理; 本步只做安全补缺口。
     def reset_all_pull_watermarks(self) -> None:
         """把所有镜像表的拉取水位线清零 → 下次 pull 全量重取(对账补齐用)。"""
-        for etype in MIRROR_ENTITIES:
+        for etype in self._mirror_entities():
             self._set_pull_watermark(etype, 0.0)
 
     def enqueue_missing_local_rows(
@@ -1020,7 +1049,7 @@ class SyncEngine:
         只跳过该表, 不连累其余。"""
         progress = progress or (lambda m: None)
         n = 0
-        for etype, mirror in MIRROR_ENTITIES.items():
+        for etype, mirror in self._mirror_entities().items():
             progress(f"核对 {mirror.table} …")
             try:
                 remote = self.cloud.pull_rows(mirror.table, 0.0)

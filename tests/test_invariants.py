@@ -12,6 +12,7 @@ from costflow.services.contract_matching import LedgerContract
 from costflow.services.sync_engine import MIRROR_ENTITIES
 
 _SQL = "admin_service/sync_hardening.sql"
+_SOURCE_SQL = "admin_service/source_sync.sql"
 
 
 def _handshake_whitelist():
@@ -43,6 +44,30 @@ def test_append_only_channels_never_get_occ():
     whitelist = _handshake_whitelist()
     for t in ("cloud_source_batches", "cloud_audit_log", "cloud_source_version_records"):
         assert t not in whitelist, f"{t} 是 append-only/rev=1 通道, 不可挂 OCC(会断同步)"
+
+
+def test_source_row_delta_sql_has_base_hash_occ():
+    import pathlib
+
+    txt = pathlib.Path(_SOURCE_SQL).read_text(encoding="utf-8").lower()
+    assert "create table if not exists public.cloud_source_rows" in txt
+    assert "primary key (org_id, source_key, record_key)" in txt
+    assert "alter table public.cloud_source_rows enable row level security" in txt
+    assert "create policy cloud_source_rows_rw" in txt
+    assert "create or replace function public.cf_reject_stale_source_row()" in txt
+    assert "new.base_row_hash" in txt and "old.row_hash" in txt
+    assert "raise exception 'stale write (occ):" in txt
+    assert "create trigger cf_reject_stale_source_row before update" in txt
+
+
+def test_legacy_source_batches_sql_remains_without_occ_reject():
+    import pathlib
+
+    txt = pathlib.Path(_SOURCE_SQL).read_text(encoding="utf-8").lower()
+    batch_section = txt.split("create table if not exists public.cloud_source_rows", 1)[0]
+    assert "create table if not exists public.cloud_source_batches" in batch_section
+    assert "cf_reject_stale_write" not in batch_section
+    assert "cf_reject_stale_source_row" not in batch_section
 
 
 # ─────────────────────────────────────────────────────────────────────────────

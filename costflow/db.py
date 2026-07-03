@@ -15,7 +15,7 @@ Tables:
     data_source_meta     Last refresh status per external data source.
     external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
     flow_transactions    Canonical Speed/Payment/Ramp rows imported from online exports.
-    cloud_*              Local mirrors for Supabase business tables.
+    cloud_*              Local mirrors for Supabase business/source tables.
     sync_queue           Local-first write queue for cloud sync.
     audit_log            Append-only business audit entries.
     conflict_log         Local/remote sync conflict records.
@@ -47,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 
 # 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
@@ -1382,6 +1382,7 @@ class Database:
         self._ensure_master_source_columns()
         self._ensure_cell_state_sync_columns()
         self._ensure_contract_ledger_link_columns()
+        self._ensure_cloud_source_rows()
         self._ensure_outbox_triggers()
 
     def _ensure_cell_state_sync_columns(self) -> None:
@@ -1430,6 +1431,37 @@ class Database:
                     )
                 except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
                     pass
+
+    def _ensure_cloud_source_rows(self) -> None:
+        """Cloud-ready row-level source mirror used by the explicit source outbox lane."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_source_rows (
+                org_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                row_hash TEXT NOT NULL DEFAULT '',
+                base_row_hash TEXT DEFAULT '',
+                payload_json TEXT DEFAULT '',
+                source_row INTEGER,
+                source_updated_at TEXT,
+                import_batch_id TEXT DEFAULT '',
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                updated_by TEXT DEFAULT '',
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                client_request_id TEXT DEFAULT '',
+                raw_json TEXT,
+                PRIMARY KEY (org_id, source_key, record_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_source_rows_updated
+                ON cloud_source_rows(updated_at);
+            CREATE INDEX IF NOT EXISTS idx_cloud_source_rows_source
+                ON cloud_source_rows(org_id, source_key, is_deleted);
+            """
+        )
 
     def _ensure_outbox_triggers(self) -> None:
         """同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。

@@ -17,7 +17,7 @@ from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
 from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
 from ..schema import record_id_for_key, split_multi_token
-
+from .business_edit_service import CHANGE_ENVELOPE_PAYLOAD_KEY, BusinessEditService
 
 VIEW_COST_SUMMARY = "cost_summary"
 VIEW_PROJECT_INFO = "project_info"
@@ -626,6 +626,7 @@ class ProjectProfileService:
         self.org_id = org_id
         self.audit = AuditLogDAO(db)
         self.sync_queue = SyncQueueDAO(db)
+        self.business_edits = BusinessEditService(db, org_id=org_id)
 
     def update_field(
         self,
@@ -641,10 +642,11 @@ class ProjectProfileService:
         if field_key == "area_type":
             value = _normalize_area_type(value)
         old_row = self.db.fetchone(
-            f"SELECT {field_key} FROM cloud_project_profile WHERE org_id=? AND project_id=?",
+            f"SELECT {field_key}, revision FROM cloud_project_profile WHERE org_id=? AND project_id=?",
             (self.org_id, project_id),
         )
         old_value = "" if old_row is None else old_row[field_key]
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         now = str(time.time())
         self.db.execute(
             f"""
@@ -669,11 +671,24 @@ class ProjectProfileService:
             source_window=source_window,
             created_by=user_id,
         )
+        payload = {"org_id": self.org_id, "project_id": project_id, field_key: value}
+        envelope = self.business_edits.mirror_update(
+            entity_type="project_profile",
+            entity_key=project_id,
+            primary_key={"org_id": self.org_id, "project_id": project_id},
+            patch={field_key: value},
+            actor_user_id=user_id,
+            action="project_profile.update_field",
+            project_id=project_id,
+            base_revision=base_revision,
+            source_module="costflow.services.project_views.ProjectProfileService.update_field",
+        )
+        payload[CHANGE_ENVELOPE_PAYLOAD_KEY] = self.business_edits.payload(envelope)
         self.sync_queue.enqueue(
             entity_type="project_profile",
             entity_key=project_id,
             action="upsert",
-            payload={"org_id": self.org_id, "project_id": project_id, field_key: value},
+            payload=payload,
         )
 
     def set_pending_cost_override(
@@ -725,12 +740,13 @@ class ProjectProfileService:
     ) -> None:
         old_row = self.db.fetchone(
             """
-            SELECT override_value FROM cloud_project_cost_overrides
+            SELECT override_value, revision FROM cloud_project_cost_overrides
             WHERE org_id=? AND project_id=? AND field_key=?
             """,
             (self.org_id, project_id, field_key),
         )
         old_value = "" if old_row is None else old_row["override_value"]
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         # S2 集中写入闸(#50 批4·服务层): 同一项目覆盖内容全等重写 → **跳 mirror 写 + 跳 sync enqueue**
         # (去同步 churn), 但**审计照旧不变**(本就每次编辑都 append 含 no-op, 不动审计覆盖, 守 owner 审计铁律)。
         # 业务列 = override_value/default_value_at_edit/reason/is_deleted(is_deleted=0 → 软删态因不等而复活)。
@@ -790,18 +806,40 @@ class ProjectProfileService:
             created_by=user_id,
         )
         if not skip:
-            self.sync_queue.enqueue(
+            payload = {
+                "org_id": self.org_id,
+                "project_id": project_id,
+                "field_key": field_key,
+                "override_value": _stringify(value),
+                "default_value_at_edit": _stringify(default_value_at_edit),
+                "reason": reason,
+            }
+            envelope = self.business_edits.mirror_update(
                 entity_type="project_cost_override",
                 entity_key=f"{project_id}:{field_key}",
-                action="upsert",
-                payload={
+                primary_key={
                     "org_id": self.org_id,
                     "project_id": project_id,
                     "field_key": field_key,
+                },
+                patch={
                     "override_value": _stringify(value),
                     "default_value_at_edit": _stringify(default_value_at_edit),
                     "reason": reason,
                 },
+                actor_user_id=user_id,
+                action="project_cost_override.upsert",
+                project_id=project_id,
+                base_revision=base_revision,
+                reason=reason,
+                source_module="costflow.services.project_views.ProjectProfileService._upsert_override",
+            )
+            payload[CHANGE_ENVELOPE_PAYLOAD_KEY] = self.business_edits.payload(envelope)
+            self.sync_queue.enqueue(
+                entity_type="project_cost_override",
+                entity_key=f"{project_id}:{field_key}",
+                action="upsert",
+                payload=payload,
             )
 
 

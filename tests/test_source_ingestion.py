@@ -7,11 +7,14 @@ from unittest.mock import patch
 from openpyxl import Workbook
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
+from costflow.db import Database, SettingsDAO
 from costflow.integrations import legacy_lark_ramp_transformer
+from costflow.integrations import source_ingestion as si
 from costflow.integrations.source_ingestion import (
     load_lark_attachment_map,
     transform_artifact_to_flow_rows,
 )
+from costflow.services.source_change_service import SOURCE_ROW_ENTITY
 
 
 class SourceIngestionTest(unittest.TestCase):
@@ -194,6 +197,56 @@ class SourceIngestionTest(unittest.TestCase):
 
         self.assertEqual(attachments["REQ-COUNT"]["attachment_count"], "2")
         self.assertEqual(attachments["REQ-COUNT"].get("url") or "", "")
+
+
+def test_ingest_source_artifact_stages_source_row_deltas_from_explicit_import(
+    tmp_path, monkeypatch
+):
+    db = Database(str(tmp_path / "t.db"))
+    rows = [
+        {
+            "record_key": "speed_lark:REQ-1",
+            "source_key": SOURCE_SPEED_LARK,
+            "request_no": "REQ-1",
+            "amount": "100",
+            "payee": "Vendor A",
+            "source_row": 1,
+            "updated_at": "1.0",
+            "imported_at": "1.0",
+        },
+        {
+            "record_key": "speed_lark:REQ-2",
+            "source_key": SOURCE_SPEED_LARK,
+            "request_no": "REQ-2",
+            "amount": "200",
+            "payee": "Vendor B",
+            "source_row": 2,
+            "updated_at": "1.0",
+            "imported_at": "1.0",
+        },
+    ]
+    SettingsDAO(db).set("sync.source_row_delta_enabled", "1")
+    monkeypatch.setattr(si, "_IDENTITY_MIGRATE", False)
+    monkeypatch.setattr(si, "_CONFLICT_DIAGNOSE", False)
+    monkeypatch.setattr(si, "transform_artifact_to_flow_rows", lambda *_args: rows)
+
+    report = si.ingest_source_artifact(SOURCE_SPEED_LARK, str(tmp_path / "speed.xlsx"), db)
+
+    assert report.ok
+    assert report.rows_imported == 2
+    assert report.source_rows_queued == 2
+    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 2
+    assert db.fetchone("SELECT COUNT(*) AS n FROM cloud_source_rows")["n"] == 2
+    queued = db.fetchall(
+        "SELECT entity_type, entity_key, payload_json FROM sync_queue ORDER BY entity_key"
+    )
+    assert [row["entity_type"] for row in queued] == [SOURCE_ROW_ENTITY, SOURCE_ROW_ENTITY]
+    assert [row["entity_key"] for row in queued] == [
+        "speed_lark:speed_lark:REQ-1",
+        "speed_lark:speed_lark:REQ-2",
+    ]
+    assert all('"outbox_created_by": "user_action"' in row["payload_json"] for row in queued)
+    db.close()
 
 
 if __name__ == "__main__":

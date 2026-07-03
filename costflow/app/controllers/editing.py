@@ -1645,12 +1645,27 @@ class EditingMixin:
             return
         if not self._v2_guard_edit("合同台账"):
             return
-        cid = str(row_id or "").removeprefix("ledger-").partition("::")[0].strip()
+        body = str(row_id or "").removeprefix("ledger-")
+        if body.startswith("ct-"):
+            body = body[3:]
+        cid = body.partition("::")[0].strip()
         if not cid:
             return
         dao = ContractLedgerDAO(self._costflow_db)
         cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
         if cur is None:
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(f"[ledger] add_line_miss row_id={row_id!r} cid={cid!r}")
+            except Exception:
+                pass
+            from PyQt6.QtWidgets import QMessageBox
+
+            QMessageBox.information(
+                self, "合同台账", "未找到这份合同，可能已被刷新或同步移除；已刷新合同台账。"
+            )
+            self._v2_recalc_and_refresh()
             return
         pids = contract_project_ids(cur)
         try:
@@ -1693,12 +1708,40 @@ class EditingMixin:
         if not cid or not lid:
             return  # 只删具体明细行(合同头行无 lid)
         try:
+            existing = self._costflow_db.fetchone(
+                "SELECT contract_id, is_deleted FROM cloud_contract_ledger_lines "
+                "WHERE org_id='local' AND id=?",
+                (lid,),
+            )
+            if existing is not None:
+                cid = str(existing["contract_id"] or cid).strip() or cid
             now = str(_t.time())
-            self._costflow_db.execute(
+            cur = self._costflow_db.execute(
                 "UPDATE cloud_contract_ledger_lines SET is_deleted=1, deleted_at=?, "
                 "raw_json=?, updated_at=?, revision=revision+1 WHERE org_id='local' AND id=?",
                 (now, json.dumps({"user_edited": True}), now, lid),
             )
+            if int(getattr(cur, "rowcount", 0) or 0) <= 0:
+                try:
+                    from costflow.services import perf_log
+
+                    perf_log.write(
+                        f"[ledger] delete_line_miss row_id={row_id!r} cid={cid!r} lid={lid!r}"
+                    )
+                except Exception:
+                    pass
+                from PyQt6.QtWidgets import QMessageBox
+
+                if existing is None:
+                    QMessageBox.information(
+                        self,
+                        "合同台账",
+                        "未找到这条明细行，可能已被刷新或同步移除；已刷新合同台账。",
+                    )
+                else:
+                    QMessageBox.information(self, "合同台账", "这条明细行已删除；已刷新合同台账。")
+                self._v2_recalc_and_refresh()
+                return
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 

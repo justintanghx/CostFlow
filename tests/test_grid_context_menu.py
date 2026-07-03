@@ -142,6 +142,28 @@ class GridContextMenuTest(unittest.TestCase):
         )
         self.assertTrue(menu.actions())
 
+    def test_extra_action_trigger_ignores_checked_argument(self):
+        from costflow.views.grid_context_menu import GridContextMenuSection
+
+        parent = QWidget()
+        calls = []
+        menu = build_grid_context_menu(
+            GridContextMenuRequest(
+                parent=parent,
+                global_pos=parent.mapToGlobal(parent.rect().topLeft()),
+                service_actions=(),
+                on_service_action=lambda _aid: None,
+                extra_sections=(
+                    GridContextMenuSection(
+                        actions=[("删除明细行", lambda: calls.append("deleted"), True)]
+                    ),
+                ),
+            )
+        )
+        action = next(a for a in menu.actions() if a.text() == "删除明细行")
+        action.triggered.emit(True)
+        self.assertEqual(calls, ["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

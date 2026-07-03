@@ -42,9 +42,9 @@ def force_local_over_cloud(db, conflict: Dict[str, object], *, resolved_by: str)
 
 def _force_cell_state(db, conflict: Dict[str, object], payload: Dict[str, object]) -> bool:
     local_row = payload.get("local_row") if isinstance(payload.get("local_row"), dict) else None
-    record_id = (
-        local_row.get("record_id") if local_row else payload.get("record_id")
-    ) or str(conflict.get("entity_key") or "").split(":", 1)[0]
+    record_id = (local_row.get("record_id") if local_row else payload.get("record_id")) or str(
+        conflict.get("entity_key") or ""
+    ).split(":", 1)[0]
     column = (local_row.get("column") if local_row else payload.get("column")) or conflict.get(
         "field_key"
     )
@@ -99,7 +99,17 @@ def _force_mirror_row(db, etype: str, payload: Dict[str, object]) -> bool:
     if "updated_at" in cols:
         data["updated_at"] = str(time.time())
     if "revision" in cols and mirror.table not in SyncEngine._WALL_CLOCK_ONLY_TABLES:
-        data["revision"] = int(payload.get("server_revision") or 0) + 1
+        server_row = (
+            payload.get("server_row") if isinstance(payload.get("server_row"), dict) else {}
+        )
+        data["revision"] = (
+            int(payload.get("server_revision") or server_row.get("revision") or 0) + 1
+        )
+    if mirror.table == "cloud_source_rows" and "base_row_hash" in cols:
+        server_row = (
+            payload.get("server_row") if isinstance(payload.get("server_row"), dict) else {}
+        )
+        data["base_row_hash"] = str(server_row.get("row_hash") or "")
     if not data:
         return False
     names = list(data)

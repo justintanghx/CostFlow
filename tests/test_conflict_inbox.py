@@ -6,6 +6,7 @@ DAO 层(unresolved_count / has_unresolved / resolve_all)纯本地, 无网络; �
 from __future__ import annotations
 
 from costflow.db import ConflictLogDAO, open_db
+from costflow.services.source_change_service import SOURCE_ROW_ENTITY, SOURCE_ROW_TABLE
 
 
 def _append(db, etype, key, **kw):
@@ -179,6 +180,75 @@ def test_inbox_force_local_requires_edit_permission(qapp, tmp_path):
         assert not dlg.btn_force_local.isEnabled()
     finally:
         dlg.close()
+    db.close()
+
+
+def test_force_local_source_row_rebases_to_current_cloud_hash(tmp_path, monkeypatch):
+    import costflow.services.sync_engine as se
+    from costflow.services.conflict_resolution import force_local_over_cloud
+
+    monkeypatch.setitem(
+        se.MIRROR_ENTITIES,
+        SOURCE_ROW_ENTITY,
+        se._Mirror(SOURCE_ROW_TABLE, ("source_key", "record_key")),
+    )
+    db = open_db(str(tmp_path / "t.db"))
+    local_row = {
+        "org_id": "local",
+        "source_key": "speed_lark",
+        "record_key": "lark-1",
+        "row_hash": "local-draft-hash",
+        "base_row_hash": "old-cloud-hash",
+        "payload_json": '{"amount":"150"}',
+        "updated_at": "1.0",
+        "revision": 2,
+        "is_deleted": 0,
+    }
+    db.execute(
+        """
+        INSERT INTO cloud_source_rows(
+            org_id, source_key, record_key, row_hash, base_row_hash,
+            payload_json, updated_at, revision, is_deleted
+        ) VALUES(?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            local_row["org_id"],
+            local_row["source_key"],
+            local_row["record_key"],
+            local_row["row_hash"],
+            local_row["base_row_hash"],
+            local_row["payload_json"],
+            local_row["updated_at"],
+            local_row["revision"],
+            local_row["is_deleted"],
+        ),
+    )
+    _append(
+        db,
+        SOURCE_ROW_ENTITY,
+        "speed_lark:lark-1",
+        payload={
+            "table": SOURCE_ROW_TABLE,
+            "entity_type": SOURCE_ROW_ENTITY,
+            "entity_key": "speed_lark:lark-1",
+            "local_row": local_row,
+            "server_row": {"row_hash": "current-cloud-hash", "revision": 7},
+            "server_revision": 7,
+        },
+    )
+
+    conflict = ConflictLogDAO(db).unresolved()[0]
+    assert force_local_over_cloud(db, conflict, resolved_by="me") is True
+
+    row = db.fetchone("SELECT base_row_hash, revision FROM cloud_source_rows")
+    assert row["base_row_hash"] == "current-cloud-hash"
+    assert int(row["revision"]) == 8
+    queued = db.fetchone(
+        "SELECT entity_type, entity_key, status FROM sync_queue WHERE entity_type=?",
+        (SOURCE_ROW_ENTITY,),
+    )
+    assert (queued["entity_key"], queued["status"]) == ("speed_lark:lark-1", "pending")
+    assert ConflictLogDAO(db).unresolved_count() == 0
     db.close()
 
 

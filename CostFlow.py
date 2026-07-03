@@ -10,7 +10,44 @@ intentionally small so the familiar ``python CostFlow.py`` keeps working:
 scripts that referenced ``CostFlow.MainWindow``).
 """
 
-from costflow.app.bootstrap import install_requirements
+import os
+import sys
+from datetime import datetime
+
+_VELOPACK_HOOK_PREFIX = "--veloapp-"
+
+
+def _is_velopack_lifecycle_hook(argv: list[str]) -> bool:
+    """Return true for Velopack lifecycle hooks that must not boot the app."""
+
+    return any(str(arg).startswith(_VELOPACK_HOOK_PREFIX) for arg in argv)
+
+
+def _append_early_update_log(msg: str) -> None:
+    """Write to the existing update log without importing the costflow package."""
+
+    try:
+        appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+        log_dir = os.path.join(appdata, "CostFlow")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "update.log")
+        line = f"{datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} {msg}\n"
+        with open(log_path, "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(line)
+    except Exception:  # noqa: BLE001 - logging must never block an installer hook.
+        pass
+
+
+def _run_velopack_lifecycle_hook(argv: list[str]) -> int:
+    hook_args = [str(arg) for arg in argv if str(arg).startswith(_VELOPACK_HOOK_PREFIX)]
+    _append_early_update_log(f"velopack_hook ignored args={' '.join(hook_args)}")
+    return 0
+
+
+if __name__ == "__main__" and _is_velopack_lifecycle_hook(sys.argv[1:]):
+    raise SystemExit(_run_velopack_lifecycle_hook(sys.argv[1:]))
+
+from costflow.app.bootstrap import install_requirements  # noqa: E402
 
 install_requirements()
 
@@ -82,10 +119,8 @@ def _run_self_test(out_path: str) -> int:
 
 
 if __name__ == "__main__":
-    import sys as _sys
-
-    if "--self-test" in _sys.argv:
-        idx = _sys.argv.index("--self-test")
-        out = _sys.argv[idx + 1] if idx + 1 < len(_sys.argv) else "costflow_selftest.txt"
+    if "--self-test" in sys.argv:
+        idx = sys.argv.index("--self-test")
+        out = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else "costflow_selftest.txt"
         raise SystemExit(_run_self_test(out))
     main()

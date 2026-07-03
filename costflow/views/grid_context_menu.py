@@ -98,7 +98,7 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
         for label, handler, enabled in section.actions:
             act = menu.addAction(_ml(label))
             act.setEnabled(enabled)
-            act.triggered.connect(handler)
+            act.triggered.connect(lambda _checked=False, h=handler: h())
 
 
 def build_grid_context_menu(request: GridContextMenuRequest) -> QMenu:

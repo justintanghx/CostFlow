@@ -497,6 +497,40 @@ class ContractLedgerDAOTest(unittest.TestCase):
         w._v2_recognize_all_contract_scopes()
         self.assertEqual(self.dao.lines_for(cid), [], "★删除的明细行不应被重识别补回(删除持久)")
 
+    def test_ledger_delete_line_miss_is_visible_and_refreshes(self):
+        from unittest.mock import patch
+
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        refreshed = []
+        w._v2_recalc_and_refresh = lambda *a, **k: refreshed.append(True)
+        with patch("PyQt6.QtWidgets.QMessageBox.information") as info:
+            w._v2_ledger_delete_line("ledger-MISSING::no-such-line")
+        self.assertEqual(refreshed, [True])
+        self.assertTrue(info.called)
+
+    def test_ledger_add_line_accepts_contract_block_row_id(self):
+        cid = self.dao.upsert_contract("local", contract_name="可新增", project_id="S0001")
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        w._v2_ledger_mark_just_added = lambda *a, **k: None
+        w._v2_ledger_add_line(f"ledger-ct-{cid}::some-line")
+        lines = self.dao.lines_for(cid)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(json.loads(lines[0]["raw_json"])["user_edited"])
+
+    def test_ledger_add_line_miss_is_visible_and_refreshes(self):
+        from unittest.mock import patch
+
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        refreshed = []
+        w._v2_recalc_and_refresh = lambda *a, **k: refreshed.append(True)
+        with patch("PyQt6.QtWidgets.QMessageBox.information") as info:
+            w._v2_ledger_add_line("ledger-ct-MISSING::some-line")
+        self.assertEqual(refreshed, [True])
+        self.assertTrue(info.called)
+
     def test_recognize_all_still_runs_for_untouched_contract(self):
         # 反向守卫: 没被用户碰过的合同, 自动重识别照常(空码 → 识别成 03-31-0010), 冻结闸不误伤。
         cid = self.dao.upsert_contract(
