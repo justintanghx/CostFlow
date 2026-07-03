@@ -176,6 +176,35 @@ class ContractAmountFormatTest(unittest.TestCase):
         self.assertEqual(header.cells["subject_contract_amount"], "30,600.00 / 490.00")
         self.assertNotIn("61,300.00", header.cells["subject_contract_amount"])
 
+    def test_contract_amount_uses_current_code_split_not_row_contract_amount(self):
+        recs = [_rec(303, "Cailong Li", "4500", sw_cost_code="06-11-0010")]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict = {
+            "contract_id": "C-MULTI",
+            "name": "multi-code interior contract",
+            "amount": 1300.0,  # belongs to another Cost Code, not the displayed row
+            "total_amount": 61300.0,
+            "vendor": "VEN-0681 Cailong Li",
+            "contract_method": "Labor",
+            "splits": [("06-11-0010", 4500.0), ("22-01-0010", 1300.0)],
+            "cost_code": "22-01-0010",
+        }
+        contracts_by_row = {rid2row[303]: cdict}
+        set_contract_match_context(
+            {"06-11-0010": ["multi-code interior contract"]},
+            set(),
+            {"06-11-0010": 4500.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
+
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+
+        self.assertEqual(header.cells["subject_contract_amount"], "4,500.00 / 4,500.00")
+        self.assertNotIn("1,300.00", header.cells["subject_contract_amount"])
+
     def test_paid_is_sum_of_attributed_split_amount(self):
         # 同合同 3 笔流程 split_amount 1000/2000/3000 → Y=6000; 别合同流程 4000 → 不计。
         recs = [

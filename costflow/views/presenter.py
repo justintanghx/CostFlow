@@ -2172,7 +2172,7 @@ def _build_cost_code_view(
         for _c in _ct_for_code.values():
             _nm = str(_c.get("name") or "")
             _scope_lines.append(_format_contract_scope_line(_c))
-            _x = _to_float(_c.get("amount"))
+            _x = _contract_split_amount_for_codes(_c, _rollup_set)
             _y = _paid_for_contract(total_bucket, contracts_by_row, _c.get("contract_id") or "")
             _amount_lines.append(f"{_fmt_amount(_x)} / {_format_amount_or_dash(_y)}")
             _have_names.add(_nm)
@@ -2195,7 +2195,7 @@ def _build_cost_code_view(
                 if not _nm or _nm in _have_names:
                     continue
                 _scope_lines.append(_format_contract_scope_line(_c))
-                _x = _to_float(_c.get("amount"))
+                _x = _contract_split_amount_for_codes(_c, _rollup_set)
                 # total_amount 缺/为 0 → "— / —"(金额未知, 区别于"已签 0 元已付 0"的非常态)。
                 _amount_lines.append(f"{_fmt_amount(_x)} / —" if _x else "— / —")
                 _have_names.add(_nm)
