@@ -10,6 +10,7 @@ from typing import Any
 
 from ..db import Database, FlowTransactionDAO, SettingsDAO
 from ..master_data_sync import LOCAL_ORG_ID
+from .business_edit_service import ensure_change_envelope_payload
 from .source_versioning import compute_row_hash
 from .sync_contracts import ChangeEnvelope, MutationContext
 
@@ -228,6 +229,13 @@ class SourceChangeService:
             "client_request_id": context.client_request_id,
             "outbox_created_by": "user_action",
         }
+        payload = ensure_change_envelope_payload(
+            payload,
+            entity_type=SOURCE_ROW_ENTITY,
+            entity_key=f"{source_key}:{record_key}",
+            action=action,
+            source_module="costflow.services.source_change_service.SourceChangeService._enqueue",
+        )
         conn.execute(
             """
             INSERT INTO sync_queue(

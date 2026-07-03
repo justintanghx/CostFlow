@@ -246,10 +246,15 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 Cloud-ready sync note (2026-07-03): production PostgreSQL now has
 `cloud_source_rows` with RLS and OCC. Desktop clients enable the row-delta lane
 per-machine through local setting `sync.source_row_delta_enabled=1` (or the
-emergency `COSTFLOW_SOURCE_ROW_DELTA_SYNC=1` override). Project profile and
-pending-cost edits begin the business-write migration by attaching
-`ChangeEnvelope` metadata in `sync_queue` through `BusinessEditService`; existing
-local mirror writes and UI behavior are unchanged.
+emergency `COSTFLOW_SOURCE_ROW_DELTA_SYNC=1` override). `cloud_source_batches`
+is now production read-only fallback for desktop clients; whole-source writes are
+kept behind service-role maintenance. Business writes attach `ChangeEnvelope`
+metadata in `sync_queue` through explicit services or the `SyncQueueDAO`
+fallback; existing local mirror writes and UI behavior are unchanged.
+Local rescue requests use `cloud_rescue_requests`: a user submits a selected
+project package, the row syncs like any mirror entity, and admin approval applies
+the package locally before re-enqueueing accepted business rows through the
+standard `ChangeEnvelope`/`sync_queue` path.
 
 ## 8. 关键文件地图
 

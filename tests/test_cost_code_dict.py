@@ -109,6 +109,29 @@ class CostCodeDictTest(unittest.TestCase):
         self.assertEqual(codes[-1], "")  # 空白新增行置底
         self.assertEqual(codes[:-1], ["02-00-0000", "06-09-0000", "06-11-0010", "10-00-0000"])
 
+    def test_subject_view_uses_normalized_cost_code_order_for_manual_additions(self):
+        from costflow.project_map import ProjectIndex, ProjectResolver
+        from costflow.split_engine import SplitEngine
+        from costflow.views.grid_columns import ViewMode
+        from costflow.views.presenter import build_rows
+
+        dao = CostCodeDictDAO(self.db)
+        dao.upsert("local", "33-80-0000", description="Communications Utilities")
+        dao.upsert("local", "07-10-0020", description="Waterproofing Materials")
+
+        idx = load_cost_codes_from_db(self.db)
+        self.assertEqual([e.code for e in idx.ordered], ["07-10-0020", "33-80-0000"])
+
+        rows = build_rows(
+            [],
+            SplitEngine(ProjectIndex([]), idx),
+            idx,
+            view_mode=ViewMode.COST_CODE,
+            project_resolver=ProjectResolver(ProjectIndex([])),
+        )
+        codes = [r.raw_cells.get("cc_code") for r in rows if r.is_group]
+        self.assertEqual(codes[:2], ["07-10-0020", "33-80-0000"])
+
 
 if __name__ == "__main__":
     unittest.main()

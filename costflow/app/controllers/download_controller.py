@@ -20,9 +20,39 @@ import webbrowser
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-from costflow.constants import SAVE_MODE_DIRECT
+from costflow.constants import SAVE_MODE_DIRECT, SOURCE_PAYMENT_LARK, SOURCE_SPEED_LARK
 from costflow.integrations import DownloadWorker
 from costflow.text_utils import build_task_dir, clean_text, parse_int
+
+
+def _record_value(record, *keys: str):
+    for key in keys:
+        if isinstance(record, dict):
+            value = record.get(key)
+        elif hasattr(record, "get"):
+            value = record.get(key)
+        else:
+            value = getattr(record, key, "")
+        if clean_text(value):
+            return value
+    return ""
+
+
+def _apply_resolved_link(record, url: str, count: str = "") -> None:
+    if isinstance(record, dict):
+        record["link"] = url
+        record["url"] = url
+        record["has_attachment"] = "Yes"
+        if count:
+            record["attachment_count"] = parse_int(count)
+            record["attachment_count_text"] = count
+        return
+    effective = getattr(record, "effective", None)
+    if isinstance(effective, dict):
+        effective["url"] = url
+        effective["has_attachment"] = "Yes"
+        if count:
+            effective["attachment_count"] = count
 
 
 class DownloadMixin:
@@ -35,6 +65,76 @@ class DownloadMixin:
         from costflow.app.legacy_adapter import record_to_legacy_dict
 
         return record_to_legacy_dict(rec)
+
+    def _v2_can_resolve_record_link(self, record) -> bool:
+        source_key = clean_text(_record_value(record, "source_key"))
+        return bool(
+            source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+            and clean_text(_record_value(record, "source_artifact_path"))
+            and clean_text(_record_value(record, "request_no", "process_id"))
+        )
+
+    def _v2_resolve_record_link(self, record) -> str:
+        url = clean_text(_record_value(record, "url", "link"))
+        if url:
+            return url
+        if not self._v2_can_resolve_record_link(record):
+            return ""
+        source_key = clean_text(_record_value(record, "source_key"))
+        artifact_path = clean_text(_record_value(record, "source_artifact_path"))
+        request_no = clean_text(_record_value(record, "request_no", "process_id"))
+        cache_key = (source_key, artifact_path, request_no)
+        cache = getattr(self, "_v2_lark_attachment_link_cache", None)
+        if cache is None:
+            cache = {}
+            self._v2_lark_attachment_link_cache = cache
+        if cache_key not in cache:
+            try:
+                from costflow.integrations.source_ingestion import (
+                    resolve_lark_attachment_for_request,
+                )
+
+                cache[cache_key] = resolve_lark_attachment_for_request(
+                    source_key, artifact_path, request_no
+                )
+            except Exception as e:
+                print(f"resolve lark attachment link failed request={request_no}: {e}")
+                cache[cache_key] = {}
+        attachment = cache.get(cache_key) or {}
+        url = clean_text(attachment.get("url"))
+        if not url:
+            return ""
+        count = clean_text(attachment.get("attachment_count"))
+        _apply_resolved_link(record, url, count)
+        self._v2_persist_resolved_record_link(record, url, count)
+        return url
+
+    def _v2_persist_resolved_record_link(self, record, url: str, count: str = "") -> None:
+        record_key = clean_text(_record_value(record, "record_key"))
+        db = getattr(self, "_costflow_db", None)
+        if not db or not record_key:
+            return
+        try:
+            if count:
+                db.execute(
+                    """
+                    UPDATE flow_transactions
+                    SET url=?, attachment_count=?, has_attachment='Yes'
+                    WHERE record_key=?
+                    """,
+                    (url, count, record_key),
+                )
+            else:
+                db.execute(
+                    """
+                    UPDATE flow_transactions
+                    SET url=?, has_attachment='Yes'
+                    WHERE record_key=?
+                    """,
+                    (url, record_key),
+                )
+        except Exception as e:
+            print(f"persist resolved lark link failed record_key={record_key}: {e}")
 
     def _v2_download_single_row(self, record_id: int) -> None:
         """Right-click "下载此行附件" — delegate to the legacy single-row downloader.
@@ -480,7 +580,7 @@ class DownloadMixin:
         record = self.record_at_model_row(row)
         if not record:
             return
-        url = clean_text(record.get("link", ""))
+        url = self._v2_resolve_record_link(record)
         if not url:
             QMessageBox.information(self, "提示", "该流程没有链接。")
             return

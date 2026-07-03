@@ -146,7 +146,7 @@ class SourceIngestionTest(unittest.TestCase):
                 [
                     "202602130135",
                     "Entity Expense",
-                    '=HYPERLINK("https://example.com/invoice.pdf","invoice")',
+                    '==HYPERLINK("https://example.com/invoice.pdf","2 attachment(s)")',
                 ]
             )
             wb.save(path)
@@ -167,7 +167,108 @@ class SourceIngestionTest(unittest.TestCase):
 
         self.assertEqual(rows[0]["url"], "https://example.com/invoice.pdf")
         self.assertEqual(rows[0]["has_attachment"], "Yes")
-        self.assertEqual(rows[0]["attachment_count"], "")
+        self.assertEqual(rows[0]["attachment_count"], "2")
+
+    def test_download_mixin_lazily_resolves_missing_payment_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(
+                [
+                    "202602130136",
+                    "Entity Expense",
+                    '==HYPERLINK("https://example.com/lazy.pdf","2 attachment(s)")',
+                ]
+            )
+            wb.save(path)
+
+            from costflow.app.controllers.download_controller import DownloadMixin
+
+            class Stub(DownloadMixin):
+                _costflow_db = None
+
+            record = {
+                "record_key": "payment_lark:request:202602130136",
+                "source_key": SOURCE_PAYMENT_LARK,
+                "source_artifact_path": path,
+                "process_id": "202602130136",
+                "link": "",
+                "has_attachment": "无",
+                "attachment_count": "2 attachment(s)",
+            }
+
+            url = Stub()._v2_resolve_record_link(record)
+
+        self.assertEqual(url, "https://example.com/lazy.pdf")
+        self.assertEqual(record["link"], "https://example.com/lazy.pdf")
+        self.assertEqual(record["has_attachment"], "Yes")
+        self.assertEqual(record["attachment_count"], 2)
+
+    def test_lark_attachment_count_text_is_normalized_and_marks_attached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(["202601300073", "Project Expense", "1 attachment(s)"])
+            wb.save(path)
+
+            with patch(
+                "costflow.integrations.source_ingestion.legacy_lark_ramp_transformer.analyze_workbook",
+                return_value=[
+                    {
+                        "流程编号/时间": "202601300073",
+                        "流程状态": "Approved",
+                        "流程是否有附件": "无",
+                        "流程附件URL": "",
+                        "流程附件数量": "1 attachment(s)",
+                    }
+                ],
+            ):
+                rows = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, path)
+
+        self.assertEqual(rows[0]["has_attachment"], "Yes")
+        self.assertEqual(rows[0]["attachment_count"], "1")
+
+    def test_payment_internal_attachment_reference_backfills_count_to_flow_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(
+                [
+                    "202601300074",
+                    "Project Expense",
+                    "=HYPERLINK(\"#'Attachment Source'!$B\"&ROW("
+                    "'Attachment Source'!$B2),'Attachment Source'!$B2)",
+                ]
+            )
+            ref = wb.create_sheet("Attachment Source")
+            ref["B2"] = "3 attachment(s)"
+            wb.save(path)
+
+            with patch(
+                "costflow.integrations.source_ingestion.legacy_lark_ramp_transformer.analyze_workbook",
+                return_value=[
+                    {
+                        "流程编号/时间": "202601300074",
+                        "流程状态": "Approved",
+                        "流程是否有附件": "无",
+                        "流程附件URL": "",
+                        "流程附件数量": "",
+                    }
+                ],
+            ):
+                rows = transform_artifact_to_flow_rows(SOURCE_PAYMENT_LARK, path)
+
+        self.assertEqual(rows[0]["has_attachment"], "Yes")
+        self.assertEqual(rows[0]["attachment_count"], "3")
 
     def test_lark_internal_attachment_reference_reads_display_count(self):
         with tempfile.TemporaryDirectory() as tmp:

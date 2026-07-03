@@ -395,6 +395,24 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(
             prefs.hidden_columns("tester", VIEW_PROJECT_INFO), ("project_info_roof_area",)
         )
+        pending = SyncQueueDAO(self.db).pending(limit=20)
+        by_entity = {(row["entity_type"], row["entity_key"]): row["payload"] for row in pending}
+        custom_envelope = by_entity[("custom_column", f"{VIEW_COST_SUMMARY}:custom_risk")][
+            CHANGE_ENVELOPE_PAYLOAD_KEY
+        ]
+        self.assertEqual(custom_envelope["entity"], "custom_column")
+        self.assertEqual(custom_envelope["action"], "custom_column.soft_delete")
+        self.assertEqual(custom_envelope["patch"], {"is_deleted": 1})
+        pref_envelope = by_entity[("user_column_pref", f"tester:{VIEW_COST_SUMMARY}")][
+            CHANGE_ENVELOPE_PAYLOAD_KEY
+        ]
+        self.assertEqual(pref_envelope["entity"], "user_column_pref")
+        self.assertEqual(pref_envelope["action"], "user_column_pref.set_view_preferences")
+        self.assertEqual(
+            pref_envelope["primary_key"],
+            {"org_id": "local", "user_id": "tester", "view_key": VIEW_COST_SUMMARY},
+        )
+        self.assertIn("summary_budget_amount", pref_envelope["patch"]["preferences_json"])
 
     def test_project_token_mapping_add_remove_restore_updates_cache_and_audit(self):
         FlowTransactionDAO(self.db).replace_source(
@@ -426,6 +444,13 @@ class ProjectViewsTest(unittest.TestCase):
         flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
         self.assertEqual(mapping["mapping_state"], "manual_override")
         self.assertEqual(flow["recognized_project_state"], "manual_override")
+        pending = SyncQueueDAO(self.db).pending(limit=10)
+        first_payload = {
+            (row["entity_type"], row["entity_key"]): row["payload"] for row in pending
+        }[("project_mapping", "P2")]
+        first_envelope = first_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
+        self.assertEqual(first_envelope["action"], "project_mapping.upsert")
+        self.assertEqual(first_envelope["patch"]["project_id"], "P2")
 
         service.remove_token_from_project("P2", user_id="tester")
         flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
@@ -437,6 +462,13 @@ class ProjectViewsTest(unittest.TestCase):
         self.assertEqual(flow["recognized_project_id"], "P2")
         self.assertEqual(flow["recognized_project_method"], "exact_id")
         self.assertIn("restore_automatic", [row["action"] for row in audits])
+        pending = SyncQueueDAO(self.db).pending(limit=10)
+        final_payload = {
+            (row["entity_type"], row["entity_key"]): row["payload"] for row in pending
+        }[("project_mapping", "P2")]
+        final_envelope = final_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
+        self.assertEqual(final_envelope["action"], "project_mapping.restore_automatic")
+        self.assertEqual(final_envelope["patch"]["is_deleted"], 1)
 
     def test_project_info_area_formulas_and_cost_summary_area_type_metrics(self):
         info_row = ProjectInfoPresenter(self.db).build_view().confirmed_rows[0]

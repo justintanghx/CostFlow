@@ -44,6 +44,19 @@ def test_parse_int(value, expected):
     assert tu.parse_int(value) == expected
 
 
+@pytest.mark.parametrize(
+    "has_attachment,attachment_count,expected",
+    [
+        ("无", "2 attachment(s)", "有/2"),
+        ("有", "1 attachment(s)", "有/1"),
+        ("Yes", "", "有"),
+        ("No", "", "无"),
+    ],
+)
+def test_attachment_display_parses_lark_count_text(has_attachment, attachment_count, expected):
+    assert tu.attachment_display(has_attachment, attachment_count) == expected
+
+
 def test_normalize_for_search():
     assert tu.normalize_for_search("Hello, World! 123") == "helloworld123"
     assert tu.normalize_for_search("门牌 A-1") == "门牌a1"

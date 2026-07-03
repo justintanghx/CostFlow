@@ -61,6 +61,8 @@ def record_to_legacy_dict(rec) -> Dict[str, Any]:
     record = {
         "record_id": rec.record_id,
         "record_key": getattr(rec, "record_key", ""),
+        "source_key": rec.get("source_key"),
+        "source_artifact_path": rec.get("source_artifact_path"),
         "excel_row": rec.excel_row,
         "source_type": source_type,
         "display_type": rec.display_flow_type,

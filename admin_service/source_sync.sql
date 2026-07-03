@@ -38,8 +38,12 @@ create index if not exists idx_source_batches_updated
 -- RLS: 登录用户可读写, 未登录拒(与其余镜像表一致)。幂等(策略已存在则先删再建)。
 alter table public.cloud_source_batches enable row level security;
 drop policy if exists cloud_source_batches_rw on public.cloud_source_batches;
-create policy cloud_source_batches_rw on public.cloud_source_batches
-    for all to authenticated using (true) with check (true);
+drop policy if exists cloud_source_batches_ro on public.cloud_source_batches;
+create policy cloud_source_batches_ro on public.cloud_source_batches
+    for select to authenticated using (true);
+revoke all privileges on table public.cloud_source_batches from anon, authenticated;
+grant select on table public.cloud_source_batches to authenticated;
+grant all privileges on table public.cloud_source_batches to service_role;
 
 -- A2 服务器统一盖时间戳: 让本表 updated_at 也走服务器时钟(与 LWW/水位线一致)。
 -- 依赖 sync_hardening.sql 已建好的 public.cf_stamp_server_time() 函数(先跑那个)。

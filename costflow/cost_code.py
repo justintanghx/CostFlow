@@ -224,8 +224,11 @@ def load_cost_codes(folder_or_path: str) -> CostCodeIndex:
 def load_cost_codes_from_db(db, org_id: str = "local") -> CostCodeIndex:
     """Build a :class:`CostCodeIndex` from ``cloud_cost_code_dict`` (DB).
 
-    Rows are ordered by ``sort_index`` then ``code`` to preserve workbook order.
+    Rows are ordered by normalized Cost Code so manually added subjects land in
+    their natural subject-view position instead of staying at append order.
     Falls back to an empty index on any error (e.g. table missing / db None)."""
+    from .services.cost_code_utils import normalise_cost_code
+
     try:
         rows = db.fetchall(
             "SELECT code, description, desc_zh, scope_en, scope_zh, level, sort_index "
@@ -257,6 +260,14 @@ def load_cost_codes_from_db(db, org_id: str = "local") -> CostCodeIndex:
             level=level,
             sort_index=sort_index,
         ))
+    entries.sort(
+        key=lambda e: (
+            normalise_cost_code(e.code),
+            e.description.casefold(),
+            e.desc_zh.casefold(),
+            e.sort_index,
+        )
+    )
     return CostCodeIndex(entries)
 
 

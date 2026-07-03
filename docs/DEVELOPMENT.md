@@ -154,7 +154,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | AI analysis | `costflow/services/ai.py`, `costflow/workers/ai_worker.py` | Send selected rows to a configured LLM provider; results rendered in the grid. |
 | Translation | `costflow/services/translate.py`, `costflow/workers/translate_worker.py` | Translate text fields via a provider; key stored in keyring. |
 | Data-source import | `costflow/services/data_sources.py`, `costflow/services/budget_import.py`, `costflow/services/project_budget_import.py` | Import external snapshots and budgets into the DB; the redesign budget service previews multi-sheet or single-project budget files, detects dynamic header rows and writes project-level budget batches/rows. |
-| Local data foundation | `costflow/db.py` | Own SQLite migrations, local Supabase mirror tables, `cloud_source_rows` row-delta staging, `flow_transactions` project/vendor recognition cache columns, `sync_queue`, `audit_log`, `conflict_log`, and `cell_state` sync metadata (`sync_dirty`, `server_updated_at`). |
+| Local data foundation | `costflow/db.py` | Own SQLite migrations, local Supabase mirror tables, `cloud_source_rows` row-delta staging, `cloud_rescue_requests` local-data rescue requests, `flow_transactions` project/vendor recognition cache columns, `sync_queue`, `audit_log`, `conflict_log`, and `cell_state` sync metadata (`sync_dirty`, `server_updated_at`). |
 | Shared field catalog | `costflow/field_catalog.py`, `costflow/views/grid_columns.py` | Define the frozen UI redesign field keys, prefixes, source-column mappings and legacy grid-column bridge so presenters, grids, imports, filters, formulas and reports can share one dictionary. |
 | Master data sync & recognition cache | `costflow/master_data_sync.py`, `costflow/project_map.py`, `costflow/db.py` | Mirror Project/Vendor master rows into local SQLite, reuse the existing project/vendor resolvers, and write automatic recognition results into `flow_transactions.recognized_*` cache columns. |
 | Project cost summary / project info redesign services | `costflow/services/project_views.py`, `costflow/services/business_edit_service.py`, `costflow/views/grid_columns.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/editing.py`, `costflow/app/controllers/grid_controller.py` | Build Phase 4/5/6 project cost summary and project info presenters from local SQLite mirror tables; expose the cost summary and Project Info PyQt grid views, formula fields, custom-column management, service-backed column preferences, permission-aware editable fields and project profile writes with audit/sync queue entries. Project profile and pending-cost writes now attach cloud-ready `ChangeEnvelope` metadata through `BusinessEditService`. |
@@ -171,6 +171,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Filter debounce | `costflow/app/controllers/filtering.py` | `FilteringMixin` debounces `_v2_apply_filters` with a 200 ms `QTimer` so rapid filter changes coalesce before grid refresh. |
 | View session cache (L3) | `costflow/services/view_session_cache.py` | **Stub only** — `ViewSessionCache` is implemented but not wired (`MainWindow._v2_view_session_cache_obj = None`). Planned L3 in-process grid payload cache; filter debouncing is separate (see row above). |
 | Cloud sync | `costflow/services/sync_engine.py`, `costflow/services/cloud.py`, `costflow/services/source_sync.py`, `costflow/services/source_change_service.py`, `costflow/services/audit_sync.py` | Background push/pull orchestration for mirror tables, Lane A `cell_state`, source pull, row-delta source staging and audit rows. `SyncEngine.push()` no longer scans local `flow_transactions` and whole-source-publishes `cloud_source_batches`; only explicit user import/refresh can stage source-row outbox entries. `SYNC_IDLE_PRECHECK` / `cf_any_changes` only skips the mirror-table pull loop; side lanes still run on online pull. The current cloud row is the post-sync display authority: stale local writes are retired, local drafts are saved to `conflict_log`, and only the conflict inbox's explicit overwrite action can queue a new write. |
+| Local data rescue | `costflow/services/local_rescue_service.py`, `costflow/views/local_rescue_dialog.py` | Lets a user package project-scoped local mirror data into `cloud_rescue_requests`; an admin must approve the request before accepted rows are applied locally and re-enqueued through the normal `ChangeEnvelope`/`sync_queue` path. |
 | Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
 | Crash guard | `costflow/services/error_guard.py` | Global excepthook + per-thread guard logging to `data/logs`. |
 | UI/data redesign contract | `docs/ui_redesign/` | Frozen design documents for the next CostFlow interface, Supabase data model, formulas, permissions, source versioning and rollout phases. |
@@ -407,10 +408,16 @@ artifact is not already a readable source workbook.
 Speed and Payment Lark imports additionally scan the source workbook attachment
 columns for external hyperlinks, `HYPERLINK(...)` formulas, internal
 `#'Sheet'!$AP512`-style references and `N attachment(s)` display text by request
-number. They backfill `url`, `has_attachment` and `attachment_count` only when
-the legacy transformer left those fields blank; display uses `有/N` when a count
-is known, `有` when only an attachment is known, and `无` otherwise. Ramp remains
-`有/无` because its source does not expose a reliable count.
+number. They backfill `url`, normalize `N attachment(s)` into numeric
+`attachment_count`, and force `has_attachment=Yes` whenever a positive count is
+known, including rows where the unchanged legacy transformer returned `无`.
+Display code also parses older cached `N attachment(s)` values, so existing
+imports render `有/N`; rows with only an attachment flag render `有`, and rows
+without an attachment render `无`. Ramp remains `有/无` because its source does
+not expose a reliable count. If older Payment rows already in SQLite have a
+blank `url`, the open-link path lazily resolves the original source workbook's
+`HYPERLINK(...)` formula text by request number, updates the in-memory row and
+persists the recovered URL locally before opening it.
 
 `flow_transactions` columns are split into business fields, recognition cache
 fields and sync/audit fields. Business fields mirror `schema.COLUMN_KEYS`: `flow_type`, `request_no`,
@@ -503,7 +510,9 @@ roof totals now summing main-house plus ADU inputs. The grid supports direct
 draft-row project creation, editable plot area and main-house 3F area, and a
 `是否展示` dropdown that drives only the cost-summary display gate. Cost summary
 uses the normalized `area_type` key to choose `building_area` or `living_area`
-for area and unit metric formulas.
+for area and unit metric formulas. The Project Info `面积求和` band shows
+`主屋+ADU建筑面积求和`, `主屋建筑面积求和`, `ADU建筑面积求和`, then
+`生活面积求和` before the main-house and ADU input bands.
 
 Phase 7 adds `services.project_budget_import` for project-level budget imports.
 It reads CSV/Excel workbooks offline, scans candidate header rows instead of
@@ -583,12 +592,29 @@ the local setting `sync.source_row_delta_enabled=1` or the emergency
 scan `flow_transactions` to publish source data.
 
 Phase 11.2 adds `services.business_edit_service` as the first shared
-`ChangeEnvelope` builder for business edits. `ProjectProfileService.update_field`
-and pending-cost override writes still update the local mirror table first, but
+`ChangeEnvelope` builder for business edits. `ProjectProfileService.update_field`,
+pending-cost override writes, project mapping changes, user column preferences
+and custom-column definitions still update the local mirror table first, but
 their `sync_queue` payloads now include `_change_envelope` metadata: actor,
-action, primary key, patch, base revision, source module and request id. This is
+action, primary key, patch, base revision, source module and request id. Any
+remaining legacy path that calls `SyncQueueDAO.enqueue` without an explicit
+envelope receives a conservative inferred envelope at the queue boundary. This is
 the migration bridge toward cloud API/outbox writes without changing current UI
 behavior.
+
+Phase 11.3 adds local-data rescue for pre-fix clients whose user edits were left
+in local SQLite after old sync queue items reached `dead`. Users submit a
+project-scoped rescue request from the account menu; the request syncs as
+`cloud_rescue_requests` and contains only the package explicitly selected by
+that user. Admin approval applies the package to the admin client and creates
+normal business queue entries (`project_master`, `project_profile`, `split_row`,
+`cost_code_override`, `project_cost_override`) so the accepted recovery follows
+the same cloud write path as current edits.
+
+Production `cloud_source_batches` is now read-only fallback for desktop clients:
+authenticated users keep `SELECT`, anon/authenticated write grants are revoked,
+and service-role/postgres maintenance remains available. Whole-source client
+publishing stays disabled; explicit source imports use `cloud_source_rows`.
 
 Phase 12 adds `services.special_modules` for the first service-layer version of
 the labor, worker, contract and supplier modules. Labor recognition parses payee,
@@ -1040,10 +1066,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 7 |
 | Packages (dirs with `__init__.py`) | 9 |
-| Modules (`.py` files) | 211 |
-| Classes | 345 |
-| Module-level functions | 1072 |
-| Methods (functions inside classes) | 2549 |
+| Modules (`.py` files) | 213 |
+| Classes | 347 |
+| Module-level functions | 1087 |
+| Methods (functions inside classes) | 2581 |
 
 ### Cluster: `costflow (root)`
 
@@ -1060,7 +1086,7 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_code.py` | 2 | 5 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_logic.py` | 1 | 10 | 0 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 15 | 0 | Shared cost rollup helpers for all v2 grid views. |
-| `costflow/db.py` | 32 | 5 | 267 | Local SQLite store for all user-writable state. |
+| `costflow/db.py` | 32 | 5 | 269 | Local SQLite store for all user-writable state. |
 | `costflow/dynamic_cost.py` | 0 | 6 | 0 | 「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。 |
 | `costflow/field_catalog.py` | 2 | 6 | 0 | Shared field catalog for the CostFlow UI/data redesign. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
@@ -1072,7 +1098,7 @@ _Foundation / domain modules (package root)._
 | `costflow/project_map.py` | 10 | 24 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 15 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
 | `costflow/split_engine.py` | 6 | 3 | 61 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
-| `costflow/text_utils.py` | 0 | 15 | 0 | Pure text / record parsing helpers. |
+| `costflow/text_utils.py` | 0 | 16 | 0 | Pure text / record parsing helpers. |
 | `costflow/ui_colors.py` | 1 | 0 | 0 | CostFlow 单元格「颜色设计语言」——全应用唯一颜色来源 + 图例。 |
 | `costflow/unit_loader.py` | 0 | 1 | 0 | Unit dropdown loader (Phase 6.4). |
 
@@ -1085,7 +1111,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/__init__.py` | 0 | 0 | 0 | Application-layer helpers used while ``CostFlow.py`` remains the entry point. |
 | `costflow/app/bootstrap.py` | 0 | 2 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
-| `costflow/app/main_window.py` | 1 | 3 | 191 | CostFlow desktop application window and entry point. |
+| `costflow/app/main_window.py` | 1 | 3 | 192 | CostFlow desktop application window and entry point. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -1095,7 +1121,7 @@ _MainWindow controller mixins (one responsibility each)._
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
 | `costflow/app/controllers/analysis.py` | 1 | 0 | 135 | Summary views, data imports, AI analysis and translation for the main window. |
-| `costflow/app/controllers/download_controller.py` | 1 | 0 | 33 | Download workflow + legacy-table bridge for the main window. |
+| `costflow/app/controllers/download_controller.py` | 1 | 2 | 36 | Download workflow + legacy-table bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 6 | 0 | 78 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 43 | Filtering, header-state and search behavior for the CostFlow main window. |
 | `costflow/app/controllers/grid_controller.py` | 1 | 0 | 110 | Grid rendering, matrix mode and column-state behavior for the main window. |
@@ -1117,7 +1143,7 @@ _Browser-automation workers (Lark / Ramp / downloads)._
 | `costflow/integrations/lark_refresh.py` | 6 | 0 | 45 | Lark bitable export workers (Speed Lark / Payment Lark). |
 | `costflow/integrations/legacy_lark_ramp_transformer.py` | 0 | 9 | 0 |  |
 | `costflow/integrations/ramp_refresh.py` | 1 | 0 | 72 | Ramp transactions export worker. |
-| `costflow/integrations/source_ingestion.py` | 1 | 32 | 1 | Persist online or manually imported source artifacts into SQLite. |
+| `costflow/integrations/source_ingestion.py` | 1 | 35 | 1 | Persist online or manually imported source artifacts into SQLite. |
 
 ### Cluster: `costflow/workers`
 
@@ -1150,7 +1176,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/browser_runtime.py` | 0 | 4 | 0 | Playwright 浏览器内核解析 —— 让 Lark/Ramp 抓取在「打包件没带 chromium」时也能跑。 |
 | `costflow/services/budget_import.py` | 1 | 11 | 0 | Strict Budget CSV/Excel import. |
 | `costflow/services/budget_recognition.py` | 1 | 18 | 2 | Dictionary-based Cost Code recognition for project-budget rows (Feature 2). |
-| `costflow/services/business_edit_service.py` | 1 | 0 | 3 | Cloud-ready envelopes for explicit business edits. |
+| `costflow/services/business_edit_service.py` | 1 | 4 | 3 | Cloud-ready envelopes for explicit business edits. |
 | `costflow/services/cache.py` | 2 | 0 | 21 | Auto-cache service (item 14). |
 | `costflow/services/cache_coordinator.py` | 2 | 4 | 9 | Unified presenter / view cache with revision-based invalidation. |
 | `costflow/services/cert_installer.py` | 0 | 3 | 0 | 自签代码签名 CA 检测 + 安装到用户机信任库. |
@@ -1188,6 +1214,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/i18n.py` | 1 | 9 | 13 | 界面中英切换(大改造III req#4, E 批) —— 轻量 JSON 词条机制(非 Qt .ts/.qm)。 |
 | `costflow/services/indicator_views.py` | 0 | 8 | 0 | 指标分析(需求3)数据层 —— 大改造III C2。 |
 | `costflow/services/local_ai.py` | 0 | 3 | 0 | 本地 Ollama 配置存取（2026-06-24 大改造·瘦身）。 |
+| `costflow/services/local_rescue_service.py` | 1 | 5 | 14 | Local unsynced-data rescue workflow. |
 | `costflow/services/local_save.py` | 1 | 2 | 2 | Persist user edits back to the source ``Lark&Ramp.xlsm`` (Phase 14.1). |
 | `costflow/services/master_data_edit.py` | 1 | 6 | 0 | 主数据(标准项目 / 标准供应商)编辑的纯逻辑 + Excel 导入封装。 |
 | `costflow/services/mirror_write.py` | 0 | 15 | 0 | 同步重做 集中写入闸 (gated mirror upsert) —— 没变就不写、不入队、不重盖时间章。 |
@@ -1268,6 +1295,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/grid_context_menu.py` | 2 | 3 | 0 | Unified standard grid right-click menu (UI redesign §11.1 / §23). |
 | `costflow/views/grid_delegates.py` | 0 | 4 | 0 | 数据表 premium 绘制：状态徽章 + 进度条（大改造 Part1 Phase6）。 |
 | `costflow/views/import_help_dialog.py` | 1 | 0 | 3 | Per-file-type import format documentation (Phase 16). |
+| `costflow/views/local_rescue_dialog.py` | 1 | 0 | 12 | Local data rescue dialog. |
 | `costflow/views/metrics_header.py` | 1 | 0 | 11 | 指标分析 建面/基准单方 的 Excel 式合并多级表头(大改造III owner 验收④ M2)。 |
 | `costflow/views/metrics_view.py` | 1 | 12 | 0 | 指标分析(需求3)三视角的列/行构建 —— 大改造III C2e。 |
 | `costflow/views/metrics_widget.py` | 2 | 0 | 32 | 指标分析复合控件 —— 大改造III C2f。 |
@@ -1423,14 +1451,14 @@ or inject fakes per `conftest.py` patterns.
 | Interactive grid | smoke, `test_grid_context_menu.py` | **Partial** — covers standard and extra right-click action triggering; no dedicated `grid.py` copy/paste tests |
 | Cell editing + undo | smoke, `test_db.py` (`cell_state`), `test_recognition_edit.py`, `test_undo_redo_history.py` | **Strong** — includes admin-only source-field editability and user-facing undo labels |
 | Filtering & search | `test_filter_terms.py`, `test_grid_context_menu.py`, smoke | **Strong** |
-| Lark/Ramp refresh | `test_source_ingestion.py` | **Partial** - transform/ingest only; includes Speed/Payment Lark attachment hyperlink/formula/internal-reference/count backfill but no Playwright controller tests |
+| Lark/Ramp refresh | `test_source_ingestion.py`, `test_presenter.py`, `test_text_utils.py` | **Partial** - transform/ingest only; includes Speed/Payment Lark attachment hyperlink/formula/internal-reference/count backfill, `N attachment(s)` normalization, presenter display as `有/N`, and lazy Payment open-link URL recovery for older cached rows, but no Playwright controller tests |
 | Attachment download | `test_text_utils.py`, `test_download_index_record.py`, `test_download_records_dict_eq.py`, `test_refresh_download_surface.py` | **Partial** — offline tests cover text helpers, download-index recording, grid-record extraction and surfaced failure cause; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
 | AI / translation | `test_workers.py` (injected fakes) | **Partial** |
 | Data-source import | `test_data_sources.py`, phase 7–9 | **Partial** — `budget_import.py` not singled out |
 | Local data foundation | `test_db.py` | **Strong** |
-| Field catalog | `test_field_catalog.py` | **Strong** |
+| Field catalog / cost-code dictionary | `test_field_catalog.py`, `test_cost_code_dict.py` | **Strong** — includes normalized Cost Code ordering for manually added standard subjects in the subject view |
 | Master data sync | `test_master_data_sync.py` | **Strong** |
-| Project views (4–6) | `test_project_views.py`, smoke | **Strong** — includes direct project-info draft rows, ADU exterior/roof area formulas and cost-summary display gating |
+| Project views (4–6) | `test_project_views.py`, `test_grid_export_snapshot.py`, smoke | **Strong** — includes direct project-info draft rows, ADU exterior/roof area formulas, Project Info area-sum column labels/order/grouping and cost-summary display gating |
 | Unified analysis (8) | `test_redesign_phase_7_8_9.py`, `test_indicator_views.py`, `test_metrics_widget.py` | **Strong** — includes contract-unit aggregation/splitting, metrics current-tab export and contract filter button behavior |
 | Reports (9) | `test_redesign_phase_7_8_9.py`, smoke | **Partial** — no Word/PDF export or scheduler tests |
 | Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, `test_recognition_edit.py`, smoke | **Partial** — no full admin UI tests |
@@ -1444,6 +1472,7 @@ or inject fakes per `conftest.py` patterns.
 | Auto-cache & recovery | — | **None** |
 | Auto update / Velopack | `test_updater.py`, `test_velopack_bridge.py`, `test_update_apply.py`, `test_update_package_version.py`, `test_launcher_velopack_hook.py` | **Strong** - version comparison, manifest cache, Velopack `sq.version` fallback, full/delta package download guard, apply argument construction, release package version checks and early no-op launcher handling for Velopack lifecycle hooks; live `Update.exe apply` is not run in CI |
 | Cloud sync | `test_sync_engine.py`, `test_sync_entity_flow.py`, `test_sync_driver.py`, `test_source_sync.py`, `test_source_change_service.py`, `test_source_ingestion.py`, `test_audit_sync.py`, `test_occ_multimachine_drill.py`, `test_multimachine_sync_drill.py`, `test_cell_state_mirror_drill.py`, `test_conflict_inbox.py`, `test_invariants.py` | **Moderate** — offline fakes plus two-machine SQLite drills cover queue draining, Lane A `cell_state`, source/audit lanes, disabled background source publishing, explicit import-to-source-row staging, source-row delta staging, source-row SQL/RLS/OCC contracts, idle precheck, large cell batches, cloud-authoritative conflict drafts, OCC stale-write retirement, explicit overwrite from the conflict inbox, and perf-log counts; live cloud is not hit in tests |
+| Local data rescue | `test_local_rescue_service.py` | **Moderate** - covers rescue table creation, project scan summaries, request submission, admin approval and conversion into normal sync queue entries; live cloud/UI clicks are not hit in tests |
 | Local save | — | **None** |
 | Crash guard | — | **None** |
 
@@ -1453,10 +1482,17 @@ Every code change ships matching tests: new pure logic → unit test under
 Additional cloud-ready sync coverage added in this cycle:
 
 - `tests/test_project_views.py` verifies `ChangeEnvelope` payload metadata for
-  project profile and pending-cost writes through `BusinessEditService`.
+  project profile, pending-cost, project mapping, column preference and
+  custom-column writes through `BusinessEditService`.
+- `tests/test_db.py` and `tests/test_source_change_service.py` verify the
+  queue-level `_change_envelope` fallback for remaining legacy `sync_queue`
+  writers, including direct source-row staging.
 - `tests/test_source_ingestion.py`, `tests/test_sync_entity_flow.py` and
   `tests/test_source_change_service.py` cover local-setting gated source-row
   delta staging and push without background source-cache publishing.
+- `tests/test_local_rescue_service.py` covers the old-local-data rescue path:
+  submit project package, approve as admin and enqueue accepted rows through the
+  standard mirror sync lane.
 
 ## 10. Build, run & quality gate
 

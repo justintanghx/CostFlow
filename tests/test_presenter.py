@@ -73,6 +73,36 @@ class PresenterSmokeTest(unittest.TestCase):
         self.assertEqual(row.cells["project_name"], "Project A")
         self.assertEqual(row.cells["split_amount"], "300.00")
 
+    def test_build_rows_displays_lark_attachment_count_text(self):
+        record = Record(
+            record_id=2,
+            excel_row=3,
+            raw={},
+            effective={
+                **self.record.effective,
+                "request_no": "REQ-ATT",
+                "has_attachment": "无",
+                "attachment_count": "2 attachment(s)",
+            },
+        )
+        split_row = SplitRow(
+            row_id="2-L2-0",
+            record_id=2,
+            parent_row_id="2-L1",
+            level=2,
+            sort_order=0,
+            project_name="Project A",
+            cost_code="04-02-0010",
+            split_amount=300.0,
+            split_basis="manual",
+        )
+        self.split_engine.rows_by_record[2] = [split_row]
+        self.split_engine.all_rows[split_row.row_id] = split_row
+
+        rows = build_rows([record], self.split_engine, self.cost_codes, view_mode=ViewMode.FLOW)
+
+        self.assertEqual(rows[0].cells["attachment"], "有/2")
+
     def test_build_footer_row_does_not_double_count_flow_amount(self):
         rows = [
             GridRow("1-L1", 1, 1, cells={"flow_amount": "300.00", "split_amount": "300.00"}),

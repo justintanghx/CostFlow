@@ -16,6 +16,7 @@ Tables:
     external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
     flow_transactions    Canonical Speed/Payment/Ramp rows imported from online exports.
     cloud_*              Local mirrors for Supabase business/source tables.
+    cloud_rescue_requests  Local-data rescue requests awaiting admin approval.
     sync_queue           Local-first write queue for cloud sync.
     audit_log            Append-only business audit entries.
     conflict_log         Local/remote sync conflict records.
@@ -786,6 +787,31 @@ class Database:
                 raw_json TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS cloud_rescue_requests (
+                org_id TEXT NOT NULL,
+                id TEXT NOT NULL,
+                requester_user_id TEXT,
+                requester_label TEXT,
+                project_id TEXT,
+                project_name TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                summary_json TEXT,
+                payload_json TEXT,
+                requested_at TEXT,
+                reviewed_by TEXT,
+                reviewed_at TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                content_hash TEXT,
+                PRIMARY KEY (org_id, id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_rescue_requests_status
+                ON cloud_rescue_requests(org_id, status, updated_at);
+
             CREATE TABLE IF NOT EXISTS cloud_project_master (
                 org_id TEXT NOT NULL,
                 project_id TEXT NOT NULL,
@@ -1383,7 +1409,39 @@ class Database:
         self._ensure_cell_state_sync_columns()
         self._ensure_contract_ledger_link_columns()
         self._ensure_cloud_source_rows()
+        self._ensure_rescue_requests()
         self._ensure_outbox_triggers()
+
+    def _ensure_rescue_requests(self) -> None:
+        """Idempotently create the local-data rescue request mirror table."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS cloud_rescue_requests (
+                org_id TEXT NOT NULL,
+                id TEXT NOT NULL,
+                requester_user_id TEXT,
+                requester_label TEXT,
+                project_id TEXT,
+                project_name TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                summary_json TEXT,
+                payload_json TEXT,
+                requested_at TEXT,
+                reviewed_by TEXT,
+                reviewed_at TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                revision INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                raw_json TEXT,
+                content_hash TEXT,
+                PRIMARY KEY (org_id, id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_cloud_rescue_requests_status
+                ON cloud_rescue_requests(org_id, status, updated_at);
+            """
+        )
 
     def _ensure_cell_state_sync_columns(self) -> None:
         """S5: 给 ``cell_state`` 补镜像同步列(``org_id``/``revision``/``is_deleted``/``content_hash``)——
@@ -1426,9 +1484,7 @@ class Database:
         for name in ("preview_url", "download_url"):
             if name not in cols:
                 try:
-                    self._conn.execute(
-                        f"ALTER TABLE cloud_contract_ledger ADD COLUMN {name} TEXT"
-                    )
+                    self._conn.execute(f"ALTER TABLE cloud_contract_ledger ADD COLUMN {name} TEXT")
                 except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
                     pass
 
@@ -2170,6 +2226,7 @@ class Database:
         "cloud_filter_synonyms",
         "cloud_user_project_permissions",
         "split_rows",
+        "cloud_rescue_requests",
     )
 
     def _apply_v31(self) -> None:
@@ -5634,7 +5691,16 @@ class SyncQueueDAO:
                 entity_type,
                 entity_key,
                 action,
-                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                json.dumps(
+                    self._payload_with_change_envelope(
+                        entity_type=entity_type,
+                        entity_key=entity_key,
+                        action=action,
+                        payload=payload,
+                    ),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
                 "pending",
                 0,
                 now,
@@ -5642,6 +5708,27 @@ class SyncQueueDAO:
             ),
         )
         return int(cur.lastrowid)
+
+    @staticmethod
+    def _payload_with_change_envelope(
+        *,
+        entity_type: str,
+        entity_key: str,
+        action: str,
+        payload: Dict[str, object],
+    ) -> Dict[str, object]:
+        try:
+            from costflow.services.business_edit_service import ensure_change_envelope_payload
+
+            return ensure_change_envelope_payload(
+                payload,
+                entity_type=entity_type,
+                entity_key=entity_key,
+                action=action,
+                source_module="costflow.db.SyncQueueDAO.enqueue",
+            )
+        except Exception:
+            return dict(payload or {})
 
     def pending(self, *, limit: int = 100) -> List[Dict[str, object]]:
         rows = self.db.fetchall(

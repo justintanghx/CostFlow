@@ -102,7 +102,7 @@ declare handshake_tbls text[] := array[
   'cloud_project_budget_versions','cloud_project_budget_tabs','cloud_budget_import_batches',
   'cloud_budget_rows','cloud_cost_snapshots','cloud_report_versions',
   'cloud_contract_row_overrides','cloud_custom_columns','cloud_user_column_preferences',
-  'cloud_filter_synonyms','cloud_user_project_permissions',
+  'cloud_filter_synonyms','cloud_user_project_permissions','cloud_rescue_requests',
   'cloud_cost_code_overrides',
   -- AI 造价分析结果(本地/远端表名 ai_cost_analysis, 无 cloud_ 前缀; revision 稳定走握手)。
   'ai_cost_analysis'

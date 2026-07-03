@@ -49,6 +49,14 @@ def parse_int(value):
     return int(match.group(0)) if match else 0
 
 
+def attachment_display(has_attachment, attachment_count):
+    count = parse_int(attachment_count)
+    has = clean_text(has_attachment).casefold()
+    if count > 0 or has in {"yes", "是", "有", "true", "1"}:
+        return f"有/{count}" if count > 0 else "有"
+    return "无"
+
+
 def normalize_for_search(value):
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "", clean_text(value).lower())
 

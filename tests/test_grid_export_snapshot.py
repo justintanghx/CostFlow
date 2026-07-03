@@ -193,6 +193,32 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertIsNotNone(f)
         self.assertEqual(f.cells.get(k), "3,000.00")  # _fmt_amount 千分位
 
+    def test_project_info_area_sum_columns_are_named_ordered_and_grouped(self):
+        from costflow.views.grid_columns import G_PROJECT_INFO_SUMMARY, ViewMode, visible_columns
+
+        cols = visible_columns(ViewMode.PROJECT_INFO)
+        by_key = {c.key: c for c in cols}
+        ordered_keys = [c.key for c in cols]
+        expected = [
+            "project_info_building_area",
+            "project_info_main_building_area",
+            "project_info_adu_building_area",
+            "project_info_living_area",
+        ]
+
+        self.assertEqual(
+            [by_key[key].label for key in expected],
+            [
+                "主屋+ADU建筑面积求和",
+                "主屋建筑面积求和",
+                "ADU建筑面积求和",
+                "生活面积求和",
+            ],
+        )
+        self.assertTrue(all(by_key[key].group_id == G_PROJECT_INFO_SUMMARY for key in expected))
+        start = ordered_keys.index("project_info_building_area")
+        self.assertEqual(ordered_keys[start : start + len(expected)], expected)
+
     def test_export_appends_footer_row(self):
         g = Grid()
         self.addCleanup(g.deleteLater)

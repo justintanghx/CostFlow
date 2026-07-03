@@ -124,6 +124,7 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
     "user_column_pref": _Mirror("cloud_user_column_preferences", ("user_id", "view_key")),
     "filter_synonym": _Mirror("cloud_filter_synonyms", ("id",)),
     "user_project_perm": _Mirror("cloud_user_project_permissions", ("user_id", "project_id")),
+    "rescue_request": _Mirror("cloud_rescue_requests", ("id",)),
     # 全量上云 Part 2(2026-06-17): 用户**手动改过的**拆分行(is_user_modified=1)。本地表 split_rows 即镜像表
     # (服务器同名 split_rows, 只收手动行)。同步键 = row_id: 新增手动行的 row_id 用 uuid 后缀(跨机唯一),
     # 编辑的自动行 row_id 各机一致(同源算出)→ 同一逻辑行同键, LWW 正确收敛。只有手动行(is_user_modified=1)

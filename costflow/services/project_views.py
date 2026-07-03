@@ -851,6 +851,8 @@ class ColumnPreferenceService:
         self.org_id = org_id
         self.sync_queue = SyncQueueDAO(db)  # 全量上云: 列偏好镜像同步
 
+        self.business_edits = BusinessEditService(db, org_id=org_id)
+
     def set_hidden_columns(
         self, user_id: str, view_key: str, hidden_columns: Iterable[str]
     ) -> None:
@@ -899,6 +901,14 @@ class ColumnPreferenceService:
         )
         if skip:
             return
+        old_row = self.db.fetchone(
+            """
+            SELECT revision FROM cloud_user_column_preferences
+            WHERE org_id=? AND user_id=? AND view_key=?
+            """,
+            (self.org_id, user_id, view_key),
+        )
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         now = str(time.time())
         self.db.execute(
             """
@@ -919,7 +929,30 @@ class ColumnPreferenceService:
             entity_type="user_column_pref",
             entity_key=f"{user_id}:{view_key}",
             action="upsert",
-            payload={"org_id": self.org_id, "user_id": user_id, "view_key": view_key},
+            payload={
+                "org_id": self.org_id,
+                "user_id": user_id,
+                "view_key": view_key,
+                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
+                    self.business_edits.mirror_update(
+                        entity_type="user_column_pref",
+                        entity_key=f"{user_id}:{view_key}",
+                        primary_key={
+                            "org_id": self.org_id,
+                            "user_id": user_id,
+                            "view_key": view_key,
+                        },
+                        patch={"preferences_json": blob},
+                        actor_user_id=user_id,
+                        action="user_column_pref.set_view_preferences",
+                        base_revision=base_revision,
+                        source_module=(
+                            "costflow.services.project_views."
+                            "ColumnPreferenceService.set_view_preferences"
+                        ),
+                    )
+                ),
+            },
         )
 
     def header_channel(self, user_id: str, view_key: str) -> tuple[dict, dict]:
@@ -966,12 +999,46 @@ class CustomColumnService:
         self.audit = AuditLogDAO(db)
         self.sync_queue = SyncQueueDAO(db)  # 全量上云: 自定义列定义镜像同步
 
-    def _enqueue_custom_column(self, view_key: str, column_key: str) -> None:
+        self.business_edits = BusinessEditService(db, org_id=org_id)
+
+    def _enqueue_custom_column(
+        self,
+        view_key: str,
+        column_key: str,
+        *,
+        actor_user_id: str,
+        action_name: str,
+        patch: Mapping[str, Any],
+        base_revision: int | None,
+    ) -> None:
         self.sync_queue.enqueue(
             entity_type="custom_column",
             entity_key=f"{view_key}:{column_key}",
             action="upsert",
-            payload={"org_id": self.org_id, "view_key": view_key, "column_key": column_key},
+            payload={
+                "org_id": self.org_id,
+                "view_key": view_key,
+                "column_key": column_key,
+                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
+                    self.business_edits.mirror_update(
+                        entity_type="custom_column",
+                        entity_key=f"{view_key}:{column_key}",
+                        primary_key={
+                            "org_id": self.org_id,
+                            "view_key": view_key,
+                            "column_key": column_key,
+                        },
+                        patch=patch,
+                        actor_user_id=actor_user_id,
+                        action=action_name,
+                        base_revision=base_revision,
+                        source_module=(
+                            "costflow.services.project_views."
+                            "CustomColumnService._enqueue_custom_column"
+                        ),
+                    )
+                ),
+            },
         )
 
     def add_column(
@@ -1004,6 +1071,14 @@ class CustomColumnService:
             (self.org_id, view_key, column_key),
             resulting,
         )
+        old_row = self.db.fetchone(
+            """
+            SELECT revision FROM cloud_custom_columns
+            WHERE org_id=? AND view_key=? AND column_key=?
+            """,
+            (self.org_id, view_key, column_key),
+        )
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         now = str(time.time())
         if not skip:
             self.db.execute(
@@ -1046,20 +1121,33 @@ class CustomColumnService:
             created_by=created_by,
         )
         if not skip:
-            self._enqueue_custom_column(view_key, column_key)
+            self._enqueue_custom_column(
+                view_key,
+                column_key,
+                actor_user_id=created_by,
+                action_name="custom_column.add_column",
+                patch={
+                    "label": label,
+                    "value_type": value_type,
+                    "order_index": int(order_index),
+                    "is_deleted": 0,
+                },
+                base_revision=base_revision,
+            )
 
     def soft_delete_column(self, view_key: str, column_key: str, *, user_id: str = "local") -> None:
         if column_key in fixed_columns_for_view(view_key):
             raise ValueError(f"{column_key} is a fixed column and cannot be deleted")
         row = self.db.fetchone(
             """
-            SELECT is_fixed FROM cloud_custom_columns
+            SELECT is_fixed, revision FROM cloud_custom_columns
             WHERE org_id=? AND view_key=? AND column_key=?
             """,
             (self.org_id, view_key, column_key),
         )
         if row and bool(row["is_fixed"]):
             raise ValueError(f"{column_key} is a fixed column and cannot be deleted")
+        base_revision = None if row is None else int(row["revision"] or 0)
         self.db.execute(
             """
             UPDATE cloud_custom_columns SET
@@ -1081,7 +1169,14 @@ class CustomColumnService:
             source_window=view_key,
             created_by=user_id,
         )
-        self._enqueue_custom_column(view_key, column_key)
+        self._enqueue_custom_column(
+            view_key,
+            column_key,
+            actor_user_id=user_id,
+            action_name="custom_column.soft_delete",
+            patch={"is_deleted": 1},
+            base_revision=base_revision,
+        )
 
     def list_columns(self, view_key: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
         where_deleted = "" if include_deleted else "AND is_deleted=0"
@@ -1111,6 +1206,7 @@ class ProjectMappingService:
         self.recognition_service = recognition_service
         self.audit = AuditLogDAO(db)
         self.sync_queue = SyncQueueDAO(db)
+        self.business_edits = BusinessEditService(db, org_id=org_id)
 
     def add_token_to_project(
         self,
@@ -1203,6 +1299,14 @@ class ProjectMappingService:
         user_id: str = "local",
     ) -> None:
         now = str(time.time())
+        old_row = self.db.fetchone(
+            """
+            SELECT revision FROM cloud_project_mapping
+            WHERE org_id=? AND source_project_token=?
+            """,
+            (self.org_id, source_project_token),
+        )
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         self.db.execute(
             """
             UPDATE cloud_project_mapping SET
@@ -1253,7 +1357,28 @@ class ProjectMappingService:
             entity_type="project_mapping",
             entity_key=source_project_token,
             action="delete",
-            payload={"org_id": self.org_id, "source_project_token": source_project_token},
+            payload={
+                "org_id": self.org_id,
+                "source_project_token": source_project_token,
+                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
+                    self.business_edits.mirror_update(
+                        entity_type="project_mapping",
+                        entity_key=source_project_token,
+                        primary_key={
+                            "org_id": self.org_id,
+                            "source_project_token": source_project_token,
+                        },
+                        patch={"is_deleted": 1, "mapping_state": "suggested"},
+                        actor_user_id=user_id,
+                        action="project_mapping.restore_automatic",
+                        base_revision=base_revision,
+                        source_module=(
+                            "costflow.services.project_views."
+                            "ProjectMappingService.restore_automatic_recognition"
+                        ),
+                    )
+                ),
+            },
         )
 
     def _upsert_mapping(
@@ -1269,6 +1394,14 @@ class ProjectMappingService:
         token = _clean_token(source_project_token)
         now = str(time.time())
         flow_count, amount_total = _token_flow_stats(self.db, token)
+        old_row = self.db.fetchone(
+            """
+            SELECT revision FROM cloud_project_mapping
+            WHERE org_id=? AND source_project_token=?
+            """,
+            (self.org_id, token),
+        )
+        base_revision = None if old_row is None else int(old_row["revision"] or 0)
         # S2 集中写入闸(#50·服务层): 同一映射内容全等重写 → **跳 mirror 写 + 跳 sync enqueue**(去同步 churn)。
         # 本方法无独立审计(归属变更的审计由调用方记), 故 no-op 时整体早返。业务列 = project_id/mapping_state/
         # mapping_method/confidence/flow_count/split_amount_total/is_deleted(is_deleted=0 → 软删态因不等而复活;
@@ -1339,6 +1472,25 @@ class ProjectMappingService:
                 "mapping_method": method,
                 "confidence": confidence,
                 "updated_by": user_id,
+                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
+                    self.business_edits.mirror_update(
+                        entity_type="project_mapping",
+                        entity_key=token,
+                        primary_key={"org_id": self.org_id, "source_project_token": token},
+                        patch={
+                            "project_id": project_id,
+                            "mapping_state": state,
+                            "mapping_method": method,
+                            "confidence": confidence,
+                        },
+                        actor_user_id=user_id,
+                        action="project_mapping.upsert",
+                        base_revision=base_revision,
+                        source_module=(
+                            "costflow.services.project_views.ProjectMappingService._upsert_mapping"
+                        ),
+                    )
+                ),
             },
         )
 

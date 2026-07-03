@@ -73,6 +73,11 @@ def test_source_change_service_queues_only_real_row_deltas(tmp_path):
     assert {row["action"] for row in queued} == {"upsert", "delete"}
     payload = json.loads(queued[0]["payload_json"])
     assert payload["outbox_created_by"] == "user_action"
+    envelope = payload["_change_envelope"]
+    assert envelope["entity"] == SOURCE_ROW_ENTITY
+    assert envelope["action"] in {"source_row.upsert", "source_row.delete"}
+    assert envelope["primary_key"]["source_key"] == "speed_lark"
+    assert envelope["primary_key"]["record_key"]
     db.close()
 
 

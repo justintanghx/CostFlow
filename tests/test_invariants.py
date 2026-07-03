@@ -66,6 +66,13 @@ def test_legacy_source_batches_sql_remains_without_occ_reject():
     txt = pathlib.Path(_SOURCE_SQL).read_text(encoding="utf-8").lower()
     batch_section = txt.split("create table if not exists public.cloud_source_rows", 1)[0]
     assert "create table if not exists public.cloud_source_batches" in batch_section
+    assert "create policy cloud_source_batches_ro" in batch_section
+    assert "for select to authenticated" in batch_section
+    assert (
+        "revoke all privileges on table public.cloud_source_batches from anon, authenticated"
+        in batch_section
+    )
+    assert "create policy cloud_source_batches_rw" not in batch_section
     assert "cf_reject_stale_write" not in batch_section
     assert "cf_reject_stale_source_row" not in batch_section
 

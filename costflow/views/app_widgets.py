@@ -50,19 +50,16 @@ from PyQt6.QtWidgets import (
 )
 
 from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
-from costflow.text_utils import clean_text, normalize_for_search, split_filter_terms
+from costflow.text_utils import (
+    attachment_display,
+    clean_text,
+    normalize_for_search,
+    split_filter_terms,
+)
 
 
 def _attachment_display(record: dict) -> str:
-    cnt_raw = str(record.get("attachment_count") or "").strip()
-    has_raw = str(record.get("has_attachment") or "").strip().casefold()
-    try:
-        cnt_int = int(float(cnt_raw)) if cnt_raw else 0
-    except ValueError:
-        cnt_int = 0
-    if has_raw in {"yes", "是", "有", "true", "1"} or cnt_int > 0:
-        return f"有/{cnt_int}" if cnt_int > 0 else "有"
-    return "无"
+    return attachment_display(record.get("has_attachment"), record.get("attachment_count"))
 
 
 class CheckableComboBox(QComboBox):

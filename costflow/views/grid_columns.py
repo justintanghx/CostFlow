@@ -76,7 +76,7 @@ G_PROJECT_INFO_BASE = "project_info_base_band"
 G_PROJECT_INFO_MAIN = "project_info_main_band"
 G_PROJECT_INFO_ADU = "project_info_adu_band"
 G_PROJECT_INFO_FORMULA = "project_info_formula_band"
-G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(主屋+ADU/主屋/ADU), 置于明细前
+G_PROJECT_INFO_SUMMARY = "project_info_summary_band"  # 面积求和(建筑面积/生活面积), 置于明细前
 G_PROJECT_INFO_FLAG = "project_info_flag_band"
 G_COST_CODE_DICT = "cost_code_dict_band"  # 科目释义字典栏
 G_LEDGER = "ledger_band"  # 合同台账栏 (动态成本大改造 M3)
@@ -1235,10 +1235,10 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.PROJECT_INFO},
         field_key="plot_area",
     ),
-    # owner R12: 面积求和(主屋+ADU / 主屋 / ADU)移到明细前。
+    # owner R12/R14: 面积求和列移到明细前，先显建筑面积三列，再显生活面积求和。
     GridColumn(
         "project_info_building_area",
-        "主屋+ADU面积求和",
+        "主屋+ADU建筑面积求和",
         G_PROJECT_INFO_SUMMARY,
         editable=False,
         align="right",
@@ -1248,7 +1248,7 @@ COLUMNS: List[GridColumn] = [
     ),
     GridColumn(
         "project_info_main_building_area",
-        "主屋面积求和",
+        "主屋建筑面积求和",
         G_PROJECT_INFO_SUMMARY,
         editable=False,
         align="right",
@@ -1258,13 +1258,23 @@ COLUMNS: List[GridColumn] = [
     ),
     GridColumn(
         "project_info_adu_building_area",
-        "ADU面积求和",
+        "ADU建筑面积求和",
         G_PROJECT_INFO_SUMMARY,
         editable=False,
         align="right",
         width=130,
         visible_modes={ViewMode.PROJECT_INFO},
         field_key="adu_building_area",
+    ),
+    GridColumn(
+        "project_info_living_area",
+        "生活面积求和",
+        G_PROJECT_INFO_SUMMARY,
+        editable=False,
+        align="right",
+        width=120,
+        visible_modes={ViewMode.PROJECT_INFO},
+        field_key="living_area",
     ),
     GridColumn(
         "project_info_main_living_area",
@@ -1416,17 +1426,7 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.PROJECT_INFO},
         field_key="adu_roof_area",
     ),
-    # 主屋+ADU/主屋/ADU 面积求和列已移到 地块面积 之后(G_PROJECT_INFO_SUMMARY), 不在公式带重复。
-    GridColumn(
-        "project_info_living_area",
-        "生活面积",
-        G_PROJECT_INFO_SUMMARY,
-        editable=False,
-        align="right",
-        width=120,
-        visible_modes={ViewMode.PROJECT_INFO},
-        field_key="living_area",
-    ),
+    # 主屋+ADU/主屋/ADU 建筑面积求和与生活面积求和列已移到地块面积之后。
     GridColumn(
         "project_info_garage_area",
         "车库面积",

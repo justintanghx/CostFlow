@@ -378,7 +378,12 @@ class DatabaseLightTest(unittest.TestCase):
 
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["id"], queue_id)
-        self.assertEqual(pending[0]["payload"], {"project_id": "P-100"})
+        self.assertEqual(pending[0]["payload"]["project_id"], "P-100")
+        envelope = pending[0]["payload"]["_change_envelope"]
+        self.assertEqual(envelope["entity"], "project_mapping")
+        self.assertEqual(envelope["primary_key"], {"entity_key": "token:main"})
+        self.assertEqual(envelope["patch"], {"project_id": "P-100"})
+        self.assertEqual(envelope["action"], "project_mapping.upsert")
 
         dao.mark_failed(queue_id, "offline")
         failed = dao.pending()[0]

@@ -46,6 +46,7 @@ from ..split_engine import (
     SplitEngine,
     SplitRow,
 )
+from ..text_utils import attachment_display
 from ..project_map import normalize_address_core
 from .grid import GridRow
 from .grid_columns import ViewMode
@@ -1558,15 +1559,7 @@ def _compose_attachment(rec: Record) -> str:
     cache columns. Both can be missing for older sheets, so we treat any
     non-empty hint as "有".
     """
-    cnt_raw = (rec.get("attachment_count") or "").strip()
-    has_raw = (rec.get("has_attachment") or "").strip().casefold()
-    try:
-        cnt_int = int(float(cnt_raw)) if cnt_raw else 0
-    except ValueError:
-        cnt_int = 0
-    if has_raw in {"yes", "是", "有", "true", "1"} or cnt_int > 0:
-        return f"有/{cnt_int}" if cnt_int > 0 else "有"
-    return "无"
+    return attachment_display(rec.get("has_attachment"), rec.get("attachment_count"))
 
 
 def _fmt_amount(v, zero_blank: bool = True) -> str:

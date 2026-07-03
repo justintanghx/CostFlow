@@ -24,6 +24,7 @@ from openpyxl import Workbook, load_workbook
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 from costflow.db import Database, DataSourceMetaDAO, FlowTransactionDAO, open_db
 from costflow.paths import db_path
+from costflow.text_utils import parse_int
 
 from . import legacy_lark_ramp_transformer
 
@@ -481,6 +482,7 @@ def flow_rows_from_legacy_analysis(
                     row["attachment_count"] = count
                 if url or count:
                     row["has_attachment"] = "Yes"
+            normalize_attachment_fields(row)
             rows.append(row)
     ensure_unique_record_keys(rows)
     return rows
@@ -586,6 +588,18 @@ def _extract_attachment_count(value: object) -> str:
         return str(int(float(match.group(1))))
     except ValueError:
         return clean_cell(match.group(1))
+
+
+def normalize_attachment_count(value: object) -> str:
+    count = parse_int(value)
+    return str(count) if count > 0 else ""
+
+
+def normalize_attachment_fields(row: dict[str, object]) -> None:
+    count = normalize_attachment_count(row.get("attachment_count"))
+    if count:
+        row["attachment_count"] = count
+        row["has_attachment"] = "Yes"
 
 
 def _clean_external_hyperlink(target: object) -> str:
@@ -708,16 +722,15 @@ def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, d
                 request_no = clean_cell(row[req_idx].value)
                 if not request_no:
                     continue
-                value_row = (
-                    next(ws_values.iter_rows(min_row=row_idx, max_row=row_idx), ())
-                    if ws_values is not None
-                    else ()
-                )
                 merged: dict[str, str] = {}
                 for idx in candidates:
                     if idx >= len(row):
                         continue
-                    value_cell = value_row[idx] if idx < len(value_row) else None
+                    value_cell = (
+                        ws_values.cell(row=row_idx, column=idx + 1)
+                        if ws_values is not None
+                        else None
+                    )
                     attachment = _attachment_from_cell(row[idx], value_cell, wb_formula, wb_values)
                     if attachment:
                         if not merged.get("url"):
@@ -737,6 +750,16 @@ def load_lark_attachment_map(source_key: str, artifact_path: str) -> dict[str, d
 def load_payment_attachment_map(artifact_path: str) -> dict[str, dict[str, str]]:
     """Backward-compatible wrapper for older tests/import paths."""
     return load_lark_attachment_map(SOURCE_PAYMENT_LARK, artifact_path)
+
+
+def resolve_lark_attachment_for_request(
+    source_key: str, artifact_path: str, request_no: object
+) -> dict[str, str]:
+    """Resolve one Speed/Payment attachment from the original source workbook."""
+    request_text = clean_cell(request_no)
+    if source_key not in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK} or not request_text:
+        return {}
+    return load_lark_attachment_map(source_key, artifact_path).get(request_text, {})
 
 
 _DOOR_RE = re.compile(r"^(\d+)\s*(.*)$")
@@ -805,6 +828,7 @@ def flow_row_from_legacy_total(
     row["updated_at"] = imported_at
     row["raw_json"] = json.dumps(raw, ensure_ascii=False)
     row["record_key"] = build_record_key(row)
+    normalize_attachment_fields(row)
     return row
 
 

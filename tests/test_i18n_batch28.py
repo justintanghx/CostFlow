@@ -24,6 +24,10 @@ class UiLabelTranslationTest(unittest.TestCase):
             "－删除选中合同": "－ Delete Selected Contract",
             "导入工人名单…": "Import Worker Roster…",
             "建筑面积": "Building Area",
+            "主屋+ADU建筑面积求和": "Main House + ADU Building Area Sum",
+            "主屋建筑面积求和": "Main House Building Area Sum",
+            "ADU建筑面积求和": "ADU Building Area Sum",
+            "生活面积求和": "Living Area Sum",
             "恢复": "Restore",
             "全局主数据": "Global Master Data",
         }

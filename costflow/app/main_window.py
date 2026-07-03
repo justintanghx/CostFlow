@@ -86,6 +86,7 @@ from costflow.paths import (
 )
 from costflow.services.session import SessionContext
 from costflow.text_utils import (
+    attachment_display,
     clean_text,
     text_contains_term,
 )
@@ -573,6 +574,28 @@ class MainWindow(
             DeadQueueDialog(db, parent=self).exec()
         except Exception as e:
             QMessageBox.warning(self, "同步失败", f"无法打开同步失败窗口：\n{e}")
+        finally:
+            self._v2_refresh_conflict_badge()
+
+    def _v2_show_local_rescue(self) -> None:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.views.local_rescue_dialog import LocalRescueDialog
+
+            who = "local"
+            sess = getattr(self, "session", None)
+            if sess is not None:
+                who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
+            LocalRescueDialog(
+                db,
+                current_user=str(who),
+                is_admin=bool(self._v2_is_admin_user()),
+                parent=self,
+            ).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "本地数据救援", f"无法打开本地数据救援窗口：\n{e}")
         finally:
             self._v2_refresh_conflict_badge()
 
@@ -2368,6 +2391,9 @@ class MainWindow(
         # S4(审计 H1): 同步失败(死队列)面板 —— 列出推送失败卡死的改动+真因+重试全部。默认隐藏, 有 dead 才显。
         self._v2_dead_action = account_menu.addAction("同步失败…", self._v2_show_dead_queue)
         self._v2_dead_action.setVisible(False)
+        self._v2_local_rescue_action = account_menu.addAction(
+            "本地数据救援…", self._v2_show_local_rescue
+        )
         # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
         self._v2_reconcile_action = account_menu.addAction("数据对账…", self._v2_show_reconcile)
         # §5.5 数据恢复·只读预览: 选项目+时间点看会改哪些行(仅管理员; 写回待 owner 5 决策)。
@@ -3490,9 +3516,13 @@ class MainWindow(
             return
         # The "attachment" column opens the URL — a small but useful early win
         # so the new grid behaves like the legacy one in this respect.
-        if col_key in {"attachment", "request_no"} and rec.has_url:
+        if col_key in {"attachment", "request_no"}:
+            url = self._v2_resolve_record_link(rec)
+            if not url:
+                QMessageBox.information(self, "打开链接", "该流程没有链接。")
+                return
             try:
-                webbrowser.open(rec.link)
+                webbrowser.open(url)
             except Exception as e:
                 print(f"open url failed: {e}")
 
@@ -5830,7 +5860,7 @@ class MainWindow(
         action_download = menu.addAction("下载此行附件到文件夹")
         action_open_link = menu.addAction("打开此行链接")
         action_open_folder = menu.addAction("打开此行文件夹")
-        if not record.get("link"):
+        if not record.get("link") and not self._v2_can_resolve_record_link(record):
             action_open_link.setEnabled(False)
         action = menu.exec(table.viewport().mapToGlobal(pos))
         if action == action_copy:
@@ -6507,16 +6537,9 @@ class MainWindow(
                     if record.get("_row_type") == "cost_subtotal":
                         row[label] = record.get("attachment_display", "")
                     else:
-                        cnt_raw = str(record.get("attachment_count") or "").strip()
-                        has_raw = str(record.get("has_attachment") or "").strip().casefold()
-                        try:
-                            cnt_int = int(float(cnt_raw)) if cnt_raw else 0
-                        except ValueError:
-                            cnt_int = 0
-                        if has_raw in {"yes", "是", "有", "true", "1"} or cnt_int > 0:
-                            row[label] = f"有/{cnt_int}" if cnt_int > 0 else "有"
-                        else:
-                            row[label] = "无"
+                        row[label] = attachment_display(
+                            record.get("has_attachment"), record.get("attachment_count")
+                        )
                 elif key == "link_action":
                     row[label] = record.get("link", "")
                 elif key == "folder_action":
