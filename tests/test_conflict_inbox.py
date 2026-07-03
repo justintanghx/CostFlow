@@ -85,6 +85,59 @@ def test_inbox_renders_reimport_conflict(qapp, tmp_path):
     db.close()
 
 
+def test_inbox_renders_split_conflict_with_business_context(qapp, tmp_path):
+    from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
+
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        """
+        INSERT INTO cloud_project_master(
+            org_id, project_id, project_name, updated_at, revision, is_deleted
+        ) VALUES(?,?,?,?,?,0)
+        """,
+        ("local", "S0042", "560 Madrone Ave, Sunnyvale, CA 94085", "1.0", 1),
+    )
+    _append(
+        db,
+        "split_row",
+        "1377319732579977065-L3-3",
+        local_value="(本地手改拆分行·已保存为冲突草稿)",
+        remote_value="(云端较新版本·当前已显示)",
+        payload={
+            "local_row": {
+                "row_id": "1377319732579977065-L3-3",
+                "recognized_project_id": "S0042",
+                "recognized_project_name": "560 Madrone Ave, Sunnyvale, CA 94085",
+                "recognized_cost_code": "04-1400 Material",
+                "split_amount": 100,
+                "split_basis": "old local",
+            },
+            "server_row": {
+                "row_id": "1377319732579977065-L3-3",
+                "recognized_project_id": "S0042",
+                "recognized_project_name": "560 Madrone Ave, Sunnyvale, CA 94085",
+                "recognized_cost_code": "04-1400 Material",
+                "split_amount": 200,
+                "split_basis": "cloud current",
+            },
+        },
+    )
+    dlg = ConflictInboxDialog(db, resolved_by="me")
+    try:
+        location = dlg.table.item(0, 1).text()
+        local_value = dlg.table.item(0, 2).text()
+        cloud_value = dlg.table.item(0, 3).text()
+        assert "拆分行" in location
+        assert "560 Madrone" in location
+        assert "04-1400 Material" in location
+        assert "金额=100" in local_value
+        assert "金额=200" in cloud_value
+        assert "1377319732579977065-L3-3" not in location
+    finally:
+        dlg.close()
+    db.close()
+
+
 def _reimport_conflict(db, rk, field="sw_cost_code", kind="interp"):
     _append(
         db,

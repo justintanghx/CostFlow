@@ -3,6 +3,21 @@
 from __future__ import annotations
 
 
+def _footer_row():
+    from costflow.views.grid import GridRow
+
+    footer = GridRow(row_id="__totals__", record_id=-1, level=0, is_group=True)
+    footer.cells.update(
+        {
+            "bg_amount": "100.00",
+            "subject_dynamic_cost": "150.00",
+            "subject_incurred_dynamic_cost": "120.00",
+            "subject_unincurred_dynamic_cost": "30.00",
+        }
+    )
+    return footer
+
+
 def test_cost_totals_note_format(main_window, monkeypatch):
     win = main_window
     monkeypatch.setattr(
@@ -16,6 +31,50 @@ def test_cost_totals_note_format(main_window, monkeypatch):
     assert "已发生 174,052.00" in note
     assert "待发生 110,554.00" in note
     assert "动态 284,606.00" in note
+
+
+def test_cost_totals_note_reads_passed_footer(main_window):
+    from costflow.views.grid_columns import ViewMode
+
+    win = main_window
+    win._v2_view_mode = ViewMode.COST_CODE
+
+    note = win._v2_cost_totals_note_from_footer([], _footer_row())
+
+    assert "预算 100.00" in note
+    assert "动态 150.00" in note
+    assert "已发生 120.00" in note
+    assert "待发生 30.00" in note
+
+
+def test_cost_code_summary_bar_omits_flow_amounts_and_uses_footer(main_window):
+    from costflow.views.grid import GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    class _Record:
+        record_id = 1
+        flow_type_group = "Lark"
+        display_flow_type = "Speed Lark"
+
+        def get(self, key, default=None):
+            return 999.0 if key == "amount" else default
+
+    win = main_window
+    win._v2_view_mode = ViewMode.COST_CODE
+    row = GridRow(row_id="1-L3-0-0", record_id=1, level=3)
+    row.raw_cells["split_amount"] = 888.0
+
+    win._v2_update_grid_summary_bar([_Record()], [row], footer=_footer_row())
+
+    text = win._v2_grid_summary_bar.text()
+    assert "当前展示：流程 1" in text
+    assert "Lark 1 / Ramp 0" in text
+    assert "预算 100.00" in text
+    assert "动态 150.00" in text
+    assert "已发生 120.00" in text
+    assert "待发生 30.00" in text
+    assert "流程金额" not in text
+    assert "流程拆分金额" not in text
 
 
 def test_cost_totals_note_empty_when_none(main_window, monkeypatch):

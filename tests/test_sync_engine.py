@@ -587,18 +587,17 @@ def test_pull_lww_local_newer_kept(tmp_path):
         }
     )
     res = SyncEngine(cloud, db).pull()
-    assert res["applied"] == 0 and res["skipped_stale"] == 1
+    assert res["applied"] == 1 and res["skipped_stale"] == 0
+    assert ConflictLogDAO(db).unresolved_count() == 0
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
-    assert row["cost_owner"] == "Amy"  # 同 revision、本地墙钟较新 → 保留本地
+    assert row["cost_owner"] == "Bob"  # 无 pending 的本地旧缓存不能阻挡云端显示权威
     db.close()
 
 
-def test_pull_a3_local_higher_revision_beats_remote_newer_wallclock(tmp_path):
-    """A3 核心: 本地 revision 更高(改得更多)→ 即便远端墙钟更新(别机时钟快)也保留本地。
-
-    这正是 owner 踩的「别机旧时钟的陈旧行吃掉本地刚改值」的反例: 本地 rev=5/ts=1.0(刚改、本机
-    时钟慢) vs 远端 rev=2/ts=9.0(改得少、别机时钟快) → 旧纯墙钟会让远端赢吃掉本地; A3 看 revision
-    本地 5>2 → 保留本地。"""
+def test_pull_cloud_authority_overwrites_non_pending_local_cache_even_if_local_revision_higher(
+    tmp_path,
+):
+    """无 pending 的本地旧缓存即使 revision 更高, 也不能阻挡云端显示权威。"""
     db = open_db(str(tmp_path / "t.db"))
     _seed_profile(db, cost_owner="Amy", updated_at="1.0", revision=5)
     cloud = _FakeCloud(
@@ -609,9 +608,10 @@ def test_pull_a3_local_higher_revision_beats_remote_newer_wallclock(tmp_path):
         }
     )
     res = SyncEngine(cloud, db).pull()
-    assert res["applied"] == 0 and res["skipped_stale"] == 1
+    assert res["applied"] == 1 and res["skipped_stale"] == 0
+    assert ConflictLogDAO(db).unresolved_count() == 0
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
-    assert row["cost_owner"] == "Amy"  # ★本地 revision 更高 → 不被别机旧时钟的陈旧行覆盖
+    assert row["cost_owner"] == "Bob"
     db.close()
 
 
@@ -690,6 +690,71 @@ def test_pull_overwrites_local_when_not_pending(tmp_path):
     assert res["applied"] == 1 and res["protected_local"] == 0
     row = db.fetchone("SELECT cost_owner FROM cloud_project_profile WHERE project_id='S0001'")
     assert row["cost_owner"] == "Bob"  # 无本地未推改动 → 远端较新正常覆盖
+    db.close()
+
+
+def test_pull_cloud_authority_overwrites_non_pending_user_modified_split_without_conflict(
+    tmp_path,
+):
+    """旧 user_modified 拆分缓存没有 pending 队列时直接采用云端, 不再制造用户看不懂的冲突。"""
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        """
+        INSERT INTO split_rows(
+            org_id, row_id, record_id, parent_row_id, level, sort_order, project_name, cost_code,
+            split_amount, split_basis, warning_flags, recognized_project_id,
+            recognized_project_name, recognized_cost_code, is_user_modified, updated_at,
+            revision, is_deleted
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            "local",
+            "row-1",
+            101,
+            "",
+            3,
+            1,
+            "Old project",
+            "01-00",
+            100.0,
+            "old local cache",
+            "[]",
+            "S0001",
+            "Old project",
+            "01-00",
+            1,
+            "999.0",
+            1,
+            0,
+        ),
+    )
+    remote = {
+        "org_id": "local",
+        "row_id": "row-1",
+        "record_id": 101,
+        "parent_row_id": "",
+        "level": 3,
+        "sort_order": 1,
+        "project_name": "Cloud project",
+        "cost_code": "02-00",
+        "split_amount": 200.0,
+        "split_basis": "cloud current",
+        "warning_flags": "[]",
+        "recognized_project_id": "S0001",
+        "recognized_project_name": "Cloud project",
+        "recognized_cost_code": "02-00",
+        "is_user_modified": 1,
+        "updated_at": "1.0",
+        "revision": 1,
+        "is_deleted": 0,
+    }
+    res = SyncEngine(_FakeCloud(remote={"split_rows": [remote]}), db).pull()
+
+    assert res["applied"] == 1
+    assert ConflictLogDAO(db).unresolved_count() == 0
+    row = db.fetchone("SELECT split_amount, cost_code FROM split_rows WHERE row_id='row-1'")
+    assert float(row["split_amount"]) == 200.0
+    assert row["cost_code"] == "02-00"
     db.close()
 
 

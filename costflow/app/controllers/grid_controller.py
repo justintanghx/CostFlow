@@ -2920,7 +2920,7 @@ class GridMixin:
         footer_key = frozenset(getattr(self, "_v2_hidden_keys", None) or ())
         footer = budget_anchor = incurred_anchor = None
         incurred_pending = False  # async footer: 本次合计行承诺已发生锚是否走了回退(待后台暖好补正)
-        footer_cached = False
+        anchors_cached = False
         cs_cache = getattr(self, "_v2_cost_summary_cache", None)
         gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
         gr_entry = None if is_cost_summary else gr_cache.get(view_val)
@@ -2928,11 +2928,10 @@ class GridMixin:
             rows = list(cs_cache.get("rows") or [])
         elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
             rows = list(gr_entry.get("rows") or [])
-            if gr_entry.get("footer_key") == footer_key and "footer" in gr_entry:
-                footer = gr_entry.get("footer")  # 同视角同列态没变 → 复用, 跳过 0.6-1.1s 重算
+            if gr_entry.get("footer_key") == footer_key:
                 budget_anchor = gr_entry.get("budget_anchor")
                 incurred_anchor = gr_entry.get("incurred_anchor")
-                footer_cached = True
+                anchors_cached = True
             gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
             gr_cache[view_val] = gr_entry
         else:
@@ -2993,10 +2992,7 @@ class GridMixin:
         # 修#2 检查点 3: footer 求和前 (实测真库 0.6-1.1s, owner 报「切视角卡」每次必付项)
         if _cancelled():
             return None
-        if not footer_cached:
-            from costflow.views.grid_columns import visible_columns
-            from costflow.views.presenter import build_footer_row
-
+        if not anchors_cached:
             records = ctx["records"]
             hide_split_ids = ctx["hide_split_ids"]
             t_ft = time.perf_counter()
@@ -3014,24 +3010,12 @@ class GridMixin:
             if incurred_anchor is _INCURRED_PENDING:
                 incurred_pending = True
                 incurred_anchor = None  # 本次合计用回退(逐码 own 求和)显示, 后台暖好缓存后重刷补正
-            try:
-                footer = build_footer_row(
-                    rows,
-                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
-                    self._v2_view_mode,
-                    budget_grand_total=budget_anchor,
-                    incurred_grand_total=incurred_anchor,
-                )
-            except Exception as e:  # noqa: BLE001
-                print(f"footer build warning: {e}")
-                footer = None
             self._v2_perf("v2_refresh.footer", t_ft, rows=len(rows))
             # 存进该视角缓存条目 → 下次同视角同列态秒回(跳过本段)。仅非成本汇总且 sig 有效。
             # ★async footer: pending(回退锚)时**绝不缓存** footer/锚 —— 否则切回该视角会复用临时回退值不再补正。
             if (not incurred_pending) and not is_cost_summary and grid_sig is not None:
                 _entry = (getattr(self, "_v2_grid_rows_cache", None) or {}).get(view_val)
                 if _entry is not None and _entry.get("sig") == grid_sig:
-                    _entry["footer"] = footer
                     _entry["footer_key"] = footer_key
                     _entry["budget_anchor"] = budget_anchor
                     _entry["incurred_anchor"] = incurred_anchor
@@ -3057,7 +3041,6 @@ class GridMixin:
         from costflow.views.presenter import build_footer_row
 
         rows0 = payload["rows"]
-        footer0 = payload.get("footer")
         budget_anchor = payload.get("budget_anchor")
         incurred_anchor = payload.get("incurred_anchor")
 
@@ -3071,22 +3054,22 @@ class GridMixin:
         # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
         mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
         self._v2_footer_anchor = (mode_key0, budget_anchor, incurred_anchor)
-        # 无成本汇总过滤 且 表头筛选未移除任何行 → 直接用后台预算好的 footer(省 0.24-0.38s);
-        # 否则按当前(过滤后)行在界面线程重算 footer(罕见, 且行集更小)。
-        if (not is_cost_summary) and len(filtered) == len(rows0):
-            footer = footer0
-        else:
-            try:
-                footer = build_footer_row(
-                    filtered,
-                    visible_columns(self._v2_view_mode, self._v2_hidden_keys),
-                    self._v2_view_mode,
-                    budget_grand_total=budget_anchor,
-                    incurred_grand_total=incurred_anchor,
-                )
-            except Exception as e:  # noqa: BLE001
-                print(f"footer build warning: {e}")
-                footer = None
+        # Footer is cheap relative to row construction and must be Excel-like:
+        # always rebuild it from the currently filtered rows so startup, view
+        # switches, header filters and edits cannot display a stale total.
+        try:
+            t_footer_apply = time.perf_counter()
+            footer = build_footer_row(
+                filtered,
+                visible_columns(self._v2_view_mode, self._v2_hidden_keys),
+                self._v2_view_mode,
+                budget_grand_total=budget_anchor,
+                incurred_grand_total=incurred_anchor,
+            )
+            self._v2_perf("v2_refresh.footer_apply", t_footer_apply, rows=len(filtered))
+        except Exception as e:  # noqa: BLE001
+            print(f"footer build warning: {e}")
+            footer = None
         rows = filtered
         mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
         frozen_count = int(
@@ -3109,7 +3092,7 @@ class GridMixin:
         self._v2_perf("v2_refresh.grid_apply", t0, rows=len(rows), matrix=0)
         t0 = time.perf_counter()
         self._v2_update_header_markers()
-        self._v2_update_grid_summary_bar(records, rows)
+        self._v2_update_grid_summary_bar(records, rows, footer=footer)
         self._v2_update_metric_strip(rows, footer)  # Phase6: 成本汇总 KPI 卡条
         self._v2_perf("v2_refresh.post_apply", t0)
         # 项目 5: 调试日志确认数据流（首次启动空白排查使用）。

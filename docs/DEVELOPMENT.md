@@ -170,7 +170,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Presenter cache (L2) | `costflow/services/cache_coordinator.py` | Revision-keyed in-memory (+ optional `presenter_cache` table) cache for `CostSummaryPresenter` and `UnifiedAnalysisPresenter` builds. |
 | Filter debounce | `costflow/app/controllers/filtering.py` | `FilteringMixin` debounces `_v2_apply_filters` with a 200 ms `QTimer` so rapid filter changes coalesce before grid refresh. |
 | View session cache (L3) | `costflow/services/view_session_cache.py` | **Stub only** — `ViewSessionCache` is implemented but not wired (`MainWindow._v2_view_session_cache_obj = None`). Planned L3 in-process grid payload cache; filter debouncing is separate (see row above). |
-| Cloud sync | `costflow/services/sync_engine.py`, `costflow/services/cloud.py`, `costflow/services/source_sync.py`, `costflow/services/source_change_service.py`, `costflow/services/audit_sync.py` | Background push/pull orchestration for mirror tables, Lane A `cell_state`, source pull, row-delta source staging and audit rows. `SyncEngine.push()` no longer scans local `flow_transactions` and whole-source-publishes `cloud_source_batches`; only explicit user import/refresh can stage source-row outbox entries. `SYNC_IDLE_PRECHECK` / `cf_any_changes` only skips the mirror-table pull loop; side lanes still run on online pull. The current cloud row is the post-sync display authority: stale local writes are retired, local drafts are saved to `conflict_log`, and only the conflict inbox's explicit overwrite action can queue a new write. |
+| Cloud sync | `costflow/services/sync_engine.py`, `costflow/services/cloud.py`, `costflow/services/source_sync.py`, `costflow/services/source_change_service.py`, `costflow/services/audit_sync.py` | Background push/pull orchestration for mirror tables, Lane A `cell_state`, source pull, row-delta source staging and audit rows. `SyncEngine.push()` no longer scans local `flow_transactions` and whole-source-publishes `cloud_source_batches`; only explicit user import/refresh can stage source-row outbox entries. `SYNC_IDLE_PRECHECK` / `cf_any_changes` only skips the mirror-table pull loop; side lanes still run on online pull. The current cloud row is the post-sync display authority: stale local writes are retired, active pending drafts are saved to `conflict_log`, and only the conflict inbox's explicit overwrite action can queue a new write. Non-pending local cache divergence is overwritten by the pulled cloud row instead of blocking convergence or creating user-facing conflicts. |
 | Local data rescue | `costflow/services/local_rescue_service.py`, `costflow/views/local_rescue_dialog.py` | Lets a user package project-scoped local mirror data into `cloud_rescue_requests`; an admin must approve the request before accepted rows are applied locally and re-enqueued through the normal `ChangeEnvelope`/`sync_queue` path. |
 | Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
 | Auto update / Velopack | `CostFlow.py`, `costflow/services/update_checker.py`, `costflow/services/velopack_bridge.py`, `costflow/app/main_window.py` | Checks software versions against the remote Velopack feed, downloads full/delta packages, and applies them through `Update.exe`. Velopack lifecycle hook arguments exit in `CostFlow.py` before app bootstrap; manual and forced update apply paths stop presence, sync, caches, timers and background workers before spawning Velopack apply so old processes do not keep package files locked and prompt for the same software version again. Installs under `Program Files` or other non-user-writable roots launch `Update.exe apply` through UAC elevation and pass the downloaded package path directly instead of first copying into protected `packages/`. |
@@ -699,7 +699,13 @@ rows.
   imported source-row count; the top summary bar reports the current displayed
   flow count after active view/filter scope. The bottom selection statistics
   count visible selected amount cells only; collapsed rows and merged-cell
-  covered indexes are excluded from duplicate totals.
+  covered indexes are excluded from duplicate totals. The pinned footer total is
+  rebuilt from the current filtered grid rows on every apply; only row
+  construction and expensive footer anchors are cached, so footer totals and the
+  subject-view summary bar stay aligned with visible details after startup,
+  view switches, filters and edits. In the subject view the summary bar keeps
+  flow count and Lark/Ramp counts, but omits flow amount and flow split amount;
+  the flow view still shows those two flow amount totals.
 - **View modes**: the toolbar switches between project-level views (cost summary
   and project info) and analytical views (supplier, cost code, contract, fee
   category, metrics), each available as a flat table or a matrix where supported.
@@ -1077,8 +1083,8 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Packages (dirs with `__init__.py`) | 9 |
 | Modules (`.py` files) | 213 |
 | Classes | 347 |
-| Module-level functions | 1098 |
-| Methods (functions inside classes) | 2586 |
+| Module-level functions | 1105 |
+| Methods (functions inside classes) | 2589 |
 
 ### Cluster: `costflow (root)`
 
@@ -1257,7 +1263,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/split_cache.py` | 2 | 23 | 18 | Persistent split-row cache (Phase 1.5). |
 | `costflow/services/sync_contracts.py` | 2 | 0 | 1 | Shared sync mutation contracts. |
 | `costflow/services/sync_driver.py` | 1 | 0 | 9 | Phase 4 M4.4 同步驱动 —— 定时 + 开/关软件 触发 ``SyncEngine.sync()``, 全程在工作线程(不卡 UI)。 |
-| `costflow/services/sync_engine.py` | 2 | 1 | 30 | 统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干、推到云端镜像表。 |
+| `costflow/services/sync_engine.py` | 2 | 1 | 31 | 统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干、推到云端镜像表。 |
 | `costflow/services/time_format.py` | 0 | 2 | 0 | 全软件统一时间口径(owner 2026-06-23, bug D3)。 |
 | `costflow/services/translate.py` | 3 | 4 | 2 | 单元格本地翻译 —— Hy-MT2(Ollama) + 造价术语词表 + SQLite 缓存。 |
 | `costflow/services/uitext.py` | 0 | 6 | 0 | 全局界面英译挂钩(UI 重构 Part1 收尾 · 全量 app i18n)。 |
@@ -1293,7 +1299,7 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/column_dialog.py` | 1 | 0 | 5 | Column show/hide dialog (Batch B4). |
 | `costflow/views/column_mapping_dialog.py` | 2 | 0 | 4 | Generic column-mapping dialog for ad-hoc Excel imports (Phase 6.2). |
 | `costflow/views/combo_filter.py` | 4 | 0 | 21 | Combo filter widget — fixes item 21 bugs. |
-| `costflow/views/conflict_inbox_dialog.py` | 1 | 3 | 15 | 同步冲突收件箱 (硬化 B4 ·「提醒被覆盖者」). |
+| `costflow/views/conflict_inbox_dialog.py` | 1 | 10 | 17 | 同步冲突收件箱 (硬化 B4 ·「提醒被覆盖者」). |
 | `costflow/views/contract_view_dialog.py` | 1 | 2 | 4 | 第二验收批·本批5: 科目视角右键「查看该笔合同」只读弹窗。 |
 | `costflow/views/cost_code_column_level_dialog.py` | 1 | 1 | 2 | 横向 outline「列集配置」弹窗 (大改造III Step5 + owner 2026-06-13 推广多视图)。 |
 | `costflow/views/cost_report_widget.py` | 1 | 2 | 12 | 成本报告复合控件 —— 大改造III D-M1b。 |
@@ -1457,7 +1463,7 @@ or inject fakes per `conftest.py` patterns.
 | Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, smoke | **Strong** |
 | Split & classification | `test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`, `test_workers.py`, `test_split_persist.py`, `test_batch_edit_dialog_pause.py`, `test_recognition_edit.py` | **Strong** — includes split dialog refresh deferral, blank inserted split rows and no leaf grandchild Cost Code split |
 | Cost rollups & summaries | `test_presenter.py`, `test_project_views.py`, `test_three_cols_unified_rule.py`, `test_cost_code_tree.py`, `test_subject_view_contract_columns.py`, `test_indicator_views.py`, phase 7-9, smoke | **Moderate** - includes direct subject hierarchy three-column rules, L1/L2 no-budget overrun display, subject-view unclassified outline subtotal visibility, parent subject contract display with multi-code ledger split-amount rollups instead of whole-contract totals, cost-summary `是否展示` filtering and metrics budget hierarchy rollups |
-| Interactive grid | smoke, `test_grid_context_menu.py`, `test_nav_scope.py`, `test_ledger_async_build.py`, `test_selection_stats.py` | **Partial** — covers standard and extra right-click action triggering, scoped contract-ledger same-view refresh, stale async result discard and visible-only selection totals for hidden/merged grid cells; no dedicated `grid.py` copy/paste tests |
+| Interactive grid | smoke, `test_grid_context_menu.py`, `test_nav_scope.py`, `test_ledger_async_build.py`, `test_selection_stats.py`, `test_grid_rows_cache.py`, `test_summary_bar_cost.py` | **Partial** — covers standard and extra right-click action triggering, scoped contract-ledger same-view refresh, stale async result discard, visible-only selection totals for hidden/merged grid cells, live footer rebuilds from cached rows and subject-view summary-bar footer alignment; no dedicated `grid.py` copy/paste tests |
 | Cell editing + undo | smoke, `test_db.py` (`cell_state`), `test_recognition_edit.py`, `test_undo_redo_history.py` | **Strong** — includes admin-only source-field editability and user-facing undo labels |
 | Filtering & search | `test_filter_terms.py`, `test_grid_context_menu.py`, smoke | **Strong** |
 | Lark/Ramp refresh | `test_source_ingestion.py`, `test_presenter.py`, `test_text_utils.py` | **Partial** - transform/ingest only; includes Speed/Payment Lark attachment hyperlink/formula/internal-reference/count backfill, `N attachment(s)` normalization, presenter display as `有/N`, and lazy Payment open-link URL recovery for older cached rows, but no Playwright controller tests |

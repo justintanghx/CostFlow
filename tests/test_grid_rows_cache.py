@@ -80,9 +80,11 @@ def _spy_build_footer(monkeypatch):
     return calls
 
 
-def test_footer_cached_on_hit_and_rebuilt_after_change(loaded_window, monkeypatch):
-    """C1+(owner 2026-06-26「没变也卡」根因之一): footer 实测每次切视角 0.6-1.1s 全量重算、从不缓存。
-    锁住: ①数据没变切回 → footer 复用、不重算; ②bump data_gen → footer 必重算(绝不显示陈旧合计)。"""
+def test_footer_rebuilt_from_cached_rows_on_every_apply(loaded_window, monkeypatch):
+    """Rows stay cached, but footer totals are rebuilt from the current filtered rows every apply.
+
+    This keeps switching views fast without allowing stale finance totals in the pinned footer.
+    """
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
@@ -94,14 +96,15 @@ def test_footer_cached_on_hit_and_rebuilt_after_change(loaded_window, monkeypatc
     n1 = len(footer_calls)
     assert n1 >= 1
     entry = window._v2_grid_rows_cache.get("flow")
-    assert entry is not None and "footer" in entry, "footer 应随 base rows 一并缓存"
+    assert entry is not None and "rows" in entry, "base rows should still be cached"
+    assert "footer" not in entry, "footer totals must be rebuilt from current visible rows"
 
-    window._v2_refresh_grid()  # 数据没变 → 复用缓存 footer, 不重算
-    assert len(footer_calls) == n1, "切到未变视角应复用缓存 footer, 不应重跑 build_footer_row"
+    window._v2_refresh_grid()  # 数据没变 → 复用 rows, 但 footer 仍现场重算
+    assert len(footer_calls) == n1 + 1, "cache hit should still rebuild the visible footer"
 
     window._v2_bump_data_gen()  # 数据改动 → footer 必重算显示最新
     window._v2_refresh_grid()
-    assert len(footer_calls) == n1 + 1, "数据改动后必须重算 footer, 不能用陈旧合计"
+    assert len(footer_calls) == n1 + 2, "data changes should also rebuild the footer"
 
 
 def test_lru_keeps_views_after_cycling_four(loaded_window, monkeypatch):

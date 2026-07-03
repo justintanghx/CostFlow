@@ -390,6 +390,37 @@ class SyncEngine:
                 return True
         return False
 
+    @classmethod
+    def _mirror_content_differs(cls, mirror: _Mirror, local, remote: Dict[str, object]) -> bool:
+        """Whether local cached content differs from the cloud row, ignoring sync metadata."""
+
+        if local is None:
+            return True
+        if mirror.table == "split_rows":
+            return cls._split_content_differs(local, remote)
+        if mirror.table == "cell_state":
+            return cls._cell_state_content_differs(local, remote)
+        try:
+            lkeys = set(local.keys())
+        except Exception:  # noqa: BLE001
+            lkeys = set()
+        ignore = {
+            "org_id",
+            "revision",
+            "updated_at",
+            "created_at",
+            "deleted_at",
+            "raw_json",
+            "content_hash",
+            "sync_dirty",
+            "server_updated_at",
+        }
+        for key in (lkeys | set(remote)) - ignore:
+            lv = local[key] if key in lkeys else None
+            if not cls._val_eq(lv, remote.get(key)):
+                return True
+        return False
+
     @staticmethod
     def _row_to_plain_dict(row) -> Dict[str, object]:
         return {key: row[key] for key in row.keys()}
@@ -802,13 +833,37 @@ class SyncEngine:
                 remote_newer = (rrev > lrev) or (rrev == lrev and rts > lts)
             else:
                 remote_newer = rts > lts
-            if not remote_newer:
-                result["skipped_stale"] = int(result["skipped_stale"]) + 1
-                return  # 本地更新或一样新 → 保留本地(revision 优先, 墙钟兜底)
             ekey = ":".join(str(v) for v in keyvals)
             local_row = self._local_row_dict(mirror, org_id, keyvals)
             conflict_recorded = False
-            if ekey in pending:
+            if not remote_newer:
+                # Cloud is the display authority. A newer-looking local timestamp/revision can
+                # be an old cache or a clock artifact, so it must not block a pulled cloud row.
+                # If there is no content difference, this is just an idempotent duplicate.
+                if not self._mirror_content_differs(mirror, local_row, remote):
+                    result["skipped_stale"] = int(result["skipped_stale"]) + 1
+                    return
+                # Only an actual pending write is a sync conflict. Non-pending local cache
+                # divergence is overwritten by the cloud row; historical local edits can use
+                # the explicit local-rescue flow instead of blocking convergence.
+                if ekey in pending:
+                    self._record_cloud_authority_conflict(
+                        mirror=mirror,
+                        etype=etype,
+                        ekey=ekey,
+                        field_key="",
+                        local_row=local_row,
+                        remote=remote,
+                        local_value="(本地待同步修改·已保存为冲突草稿)",
+                        remote_value="(云端当前版本·当前已显示)",
+                        lts=lts,
+                        rts=rts,
+                        result=result,
+                    )
+                    conflict_recorded = True
+                    self.queue.mark_done_for_entity(etype, ekey)
+                    result["cloud_overrode_local"] = int(result.get("cloud_overrode_local", 0)) + 1
+            if not conflict_recorded and ekey in pending:
                 self._record_cloud_authority_conflict(
                     mirror=mirror,
                     etype=etype,
@@ -830,6 +885,7 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
+                    and ekey in pending
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and self._split_content_differs(local_row, remote)
                 ):
@@ -852,6 +908,7 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
+                    and ekey in pending
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and int((local_row.get("is_deleted") if local_row else 0) or 0) == 0
                     and self._cell_state_content_differs(local_row, remote)

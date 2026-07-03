@@ -5573,7 +5573,7 @@ class MainWindow(
         unincurred = round(unincurred, 2)
         return budget, incurred, unincurred, round(incurred + unincurred, 2)
 
-    def _v2_cost_totals_note_from_footer(self, rows) -> str:
+    def _v2_cost_totals_note_from_footer(self, rows, footer=None) -> str:
         """owner 2026-06-26 (560 报障): 科目/费用类别视角 状态栏 预算/已发生/待发生/动态 直接取**已算好的
         合计行**(= Σ二级, 与界面合计行逐字一致), 不再用 CostSummaryPresenter 的项目总额
         ``max(0, 总预算−总已发生)`` —— 那会把整体超支(已发生 > 预算)的项目待发生夹成 0(560 报障根因)。
@@ -5597,9 +5597,11 @@ class MainWindow(
             )
         else:
             return ""
-        footer = next(
-            (r for r in (rows or []) if str(getattr(r, "row_id", "")) == "__totals__"), None
-        )
+        if footer is None:
+            footer = next(
+                (r for r in (rows or []) if str(getattr(r, "row_id", "")) == "__totals__"),
+                None,
+            )
         if footer is None:
             return ""
 
@@ -5610,7 +5612,7 @@ class MainWindow(
                 return 0.0
 
         b, i, u, d = _f(keys[0]), _f(keys[1]), _f(keys[2]), _f(keys[3])
-        return f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
+        return f" | 预算 {b:,.2f} | 动态 {d:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f}"
 
     def _v2_cost_totals_note(self) -> str:
         """状态栏「当前展示」尾部的 预算/已发生/待发生/动态 文本(取不到则空串)。"""
@@ -5621,9 +5623,9 @@ class MainWindow(
         if not totals:
             return ""
         b, i, u, d = totals
-        return f" | 预算 {b:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f} | 动态 {d:,.2f}"
+        return f" | 预算 {b:,.2f} | 动态 {d:,.2f} | 已发生 {i:,.2f} | 待发生 {u:,.2f}"
 
-    def _v2_update_grid_summary_bar(self, records=None, rows=None):
+    def _v2_update_grid_summary_bar(self, records=None, rows=None, footer=None):
         if not hasattr(self, "_v2_grid_summary_bar") or self._v2_grid_summary_bar is None:
             return
         try:
@@ -5717,12 +5719,19 @@ class MainWindow(
                 download_note = f" | 本次下载 {progress} 成功{success} 失败{failed} 跳过{skipped}"
             # owner 2026-06-26 (560 报障): 科目/费用类别视角优先取合计行(Σ二级, 待发生不再被夹成 0);
             # 其它视角回退 scope 口径(CostSummaryPresenter 缓存)。
-            cost_note = self._v2_cost_totals_note_from_footer(rows) or self._v2_cost_totals_note()
-            self._v2_grid_summary_bar.setText(
-                f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
-                f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}"
-                f"{cost_note}{download_note}"
-            )
+            cost_note = self._v2_cost_totals_note_from_footer(rows, footer) or self._v2_cost_totals_note()
+            if self._v2_view_mode == ViewMode.COST_CODE:
+                text = (
+                    f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,}"
+                    f"{cost_note}{download_note}"
+                )
+            else:
+                text = (
+                    f"当前展示：流程 {len(record_ids):,} | Lark {lark_count:,} / Ramp {ramp_count:,} | "
+                    f"流程金额 {flow_total:,.2f} | 流程拆分金额 {split_total:,.2f}"
+                    f"{cost_note}{download_note}"
+                )
+            self._v2_grid_summary_bar.setText(text)
         except Exception as e:
             print(f"_v2_update_grid_summary_bar warning: {e}")
 
