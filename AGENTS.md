@@ -207,6 +207,43 @@ over speed; use judgment on trivial tasks.
    failing test, then fix the bug"). For multi-step work, list brief steps with
    a verify check for each.
 
+### 6.1 Bug-fix acceptance discipline (mandatory)
+
+These rules are the repository-level durable memory for bug-fix work. They are
+mandatory for every AI assistant and developer changing CostFlow.
+
+1. **User-path acceptance criteria (always):** Before coding a bug fix, write
+   the exact user operation path being repaired, including the view/dialog/menu,
+   action, row/cell type, expected persistence, expected repaint and any
+   sync/import effect.
+2. **User-entry verification (conditional):** If the bug is triggered through a
+   button, right-click menu, dropdown, dialog, table edit, import/export,
+   download, sync, or other UI entry point, verification must cover that entry
+   path or explicitly report that only lower-layer logic was verified. A UI bug
+   with only direct service/function tests is **not** done.
+3. **No silent no-ops (conditional):** For click, save, delete, sync, download,
+   import/export and other user actions, failures or stale-row misses must be
+   observable through a user message, status update, audit/perf log, or explicit
+   test assertion. The code should log enough identifiers and row counts to find
+   the failed branch later.
+4. **Layered verification report (always):** Completion reports for bug fixes
+   must state which layers were verified: data/service, UI entry, repaint/live
+   refresh, sync/import, and diagnostics/logging. Missing layers must be named
+   as residual risk instead of being implied fixed.
+5. **Clarification gate (conditional):** Ask the user before coding when the
+   object, authority rule, overwrite rule, permission rule, sync/import
+   precedence, or UI behavior has more than one plausible reading. Do not choose
+   silently.
+
+Conditions:
+- Rules 1 and 4 apply to every bug fix.
+- Rule 2 applies whenever the reported failure is experienced through a visible
+  UI/user entry point or a file import/export/download path.
+- Rule 3 applies whenever the user action can otherwise appear to do nothing.
+- Rule 5 applies whenever the literal request does not uniquely determine the
+  behavior, especially around cloud-vs-local authority, source overwrite,
+  permissions and shared source fields.
+
 ## 7. Code intelligence and MCP (optional)
 
 ### 7.1 CodeGraph index

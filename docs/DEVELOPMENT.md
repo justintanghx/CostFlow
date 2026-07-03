@@ -1394,6 +1394,24 @@ Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
 **Policy:** never touch Playwright, xlwings, network or keyring in tests; mock
 or inject fakes per `conftest.py` patterns.
 
+### Bug-fix acceptance discipline
+
+`AGENTS.md` §6.1 is binding for every bug fix. In short:
+
+1. Always turn the bug into exact user-path acceptance criteria before coding.
+2. When a bug is reached through a button, right-click menu, dropdown, dialog,
+   table edit, import/export, download or sync entry point, tests or validation
+   must cover that entry path; lower-layer service tests alone mean partial
+   verification, not done.
+3. Click/save/delete/sync/download/import/export actions must not fail silently:
+   stale rows, row-count misses and rejected operations need a user-visible
+   message, status/audit/perf log, or a test assertion that proves the branch.
+4. Every completion report must name verified layers: data/service, UI entry,
+   repaint/live refresh, sync/import and diagnostics/logging, with missing
+   layers called out as residual risk.
+5. If authority, overwrite, permission, sync/import precedence or visible UI
+   behavior has more than one plausible reading, ask before coding.
+
 ### Feature ↔ test coverage matrix
 
 | Feature (§2) | Test file(s) | Coverage |
@@ -1406,7 +1424,7 @@ or inject fakes per `conftest.py` patterns.
 | Cell editing + undo | smoke, `test_db.py` (`cell_state`), `test_recognition_edit.py`, `test_undo_redo_history.py` | **Strong** — includes admin-only source-field editability and user-facing undo labels |
 | Filtering & search | `test_filter_terms.py`, `test_grid_context_menu.py`, smoke | **Strong** |
 | Lark/Ramp refresh | `test_source_ingestion.py` | **Partial** - transform/ingest only; includes Speed/Payment Lark attachment hyperlink/formula/internal-reference/count backfill but no Playwright controller tests |
-| Attachment download | `test_text_utils.py` (import alias only), `test_download_policy.py` | **Partial** — offline policy tests cover source attachment-count caps; no Playwright controller tests |
+| Attachment download | `test_text_utils.py`, `test_download_index_record.py`, `test_download_records_dict_eq.py`, `test_refresh_download_surface.py` | **Partial** — offline tests cover text helpers, download-index recording, grid-record extraction and surfaced failure cause; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
 | AI / translation | `test_workers.py` (injected fakes) | **Partial** |
 | Data-source import | `test_data_sources.py`, phase 7–9 | **Partial** — `budget_import.py` not singled out |
 | Local data foundation | `test_db.py` | **Strong** |
