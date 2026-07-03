@@ -6,8 +6,9 @@
 
 import unittest
 
+from PyQt6.QtCore import QItemSelectionModel
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 _app = QApplication.instance() or QApplication([])
 
@@ -48,6 +49,84 @@ class SelectionAmountValuesTest(unittest.TestCase):
         from costflow.app.main_window import MainWindow
 
         self.assertEqual(MainWindow._selection_amount_values(_model(["1"]), [], None), [])
+
+    def test_grid_selection_skips_hidden_rows_and_dedupes_spans(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid_columns import GridColumn
+
+        m = QStandardItemModel(3, 1)
+        for r, v in enumerate(["100", "200", "300"]):
+            m.setItem(r, 0, QStandardItem(v))
+
+        class _Grid:
+            def isRowHidden(self, row):
+                return row == 1
+
+            def isColumnHidden(self, _col):
+                return False
+
+            def span_origin_map(self):
+                return {(2, 0): (0, 0)}
+
+        idxs = [m.index(0, 0), m.index(1, 0), m.index(2, 0)]
+        cols = [GridColumn("amount", "Amount", "g", is_amount=True)]
+
+        vals = MainWindow._selection_amount_values(m, idxs, cols, _Grid())
+
+        self.assertEqual(vals, [100.0])
+
+    def test_grid_selection_covered_visible_cell_counts_origin_once(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid_columns import GridColumn
+
+        m = QStandardItemModel(3, 1)
+        for r, v in enumerate(["100", "200", "300"]):
+            m.setItem(r, 0, QStandardItem(v))
+
+        class _Grid:
+            def isRowHidden(self, _row):
+                return False
+
+            def isColumnHidden(self, _col):
+                return False
+
+            def span_origin_map(self):
+                return {(2, 0): (0, 0)}
+
+        cols = [GridColumn("amount", "Amount", "g", is_amount=True)]
+
+        vals = MainWindow._selection_amount_values(m, [m.index(2, 0)], cols, _Grid())
+
+        self.assertEqual(vals, [100.0])
+
+    def test_v2_stats_entry_uses_visible_grid_cells_only(self):
+        from costflow.app.main_window import MainWindow
+        from costflow.views.grid import Grid, GridRow
+        from costflow.views.grid_columns import GridColumn
+
+        grid = Grid()
+        cols = [GridColumn("amount", "Amount", "g", is_amount=True)]
+        rows = []
+        for r, v in enumerate(["100", "200", "300"]):
+            row = GridRow(row_id=f"r{r}", record_id=r, level=0)
+            row.cells["amount"] = v
+            rows.append(row)
+        grid.apply_state(rows=rows, matrix_columns=cols)
+        grid.setSpan(0, 0, 3, 1)
+        grid.setRowHidden(1, True)
+
+        sm = grid.selectionModel()
+        for r in range(3):
+            sm.select(grid.grid_model().index(r, 0), QItemSelectionModel.SelectionFlag.Select)
+
+        window = MainWindow.__new__(MainWindow)
+        window.lbl_selection_stats = QLabel()
+
+        MainWindow._v2_update_selection_stats(window, grid)
+
+        text = window.lbl_selection_stats.text()
+        self.assertIn("100.00", text)
+        self.assertNotIn("600.00", text)
 
 
 if __name__ == "__main__":

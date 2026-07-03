@@ -3079,21 +3079,42 @@ class MainWindow(
             print(f"_v2_wire_selection_stats warning: {e}")
 
     @staticmethod
-    def _selection_amount_values(model, indexes, cols) -> list:
+    def _selection_amount_values(model, indexes, cols, grid=None) -> list:
         """选中单元格的数值列表(选区合计纯逻辑, 易测): ``cols`` 非 None(主网格 GridModel) 只取
         ``is_amount`` 金额列; ``cols`` None(widget QStandardItemModel 无列元数据) 取**任何能解析成数字**
         的单元格(Excel 式, 文本/非数字自然跳过)。去千分位/货币/百分号符号后 float。"""
         from PyQt6.QtCore import Qt as _Qt
 
+        span_origin = {}
+        if grid is not None and hasattr(grid, "span_origin_map"):
+            try:
+                span_origin = grid.span_origin_map() or {}
+            except Exception:  # noqa: BLE001
+                span_origin = {}
+        counted_cells: set[tuple[int, int]] = set()
         vals: list = []
         for ix in indexes:
             if not ix.isValid():
                 continue
+            row = ix.row()
+            col_idx = ix.column()
+            if grid is not None:
+                try:
+                    if grid.isRowHidden(row) or grid.isColumnHidden(col_idx):
+                        continue
+                except Exception:  # noqa: BLE001
+                    pass
+            row, col_idx = span_origin.get((row, col_idx), (row, col_idx))
+            cell_key = (row, col_idx)
+            if cell_key in counted_cells:
+                continue
+            counted_cells.add(cell_key)
             if cols is not None:
-                col = cols[ix.column()] if 0 <= ix.column() < len(cols) else None
+                col = cols[col_idx] if 0 <= col_idx < len(cols) else None
                 if col is None or not getattr(col, "is_amount", False):
                     continue
-            raw = model.data(ix, _Qt.ItemDataRole.DisplayRole) or ""
+            data_ix = model.index(row, col_idx) if (row, col_idx) != (ix.row(), ix.column()) else ix
+            raw = model.data(data_ix, _Qt.ItemDataRole.DisplayRole) or ""
             text = str(raw).replace(",", "").replace("$", "").replace("%", "").strip()
             if not text or text in {"-", "—"}:
                 continue
@@ -3121,7 +3142,7 @@ class MainWindow(
             if model is None:
                 return
             cols = model.columns() if hasattr(model, "columns") else None
-            values = self._selection_amount_values(model, sm.selectedIndexes(), cols)
+            values = self._selection_amount_values(model, sm.selectedIndexes(), cols, grid)
             count = len(values)
             if count == 0:
                 self.lbl_selection_stats.setText(

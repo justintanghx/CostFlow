@@ -697,7 +697,9 @@ rows.
   project filter, the data grid and status widgets, then mixes in the
   controllers so each concern stays isolated. The lower-left load status reports
   imported source-row count; the top summary bar reports the current displayed
-  flow count after active view/filter scope.
+  flow count after active view/filter scope. The bottom selection statistics
+  count visible selected amount cells only; collapsed rows and merged-cell
+  covered indexes are excluded from duplicate totals.
 - **View modes**: the toolbar switches between project-level views (cost summary
   and project info) and analytical views (supplier, cost code, contract, fee
   category, metrics), each available as a flat table or a matrix where supported.
@@ -1455,7 +1457,7 @@ or inject fakes per `conftest.py` patterns.
 | Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, smoke | **Strong** |
 | Split & classification | `test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`, `test_workers.py`, `test_split_persist.py`, `test_batch_edit_dialog_pause.py`, `test_recognition_edit.py` | **Strong** — includes split dialog refresh deferral, blank inserted split rows and no leaf grandchild Cost Code split |
 | Cost rollups & summaries | `test_presenter.py`, `test_project_views.py`, `test_three_cols_unified_rule.py`, `test_cost_code_tree.py`, `test_subject_view_contract_columns.py`, `test_indicator_views.py`, phase 7-9, smoke | **Moderate** - includes direct subject hierarchy three-column rules, L1/L2 no-budget overrun display, subject-view unclassified outline subtotal visibility, parent subject contract display with multi-code ledger split-amount rollups instead of whole-contract totals, cost-summary `是否展示` filtering and metrics budget hierarchy rollups |
-| Interactive grid | smoke, `test_grid_context_menu.py`, `test_nav_scope.py`, `test_ledger_async_build.py` | **Partial** — covers standard and extra right-click action triggering, scoped contract-ledger same-view refresh and stale async result discard; no dedicated `grid.py` copy/paste tests |
+| Interactive grid | smoke, `test_grid_context_menu.py`, `test_nav_scope.py`, `test_ledger_async_build.py`, `test_selection_stats.py` | **Partial** — covers standard and extra right-click action triggering, scoped contract-ledger same-view refresh, stale async result discard and visible-only selection totals for hidden/merged grid cells; no dedicated `grid.py` copy/paste tests |
 | Cell editing + undo | smoke, `test_db.py` (`cell_state`), `test_recognition_edit.py`, `test_undo_redo_history.py` | **Strong** — includes admin-only source-field editability and user-facing undo labels |
 | Filtering & search | `test_filter_terms.py`, `test_grid_context_menu.py`, smoke | **Strong** |
 | Lark/Ramp refresh | `test_source_ingestion.py`, `test_presenter.py`, `test_text_utils.py` | **Partial** - transform/ingest only; includes Speed/Payment Lark attachment hyperlink/formula/internal-reference/count backfill, `N attachment(s)` normalization, presenter display as `有/N`, and lazy Payment open-link URL recovery for older cached rows, but no Playwright controller tests |
