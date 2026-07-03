@@ -2016,6 +2016,34 @@ class GridMixin:
         except Exception:
             return ""
 
+    def _v2_cost_code_overrides_fp(self) -> str:
+        """当前单项目科目码覆盖指纹，防止待发生/已发生/备注改动后复用旧科目行。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return ""
+        try:
+            project_id = self._v2_active_scope_single_project_id()
+        except Exception:
+            project_id = None
+        if not project_id:
+            return ""
+        try:
+            row = db.fetchone(
+                """
+                SELECT COUNT(*) AS n,
+                       COALESCE(MAX(updated_at), 0) AS m,
+                       COALESCE(SUM(revision), 0) AS r
+                FROM cloud_cost_code_overrides
+                WHERE org_id='local' AND project_id=?
+                """,
+                (str(project_id),),
+            )
+            if row is None:
+                return f"{project_id}:0:0:0"
+            return f"{project_id}:{row['n']}:{row['m']}:{row['r']}"
+        except Exception:
+            return str(project_id)
+
     def _v2_grid_cache_signature(self, records, hide_split_ids):
         """C1 每视角 base-rows 缓存的命中签名 —— 含**一切影响 base rows 的输入**, over-key 求安全:
         签名一致 = 数据/范围/视角态确实全没变 → 复用 base rows 必正确; 任一不同 → 重建。
@@ -2027,6 +2055,7 @@ class GridMixin:
         return (
             int(getattr(self, "_v2_db_generation", 0)),  # 数据改动(已补齐 6 处漏 bump)
             self._v2_grid_content_fp(),  # 双保险: flow+split 内容指纹
+            self._v2_cost_code_overrides_fp(),  # 科目码级覆盖变化必须重建行
             len(recs),
             sum(int(getattr(r, "record_id", 0) or 0) for r in recs),  # 范围/筛选后的记录集
             frozenset(str(x) for x in hide),  # 项目级隐藏叶子(精确比对)

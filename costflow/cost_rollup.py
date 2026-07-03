@@ -362,6 +362,19 @@ def sum_three_cols(
     return tuple(round(a[0], 2) if a[1] else None for a in accs)  # type: ignore[return-value]
 
 
+def _overrun_surplus_from_dynamic(
+    budget: float,
+    dynamic: float,
+    *,
+    has_budget: bool,
+) -> Tuple[Optional[float], Optional[float]]:
+    if not has_budget and not dynamic:
+        return (None, None)
+    overrun = round(dynamic - budget, 2) if dynamic > budget else None
+    surplus = round(budget - dynamic, 2) if budget > dynamic else None
+    return (overrun, surplus)
+
+
 def three_cols_by_level(
     rolled_incurred_by_code: Dict[str, float],
     rolled_budget_by_code: Dict[str, float],
@@ -445,7 +458,11 @@ def three_cols_by_level(
                 if not kids and b:  # Bug1 兜底: 预算直接写一级且无参与二级
                     un, over, sur = compute_three_cols(inc, b, None, has_budget=True)
                 else:
-                    un, over, sur = sum_three_cols(l2_three[k] for k in kids)
+                    un, _child_over, _child_sur = sum_three_cols(l2_three[k] for k in kids)
+                    dyn = round(inc + (un if un is not None else 0.0), 2)
+                    over, sur = _overrun_surplus_from_dynamic(b, dyn, has_budget=bool(b))
+                    out[c] = (un, over, sur, dyn)
+                    continue
         else:  # 三级 / 非标准码
             un, over, sur = (None, None, None)
         dyn = round(inc + (un if un is not None else 0.0), 2)

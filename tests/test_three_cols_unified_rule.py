@@ -129,9 +129,23 @@ class LevelRollupTest(unittest.TestCase):
         self.assertEqual(out["07-40-0000"], (None, 5255.08, None, 36794.83))
 
     def test_no_budget_l2_shows_overrun(self):
-        out = three_cols_by_level({"09-60-0000": 24016.01}, {}, target_codes=["09-00-0000"])
+        out = three_cols_by_level(
+            {"09-60-0000": 24016.01, "09-00-0000": 24016.01},
+            {},
+            target_codes=["09-00-0000"],
+        )
         self.assertEqual(out["09-60-0000"], (None, 24016.01, None, 24016.01))
         self.assertEqual(out["09-00-0000"][1], 24016.01)
+
+    def test_l1_surplus_uses_own_budget_and_dynamic_not_child_sum(self):
+        out = three_cols_by_level(
+            {"03-00-0000": 115480.0, "03-32-0000": 0.0},
+            {"03-00-0000": 115480.0, "03-32-0000": 115480.0},
+            unincurred_override_by_code={"03-32-0000": ""},
+            target_codes=["03-00-0000", "03-32-0000"],
+        )
+        self.assertEqual(out["03-32-0000"], (None, None, 115480.0, 0.0))
+        self.assertEqual(out["03-00-0000"], (None, None, None, 115480.0))
 
     def test_no_budget_l1_direct_cost_shows_overrun(self):
         out = three_cols_by_level({"09-00-0000": 62.0}, {}, target_codes=["09-00-0000"])

@@ -5246,8 +5246,14 @@ class AnalysisMixin:
             return set()
 
     def _v2_analysis_overrides(self) -> dict:
+        try:
+            scope_key = self._v2_active_scope_single_project_id()
+            if not scope_key:
+                scope_key = repr(getattr(self, "_nav_scope", None))
+        except Exception:
+            scope_key = ""
         return self._v2_cached_refresh_input(
-            "analysis_overrides", self._v2_analysis_overrides_uncached
+            f"analysis_overrides:{scope_key}", self._v2_analysis_overrides_uncached
         )
 
     def _v2_analysis_overrides_uncached(self) -> dict:

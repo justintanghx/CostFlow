@@ -1290,12 +1290,46 @@ class MainWindow(
         except Exception:
             pass
         try:
+            self._v2_stop_running_qthreads_for_close()
+        except Exception:
+            pass
+        try:
             db = getattr(self, "_costflow_db", None)
             if db is not None:
                 db.checkpoint(truncate=True)
         except Exception as e:  # noqa: BLE001
             self._v2_log_update_apply_shutdown(f"update_shutdown checkpoint_failed {type(e).__name__}: {e}")
         self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
+
+    def _v2_stop_running_qthreads_for_close(self) -> None:
+        for attr_name in (
+            "worker",
+            "excel_worker",
+            "lark_refresh_worker",
+            "ramp_refresh_worker",
+            "recalculate_worker",
+            "_costflow_load_worker",
+            "_data_source_import_worker",
+            "_translation_worker",
+            "_v2_ai_cost_worker",
+            "_v2_ai_cost_batch_worker",
+            "_v2_grid_build_worker",
+            "_v2_footer_warm_worker",
+        ):
+            self._v2_stop_worker_for_update_apply(
+                getattr(self, attr_name, None),
+                f"close.{attr_name}",
+                wait_ms=3000,
+            )
+        for source_key, source_worker in list(
+            (getattr(self, "source_refresh_workers", None) or {}).items()
+        ):
+            self._v2_stop_worker_for_update_apply(
+                source_worker,
+                f"close.source_refresh_workers[{source_key}]",
+                wait_ms=3000,
+            )
+        self.source_refresh_workers = {}
 
     def _v2_start_forced_update(self, info) -> None:
         """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
@@ -1836,6 +1870,7 @@ class MainWindow(
         # 随进程销毁(Qt 告警)+ 让出它持有的库连接, 好让下面 WAL TRUNCATE 更可能成功。重拆是派生缓存,
         # 中断只留半成品(版本号未记 → 下次启动按指纹失配自动重拆自愈), 不丢任何源数据。
         try:
+            self._v2_stop_running_qthreads_for_close()
             w = getattr(self, "_split_precompute_worker", None)
             if w is not None and w.isRunning():
                 if hasattr(w, "request_abort"):

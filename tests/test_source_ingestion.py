@@ -7,7 +7,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
-from costflow.db import Database, SettingsDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.integrations import legacy_lark_ramp_transformer
 from costflow.integrations import source_ingestion as si
 from costflow.integrations.source_ingestion import (
@@ -206,6 +206,119 @@ class SourceIngestionTest(unittest.TestCase):
         self.assertEqual(record["link"], "https://example.com/lazy.pdf")
         self.assertEqual(record["has_attachment"], "Yes")
         self.assertEqual(record["attachment_count"], 2)
+
+    def test_download_mixin_resolves_payment_link_from_db_metadata_for_v2_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(
+                [
+                    "202602130137",
+                    "Entity Expense",
+                    '==HYPERLINK("https://example.com/v2.pdf","1 attachment(s)")',
+                ]
+            )
+            wb.save(path)
+
+            db = Database(os.path.join(tmp, "costflow.db"))
+            row = {key: "" for key in FlowTransactionDAO.COLUMNS}
+            row.update(
+                {
+                    "record_key": "payment_lark:request:202602130137",
+                    "source_key": SOURCE_PAYMENT_LARK,
+                    "flow_type": "Payment - Entity Expense",
+                    "request_no": "202602130137",
+                    "has_attachment": "Yes",
+                    "attachment_count": "1 attachment(s)",
+                    "source_artifact_path": path,
+                }
+            )
+            FlowTransactionDAO(db).replace_source(SOURCE_PAYMENT_LARK, [row])
+
+            from costflow.app.controllers.download_controller import DownloadMixin
+
+            class Stub(DownloadMixin):
+                def __init__(self, db):
+                    self._costflow_db = db
+
+            class V2Record:
+                record_key = "payment_lark:request:202602130137"
+
+                def __init__(self):
+                    self.effective = {
+                        "request_no": "202602130137",
+                        "url": "",
+                        "attachment_count": "1 attachment(s)",
+                    }
+
+                def get(self, key, default=""):
+                    return self.effective.get(key, default)
+
+            record = V2Record()
+            url = Stub(db)._v2_resolve_record_link(record)
+
+            self.assertEqual(url, "https://example.com/v2.pdf")
+            self.assertEqual(record.effective["url"], "https://example.com/v2.pdf")
+            self.assertEqual(record.effective["has_attachment"], "Yes")
+            self.assertEqual(record.effective["attachment_count"], "1")
+            db.close()
+
+    def test_build_worker_data_lazily_resolves_payment_links_before_batch_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "payment.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "Payment Request 2026"
+            ws.append(["Request No.", "Level", "Invoice/Receipt Attachments"])
+            ws.append(
+                [
+                    "202602130138",
+                    "Entity Expense",
+                    '==HYPERLINK("https://example.com/batch.pdf","1 attachment(s)")',
+                ]
+            )
+            wb.save(path)
+
+            db = Database(os.path.join(tmp, "costflow.db"))
+            row = {key: "" for key in FlowTransactionDAO.COLUMNS}
+            row.update(
+                {
+                    "record_key": "payment_lark:request:202602130138",
+                    "source_key": SOURCE_PAYMENT_LARK,
+                    "flow_type": "Payment - Entity Expense",
+                    "request_no": "202602130138",
+                    "has_attachment": "Yes",
+                    "attachment_count": "1 attachment(s)",
+                    "source_artifact_path": path,
+                }
+            )
+            FlowTransactionDAO(db).replace_source(SOURCE_PAYMENT_LARK, [row])
+
+            from costflow.app.controllers.download_controller import DownloadMixin
+
+            class Combo:
+                def currentData(self):
+                    return "direct"
+
+            class Stub(DownloadMixin):
+                def __init__(self, db):
+                    self._costflow_db = db
+                    self.cmb_save_mode = Combo()
+
+            record = {
+                "record_key": "payment_lark:request:202602130138",
+                "process_id": "202602130138",
+                "link": "",
+                "attachment_count": "1 attachment(s)",
+            }
+            worker_data = Stub(db).build_worker_data([record])
+
+            self.assertEqual(len(worker_data), 1)
+            self.assertEqual(worker_data[0]["link"], "https://example.com/batch.pdf")
+            db.close()
 
     def test_lark_attachment_count_text_is_normalized_and_marks_attached(self):
         with tempfile.TemporaryDirectory() as tmp:

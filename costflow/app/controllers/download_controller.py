@@ -31,6 +31,8 @@ def _record_value(record, *keys: str):
             value = record.get(key)
         elif hasattr(record, "get"):
             value = record.get(key)
+            if not clean_text(value):
+                value = getattr(record, key, "")
         else:
             value = getattr(record, key, "")
         if clean_text(value):
@@ -67,22 +69,65 @@ class DownloadMixin:
         return record_to_legacy_dict(rec)
 
     def _v2_can_resolve_record_link(self, record) -> bool:
-        source_key = clean_text(_record_value(record, "source_key"))
+        source_key, artifact_path, request_no, _db_url, _db_count = (
+            self._v2_record_link_lookup_fields(record)
+        )
         return bool(
             source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
-            and clean_text(_record_value(record, "source_artifact_path"))
-            and clean_text(_record_value(record, "request_no", "process_id"))
+            and clean_text(artifact_path)
+            and clean_text(request_no)
         )
+
+    def _v2_record_link_lookup_fields(self, record) -> tuple[str, str, str, str, str]:
+        source_key = clean_text(_record_value(record, "source_key"))
+        artifact_path = clean_text(_record_value(record, "source_artifact_path"))
+        request_no = clean_text(_record_value(record, "request_no", "process_id"))
+        db_url = ""
+        db_count = ""
+        if source_key and artifact_path and request_no:
+            return source_key, artifact_path, request_no, db_url, db_count
+        record_key = clean_text(_record_value(record, "record_key"))
+        db = getattr(self, "_costflow_db", None)
+        if not db or not record_key:
+            return source_key, artifact_path, request_no, db_url, db_count
+        try:
+            row = db.fetchone(
+                """
+                SELECT source_key, source_artifact_path, request_no, url, attachment_count
+                FROM flow_transactions
+                WHERE record_key=?
+                LIMIT 1
+                """,
+                (record_key,),
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"resolve lark attachment source lookup failed record_key={record_key}: {e}")
+            return source_key, artifact_path, request_no, db_url, db_count
+        if not row:
+            return source_key, artifact_path, request_no, db_url, db_count
+        source_key = source_key or clean_text(row["source_key"])
+        artifact_path = artifact_path or clean_text(row["source_artifact_path"])
+        request_no = request_no or clean_text(row["request_no"])
+        db_url = clean_text(row["url"])
+        db_count = clean_text(row["attachment_count"])
+        return source_key, artifact_path, request_no, db_url, db_count
 
     def _v2_resolve_record_link(self, record) -> str:
         url = clean_text(_record_value(record, "url", "link"))
         if url:
             return url
-        if not self._v2_can_resolve_record_link(record):
+        source_key, artifact_path, request_no, db_url, db_count = (
+            self._v2_record_link_lookup_fields(record)
+        )
+        if db_url:
+            _apply_resolved_link(record, db_url, db_count)
+            return db_url
+        if (
+            source_key not in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
+            or not artifact_path
+            or not request_no
+        ):
             return ""
-        source_key = clean_text(_record_value(record, "source_key"))
-        artifact_path = clean_text(_record_value(record, "source_artifact_path"))
-        request_no = clean_text(_record_value(record, "request_no", "process_id"))
         cache_key = (source_key, artifact_path, request_no)
         cache = getattr(self, "_v2_lark_attachment_link_cache", None)
         if cache is None:
@@ -243,11 +288,7 @@ class DownloadMixin:
         seen = set()
         out = []
         use_dict = os.environ.get("COSTFLOW_DOWNLOAD_DICT_LOOKUP", "1") != "0"
-        by_id = (
-            getattr(self, "_download_records_by_id", None)
-            if use_dict
-            else None
-        )
+        by_id = getattr(self, "_download_records_by_id", None) if use_dict else None
         if use_dict and by_id is None:
             # 首次/失效后 lazy 重建 (apply_filters 应已重建; 这里兜底防 None)
             by_id = {r.get("record_id"): r for r in self.filtered_records}
@@ -262,9 +303,7 @@ class DownloadMixin:
             if use_dict:
                 rec = by_id.get(rid)
             else:
-                rec = next(
-                    (r for r in self.filtered_records if r.get("record_id") == rid), None
-                )
+                rec = next((r for r in self.filtered_records if r.get("record_id") == rid), None)
             if rec is None:
                 source = self._record_by_id(rid)
                 rec = self._record_to_legacy_dict(source) if source is not None else None
@@ -276,7 +315,9 @@ class DownloadMixin:
         worker_data = []
         save_mode = self.cmb_save_mode.currentData()
         for row, record in enumerate(source_records):
-            if not record.get("link"):
+            if not clean_text(record.get("link")):
+                self._v2_resolve_record_link(record)
+            if not clean_text(record.get("link")):
                 continue
             task = record.copy()
             task["row_idx"] = row

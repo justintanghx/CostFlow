@@ -404,6 +404,7 @@ class EditingMixin:
         (值一致, 不闪)。只处理 COST_CODE 视角的待发生编辑(二级/一级)。失败静默 → 回退异步重建。"""
         try:
             from costflow.cost_rollup import (
+                _overrun_surplus_from_dynamic,
                 code_ancestors,
                 code_level,
                 compute_three_cols,
@@ -468,10 +469,13 @@ class EditingMixin:
                     if (code_ancestors(c2)[-1:] or [None])[0] != l1:
                         continue
                     trips.append((un, over, sur) if c2 == code else _three_of(r2))
-                lun, lover, lsur = sum_three_cols(trips)
+                lun, _lover, _lsur = sum_three_cols(trips)
                 l1row = by_code[l1]
                 li = _to_float(l1row.cells.get("subject_incurred_dynamic_cost"))
-                updates[l1row] = _disp(lun, lover, lsur, round(li + (lun or 0.0), 2))
+                lbud = _to_float(l1row.cells.get("bg_amount"))
+                ldyn = round(li + (lun or 0.0), 2)
+                lover, lsur = _overrun_surplus_from_dynamic(lbud, ldyn, has_budget=bool(lbud))
+                updates[l1row] = _disp(lun, lover, lsur, ldyn)
             elif lvl == 1 and new_ov is not None:
                 # 一级手改 → 其下二级三列清空(三态: 父改→子空), 动态=已发生。
                 for c2, r2 in by_code.items():
