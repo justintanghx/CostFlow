@@ -337,6 +337,103 @@ def _build_nested(records, **kw):
     )
 
 
+def _cc_index_multi_code():
+    return CostCodeIndex(
+        [
+            CostCodeEntry("12-00-0000", "Furnishings", desc_zh="Furnishings", level=1),
+            CostCodeEntry("12-30-0000", "Cabinet", desc_zh="Cabinet", level=2),
+            CostCodeEntry("12-30-0010", "Cabinet Labor", desc_zh="Cabinet Labor", level=3),
+            CostCodeEntry("12-31-0000", "Closet", desc_zh="Closet", level=2),
+            CostCodeEntry("12-31-0010", "Closet Labor", desc_zh="Closet Labor", level=3),
+            CostCodeEntry("22-00-0000", "Plumbing", desc_zh="Plumbing", level=1),
+            CostCodeEntry("22-01-0000", "Finish Plumbing", desc_zh="Finish Plumbing", level=2),
+            CostCodeEntry(
+                "22-01-0010", "Finish Plumbing Labor", desc_zh="Finish Plumbing Labor", level=3
+            ),
+        ]
+    )
+
+
+def _build_multi_code(records, **kw):
+    idx = _cc_index_multi_code()
+    eng = SplitEngine(_proj(), idx)
+    for r in records:
+        eng.auto_split(r)
+    return build_rows(
+        records,
+        eng,
+        idx,
+        view_mode=ViewMode.COST_CODE,
+        project_resolver=ProjectResolver(_proj()),
+        **kw,
+    )
+
+
+class MultiCodeContractSplitDisplayTest(unittest.TestCase):
+    def setUp(self):
+        set_contract_match_context({}, set())
+
+    def test_parent_rows_display_only_their_matching_contract_split_amounts(self):
+        recs = [
+            _rec(901, "Cailong Li", "2100", sw_cost_code="12-30-0010"),
+            _rec(902, "Cailong Li", "4000", sw_cost_code="12-31-0010"),
+            _rec(903, "Cailong Li", "1300", sw_cost_code="22-01-0010"),
+        ]
+        rows0 = _build_multi_code(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict = {
+            "contract_id": "C-INTERIOR",
+            "name": "interior finishes and exterior work",
+            "amount": 1300.0,
+            "total_amount": 61300.0,
+            "vendor": "VEN-0681 Cailong Li",
+            "contract_method": "Labor",
+            "splits": [
+                ("12-30-0010", 2100.0),
+                ("12-31-0010", 4000.0),
+                ("22-01-0010", 1300.0),
+            ],
+            "cost_code": "22-01-0010",
+        }
+        contracts_by_row = {rid2row[r.record_id]: cdict for r in recs}
+        set_contract_match_context(
+            {
+                "12-30-0010": ["interior finishes and exterior work"],
+                "12-31-0010": ["interior finishes and exterior work"],
+                "22-01-0010": ["interior finishes and exterior work"],
+            },
+            set(),
+            {"12-30-0010": 2100.0, "12-31-0010": 4000.0, "22-01-0010": 1300.0},
+            dicts_by_code={
+                "12-30-0010": [cdict],
+                "12-31-0010": [cdict],
+                "22-01-0010": [cdict],
+            },
+        )
+
+        rows = _build_multi_code(recs, contracts_by_row=contracts_by_row)
+        by_id = {r.row_id: r for r in rows}
+
+        self.assertEqual(
+            by_id["cc-12-30-0000"].cells["subject_contract_amount"],
+            "2,100.00 / 2,100.00",
+        )
+        self.assertEqual(
+            by_id["cc-12-31-0000"].cells["subject_contract_amount"],
+            "4,000.00 / 4,000.00",
+        )
+        self.assertEqual(
+            by_id["cc-22-01-0000"].cells["subject_contract_amount"],
+            "1,300.00 / 1,300.00",
+        )
+        self.assertEqual(
+            by_id["cc-12-00-0000"].cells["subject_contract_amount"],
+            "6,100.00 / 6,100.00",
+        )
+        self.assertNotIn("1,300.00", by_id["cc-12-30-0000"].cells["subject_contract_amount"])
+        self.assertNotIn("1,300.00", by_id["cc-12-31-0000"].cells["subject_contract_amount"])
+
+
 class ParentRowAggregationTest(unittest.TestCase):
     """★Bug1(owner 2026-06-26): 一级行(_cc_level==1)把下属合同的合同额/已付**求和成一行**;
     已付**汇总下级所有已付**(原传本码直接 bucket→父级无直接流程致恒「—」, 现改 total_bucket)。
