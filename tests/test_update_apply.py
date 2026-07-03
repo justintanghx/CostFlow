@@ -10,6 +10,7 @@ import importlib.util
 import os
 import zipfile
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 
@@ -186,3 +187,138 @@ def test_make_update_package_excludes_model(tmp_path):
     from costflow.services.updater import sha256_file
 
     assert manifest["sha256"] == sha256_file(str(zip_path))
+
+
+def test_update_apply_preparation_stops_background_work(monkeypatch):
+    from costflow.app.main_window import MainWindow
+    from costflow.services import velopack_bridge
+
+    log_messages = []
+    monkeypatch.setattr(velopack_bridge, "log_update_phase", log_messages.append)
+    monkeypatch.setattr(
+        "costflow.services.ollama_runtime.stop_engine",
+        lambda: log_messages.append("ollama_stopped"),
+    )
+
+    class _Driver:
+        def __init__(self):
+            self.calls = []
+
+        def stop(self):
+            self.calls.append("stop")
+
+        def push_now_bounded(self):
+            self.calls.append("push_now_bounded")
+
+    class _Cache:
+        def __init__(self):
+            self.calls = []
+
+        def snapshot(self):
+            self.calls.append("snapshot")
+
+        def stop(self):
+            self.calls.append("stop")
+
+    class _Timer:
+        def __init__(self):
+            self.stopped = False
+
+        def stop(self):
+            self.stopped = True
+
+    class _Db:
+        def __init__(self):
+            self.truncate = None
+
+        def checkpoint(self, *, truncate=False):
+            self.truncate = truncate
+
+    class _Worker:
+        def __init__(self):
+            self.calls = []
+            self.running = True
+
+        def stop(self):
+            self.calls.append("stop")
+
+        def cancel(self):
+            self.calls.append("cancel")
+
+        def request_abort(self):
+            self.calls.append("request_abort")
+
+        def requestInterruption(self):
+            self.calls.append("requestInterruption")
+
+        def isRunning(self):
+            return self.running
+
+        def wait(self, timeout_ms):
+            self.calls.append(("wait", timeout_ms))
+            self.running = False
+            return True
+
+    driver = _Driver()
+    cache = _Cache()
+    db = _Db()
+    timer = _Timer()
+    download_worker = _Worker()
+    split_worker = _Worker()
+    source_worker = _Worker()
+    window = SimpleNamespace(
+        _costflow_sync_driver=driver,
+        _costflow_cache=cache,
+        _costflow_db=db,
+        refresh_reload_timer=timer,
+        download_active=True,
+        lark_refresh_active=True,
+        ramp_refresh_active=True,
+        refresh_pending={"speed"},
+        source_refresh_workers={"speed": source_worker},
+        worker=download_worker,
+        excel_worker=None,
+        lark_refresh_worker=None,
+        ramp_refresh_worker=None,
+        recalculate_worker=None,
+        _costflow_load_worker=None,
+        _split_precompute_worker=split_worker,
+        _data_source_import_worker=None,
+        _translation_worker=None,
+        _v2_ai_cost_worker=None,
+        _v2_ai_cost_batch_worker=None,
+        _v2_grid_build_worker=None,
+        _v2_footer_warm_worker=None,
+    )
+    window._v2_stop_presence = lambda: log_messages.append("presence_stopped")
+    window._v2_flush_active_filters = lambda: log_messages.append("filters_flushed")
+    window._v2_log_update_apply_shutdown = MainWindow._v2_log_update_apply_shutdown.__get__(window)
+    window._v2_stop_worker_for_update_apply = MainWindow._v2_stop_worker_for_update_apply.__get__(
+        window
+    )
+
+    MainWindow._v2_prepare_for_update_apply(window, "manual")
+
+    assert driver.calls == ["stop", "push_now_bounded"]
+    assert cache.calls == ["snapshot", "stop"]
+    assert timer.stopped is True
+    assert db.truncate is True
+    assert window.download_active is False
+    assert window.lark_refresh_active is False
+    assert window.ramp_refresh_active is False
+    assert window.refresh_pending == set()
+    assert window.source_refresh_workers == {}
+    assert "presence_stopped" in log_messages
+    assert "filters_flushed" in log_messages
+    assert "ollama_stopped" in log_messages
+    assert any("update_shutdown start (manual)" in msg for msg in log_messages)
+    assert any("update_shutdown done (manual)" in msg for msg in log_messages)
+    assert download_worker.calls == [
+        "stop",
+        "cancel",
+        "request_abort",
+        "requestInterruption",
+        ("wait", 1500),
+    ]
+    assert split_worker.calls == download_worker.calls
+    assert source_worker.calls == download_worker.calls

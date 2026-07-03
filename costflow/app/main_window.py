@@ -1183,6 +1183,120 @@ class MainWindow(
             return
         self._v2_start_forced_update(info)
 
+    def _v2_log_update_apply_shutdown(self, msg: str) -> None:
+        try:
+            from costflow.services.velopack_bridge import log_update_phase
+
+            log_update_phase(msg)
+        except Exception:
+            pass
+
+    def _v2_stop_worker_for_update_apply(self, worker, label: str, *, wait_ms: int = 1500) -> None:
+        if worker is None:
+            return
+        for method_name in ("stop", "cancel", "request_abort", "requestInterruption"):
+            method = getattr(worker, method_name, None)
+            if not callable(method):
+                continue
+            try:
+                method()
+            except Exception as e:  # noqa: BLE001
+                self._v2_log_update_apply_shutdown(
+                    f"update_shutdown {label}.{method_name}_failed {type(e).__name__}: {e}"
+                )
+        wait = getattr(worker, "wait", None)
+        if not callable(wait):
+            return
+        try:
+            is_running = getattr(worker, "isRunning", None)
+            should_wait = True
+            if callable(is_running):
+                should_wait = bool(is_running())
+            if should_wait:
+                wait(int(wait_ms))
+            if callable(is_running) and is_running():
+                self._v2_log_update_apply_shutdown(f"update_shutdown {label}_still_running")
+            else:
+                self._v2_log_update_apply_shutdown(f"update_shutdown {label}_stopped")
+        except Exception as e:  # noqa: BLE001
+            self._v2_log_update_apply_shutdown(f"update_shutdown {label}.wait_failed {type(e).__name__}: {e}")
+
+    def _v2_prepare_for_update_apply(self, phase: str) -> None:
+        phase = str(phase or "update")
+        self._v2_log_update_apply_shutdown(f"update_shutdown start ({phase})")
+        try:
+            self._v2_stop_presence()
+        except Exception:
+            pass
+        try:
+            timer = getattr(self, "refresh_reload_timer", None)
+            if timer is not None and hasattr(timer, "stop"):
+                timer.stop()
+        except Exception:
+            pass
+        try:
+            driver = getattr(self, "_costflow_sync_driver", None)
+            if driver is not None:
+                driver.stop()
+                driver.push_now_bounded()
+        except Exception as e:  # noqa: BLE001
+            self._v2_log_update_apply_shutdown(f"update_shutdown sync_failed {type(e).__name__}: {e}")
+        try:
+            self._v2_flush_active_filters()
+            cache = getattr(self, "_costflow_cache", None)
+            if cache is not None:
+                cache.snapshot()
+                cache.stop()
+        except Exception as e:  # noqa: BLE001
+            self._v2_log_update_apply_shutdown(f"update_shutdown cache_failed {type(e).__name__}: {e}")
+        for attr in ("download_active", "lark_refresh_active", "ramp_refresh_active"):
+            try:
+                setattr(self, attr, False)
+            except Exception:
+                pass
+        try:
+            self.refresh_pending = set()
+        except Exception:
+            pass
+        for attr_name in (
+            "worker",
+            "excel_worker",
+            "lark_refresh_worker",
+            "ramp_refresh_worker",
+            "recalculate_worker",
+            "_costflow_load_worker",
+            "_split_precompute_worker",
+            "_data_source_import_worker",
+            "_translation_worker",
+            "_v2_ai_cost_worker",
+            "_v2_ai_cost_batch_worker",
+            "_v2_grid_build_worker",
+            "_v2_footer_warm_worker",
+        ):
+            self._v2_stop_worker_for_update_apply(getattr(self, attr_name, None), attr_name)
+        try:
+            for source_key, source_worker in list((getattr(self, "source_refresh_workers", None) or {}).items()):
+                self._v2_stop_worker_for_update_apply(
+                    source_worker,
+                    f"source_refresh_workers[{source_key}]",
+                )
+            self.source_refresh_workers = {}
+        except Exception as e:  # noqa: BLE001
+            self._v2_log_update_apply_shutdown(f"update_shutdown source_refresh_failed {type(e).__name__}: {e}")
+        try:
+            from costflow.services.ollama_runtime import stop_engine
+
+            stop_engine()
+        except Exception:
+            pass
+        try:
+            db = getattr(self, "_costflow_db", None)
+            if db is not None:
+                db.checkpoint(truncate=True)
+        except Exception as e:  # noqa: BLE001
+            self._v2_log_update_apply_shutdown(f"update_shutdown checkpoint_failed {type(e).__name__}: {e}")
+        self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
+
     def _v2_start_forced_update(self, info) -> None:
         """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
         from PyQt6.QtWidgets import QMessageBox, QProgressDialog
@@ -1222,13 +1336,7 @@ class MainWindow(
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (forced)")
-            try:
-                driver = getattr(self, "_costflow_sync_driver", None)
-                if driver is not None:
-                    driver.stop()
-                    driver.push_now_bounded()
-            except Exception:
-                pass
+            self._v2_prepare_for_update_apply("forced")
             log_update_phase("on_finished sync_done (forced)")
             try:
                 if getattr(worker, "is_velopack", False):
@@ -1328,13 +1436,7 @@ class MainWindow(
             dlg.setRange(0, 0)  # 不确定模式: 持续转圈, 不卡进度
             QApplication.processEvents()  # 让新文案立刻刷出来
             log_update_phase("on_finished installing_shown (manual)")
-            try:
-                driver = getattr(self, "_costflow_sync_driver", None)
-                if driver is not None:
-                    driver.stop()
-                    driver.push_now_bounded()
-            except Exception:
-                pass
+            self._v2_prepare_for_update_apply("manual")
             log_update_phase("on_finished sync_done (manual)")
             try:
                 if getattr(worker, "is_velopack", False):
