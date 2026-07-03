@@ -37,6 +37,7 @@ ISCC_CANDIDATES = [
     r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
 ]
 SEVENZIP_CANDIDATES = [
+    os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps\7z.exe"),
     os.path.expandvars(r"%ProgramFiles%\7-Zip\7z.exe"),
     os.path.expandvars(r"%ProgramFiles(x86)%\7-Zip\7z.exe"),
 ]
