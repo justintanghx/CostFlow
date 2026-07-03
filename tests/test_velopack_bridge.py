@@ -589,6 +589,30 @@ def test_vp_spawn_apply_silent_true_adds_silent_no_waitpid(monkeypatch, tmp_path
     assert "--waitPid" not in args
 
 
+def test_vp_spawn_apply_elevates_when_install_root_is_not_writable(monkeypatch, tmp_path):
+    install_root = _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")
+    nupkg = tmp_path / "App-2.0.0-full.nupkg"
+    nupkg.write_bytes(b"pkg")
+    monkeypatch.setattr(vb, "_apply_requires_elevation", lambda root, packages: True)
+    calls = []
+
+    def fake_spawn(args, *, cwd, elevated):
+        calls.append((args, cwd, elevated))
+
+    monkeypatch.setattr(vb, "_spawn_update_process", fake_spawn)
+
+    vb.vp_spawn_apply(str(nupkg), wait_pid=4242)
+
+    assert len(calls) == 1
+    args, cwd, elevated = calls[0]
+    assert cwd == install_root
+    assert elevated is True
+    assert args[0].endswith("Update.exe")
+    assert args[args.index("--package") + 1] == str(nupkg)
+    assert args[args.index("--waitPid") + 1] == "4242"
+    assert not os.path.exists(os.path.join(install_root, "packages", nupkg.name))
+
+
 def test_vp_spawn_apply_returns_without_exiting(monkeypatch, tmp_path):
     """vp_spawn_apply 正常返回 (不 os._exit) — 这是它和 vp_apply_and_restart 的根本区别."""
     _setup_velopack_env(monkeypatch, tmp_path, "1.0.0")

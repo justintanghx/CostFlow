@@ -330,6 +330,70 @@ def _velopack_log_path() -> str:
     return os.path.join(log_dir, "velopack.log")
 
 
+def _path_under_program_files(path: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        apath = os.path.abspath(path).lower()
+        roots = [
+            os.environ.get("ProgramFiles", ""),
+            os.environ.get("ProgramFiles(x86)", ""),
+            os.environ.get("ProgramW6432", ""),
+        ]
+        for root in roots:
+            if root and apath.startswith(os.path.abspath(root).lower() + os.sep):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def _directory_user_writable(path: str) -> bool:
+    try:
+        os.makedirs(path, exist_ok=True)
+        fd, probe = tempfile.mkstemp(prefix=".costflow-write-test-", dir=path)
+        os.close(fd)
+        os.remove(probe)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _apply_requires_elevation(install_root: str, packages_dir: str) -> bool:
+    if sys.platform != "win32":
+        return False
+    if _path_under_program_files(install_root):
+        return True
+    return not _directory_user_writable(packages_dir)
+
+
+def _shell_execute_runas(exe_path: str, params: str, cwd: str) -> None:
+    import ctypes
+
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe_path, params, cwd, 1)
+    if rc <= 32:
+        raise UpdateApplyFailed(f"ShellExecuteW runas failed: code={rc}")
+
+
+def _spawn_update_process(args: list[str], *, cwd: str, elevated: bool) -> None:
+    if elevated:
+        if sys.platform != "win32":
+            raise UpdateApplyFailed("elevated apply is only supported on Windows")
+        _shell_execute_runas(args[0], subprocess.list2cmdline(args[1:]), cwd)
+        return
+    creation = 0
+    if sys.platform == "win32":
+        creation = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # CREATE_NO_WINDOW
+    subprocess.Popen(
+        args,
+        close_fds=True,
+        creationflags=creation,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def _find_base_full_for_delta(all_assets, latest_version: str):
     """★delta 的基线 = feed 里版本 **低于 latest 的最高 full**(Velopack delta 总相对紧邻上一版算)。
     返回 ``(base_version, packages 里那个 base full 的绝对路径)``; 基线 full 不在本地 packages → None。
@@ -622,13 +686,23 @@ def vp_spawn_apply(
         raise UpdateApplyFailed("refusing to apply raw delta package; expected full nupkg")
 
     packages_dir = os.path.join(root, "packages")
-    os.makedirs(packages_dir, exist_ok=True)
-    target = os.path.join(packages_dir, os.path.basename(nupkg_path))
-    if os.path.abspath(nupkg_path) != os.path.abspath(target):
+    elevated = _apply_requires_elevation(root, packages_dir)
+    target = os.path.abspath(nupkg_path)
+    if not elevated:
         try:
-            shutil.copy2(nupkg_path, target)
+            os.makedirs(packages_dir, exist_ok=True)
         except Exception as e:  # noqa: BLE001
-            raise UpdateApplyFailed(f"Failed to copy nupkg to packages: {e}") from e
+            log_update_phase(f"vp_spawn_apply packages mkdir failed; elevating apply: {e}")
+            elevated = True
+    if not elevated:
+        target = os.path.join(packages_dir, os.path.basename(nupkg_path))
+        try:
+            if os.path.abspath(nupkg_path) != os.path.abspath(target):
+                shutil.copy2(nupkg_path, target)
+        except Exception as e:  # noqa: BLE001
+            log_update_phase(f"vp_spawn_apply package copy failed; elevating apply: {e}")
+            elevated = True
+            target = os.path.abspath(nupkg_path)
 
     update_exe = os.path.join(root, "Update.exe")
     # ★2026-06-28 可观测性: 加 --verbose --log 让 Velopack apply 失败原因落盘(之前 DEVNULL 无 --log,
@@ -644,26 +718,11 @@ def vp_spawn_apply(
         args.append("--norestart")
     log_update_phase(
         f"vp_spawn_apply Popen waitPid={wait_pid} silent={silent} norestart={norestart} "
-        f"pkg={os.path.basename(target)}"
+        f"elevated={elevated} pkg={os.path.basename(target)}"
     )
 
-    # detached Popen — 父死后子继续跑
-    # ★2026-06-25 黑窗根治: 原用 DETACHED_PROCESS, 它让 Update.exe 的子命令各自弹可见控制台窗
-    # (和老 cmd helper 同款坑)。改 CREATE_NO_WINDOW: 只隐藏控制台, **不影响** Velopack 的 GUI
-    # 进度窗 (CREATE_NO_WINDOW 只管 console subsystem, 与顶层 GUI 窗正交)。
-    # CREATE_NEW_PROCESS_GROUP 保留 (让子进程脱离父进程组, 父死不连累)。
     try:
-        creation = 0
-        if sys.platform == "win32":
-            creation = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # CREATE_NO_WINDOW
-        subprocess.Popen(
-            args,
-            close_fds=True,
-            creationflags=creation,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        _spawn_update_process(args, cwd=root, elevated=elevated)
     except Exception as e:  # noqa: BLE001
         log_update_phase(f"vp_spawn_apply FAIL spawn Update.exe: {e}")
         raise UpdateApplyFailed(f"Failed to spawn Update.exe: {e}") from e
