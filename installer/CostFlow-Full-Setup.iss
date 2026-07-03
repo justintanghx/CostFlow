@@ -135,16 +135,38 @@ begin
     '安装 CostFlow CA 证书');
 end;
 
+// 停掉可能占用 bundles 的旧进程。Full Setup 本身是安装/修复动作, 如果旧 CostFlow 或内置
+// Ollama 还在跑, Windows 可能无法删除/替换 %APPDATA%\CostFlow\bundles。
+procedure StopCostFlowRuntime();
+var
+  rc: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM CostFlow.exe /F /T >nul 2>nul',
+    '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM ollama.exe /F /T >nul 2>nul',
+    '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM llama-server.exe /F /T >nul 2>nul',
+    '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(1000);
+end;
+
 // 解压 bundles 到 %APPDATA%\CostFlow\bundles。临时目录→校验内容→原子 rename, 杜绝半成品/写穿到 db 同级。
 procedure InstallBundles();
 var
   base, incoming, finalDir: String;
 begin
+  StopCostFlowRuntime();
   base := ExpandConstant('{userappdata}\CostFlow');
   incoming := base + '\bundles.incoming';
   finalDir := base + '\bundles';
   ForceDirectories(base);
-  if DirExists(incoming) then DelTree(incoming, True, True, True);
+  if DirExists(incoming) then begin
+    if not DelTree(incoming, True, True, True) then begin
+      MsgBox('旧临时翻译模型目录无法删除。请关闭 CostFlow / Ollama 后重试。安装已中止。',
+        mbCriticalError, MB_OK);
+      Abort;
+    end;
+  end;
   ForceDirectories(incoming);
   // 解到 incoming(与 finalDir 同卷便于原子 rename); tar 是 Win10 1803+ 内置。
   RunOrAbort(ExpandConstant('{cmd}'),
@@ -157,9 +179,27 @@ begin
     Abort;
   end;
   // 原子替换: 删旧 → rename incoming→bundles (失败即中止, 不留半成品)。
-  if DirExists(finalDir) then DelTree(finalDir, True, True, True);
+  if DirExists(finalDir) then begin
+    if not DelTree(finalDir, True, True, True) then begin
+      DelTree(incoming, True, True, True);
+      MsgBox('旧翻译模型目录无法删除。请关闭 CostFlow / Ollama 后重试。安装已中止。',
+        mbCriticalError, MB_OK);
+      Abort;
+    end;
+  end;
+  if DirExists(finalDir) then begin
+    DelTree(incoming, True, True, True);
+    MsgBox('旧翻译模型目录仍被占用。请关闭 CostFlow / Ollama 后重试。安装已中止。',
+      mbCriticalError, MB_OK);
+    Abort;
+  end;
   if not RenameFile(incoming, finalDir) then begin
-    MsgBox('翻译模型就位失败(无法移动到 bundles)。安装已中止。', mbCriticalError, MB_OK);
+    RunOrAbort(ExpandConstant('{cmd}'),
+      '/c move /Y "' + incoming + '" "' + finalDir + '" >nul',
+      '移动翻译模型到 bundles');
+  end;
+  if not DirExists(finalDir + '\translation_model') then begin
+    MsgBox('翻译模型就位失败(内容缺失)。安装已中止。', mbCriticalError, MB_OK);
     Abort;
   end;
 end;
