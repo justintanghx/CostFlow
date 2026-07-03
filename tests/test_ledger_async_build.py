@@ -7,11 +7,16 @@
 
 from __future__ import annotations
 
+from costflow.services.scoped_views import Scope
+
 
 def _stub():
-    from costflow.app.main_window import MainWindow
+    from costflow.app.controllers.grid_controller import GridMixin
 
-    return MainWindow.__new__(MainWindow)
+    class _LedgerStub(GridMixin):
+        pass
+
+    return _LedgerStub()
 
 
 def test_ledger_should_async_gates():
@@ -44,3 +49,17 @@ def test_ledger_done_discards_stale_and_cancelled():
     # 令牌匹配 + 有结果 → 贴。
     w._v2_on_contract_ledger_build_done(7, ["fresh"])
     assert applied == [["fresh"]]
+
+
+def test_ledger_done_discards_scope_changed_result():
+    w = _stub()
+    applied = []
+    w._v2_apply_contract_ledger_rows = lambda rows, recs: applied.append(rows)
+    w._v2_refresh_token = 7
+    w._v2_ledger_build_records = []
+    w._nav_scope = Scope("project_id", "P2")
+    w._v2_ledger_build_scope_sig = ("project_id", ("P1",))
+
+    w._v2_on_contract_ledger_build_done(7, ["old-scope"])
+
+    assert applied == []

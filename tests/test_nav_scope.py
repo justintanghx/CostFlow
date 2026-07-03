@@ -36,6 +36,7 @@ class _NavStub(NavigationMixin):
         self._scope_ids = set(scope_ids or set())
         self._names = dict(names or {})
         self.calls = []
+        self.refresh_count = 0
         self._v2_project_filter = self._FakeFilter(self.calls)
 
     class _FakeFilter:
@@ -62,6 +63,10 @@ class _NavStub(NavigationMixin):
     def _v2_on_toolbar_action(self, action_id, payload):
         self.calls.append(("toolbar", action_id))
 
+    def _v2_refresh_grid(self):
+        self.refresh_count += 1
+        self.calls.append(("refresh_grid",))
+
     def _v2_apply_summary_display_filter(self, **kwargs):
         self.calls.append(("summary_filter", kwargs))
 
@@ -70,6 +75,11 @@ class _NavStub(NavigationMixin):
 
     def _names_of(self, tag):
         return [c for c in self.calls if c[0] == tag]
+
+
+class _Mode:
+    def __init__(self, value):
+        self.value = value
 
 
 def _pinfo_row(pid):
@@ -148,6 +158,19 @@ class NavApplyScopedRoutingTest(unittest.TestCase):
         sf = stub._names_of("summary_filter")
         self.assertEqual(len(sf), 1)
         self.assertEqual(sf[0][1], {"project_types": {"SFH"}})
+
+    def test_same_master_view_scope_change_refreshes_grid(self):
+        """合同台账已打开时切另一个项目: view mode 不变也必须重刷, 防止标题和表格错位。"""
+        stub = _NavStub(scope_ids={"P560"}, names={"P560": "560 Madrone"})
+        stub._v2_view_mode = _Mode("contract_ledger")
+        scope = Scope("project_id", "P560")
+
+        stub._nav_apply(scope, "contract_ledger")
+
+        self.assertEqual(stub._nav_scope, scope)
+        self.assertIn(("toolbar", "view.contract_ledger"), stub.calls)
+        self.assertIn(("refresh_grid",), stub.calls)
+        self.assertEqual(stub.refresh_count, 1)
 
     def test_cost_summary_cost_owner_dimension(self):
         stub = _NavStub(scope_ids={"P1"}, names={"P1": "项目甲"})

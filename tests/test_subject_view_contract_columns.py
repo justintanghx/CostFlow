@@ -58,16 +58,19 @@ def _build(records, **kw):
     )
 
 
-def _contract_dict(cid, name, total_amount, vendor="", contract_method="", code="06-11-0010"):
+def _contract_dict(
+    cid, name, total_amount, vendor="", contract_method="", code="06-11-0010", split_amount=None
+):
     """造一个与 contract_matching._contract_dict 同形状的 dict。"""
+    line_amount = total_amount if split_amount is None else split_amount
     return {
         "contract_id": cid,
         "name": name,
-        "amount": total_amount,
+        "amount": line_amount,
         "total_amount": total_amount,
         "vendor": vendor,
         "contract_method": contract_method,
-        "splits": [(code, total_amount)],
+        "splits": [(code, line_amount)],
         "cost_code": code,
     }
 
@@ -125,7 +128,7 @@ class ContractAmountFormatTest(unittest.TestCase):
         self.assertEqual(amount, "37,775.00 / —")
 
     def test_with_flow_contract_amount_shows_x_y(self):
-        # 有流程合同 → X = total_amount, Y = sum(split_amount of attributed flows)。
+        # 有流程合同 → X = ledger split amount, Y = sum(split_amount of attributed flows)。
         recs = [_rec(301, "v1", "12000", sw_cost_code="06-11-0010")]
         # 第一遍取 row_id 来对应 contracts_by_row。
         set_contract_match_context({}, set(), {})
@@ -145,6 +148,33 @@ class ContractAmountFormatTest(unittest.TestCase):
         header = next(r for r in rows if r.row_id == "cc-06-11-0010")
         amount = header.cells["subject_contract_amount"]
         self.assertEqual(amount, "32,000.00 / 12,000.00")
+
+    def test_contract_amount_uses_ledger_split_not_contract_total(self):
+        recs = [_rec(302, "Cailong Li", "490", sw_cost_code="06-11-0010")]
+        set_contract_match_context({}, set(), {})
+        rows0 = _build(recs)
+        rid2row = {r.record_id: r.row_id for r in rows0 if r.record_id >= 0 and not r.is_group}
+        cdict = _contract_dict(
+            "C-INTERIOR",
+            "interior finishes and exterior work",
+            61300.0,
+            vendor="VEN-0681 Cailong Li",
+            contract_method="Labor",
+            split_amount=30600.0,
+        )
+        contracts_by_row = {rid2row[302]: cdict}
+        set_contract_match_context(
+            {"06-11-0010": ["interior finishes and exterior work"]},
+            set(),
+            {"06-11-0010": 30600.0},
+            dicts_by_code={"06-11-0010": [cdict]},
+        )
+
+        rows = _build(recs, contracts_by_row=contracts_by_row)
+        header = next(r for r in rows if r.row_id == "cc-06-11-0010")
+
+        self.assertEqual(header.cells["subject_contract_amount"], "30,600.00 / 490.00")
+        self.assertNotIn("61,300.00", header.cells["subject_contract_amount"])
 
     def test_paid_is_sum_of_attributed_split_amount(self):
         # 同合同 3 笔流程 split_amount 1000/2000/3000 → Y=6000; 别合同流程 4000 → 不计。
@@ -331,10 +361,10 @@ class ParentRowAggregationTest(unittest.TestCase):
         leaf = next(r for r in rows if r.row_id == "cc-06-11-0010")
         self.assertEqual(leaf.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
         self.assertNotIn("份合同", leaf.cells["subject_contract_names"])
-        # 二级: 仍逐合同(非求和单行), 但已付走 total_bucket 汇总下级 → 非「—」。
+        # 二级: 不再重复显示叶子合同, 避免一份合同同时出现在父科目和叶子科目。
         l2 = next(r for r in rows if r.row_id == "cc-06-11-0000")
-        self.assertEqual(l2.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
-        self.assertNotIn("份合同", l2.cells["subject_contract_names"])
+        self.assertEqual(l2.cells.get("subject_contract_amount", ""), "")
+        self.assertEqual(l2.cells.get("subject_contract_names", ""), "")
 
 
 if __name__ == "__main__":

@@ -29,6 +29,23 @@ def _norm(value) -> str:
     return str(value or "").strip().casefold()
 
 
+def _vendor_norm(value) -> str:
+    text = _norm(value).replace("_", " ")
+    if text.startswith("ven-"):
+        parts = text.split()
+        if parts and parts[0].startswith("ven-"):
+            text = " ".join(parts[1:])
+    return " ".join(text.split())
+
+
+def _same_vendor(flow_vendor, contract_vendor) -> bool:
+    flow = _vendor_norm(flow_vendor)
+    contract = _vendor_norm(contract_vendor)
+    if not flow or not contract:
+        return False
+    return flow == contract or flow in contract or contract in flow
+
+
 @dataclass
 class LeafKey:
     """一条取数叶子的匹配输入(由控制层从 Record/SplitRow 提取, 保持引擎纯净)。"""
@@ -217,6 +234,8 @@ def match_contracts(
         # ② 候选 = 同项目、且其台账码层级覆盖叶子码的合同(最具体优先)。
         cands = []  # (level, matched_code, contract)
         for c in by_project.get(_norm(leaf.project), ()):
+            if not _same_vendor(leaf.vendor, c.vendor):
+                continue
             m = _hier_match(codes_by_key[(c.contract_id, _norm(c.project))], code)
             if m is not None:
                 cands.append((m[0], m[1], c))
@@ -231,8 +250,8 @@ def match_contracts(
             contracts_by_row[rid] = _attribute(c, code, mc)
             continue
         # ③ 同层级多合同 → 先按供应商区分, 再按流程详情含合同名, 仍不唯一→歧义(交用户)。
-        vend = _norm(leaf.vendor)
-        vmatch = [(mc, c) for mc, c in best if vend and _norm(c.vendor) == vend]
+        vend = leaf.vendor
+        vmatch = [(mc, c) for mc, c in best if _same_vendor(vend, c.vendor)]
         if len(vmatch) == 1:
             mc, c = vmatch[0]
             contracts_by_row[rid] = _attribute(c, code, mc)

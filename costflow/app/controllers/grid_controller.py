@@ -2369,6 +2369,7 @@ class GridMixin:
                     self._v2_refresh_token = getattr(self, "_v2_refresh_token", 0) + 1
                     token = self._v2_refresh_token
                     self._v2_ledger_build_records = records  # done 槽 APPLY 用
+                    self._v2_ledger_build_scope_sig = self._v2_ledger_scope_signature()
                     import os as _os
 
                     if _os.environ.get("COSTFLOW_GRID_WORKER_CANCEL", "1") != "0":
@@ -2666,6 +2667,25 @@ class GridMixin:
             return False
         return True
 
+    def _v2_ledger_scope_signature(self):
+        try:
+            scope = object.__getattribute__(self, "_nav_scope")
+        except Exception:
+            scope = None
+        if scope is None:
+            return None
+        try:
+            keys = tuple(scope.keys())
+        except Exception:
+            keys = ()
+        return (str(getattr(scope, "scope_type", "")), keys)
+
+    def _v2_ledger_expected_scope_signature(self):
+        try:
+            return object.__getattribute__(self, "_v2_ledger_build_scope_sig")
+        except Exception:
+            return None
+
     def _v2_apply_contract_ledger_rows(self, raw_rows, records) -> None:
         """合同台账 APPLY 段(界面线程·贴 Qt): nav 范围过滤 + 列筛选 + 页脚 + apply_state + 状态/提示。
         从原 _v2_refresh_grid 内联分支**逐字抽出**, 同步路径与后台 worker done 槽共用(行为不变)。"""
@@ -2708,6 +2728,9 @@ class GridMixin:
         """合同台账后台 build 完(界面线程槽): 令牌仍最新才 APPLY; 否则弃陈旧结果。"""
         if token != getattr(self, "_v2_refresh_token", None):
             return  # 用户又改/又切, 这是陈旧结果
+        if self._v2_ledger_expected_scope_signature() != self._v2_ledger_scope_signature():
+            print("contract ledger worker discarded: scope changed before apply")
+            return
         if raw_rows is None:
             return  # worker 被取消(检查点返回 None)
         try:
@@ -2724,6 +2747,9 @@ class GridMixin:
         """合同台账后台 build 抛错(界面线程槽): 回退同步 build+APPLY(仍最新时), 绝不留空网格。"""
         print(f"contract ledger worker failed, fallback sync: {err}")
         if token != getattr(self, "_v2_refresh_token", None):
+            return
+        if self._v2_ledger_expected_scope_signature() != self._v2_ledger_scope_signature():
+            print("contract ledger fallback discarded: scope changed before apply")
             return
         try:
             from costflow.views.presenter import (

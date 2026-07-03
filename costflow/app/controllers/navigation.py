@@ -418,6 +418,7 @@ class NavigationMixin:
     # ---- 唯一入口 --------------------------------------------------------
     def _nav_apply(self, scope, view_mode: str) -> None:
         """选范围 + 选视角 → 驱动既有刷新。全局直达项(scope=None)走这里。"""
+        old_view_mode = getattr(getattr(self, "_v2_view_mode", None), "value", "")
         self._nav_scope = scope
         # 点全局直达项 → 收起动态成本级联浮层 + 忘记末端级联(展开侧边栏不再回到旧窄菜单)。
         self._nav_active_cascade = None
@@ -431,6 +432,11 @@ class NavigationMixin:
             self._v2_on_toolbar_action(f"view.{view_mode}", {})
         except Exception as e:  # noqa: BLE001
             print(f"_nav_apply view switch warning: {e}")
+        if old_view_mode == view_mode and hasattr(self, "_v2_refresh_grid"):
+            try:
+                self._v2_refresh_grid()
+            except Exception as e:  # noqa: BLE001
+                print(f"_nav_apply same-view refresh warning: {e}")
         # 同步侧边栏高亮。
         sb = getattr(self, "_v2_sidebar", None)
         if sb is not None:
