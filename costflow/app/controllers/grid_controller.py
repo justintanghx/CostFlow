@@ -19,14 +19,10 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
-    QHBoxLayout,
     QInputDialog,
-    QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
-    QVBoxLayout,
 )
 
 # P3(增补15) 增量重识别替代「导入完成」全量重拆 总开关。默认开('1'); 置 "0" 退回原行为(不推进
@@ -838,7 +834,7 @@ class GridMixin:
             return out
         try:
             from costflow.db import ContractLedgerDAO
-            from costflow.services.indicator_views import _norm_name
+            from costflow.services.indicator_views import resolve_project_key
             from costflow.views.presenter import contract_project_ids
 
             def _g(row, key, default=""):
@@ -849,19 +845,10 @@ class GridMixin:
 
             _areas, names_by_pid = self._v2_metrics_areas_and_names()
             name_to_pid = self._v2_metrics_name_to_pid(names_by_pid)
+            known_pids = set(names_by_pid)
 
             def _resolve(text):
-                t = str(text or "").strip()
-                if not t or t in names_by_pid:  # 已是唯一身份(pid) → 原样
-                    return t
-                nk = _norm_name(t)
-                if nk in name_to_pid:  # 纯项目名 → 唯一身份
-                    return name_to_pid[nk]
-                # 「编码 + 名称」混排(如 "S0042  560 Madrone…"): 前导 token 是已知编码 → 即该身份。
-                head = t.split(None, 1)[0]
-                if head in names_by_pid:
-                    return head
-                return t
+                return resolve_project_key(text, name_to_pid, known_pids)
 
             for contract, lines in ContractLedgerDAO(db).list_with_lines("local"):
                 projects = [_resolve(p) for p in contract_project_ids(contract)]
@@ -970,8 +957,8 @@ class GridMixin:
         context(commitment_by_code=_v2_commitment_by_code(inscope)) 完全同口径; 承诺索引按指纹缓存,
         这里只建一次、按项目名取子集。``contracts_by_row`` 也按本项目可见叶子裁剪(费用类别分类只看本
         项目挂在各行的合同)。"""
-        from costflow.views import presenter as _presenter
         from costflow.dynamic_cost import record_in_dynamic
+        from costflow.views import presenter as _presenter
         from costflow.views.presenter import subject_amounts_by_code
 
         out: dict = {}
@@ -2156,7 +2143,6 @@ class GridMixin:
         refresh_start = time.perf_counter()
         try:
             from costflow.views.presenter import (
-                build_contract_ledger_rows,
                 build_cost_code_dict_rows,
                 build_cost_summary_rows,
                 build_footer_row,

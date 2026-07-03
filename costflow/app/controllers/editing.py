@@ -13,20 +13,18 @@ are imported lazily inside the methods.
 
 from __future__ import annotations
 
+import os
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut, QUndoCommand
 from PyQt6.QtWidgets import (
-    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QProgressDialog,
     QPushButton,
     QVBoxLayout,
 )
-
-import os
 
 from costflow.text_utils import clean_text, parse_amount
 from costflow.views.app_widgets import SearchDialog
@@ -946,7 +944,10 @@ class EditingMixin:
             from costflow.db import MasterDataMirrorDAO
             from costflow.master_data_sync import LOCAL_ORG_ID
             from costflow.services.master_data_edit import derive_parent_id, name_conflict
-            from costflow.services.project_views import PROFILE_EDITABLE_FIELDS, ProjectProfileService
+            from costflow.services.project_views import (
+                PROFILE_EDITABLE_FIELDS,
+                ProjectProfileService,
+            )
 
             dao = MasterDataMirrorDAO(self._costflow_db)
             rows = list(dao.list_projects(LOCAL_ORG_ID))
@@ -1637,6 +1638,7 @@ class EditingMixin:
 
         标 ``user_edited`` 使其不被项目/范围改动触发的自动重建清掉。"""
         import json
+        import uuid
 
         from costflow.db import ContractLedgerDAO
         from costflow.views.presenter import contract_project_ids
@@ -1648,7 +1650,9 @@ class EditingMixin:
         body = str(row_id or "").removeprefix("ledger-")
         if body.startswith("ct-"):
             body = body[3:]
-        cid = body.partition("::")[0].strip()
+        cid, _sep, clicked_line_id = body.partition("::")
+        cid = cid.strip()
+        clicked_line_id = clicked_line_id.strip()
         if not cid:
             return
         dao = ContractLedgerDAO(self._costflow_db)
@@ -1668,16 +1672,34 @@ class EditingMixin:
             self._v2_recalc_and_refresh()
             return
         pids = contract_project_ids(cur)
+        clicked_project_id = ""
+        if clicked_line_id:
+            existing_line = self._costflow_db.fetchone(
+                "SELECT project_id FROM cloud_contract_ledger_lines "
+                "WHERE org_id='local' AND id=? AND contract_id=? AND COALESCE(is_deleted,0)=0",
+                (clicked_line_id, cid),
+            )
+            if existing_line is not None:
+                clicked_project_id = str(existing_line["project_id"] or "").strip()
         try:
-            dao.upsert_line(
+            new_line_id = dao.upsert_line(
                 "local",
                 cid,
-                line_id=None,
+                line_id=uuid.uuid4().hex,
                 scope_cost_code="",
                 split_amount=None,
-                project_id=(pids[0] if pids else ""),
+                project_id=(clicked_project_id or (pids[0] if pids else "")),
                 raw_json=json.dumps({"user_edited": True}),
             )
+            try:
+                from costflow.services import perf_log
+
+                perf_log.write(
+                    "[ledger] add_line_inserted "
+                    f"row_id={row_id!r} cid={cid!r} new_lid={new_line_id!r}"
+                )
+            except Exception:
+                pass
         except Exception as e:
             from PyQt6.QtWidgets import QMessageBox
 

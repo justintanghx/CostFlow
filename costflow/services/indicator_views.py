@@ -38,6 +38,31 @@ def build_name_to_code(rows: list) -> dict:
     return out
 
 
+def _lookup_project_name(norm_name: str, name_to_code: dict) -> str:
+    if norm_name in name_to_code:
+        return str(name_to_code[norm_name])
+    for known_name in sorted((name_to_code or {}).keys(), key=len, reverse=True):
+        suffix = known_name[len(norm_name) :].lstrip() if known_name.startswith(norm_name) else ""
+        if suffix.startswith("(") or suffix.startswith("\uff08"):
+            return str(name_to_code[known_name])
+        if norm_name.startswith(f"{known_name} (") or norm_name.startswith(f"{known_name}（"):
+            return str(name_to_code[known_name])
+    return ""
+
+
+def _text_key(value: object) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
+
+
+def _amount_key(value: object):
+    if value in (None, ""):
+        return ""
+    try:
+        return round(float(value), 4)
+    except (TypeError, ValueError):
+        return _text_key(value)
+
+
 def contract_unit_rates(
     contracts: list,
     areas_by_project: dict,
@@ -72,15 +97,30 @@ def contract_unit_rates(
 
     grouped: dict[tuple[str, str], dict] = {}
     order: list[tuple[str, str]] = []
+    seen_contracts: set[tuple] = set()
     for ct in contracts or []:
         cid = str(ct.get("id") or "")
         fallback_pid = str(ct.get("fallback_project_id") or "")
         lines = list(ct.get("lines") or [])
         if not lines:
             lines = [{"project_id": fallback_pid, "code": "", "amount": 0.0}]
+        normalized_lines: list[tuple[str, str, object]] = []
         for ln in lines:
             pid = str(ln.get("project_id") or "").strip() or fallback_pid
             code = str(ln.get("code") or "").strip()
+            normalized_lines.append((pid, code, ln.get("amount")))
+        signature = (
+            _text_key(ct.get("name")),
+            _text_key(ct.get("vendor_name")),
+            _amount_key(ct.get("amount")),
+            _text_key(ct.get("signed_date")),
+            _text_key(ct.get("remark")),
+            tuple(sorted((_text_key(pid), _text_key(code), _amount_key(amount)) for pid, code, amount in normalized_lines)),
+        )
+        if signature in seen_contracts:
+            continue
+        seen_contracts.add(signature)
+        for pid, code, amount_value in normalized_lines:
             key = (pid, code)
             if key not in grouped:
                 grouped[key] = {
@@ -95,7 +135,7 @@ def contract_unit_rates(
                 }
                 order.append(key)
             row = grouped[key]
-            amount = float(ln.get("amount") or 0.0)
+            amount = float(amount_value or 0.0)
             row["amount"] += amount
             row["contract_ids"].append(cid)
             row["contract_names"].append(str(ct.get("name") or ""))
@@ -152,7 +192,8 @@ def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> st
     """把合同台账里的项目标识(常是地址名, 偶带编码前缀)解析成项目主数据编码。
 
     顺序: 已是编码→原样; 规范化地址命中→编码; 剥掉前导编码前缀("S0042  560 Madrone…")再按
-    地址命中→编码; 取前导编码 token 若本身是已知编码。解析不出→原样返回(至少不崩, 面积留空)。
+    地址命中→编码; 项目名后带括号补充范围时按括号前的标准项目名命中；取前导编码 token 若本身
+    是已知编码。解析不出→原样返回(至少不崩, 面积留空)。
     """
     name_to_code = name_to_code or {}
     known_codes = known_codes or set()
@@ -160,15 +201,17 @@ def resolve_project_key(raw: object, name_to_code: dict, known_codes: set) -> st
     if not s or s in known_codes:
         return s
     n = _norm_name(s)
-    if n in name_to_code:
-        return name_to_code[n]
+    matched = _lookup_project_name(n, name_to_code)
+    if matched:
+        return matched
     # 仅当前导 token 本身是「已知编码」才剥前缀("S0042  560 Madrone")——否则像 "S560 Main St"
     # 这种以 S+数字 开头的真实地址会被误剥成 "Main St" 再错配到别的项目(复核修, 防误解析)。
     m = _CODE_PREFIX_RE.match(s)
     if m and m.group(0) in known_codes:
         rest = _norm_name(s[m.end() :])
-        if rest in name_to_code:
-            return name_to_code[rest]
+        matched = _lookup_project_name(rest, name_to_code)
+        if matched:
+            return matched
         return m.group(0)
     return s
 

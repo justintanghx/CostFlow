@@ -519,6 +519,59 @@ class ContractLedgerDAOTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertTrue(json.loads(lines[0]["raw_json"])["user_edited"])
 
+    def test_ledger_add_line_does_not_overwrite_filled_blank_line(self):
+        cid = self.dao.upsert_contract(
+            "local", contract_name="interior finishes", contract_amount=35100, project_id="S0042"
+        )
+        # 旧版右键新增会先产生一条“空码/空金额/同项目”的确定性 id 明细。
+        old_lid = self.dao.upsert_line(
+            "local",
+            cid,
+            scope_cost_code="",
+            split_amount=None,
+            project_id="S0042",
+            raw_json=json.dumps({"user_edited": True}),
+        )
+        # 用户随后把这条空白行填成有效明细；行 id 仍是旧空白确定性 id。
+        self.dao.upsert_line(
+            "local",
+            cid,
+            line_id=old_lid,
+            scope_cost_code="09-02-0010",
+            split_amount=30600,
+            project_id="S0042",
+            raw_json=json.dumps({"user_edited": True}),
+        )
+
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        w._v2_ledger_mark_just_added = lambda *a, **k: None
+        w._v2_ledger_add_line(f"ledger-{cid}::{old_lid}")
+
+        lines = self.dao.lines_for(cid)
+        self.assertEqual(len(lines), 2)
+        edited = next(ln for ln in lines if str(ln["id"]) == old_lid)
+        self.assertEqual(str(edited["scope_cost_code"]), "09-02-0010")
+        self.assertEqual(float(edited["split_amount"]), 30600.0)
+        blanks = [ln for ln in lines if not str(ln["scope_cost_code"] or "")]
+        self.assertEqual(len(blanks), 1)
+        self.assertNotEqual(str(blanks[0]["id"]), old_lid)
+        self.assertEqual(str(blanks[0]["project_id"]), "S0042")
+
+    def test_ledger_add_line_can_add_multiple_blank_rows(self):
+        cid = self.dao.upsert_contract("local", contract_name="多空行", project_id="S0001")
+        w = self._stub_window()
+        w._v2_guard_edit = lambda *a, **k: True
+        w._v2_ledger_mark_just_added = lambda *a, **k: None
+
+        w._v2_ledger_add_line(f"ledger-{cid}::")
+        w._v2_ledger_add_line(f"ledger-{cid}::")
+
+        lines = self.dao.lines_for(cid)
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(len({str(ln["id"]) for ln in lines}), 2)
+        self.assertTrue(all(not str(ln["scope_cost_code"] or "") for ln in lines))
+
     def test_ledger_add_line_miss_is_visible_and_refreshes(self):
         from unittest.mock import patch
 

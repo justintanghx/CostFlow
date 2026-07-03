@@ -162,7 +162,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
 | Auth, permissions and scoped windows | `costflow/services/permissions.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Provide Phase 10 local Supabase Auth mirror services, account approval, role/project permission checks with allow/deny reasons, and Phase 13 cost-owner/project-type/project scoped presenter filtering plus a non-modal PyQt scoped workbench that reuses existing cost summary, report and analysis services. |
 | Source versioning and background refresh | `costflow/services/source_versioning.py`, `costflow/services/source_change_service.py` | Provide Phase 11 local source version records, row fingerprints, incremental import decisions, manual-edit overwrite prompts, rollback payloads and mockable headless browser refresh status handling without hitting Lark/Ramp or a real browser. `SourceChangeService` is the cloud-ready explicit source-write boundary: user import/refresh can stage row-level `cloud_source_rows` deltas, while idle local cache differences cannot publish source data. |
-| Special business modules | `costflow/services/special_modules.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Provide Phase 12 labor recognition, worker master maintenance, contract ledger manual entry/import and supplier mapping services with local audit/sync writes and recognition cache updates; expose PyQt entries for contract ledger, labor analysis, worker maintenance and a full supplier maintenance workbench. Contract ledger import only auto-generates split detail lines when source project, scope and vendor are all present; incomplete source facts keep user-owned lines but do not create recognized split project/code/amount values. Contract-ledger detail-line add/delete actions accept contract-block row IDs and surface stale-row misses instead of failing silently. |
+| Special business modules | `costflow/services/special_modules.py`, `costflow/views/contract_ledger_dialog.py`, `costflow/views/supplier_maintenance_dialog.py`, `costflow/app/controllers/analysis.py` | Provide Phase 12 labor recognition, worker master maintenance, contract ledger manual entry/import and supplier mapping services with local audit/sync writes and recognition cache updates; expose PyQt entries for contract ledger, labor analysis, worker maintenance and a full supplier maintenance workbench. Contract ledger import only auto-generates split detail lines when source project, scope and vendor are all present; incomplete source facts keep user-owned lines but do not create recognized split project/code/amount values. Contract-ledger detail-line add/delete actions accept contract-block row IDs, insert manual rows with unique line ids so repeated adds never overwrite an edited former blank row, and surface stale-row misses instead of failing silently. |
 | Unified right-click actions | `costflow/services/right_click_actions.py`, `costflow/views/grid_context_menu.py`, `costflow/app/controllers/grid_interaction.py` | Phase 14 selection normalization and shared translate/download/AI/modify-details actions; `grid_context_menu.py` renders the standard PyQt menu layout and `GridInteractionMixin` wires it into the main grid and scoped workbench with multi-cell selection support. Extra view-specific actions explicitly ignore Qt's `checked` argument so no-argument handlers such as contract detail-line deletion run reliably. |
 | Plan consistency acceptance | `costflow/services/plan_acceptance.py`, `costflow/views/plan_acceptance_dialog.py`, `costflow/app/controllers/plan_acceptance.py`, `costflow/views/toolbar.py` | Final redesign acceptance workbench: registry of plan/UI_ARCHITECTURE requirements, runtime MainWindow probes classifying each item as UI-operable vs service-only vs missing, filterable PyQt checklist with refresh/copy/open-shortcut, toolbar **计划验收** entry. |
 | Auto-cache & recovery | `costflow/services/cache.py` | Snapshot DB+state to `data/state/auto_cache` every 10 min; offer recovery after an unclean exit. |
@@ -547,8 +547,11 @@ zero area. The active metrics widget renders 建面单方, 基准单方 and 合�
 cost, while 合同单方 is grouped as one row per project + Cost Code. Multiple
 contracts on the same project/code are summed, supplier and contract names are
 joined with `/`, one contract spanning multiple Cost Codes is split into
-separate rows, and the tab label carries a small dropdown filter for Cost Code +
-科目中文描述. Exporting “当前显示页” from the metrics view uses the active metrics
+separate rows, project names are resolved through 项目信息标准项目名称 (including
+short-name aliases to longer parenthetical standard names), duplicate active
+contracts with the same canonical business signature are counted once, and the
+tab label carries a small dropdown filter for Cost Code + 科目中文描述. Exporting
+“当前显示页” from the metrics view uses the active metrics
 sub-tab snapshot instead of the main grid.
 
 Phase 9 adds `services.reports` for local report generation. It creates or
@@ -1072,7 +1075,7 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Packages (dirs with `__init__.py`) | 9 |
 | Modules (`.py` files) | 213 |
 | Classes | 347 |
-| Module-level functions | 1093 |
+| Module-level functions | 1096 |
 | Methods (functions inside classes) | 2584 |
 
 ### Cluster: `costflow (root)`
@@ -1216,7 +1219,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/gateway_ca.py` | 0 | 0 | 0 | AI 网关自签证书(**公钥**, 非机密)—— 随包钉死, 供客户端 TLS 校验。 |
 | `costflow/services/grid_filter_sort.py` | 0 | 6 | 0 | Pure header filter/sort helpers shared by main and scoped grids. |
 | `costflow/services/i18n.py` | 1 | 9 | 13 | 界面中英切换(大改造III req#4, E 批) —— 轻量 JSON 词条机制(非 Qt .ts/.qm)。 |
-| `costflow/services/indicator_views.py` | 0 | 8 | 0 | 指标分析(需求3)数据层 —— 大改造III C2。 |
+| `costflow/services/indicator_views.py` | 0 | 11 | 0 | 指标分析(需求3)数据层 —— 大改造III C2。 |
 | `costflow/services/local_ai.py` | 0 | 3 | 0 | 本地 Ollama 配置存取（2026-06-24 大改造·瘦身）。 |
 | `costflow/services/local_rescue_service.py` | 1 | 5 | 14 | Local unsynced-data rescue workflow. |
 | `costflow/services/local_save.py` | 1 | 2 | 2 | Persist user edits back to the source ``Lark&Ramp.xlsm`` (Phase 14.1). |
@@ -1463,11 +1466,11 @@ or inject fakes per `conftest.py` patterns.
 | Field catalog / cost-code dictionary | `test_field_catalog.py`, `test_cost_code_dict.py` | **Strong** — includes normalized Cost Code ordering for manually added standard subjects in the subject view |
 | Master data sync | `test_master_data_sync.py` | **Strong** |
 | Project views (4–6) | `test_project_views.py`, `test_grid_export_snapshot.py`, smoke | **Strong** — includes direct project-info draft rows, ADU exterior/roof area formulas, Project Info area-sum column labels/order/grouping and cost-summary display gating |
-| Unified analysis (8) | `test_redesign_phase_7_8_9.py`, `test_indicator_views.py`, `test_metrics_widget.py` | **Strong** — includes contract-unit aggregation/splitting, metrics current-tab export and contract filter button behavior |
+| Unified analysis (8) | `test_redesign_phase_7_8_9.py`, `test_indicator_views.py`, `test_metrics_widget.py` | **Strong** — includes contract-unit aggregation/splitting, standard project-name alias resolution, duplicate canonical contract suppression, metrics current-tab export and contract filter button behavior |
 | Reports (9) | `test_redesign_phase_7_8_9.py`, smoke | **Partial** — no Word/PDF export or scheduler tests |
 | Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, `test_recognition_edit.py`, smoke | **Partial** — no full admin UI tests |
 | Source versioning | `test_redesign_phase_10_13.py` | **Partial** — service/mock only; no rollback UI tests |
-| Special modules | `test_redesign_phase_10_13.py`, `test_contract_ledger.py`, `test_contract_ledger_split.py`, `test_contract_matching.py`, `test_gated_upsert_guard.py`, smoke | **Strong** - includes contract ledger add/delete, stale add/delete miss visibility, tombstones, import preservation, incomplete-source auto-split suppression and vendor+Cost Code attribution |
+| Special modules | `test_redesign_phase_10_13.py`, `test_contract_ledger.py`, `test_contract_ledger_split.py`, `test_contract_matching.py`, `test_gated_upsert_guard.py`, smoke | **Strong** - includes contract ledger add/delete, repeated manual detail adds without overwriting edited rows, stale add/delete miss visibility, tombstones, import preservation, incomplete-source auto-split suppression and vendor+Cost Code attribution |
 | Right-click actions | `test_redesign_phase_14_15.py`, `test_grid_context_menu.py`, smoke | **Strong** - includes extra action signal triggering with Qt's `checked` argument |
 | Plan acceptance | `test_plan_acceptance.py`, smoke | **Strong** |
 | Presenter cache L2 | `test_cache_coordinator.py` | **Thin** |

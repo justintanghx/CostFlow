@@ -353,6 +353,24 @@ class ProjectKeyResolveTest(unittest.TestCase):
             resolve_project_key("S0042  560 Madrone Ave, Sunnyvale, CA 94085", n2c, known), "S0042"
         )
 
+    def test_short_address_maps_to_parenthetical_standard_project(self):
+        rows = [
+            {
+                "project_id": "S15549",
+                "project_name": "15549 Miller Ave Fontana SCA 92336 (15505-15589 Miller Ave)",
+            }
+        ]
+        n2c = build_name_to_code(rows)
+        known = {"S15549"}
+        self.assertEqual(
+            resolve_project_key(
+                "15549 Miller Ave Fontana SCA 92336",
+                n2c,
+                known,
+            ),
+            "S15549",
+        )
+
     def test_already_code_passthrough(self):
         n2c, known = self._maps()
         self.assertEqual(resolve_project_key("S0239", n2c, known), "S0239")
@@ -391,6 +409,63 @@ class ProjectKeyResolveTest(unittest.TestCase):
         self.assertEqual(r["project_name"], "1374 Hampton Dr. Sunnyvale, CA 94087")
         self.assertEqual(r["building_area"], 2000)
         self.assertEqual(r["amount_per_building"], 40.0)  # 80000/2000
+
+    def test_contract_unit_rates_standard_parenthetical_name_is_single_identity(self):
+        standard = "15549 Miller Ave Fontana SCA 92336 (15505-15589 Miller Ave)"
+        raw = "15549 Miller Ave Fontana SCA 92336"
+        n2c = build_name_to_code([{"project_id": "S15549", "project_name": standard}])
+        code = resolve_project_key(raw, n2c, {"S15549"})
+        rows = contract_unit_rates(
+            [
+                {
+                    "id": "C1",
+                    "name": "Roofing",
+                    "fallback_project_id": code,
+                    "lines": [{"code": "07-40-0000", "amount": 457315.0, "project_id": code}],
+                },
+                {
+                    "id": "C2",
+                    "name": "Foundation",
+                    "fallback_project_id": "S15549",
+                    "lines": [{"code": "03-00-0000", "amount": 851382.0, "project_id": "S15549"}],
+                },
+            ],
+            {"S15549": {"building_area": 10000, "living_area": 9000}},
+            {"S15549": standard},
+        )
+        self.assertEqual({r["project_name"] for r in rows}, {standard})
+        self.assertEqual({r["project_id"] for r in rows}, {"S15549"})
+
+    def test_contract_unit_rates_dedupes_same_contract_after_project_alias_resolution(self):
+        standard = "15549 Miller Ave Fontana SCA 92336 (15505-15589 Miller Ave)"
+        n2c = build_name_to_code([{"project_id": "S15549", "project_name": standard}])
+        short_code = resolve_project_key("15549 Miller Ave Fontana SCA 92336", n2c, {"S15549"})
+        full_code = resolve_project_key(standard, n2c, {"S15549"})
+        rows = contract_unit_rates(
+            [
+                {
+                    "id": "old-short-id",
+                    "name": "Foundation",
+                    "vendor_name": "Green Bee",
+                    "amount": 851382.0,
+                    "fallback_project_id": short_code,
+                    "lines": [{"code": "03-00-0000", "amount": 851382.0, "project_id": short_code}],
+                },
+                {
+                    "id": "new-standard-id",
+                    "name": "Foundation",
+                    "vendor_name": "Green Bee",
+                    "amount": 851382.0,
+                    "fallback_project_id": full_code,
+                    "lines": [{"code": "03-00-0000", "amount": 851382.0, "project_id": full_code}],
+                },
+            ],
+            {"S15549": {"building_area": 10000, "living_area": 9000}},
+            {"S15549": standard},
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["project_name"], standard)
+        self.assertEqual(rows[0]["amount"], 851382.0)
 
 
 if __name__ == "__main__":
