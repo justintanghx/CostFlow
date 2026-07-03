@@ -2143,7 +2143,7 @@ def _build_cost_code_view(
         # (__footer_own.subject_contract_amount) 仍单值 sum, 表底合计行不分 X/Y。
         # Task #45(owner 2026-06-13 合同块布局): 把该码 bucket 内流程按合同分组, 算每合同的
         # 承诺 + 已付; 无合同流程归「无合同付款」组(本批未涉, 仅做合同分行不动散付)。
-        _rollup_set = set(rollup_keys) if _cc_semantic_level == 1 else {code}
+        _rollup_set = set(rollup_keys)
         # J1(owner 2026-06-23): 合同信息按**合同台账拆分 cost code(合同行的 splits 码)**显示, 不随流程码
         # 重复 —— 一个合同只在它自己的拆分码下显示, 即便该码没有任何流程; 绝不因某流程归属它就在「流程
         # 所在的码」下重复出现。来源: 已归属流程带出的合同(取其**自身 splits 码** ∩ 本码 rollup) +
@@ -2182,8 +2182,7 @@ def _build_cost_code_view(
         # Branch B: 无流程合同 — 优先 _g_contract_dicts(完整 metadata, 含 vendor/method/total_amount);
         # 回退 _g_contract_names(只有 name, 上下文未上行 dicts 时的兼容路径——保留旧 B1 显示能力, 但
         # 缺失字段 formatter 自动跳过, 金额行显 "— / —" 表示金额未知)。已付一定为 0 → "—"。
-        _contract_lookup_codes = rollup_keys if _cc_semantic_level == 1 else (code,)
-        for _k in _contract_lookup_codes:
+        for _k in rollup_keys:
             _dicts = list(_g_contract_dicts().get(_k, []) or [])
             _dict_names = {str(d.get("name") or "") for d in _dicts}
             # 回退: names_by_code 里有但 dicts 没有 → 合成最小 dict 让 formatter 至少能显 name。

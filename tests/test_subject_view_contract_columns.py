@@ -361,10 +361,10 @@ class ParentRowAggregationTest(unittest.TestCase):
         leaf = next(r for r in rows if r.row_id == "cc-06-11-0010")
         self.assertEqual(leaf.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
         self.assertNotIn("份合同", leaf.cells["subject_contract_names"])
-        # 二级: 不再重复显示叶子合同, 避免一份合同同时出现在父科目和叶子科目。
+        # 二级父科目应显示子科目合同, 但金额仍取合同明细拆分额, 不能取整份合同总额。
         l2 = next(r for r in rows if r.row_id == "cc-06-11-0000")
-        self.assertEqual(l2.cells.get("subject_contract_amount", ""), "")
-        self.assertEqual(l2.cells.get("subject_contract_names", ""), "")
+        self.assertEqual(l2.cells["subject_contract_amount"], "14,350.00 / 14,350.00")
+        self.assertNotIn("份合同", l2.cells["subject_contract_names"])
 
 
 if __name__ == "__main__":
