@@ -345,6 +345,30 @@ def test_drains_project_master_org_scoped(tmp_path):
     db.close()
 
 
+def test_project_master_push_keeps_hidden_uid_when_number_changes(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_master(org_id, project_id, project_number, project_name, "
+        "created_at, updated_at, revision, is_deleted) VALUES('local','project-uid','S0999',"
+        "'100 Main','1.0','1.0',1,0)"
+    )
+    q = SyncQueueDAO(db)
+    q.enqueue(
+        entity_type="project_master",
+        entity_key="project-uid",
+        action="upsert",
+        payload={"org_id": "local", "project_id": "project-uid"},
+    )
+    cloud = _FakeCloud()
+    res = SyncEngine(cloud, db).push()
+    assert res["pushed"] == 1
+    table, rows = cloud.pushed[0]
+    assert table == "cloud_project_master"
+    assert rows[0]["project_id"] == "project-uid"
+    assert rows[0]["project_number"] == "S0999"
+    db.close()
+
+
 def test_drains_worker_master_id_pk(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     # id-PK table: re-read still matches via "org_id=? AND id=?".

@@ -153,6 +153,16 @@ class PaymentTimelineAggTest(unittest.TestCase):
         self._seed()
         self.assertEqual(aggregate_monthly_payments(self.db, project_ids={"PX"}), {})
 
+    def test_project_number_change_does_not_change_payment_owner_key(self):
+        self.db.execute(
+            "UPDATE cloud_project_master SET project_number='S0999' "
+            "WHERE org_id='local' AND project_id='P1'"
+        )
+        self._seed()
+        out = aggregate_monthly_payments(self.db)
+        self.assertIn("P1", out)
+        self.assertNotIn("S0999", out)
+
     def test_project_ids_filters_cross_project_splits_within_same_record(self):
         # #9(owner 2026-06-18): 同一条流程(record_key)的拆分行可能识别到**不同项目**。仅按 record_keys
         # 缩范围时, 范围外项目仍会混进付款时间轴 → 付款视角"没真按项目过滤"。必须同时按 project_ids

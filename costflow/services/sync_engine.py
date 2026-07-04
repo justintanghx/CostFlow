@@ -892,6 +892,7 @@ class SyncEngine:
             if mirror.table == "split_rows":
                 if (
                     not conflict_recorded
+                    and remote_newer
                     and local_row is not None
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and self._split_content_differs(local_row, remote)
@@ -914,6 +915,7 @@ class SyncEngine:
             if mirror.table == "cell_state":
                 if (
                     not conflict_recorded
+                    and remote_newer
                     and local_row is not None
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and int((local_row.get("is_deleted") if local_row else 0) or 0) == 0

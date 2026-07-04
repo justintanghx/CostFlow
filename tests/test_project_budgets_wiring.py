@@ -62,6 +62,31 @@ def test_cost_code_view_collects_pids_and_loads():
     assert out == {"04-02-0010": [{"amount": 100}]}
 
 
+def test_cost_code_view_uses_hidden_project_uid_not_display_number():
+    seen = {}
+
+    def loader(pids):
+        seen["pids"] = set(pids)
+        return {"04-02-0010": [{"amount": 100}]}
+
+    eng = _Eng(
+        {
+            1: [
+                SimpleNamespace(
+                    recognized_project_id="project-uid",
+                    project_id="S0999",
+                    project_number="S0999",
+                )
+            ]
+        }
+    )
+    w = _win(ViewMode.COST_CODE, eng, loader)
+    out = w._v2_project_budgets_for_records([SimpleNamespace(record_id=1)])
+    assert seen["pids"] == {"project-uid"}
+    assert "S0999" not in seen["pids"]
+    assert out == {"04-02-0010": [{"amount": 100}]}
+
+
 def test_fee_category_view_also_collects_pids_and_loads():
     """条19(费用类别预算空): 费用类别视角与科目视角同口径接工作簿预算 —— helper 必须**也**
     放行 fee_category(原 test 只覆盖 cost_code/flow, 漏了 fee_category → 易回归成空预算)。"""

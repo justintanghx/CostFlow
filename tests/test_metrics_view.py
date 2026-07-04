@@ -108,6 +108,22 @@ class BuildingMatrixTest(unittest.TestCase):
         # 无数据的码也出行(单方列空), 不丢。
         self.assertEqual(by_code["99-99-9999"].cells["P1::budget"], "")
 
+    def test_metrics_groups_stay_keyed_by_hidden_project_uid(self):
+        per_project = {
+            "project-uid": area_unit_rates_for_project(
+                {"01-11-0010": {"budget": 400000.0, "dynamic": 360000.0, "desc": "閽㈢瓔"}},
+                {"building_area": 2000, "living_area": 1800},
+            )
+        }
+        t = build_building_matrix(
+            per_project,
+            ["project-uid"],
+            {"project-uid": "100 Main St"},
+        )
+        self.assertIn("mx_p::project-uid", t.group_labels)
+        self.assertNotIn("mx_p::S0999", t.group_labels)
+        self.assertTrue(any(col.group_id == "mx_p::project-uid" for col in t.columns))
+
 
 class BenchmarkMatrixTest(unittest.TestCase):
     def test_per_row_benchmark_and_division(self):

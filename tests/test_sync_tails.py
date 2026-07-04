@@ -81,6 +81,44 @@ def test_replace_projects_duplicate_id_does_not_crash(tmp_path):
     db.close()
 
 
+def test_replace_projects_same_name_new_number_keeps_uid_without_delete_tombstone(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "project-uid", "项目A", project_number="S0500", source="import")
+    db.set_outbox_enabled(True)
+    db.execute("DELETE FROM sync_queue")
+
+    dao.replace_projects(
+        "local",
+        [
+            SimpleNamespace(
+                project_id="S0999",
+                project_number="S0999",
+                name="项目A",
+                door_number="",
+                is_parent=True,
+                parent_id=None,
+            )
+        ],
+    )
+
+    rows = db.fetchall(
+        "SELECT project_id, project_number, COALESCE(is_deleted,0) AS is_deleted "
+        "FROM cloud_project_master WHERE org_id='local' ORDER BY project_id"
+    )
+    assert [(r["project_id"], r["project_number"], r["is_deleted"]) for r in rows] == [
+        ("project-uid", "S0999", 0)
+    ]
+    q = _pending(db)
+    assert not any(
+        x["entity_type"] == "project_master"
+        and x["entity_key"] == "project-uid"
+        and x["action"] == "delete"
+        for x in q
+    ), q
+    db.close()
+
+
 def test_replace_vendors_tombstones_removed_row(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)

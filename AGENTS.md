@@ -31,6 +31,15 @@ onboarding for AI agents, and auto-generated structure + symbol indexes).
    transformer; changing its regexes or sheet mappings can break project/address
    recognition. Put integration changes in adapter/orchestration code such as
    `source_ingestion.py` or `lark_refresh.py`.
+6. **Handoff worktree freshness rule:** before continuing a multi-window handoff
+   in a detached worktree, compare `HEAD` with local `main`.
+   - If `git status --short` is clean, `HEAD` is detached, and `HEAD` is behind
+     local `main`, refresh with `git checkout --detach main` before doing any
+     analysis or edits.
+   - If the worktree is dirty, ahead of `main`, or diverged from `main`, do not
+     guess or auto-merge; stop and report the blocker.
+   - Use local `main` as the handoff baseline, not `origin/main`, unless the
+     user explicitly asks for remote tracking state.
 
 ---
 

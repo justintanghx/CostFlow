@@ -2954,6 +2954,12 @@ class GridMixin:
         gr_cache = getattr(self, "_v2_grid_rows_cache", None) or {}
         gr_entry = None if is_cost_summary else gr_cache.get(view_val)
         if is_cost_summary and cs_cache and cs_cache.get("key") == cache_key:
+            try:
+                from costflow.services import perf_log
+
+                perf_log.emit("cache.cost_summary_legacy.hit", None, layer="memory")
+            except Exception:
+                pass
             rows = list(cs_cache.get("rows") or [])
         elif gr_entry is not None and gr_entry.get("sig") == grid_sig:
             rows = list(gr_entry.get("rows") or [])
@@ -2964,6 +2970,13 @@ class GridMixin:
             gr_cache.pop(view_val, None)  # LRU: 命中的视角移到末尾(淘汰时先淘汰最久没切的)
             gr_cache[view_val] = gr_entry
         else:
+            if is_cost_summary:
+                try:
+                    from costflow.services import perf_log
+
+                    perf_log.emit("cache.cost_summary_legacy.miss", None, layer="build")
+                except Exception:
+                    pass
             # 修#2 检查点 2: build_rows 前 (最贵的两步之一 1.3-2.3s)
             if _cancelled():
                 return None

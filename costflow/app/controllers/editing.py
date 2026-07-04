@@ -1407,6 +1407,116 @@ class EditingMixin:
             project_name=_v_name,
         )
 
+    def _v2_apply_master_edit_refresh_hint(self, refresh_hint: str, *, changed: bool) -> None:
+        if refresh_hint == "master_data_changed":
+            if changed:
+                self._v2_after_master_data_changed()
+            else:
+                self._v2_refresh_grid()
+            return
+        if changed and hasattr(self, "_v2_reload_master_indexes"):
+            self._v2_reload_master_indexes()
+        self._v2_grid_rows_cache = {}
+        self._v2_refresh_grid()
+
+    def _v2_save_project_master_field(self, row_id: str, col_key: str, old, new) -> None:
+        project_uid = str(row_id or "").removeprefix("project-info-")
+        if not project_uid or self._costflow_db is None:
+            self._v2_refresh_grid()
+            return
+        try:
+            from costflow.services.repository_adapters import (
+                RecordingCacheStatusAdapter,
+                SQLiteBusinessMutationAdapter,
+                SQLitePermissionReadAdapter,
+                SQLiteProjectRepositoryAdapter,
+            )
+            from costflow.services.use_cases import ProjectMasterEditCommand, ProjectMasterEditUseCase
+
+            repo = SQLiteProjectRepositoryAdapter(self._costflow_db)
+            result = ProjectMasterEditUseCase(
+                projects=repo,
+                mutations=repo,
+                permissions=SQLitePermissionReadAdapter(self._costflow_db),
+                business=SQLiteBusinessMutationAdapter(self._costflow_db),
+                cache=RecordingCacheStatusAdapter(),
+            ).execute(
+                ProjectMasterEditCommand(
+                    actor_user_id=self._current_user_id(),
+                    project_uid=project_uid,
+                    field_key=col_key,
+                    old_value="" if old is None else str(old),
+                    new_value="" if new is None else str(new),
+                )
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "Project Info", f"Failed to save project master row:\n{e}")
+            self._v2_refresh_grid()
+            return
+        if not result.ok:
+            if result.message:
+                QMessageBox.warning(self, "Project Info", result.message)
+            self._v2_refresh_grid()
+            return
+        self._v2_apply_master_edit_refresh_hint(result.refresh_hint, changed=result.changed)
+
+    def _v2_save_vendor_master_field(self, row_id: str, col_key: str, old, new) -> None:
+        if self._costflow_db is None:
+            return
+        row = self._v2_grid_row_by_id(row_id) if hasattr(self, "_v2_grid_row_by_id") else None
+        if row is None:
+            self._v2_refresh_grid()
+            return
+        if row.raw_cells.get("is_unmatched") or not row.raw_cells.get("is_master"):
+            QMessageBox.information(
+                self,
+                "Supplier",
+                "This row only shows the unmatched payee text and cannot be edited as master data.",
+            )
+            self._v2_refresh_grid()
+            return
+        row_cells = getattr(row, "cells", {}) or {}
+        try:
+            from costflow.services.repository_adapters import (
+                RecordingCacheStatusAdapter,
+                SQLiteBusinessMutationAdapter,
+                SQLitePermissionReadAdapter,
+                SQLiteVendorRepositoryAdapter,
+            )
+            from costflow.services.use_cases import VendorMasterEditCommand, VendorMasterEditUseCase
+
+            repo = SQLiteVendorRepositoryAdapter(self._costflow_db)
+            result = VendorMasterEditUseCase(
+                vendors=repo,
+                mutations=repo,
+                permissions=SQLitePermissionReadAdapter(self._costflow_db),
+                business=SQLiteBusinessMutationAdapter(self._costflow_db),
+                cache=RecordingCacheStatusAdapter(),
+            ).execute(
+                VendorMasterEditCommand(
+                    actor_user_id=self._current_user_id(),
+                    vendor_uid=str(row.raw_cells.get("vendor_id") or ""),
+                    vendor_number=str(
+                        row.raw_cells.get("vendor_number") or row_cells.get("vendor_id") or ""
+                    ),
+                    vendor_name=str(row.raw_cells.get("supplier_name") or ""),
+                    field_key=col_key,
+                    old_value="" if old is None else str(old),
+                    new_value="" if new is None else str(new),
+                )
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "Supplier", f"Failed to save supplier row:\n{e}")
+            self._v2_refresh_grid()
+            return
+        if not result.ok:
+            if result.message:
+                box = QMessageBox.information if "Please fill Vendor ID first." in result.message else QMessageBox.warning
+                box(self, "Supplier", result.message)
+            self._v2_refresh_grid()
+            return
+        self._v2_apply_master_edit_refresh_hint(result.refresh_hint, changed=result.changed)
+
     def _v2_save_cost_code_dict_field(self, row_id: str, col_key: str, old, new) -> None:
         """编辑科目释义字典(cloud_cost_code_dict)的单元格。
 

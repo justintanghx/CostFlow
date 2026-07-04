@@ -157,6 +157,10 @@ def state_dir(root=None):
     return _data_subdir("state", root)
 
 
+def diagnostics_dir(root=None):
+    return _data_subdir("diagnostics", root)
+
+
 def chrome_profile_dir(root=None):
     # Sub-profiles (e.g. ``ramp_manual``) are created by callers as needed.
     return os.path.join(data_dir(root), "chrome_profile")

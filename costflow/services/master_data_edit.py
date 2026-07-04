@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Literal, Optional, Sequence, Tuple
+
+from ..db import Database, MasterDataMirrorDAO
+from ..master_data_sync import LOCAL_ORG_ID
 
 # Sxxxx-NN, NN != 00 → child of Sxxxx-00 (mirrors project_map id convention).
 _ID_CHILD = re.compile(r"^([A-Za-z0-9]+)-(\d+)$")
@@ -60,6 +64,288 @@ def row_parent_id(row) -> str:
 class MasterSavePlan:
     upserts: List[Tuple[str, str]] = field(default_factory=list)  # (id, name)
     deletes: List[str] = field(default_factory=list)  # ids removed from the table
+
+
+@dataclass(frozen=True)
+class ProjectMasterRecord:
+    project_id: str
+    project_number: str
+    project_name: str
+    explicit_parent: Optional[str] = None
+
+    @classmethod
+    def from_row(cls, row) -> "ProjectMasterRecord":
+        project_id = str(row["project_id"] or "").strip()
+        explicit_parent: Optional[str] = None
+        raw = row["raw_json"] if row is not None else None
+        if raw:
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                payload = {}
+            if isinstance(payload, dict) and "parent_id" in payload:
+                explicit_parent = str(payload.get("parent_id") or "")
+        return cls(
+            project_id=project_id,
+            project_number=(
+                str(row["project_number"] if row["project_number"] is not None else project_id).strip()
+            ),
+            project_name=str(row["project_name"] or ""),
+            explicit_parent=explicit_parent,
+        )
+
+
+@dataclass(frozen=True)
+class VendorMasterRecord:
+    vendor_id: str
+    vendor_number: str
+    vendor_name: str
+    scope_of_work: str = ""
+
+    @classmethod
+    def from_row(cls, row) -> "VendorMasterRecord":
+        vendor_id = str(row["vendor_id"] or "").strip()
+        return cls(
+            vendor_id=vendor_id,
+            vendor_number=(
+                str(row["vendor_number"] if row["vendor_number"] is not None else vendor_id).strip()
+            ),
+            vendor_name=str(row["vendor_name"] or ""),
+            scope_of_work=str(row["scope_of_work"] or ""),
+        )
+
+
+@dataclass(frozen=True)
+class ProjectMasterEditRequest:
+    project_id: str
+    col_key: str
+    new_value: str
+
+
+@dataclass(frozen=True)
+class VendorMasterEditRequest:
+    vendor: VendorMasterRecord
+    col_key: str
+    new_value: str
+
+
+@dataclass(frozen=True)
+class MasterDataEditResult:
+    entity_type: Literal["project_master", "vendor_master"]
+    entity_id: str
+    refresh_policy: Literal["full", "grid"]
+    changed: bool = True
+    reload_master_indexes: bool = False
+    display_name: str = ""
+
+
+class MasterDataEditError(Exception):
+    """Base class for recoverable master-data edit failures."""
+
+
+class MasterDataNotFoundError(MasterDataEditError):
+    """The target row no longer exists."""
+
+
+class MasterDataUnsupportedEditError(MasterDataEditError):
+    """The controller asked for an unsupported master-data field edit."""
+
+
+class MasterDataUserError(MasterDataEditError):
+    """A user-facing validation or workflow message."""
+
+    def __init__(self, message: str, *, level: Literal["warning", "info"] = "warning"):
+        super().__init__(message)
+        self.message = message
+        self.level = level
+
+
+class MasterDataEditService:
+    """Qt-free use-case service for project/vendor master-data edits."""
+
+    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+        self.db = db
+        self.org_id = org_id
+        self.dao = MasterDataMirrorDAO(db)
+
+    def save_project_field(self, request: ProjectMasterEditRequest) -> MasterDataEditResult:
+        project_id = str(request.project_id or "").strip()
+        current = self._project_record(project_id)
+        if current is None:
+            raise MasterDataNotFoundError(project_id)
+
+        value = str(request.new_value or "").strip()
+        rows = list(self.dao.list_projects(self.org_id))
+        if request.col_key == "project_info_project_name":
+            others = [
+                str(row["project_name"] or "") for row in rows if str(row["project_id"]) != project_id
+            ]
+            if name_conflict(value, others):
+                raise MasterDataUserError(f"Project name {value} already exists.")
+            self.dao.upsert_project(
+                self.org_id,
+                current.project_id,
+                value,
+                current.explicit_parent,
+            )
+            return MasterDataEditResult(
+                entity_type="project_master",
+                entity_id=current.project_id,
+                refresh_policy="full",
+                display_name=value,
+            )
+        if request.col_key == "project_info_is_sub_row":
+            is_child = value == "子行"
+            parent = (derive_parent_id(current.project_number) or "__child__") if is_child else ""
+            self.dao.upsert_project(self.org_id, current.project_id, current.project_name, parent)
+            return MasterDataEditResult(
+                entity_type="project_master",
+                entity_id=current.project_id,
+                refresh_policy="full",
+                display_name=current.project_name,
+            )
+        if request.col_key == "project_info_project_id":
+            if value == current.project_number:
+                return MasterDataEditResult(
+                    entity_type="project_master",
+                    entity_id=current.project_id,
+                    refresh_policy="grid",
+                    changed=False,
+                    display_name=current.project_name,
+                )
+            if value and any(
+                str(row["project_number"] or "") == value
+                for row in rows
+                if str(row["project_id"]) != project_id
+            ):
+                raise MasterDataUserError(f"Project number {value} already exists.")
+            self.dao.update_project_number(self.org_id, current.project_id, value)
+            return MasterDataEditResult(
+                entity_type="project_master",
+                entity_id=current.project_id,
+                refresh_policy="grid",
+                reload_master_indexes=True,
+                display_name=current.project_name,
+            )
+        raise MasterDataUnsupportedEditError(request.col_key)
+
+    def save_vendor_field(self, request: VendorMasterEditRequest) -> MasterDataEditResult:
+        current = request.vendor
+        value = str(request.new_value or "").strip()
+        rows = list(self.dao.list_vendors(self.org_id))
+        vendor_id = str(current.vendor_id or "").strip()
+
+        if not vendor_id and request.col_key in {"vendor_id", "supplier_name"}:
+            new_vendor_id = f"vendor-{uuid.uuid4().hex}"
+            if request.col_key == "vendor_id":
+                if not value:
+                    return MasterDataEditResult(
+                        entity_type="vendor_master",
+                        entity_id="",
+                        refresh_policy="grid",
+                        changed=False,
+                    )
+                if self._vendor_number_exists(value, rows):
+                    raise MasterDataUserError(f"Vendor number {value} already exists.")
+                self.dao.upsert_vendor(self.org_id, new_vendor_id, "", vendor_number=value)
+                return MasterDataEditResult(
+                    entity_type="vendor_master",
+                    entity_id=new_vendor_id,
+                    refresh_policy="full",
+                    display_name="",
+                )
+            if not value:
+                return MasterDataEditResult(
+                    entity_type="vendor_master",
+                    entity_id="",
+                    refresh_policy="grid",
+                    changed=False,
+                )
+            if name_conflict(value, [str(row["vendor_name"] or "") for row in rows]):
+                raise MasterDataUserError(f"Vendor name {value} already exists.")
+            self.dao.upsert_vendor(
+                self.org_id,
+                new_vendor_id,
+                value,
+                vendor_number=current.vendor_number,
+            )
+            return MasterDataEditResult(
+                entity_type="vendor_master",
+                entity_id=new_vendor_id,
+                refresh_policy="full",
+                display_name=value,
+            )
+
+        if not vendor_id and request.col_key != "vendor_id":
+            if value:
+                raise MasterDataUserError("Please fill Vendor ID first.", level="info")
+            return MasterDataEditResult(
+                entity_type="vendor_master",
+                entity_id="",
+                refresh_policy="grid",
+                changed=False,
+            )
+
+        if request.col_key == "supplier_name":
+            others = [
+                str(row["vendor_name"] or "") for row in rows if str(row["vendor_id"]) != vendor_id
+            ]
+            if name_conflict(value, others):
+                raise MasterDataUserError(f"Vendor name {value} already exists.")
+            self.dao.upsert_vendor(self.org_id, vendor_id, value)
+            return MasterDataEditResult(
+                entity_type="vendor_master",
+                entity_id=vendor_id,
+                refresh_policy="full",
+                display_name=value,
+            )
+        if request.col_key == "vendor_id":
+            if value == current.vendor_number:
+                return MasterDataEditResult(
+                    entity_type="vendor_master",
+                    entity_id=vendor_id,
+                    refresh_policy="grid",
+                    changed=False,
+                    display_name=current.vendor_name,
+                )
+            if value and any(
+                str(row["vendor_number"] or "") == value
+                for row in rows
+                if str(row["vendor_id"]) != vendor_id
+            ):
+                raise MasterDataUserError(f"Vendor number {value} already exists.")
+            self.dao.update_vendor_number(self.org_id, vendor_id, value)
+            return MasterDataEditResult(
+                entity_type="vendor_master",
+                entity_id=vendor_id,
+                refresh_policy="grid",
+                reload_master_indexes=True,
+                display_name=current.vendor_name,
+            )
+        if request.col_key == "vendor_scope_of_work":
+            self.dao.set_vendor_scope(self.org_id, vendor_id, value)
+            return MasterDataEditResult(
+                entity_type="vendor_master",
+                entity_id=vendor_id,
+                refresh_policy="full",
+                display_name=current.vendor_name,
+            )
+        raise MasterDataUnsupportedEditError(request.col_key)
+
+    def _project_record(self, project_id: str) -> Optional[ProjectMasterRecord]:
+        row = next(
+            (
+                item
+                for item in self.dao.list_projects(self.org_id)
+                if str(item["project_id"] or "").strip() == project_id
+            ),
+            None,
+        )
+        return ProjectMasterRecord.from_row(row) if row is not None else None
+
+    @staticmethod
+    def _vendor_number_exists(number: str, rows) -> bool:
+        return any(str(row["vendor_number"] or "") == number for row in rows)
 
 
 def compute_master_save_plan(

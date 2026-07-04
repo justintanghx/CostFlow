@@ -24,6 +24,15 @@ T = TypeVar("T")
 _FINE_LOCK = os.environ.get("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1") != "0"
 
 
+def _emit_perf(label: str, **fields) -> None:
+    try:
+        from costflow.services import perf_log as _pl
+
+        _pl.emit(label, None, **fields)
+    except Exception:
+        pass
+
+
 def _table_exists(db: Database, table_name: str) -> bool:
     row = db.fetchone(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
@@ -173,6 +182,7 @@ class CacheCoordinator:
             with self._lock:
                 hit = self._memory.get(storage)
                 if hit and hit[0] == revision:
+                    _emit_perf("cache.presenter.hit", namespace=key.namespace, layer="memory")
                     return hit[1]
                 row = self.db.fetchone(
                     "SELECT revision, payload_json FROM presenter_cache WHERE cache_key=?",
@@ -182,9 +192,12 @@ class CacheCoordinator:
                     value = deserializer(str(row["payload_json"]))
                     self._memory[storage] = (revision, value, time.time())
                     self._trim_memory()
+                    _emit_perf("cache.presenter.hit", namespace=key.namespace, layer="sqlite")
                     return value
             if cached_only:
+                _emit_perf("cache.presenter.miss", namespace=key.namespace, layer="cached_only")
                 return None
+            _emit_perf("cache.presenter.miss", namespace=key.namespace, layer="build")
             value = builder()
             with self._lock:
                 self._memory[storage] = (revision, value, time.time())
@@ -205,6 +218,7 @@ class CacheCoordinator:
         with self._lock:
             hit = self._memory.get(storage)
             if hit and hit[0] == revision:
+                _emit_perf("cache.presenter.hit", namespace=key.namespace, layer="memory")
                 return hit[1]
         # 2) 磁盘命中 (db.fetchone 自带连接安全; 写 _memory 用短锁)
         row = self.db.fetchone(
@@ -216,10 +230,13 @@ class CacheCoordinator:
             with self._lock:
                 self._memory[storage] = (revision, value, time.time())
                 self._trim_memory()
+            _emit_perf("cache.presenter.hit", namespace=key.namespace, layer="sqlite")
             return value
         # 卡顿根治: cached_only=True 缓存未命中不重建, 返回 None (后台暖缓存补)。
         if cached_only:
+            _emit_perf("cache.presenter.miss", namespace=key.namespace, layer="cached_only")
             return None
+        _emit_perf("cache.presenter.miss", namespace=key.namespace, layer="build")
         # 3) 需重建: 持本 key 专属锁 (同 key 串行 → Race C 消除; 不同 key 不挡 → off 全局热路径)。
         key_lock = self._key_lock(storage)
         with key_lock:
@@ -227,6 +244,7 @@ class CacheCoordinator:
             with self._lock:
                 hit = self._memory.get(storage)
                 if hit and hit[0] == revision:
+                    _emit_perf("cache.presenter.hit", namespace=key.namespace, layer="memory_recheck")
                     return hit[1]
             value = builder()
             built = time.time()
@@ -269,10 +287,12 @@ class CacheCoordinator:
             if namespace is None:
                 self._memory.clear()
                 self.db.execute("DELETE FROM presenter_cache")
+                _emit_perf("cache.invalidate.presenter_all")
                 return
             prefix = f"{namespace}:"
             self._memory = {k: v for k, v in self._memory.items() if not k.startswith(prefix)}
             self.db.execute("DELETE FROM presenter_cache WHERE namespace=?", (namespace,))
+            _emit_perf(f"cache.invalidate.presenter_{namespace}")
 
     def warm(self, namespaces: Iterable[str], builders: Dict[str, Callable[[], Any]]) -> None:
         for namespace in namespaces:

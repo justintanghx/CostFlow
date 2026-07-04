@@ -25,6 +25,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ..db import ConflictLogDAO
+from ..services.ports import ConflictEntry
+from ..services.repository_adapters import SQLiteConflictMutationAdapter
+from ..services.use_cases import ConflictResolutionUseCase
 
 
 def _fmt_time(ts) -> str:
@@ -372,6 +375,26 @@ class ConflictInboxDialog(QDialog):
         rows = {idx.row() for idx in self.table.selectionModel().selectedRows()}
         return [self._rows[r] for r in sorted(rows) if 0 <= r < len(self._rows)]
 
+    def _conflict_resolution_use_case(self) -> ConflictResolutionUseCase:
+        return ConflictResolutionUseCase(
+            conflicts=SQLiteConflictMutationAdapter(self._db),
+        )
+
+    @staticmethod
+    def _to_conflict_entry(conflict: dict) -> ConflictEntry:
+        payload = conflict.get("payload") or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        return ConflictEntry(
+            conflict_id=int(conflict.get("id") or 0),
+            entity_type=str(conflict.get("entity_type") or ""),
+            entity_key=str(conflict.get("entity_key") or ""),
+            field_key=str(conflict.get("field_key") or ""),
+            local_value=str(conflict.get("local_value") or ""),
+            remote_value=str(conflict.get("remote_value") or ""),
+            payload=payload,
+        )
+
     def _on_resolve_selected(self) -> None:
         ids = self._selected_ids()
         if not ids:
@@ -401,10 +424,9 @@ class ConflictInboxDialog(QDialog):
         if not sel:
             QMessageBox.information(self, "采用云端", "请先选中要确认的同步冲突。")
             return
-        from costflow.services.conflict_resolution import adopt_cloud
-
+        use_case = self._conflict_resolution_use_case()
         for c in sel:
-            adopt_cloud(self._db, c, resolved_by=self._resolved_by)
+            use_case.adopt_cloud(self._to_conflict_entry(c), resolved_by=self._resolved_by)
         self.refresh()
 
     def _on_force_local(self) -> None:
@@ -424,11 +446,14 @@ class ConflictInboxDialog(QDialog):
             != QMessageBox.StandardButton.Yes
         ):
             return
-        from costflow.services.conflict_resolution import force_local_over_cloud
-
+        use_case = self._conflict_resolution_use_case()
         ok, failed = 0, 0
         for c in sel:
-            if force_local_over_cloud(self._db, c, resolved_by=self._resolved_by):
+            result = use_case.force_local_over_cloud(
+                self._to_conflict_entry(c),
+                resolved_by=self._resolved_by,
+            )
+            if result.ok:
                 ok += 1
             else:
                 failed += 1

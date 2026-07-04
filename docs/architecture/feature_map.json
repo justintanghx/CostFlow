@@ -1,0 +1,881 @@
+[
+  {
+    "feature_id": "project_master",
+    "display_name": "Project master data",
+    "user_entry": "Project Info grid inline edit",
+    "primary_controller": "costflow.app.controllers.editing:EditingMixin._v2_save_project_master_field",
+    "primary_use_case": "costflow.services.use_cases.project_master_edit:ProjectMasterEditUseCase",
+    "read_model": "costflow.views.presenter:build_project_info_rows",
+    "repositories": [
+      "costflow.services.repository_adapters:SQLiteProjectRepositoryAdapter",
+      "costflow.services.repository_adapters:SQLiteBusinessMutationAdapter",
+      "costflow.services.repository_adapters:SQLitePermissionReadAdapter"
+    ],
+    "tables": [
+      "cloud_project_master",
+      "cloud_project_profile",
+      "sync_queue",
+      "audit_log"
+    ],
+    "cache_keys": [
+      "master.display_number",
+      "master.business_name",
+      "master.relationship"
+    ],
+    "tests": [
+      "tests/test_project_vendor_use_cases.py",
+      "tests/test_master_number_decoupling.py",
+      "tests/test_master_editing_in_views.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "project_id is hidden technical UID",
+      "project_number": "display only",
+      "project_name": "business identity"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.master_data_edit:MasterDataEditService.save_project_field",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "vendor_master",
+    "display_name": "Vendor master data",
+    "user_entry": "Supplier grid inline edit",
+    "primary_controller": "costflow.app.controllers.editing:EditingMixin._v2_save_vendor_master_field",
+    "primary_use_case": "costflow.services.use_cases.vendor_master_edit:VendorMasterEditUseCase",
+    "read_model": "costflow.views.presenter:build_rows",
+    "repositories": [
+      "costflow.services.repository_adapters:SQLiteVendorRepositoryAdapter",
+      "costflow.services.repository_adapters:SQLiteBusinessMutationAdapter",
+      "costflow.services.repository_adapters:SQLitePermissionReadAdapter"
+    ],
+    "tables": [
+      "cloud_vendor_master",
+      "sync_queue",
+      "audit_log"
+    ],
+    "cache_keys": [
+      "master.display_number",
+      "master.business_name",
+      "master.scope"
+    ],
+    "tests": [
+      "tests/test_project_vendor_use_cases.py",
+      "tests/test_master_number_decoupling.py",
+      "tests/test_master_editing_in_views.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "vendor_uid": "vendor_id is hidden technical UID",
+      "vendor_number": "display only",
+      "vendor_name": "business identity",
+      "payee_name": "business identity alias"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.master_data_edit:MasterDataEditService.save_vendor_field",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "recognition",
+    "display_name": "Project and vendor recognition",
+    "user_entry": "Project mapping adjust / manual recognition commit",
+    "primary_controller": "costflow.app.main_window:MainWindow._v2_commit_project_mapping_service_changes",
+    "primary_use_case": "costflow.services.project_views:ProjectMappingService.commit",
+    "read_model": "costflow.project_map:ProjectResolver.resolve",
+    "repositories": [
+      "costflow.db:FlowTransactionDAO",
+      "costflow.db:MasterDataMirrorDAO"
+    ],
+    "tables": [
+      "flow_transactions",
+      "cloud_project_mapping",
+      "cloud_vendor_mapping",
+      "cloud_project_master",
+      "cloud_vendor_master"
+    ],
+    "cache_keys": [
+      "project_mapping",
+      "vendor_mapping",
+      "recognition_cache"
+    ],
+    "tests": [
+      "tests/test_project_map.py",
+      "tests/test_master_data_sync.py",
+      "tests/test_master_number_decoupling.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_OVERVIEW.md"
+    ],
+    "identity_contract": {
+      "project_uid": "recognition output stores hidden project UID only after name-based or explicit mapping match",
+      "project_number": "never authoritative for recognition",
+      "vendor_uid": "recognition output stores hidden vendor UID only after name-based or explicit mapping match",
+      "vendor_number": "never authoritative for recognition"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.master_data_sync:FlowRecognitionService.recognize_record",
+        "status": "keep_primary"
+      },
+      {
+        "entry": "costflow.app.controllers.editing:EditingMixin._v2_set_recognized_vendor",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "source_import",
+    "display_name": "Source import and refresh",
+    "user_entry": "Manual source import or browser refresh",
+    "primary_controller": "costflow.app.controllers.refresh:RefreshMixin._import_source_artifact_manual",
+    "primary_use_case": "costflow.services.source_change_service:SourceChangeService",
+    "read_model": "costflow.loader:load_flow_transactions",
+    "repositories": [
+      "costflow.integrations.source_ingestion:ingest_source_artifact",
+      "costflow.db:FlowTransactionDAO"
+    ],
+    "tables": [
+      "flow_transactions",
+      "cloud_source_rows",
+      "cloud_source_version_records",
+      "cloud_source_import_versions"
+    ],
+    "cache_keys": [
+      "source_revision",
+      "source_meta",
+      "load_bundle"
+    ],
+    "tests": [
+      "tests/test_source_change_service.py",
+      "tests/test_source_sync.py",
+      "tests/test_sync_entity_flow.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "recognized_project_uid is a snapshot attached after import, not part of source authority",
+      "project_number": "raw source numbers may be preserved as text only",
+      "vendor_uid": "recognized_vendor_uid is a snapshot attached after import, not part of source authority",
+      "vendor_number": "raw source numbers may be preserved as text only"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.source_sync:SOURCE_BATCH_TABLE",
+        "status": "legacy_pending_removal"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "split_cache",
+    "display_name": "Split cache and split-row persistence",
+    "user_entry": "Load or edit that requires split recompute",
+    "primary_controller": "costflow.app.controllers.editing:EditingMixin._v2_ensure_splits_for_records",
+    "primary_use_case": "costflow.services.split_cache:SplitCacheService.try_hydrate",
+    "read_model": "costflow.split_engine:SplitEngine.auto_split",
+    "repositories": [
+      "costflow.services.split_cache:SplitCacheService",
+      "costflow.db:SplitCacheMetaDAO"
+    ],
+    "tables": [
+      "split_rows",
+      "split_cache_meta",
+      "flow_transactions"
+    ],
+    "cache_keys": [
+      "split_cache",
+      "split_fingerprint",
+      "source_revision"
+    ],
+    "tests": [
+      "tests/test_split_cache.py",
+      "tests/test_split_persist.py",
+      "tests/test_invariants.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "leaf split rows store hidden recognized project UID; display number stays out of split ownership",
+      "project_number": "display only after decoupling"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.split_cache:store_all",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "cost_summary",
+    "display_name": "Cost summary",
+    "user_entry": "Cost Summary main view and scoped project drill-in",
+    "primary_controller": "costflow.app.main_window:MainWindow._v2_open_cost_summary_project",
+    "primary_use_case": "costflow.services.project_views:CostSummaryPresenter.build_view",
+    "read_model": "costflow.views.presenter:build_cost_summary_rows",
+    "repositories": [
+      "costflow.services.repository_adapters:SQLiteCostSummaryReadAdapter",
+      "costflow.db:ProjectProfileDAO"
+    ],
+    "tables": [
+      "cloud_project_profile",
+      "cloud_custom_columns",
+      "cell_state",
+      "split_rows"
+    ],
+    "cache_keys": [
+      "cost_summary",
+      "presenter_cache",
+      "grid_rows_cache"
+    ],
+    "tests": [
+      "tests/test_project_views.py",
+      "tests/test_project_budgets_wiring.py",
+      "tests/test_metrics_view.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/architecture/duplicate_paths.md"
+    ],
+    "identity_contract": {
+      "project_uid": "summary ownership follows hidden project UID",
+      "project_number": "display only in project info and exports"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.views.presenter:_build_cost_summary_view",
+        "status": "legacy_pending_removal"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "project_info",
+    "display_name": "Project info view",
+    "user_entry": "Project Info grid display and editable profile fields",
+    "primary_controller": "costflow.app.controllers.editing:EditingMixin._v2_save_project_info_field",
+    "primary_use_case": "costflow.services.project_views:ProjectProfileService.save_profile",
+    "read_model": "costflow.services.project_views:ProjectInfoPresenter.build_view",
+    "repositories": [
+      "costflow.services.project_views:ProjectProfileService",
+      "costflow.db:MasterDataMirrorDAO"
+    ],
+    "tables": [
+      "cloud_project_profile",
+      "cloud_project_master",
+      "audit_log",
+      "sync_queue"
+    ],
+    "cache_keys": [
+      "project_info",
+      "cost_summary",
+      "project_mapping"
+    ],
+    "tests": [
+      "tests/test_project_views.py",
+      "tests/test_master_editing_in_views.py",
+      "tests/test_project_budgets_wiring.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_OVERVIEW.md"
+    ],
+    "identity_contract": {
+      "project_uid": "profile rows key by hidden project UID",
+      "project_number": "editable display field only",
+      "project_name": "business identity"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.views.presenter:build_project_info_rows",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "cost_code_view",
+    "display_name": "Subject / cost-code analytical view",
+    "user_entry": "Cost Code view navigation and inline subject drill paths",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_refresh_grid",
+    "primary_use_case": "costflow.services.analysis_views:UnifiedAnalysisPresenter.build_view",
+    "read_model": "costflow.views.presenter:build_rows",
+    "repositories": [
+      "costflow.cost_rollup:hierarchy_rollup",
+      "costflow.services.cache_coordinator:CacheCoordinator"
+    ],
+    "tables": [
+      "split_rows",
+      "cloud_cost_code_dict",
+      "cloud_cost_code_overrides",
+      "cloud_project_budget_tabs"
+    ],
+    "cache_keys": [
+      "cost_code_view",
+      "cost_summary",
+      "presenter_cache"
+    ],
+    "tests": [
+      "tests/test_cost_code_tree.py",
+      "tests/test_three_cols_unified_rule.py",
+      "tests/test_invariants.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/architecture/duplicate_paths.md"
+    ],
+    "identity_contract": {
+      "project_uid": "leaf amounts and overrides follow hidden project UID",
+      "project_number": "display only in contextual labels"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.views.presenter:build_rows",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "supplier_view",
+    "display_name": "Supplier analytical view",
+    "user_entry": "Supplier view navigation and supplier workbench actions",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_refresh_grid",
+    "primary_use_case": "costflow.services.analysis_views:UnifiedAnalysisPresenter.build_view",
+    "read_model": "costflow.views.presenter:build_rows",
+    "repositories": [
+      "costflow.db:MasterDataMirrorDAO",
+      "costflow.db:FlowTransactionDAO"
+    ],
+    "tables": [
+      "cloud_vendor_master",
+      "cloud_vendor_mapping",
+      "flow_transactions",
+      "split_rows"
+    ],
+    "cache_keys": [
+      "supplier_view",
+      "vendor_scope_map",
+      "presenter_cache"
+    ],
+    "tests": [
+      "tests/test_vendor_fuzzy_recognition.py",
+      "tests/test_master_editing_in_views.py",
+      "tests/test_sync_engine.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/architecture/duplicate_paths.md"
+    ],
+    "identity_contract": {
+      "vendor_uid": "supplier grouping follows hidden vendor UID after recognition or mapping",
+      "vendor_number": "display only",
+      "vendor_name": "business identity"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.analysis_views:_build_supplier_view_uncached",
+        "status": "legacy_pending_removal"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "payment_view",
+    "display_name": "Payment view",
+    "user_entry": "Payment analytical view",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_load_payment_view",
+    "primary_use_case": "costflow.services.analysis_views:UnifiedAnalysisPresenter.build_view",
+    "read_model": "costflow.views.presenter:build_rows",
+    "repositories": [
+      "costflow.db:FlowTransactionDAO",
+      "costflow.services.cache_coordinator:CacheCoordinator"
+    ],
+    "tables": [
+      "flow_transactions",
+      "split_rows",
+      "cloud_project_master",
+      "cloud_vendor_master"
+    ],
+    "cache_keys": [
+      "payment_view",
+      "presenter_cache"
+    ],
+    "tests": [
+      "tests/test_payment_timeline.py",
+      "tests/test_project_views.py",
+      "tests/test_metrics_view.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_OVERVIEW.md"
+    ],
+    "identity_contract": {
+      "project_uid": "payment ownership follows hidden project UID",
+      "vendor_uid": "payee ownership follows hidden vendor UID",
+      "project_number": "display only",
+      "vendor_number": "display only"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.main_window:MainWindow._v2_export_payment_sheet",
+        "status": "test_only"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "metrics_view",
+    "display_name": "Metrics view",
+    "user_entry": "Metrics analytical view and scope picker",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_load_metrics_view",
+    "primary_use_case": "costflow.services.analysis_views:UnifiedAnalysisPresenter.build_view",
+    "read_model": "costflow.views.presenter:build_rows",
+    "repositories": [
+      "costflow.services.cache_coordinator:CacheCoordinator",
+      "costflow.db:ProjectBudgetVersionDAO"
+    ],
+    "tables": [
+      "cloud_project_profile",
+      "cloud_project_budget_versions",
+      "cloud_project_budget_tabs",
+      "split_rows"
+    ],
+    "cache_keys": [
+      "metrics_view",
+      "metrics_scope",
+      "presenter_cache"
+    ],
+    "tests": [
+      "tests/test_metrics_view.py",
+      "tests/test_metrics_widget.py",
+      "tests/test_project_budgets_wiring.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/architecture/test_coverage_index.md"
+    ],
+    "identity_contract": {
+      "project_uid": "metric ownership follows hidden project UID",
+      "project_number": "display only in labels and exports"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.controllers.grid_controller:GridMixin._v2_open_metrics_scope_menu",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "project_budget",
+    "display_name": "Project budget workbook",
+    "user_entry": "Project budget import and workbook browse",
+    "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_import_project_budget",
+    "primary_use_case": "costflow.services.project_budget_import:ProjectBudgetImportService",
+    "read_model": "costflow.views.budget_workbook:ProjectBudgetWorkbookWidget",
+    "repositories": [
+      "costflow.services.project_budget_workbook:scan_budget_files",
+      "costflow.db:ProjectBudgetVersionDAO"
+    ],
+    "tables": [
+      "cloud_project_budget_versions",
+      "cloud_project_budget_tabs",
+      "cloud_budget_rows"
+    ],
+    "cache_keys": [
+      "budget_versions",
+      "budget_tabs"
+    ],
+    "tests": [
+      "tests/test_project_budget_workbook.py",
+      "tests/test_project_budgets_wiring.py",
+      "tests/test_metrics_view.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "budget versions key by hidden project UID",
+      "project_number": "display only in workbook headers",
+      "project_name": "business identity for matching and tabs"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.controllers.analysis:AnalysisMixin._v2_import_budget_file",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "contract_ledger",
+    "display_name": "Contract ledger",
+    "user_entry": "Contract ledger import and detail-line maintenance",
+    "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_import_contract_ledger",
+    "primary_use_case": "costflow.services.contract_index:load_ledger_contracts",
+    "read_model": "costflow.services.contract_matching:match_contracts",
+    "repositories": [
+      "costflow.db:ContractLedgerDAO",
+      "costflow.db:ContractRowOverrideDAO"
+    ],
+    "tables": [
+      "cloud_contract_ledger",
+      "cloud_contract_ledger_lines",
+      "audit_log",
+      "sync_queue"
+    ],
+    "cache_keys": [
+      "contract_index",
+      "contract_match"
+    ],
+    "tests": [
+      "tests/test_contract_ledger.py",
+      "tests/test_contract_matching.py",
+      "tests/test_subject_view_contract_columns.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "contract lines attach to hidden project UID and canonical cost code ownership",
+      "vendor_uid": "contract vendors attach to hidden vendor UID"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.main_window:MainWindow._v2_build_contracts_by_row",
+        "status": "blocked_do_not_touch"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "off_process_cost",
+    "display_name": "Off-process cost",
+    "user_entry": "Off-process cost import and inline edit",
+    "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_import_off_process_cost",
+    "primary_use_case": "costflow.services.off_process_cost:build_off_process_synthetics",
+    "read_model": "costflow.views.presenter:build_off_process_rows",
+    "repositories": [
+      "costflow.db:OffProcessCostDAO"
+    ],
+    "tables": [
+      "cloud_off_process_cost",
+      "audit_log",
+      "sync_queue"
+    ],
+    "cache_keys": [
+      "off_process_cost",
+      "split_engine_injection"
+    ],
+    "tests": [
+      "tests/test_off_process_cost.py",
+      "tests/test_metrics_view.py",
+      "tests/test_project_views.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "synthetic records attach to hidden project UID",
+      "vendor_uid": "synthetic records attach to hidden vendor UID when matched"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.views.presenter:build_off_process_rows",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "reports_snapshots",
+    "display_name": "Reports and snapshots",
+    "user_entry": "Cost report generation and export",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_on_cost_report_generate",
+    "primary_use_case": "costflow.app.controllers.grid_controller:GridMixin._v2_build_cost_report",
+    "read_model": "costflow.services.cost_report_html:render_dynamic_report_html",
+    "repositories": [
+      "costflow.db:CostSnapshotDAO",
+      "costflow.services.report_export:export_report_document"
+    ],
+    "tables": [
+      "cloud_report_versions",
+      "cloud_report_snapshots",
+      "cloud_report_revision_versions",
+      "cloud_cost_snapshots"
+    ],
+    "cache_keys": [
+      "report_versions",
+      "report_snapshot"
+    ],
+    "tests": [
+      "tests/test_redesign_phase_7_8_9.py",
+      "tests/test_grid_export_snapshot.py",
+      "tests/test_project_views.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "report scopes and snapshots retain hidden project UID lineage",
+      "project_number": "display only in human-readable report output"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.main_window:MainWindow._v2_export_project_hierarchy",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "permissions_accounts",
+    "display_name": "Permissions and accounts",
+    "user_entry": "Login, approval, edit gating, scoped workbench permissions",
+    "primary_controller": "costflow.app.controllers.grid_controller:GridMixin._v2_apply_project_info_ui_permissions",
+    "primary_use_case": "costflow.services.permissions:PermissionService.check_action",
+    "read_model": "costflow.services.scoped_views:ScopedViewService",
+    "repositories": [
+      "costflow.db:SettingsDAO",
+      "costflow.db:CloudUserRoleDAO"
+    ],
+    "tables": [
+      "cloud_user_roles",
+      "cloud_user_project_permissions",
+      "cloud_account_requests",
+      "cloud_sessions"
+    ],
+    "cache_keys": [
+      "permission_decision",
+      "scoped_view"
+    ],
+    "tests": [
+      "tests/test_permission_rules.py",
+      "tests/test_login_gate.py",
+      "tests/test_redesign_phase_10_13.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/architecture/test_coverage_index.md"
+    ],
+    "identity_contract": {
+      "project_uid": "permission scopes bind to hidden project UID, never project number"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.views.cloud_login_dialog:CloudLoginDialog",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "sync_conflict_audit",
+    "display_name": "Sync, conflict inbox, audit",
+    "user_entry": "Background sync badge, conflict inbox, explicit overwrite or adopt-cloud",
+    "primary_controller": "costflow.views.conflict_inbox_dialog:ConflictInboxDialog._on_force_local",
+    "primary_use_case": "costflow.services.use_cases.conflict_resolution:ConflictResolutionUseCase",
+    "read_model": "costflow.services.use_cases.sync_status:SyncStatusUseCase",
+    "repositories": [
+      "costflow.services.repository_adapters:SQLiteSyncStatusAdapter",
+      "costflow.services.repository_adapters:SQLiteConflictMutationAdapter",
+      "costflow.db:AuditLogDAO"
+    ],
+    "tables": [
+      "sync_queue",
+      "conflict_log",
+      "audit_log"
+    ],
+    "cache_keys": [
+      "sync_status",
+      "conflict_badge"
+    ],
+    "tests": [
+      "tests/test_sync_engine.py",
+      "tests/test_conflict_inbox.py",
+      "tests/test_occ_multimachine_drill.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+    ],
+    "identity_contract": {
+      "project_uid": "conflicts and audit rows must retain hidden project UID lineage when present",
+      "vendor_uid": "conflicts and audit rows must retain hidden vendor UID lineage when present"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.services.conflict_resolution:force_local_over_cloud",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "ready"
+  },
+  {
+    "feature_id": "download_export",
+    "display_name": "Download and export",
+    "user_entry": "Attachment download, export workbook, export payment sheet",
+    "primary_controller": "costflow.app.main_window:MainWindow._v2_export_project_hierarchy",
+    "primary_use_case": "costflow.services.right_click_actions:RightClickActionService",
+    "read_model": "costflow.services.excel_workbook_export:export_views",
+    "repositories": [
+      "costflow.app.controllers.download_controller:DownloadControllerMixin",
+      "costflow.db:DownloadsIndexDAO"
+    ],
+    "tables": [
+      "downloads_index",
+      "flow_transactions",
+      "cloud_project_profile"
+    ],
+    "cache_keys": [
+      "downloads_index"
+    ],
+    "tests": [
+      "tests/test_download_index_record.py",
+      "tests/test_refresh_download_surface.py",
+      "tests/test_grid_export_snapshot.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+    ],
+    "identity_contract": {
+      "project_uid": "export scope resolution follows hidden project UID",
+      "project_number": "display only in filenames and workbook labels"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.main_window:MainWindow._v2_export_payment_sheet",
+        "status": "compat_fallback"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "ai_document_intel",
+    "display_name": "AI and document intelligence",
+    "user_entry": "Batch AI cost analysis and document-assisted extraction",
+    "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_batch_ai_cost_analysis",
+    "primary_use_case": "costflow.services.cloud_ai:GatewayClient",
+    "read_model": "costflow.db:AICostAnalysisDAO",
+    "repositories": [
+      "costflow.db:AICostAnalysisDAO",
+      "costflow.db:OCRTextCacheDAO"
+    ],
+    "tables": [
+      "ai_cost_analysis",
+      "ocr_text_cache",
+      "cost_code_embeddings"
+    ],
+    "cache_keys": [
+      "ai_cost_analysis",
+      "ocr_text_cache",
+      "cost_code_embeddings"
+    ],
+    "tests": [
+      "tests/test_ai_cost_analysis_batch.py",
+      "tests/test_ai_cost_analysis_dao.py",
+      "tests/test_workers.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/CLOUD_MIGRATION_READINESS.md"
+    ],
+    "identity_contract": {
+      "project_uid": "AI suggestions must keep hidden project UID separate from raw source numbers",
+      "vendor_uid": "AI suggestions must keep hidden vendor UID separate from raw source numbers"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.controllers.analysis:AnalysisMixin._v2_open_ai_cost_summary",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "partial"
+  },
+  {
+    "feature_id": "translation_i18n",
+    "display_name": "Translation and i18n",
+    "user_entry": "Translate selected cells and runtime UI relabeling",
+    "primary_controller": "costflow.app.controllers.analysis:AnalysisMixin._v2_translate_selected_cells",
+    "primary_use_case": "costflow.workers.translate_worker:TranslationWorker",
+    "read_model": "costflow.db:TranslationCacheDAO",
+    "repositories": [
+      "costflow.db:TranslationCacheDAO",
+      "costflow.services.i18n:label"
+    ],
+    "tables": [
+      "translation_cache",
+      "settings"
+    ],
+    "cache_keys": [
+      "translation_cache",
+      "ui_language"
+    ],
+    "tests": [
+      "tests/test_workers.py",
+      "tests/test_mainwindow_smoke.py",
+      "tests/test_paths.py"
+    ],
+    "docs": [
+      "docs/FEATURE_MAP.md",
+      "docs/DEVELOPMENT.md",
+      "docs/ARCHITECTURE_REFACTOR_HANDOFF.md"
+    ],
+    "identity_contract": {
+      "project_number": "translated copy must not leak display numbers into business identity logic",
+      "vendor_number": "translated copy must not leak display numbers into business identity logic"
+    },
+    "duplicate_paths": [
+      {
+        "entry": "costflow.app.controllers.analysis:AnalysisMixin._v2_retranslate_ui",
+        "status": "keep_primary"
+      }
+    ],
+    "cloud_readiness": "blocked"
+  }
+]

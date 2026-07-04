@@ -81,8 +81,12 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
   标准供应商改在**供应商视角**内联编辑（工具栏「新增行 / 删除选中行 / 从 Excel 导入」+ 双击改名 / 标记子行）。
   纯逻辑在 `services/master_data_edit.py`（**名称强唯一**）；改后经 `analysis._v2_after_master_data_changed`
   标脏 + 重识别 + 刷新。
-- **名称是关联核心、编号只是标签（owner 2026-06-07）**：识别 / 汇总一律按「名称」字面值；项目编号 / Vendor ID
-  不承担任何关联、可自由编辑。主数据里没有的名称 = 「无法对应」类（展示流程原始名，不自动写入主数据）。
+- **编号解耦后的主数据身份（owner 2026-07-03）**：`cloud_project_master.project_id` /
+  `cloud_vendor_master.vendor_id` 是**隐藏 technical UID**；`project_number` /
+  `vendor_number` 才是界面可编辑的展示编号。识别 / 汇总 / 预算 / 付款 / 指标 / 筛选 / 同步归属
+  一律按「项目名称 / 供应商或收款单位名称」维持业务实体，编号不参与关联。改编号只更新 master 字段，
+  不触发重识别、历史归属迁移、旧 UID soft delete 或 tombstone。主数据里没有的名称 = 「无法对应」类
+  （展示流程原始名，不自动写入主数据）。
 
 ### 科目释义字典 + 项目预算工作簿（2026-06-08 新增；M1–M6 + 汇总表排序筛选 已完成）
 - `cloud_cost_code_dict` —— **可编辑的成本科目字典（科目释义）**，5 列 code/description/desc_zh/scope_en/scope_zh。
@@ -147,8 +151,9 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 
 ## 5. 识别（recognition）管线
 
-- **项目识别**：`project_map.py`（ProjectIndex / ProjectResolver，按名字 / 门牌号 / id 匹配；
-  `recognize_split_project` 给叶子打 id / state / 快照名）。**冻结原则**：识别一次后冻结，只在
+- **项目识别**：`project_map.py`（ProjectIndex / ProjectResolver，以名字 / 门牌号匹配为主；
+  `project_id` 只是隐藏技术键，`project_number` 不再作为识别键；`recognize_split_project`
+  给叶子打 id / state / 快照名）。**冻结原则**：识别一次后冻结，只在
   用户改该行项目名、或主数据保存后对未识别行重识别（`split_engine.rerecognize_unmatched`）。
   母项目规则：`Sxxxx-NN` 子项目归并到 `Sxxxx-00` 父项目。
 - **供应商识别**：per-flow，存 `Record.derived` 的 `recognized_vendor_*`。
@@ -174,8 +179,9 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
   （split-engine）。两条都按「识别项目名字面值」归桶。
 - **项目信息视角（2026-06-07 改）**：= 可编辑的标准项目主数据表，**显示全部行（含子行）**，末列「是否为子行」；
   编号 / 名称 / 子行可编辑（`editing._v2_save_project_master_field` → `cloud_project_master`）。
-- **供应商视角（2026-06-07 改）**：主网格走 `presenter._build_supplier_view` —— 仅 4 列（Vendor ID / 收款单位 /
-  流程金额 / 流程拆分金额）、**每收款单位一行（无明细）**、可编辑标准供应商主数据。行分三类：① 正常识别（标准供应商，
+- **供应商视角（2026-06-07 改）**：主网格走 `presenter._build_supplier_view` —— 仅 4 列（显示编号
+  `vendor_number` / 收款单位 / 流程金额 / 流程拆分金额），隐藏 `vendor_id` 继续作为稳定技术键；
+  **每收款单位一行（无明细）**、可编辑标准供应商主数据。行分三类：① 正常识别（标准供应商，
   含 0 流程也显示）、② 空收款单位、③ 无法对应（展示原始 payee，只读）。按**冻结识别**
   （`Record.derived.recognized_vendor_*`）归桶。流程金额 = 去重流程额、流程拆分金额 = 叶子拆分额。
   `services/analysis_views._build_supplier_view_uncached`（旧式 header+明细）仅供「独立作用域工作台」弹窗 ——

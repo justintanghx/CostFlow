@@ -79,6 +79,15 @@ COST_SUMMARY_FIXED_FIELDS = (
     "summary_remaining_payment",
 )
 
+
+def _emit_perf(label: str, ms: float | None = None, **fields: object) -> None:
+    try:
+        from costflow.services import perf_log
+
+        perf_log.emit(label, ms, **fields)
+    except Exception:
+        pass
+
 PROJECT_INFO_FIXED_FIELDS = (
     "project_id",
     "project_number",
@@ -256,17 +265,36 @@ class CostSummaryPresenter:
         filters = filters or CostSummaryFilter.empty()
         cache_key = _cost_summary_cache_key(filters, user_id, include_unconfirmed)
         coordinator = CacheCoordinator(self.db)
+        total_start = time.perf_counter()
         return coordinator.get(
             CacheKey("cost_summary", cache_key),
-            lambda: self._build_view_uncached(
+            lambda: self._timed_build_view_uncached(
                 filters,
                 user_id=user_id,
                 include_unconfirmed=include_unconfirmed,
+                total_start=total_start,
             ),
             serializer=serialize_presented_view,
             deserializer=deserialize_presented_view,
             cached_only=cached_only,
         )
+
+    def _timed_build_view_uncached(
+        self,
+        filters: CostSummaryFilter,
+        *,
+        user_id: str,
+        include_unconfirmed: bool,
+        total_start: float,
+    ) -> PresentedView:
+        try:
+            return self._build_view_uncached(
+                filters,
+                user_id=user_id,
+                include_unconfirmed=include_unconfirmed,
+            )
+        finally:
+            _emit_perf("view_build.cost_summary.total", (time.perf_counter() - total_start) * 1000.0)
 
     def _build_view_uncached(
         self,

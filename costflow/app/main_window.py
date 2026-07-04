@@ -240,7 +240,6 @@ class MainWindow(
         self._v2_summary_statuses = {"Approved", "Under Review", "Ramp"}
         self._v2_summary_project_filter = None
         self._v2_cost_summary_cache = None
-        self._v2_view_session_cache_obj = None
         self._v2_perf_enabled = True
         self._v2_refresh_input_cache = {}
         self._v2_contracts_by_row_cache = None
@@ -1806,18 +1805,32 @@ class MainWindow(
                 )
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
+    def _v2_sync_status_snapshot(self) -> dict:
+        try:
+            db = getattr(self, "_costflow_db", None)
+            if db is None:
+                return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
+            from costflow.services.repository_adapters import SQLiteSyncStatusAdapter
+            from costflow.services.use_cases import SyncStatusUseCase
+
+            return SyncStatusUseCase(sync_status=SQLiteSyncStatusAdapter(db)).load().diagnostics
+        except Exception:
+            return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
+
+    def _v2_conflict_count(self) -> int:
+        return int(self._v2_sync_status_snapshot().get("conflict_count", 0) or 0)
+
+    def _v2_dead_count(self) -> int:
+        return int(self._v2_sync_status_snapshot().get("dead_count", 0) or 0)
+
+    def _v2_pending_sync_count(self) -> int:
+        return int(self._v2_sync_status_snapshot().get("pending_count", 0) or 0)
+
     def closeEvent(self, event):
         # D2(#15, owner 2026-06-18): 点右上角叉不直接关 —— 先弹确认; 若有未推云端的改动, 明确告知,
         # 让用户别误关丢了「还没上传」的改动。pytest 下不弹(conftest 会调 close 收尾, 不能卡住)。
         if not os.environ.get("PYTEST_CURRENT_TEST"):
-            pending = 0
-            try:
-                db = getattr(self, "_costflow_db", None)
-                if db is not None:
-                    row = db.fetchone("SELECT COUNT(*) AS n FROM sync_queue WHERE status='pending'")
-                    pending = int(row["n"] if row else 0)
-            except Exception:
-                pending = 0
+            pending = self._v2_pending_sync_count()
             if pending > 0:
                 msg = (
                     f"还有 {pending} 条本地改动尚未上传云端。\n"

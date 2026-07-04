@@ -27,6 +27,7 @@ def test_runtime_subdirs_live_under_data(tmp_path):
         (paths.downloads_dir, "downloads"),
         (paths.backups_dir, "backups"),
         (paths.state_dir, "state"),
+        (paths.diagnostics_dir, "diagnostics"),
     ):
         path = helper(root)
         assert path == os.path.join(root, "data", name)
