@@ -348,6 +348,7 @@ class SyncEngine:
         "recognized_cost_code_state",
         "is_deleted",
     )
+    _SPLIT_EMPTY_TEXT_COLS = frozenset(set(_SPLIT_CONTENT_COLS) - {"split_amount", "is_deleted"})
 
     @classmethod
     def _split_content_differs(cls, local, remote: Dict[str, object]) -> bool:
@@ -358,7 +359,14 @@ class SyncEngine:
             lkeys = set()
         for c in cls._SPLIT_CONTENT_COLS:
             lv = local[c] if c in lkeys else None
-            if not cls._val_eq(lv, remote.get(c)):
+            rv = remote.get(c)
+            if c in cls._SPLIT_EMPTY_TEXT_COLS:
+                lv = "" if lv is None else lv
+                rv = "" if rv is None else rv
+            elif c == "is_deleted":
+                lv = int(lv or 0)
+                rv = int(rv or 0)
+            if not cls._val_eq(lv, rv):
                 return True
         return False
 
@@ -885,7 +893,6 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
-                    and ekey in pending
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and self._split_content_differs(local_row, remote)
                 ):
@@ -908,7 +915,6 @@ class SyncEngine:
                 if (
                     not conflict_recorded
                     and local_row is not None
-                    and ekey in pending
                     and int((local_row.get("is_user_modified") if local_row else 0) or 0) == 1
                     and int((local_row.get("is_deleted") if local_row else 0) or 0) == 0
                     and self._cell_state_content_differs(local_row, remote)

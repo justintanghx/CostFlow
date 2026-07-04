@@ -471,6 +471,27 @@ class SplitEngine:
         return row
 
     # ---- 识别Cost Code 编辑（动态成本大改造 M1b）-------------------------
+    def _set_recognized_project_uid(self, row_id: str, project_id: str) -> Optional["SplitRow"]:
+        """Carry an already-frozen hidden project UID during internal rebuilds."""
+        row = self.all_rows.get(row_id)
+        if row is None or row.level not in (0, 3):
+            return None
+        project = self.project_index.by_id.get(str(project_id or "").strip().upper())
+        if project is None:
+            return None
+        row.recognized_project_id = project.project_id
+        row.recognized_project_name = project.name or row.project_name or ""
+        row.recognized_project_state = "user"
+        row.is_user_modified = True
+        return row
+
+    def _set_recognized_project_from_rebuild_pick(
+        self, row_id: str, pick: str
+    ) -> Optional["SplitRow"]:
+        if self._set_recognized_project_uid(row_id, pick) is not None:
+            return self.all_rows.get(row_id)
+        return self.set_recognized_project(row_id, pick)
+
     def set_recognized_cost_code(self, row_id: str, picked) -> Optional["SplitRow"]:
         """人工确认/修改 一个取数叶子(L0/L3)的识别Cost Code（单选·重贴标签）。
 
@@ -561,7 +582,7 @@ class SplitEngine:
     @staticmethod
     def _normalize_picks(picks) -> List[str]:
         """规范化用户多选项目：按 | 切、去空白、去重保序、丢弃合成标签(空/无法对应)。
-        每个 pick 仍保留下拉原串(可能是 "ID␠␠Name")，由调用方 resolve_token 解析。"""
+        每个 pick 仍保留下拉原串(可能是 "Number␠␠Name")，由调用方按名称解析。"""
         if isinstance(picks, str):
             picks = [picks]
         drop = {EMPTY_PROJECT_LABEL, UNMATCHED_PROJECT_LABEL}
@@ -574,24 +595,19 @@ class SplitEngine:
         return out
 
     def _resolve_pick(self, pick: str):
-        """解析一个用户选择的项目串 → ProjectResolution。容忍下拉的 "ID␠␠Name" 串
-        (Project.display = f"{id}  {name}")：先按整串解析；不中且形如 "ID  Name" 时，
-        用 ID 段直接命中主数据，再退回按名字段解析。"""
+        """解析一个用户选择的项目串 → ProjectResolution。
+
+        下拉显示可以带编号前缀("Number  Name"), 但编号不参与业务识别；整串不中时只用名称段重试。
+        """
         resolver = self._ensure_project_resolver()
+        _head, sep, rest = str(pick or "").partition("  ")
+        if sep and rest.strip():
+            by_name = resolver.resolve_token(rest.strip())
+            if by_name and by_name.project_id:
+                return by_name
         res = resolver.resolve_token(pick)
         if res and res.project_id:
             return res
-        head, sep, rest = str(pick or "").partition("  ")
-        if sep:
-            idx = getattr(resolver, "index", None)
-            by_id = getattr(idx, "by_id", {}) if idx is not None else {}
-            proj = by_id.get(head.strip().upper())
-            if proj is not None:
-                return resolver.resolve_token(proj.project_id)
-            if rest.strip():
-                alt = resolver.resolve_token(rest.strip())
-                if alt and alt.project_id:
-                    return alt
         return res
 
     def _pick_clean_name(self, pick: str) -> str:
@@ -760,7 +776,7 @@ class SplitEngine:
             )
             self._mark_unknown_cost_codes(l0)
             self._install(rid, [l0])
-            self.set_recognized_project(l0.row_id, b["pick"])
+            self._set_recognized_project_from_rebuild_pick(l0.row_id, b["pick"])
             self._restamp_preexisting_user_recog(rid, _recog_snap)
             return
         # 两层: 流程行 → 每 branch 的每 code 一条拆分科目行(叶子, 自带项目+识别)。
@@ -803,7 +819,7 @@ class SplitEngine:
         l1.cost_code = " | ".join(dict.fromkeys(c.cost_code for c in leaves if c.cost_code))
         self._install(rid, children)
         for leaf_id, pick in leaf_picks:
-            self.set_recognized_project(leaf_id, pick)
+            self._set_recognized_project_from_rebuild_pick(leaf_id, pick)
         self._restamp_preexisting_user_recog(rid, _recog_snap)
 
     @staticmethod

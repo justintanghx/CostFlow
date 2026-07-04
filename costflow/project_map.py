@@ -98,10 +98,12 @@ class Project:
     street_tokens: List[str] = field(default_factory=list)
     is_parent: bool = True  # S0069-00 is parent; S0069-01 is child
     parent_id: Optional[str] = None  # for children, the parent project_id
+    project_number: str = ""  # display-only number; recognition uses name
 
     @property
     def display(self) -> str:
-        return f"{self.project_id}  {self.name}".strip()
+        number = str(self.project_number or "").strip()
+        return f"{number}  {self.name}".strip() if number else self.name
 
 
 @dataclass
@@ -109,7 +111,7 @@ class ProjectMatch:
     token: str  # original input token
     matched: Optional[Project]  # best parent project (after collapse)
     raw_match: Optional[Project] = None  # the actual matched project (may be child)
-    method: str = ""  # exact_id / exact_name / door / fuzzy / none
+    method: str = ""  # exact_name / door / fuzzy / none
     score: float = 0.0
     ambiguous: List[Project] = field(default_factory=list)
 
@@ -139,10 +141,12 @@ class ProjectResolution:
 class Vendor:
     vendor_id: str
     name: str
+    vendor_number: str = ""  # display-only number; recognition uses name
 
     @property
     def display(self) -> str:
-        return f"{self.vendor_id}  {self.name}".strip()
+        number = str(self.vendor_number or "").strip()
+        return f"{number}  {self.name}".strip() if number else self.name
 
 
 @dataclass
@@ -311,6 +315,10 @@ def _project_base_id(project_id: str) -> str:
     return pid.split("-", 1)[0] if "-" in pid else pid
 
 
+def _project_structure_number(project: "Project") -> str:
+    return str(getattr(project, "project_number", "") or getattr(project, "project_id", "") or "")
+
+
 def _collapse_family(projects):
     """When several door#/name candidates belong to ONE project family (a parent
     plus its ``-NN`` 子项目/分лот), return the canonical PARENT — 子项目不作为识别
@@ -319,16 +327,16 @@ def _collapse_family(projects):
     items = list(projects)
     if not items:
         return None
-    bases = {_project_base_id(getattr(p, "project_id", "")) for p in items}
+    bases = {_project_base_id(_project_structure_number(p)) for p in items}
     if len(bases) != 1:
         return None  # 真·多义：不同项目共号
     base = next(iter(bases))
-    exact = [p for p in items if str(getattr(p, "project_id", "")).strip() == base]
+    exact = [p for p in items if _project_structure_number(p).strip() == base]
     if exact:
         return exact[0]
     parents = [p for p in items if getattr(p, "is_parent", False)]
     pool = parents or items
-    return min(pool, key=lambda p: len(str(getattr(p, "project_id", ""))))
+    return min(pool, key=lambda p: len(_project_structure_number(p)))
 
 
 class ProjectIndex:
@@ -337,18 +345,22 @@ class ProjectIndex:
     def __init__(self, projects: Sequence[Project]):
         self.all: List[Project] = list(projects)
         self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
+        self.by_number: Dict[str, Project] = {
+            p.project_number.upper(): p for p in self.all if p.project_number
+        }
         self.by_name_lower: Dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
         self.parent_by_base: Dict[str, Project] = {}
         base_groups: Dict[str, List[Project]] = {}
         for p in self.all:
-            m = ID_CHILD_PATTERN.match(p.project_id or "")
-            base = m.group(1).upper() if m else (p.project_id or "").upper()
+            structure_number = _project_structure_number(p)
+            m = ID_CHILD_PATTERN.match(structure_number or "")
+            base = m.group(1).upper() if m else (structure_number or "").upper()
             if base:
                 base_groups.setdefault(base, []).append(p)
         for base, items in base_groups.items():
-            plain = next((p for p in items if (p.project_id or "").upper() == base), None)
+            plain = next((p for p in items if _project_structure_number(p).upper() == base), None)
             parent00 = next(
-                (p for p in items if (p.project_id or "").upper() == f"{base}-00"), None
+                (p for p in items if _project_structure_number(p).upper() == f"{base}-00"), None
             )
             self.parent_by_base[base] = plain or parent00 or items[0]
         # Door-number -> list of parent projects sharing that leading number.
@@ -366,14 +378,17 @@ class ProjectIndex:
         # Map child -> parent for collapse rule
         self.child_to_parent: Dict[str, Project] = {}
         for p in self.all:
-            m = ID_CHILD_PATTERN.match(p.project_id or "")
+            structure_number = _project_structure_number(p)
+            m = ID_CHILD_PATTERN.match(structure_number or "")
             if m and m.group(1).upper() in self.parent_by_base:
                 self.child_to_parent[p.project_id.upper()] = self.parent_by_base[m.group(1).upper()]
             elif p.parent_id and p.parent_id.upper() in self.by_id:
                 self.child_to_parent[p.project_id.upper()] = self.by_id[p.parent_id.upper()]
+            elif p.parent_id and p.parent_id.upper() in self.by_number:
+                self.child_to_parent[p.project_id.upper()] = self.by_number[p.parent_id.upper()]
         # Cache the fuzzy choice list once (full label + normalized street core).
         self._fuzzy_choices: List[Tuple[str, Project]] = [
-            (f"{p.project_id} {p.name}".lower(), p) for p in self.all if p.is_parent
+            (p.name.lower(), p) for p in self.all if p.is_parent
         ]
         self._norm_core_choices: List[Tuple[str, Project]] = [
             (core, p) for p in self.all if p.is_parent for core in expanded_address_cores(p.name)
@@ -399,11 +414,6 @@ class ProjectIndex:
         token = (token or "").strip()
         if not token:
             return ProjectMatch(token="", matched=None, method="none")
-
-        # 1) exact ID
-        if token.upper() in self.by_id:
-            project = self.by_id[token.upper()]
-            return self._wrap(token, project, "exact_id", 1.0)
 
         # 2) exact Name (case insensitive) — direct dict, then substring
         low = token.lower()
@@ -680,7 +690,7 @@ class ProjectResolver:
     def _state_for_match(self, raw: str, match: ProjectMatch) -> str:
         if not match.is_matched:
             return "ambiguous" if match.ambiguous else "unmatched"
-        if match.method in {"exact_id", "exact_name", "norm_core"}:
+        if match.method in {"exact_name", "norm_core"}:
             return "confirmed"
         if match.method == "prefix_core":
             return "suggested"
@@ -802,6 +812,9 @@ class VendorIndex:
     def __init__(self, vendors: Sequence[Vendor]):
         self.all: List[Vendor] = list(vendors)
         self.by_id: Dict[str, Vendor] = {v.vendor_id.upper(): v for v in self.all if v.vendor_id}
+        self.by_number: Dict[str, Vendor] = {
+            v.vendor_number.upper(): v for v in self.all if v.vendor_number
+        }
         self.by_name_lower: Dict[str, Vendor] = {v.name.casefold(): v for v in self.all if v.name}
         self._profiles: List[Tuple[dict, Vendor]] = [
             (_vendor_profile(v.name), v) for v in self.all if v.name
@@ -811,9 +824,6 @@ class VendorIndex:
         raw = str(raw_name or "").strip()
         if not raw:
             return VendorResolution(raw_name="")
-        if raw.upper() in self.by_id:
-            vendor = self.by_id[raw.upper()]
-            return self._wrap(raw, vendor, "exact_id", 1.0, "confirmed")
         folded = raw.casefold()
         if folded in self.by_name_lower:
             return self._wrap(raw, self.by_name_lower[folded], "exact_name", 1.0, "confirmed")
@@ -918,6 +928,7 @@ def _shared_vendor_resolve_memo(index, aliases, fuzzy_block_tokens) -> "Dict[str
                     sorted(
                         (
                             str(getattr(v, "vendor_id", "") or ""),
+                            str(getattr(v, "vendor_number", "") or ""),
                             str(getattr(v, "name", "") or ""),
                         )
                         for v in vendors
@@ -1024,7 +1035,13 @@ def derive_parent_id(project_id: str) -> str:
     return ""
 
 
-def make_project(project_id: str, name: str, parent_id: Optional[str] = None) -> Project:
+def make_project(
+    project_id: str,
+    name: str,
+    parent_id: Optional[str] = None,
+    *,
+    project_number: Optional[str] = None,
+) -> Project:
     """Build a ``Project`` from a raw id + name (deriving door_number / street
     tokens / parent-child).
 
@@ -1034,8 +1051,9 @@ def make_project(project_id: str, name: str, parent_id: Optional[str] = None) ->
       * ``""`` → explicit top-level (no parent);
       * other → explicit parent id (the in-app 父子项目编辑 override, item 0b)."""
     pid = str(project_id or "").strip()
+    number = str(pid if project_number is None else project_number or "").strip()
     nm = str(name or "").strip()
-    eff_parent = derive_parent_id(pid) if parent_id is None else str(parent_id or "").strip()
+    eff_parent = derive_parent_id(number) if parent_id is None else str(parent_id or "").strip()
     eff_parent = eff_parent or None
     return Project(
         project_id=pid,
@@ -1044,12 +1062,15 @@ def make_project(project_id: str, name: str, parent_id: Optional[str] = None) ->
         street_tokens=_tokenize_address(nm),
         is_parent=eff_parent is None,
         parent_id=eff_parent,
+        project_number=number,
     )
 
 
-def make_vendor(vendor_id: str, name: str) -> Vendor:
+def make_vendor(vendor_id: str, name: str, *, vendor_number: Optional[str] = None) -> Vendor:
     """Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders)."""
-    return Vendor(vendor_id=str(vendor_id or "").strip(), name=str(name or "").strip())
+    vid = str(vendor_id or "").strip()
+    number = str(vid if vendor_number is None else vendor_number or "").strip()
+    return Vendor(vendor_id=vid, name=str(name or "").strip(), vendor_number=number)
 
 
 def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectIndex:
@@ -1077,7 +1098,7 @@ def load_projects(excel_path: str, script_dir: Optional[str] = None) -> ProjectI
         name = str(row.get(col_name, "") or "").strip()
         if not pid and not name:
             continue
-        projects.append(make_project(pid, name))
+        projects.append(make_project(pid, name, project_number=pid))
 
     return ProjectIndex(projects)
 
@@ -1129,7 +1150,7 @@ def load_vendors(excel_path: str, script_dir: Optional[str] = None) -> VendorInd
         if key in seen:
             continue
         seen.add(key)
-        vendors.append(Vendor(vendor_id=vendor_id, name=name))
+        vendors.append(make_vendor(vendor_id, name, vendor_number=vendor_id))
     return VendorIndex(vendors)
 
 

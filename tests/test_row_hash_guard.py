@@ -71,7 +71,13 @@ EXPECTED_BUSINESS_COLS = {
         "raw_json",
         "split_amount_total",
     ],
-    "cloud_project_master": ["is_deleted", "project_name", "raw_json", "source"],
+    "cloud_project_master": [
+        "is_deleted",
+        "project_name",
+        "project_number",
+        "raw_json",
+        "source",
+    ],
     "cloud_vendor_master": [
         "is_deleted",
         "normalized_vendor_name",
@@ -79,6 +85,7 @@ EXPECTED_BUSINESS_COLS = {
         "scope_of_work",
         "source",
         "vendor_name",
+        "vendor_number",
     ],
     "cloud_vendor_mapping": [
         "confidence",
@@ -260,6 +267,20 @@ EXPECTED_BUSINESS_COLS = {
         "can_view",
         "is_deleted",
         "raw_json",
+    ],
+    "cloud_rescue_requests": [
+        "is_deleted",
+        "payload_json",
+        "project_id",
+        "project_name",
+        "raw_json",
+        "requested_at",
+        "requester_label",
+        "requester_user_id",
+        "reviewed_at",
+        "reviewed_by",
+        "status",
+        "summary_json",
     ],
     "split_rows": [
         "cost_code",

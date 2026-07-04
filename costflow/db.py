@@ -48,7 +48,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 
 # 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
@@ -106,8 +106,8 @@ SPLIT_COST_CODE_RECOGNITION_COLUMNS = {
 # 修改) 还是 'import'(从 Excel 导入)。供 ④自动重识别 与 ⑤导入不覆盖手动行 使用。
 # 旧库里没有此列的行(NULL) 视为 import(seed/历史导入)，只有显式 'manual' 才受保护。
 MASTER_SOURCE_COLUMNS = {
-    "cloud_project_master": {"source": "TEXT"},
-    "cloud_vendor_master": {"source": "TEXT"},
+    "cloud_project_master": {"source": "TEXT", "project_number": "TEXT"},
+    "cloud_vendor_master": {"source": "TEXT", "vendor_number": "TEXT"},
 }
 
 
@@ -815,6 +815,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS cloud_project_master (
                 org_id TEXT NOT NULL,
                 project_id TEXT NOT NULL,
+                project_number TEXT,
                 project_name TEXT,
                 raw_json TEXT,
                 source_file_hash TEXT,
@@ -831,6 +832,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS cloud_vendor_master (
                 org_id TEXT NOT NULL,
                 vendor_id TEXT NOT NULL,
+                vendor_number TEXT,
                 vendor_name TEXT,
                 normalized_vendor_name TEXT,
                 raw_json TEXT,
@@ -1403,6 +1405,7 @@ class Database:
         self._apply_v30()
         self._apply_v31()
         self._apply_v32()
+        self._apply_v34()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
@@ -2260,6 +2263,10 @@ class Database:
                 except Exception:
                     pass
 
+    def _apply_v34(self) -> None:
+        """v34 - display-only project/vendor number columns for master rows."""
+        self._ensure_master_source_columns()
+
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
         for name, sql_type in FLOW_RECOGNITION_COLUMNS.items():
@@ -2278,6 +2285,17 @@ class Database:
             for name, sql_type in columns.items():
                 if name not in existing:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+                    existing.add(name)
+            if table == "cloud_project_master" and "project_number" in existing:
+                self._conn.execute(
+                    "UPDATE cloud_project_master SET project_number=project_id "
+                    "WHERE project_number IS NULL"
+                )
+            if table == "cloud_vendor_master" and "vendor_number" in existing:
+                self._conn.execute(
+                    "UPDATE cloud_vendor_master SET vendor_number=vendor_id "
+                    "WHERE vendor_number IS NULL"
+                )
 
     def _table_columns(self, table_name: str) -> List[str]:
         try:
@@ -3364,28 +3382,34 @@ class MasterDataMirrorDAO:
         # raw_json 与下方 INSERT 用同一份字符串 → 比较口径与落库口径逐字节一致。
         from .services import mirror_write
 
-        prepared: list = []  # [(pid, project_name, raw_json)]
+        prepared: list = []  # [(pid, project_number, project_name, raw_json)]
         seen: set = set()
         for project in rows:
+            pid = str(getattr(project, "project_id", "") or "").strip()
+            project_number = str(getattr(project, "project_number", "") or pid).strip()
             raw = {
-                "project_id": getattr(project, "project_id", ""),
+                "project_id": pid,
+                "project_number": project_number,
                 "project_name": getattr(project, "name", ""),
                 "door_number": getattr(project, "door_number", ""),
                 "is_parent": bool(getattr(project, "is_parent", True)),
                 "parent_id": getattr(project, "parent_id", None),
             }
-            pid = str(raw["project_id"] or "")
             if not pid or pid in seen:
                 continue  # 跳过空 / 重复 project_id(防 PK 冲突崩)
             seen.add(pid)
             prepared.append(
                 (
                     pid,
+                    project_number,
                     str(raw["project_name"] or ""),
                     json.dumps(raw, ensure_ascii=False, sort_keys=True),
                 )
             )
-        incoming = {pid: {"project_name": pn, "raw_json": rj} for pid, pn, rj in prepared}
+        incoming = {
+            pid: {"project_number": pnum, "project_name": pn, "raw_json": rj}
+            for pid, pnum, pn, rj in prepared
+        }
         with self.db.transaction() as conn:
             # 整批没变(键集相同 + 每行 project_name/raw_json 相同)→ 跳过(import_batch_id/source_file_hash
             # 是导入凭证、每次都变, 故意不纳入比较, 否则同份 Excel 重导也被判"变了"而白白重盖几百行)。
@@ -3395,7 +3419,7 @@ class MasterDataMirrorDAO:
                 org_id,
                 "project_id",
                 incoming,
-                ("project_name", "raw_json"),
+                ("project_number", "project_name", "raw_json"),
             ):
                 return len(rows)
             # owner 2026-06-21 同步验收: 重导入=删全表重插。①捕获旧版本号(含 tombstone, 防"删过又加回"的
@@ -3418,18 +3442,19 @@ class MasterDataMirrorDAO:
             }
             new_ids: set = set()
             conn.execute("DELETE FROM cloud_project_master WHERE org_id=?", (org_id,))
-            for pid, project_name, raw_json in prepared:
+            for pid, project_number, project_name, raw_json in prepared:
                 new_ids.add(pid)
                 conn.execute(
                     """
                     INSERT INTO cloud_project_master(
-                        org_id, project_id, project_name, raw_json,
+                        org_id, project_id, project_number, project_name, raw_json,
                         source_file_hash, import_batch_id, created_at, updated_at, revision, is_deleted
-                    ) VALUES(?,?,?,?,?,?,?,?,?,0)
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,0)
                     """,
                     (
                         org_id,
                         pid,
+                        project_number,
                         project_name,
                         raw_json,
                         source_file_hash,
@@ -3460,14 +3485,16 @@ class MasterDataMirrorDAO:
         # 整批与现有 active 集合完全一致 → 跳过 DELETE+reinsert(供应商主数据没改时几百行不重盖不入队)。
         from .services import mirror_write
 
-        prepared: list = []  # [(vkey, vendor_name, normalized, raw_json)]
+        prepared: list = []  # [(vkey, vendor_number, vendor_name, normalized, raw_json)]
         seen: set = set()
         for vendor in rows:
             vendor_id = str(getattr(vendor, "vendor_id", "") or "").strip()
+            vendor_number = str(getattr(vendor, "vendor_number", "") or vendor_id).strip()
             vendor_name = str(getattr(vendor, "name", "") or "").strip()
             normalized = _normalize_master_name(vendor_name)
             raw = {
                 "vendor_id": vendor_id,
+                "vendor_number": vendor_number,
                 "vendor_name": vendor_name,
                 "normalized_vendor_name": normalized,
             }
@@ -3476,11 +3503,22 @@ class MasterDataMirrorDAO:
                 continue  # 跳过空 / 重复 vendor 键(防 PK 冲突崩)
             seen.add(vkey)
             prepared.append(
-                (vkey, vendor_name, normalized, json.dumps(raw, ensure_ascii=False, sort_keys=True))
+                (
+                    vkey,
+                    vendor_number,
+                    vendor_name,
+                    normalized,
+                    json.dumps(raw, ensure_ascii=False, sort_keys=True),
+                )
             )
         incoming = {
-            vkey: {"vendor_name": vn, "normalized_vendor_name": nm, "raw_json": rj}
-            for vkey, vn, nm, rj in prepared
+            vkey: {
+                "vendor_number": vnum,
+                "vendor_name": vn,
+                "normalized_vendor_name": nm,
+                "raw_json": rj,
+            }
+            for vkey, vnum, vn, nm, rj in prepared
         }
         with self.db.transaction() as conn:
             if mirror_write.bulk_set_unchanged(
@@ -3489,7 +3527,7 @@ class MasterDataMirrorDAO:
                 org_id,
                 "vendor_id",
                 incoming,
-                ("vendor_name", "normalized_vendor_name", "raw_json"),
+                ("vendor_number", "vendor_name", "normalized_vendor_name", "raw_json"),
             ):
                 return len(rows)
             # owner 2026-06-21 同步验收(同 replace_projects): 旧版本号(含 tombstone)→ 重插「旧版+1」
@@ -3511,18 +3549,19 @@ class MasterDataMirrorDAO:
             }
             new_ids: set = set()
             conn.execute("DELETE FROM cloud_vendor_master WHERE org_id=?", (org_id,))
-            for vkey, vendor_name, normalized, raw_json in prepared:
+            for vkey, vendor_number, vendor_name, normalized, raw_json in prepared:
                 new_ids.add(vkey)
                 conn.execute(
                     """
                     INSERT INTO cloud_vendor_master(
-                        org_id, vendor_id, vendor_name, normalized_vendor_name,
+                        org_id, vendor_id, vendor_number, vendor_name, normalized_vendor_name,
                         raw_json, source_file_hash, created_at, updated_at, revision, is_deleted
-                    ) VALUES(?,?,?,?,?,?,?,?,?,0)
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,0)
                     """,
                     (
                         org_id,
                         vkey,
+                        vendor_number,
                         vendor_name,
                         normalized,
                         raw_json,
@@ -3562,12 +3601,13 @@ class MasterDataMirrorDAO:
 
     def list_projects(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
-            "SELECT project_id, project_name, raw_json, source, revision, updated_at, is_deleted "
+            "SELECT project_id, project_number, project_name, raw_json, source, revision, "
+            "updated_at, is_deleted "
             "FROM cloud_project_master WHERE org_id=?"
         )
         if not include_deleted:
             sql += " AND COALESCE(is_deleted,0)=0"
-        sql += " ORDER BY project_id, project_name"
+        sql += " ORDER BY COALESCE(project_number, project_id), project_name"
         return self.db.fetchall(sql, (org_id,))
 
     def upsert_project(
@@ -3577,6 +3617,7 @@ class MasterDataMirrorDAO:
         project_name: str,
         parent_id=None,
         *,
+        project_number: Optional[str] = None,
         source: str = "manual",
     ) -> None:
         # source: 'manual'(默认,管理界面手动新增/修改) 或 'import'(从 Excel 导入)。
@@ -3588,8 +3629,20 @@ class MasterDataMirrorDAO:
         now = str(time.time())
         pid = str(project_id or "").strip()
         name = str(project_name or "").strip()
-        payload = {"project_id": pid, "project_name": name}
-        # parent_id: None → derive from id convention on read; a string (incl. "")
+        existing_number = None
+        existing = self.db.fetchone(
+            "SELECT project_number FROM cloud_project_master WHERE org_id=? AND project_id=?",
+            (org_id, pid),
+        )
+        if existing is not None:
+            existing_number = existing["project_number"]
+        number = (
+            str(project_number or "").strip()
+            if project_number is not None
+            else str(existing_number if existing_number is not None else pid).strip()
+        )
+        payload = {"project_id": pid, "project_number": number, "project_name": name}
+        # parent_id: None → derive from project_number convention on read; a string (incl. "")
         # → explicit 父子项目 override stored here (item 0b 父子项目完整编辑).
         if parent_id is not None:
             payload["parent_id"] = str(parent_id).strip()
@@ -3598,10 +3651,11 @@ class MasterDataMirrorDAO:
             conn.execute(
                 """
                 INSERT INTO cloud_project_master(
-                    org_id, project_id, project_name, raw_json, source,
+                    org_id, project_id, project_number, project_name, raw_json, source,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(org_id, project_id) DO UPDATE SET
+                    project_number=excluded.project_number,
                     project_name=excluded.project_name,
                     raw_json=excluded.raw_json,
                     source=excluded.source,
@@ -3609,11 +3663,45 @@ class MasterDataMirrorDAO:
                     revision=cloud_project_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
-                WHERE cloud_project_master.project_name IS NOT excluded.project_name
+                WHERE cloud_project_master.project_number IS NOT excluded.project_number
+                   OR cloud_project_master.project_name IS NOT excluded.project_name
                    OR cloud_project_master.raw_json IS NOT excluded.raw_json
                    OR COALESCE(cloud_project_master.is_deleted, 0) <> 0
                 """,
-                (org_id, pid, name, raw, source, now, now),
+                (org_id, pid, number, name, raw, source, now, now),
+            )
+
+    def update_project_number(self, org_id: str, project_id: str, project_number: str) -> None:
+        now = str(time.time())
+        pid = str(project_id or "").strip()
+        number = str(project_number or "").strip()
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT project_name, raw_json FROM cloud_project_master "
+                "WHERE org_id=? AND project_id=?",
+                (org_id, pid),
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                payload = json.loads(row["raw_json"] or "{}")
+                if not isinstance(payload, dict):
+                    payload = {}
+            except (TypeError, ValueError):
+                payload = {}
+            payload["project_id"] = pid
+            payload["project_number"] = number
+            payload["project_name"] = str(row["project_name"] or "")
+            raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            conn.execute(
+                """
+                UPDATE cloud_project_master
+                SET project_number=?, raw_json=?, updated_at=?, revision=revision+1,
+                    is_deleted=0, deleted_at=NULL
+                WHERE org_id=? AND project_id=?
+                  AND (project_number IS NOT ? OR raw_json IS NOT ? OR COALESCE(is_deleted,0)<>0)
+                """,
+                (number, raw, now, org_id, pid, number, raw),
             )
 
     def soft_delete_project(self, org_id: str, project_id: str) -> None:
@@ -3637,17 +3725,23 @@ class MasterDataMirrorDAO:
 
     def list_vendors(self, org_id: str, *, include_deleted: bool = False) -> List[sqlite3.Row]:
         sql = (
-            "SELECT vendor_id, vendor_name, normalized_vendor_name, source, "
+            "SELECT vendor_id, vendor_number, vendor_name, normalized_vendor_name, source, "
             "revision, updated_at, is_deleted "
             "FROM cloud_vendor_master WHERE org_id=?"
         )
         if not include_deleted:
             sql += " AND COALESCE(is_deleted,0)=0"
-        sql += " ORDER BY vendor_id, vendor_name"
+        sql += " ORDER BY COALESCE(vendor_number, vendor_id), vendor_name"
         return self.db.fetchall(sql, (org_id,))
 
     def upsert_vendor(
-        self, org_id: str, vendor_id: str, vendor_name: str, *, source: str = "manual"
+        self,
+        org_id: str,
+        vendor_id: str,
+        vendor_name: str,
+        *,
+        vendor_number: Optional[str] = None,
+        source: str = "manual",
     ) -> None:
         # source: 'manual'(默认) 或 'import'。来源标记见 upsert_project (第二批 base)。
         now = str(time.time())
@@ -3655,8 +3749,25 @@ class MasterDataMirrorDAO:
         name = str(vendor_name or "").strip()
         normalized = _normalize_master_name(name)
         vid = vid or normalized
+        existing_number = None
+        existing = self.db.fetchone(
+            "SELECT vendor_number FROM cloud_vendor_master WHERE org_id=? AND vendor_id=?",
+            (org_id, vid),
+        )
+        if existing is not None:
+            existing_number = existing["vendor_number"]
+        number = (
+            str(vendor_number or "").strip()
+            if vendor_number is not None
+            else str(existing_number if existing_number is not None else vid).strip()
+        )
         raw = json.dumps(
-            {"vendor_id": vid, "vendor_name": name, "normalized_vendor_name": normalized},
+            {
+                "vendor_id": vid,
+                "vendor_number": number,
+                "vendor_name": name,
+                "normalized_vendor_name": normalized,
+            },
             ensure_ascii=False,
             sort_keys=True,
         )
@@ -3664,10 +3775,12 @@ class MasterDataMirrorDAO:
             conn.execute(
                 """
                 INSERT INTO cloud_vendor_master(
-                    org_id, vendor_id, vendor_name, normalized_vendor_name, raw_json, source,
+                    org_id, vendor_id, vendor_number, vendor_name, normalized_vendor_name,
+                    raw_json, source,
                     created_at, updated_at, revision, is_deleted, deleted_at
-                ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
+                ) VALUES(?,?,?,?,?,?,?,?,?,1,0,NULL)
                 ON CONFLICT(org_id, vendor_id) DO UPDATE SET
+                    vendor_number=excluded.vendor_number,
                     vendor_name=excluded.vendor_name,
                     normalized_vendor_name=excluded.normalized_vendor_name,
                     raw_json=excluded.raw_json,
@@ -3676,12 +3789,47 @@ class MasterDataMirrorDAO:
                     revision=cloud_vendor_master.revision+1,
                     is_deleted=0,
                     deleted_at=NULL
-                WHERE cloud_vendor_master.vendor_name IS NOT excluded.vendor_name
+                WHERE cloud_vendor_master.vendor_number IS NOT excluded.vendor_number
+                   OR cloud_vendor_master.vendor_name IS NOT excluded.vendor_name
                    OR cloud_vendor_master.normalized_vendor_name IS NOT excluded.normalized_vendor_name
                    OR cloud_vendor_master.raw_json IS NOT excluded.raw_json
                    OR COALESCE(cloud_vendor_master.is_deleted, 0) <> 0
                 """,
-                (org_id, vid, name, normalized, raw, source, now, now),
+                (org_id, vid, number, name, normalized, raw, source, now, now),
+            )
+
+    def update_vendor_number(self, org_id: str, vendor_id: str, vendor_number: str) -> None:
+        now = str(time.time())
+        vid = str(vendor_id or "").strip()
+        number = str(vendor_number or "").strip()
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT vendor_name, normalized_vendor_name, raw_json FROM cloud_vendor_master "
+                "WHERE org_id=? AND vendor_id=?",
+                (org_id, vid),
+            ).fetchone()
+            if row is None:
+                return
+            try:
+                payload = json.loads(row["raw_json"] or "{}")
+                if not isinstance(payload, dict):
+                    payload = {}
+            except (TypeError, ValueError):
+                payload = {}
+            payload["vendor_id"] = vid
+            payload["vendor_number"] = number
+            payload["vendor_name"] = str(row["vendor_name"] or "")
+            payload["normalized_vendor_name"] = str(row["normalized_vendor_name"] or "")
+            raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            conn.execute(
+                """
+                UPDATE cloud_vendor_master
+                SET vendor_number=?, raw_json=?, updated_at=?, revision=revision+1,
+                    is_deleted=0, deleted_at=NULL
+                WHERE org_id=? AND vendor_id=?
+                  AND (vendor_number IS NOT ? OR raw_json IS NOT ? OR COALESCE(is_deleted,0)<>0)
+                """,
+                (number, raw, now, org_id, vid, number, raw),
             )
 
     def soft_delete_vendor(self, org_id: str, vendor_id: str) -> None:

@@ -238,9 +238,8 @@ class ProjectResolutionMixin:
                     return self._costflow_cost_codes.dropdown_options()
                 return []
             if key == "projects":
-                # 项目1.5: 把 ProjectIndex 项目（"Project ID  Name"）和用户自建项目
-                # 合并展示。下拉里显示完整 display；用户输入纯 Project ID 通过
-                # QCompleter 的 MatchContains 自动跳到对应行。
+                # 项目1.5: 把 ProjectIndex 项目（"Project Number  Name"）和用户自建项目
+                # 合并展示。编号只是显示前缀；解析/筛选仍以项目名称为业务身份。
                 base = []
                 if self._costflow_projects is not None:
                     base = list(self._costflow_projects.dropdown_options())

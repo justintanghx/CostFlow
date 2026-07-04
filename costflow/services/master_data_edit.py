@@ -44,7 +44,14 @@ def row_parent_id(row) -> str:
         except (ValueError, TypeError):
             pass
     try:
-        return derive_parent_id(str(row["project_id"] or ""))
+        number = row["project_number"]
+    except (KeyError, IndexError, TypeError):
+        try:
+            number = row["project_id"]
+        except (KeyError, IndexError, TypeError):
+            return ""
+    try:
+        return derive_parent_id(str(number or ""))
     except (KeyError, IndexError, TypeError):
         return ""
 

@@ -210,7 +210,8 @@ On save:
 Rows mirror cost summary project rows. The first five fields are shared with the
 cost summary:
 
-- Project ID.
+- Project ID display number (`project_number`; hidden `project_id` is the
+  technical row key).
 - Project Name.
 - Project Type.
 - Cost Owner.
@@ -235,6 +236,10 @@ Formula fields:
 - Roof area.
 
 Area formulas update cost summary metrics.
+
+Editing Project ID display number updates only `project_number`. Recognition,
+rollups, filters and budget/payment ownership use Project Name plus the hidden
+technical key; changing Project Name is the business-identity edit.
 
 ## Reports View
 
@@ -320,7 +325,9 @@ Flow detail columns:
 
 ### Supplier View
 
-Groups by Vendor master data after applying `vendor_mapping`.
+Groups by Vendor master data after applying `vendor_mapping`. Vendor ID shown in
+the grid is `vendor_number`; hidden `vendor_id` remains the technical row key.
+Vendor recognition uses vendor/payee names, not Vendor ID display number.
 
 Unmatched suppliers are displayed in an unconfirmed section.
 
@@ -384,8 +391,9 @@ The same worker name can have different cost code rows.
 
 ### Supplier Maintenance View
 
-Maintains Vendor master display and maps raw Lark/Ramp payee names to Vendor
-master records.
+Maintains Vendor master display numbers/names and maps raw Lark/Ramp payee names
+to Vendor master records. Editing Vendor ID display number updates only
+`vendor_number`.
 
 ## Independent Scoped Windows
 

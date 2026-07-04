@@ -38,14 +38,16 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
     match exactly what the xlsx loader produced. Soft-deleted rows are skipped.
     """
     rows = db.fetchall(
-        "SELECT project_id, project_name, raw_json FROM cloud_project_master "
+        "SELECT project_id, project_number, project_name, raw_json FROM cloud_project_master "
         "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
-        "ORDER BY project_id, project_name",
+        "ORDER BY COALESCE(project_number, project_id), project_name",
         (org_id,),
     )
     projects = []
     for row in rows:
         pid = str(row["project_id"] or "").strip()
+        project_number = str(row["project_number"] if row["project_number"] is not None else pid)
+        project_number = project_number.strip()
         name = str(row["project_name"] or "").strip()
         if not pid and not name:
             continue
@@ -59,7 +61,7 @@ def load_projects_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> ProjectIn
                     parent_override = data.get("parent_id")
             except (ValueError, TypeError):
                 pass
-        projects.append(make_project(pid, name, parent_override))
+        projects.append(make_project(pid, name, parent_override, project_number=project_number))
     return ProjectIndex(projects)
 
 
@@ -218,7 +220,13 @@ def import_master_indexes(
         else:
             p_added += 1
             known_p.add(pid)  # 同一文件内重复 id, 后续算更新, 不重复计新增
-        dao.upsert_project(org_id, p.project_id, p.name, source="import")
+        dao.upsert_project(
+            org_id,
+            p.project_id,
+            p.name,
+            project_number=getattr(p, "project_number", None),
+            source="import",
+        )
     p_up = p_added + p_updated
     p_del = 0
     if mode == "replace":
@@ -245,7 +253,13 @@ def import_master_indexes(
         else:
             v_added += 1
             known_v.add(vid)  # 同一文件内重复 id, 后续算更新, 不重复计新增
-        dao.upsert_vendor(org_id, v.vendor_id, v.name, source="import")
+        dao.upsert_vendor(
+            org_id,
+            v.vendor_id,
+            v.name,
+            vendor_number=getattr(v, "vendor_number", None),
+            source="import",
+        )
     v_up = v_added + v_updated
     v_del = 0
     if mode == "replace":
@@ -447,15 +461,17 @@ def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorInde
     """Build a ``VendorIndex`` from the local ``cloud_vendor_master`` table
     (DB is the source of truth; see :func:`load_projects_from_db`)."""
     rows = db.fetchall(
-        "SELECT vendor_id, vendor_name FROM cloud_vendor_master "
+        "SELECT vendor_id, vendor_number, vendor_name FROM cloud_vendor_master "
         "WHERE org_id=? AND COALESCE(is_deleted, 0)=0 "
-        "ORDER BY vendor_id, vendor_name",
+        "ORDER BY COALESCE(vendor_number, vendor_id), vendor_name",
         (org_id,),
     )
     vendors = []
     seen = set()
     for row in rows:
         vid = str(row["vendor_id"] or "").strip()
+        vendor_number = str(row["vendor_number"] if row["vendor_number"] is not None else vid)
+        vendor_number = vendor_number.strip()
         name = str(row["vendor_name"] or "").strip()
         if not vid and not name:
             continue
@@ -463,7 +479,7 @@ def load_vendors_from_db(db: Database, org_id: str = LOCAL_ORG_ID) -> VendorInde
         if key in seen:
             continue
         seen.add(key)
-        vendors.append(make_vendor(vid, name))
+        vendors.append(make_vendor(vid, name, vendor_number=vendor_number))
     return VendorIndex(vendors)
 
 

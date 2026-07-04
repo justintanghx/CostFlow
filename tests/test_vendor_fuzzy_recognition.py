@@ -11,6 +11,12 @@ def _idx(names):
 
 
 class VendorFuzzyMatchTest(unittest.TestCase):
+    def test_vendor_number_does_not_resolve(self):
+        idx = VendorIndex([Vendor(vendor_id="vendor-uid", name="Supply Co", vendor_number="V-100")])
+        r = idx.resolve_one("V-100")
+        self.assertEqual(r.vendor_id, "")
+        self.assertEqual(r.state, "unmatched")
+
     def test_typo_in_one_token_matches_as_suggested(self):
         # Alcanje ↔ Alcaje(差一字) + Juan Carlos 完全对上 → 模糊命中(suggested 黄底待复核)。
         idx = _idx(["Juan Carlos Alcaje Miralles", "Some Other Vendor"])

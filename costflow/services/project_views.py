@@ -81,6 +81,7 @@ COST_SUMMARY_FIXED_FIELDS = (
 
 PROJECT_INFO_FIXED_FIELDS = (
     "project_id",
+    "project_number",
     "project_name",
     "project_type",
     "project_cost_owner",
@@ -1514,6 +1515,11 @@ def fixed_columns_for_view(view_key: str) -> tuple[str, ...]:
 def project_info_values(project: Mapping[str, Any], profile: Mapping[str, Any]) -> dict[str, Any]:
     values = {
         "project_id": project.get("project_id") or "",
+        "project_number": (
+            project.get("project_number")
+            if project.get("project_number") is not None
+            else project.get("project_id") or ""
+        ),
         "project_name": project.get("project_name") or "",
         "project_type": profile.get("project_type") or "",
         "project_cost_owner": profile.get("cost_owner") or "",
@@ -1604,7 +1610,10 @@ def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
         raw = {}
     if isinstance(raw, dict) and "parent_id" in raw:
         return bool(str(raw.get("parent_id") or "").strip())
-    return bool(derive_parent_id(str(row.get("project_id") or "")))
+    number = row.get("project_number")
+    if number is None:
+        number = row.get("project_id")
+    return bool(derive_parent_id(str(number or "")))
 
 
 def _project_master_rows(
@@ -1618,7 +1627,7 @@ def _project_master_rows(
             """
             SELECT * FROM cloud_project_master
             WHERE org_id=? AND is_deleted=0
-            ORDER BY project_id ASC
+            ORDER BY COALESCE(project_number, project_id) ASC
             """,
             (org_id,),
         )

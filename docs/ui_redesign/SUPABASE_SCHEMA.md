@@ -105,13 +105,15 @@ Mirrors `Master Data in Speed Sage.xlsx` sheet `Project`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `project_id` | text | Natural key |
-| `project_name` | text | Source `Name` |
+| `project_id` | text | Hidden technical key / immutable row identity |
+| `project_number` | text | Display-only Project ID / source number |
+| `project_name` | text | Source `Name`; business identity for recognition |
 | `raw_json` | jsonb | Full source row |
 | `source_file_hash` | text | Import trace |
 | `import_batch_id` | uuid | Master data import batch |
 
-Unique key: `(org_id, project_id)`.
+Unique key: `(org_id, project_id)`. `project_number` is not a sync or
+recognition key; changing it is a display-field update.
 
 ### `vendor_master`
 
@@ -119,13 +121,14 @@ Mirrors `Vendor` sheet.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `vendor_id` | text | Natural key where available |
-| `vendor_name` | text |  |
+| `vendor_id` | text | Hidden technical key / immutable row identity |
+| `vendor_number` | text | Display-only Vendor ID / source number |
+| `vendor_name` | text | Business identity for vendor recognition |
 | `raw_json` | jsonb | Full source row |
 | `source_file_hash` | text | Import trace |
 
-Unique key: `(org_id, vendor_id)` when `vendor_id` exists, otherwise normalized
-`vendor_name`.
+Unique key: `(org_id, vendor_id)`. Vendor recognition uses `vendor_name` /
+payee-name mapping; `vendor_number` is not a recognition key.
 
 ## Project Profile and Mapping
 
@@ -167,7 +170,7 @@ Maps source project tokens to Project master rows.
 | `source_project_token` | text | Token split from source project text |
 | `project_id` | text | Confirmed target, nullable for ignored token |
 | `mapping_state` | text | `confirmed`, `suggested`, `ambiguous`, `unmatched`, `ignored`, `manual_override` |
-| `mapping_method` | text | `exact_id`, `exact_name`, `norm_core`, `door`, `fuzzy`, `manual` |
+| `mapping_method` | text | `exact_name`, `norm_core`, `door`, `fuzzy`, `manual`; legacy rows may contain `exact_id` |
 | `confidence` | numeric | 0-1 |
 | `flow_count` | integer | Cached for editor display |
 | `split_amount_total` | numeric | Cached for editor display |

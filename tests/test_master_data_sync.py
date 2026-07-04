@@ -115,13 +115,13 @@ class MasterDataSyncTest(unittest.TestCase):
         row = dao.all_rows()[0]
         self.assertIn(row["recognized_project_name"], (None, ""))
 
-    def test_project_id_exact_match_from_source_project_token(self):
+    def test_project_number_from_source_project_token_is_unmatched(self):
         result = self.service().recognize_project({"source_project_token": "S1000-00"})
 
-        self.assertEqual(result.project_id, "S1000-00")
-        self.assertEqual(result.project_name, "2 Lowery Drive")
-        self.assertEqual(result.state, "confirmed")
-        self.assertEqual(result.method, "exact_id")
+        self.assertEqual(result.project_id, "")
+        self.assertEqual(result.project_name, "")
+        self.assertEqual(result.state, "unmatched")
+        self.assertEqual(result.method, "none")
 
     def test_project_name_exact_match_from_record(self):
         record = Record(
@@ -178,7 +178,7 @@ class MasterDataSyncTest(unittest.TestCase):
                     "record_key": "speed:1",
                     "source_key": "speed_lark",
                     "request_no": "REQ-1",
-                    "sw_project_addr": "S1000-00",
+                    "sw_project_addr": "2 Lowery Drive",
                     "payee": "Build Partners",
                     "imported_at": 1,
                     "updated_at": 1,
@@ -191,7 +191,7 @@ class MasterDataSyncTest(unittest.TestCase):
         row = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='speed:1'")
         self.assertEqual(len(results), 1)
         self.assertEqual(row["recognized_project_id"], "S1000-00")
-        self.assertEqual(row["recognized_project_method"], "exact_id")
+        self.assertEqual(row["recognized_project_method"], "exact_name")
         self.assertEqual(row["recognized_vendor_id"], "V-200")
         self.assertEqual(row["recognized_vendor_state"], "confirmed")
 

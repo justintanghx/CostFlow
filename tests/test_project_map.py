@@ -163,13 +163,11 @@ class ProjectMapTest(unittest.TestCase):
             ["1152 & 1172 pierce st", "1152 pierce st", "1172 pierce st"],
         )
 
-    def test_resolve_exact_child_id_collapses_to_parent(self):
+    def test_project_number_token_does_not_resolve(self):
         match = make_index().resolve_one("S0069-01")
 
-        self.assertTrue(match.is_matched)
-        self.assertEqual(match.raw_match.project_id, "S0069-01")
-        self.assertEqual(match.matched.project_id, "S0069-00")
-        self.assertEqual(match.method, "exact_id")
+        self.assertFalse(match.is_matched)
+        self.assertEqual(match.method, "none")
 
     def test_resolve_normalized_address_match(self):
         match = make_index().resolve_one("2 Lowery Dr Atherton")

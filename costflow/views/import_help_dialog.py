@@ -70,12 +70,12 @@ HELP_CONTENT = [
         "工作表名：<b>Project</b><br>"
         "列：<br>"
         "<ul>"
-        "<li>Project ID（例如 ALR-0001）</li>"
+        "<li>Project ID（显示编号，例如 ALR-0001）</li>"
         "<li>Name（项目名称 / 地址）</li>"
-        "<li>Parent ID（如果是子项目，填母项目的 Project ID；否则留空）</li>"
+        "<li>Parent ID（如果是子项目，填母项目的 Project ID 显示编号；否则留空）</li>"
         "<li>是否母项目（是/否）</li>"
         "</ul>"
-        "项目筛选会基于 Name + Project ID 做模糊匹配；母项目可一键展开/折叠子项目。",
+        "项目识别和筛选以 Name 为业务身份；Project ID 只作显示编号和父子结构辅助。母项目可一键展开/折叠子项目。",
     ),
     (
         "Budget 文件",

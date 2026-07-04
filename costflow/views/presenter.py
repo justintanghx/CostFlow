@@ -65,7 +65,7 @@ _USER_EDITED_SCHEMA_TO_COL = {
     "remark": "remark",
 }
 _PROJECT_INFO_FIELD_MAP = {
-    "project_id": "project_info_project_id",
+    "project_number": "project_info_project_id",
     "project_name": "project_info_project_name",
     "project_type": "project_info_project_type",
     "project_cost_owner": "project_info_cost_owner",
@@ -189,6 +189,7 @@ def build_project_info_rows(db) -> List[GridRow]:
         row.raw_cells.update(
             {
                 "project_id": project_id,
+                "project_number": values.get("project_number") or "",
                 "project_name": values.get("project_name") or "",
                 "view_key": "project_info",
                 "lineage": lineage,
@@ -207,6 +208,7 @@ def build_project_info_draft_row(draft: dict, ordinal: int) -> GridRow:
 
     project = {
         "project_id": str(draft.get("project_id") or ""),
+        "project_number": str(draft.get("project_number") or ""),
         "project_name": str(draft.get("project_name") or ""),
         "raw_json": "",
     }
@@ -231,6 +233,7 @@ def build_project_info_draft_row(draft: dict, ordinal: int) -> GridRow:
     row.raw_cells.update(
         {
             "project_id": project["project_id"],
+            "project_number": project["project_number"],
             "project_name": project["project_name"],
             "view_key": "project_info",
             "is_blank_add": True,
@@ -2624,11 +2627,20 @@ def _build_supplier_view(
     clusters: Dict[str, dict] = {}
     order: List[str] = []
 
-    def _cluster(key, *, vendor_id="", name="", is_master=False, is_unmatched=False):
+    def _cluster(
+        key,
+        *,
+        vendor_id="",
+        vendor_number="",
+        name="",
+        is_master=False,
+        is_unmatched=False,
+    ):
         c = clusters.get(key)
         if c is None:
             c = {
                 "vendor_id": vendor_id,
+                "vendor_number": vendor_number,
                 "name": name,
                 "bucket": [],
                 "is_master": is_master,
@@ -2644,9 +2656,10 @@ def _build_supplier_view(
     if vendor_index is not None:
         for vendor in vendor_index.all:
             vid = str(getattr(vendor, "vendor_id", "") or "").strip()
+            vendor_number = str(getattr(vendor, "vendor_number", "") or "").strip()
             name = str(getattr(vendor, "name", "") or "")
             key = f"master:{vid}" if vid else f"mastername:{name.casefold()}"
-            _cluster(key, vendor_id=vid, name=name, is_master=True)
+            _cluster(key, vendor_id=vid, vendor_number=vendor_number, name=name, is_master=True)
             if vid:
                 master_key_by_vid[vid] = key
 
@@ -2674,7 +2687,7 @@ def _build_supplier_view(
             c["is_unmatched"],  # 标准供应商在前
             key == EMPTY_KEY,  # 空收款单位最后
             str(c["name"] or "").casefold(),
-            str(c["vendor_id"] or ""),
+            str(c["vendor_number"] or ""),
         )
 
     out: List[GridRow] = []
@@ -2694,7 +2707,7 @@ def _build_supplier_view(
             is_group=True,
             background="#E8F0FE" if c["is_master"] else "#FFFFFF",
         )
-        row.cells["vendor_id"] = c["vendor_id"]
+        row.cells["vendor_id"] = c["vendor_number"]
         row.cells["supplier_name"] = c["name"]
         # R3: 承包范围(供应商主数据); 流程金额列已删, 仅留流程拆分金额。
         row.cells["vendor_scope_of_work"] = (
@@ -2705,6 +2718,7 @@ def _build_supplier_view(
         row.raw_cells.update(
             {
                 "vendor_id": c["vendor_id"],
+                "vendor_number": c["vendor_number"],
                 "supplier_name": c["name"],
                 "is_master": c["is_master"],
                 "is_unmatched": c["is_unmatched"],
@@ -2729,6 +2743,7 @@ def _build_supplier_view(
     blank.raw_cells.update(
         {
             "vendor_id": "",
+            "vendor_number": "",
             "supplier_name": "",
             "is_master": True,
             "is_unmatched": False,

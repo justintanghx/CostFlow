@@ -131,6 +131,7 @@ _GATED_TABLES: frozenset = frozenset(
 #:       仅 sync pull 落地)→ 本地零 churn、**无 upsert 调用点可接闸**, 永久留此(不是"待接", 是"无可接")。
 #: 高 churn 表(合同/明细/项目/供应商/工人/无流程成本)早已接闸, 故下列暂缓**不影响**当初的卡顿根治。
 GATE_DEFERRED: Dict[str, str] = {
+    "cloud_rescue_requests": "(b)local rescue workflow; request/status rows are stateful and manually enqueued, not normal row upsert gate",
     "cloud_project_profile": "(a)服务层(editing+project_views 2 处写)手动 audit+enqueue, 多写点待统一接",
     "cloud_vendor_mapping": "(c)无本地写路径(映射逻辑已去除, 收款单位改取 per-flow recognized_vendor, 见 analysis_views._vendor_for_flow)→ 仅 sync pull 落地, 本地零 churn, 无 upsert 调用点可接闸",
     "cloud_cost_code_dict": "(b)科目释义 upsert 含父子级联多 INSERT, 非单 upsert 形, 需专门处理",

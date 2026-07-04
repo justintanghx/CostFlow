@@ -21,7 +21,10 @@ def test_supplier_view_four_columns_master_seeded_and_unmatched_readonly(
 
     window = loaded_window
     window._costflow_vendors = VendorIndex(
-        [Vendor(vendor_id="V1", name="Acme Co"), Vendor(vendor_id="V2", name="Zeta LLC")]
+        [
+            Vendor(vendor_id="V1", name="Acme Co", vendor_number="V1"),
+            Vendor(vendor_id="V2", name="Zeta LLC", vendor_number="V2"),
+        ]
     )
     # 一条流程识别到 V1(用于核对汇总), 一条流程未匹配(原始 payee)。保留项目识别以便通过筛选。
     rec = window._costflow_records[0]
@@ -90,7 +93,10 @@ def test_supplier_master_rename_persists_and_blocks_duplicate(loaded_window):
     dao.upsert_vendor(LOCAL_ORG_ID, "V1", "Acme Co")
     dao.upsert_vendor(LOCAL_ORG_ID, "V2", "Zeta LLC")
     window._costflow_vendors = VendorIndex(
-        [Vendor(vendor_id="V1", name="Acme Co"), Vendor(vendor_id="V2", name="Zeta LLC")]
+        [
+            Vendor(vendor_id="V1", name="Acme Co", vendor_number="V1"),
+            Vendor(vendor_id="V2", name="Zeta LLC", vendor_number="V2"),
+        ]
     )
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
 
@@ -103,6 +109,33 @@ def test_supplier_master_rename_persists_and_blocks_duplicate(loaded_window):
     window._v2_on_cell_edited("supplier-V1", "supplier_name", "Acme Renamed", "Zeta LLC")
     final = [r["vendor_name"] for r in dao.list_vendors(LOCAL_ORG_ID)]
     assert final.count("Zeta LLC") == 1  # 没有第二个 Zeta LLC
+
+
+def test_supplier_number_edit_only_updates_display_field(loaded_window, monkeypatch):
+    from costflow.db import MasterDataMirrorDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.project_map import Vendor, VendorIndex
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    dao = MasterDataMirrorDAO(window._costflow_db)
+    dao.upsert_vendor(LOCAL_ORG_ID, "vendor-uid", "Acme Co", vendor_number="V1")
+    window._costflow_vendors = VendorIndex(
+        [Vendor(vendor_id="vendor-uid", name="Acme Co", vendor_number="V1")]
+    )
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    after_calls = []
+    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
+
+    window._v2_on_cell_edited("supplier-vendor-uid", "vendor_id", "V1", "V99")
+
+    rows = dao.list_vendors(LOCAL_ORG_ID)
+    assert [(r["vendor_id"], r["vendor_number"], r["vendor_name"]) for r in rows] == [
+        ("vendor-uid", "V99", "Acme Co")
+    ]
+    assert after_calls == []
+    assert "vendor-uid" in {r["vendor_id"] for r in rows}
+    assert "V99" not in {r["vendor_id"] for r in rows}
 
 
 def test_project_master_rename_and_subrow_persist(loaded_window):
@@ -127,9 +160,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     assert proj.is_parent is False
 
 
-def test_project_rename_pushes_tombstone_for_old_profile_and_cells(loaded_window):
-    # 必修1(owner 2026-06-21 同步验收): 改项目编号是【就地改主键】, 旧编号的 profile/自定义格被改没了。
-    # 必须为旧键补软删 tombstone 入队, 否则别机此前已 pull 到旧编号的会残留孤儿(owner 被坑过的翻倍类)。
+def test_project_number_edit_only_updates_display_field(loaded_window, monkeypatch):
     from costflow.db import MasterDataMirrorDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.views.grid_columns import ViewMode
@@ -137,43 +168,39 @@ def test_project_rename_pushes_tombstone_for_old_profile_and_cells(loaded_window
     window = loaded_window
     db = window._costflow_db
     dao = MasterDataMirrorDAO(db)
-    dao.upsert_project(LOCAL_ORG_ID, "S0500", "原始名", "")
-    # 旧编号有面积资料(profile) + 自定义格(均按 project_id/row_key 物理存)。
+    dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
     db.execute(
         "INSERT INTO cloud_project_profile(org_id, project_id, main_living_area, updated_at, "
-        "revision, is_deleted) VALUES('local','S0500',123.0,'1.0',1,0)"
+        "revision, is_deleted) VALUES('local','project-uid',123.0,'1.0',1,0)"
     )
     db.execute(
         "INSERT INTO cloud_custom_cell_values(org_id, view_key, row_key, column_key, value, "
-        "updated_at, revision, is_deleted) VALUES('local','project_info','S0500','c1','x','1.0',1,0)"
+        "updated_at, revision, is_deleted) "
+        "VALUES('local','project_info','project-uid','c1','x','1.0',1,0)"
     )
-    db.set_outbox_enabled(True)  # 武装触发器
-    db.execute("DELETE FROM sync_queue")  # 隔离: 只看本次改编号产生的入队
+    db.set_outbox_enabled(True)
+    db.execute("DELETE FROM sync_queue")
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    after_calls = []
+    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
 
-    window._v2_on_cell_edited("project-info-S0500", "project_info_project_id", "S0500", "S0999")
+    window._v2_on_cell_edited(
+        "project-info-project-uid", "project_info_project_id", "S0500", "S0999"
+    )
 
+    rows = dao.list_projects(LOCAL_ORG_ID)
+    assert [(r["project_id"], r["project_number"], r["project_name"]) for r in rows] == [
+        ("project-uid", "S0999", "Original Name")
+    ]
+    assert after_calls == []
+    profile = db.fetchall("SELECT project_id, is_deleted FROM cloud_project_profile")
+    assert [(r["project_id"], r["is_deleted"]) for r in profile] == [("project-uid", 0)]
+    custom = db.fetchall("SELECT row_key, is_deleted FROM cloud_custom_cell_values")
+    assert [(r["row_key"], r["is_deleted"]) for r in custom] == [("project-uid", 0)]
     q = db.fetchall("SELECT entity_type, entity_key, action FROM sync_queue WHERE status='pending'")
-    # 旧编号 profile/自定义格 各有一条 delete tombstone(entity_key 含旧编号 S0500)。
-    assert any(
-        r["entity_type"] == "project_profile"
-        and str(r["entity_key"]) == "S0500"
-        and r["action"] == "delete"
-        for r in q
-    ), f"旧编号 profile 应留 tombstone(delete)入队, 实际队列: {[dict(r) for r in q]}"
-    assert any(
-        r["entity_type"] == "custom_cell_value"
-        and "S0500" in str(r["entity_key"])
-        and r["action"] == "delete"
-        for r in q
-    ), f"旧编号自定义格应留 tombstone(delete)入队, 实际队列: {[dict(r) for r in q]}"
-    # 新编号 profile 有 upsert(数据已迁到新键)。
-    assert any(
-        r["entity_type"] == "project_profile"
-        and str(r["entity_key"]) == "S0999"
-        and r["action"] == "upsert"
-        for r in q
-    ), f"新编号 profile 应有 upsert 入队, 实际队列: {[dict(r) for r in q]}"
+    assert not any(r["entity_type"] == "project_profile" for r in q), [dict(r) for r in q]
+    assert not any(r["entity_type"] == "custom_cell_value" for r in q), [dict(r) for r in q]
+    assert not any("S0500" in str(r["entity_key"]) or "S0999" in str(r["entity_key"]) for r in q)
 
 
 def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatch):
@@ -193,25 +220,27 @@ def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatc
     window._v2_on_toolbar_action("master.add_row", {})
     rows = window._v2_dyn_grid.grid_model().rows()
     assert any(r.row_id == "supplier-" for r in rows)  # 末尾空白新增行存在
-    assert "VX" not in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+    assert "VX" not in {r["vendor_number"] for r in dao.list_vendors(LOCAL_ORG_ID)}
 
     # 在空白行先填 Vendor ID → 落库(空名); 再补名称。
     window._v2_on_cell_edited("supplier-", "vendor_id", "", "VX")
-    assert "VX" in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
-    window._v2_on_cell_edited("supplier-VX", "supplier_name", "", "New Vendor")
-    by = {r["vendor_id"]: r["vendor_name"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+    created = next(r for r in dao.list_vendors(LOCAL_ORG_ID) if r["vendor_number"] == "VX")
+    created_id = created["vendor_id"]
+    assert created_id != "VX"
+    window._v2_on_cell_edited(f"supplier-{created_id}", "supplier_name", "", "New Vendor")
+    by = {r["vendor_number"]: r["vendor_name"] for r in dao.list_vendors(LOCAL_ORG_ID)}
     assert by.get("VX") == "New Vendor"
 
     # 删除: 选中该供应商行(supplier-VX), question→Yes → 软删。
     model = window._v2_dyn_grid.grid_model()
     rows = model.rows()
-    target = next(i for i, r in enumerate(rows) if r.row_id == "supplier-VX")
+    target = next(i for i, r in enumerate(rows) if r.row_id == f"supplier-{created_id}")
     window._v2_dyn_grid.selectRow(target)
     monkeypatch.setattr(
         QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
     )
     window._v2_on_toolbar_action("master.del_row", {})
-    assert "VX" not in {r["vendor_id"] for r in dao.list_vendors(LOCAL_ORG_ID)}
+    assert "VX" not in {r["vendor_number"] for r in dao.list_vendors(LOCAL_ORG_ID)}
 
 
 def test_blank_add_row_materializes_for_dict_and_worker(loaded_window):

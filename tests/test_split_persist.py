@@ -132,6 +132,29 @@ class SplitPersistTest(unittest.TestCase):
         self.assertEqual(r.recognized_project_state, "confirmed")
         self.assertEqual(r.recognized_project_name, "924 Magnolia Dr")
 
+    def test_project_pick_display_number_resolves_by_name(self):
+        from costflow.cost_code import CostCodeIndex
+        from costflow.project_map import Project, ProjectIndex
+        from costflow.split_engine import SplitEngine
+
+        engine = SplitEngine(
+            ProjectIndex(
+                [
+                    Project(
+                        project_id="project-hidden-uid",
+                        name="924 Magnolia Dr",
+                        project_number="S0138",
+                    )
+                ]
+            ),
+            CostCodeIndex([]),
+        )
+
+        resolved = engine._resolve_pick("S0138  924 Magnolia Dr")
+
+        self.assertEqual(resolved.project_id, "project-hidden-uid")
+        self.assertEqual(resolved.method, "exact_name")
+
     def test_cost_code_recognition_fields_round_trip(self):
         # 动态成本大改造 M0: per-split-row 识别Cost Code columns survive persist → reload.
         from costflow.cost_code import CostCodeIndex

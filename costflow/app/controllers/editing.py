@@ -14,6 +14,7 @@ are imported lazily inside the methods.
 from __future__ import annotations
 
 import os
+import uuid
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut, QUndoCommand
@@ -908,7 +909,7 @@ class EditingMixin:
             drafts.append({})
         draft = drafts[idx]
         field_by_col = {
-            "project_info_project_id": "project_id",
+            "project_info_project_id": "project_number",
             "project_info_project_name": "project_name",
             "project_info_is_sub_row": "is_sub_row",
             "project_info_project_type": "project_type",
@@ -940,8 +941,9 @@ class EditingMixin:
             return
         draft[field_key] = str(new or "").strip()
         project_id = str(draft.get("project_id") or "").strip()
+        project_number = str(draft.get("project_number") or "").strip()
         project_name = str(draft.get("project_name") or "").strip()
-        if not project_id or not project_name:
+        if not project_name:
             self._v2_refresh_grid()
             return
         try:
@@ -955,7 +957,7 @@ class EditingMixin:
 
             dao = MasterDataMirrorDAO(self._costflow_db)
             rows = list(dao.list_projects(LOCAL_ORG_ID))
-            if any(str(r["project_id"]) == project_id for r in rows):
+            if project_number and any(str(r["project_number"] or "") == project_number for r in rows):
                 QMessageBox.warning(self, "项目信息表", f"项目编号“{project_id}”已存在。")
                 self._v2_refresh_grid()
                 return
@@ -964,14 +966,23 @@ class EditingMixin:
                 self._v2_refresh_grid()
                 return
             parent = (
-                derive_parent_id(project_id) or "__child__"
+                derive_parent_id(project_number) or "__child__"
                 if str(draft.get("is_sub_row") or "").strip() == "子行"
                 else ""
             )
-            dao.upsert_project(LOCAL_ORG_ID, project_id, project_name, parent)
+            if not project_id:
+                project_id = f"project-{uuid.uuid4().hex}"
+                draft["project_id"] = project_id
+            dao.upsert_project(
+                LOCAL_ORG_ID,
+                project_id,
+                project_name,
+                parent,
+                project_number=project_number,
+            )
             profile = ProjectProfileService(self._costflow_db)
             for key, val in list(draft.items()):
-                if key in {"project_id", "project_name", "is_sub_row"} or key not in PROFILE_EDITABLE_FIELDS:
+                if key in {"project_id", "project_number", "project_name", "is_sub_row"} or key not in PROFILE_EDITABLE_FIELDS:
                     continue
                 if str(val or "").strip():
                     profile.update_field(
@@ -1088,8 +1099,8 @@ class EditingMixin:
         """编辑项目信息视角里的标准项目主数据列(编号 / 名称 / 是否为子行)。
 
         owner 数据模型: 名称是识别关联的核心键(名称唯一、强阻同名); 项目编号只是附庸标签。
-        写回 ``cloud_project_master`` 后触发重识别 + 刷新。编号改名 = 新编号 upsert + 软删旧编号,
-        并迁移按 project_id 物理存储的面积资料 / 自定义单元格, 避免脱钩。失败/被拒则刷新还原显示。
+        名称变化会触发重识别 + 刷新。编号变化只更新 ``project_number`` 显示字段,
+        不迁移 hidden ``project_id``、面积资料或自定义单元格。失败/被拒则刷新还原显示。
         """
         import json
 
@@ -1123,6 +1134,9 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         cur_name = str(current["project_name"] or "")
+        cur_number = str(
+            current["project_number"] if current["project_number"] is not None else project_id
+        ).strip()
         explicit_parent = None
         try:
             raw = json.loads(current["raw_json"] or "{}")
@@ -1146,75 +1160,41 @@ class EditingMixin:
                 dao.upsert_project(LOCAL_ORG_ID, project_id, new_name, explicit_parent)
             elif col_key == "project_info_is_sub_row":
                 is_child = str(new or "").strip() == "子行"
-                parent = (derive_parent_id(project_id) or "__child__") if is_child else ""
+                parent = (derive_parent_id(cur_number) or "__child__") if is_child else ""
                 dao.upsert_project(LOCAL_ORG_ID, project_id, cur_name, parent)
             elif col_key == "project_info_project_id":
-                new_id = str(new or "").strip()
-                if not new_id or new_id == project_id:
+                new_number = str(new or "").strip()
+                if new_number == cur_number:
                     self._v2_refresh_grid()
                     return
-                if any(str(r["project_id"]) == new_id for r in rows):
+                if new_number and any(
+                    str(r["project_number"] or "") == new_number
+                    for r in rows
+                    if str(r["project_id"]) != project_id
+                ):
                     QMessageBox.warning(
-                        self, "项目信息表", f"项目编号「{new_id}」已存在，编号必须唯一。"
+                        self, "Project Info", f"Project number {new_number} already exists."
                     )
                     self._v2_refresh_grid()
                     return
-                dao.upsert_project(LOCAL_ORG_ID, new_id, cur_name, explicit_parent)
-                dao.soft_delete_project(LOCAL_ORG_ID, project_id)
-                # 编号只是标签, 但面积资料/自定义单元格物理按 project_id 存 → 一并迁移避免脱钩。
-                # bump revision/updated_at: 迁移后的行在别机赢 LWW/OCC(否则带旧版本号被陈旧值盖回);
-                # 同步入队由 outbox 触发器在这两条 UPDATE 上自动完成(新 row_key)。
-                import time
-
-                _now = str(time.time())
-                # 改编号 = 就地改主键(project_id/row_key OLD→NEW): 数据迁到新键、触发器在新键落 upsert。
-                # ★旧键行被「改没了」不是软删 → 别机此前已 pull 到旧编号的 profile/自定义格会残留**孤儿**
-                # (owner 被同步坑过的翻倍/孤儿类)。故迁移后**为旧键补软删 tombstone**(is_deleted=1, revision
-                # 提一档赢 OCC), 触发器据 is_deleted=1 入队删除, 别机据此删旧孤儿。先抓旧版本号定 tombstone revision。
-                _old_prof = self._costflow_db.fetchone(
-                    "SELECT revision FROM cloud_project_profile "
-                    "WHERE org_id='local' AND project_id=?",
-                    (project_id,),
-                )
-                _old_cells = self._costflow_db.fetchall(
-                    "SELECT column_key, revision FROM cloud_custom_cell_values "
-                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
-                    (project_id,),
-                )
-                self._costflow_db.execute(
-                    "UPDATE cloud_project_profile "
-                    "SET project_id=?, updated_at=?, revision=revision+1 "
-                    "WHERE org_id='local' AND project_id=?",
-                    (new_id, _now, project_id),
-                )
-                self._costflow_db.execute(
-                    "UPDATE cloud_custom_cell_values "
-                    "SET row_key=?, updated_at=?, revision=revision+1 "
-                    "WHERE org_id='local' AND view_key='project_info' AND row_key=?",
-                    (new_id, _now, project_id),
-                )
-                # 旧键软删 tombstone(防别机孤儿)：插一条 is_deleted=1 的旧键行, 触发器据此入队 delete。
-                if _old_prof is not None:
-                    self._costflow_db.execute(
-                        "INSERT INTO cloud_project_profile"
-                        "(org_id, project_id, updated_at, revision, is_deleted) "
-                        "VALUES('local', ?, ?, ?, 1)",
-                        (project_id, _now, int(_old_prof["revision"] or 0) + 1),
-                    )
-                for _c in _old_cells or []:
-                    self._costflow_db.execute(
-                        "INSERT INTO cloud_custom_cell_values"
-                        "(org_id, view_key, row_key, column_key, updated_at, revision, is_deleted) "
-                        "VALUES('local', 'project_info', ?, ?, ?, ?, 1)",
-                        (project_id, _c["column_key"], _now, int(_c["revision"] or 0) + 1),
-                    )
-                # 新编号 + 迁移后的面积资料排队同步(触发器已自动入队, 这两条是过渡期安全网)。
+                dao.update_project_number(LOCAL_ORG_ID, project_id, new_number)
                 self._v2_enqueue_sync(
-                    "project_master", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
+                    "project_master", project_id, {"org_id": LOCAL_ORG_ID, "project_id": project_id}
                 )
-                self._v2_enqueue_sync(
-                    "project_profile", new_id, {"org_id": LOCAL_ORG_ID, "project_id": new_id}
+                if hasattr(self, "_v2_reload_master_indexes"):
+                    self._v2_reload_master_indexes()
+                self._v2_grid_rows_cache = {}
+                self._v2_refresh_grid()
+                self._v2_log_field_edit(
+                    entity_type="project_profile",
+                    entity_key=project_id,
+                    field_key=col_key,
+                    old_value=old,
+                    new_value=new,
+                    project_id=project_id,
+                    project_name=cur_name,
                 )
+                return
             else:
                 self._v2_refresh_grid()
                 return
@@ -1249,7 +1229,8 @@ class EditingMixin:
 
         owner: 名称是关联核心(名称唯一、强阻同名); Vendor ID 只是附庸标签。
         「无法对应」/「空收款单位」行只展示流程原始收款单位, 只读、不可改成主数据
-        (如要成为标准供应商请用「新增行」)。编号改名 = 新编号 upsert + 软删旧编号。
+        (如要成为标准供应商请用「新增行」)。编号变化只更新 ``vendor_number``,
+        不迁移 hidden ``vendor_id`` 或软删旧编号。
         """
         if self._costflow_db is None:
             return
@@ -1286,9 +1267,59 @@ class EditingMixin:
         from costflow.services.master_data_edit import name_conflict
 
         vendor_id = str(row.raw_cells.get("vendor_id") or "")
+        row_cells = getattr(row, "cells", {}) or {}
+        cur_number = str(row.raw_cells.get("vendor_number") or row_cells.get("vendor_id") or "")
         cur_name = str(row.raw_cells.get("supplier_name") or "")
         dao = MasterDataMirrorDAO(self._costflow_db)
         rows = list(dao.list_vendors(LOCAL_ORG_ID))
+        if not vendor_id and col_key in {"vendor_id", "supplier_name"}:
+            new_vendor_id = f"vendor-{uuid.uuid4().hex}"
+            if col_key == "vendor_id":
+                new_number = str(new or "").strip()
+                if not new_number:
+                    self._v2_refresh_grid()
+                    return
+                if any(str(r["vendor_number"] or "") == new_number for r in rows):
+                    QMessageBox.warning(
+                        self, "Supplier", f"Vendor number {new_number} already exists."
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_vendor(
+                    LOCAL_ORG_ID, new_vendor_id, "", vendor_number=new_number
+                )
+                logged_name = ""
+            else:
+                new_name = str(new or "").strip()
+                if not new_name:
+                    self._v2_refresh_grid()
+                    return
+                if name_conflict(new_name, [str(r["vendor_name"] or "") for r in rows]):
+                    QMessageBox.warning(
+                        self, "Supplier", f"Vendor name {new_name} already exists."
+                    )
+                    self._v2_refresh_grid()
+                    return
+                dao.upsert_vendor(
+                    LOCAL_ORG_ID, new_vendor_id, new_name, vendor_number=cur_number
+                )
+                logged_name = new_name
+            self._v2_enqueue_sync(
+                "vendor_master",
+                new_vendor_id,
+                {"org_id": LOCAL_ORG_ID, "vendor_id": new_vendor_id},
+            )
+            self._v2_after_master_data_changed()
+            self._v2_log_field_edit(
+                entity_type="vendor",
+                entity_key=new_vendor_id,
+                field_key=col_key,
+                old_value=old,
+                new_value=new,
+                project_id="",
+                project_name=logged_name,
+            )
+            return
         if not vendor_id and col_key != "vendor_id":
             # 条8: 末尾空白新增行 → 必须先填 Vendor ID 才能落库; 先填名称/范围给提示。
             if str(new or "").strip():
@@ -1311,22 +1342,38 @@ class EditingMixin:
                     return
                 dao.upsert_vendor(LOCAL_ORG_ID, vendor_id, new_name)
             elif col_key == "vendor_id":
-                new_id = str(new or "").strip()
-                if not new_id or new_id == vendor_id:
+                new_number = str(new or "").strip()
+                if new_number == cur_number:
                     self._v2_refresh_grid()
                     return
-                if any(str(r["vendor_id"]) == new_id for r in rows):
+                if new_number and any(
+                    str(r["vendor_number"] or "") == new_number
+                    for r in rows
+                    if str(r["vendor_id"]) != vendor_id
+                ):
                     QMessageBox.warning(
-                        self, "供应商视角", f"Vendor ID「{new_id}」已存在，编号必须唯一。"
+                        self, "Supplier", f"Vendor number {new_number} already exists."
                     )
                     self._v2_refresh_grid()
                     return
-                dao.upsert_vendor(LOCAL_ORG_ID, new_id, cur_name)
-                if vendor_id:
-                    dao.soft_delete_vendor(LOCAL_ORG_ID, vendor_id)
+                dao.update_vendor_number(LOCAL_ORG_ID, vendor_id, new_number)
                 self._v2_enqueue_sync(
-                    "vendor_master", new_id, {"org_id": LOCAL_ORG_ID, "vendor_id": new_id}
+                    "vendor_master", vendor_id, {"org_id": LOCAL_ORG_ID, "vendor_id": vendor_id}
                 )
+                if hasattr(self, "_v2_reload_master_indexes"):
+                    self._v2_reload_master_indexes()
+                self._v2_grid_rows_cache = {}
+                self._v2_refresh_grid()
+                self._v2_log_field_edit(
+                    entity_type="vendor",
+                    entity_key=vendor_id,
+                    field_key=col_key,
+                    old_value=old,
+                    new_value=new,
+                    project_id="",
+                    project_name=cur_name,
+                )
+                return
             elif col_key == "vendor_scope_of_work":
                 # R3: 承包范围只改该供应商的 scope_of_work, 不动名称/编号。
                 if vendor_id:

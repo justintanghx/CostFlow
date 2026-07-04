@@ -69,11 +69,32 @@ class MasterDataDbLoadTest(unittest.TestCase):
         self.assertFalse(child.is_parent)
         self.assertEqual(child.parent_id, "S1000-00")
 
+    def test_project_number_drives_structure_while_uid_stays_hidden(self):
+        dao = MasterDataMirrorDAO(self.db)
+        dao.upsert_project(
+            LOCAL_ORG_ID, "project-parent-uid", "2 Lowery Drive", project_number="S9000-00"
+        )
+        dao.upsert_project(
+            LOCAL_ORG_ID, "project-child-uid", "2 Lowery Drive Unit B", project_number="S9000-01"
+        )
+
+        idx = load_projects_from_db(self.db)
+        child = next(p for p in idx.all if p.project_id == "project-child-uid")
+        self.assertEqual(child.project_number, "S9000-01")
+        self.assertEqual(child.parent_id, "S9000-00")
+        self.assertFalse(child.is_parent)
+        match = idx.resolve_one("2 Lowery Drive Unit B")
+        self.assertEqual(match.matched.project_id, "project-parent-uid")
+
     def test_vendors_loaded_from_db(self):
         self._seed()
         vidx = load_vendors_from_db(self.db)
         names = {v.name for v in vidx.all}
         self.assertEqual(names, {"Supply Co", "Build Partners LLC"})
+        self.assertEqual(
+            {v.vendor_number for v in vidx.all},
+            {"V-100", "V-200"},
+        )
 
     def test_empty_db_yields_empty_index(self):
         self.assertEqual(len(load_projects_from_db(self.db).all), 0)
@@ -133,13 +154,48 @@ class MasterDataCrudTest(unittest.TestCase):
         self.assertEqual(
             [(r["project_id"], r["project_name"]) for r in rows], [("S0001", "1 Larch Dr")]
         )
+        self.assertEqual(rows[0]["project_number"], "S0001")
         self.assertEqual(rows[0]["revision"], 1)
         # update same id → name changes, revision++ (not a duplicate row)
         self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Drive")
         rows = self.dao.list_projects(LOCAL_ORG_ID)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["project_name"], "1 Larch Drive")
+        self.assertEqual(rows[0]["project_number"], "S0001")
         self.assertEqual(rows[0]["revision"], 2)
+
+    def test_update_project_number_only_changes_display_number(self):
+        self.dao.upsert_project(LOCAL_ORG_ID, "project-uid", "1 Larch Dr", project_number="S0001")
+        self.dao.update_project_number(LOCAL_ORG_ID, "project-uid", "S0099")
+
+        rows = self.dao.list_projects(LOCAL_ORG_ID)
+        self.assertEqual(
+            [(r["project_id"], r["project_number"]) for r in rows], [("project-uid", "S0099")]
+        )
+        self.assertEqual(rows[0]["project_name"], "1 Larch Dr")
+
+    def test_number_columns_backfill_nulls_but_preserve_blank_strings(self):
+        self.db.execute(
+            "INSERT INTO cloud_project_master(org_id, project_id, project_name) "
+            "VALUES('local', 'legacy-project', 'Legacy Project')"
+        )
+        self.db.execute(
+            "INSERT INTO cloud_vendor_master(org_id, vendor_id, vendor_name) "
+            "VALUES('local', 'legacy-vendor', 'Legacy Vendor')"
+        )
+
+        self.db._ensure_current_schema()
+        self.assertEqual(
+            self.dao.list_projects(LOCAL_ORG_ID)[0]["project_number"], "legacy-project"
+        )
+        self.assertEqual(self.dao.list_vendors(LOCAL_ORG_ID)[0]["vendor_number"], "legacy-vendor")
+
+        self.dao.update_project_number(LOCAL_ORG_ID, "legacy-project", "")
+        self.dao.update_vendor_number(LOCAL_ORG_ID, "legacy-vendor", "")
+        self.db._ensure_current_schema()
+
+        self.assertEqual(self.dao.list_projects(LOCAL_ORG_ID)[0]["project_number"], "")
+        self.assertEqual(self.dao.list_vendors(LOCAL_ORG_ID)[0]["vendor_number"], "")
 
     def test_soft_delete_hides_from_list_count_and_index(self):
         self.dao.upsert_project(LOCAL_ORG_ID, "S0001", "1 Larch Dr")
@@ -163,9 +219,22 @@ class MasterDataCrudTest(unittest.TestCase):
         self.dao.upsert_vendor(LOCAL_ORG_ID, "V-1", "Build Partners LLC")
         rows = self.dao.list_vendors(LOCAL_ORG_ID)
         self.assertEqual(rows[0]["vendor_name"], "Build Partners LLC")
+        self.assertEqual(rows[0]["vendor_number"], "V-1")
         self.assertTrue(rows[0]["normalized_vendor_name"])  # normalized populated
         self.dao.soft_delete_vendor(LOCAL_ORG_ID, "V-1")
         self.assertEqual(self.dao.vendor_count(LOCAL_ORG_ID), 0)
+
+    def test_update_vendor_number_only_changes_display_number(self):
+        self.dao.upsert_vendor(
+            LOCAL_ORG_ID, "vendor-uid", "Build Partners LLC", vendor_number="V-1"
+        )
+        self.dao.update_vendor_number(LOCAL_ORG_ID, "vendor-uid", "V-99")
+
+        rows = self.dao.list_vendors(LOCAL_ORG_ID)
+        self.assertEqual(
+            [(r["vendor_id"], r["vendor_number"]) for r in rows], [("vendor-uid", "V-99")]
+        )
+        self.assertEqual(rows[0]["vendor_name"], "Build Partners LLC")
 
     def test_import_merge_updates_import_rows_keeps_others(self):
         # ⑤ S1 来自上次导入(import) → merge 会更新; KEEP 是手动新增 → merge 本就不删。

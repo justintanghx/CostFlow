@@ -6,8 +6,8 @@
 
 - ``test_subset_resplit_equals_full_*``: 合成多条不同形态记录, 断言任意子集重拆 == 全量重拆(逐 row)。
   无需真实库, CI 必跑。
-- ``test_real_db_sync_replay``: 有真实库时跑 scripts/diag_sync_replay.run() 断言退出码 0(行级证明);
-  无库 skip(CI 上正常)。
+- ``test_real_db_sync_replay``: 显式设置 COSTFLOW_RUN_REAL_DB_ORACLE=1 时跑
+  scripts/diag_sync_replay.run() 断言退出码 0(行级证明); 默认 skip, 避免本机测试套件自动扫描真实用户库。
 """
 
 from __future__ import annotations
@@ -117,8 +117,11 @@ def test_resplit_is_deterministic():
 
 
 def test_real_db_sync_replay():
-    """有真实库时: 行级证明窄化重拆 == 全量重拆(diag_sync_replay.run() 退出码 0)。无库 skip。"""
+    """显式启用时: 行级证明窄化重拆 == 全量重拆(diag_sync_replay.run() 退出码 0)。"""
     import importlib.util
+
+    if os.environ.get("COSTFLOW_RUN_REAL_DB_ORACLE") != "1":
+        pytest.skip("set COSTFLOW_RUN_REAL_DB_ORACLE=1 to run the real DB sync replay oracle")
 
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     spec = importlib.util.spec_from_file_location(

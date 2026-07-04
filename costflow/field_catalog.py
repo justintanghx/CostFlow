@@ -209,7 +209,10 @@ FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
         "flow_transactions",
         ("recognized_vendor_score",),
     ),
-    FieldDefinition("project_id", "Project ID", "project", "project_master", ("project_id",)),
+    FieldDefinition("project_id", "Project UID", "project", "project_master", ("project_id",)),
+    FieldDefinition(
+        "project_number", "Project ID", "project", "project_master", ("project_number",)
+    ),
     FieldDefinition("project_name", "Project Name", "project", "project_master", ("project_name",)),
     FieldDefinition(
         "project_type",
@@ -288,7 +291,10 @@ FIELD_DEFINITIONS: Tuple[FieldDefinition, ...] = (
     FieldDefinition("summary_paid_amount", "Paid Amount", "flow", "split_rows", ("split_amount",)),
     FieldDefinition("summary_paid_dynamic_ratio", "Paid / Dynamic Ratio", "flow", "formula", (), False, "Lineage"),
     FieldDefinition("summary_remaining_payment", "Remaining Payment", "flow", "formula", (), False, "Lineage"),
-    FieldDefinition("vendor_id", "Vendor ID", "vendor", "vendor_master", ("vendor_id",)),
+    FieldDefinition("vendor_id", "Vendor UID", "vendor", "vendor_master", ("vendor_id",)),
+    FieldDefinition(
+        "vendor_number", "Vendor ID", "vendor", "vendor_master", ("vendor_number",)
+    ),
     FieldDefinition("vendor_name", "Vendor Name", "vendor", "vendor_master", ("vendor_name",)),
     FieldDefinition(
         SCOPE_COST_CODE, "Scope Cost Code", "scope", "scope_master", ("scope_cost_code",)

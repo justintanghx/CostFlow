@@ -29,7 +29,7 @@ inventing local field names.
 | `source_*` | Raw source artifact or token metadata | `source_key`, `source_project_token` |
 | `recognized_*` | System-recognized local SQL cache values | `recognized_project_id` |
 | `project_*` | Master or profile project fields | `project_id`, `project_type` |
-| `vendor_*` | Master or profile vendor fields | `vendor_id`, `vendor_name` |
+| `vendor_*` | Master or profile vendor fields | `vendor_id`, `vendor_number`, `vendor_name` |
 | `scope_*` | Explanation-of-Scope cost-code fields | `scope_cost_code` |
 | `budget_*` | Imported project-level budget values | `budget_amount` |
 | `contract_*` | Contract planning and ledger fields | `contract_amount` |
@@ -89,12 +89,12 @@ columns after sync.
 
 | Field Key | Column | Meaning |
 | --- | --- | --- |
-| `recognized_project_id` | `recognized_project_id` | Project ID recognized from Project master data |
+| `recognized_project_id` | `recognized_project_id` | Hidden Project UID recognized from Project master name/mapping |
 | `recognized_project_name` | `recognized_project_name` | Project name recognized from Project master data |
 | `recognized_project_state` | `recognized_project_state` | `confirmed`, `suggested`, `ambiguous`, `unmatched`, `manual_override` |
-| `recognized_project_method` | `recognized_project_method` | `exact_id`, `exact_name`, `norm_core`, `door`, `fuzzy`, `manual` |
+| `recognized_project_method` | `recognized_project_method` | `exact_name`, `norm_core`, `door`, `fuzzy`, `manual`; legacy caches may contain `exact_id` |
 | `recognized_project_score` | `recognized_project_score` | Numeric confidence |
-| `recognized_vendor_id` | `recognized_vendor_id` | Vendor ID recognized from Vendor master data |
+| `recognized_vendor_id` | `recognized_vendor_id` | Hidden Vendor UID recognized from Vendor/payee name mapping |
 | `recognized_vendor_name` | `recognized_vendor_name` | Vendor name recognized from Vendor master data |
 | `recognized_vendor_state` | `recognized_vendor_state` | `confirmed`, `suggested`, `ambiguous`, `unmatched`, `manual_override` |
 | `recognized_vendor_method` | `recognized_vendor_method` | Recognition method |
@@ -104,8 +104,9 @@ columns after sync.
 
 | Field Key | Label | Source | Editable | Audit |
 | --- | --- | --- | --- | --- |
-| `project_id` | Project ID | Master Data `Project ID` | No | Master import audit |
-| `project_name` | Project Name | Master Data `Name` | No | Master import audit |
+| `project_id` | Project UID | Hidden technical key | No | Master import audit |
+| `project_number` | Project ID | Master Data `Project ID` | Yes, display only | Master import audit |
+| `project_name` | Project Name | Master Data `Name` | Yes, business identity | Master import audit |
 | `project_type` | Project Type | `project_profile` | Yes | Audit |
 | `cost_owner` | Cost Owner | `project_profile` | Yes | Audit |
 | `project_latest_progress` | Latest Progress | `project_profile` | Yes | Audit |

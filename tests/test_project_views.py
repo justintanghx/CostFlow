@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from costflow.db import AuditLogDAO, Database, FlowTransactionDAO, MasterDataMirrorDAO, SyncQueueDAO
 from costflow.master_data_sync import FlowRecognitionService
 from costflow.project_map import Project, ProjectIndex, VendorIndex
 from costflow.schema import record_id_for_key
@@ -282,6 +282,21 @@ class ProjectViewsTest(unittest.TestCase):
         )
         self.assertNotIn("2-L1", row.lineage["summary_paid_amount"].included_split_row_ids)
 
+    def test_project_number_update_preserves_summary_ownership_and_filtering(self):
+        self.seed_cost_summary_data()
+        before = self.cost_summary_row("P1").values
+
+        MasterDataMirrorDAO(self.db).update_project_number("local", "P1", "PN-NEW")
+        view = CostSummaryPresenter(self.db).build_view(
+            filters=CostSummaryFilter(project_ids=frozenset({"P1"}))
+        )
+
+        self.assertEqual([row.values["summary_project_id"] for row in view.confirmed_rows], ["P1"])
+        after = view.confirmed_rows[0].values
+        self.assertEqual(after["summary_budget_amount"], before["summary_budget_amount"])
+        self.assertEqual(after["summary_paid_amount"], before["summary_paid_amount"])
+        self.assertEqual(after["summary_dynamic_cost"], before["summary_dynamic_cost"])
+
     def test_cost_summary_excludes_tombstoned_split_rows(self):
         # 逐视图体检(Phase 5): 手动软删的拆分行(is_deleted=1)不该再被成本汇总按项目的叶子金额算进去。
         self.seed_cost_summary_data()
@@ -422,7 +437,7 @@ class ProjectViewsTest(unittest.TestCase):
                     "record_key": "7",
                     "source_key": "speed_lark",
                     "source_row": 7,
-                    "sw_project_addr": "P2",
+                    "sw_project_addr": "Project Two",
                     "recognized_project_state": "unmatched",
                     "imported_at": 7,
                     "updated_at": 7,
@@ -437,9 +452,9 @@ class ProjectViewsTest(unittest.TestCase):
             ),
         )
 
-        service.add_token_to_project("P2", "P2", user_id="tester")
+        service.add_token_to_project("Project Two", "P2", user_id="tester")
         mapping = self.db.fetchone(
-            "SELECT * FROM cloud_project_mapping WHERE source_project_token='P2'"
+            "SELECT * FROM cloud_project_mapping WHERE source_project_token='Project Two'"
         )
         flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
         self.assertEqual(mapping["mapping_state"], "manual_override")
@@ -447,25 +462,25 @@ class ProjectViewsTest(unittest.TestCase):
         pending = SyncQueueDAO(self.db).pending(limit=10)
         first_payload = {
             (row["entity_type"], row["entity_key"]): row["payload"] for row in pending
-        }[("project_mapping", "P2")]
+        }[("project_mapping", "Project Two")]
         first_envelope = first_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
         self.assertEqual(first_envelope["action"], "project_mapping.upsert")
         self.assertEqual(first_envelope["patch"]["project_id"], "P2")
 
-        service.remove_token_from_project("P2", user_id="tester")
+        service.remove_token_from_project("Project Two", user_id="tester")
         flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
         self.assertEqual(flow["recognized_project_state"], "unmatched")
 
-        service.restore_automatic_recognition("P2", user_id="tester")
+        service.restore_automatic_recognition("Project Two", user_id="tester")
         flow = self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='7'")
-        audits = AuditLogDAO(self.db).for_entity("project_mapping", "P2")
+        audits = AuditLogDAO(self.db).for_entity("project_mapping", "Project Two")
         self.assertEqual(flow["recognized_project_id"], "P2")
-        self.assertEqual(flow["recognized_project_method"], "exact_id")
+        self.assertEqual(flow["recognized_project_method"], "exact_name")
         self.assertIn("restore_automatic", [row["action"] for row in audits])
         pending = SyncQueueDAO(self.db).pending(limit=10)
         final_payload = {
             (row["entity_type"], row["entity_key"]): row["payload"] for row in pending
-        }[("project_mapping", "P2")]
+        }[("project_mapping", "Project Two")]
         final_envelope = final_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
         self.assertEqual(final_envelope["action"], "project_mapping.restore_automatic")
         self.assertEqual(final_envelope["patch"]["is_deleted"], 1)

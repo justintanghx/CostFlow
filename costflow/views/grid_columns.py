@@ -1131,7 +1131,7 @@ COLUMNS: List[GridColumn] = [
         editable=False,
         width=110,
         visible_modes={ViewMode.PROJECT_INFO},
-        field_key="project_id",
+        field_key="project_number",
     ),
     GridColumn(
         "project_info_project_name",

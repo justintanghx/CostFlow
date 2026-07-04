@@ -14,7 +14,7 @@
 | **Companion docs** | [`AGENTS.md`](../AGENTS.md), [`docs/SYMBOLS.md`](SYMBOLS.md), [`docs/ui_redesign/README.md`](ui_redesign/README.md) |
 | **Regeneration** | `python scripts/gen_docs.py` updates §8 and [`SYMBOLS.md`](SYMBOLS.md) |
 | **Verification** | `python scripts/gen_docs.py --check` (also in `check.ps1`, pre-commit, CI) |
-| **Verified against** | `SCHEMA_VERSION=16` in `costflow/db.py`; module counts from §8 autogen block |
+| **Verified against** | `SCHEMA_VERSION=34` in `costflow/db.py`; module counts from §8 autogen block |
 
 Table of contents
 
@@ -143,7 +143,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Feature | Where it lives | Logic summary |
 | --- | --- | --- |
 | Data load | `costflow/workers/load_worker.py`, `costflow/loader.py`, `costflow/app/controllers/workbook.py` | Load SQLite `flow_transactions`, build `Record`s and attach cost-code/project/vendor indices. |
-| Project / vendor resolution | `costflow/project_map.py`, `costflow/app/controllers/project_resolution.py` | Match each record's address/name to a known project/vendor with alias and fuzzy rules; expose a project filter. |
+| Project / vendor resolution | `costflow/project_map.py`, `costflow/app/controllers/project_resolution.py` | Match each record's project/vendor text to a known master row by business name, alias and fuzzy rules; expose a project filter. Project/vendor numbers are display fields, while hidden `project_id` / `vendor_id` values are technical keys. |
 | Amount split & classification | `costflow/split_engine.py`, `costflow/amount_classifier.py`, `costflow/workers/split_worker.py` | Decompose each amount into typed components (hard/soft cost, fees) and precompute split rows in the background. |
 | Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, contract, fee-category and metrics views (table + matrix variants). The active cost-summary UI now exposes the redesign fixed-column set rather than the older abbreviated summary columns. Subject L1/L2 rows show budget overrun/remaining when dynamic cost is compared to a missing or zero budget; L1 overrun/surplus is computed from that L1 row's own budget and dynamic cost, while L1 pending cost still rolls up L2 pending cost. L3 leaf rows keep those display cells blank. In the subject/cost-code tree, the `(未分类)` subtotal is treated as a visible top-level fallback group when collapsing to L1/L2 so footer totals do not refer to hidden-only rows. Parent subject rows may display descendant contracts, but subject contract amount cells always use ledger split amounts for the relevant Cost Code rollup instead of repeating the whole contract total. |
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/grid_controller.py`, `costflow/app/controllers/navigation.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. Scoped master views such as contract ledger force a grid refresh when the scope changes but the view mode is already active, and contract-ledger async results carry a scope signature so stale rows are discarded instead of repainting the wrong project. |
@@ -156,7 +156,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Data-source import | `costflow/services/data_sources.py`, `costflow/services/budget_import.py`, `costflow/services/project_budget_import.py` | Import external snapshots and budgets into the DB; the redesign budget service previews multi-sheet or single-project budget files, detects dynamic header rows and writes project-level budget batches/rows. |
 | Local data foundation | `costflow/db.py` | Own SQLite migrations, local Supabase mirror tables, `cloud_source_rows` row-delta staging, `cloud_rescue_requests` local-data rescue requests, `flow_transactions` project/vendor recognition cache columns, `sync_queue`, `audit_log`, `conflict_log`, and `cell_state` sync metadata (`sync_dirty`, `server_updated_at`). |
 | Shared field catalog | `costflow/field_catalog.py`, `costflow/views/grid_columns.py` | Define the frozen UI redesign field keys, prefixes, source-column mappings and legacy grid-column bridge so presenters, grids, imports, filters, formulas and reports can share one dictionary. |
-| Master data sync & recognition cache | `costflow/master_data_sync.py`, `costflow/project_map.py`, `costflow/db.py` | Mirror Project/Vendor master rows into local SQLite, reuse the existing project/vendor resolvers, and write automatic recognition results into `flow_transactions.recognized_*` cache columns. |
+| Master data sync & recognition cache | `costflow/master_data_sync.py`, `costflow/project_map.py`, `costflow/db.py` | Mirror Project/Vendor master rows into local SQLite, including display-only `project_number` / `vendor_number` columns, reuse the existing project/vendor name resolvers, and write automatic recognition results into `flow_transactions.recognized_*` cache columns. |
 | Project cost summary / project info redesign services | `costflow/services/project_views.py`, `costflow/services/business_edit_service.py`, `costflow/views/grid_columns.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/editing.py`, `costflow/app/controllers/grid_controller.py` | Build Phase 4/5/6 project cost summary and project info presenters from local SQLite mirror tables; expose the cost summary and Project Info PyQt grid views, formula fields, custom-column management, service-backed column preferences, permission-aware editable fields and project profile writes with audit/sync queue entries. Project profile and pending-cost writes now attach cloud-ready `ChangeEnvelope` metadata through `BusinessEditService`. |
 | Unified analysis redesign presenters | `costflow/services/analysis_views.py` | Provide Phase 8 service-level presenters for flow, scope cost-code, contract planning, supplier, fee category and cost metrics views using shared field semantics, leaf split amounts, project/vendor mapping and cost summary formulas. Metrics jump-to-project filters carry project type and cost-owner metadata so the dialog combo boxes filter the selectable project list. |
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
@@ -170,7 +170,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Presenter cache (L2) | `costflow/services/cache_coordinator.py` | Revision-keyed in-memory (+ optional `presenter_cache` table) cache for `CostSummaryPresenter` and `UnifiedAnalysisPresenter` builds. |
 | Filter debounce | `costflow/app/controllers/filtering.py` | `FilteringMixin` debounces `_v2_apply_filters` with a 200 ms `QTimer` so rapid filter changes coalesce before grid refresh. |
 | View session cache (L3) | `costflow/services/view_session_cache.py` | **Stub only** — `ViewSessionCache` is implemented but not wired (`MainWindow._v2_view_session_cache_obj = None`). Planned L3 in-process grid payload cache; filter debouncing is separate (see row above). |
-| Cloud sync | `costflow/services/sync_engine.py`, `costflow/services/cloud.py`, `costflow/services/source_sync.py`, `costflow/services/source_change_service.py`, `costflow/services/audit_sync.py` | Background push/pull orchestration for mirror tables, Lane A `cell_state`, source pull, row-delta source staging and audit rows. `SyncEngine.push()` no longer scans local `flow_transactions` and whole-source-publishes `cloud_source_batches`; only explicit user import/refresh can stage source-row outbox entries. `SYNC_IDLE_PRECHECK` / `cf_any_changes` only skips the mirror-table pull loop; side lanes still run on online pull. The current cloud row is the post-sync display authority: stale local writes are retired, active pending drafts are saved to `conflict_log`, and only the conflict inbox's explicit overwrite action can queue a new write. Non-pending local cache divergence is overwritten by the pulled cloud row instead of blocking convergence or creating user-facing conflicts. |
+| Cloud sync | `costflow/services/sync_engine.py`, `costflow/services/cloud.py`, `costflow/services/source_sync.py`, `costflow/services/source_change_service.py`, `costflow/services/audit_sync.py` | Background push/pull orchestration for mirror tables, Lane A `cell_state`, source pull, row-delta source staging and audit rows. `SyncEngine.push()` no longer scans local `flow_transactions` and whole-source-publishes `cloud_source_batches`; only explicit user import/refresh can stage source-row outbox entries. `SYNC_IDLE_PRECHECK` / `cf_any_changes` only skips the mirror-table pull loop; side lanes still run on online pull. The current cloud row is the post-sync display authority: stale local writes are retired, active pending drafts are saved to `conflict_log`, and only the conflict inbox's explicit overwrite action can queue a new write. Non-pending local cache divergence is generally overwritten by the pulled cloud row, while user-modified `split_rows` and `cell_state` content superseded by a cloud row is still retained as a `conflict_log` draft. |
 | Local data rescue | `costflow/services/local_rescue_service.py`, `costflow/views/local_rescue_dialog.py` | Lets a user package project-scoped local mirror data into `cloud_rescue_requests`; an admin must approve the request before accepted rows are applied locally and re-enqueued through the normal `ChangeEnvelope`/`sync_queue` path. |
 | Local save | `costflow/services/local_save.py` | Legacy helper for workbook save-back; new online source flow stores edits in SQLite. |
 | Auto update / Velopack | `CostFlow.py`, `costflow/services/update_checker.py`, `costflow/services/velopack_bridge.py`, `costflow/app/main_window.py` | Checks software versions against the remote Velopack feed, downloads full/delta packages, and applies them through `Update.exe`. Velopack lifecycle hook arguments exit in `CostFlow.py` before app bootstrap; manual and forced update apply paths stop presence, sync, caches, timers and background workers before spawning Velopack apply so old processes do not keep package files locked and prompt for the same software version again. Normal window close reuses the same bounded worker-stop discipline for download/import/refresh/grid-build QThreads before WAL checkpoint, preventing `QThread: Destroyed while thread is still running` exits. Installs under `Program Files` or other non-user-writable roots launch `Update.exe apply` through UAC elevation and pass the downloaded package path directly instead of first copying into protected `packages/`. |
@@ -333,15 +333,19 @@ flowchart LR
    vendors (`project_map.load_projects`/`load_vendors`) are loaded from
    `inputs/` and indexed for O(1) lookups. `master_data_sync.sync_master_indexes_to_local`
    mirrors loaded Project/Vendor rows into local `cloud_project_master` and
-   `cloud_vendor_master` tables without connecting to Supabase.
+   `cloud_vendor_master` tables without connecting to Supabase. `project_id` and
+   `vendor_id` are hidden technical keys in the mirror tables; `project_number`
+   and `vendor_number` are visible display fields.
 5. **Resolve**: `master_data_sync.FlowRecognitionService` extracts source
    project tokens / project text / payee values from `flow_transactions` rows or
    `Record`s, then delegates matching to `project_map.ProjectResolver` and
-   `project_map.VendorResolver`. Project recognition supports existing
-   `exact_id`, `exact_name`, `norm_core`, door and fuzzy methods, with
-   `confirmed`, `suggested`, `ambiguous` and `unmatched` states. Vendor
-   recognition uses the existing Vendor master/payee resolver. Results are
-   cached in `flow_transactions.recognized_project_*` and
+   `project_map.VendorResolver`. Project recognition uses project names/address
+   text (`exact_name`, `norm_core`, door and fuzzy methods), with `confirmed`,
+   `suggested`, `ambiguous` and `unmatched` states; the visible Project Number is
+   not an automatic-recognition key. Vendor recognition likewise uses vendor/payee
+   names, not Vendor Number. Explicit user mapping rows may still point a source
+   token to a hidden technical id after user confirmation. Results are cached in
+   `flow_transactions.recognized_project_*` and
    `flow_transactions.recognized_vendor_*`; future user-confirmed
    `project_mapping` / `vendor_mapping` overrides can replace these automatic
    cache values.
@@ -437,7 +441,7 @@ fields and sync/audit fields. Business fields mirror `schema.COLUMN_KEYS`: `flow
 are `record_key`, `source_key`, `source_artifact_path`, `source_sheet`,
 `source_row`, `source_record_id`, `imported_at`, `updated_at`, and `raw_json`.
 
-SQLite **schema version 32** (`SCHEMA_VERSION` in `costflow/db.py`) is the
+SQLite **schema version 34** (`SCHEMA_VERSION` in `costflow/db.py`) is the
 current local data foundation for the UI redesign. Version 12 introduced
 `cloud_*` mirror tables for the Supabase business tables defined in
 `docs/ui_redesign/SUPABASE_SCHEMA.md`, plus `sync_queue`, `audit_log` and
@@ -446,7 +450,9 @@ current local data foundation for the UI redesign. Version 12 introduced
 `record_id`→`source_row` remap was removed once `record_id` became a
 `record_key` hash), idempotent repair indexes (v14–v15 release hardening), and
 v32 project-profile columns `show_in_cost_summary`, `adu_exterior_wall_area`
-and `adu_roof_area`.
+and `adu_roof_area`, and v34 display-only `project_number` / `vendor_number`
+columns on master rows. v34 backfills null number fields from legacy ids but
+preserves explicit blank strings, so clearing a number remains a real user state.
 See [§7.5](#75-domain-model-reference) for table groups.
 
 `field_catalog.FIELD_CATALOG` is the shared field dictionary for the redesign.
@@ -504,8 +510,9 @@ audits. The PyQt mapping editor builds this service with the active
 instead of leaving them in a pending placeholder state.
 
 `ProjectInfoPresenter` builds its rows from the same Project master source as
-cost summary and shares the first fields (`project_id`, `project_name`,
-`project_type`, `cost_owner`, `latest_progress`). It also exposes the editable
+cost summary and shares the first visible fields (`project_number`,
+`project_name`, `project_type`, `cost_owner`, `latest_progress`) while keeping
+hidden `project_id` as the technical row key. It also exposes the editable
 area-type choice in the Project Info grid; the UI displays `建筑面积` / `生活面积`
 while `ProjectProfileService` stores normalized `building_area` / `living_area`
 keys. Formula fields compute main/ADU/building/living/garage/porch-balcony-deck/
@@ -632,7 +639,7 @@ and labor parsing uses those rows to fill missing trade, rate and
 `scope_cost_code` defaults before the UI confirmation step. Labor Project ID
 defaults use the same project contract as the rest of the UI: active
 `cloud_project_mapping` rows first, then `flow_transactions.recognized_project_*`
-cache values, then exact Project ID/name matches from `cloud_project_master`.
+cache values, then Project master name matches from `cloud_project_master`.
 The resolver only fills labor confirmation rows and does not create a separate
 mapping source, so cost summary and analysis views stay consistent. Contract
 ledger import performs flexible column matching/preflight, duplicate
@@ -734,17 +741,22 @@ rows.
   completion.
 - **Project info UI**: the `项目信息` view adapts
   `ProjectInfoPresenter` rows into the shared grid. It shows Project master
-  identity, editable profile fields such as type/owner/progress/area type/house
-  type and area inputs, plus formula columns for main/ADU/building/living/garage/
-  porch-balcony-deck/exterior-wall/roof areas. Edits call
+  display number, Project master name, editable profile fields such as
+  type/owner/progress/area type/house type and area inputs, plus formula columns
+  for main/ADU/building/living/garage/porch-balcony-deck/exterior-wall/roof
+  areas. Edits call
   `ProjectProfileService`, so profile audit and sync queue writes stay in the
   service layer; permission checks run before both UI edit enabling and save.
   The toolbar **新增项目** action appends one editable draft row directly in the
-  grid; the row is created in master/profile tables only after both project id
-  and project name are filled. The grid includes the editable `是否展示` dropdown,
-  editable plot area and main-house 3F fields, hides legacy Construction Type /
-  Zone / Occupancy Group columns, and labels the visible area summary fields in
-  Chinese.
+  grid; the row is created with a hidden generated `project_id` after a project
+  name is filled, and any entered Project Number is saved only as
+  `project_number`. Editing Project Number updates that display column only: it
+  does not migrate profile/custom-cell row keys, soft-delete old ids or trigger
+  automatic re-recognition. Editing Project Name remains the business-identity
+  change path and refreshes recognition-dependent views. The grid includes the
+  editable `是否展示` dropdown, editable plot area and main-house 3F fields, hides
+  legacy Construction Type / Zone / Occupancy Group columns, and labels the
+  visible area summary fields in Chinese.
   The grid now has its own `项目信息列` menu for Project Info custom columns:
   users can insert, edit custom cells, hide/show, soft-delete and restore columns
   scoped to `view_key='project_info'`, independent of cost summary custom
@@ -794,6 +806,9 @@ rows.
   metadata and an unmapped-payee confirmation area. Saving a mapping calls
   `SupplierMappingService`, refreshes the dialog and refreshes the main grid so
   supplier view and related flow rows pick up the confirmed Vendor mapping.
+  Supplier rows display `vendor_number` as the visible Vendor ID, keep hidden
+  `vendor_id` as the technical key, and resolve/match vendors by vendor/payee
+  name rather than by Vendor Number.
 - **Metrics UI**: `MetricsViewWidget` owns the 建面单方 / 基准单方 / 合同单方
   sub-tabs. 建面/基准 keep the budget/dynamic/all column toggles, and 合同单方
   uses a compact dropdown triangle on the tab label for Cost Code + 科目中文描述
@@ -1083,8 +1098,8 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Packages (dirs with `__init__.py`) | 9 |
 | Modules (`.py` files) | 213 |
 | Classes | 347 |
-| Module-level functions | 1106 |
-| Methods (functions inside classes) | 2592 |
+| Module-level functions | 1107 |
+| Methods (functions inside classes) | 2597 |
 
 ### Cluster: `costflow (root)`
 
@@ -1101,7 +1116,7 @@ _Foundation / domain modules (package root)._
 | `costflow/cost_code.py` | 2 | 5 | 8 | Loader and resolver for ``Explanation of Scope 中英文.xlsx``. |
 | `costflow/cost_logic.py` | 1 | 10 | 0 | Shared cost-calculation rules for analysis views. |
 | `costflow/cost_rollup.py` | 1 | 16 | 0 | Shared cost rollup helpers for all v2 grid views. |
-| `costflow/db.py` | 32 | 5 | 269 | Local SQLite store for all user-writable state. |
+| `costflow/db.py` | 32 | 5 | 272 | Local SQLite store for all user-writable state. |
 | `costflow/dynamic_cost.py` | 0 | 6 | 0 | 「是否计入动态」(include-in-dynamic) 规则 —— 唯一口径, 供成本汇总/供应商求和与列展示共用。 |
 | `costflow/field_catalog.py` | 2 | 6 | 0 | Shared field catalog for the CostFlow UI/data redesign. |
 | `costflow/filter_terms.py` | 0 | 4 | 0 | Shared parsing for user-entered filter terms. |
@@ -1110,9 +1125,9 @@ _Foundation / domain modules (package root)._
 | `costflow/locks.py` | 0 | 0 | 0 | Process-wide locks shared by the browser-automation / Excel-write workers. |
 | `costflow/master_data_sync.py` | 5 | 14 | 8 | Master-data mirror sync and flow recognition cache services. |
 | `costflow/paths.py` | 0 | 18 | 0 | Application-root path resolution and the standard project folders. |
-| `costflow/project_map.py` | 10 | 24 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
+| `costflow/project_map.py` | 10 | 25 | 26 | Project sheet loader + fuzzy address-to-Name resolver. |
 | `costflow/schema.py` | 1 | 15 | 7 | Canonical physical schema for ``Lark&Ramp_total``. |
-| `costflow/split_engine.py` | 6 | 3 | 61 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
+| `costflow/split_engine.py` | 6 | 3 | 63 | Hierarchical 一级 / 二级 / 三级 row engine (item 1, bullets ①–⑭). |
 | `costflow/text_utils.py` | 0 | 16 | 0 | Pure text / record parsing helpers. |
 | `costflow/ui_colors.py` | 1 | 0 | 0 | CostFlow 单元格「颜色设计语言」——全应用唯一颜色来源 + 图例。 |
 | `costflow/unit_loader.py` | 0 | 1 | 0 | Unit dropdown loader (Phase 6.4). |
@@ -1460,7 +1475,7 @@ or inject fakes per `conftest.py` patterns.
 | Feature (§2) | Test file(s) | Coverage |
 | --- | --- | --- |
 | Data load | `test_loader.py`, `test_load_worker.py`, `test_db.py`, smoke | **Strong** |
-| Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, smoke | **Strong** |
+| Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, `test_vendor_fuzzy_recognition.py`, smoke | **Strong** — includes guards that Project Number and Vendor Number do not auto-resolve as business identity |
 | Split & classification | `test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`, `test_workers.py`, `test_split_persist.py`, `test_batch_edit_dialog_pause.py`, `test_recognition_edit.py` | **Strong** — includes split dialog refresh deferral, blank inserted split rows and no leaf grandchild Cost Code split |
 | Cost rollups & summaries | `test_presenter.py`, `test_project_views.py`, `test_three_cols_unified_rule.py`, `test_cost_code_tree.py`, `test_subject_view_contract_columns.py`, `test_indicator_views.py`, phase 7-9, smoke | **Moderate** - includes direct subject hierarchy three-column rules, L1/L2 no-budget overrun display, L1 budget surplus/overrun computed from L1 budget versus dynamic cost rather than summed child surplus/overrun, subject-view unclassified outline subtotal visibility, parent subject contract display with multi-code ledger split-amount rollups instead of whole-contract totals, cost-summary `是否展示` filtering and metrics budget hierarchy rollups |
 | Interactive grid | smoke, `test_grid_context_menu.py`, `test_nav_scope.py`, `test_ledger_async_build.py`, `test_selection_stats.py`, `test_grid_rows_cache.py`, `test_summary_bar_cost.py`, `test_unincurred_cache_scope.py` | **Partial** — covers standard and extra right-click action triggering, scoped contract-ledger same-view refresh, stale async result discard, visible-only selection totals for hidden/merged grid cells, live footer rebuilds from cached rows, subject-view summary-bar footer alignment, and project-scoped pending-cost override cache invalidation; no dedicated `grid.py` copy/paste tests |
@@ -1472,8 +1487,8 @@ or inject fakes per `conftest.py` patterns.
 | Data-source import | `test_data_sources.py`, phase 7–9 | **Partial** — `budget_import.py` not singled out |
 | Local data foundation | `test_db.py` | **Strong** |
 | Field catalog / cost-code dictionary | `test_field_catalog.py`, `test_cost_code_dict.py` | **Strong** — includes normalized Cost Code ordering for manually added standard subjects in the subject view |
-| Master data sync | `test_master_data_sync.py` | **Strong** |
-| Project views (4–6) | `test_project_views.py`, `test_grid_export_snapshot.py`, smoke | **Strong** — includes direct project-info draft rows, ADU exterior/roof area formulas, Project Info area-sum column labels/order/grouping and cost-summary display gating |
+| Master data sync | `test_master_data_sync.py`, `test_master_data_db_load.py`, `test_row_hash_guard.py` | **Strong** — includes master `project_number` / `vendor_number` mirror columns, null backfill with explicit-blank preservation and sync business-column snapshots |
+| Project views (4–6) | `test_project_views.py`, `test_master_editing_in_views.py`, `test_grid_export_snapshot.py`, smoke | **Strong** — includes direct project-info draft rows, display-only Project Number edits that do not re-identify/recalculate/soft-delete/migrate ownership, ADU exterior/roof area formulas, Project Info area-sum column labels/order/grouping and cost-summary display gating |
 | Unified analysis (8) | `test_redesign_phase_7_8_9.py`, `test_indicator_views.py`, `test_metrics_widget.py` | **Strong** — includes contract-unit aggregation/splitting, standard project-name alias resolution, duplicate canonical contract suppression, metrics current-tab export and contract filter button behavior |
 | Reports (9) | `test_redesign_phase_7_8_9.py`, smoke | **Partial** — no Word/PDF export or scheduler tests |
 | Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, `test_recognition_edit.py`, smoke | **Partial** — no full admin UI tests |
