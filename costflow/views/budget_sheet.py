@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMenu,
+    QMessageBox,
     QStyledItemDelegate,
     QTableView,
     QTableWidget,
@@ -1000,7 +1001,7 @@ class BudgetSheetWidget(QWidget):
         - ``entity_key`` = project_id + 行号(``{pid}::r{row}``), 让单格历史可聚合;
         - ``project_id/name`` 跟随当前预算所在项目, 让按项目筛能见。
         失败只打印不阻断编辑。"""
-        if self._dao is None:
+        if self._dao is None or getattr(self._dao, "api_authoritative", False):
             return
         db = getattr(self._dao, "db", None)
         if db is None:
@@ -1065,6 +1066,34 @@ class BudgetSheetWidget(QWidget):
             (g[0], g[1]) for g in (self.model.recog_merges or []) if len(g) == 2 and g[1] > g[0]
         ]
 
+    def _restore_persisted_current(self, project_id: str) -> None:
+        db = getattr(self._dao, "db", None)
+        if db is None:
+            return
+        try:
+            from costflow.db import ProjectBudgetVersionDAO
+
+            current = ProjectBudgetVersionDAO(db).current_for_project(self._org_id, project_id)
+            if current is None:
+                return
+            self._parsed = parse_version_row(current)
+            self.model.set_parsed(self._parsed)
+            self._apply_layout()
+            self._apply_recog_merges()
+            self._update_footer()
+            if self._label_strip is None:
+                return
+            for oc, combo in self._label_combos.items():
+                target = self.model._label_map.get(str(oc), "")
+                idx = combo.findData(target)
+                if idx < 0:
+                    idx = 0
+                combo.blockSignals(True)
+                combo.setCurrentIndex(idx)
+                combo.blockSignals(False)
+        except Exception as restore_exc:  # noqa: BLE001
+            print(f"budget persist restore warning: {restore_exc}")
+
     def _persist(self) -> None:
         """Save the current edited state into the CURRENT version (no new version)."""
         if not self._editable or self._dao is None:
@@ -1085,6 +1114,8 @@ class BudgetSheetWidget(QWidget):
             )
         except Exception as e:  # noqa: BLE001
             print(f"budget persist warning: {e}")
+            QMessageBox.warning(self, "预算编辑", f"保存失败:\n{e}")
+            self._restore_persisted_current(pid)
 
     def _detail_sum(self) -> float:
         from costflow.services.project_budget_workbook import leaf_detail_sum

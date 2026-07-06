@@ -142,11 +142,11 @@ _PROJECT_INFO_EDITABLE_GRID_KEYS = {
 # ---------------------------------------------------------------------------
 
 
-def build_project_info_rows(db) -> List[GridRow]:
+def build_project_info_rows(db, *, presented_view: PresentedView | None = None) -> List[GridRow]:
     """Adapt ``ProjectInfoPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import ProjectInfoPresenter
 
-    view = ProjectInfoPresenter(db).build_view()
+    view = presented_view or ProjectInfoPresenter(db).build_view()
     custom_columns = list(view.custom_columns or ())
     hidden_columns = tuple(view.hidden_columns or ())
     custom_values = {
@@ -329,10 +329,15 @@ def build_off_process_rows(db) -> List[GridRow]:
     Lark/Ramp 流程、但确实发生的费用 → 经控制器合成虚拟流程拆分计入动态成本。"""
     from costflow.db import OffProcessCostDAO
 
-    rows: List[GridRow] = []
     if db is None:
-        return rows
-    for r in OffProcessCostDAO(db).list("local"):
+        return []
+    return build_off_process_rows_from_source(OffProcessCostDAO(db).list("local"))
+
+
+def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[GridRow]:
+    """Build off-process grid rows from a provided row list."""
+    rows: List[GridRow] = []
+    for r in source_rows:
         oid = str(r["id"] or "")
         row = GridRow(
             row_id=f"offproc-{oid}",
@@ -629,11 +634,12 @@ def build_cost_summary_rows(
     filters=None,
     user_id: str = "local",
     include_unconfirmed: bool = True,
+    presented_view: PresentedView | None = None,
 ) -> List[GridRow]:
     """Adapt the redesign ``CostSummaryPresenter`` rows to the shared PyQt grid."""
     from costflow.services.project_views import CostSummaryPresenter
 
-    view = CostSummaryPresenter(db).build_view(
+    view = presented_view or CostSummaryPresenter(db).build_view(
         filters=filters,
         user_id=user_id,
         include_unconfirmed=include_unconfirmed,

@@ -1,0 +1,524 @@
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from business_api.app import create_app
+from business_api.config import Settings
+from business_api.models import TokenResponse, UserContext
+from business_api.read_models import UnavailableReadModelProvider
+from business_api.sqlite_read_models import SQLiteReadModelProvider
+from costflow.db import MasterDataMirrorDAO, open_db
+
+
+class FakeAuthBackend:
+    async def sign_in(self, username: str, password: str) -> TokenResponse:
+        return TokenResponse(access_token=f"token-{username}", refresh_token="refresh")
+
+    async def user_from_bearer(self, token: str) -> UserContext:
+        if token != "valid-token":
+            from business_api.auth import AuthError
+
+            raise AuthError("invalid")
+        return UserContext(
+            user_id="user-1",
+            role="editor",
+            display_name="Tester",
+            project_ids=["project-1"],
+        )
+
+
+class FakeReadModelProvider:
+    def project_master(self) -> list[dict]:
+        return [{"project_uid": "project-1", "project_number": "P-001", "project_name": "Alpha"}]
+
+    def vendor_master(self) -> list[dict]:
+        return [{"vendor_uid": "vendor-1", "vendor_number": "V-001", "vendor_name": "Vendor A"}]
+
+    def permission_self(self, *, user: UserContext, project_uid: str = "") -> dict:
+        return {
+            "user_id": user.user_id,
+            "role": user.role,
+            "project_uid": project_uid,
+            "actions": {"edit_business": {"allowed": True, "reason": ""}},
+        }
+
+    def project_info(self) -> dict:
+        return {
+            "view_key": "project_info",
+            "rows": [
+                {
+                    "row_key": "project-1",
+                    "section": "confirmed",
+                    "values": {"project_name": "Alpha"},
+                }
+            ],
+            "hidden_columns": [],
+            "custom_columns": [],
+        }
+
+    def cost_summary(
+        self,
+        *,
+        user: UserContext,
+        project_ids: tuple[str, ...] = (),
+        project_types: tuple[str, ...] = (),
+        cost_owners: tuple[str, ...] = (),
+        include_unconfirmed: bool = True,
+        cached_only: bool = False,
+    ) -> dict:
+        return {
+            "view_key": "cost_summary",
+            "rows": [
+                {
+                    "row_key": "project-1",
+                    "section": "confirmed",
+                    "values": {"summary_project_name": "Alpha"},
+                }
+            ],
+            "hidden_columns": [],
+            "custom_columns": [],
+            "include_unconfirmed": include_unconfirmed,
+            "cached_only": cached_only,
+            "project_ids": list(project_ids),
+            "project_types": list(project_types),
+            "cost_owners": list(cost_owners),
+            "user_id": user.user_id,
+        }
+
+    def off_process_costs(self) -> dict:
+        return {
+            "rows": [
+                {
+                    "id": "opc-1",
+                    "project_id": "project-1",
+                    "project_name": "Alpha",
+                    "cost_code": "06-11-0010",
+                    "amount": "125.0",
+                    "include_in_dynamic": "是",
+                }
+            ]
+        }
+
+
+def _client(read_model_provider=None) -> TestClient:
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+    )
+    app = create_app(
+        settings,
+        auth_backend=FakeAuthBackend(),
+        read_model_provider=read_model_provider or FakeReadModelProvider(),
+    )
+    return TestClient(app)
+
+
+def _headers(version: str = "2.2.0") -> dict[str, str]:
+    return {
+        "Authorization": "Bearer valid-token",
+        "X-CostFlow-Client-Version": version,
+    }
+
+
+def test_read_model_projects_and_vendors_return_versioned_envelopes() -> None:
+    client = _client()
+
+    projects = client.get("/read-models/projects", headers=_headers())
+    vendors = client.get("/read-models/vendors", headers=_headers())
+
+    assert projects.status_code == 200
+    assert projects.json()["read_model"] == "project_master"
+    assert projects.json()["snapshot_version"].startswith("project_master:")
+    assert projects.json()["payload"][0]["project_name"] == "Alpha"
+    assert vendors.status_code == 200
+    assert vendors.json()["payload"][0]["vendor_name"] == "Vendor A"
+
+
+def test_read_model_permissions_and_cost_summary_include_scope() -> None:
+    client = _client()
+
+    permissions = client.get(
+        "/read-models/permissions/self",
+        params={"project_uid": "project-1"},
+        headers=_headers(),
+    )
+    cost_summary = client.get(
+        "/read-models/cost-summary",
+        params={
+            "project_ids": ["project-1"],
+            "project_types": ["Spec"],
+            "cost_owners": ["Owner A"],
+            "include_unconfirmed": "false",
+            "cached_only": "true",
+        },
+        headers=_headers(),
+    )
+
+    assert permissions.status_code == 200
+    assert permissions.json()["scope"]["project_uid"] == "project-1"
+    assert permissions.json()["payload"]["actions"]["edit_business"]["allowed"] is True
+    assert cost_summary.status_code == 200
+    body = cost_summary.json()
+    assert body["scope"]["project_ids"] == ["project-1"]
+    assert body["scope"]["include_unconfirmed"] is False
+    assert body["scope"]["cached_only"] is True
+    assert body["payload"]["user_id"] == "user-1"
+
+
+def test_read_model_project_info_returns_presented_view_payload() -> None:
+    client = _client()
+
+    response = client.get("/read-models/project-info", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json()["read_model"] == "project_info"
+    assert response.json()["payload"]["rows"][0]["values"]["project_name"] == "Alpha"
+
+
+def test_read_model_off_process_costs_returns_rows_payload() -> None:
+    client = _client()
+
+    response = client.get("/read-models/off-process-costs", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json()["read_model"] == "off_process_costs"
+    assert response.json()["payload"]["rows"][0]["id"] == "opc-1"
+
+
+def test_read_model_unavailable_returns_503() -> None:
+    client = _client(read_model_provider=UnavailableReadModelProvider("missing sqlite path"))
+
+    response = client.get("/read-models/projects", headers=_headers())
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "read_model_unavailable"
+
+
+def test_sqlite_read_model_provider_reads_current_mirror_tables(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models.db")
+    db = open_db(db_path)
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "project-1", "Alpha", "", project_number="P-001")
+    dao.upsert_vendor("local", "vendor-1", "Vendor A", vendor_number="V-001")
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, project_type, cost_owner, latest_progress, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project-1", "Spec", "Owner A", "Framing", "1", "1"),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+
+    projects = provider.project_master()
+    vendors = provider.vendor_master()
+    project_info = provider.project_info()
+
+    assert projects[0]["project_name"] == "Alpha"
+    assert vendors[0]["vendor_name"] == "Vendor A"
+    assert project_info["rows"][0]["values"]["project_name"] == "Alpha"
+
+
+def test_sqlite_read_model_provider_reads_off_process_rows(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_off_process.db")
+    db = open_db(db_path)
+    db.execute(
+        """
+        INSERT INTO cloud_off_process_cost(
+            id, org_id, project_id, project_name, cost_code, amount, cost_item,
+            cost_desc, vendor_id, payee, pay_date, include_in_dynamic,
+            created_at, updated_at, revision, is_deleted, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "opc-1",
+            "local",
+            "project-1",
+            "Alpha",
+            "06-11-0010",
+            "125.0",
+            "Permit",
+            "City permit",
+            "vendor-1",
+            "Vendor A",
+            "20260701",
+            "是",
+            "1",
+            "1",
+            1,
+            0,
+            "{}",
+        ),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+
+    payload = provider.off_process_costs()
+
+    assert payload["rows"][0]["id"] == "opc-1"
+    assert payload["rows"][0]["project_name"] == "Alpha"
+
+
+def test_sqlite_read_model_provider_includes_master_row_revisions(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_revisions.db")
+    db = open_db(db_path)
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "project-1", "Alpha", "", project_number="P-001")
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_revisions(
+            entity_key TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO business_revisions(entity_key, revision, updated_at)
+        VALUES (?, ?, ?)
+        """,
+        ("project_master:project-1", 7, "2026-07-05T00:00:00+00:00"),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+
+    projects = provider.project_master()
+
+    assert projects[0]["project_uid"] == "project-1"
+    assert projects[0]["revision"] == 7
+
+
+def test_sqlite_read_model_provider_includes_project_profile_entity_revisions(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_project_info_revisions.db")
+    db = open_db(db_path)
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "project-1", "Alpha", "", project_number="P-001")
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, cost_owner, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        ("local", "project-1", "Owner A", "1", "1"),
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_revisions(
+            entity_key TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO business_revisions(entity_key, revision, updated_at)
+        VALUES (?, ?, ?), (?, ?, ?)
+        """,
+        (
+            "project_profile:project-1",
+            4,
+            "2026-07-05T00:00:00+00:00",
+            "custom_cell_value:project_info:project-1:custom_note",
+            2,
+            "2026-07-05T00:00:00+00:00",
+        ),
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project_info", "custom_note", "Note", "text", 1, "1", "1"),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+
+    project_info = provider.project_info()
+
+    assert project_info["rows"][0]["row_key"] == "project-1"
+    assert project_info["entity_revisions"] == {
+        "project-1": 4,
+        "project_info:project-1:custom_note": 2,
+    }
+
+
+def test_sqlite_read_model_provider_includes_deleted_custom_column_metadata(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_custom_column_metadata.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index,
+            created_at, updated_at, revision, is_deleted, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project_info", "custom_note", "Note", "text", 1, "1", "1", 3, 0, None),
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index,
+            created_at, updated_at, revision, is_deleted, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "local",
+            "project_info",
+            "custom_deleted",
+            "Deleted Note",
+            "text",
+            2,
+            "1",
+            "2",
+            5,
+            1,
+            "2",
+        ),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+
+    project_info = provider.project_info()
+
+    assert [item["column_key"] for item in project_info["custom_columns"]] == ["custom_note"]
+    assert [item["column_key"] for item in project_info["all_custom_columns"]] == [
+        "custom_note",
+        "custom_deleted",
+    ]
+    assert (
+        next(
+            item
+            for item in project_info["all_custom_columns"]
+            if item["column_key"] == "custom_deleted"
+        )["is_deleted"]
+        == 1
+    )
+
+
+def test_sqlite_read_model_provider_includes_cost_summary_override_revisions(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_cost_summary_revisions.db")
+    db = open_db(db_path)
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "project-1", "Alpha", "", project_number="P-001")
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        ("local", "project-1", "是", "1", "1"),
+    )
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_revisions(
+            entity_key TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO business_revisions(entity_key, revision, updated_at)
+        VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)
+        """,
+        (
+            "project_cost_override:project-1:override_pending_cost",
+            5,
+            "2026-07-05T00:00:00+00:00",
+            "project_cost_override:project-1:override_pending_cost_note",
+            2,
+            "2026-07-05T00:00:00+00:00",
+            "custom_cell_value:cost_summary:project-1:custom_note",
+            7,
+            "2026-07-05T00:00:00+00:00",
+        ),
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "cost_summary", "custom_note", "Note", "text", 1, "1", "1"),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+    view = provider.cost_summary(
+        user=UserContext(
+            user_id="user-1",
+            role="editor",
+            display_name="Tester",
+            project_ids=["project-1"],
+        )
+    )
+
+    assert view["entity_revisions"] == {
+        "project-1:override_pending_cost": 5,
+        "project-1:override_pending_cost_note": 2,
+        "cost_summary:project-1:custom_note": 7,
+    }
+
+
+def test_sqlite_read_model_provider_cost_summary_keeps_custom_columns_when_view_is_empty(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "read_models_cost_summary_empty_custom_columns.db")
+    db = open_db(db_path)
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index,
+            created_at, updated_at, revision, is_deleted, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "cost_summary", "custom_note", "Note", "text", 1, "1", "1", 2, 0, None),
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index,
+            created_at, updated_at, revision, is_deleted, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "local",
+            "cost_summary",
+            "custom_deleted",
+            "Deleted Note",
+            "text",
+            2,
+            "1",
+            "2",
+            4,
+            1,
+            "2",
+        ),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+    view = provider.cost_summary(
+        user=UserContext(
+            user_id="user-1",
+            role="editor",
+            display_name="Tester",
+            project_ids=[],
+        ),
+        cached_only=True,
+    )
+
+    assert view["rows"] == []
+    assert [item["column_key"] for item in view["custom_columns"]] == ["custom_note"]
+    assert [item["column_key"] for item in view["all_custom_columns"]] == [
+        "custom_note",
+        "custom_deleted",
+    ]

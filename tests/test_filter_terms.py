@@ -1,6 +1,10 @@
 import unittest
 
+import pytest
+
 from costflow.filter_terms import parse_filter_terms
+
+pytestmark = pytest.mark.unit
 
 
 class FilterTermParsingTest(unittest.TestCase):

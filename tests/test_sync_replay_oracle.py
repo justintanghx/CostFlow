@@ -21,6 +21,8 @@ from costflow.project_map import ProjectIndex
 from costflow.schema import Record
 from costflow.split_engine import SplitEngine
 
+pytestmark = pytest.mark.slow
+
 
 def _rec(record_id, **values):
     raw = {k: str(v) for k, v in values.items()}

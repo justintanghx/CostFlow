@@ -70,6 +70,51 @@ def test_analysis_controller_uses_canonical_workers():
     assert analysis.DataSourceImportWorker is DataSourceImportWorker
 
 
+def test_data_source_import_worker_uses_api_adapter_for_prepared_rows(qapp, monkeypatch):
+    captured = {}
+
+    class _FakeAdapter:
+        def import_rows(self, **kwargs):
+            captured.update(kwargs)
+
+    def _fake_read_rows(_path):
+        return [
+            {
+                "Cost Code": "4-2-10",
+                "Incurred Cost": "100",
+                "Pending Cost": "25",
+                "Request No.": "REQ-1",
+            }
+        ]
+
+    monkeypatch.setattr(
+        "costflow.services.data_sources.read_external_cost_file_rows",
+        _fake_read_rows,
+    )
+    worker = DataSourceImportWorker(
+        "file",
+        "dynamic.xlsx",
+        object(),
+        import_adapter=_FakeAdapter(),
+        valid_cost_codes={"04-02-0010"},
+    )
+    results = []
+    failures = []
+    worker.finished_ok.connect(lambda report: results.append(report))
+    worker.failed.connect(lambda message: failures.append(message))
+
+    worker.run()
+
+    assert failures == []
+    assert results
+    assert results[0].rows_imported == 1
+    assert captured["source_key"] == "scope.dynamic_cost"
+    assert captured["source_detail"] == "dynamic.xlsx"
+    assert captured["matched_columns"]["cost_code"] == "Cost Code"
+    assert captured["rows"][0]["cost_code"] == "04-02-0010"
+    assert captured["rows"][0]["dynamic_cost"] == 125.0
+
+
 def test_split_worker_empty_emits_finished(qapp):
     worker = SplitPrecomputeWorker([], _FakeEngine(), _FakeCache(), "wb.xlsm", "fp")
     results = []

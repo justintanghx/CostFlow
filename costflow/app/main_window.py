@@ -199,6 +199,8 @@ class MainWindow(
         self._costflow_cost_codes = None
         self._costflow_projects = None
         self._costflow_vendors = None
+        self._business_api_master_index_source = "local_db"
+        self._business_api_master_index_snapshot_versions = {}
         self._costflow_split_engine = None
         # Batch A v2 grid state.
         self._costflow_records = []  # List[Record] from costflow.loader
@@ -460,6 +462,7 @@ class MainWindow(
                 "_v2_reconcile_action",
                 "_v2_ai_settings_action",
                 "_v2_admin_log_action",
+                "_v2_cloud_jobs_action",
             ):
                 act = getattr(self, name, None)
                 if act is not None:
@@ -575,6 +578,22 @@ class MainWindow(
             QMessageBox.warning(self, "同步失败", f"无法打开同步失败窗口：\n{e}")
         finally:
             self._v2_refresh_conflict_badge()
+
+    def _v2_show_cloud_jobs(self) -> None:
+        """Open the staged business-api job inventory dialog for admins."""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        try:
+            from costflow.views.cloud_jobs_dialog import CloudJobsDialog
+
+            CloudJobsDialog(
+                db,
+                getattr(self, "_costflow_cloud", None),
+                parent=self,
+            ).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "云端任务", f"无法打开云端任务窗口：\n{e}")
 
     def _v2_show_local_rescue(self) -> None:
         db = getattr(self, "_costflow_db", None)
@@ -1756,6 +1775,24 @@ class MainWindow(
             from costflow.db import DataSourceMetaDAO
 
             self.source_meta = DataSourceMetaDAO(self._costflow_db).all()
+            try:
+                from costflow.services.business_api_read_models import (
+                    business_api_read_models_enabled,
+                    load_external_costs_for_desktop,
+                )
+
+                if business_api_read_models_enabled(self._costflow_db):
+                    external_costs = load_external_costs_for_desktop(
+                        self._costflow_db,
+                        getattr(self, "_costflow_cloud", None),
+                        source_key="scope.dynamic_cost",
+                    )
+                    if external_costs.source_meta:
+                        self.source_meta["scope.dynamic_cost"] = dict(
+                            external_costs.source_meta
+                        )
+            except Exception as e:
+                print(f"load external cost source meta warning: {e}")
         except Exception as e:
             print(f"load source meta warning: {e}")
             self.source_meta = {}
@@ -2541,6 +2578,8 @@ class MainWindow(
         # S4(审计 H1): 同步失败(死队列)面板 —— 列出推送失败卡死的改动+真因+重试全部。默认隐藏, 有 dead 才显。
         self._v2_dead_action = account_menu.addAction("同步失败…", self._v2_show_dead_queue)
         self._v2_dead_action.setVisible(False)
+        self._v2_cloud_jobs_action = account_menu.addAction("云端任务…", self._v2_show_cloud_jobs)
+        self._v2_cloud_jobs_action.setVisible(False)
         self._v2_local_rescue_action = account_menu.addAction(
             "本地数据救援…", self._v2_show_local_rescue
         )
@@ -4507,8 +4546,11 @@ class MainWindow(
         return self._v2_open_scoped_cost_summary_window("project_id", project_id)
 
     def _v2_scoped_summary_rows(self, scope_type: str, scope_key: str, scope_keys=None):
+        from costflow.services.project_views import CostSummaryFilter
         from costflow.services.scoped_views import Scope, ScopedViewService
         from costflow.views.grid import GridRow
+        from costflow.views.presenter import build_cost_summary_rows
+        from costflow.views.scoped_workbench_dialog import _scoped_confirmed_summary_rows
 
         if self._costflow_db is None:
             return []
@@ -4523,6 +4565,29 @@ class MainWindow(
                     scope_key_fallback=str(scope_key or ""),
                 )
             return []
+        try:
+            filters = CostSummaryFilter(
+                cost_owners=frozenset(scope.keys()) if scope.scope_type == "cost_owner" else frozenset(),
+                project_types=(
+                    frozenset(scope.keys()) if scope.scope_type == "project_type" else frozenset()
+                ),
+                project_ids=frozenset(scope.keys()) if scope.scope_type == "project_id" else frozenset(),
+            )
+            api_view = self._v2_scoped_cost_summary_api_view(scope, filters=filters)
+            if api_view is not None:
+                rows = _scoped_confirmed_summary_rows(
+                    build_cost_summary_rows(
+                        self._costflow_db,
+                        filters=filters,
+                        user_id=self._current_user_id(),
+                        include_unconfirmed=False,
+                        presented_view=api_view,
+                    )
+                )
+                if rows:
+                    return rows
+        except Exception as e:
+            print(f"_v2_scoped_summary_rows api warning: {e}")
         view = ScopedViewService(self._costflow_db).cost_summary(scope)
         rows = []
         for row in view.rows:
@@ -4542,6 +4607,92 @@ class MainWindow(
             scope,
             scope_key_fallback=str(scope_key or ""),
         )
+
+    def _v2_scoped_cost_summary_api_view(self, scope, *, filters=None):
+        from costflow.services.business_api_read_models import (
+            load_cost_summary_view_for_desktop,
+        )
+        from costflow.services.project_views import CostSummaryFilter
+
+        if self._costflow_db is None:
+            return None
+        filters = filters or CostSummaryFilter(
+            cost_owners=frozenset(scope.keys()) if scope.scope_type == "cost_owner" else frozenset(),
+            project_types=(
+                frozenset(scope.keys()) if scope.scope_type == "project_type" else frozenset()
+            ),
+            project_ids=frozenset(scope.keys()) if scope.scope_type == "project_id" else frozenset(),
+        )
+        return load_cost_summary_view_for_desktop(
+            self._costflow_db,
+            getattr(self, "_costflow_cloud", None),
+            filters=filters,
+            user_id=self._current_user_id(),
+            include_unconfirmed=False,
+        ).view
+
+    def _v2_scoped_project_info_rows(self, scope) -> list:
+        from costflow.services.scoped_views import ScopedViewService
+        from costflow.views.presenter import build_project_info_rows
+
+        if self._costflow_db is None:
+            return []
+        project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+        if not project_ids:
+            return []
+        try:
+            from costflow.services.business_api_read_models import (
+                load_project_info_view_for_desktop,
+            )
+
+            api_view = load_project_info_view_for_desktop(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).view
+            rows = build_project_info_rows(
+                self._costflow_db,
+                presented_view=api_view,
+            )
+        except Exception as e:
+            print(f"_v2_scoped_project_info_rows api warning: {e}")
+            rows = build_project_info_rows(self._costflow_db)
+        return [
+            row
+            for row in rows
+            if str(row.raw_cells.get("project_id") or "") in project_ids
+        ]
+
+    def _v2_scoped_metrics_rows(self, scope) -> list:
+        from costflow.services.analysis_views import (
+            UnifiedAnalysisPresenter,
+            build_cost_metrics_analysis_view,
+        )
+        from costflow.services.scoped_views import ScopedViewService
+        from costflow.views.grid_columns import ViewMode
+        from costflow.views.scoped_workbench_dialog import (
+            _analysis_to_grid_row,
+            _flatten_analysis_rows,
+        )
+
+        if self._costflow_db is None:
+            return []
+        try:
+            api_view = self._v2_scoped_cost_summary_api_view(scope)
+            if api_view is not None:
+                view = build_cost_metrics_analysis_view(api_view)
+                return [
+                    _analysis_to_grid_row(row, ViewMode.METRICS)
+                    for row in _flatten_analysis_rows(view.rows)
+                ]
+        except Exception as e:
+            print(f"_v2_scoped_metrics_rows api warning: {e}")
+        presenter = UnifiedAnalysisPresenter(self._costflow_db, self._costflow_cost_codes)
+        view = ScopedViewService(self._costflow_db).analysis_view(
+            scope,
+            presenter,
+            "build_cost_metrics_view",
+        )
+        return [_analysis_to_grid_row(row, ViewMode.METRICS) for row in _flatten_analysis_rows(view.rows)]
 
     def _v2_main_grid_cost_summary_rows_for_scope(self, scope, *, scope_key_fallback: str = ""):
         from costflow.views.grid import GridRow
@@ -4800,6 +4951,13 @@ class MainWindow(
             scope,
             cost_codes=self._costflow_cost_codes,
             dropdown_provider=getattr(self, "_dropdown_options", None),
+            summary_rows_provider=lambda active_scope: self._v2_scoped_summary_rows(
+                active_scope.scope_type,
+                active_scope.scope_key,
+                active_scope.keys(),
+            ),
+            project_info_rows_provider=self._v2_scoped_project_info_rows,
+            metrics_rows_provider=self._v2_scoped_metrics_rows,
             fallback_summary_rows=lambda active_scope: self._v2_scoped_summary_rows(
                 active_scope.scope_type,
                 active_scope.scope_key,
@@ -5589,13 +5747,21 @@ class MainWindow(
             except Exception:
                 scope_ids = None
         try:
-            from costflow.services.project_views import CostSummaryPresenter
+            from costflow.services.business_api_read_models import (
+                load_cost_summary_view_for_desktop,
+            )
 
             # 卡顿根治: **只取缓存, 不在 UI 线程同步重建**。结构性编辑(改项目名/cost code)使成本汇总
             # 缓存失效后, 原先这里同步重建整表卡 18.9s(只为底部状态栏一行金额)。改 cached_only=True:
             # 缓存冷 → 返回 None → 状态栏暂不显示这几项金额; 后台暖缓存(_warm_presenter_caches_async)
             # 重建好后, 下次刷新即显示。绝不为状态栏卡界面。
-            view = CostSummaryPresenter(db).build_view(include_unconfirmed=False, cached_only=True)
+            read_result = load_cost_summary_view_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+                include_unconfirmed=False,
+                cached_only=True,
+            )
+            view = read_result.view
         except Exception:
             return None
         if view is None:

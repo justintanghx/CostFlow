@@ -97,3 +97,221 @@ def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
     assert window._manual_import_done is False
+
+
+def test_manual_import_uses_flow_api_adapter_when_enabled(loaded_window, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    window = loaded_window
+    captured = {}
+
+    class _FakeAdapter:
+        def __init__(self, db, cloud):
+            captured["db"] = db
+            captured["cloud"] = cloud
+
+    def _fake_ingest(source_key, path, db, *, import_adapter=None, **_kwargs):
+        captured["source_key"] = source_key
+        captured["path"] = path
+        captured["import_adapter"] = import_adapter
+        return type(
+            "Report",
+            (),
+            {
+                "ok": True,
+                "rows_imported": 1,
+                "new_count": 0,
+                "affected_projects": [],
+                "conflicts_logged": 0,
+                "identity_migrated": 0,
+                "suspicious_amounts": [],
+                "warnings": [],
+            },
+        )()
+
+    path = tmp_path / "speed.xlsx"
+    path.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_read_models.business_api_read_models_enabled",
+        lambda _db: True,
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
+        _FakeAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.integrations.source_ingestion.ingest_source_artifact",
+        _fake_ingest,
+    )
+
+    ok = window._import_source_artifact_manual(SOURCE_SPEED_LARK)
+
+    assert ok is True
+    assert isinstance(captured["import_adapter"], _FakeAdapter)
+    assert captured["source_key"] == SOURCE_SPEED_LARK
+
+
+def test_manual_import_blocks_when_flow_api_setup_fails(loaded_window, monkeypatch, tmp_path):
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    window = loaded_window
+    path = tmp_path / "speed.xlsx"
+    path.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_read_models.business_api_read_models_enabled",
+        lambda _db: True,
+    )
+
+    class _BoomAdapter:
+        def __init__(self, *_args, **_kwargs):
+            raise RuntimeError("adapter boom")
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
+        _BoomAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.integrations.source_ingestion.ingest_source_artifact",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("should not import locally")
+        ),
+    )
+
+    assert window._import_source_artifact_manual(SOURCE_SPEED_LARK) is False
+
+
+def test_create_source_refresh_worker_uses_flow_api_adapter_when_enabled(
+    loaded_window, monkeypatch
+):
+    from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
+
+    window = loaded_window
+    captured = []
+
+    class _FakeAdapter:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+    class _FakeWorker:
+        def __init__(self, script_dir, *, import_adapter=None):
+            captured.append((script_dir, import_adapter))
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_read_models.business_api_read_models_enabled",
+        lambda _db: True,
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
+        _FakeAdapter,
+    )
+    monkeypatch.setattr("costflow.app.controllers.refresh.SpeedLarkRefreshWorker", _FakeWorker)
+    monkeypatch.setattr("costflow.app.controllers.refresh.PaymentLarkRefreshWorker", _FakeWorker)
+    monkeypatch.setattr("costflow.app.controllers.refresh.RampDataRefreshWorker", _FakeWorker)
+
+    window._create_source_refresh_worker(SOURCE_SPEED_LARK)
+    window._create_source_refresh_worker(SOURCE_PAYMENT_LARK)
+    window._create_source_refresh_worker(SOURCE_RAMP)
+
+    assert len(captured) == 3
+    assert all(script_dir == window.script_dir() for script_dir, _adapter in captured)
+    assert all(isinstance(adapter, _FakeAdapter) for _script_dir, adapter in captured)
+
+
+def test_analysis_online_source_import_uses_flow_api_adapter_when_enabled(
+    loaded_window, monkeypatch, tmp_path
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    window = loaded_window
+    captured = {}
+
+    class _FakeAdapter:
+        def __init__(self, db, cloud):
+            captured["db"] = db
+            captured["cloud"] = cloud
+
+    def _fake_ingest(source_key, path, db, *, import_adapter=None, **_kwargs):
+        captured["source_key"] = source_key
+        captured["path"] = path
+        captured["import_adapter"] = import_adapter
+        return type(
+            "Report",
+            (),
+            {
+                "ok": True,
+                "rows_imported": 1,
+                "errors": [],
+            },
+        )()
+
+    path = tmp_path / "speed.xlsx"
+    path.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_read_models.business_api_read_models_enabled",
+        lambda _db: True,
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
+        _FakeAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.integrations.source_ingestion.ingest_source_artifact",
+        _fake_ingest,
+    )
+    monkeypatch.setattr(window, "load_default_excel", lambda *args, **kwargs: None)
+
+    window._v2_import_online_source_file(SOURCE_SPEED_LARK)
+
+    assert isinstance(captured["import_adapter"], _FakeAdapter)
+    assert captured["source_key"] == SOURCE_SPEED_LARK
+
+
+def test_analysis_online_source_import_blocks_when_flow_api_setup_fails(
+    loaded_window, monkeypatch, tmp_path
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    from costflow.constants import SOURCE_SPEED_LARK
+
+    window = loaded_window
+    path = tmp_path / "speed.xlsx"
+    path.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_read_models.business_api_read_models_enabled",
+        lambda _db: True,
+    )
+
+    class _BoomAdapter:
+        def __init__(self, *_args, **_kwargs):
+            raise RuntimeError("adapter boom")
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
+        _BoomAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.integrations.source_ingestion.ingest_source_artifact",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("should not import locally")
+        ),
+    )
+
+    window._v2_import_online_source_file(SOURCE_SPEED_LARK)

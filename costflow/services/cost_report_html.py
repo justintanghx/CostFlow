@@ -152,6 +152,22 @@ def _area(info: dict, key: str) -> float:
     return _f((info or {}).get(key))
 
 
+def _snapshot_meta_line(report: dict) -> str:
+    meta = dict((report or {}).get("report_snapshot_meta") or {})
+    report_id = str(meta.get("report_id") or "").strip()
+    snapshot_version = str(meta.get("snapshot_version") or "").strip()
+    if not report_id and not snapshot_version:
+        return ""
+    parts = []
+    if snapshot_version:
+        parts.append(f"快照版本：{_esc(snapshot_version)}")
+    if report_id:
+        parts.append(f"报告ID：{_esc(report_id)}")
+    return (
+        f"<p style='color:{_GREY}; margin:2px 0 0; font-size:12px;'>{'　'.join(parts)}</p>"
+    )
+
+
 def _info_section(snap: dict) -> str:
     """§一 项目信息: 项目名称/建筑面积/生活面积/层数/施工进展 + 拍照人/时间/预算版本(表格)。"""
     info = snap.get("project_info") or {}
@@ -490,6 +506,7 @@ def render_dynamic_report_html(report: dict) -> str:
         f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or '成本报告')}</h1>"
         f"<p style='color:{_GREY}; margin-top:0;'>编制人：{_esc(report.get('generated_by')) or '—'}　"
         f"生成时间：{_esc(report.get('generated_at')) or '—'}</p>"
+        f"{_snapshot_meta_line(report)}"
     )
     body = [cover]
     if len(projects) > 1:
@@ -651,6 +668,7 @@ def render_post_eval_html(report: dict) -> str:
         f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>成本后评估</h1>"
         f"<p style='color:{_GREY}; margin-top:0;'>编制人：{_esc(report.get('generated_by')) or '—'}　"
         f"生成时间：{_esc(report.get('generated_at')) or '—'}</p>"
+        f"{_snapshot_meta_line(report)}"
     )
     body = [cover]
     if len(projects) > 1:

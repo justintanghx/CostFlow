@@ -6,8 +6,9 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, Optional, TypeVar
+from typing import Any, TypeVar
 
 from ..db import Database
 from .split_cache import SQLITE_FLOW_SOURCE, compute_cache_fingerprint
@@ -107,12 +108,12 @@ class CacheCoordinator:
         self.db = db
         self._max_entries = max(8, int(max_entries))
         self._lock = threading.RLock()  # 保护 _memory dict 的短临界区 (+ flag OFF 时的整段)
-        self._memory: Dict[str, tuple[str, Any, float]] = {}
-        self._revision_memo: Dict[tuple[str, str], str] = {}
+        self._memory: dict[str, tuple[str, Any, float]] = {}
+        self._revision_memo: dict[tuple[str, str], str] = {}
         # 修#5-C: per-key 锁。同 cache_key 串行 (builder + 写盘), 不同 key 并行 (不再全局抢锁)。
         # _locks 不主动清理 (清理 while-held 会致同 key 两线程拿到不同锁对象 → 失去互斥, 这正是
         # 对抗审查担心的)。锁对象 ~50B, cache_key 按 namespace+内容指纹有界, 不会无限膨胀。
-        self._locks: Dict[str, threading.RLock] = {}
+        self._locks: dict[str, threading.RLock] = {}
         self._locks_guard = threading.Lock()  # 只保护 _locks dict 自身的 get-or-create
         self._ensure_table()
 
@@ -287,14 +288,27 @@ class CacheCoordinator:
             if namespace is None:
                 self._memory.clear()
                 self.db.execute("DELETE FROM presenter_cache")
+                try:
+                    from .business_api_read_models import invalidate_all_read_model_caches
+
+                    invalidate_all_read_model_caches(self.db)
+                except Exception as e:
+                    print(f"read-model cache invalidate(all) warning: {e}")
                 _emit_perf("cache.invalidate.presenter_all")
                 return
             prefix = f"{namespace}:"
             self._memory = {k: v for k, v in self._memory.items() if not k.startswith(prefix)}
             self.db.execute("DELETE FROM presenter_cache WHERE namespace=?", (namespace,))
+            if namespace in {"cost_summary", "project_info"}:
+                try:
+                    from .business_api_read_models import invalidate_read_model_cache
+
+                    invalidate_read_model_cache(self.db, namespace)
+                except Exception as e:
+                    print(f"read-model cache invalidate({namespace}) warning: {e}")
             _emit_perf(f"cache.invalidate.presenter_{namespace}")
 
-    def warm(self, namespaces: Iterable[str], builders: Dict[str, Callable[[], Any]]) -> None:
+    def warm(self, namespaces: Iterable[str], builders: dict[str, Callable[[], Any]]) -> None:
         for namespace in namespaces:
             builder = builders.get(namespace)
             if builder is None:

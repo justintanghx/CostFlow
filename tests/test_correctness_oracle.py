@@ -17,6 +17,8 @@ from costflow.services.correctness_oracle import (
     view_snapshot,
 )
 
+pytestmark = pytest.mark.slow
+
 
 def _real_db_path():
     candidates = []

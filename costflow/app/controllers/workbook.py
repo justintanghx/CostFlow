@@ -14,10 +14,10 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-from costflow.paths import inputs_dir, workbook_path
+from costflow.paths import inputs_dir
 from costflow.workers import (
     ExcelLoadWorker,
     LarkProLoadWorker,
@@ -339,9 +339,15 @@ class WorkbookMixin:
 
         def run() -> None:
             try:
-                from costflow.services.project_views import CostSummaryPresenter
+                from costflow.services.business_api_read_models import (
+                    load_cost_summary_view_for_desktop,
+                )
 
-                CostSummaryPresenter(db).build_view(include_unconfirmed=False)
+                load_cost_summary_view_for_desktop(
+                    db,
+                    getattr(self, "_costflow_cloud", None),
+                    include_unconfirmed=False,
+                )
             except Exception as e:
                 print(f"presenter cache warm warning: {e}")
 
@@ -502,8 +508,31 @@ class WorkbookMixin:
             # 不动拆分缓存(随后 _maybe_start_split_precompute 自管)。
             self._v2_bump_data_gen()
             self._costflow_cost_codes = cost_codes
-            self._costflow_projects = projects
-            self._costflow_vendors = vendors
+            try:
+                from costflow.services.business_api_read_models import (
+                    invalidate_all_read_model_caches,
+                    load_master_indexes_for_desktop,
+                )
+
+                invalidate_all_read_model_caches(self._costflow_db)
+                master_indexes = load_master_indexes_for_desktop(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                    fallback_projects=projects,
+                    fallback_vendors=vendors,
+                )
+                self._costflow_projects = master_indexes.projects
+                self._costflow_vendors = master_indexes.vendors
+                self._business_api_master_index_source = master_indexes.source
+                self._business_api_master_index_snapshot_versions = dict(
+                    master_indexes.snapshot_versions
+                )
+            except Exception as e:
+                print(f"business api master-index load warning: {e}")
+                self._costflow_projects = projects
+                self._costflow_vendors = vendors
+                self._business_api_master_index_source = "local_db"
+                self._business_api_master_index_snapshot_versions = {}
             # ★性能(S5c): 供应商/数据重载 → 清承诺索引缓存 + 暖解析器缓存(否则复用旧 vendors 的解析)。
             # 新 split_engine 自带 load_worker 暖好的 _commitment_vendor_resolver, 故清控制器侧缓存即可。
             self._v2_commitment_index_cache = None
@@ -521,7 +550,7 @@ class WorkbookMixin:
                 if split_engine is not None:
                     self._costflow_split_engine = split_engine
                 else:
-                    self._costflow_split_engine = SplitEngine(projects, cost_codes)
+                    self._costflow_split_engine = SplitEngine(self._costflow_projects, cost_codes)
             except Exception as e:
                 print(f"split engine init warning: {e}")
                 self._costflow_split_engine = None

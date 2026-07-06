@@ -1,0 +1,752 @@
+"""Desktop-side helpers for business API read-model adoption.
+
+Phase 2 desktop bring-up keeps the existing SQLite presenters as the fallback
+path, but allows selected read models to come from the business API behind a
+feature flag. The first desktop cutover is master data (`projects` /
+`vendors`), because those indexes feed recognition, filters, editors and split
+engine setup across the app.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from costflow.db import DataSourceMetaDAO, ExternalCostSnapshotDAO, OffProcessCostDAO, SettingsDAO
+from costflow.master_data_sync import load_projects_from_db, load_vendors_from_db
+from costflow.project_map import ProjectIndex, VendorIndex, make_project, make_vendor
+from costflow.services.project_views import (
+    CostSummaryFilter,
+    CostSummaryPresenter,
+    FormulaLineage,
+    PresentedRow,
+    PresentedView,
+    ProjectInfoPresenter,
+)
+
+from .business_api_client import BusinessApiError, build_business_api_client_from_cloud
+
+if TYPE_CHECKING:
+    from .cloud import CloudClient
+
+
+SETTING_BUSINESS_API_READ_MODELS = "cloud.business_api_read_models"
+SETTING_READ_MODEL_CACHE_PREFIX = "business_api.read_model_cache."
+ENV_BUSINESS_API_READ_MODELS = "COSTFLOW_BUSINESS_API_READ_MODELS"
+MASTER_DATA_AFFECTED_READ_MODELS = (
+    "projects",
+    "vendors",
+    "project_info",
+    "cost_summary",
+    "permissions_self",
+)
+
+
+@dataclass(frozen=True)
+class MasterIndexReadResult:
+    projects: ProjectIndex
+    vendors: VendorIndex
+    source: str
+    snapshot_versions: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ReadModelViewResult:
+    view: PresentedView | None
+    source: str
+    snapshot_version: str = ""
+
+
+@dataclass(frozen=True)
+class EditBusinessPermissionResult:
+    allowed: bool
+    reason: str
+    source: str
+    snapshot_version: str = ""
+
+
+@dataclass(frozen=True)
+class ExternalCostReadResult:
+    rows_by_cost_code: dict[str, dict[str, Any]]
+    source_meta: dict[str, Any]
+    source: str
+    snapshot_version: str = ""
+
+
+@dataclass(frozen=True)
+class OffProcessCostReadResult:
+    rows: list[dict[str, Any]]
+    source: str
+    snapshot_version: str = ""
+
+
+def business_api_read_models_enabled(db) -> bool:
+    raw = str(os.environ.get(ENV_BUSINESS_API_READ_MODELS, "") or "").strip()
+    if raw:
+        return raw.casefold() in {"1", "true", "yes", "on"}
+    try:
+        stored = str(SettingsDAO(db).get(SETTING_BUSINESS_API_READ_MODELS, "0") or "0").strip()
+    except Exception:
+        stored = "0"
+    return stored.casefold() in {"1", "true", "yes", "on"}
+
+
+def cache_read_model_envelope(
+    db,
+    read_model: str,
+    envelope: dict[str, Any],
+    *,
+    scope: dict[str, Any] | None = None,
+) -> None:
+    SettingsDAO(db).set(
+        _cache_key(read_model, scope=scope or _scope_from_envelope(envelope)),
+        json.dumps(dict(envelope or {}), ensure_ascii=False, sort_keys=True),
+    )
+
+
+def load_cached_read_model_envelope(
+    db,
+    read_model: str,
+    *,
+    scope: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    try:
+        raw = str(SettingsDAO(db).get(_cache_key(read_model, scope=scope), "") or "").strip()
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def invalidate_read_model_cache(
+    db,
+    read_model: str,
+    *,
+    scope: dict[str, Any] | None = None,
+) -> None:
+    key_prefix = f"{SETTING_READ_MODEL_CACHE_PREFIX}{str(read_model or '').strip()}"
+    normalized_scope = _normalize_scope(scope)
+    if normalized_scope:
+        db.execute(
+            "DELETE FROM settings WHERE key=?",
+            (_cache_key(read_model, scope=normalized_scope),),
+        )
+        return
+    db.execute(
+        "DELETE FROM settings WHERE key=? OR key LIKE ?",
+        (key_prefix, f"{key_prefix}.%"),
+    )
+
+
+def invalidate_all_read_model_caches(db) -> None:
+    db.execute(
+        "DELETE FROM settings WHERE key LIKE ?",
+        (f"{SETTING_READ_MODEL_CACHE_PREFIX}%",),
+    )
+
+
+def invalidate_read_model_caches_for_refresh_hint(
+    db,
+    refresh_hint: str,
+    *,
+    changed: bool,
+) -> None:
+    if not changed:
+        return
+    hint = str(refresh_hint or "").strip()
+    if not hint or hint == "status_only":
+        return
+    if hint in {"master_data_changed", "current_row_only"}:
+        for read_model in MASTER_DATA_AFFECTED_READ_MODELS:
+            invalidate_read_model_cache(db, read_model)
+        return
+    invalidate_all_read_model_caches(db)
+
+
+def load_master_indexes_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    fallback_projects: ProjectIndex | None = None,
+    fallback_vendors: VendorIndex | None = None,
+) -> MasterIndexReadResult:
+    if not business_api_read_models_enabled(db):
+        return MasterIndexReadResult(
+            projects=_fallback_projects(db, fallback_projects),
+            vendors=_fallback_vendors(db, fallback_vendors),
+            source="local_db",
+        )
+
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            project_envelope = client.read_projects()
+            vendor_envelope = client.read_vendors()
+            cache_read_model_envelope(db, "projects", project_envelope)
+            cache_read_model_envelope(db, "vendors", vendor_envelope)
+            return MasterIndexReadResult(
+                projects=_projects_from_envelope(project_envelope),
+                vendors=_vendors_from_envelope(vendor_envelope),
+                source="api_live",
+                snapshot_versions={
+                    "projects": str(project_envelope.get("snapshot_version") or ""),
+                    "vendors": str(vendor_envelope.get("snapshot_version") or ""),
+                },
+            )
+    except BusinessApiError as exc:
+        print(f"business api master-index read warning: {exc}")
+    except Exception as exc:
+        print(f"business api master-index unexpected warning: {exc}")
+
+    project_envelope = load_cached_read_model_envelope(db, "projects")
+    vendor_envelope = load_cached_read_model_envelope(db, "vendors")
+    if project_envelope and vendor_envelope:
+        return MasterIndexReadResult(
+            projects=_projects_from_envelope(project_envelope),
+            vendors=_vendors_from_envelope(vendor_envelope),
+            source="api_cache",
+            snapshot_versions={
+                "projects": str(project_envelope.get("snapshot_version") or ""),
+                "vendors": str(vendor_envelope.get("snapshot_version") or ""),
+            },
+        )
+
+    return MasterIndexReadResult(
+        projects=_fallback_projects(db, fallback_projects),
+        vendors=_fallback_vendors(db, fallback_vendors),
+        source="local_db",
+    )
+
+
+def load_project_info_view_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    fallback_view: PresentedView | None = None,
+) -> ReadModelViewResult:
+    local_view = fallback_view or ProjectInfoPresenter(db).build_view()
+    if not business_api_read_models_enabled(db):
+        return ReadModelViewResult(view=local_view, source="local_db")
+
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_project_info()
+            cache_read_model_envelope(db, "project_info", envelope)
+            return ReadModelViewResult(
+                view=_presented_view_from_envelope(envelope),
+                source="api_live",
+                snapshot_version=str(envelope.get("snapshot_version") or ""),
+            )
+    except BusinessApiError as exc:
+        print(f"business api project-info read warning: {exc}")
+    except Exception as exc:
+        print(f"business api project-info unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "project_info")
+    if cached:
+        return ReadModelViewResult(
+            view=_presented_view_from_envelope(cached),
+            source="api_cache",
+            snapshot_version=str(cached.get("snapshot_version") or ""),
+        )
+    return ReadModelViewResult(view=local_view, source="local_db")
+
+
+def load_cost_summary_view_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    filters: CostSummaryFilter | None = None,
+    user_id: str = "local",
+    include_unconfirmed: bool = True,
+    cached_only: bool = False,
+    fallback_view: PresentedView | None = None,
+) -> ReadModelViewResult:
+    filters = filters or CostSummaryFilter.empty()
+    local_view = fallback_view
+    if local_view is None and not cached_only:
+        local_view = CostSummaryPresenter(db).build_view(
+            filters=filters,
+            user_id=user_id,
+            include_unconfirmed=include_unconfirmed,
+        )
+    if local_view is None and cached_only and not business_api_read_models_enabled(db):
+        local_view = CostSummaryPresenter(db).build_view(
+            filters=filters,
+            user_id=user_id,
+            include_unconfirmed=include_unconfirmed,
+            cached_only=True,
+        )
+    if not business_api_read_models_enabled(db):
+        return ReadModelViewResult(view=local_view, source="local_db")
+
+    scope = _cost_summary_scope(
+        filters=filters,
+        user_id=user_id,
+        include_unconfirmed=include_unconfirmed,
+        cached_only=cached_only,
+    )
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_cost_summary(
+                project_ids=tuple(sorted(filters.project_ids)),
+                project_types=tuple(sorted(filters.project_types)),
+                cost_owners=tuple(sorted(filters.cost_owners)),
+                include_unconfirmed=include_unconfirmed,
+                cached_only=cached_only,
+            )
+            cache_read_model_envelope(db, "cost_summary", envelope, scope=scope)
+            view = _presented_view_from_envelope(envelope)
+            if view is None and cached_only:
+                return ReadModelViewResult(
+                    view=None,
+                    source="api_live",
+                    snapshot_version=str(envelope.get("snapshot_version") or ""),
+                )
+            return ReadModelViewResult(
+                view=view,
+                source="api_live",
+                snapshot_version=str(envelope.get("snapshot_version") or ""),
+            )
+    except BusinessApiError as exc:
+        print(f"business api cost-summary read warning: {exc}")
+    except Exception as exc:
+        print(f"business api cost-summary unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "cost_summary", scope=scope)
+    if cached:
+        view = _presented_view_from_envelope(cached)
+        if view is not None:
+            return ReadModelViewResult(
+                view=view,
+                source="api_cache",
+                snapshot_version=str(cached.get("snapshot_version") or ""),
+            )
+        if cached_only:
+            return ReadModelViewResult(
+                view=None,
+                source="api_cache",
+                snapshot_version=str(cached.get("snapshot_version") or ""),
+            )
+    return ReadModelViewResult(view=local_view, source="local_db")
+
+
+def load_edit_business_permission_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    user_id: str,
+    project_uid: str,
+) -> EditBusinessPermissionResult:
+    fallback = _local_edit_business_permission(
+        db,
+        user_id=user_id,
+        project_uid=project_uid,
+    )
+    if not business_api_read_models_enabled(db):
+        return fallback
+
+    scope = {"user_id": str(user_id or ""), "project_uid": str(project_uid or "")}
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_self_permissions(project_uid=project_uid)
+            cache_read_model_envelope(db, "permissions_self", envelope, scope=scope)
+            parsed = _edit_business_permission_from_envelope(
+                envelope,
+                source="api_live",
+            )
+            if parsed is not None:
+                return parsed
+    except BusinessApiError as exc:
+        print(f"business api permission read warning: {exc}")
+    except Exception as exc:
+        print(f"business api permission unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "permissions_self", scope=scope)
+    if cached:
+        parsed = _edit_business_permission_from_envelope(
+            cached,
+            source="api_cache",
+        )
+        if parsed is not None:
+            return parsed
+    return fallback
+
+
+def load_external_costs_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    source_key: str = "scope.dynamic_cost",
+) -> ExternalCostReadResult:
+    clean_source_key = str(source_key or "").strip() or "scope.dynamic_cost"
+    local_fallback = _local_external_costs(db, clean_source_key)
+    if not business_api_read_models_enabled(db):
+        return ExternalCostReadResult(
+            rows_by_cost_code=local_fallback[0],
+            source_meta=local_fallback[1],
+            source="local_db",
+        )
+
+    scope = {"source_key": clean_source_key}
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_external_costs(source_key=clean_source_key)
+            cache_read_model_envelope(db, "external_costs", envelope, scope=scope)
+            parsed = _external_costs_from_envelope(
+                envelope,
+                source="api_live",
+            )
+            if parsed is not None:
+                return parsed
+    except BusinessApiError as exc:
+        print(f"business api external-cost read warning: {exc}")
+    except Exception as exc:
+        print(f"business api external-cost unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "external_costs", scope=scope)
+    if cached:
+        parsed = _external_costs_from_envelope(
+            cached,
+            source="api_cache",
+        )
+        if parsed is not None:
+            return parsed
+
+    return ExternalCostReadResult(
+        rows_by_cost_code=local_fallback[0],
+        source_meta=local_fallback[1],
+        source="local_db",
+    )
+
+
+def load_off_process_costs_for_desktop(
+    db,
+    cloud: CloudClient | None,
+) -> OffProcessCostReadResult:
+    local_fallback = _local_off_process_costs(db)
+    if not business_api_read_models_enabled(db):
+        return OffProcessCostReadResult(
+            rows=local_fallback,
+            source="local_db",
+        )
+
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_off_process_costs()
+            cache_read_model_envelope(db, "off_process_costs", envelope)
+            parsed = _off_process_costs_from_envelope(
+                envelope,
+                source="api_live",
+            )
+            if parsed is not None:
+                return parsed
+    except BusinessApiError as exc:
+        print(f"business api off-process read warning: {exc}")
+    except Exception as exc:
+        print(f"business api off-process unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "off_process_costs")
+    if cached:
+        parsed = _off_process_costs_from_envelope(
+            cached,
+            source="api_cache",
+        )
+        if parsed is not None:
+            return parsed
+
+    return OffProcessCostReadResult(
+        rows=local_fallback,
+        source="local_db",
+    )
+
+
+def _fallback_projects(db, fallback: ProjectIndex | None) -> ProjectIndex:
+    return fallback if fallback is not None else load_projects_from_db(db)
+
+
+def _fallback_vendors(db, fallback: VendorIndex | None) -> VendorIndex:
+    return fallback if fallback is not None else load_vendors_from_db(db)
+
+
+def _local_external_costs(
+    db,
+    source_key: str,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    clean_source_key = str(source_key or "").strip()
+    rows_by_cost_code = ExternalCostSnapshotDAO(db).latest_for_source(clean_source_key)
+    source_meta = DataSourceMetaDAO(db).get(clean_source_key) or {
+        "source_key": clean_source_key,
+        "updated_at": 0.0,
+        "status": "",
+        "detail": "",
+        "excel_path": "",
+    }
+    return rows_by_cost_code, source_meta
+
+
+def _local_off_process_costs(db) -> list[dict[str, Any]]:
+    if db is None:
+        return []
+    return OffProcessCostDAO(db).list("local")
+
+
+def _cache_key(read_model: str, *, scope: dict[str, Any] | None = None) -> str:
+    read_model = str(read_model or "").strip()
+    normalized_scope = _normalize_scope(scope)
+    if not normalized_scope:
+        return f"{SETTING_READ_MODEL_CACHE_PREFIX}{read_model}"
+    canonical = json.dumps(
+        normalized_scope, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return f"{SETTING_READ_MODEL_CACHE_PREFIX}{read_model}.{digest}"
+
+
+def _projects_from_envelope(envelope: dict[str, Any]) -> ProjectIndex:
+    items = _payload_rows(envelope)
+    projects = []
+    for row in items:
+        project_uid = str(row.get("project_uid") or row.get("project_id") or "").strip()
+        project_name = str(row.get("project_name") or row.get("name") or "").strip()
+        if not project_uid and not project_name:
+            continue
+        explicit_parent_uid = str(row.get("explicit_parent_uid") or "").strip() or None
+        project_number = str(row.get("project_number") or project_uid).strip()
+        projects.append(
+            make_project(
+                project_uid,
+                project_name,
+                explicit_parent_uid,
+                project_number=project_number,
+            )
+        )
+    return ProjectIndex(projects)
+
+
+def _vendors_from_envelope(envelope: dict[str, Any]) -> VendorIndex:
+    items = _payload_rows(envelope)
+    vendors = []
+    for row in items:
+        vendor_uid = str(row.get("vendor_uid") or row.get("vendor_id") or "").strip()
+        vendor_name = str(row.get("vendor_name") or row.get("name") or "").strip()
+        if not vendor_uid and not vendor_name:
+            continue
+        vendor_number = str(row.get("vendor_number") or vendor_uid).strip()
+        vendors.append(make_vendor(vendor_uid, vendor_name, vendor_number=vendor_number))
+    return VendorIndex(vendors)
+
+
+def _payload_rows(envelope: dict[str, Any]) -> list[dict[str, Any]]:
+    payload = envelope.get("payload")
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    return []
+
+
+def _scope_from_envelope(envelope: dict[str, Any]) -> dict[str, Any]:
+    scope = envelope.get("scope")
+    return scope if isinstance(scope, dict) else {}
+
+
+def _normalize_scope(scope: dict[str, Any] | None) -> dict[str, Any]:
+    if not scope:
+        return {}
+    normalized: dict[str, Any] = {}
+    for key, value in scope.items():
+        if isinstance(value, (list, tuple, set, frozenset)):
+            normalized[str(key)] = [str(item) for item in value]
+        elif isinstance(value, dict):
+            normalized[str(key)] = _normalize_scope(value)
+        else:
+            normalized[str(key)] = value
+    return normalized
+
+
+def _cost_summary_scope(
+    *,
+    filters: CostSummaryFilter,
+    user_id: str,
+    include_unconfirmed: bool,
+    cached_only: bool,
+) -> dict[str, Any]:
+    return {
+        "user_id": str(user_id or ""),
+        "project_ids": tuple(sorted(filters.project_ids)),
+        "project_types": tuple(sorted(filters.project_types)),
+        "cost_owners": tuple(sorted(filters.cost_owners)),
+        "include_unconfirmed": bool(include_unconfirmed),
+        "cached_only": bool(cached_only),
+    }
+
+
+def _presented_view_from_envelope(envelope: dict[str, Any]) -> PresentedView | None:
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    return _presented_view_from_payload(payload)
+
+
+def _presented_view_from_payload(payload: dict[str, Any]) -> PresentedView:
+    rows = []
+    for row in payload.get("rows") or ():
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            PresentedRow(
+                row_key=str(row.get("row_key") or ""),
+                section=str(row.get("section") or ""),
+                values=dict(row.get("values") or {}),
+                lineage=_lineage_map(row.get("lineage")),
+            )
+        )
+    hidden_columns = tuple(str(item) for item in payload.get("hidden_columns") or ())
+    custom_columns = tuple(
+        item for item in (payload.get("custom_columns") or ()) if isinstance(item, dict)
+    )
+    return PresentedView(
+        view_key=str(payload.get("view_key") or ""),
+        rows=tuple(rows),
+        hidden_columns=hidden_columns,
+        custom_columns=custom_columns,
+    )
+
+
+def _edit_business_permission_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    source: str,
+) -> EditBusinessPermissionResult | None:
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    actions = payload.get("actions")
+    if not isinstance(actions, dict):
+        return None
+    decision = actions.get("edit_business")
+    if not isinstance(decision, dict):
+        return None
+    return EditBusinessPermissionResult(
+        allowed=bool(decision.get("allowed")),
+        reason=str(decision.get("reason") or ""),
+        source=source,
+        snapshot_version=str(envelope.get("snapshot_version") or ""),
+    )
+
+
+def _external_costs_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    source: str,
+) -> ExternalCostReadResult | None:
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    rows = payload.get("rows_by_cost_code")
+    if not isinstance(rows, dict):
+        return None
+    rows_by_cost_code = {
+        str(cost_code): dict(value)
+        for cost_code, value in rows.items()
+        if str(cost_code or "").strip() and isinstance(value, dict)
+    }
+    source_meta = payload.get("source_meta")
+    clean_source_key = str(payload.get("source_key") or _scope_from_envelope(envelope).get("source_key") or "").strip()
+    if not isinstance(source_meta, dict):
+        source_meta = {
+            "source_key": clean_source_key,
+            "updated_at": 0.0,
+            "status": "",
+            "detail": "",
+            "excel_path": "",
+        }
+    return ExternalCostReadResult(
+        rows_by_cost_code=rows_by_cost_code,
+        source_meta=dict(source_meta),
+        source=source,
+        snapshot_version=str(envelope.get("snapshot_version") or ""),
+    )
+
+
+def _off_process_costs_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    source: str,
+) -> OffProcessCostReadResult | None:
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    raw_rows = payload.get("rows")
+    if not isinstance(raw_rows, list):
+        return None
+    rows = [dict(row) for row in raw_rows if isinstance(row, dict)]
+    return OffProcessCostReadResult(
+        rows=rows,
+        source=source,
+        snapshot_version=str(envelope.get("snapshot_version") or ""),
+    )
+
+
+def _lineage_map(value: Any) -> dict[str, FormulaLineage]:
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, FormulaLineage] = {}
+    for field_key, raw in value.items():
+        if not isinstance(raw, dict):
+            continue
+        out[str(field_key)] = FormulaLineage(
+            field_key=str(raw.get("field_key") or field_key or ""),
+            label=str(raw.get("label") or ""),
+            formula=str(raw.get("formula") or ""),
+            value=raw.get("value"),
+            inputs=dict(raw.get("inputs") or {}),
+            source_filters=dict(raw.get("source_filters") or {}),
+            included_record_keys=tuple(str(item) for item in raw.get("included_record_keys") or ()),
+            included_split_row_ids=tuple(
+                str(item) for item in raw.get("included_split_row_ids") or ()
+            ),
+            included_budget_row_ids=tuple(
+                str(item) for item in raw.get("included_budget_row_ids") or ()
+            ),
+            included_contract_ids=tuple(
+                str(item) for item in raw.get("included_contract_ids") or ()
+            ),
+            included_override_ids=tuple(
+                str(item) for item in raw.get("included_override_ids") or ()
+            ),
+            warnings=tuple(str(item) for item in raw.get("warnings") or ()),
+        )
+    return out
+
+
+def _local_edit_business_permission(
+    db,
+    *,
+    user_id: str,
+    project_uid: str,
+) -> EditBusinessPermissionResult:
+    from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+
+    decision = PermissionService(db).check(
+        str(user_id or ""),
+        ACTION_EDIT_BUSINESS,
+        scope={"project_id": str(project_uid or "")},
+    )
+    return EditBusinessPermissionResult(
+        allowed=bool(decision.allowed),
+        reason=str(decision.reason or ""),
+        source="local_db",
+    )

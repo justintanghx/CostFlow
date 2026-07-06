@@ -1,5 +1,7 @@
 import unittest
 
+import pytest
+
 from costflow.amount_classifier import (
     BASIS_AVERAGE,
     BASIS_CALC,
@@ -7,6 +9,8 @@ from costflow.amount_classifier import (
     BASIS_RATIO,
     classify_and_split,
 )
+
+pytestmark = pytest.mark.unit
 
 
 class AmountClassifierTest(unittest.TestCase):

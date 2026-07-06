@@ -81,11 +81,28 @@ def test_cloud_migration_readiness_reports_orphans_and_sync_state(tmp_path) -> N
     assert project_master.unresolved_conflict_count == 1
     assert project_profile.orphan_reference_count == 1
     assert cell_state.orphan_reference_count == 1
+    assert "cloud_project_master" in report.summary["pending_sync_tables"]
+    assert "cloud_project_master" in report.summary["conflict_tables"]
     assert "cloud_project_profile" in report.summary["orphan_tables"]
+    assert "cell_state" in report.summary["blocker_tables"]["critical"]
 
 
 def test_cloud_migration_readiness_writes_json_and_markdown(tmp_path) -> None:
     db = open_db(str(tmp_path / "write.db"))
+    db.execute(
+        """
+        INSERT INTO sync_queue(entity_type, entity_key, action, payload_json, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?)
+        """,
+        ("project_master", "proj-pending", "upsert", "{}", 1.0, 1.0),
+    )
+    db.execute(
+        """
+        INSERT INTO conflict_log(entity_type, entity_key, field_key, local_value, remote_value, created_at, payload_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("project_master", "proj-pending", "project_name", "Local", "Remote", 1.0, "{}"),
+    )
     report = build_cloud_migration_readiness(db, database_path=str(tmp_path / "write.db"))
     json_path, markdown_path = write_cloud_migration_readiness_report(
         report,
@@ -105,6 +122,8 @@ def test_cloud_migration_readiness_writes_json_and_markdown(tmp_path) -> None:
         markdown = handle.read()
     assert "# Cloud Migration Readiness" in markdown
     assert "`flow_transactions`" in markdown
+    assert "## Tables With Pending Sync" in markdown
+    assert "## Tables With Unresolved Conflicts" in markdown
 
 
 def test_cloud_migration_readiness_script_runs_from_repo_root(tmp_path) -> None:

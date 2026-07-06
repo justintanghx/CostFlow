@@ -18,6 +18,7 @@ from ..db import Database
 from ..master_data_sync import LOCAL_ORG_ID
 from .project_views import (
     CostSummaryPresenter,
+    PresentedView,
     _flow_rows_by_record_id,
     _leaf_split_assignments,
     _to_float,
@@ -227,27 +228,7 @@ class UnifiedAnalysisPresenter:
 
     def _build_cost_metrics_view_uncached(self) -> AnalysisView:
         summary = CostSummaryPresenter(self.db, org_id=self.org_id).build_view()
-        rows = []
-        for row in summary.confirmed_rows:
-            values = dict(row.values)
-            rows.append(
-                AnalysisRow(
-                    row_key=f"metrics:{row.row_key}",
-                    section="confirmed",
-                    group_key=str(values.get("summary_project_id") or ""),
-                    values={
-                        "project_id": values.get("summary_project_id"),
-                        "project_name": values.get("summary_project_name"),
-                        "area": values.get("summary_area"),
-                        "budget_amount": values.get("summary_budget_amount"),
-                        "dynamic_cost": values.get("summary_dynamic_cost"),
-                        "budget_unit_metric": values.get("summary_budget_unit_metric"),
-                        "dynamic_unit_metric": values.get("summary_dynamic_unit_metric"),
-                    },
-                    children=(),
-                )
-            )
-        return AnalysisView(VIEW_COST_METRICS, tuple(rows))
+        return build_cost_metrics_analysis_view(summary)
 
     def _detail_rows(self) -> list[AnalysisRow]:
         flow_by_record = _flow_rows_by_record_id(self.db)
@@ -306,6 +287,30 @@ class UnifiedAnalysisPresenter:
         if group_by == FLOW_GROUP_TIME:
             return (row.values.get("time_key") or "", row.values.get("record_key") or "")
         return (row.values.get(group_by) or "", row.values.get("record_key") or "")
+
+
+def build_cost_metrics_analysis_view(summary: PresentedView) -> AnalysisView:
+    rows = []
+    for row in summary.confirmed_rows:
+        values = dict(row.values)
+        rows.append(
+            AnalysisRow(
+                row_key=f"metrics:{row.row_key}",
+                section="confirmed",
+                group_key=str(values.get("summary_project_id") or ""),
+                values={
+                    "project_id": values.get("summary_project_id"),
+                    "project_name": values.get("summary_project_name"),
+                    "area": values.get("summary_area"),
+                    "budget_amount": values.get("summary_budget_amount"),
+                    "dynamic_cost": values.get("summary_dynamic_cost"),
+                    "budget_unit_metric": values.get("summary_budget_unit_metric"),
+                    "dynamic_unit_metric": values.get("summary_dynamic_unit_metric"),
+                },
+                children=(),
+            )
+        )
+    return AnalysisView(VIEW_COST_METRICS, tuple(rows))
 
 
 def _flow_cost_code_for_split(db: Database, row_id: str, flow: Mapping[str, Any]) -> str:

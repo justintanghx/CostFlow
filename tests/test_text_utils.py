@@ -9,6 +9,8 @@ import pytest
 from costflow import text_utils as tu
 from costflow.constants import SAVE_MODE_COST_CODE, SAVE_MODE_DIRECT, SAVE_MODE_FLAT
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.mark.parametrize(
     "value,expected",

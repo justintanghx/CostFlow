@@ -1,0 +1,103 @@
+"""Authentication boundary for the CostFlow business API."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+import httpx
+
+from .config import Settings
+from .models import TokenResponse, UserContext
+
+
+class AuthError(Exception):
+    """Raised when the caller cannot be authenticated."""
+
+
+class AuthBackend(Protocol):
+    async def sign_in(self, username: str, password: str) -> TokenResponse:
+        """Return Supabase-compatible tokens for username/password."""
+
+    async def user_from_bearer(self, token: str) -> UserContext:
+        """Return the authenticated user for an access token."""
+
+
+def username_to_email(username: str, domain: str) -> str:
+    value = (username or "").strip()
+    if not value:
+        return ""
+    if "@" in value:
+        return value.lower()
+    return f"{value.lower()}@{domain}"
+
+
+class SupabaseAuthBackend:
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    async def sign_in(self, username: str, password: str) -> TokenResponse:
+        if not self._settings.supabase_anon_key:
+            raise AuthError("SUPABASE_ANON_KEY is not configured")
+        email = username_to_email(username, self._settings.internal_email_domain)
+        payload = {"email": email, "password": password}
+        headers = {"apikey": self._settings.supabase_anon_key}
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._settings.request_timeout_seconds,
+                verify=self._settings.verify_tls,
+            ) as client:
+                response = await client.post(
+                    f"{self._settings.gotrue_url}/token?grant_type=password",
+                    headers=headers,
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            raise AuthError(f"auth backend unreachable: {exc}") from exc
+        if response.status_code != 200:
+            raise AuthError(f"login rejected ({response.status_code})")
+        data = response.json() or {}
+        return TokenResponse(
+            access_token=str(data.get("access_token") or ""),
+            refresh_token=str(data.get("refresh_token") or ""),
+            expires_in=int(data.get("expires_in") or 0),
+            token_type=str(data.get("token_type") or "bearer"),
+        )
+
+    async def user_from_bearer(self, token: str) -> UserContext:
+        token = (token or "").strip()
+        if not token:
+            raise AuthError("missing token")
+        if not self._settings.supabase_anon_key:
+            raise AuthError("SUPABASE_ANON_KEY is not configured")
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._settings.request_timeout_seconds,
+                verify=self._settings.verify_tls,
+            ) as client:
+                response = await client.get(
+                    f"{self._settings.gotrue_url}/user",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "apikey": self._settings.supabase_anon_key,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise AuthError(f"auth backend unreachable: {exc}") from exc
+        if response.status_code != 200:
+            raise AuthError(f"token rejected ({response.status_code})")
+        data = response.json() or {}
+        user_id = str(data.get("id") or "")
+        if not user_id:
+            raise AuthError("no user id in auth response")
+        metadata = data.get("user_metadata") or {}
+        app_metadata = data.get("app_metadata") or {}
+        raw_projects = app_metadata.get("project_ids") or []
+        project_ids = (
+            [str(value) for value in raw_projects] if isinstance(raw_projects, list) else []
+        )
+        return UserContext(
+            user_id=user_id,
+            role=str(app_metadata.get("role") or "editor"),
+            display_name=str(metadata.get("display_name") or ""),
+            project_ids=project_ids,
+        )

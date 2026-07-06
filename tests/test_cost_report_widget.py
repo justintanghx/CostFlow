@@ -74,6 +74,20 @@ class CostReportWidgetTest(unittest.TestCase):
         w._tabs.setCurrentWidget(w._report_post)
         self.assertIn("后评估", w.current_report_html())
 
+    def test_current_report_snapshot_meta_tracks_active_tab(self):
+        w = CostReportWidget()
+        self.addCleanup(w.deleteLater)
+        w.set_report_html(
+            dynamic_html="<p>动态报告</p>",
+            post_html="<p>后评估</p>",
+            dynamic_meta={"report_id": "report-dyn", "snapshot_version": "snap-dyn"},
+            post_meta={"report_id": "report-post", "snapshot_version": "snap-post"},
+        )
+        w._tabs.setCurrentWidget(w._report_dynamic)
+        self.assertEqual(w.current_report_snapshot_meta()["report_id"], "report-dyn")
+        w._tabs.setCurrentWidget(w._report_post)
+        self.assertEqual(w.current_report_snapshot_meta()["report_id"], "report-post")
+
     def test_select_snapshot_emits_id(self):
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)

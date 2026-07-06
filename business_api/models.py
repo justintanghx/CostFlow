@@ -1,0 +1,250 @@
+"""Shared request and response contracts for the CostFlow business API."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, NonNegativeInt
+
+
+class ApiError(BaseModel):
+    ok: Literal[False] = False
+    code: str
+    message: str
+    operation_id: str
+    diagnostics_id: str
+    retryable: bool = False
+
+
+class VersionInfo(BaseModel):
+    service: str
+    api_version: str
+    min_client_version: str
+    features: list[str]
+    offline_mode: Literal["read_only"] = "read_only"
+
+
+class HealthInfo(BaseModel):
+    ok: bool
+    service: str
+    configured: bool
+    api_version: str
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str = ""
+    expires_in: int = 0
+    token_type: str = "bearer"
+
+
+class UserContext(BaseModel):
+    user_id: str
+    role: str = "editor"
+    display_name: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+
+
+class ImpactRule(BaseModel):
+    operation: str
+    entity_type: str
+    direct_tables: list[str]
+    read_models: list[str]
+    compute_jobs: list[str]
+    cache_scopes: list[str]
+
+
+class ImpactManifest(BaseModel):
+    rules: list[ImpactRule]
+
+
+class MutationDryRunRequest(BaseModel):
+    operation: str = Field(min_length=1)
+    entity_type: str = Field(min_length=1)
+    entity_id: str | None = None
+    base_revision: int = Field(ge=0)
+    guard_revisions: dict[str, NonNegativeInt] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    client_mutation_id: str = Field(min_length=1)
+
+
+class MutationDryRunResponse(BaseModel):
+    ok: Literal[True] = True
+    accepted: bool
+    operation_id: str
+    diagnostics_id: str
+    impacted: ImpactRule
+    queued: bool
+    reason: str = ""
+
+
+class QueuedJob(BaseModel):
+    job_id: str
+    job_type: str
+    status: Literal["queued"] = "queued"
+    cache_scopes: list[str]
+    project_ids: list[str] = Field(default_factory=list)
+    source_key: str = ""
+    source_batch_id: str = ""
+
+
+class MutationCommitResponse(BaseModel):
+    ok: Literal[True] = True
+    revision: int
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    impacted: ImpactRule
+    queued_jobs: list[QueuedJob]
+
+
+class SourceImportRequest(BaseModel):
+    source_kind: Literal["external_costs", "source_rows"]
+    source_key: str = Field(min_length=1)
+    source_detail: str = ""
+    source_columns: list[str] = Field(default_factory=list)
+    matched_columns: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Any]] = Field(default_factory=list, min_length=1)
+    rows_skipped: int = Field(default=0, ge=0)
+
+
+class SourceMetaRecord(BaseModel):
+    source_key: str
+    updated_at: float = 0.0
+    status: str = ""
+    detail: str = ""
+    excel_path: str = ""
+
+
+class SourceImportResponse(BaseModel):
+    ok: Literal[True] = True
+    revision: int
+    source_kind: Literal["external_costs", "source_rows"]
+    source_key: str
+    source_batch_id: str
+    rows_imported: int
+    rows_skipped: int = 0
+    source_meta: SourceMetaRecord
+    operation_id: str
+    diagnostics_id: str
+    impacted: ImpactRule
+    queued_jobs: list[QueuedJob] = Field(default_factory=list)
+
+
+class ClientDiagnosticRequest(BaseModel):
+    severity: Literal["debug", "info", "warning", "error", "critical"]
+    component: str = Field(min_length=1, max_length=100)
+    message: str = Field(min_length=1, max_length=1000)
+    context: dict[str, Any] = Field(default_factory=dict)
+    redacted: bool = True
+
+
+class ClientDiagnosticResponse(BaseModel):
+    ok: Literal[True] = True
+    diagnostics_id: str
+    accepted: bool = True
+
+
+class QueueCounts(BaseModel):
+    queued: int = 0
+    running: int = 0
+    failed: int = 0
+    done: int = 0
+
+
+class QueueStatus(BaseModel):
+    ok: Literal[True] = True
+    counts: QueueCounts
+    max_worker_count: int
+    max_inline_compute_ms: int
+    default_queue_timeout_seconds: int
+
+
+class ComputeJobSummary(BaseModel):
+    job_id: str
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    job_type: str
+    status: Literal["queued", "running", "failed", "done"] = "queued"
+    cache_scopes: list[str] = Field(default_factory=list)
+    project_ids: list[str] = Field(default_factory=list)
+    source_key: str = ""
+    source_batch_id: str = ""
+    source_detail: str = ""
+    rows_imported: int = 0
+    rows_skipped: int = 0
+    created_at: str = ""
+
+
+class ComputeJobResponse(ComputeJobSummary):
+    ok: Literal[True] = True
+
+
+class ComputeJobListResponse(BaseModel):
+    ok: Literal[True] = True
+    items: list[ComputeJobSummary] = Field(default_factory=list)
+    limit: int = 50
+    offset: int = 0
+    has_more: bool = False
+
+
+class ReportSnapshotCreateRequest(BaseModel):
+    report_type: Literal["dynamic", "post_eval"]
+    title: str = Field(min_length=1)
+    scope_type: str = "project"
+    scope_key: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    generated_at: str = ""
+    source_snapshot_versions: dict[str, str] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportSnapshotResponse(BaseModel):
+    ok: Literal[True] = True
+    report_id: str
+    report_type: Literal["dynamic", "post_eval"]
+    title: str
+    snapshot_version: str
+    generated_at: str
+    generated_by: str
+    scope_type: str = "project"
+    scope_key: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    source_snapshot_versions: dict[str, str] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportSnapshotSummary(BaseModel):
+    report_id: str
+    report_type: Literal["dynamic", "post_eval"]
+    title: str
+    snapshot_version: str
+    generated_at: str
+    generated_by: str
+    scope_type: str = "project"
+    scope_key: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    source_snapshot_versions: dict[str, str] = Field(default_factory=dict)
+
+
+class ReportSnapshotListResponse(BaseModel):
+    ok: Literal[True] = True
+    items: list[ReportSnapshotSummary] = Field(default_factory=list)
+    limit: int = 50
+    offset: int = 0
+    has_more: bool = False
+
+
+class ReadModelEnvelope(BaseModel):
+    ok: Literal[True] = True
+    read_model: str
+    snapshot_version: str
+    generated_at: str
+    scope: dict[str, Any] = Field(default_factory=dict)
+    payload: Any

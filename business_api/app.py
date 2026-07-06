@@ -1,0 +1,647 @@
+"""FastAPI app factory for CostFlow cloud business writes."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from .auth import AuthBackend, AuthError, SupabaseAuthBackend
+from .config import Settings
+from .impact import ImpactGraph
+from .models import (
+    ApiError,
+    ClientDiagnosticRequest,
+    ClientDiagnosticResponse,
+    ComputeJobListResponse,
+    ComputeJobResponse,
+    HealthInfo,
+    ImpactManifest,
+    LoginRequest,
+    MutationCommitResponse,
+    MutationDryRunRequest,
+    MutationDryRunResponse,
+    QueueStatus,
+    ReadModelEnvelope,
+    ReportSnapshotCreateRequest,
+    ReportSnapshotListResponse,
+    ReportSnapshotResponse,
+    SourceImportRequest,
+    SourceImportResponse,
+    TokenResponse,
+    UserContext,
+    VersionInfo,
+)
+from .read_models import (
+    ReadModelProvider,
+    ReadModelUnavailable,
+    UnavailableReadModelProvider,
+    build_read_model_envelope,
+)
+from .repository import (
+    BusinessRepository,
+    ComputeJobNotFound,
+    InMemoryBusinessRepository,
+    ReportSnapshotNotFound,
+    RevisionConflict,
+    UnknownImpact,
+)
+from .sqlite_repository import MutationRejected
+
+VERSION_EXEMPT_PATHS = {"/health", "/meta/version", "/docs", "/openapi.json"}
+VERSION_RE = re.compile(r"\d+")
+
+
+def _request_id(header_value: str | None) -> str:
+    value = (header_value or "").strip()
+    return value or uuid.uuid4().hex
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    values = [int(match.group(0)) for match in VERSION_RE.finditer(version or "")]
+    return tuple(values[:3] or [0])
+
+
+def _is_version_older(client_version: str, minimum: str) -> bool:
+    left = _version_tuple(client_version)
+    right = _version_tuple(minimum)
+    width = max(len(left), len(right))
+    return left + (0,) * (width - len(left)) < right + (0,) * (width - len(right))
+
+
+def _ids(request: Request) -> tuple[str, str]:
+    operation_id = getattr(request.state, "operation_id", "")
+    diagnostics_id = getattr(request.state, "diagnostics_id", "")
+    return operation_id, diagnostics_id
+
+
+def _require_project_access(project_ids: list[str], user: UserContext) -> None:
+    requested = [
+        str(project_id or "").strip() for project_id in project_ids if str(project_id or "").strip()
+    ]
+    if not requested:
+        return
+    if str(user.role or "").strip() in {"super_admin", "admin"}:
+        return
+    allowed = {str(project_id or "").strip() for project_id in user.project_ids}
+    denied = [project_id for project_id in requested if project_id not in allowed]
+    if denied:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "project_access_denied",
+                "message": f"missing project access for {', '.join(denied)}",
+            },
+        )
+
+
+def _require_admin_access(user: UserContext, *, feature: str) -> None:
+    role = str(user.role or "").strip()
+    if role in {"super_admin", "admin"}:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "code": "admin_access_required",
+            "message": f"{feature} currently requires admin access",
+        },
+    )
+
+
+def _error_payload(
+    request: Request,
+    *,
+    code: str,
+    message: str,
+    retryable: bool = False,
+) -> dict[str, Any]:
+    operation_id, diagnostics_id = _ids(request)
+    return ApiError(
+        code=code,
+        message=message,
+        operation_id=operation_id,
+        diagnostics_id=diagnostics_id,
+        retryable=retryable,
+    ).model_dump()
+
+
+def _json_error(
+    request: Request,
+    status_code: int,
+    *,
+    code: str,
+    message: str,
+    retryable: bool = False,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content=_error_payload(request, code=code, message=message, retryable=retryable),
+    )
+
+
+def _default_repository(settings: Settings) -> BusinessRepository:
+    if settings.business_db_dsn:
+        from .postgres_repository import PostgresBusinessRepository
+
+        return PostgresBusinessRepository(settings.business_db_dsn)
+    if settings.business_read_db_path:
+        from .sqlite_repository import SQLiteBusinessRepository
+
+        return SQLiteBusinessRepository(settings.business_read_db_path)
+    return InMemoryBusinessRepository()
+
+
+def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
+    if settings.business_read_db_path:
+        from .sqlite_read_models import SQLiteReadModelProvider
+
+        return SQLiteReadModelProvider(settings.business_read_db_path)
+    return UnavailableReadModelProvider("BUSINESS_READ_DB_PATH is not configured")
+
+
+async def _require_user(request: Request, authorization: str = Header(default="")) -> UserContext:
+    if not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "missing_bearer_token", "message": "missing bearer token"},
+        )
+    backend: AuthBackend = request.app.state.auth_backend
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        return await backend.user_from_bearer(token)
+    except AuthError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": "invalid_token", "message": str(exc)},
+        ) from exc
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    auth_backend: AuthBackend | None = None,
+    impact_graph: ImpactGraph | None = None,
+    repository: BusinessRepository | None = None,
+    read_model_provider: ReadModelProvider | None = None,
+) -> FastAPI:
+    settings = settings or Settings.from_env()
+    graph = impact_graph or ImpactGraph()
+    app = FastAPI(title="CostFlow Business API", version=settings.api_version)
+    app.state.settings = settings
+    app.state.auth_backend = auth_backend or SupabaseAuthBackend(settings)
+    app.state.impact_graph = graph
+    app.state.repository = repository or _default_repository(settings)
+    app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
+
+    @app.middleware("http")
+    async def request_context(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Any]],
+    ) -> Any:
+        request.state.operation_id = _request_id(request.headers.get("x-costflow-operation-id"))
+        request.state.diagnostics_id = _request_id(request.headers.get("x-costflow-diagnostics-id"))
+        if request.url.path not in VERSION_EXEMPT_PATHS:
+            client_version = request.headers.get("x-costflow-client-version", "")
+            if not client_version:
+                response = _json_error(
+                    request,
+                    426,
+                    code="client_version_required",
+                    message="X-CostFlow-Client-Version header is required",
+                )
+            elif _is_version_older(client_version, settings.min_client_version):
+                response = _json_error(
+                    request,
+                    426,
+                    code="client_version_unsupported",
+                    message=f"client {client_version} is older than {settings.min_client_version}",
+                )
+            else:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+        response.headers["X-CostFlow-Operation-Id"] = request.state.operation_id
+        response.headers["X-CostFlow-Diagnostics-Id"] = request.state.diagnostics_id
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        detail = exc.detail
+        if isinstance(detail, dict):
+            code = str(detail.get("code") or "http_error")
+            message = str(detail.get("message") or detail)
+        else:
+            code = "http_error"
+            message = str(detail)
+        return _json_error(request, exc.status_code, code=code, message=message)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return _json_error(request, 422, code="validation_error", message=str(exc))
+
+    @app.get("/health", response_model=HealthInfo)
+    async def health() -> HealthInfo:
+        return HealthInfo(
+            ok=True,
+            service=settings.service_name,
+            configured=bool(settings.supabase_url and settings.supabase_anon_key),
+            api_version=settings.api_version,
+        )
+
+    @app.get("/meta/version", response_model=VersionInfo)
+    async def version() -> VersionInfo:
+        return VersionInfo(
+            service=settings.service_name,
+            api_version=settings.api_version,
+            min_client_version=settings.min_client_version,
+            features=list(settings.features),
+        )
+
+    @app.post("/auth/login", response_model=TokenResponse)
+    async def login(body: LoginRequest, request: Request) -> TokenResponse:
+        backend: AuthBackend = request.app.state.auth_backend
+        try:
+            return await backend.sign_in(body.username, body.password)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "login_rejected", "message": str(exc)},
+            ) from exc
+
+    @app.get("/auth/me", response_model=UserContext)
+    async def me(user: UserContext = Depends(_require_user)) -> UserContext:
+        return user
+
+    @app.get("/impact/manifest", response_model=ImpactManifest)
+    async def impact_manifest(_: UserContext = Depends(_require_user)) -> ImpactManifest:
+        active_graph: ImpactGraph = app.state.impact_graph
+        return active_graph.manifest()
+
+    @app.post("/mutations/validate", response_model=MutationDryRunResponse)
+    async def validate_mutation(
+        body: MutationDryRunRequest,
+        request: Request,
+        _: UserContext = Depends(_require_user),
+    ) -> MutationDryRunResponse:
+        active_graph: ImpactGraph = app.state.impact_graph
+        impacted = active_graph.resolve(body.operation, body.entity_type)
+        operation_id, diagnostics_id = _ids(request)
+        return MutationDryRunResponse(
+            accepted=impacted.operation != "*",
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            impacted=impacted,
+            queued=bool(impacted.compute_jobs),
+            reason="" if impacted.operation != "*" else "unknown impact rule",
+        )
+
+    @app.post("/mutations", response_model=MutationCommitResponse)
+    async def commit_mutation(
+        body: MutationDryRunRequest,
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> MutationCommitResponse:
+        active_graph: ImpactGraph = app.state.impact_graph
+        repository: BusinessRepository = app.state.repository
+        impacted = active_graph.resolve(body.operation, body.entity_type)
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await repository.commit_mutation(
+                body,
+                user=user,
+                impact=impacted,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
+        except UnknownImpact as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "unknown_impact_rule",
+                    "message": "mutation has no approved impact rule",
+                },
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_mutation_request",
+                    "message": str(exc),
+                },
+            ) from exc
+        except RevisionConflict as exc:
+            if exc.entity_key:
+                expected_revision = (
+                    exc.expected_revision if exc.expected_revision is not None else body.base_revision
+                )
+                message = (
+                    f"base_revision {expected_revision} for {exc.entity_key} is stale; "
+                    f"current revision is {exc.current_revision}"
+                )
+            else:
+                message = (
+                    f"base_revision {body.base_revision} is stale; "
+                    f"current revision is {exc.current_revision}"
+                )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "revision_conflict",
+                    "message": message,
+                },
+            ) from exc
+        except MutationRejected as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={
+                    "code": exc.code,
+                    "message": exc.message,
+                },
+            ) from exc
+
+    @app.post("/diagnostics/client-errors", response_model=ClientDiagnosticResponse)
+    async def client_diagnostic(
+        body: ClientDiagnosticRequest,
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> ClientDiagnosticResponse:
+        repository: BusinessRepository = app.state.repository
+        operation_id, diagnostics_id = _ids(request)
+        return await repository.record_client_diagnostic(
+            body,
+            user=user,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+
+    @app.get("/read-models/projects", response_model=ReadModelEnvelope)
+    async def read_projects(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            return build_read_model_envelope(
+                "project_master",
+                payload=provider.project_master(),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/vendors", response_model=ReadModelEnvelope)
+    async def read_vendors(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            return build_read_model_envelope(
+                "vendor_master",
+                payload=provider.vendor_master(),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/permissions/self", response_model=ReadModelEnvelope)
+    async def read_self_permissions(
+        project_uid: str = "",
+        user: UserContext = Depends(_require_user),
+    ) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = provider.permission_self(user=user, project_uid=project_uid)
+            return build_read_model_envelope(
+                "permission_self",
+                scope={"project_uid": project_uid},
+                payload=payload,
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/project-info", response_model=ReadModelEnvelope)
+    async def read_project_info(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            return build_read_model_envelope(
+                "project_info",
+                payload=provider.project_info(),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/cost-summary", response_model=ReadModelEnvelope)
+    async def read_cost_summary(
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        project_types: list[str] = Query(default_factory=list),
+        cost_owners: list[str] = Query(default_factory=list),
+        include_unconfirmed: bool = True,
+        cached_only: bool = False,
+    ) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        scope = {
+            "project_ids": list(project_ids),
+            "project_types": list(project_types),
+            "cost_owners": list(cost_owners),
+            "include_unconfirmed": include_unconfirmed,
+            "cached_only": cached_only,
+        }
+        try:
+            payload = provider.cost_summary(
+                user=user,
+                project_ids=tuple(project_ids),
+                project_types=tuple(project_types),
+                cost_owners=tuple(cost_owners),
+                include_unconfirmed=include_unconfirmed,
+                cached_only=cached_only,
+            )
+            return build_read_model_envelope(
+                "cost_summary",
+                scope=scope,
+                payload=payload,
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/external-costs", response_model=ReadModelEnvelope)
+    async def read_external_costs(
+        source_key: str = "scope.dynamic_cost",
+        _: UserContext = Depends(_require_user),
+    ) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            return build_read_model_envelope(
+                "external_costs",
+                scope={"source_key": source_key},
+                payload=provider.external_costs(source_key=source_key),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/off-process-costs", response_model=ReadModelEnvelope)
+    async def read_off_process_costs(
+        _: UserContext = Depends(_require_user),
+    ) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            return build_read_model_envelope(
+                "off_process_costs",
+                payload=provider.off_process_costs(),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/compute/queue/status", response_model=QueueStatus)
+    async def queue_status(_: UserContext = Depends(_require_user)) -> QueueStatus:
+        repository: BusinessRepository = app.state.repository
+        return QueueStatus(
+            counts=await repository.queue_counts(),
+            max_worker_count=settings.max_worker_count,
+            max_inline_compute_ms=settings.max_inline_compute_ms,
+            default_queue_timeout_seconds=settings.default_queue_timeout_seconds,
+        )
+
+    @app.get("/jobs", response_model=ComputeJobListResponse)
+    async def list_compute_jobs(
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        status: str = "",
+        job_type: str = "",
+        source_key: str = "",
+        source_batch_id: str = "",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> ComputeJobListResponse:
+        _require_project_access(project_ids, user)
+        repository: BusinessRepository = app.state.repository
+        return await repository.list_compute_jobs(
+            user=user,
+            project_ids=tuple(project_ids),
+            status=status,
+            job_type=job_type,
+            source_key=source_key,
+            source_batch_id=source_batch_id,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get("/jobs/{job_id}", response_model=ComputeJobResponse)
+    async def read_compute_job(
+        job_id: str,
+        user: UserContext = Depends(_require_user),
+    ) -> ComputeJobResponse:
+        repository: BusinessRepository = app.state.repository
+        try:
+            return await repository.get_compute_job(job_id, user=user)
+        except ComputeJobNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "compute_job_not_found", "message": str(exc)},
+            ) from exc
+
+    @app.post("/source/import", response_model=SourceImportResponse)
+    async def import_source(
+        body: SourceImportRequest,
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> SourceImportResponse:
+        _require_admin_access(user, feature="source import")
+        active_graph: ImpactGraph = app.state.impact_graph
+        repository: BusinessRepository = app.state.repository
+        impacted = active_graph.resolve("import", body.source_kind)
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await repository.import_source(
+                body,
+                user=user,
+                impact=impacted,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
+        except UnknownImpact as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "unknown_impact_rule",
+                    "message": "source import has no approved impact rule",
+                },
+            ) from exc
+
+    @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
+    async def generate_report_snapshot(
+        body: ReportSnapshotCreateRequest,
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> ReportSnapshotResponse:
+        repository: BusinessRepository = app.state.repository
+        _require_project_access(body.project_ids, user)
+        operation_id, diagnostics_id = _ids(request)
+        return await repository.create_report_snapshot(
+            body,
+            user=user,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+
+    @app.get("/reports", response_model=ReportSnapshotListResponse)
+    async def list_report_snapshots(
+        user: UserContext = Depends(_require_user),
+        report_type: str = "",
+        project_ids: list[str] = Query(default_factory=list),
+        scope_type: str = "",
+        scope_key: str = "",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> ReportSnapshotListResponse:
+        repository: BusinessRepository = app.state.repository
+        _require_project_access(project_ids, user)
+        return await repository.list_report_snapshots(
+            user=user,
+            report_type=report_type,
+            project_ids=tuple(project_ids),
+            scope_type=scope_type,
+            scope_key=scope_key,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get("/reports/{report_id}", response_model=ReportSnapshotResponse)
+    async def read_report_snapshot(
+        report_id: str,
+        user: UserContext = Depends(_require_user),
+    ) -> ReportSnapshotResponse:
+        repository: BusinessRepository = app.state.repository
+        try:
+            response = await repository.get_report_snapshot(report_id, user=user)
+        except ReportSnapshotNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "report_snapshot_not_found", "message": str(exc)},
+            ) from exc
+        _require_project_access(response.project_ids, user)
+        return response
+
+    return app
+
+
+app = create_app()

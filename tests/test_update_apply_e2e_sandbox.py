@@ -21,10 +21,13 @@ import pytest
 
 from costflow.services import update_apply as ua
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "win32",
-    reason="cmd.exe / tasklist / robocopy 是 Windows 工具",
-)
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        sys.platform != "win32",
+        reason="cmd.exe / tasklist / robocopy 是 Windows 工具",
+    ),
+]
 
 
 def _wait_for(predicate, timeout: float = 60.0, poll: float = 0.5) -> bool:

@@ -21,7 +21,6 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -33,14 +32,11 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressDialog,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
 )
 
 from costflow import amount_classifier as ac
-from costflow.app.controllers.editing import CellEditCommand
 from costflow.constants import (
     SOURCE_PAYMENT_LARK,
     SOURCE_RAMP,
@@ -69,7 +65,6 @@ class AnalysisMixin:
         layout.setSpacing(6)
         # i18n(req#4): 词条表导入即注册进全局单例; 先应用已保存语言再建文字。
         import costflow.i18n_strings  # noqa: F401 — 导入触发 install()
-
         from costflow.services.i18n import t
 
         self._v2_apply_saved_language()
@@ -540,7 +535,7 @@ class AnalysisMixin:
         dlg.exec()
 
     def _v2_add_cost_summary_custom_column(self, label: str, column_key: str = "") -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+        from costflow.services.project_views import VIEW_COST_SUMMARY, CustomColumnService
 
         if not self._v2_cost_summary_custom_columns_allowed():
             return
@@ -553,12 +548,29 @@ class AnalysisMixin:
 
             slug = re.sub(r"[^0-9a-zA-Z_]+", "_", label).strip("_").lower() or "custom"
             column_key = f"custom_{slug}_{int(time.time())}"
-        CustomColumnService(self._costflow_db).add_column(
-            VIEW_COST_SUMMARY,
-            column_key,
-            label,
-            created_by=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).add_column(
+                view_key=VIEW_COST_SUMMARY,
+                column_key=column_key,
+                label=label,
+                created_by=self._current_user_id(),
+            )
+        else:
+            CustomColumnService(self._costflow_db).add_column(
+                VIEW_COST_SUMMARY,
+                column_key,
+                label,
+                created_by=self._current_user_id(),
+            )
         self._v2_refresh_grid()
 
     def _v2_cost_summary_custom_columns_allowed(self) -> bool:
@@ -584,10 +596,24 @@ class AnalysisMixin:
             return False
 
     def _v2_cost_summary_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
-        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+        from costflow.services.project_views import VIEW_COST_SUMMARY, CustomColumnService
 
         if self._costflow_db is None:
             return []
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            return BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).list_columns(
+                view_key=VIEW_COST_SUMMARY,
+                include_deleted=include_deleted,
+            )
         return CustomColumnService(self._costflow_db).list_columns(
             VIEW_COST_SUMMARY,
             include_deleted=include_deleted,
@@ -682,21 +708,36 @@ class AnalysisMixin:
             menu.exec()
 
     def _v2_soft_delete_cost_summary_custom_column(self, column_key: str) -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+        from costflow.services.project_views import VIEW_COST_SUMMARY, CustomColumnService
 
         if self._costflow_db is None or not self._v2_cost_summary_custom_columns_allowed():
             return
-        CustomColumnService(self._costflow_db).soft_delete_column(
-            VIEW_COST_SUMMARY,
-            str(column_key or ""),
-            user_id=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).soft_delete_column(
+                view_key=VIEW_COST_SUMMARY,
+                column_key=str(column_key or ""),
+            )
+        else:
+            CustomColumnService(self._costflow_db).soft_delete_column(
+                VIEW_COST_SUMMARY,
+                str(column_key or ""),
+                user_id=self._current_user_id(),
+            )
         self._v2_hidden_keys.discard(str(column_key or ""))
         self._v2_persist_hidden_keys()
         self._v2_refresh_grid()
 
     def _v2_restore_cost_summary_custom_column(self, column_key: str) -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_COST_SUMMARY
+        from costflow.services.project_views import VIEW_COST_SUMMARY, CustomColumnService
 
         if self._costflow_db is None or not self._v2_cost_summary_custom_columns_allowed():
             return
@@ -711,14 +752,33 @@ class AnalysisMixin:
         )
         if row is None:
             raise ValueError(f"未知自定义列：{column_key}")
-        CustomColumnService(self._costflow_db).add_column(
-            VIEW_COST_SUMMARY,
-            column_key,
-            str(row.get("label") or column_key),
-            value_type=str(row.get("value_type") or "text"),
-            order_index=int(row.get("order_index") or 1000),
-            created_by=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).add_column(
+                view_key=VIEW_COST_SUMMARY,
+                column_key=column_key,
+                label=str(row.get("label") or column_key),
+                value_type=str(row.get("value_type") or "text"),
+                order_index=int(row.get("order_index") or 1000),
+                created_by=self._current_user_id(),
+            )
+        else:
+            CustomColumnService(self._costflow_db).add_column(
+                VIEW_COST_SUMMARY,
+                column_key,
+                str(row.get("label") or column_key),
+                value_type=str(row.get("value_type") or "text"),
+                order_index=int(row.get("order_index") or 1000),
+                created_by=self._current_user_id(),
+            )
         self._v2_hidden_keys.discard(column_key)
         self._v2_persist_hidden_keys()
         self._v2_refresh_grid()
@@ -829,7 +889,7 @@ class AnalysisMixin:
         dlg.exec()
 
     def _v2_add_project_info_custom_column(self, label: str, column_key: str = "") -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+        from costflow.services.project_views import VIEW_PROJECT_INFO, CustomColumnService
 
         if not self._v2_project_info_custom_columns_allowed():
             return
@@ -842,12 +902,29 @@ class AnalysisMixin:
 
             slug = re.sub(r"[^0-9a-zA-Z_]+", "_", label).strip("_").lower() or "custom"
             column_key = f"custom_{slug}_{int(time.time())}"
-        CustomColumnService(self._costflow_db).add_column(
-            VIEW_PROJECT_INFO,
-            column_key,
-            label,
-            created_by=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).add_column(
+                view_key=VIEW_PROJECT_INFO,
+                column_key=column_key,
+                label=label,
+                created_by=self._current_user_id(),
+            )
+        else:
+            CustomColumnService(self._costflow_db).add_column(
+                VIEW_PROJECT_INFO,
+                column_key,
+                label,
+                created_by=self._current_user_id(),
+            )
         self._v2_refresh_grid()
 
     def _v2_project_info_custom_columns_allowed(self) -> bool:
@@ -873,10 +950,24 @@ class AnalysisMixin:
             return False
 
     def _v2_project_info_custom_column_records(self, *, include_deleted: bool = True) -> list[dict]:
-        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+        from costflow.services.project_views import VIEW_PROJECT_INFO, CustomColumnService
 
         if self._costflow_db is None:
             return []
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            return BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).list_columns(
+                view_key=VIEW_PROJECT_INFO,
+                include_deleted=include_deleted,
+            )
         return CustomColumnService(self._costflow_db).list_columns(
             VIEW_PROJECT_INFO,
             include_deleted=include_deleted,
@@ -899,21 +990,36 @@ class AnalysisMixin:
         self._v2_refresh_grid()
 
     def _v2_soft_delete_project_info_custom_column(self, column_key: str) -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+        from costflow.services.project_views import VIEW_PROJECT_INFO, CustomColumnService
 
         if self._costflow_db is None or not self._v2_project_info_custom_columns_allowed():
             return
-        CustomColumnService(self._costflow_db).soft_delete_column(
-            VIEW_PROJECT_INFO,
-            str(column_key or ""),
-            user_id=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).soft_delete_column(
+                view_key=VIEW_PROJECT_INFO,
+                column_key=str(column_key or ""),
+            )
+        else:
+            CustomColumnService(self._costflow_db).soft_delete_column(
+                VIEW_PROJECT_INFO,
+                str(column_key or ""),
+                user_id=self._current_user_id(),
+            )
         self._v2_hidden_keys.discard(str(column_key or ""))
         self._v2_persist_hidden_keys()
         self._v2_refresh_grid()
 
     def _v2_restore_project_info_custom_column(self, column_key: str) -> None:
-        from costflow.services.project_views import CustomColumnService, VIEW_PROJECT_INFO
+        from costflow.services.project_views import VIEW_PROJECT_INFO, CustomColumnService
 
         if self._costflow_db is None or not self._v2_project_info_custom_columns_allowed():
             return
@@ -928,14 +1034,33 @@ class AnalysisMixin:
         )
         if row is None:
             raise ValueError(f"未知自定义列：{column_key}")
-        CustomColumnService(self._costflow_db).add_column(
-            VIEW_PROJECT_INFO,
-            column_key,
-            str(row.get("label") or column_key),
-            value_type=str(row.get("value_type") or "text"),
-            order_index=int(row.get("order_index") or 1000),
-            created_by=self._current_user_id(),
-        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomColumnMutationAdapter,
+            )
+
+            BusinessApiCustomColumnMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).add_column(
+                view_key=VIEW_PROJECT_INFO,
+                column_key=column_key,
+                label=str(row.get("label") or column_key),
+                value_type=str(row.get("value_type") or "text"),
+                order_index=int(row.get("order_index") or 1000),
+                created_by=self._current_user_id(),
+            )
+        else:
+            CustomColumnService(self._costflow_db).add_column(
+                VIEW_PROJECT_INFO,
+                column_key,
+                str(row.get("label") or column_key),
+                value_type=str(row.get("value_type") or "text"),
+                order_index=int(row.get("order_index") or 1000),
+                created_by=self._current_user_id(),
+            )
         self._v2_hidden_keys.discard(column_key)
         self._v2_persist_hidden_keys()
         self._v2_refresh_grid()
@@ -1505,10 +1630,18 @@ class AnalysisMixin:
         if db is None:
             return
         try:
-            from costflow.master_data_sync import load_projects_from_db, load_vendors_from_db
+            from costflow.services.business_api_read_models import load_master_indexes_for_desktop
 
-            self._costflow_projects = load_projects_from_db(db)
-            self._costflow_vendors = load_vendors_from_db(db)
+            master_indexes = load_master_indexes_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+            )
+            self._costflow_projects = master_indexes.projects
+            self._costflow_vendors = master_indexes.vendors
+            self._business_api_master_index_source = master_indexes.source
+            self._business_api_master_index_snapshot_versions = dict(
+                master_indexes.snapshot_versions
+            )
             engine = getattr(self, "_costflow_split_engine", None)
             if engine is not None:
                 engine.project_index = self._costflow_projects
@@ -1594,6 +1727,20 @@ class AnalysisMixin:
     def _v2_after_master_data_changed(self) -> None:
         """主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾:
         标记 DB 脏 → (防抖)用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.services.business_api_read_models import (
+                    invalidate_read_model_caches_for_refresh_hint,
+                )
+
+                invalidate_read_model_caches_for_refresh_hint(
+                    db,
+                    "master_data_changed",
+                    changed=True,
+                )
+            except Exception as e:
+                print(f"_v2_after_master_data_changed read-model invalidate warning: {e}")
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
         # #8(owner 2026-06-18): 改了项目名后, 让左侧导航的项目名缓存失效→下次开侧栏读到新名称。
@@ -2777,6 +2924,25 @@ class AnalysisMixin:
             != QMessageBox.StandardButton.Yes
         ):
             return
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            try:
+                from costflow.services.business_api_master_mutations import (
+                    BusinessApiOffProcessCostMutationAdapter,
+                )
+
+                adapter = BusinessApiOffProcessCostMutationAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                )
+                for o in oids:
+                    adapter.soft_delete_row(row_id=o, source_window="off_process_cost")
+            except Exception as e:
+                QMessageBox.warning(self, "Off-process Costs", f"Delete failed:\n{e}")
+                return
+            self._v2_recalc_and_refresh()
+            return
         dao = OffProcessCostDAO(self._costflow_db)
         try:
             for o in oids:
@@ -2926,7 +3092,7 @@ class AnalysisMixin:
             return
         from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-        from costflow.db import OffProcessCostDAO
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.excel_safe_read import safe_load_workbook
         from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
 
@@ -2984,58 +3150,58 @@ class AnalysisMixin:
         resolver = self._v2_project_resolver()
         vres = self._v2_vendor_resolver()
         idx = getattr(self, "_costflow_cost_codes", None)
-        dao = OffProcessCostDAO(self._costflow_db)
+        business_api_mode = business_api_read_models_enabled(self._costflow_db)
         added = 0
         bad_date = 0
         touched: list[str] = []
-        for row in values[1:]:
-            pname = _cell(row, "project_name")
-            code_raw = _cell(row, "cost_code")
-            amount = _cell(row, "amount")
-            if not (pname or code_raw or amount):
-                continue  # 整行空, 跳过
-            pid = ""
-            if resolver and pname:
-                res = resolver.resolve_token(pname)
-                pid = getattr(res, "project_id", "") or ""
-                pname = getattr(res, "project_name", "") or pname
-            code = code_raw
-            if idx is not None and code_raw:
-                ent = idx.get(code_raw)
-                if ent is not None:
-                    code = ent.code
-            payee = _cell(row, "payee")
-            vid = ""
-            if vres and payee:
-                vr = vres.resolve_one(payee)
-                vid = getattr(vr, "vendor_id", "") or ""
-                payee = getattr(vr, "vendor_name", "") or payee
-            pay_date = _cell(row, "pay_date")
-            if pay_date and len(pay_date) >= 8 and pay_date[:8].isdigit():
-                pay_date = pay_date[:8]
-            elif pay_date:
-                bad_date += 1
-            oid = dao.upsert(
-                "local",
-                "",
-                project_id=pid,
-                project_name=pname,
-                cost_code=code,
-                amount=amount,
-                cost_item=_cell(row, "cost_item"),
-                cost_desc=_cell(row, "cost_desc"),
-                vendor_id=vid,
-                payee=payee,
-                pay_date=pay_date,
-                include_in_dynamic="是",
-            )
-            self._v2_enqueue_sync("off_process_cost", oid, {"org_id": "local", "id": oid})
-            self._v2_log_master_change(
-                "insert", "off_process_cost", oid, project_id=pid, label=(payee or pname or oid)
-            )
-            touched.append(oid)
-            added += 1
-        self._v2_enqueue_master_table_full("off_process_cost", "cloud_off_process_cost", "id")
+        try:
+            for row in values[1:]:
+                pname = _cell(row, "project_name")
+                code_raw = _cell(row, "cost_code")
+                amount = _cell(row, "amount")
+                if not (pname or code_raw or amount):
+                    continue
+                pid = ""
+                if resolver and pname:
+                    res = resolver.resolve_token(pname)
+                    pid = getattr(res, "project_id", "") or ""
+                    pname = getattr(res, "project_name", "") or pname
+                code = code_raw
+                if idx is not None and code_raw:
+                    ent = idx.get(code_raw)
+                    if ent is not None:
+                        code = ent.code
+                payee = _cell(row, "payee")
+                vid = ""
+                if vres and payee:
+                    vr = vres.resolve_one(payee)
+                    vid = getattr(vr, "vendor_id", "") or ""
+                    payee = getattr(vr, "vendor_name", "") or payee
+                pay_date = _cell(row, "pay_date")
+                if pay_date and len(pay_date) >= 8 and pay_date[:8].isdigit():
+                    pay_date = pay_date[:8]
+                elif pay_date:
+                    bad_date += 1
+                oid = self._v2_import_off_process_row(
+                    project_id=pid,
+                    project_name=pname,
+                    cost_code=code,
+                    amount=amount,
+                    cost_item=_cell(row, "cost_item"),
+                    cost_desc=_cell(row, "cost_desc"),
+                    vendor_id=vid,
+                    payee=payee,
+                    pay_date=pay_date,
+                    include_in_dynamic="是",
+                    source_window="off_process_import",
+                )
+                touched.append(oid)
+                added += 1
+        except Exception as e:
+            QMessageBox.warning(self, "无流程成本导入", f"导入失败：\n{e}")
+            return
+        if not business_api_mode:
+            self._v2_enqueue_master_table_full("off_process_cost", "cloud_off_process_cost", "id")
         if hasattr(self, "_v2_mark_imported"):
             self._v2_mark_imported("off_process", touched)
         self._v2_recalc_and_refresh()
@@ -3054,6 +3220,68 @@ class AnalysisMixin:
             view_label="无流程成本导入",
             label=f"无流程成本导入·{added} 条",
         )
+
+    def _v2_import_off_process_row(
+        self,
+        *,
+        project_id: str,
+        project_name: str,
+        cost_code: str,
+        amount: str,
+        cost_item: str,
+        cost_desc: str,
+        vendor_id: str,
+        payee: str,
+        pay_date: str,
+        include_in_dynamic: str,
+        source_window: str = "off_process_import",
+    ) -> str:
+        if self._costflow_db is None:
+            return ""
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        fields = {
+            "project_id": str(project_id or "").strip(),
+            "project_name": str(project_name or "").strip(),
+            "cost_code": str(cost_code or "").strip(),
+            "amount": str(amount or "").strip(),
+            "cost_item": str(cost_item or "").strip(),
+            "cost_desc": str(cost_desc or "").strip(),
+            "vendor_id": str(vendor_id or "").strip(),
+            "payee": str(payee or "").strip(),
+            "pay_date": str(pay_date or "").strip(),
+            "include_in_dynamic": str(include_in_dynamic or "").strip(),
+        }
+        if business_api_read_models_enabled(self._costflow_db):
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiOffProcessCostMutationAdapter,
+            )
+
+            return BusinessApiOffProcessCostMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).save_row(
+                row_id="",
+                fields=fields,
+                source_window=source_window,
+            )
+
+        from costflow.db import OffProcessCostDAO
+
+        oid = OffProcessCostDAO(self._costflow_db).upsert(
+            "local",
+            "",
+            **fields,
+        )
+        self._v2_enqueue_sync("off_process_cost", oid, {"org_id": "local", "id": oid})
+        self._v2_log_master_change(
+            "insert",
+            "off_process_cost",
+            oid,
+            project_id=fields["project_id"],
+            label=(fields["payee"] or fields["project_name"] or oid),
+        )
+        return oid
 
     def _v2_master_import_excel(self) -> None:
         """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
@@ -3574,7 +3802,6 @@ class AnalysisMixin:
         ``analyze_one`` 两段式 → 主线程弹确认窗 → 应用 ``apply_ai_cost_split`` 回填 / 保存待确认。
         """
         from costflow.db import DownloadsIndexDAO
-
         from costflow.services.ai_cost_log import log_ai
 
         rid = int(record_id)
@@ -4204,7 +4431,6 @@ class AnalysisMixin:
         import json
 
         from costflow.db import AICostAnalysisDAO
-
         from costflow.services.ai_cost_log import log_ai
 
         rid = int(record_id or 0)
@@ -4679,6 +4905,10 @@ class AnalysisMixin:
         from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
         from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
+        from costflow.services.business_api_master_mutations import (
+            BusinessApiProjectBudgetVersionMutationAdapter,
+        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.project_budget_workbook import (
             build_version_payload,
             scan_budget_files,
@@ -4716,7 +4946,13 @@ class AnalysisMixin:
             )
             return
         user = self._v2_current_user_name() if hasattr(self, "_v2_current_user_name") else "local"
-        dao = ProjectBudgetVersionDAO(self._costflow_db)
+        business_api_mode = business_api_read_models_enabled(self._costflow_db)
+        dao = None if business_api_mode else ProjectBudgetVersionDAO(self._costflow_db)
+        budget_api = (
+            BusinessApiProjectBudgetVersionMutationAdapter(self._costflow_db, self._costflow_cloud)
+            if business_api_mode
+            else None
+        )
         from costflow.services.project_budget_workbook import read_styled_sheets
 
         imported = 0
@@ -4749,9 +4985,19 @@ class AnalysisMixin:
                 )
                 payload["version_id"] = str(uuid.uuid4())
                 payload["tab_alias"] = pname or pid
-                dao.add_version("local", pid, payload)
+                if business_api_mode:
+                    budget_api.import_version(
+                        project_uid=pid,
+                        version=payload,
+                        source_window="project_budget_import",
+                    )
+                else:
+                    dao.add_version("local", pid, payload)
                 imported += 1
             except Exception as e:  # noqa: BLE001 — 单个 sheet 失败不应中断其它
+                if business_api_mode:
+                    QMessageBox.warning(self, "导入预算", f"导入预算失败：\n{e}")
+                    return
                 print(f"budget import warning ({scan.get('sheet_name')}): {e}")
         # ★只 reload 一次: 从非预算视角导入时, 切换视角的刷新链已 reload 工作簿; 若再 explicit
         # reload 一次 → 主线程把每个项目预算重解析两遍 → owner 报障「导入后重算卡死」。
@@ -4884,7 +5130,21 @@ class AnalysisMixin:
             from costflow.constants import SOURCE_LABELS
             from costflow.integrations.source_ingestion import ingest_source_artifact
 
-            report = ingest_source_artifact(source_key, path, self._costflow_db)
+            business_api_mode, import_adapter, import_adapter_error = (
+                self._build_flow_source_import_adapter()
+            )
+            if business_api_mode and import_adapter is None:
+                message = "cloud source import setup failed"
+                if import_adapter_error is not None:
+                    message = f"{message}:\n{import_adapter_error}"
+                QMessageBox.warning(self, title, message)
+                return
+            report = ingest_source_artifact(
+                source_key,
+                path,
+                self._costflow_db,
+                import_adapter=import_adapter,
+            )
         except Exception as e:
             QMessageBox.critical(self, title, f"导入模块执行失败:\n{e}")
             return
@@ -4967,10 +5227,36 @@ class AnalysisMixin:
         ):
             QMessageBox.information(self, "数据源导入", "已有数据源导入任务正在运行，请稍候。")
             return
+        import_adapter = None
+        business_api_mode = False
+        import_adapter_error: Exception | None = None
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            business_api_mode = business_api_read_models_enabled(self._costflow_db)
+            if business_api_mode:
+                from costflow.services.business_api_source_imports import (
+                    BusinessApiExternalCostImportAdapter,
+                )
+
+                import_adapter = BusinessApiExternalCostImportAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                )
+        except Exception as e:
+            import_adapter_error = e
+            print(f"data source import adapter warning: {e}")
+        if business_api_mode and import_adapter is None:
+            message = "cloud source import setup failed"
+            if import_adapter_error is not None:
+                message = f"{message}:\n{import_adapter_error}"
+            QMessageBox.warning(self, "Data Source Import", message)
+            return
         worker = DataSourceImportWorker(
             mode,
             value,
             self._costflow_db,
+            import_adapter=import_adapter,
             source_key="scope.dynamic_cost",
             app_id=app_id,
             app_secret=app_secret,
@@ -5223,9 +5509,16 @@ class AnalysisMixin:
         if self._costflow_db is None:
             return {}
         try:
-            from costflow.db import ExternalCostSnapshotDAO
+            from costflow.services.business_api_read_models import (
+                load_external_costs_for_desktop,
+            )
 
-            return ExternalCostSnapshotDAO(self._costflow_db).all_latest()
+            result = load_external_costs_for_desktop(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+                source_key="scope.dynamic_cost",
+            )
+            return dict(result.rows_by_cost_code)
         except Exception as e:
             print(f"_v2_load_external_costs warning: {e}")
             return {}

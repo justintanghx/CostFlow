@@ -12,9 +12,13 @@
 
 from __future__ import annotations
 
+import pytest
+
 from costflow.db import ConflictLogDAO, Database
 from costflow.services.conflict_resolution import force_local_over_cloud
 from costflow.services.sync_engine import SyncEngine
+
+pytestmark = pytest.mark.slow
 
 
 class _OccCloud:

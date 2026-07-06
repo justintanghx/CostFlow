@@ -1126,6 +1126,52 @@ def test_summary_widget_reload_populates(qapp, db):
         w.deleteLater()
 
 
+def test_summary_widget_prefers_business_api_project_info_when_flag_enabled(qapp, db, monkeypatch):
+    import types
+
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+    from costflow.views.budget_workbook import BudgetSummaryWidget
+
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="P-API-BUDGET",
+                section="confirmed",
+                values={
+                    "project_id": "P-API-BUDGET",
+                    "project_number": "P-API-BUDGET-001",
+                    "project_name": "API Budget Project",
+                    "project_type": "Townhome",
+                    "cost_owner": "Owner API",
+                    "building_area": 4321.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view,
+            source="api_live",
+            snapshot_version="project_info:snap-budget",
+        ),
+    )
+
+    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object()))
+    try:
+        assert w.src.rowCount() == 1
+        assert w.src.item(0, 0).text() == "P-API-BUDGET-001"
+        assert w.src.item(0, 1).text() == "API Budget Project"
+        assert w.src.item(0, 2).text() == "Townhome"
+    finally:
+        w.deleteLater()
+
+
 def test_summary_widget_footer_totals(qapp, db):
     # 条7(owner): 汇总表底部固定合计行, 预算金额按可见行求和(此处 1 项目=3000)。
     import types

@@ -9,6 +9,7 @@
 
 pytest>=8.0          # test runner
 pytest-qt>=4.4       # headless Qt fixtures (offscreen) for GUI tests
+pytest-xdist>=3.6    # optional parallel runner used by scripts/check-fast.ps1
 # ruff —— 精确锁版本(不是 >=): pre-commit hook 与 CI(.github/workflows/ci.yml「Ruff (tests/)」)
 # 必须用同一个 ruff, 否则会「hook 过了、CI 却因格式规则不同而红」。ruff 的格式规则在小版本之间也
 # 会变, 所以只能精确锁、范围锁不保证一致。

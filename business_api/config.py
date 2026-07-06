@@ -1,0 +1,85 @@
+"""Configuration for the CostFlow business API.
+
+The business API is the cloud authority for business writes and computed
+read-model invalidation. Secrets are read from the server environment only.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str = "") -> str:
+    return (os.environ.get(name) or default).strip()
+
+
+def _int(name: str, default: int) -> int:
+    raw = _env(name, str(default))
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = _env(name, "1" if default else "0").lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_version: str = "0.1.0"
+    min_client_version: str = "2.2.0"
+    service_name: str = "costflow-business-api"
+    supabase_url: str = "http://kong:8000"
+    supabase_anon_key: str = ""
+    business_db_dsn: str = ""
+    business_read_db_path: str = ""
+    internal_email_domain: str = "costflow.local"
+    verify_tls: bool = True
+    request_timeout_seconds: int = 10
+    diagnostics_retention_days: int = 90
+    audit_retention_days: int = 3650
+    max_worker_count: int = 2
+    max_inline_compute_ms: int = 1500
+    default_queue_timeout_seconds: int = 30
+    features: tuple[str, ...] = field(
+        default_factory=lambda: (
+            "cloud_authoritative_writes",
+            "read_only_offline_clients",
+            "revision_conflict_guard",
+            "impact_manifest",
+            "operation_diagnostics",
+        )
+    )
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        return cls(
+            api_version=_env("BUSINESS_API_VERSION", cls.api_version),
+            min_client_version=_env("MIN_CLIENT_VERSION", cls.min_client_version),
+            service_name=_env("BUSINESS_API_SERVICE_NAME", cls.service_name),
+            supabase_url=_env("SUPABASE_URL", cls.supabase_url).rstrip("/"),
+            supabase_anon_key=_env("SUPABASE_ANON_KEY", cls.supabase_anon_key),
+            business_db_dsn=_env("BUSINESS_DB_DSN", cls.business_db_dsn),
+            business_read_db_path=_env("BUSINESS_READ_DB_PATH", cls.business_read_db_path),
+            internal_email_domain=_env("INTERNAL_EMAIL_DOMAIN", cls.internal_email_domain),
+            verify_tls=_bool("VERIFY_TLS", cls.verify_tls),
+            request_timeout_seconds=_int("REQUEST_TIMEOUT_SECONDS", cls.request_timeout_seconds),
+            diagnostics_retention_days=_int(
+                "DIAGNOSTICS_RETENTION_DAYS", cls.diagnostics_retention_days
+            ),
+            audit_retention_days=_int("AUDIT_RETENTION_DAYS", cls.audit_retention_days),
+            max_worker_count=max(1, _int("MAX_WORKER_COUNT", cls.max_worker_count)),
+            max_inline_compute_ms=max(
+                100, _int("MAX_INLINE_COMPUTE_MS", cls.max_inline_compute_ms)
+            ),
+            default_queue_timeout_seconds=max(
+                1, _int("DEFAULT_QUEUE_TIMEOUT_SECONDS", cls.default_queue_timeout_seconds)
+            ),
+        )
+
+    @property
+    def gotrue_url(self) -> str:
+        return f"{self.supabase_url.rstrip('/')}/auth/v1"

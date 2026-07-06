@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 import costflow.paths as paths
+
+pytestmark = pytest.mark.unit
 
 
 def test_dev_data_dir_under_explicit_root(tmp_path):

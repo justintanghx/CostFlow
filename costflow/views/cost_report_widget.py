@@ -306,7 +306,14 @@ class CostReportWidget(QWidget):
         item = self._snap_list.currentItem()
         return str(item.data(_SNAPSHOT_ID_ROLE)) if item is not None else ""
 
-    def set_report_html(self, dynamic_html: str = "", post_html: str = "") -> None:
+    def set_report_html(
+        self,
+        dynamic_html: str = "",
+        post_html: str = "",
+        *,
+        dynamic_meta: dict | None = None,
+        post_meta: dict | None = None,
+    ) -> None:
         """设置两子标签的报告正文(D-M2 调用)。空串保留占位。
 
         先把内嵌 base64 图注册成文档资源(否则 QTextBrowser 不显示), 再 setHtml; 并存原始 HTML
@@ -315,10 +322,12 @@ class CostReportWidget(QWidget):
 
         if dynamic_html:
             self._dynamic_html = dynamic_html
+            self._dynamic_meta = dict(dynamic_meta or {})
             register_data_images(self._report_dynamic.document(), dynamic_html)
             self._report_dynamic.setHtml(dynamic_html)
         if post_html:
             self._post_html = post_html
+            self._post_meta = dict(post_meta or {})
             register_data_images(self._report_post.document(), post_html)
             self._report_post.setHtml(post_html)
 
@@ -328,13 +337,19 @@ class CostReportWidget(QWidget):
             return getattr(self, "_post_html", "")
         return getattr(self, "_dynamic_html", "")
 
-    def show_report_version(self, report_type: str, html: str) -> None:
+    def current_report_snapshot_meta(self) -> dict:
+        """当前显示子标签对应的报告快照元数据; 无正式快照则空 dict。"""
+        if self._tabs.currentWidget() is self._report_post:
+            return dict(getattr(self, "_post_meta", {}) or {})
+        return dict(getattr(self, "_dynamic_meta", {}) or {})
+
+    def show_report_version(self, report_type: str, html: str, *, meta: dict | None = None) -> None:
         """把某历次报告版本 HTML 显示到对应子标签并切过去(反馈6 回看)。"""
         if report_type == "post_eval":
-            self.set_report_html(post_html=html)
+            self.set_report_html(post_html=html, post_meta=meta)
             self._tabs.setCurrentWidget(self._report_post)
         else:
-            self.set_report_html(dynamic_html=html)
+            self.set_report_html(dynamic_html=html, dynamic_meta=meta)
             self._tabs.setCurrentWidget(self._report_dynamic)
 
     def _on_snap_changed(self, current, _previous) -> None:

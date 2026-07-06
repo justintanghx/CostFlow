@@ -1,0 +1,2476 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from business_api import create_app
+from business_api.config import Settings
+from business_api.models import TokenResponse, UserContext
+from business_api.repository import InMemoryBusinessRepository
+from costflow.db import MasterDataMirrorDAO, open_db
+
+
+class FakeAuthBackend:
+    async def sign_in(self, username: str, password: str) -> TokenResponse:
+        if username == "bad" or password == "bad":
+            from business_api.auth import AuthError
+
+            raise AuthError("bad credentials")
+        return TokenResponse(access_token=f"token-{username}", refresh_token="refresh")
+
+    async def user_from_bearer(self, token: str) -> UserContext:
+        if token == "admin-token":
+            return UserContext(
+                user_id="admin-1",
+                role="admin",
+                display_name="Admin",
+                project_ids=["project-1"],
+            )
+        if token != "valid-token":
+            from business_api.auth import AuthError
+
+            raise AuthError("invalid")
+        return UserContext(
+            user_id="user-1",
+            role="editor",
+            display_name="Tester",
+            project_ids=["project-1"],
+        )
+
+
+def _client() -> TestClient:
+    return TestClient(_app())
+
+
+def _app():
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+    )
+    return create_app(settings, auth_backend=FakeAuthBackend())
+
+
+def _headers(version: str = "2.2.0") -> dict[str, str]:
+    return {
+        "Authorization": "Bearer valid-token",
+        "X-CostFlow-Client-Version": version,
+        "X-CostFlow-Operation-Id": "op-test",
+        "X-CostFlow-Diagnostics-Id": "diag-test",
+    }
+
+
+def _admin_headers(version: str = "2.2.0") -> dict[str, str]:
+    return {
+        "Authorization": "Bearer admin-token",
+        "X-CostFlow-Client-Version": version,
+        "X-CostFlow-Operation-Id": "op-test",
+        "X-CostFlow-Diagnostics-Id": "diag-test",
+    }
+
+
+def test_business_api_health_and_version_are_public() -> None:
+    client = _client()
+
+    health = client.get("/health")
+    version = client.get("/meta/version")
+
+    assert health.status_code == 200
+    assert health.json()["ok"] is True
+    assert version.status_code == 200
+    assert version.json()["min_client_version"] == "2.2.0"
+
+
+def test_business_api_rejects_missing_or_old_client_version() -> None:
+    client = _client()
+
+    missing = client.get("/impact/manifest", headers={"Authorization": "Bearer valid-token"})
+    old = client.get("/impact/manifest", headers=_headers("2.1.99"))
+
+    assert missing.status_code == 426
+    assert missing.json()["code"] == "client_version_required"
+    assert old.status_code == 426
+    assert old.json()["code"] == "client_version_unsupported"
+
+
+def test_business_api_auth_me_and_request_ids() -> None:
+    client = _client()
+
+    response = client.get("/auth/me", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json()["user_id"] == "user-1"
+    assert response.headers["X-CostFlow-Operation-Id"] == "op-test"
+    assert response.headers["X-CostFlow-Diagnostics-Id"] == "diag-test"
+
+
+def test_business_api_login_uses_injected_auth_backend() -> None:
+    client = _client()
+
+    response = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"] == "token-alice"
+
+
+def test_business_api_impact_manifest_and_mutation_dry_run() -> None:
+    client = _client()
+
+    manifest = client.get("/impact/manifest", headers=_headers())
+    dry_run = client.post(
+        "/mutations/validate",
+        headers=_admin_headers(),
+        json={
+            "operation": "import",
+            "entity_type": "source_rows",
+            "base_revision": 12,
+            "payload": {"source": "payment_lark"},
+            "client_mutation_id": "client-1",
+        },
+    )
+
+    assert manifest.status_code == 200
+    assert any(rule["entity_type"] == "source_rows" for rule in manifest.json()["rules"])
+    assert dry_run.status_code == 200
+    body = dry_run.json()
+    assert body["accepted"] is True
+    assert body["queued"] is True
+    assert "rebuild_split_rows" in body["impacted"]["compute_jobs"]
+
+
+def test_business_api_unknown_mutation_requires_manual_review() -> None:
+    client = _client()
+
+    response = client.post(
+        "/mutations/validate",
+        headers=_admin_headers(),
+        json={
+            "operation": "delete",
+            "entity_type": "unknown",
+            "base_revision": 1,
+            "payload": {},
+            "client_mutation_id": "client-2",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["accepted"] is False
+    assert response.json()["impacted"]["compute_jobs"] == ["manual_review_required"]
+
+
+def test_business_api_commit_mutation_increments_revision_and_queues_jobs() -> None:
+    client = _client()
+
+    response = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"latest_progress": "framing"},
+            "client_mutation_id": "client-3",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["revision"] == 1
+    assert body["operation_id"] == "op-test"
+    assert body["diagnostics_id"] == "diag-test"
+    assert body["queued_jobs"][0]["job_type"] == "recalculate_project_rollups"
+
+    queue_status = client.get("/compute/queue/status", headers=_headers())
+
+    assert queue_status.status_code == 200
+    assert queue_status.json()["counts"]["queued"] == 1
+    assert queue_status.json()["max_worker_count"] == 2
+
+    jobs = client.get("/jobs", headers=_admin_headers())
+
+    assert jobs.status_code == 200
+    assert jobs.json()["items"][0]["job_type"] == "recalculate_project_rollups"
+    assert jobs.json()["items"][0]["status"] == "queued"
+    assert jobs.json()["items"][0]["audit_id"] == body["audit_id"]
+    assert jobs.json()["items"][0]["project_ids"] == ["project-1"]
+
+    job_id = jobs.json()["items"][0]["job_id"]
+    job = client.get(f"/jobs/{job_id}", headers=_admin_headers())
+
+    assert job.status_code == 200
+    assert job.json()["job_id"] == job_id
+    assert job.json()["operation_id"] == "op-test"
+
+
+def test_business_api_job_detail_returns_404_for_unknown_job() -> None:
+    client = _client()
+
+    response = client.get("/jobs/job-missing", headers=_admin_headers())
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "compute_job_not_found"
+
+
+def test_business_api_project_scoped_user_can_list_and_read_project_jobs() -> None:
+    client = _client()
+
+    mutation = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+            "client_mutation_id": "client-project-job-1",
+        },
+    )
+
+    assert mutation.status_code == 200
+
+    listed = client.get("/jobs", headers=_headers())
+
+    assert listed.status_code == 200
+    assert {item["project_ids"][0] for item in listed.json()["items"]} == {"project-1"}
+
+    job_id = listed.json()["items"][0]["job_id"]
+    detail = client.get(f"/jobs/{job_id}", headers=_headers())
+
+    assert detail.status_code == 200
+    assert detail.json()["project_ids"] == ["project-1"]
+
+
+def test_business_api_jobs_hide_global_jobs_from_project_scoped_users() -> None:
+    client = _client()
+
+    mutation = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "vendor_master",
+            "entity_id": "vendor-1",
+            "base_revision": 0,
+            "payload": {"field_key": "supplier_name", "new_value": "Acme"},
+            "client_mutation_id": "client-global-job-1",
+        },
+    )
+
+    assert mutation.status_code == 200
+
+    listed = client.get("/jobs", headers=_headers())
+
+    assert listed.status_code == 200
+    assert listed.json()["items"] == []
+
+    admin_jobs = client.get("/jobs", headers=_admin_headers())
+
+    assert admin_jobs.status_code == 200
+    job_id = admin_jobs.json()["items"][0]["job_id"]
+
+    detail = client.get(f"/jobs/{job_id}", headers=_headers())
+
+    assert detail.status_code == 404
+    assert detail.json()["code"] == "compute_job_not_found"
+
+
+def test_business_api_jobs_support_project_filter() -> None:
+    client = _client()
+    first = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+            "client_mutation_id": "client-project-job-filter-1",
+        },
+    )
+    second = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-2",
+            "base_revision": 0,
+            "payload": {"field_key": "project_info_project_name", "new_value": "Beta"},
+            "client_mutation_id": "client-project-job-filter-2",
+        },
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+
+    filtered = client.get("/jobs?project_ids=project-1", headers=_admin_headers())
+
+    assert filtered.status_code == 200
+    assert filtered.json()["items"]
+    assert {tuple(item["project_ids"]) for item in filtered.json()["items"]} == {("project-1",)}
+
+
+def test_business_api_commit_mutation_rejects_stale_base_revision() -> None:
+    client = _client()
+    payload = {
+        "operation": "upsert",
+        "entity_type": "vendor_master",
+        "entity_id": "vendor-1",
+        "base_revision": 0,
+        "payload": {"name": "Vendor A"},
+        "client_mutation_id": "client-4",
+    }
+
+    first = client.post("/mutations", headers=_headers(), json=payload)
+    second = client.post(
+        "/mutations", headers=_headers(), json=payload | {"client_mutation_id": "client-5"}
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json()["code"] == "revision_conflict"
+
+
+def test_business_api_commit_unknown_mutation_is_not_persisted() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "delete",
+            "entity_type": "unknown",
+            "base_revision": 0,
+            "payload": {},
+            "client_mutation_id": "client-6",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "unknown_impact_rule"
+    assert repo.mutations == []
+
+
+def test_business_api_sqlite_bridge_project_mutation_updates_read_models(tmp_path) -> None:
+    db_path = str(tmp_path / "business-api-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "project_info_project_name",
+                "new_value": "Alpha Prime",
+            },
+            "client_mutation_id": "client-sqlite-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    jobs = client.get("/jobs", headers=_admin_headers())
+
+    assert jobs.status_code == 200
+    assert {item["job_type"] for item in jobs.json()["items"]} == {
+        "rebuild_project_resolution",
+        "recalculate_project_rollups",
+    }
+    assert {item["audit_id"] for item in jobs.json()["items"]} == {response.json()["audit_id"]}
+    assert {tuple(item["project_ids"]) for item in jobs.json()["items"]} == {("project-1",)}
+
+    job_id = jobs.json()["items"][0]["job_id"]
+    job = client.get(f"/jobs/{job_id}", headers=_admin_headers())
+
+    assert job.status_code == 200
+    assert job.json()["job_id"] == job_id
+    assert job.json()["project_ids"] == ["project-1"]
+
+    project_jobs = client.get("/jobs", headers=_headers())
+
+    assert project_jobs.status_code == 200
+    assert {tuple(item["project_ids"]) for item in project_jobs.json()["items"]} == {("project-1",)}
+
+    project_job = client.get(f"/jobs/{job_id}", headers=_headers())
+
+    assert project_job.status_code == 200
+    assert project_job.json()["job_id"] == job_id
+
+    projects = client.get("/read-models/projects", headers=_headers())
+
+    assert projects.status_code == 200
+    assert projects.json()["payload"][0]["project_name"] == "Alpha Prime"
+    assert projects.json()["payload"][0]["revision"] == 1
+
+    stale = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "project_info_project_name",
+                "new_value": "Alpha Again",
+            },
+            "client_mutation_id": "client-sqlite-2",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_vendor_mutation_updates_read_models(tmp_path) -> None:
+    db_path = str(tmp_path / "business-api-vendor-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_vendor("local", "vendor-1", "Acme Co", vendor_number="V-001")
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "vendor_master",
+            "entity_id": "vendor-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "supplier_name",
+                "new_value": "Acme Prime",
+            },
+            "client_mutation_id": "client-vendor-sqlite-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    vendors = client.get("/read-models/vendors", headers=_headers())
+
+    assert vendors.status_code == 200
+    assert vendors.json()["payload"][0]["vendor_name"] == "Acme Prime"
+    assert vendors.json()["payload"][0]["revision"] == 1
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "vendor_master",
+            "entity_id": "vendor-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "supplier_name",
+                "new_value": "Acme Again",
+            },
+            "client_mutation_id": "client-vendor-sqlite-2",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_custom_cell_mutation_updates_view_cache_rows(tmp_path) -> None:
+    db_path = str(tmp_path / "business-api-custom-cell-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_custom_columns(
+            org_id, view_key, column_key, label, value_type, order_index, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project_info", "custom_note", "Note", "text", 1, "1", "1"),
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "custom_cell_value",
+            "entity_id": "project_info:project-1:custom_note",
+            "base_revision": 0,
+            "payload": {
+                "view_key": "project_info",
+                "row_key": "project-1",
+                "column_key": "custom_note",
+                "project_id": "project-1",
+                "new_value": "Checked",
+            },
+            "client_mutation_id": "client-custom-cell-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    saved = db.fetchone(
+        """
+        SELECT value, revision
+        FROM cloud_custom_cell_values
+        WHERE org_id='local' AND view_key='project_info' AND row_key='project-1'
+          AND column_key='custom_note'
+        """
+    )
+    assert saved is not None
+    assert saved["value"] == "Checked"
+    assert int(saved["revision"]) == 1
+
+    project_info = client.get("/read-models/project-info", headers=_headers())
+
+    assert project_info.status_code == 200
+    assert project_info.json()["payload"]["entity_revisions"] == {
+        "project-1": 0,
+        "project_info:project-1:custom_note": 1,
+    }
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "custom_cell_value",
+            "entity_id": "project_info:project-1:custom_note",
+            "base_revision": 0,
+            "payload": {
+                "view_key": "project_info",
+                "row_key": "project-1",
+                "column_key": "custom_note",
+                "project_id": "project-1",
+                "new_value": "Again",
+            },
+            "client_mutation_id": "client-custom-cell-2",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_custom_column_mutation_updates_view_cache_rows(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-custom-column-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    created = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "custom_column",
+            "entity_id": "project_info:custom_note",
+            "base_revision": 0,
+            "payload": {
+                "view_key": "project_info",
+                "column_key": "custom_note",
+                "label": "Note",
+                "value_type": "text",
+                "order_index": 1,
+                "created_by": "user-1",
+            },
+            "client_mutation_id": "client-custom-column-1",
+        },
+    )
+
+    assert created.status_code == 200
+    assert created.json()["revision"] == 1
+
+    saved = db.fetchone(
+        """
+        SELECT label, value_type, order_index, revision, is_deleted
+        FROM cloud_custom_columns
+        WHERE org_id='local' AND view_key='project_info' AND column_key='custom_note'
+        """
+    )
+    assert saved is not None
+    assert saved["label"] == "Note"
+    assert saved["value_type"] == "text"
+    assert int(saved["order_index"]) == 1
+    assert int(saved["revision"]) == 1
+    assert int(saved["is_deleted"]) == 0
+
+    project_info = client.get("/read-models/project-info", headers=_headers())
+
+    assert project_info.status_code == 200
+    assert [item["column_key"] for item in project_info.json()["payload"]["custom_columns"]] == [
+        "custom_note"
+    ]
+    assert [
+        item["column_key"] for item in project_info.json()["payload"]["all_custom_columns"]
+    ] == ["custom_note"]
+    assert project_info.json()["payload"]["all_custom_columns"][0]["revision"] == 1
+
+    deleted = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "custom_column",
+            "entity_id": "project_info:custom_note",
+            "base_revision": 1,
+            "payload": {
+                "view_key": "project_info",
+                "column_key": "custom_note",
+                "is_deleted": 1,
+            },
+            "client_mutation_id": "client-custom-column-2",
+        },
+    )
+
+    assert deleted.status_code == 200
+    assert deleted.json()["revision"] == 2
+
+    project_info = client.get("/read-models/project-info", headers=_headers())
+
+    assert project_info.status_code == 200
+    assert project_info.json()["payload"]["custom_columns"] == []
+    deleted_row = project_info.json()["payload"]["all_custom_columns"][0]
+    assert deleted_row["column_key"] == "custom_note"
+    assert deleted_row["is_deleted"] == 1
+    assert deleted_row["revision"] == 2
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "custom_column",
+            "entity_id": "project_info:custom_note",
+            "base_revision": 1,
+            "payload": {
+                "view_key": "project_info",
+                "column_key": "custom_note",
+                "label": "Again",
+                "value_type": "text",
+                "order_index": 2,
+            },
+            "client_mutation_id": "client-custom-column-3",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_project_profile_mutation_updates_project_info(tmp_path) -> None:
+    db_path = str(tmp_path / "business-api-project-profile-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, cost_owner, created_at, updated_at, revision, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project-1", "Owner A", "1", "1", 3, 0),
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "cost_owner",
+                "new_value": "Owner B",
+            },
+            "client_mutation_id": "client-project-profile-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    project_info = client.get("/read-models/project-info", headers=_headers())
+
+    assert project_info.status_code == 200
+    assert project_info.json()["payload"]["rows"][0]["values"]["project_cost_owner"] == "Owner B"
+    assert project_info.json()["payload"]["entity_revisions"] == {"project-1": 1}
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "cost_owner",
+                "new_value": "Owner C",
+            },
+            "client_mutation_id": "client-project-profile-2",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_project_cost_override_mutation_updates_cost_summary(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-project-cost-override-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_profile(
+            org_id, project_id, show_in_cost_summary, created_at, updated_at, revision, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("local", "project-1", "是", "1", "1", 1, 0),
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_cost_override",
+            "entity_id": "project-1:override_pending_cost",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "field_key": "override_pending_cost",
+                "new_value": "700",
+                "default_value_at_edit": "500",
+                "reason": "risk",
+            },
+            "client_mutation_id": "client-project-override-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    cost_summary = client.get(
+        "/read-models/cost-summary",
+        params={"project_ids": ["project-1"]},
+        headers=_headers(),
+    )
+
+    assert cost_summary.status_code == 200
+    row = cost_summary.json()["payload"]["rows"][0]
+    assert row["values"]["summary_pending_cost"] == 700.0
+    assert cost_summary.json()["payload"]["entity_revisions"] == {
+        "project-1:override_pending_cost": 1,
+        "project-1:override_pending_cost_note": 0,
+    }
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_cost_override",
+            "entity_id": "project-1:override_pending_cost",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "field_key": "override_pending_cost",
+                "new_value": "900",
+                "default_value_at_edit": "500",
+                "reason": "risk",
+            },
+            "client_mutation_id": "client-project-override-2",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_contract_row_override_mutation_persists_force_empty_state(
+    tmp_path,
+) -> None:
+    from costflow.db import ContractLedgerDAO
+
+    db_path = str(tmp_path / "business-api-contract-row-override-bridge.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    contract_id = ContractLedgerDAO(db).upsert_contract(
+        "local",
+        contract_name="Base Contract",
+        project_id="project-1",
+        vendor_name="Acme Co",
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "contract_row_override",
+            "entity_id": "leaf-1",
+            "base_revision": 0,
+            "payload": {
+                "row_id": "leaf-1",
+                "project_id": "project-1",
+                "contract_ids": [contract_id],
+                "source_window": "flow",
+            },
+            "client_mutation_id": "client-contract-row-override-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+    assert [job["job_type"] for job in response.json()["queued_jobs"]] == [
+        "recalculate_contract_rollups",
+        "recalculate_project_rollups",
+    ]
+
+    stored = db.fetchone(
+        """
+        SELECT contract_ids_json, is_deleted, raw_json
+        FROM cloud_contract_row_overrides
+        WHERE org_id='local' AND row_id='leaf-1'
+        """
+    )
+    assert stored is not None
+    assert json.loads(stored["contract_ids_json"]) == [contract_id]
+    assert int(stored["is_deleted"]) == 0
+    assert json.loads(stored["raw_json"]) == {
+        "row_id": "leaf-1",
+        "project_id": "project-1",
+        "contract_ids": [contract_id],
+        "source_window": "flow",
+    }
+
+    cleared = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "contract_row_override",
+            "entity_id": "leaf-1",
+            "base_revision": 1,
+            "payload": {
+                "row_id": "leaf-1",
+                "project_id": "project-1",
+                "contract_ids": [],
+                "source_window": "flow",
+            },
+            "client_mutation_id": "client-contract-row-override-2",
+        },
+    )
+
+    assert cleared.status_code == 200
+    assert cleared.json()["revision"] == 2
+
+    cleared_row = db.fetchone(
+        """
+        SELECT contract_ids_json, is_deleted
+        FROM cloud_contract_row_overrides
+        WHERE org_id='local' AND row_id='leaf-1'
+        """
+    )
+    assert cleared_row is not None
+    assert json.loads(cleared_row["contract_ids_json"]) == []
+    assert int(cleared_row["is_deleted"]) == 0
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "contract_row_override",
+            "entity_id": "leaf-1",
+            "base_revision": 0,
+            "payload": {
+                "row_id": "leaf-1",
+                "project_id": "project-1",
+                "contract_ids": [],
+                "source_window": "flow",
+            },
+            "client_mutation_id": "client-contract-row-override-3",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+
+
+def test_business_api_sqlite_bridge_off_process_cost_mutation_persists_and_soft_deletes(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-off-process-bridge.db")
+    db = open_db(db_path)
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "off_process_cost",
+            "entity_id": "opc-1",
+            "base_revision": 0,
+            "payload": {
+                "row_id": "opc-1",
+                "project_id": "project-1",
+                "project_name": "Alpha",
+                "cost_code": "03-32",
+                "amount": "1500",
+                "cost_item": "Permit",
+                "cost_desc": "City permit",
+                "vendor_id": "vendor-1",
+                "payee": "Acme Co",
+                "pay_date": "20260701",
+                "include_in_dynamic": "是",
+                "source_window": "off_process_cost",
+            },
+            "client_mutation_id": "client-off-process-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+    assert [job["job_type"] for job in response.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+
+    stored = db.fetchone(
+        """
+        SELECT project_id, project_name, cost_code, amount, cost_item, cost_desc,
+               vendor_id, payee, pay_date, include_in_dynamic, is_deleted, raw_json
+        FROM cloud_off_process_cost
+        WHERE org_id='local' AND id='opc-1'
+        """
+    )
+    assert stored is not None
+    assert stored["project_id"] == "project-1"
+    assert stored["project_name"] == "Alpha"
+    assert stored["cost_code"] == "03-32"
+    assert stored["amount"] == "1500"
+    assert stored["cost_item"] == "Permit"
+    assert stored["cost_desc"] == "City permit"
+    assert stored["vendor_id"] == "vendor-1"
+    assert stored["payee"] == "Acme Co"
+    assert stored["pay_date"] == "20260701"
+    assert stored["include_in_dynamic"] == "是"
+    assert int(stored["is_deleted"]) == 0
+    assert json.loads(stored["raw_json"]) == {
+        "row_id": "opc-1",
+        "project_id": "project-1",
+        "project_name": "Alpha",
+        "cost_code": "03-32",
+        "amount": "1500",
+        "cost_item": "Permit",
+        "cost_desc": "City permit",
+        "vendor_id": "vendor-1",
+        "payee": "Acme Co",
+        "pay_date": "20260701",
+        "include_in_dynamic": "是",
+        "source_window": "off_process_cost",
+    }
+
+    deleted = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "off_process_cost",
+            "entity_id": "opc-1",
+            "base_revision": 1,
+            "payload": {
+                "row_id": "opc-1",
+                "project_id": "project-1",
+                "is_deleted": True,
+                "source_window": "off_process_cost",
+            },
+            "client_mutation_id": "client-off-process-2",
+        },
+    )
+
+    assert deleted.status_code == 200
+    assert deleted.json()["revision"] == 2
+    deleted_row = db.fetchone(
+        """
+        SELECT is_deleted, revision
+        FROM cloud_off_process_cost
+        WHERE org_id='local' AND id='opc-1'
+        """
+    )
+    assert deleted_row is not None
+    assert int(deleted_row["is_deleted"]) == 1
+    assert int(deleted_row["revision"]) == 2
+
+
+def test_business_api_sqlite_bridge_project_budget_version_mutation_persists_current_version(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-project-budget-version.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    first = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "version": {
+                    "version_id": "budget-v1",
+                    "imported_at": "1",
+                    "imported_by": "tester",
+                    "budget_amount": 3000.0,
+                    "source_file_name": "budget-alpha.xlsx",
+                    "source_sheet_name": "Alpha Sheet",
+                    "header_row_number": 1,
+                    "summary_row_index": 2,
+                    "original_columns": ["Cost Code", "Budget"],
+                    "snapshot": {
+                        "values": [
+                            ["Cost Code", "Budget"],
+                            ["01-00-0010", "1000"],
+                            ["", "3000"],
+                        ],
+                        "styles": {},
+                        "merges": [],
+                        "col_widths": [18.0, 14.0],
+                        "freeze_row": 1,
+                        "freeze_col": 0,
+                        "outline": [0, 0, 0],
+                        "n_rows": 3,
+                        "n_cols": 2,
+                    },
+                    "column_label_map": {"0": "cost_code", "1": "budget"},
+                    "recognized": {"1": {"cost_code": "01-00-0010 Framing", "desc_zh": "Framing"}},
+                    "tab_alias": "Alpha",
+                },
+                "source_window": "project_budget_import",
+            },
+            "client_mutation_id": "client-project-budget-version-1",
+        },
+    )
+
+    assert first.status_code == 200
+    assert first.json()["revision"] == 1
+    assert [job["job_type"] for job in first.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert first.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+
+    current = db.fetchone(
+        """
+        SELECT version_id, imported_by, budget_amount, source_file_name, source_sheet_name,
+               header_row_number, summary_row_index, is_current, revision
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND project_id='project-1' AND is_current=1
+        """
+    )
+    assert current is not None
+    assert current["version_id"] == "budget-v1"
+    assert current["imported_by"] == "tester"
+    assert float(current["budget_amount"]) == 3000.0
+    assert current["source_file_name"] == "budget-alpha.xlsx"
+    assert current["source_sheet_name"] == "Alpha Sheet"
+    assert int(current["header_row_number"]) == 1
+    assert int(current["summary_row_index"]) == 2
+    assert int(current["is_current"]) == 1
+    assert int(current["revision"]) == 1
+
+    tab = db.fetchone(
+        """
+        SELECT tab_alias, is_deleted, revision
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    assert tab is not None
+    assert tab["tab_alias"] == "Alpha"
+    assert int(tab["is_deleted"]) == 0
+    assert int(tab["revision"]) == 1
+
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 1
+
+    second = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 1,
+            "payload": {
+                "project_id": "project-1",
+                "version": {
+                    "version_id": "budget-v2",
+                    "imported_at": "2",
+                    "imported_by": "tester",
+                    "budget_amount": 3600.0,
+                    "source_file_name": "budget-alpha-v2.xlsx",
+                    "source_sheet_name": "Alpha Sheet",
+                    "header_row_number": 1,
+                    "summary_row_index": 2,
+                    "original_columns": ["Cost Code", "Budget"],
+                    "snapshot": {
+                        "values": [
+                            ["Cost Code", "Budget"],
+                            ["01-00-0010", "1600"],
+                            ["", "3600"],
+                        ],
+                        "styles": {},
+                        "merges": [],
+                        "col_widths": [18.0, 14.0],
+                        "freeze_row": 1,
+                        "freeze_col": 0,
+                        "outline": [0, 0, 0],
+                        "n_rows": 3,
+                        "n_cols": 2,
+                    },
+                    "column_label_map": {"0": "cost_code", "1": "budget"},
+                    "recognized": {"1": {"cost_code": "01-00-0010 Framing", "desc_zh": "Framing"}},
+                    "tab_alias": "Alpha Updated",
+                },
+                "source_window": "project_budget_import",
+            },
+            "client_mutation_id": "client-project-budget-version-2",
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["revision"] == 2
+
+    versions = db.fetchall(
+        """
+        SELECT version_id, is_current
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND project_id='project-1'
+        ORDER BY created_at, version_id
+        """
+    )
+    assert [(row["version_id"], int(row["is_current"])) for row in versions] == [
+        ("budget-v1", 0),
+        ("budget-v2", 1),
+    ]
+    tab = db.fetchone(
+        """
+        SELECT tab_alias, revision
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    assert tab is not None
+    assert tab["tab_alias"] == "Alpha Updated"
+    assert int(tab["revision"]) == 2
+
+    third = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "set_current",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 2,
+            "payload": {
+                "project_id": "project-1",
+                "version_id": "budget-v1",
+                "source_window": "project_budget_history",
+            },
+            "client_mutation_id": "client-project-budget-version-3",
+        },
+    )
+
+    assert third.status_code == 200
+    assert third.json()["revision"] == 3
+    assert [job["job_type"] for job in third.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert third.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+
+    versions = db.fetchall(
+        """
+        SELECT version_id, is_current, revision
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND project_id='project-1'
+        ORDER BY created_at, version_id
+        """
+    )
+    assert [
+        (row["version_id"], int(row["is_current"]), int(row["revision"])) for row in versions
+    ] == [
+        ("budget-v1", 1, 2),
+        ("budget-v2", 0, 2),
+    ]
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 3
+
+    fourth = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "soft_delete",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 3,
+            "payload": {
+                "project_id": "project-1",
+                "source_window": "project_budget_tab_menu",
+            },
+            "client_mutation_id": "client-project-budget-version-4",
+        },
+    )
+
+    assert fourth.status_code == 200
+    assert fourth.json()["revision"] == 4
+    assert [job["job_type"] for job in fourth.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert fourth.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+    tab = db.fetchone(
+        """
+        SELECT is_deleted, revision
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    assert tab is not None
+    assert int(tab["is_deleted"]) == 1
+    assert int(tab["revision"]) == 3
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 4
+
+    fifth = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "restore",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 4,
+            "payload": {
+                "project_id": "project-1",
+                "source_window": "project_budget_restore",
+            },
+            "client_mutation_id": "client-project-budget-version-5",
+        },
+    )
+
+    assert fifth.status_code == 200
+    assert fifth.json()["revision"] == 5
+    assert [job["job_type"] for job in fifth.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert fifth.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+    tab = db.fetchone(
+        """
+        SELECT is_deleted, revision
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    assert tab is not None
+    assert int(tab["is_deleted"]) == 0
+    assert int(tab["revision"]) == 4
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 5
+
+    sixth = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "update_current",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 5,
+            "payload": {
+                "project_id": "project-1",
+                "snapshot": {
+                    "values": [
+                        ["Cost Code", "Budget"],
+                        ["01-00-0010", "1700"],
+                        ["", "3700"],
+                    ],
+                    "styles": {},
+                    "merges": [],
+                    "col_widths": [18.0, 14.0],
+                    "freeze_row": 1,
+                    "freeze_col": 0,
+                    "outline": [0, 0, 0],
+                    "n_rows": 3,
+                    "n_cols": 2,
+                },
+                "recognized": {
+                    "1": {
+                        "cost_code": "01-00-0010 Structural",
+                        "desc_zh": "Structural",
+                    }
+                },
+                "column_label_map": {"0": "cost_code", "1": "budget"},
+                "summary_row_index": 1,
+                "summary_row_manual": True,
+                "budget_amount": 1700.0,
+                "source_window": "project_budget_sheet",
+            },
+            "client_mutation_id": "client-project-budget-version-6",
+        },
+    )
+
+    assert sixth.status_code == 200
+    assert sixth.json()["revision"] == 6
+    assert [job["job_type"] for job in sixth.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert sixth.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+    current = db.fetchone(
+        """
+        SELECT snapshot_json, recognized_json, column_label_map_json, summary_row_index,
+               summary_row_manual, budget_amount, revision
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND project_id='project-1' AND is_current=1
+        """
+    )
+    assert current is not None
+    assert json.loads(current["snapshot_json"])["values"][1][1] == "1700"
+    assert json.loads(current["recognized_json"])["1"]["cost_code"] == "01-00-0010 Structural"
+    assert json.loads(current["column_label_map_json"]) == {"0": "cost_code", "1": "budget"}
+    assert int(current["summary_row_index"]) == 1
+    assert int(current["summary_row_manual"]) == 1
+    assert float(current["budget_amount"]) == 1700.0
+    assert int(current["revision"]) == 3
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 6
+
+    db.execute(
+        """
+        INSERT INTO cloud_budget_rows(
+            id,
+            org_id,
+            project_id,
+            scope_cost_code,
+            budget_amount,
+            updated_at,
+            revision,
+            is_deleted
+        ) VALUES('budget-row-1','local','project-1','01-00-0010',1700.0,'1',1,0)
+        """
+    )
+
+    seventh = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "hard_delete",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 6,
+            "payload": {
+                "project_id": "project-1",
+                "source_window": "project_budget_tab_menu",
+            },
+            "client_mutation_id": "client-project-budget-version-7",
+        },
+    )
+
+    assert seventh.status_code == 200
+    assert seventh.json()["revision"] == 7
+    assert [job["job_type"] for job in seventh.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert seventh.json()["queued_jobs"][0]["project_ids"] == ["project-1"]
+    for table in (
+        "cloud_project_budget_versions",
+        "cloud_project_budget_tabs",
+        "cloud_budget_rows",
+    ):
+        active = db.fetchone(
+            f"SELECT COUNT(*) AS c FROM {table} "
+            "WHERE org_id='local' AND project_id='project-1' "
+            "AND COALESCE(is_deleted,0)=0"
+        )
+        assert active is not None
+        assert int(active["c"]) == 0
+    tombstone_tab = db.fetchone(
+        """
+        SELECT is_deleted
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    tombstone_row = db.fetchone(
+        """
+        SELECT is_deleted
+        FROM cloud_budget_rows
+        WHERE id='budget-row-1'
+        """
+    )
+    deleted_versions = db.fetchall(
+        """
+        SELECT version_id
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND project_id='project-1' AND is_deleted=1
+        ORDER BY version_id
+        """
+    )
+    assert tombstone_tab is not None
+    assert int(tombstone_tab["is_deleted"]) == 1
+    assert tombstone_row is not None
+    assert int(tombstone_row["is_deleted"]) == 1
+    assert [str(row["version_id"]) for row in deleted_versions] == ["budget-v1", "budget-v2"]
+    revision_row = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    assert revision_row is not None
+    assert int(revision_row["revision"]) == 7
+
+
+def test_business_api_sqlite_bridge_project_budget_rename_moves_rows_and_guarded_revisions(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-project-budget-rename.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    MasterDataMirrorDAO(db).upsert_project("local", "project-2", "Beta", "", project_number="P-002")
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    seeded = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "version": {
+                    "version_id": "budget-v1",
+                    "imported_at": "1",
+                    "imported_by": "tester",
+                    "budget_amount": 3000.0,
+                    "source_file_name": "budget-alpha.xlsx",
+                    "source_sheet_name": "Alpha Sheet",
+                    "header_row_number": 1,
+                    "summary_row_index": 2,
+                    "original_columns": ["Cost Code", "Budget"],
+                    "snapshot": {
+                        "values": [
+                            ["Cost Code", "Budget"],
+                            ["01-00-0010", "1000"],
+                            ["", "3000"],
+                        ],
+                        "styles": {},
+                        "merges": [],
+                        "col_widths": [18.0, 14.0],
+                        "freeze_row": 1,
+                        "freeze_col": 0,
+                        "outline": [0, 0, 0],
+                        "n_rows": 3,
+                        "n_cols": 2,
+                    },
+                    "column_label_map": {"0": "cost_code", "1": "budget"},
+                    "recognized": {"1": {"cost_code": "01-00-0010 Framing", "desc_zh": "Framing"}},
+                    "tab_alias": "Alpha",
+                },
+                "source_window": "project_budget_import",
+            },
+            "client_mutation_id": "client-project-budget-rename-seed-1",
+        },
+    )
+
+    assert seeded.status_code == 200
+    db.execute(
+        """
+        INSERT INTO cloud_budget_rows(
+            id,
+            org_id,
+            project_id,
+            scope_cost_code,
+            budget_amount,
+            updated_at,
+            revision,
+            is_deleted
+        ) VALUES('budget-row-rename-1','local','project-1','01-00-0010',1700.0,'1',1,0)
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO cloud_project_budget_tabs(
+            org_id,
+            project_id,
+            tab_alias,
+            is_deleted,
+            updated_at,
+            revision
+        ) VALUES('local','project-2','Deleted Beta',1,'1',99)
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO business_revisions(entity_key, revision, updated_at)
+        VALUES('project_budget_version:project-2',5,'1')
+        ON CONFLICT(entity_key) DO UPDATE SET
+            revision=excluded.revision,
+            updated_at=excluded.updated_at
+        """
+    )
+
+    renamed = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "rename",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 1,
+            "guard_revisions": {"project_budget_version:project-2": 5},
+            "payload": {
+                "project_id": "project-1",
+                "new_project_id": "project-2",
+                "new_alias": "Beta",
+                "source_window": "project_budget_tab_menu",
+            },
+            "client_mutation_id": "client-project-budget-rename-1",
+        },
+    )
+
+    assert renamed.status_code == 200
+    assert renamed.json()["revision"] == 2
+    assert [job["job_type"] for job in renamed.json()["queued_jobs"]] == [
+        "recalculate_project_rollups"
+    ]
+    assert renamed.json()["queued_jobs"][0]["project_ids"] == ["project-1", "project-2"]
+
+    active_versions = db.fetchall(
+        """
+        SELECT project_id, version_id, is_deleted
+        FROM cloud_project_budget_versions
+        WHERE org_id='local' AND COALESCE(is_deleted,0)=0
+        ORDER BY project_id, version_id
+        """
+    )
+    assert [
+        (str(row["project_id"]), str(row["version_id"]), int(row["is_deleted"]))
+        for row in active_versions
+    ] == [("project-2", "budget-v1", 0)]
+
+    moved_tab = db.fetchone(
+        """
+        SELECT project_id, tab_alias, is_deleted, revision
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-2'
+        """
+    )
+    assert moved_tab is not None
+    assert moved_tab["project_id"] == "project-2"
+    assert moved_tab["tab_alias"] == "Beta"
+    assert int(moved_tab["is_deleted"]) == 0
+    assert int(moved_tab["revision"]) == 100
+
+    old_tab_tombstone = db.fetchone(
+        """
+        SELECT is_deleted
+        FROM cloud_project_budget_tabs
+        WHERE org_id='local' AND project_id='project-1'
+        """
+    )
+    assert old_tab_tombstone is not None
+    assert int(old_tab_tombstone["is_deleted"]) == 1
+
+    moved_row = db.fetchone(
+        """
+        SELECT project_id, revision, is_deleted
+        FROM cloud_budget_rows
+        WHERE id='budget-row-rename-1'
+        """
+    )
+    assert moved_row is not None
+    assert moved_row["project_id"] == "project-2"
+    assert int(moved_row["revision"]) == 2
+    assert int(moved_row["is_deleted"]) == 0
+
+    old_revision = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-1'
+        """
+    )
+    new_revision = db.fetchone(
+        """
+        SELECT revision
+        FROM business_revisions
+        WHERE entity_key='project_budget_version:project-2'
+        """
+    )
+    assert old_revision is not None
+    assert new_revision is not None
+    assert int(old_revision["revision"]) == 2
+    assert int(new_revision["revision"]) == 6
+
+    mutation_row = db.fetchone(
+        """
+        SELECT guard_revisions_json
+        FROM business_mutations
+        WHERE audit_id=?
+        """,
+        (renamed.json()["audit_id"],),
+    )
+    assert mutation_row is not None
+    assert json.loads(mutation_row["guard_revisions_json"]) == {
+        "project_budget_version:project-2": 5
+    }
+
+
+def test_business_api_sqlite_bridge_project_budget_rename_rejects_non_empty_target(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-project-budget-rename-target.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    MasterDataMirrorDAO(db).upsert_project("local", "project-2", "Beta", "", project_number="P-002")
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    for project_id in ("project-1", "project-2"):
+        response = client.post(
+            "/mutations",
+            headers=_admin_headers(),
+            json={
+                "operation": "upsert",
+                "entity_type": "project_budget_version",
+                "entity_id": project_id,
+                "base_revision": 0,
+                "payload": {
+                    "project_id": project_id,
+                    "version": {
+                        "version_id": f"{project_id}-budget-v1",
+                        "imported_at": "1",
+                        "imported_by": "tester",
+                        "budget_amount": 1000.0,
+                        "source_file_name": f"{project_id}.xlsx",
+                        "source_sheet_name": "Budget",
+                        "header_row_number": 1,
+                        "summary_row_index": 1,
+                        "original_columns": ["Cost Code", "Budget"],
+                        "snapshot": {
+                            "values": [["Cost Code", "Budget"], ["01-00-0010", "1000"]],
+                            "styles": {},
+                            "merges": [],
+                            "col_widths": [18.0, 14.0],
+                            "freeze_row": 1,
+                            "freeze_col": 0,
+                            "outline": [0, 0],
+                            "n_rows": 2,
+                            "n_cols": 2,
+                        },
+                        "column_label_map": {"0": "cost_code", "1": "budget"},
+                        "recognized": {},
+                        "tab_alias": project_id,
+                    },
+                    "source_window": "project_budget_import",
+                },
+                "client_mutation_id": f"client-project-budget-rename-seed-{project_id}",
+            },
+        )
+        assert response.status_code == 200
+
+    rejected = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "rename",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 1,
+            "guard_revisions": {"project_budget_version:project-2": 1},
+            "payload": {
+                "project_id": "project-1",
+                "new_project_id": "project-2",
+                "new_alias": "Beta",
+                "source_window": "project_budget_tab_menu",
+            },
+            "client_mutation_id": "client-project-budget-rename-target-1",
+        },
+    )
+
+    assert rejected.status_code == 409
+    assert rejected.json()["code"] == "budget_target_not_empty"
+
+
+def test_business_api_sqlite_bridge_project_budget_rename_rejects_stale_target_guard(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-project-budget-rename-stale-target.db")
+    db = open_db(db_path)
+    MasterDataMirrorDAO(db).upsert_project(
+        "local", "project-1", "Alpha", "", project_number="P-001"
+    )
+    MasterDataMirrorDAO(db).upsert_project("local", "project-2", "Beta", "", project_number="P-002")
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    seeded = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {
+                "project_id": "project-1",
+                "version": {
+                    "version_id": "budget-v1",
+                    "imported_at": "1",
+                    "imported_by": "tester",
+                    "budget_amount": 3000.0,
+                    "source_file_name": "budget-alpha.xlsx",
+                    "source_sheet_name": "Alpha Sheet",
+                    "header_row_number": 1,
+                    "summary_row_index": 2,
+                    "original_columns": ["Cost Code", "Budget"],
+                    "snapshot": {
+                        "values": [
+                            ["Cost Code", "Budget"],
+                            ["01-00-0010", "1000"],
+                            ["", "3000"],
+                        ],
+                        "styles": {},
+                        "merges": [],
+                        "col_widths": [18.0, 14.0],
+                        "freeze_row": 1,
+                        "freeze_col": 0,
+                        "outline": [0, 0, 0],
+                        "n_rows": 3,
+                        "n_cols": 2,
+                    },
+                    "column_label_map": {"0": "cost_code", "1": "budget"},
+                    "recognized": {"1": {"cost_code": "01-00-0010 Framing", "desc_zh": "Framing"}},
+                    "tab_alias": "Alpha",
+                },
+                "source_window": "project_budget_import",
+            },
+            "client_mutation_id": "client-project-budget-rename-stale-seed-1",
+        },
+    )
+
+    assert seeded.status_code == 200
+    db.execute(
+        """
+        INSERT INTO business_revisions(entity_key, revision, updated_at)
+        VALUES('project_budget_version:project-2',4,'1')
+        ON CONFLICT(entity_key) DO UPDATE SET
+            revision=excluded.revision,
+            updated_at=excluded.updated_at
+        """
+    )
+
+    stale = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "rename",
+            "entity_type": "project_budget_version",
+            "entity_id": "project-1",
+            "base_revision": 1,
+            "guard_revisions": {"project_budget_version:project-2": 3},
+            "payload": {
+                "project_id": "project-1",
+                "new_project_id": "project-2",
+                "new_alias": "Beta",
+                "source_window": "project_budget_tab_menu",
+            },
+            "client_mutation_id": "client-project-budget-rename-stale-1",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
+    assert "project_budget_version:project-2" in stale.json()["message"]
+
+
+def test_business_api_sqlite_bridge_vendor_create_accepts_explicit_uid(tmp_path) -> None:
+    db_path = str(tmp_path / "business-api-vendor-create.db")
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "vendor_master",
+            "entity_id": "vendor-created",
+            "base_revision": 0,
+            "payload": {
+                "field_key": "vendor_id",
+                "new_value": "V-009",
+                "vendor_number": "V-009",
+            },
+            "client_mutation_id": "client-vendor-create-1",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+    vendors = client.get("/read-models/vendors", headers=_headers())
+
+    assert vendors.status_code == 200
+    assert vendors.json()["payload"] == [
+        {
+            "vendor_uid": "vendor-created",
+            "vendor_number": "V-009",
+            "vendor_name": "",
+            "payee_name": "",
+            "scope_of_work": "",
+            "revision": 1,
+        }
+    ]
+
+
+def test_business_api_accepts_redacted_client_diagnostics() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+
+    response = client.post(
+        "/diagnostics/client-errors",
+        headers=_headers(),
+        json={
+            "severity": "error",
+            "component": "desktop.sync",
+            "message": "sync failed after retry",
+            "context": {"table": "project_profile", "row_id": "redacted"},
+            "redacted": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["diagnostics_id"] == "diag-test"
+    assert repo.diagnostics[0].context_keys == ("row_id", "table")
+
+
+def test_business_api_report_snapshot_roundtrip() -> None:
+    client = _client()
+
+    create = client.post(
+        "/reports/generate-snapshot",
+        headers=_headers(),
+        json={
+            "report_type": "dynamic",
+            "title": "Project 1 Dynamic Report",
+            "scope_type": "project",
+            "scope_key": "project-1",
+            "project_ids": ["project-1"],
+            "generated_at": "2026-07-05 10:30",
+            "source_snapshot_versions": {"cost_snapshot:project-1:current": "snap-001"},
+            "payload": {"title": "Project 1 Dynamic Report", "projects": []},
+        },
+    )
+
+    assert create.status_code == 200
+    body = create.json()
+    assert body["snapshot_version"].startswith("report_snapshot:")
+    assert body["generated_by"] == "Tester"
+
+    fetch = client.get(f"/reports/{body['report_id']}", headers=_headers())
+
+    assert fetch.status_code == 200
+    assert fetch.json()["title"] == "Project 1 Dynamic Report"
+    assert fetch.json()["source_snapshot_versions"] == {
+        "cost_snapshot:project-1:current": "snap-001"
+    }
+
+
+def test_business_api_report_snapshot_list_supports_filters_and_paging() -> None:
+    client = _client()
+    for index, report_type in enumerate(("dynamic", "post_eval"), start=1):
+        response = client.post(
+            "/reports/generate-snapshot",
+            headers=_headers(),
+            json={
+                "report_type": report_type,
+                "title": f"Report {index}",
+                "scope_type": "project",
+                "scope_key": "project-1",
+                "project_ids": ["project-1"],
+                "generated_at": f"2026-07-05 10:3{index}",
+                "payload": {"title": f"Report {index}"},
+            },
+        )
+        assert response.status_code == 200
+
+    listed = client.get(
+        "/reports?report_type=dynamic&project_ids=project-1&limit=1&offset=0",
+        headers=_headers(),
+    )
+
+    assert listed.status_code == 200
+    body = listed.json()
+    assert len(body["items"]) == 1
+    assert body["items"][0]["report_type"] == "dynamic"
+    assert body["items"][0]["title"] == "Report 1"
+    assert body["limit"] == 1
+    assert body["has_more"] is False
+
+
+def test_business_api_report_snapshot_list_rejects_forbidden_project_filter() -> None:
+    client = _client()
+
+    response = client.get("/reports?project_ids=project-2", headers=_headers())
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "project_access_denied"
+
+
+def test_business_api_report_snapshot_enforces_project_access() -> None:
+    client = _client()
+
+    response = client.post(
+        "/reports/generate-snapshot",
+        headers=_headers(),
+        json={
+            "report_type": "dynamic",
+            "title": "Denied Report",
+            "project_ids": ["project-2"],
+            "payload": {"title": "Denied Report"},
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "project_access_denied"
+
+
+def test_business_api_report_snapshot_missing_row_returns_404() -> None:
+    client = _client()
+
+    response = client.get("/reports/missing-report", headers=_headers())
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "report_snapshot_not_found"
+
+
+def test_business_api_repository_selection_respects_config(tmp_path) -> None:
+    default_app = _app()
+    sqlite_settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=str(tmp_path / "bridge.db"),
+    )
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_db_dsn="postgresql://example",
+    )
+    sqlite_app = create_app(sqlite_settings, auth_backend=FakeAuthBackend())
+    postgres_app = create_app(settings, auth_backend=FakeAuthBackend())
+
+    assert default_app.state.repository.__class__.__name__ == "InMemoryBusinessRepository"
+    assert sqlite_app.state.repository.__class__.__name__ == "SQLiteBusinessRepository"
+    assert postgres_app.state.repository.__class__.__name__ == "PostgresBusinessRepository"
+
+
+def test_business_api_source_import_requires_admin_access() -> None:
+    client = _client()
+
+    response = client.post(
+        "/source/import",
+        headers=_headers(),
+        json={
+            "source_kind": "external_costs",
+            "source_key": "scope.dynamic_cost",
+            "source_detail": "dynamic.xlsx",
+            "source_columns": ["Cost Code"],
+            "matched_columns": {"cost_code": "Cost Code"},
+            "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
+            "rows_skipped": 0,
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "admin_access_required"
+
+
+def test_business_api_sqlite_bridge_source_import_updates_external_cost_read_model(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-external-costs-bridge.db")
+    open_db(db_path)
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    first = client.post(
+        "/source/import",
+        headers=_admin_headers(),
+        json={
+            "source_kind": "external_costs",
+            "source_key": "scope.dynamic_cost",
+            "source_detail": "dynamic.xlsx",
+            "source_columns": ["Cost Code", "Dynamic Cost"],
+            "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
+            "rows": [
+                {
+                    "cost_code": "04-02-0010",
+                    "incurred_cost": 100.0,
+                    "pending_cost": 25.0,
+                    "dynamic_cost": 125.0,
+                    "request_no": "REQ-1",
+                    "source_record_id": "row-1",
+                    "updated_at": 1000.0,
+                    "raw": {"Cost Code": "04-02-0010"},
+                }
+            ],
+            "rows_skipped": 1,
+        },
+    )
+
+    assert first.status_code == 200
+    assert first.json()["revision"] == 1
+    assert first.json()["source_batch_id"]
+    assert first.json()["rows_imported"] == 1
+    assert first.json()["rows_skipped"] == 1
+    assert first.json()["queued_jobs"][0]["job_type"] == "recalculate_project_rollups"
+    assert first.json()["queued_jobs"][0]["source_key"] == "scope.dynamic_cost"
+    assert first.json()["queued_jobs"][0]["source_batch_id"] == first.json()["source_batch_id"]
+
+    read_first = client.get(
+        "/read-models/external-costs?source_key=scope.dynamic_cost",
+        headers=_headers(),
+    )
+
+    assert read_first.status_code == 200
+    assert read_first.json()["payload"]["source_key"] == "scope.dynamic_cost"
+    assert read_first.json()["payload"]["source_meta"]["status"] == "success"
+    assert read_first.json()["payload"]["rows_by_cost_code"]["04-02-0010"]["dynamic_cost"] == 125.0
+
+    jobs_by_source = client.get(
+        "/jobs?source_key=scope.dynamic_cost",
+        headers=_admin_headers(),
+    )
+    assert jobs_by_source.status_code == 200
+    assert jobs_by_source.json()["items"]
+    assert all(
+        item["source_key"] == "scope.dynamic_cost" for item in jobs_by_source.json()["items"]
+    )
+
+    jobs_by_batch = client.get(
+        f"/jobs?source_batch_id={first.json()['source_batch_id']}",
+        headers=_admin_headers(),
+    )
+    assert jobs_by_batch.status_code == 200
+    assert jobs_by_batch.json()["items"]
+    assert all(
+        item["source_batch_id"] == first.json()["source_batch_id"]
+        for item in jobs_by_batch.json()["items"]
+    )
+    assert all(item["source_detail"] == "dynamic.xlsx" for item in jobs_by_batch.json()["items"])
+    assert all(item["rows_imported"] == 1 for item in jobs_by_batch.json()["items"])
+    assert all(item["rows_skipped"] == 1 for item in jobs_by_batch.json()["items"])
+    job_id = jobs_by_batch.json()["items"][0]["job_id"]
+    job_detail = client.get(f"/jobs/{job_id}", headers=_admin_headers())
+    assert job_detail.status_code == 200
+    assert job_detail.json()["source_batch_id"] == first.json()["source_batch_id"]
+    assert job_detail.json()["source_detail"] == "dynamic.xlsx"
+    assert job_detail.json()["rows_imported"] == 1
+    assert job_detail.json()["rows_skipped"] == 1
+
+    project_scoped_jobs = client.get(
+        "/jobs?source_key=scope.dynamic_cost",
+        headers=_headers(),
+    )
+    assert project_scoped_jobs.status_code == 200
+    assert project_scoped_jobs.json()["items"] == []
+
+    second = client.post(
+        "/source/import",
+        headers=_admin_headers(),
+        json={
+            "source_kind": "external_costs",
+            "source_key": "scope.dynamic_cost",
+            "source_detail": "dynamic-v2.xlsx",
+            "source_columns": ["Cost Code", "Dynamic Cost"],
+            "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
+            "rows": [
+                {
+                    "cost_code": "05-00-0001",
+                    "incurred_cost": 5.0,
+                    "pending_cost": 1.0,
+                    "dynamic_cost": 6.0,
+                    "request_no": "REQ-2",
+                    "source_record_id": "row-2",
+                    "updated_at": 2000.0,
+                    "raw": {"Cost Code": "05-00-0001"},
+                }
+            ],
+            "rows_skipped": 0,
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["revision"] == 2
+    assert second.json()["source_batch_id"] != first.json()["source_batch_id"]
+
+    read_second = client.get(
+        "/read-models/external-costs?source_key=scope.dynamic_cost",
+        headers=_headers(),
+    )
+
+    assert read_second.status_code == 200
+    rows = read_second.json()["payload"]["rows_by_cost_code"]
+    assert "04-02-0010" not in rows
+    assert rows["05-00-0001"]["dynamic_cost"] == 6.0
+    assert read_second.json()["payload"]["source_meta"]["excel_path"] == "dynamic-v2.xlsx"
+
+
+def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "business-api-source-rows-bridge.db")
+    db = open_db(db_path)
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="http://kong:8000",
+        supabase_anon_key="anon",
+        business_read_db_path=db_path,
+    )
+    app = create_app(settings, auth_backend=FakeAuthBackend())
+    client = TestClient(app)
+
+    first = client.post(
+        "/source/import",
+        headers=_admin_headers(),
+        json={
+            "source_kind": "source_rows",
+            "source_key": "speed_lark",
+            "source_detail": "speed.xlsx",
+            "rows": [
+                {
+                    "record_key": "speed_lark:request:req-1",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-1",
+                    "status": "Approved",
+                    "amount": "100",
+                    "payee": "Vendor A",
+                    "source_row": 2,
+                    "updated_at": 1000.0,
+                    "imported_at": 1000.0,
+                    "raw_json": '{"Request No.": "REQ-1"}',
+                }
+            ],
+            "rows_skipped": 1,
+        },
+    )
+
+    assert first.status_code == 200
+    assert first.json()["revision"] == 1
+    assert first.json()["source_batch_id"]
+    assert first.json()["rows_imported"] == 1
+    assert first.json()["rows_skipped"] == 1
+    assert {item["job_type"] for item in first.json()["queued_jobs"]} == {
+        "fingerprint_source_rows",
+        "rebuild_split_rows",
+        "recalculate_project_rollups",
+    }
+    assert all(item["source_key"] == "speed_lark" for item in first.json()["queued_jobs"])
+    assert all(
+        item["source_batch_id"] == first.json()["source_batch_id"]
+        for item in first.json()["queued_jobs"]
+    )
+    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 1
+    row = db.fetchone(
+        "SELECT request_no, amount, payee FROM flow_transactions WHERE source_key=?",
+        ("speed_lark",),
+    )
+    assert row["request_no"] == "REQ-1"
+    assert row["amount"] == "100"
+    assert row["payee"] == "Vendor A"
+    meta = db.fetchone(
+        "SELECT detail, excel_path FROM data_source_meta WHERE source_key=?", ("speed_lark",)
+    )
+    assert meta["detail"] == "imported 1 source rows"
+    assert meta["excel_path"] == "speed.xlsx"
+    mutation = db.fetchone(
+        "SELECT entity_type, entity_id FROM business_mutations WHERE entity_key=?",
+        ("source_rows:speed_lark",),
+    )
+    assert mutation["entity_type"] == "source_rows"
+    assert mutation["entity_id"] == "speed_lark"
+
+    second = client.post(
+        "/source/import",
+        headers=_admin_headers(),
+        json={
+            "source_kind": "source_rows",
+            "source_key": "speed_lark",
+            "source_detail": "speed-v2.xlsx",
+            "rows": [
+                {
+                    "record_key": "speed_lark:request:req-2",
+                    "source_key": "speed_lark",
+                    "request_no": "REQ-2",
+                    "status": "Paid",
+                    "amount": "200",
+                    "payee": "Vendor B",
+                    "source_row": 3,
+                    "updated_at": 2000.0,
+                    "imported_at": 2000.0,
+                    "raw_json": '{"Request No.": "REQ-2"}',
+                }
+            ],
+            "rows_skipped": 0,
+        },
+    )
+
+    assert second.status_code == 200
+    assert second.json()["revision"] == 2
+    assert second.json()["source_batch_id"] != first.json()["source_batch_id"]
+    rows = db.fetchall(
+        "SELECT record_key, request_no FROM flow_transactions WHERE source_key=? ORDER BY record_key",
+        ("speed_lark",),
+    )
+    assert [(item["record_key"], item["request_no"]) for item in rows] == [
+        ("speed_lark:request:req-2", "REQ-2")
+    ]
+
+
+def test_business_api_phase1_sql_declares_required_tables() -> None:
+    sql = Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8")
+
+    for table in (
+        "business_revisions",
+        "business_mutations",
+        "business_compute_jobs",
+        "business_diagnostics",
+    ):
+        assert f"create table if not exists {table}" in sql
+    assert "project_ids jsonb not null default '[]'::jsonb" in sql
+
+    sql_report = Path("business_api/sql/002_report_snapshots.sql").read_text(encoding="utf-8")
+    assert "create table if not exists business_report_snapshots" in sql_report
+
+    sql_external_costs = Path("business_api/sql/003_external_cost_snapshots.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "create table if not exists data_source_meta" in sql_external_costs
+    assert "create table if not exists external_cost_snapshots" in sql_external_costs
+
+    sql_compute_job_scope = Path("business_api/sql/004_compute_job_source_scope.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "source_key" in sql_compute_job_scope
+    assert "source_batch_id" in sql_compute_job_scope
+    sql_compute_job_context = Path(
+        "business_api/sql/005_compute_job_source_import_context.sql"
+    ).read_text(encoding="utf-8")
+    assert "source_detail" in sql_compute_job_context
+    assert "rows_imported" in sql_compute_job_context
+    assert "rows_skipped" in sql_compute_job_context
+    sql_source_rows = Path("business_api/sql/007_source_row_imports.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "create table if not exists source_import_batches" in sql_source_rows
+    assert "create table if not exists source_transactions" in sql_source_rows

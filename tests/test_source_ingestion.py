@@ -463,5 +463,62 @@ def test_ingest_source_artifact_stages_source_row_deltas_from_explicit_import(
     db.close()
 
 
+def test_ingest_source_artifact_uses_import_adapter_without_local_authority_writes(
+    tmp_path, monkeypatch
+):
+    db = Database(str(tmp_path / "t-api.db"))
+    rows = [
+        {
+            "record_key": "speed_lark:REQ-1",
+            "source_key": SOURCE_SPEED_LARK,
+            "request_no": "REQ-1",
+            "amount": "100",
+            "payee": "Vendor A",
+            "source_row": 1,
+            "updated_at": "1.0",
+            "imported_at": "1.0",
+        },
+        {
+            "record_key": "speed_lark:REQ-2",
+            "source_key": SOURCE_SPEED_LARK,
+            "request_no": "REQ-2",
+            "amount": "200",
+            "payee": "Vendor B",
+            "source_row": 2,
+            "updated_at": "1.0",
+            "imported_at": "1.0",
+        },
+    ]
+    captured = {}
+
+    class _FakeAdapter:
+        def import_rows(self, **kwargs):
+            captured.update(kwargs)
+            return {"rows_imported": 2}
+
+    monkeypatch.setattr(si, "transform_artifact_to_flow_rows", lambda *_args: rows)
+
+    report = si.ingest_source_artifact(
+        SOURCE_SPEED_LARK,
+        str(tmp_path / "speed.xlsx"),
+        db,
+        import_adapter=_FakeAdapter(),
+    )
+
+    assert report.ok
+    assert report.rows_imported == 2
+    assert captured["source_key"] == SOURCE_SPEED_LARK
+    assert captured["rows"][0]["record_key"] == "speed_lark:REQ-1"
+    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 0
+    assert db.fetchone("SELECT COUNT(*) AS n FROM cloud_source_rows")["n"] == 0
+    assert (
+        db.fetchone(
+            "SELECT COUNT(*) AS n FROM data_source_meta WHERE source_key=?", (SOURCE_SPEED_LARK,)
+        )["n"]
+        == 0
+    )
+    db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

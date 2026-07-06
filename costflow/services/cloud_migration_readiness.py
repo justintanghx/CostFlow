@@ -7,12 +7,11 @@ import os
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ..db import SCHEMA_VERSION, Database
 from ..paths import diagnostics_dir
 from ..schema import record_id_for_key
-
 
 READINESS_CLASSES = {
     "cloud_authoritative_now",
@@ -722,7 +721,7 @@ def build_cloud_migration_readiness(
     *,
     database_path: str = "",
 ) -> CloudMigrationReadinessReport:
-    generated_at = datetime.now(timezone.utc).isoformat()
+    generated_at = datetime.now(UTC).isoformat()
     tables: list[TableReadiness] = []
     class_counts: Counter[str] = Counter()
     blocker_counts: Counter[str] = Counter()
@@ -775,8 +774,20 @@ def build_cloud_migration_readiness(
         "total_rows": row_total,
         "classification_counts": dict(class_counts),
         "blocker_counts": dict(blocker_counts),
+        "blocker_tables": {
+            level: [table.table_name for table in tables if table.blocker_level == level]
+            for level in ("critical", "high", "medium", "low", "none")
+        },
         "critical_tables": [
             table.table_name for table in tables if table.blocker_level == "critical"
+        ],
+        "pending_sync_tables": [
+            table.table_name for table in tables if table.pending_sync_count > 0
+        ],
+        "conflict_tables": [
+            table.table_name
+            for table in tables
+            if table.unresolved_conflict_count > 0
         ],
         "orphan_tables": [
             table.table_name for table in tables if table.orphan_reference_count > 0
@@ -846,6 +857,25 @@ def render_cloud_migration_markdown(report: CloudMigrationReadinessReport) -> st
         lines.extend(["", "## Critical Blockers", ""])
         for table_name in blockers:
             lines.append(f"- `{table_name}`")
+    high_blockers = [
+        table_name
+        for table_name in report.summary.get("blocker_tables", {}).get("high", [])
+        if table_name not in blockers
+    ]
+    if high_blockers:
+        lines.extend(["", "## High Blockers", ""])
+        for table_name in high_blockers:
+            lines.append(f"- `{table_name}`")
+    pending_tables = report.summary.get("pending_sync_tables", [])
+    if pending_tables:
+        lines.extend(["", "## Tables With Pending Sync", ""])
+        for table_name in pending_tables:
+            lines.append(f"- `{table_name}`")
+    conflict_tables = report.summary.get("conflict_tables", [])
+    if conflict_tables:
+        lines.extend(["", "## Tables With Unresolved Conflicts", ""])
+        for table_name in conflict_tables:
+            lines.append(f"- `{table_name}`")
     orphan_tables = report.summary.get("orphan_tables", [])
     if orphan_tables:
         lines.extend(["", "## Tables With Orphans", ""])
@@ -860,7 +890,7 @@ def write_cloud_migration_readiness_report(
     root: str | None = None,
     timestamp: str | None = None,
 ) -> tuple[str, str]:
-    stamp = timestamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = timestamp or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     base = diagnostics_dir(root)
     json_path = os.path.join(base, f"cloud_migration_readiness_{stamp}.json")
     markdown_path = os.path.join(base, f"cloud_migration_readiness_{stamp}.md")

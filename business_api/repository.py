@@ -1,0 +1,818 @@
+"""Business API persistence port and in-memory contract implementation."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Protocol
+
+from .models import (
+    ClientDiagnosticRequest,
+    ClientDiagnosticResponse,
+    ComputeJobListResponse,
+    ComputeJobResponse,
+    ComputeJobSummary,
+    ImpactRule,
+    MutationCommitResponse,
+    MutationDryRunRequest,
+    QueueCounts,
+    QueuedJob,
+    ReportSnapshotCreateRequest,
+    ReportSnapshotListResponse,
+    ReportSnapshotResponse,
+    ReportSnapshotSummary,
+    SourceImportRequest,
+    SourceImportResponse,
+    SourceMetaRecord,
+    UserContext,
+)
+
+
+class RevisionConflict(Exception):
+    def __init__(
+        self,
+        current_revision: int,
+        *,
+        entity_key: str = "",
+        expected_revision: int | None = None,
+    ) -> None:
+        clean_entity_key = str(entity_key or "").strip()
+        if clean_entity_key:
+            expected_text = (
+                str(int(expected_revision)) if expected_revision is not None else "the requested"
+            )
+            message = (
+                f"revision guard {expected_text} for {clean_entity_key} is stale; "
+                f"current revision is {current_revision}"
+            )
+        else:
+            message = f"current revision is {current_revision}"
+        super().__init__(message)
+        self.current_revision = current_revision
+        self.entity_key = clean_entity_key
+        self.expected_revision = expected_revision
+
+
+class UnknownImpact(Exception):
+    """Raised when a mutation has no approved impact rule."""
+
+
+class ReportSnapshotNotFound(Exception):
+    """Raised when a requested report snapshot does not exist."""
+
+
+class ComputeJobNotFound(Exception):
+    """Raised when a requested compute job does not exist."""
+
+
+class BusinessRepository(Protocol):
+    async def commit_mutation(
+        self,
+        body: MutationDryRunRequest,
+        *,
+        user: UserContext,
+        impact: ImpactRule,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> MutationCommitResponse:
+        """Persist a business mutation and enqueue required compute work."""
+
+    async def record_client_diagnostic(
+        self,
+        body: ClientDiagnosticRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ClientDiagnosticResponse:
+        """Store a redacted client diagnostic event."""
+
+    async def import_source(
+        self,
+        body: SourceImportRequest,
+        *,
+        user: UserContext,
+        impact: ImpactRule,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> SourceImportResponse:
+        """Persist one source-import payload and enqueue follow-up compute work."""
+
+    async def queue_counts(self) -> QueueCounts:
+        """Return compute queue counts by status."""
+
+    async def get_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        """Load one queued/running/failed/done compute job."""
+
+    async def list_compute_jobs(
+        self,
+        *,
+        user: UserContext,
+        status: str = "",
+        job_type: str = "",
+        project_ids: tuple[str, ...] = (),
+        source_key: str = "",
+        source_batch_id: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ComputeJobListResponse:
+        """List compute jobs visible to the caller."""
+
+    async def create_report_snapshot(
+        self,
+        body: ReportSnapshotCreateRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ReportSnapshotResponse:
+        """Persist one immutable report snapshot payload."""
+
+    async def get_report_snapshot(
+        self,
+        report_id: str,
+        *,
+        user: UserContext,
+    ) -> ReportSnapshotResponse:
+        """Load one immutable report snapshot payload."""
+
+    async def list_report_snapshots(
+        self,
+        *,
+        user: UserContext,
+        report_type: str = "",
+        project_ids: tuple[str, ...] = (),
+        scope_type: str = "",
+        scope_key: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ReportSnapshotListResponse:
+        """List immutable report snapshots visible to the caller."""
+
+
+@dataclass(frozen=True)
+class StoredMutation:
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    user_id: str
+    entity_key: str
+    base_revision: int
+    revision: int
+    impact: ImpactRule
+    guard_revisions: tuple[tuple[str, int], ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class StoredDiagnostic:
+    diagnostics_id: str
+    operation_id: str
+    user_id: str
+    severity: str
+    component: str
+    message: str
+    context_keys: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class StoredComputeJob:
+    job_id: str
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    job_type: str
+    status: str
+    cache_scopes: tuple[str, ...] = field(default_factory=tuple)
+    project_ids: tuple[str, ...] = field(default_factory=tuple)
+    source_key: str = ""
+    source_batch_id: str = ""
+    source_detail: str = ""
+    rows_imported: int = 0
+    rows_skipped: int = 0
+    created_at: str = ""
+
+
+@dataclass(frozen=True)
+class StoredReportSnapshot:
+    report_id: str
+    report_type: str
+    title: str
+    snapshot_version: str
+    generated_at: str
+    generated_by: str
+    scope_type: str
+    scope_key: str
+    project_ids: tuple[str, ...] = field(default_factory=tuple)
+    source_snapshot_versions: dict[str, str] = field(default_factory=dict)
+    payload: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StoredSourceImport:
+    source_kind: str
+    source_key: str
+    source_batch_id: str = ""
+    rows_by_cost_code: dict[str, dict[str, object]] = field(default_factory=dict)
+    rows_by_record_key: dict[str, dict[str, object]] = field(default_factory=dict)
+    source_meta: SourceMetaRecord = field(default_factory=lambda: SourceMetaRecord(source_key=""))
+
+
+def _entity_key(body: MutationDryRunRequest) -> str:
+    entity_id = (body.entity_id or "__global__").strip() or "__global__"
+    return f"{body.entity_type}:{entity_id}"
+
+
+def _guard_revisions(
+    body: MutationDryRunRequest,
+    *,
+    primary_entity_key: str | None = None,
+) -> tuple[tuple[str, int], ...]:
+    primary = str(primary_entity_key or _entity_key(body)).strip()
+    clean: list[tuple[str, int]] = []
+    seen = {primary} if primary else set()
+    raw = body.guard_revisions if isinstance(body.guard_revisions, dict) else {}
+    for key, value in sorted(raw.items(), key=lambda item: str(item[0] or "")):
+        clean_key = str(key or "").strip()
+        if not clean_key or clean_key in seen:
+            continue
+        seen.add(clean_key)
+        clean.append((clean_key, int(value)))
+    return tuple(clean)
+
+
+def _expected_revisions(
+    body: MutationDryRunRequest,
+    *,
+    primary_entity_key: str | None = None,
+) -> tuple[tuple[str, int], ...]:
+    primary = str(primary_entity_key or _entity_key(body)).strip()
+    guards = _guard_revisions(body, primary_entity_key=primary)
+    if body.entity_type == "project_budget_version" and body.operation == "rename":
+        payload = body.payload if isinstance(body.payload, dict) else {}
+        new_project_id = str(payload.get("new_project_id") or "").strip()
+        required_key = f"project_budget_version:{new_project_id}" if new_project_id else ""
+        if required_key and required_key not in {key for key, _ in guards}:
+            raise ValueError(f"guard_revisions[{required_key!r}] is required for rename")
+    expected: list[tuple[str, int]] = []
+    if primary:
+        expected.append((primary, int(body.base_revision)))
+    expected.extend(guards)
+    return tuple(expected)
+
+
+def _report_generated_at(body: ReportSnapshotCreateRequest) -> str:
+    value = str(body.generated_at or "").strip()
+    return value or datetime.now(UTC).isoformat()
+
+
+def _report_snapshot_version(
+    body: ReportSnapshotCreateRequest,
+    *,
+    generated_by: str,
+    generated_at: str,
+) -> str:
+    canonical = json.dumps(
+        {
+            "report_type": body.report_type,
+            "title": body.title,
+            "scope_type": body.scope_type,
+            "scope_key": body.scope_key,
+            "project_ids": [str(pid) for pid in body.project_ids],
+            "generated_by": generated_by,
+            "generated_at": generated_at,
+            "source_snapshot_versions": {
+                str(key): str(value) for key, value in sorted(body.source_snapshot_versions.items())
+            },
+            "payload": body.payload,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return f"report_snapshot:{digest}"
+
+
+def _report_response(stored: StoredReportSnapshot) -> ReportSnapshotResponse:
+    return ReportSnapshotResponse(
+        report_id=stored.report_id,
+        report_type=stored.report_type,  # type: ignore[arg-type]
+        title=stored.title,
+        snapshot_version=stored.snapshot_version,
+        generated_at=stored.generated_at,
+        generated_by=stored.generated_by,
+        scope_type=stored.scope_type,
+        scope_key=stored.scope_key,
+        project_ids=list(stored.project_ids),
+        source_snapshot_versions=dict(stored.source_snapshot_versions),
+        payload=dict(stored.payload),
+    )
+
+
+def _report_summary(stored: StoredReportSnapshot) -> ReportSnapshotSummary:
+    return ReportSnapshotSummary(
+        report_id=stored.report_id,
+        report_type=stored.report_type,  # type: ignore[arg-type]
+        title=stored.title,
+        snapshot_version=stored.snapshot_version,
+        generated_at=stored.generated_at,
+        generated_by=stored.generated_by,
+        scope_type=stored.scope_type,
+        scope_key=stored.scope_key,
+        project_ids=list(stored.project_ids),
+        source_snapshot_versions=dict(stored.source_snapshot_versions),
+    )
+
+
+def _compute_job_summary(stored: StoredComputeJob) -> ComputeJobSummary:
+    return ComputeJobSummary(
+        job_id=stored.job_id,
+        audit_id=stored.audit_id,
+        operation_id=stored.operation_id,
+        diagnostics_id=stored.diagnostics_id,
+        job_type=stored.job_type,
+        status=stored.status,  # type: ignore[arg-type]
+        cache_scopes=list(stored.cache_scopes),
+        project_ids=list(stored.project_ids),
+        source_key=stored.source_key,
+        source_batch_id=stored.source_batch_id,
+        source_detail=stored.source_detail,
+        rows_imported=stored.rows_imported,
+        rows_skipped=stored.rows_skipped,
+        created_at=stored.created_at,
+    )
+
+
+def _compute_job_response(stored: StoredComputeJob) -> ComputeJobResponse:
+    return ComputeJobResponse(**_compute_job_summary(stored).model_dump())
+
+
+def _source_meta_record(
+    *,
+    source_key: str,
+    source_detail: str,
+    rows_imported: int,
+    updated_at: float,
+    source_kind: str = "external_costs",
+) -> SourceMetaRecord:
+    kind_label = "external cost" if str(source_kind or "").strip() == "external_costs" else "source"
+    return SourceMetaRecord(
+        source_key=str(source_key or "").strip(),
+        updated_at=float(updated_at),
+        status="success",
+        detail=f"imported {int(rows_imported)} {kind_label} rows",
+        excel_path=str(source_detail or "").strip(),
+    )
+
+
+def _user_can_access_report(project_ids: tuple[str, ...], user: UserContext) -> bool:
+    if str(user.role or "").strip() in {"super_admin", "admin"}:
+        return True
+    allowed = {
+        str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
+    }
+    requested = {
+        str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
+    }
+    return requested.issubset(allowed)
+
+
+def _user_can_access_compute_job(project_ids: tuple[str, ...], user: UserContext) -> bool:
+    clean_project_ids = tuple(
+        str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
+    )
+    if str(user.role or "").strip() in {"super_admin", "admin"}:
+        return True
+    if not clean_project_ids:
+        return False
+    allowed = {
+        str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
+    }
+    return set(clean_project_ids).issubset(allowed)
+
+
+def _job_project_ids(body: MutationDryRunRequest) -> tuple[str, ...]:
+    payload = body.payload if isinstance(body.payload, dict) else {}
+    entity_type = str(body.entity_type or "").strip()
+    values: list[str] = []
+
+    raw_project_ids = payload.get("project_ids")
+    if isinstance(raw_project_ids, (list, tuple)):
+        values.extend(str(project_id or "").strip() for project_id in raw_project_ids)
+
+    for key in ("project_id", "project_uid", "new_project_id", "target_project_id"):
+        value = str(payload.get(key) or "").strip()
+        if value:
+            values.append(value)
+
+    if entity_type in {"project_master", "project_profile", "project_budget_version"}:
+        value = str(body.entity_id or "").strip()
+        if value:
+            values.append(value)
+    elif entity_type == "project_cost_override":
+        entity_id = str(body.entity_id or "").strip()
+        if ":" in entity_id:
+            values.append(entity_id.split(":", 1)[0].strip())
+
+    clean: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        clean.append(value)
+    return tuple(clean)
+
+
+def _job_source_scope(body: MutationDryRunRequest) -> tuple[str, str]:
+    payload = body.payload if isinstance(body.payload, dict) else {}
+    source_key = str(payload.get("source_key") or "").strip()
+    source_batch_id = str(
+        payload.get("source_batch_id") or payload.get("import_batch_id") or ""
+    ).strip()
+    return source_key, source_batch_id
+
+
+class InMemoryBusinessRepository:
+    """Small deterministic repository for API contract tests and local demos.
+
+    Production wiring will replace this with a Postgres-backed implementation;
+    the API layer should not change when that happens.
+    """
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self.revisions: dict[str, int] = {}
+        self.mutations: list[StoredMutation] = []
+        self.diagnostics: list[StoredDiagnostic] = []
+        self.jobs: list[StoredComputeJob] = []
+        self.report_snapshots: dict[str, StoredReportSnapshot] = {}
+        self.source_imports: dict[str, StoredSourceImport] = {}
+
+    async def commit_mutation(
+        self,
+        body: MutationDryRunRequest,
+        *,
+        user: UserContext,
+        impact: ImpactRule,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> MutationCommitResponse:
+        if impact.operation == "*":
+            raise UnknownImpact
+        entity_key = _entity_key(body)
+        expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
+        async with self._lock:
+            current_revisions: dict[str, int] = {}
+            for revision_key, expected_revision in expected_revisions:
+                current_revision = self.revisions.get(revision_key, 0)
+                if expected_revision != current_revision:
+                    raise RevisionConflict(
+                        current_revision,
+                        entity_key=revision_key,
+                        expected_revision=expected_revision,
+                    )
+                current_revisions[revision_key] = current_revision
+            for revision_key, current_revision in current_revisions.items():
+                self.revisions[revision_key] = current_revision + 1
+            next_revision = current_revisions.get(entity_key, 0) + 1
+            audit_id = uuid.uuid4().hex
+            created_at = datetime.now(UTC).isoformat()
+            source_key, source_batch_id = _job_source_scope(body)
+            queued_jobs = [
+                QueuedJob(
+                    job_id=uuid.uuid4().hex,
+                    job_type=job_type,
+                    cache_scopes=list(impact.cache_scopes),
+                    project_ids=list(_job_project_ids(body)),
+                    source_key=source_key,
+                    source_batch_id=source_batch_id,
+                )
+                for job_type in impact.compute_jobs
+            ]
+            self.jobs.extend(
+                StoredComputeJob(
+                    job_id=job.job_id,
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    job_type=job.job_type,
+                    status=job.status,
+                    cache_scopes=tuple(job.cache_scopes),
+                    project_ids=tuple(job.project_ids),
+                    source_key=job.source_key,
+                    source_batch_id=job.source_batch_id,
+                    source_detail="",
+                    rows_imported=0,
+                    rows_skipped=0,
+                    created_at=created_at,
+                )
+                for job in queued_jobs
+            )
+            self.mutations.append(
+                StoredMutation(
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    user_id=user.user_id,
+                    entity_key=entity_key,
+                    base_revision=body.base_revision,
+                    revision=next_revision,
+                    guard_revisions=tuple(
+                        (revision_key, expected_revision)
+                        for revision_key, expected_revision in expected_revisions
+                        if revision_key != entity_key
+                    ),
+                    impact=impact,
+                )
+            )
+        return MutationCommitResponse(
+            revision=next_revision,
+            audit_id=audit_id,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            impacted=impact,
+            queued_jobs=queued_jobs,
+        )
+
+    async def record_client_diagnostic(
+        self,
+        body: ClientDiagnosticRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ClientDiagnosticResponse:
+        context_keys = tuple(sorted(str(key) for key in body.context))
+        async with self._lock:
+            self.diagnostics.append(
+                StoredDiagnostic(
+                    diagnostics_id=diagnostics_id,
+                    operation_id=operation_id,
+                    user_id=user.user_id,
+                    severity=body.severity,
+                    component=body.component,
+                    message=body.message,
+                    context_keys=context_keys,
+                )
+            )
+        return ClientDiagnosticResponse(diagnostics_id=diagnostics_id)
+
+    async def import_source(
+        self,
+        body: SourceImportRequest,
+        *,
+        user: UserContext,
+        impact: ImpactRule,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> SourceImportResponse:
+        if impact.operation == "*":
+            raise UnknownImpact
+        source_key = str(body.source_key or "").strip()
+        if not source_key:
+            raise ValueError("source_key is required")
+        source_kind = str(body.source_kind or "").strip()
+        entity_key = f"{source_kind}:{source_key}"
+        source_batch_id = uuid.uuid4().hex
+        rows_by_cost_code: dict[str, dict[str, object]] = {}
+        rows_by_record_key: dict[str, dict[str, object]] = {}
+        if source_kind == "external_costs":
+            for row in body.rows:
+                code = str(row.get("cost_code") or "").strip()
+                if not code:
+                    continue
+                rows_by_cost_code[code] = dict(row)
+            rows_imported = len(rows_by_cost_code)
+        else:
+            for row in body.rows:
+                record_key = str(row.get("record_key") or "").strip()
+                if not record_key:
+                    continue
+                rows_by_record_key[record_key] = dict(row)
+            rows_imported = len(rows_by_record_key)
+        async with self._lock:
+            current_revision = self.revisions.get(entity_key, 0)
+            next_revision = current_revision + 1
+            self.revisions[entity_key] = next_revision
+            audit_id = uuid.uuid4().hex
+            updated_at = datetime.now(UTC).timestamp()
+            source_meta = _source_meta_record(
+                source_key=source_key,
+                source_detail=body.source_detail,
+                rows_imported=rows_imported,
+                updated_at=updated_at,
+                source_kind=source_kind,
+            )
+            queued_jobs = [
+                QueuedJob(
+                    job_id=uuid.uuid4().hex,
+                    job_type=job_type,
+                    cache_scopes=list(impact.cache_scopes),
+                    project_ids=[],
+                    source_key=source_key,
+                    source_batch_id=source_batch_id,
+                )
+                for job_type in impact.compute_jobs
+            ]
+            created_at = datetime.now(UTC).isoformat()
+            self.jobs.extend(
+                StoredComputeJob(
+                    job_id=job.job_id,
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    job_type=job.job_type,
+                    status=job.status,
+                    cache_scopes=tuple(job.cache_scopes),
+                    project_ids=tuple(job.project_ids),
+                    source_key=job.source_key,
+                    source_batch_id=job.source_batch_id,
+                    source_detail=str(body.source_detail or "").strip(),
+                    rows_imported=rows_imported,
+                    rows_skipped=max(0, int(body.rows_skipped or 0)),
+                    created_at=created_at,
+                )
+                for job in queued_jobs
+            )
+            self.source_imports[source_key] = StoredSourceImport(
+                source_kind=body.source_kind,
+                source_key=source_key,
+                source_batch_id=source_batch_id,
+                rows_by_cost_code=rows_by_cost_code,
+                rows_by_record_key=rows_by_record_key,
+                source_meta=source_meta,
+            )
+        return SourceImportResponse(
+            revision=next_revision,
+            source_kind=body.source_kind,
+            source_key=source_key,
+            source_batch_id=source_batch_id,
+            rows_imported=rows_imported,
+            rows_skipped=body.rows_skipped,
+            source_meta=source_meta,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            impacted=impact,
+            queued_jobs=queued_jobs,
+        )
+
+    async def queue_counts(self) -> QueueCounts:
+        counts = QueueCounts()
+        async with self._lock:
+            for job in self.jobs:
+                if job.status == "queued":
+                    counts.queued += 1
+                elif job.status == "running":
+                    counts.running += 1
+                elif job.status == "failed":
+                    counts.failed += 1
+                elif job.status == "done":
+                    counts.done += 1
+        return counts
+
+    async def get_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        async with self._lock:
+            stored = next((job for job in self.jobs if job.job_id == str(job_id)), None)
+        if stored is None or not _user_can_access_compute_job(stored.project_ids, user):
+            raise ComputeJobNotFound(str(job_id))
+        return _compute_job_response(stored)
+
+    async def list_compute_jobs(
+        self,
+        *,
+        user: UserContext,
+        status: str = "",
+        job_type: str = "",
+        project_ids: tuple[str, ...] = (),
+        source_key: str = "",
+        source_batch_id: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ComputeJobListResponse:
+        clean_status = str(status or "").strip()
+        clean_job_type = str(job_type or "").strip()
+        clean_project_ids = tuple(
+            str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
+        )
+        clean_source_key = str(source_key or "").strip()
+        clean_source_batch_id = str(source_batch_id or "").strip()
+        async with self._lock:
+            items = list(reversed(self.jobs))
+        if clean_status:
+            items = [item for item in items if item.status == clean_status]
+        if clean_job_type:
+            items = [item for item in items if item.job_type == clean_job_type]
+        if clean_project_ids:
+            required = set(clean_project_ids)
+            items = [item for item in items if required.issubset(set(item.project_ids))]
+        if clean_source_key:
+            items = [item for item in items if item.source_key == clean_source_key]
+        if clean_source_batch_id:
+            items = [item for item in items if item.source_batch_id == clean_source_batch_id]
+        items = [item for item in items if _user_can_access_compute_job(item.project_ids, user)]
+        bounded_offset = max(0, int(offset or 0))
+        bounded_limit = max(1, min(int(limit or 50), 200))
+        window = items[bounded_offset : bounded_offset + bounded_limit + 1]
+        return ComputeJobListResponse(
+            items=[_compute_job_summary(item) for item in window[:bounded_limit]],
+            limit=bounded_limit,
+            offset=bounded_offset,
+            has_more=len(window) > bounded_limit,
+        )
+
+    async def create_report_snapshot(
+        self,
+        body: ReportSnapshotCreateRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ReportSnapshotResponse:
+        generated_by = str(user.display_name or user.user_id or "").strip() or user.user_id
+        generated_at = _report_generated_at(body)
+        snapshot_version = _report_snapshot_version(
+            body,
+            generated_by=generated_by,
+            generated_at=generated_at,
+        )
+        stored = StoredReportSnapshot(
+            report_id=uuid.uuid4().hex,
+            report_type=body.report_type,
+            title=str(body.title or ""),
+            snapshot_version=snapshot_version,
+            generated_at=generated_at,
+            generated_by=generated_by,
+            scope_type=str(body.scope_type or "project"),
+            scope_key=str(body.scope_key or ""),
+            project_ids=tuple(str(pid) for pid in body.project_ids if str(pid)),
+            source_snapshot_versions={
+                str(key): str(value) for key, value in body.source_snapshot_versions.items()
+            },
+            payload=dict(body.payload or {}),
+        )
+        async with self._lock:
+            self.report_snapshots[stored.report_id] = stored
+        return _report_response(stored)
+
+    async def get_report_snapshot(
+        self,
+        report_id: str,
+        *,
+        user: UserContext,
+    ) -> ReportSnapshotResponse:
+        async with self._lock:
+            stored = self.report_snapshots.get(str(report_id))
+        if stored is None:
+            raise ReportSnapshotNotFound(str(report_id))
+        return _report_response(stored)
+
+    async def list_report_snapshots(
+        self,
+        *,
+        user: UserContext,
+        report_type: str = "",
+        project_ids: tuple[str, ...] = (),
+        scope_type: str = "",
+        scope_key: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ReportSnapshotListResponse:
+        clean_project_ids = tuple(
+            str(project_id) for project_id in project_ids if str(project_id).strip()
+        )
+        async with self._lock:
+            items = list(reversed(list(self.report_snapshots.values())))
+        if report_type:
+            items = [item for item in items if item.report_type == report_type]
+        if scope_type:
+            items = [item for item in items if item.scope_type == scope_type]
+        if scope_key:
+            items = [item for item in items if item.scope_key == scope_key]
+        if clean_project_ids:
+            required = set(clean_project_ids)
+            items = [item for item in items if required.issubset(set(item.project_ids))]
+        items = [item for item in items if _user_can_access_report(item.project_ids, user)]
+        bounded_offset = max(0, int(offset or 0))
+        bounded_limit = max(1, min(int(limit or 50), 200))
+        window = items[bounded_offset : bounded_offset + bounded_limit + 1]
+        return ReportSnapshotListResponse(
+            items=[_report_summary(item) for item in window[:bounded_limit]],
+            limit=bounded_limit,
+            offset=bounded_offset,
+            has_more=len(window) > bounded_limit,
+        )

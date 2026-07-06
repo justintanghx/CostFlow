@@ -59,6 +59,28 @@ def format_ingest_summary(
 class RefreshMixin:
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
 
+    def _build_flow_source_import_adapter(self):
+        import_adapter = None
+        business_api_mode = False
+        import_adapter_error: Exception | None = None
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            business_api_mode = business_api_read_models_enabled(self._costflow_db)
+            if business_api_mode:
+                from costflow.services.business_api_source_imports import (
+                    BusinessApiFlowSourceImportAdapter,
+                )
+
+                import_adapter = BusinessApiFlowSourceImportAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                )
+        except Exception as e:
+            import_adapter_error = e
+            print(f"source import adapter warning: {e}")
+        return business_api_mode, import_adapter, import_adapter_error
+
     def ask_initial_lark_refresh(self):
         """Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。
 
@@ -212,9 +234,21 @@ class RefreshMixin:
             return False
         from costflow.integrations.source_ingestion import ingest_source_artifact
 
+        business_api_mode, import_adapter, import_adapter_error = self._build_flow_source_import_adapter()
+        if business_api_mode and import_adapter is None:
+            message = "cloud source import setup failed"
+            if import_adapter_error is not None:
+                message = f"{message}:\n{import_adapter_error}"
+            QMessageBox.warning(self, "Import Data Source", message)
+            return False
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            report = ingest_source_artifact(source_key, path, self._costflow_db)
+            report = ingest_source_artifact(
+                source_key,
+                path,
+                self._costflow_db,
+                import_adapter=import_adapter,
+            )
         except Exception as e:  # pragma: no cover - defensive
             report = None
             err = str(e)
@@ -259,7 +293,7 @@ class RefreshMixin:
             or self.ramp_refresh_active
         )
 
-    def _r13_all_flow_keys(self) -> "set[str]":
+    def _r13_all_flow_keys(self) -> set[str]:
         """全部流程 record_key(R13 online: 刷新前后 diff 出新增)。"""
         db = getattr(self, "_costflow_db", None)
         if db is None:
@@ -405,7 +439,13 @@ class RefreshMixin:
         ):
             return
         source_key = self.pending_lark_sources.pop(0)
-        worker = self._create_source_refresh_worker(source_key)
+        try:
+            worker = self._create_source_refresh_worker(source_key)
+        except Exception as e:
+            self.refresh_pending.discard(source_key)
+            self.refresh_failures.append(f"{SOURCE_LABELS.get(source_key, source_key)}: {e}")
+            self._start_next_lark_source_refresh()
+            return
         if worker is None:
             self.refresh_pending.discard(source_key)
             self.refresh_failures.append(
@@ -424,12 +464,18 @@ class RefreshMixin:
         worker.start()
 
     def _create_source_refresh_worker(self, source_key):
+        business_api_mode, import_adapter, import_adapter_error = self._build_flow_source_import_adapter()
+        if business_api_mode and import_adapter is None:
+            message = "cloud source refresh setup failed"
+            if import_adapter_error is not None:
+                message = f"{message}: {import_adapter_error}"
+            raise RuntimeError(message)
         if source_key == SOURCE_SPEED_LARK:
-            return SpeedLarkRefreshWorker(self.script_dir())
+            return SpeedLarkRefreshWorker(self.script_dir(), import_adapter=import_adapter)
         if source_key == SOURCE_PAYMENT_LARK:
-            return PaymentLarkRefreshWorker(self.script_dir())
+            return PaymentLarkRefreshWorker(self.script_dir(), import_adapter=import_adapter)
         if source_key == SOURCE_RAMP:
-            return RampDataRefreshWorker(self.script_dir())
+            return RampDataRefreshWorker(self.script_dir(), import_adapter=import_adapter)
         return None
 
     def set_refresh_ui(self, refreshing, text=None, show_lark=None, show_ramp=None):

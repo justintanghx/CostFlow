@@ -107,3 +107,50 @@ def test_scope_cost_totals_sums_project_pending_cost(main_window, monkeypatch):
     assert (b, i) == (150.0, 110.0)
     assert u == 70.0
     assert d == 180.0  # 已发生 + 待发生
+
+
+def test_scope_cost_totals_prefers_business_api_cached_view_when_flag_enabled(
+    main_window, monkeypatch
+):
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+
+    win = main_window
+    SettingsDAO(win._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="P-API-1",
+                section="confirmed",
+                values={
+                    "summary_budget_amount": 100.0,
+                    "summary_incurred_cost": 25.0,
+                    "summary_pending_cost": 75.0,
+                },
+            ),
+            PresentedRow(
+                row_key="P-API-2",
+                section="confirmed",
+                values={
+                    "summary_budget_amount": 40.0,
+                    "summary_incurred_cost": 10.0,
+                    "summary_pending_cost": 30.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view,
+                source="api_cache",
+                snapshot_version="cost_summary:snap-status",
+            )
+        ),
+    )
+
+    assert win._v2_scope_cost_totals() == (140.0, 35.0, 105.0, 140.0)

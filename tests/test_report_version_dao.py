@@ -80,9 +80,14 @@ class CostReportWidgetVersionViewTest(unittest.TestCase):
         _app = QApplication.instance() or QApplication([])
         w = CostReportWidget()
         self.addCleanup(w.deleteLater)
-        w.show_report_version("post_eval", "<div>后评估历史版本</div>")
+        w.show_report_version(
+            "post_eval",
+            "<div>后评估历史版本</div>",
+            meta={"report_id": "report-1", "snapshot_version": "report_snapshot:abc"},
+        )
         self.assertIs(w._tabs.currentWidget(), w._report_post)
         self.assertIn("后评估历史版本", w.current_report_html())
+        self.assertEqual(w.current_report_snapshot_meta()["report_id"], "report-1")
 
 
 if __name__ == "__main__":

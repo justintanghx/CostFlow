@@ -34,6 +34,7 @@ from costflow.constants import (
     SOURCE_PAYMENT_LARK,
     SOURCE_SPEED_LARK,
 )
+from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.locks import EXCEL_WRITE_LOCK, LARK_BROWSER_PROFILE_LOCK
 from costflow.paths import (
     backups_dir,
@@ -42,7 +43,6 @@ from costflow.paths import (
     resolve_script_dir,
     workbook_path,
 )
-from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.services.browser_runtime import launch_persistent
 from costflow.text_utils import clean_text
 
@@ -267,6 +267,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         require_data_rows=True,
         select_download_range=True,
         download_range_scope="current_table",
+        import_adapter=None,
     ):
         super().__init__(script_dir)
         self.source_key = source_key
@@ -285,6 +286,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
         self.require_data_rows = require_data_rows
         self.select_download_range = select_download_range
         self.download_range_scope = download_range_scope
+        self.import_adapter = import_adapter
 
     def run(self):
         try:
@@ -305,7 +307,10 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
             target_path = workbook_path(self.script_dir)
             self.emit_stage_progress("正在写入工作簿", 70)
             report = ingest_source_artifact_for_root(
-                self.source_key, downloaded_path, self.script_dir
+                self.source_key,
+                downloaded_path,
+                self.script_dir,
+                import_adapter=self.import_adapter,
             )
             if not report.ok:
                 raise RuntimeError("; ".join(report.errors))
@@ -358,7 +363,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
 
 
 class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
-    def __init__(self, script_dir):
+    def __init__(self, script_dir, *, import_adapter=None):
         super().__init__(
             script_dir,
             source_key=SOURCE_SPEED_LARK,
@@ -374,11 +379,12 @@ class SpeedLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             max_col=LARK_EXPORT_MAX_COL,
             fill_geturl=True,
             download_range_scope="all_tables",
+            import_adapter=import_adapter,
         )
 
 
 class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
-    def __init__(self, script_dir):
+    def __init__(self, script_dir, *, import_adapter=None):
         super().__init__(
             script_dir,
             source_key=SOURCE_PAYMENT_LARK,
@@ -396,6 +402,7 @@ class PaymentLarkRefreshWorker(SingleLarkSourceRefreshWorker):
             allow_first_source_sheet=True,
             require_data_rows=False,
             select_download_range=False,
+            import_adapter=import_adapter,
         )
 
     def export_lark_data_with_browser(self, playwright, headless):

@@ -15,6 +15,8 @@ from costflow.views.project_filter import (
     MODE_INCLUDE,
 )
 
+pytestmark = pytest.mark.unit
+
 ADDRESSES = [
     "61 Irving Ave",
     "61 Irving Ave | 72 Oak St",

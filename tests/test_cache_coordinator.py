@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from costflow.db import Database
+from costflow.services import business_api_read_models as read_models
 from costflow.services.cache_coordinator import CacheCoordinator, CacheKey
 
 
@@ -52,6 +53,37 @@ class CacheCoordinatorTest(unittest.TestCase):
         coordinator.invalidate("test")
         again = coordinator.get(key, builder)
         self.assertEqual(again, 2)
+
+    def test_invalidate_cost_summary_clears_business_api_read_model_cache(self):
+        coordinator = CacheCoordinator(self.db)
+        scope = {
+            "user_id": "tester",
+            "project_ids": ["P-1"],
+            "project_types": [],
+            "cost_owners": [],
+            "include_unconfirmed": False,
+            "cached_only": False,
+        }
+        read_models.cache_read_model_envelope(
+            self.db,
+            "cost_summary",
+            {
+                "read_model": "cost_summary",
+                "scope": scope,
+                "payload": {"view_key": "cost_summary", "rows": []},
+            },
+            scope=scope,
+        )
+
+        coordinator.invalidate("cost_summary")
+
+        self.assertIsNone(
+            read_models.load_cached_read_model_envelope(
+                self.db,
+                "cost_summary",
+                scope=scope,
+            )
+        )
 
 
 if __name__ == "__main__":

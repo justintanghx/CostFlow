@@ -1,0 +1,119 @@
+"""Read-model contracts and snapshot envelopes for the business API."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, is_dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+from .models import ReadModelEnvelope, UserContext
+
+
+class ReadModelUnavailable(Exception):
+    """Raised when no read-model backend is configured."""
+
+
+class ReadModelProvider(Protocol):
+    def project_master(self) -> list[dict[str, Any]]:
+        """Return the current project master rows."""
+
+    def vendor_master(self) -> list[dict[str, Any]]:
+        """Return the current vendor master rows."""
+
+    def permission_self(self, *, user: UserContext, project_uid: str = "") -> dict[str, Any]:
+        """Return the caller's effective permission snapshot."""
+
+    def project_info(self) -> dict[str, Any]:
+        """Return the project-info read model."""
+
+    def cost_summary(
+        self,
+        *,
+        user: UserContext,
+        project_ids: tuple[str, ...] = (),
+        project_types: tuple[str, ...] = (),
+        cost_owners: tuple[str, ...] = (),
+        include_unconfirmed: bool = True,
+        cached_only: bool = False,
+    ) -> dict[str, Any]:
+        """Return the cost-summary read model."""
+
+    def external_costs(self, *, source_key: str) -> dict[str, Any]:
+        """Return imported external-cost rows plus source metadata."""
+
+    def off_process_costs(self) -> dict[str, Any]:
+        """Return off-process cost rows for the staged desktop views."""
+
+
+def _normalize(value: Any) -> Any:
+    if is_dataclass(value):
+        return _normalize(asdict(value))
+    if isinstance(value, dict):
+        return {str(key): _normalize(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalize(item) for item in value]
+    return value
+
+
+def build_read_model_envelope(
+    read_model: str,
+    *,
+    payload: Any,
+    scope: dict[str, Any] | None = None,
+) -> ReadModelEnvelope:
+    normalized_payload = _normalize(payload)
+    normalized_scope = _normalize(scope or {})
+    canonical = json.dumps(
+        {"read_model": read_model, "scope": normalized_scope, "payload": normalized_payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    return ReadModelEnvelope(
+        read_model=read_model,
+        snapshot_version=f"{read_model}:{digest}",
+        generated_at=datetime.now(UTC).isoformat(),
+        scope=normalized_scope,
+        payload=normalized_payload,
+    )
+
+
+class UnavailableReadModelProvider:
+    def __init__(self, message: str) -> None:
+        self._message = message
+
+    def _raise(self):
+        raise ReadModelUnavailable(self._message)
+
+    def project_master(self) -> list[dict[str, Any]]:
+        self._raise()
+
+    def vendor_master(self) -> list[dict[str, Any]]:
+        self._raise()
+
+    def permission_self(self, *, user: UserContext, project_uid: str = "") -> dict[str, Any]:
+        self._raise()
+
+    def project_info(self) -> dict[str, Any]:
+        self._raise()
+
+    def cost_summary(
+        self,
+        *,
+        user: UserContext,
+        project_ids: tuple[str, ...] = (),
+        project_types: tuple[str, ...] = (),
+        cost_owners: tuple[str, ...] = (),
+        include_unconfirmed: bool = True,
+        cached_only: bool = False,
+    ) -> dict[str, Any]:
+        self._raise()
+
+    def external_costs(self, *, source_key: str) -> dict[str, Any]:
+        self._raise()
+
+    def off_process_costs(self) -> dict[str, Any]:
+        self._raise()

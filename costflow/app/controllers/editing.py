@@ -957,7 +957,9 @@ class EditingMixin:
 
             dao = MasterDataMirrorDAO(self._costflow_db)
             rows = list(dao.list_projects(LOCAL_ORG_ID))
-            if project_number and any(str(r["project_number"] or "") == project_number for r in rows):
+            if project_number and any(
+                str(r["project_number"] or "") == project_number for r in rows
+            ):
                 QMessageBox.warning(self, "项目信息表", f"项目编号“{project_id}”已存在。")
                 self._v2_refresh_grid()
                 return
@@ -982,7 +984,10 @@ class EditingMixin:
             )
             profile = ProjectProfileService(self._costflow_db)
             for key, val in list(draft.items()):
-                if key in {"project_id", "project_number", "project_name", "is_sub_row"} or key not in PROFILE_EDITABLE_FIELDS:
+                if (
+                    key in {"project_id", "project_number", "project_name", "is_sub_row"}
+                    or key not in PROFILE_EDITABLE_FIELDS
+                ):
                     continue
                 if str(val or "").strip():
                     profile.update_field(
@@ -1018,6 +1023,30 @@ class EditingMixin:
                 return
         except Exception as e:
             QMessageBox.warning(self, "项目信息表", f"权限检查失败：\n{e}")
+            return
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if str(col_key).startswith("custom_") and business_api_read_models_enabled(
+            self._costflow_db
+        ):
+            try:
+                from costflow.services.business_api_master_mutations import (
+                    BusinessApiCustomCellMutationAdapter,
+                )
+
+                BusinessApiCustomCellMutationAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                ).save_value(
+                    view_key="project_info",
+                    row_key=project_id,
+                    column_key=str(col_key),
+                    value=value,
+                    project_uid=project_id,
+                    source_window="project_info",
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "Project Info", f"Saving custom column failed:\n{e}")
             return
         if str(col_key).startswith("custom_"):
             try:
@@ -1083,15 +1112,29 @@ class EditingMixin:
         if not field_key:
             return
         try:
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiProjectProfileMutationAdapter,
+            )
             from costflow.services.project_views import ProjectProfileService
 
-            ProjectProfileService(self._costflow_db).update_field(
-                project_id,
-                field_key,
-                value,
-                user_id=self._current_user_id(),
-                source_window="project_info",
-            )
+            if business_api_read_models_enabled(self._costflow_db):
+                BusinessApiProjectProfileMutationAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                ).update_field(
+                    project_uid=project_id,
+                    field_key=field_key,
+                    value=value,
+                    source_window="project_info",
+                )
+            else:
+                ProjectProfileService(self._costflow_db).update_field(
+                    project_id,
+                    field_key,
+                    value,
+                    user_id=self._current_user_id(),
+                    source_window="project_info",
+                )
         except Exception as e:
             QMessageBox.warning(self, "项目信息表", f"保存项目字段失败：\n{e}")
 
@@ -1285,9 +1328,7 @@ class EditingMixin:
                     )
                     self._v2_refresh_grid()
                     return
-                dao.upsert_vendor(
-                    LOCAL_ORG_ID, new_vendor_id, "", vendor_number=new_number
-                )
+                dao.upsert_vendor(LOCAL_ORG_ID, new_vendor_id, "", vendor_number=new_number)
                 logged_name = ""
             else:
                 new_name = str(new or "").strip()
@@ -1295,14 +1336,10 @@ class EditingMixin:
                     self._v2_refresh_grid()
                     return
                 if name_conflict(new_name, [str(r["vendor_name"] or "") for r in rows]):
-                    QMessageBox.warning(
-                        self, "Supplier", f"Vendor name {new_name} already exists."
-                    )
+                    QMessageBox.warning(self, "Supplier", f"Vendor name {new_name} already exists.")
                     self._v2_refresh_grid()
                     return
-                dao.upsert_vendor(
-                    LOCAL_ORG_ID, new_vendor_id, new_name, vendor_number=cur_number
-                )
+                dao.upsert_vendor(LOCAL_ORG_ID, new_vendor_id, new_name, vendor_number=cur_number)
                 logged_name = new_name
             self._v2_enqueue_sync(
                 "vendor_master",
@@ -1408,6 +1445,20 @@ class EditingMixin:
         )
 
     def _v2_apply_master_edit_refresh_hint(self, refresh_hint: str, *, changed: bool) -> None:
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            try:
+                from costflow.services.business_api_read_models import (
+                    invalidate_read_model_caches_for_refresh_hint,
+                )
+
+                invalidate_read_model_caches_for_refresh_hint(
+                    db,
+                    refresh_hint,
+                    changed=changed,
+                )
+            except Exception as e:
+                print(f"_v2_apply_master_edit_refresh_hint invalidate warning: {e}")
         if refresh_hint == "master_data_changed":
             if changed:
                 self._v2_after_master_data_changed()
@@ -1425,20 +1476,38 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         try:
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiProjectRepositoryAdapter,
+                NoopBusinessMutationAdapter,
+            )
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
             from costflow.services.repository_adapters import (
                 RecordingCacheStatusAdapter,
                 SQLiteBusinessMutationAdapter,
                 SQLitePermissionReadAdapter,
                 SQLiteProjectRepositoryAdapter,
             )
-            from costflow.services.use_cases import ProjectMasterEditCommand, ProjectMasterEditUseCase
+            from costflow.services.use_cases import (
+                ProjectMasterEditCommand,
+                ProjectMasterEditUseCase,
+            )
 
-            repo = SQLiteProjectRepositoryAdapter(self._costflow_db)
+            if business_api_read_models_enabled(self._costflow_db):
+                repo = BusinessApiProjectRepositoryAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                )
+                business = NoopBusinessMutationAdapter()
+            else:
+                repo = SQLiteProjectRepositoryAdapter(self._costflow_db)
+                business = SQLiteBusinessMutationAdapter(self._costflow_db)
             result = ProjectMasterEditUseCase(
                 projects=repo,
                 mutations=repo,
                 permissions=SQLitePermissionReadAdapter(self._costflow_db),
-                business=SQLiteBusinessMutationAdapter(self._costflow_db),
+                business=business,
                 cache=RecordingCacheStatusAdapter(),
             ).execute(
                 ProjectMasterEditCommand(
@@ -1477,6 +1546,13 @@ class EditingMixin:
             return
         row_cells = getattr(row, "cells", {}) or {}
         try:
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiVendorRepositoryAdapter,
+                NoopBusinessMutationAdapter,
+            )
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
             from costflow.services.repository_adapters import (
                 RecordingCacheStatusAdapter,
                 SQLiteBusinessMutationAdapter,
@@ -1485,12 +1561,20 @@ class EditingMixin:
             )
             from costflow.services.use_cases import VendorMasterEditCommand, VendorMasterEditUseCase
 
-            repo = SQLiteVendorRepositoryAdapter(self._costflow_db)
+            if business_api_read_models_enabled(self._costflow_db):
+                repo = BusinessApiVendorRepositoryAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                )
+                business = NoopBusinessMutationAdapter()
+            else:
+                repo = SQLiteVendorRepositoryAdapter(self._costflow_db)
+                business = SQLiteBusinessMutationAdapter(self._costflow_db)
             result = VendorMasterEditUseCase(
                 vendors=repo,
                 mutations=repo,
                 permissions=SQLitePermissionReadAdapter(self._costflow_db),
-                business=SQLiteBusinessMutationAdapter(self._costflow_db),
+                business=business,
                 cache=RecordingCacheStatusAdapter(),
             ).execute(
                 VendorMasterEditCommand(
@@ -1511,7 +1595,11 @@ class EditingMixin:
             return
         if not result.ok:
             if result.message:
-                box = QMessageBox.information if "Please fill Vendor ID first." in result.message else QMessageBox.warning
+                box = (
+                    QMessageBox.information
+                    if "Please fill Vendor ID first." in result.message
+                    else QMessageBox.warning
+                )
                 box(self, "Supplier", result.message)
             self._v2_refresh_grid()
             return
@@ -2296,6 +2384,7 @@ class EditingMixin:
         from PyQt6.QtWidgets import QMessageBox
 
         from costflow.db import OffProcessCostDAO
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.off_process_cost import normalised_in_dynamic
         from costflow.services.payment_timeline import parse_payment_date
 
@@ -2376,6 +2465,21 @@ class EditingMixin:
                 )
             ):
                 self._v2_refresh_grid()
+                return
+            if business_api_read_models_enabled(self._costflow_db):
+                from costflow.services.business_api_master_mutations import (
+                    BusinessApiOffProcessCostMutationAdapter,
+                )
+
+                BusinessApiOffProcessCostMutationAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                ).save_row(
+                    row_id=oid,
+                    fields=fields,
+                    source_window="off_process_cost",
+                )
+                self._v2_recalc_and_refresh()
                 return
             saved = dao.upsert("local", (oid or None), **fields)
             self._v2_enqueue_sync("off_process_cost", saved, {"org_id": "local", "id": saved})
@@ -2489,9 +2593,58 @@ class EditingMixin:
         if self._costflow_db is None:
             self._v2_refresh_grid()
             return
+        name = str(value or "").strip()
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if business_api_read_models_enabled(self._costflow_db):
+            try:
+                from costflow.db import ContractLedgerDAO
+                from costflow.services.business_api_master_mutations import (
+                    BusinessApiContractRowOverrideMutationAdapter,
+                )
+
+                project_uid = str(self._v2_row_project_id(row_id) or "").strip()
+                contract_ids: list[str] = []
+                if name:
+                    cid = next(
+                        (
+                            c
+                            for label, c in self._v2_contract_options_for_project(project_uid)
+                            if label == name
+                        ),
+                        "",
+                    )
+                    if not cid:
+                        cid = next(
+                            (
+                                str(c["id"])
+                                for c in ContractLedgerDAO(self._costflow_db).list_contracts(
+                                    "local"
+                                )
+                                if str(c["contract_name"] or "").strip() == name
+                            ),
+                            "",
+                        )
+                    if cid:
+                        contract_ids = [str(cid)]
+                BusinessApiContractRowOverrideMutationAdapter(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                ).save_override(
+                    row_id=str(row_id),
+                    project_uid=project_uid,
+                    contract_ids=contract_ids,
+                    source_window="flow",
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "归属合同", f"保存归属合同失败：\n{e}")
+                self._v2_refresh_grid()
+                return
+            self._v2_refresh_grid()
+            return
+
         from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
 
-        name = str(value or "").strip()
         # ★Bug1 修改记录补漏(owner 2026-06-24): 抓旧值(已有归属合同的可读 label) → 审计可读。
         _old_label = ""
         try:
@@ -2692,57 +2845,112 @@ class EditingMixin:
         }
         saved = False
         try:
-            if str(col_key).startswith("custom_"):
-                import time
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiCustomCellMutationAdapter,
+                BusinessApiProjectCostOverrideMutationAdapter,
+                BusinessApiProjectProfileMutationAdapter,
+            )
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
+            from costflow.services.project_views import ProjectProfileService
 
+            business_api_mode = business_api_read_models_enabled(self._costflow_db)
+            if str(col_key).startswith("custom_"):
                 row_key = project_id
                 if row is not None:
                     row_key = str(row.raw_cells.get("row_key") or project_id)
-                now = str(time.time())
-                self._costflow_db.execute(
-                    """
-                    INSERT INTO cloud_custom_cell_values(
-                        org_id, view_key, row_key, column_key, value, created_at, updated_at
-                    ) VALUES('local', 'cost_summary', ?, ?, ?, ?, ?)
-                    ON CONFLICT(org_id, view_key, row_key, column_key) DO UPDATE SET
-                        value=excluded.value,
-                        updated_at=excluded.updated_at,
-                        revision=cloud_custom_cell_values.revision+1,
-                        is_deleted=0,
-                        deleted_at=NULL
-                    """,
-                    (row_key, col_key, str(value or ""), now, now),
-                )
-                saved = True
-            else:
-                from costflow.services.project_views import ProjectProfileService
-
-                service = ProjectProfileService(self._costflow_db)
-                if col_key in profile_field_by_col:
-                    service.update_field(
-                        project_id,
-                        profile_field_by_col[col_key],
-                        value,
-                        user_id=self._current_user_id(),
+                if business_api_mode:
+                    BusinessApiCustomCellMutationAdapter(
+                        self._costflow_db,
+                        getattr(self, "_costflow_cloud", None),
+                    ).save_value(
+                        view_key="cost_summary",
+                        row_key=row_key,
+                        column_key=str(col_key),
+                        value=value,
+                        project_uid=project_id,
                         source_window="cost_summary",
                     )
+                else:
+                    import time
+
+                    now = str(time.time())
+                    self._costflow_db.execute(
+                        """
+                        INSERT INTO cloud_custom_cell_values(
+                            org_id, view_key, row_key, column_key, value, created_at, updated_at
+                        ) VALUES('local', 'cost_summary', ?, ?, ?, ?, ?)
+                        ON CONFLICT(org_id, view_key, row_key, column_key) DO UPDATE SET
+                            value=excluded.value,
+                            updated_at=excluded.updated_at,
+                            revision=cloud_custom_cell_values.revision+1,
+                            is_deleted=0,
+                            deleted_at=NULL
+                        """,
+                        (row_key, col_key, str(value or ""), now, now),
+                    )
+                saved = True
+            else:
+                service = None if business_api_mode else ProjectProfileService(self._costflow_db)
+                if col_key in profile_field_by_col:
+                    if business_api_mode:
+                        BusinessApiProjectProfileMutationAdapter(
+                            self._costflow_db,
+                            getattr(self, "_costflow_cloud", None),
+                        ).update_field(
+                            project_uid=project_id,
+                            field_key=profile_field_by_col[col_key],
+                            value=value,
+                            source_window="cost_summary",
+                        )
+                    else:
+                        service.update_field(
+                            project_id,
+                            profile_field_by_col[col_key],
+                            value,
+                            user_id=self._current_user_id(),
+                            source_window="cost_summary",
+                        )
                     saved = True
                 elif col_key == "summary_pending_cost":
                     note = ""
                     if row is not None:
                         note = str(row.raw_cells.get("summary_pending_cost_note") or "")
-                    service.set_pending_cost_override(
-                        project_id,
-                        value,
-                        note=note,
-                        default_value_at_edit=default_pending,
-                        user_id=self._current_user_id(),
-                    )
+                    if business_api_mode:
+                        BusinessApiProjectCostOverrideMutationAdapter(
+                            self._costflow_db,
+                            getattr(self, "_costflow_cloud", None),
+                        ).set_pending_cost_override(
+                            project_uid=project_id,
+                            value=value,
+                            note=note,
+                            default_value_at_edit=default_pending,
+                            source_window="cost_summary",
+                        )
+                    else:
+                        service.set_pending_cost_override(
+                            project_id,
+                            value,
+                            note=note,
+                            default_value_at_edit=default_pending,
+                            user_id=self._current_user_id(),
+                        )
                     saved = True
                 elif col_key == "summary_pending_cost_note":
-                    service.set_pending_cost_note(
-                        project_id, str(value or ""), user_id=self._current_user_id()
-                    )
+                    if business_api_mode:
+                        BusinessApiProjectCostOverrideMutationAdapter(
+                            self._costflow_db,
+                            getattr(self, "_costflow_cloud", None),
+                        ).set_pending_cost_note(
+                            project_uid=project_id,
+                            note=str(value or ""),
+                            source_window="cost_summary",
+                        )
+                    else:
+                        service.set_pending_cost_note(
+                            project_id, str(value or ""), user_id=self._current_user_id()
+                        )
                     saved = True
         except Exception as e:
             QMessageBox.warning(self, "成本汇总", f"保存成本汇总字段失败：\n{e}")

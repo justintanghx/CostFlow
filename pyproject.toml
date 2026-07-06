@@ -14,6 +14,13 @@
 pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+markers = [
+    "unit: pure logic / filesystem-light tests used by scripts/check-fast.ps1",
+    "integration: multi-module or persistence-backed tests outside the fast unit loop",
+    "ui: headless Qt, MainWindow, or widget-driven tests",
+    "slow: intentionally long, oracle-style, or end-to-end tests excluded from fast loops",
+    "timeout: duration guard metadata for long-running tests",
+]
 # Note: headless Qt (QT_QPA_PLATFORM=offscreen) is set in tests/conftest.py
 # before any QApplication is created.
 

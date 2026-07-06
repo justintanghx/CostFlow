@@ -68,6 +68,12 @@ class DataSourceImportReport:
         return not self.errors
 
 
+@dataclass
+class PreparedExternalCostImport:
+    report: DataSourceImportReport
+    cleaned_rows: List[Dict[str, object]] = field(default_factory=list)
+
+
 def parse_feishu_link(url: str) -> ParsedFeishuLink:
     text = (url or "").strip()
     if not text:
@@ -221,6 +227,25 @@ class FeishuClient:
             rows.append({headers[i]: raw[i] if i < len(raw) else "" for i in range(len(headers))})
         return rows
 
+def read_external_cost_file_rows(path: str) -> List[Dict[str, object]]:
+    df, read_error = read_tabular_file(path)
+    if read_error:
+        raise RuntimeError(read_error)
+    assert df is not None
+    return [dict(row) for _, row in df.iterrows()]
+
+
+def read_external_cost_feishu_rows(
+    url: str,
+    *,
+    app_id: str = "",
+    app_secret: str = "",
+) -> List[Dict[str, object]]:
+    link = parse_feishu_link(url)
+    if not app_id or not app_secret:
+        app_id, app_secret = load_feishu_credentials()
+    return FeishuClient(app_id, app_secret).fetch_rows(link)
+
 
 def import_external_cost_file(
     path: str,
@@ -230,12 +255,11 @@ def import_external_cost_file(
     valid_cost_codes: Optional[Iterable[str]] = None,
 ) -> DataSourceImportReport:
     report = DataSourceImportReport(source_key=source_key)
-    df, read_error = read_tabular_file(path)
-    if read_error:
-        report.errors.append(read_error)
+    try:
+        raw_rows = read_external_cost_file_rows(path)
+    except Exception as e:
+        report.errors.append(str(e))
         return report
-    assert df is not None
-    raw_rows = [dict(row) for _, row in df.iterrows()]
     return import_external_cost_rows(
         raw_rows,
         db,
@@ -256,10 +280,11 @@ def import_external_cost_from_feishu(
 ) -> DataSourceImportReport:
     report = DataSourceImportReport(source_key=source_key)
     try:
-        link = parse_feishu_link(url)
-        if not app_id or not app_secret:
-            app_id, app_secret = load_feishu_credentials()
-        rows = FeishuClient(app_id, app_secret).fetch_rows(link)
+        rows = read_external_cost_feishu_rows(
+            url,
+            app_id=app_id,
+            app_secret=app_secret,
+        )
     except Exception as e:
         report.errors.append(str(e))
         return report
@@ -272,7 +297,67 @@ def import_external_cost_from_feishu(
     )
 
 
+def prepare_external_cost_import(
+    raw_rows: List[Dict[str, object]],
+    *,
+    source_key: str = DEFAULT_DYNAMIC_COST_SOURCE,
+    valid_cost_codes: Optional[Iterable[str]] = None,
+) -> PreparedExternalCostImport:
+    report = DataSourceImportReport(source_key=source_key)
+    if not raw_rows:
+        report.errors.append("no importable external cost rows found")
+        return PreparedExternalCostImport(report=report)
+    source_columns = list(raw_rows[0].keys())
+    report.source_columns = [str(c) for c in source_columns]
+    mapping = detect_external_cost_columns(report.source_columns)
+    report.matched_columns = mapping
+    cleaned, errors, skipped = validate_external_cost_rows(
+        raw_rows,
+        mapping,
+        valid_cost_codes=set(valid_cost_codes or ()),
+    )
+    report.rows_skipped = skipped
+    report.preview_rows = cleaned[:10]
+    if errors:
+        report.errors.extend(errors)
+        return PreparedExternalCostImport(report=report)
+    report.rows_imported = len(cleaned)
+    return PreparedExternalCostImport(report=report, cleaned_rows=cleaned)
+
+
 def import_external_cost_rows(
+    raw_rows: List[Dict[str, object]],
+    db: Database,
+    *,
+    source_key: str = DEFAULT_DYNAMIC_COST_SOURCE,
+    source_detail: str = "",
+    valid_cost_codes: Optional[Iterable[str]] = None,
+) -> DataSourceImportReport:
+    prepared = prepare_external_cost_import(
+        raw_rows,
+        source_key=source_key,
+        valid_cost_codes=valid_cost_codes,
+    )
+    report = prepared.report
+    if report.errors:
+        DataSourceMetaDAO(db).set(
+            source_key,
+            status="failed",
+            detail="; ".join(report.errors[:5]),
+            excel_path=source_detail,
+        )
+        return report
+    ExternalCostSnapshotDAO(db).replace_source(source_key, prepared.cleaned_rows)
+    DataSourceMetaDAO(db).set(
+        source_key,
+        status="success",
+        detail=f"imported {len(prepared.cleaned_rows)} external cost rows",
+        excel_path=source_detail,
+    )
+    return report
+
+
+def _legacy_import_external_cost_rows(
     raw_rows: List[Dict[str, object]],
     db: Database,
     *,

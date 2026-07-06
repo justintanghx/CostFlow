@@ -12,10 +12,14 @@ PostgREST, 两台**已武装**本地库共享它, 走 SyncEngine 的真实 push(
 
 from __future__ import annotations
 
+import pytest
+
 from costflow.db import ConflictLogDAO, Database
 from costflow.services.conflict_resolution import force_local_over_cloud
 from costflow.services.reconcile import content_reconcile
 from costflow.services.sync_engine import MIRROR_ENTITIES, SyncEngine
+
+pytestmark = pytest.mark.slow
 
 _KEYCOLS = {m.table: m.key_cols for m in MIRROR_ENTITIES.values()}
 

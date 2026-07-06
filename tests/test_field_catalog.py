@@ -1,5 +1,7 @@
 import unittest
 
+import pytest
+
 from costflow.field_catalog import (
     FIELD_CATALOG,
     FIELD_DEFINITIONS,
@@ -11,6 +13,8 @@ from costflow.field_catalog import (
     validate_field_catalog,
 )
 from costflow.views.grid_columns import COLUMNS
+
+pytestmark = pytest.mark.unit
 
 
 class FieldCatalogTest(unittest.TestCase):

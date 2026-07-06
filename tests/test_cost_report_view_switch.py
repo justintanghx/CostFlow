@@ -119,6 +119,8 @@ def test_build_cost_report_multi_project_merge(loaded_window):
     self_a = by_name["项目甲"]
     assert self_a["snapshot"]["totals"]["dynamic"] == 120.0
     assert self_a["previous"]["totals"]["dynamic"] == 80.0
+    assert self_a["snapshot_meta"]["current_snapshot_id"]
+    assert self_a["snapshot_meta"]["previous_snapshot_id"]
     # 乙: 仅一次 → 无上次
     assert by_name["项目乙"]["previous"] is None
     assert report["generated_by"]  # 编制人非空
@@ -168,3 +170,99 @@ def test_build_cost_report_honors_version_overrides(loaded_window):
     p = report["projects"][0]
     assert p["snapshot"]["totals"]["dynamic"] == 70.0  # 用了所选的旧快照
     assert p["previous"] is None  # 上次对比=无
+
+
+def test_formal_report_versions_are_not_cached_without_business_snapshot(loaded_window):
+    from costflow.db import ReportVersionDAO, SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    win = loaded_window
+    SettingsDAO(win._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+
+    win._v2_persist_report_versions(
+        ["P1"],
+        "动态报告",
+        "后评估报告",
+        "<div>dynamic</div>",
+        "<div>post</div>",
+        dynamic_snapshot_result=None,
+        post_snapshot_result=None,
+    )
+
+    assert ReportVersionDAO(win._costflow_db).list_versions("local") == []
+
+
+def test_cost_report_export_requires_cloud_snapshot_in_business_api_mode(
+    loaded_window, monkeypatch, tmp_path
+):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    import costflow.services.report_export as report_export
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    win = loaded_window
+    SettingsDAO(win._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+    win._v2_cost_report_widget.set_report_html(dynamic_html="<p>dynamic</p>", dynamic_meta={})
+    warnings = []
+    calls = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *a, **k: warnings.append((a, k)) or QMessageBox.StandardButton.Ok),
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(tmp_path / "blocked.doc"), "")),
+    )
+    monkeypatch.setattr(
+        report_export,
+        "export_word_doc",
+        lambda html, path: calls.append((html, path)) or True,
+    )
+
+    win._v2_on_cost_report_export("word")
+
+    assert calls == []
+    assert warnings, "cloud mode export without formal snapshot should warn"
+
+
+def test_cost_report_export_allows_cached_cloud_snapshot_metadata(
+    loaded_window, monkeypatch, tmp_path
+):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    import costflow.services.report_export as report_export
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    win = loaded_window
+    SettingsDAO(win._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+    win._v2_cost_report_widget.set_report_html(
+        dynamic_html="<p>dynamic</p>",
+        dynamic_meta={"report_id": "report-1", "snapshot_version": "report_snapshot:abc"},
+    )
+    infos = []
+    calls = []
+    target = tmp_path / "formal.doc"
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda *a, **k: infos.append((a, k)) or QMessageBox.StandardButton.Ok),
+    )
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(target), "")),
+    )
+    monkeypatch.setattr(
+        report_export,
+        "export_word_doc",
+        lambda html, path: calls.append((html, path)) or True,
+    )
+
+    win._v2_on_cost_report_export("word")
+
+    assert calls == [("<p>dynamic</p>", str(target))]
+    assert infos, "successful export should still show completion message"

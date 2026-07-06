@@ -7,7 +7,11 @@ source files still sit directly under the app root.
 
 import os
 
+import pytest
+
 from costflow import paths
+
+pytestmark = pytest.mark.unit
 
 
 def test_inputs_and_data_dirs_are_created(tmp_path):

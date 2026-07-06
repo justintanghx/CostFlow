@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
 )
+
 from costflow.cost_code import CostCodeIndex
 from costflow.db import Database
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
@@ -25,7 +26,6 @@ from costflow.services.scoped_views import Scope, ScopedViewService, scoped_colu
 from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.views.presenter import build_cost_summary_rows, build_project_info_rows
-
 
 VIEW_BUTTONS = (
     (ViewMode.COST_SUMMARY, "成本汇总"),
@@ -49,6 +49,9 @@ class ScopedWorkbenchDialog(QDialog):
         cost_codes: CostCodeIndex | None = None,
         dropdown_provider: Callable[[str, GridRow], list[str]] | None = None,
         fallback_summary_rows: Callable[[Scope], list[GridRow]] | None = None,
+        summary_rows_provider: Callable[[Scope], list[GridRow]] | None = None,
+        project_info_rows_provider: Callable[[Scope], list[GridRow]] | None = None,
+        metrics_rows_provider: Callable[[Scope], list[GridRow]] | None = None,
         on_cell_edited: Callable[[str, str, str, str], None] | None = None,
         on_context_request: Callable[[str, str, object], None] | None = None,
         on_header_menu_request: Callable[[str, object], None] | None = None,
@@ -83,6 +86,9 @@ class ScopedWorkbenchDialog(QDialog):
         self._on_header_menu_request = on_header_menu_request
         self._on_module_action = on_module_action
         self._fallback_summary_rows = fallback_summary_rows
+        self._summary_rows_provider = summary_rows_provider
+        self._project_info_rows_provider = project_info_rows_provider
+        self._metrics_rows_provider = metrics_rows_provider
         self._rows_cache: dict[tuple, list[GridRow]] = {}
 
         self.setWindowTitle(f"独立作用域工作台 - {self.scope_label()}")
@@ -479,6 +485,8 @@ class ScopedWorkbenchDialog(QDialog):
 
     def _build_rows_for_mode(self, mode: ViewMode) -> list[GridRow]:
         if mode == ViewMode.COST_SUMMARY:
+            if self._summary_rows_provider is not None:
+                return self._summary_rows_provider(self.scope)
             rows = build_cost_summary_rows(
                 self.db,
                 filters=self._cost_summary_filter(),
@@ -489,11 +497,15 @@ class ScopedWorkbenchDialog(QDialog):
                 return _scoped_confirmed_summary_rows(fallback_rows)
             return _scoped_confirmed_summary_rows(rows)
         if mode == ViewMode.PROJECT_INFO:
+            if self._project_info_rows_provider is not None:
+                return self._project_info_rows_provider(self.scope)
             return [
                 row
                 for row in build_project_info_rows(self.db)
                 if str(row.raw_cells.get("project_id") or "") in self._project_ids
             ]
+        if mode == ViewMode.METRICS and self._metrics_rows_provider is not None:
+            return self._metrics_rows_provider(self.scope)
         presenter = UnifiedAnalysisPresenter(self.db, self.cost_codes)
         method = {
             ViewMode.FLOW: "build_flow_view",

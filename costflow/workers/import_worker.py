@@ -15,6 +15,7 @@ class DataSourceImportWorker(QThread):
         value,
         db,
         *,
+        import_adapter=None,
         source_key="scope.dynamic_cost",
         app_id="",
         app_secret="",
@@ -25,6 +26,7 @@ class DataSourceImportWorker(QThread):
         self.mode = mode
         self.value = value
         self.db = db
+        self.import_adapter = import_adapter
         self.source_key = source_key
         self.app_id = app_id
         self.app_secret = app_secret
@@ -35,8 +37,39 @@ class DataSourceImportWorker(QThread):
             from costflow.services.data_sources import (
                 import_external_cost_file,
                 import_external_cost_from_feishu,
+                prepare_external_cost_import,
+                read_external_cost_feishu_rows,
+                read_external_cost_file_rows,
             )
-            if self.mode == "file":
+            if self.import_adapter is not None:
+                if self.mode == "file":
+                    raw_rows = read_external_cost_file_rows(self.value)
+                elif self.mode == "feishu":
+                    raw_rows = read_external_cost_feishu_rows(
+                        self.value,
+                        app_id=self.app_id,
+                        app_secret=self.app_secret,
+                    )
+                else:
+                    raise RuntimeError(f"unknown data-source import mode: {self.mode}")
+                prepared = prepare_external_cost_import(
+                    raw_rows,
+                    source_key=self.source_key,
+                    valid_cost_codes=self.valid_cost_codes,
+                )
+                report = prepared.report
+                if report.errors:
+                    self.failed.emit("\n".join(report.errors[:20]))
+                    return
+                self.import_adapter.import_rows(
+                    source_key=self.source_key,
+                    source_detail=self.value,
+                    source_columns=list(report.source_columns),
+                    matched_columns=dict(report.matched_columns),
+                    rows=list(prepared.cleaned_rows),
+                    rows_skipped=report.rows_skipped,
+                )
+            elif self.mode == "file":
                 report = import_external_cost_file(
                     self.value,
                     self.db,

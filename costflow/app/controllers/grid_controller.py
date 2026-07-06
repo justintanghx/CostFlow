@@ -618,11 +618,17 @@ class GridMixin:
         if db is None:
             return {}
         try:
-            from costflow.services.project_views import CostSummaryPresenter
-
-            view = CostSummaryPresenter(db).build_view(
-                include_unconfirmed=False, cached_only=cached_only
+            from costflow.services.business_api_read_models import (
+                load_cost_summary_view_for_desktop,
             )
+
+            view = load_cost_summary_view_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+                user_id=self._current_user_id(),
+                include_unconfirmed=False,
+                cached_only=cached_only,
+            ).view
         except Exception as e:  # noqa: BLE001 — 取数失败不应中断渲染
             print(f"_v2_canonical_incurred_by_project warning: {e}")
             return {}
@@ -642,7 +648,9 @@ class GridMixin:
                 out[pid] = _f((getattr(r, "values", None) or {}).get("summary_incurred_cost"))
         return out
 
-    def _v2_incurred_grand_total_for_records(self, records, hide_split_row_ids=None, cached_only=False):
+    def _v2_incurred_grand_total_for_records(
+        self, records, hide_split_row_ids=None, cached_only=False
+    ):
         """科目/费用类别合计行「已发生」锚 = 涉及项目承诺口径已发生之和(与状态栏同源, P1 唯一口径)。
 
         ★只在**无表头筛选**时锚定(全量看项目 → 合计=承诺口径); 有表头筛选返回 ``None`` → build_footer_row
@@ -796,9 +804,16 @@ class GridMixin:
         if db is None:
             return areas, names
         try:
-            from costflow.services.project_views import ProjectInfoPresenter
+            from costflow.services.business_api_read_models import (
+                load_project_info_view_for_desktop,
+            )
 
-            view = ProjectInfoPresenter(db).build_view()
+            view = load_project_info_view_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+            ).view
+            if view is None:
+                return areas, names
             for presented in view.rows:
                 vals = dict(getattr(presented, "values", {}) or {})
                 pid = str(vals.get("project_id") or getattr(presented, "row_key", "") or "")
@@ -882,13 +897,26 @@ class GridMixin:
     # ---- 无流程成本(off-process cost)注入 -------------------------------------
     def _v2_off_process_rows(self) -> list:
         """当前(未软删)「无流程成本」表行 (dict 列表)。库缺失/出错回退空。"""
+        return self._v2_cached_refresh_input(
+            "off_process_rows",
+            self._v2_off_process_rows_uncached,
+        )
+
+    def _v2_off_process_rows_uncached(self) -> list:
+        """Load off-process rows from the staged business API read model when enabled."""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return []
         try:
-            from costflow.db import OffProcessCostDAO
+            from costflow.services.business_api_read_models import (
+                load_off_process_costs_for_desktop,
+            )
 
-            return OffProcessCostDAO(db).list("local")
+            result = load_off_process_costs_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+            )
+            return [dict(row) for row in result.rows]
         except Exception as e:  # noqa: BLE001
             print(f"_v2_off_process_rows warning: {e}")
             return []
@@ -1180,7 +1208,9 @@ class GridMixin:
                 filter_options.append((f"{code}|{desc}", f"{code} {desc}".strip()))
         if hasattr(mw, "set_contract_filter_options"):
             mw.set_contract_filter_options(filter_options)
-        selected_filters = mw.contract_filter_keys() if hasattr(mw, "contract_filter_keys") else set()
+        selected_filters = (
+            mw.contract_filter_keys() if hasattr(mw, "contract_filter_keys") else set()
+        )
         if selected_filters:
             contract_rows = [
                 r
@@ -1543,16 +1573,26 @@ class GridMixin:
                 for r in rows
             ]
             cur_snap = _load(cur_row)
+            snapshot_meta = {
+                "current_snapshot_id": str(cur_row["id"] or ""),
+                "current_created_at": str(cur_row["created_at"] or ""),
+                "budget_version_id": str(cur_row["budget_version_id"] or ""),
+            }
             if for_post_eval:
                 bvid = str(ov.get("budget_version_id") or "")
                 if bvid:
                     cur_snap = self._v2_patch_snapshot_budget_for_version(str(pid), bvid, cur_snap)
+                    snapshot_meta["budget_version_override_id"] = bvid
+            if prev_row is not None:
+                snapshot_meta["previous_snapshot_id"] = str(prev_row["id"] or "")
+                snapshot_meta["previous_created_at"] = str(prev_row["created_at"] or "")
             projects.append(
                 {
                     "snapshot": cur_snap,
                     "previous": _load(prev_row) if prev_row is not None else None,
                     "history": history,
                     "desc_by_l1": desc_by_l1,
+                    "snapshot_meta": snapshot_meta,
                 }
             )
         return {
@@ -1693,6 +1733,8 @@ class GridMixin:
         rw.set_report_html(
             dynamic_html=render_dynamic_report_html(report),
             post_html=render_post_eval_html(report),
+            dynamic_meta={},
+            post_meta={},
         )
 
     def _v2_on_cost_report_generate(self):
@@ -1709,6 +1751,7 @@ class GridMixin:
         )
 
         from costflow.db import CostSnapshotDAO
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.cost_report_html import (
             render_dynamic_report_html,
             render_post_eval_html,
@@ -1766,14 +1809,52 @@ class GridMixin:
             chosen_names = [names.get(p, p) for p in chosen]
             dyn_title = self._v2_report_title(chosen_names, "dynamic")
             report["title"] = dyn_title  # 封面 H1 = XX项目X年X月第X周动态成本报告
-            dynamic_html = render_dynamic_report_html(report)
             # 后评估: 预算按所选「预算版本」现算(独立于快照定格的预算); 动态成本报告维持定格预算。
             post_report = self._v2_build_cost_report(
                 chosen, overrides=overrides, for_post_eval=True
             )
             post_report["title"] = self._v2_report_title(chosen_names, "post_eval")
-            post_html = render_post_eval_html(post_report)
-            rw.set_report_html(dynamic_html=dynamic_html, post_html=post_html)
+            dynamic_snapshot_result = None
+            post_snapshot_result = None
+            try:
+                from costflow.services.business_api_reports import (
+                    push_report_snapshot_to_business_api,
+                )
+
+                dynamic_snapshot_result = push_report_snapshot_to_business_api(
+                    db,
+                    getattr(self, "_costflow_cloud", None),
+                    report_type="dynamic",
+                    title=dyn_title,
+                    report=report,
+                    project_ids=chosen,
+                )
+                post_snapshot_result = push_report_snapshot_to_business_api(
+                    db,
+                    getattr(self, "_costflow_cloud", None),
+                    report_type="post_eval",
+                    title=post_report["title"],
+                    report=post_report,
+                    project_ids=chosen,
+                )
+            except Exception as e:  # noqa: BLE001
+                print(f"_v2_on_cost_report_generate business_api warning: {e}")
+            dynamic_report_payload = (
+                dynamic_snapshot_result.payload if dynamic_snapshot_result is not None else report
+            )
+            post_report_payload = (
+                post_snapshot_result.payload if post_snapshot_result is not None else post_report
+            )
+            dynamic_html = render_dynamic_report_html(dynamic_report_payload)
+            post_html = render_post_eval_html(post_report_payload)
+            dynamic_meta = dict(dynamic_report_payload.get("report_snapshot_meta") or {})
+            post_meta = dict(post_report_payload.get("report_snapshot_meta") or {})
+            rw.set_report_html(
+                dynamic_html=dynamic_html,
+                post_html=post_html,
+                dynamic_meta=dynamic_meta,
+                post_meta=post_meta,
+            )
             # 反馈6: 历次报告自动缓存 + 上传云端(cloud_report_versions 即同步表): 标题/时间/版本/编制人。
             self._v2_persist_report_versions(
                 chosen,
@@ -1781,10 +1862,21 @@ class GridMixin:
                 self._v2_report_title(chosen_names, "post_eval"),
                 dynamic_html,
                 post_html,
+                dynamic_snapshot_result=dynamic_snapshot_result,
+                post_snapshot_result=post_snapshot_result,
             )
-            QMessageBox.information(
-                self, "生成报告", "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。"
-            )
+            if business_api_read_models_enabled(db) and (
+                dynamic_snapshot_result is None or post_snapshot_result is None
+            ):
+                QMessageBox.warning(
+                    self,
+                    "生成报告",
+                    "报告预览已生成，但云端正式快照未完成；本次不会进入正式报告历史，正式导出也会被禁用。",
+                )
+            else:
+                QMessageBox.information(
+                    self, "生成报告", "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。"
+                )
         except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
             print(f"_v2_on_cost_report_generate warning: {e}")
             QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
@@ -1858,11 +1950,21 @@ class GridMixin:
         return f"{proj} {now.year}年{now.month}月第{wk}周动态成本报告"
 
     def _v2_persist_report_versions(
-        self, project_ids, dyn_title, post_title, dynamic_html, post_html
+        self,
+        project_ids,
+        dyn_title,
+        post_title,
+        dynamic_html,
+        post_html,
+        *,
+        dynamic_snapshot_result=None,
+        post_snapshot_result=None,
     ) -> None:
         """把刚生成的 动态/后评估 报告各存一条版本(缓存+云端同步表)。反馈6。"""
         try:
             from costflow.db import ReportVersionDAO
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+            from costflow.services.business_api_reports import report_snapshot_extra
 
             db = getattr(self, "_costflow_db", None)
             if db is None:
@@ -1871,27 +1973,35 @@ class GridMixin:
             author = self._v2_current_author()
             scope = "multi" if len(project_ids) > 1 else "project"
             key = ",".join(str(p) for p in project_ids)
-            extra = {"project_ids": [str(p) for p in project_ids]}
-            rid_dyn = dao.create_version(
-                "local",
-                report_type="dynamic",
-                title=dyn_title,
-                html=dynamic_html,
-                generated_by=author,
-                scope_type=scope,
-                scope_key=key,
-                extra=extra,
-            )
-            rid_post = dao.create_version(
-                "local",
-                report_type="post_eval",
-                title=post_title,
-                html=post_html,
-                generated_by=author,
-                scope_type=scope,
-                scope_key=key,
-                extra=extra,
-            )
+            require_formal_snapshot = business_api_read_models_enabled(db)
+            dynamic_extra = {"project_ids": [str(p) for p in project_ids]}
+            dynamic_extra.update(report_snapshot_extra(dynamic_snapshot_result))
+            post_extra = {"project_ids": [str(p) for p in project_ids]}
+            post_extra.update(report_snapshot_extra(post_snapshot_result))
+            rid_dyn = None
+            if not require_formal_snapshot or dynamic_snapshot_result is not None:
+                rid_dyn = dao.create_version(
+                    "local",
+                    report_type="dynamic",
+                    title=dyn_title,
+                    html=dynamic_html,
+                    generated_by=author,
+                    scope_type=scope,
+                    scope_key=key,
+                    extra=dynamic_extra,
+                )
+            rid_post = None
+            if not require_formal_snapshot or post_snapshot_result is not None:
+                rid_post = dao.create_version(
+                    "local",
+                    report_type="post_eval",
+                    title=post_title,
+                    html=post_html,
+                    generated_by=author,
+                    scope_type=scope,
+                    scope_key=key,
+                    extra=post_extra,
+                )
             for rid in (rid_dyn, rid_post):  # 全量上云: 报告整份(HTML)同步, 可别机回看
                 if rid:
                     self._v2_enqueue_sync(
@@ -1904,15 +2014,29 @@ class GridMixin:
         """导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。"""
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.report_export import export_pdf, export_word_doc
 
         rw = getattr(self, "_v2_cost_report_widget", None)
-        if rw is None:
+        db = getattr(self, "_costflow_db", None)
+        if rw is None or db is None:
             return
         html = rw.current_report_html()
         if not html:
             QMessageBox.information(self, "导出", "请先生成或选择一份报告再导出。")
             return
+        if business_api_read_models_enabled(db):
+            report_meta = dict(rw.current_report_snapshot_meta() or {})
+            if (
+                not str(report_meta.get("report_id") or "").strip()
+                or not str(report_meta.get("snapshot_version") or "").strip()
+            ):
+                QMessageBox.warning(
+                    self,
+                    "导出受限",
+                    "正式导出必须基于云端正式报告快照。请先生成正式报告，或从已上传云端的历次报告中打开后再导出。",
+                )
+                return
         if fmt == "word":
             path, _ = QFileDialog.getSaveFileName(
                 self, "导出 Word", "成本报告.doc", "Word 文档 (*.doc)"
@@ -1946,13 +2070,75 @@ class GridMixin:
         )
 
         from costflow.db import ReportVersionDAO
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
 
         rw = getattr(self, "_v2_cost_report_widget", None)
         db = getattr(self, "_costflow_db", None)
         if rw is None or db is None:
             return
         rows = ReportVersionDAO(db).list_versions("local")
-        if not rows:
+        require_formal_snapshot = business_api_read_models_enabled(db)
+        entries = []
+        try:
+            from costflow.services.business_api_reports import (
+                load_report_snapshot_history_from_business_api,
+            )
+
+            history = load_report_snapshot_history_from_business_api(
+                db,
+                getattr(self, "_costflow_cloud", None),
+                limit=100,
+            )
+            if history is not None:
+                for item in history.items:
+                    entries.append(
+                        {
+                            "report_type": item.report_type,
+                            "title": item.title,
+                            "generated_at": item.generated_at,
+                            "generated_by": item.generated_by,
+                            "html": "",
+                            "report_id": item.report_id,
+                            "report_meta": {
+                                "report_id": item.report_id,
+                                "report_type": item.report_type,
+                                "title": item.title,
+                                "snapshot_version": item.snapshot_version,
+                                "generated_at": item.generated_at,
+                                "generated_by": item.generated_by,
+                                "scope_type": item.scope_type,
+                                "scope_key": item.scope_key,
+                                "project_ids": list(item.project_ids),
+                                "source_snapshot_versions": dict(item.source_snapshot_versions),
+                            },
+                        }
+                    )
+        except Exception as e:  # noqa: BLE001
+            print(f"_v2_on_cost_report_history business_api list warning: {e}")
+        if not entries:
+            for r in rows:
+                try:
+                    payload = json.loads(r["raw_json"] or "{}")
+                except (ValueError, TypeError):
+                    payload = {}
+                business_snapshot = dict(payload.get("business_report_snapshot") or {})
+                if (
+                    require_formal_snapshot
+                    and not str(business_snapshot.get("report_id") or "").strip()
+                ):
+                    continue
+                entries.append(
+                    {
+                        "report_type": str(r["report_type"] or ""),
+                        "title": str(payload.get("title") or "（无标题）"),
+                        "generated_at": r["generated_at"],
+                        "generated_by": str(r["generated_by"] or ""),
+                        "html": str(payload.get("html") or ""),
+                        "report_id": str(business_snapshot.get("report_id") or ""),
+                        "report_meta": business_snapshot,
+                    }
+                )
+        if not entries:
             QMessageBox.information(
                 self, "历次报告", "还没有生成过报告。点「生成报告」后会自动缓存并上传云端。"
             )
@@ -1971,24 +2157,55 @@ class GridMixin:
         v = QVBoxLayout(dlg)
         v.addWidget(QLabel("双击一条历次报告回看（标题 · 类型 · 生成时间 · 编制人）："))
         lst = QListWidget(dlg)
-        for r in rows:
-            try:
-                payload = json.loads(r["raw_json"] or "{}")
-            except (ValueError, TypeError):
-                payload = {}
-            rtype = str(r["report_type"] or "")
+        for entry in entries:
+            rtype = entry["report_type"]
             line = (
-                f"{payload.get('title') or '（无标题）'}\n"
-                f"{type_label.get(rtype, rtype)} · {_fmt(r['generated_at'])} · {r['generated_by'] or ''}"
+                f"{entry['title']}\n"
+                f"{type_label.get(rtype, rtype)} · {_fmt(entry['generated_at'])} · {entry['generated_by']}"
             )
             it = QListWidgetItem(line)
-            it.setData(Qt.ItemDataRole.UserRole, (rtype, str(payload.get("html") or "")))
+            it.setData(
+                Qt.ItemDataRole.UserRole,
+                (
+                    rtype,
+                    entry["html"],
+                    entry["report_id"],
+                    dict(entry.get("report_meta") or {}),
+                ),
+            )
             lst.addItem(it)
 
         def _open(item):
-            rtype, html = item.data(Qt.ItemDataRole.UserRole)
+            rtype, html, report_id, report_meta = item.data(Qt.ItemDataRole.UserRole)
+            if report_id:
+                try:
+                    from costflow.services.business_api_reports import (
+                        load_report_snapshot_from_business_api,
+                    )
+                    from costflow.services.cost_report_html import (
+                        render_dynamic_report_html,
+                        render_post_eval_html,
+                    )
+
+                    snapshot = load_report_snapshot_from_business_api(
+                        db,
+                        getattr(self, "_costflow_cloud", None),
+                        report_id=report_id,
+                    )
+                    if snapshot is not None:
+                        report_payload = snapshot.payload
+                        report_meta = dict(
+                            report_payload.get("report_snapshot_meta") or report_meta or {}
+                        )
+                        html = (
+                            render_post_eval_html(report_payload)
+                            if rtype == "post_eval"
+                            else render_dynamic_report_html(report_payload)
+                        )
+                except Exception as e:  # noqa: BLE001
+                    print(f"_v2_on_cost_report_history business_api warning: {e}")
             if html:
-                rw.show_report_version(rtype, html)
+                rw.show_report_version(rtype, html, meta=report_meta)
             dlg.accept()
 
         lst.itemDoubleClicked.connect(_open)
@@ -2175,7 +2392,7 @@ class GridMixin:
                 build_cost_code_dict_rows,
                 build_cost_summary_rows,
                 build_footer_row,
-                build_off_process_rows,
+                build_off_process_rows_from_source,
                 build_project_info_draft_row,
                 build_project_info_rows,
                 build_rows,
@@ -2221,15 +2438,28 @@ class GridMixin:
             if is_worker_roster and not self._v2_filtered_ids:
                 records = list(self._costflow_records)
             if getattr(self._v2_view_mode, "value", "") == "project_info":
-                rows = (
-                    build_project_info_rows(self._costflow_db)
-                    if self._costflow_db is not None
-                    else []
-                )
+                rows = []
+                project_info_view = None
+                if self._costflow_db is not None:
+                    try:
+                        from costflow.services.business_api_read_models import (
+                            load_project_info_view_for_desktop,
+                        )
+
+                        project_info_view = load_project_info_view_for_desktop(
+                            self._costflow_db,
+                            getattr(self, "_costflow_cloud", None),
+                        ).view
+                        rows = build_project_info_rows(
+                            self._costflow_db,
+                            presented_view=project_info_view,
+                        )
+                    except Exception as e:
+                        print(f"project_info read-model load warning: {e}")
+                        rows = build_project_info_rows(self._costflow_db)
                 drafts = getattr(self, "_v2_project_info_drafts", []) or []
                 rows.extend(
-                    build_project_info_draft_row(draft, i)
-                    for i, draft in enumerate(drafts)
+                    build_project_info_draft_row(draft, i) for i, draft in enumerate(drafts)
                 )
                 rows = self._nav_filter_master_rows(rows, "project_info")  # Phase5: 接范围
                 self._v2_apply_project_info_ui_permissions(rows)
@@ -2246,26 +2476,36 @@ class GridMixin:
 
                     static_columns = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
                     custom_columns = []
-                    if self._costflow_db is not None:
-                        for custom in self._costflow_db.fetchall(
-                            """
-                            SELECT column_key, label FROM cloud_custom_columns
-                            WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
-                            ORDER BY order_index ASC, column_key ASC
-                            """
-                        ):
-                            key = str(custom["column_key"] or "")
-                            if key and key not in (self._v2_hidden_keys or set()):
-                                custom_columns.append(
-                                    GridColumn(
-                                        key,
-                                        str(custom["label"] or key),
-                                        "project_info_custom_band",
-                                        editable=False,
-                                        width=140,
-                                        visible_modes={self._v2_view_mode},
-                                    )
+                    custom_source = []
+                    if project_info_view is not None:
+                        custom_source = [
+                            item
+                            for item in (project_info_view.custom_columns or ())
+                            if isinstance(item, dict) and not bool(item.get("is_deleted"))
+                        ]
+                    elif self._costflow_db is not None:
+                        custom_source = list(
+                            self._costflow_db.fetchall(
+                                """
+                                SELECT column_key, label FROM cloud_custom_columns
+                                WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
+                                ORDER BY order_index ASC, column_key ASC
+                                """
+                            )
+                        )
+                    for custom in custom_source:
+                        key = str(custom["column_key"] or "")
+                        if key and key not in (self._v2_hidden_keys or set()):
+                            custom_columns.append(
+                                GridColumn(
+                                    key,
+                                    str(custom["label"] or key),
+                                    "project_info_custom_band",
+                                    editable=False,
+                                    width=140,
+                                    visible_modes={self._v2_view_mode},
                                 )
+                            )
                     if custom_columns:
                         runtime_columns = [*static_columns, *custom_columns]
                         runtime_groups = {
@@ -2340,7 +2580,7 @@ class GridMixin:
                 return
             if getattr(self._v2_view_mode, "value", "") == "off_process_cost":
                 rows = (
-                    build_off_process_rows(self._costflow_db)
+                    build_off_process_rows_from_source(self._v2_off_process_rows())
                     if self._costflow_db is not None
                     else []
                 )
@@ -2431,16 +2671,36 @@ class GridMixin:
                 include_unconfirmed = not (
                     filters is not None and (filters.project_types or filters.cost_owners)
                 )
-                rows = (
-                    build_cost_summary_rows(
-                        self._costflow_db,
-                        filters=filters,
-                        user_id=self._current_user_id(),
-                        include_unconfirmed=include_unconfirmed,
-                    )
-                    if self._costflow_db is not None
-                    else []
-                )
+                rows = []
+                if self._costflow_db is not None:
+                    cost_summary_view = None
+                    try:
+                        from costflow.services.business_api_read_models import (
+                            load_cost_summary_view_for_desktop,
+                        )
+
+                        cost_summary_view = load_cost_summary_view_for_desktop(
+                            self._costflow_db,
+                            getattr(self, "_costflow_cloud", None),
+                            filters=filters,
+                            user_id=self._current_user_id(),
+                            include_unconfirmed=include_unconfirmed,
+                        ).view
+                        rows = build_cost_summary_rows(
+                            self._costflow_db,
+                            filters=filters,
+                            user_id=self._current_user_id(),
+                            include_unconfirmed=include_unconfirmed,
+                            presented_view=cost_summary_view,
+                        )
+                    except Exception as e:
+                        print(f"cost_summary read-model load warning: {e}")
+                        rows = build_cost_summary_rows(
+                            self._costflow_db,
+                            filters=filters,
+                            user_id=self._current_user_id(),
+                            include_unconfirmed=include_unconfirmed,
+                        )
                 if (
                     not rows
                     and self._costflow_split_engine is not None
@@ -2485,26 +2745,55 @@ class GridMixin:
 
                     runtime_columns = visible_columns(self._v2_view_mode, self._v2_hidden_keys)
                     custom_columns = []
-                    if self._costflow_db is not None:
-                        for custom in self._costflow_db.fetchall(
-                            """
-                            SELECT column_key, label FROM cloud_custom_columns
-                            WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
-                            ORDER BY order_index ASC, column_key ASC
-                            """
-                        ):
-                            key = str(custom["column_key"] or "")
-                            if key and key not in (self._v2_hidden_keys or set()):
-                                custom_columns.append(
-                                    GridColumn(
-                                        key,
-                                        str(custom["label"] or key),
-                                        "summary_custom_band",
-                                        editable=True,
-                                        width=140,
-                                        visible_modes={self._v2_view_mode},
-                                    )
+                    custom_source = []
+                    if cost_summary_view is not None and self._costflow_db is not None:
+                        from costflow.services.business_api_read_models import (
+                            business_api_read_models_enabled,
+                        )
+                        from costflow.services.project_views import (
+                            VIEW_COST_SUMMARY,
+                            CustomColumnService,
+                        )
+
+                        if business_api_read_models_enabled(self._costflow_db):
+                            custom_source = [
+                                item
+                                for item in (cost_summary_view.custom_columns or ())
+                                if isinstance(item, dict) and not bool(item.get("is_deleted"))
+                            ]
+                        else:
+                            custom_source = CustomColumnService(self._costflow_db).list_columns(
+                                VIEW_COST_SUMMARY
+                            )
+                    elif cost_summary_view is not None:
+                        custom_source = [
+                            item
+                            for item in (cost_summary_view.custom_columns or ())
+                            if isinstance(item, dict) and not bool(item.get("is_deleted"))
+                        ]
+                    elif self._costflow_db is not None:
+                        custom_source = list(
+                            self._costflow_db.fetchall(
+                                """
+                                SELECT column_key, label FROM cloud_custom_columns
+                                WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
+                                ORDER BY order_index ASC, column_key ASC
+                                """
+                            )
+                        )
+                    for custom in custom_source:
+                        key = str(custom["column_key"] or "")
+                        if key and key not in (self._v2_hidden_keys or set()):
+                            custom_columns.append(
+                                GridColumn(
+                                    key,
+                                    str(custom["label"] or key),
+                                    "summary_custom_band",
+                                    editable=True,
+                                    width=140,
+                                    visible_modes={self._v2_view_mode},
                                 )
+                            )
                     runtime_columns = [*runtime_columns, *custom_columns]
                     footer = build_footer_row(
                         rows,
@@ -3859,9 +4148,10 @@ class GridMixin:
         if self._costflow_db is None:
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.business_api_read_models import (
+                load_edit_business_permission_for_desktop,
+            )
 
-            service = PermissionService(self._costflow_db)
             editable_keys = {
                 "summary_project_type",
                 "summary_cost_owner",
@@ -3880,10 +4170,11 @@ class GridMixin:
                         key for key in list(row.editable_override) if key.startswith("custom_")
                     )
                     continue
-                decision = service.check(
-                    self._current_user_id(),
-                    ACTION_EDIT_BUSINESS,
-                    scope={"project_id": project_id},
+                decision = load_edit_business_permission_for_desktop(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                    user_id=self._current_user_id(),
+                    project_uid=project_id,
                 )
                 if decision.allowed:
                     continue
@@ -3900,9 +4191,10 @@ class GridMixin:
         if self._costflow_db is None:
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.business_api_read_models import (
+                load_edit_business_permission_for_desktop,
+            )
 
-            service = PermissionService(self._costflow_db)
             editable_keys = {
                 "project_info_project_id",
                 "project_info_project_name",
@@ -3941,10 +4233,11 @@ class GridMixin:
                         key for key in list(row.editable_override) if key.startswith("custom_")
                     )
                     continue
-                decision = service.check(
-                    self._current_user_id(),
-                    ACTION_EDIT_BUSINESS,
-                    scope={"project_id": project_id},
+                decision = load_edit_business_permission_for_desktop(
+                    self._costflow_db,
+                    getattr(self, "_costflow_cloud", None),
+                    user_id=self._current_user_id(),
+                    project_uid=project_id,
                 )
                 if decision.allowed:
                     continue

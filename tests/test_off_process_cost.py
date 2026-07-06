@@ -238,6 +238,32 @@ class ViewRowsTest(unittest.TestCase):
         # 空白行默认计入动态=是。
         self.assertEqual(blank[0].cells["op_include_dynamic"], "是")
 
+    def test_build_rows_from_source_keeps_blank_add(self):
+        from costflow.views.presenter import build_off_process_rows_from_source
+
+        rows = build_off_process_rows_from_source(
+            [
+                {
+                    "id": "opc-api-1",
+                    "project_name": "560 Madrone",
+                    "cost_code": "06-11-0010",
+                    "amount": "1234.50",
+                    "cost_item": "补料",
+                    "cost_desc": "",
+                    "payee": "张三",
+                    "pay_date": "20241015",
+                    "include_in_dynamic": "是",
+                }
+            ]
+        )
+
+        data = [r for r in rows if not r.raw_cells.get("is_blank_add")]
+        blank = [r for r in rows if r.raw_cells.get("is_blank_add")]
+        self.assertEqual(len(data), 1)
+        self.assertEqual(len(blank), 1)
+        self.assertEqual(data[0].raw_cells["off_process_id"], "opc-api-1")
+        self.assertEqual(blank[0].cells["op_include_dynamic"], "是")
+
 
 class PaymentPathBTest(unittest.TestCase):
     """路径 B: 付款视角(直读 DB)经 off_process_rows 把无流程成本按支付时间分月计入。"""

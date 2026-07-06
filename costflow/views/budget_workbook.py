@@ -103,6 +103,21 @@ class ProjectBudgetWorkbookWidget(QWidget):
     def _db(self):
         return getattr(self._window, "_costflow_db", None) if self._window is not None else None
 
+    def _budget_api(self):
+        db = self._db()
+        if db is None:
+            return None
+        from costflow.services.business_api_master_mutations import (
+            BusinessApiProjectBudgetVersionMutationAdapter,
+        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if not business_api_read_models_enabled(db):
+            return None
+        return BusinessApiProjectBudgetVersionMutationAdapter(
+            db, getattr(self._window, "_costflow_cloud", None)
+        )
+
     def _index(self):
         """Live CostCodeIndex from the app (for in-sheet Cost Code re-recognition + dropdown)."""
         return (
@@ -145,6 +160,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
                 from costflow.db import ProjectBudgetVersionDAO
 
                 dao = ProjectBudgetVersionDAO(db)
+                budget_api = self._budget_api()
                 index = self._index()
                 fm = QFontMetrics(self.tabs.font())
                 for tab in dao.list_tabs(LOCAL_ORG):
@@ -155,7 +171,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
                     sheet = BudgetSheetWidget(
                         parse_version_row(cur),
                         parent=self,
-                        dao=dao,
+                        dao=budget_api or dao,
                         index=index,
                         org_id=LOCAL_ORG,
                         editable=True,
@@ -275,6 +291,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         from costflow.db import ProjectBudgetVersionDAO
 
         dao = ProjectBudgetVersionDAO(db)
+        budget_api = self._budget_api()
         parsed = [parse_version_row(r) for r in dao.history_for_project(LOCAL_ORG, project_id)]
         if not parsed:
             QMessageBox.information(self, "版本历史", "该项目暂无预算版本。")
@@ -282,7 +299,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
         def _on_set_current(version_id):
             # 需求5: 把选中历史版设为当前执行版; 成功后刷新工作簿视图并回传最新版本列表。
-            if not dao.set_current(LOCAL_ORG, str(project_id), str(version_id)):
+            if budget_api is not None:
+                budget_api.set_current_version(
+                    project_uid=str(project_id),
+                    version_id=str(version_id),
+                    source_window="project_budget_history",
+                )
+            elif not dao.set_current(LOCAL_ORG, str(project_id), str(version_id)):
                 return None
             self.reload()
             # R10: 预算调整(切换当前版)→ 通知主窗口重算所有视角(科目/费用类别等动态成本视图)。
@@ -304,6 +327,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
             return
         from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
 
+        budget_api = self._budget_api()
         mapping: dict[str, tuple[str, str]] = {}
         for r in MasterDataMirrorDAO(db).list_projects(LOCAL_ORG):
             pid = str(r["project_id"])
@@ -325,14 +349,25 @@ class ProjectBudgetWorkbookWidget(QWidget):
         if not ok or choice not in mapping:
             return
         new_pid, new_name = mapping[choice]
-        if not ProjectBudgetVersionDAO(db).rename_tab(
-            LOCAL_ORG, str(project_id), new_pid, new_alias=new_name
-        ):
-            QMessageBox.warning(
-                self,
-                "重挂项目",
-                "目标项目已有预算数据，无法重挂。\n请先删除其预算，或选一个尚无预算的项目。",
-            )
+        try:
+            if budget_api is not None:
+                budget_api.rename_tab(
+                    project_uid=str(project_id),
+                    new_project_uid=new_pid,
+                    new_alias=new_name,
+                    source_window="project_budget_tab_menu",
+                )
+            elif not ProjectBudgetVersionDAO(db).rename_tab(
+                LOCAL_ORG, str(project_id), new_pid, new_alias=new_name
+            ):
+                QMessageBox.warning(
+                    self,
+                    "重挂项目",
+                    "目标项目已有预算数据，无法重挂。\n请先删除其预算，或选一个尚无预算的项目。",
+                )
+                return
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "重挂项目", f"重挂失败:\n{e}")
             return
         self.reload()
         self.select_project_tab(new_pid)
@@ -352,7 +387,18 @@ class ProjectBudgetWorkbookWidget(QWidget):
             return
         from costflow.db import ProjectBudgetVersionDAO
 
-        ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG, str(project_id))
+        budget_api = self._budget_api()
+        try:
+            if budget_api is not None:
+                budget_api.soft_delete_tab(
+                    project_uid=str(project_id),
+                    source_window="project_budget_tab_menu",
+                )
+            else:
+                ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG, str(project_id))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "软删除标签", f"删除失败:\n{e}")
+            return
         self.reload()
 
     def _hard_delete_tab(self, project_id) -> None:
@@ -372,7 +418,18 @@ class ProjectBudgetWorkbookWidget(QWidget):
             return
         from costflow.db import ProjectBudgetVersionDAO
 
-        ProjectBudgetVersionDAO(db).hard_delete_tab(LOCAL_ORG, str(project_id))
+        budget_api = self._budget_api()
+        try:
+            if budget_api is not None:
+                budget_api.hard_delete_tab(
+                    project_uid=str(project_id),
+                    source_window="project_budget_tab_menu",
+                )
+            else:
+                ProjectBudgetVersionDAO(db).hard_delete_tab(LOCAL_ORG, str(project_id))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "真删除标签", f"删除失败:\n{e}")
+            return
         self.reload()
         # 真删除预算 → 联动重算动态成本视图(R10)。
         win = self._window
@@ -389,6 +446,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
         from costflow.db import ProjectBudgetVersionDAO
 
         dao = ProjectBudgetVersionDAO(db)
+        budget_api = self._budget_api()
         mapping: dict[str, str] = {}
         for t in dao.deleted_tabs(LOCAL_ORG):
             pid = str(t["project_id"])
@@ -406,7 +464,17 @@ class ProjectBudgetWorkbookWidget(QWidget):
         )
         if not ok or choice not in mapping:
             return
-        dao.restore_tab(LOCAL_ORG, mapping[choice])
+        try:
+            if budget_api is not None:
+                budget_api.restore_tab(
+                    project_uid=mapping[choice],
+                    source_window="project_budget_restore",
+                )
+            else:
+                dao.restore_tab(LOCAL_ORG, mapping[choice])
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "恢复已删标签", f"恢复失败:\n{e}")
+            return
         self.reload()
         self.select_project_tab(mapping[choice])
 
@@ -603,9 +671,16 @@ class BudgetSummaryWidget(QWidget):
             return
         try:
             from costflow.db import ProjectBudgetVersionDAO
+            from costflow.services.business_api_read_models import (
+                load_project_info_view_for_desktop,
+            )
             from costflow.views.presenter import build_project_info_rows
 
-            rows = build_project_info_rows(db)
+            read_result = load_project_info_view_for_desktop(
+                db,
+                getattr(self._window, "_costflow_cloud", None),
+            )
+            rows = build_project_info_rows(db, presented_view=read_result.view)
             dao = ProjectBudgetVersionDAO(db)
         except Exception as e:  # noqa: BLE001
             print(f"budget summary reload warning: {e}")
@@ -978,7 +1053,11 @@ class BudgetVersionHistoryDialog(QDialog):
     def _set_current(self, version_id: str) -> None:
         if not version_id or self._on_set_current is None:
             return
-        new_versions = self._on_set_current(version_id)
+        try:
+            new_versions = self._on_set_current(version_id)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "设为当前版本", f"设置失败:\n{e}")
+            return
         if new_versions is None:
             QMessageBox.warning(self, "设为当前版本", "设置失败：该版本可能已被删除。")
             return

@@ -93,11 +93,17 @@ class RenderDynamicReportTest(unittest.TestCase):
             "title": "成本报告",
             "generated_by": "bob@x.com",
             "generated_at": "2024-06-11 14:30",
+            "report_snapshot_meta": {
+                "report_id": "report-1",
+                "snapshot_version": "report_snapshot:abc",
+            },
             "projects": [_proj("560 Madrone", self._amounts())],
         }
         html = render_dynamic_report_html(report)
         self.assertIn("560 Madrone", html)
         self.assertIn("bob@x.com", html)  # 编制人
+        self.assertIn("report_snapshot:abc", html)
+        self.assertIn("report-1", html)
         # 条20: 原「二预算」+「三动态对比」合并为一节 → 四节(项目信息/预算与动态对比/上期对比/预警)。
         for section in [
             "一、项目信息",

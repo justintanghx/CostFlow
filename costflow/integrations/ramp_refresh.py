@@ -24,7 +24,6 @@ import pandas as pd
 from playwright.sync_api import sync_playwright
 from PyQt6.QtCore import pyqtSignal
 
-from costflow.services.browser_runtime import launch_persistent
 from costflow.constants import (
     LARK_TARGET_WORKBOOK_NAME,
     RAMP_EXPORT_MAX_COL,
@@ -39,13 +38,14 @@ from costflow.constants import (
     RAMP_TARGET_SHEET_NAME,
     RAMP_TRANSACTIONS_URL,
 )
-from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.integrations.lark_refresh import (
     LarkDataRefreshWorker,
     LarkLoginRequiredError,
 )
+from costflow.integrations.source_ingestion import ingest_source_artifact_for_root
 from costflow.locks import EXCEL_WRITE_LOCK, LARK_BROWSER_PROFILE_LOCK
-from costflow.paths import chrome_profile_dir, workbook_path
+from costflow.paths import chrome_profile_dir
+from costflow.services.browser_runtime import launch_persistent
 from costflow.text_utils import clean_text
 
 
@@ -78,8 +78,9 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
         "text=/Excel/i",
     ]
 
-    def __init__(self, script_dir):
+    def __init__(self, script_dir, *, import_adapter=None):
         super().__init__(script_dir)
+        self.import_adapter = import_adapter
         self.profile_dir = os.path.join(chrome_profile_dir(self.script_dir), "ramp_manual")
         # Reuse the normal Lark browser profile so the Ramp-link sheet can use
         # the same logged-in Feishu/Lark session instead of asking again.
@@ -175,7 +176,10 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             target_path = "SQLite:flow_transactions"
             self.emit_stage_progress("正在写入 Ramp 数据", 80)
             report = ingest_source_artifact_for_root(
-                "ramp", self.extracted_csv_path, self.script_dir
+                "ramp",
+                self.extracted_csv_path,
+                self.script_dir,
+                import_adapter=self.import_adapter,
             )
             if not report.ok:
                 raise RuntimeError("; ".join(report.errors))

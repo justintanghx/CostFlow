@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from importlib import import_module
 
+import pytest
+
 from costflow.feature_map import FEATURE_ROUTES, feature_route_by_id
+
+pytestmark = pytest.mark.unit
 
 
 def _resolve_entry(module_name: str, symbol: str):

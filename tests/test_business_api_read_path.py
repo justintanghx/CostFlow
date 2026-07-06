@@ -1,0 +1,1060 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from costflow.db import SettingsDAO, open_db
+from costflow.project_map import ProjectIndex, VendorIndex
+from costflow.services import business_api_read_models as read_models
+from costflow.services.project_views import CostSummaryFilter, PresentedRow, PresentedView
+from costflow.views.grid_columns import ViewMode
+
+
+class _FakeClient:
+    def __init__(
+        self,
+        *,
+        projects=None,
+        vendors=None,
+        project_info=None,
+        cost_summary=None,
+        external_costs=None,
+        off_process_costs=None,
+        available: bool = True,
+    ) -> None:
+        self._projects = projects or {}
+        self._vendors = vendors or {}
+        self._project_info = project_info or {}
+        self._cost_summary = cost_summary or {}
+        self._external_costs = external_costs or {}
+        self._off_process_costs = off_process_costs or {}
+        self._available = available
+
+    def is_available(self) -> bool:
+        return self._available
+
+    def read_projects(self):
+        return self._projects
+
+    def read_vendors(self):
+        return self._vendors
+
+    def read_project_info(self):
+        return self._project_info
+
+    def read_cost_summary(self, **_kwargs):
+        return self._cost_summary
+
+    def read_external_costs(self, *, source_key="scope.dynamic_cost"):
+        return self._external_costs
+
+    def read_off_process_costs(self):
+        return self._off_process_costs
+
+
+def _open_test_db(tmp_path: Path):
+    return open_db(str(tmp_path / "costflow-test.db"))
+
+
+def test_invalidate_all_read_model_caches_clears_scoped_envelopes(tmp_path) -> None:
+    db = _open_test_db(tmp_path)
+    cost_summary_scope = {
+        "user_id": "tester",
+        "project_ids": ["P-1"],
+        "project_types": [],
+        "cost_owners": [],
+        "include_unconfirmed": False,
+        "cached_only": False,
+    }
+    permission_scope = {
+        "user_id": "tester",
+        "project_uid": "P-1",
+    }
+    read_models.cache_read_model_envelope(
+        db,
+        "projects",
+        {"read_model": "projects", "payload": []},
+    )
+    read_models.cache_read_model_envelope(
+        db,
+        "cost_summary",
+        {
+            "read_model": "cost_summary",
+            "scope": cost_summary_scope,
+            "payload": {"view_key": "cost_summary", "rows": []},
+        },
+        scope=cost_summary_scope,
+    )
+    read_models.cache_read_model_envelope(
+        db,
+        "permissions_self",
+        {
+            "read_model": "permissions_self",
+            "scope": permission_scope,
+            "payload": {"actions": {}},
+        },
+        scope=permission_scope,
+    )
+
+    read_models.invalidate_all_read_model_caches(db)
+
+    assert read_models.load_cached_read_model_envelope(db, "projects") is None
+    assert (
+        read_models.load_cached_read_model_envelope(
+            db,
+            "cost_summary",
+            scope=cost_summary_scope,
+        )
+        is None
+    )
+    assert (
+        read_models.load_cached_read_model_envelope(
+            db,
+            "permissions_self",
+            scope=permission_scope,
+        )
+        is None
+    )
+
+
+def test_load_master_indexes_for_desktop_prefers_live_api_and_caches(tmp_path, monkeypatch) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        projects={
+            "read_model": "projects",
+            "snapshot_version": "projects:snap-live",
+            "payload": [
+                {
+                    "project_uid": "P-API-1",
+                    "project_number": "P-001",
+                    "project_name": "Project Via API",
+                    "explicit_parent_uid": "",
+                }
+            ],
+        },
+        vendors={
+            "read_model": "vendors",
+            "snapshot_version": "vendors:snap-live",
+            "payload": [
+                {
+                    "vendor_uid": "V-API-1",
+                    "vendor_number": "V-001",
+                    "vendor_name": "Vendor Via API",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
+
+    result = read_models.load_master_indexes_for_desktop(db, object())
+
+    assert result.source == "api_live"
+    assert result.snapshot_versions == {
+        "projects": "projects:snap-live",
+        "vendors": "vendors:snap-live",
+    }
+    assert [project.display for project in result.projects.all] == ["P-001  Project Via API"]
+    assert [vendor.display for vendor in result.vendors.all] == ["V-001  Vendor Via API"]
+    assert SettingsDAO(db).get("business_api.read_model_cache.projects")
+    assert SettingsDAO(db).get("business_api.read_model_cache.vendors")
+
+
+def test_load_master_indexes_for_desktop_uses_cached_api_envelopes(tmp_path, monkeypatch) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    read_models.cache_read_model_envelope(
+        db,
+        "projects",
+        {
+            "read_model": "projects",
+            "snapshot_version": "projects:snap-cache",
+            "payload": [
+                {
+                    "project_uid": "P-CACHE-1",
+                    "project_number": "P-CACHED",
+                    "project_name": "Cached Project",
+                    "explicit_parent_uid": "",
+                }
+            ],
+        },
+    )
+    read_models.cache_read_model_envelope(
+        db,
+        "vendors",
+        {
+            "read_model": "vendors",
+            "snapshot_version": "vendors:snap-cache",
+            "payload": [
+                {
+                    "vendor_uid": "V-CACHE-1",
+                    "vendor_number": "V-CACHED",
+                    "vendor_name": "Cached Vendor",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+
+    result = read_models.load_master_indexes_for_desktop(
+        db,
+        object(),
+        fallback_projects=ProjectIndex([]),
+        fallback_vendors=VendorIndex([]),
+    )
+
+    assert result.source == "api_cache"
+    assert result.snapshot_versions == {
+        "projects": "projects:snap-cache",
+        "vendors": "vendors:snap-cache",
+    }
+    assert [project.display for project in result.projects.all] == ["P-CACHED  Cached Project"]
+    assert [vendor.display for vendor in result.vendors.all] == ["V-CACHED  Cached Vendor"]
+
+
+def test_load_project_info_view_for_desktop_uses_live_then_cached_api(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        project_info={
+            "read_model": "project_info",
+            "snapshot_version": "project_info:snap-live",
+            "payload": {
+                "view_key": "project_info",
+                "rows": [
+                    {
+                        "row_key": "PINFO-1",
+                        "section": "confirmed",
+                        "values": {
+                            "project_id": "PINFO-1",
+                            "project_number": "API-PINFO",
+                            "project_name": "Project Info From API",
+                            "project_type": "Spec Home",
+                        },
+                        "lineage": {},
+                    }
+                ],
+                "hidden_columns": [],
+                "custom_columns": [],
+            },
+        }
+    )
+    monkeypatch.setattr(
+        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
+    )
+
+    live = read_models.load_project_info_view_for_desktop(db, object())
+
+    assert live.source == "api_live"
+    assert live.snapshot_version == "project_info:snap-live"
+    assert live.view is not None
+    assert live.view.rows[0].values["project_name"] == "Project Info From API"
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    cached = read_models.load_project_info_view_for_desktop(db, object())
+    assert cached.source == "api_cache"
+    assert cached.view is not None
+    assert cached.view.rows[0].values["project_number"] == "API-PINFO"
+
+
+def test_load_cost_summary_view_for_desktop_uses_scoped_cache(tmp_path, monkeypatch) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    filters = CostSummaryFilter(project_ids=frozenset({"CS-1"}))
+    client = _FakeClient(
+        cost_summary={
+            "read_model": "cost_summary",
+            "snapshot_version": "cost_summary:snap-live",
+            "scope": {
+                "user_id": "tester",
+                "project_ids": ["CS-1"],
+                "project_types": [],
+                "cost_owners": [],
+                "include_unconfirmed": False,
+                "cached_only": False,
+            },
+            "payload": {
+                "view_key": "cost_summary",
+                "rows": [
+                    {
+                        "row_key": "CS-1",
+                        "section": "confirmed",
+                        "values": {
+                            "summary_project_id": "CS-1",
+                            "summary_project_name": "Cost Summary From API",
+                            "summary_incurred_cost": 321.0,
+                        },
+                        "lineage": {},
+                    }
+                ],
+                "hidden_columns": [],
+                "custom_columns": [],
+            },
+        }
+    )
+    monkeypatch.setattr(
+        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
+    )
+
+    live = read_models.load_cost_summary_view_for_desktop(
+        db,
+        object(),
+        filters=filters,
+        user_id="tester",
+        include_unconfirmed=False,
+    )
+
+    assert live.source == "api_live"
+    assert live.view is not None
+    assert live.view.rows[0].values["summary_project_name"] == "Cost Summary From API"
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    cached = read_models.load_cost_summary_view_for_desktop(
+        db,
+        object(),
+        filters=filters,
+        user_id="tester",
+        include_unconfirmed=False,
+    )
+    assert cached.source == "api_cache"
+    assert cached.view is not None
+    assert cached.view.rows[0].values["summary_incurred_cost"] == 321.0
+
+
+def test_load_edit_business_permission_for_desktop_uses_live_then_cached_api(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        available=True,
+    )
+    client.read_self_permissions = lambda project_uid="": {
+        "read_model": "permissions_self",
+        "snapshot_version": "permissions:snap-live",
+        "scope": {
+            "user_id": "tester",
+            "project_uid": project_uid,
+        },
+        "payload": {
+            "user_id": "tester",
+            "actions": {
+                "edit_business": {
+                    "allowed": False,
+                    "reason": "api denied",
+                }
+            },
+        },
+    }
+    monkeypatch.setattr(
+        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
+    )
+
+    live = read_models.load_edit_business_permission_for_desktop(
+        db,
+        object(),
+        user_id="tester",
+        project_uid="P-1",
+    )
+
+    assert live.source == "api_live"
+    assert not live.allowed
+    assert live.reason == "api denied"
+
+    offline = _FakeClient(available=False)
+    offline.read_self_permissions = client.read_self_permissions
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: offline,
+    )
+    cached = read_models.load_edit_business_permission_for_desktop(
+        db,
+        object(),
+        user_id="tester",
+        project_uid="P-1",
+    )
+    assert cached.source == "api_cache"
+    assert not cached.allowed
+    assert cached.reason == "api denied"
+
+
+def test_load_external_costs_for_desktop_uses_live_then_cached_api(tmp_path, monkeypatch) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        external_costs={
+            "read_model": "external_costs",
+            "snapshot_version": "external_costs:snap-live",
+            "scope": {"source_key": "scope.dynamic_cost"},
+            "payload": {
+                "source_key": "scope.dynamic_cost",
+                "source_meta": {
+                    "source_key": "scope.dynamic_cost",
+                    "updated_at": 123.0,
+                    "status": "success",
+                    "detail": "imported 1 external cost rows",
+                    "excel_path": "dynamic.xlsx",
+                },
+                "rows_by_cost_code": {
+                    "04-02-0010": {
+                        "cost_code": "04-02-0010",
+                        "dynamic_cost": 125.0,
+                    }
+                },
+            },
+        }
+    )
+    monkeypatch.setattr(
+        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
+    )
+
+    live = read_models.load_external_costs_for_desktop(
+        db,
+        object(),
+        source_key="scope.dynamic_cost",
+    )
+
+    assert live.source == "api_live"
+    assert live.snapshot_version == "external_costs:snap-live"
+    assert live.source_meta["excel_path"] == "dynamic.xlsx"
+    assert live.rows_by_cost_code["04-02-0010"]["dynamic_cost"] == 125.0
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    cached = read_models.load_external_costs_for_desktop(
+        db,
+        object(),
+        source_key="scope.dynamic_cost",
+    )
+
+    assert cached.source == "api_cache"
+    assert cached.source_meta["status"] == "success"
+    assert cached.rows_by_cost_code["04-02-0010"]["dynamic_cost"] == 125.0
+
+
+def test_load_off_process_costs_for_desktop_uses_live_then_cached_api(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        off_process_costs={
+            "read_model": "off_process_costs",
+            "snapshot_version": "off_process_costs:snap-live",
+            "payload": {
+                "rows": [
+                    {
+                        "id": "opc-1",
+                        "project_id": "project-1",
+                        "project_name": "Alpha",
+                        "cost_code": "06-11-0010",
+                        "include_in_dynamic": "是",
+                    }
+                ]
+            },
+        }
+    )
+    monkeypatch.setattr(
+        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
+    )
+
+    live = read_models.load_off_process_costs_for_desktop(db, object())
+
+    assert live.source == "api_live"
+    assert live.snapshot_version == "off_process_costs:snap-live"
+    assert live.rows[0]["id"] == "opc-1"
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    cached = read_models.load_off_process_costs_for_desktop(db, object())
+
+    assert cached.source == "api_cache"
+    assert cached.rows[0]["project_name"] == "Alpha"
+
+
+def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
+    main_window, sample_workbook, monkeypatch
+) -> None:
+    from costflow.workers.load_worker import load_workbook_bundle
+
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    project_payload = [
+        {
+            "project_uid": project.project_id,
+            "project_number": f"API-{idx + 1:03d}",
+            "project_name": project.name,
+            "explicit_parent_uid": project.parent_id or "",
+        }
+        for idx, project in enumerate(bundle.projects.all)
+    ]
+    vendor_payload = [
+        {
+            "vendor_uid": vendor.vendor_id,
+            "vendor_number": f"API-V-{idx + 1:03d}",
+            "vendor_name": vendor.name,
+        }
+        for idx, vendor in enumerate(bundle.vendors.all)
+    ]
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(
+            projects={
+                "read_model": "projects",
+                "snapshot_version": "projects:snap-window",
+                "payload": project_payload,
+            },
+            vendors={
+                "read_model": "vendors",
+                "snapshot_version": "vendors:snap-window",
+                "payload": vendor_payload,
+            },
+        ),
+    )
+    read_models.cache_read_model_envelope(
+        window._costflow_db,
+        "project_info",
+        {
+            "read_model": "project_info",
+            "payload": {"view_key": "project_info", "rows": []},
+        },
+    )
+    summary_scope = {
+        "user_id": "local",
+        "project_ids": [],
+        "project_types": [],
+        "cost_owners": [],
+        "include_unconfirmed": False,
+        "cached_only": False,
+    }
+    read_models.cache_read_model_envelope(
+        window._costflow_db,
+        "cost_summary",
+        {
+            "read_model": "cost_summary",
+            "scope": summary_scope,
+            "payload": {"view_key": "cost_summary", "rows": []},
+        },
+        scope=summary_scope,
+    )
+
+    window.silent_excel_load = True
+    window._costflow_split_cache = None
+    window._on_v2_loaded(
+        bundle.path,
+        bundle.records,
+        bundle.cost_codes,
+        bundle.projects,
+        bundle.vendors,
+        bundle.warnings,
+        bundle.split_engine,
+    )
+
+    assert window._business_api_master_index_source == "api_live"
+    assert window._business_api_master_index_snapshot_versions == {
+        "projects": "projects:snap-window",
+        "vendors": "vendors:snap-window",
+    }
+    assert all(
+        project.project_number.startswith("API-") for project in window._costflow_projects.all
+    )
+    assert all(vendor.vendor_number.startswith("API-V-") for vendor in window._costflow_vendors.all)
+    assert read_models.load_cached_read_model_envelope(window._costflow_db, "project_info") is None
+    assert (
+        read_models.load_cached_read_model_envelope(
+            window._costflow_db,
+            "cost_summary",
+            scope=summary_scope,
+        )
+        is None
+    )
+
+
+def test_project_info_view_uses_business_api_presented_view_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="P-API-INFO",
+                section="confirmed",
+                values={
+                    "project_id": "P-API-INFO",
+                    "project_number": "API-PINFO-001",
+                    "project_name": "API Project Info Name",
+                    "project_type": "Townhome",
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view,
+            source="api_live",
+            snapshot_version="project_info:snap-grid",
+        ),
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+
+    row = next(
+        r for r in window._v2_dyn_grid.grid_model().rows() if r.row_id == "project-info-P-API-INFO"
+    )
+    assert row.cells["project_info_project_id"] == "API-PINFO-001"
+    assert row.cells["project_info_project_name"] == "API Project Info Name"
+
+
+def test_off_process_rows_use_business_api_read_model_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    read_models.invalidate_read_model_cache(window._costflow_db, "off_process_costs")
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(
+            off_process_costs={
+                "read_model": "off_process_costs",
+                "snapshot_version": "off_process_costs:snap-window",
+                "payload": {
+                    "rows": [
+                        {
+                            "id": "opc-api-1",
+                            "project_id": "P-API-1",
+                            "project_name": "API Off Process Project",
+                            "cost_code": "06-11-0010",
+                            "amount": "99.5",
+                            "cost_item": "Permit",
+                            "cost_desc": "",
+                            "vendor_id": "vendor-1",
+                            "payee": "Vendor A",
+                            "pay_date": "20260701",
+                            "include_in_dynamic": "是",
+                        }
+                    ]
+                },
+            }
+        ),
+    )
+    window._v2_bump_data_gen()
+
+    rows = window._v2_off_process_rows()
+
+    assert rows[0]["id"] == "opc-api-1"
+    assert rows[0]["project_name"] == "API Off Process Project"
+
+    window._v2_view_mode = ViewMode.OFF_PROCESS_COST
+    window._v2_refresh_grid()
+    rendered = window._v2_dyn_grid.grid_model().rows()
+    assert any(
+        row.cells.get("op_project") == "API Off Process Project"
+        for row in rendered
+        if not row.raw_cells.get("is_blank_add")
+    )
+
+
+def test_cost_summary_view_uses_business_api_presented_view_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="CS-API-1",
+                section="confirmed",
+                values={
+                    "summary_project_id": "CS-API-1",
+                    "summary_project_name": "API Summary Project",
+                    "summary_incurred_cost": 654.0,
+                    "summary_project_type": "Spec Home",
+                    "summary_cost_owner": "Owner API",
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view,
+                source="api_live",
+                snapshot_version="cost_summary:snap-grid",
+            )
+        ),
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+
+    row = next(r for r in window._v2_dyn_grid.grid_model().rows() if r.row_id == "summary-CS-API-1")
+    assert row.cells["summary_project_name"] == "API Summary Project"
+    assert row.cells["summary_incurred_cost"] == "654.00"
+
+
+def test_cost_summary_permission_uses_business_api_snapshot_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="CS-PERM-1",
+                section="confirmed",
+                values={
+                    "summary_project_id": "CS-PERM-1",
+                    "summary_project_name": "Permission API Summary",
+                    "summary_pending_cost": 100.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view,
+                source="api_live",
+                snapshot_version="cost_summary:snap-perm",
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_edit_business_permission_for_desktop",
+        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
+            allowed=False,
+            reason="api denied",
+            source="api_live",
+            snapshot_version="permissions:snap-grid",
+        ),
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+
+    row = next(
+        r for r in window._v2_dyn_grid.grid_model().rows() if r.row_id == "summary-CS-PERM-1"
+    )
+    assert "summary_pending_cost" not in row.editable_override
+    assert "api denied" in row.tooltips["summary_project_name"]
+
+
+def test_scoped_summary_rows_use_business_api_presented_view_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="SCOPED-API-1",
+                section="confirmed",
+                values={
+                    "summary_project_id": "SCOPED-API-1",
+                    "summary_project_name": "Scoped API Summary",
+                    "summary_incurred_cost": 88.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view,
+                source="api_live",
+                snapshot_version="cost_summary:snap-scoped",
+            )
+        ),
+    )
+
+    rows = window._v2_scoped_summary_rows("project_id", "SCOPED-API-1", ("SCOPED-API-1",))
+
+    assert len(rows) == 1
+    assert rows[0].cells["summary_project_name"] == "Scoped API Summary"
+    assert rows[0].cells["summary_incurred_cost"] == "88.00"
+
+
+def test_scoped_project_info_rows_use_business_api_presented_view_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    from costflow.services.scoped_views import Scope
+
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    project_id = "SCOPED-PINFO-ID"
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key=project_id,
+                section="confirmed",
+                values={
+                    "project_id": project_id,
+                    "project_number": "SCOPED-PINFO-1",
+                    "project_name": "Scoped API Project Info",
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view,
+            source="api_live",
+            snapshot_version="project_info:snap-scoped",
+        ),
+    )
+    monkeypatch.setattr(
+        "costflow.services.scoped_views.ScopedViewService.project_ids_for_scope",
+        lambda self, scope: {project_id},
+    )
+
+    rows = window._v2_scoped_project_info_rows(Scope("project_id", project_id, (project_id,)))
+
+    assert len(rows) == 1
+    assert rows[0].cells["project_info_project_id"] == "SCOPED-PINFO-1"
+    assert rows[0].cells["project_info_project_name"] == "Scoped API Project Info"
+
+
+def test_scoped_metrics_rows_use_business_api_cost_summary_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    from costflow.services.scoped_views import Scope
+
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    project_id = "SCOPED-METRICS-1"
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key=project_id,
+                section="confirmed",
+                values={
+                    "summary_project_id": project_id,
+                    "summary_project_name": "Scoped Metrics Project",
+                    "summary_area": 120.0,
+                    "summary_budget_amount": 500.0,
+                    "summary_dynamic_cost": 450.0,
+                    "summary_budget_unit_metric": 4.17,
+                    "summary_dynamic_unit_metric": 3.75,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view,
+                source="api_live",
+                snapshot_version="cost_summary:snap-metrics",
+            )
+        ),
+    )
+
+    rows = window._v2_scoped_metrics_rows(Scope("project_id", project_id, (project_id,)))
+
+    assert len(rows) == 1
+    assert rows[0].cells["metric_cc_code"] == project_id
+    assert rows[0].cells["metric_cc_desc"] == "Scoped Metrics Project"
+    assert rows[0].cells["metric_area"] == "120.00"
+    assert rows[0].cells["metric_dynamic_cost"] == "450.00"
+
+
+def test_master_edit_refresh_hint_invalidates_business_api_caches_on_current_row_only_change(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    db = window._costflow_db
+    read_models.cache_read_model_envelope(
+        db,
+        "projects",
+        {"read_model": "projects", "payload": []},
+    )
+    read_models.cache_read_model_envelope(
+        db,
+        "project_info",
+        {"read_model": "project_info", "payload": {"view_key": "project_info", "rows": []}},
+    )
+    summary_scope = {
+        "user_id": "local",
+        "project_ids": [],
+        "project_types": [],
+        "cost_owners": [],
+        "include_unconfirmed": False,
+        "cached_only": False,
+    }
+    permission_scope = {"user_id": "local", "project_uid": "P-1"}
+    read_models.cache_read_model_envelope(
+        db,
+        "cost_summary",
+        {
+            "read_model": "cost_summary",
+            "scope": summary_scope,
+            "payload": {"view_key": "cost_summary", "rows": []},
+        },
+        scope=summary_scope,
+    )
+    read_models.cache_read_model_envelope(
+        db,
+        "permissions_self",
+        {
+            "read_model": "permissions_self",
+            "scope": permission_scope,
+            "payload": {"actions": {}},
+        },
+        scope=permission_scope,
+    )
+    monkeypatch.setattr(window, "_v2_reload_master_indexes", lambda: None)
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: None)
+
+    window._v2_apply_master_edit_refresh_hint("current_row_only", changed=True)
+
+    assert read_models.load_cached_read_model_envelope(db, "projects") is None
+    assert read_models.load_cached_read_model_envelope(db, "project_info") is None
+    assert (
+        read_models.load_cached_read_model_envelope(
+            db,
+            "cost_summary",
+            scope=summary_scope,
+        )
+        is None
+    )
+    assert (
+        read_models.load_cached_read_model_envelope(
+            db,
+            "permissions_self",
+            scope=permission_scope,
+        )
+        is None
+    )
+
+
+def test_project_info_permission_uses_business_api_snapshot_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="PINFO-PERM-1",
+                section="confirmed",
+                values={
+                    "project_id": "PINFO-PERM-1",
+                    "project_number": "PINFO-PERM-1",
+                    "project_name": "Permission API Project Info",
+                    "house_type": "Spec",
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view,
+            source="api_live",
+            snapshot_version="project_info:snap-perm",
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_edit_business_permission_for_desktop",
+        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
+            allowed=False,
+            reason="api denied",
+            source="api_live",
+            snapshot_version="permissions:snap-grid",
+        ),
+    )
+
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+
+    row = next(
+        r
+        for r in window._v2_dyn_grid.grid_model().rows()
+        if r.row_id == "project-info-PINFO-PERM-1"
+    )
+    assert "project_info_house_type" not in row.editable_override
+    assert "api denied" in row.tooltips["project_info_project_name"]
+
+
+def test_warm_presenter_caches_async_uses_business_api_read_model_when_flag_enabled(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._split_precompute_worker = None
+    calls: list[tuple[object | None, bool, bool]] = []
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            calls.append((cloud, include_unconfirmed, cached_only))
+            or read_models.ReadModelViewResult(
+                view=None,
+                source="api_live",
+                snapshot_version="cost_summary:snap-warm",
+            )
+        ),
+    )
+
+    class _InlineThread:
+        def __init__(self, *, target, daemon):
+            self._target = target
+            self.daemon = daemon
+
+        def start(self):
+            self._target()
+
+    monkeypatch.setattr("threading.Thread", _InlineThread)
+
+    window._warm_presenter_caches_async()
+
+    assert calls == [(window._costflow_cloud, False, False)]

@@ -3069,6 +3069,32 @@ class ExternalCostSnapshotDAO:
             }
         return out
 
+    def latest_for_source(self, source_key: str) -> Dict[str, Dict[str, object]]:
+        out: Dict[str, Dict[str, object]] = {}
+        for row in self.db.fetchall(
+            """
+            SELECT * FROM external_cost_snapshots
+            WHERE source_key=?
+            ORDER BY imported_at ASC
+            """,
+            (str(source_key or "").strip(),),
+        ):
+            code = str(row["cost_code"] or "")
+            if not code:
+                continue
+            out[code] = {
+                "source_key": row["source_key"],
+                "cost_code": code,
+                "incurred_cost": row["incurred_cost"],
+                "pending_cost": row["pending_cost"],
+                "dynamic_cost": row["dynamic_cost"],
+                "source_record_id": row["source_record_id"] or "",
+                "request_no": row["request_no"] or "",
+                "updated_at": row["updated_at"],
+                "imported_at": row["imported_at"],
+            }
+        return out
+
 
 class FlowTransactionDAO:
     """Canonical online Speed/Payment/Ramp transaction rows."""

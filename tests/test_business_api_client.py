@@ -1,0 +1,554 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from costflow.services.business_api_client import (
+    BusinessApiAuthError,
+    BusinessApiClient,
+    BusinessApiClientVersionError,
+    BusinessApiUnavailable,
+)
+
+
+def test_business_api_client_reads_projects_and_sets_headers() -> None:
+    seen: dict[str, object] = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        seen["headers"] = headers
+        seen["body"] = body
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "project_master",
+                    "snapshot_version": "project_master:abc",
+                    "generated_at": "2026-07-05T00:00:00+00:00",
+                    "scope": {},
+                    "payload": [{"project_uid": "project-1"}],
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        version_provider=lambda: "2.2.0",
+        transport=transport,
+    )
+    response = client.read_projects()
+
+    assert response["payload"][0]["project_uid"] == "project-1"
+    assert seen["method"] == "GET"
+    assert seen["url"] == "https://example.test/business-api/read-models/projects"
+    assert seen["headers"]["Authorization"] == "Bearer token-1"
+    assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.0"
+
+
+def test_business_api_client_builds_query_string_for_cost_summary() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["url"] = url
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "cost_summary",
+                    "snapshot_version": "cost_summary:abc",
+                    "generated_at": "2026-07-05T00:00:00+00:00",
+                    "scope": {},
+                    "payload": {"rows": []},
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+    client.read_cost_summary(
+        project_ids=("project-1",),
+        project_types=("Spec",),
+        cost_owners=("Owner A",),
+        include_unconfirmed=False,
+        cached_only=True,
+    )
+
+    assert "project_ids=project-1" in seen["url"]
+    assert "project_types=Spec" in seen["url"]
+    assert "cost_owners=Owner+A" in seen["url"]
+    assert "include_unconfirmed=false" in seen["url"]
+    assert "cached_only=true" in seen["url"]
+
+
+def test_business_api_client_reads_external_costs_with_source_scope() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "external_costs",
+                    "snapshot_version": "external_costs:abc",
+                    "generated_at": "2026-07-06T00:00:00+00:00",
+                    "scope": {"source_key": "scope.dynamic_cost"},
+                    "payload": {
+                        "source_key": "scope.dynamic_cost",
+                        "source_meta": {"status": "success"},
+                        "rows_by_cost_code": {},
+                    },
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    response = client.read_external_costs(source_key="scope.dynamic_cost")
+
+    assert response["payload"]["source_key"] == "scope.dynamic_cost"
+    assert seen["method"] == "GET"
+    assert seen["url"].endswith("/read-models/external-costs?source_key=scope.dynamic_cost")
+
+
+def test_business_api_client_reads_off_process_costs() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "off_process_costs",
+                    "snapshot_version": "off_process_costs:abc",
+                    "generated_at": "2026-07-06T00:00:00+00:00",
+                    "scope": {},
+                    "payload": {
+                        "rows": [
+                            {
+                                "id": "opc-1",
+                                "project_id": "project-1",
+                                "project_name": "Alpha",
+                                "cost_code": "06-11-0010",
+                            }
+                        ]
+                    },
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    response = client.read_off_process_costs()
+
+    assert response["payload"]["rows"][0]["id"] == "opc-1"
+    assert seen["method"] == "GET"
+    assert seen["url"].endswith("/read-models/off-process-costs")
+
+
+def test_business_api_client_posts_mutations() -> None:
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, body))
+        if url.endswith("/mutations/validate"):
+            return (
+                200,
+                json.dumps(
+                    {
+                        "ok": True,
+                        "accepted": True,
+                        "operation_id": "op-1",
+                        "diagnostics_id": "diag-1",
+                        "impacted": {
+                            "operation": "upsert",
+                            "entity_type": "project_master",
+                            "direct_tables": ["project_master"],
+                            "read_models": ["project_resolution"],
+                            "compute_jobs": ["rebuild_project_resolution"],
+                            "cache_scopes": ["project"],
+                        },
+                        "queued": True,
+                        "reason": "",
+                    }
+                ),
+            )
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "revision": 4,
+                    "audit_id": "audit-1",
+                    "operation_id": "op-1",
+                    "diagnostics_id": "diag-1",
+                    "impacted": {
+                        "operation": "upsert",
+                        "entity_type": "project_master",
+                        "direct_tables": ["project_master"],
+                        "read_models": ["project_resolution"],
+                        "compute_jobs": ["rebuild_project_resolution"],
+                        "cache_scopes": ["project"],
+                    },
+                    "queued_jobs": [],
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    payload = {
+        "operation": "upsert",
+        "entity_type": "project_master",
+        "entity_id": "project-1",
+        "base_revision": 3,
+        "payload": {"field_key": "project_info_project_name", "new_value": "Renamed"},
+        "client_mutation_id": "client-1",
+    }
+    validated = client.validate_mutation(payload)
+    committed = client.commit_mutation(payload)
+
+    assert validated["accepted"] is True
+    assert validated["queued"] is True
+    assert committed["audit_id"] == "audit-1"
+    assert seen[0][0] == "POST"
+    assert seen[0][1].endswith("/mutations/validate")
+    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["entity_type"] == "project_master"
+    assert seen[1][0] == "POST"
+    assert seen[1][1].endswith("/mutations")
+
+
+def test_business_api_client_posts_source_import_payload() -> None:
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, body))
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "revision": 1,
+                    "source_kind": "external_costs",
+                    "source_key": "scope.dynamic_cost",
+                    "source_batch_id": "batch-1",
+                    "rows_imported": 1,
+                    "rows_skipped": 0,
+                    "source_meta": {
+                        "source_key": "scope.dynamic_cost",
+                        "updated_at": 123.0,
+                        "status": "success",
+                        "detail": "imported 1 external cost rows",
+                        "excel_path": "dynamic.xlsx",
+                    },
+                    "operation_id": "op-1",
+                    "diagnostics_id": "diag-1",
+                    "impacted": {
+                        "operation": "import",
+                        "entity_type": "external_costs",
+                        "direct_tables": ["external_cost_snapshots", "data_source_meta"],
+                        "read_models": ["external_costs"],
+                        "compute_jobs": ["recalculate_project_rollups"],
+                        "cache_scopes": ["source"],
+                    },
+                    "queued_jobs": [],
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    payload = {
+        "source_kind": "external_costs",
+        "source_key": "scope.dynamic_cost",
+        "source_detail": "dynamic.xlsx",
+        "source_columns": ["Cost Code"],
+        "matched_columns": {"cost_code": "Cost Code"},
+        "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
+        "rows_skipped": 0,
+    }
+    response = client.import_source(payload)
+
+    assert response["revision"] == 1
+    assert response["source_batch_id"] == "batch-1"
+    assert seen[0][0] == "POST"
+    assert seen[0][1].endswith("/source/import")
+    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["source_key"] == "scope.dynamic_cost"
+
+
+def test_business_api_client_lists_and_reads_jobs() -> None:
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, body))
+        if url.endswith(
+            "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=scope.dynamic_cost&source_batch_id=batch-1&limit=10&offset=5"
+        ):
+            return (
+                200,
+                json.dumps(
+                    {
+                        "ok": True,
+                        "items": [
+                            {
+                                "job_id": "job-1",
+                                "audit_id": "audit-1",
+                                "operation_id": "op-1",
+                                "diagnostics_id": "diag-1",
+                                "job_type": "recalculate_project_rollups",
+                                "status": "queued",
+                                "cache_scopes": ["project_summary:project-1"],
+                                "project_ids": ["project-1"],
+                                "source_key": "scope.dynamic_cost",
+                                "source_batch_id": "batch-1",
+                                "source_detail": "dynamic.xlsx",
+                                "rows_imported": 1,
+                                "rows_skipped": 0,
+                                "created_at": "2026-07-06T00:00:00+00:00",
+                            }
+                        ],
+                        "limit": 10,
+                        "offset": 5,
+                        "has_more": False,
+                    }
+                ),
+            )
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "job_id": "job-1",
+                    "audit_id": "audit-1",
+                    "operation_id": "op-1",
+                    "diagnostics_id": "diag-1",
+                    "job_type": "recalculate_project_rollups",
+                    "status": "queued",
+                    "cache_scopes": ["project_summary:project-1"],
+                    "project_ids": ["project-1"],
+                    "source_key": "scope.dynamic_cost",
+                    "source_batch_id": "batch-1",
+                    "source_detail": "dynamic.xlsx",
+                    "rows_imported": 1,
+                    "rows_skipped": 0,
+                    "created_at": "2026-07-06T00:00:00+00:00",
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    listed = client.list_jobs(
+        project_ids=("project-1",),
+        status="queued",
+        job_type="recalculate_project_rollups",
+        source_key="scope.dynamic_cost",
+        source_batch_id="batch-1",
+        limit=10,
+        offset=5,
+    )
+    fetched = client.read_job("job-1")
+
+    assert listed["items"][0]["job_id"] == "job-1"
+    assert listed["items"][0]["project_ids"] == ["project-1"]
+    assert listed["items"][0]["source_batch_id"] == "batch-1"
+    assert listed["items"][0]["rows_imported"] == 1
+    assert fetched["audit_id"] == "audit-1"
+    assert fetched["source_key"] == "scope.dynamic_cost"
+    assert fetched["source_detail"] == "dynamic.xlsx"
+    assert seen[0][0] == "GET"
+    assert seen[0][1].endswith(
+        "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=scope.dynamic_cost&source_batch_id=batch-1&limit=10&offset=5"
+    )
+    assert seen[1][0] == "GET"
+    assert seen[1][1].endswith("/jobs/job-1")
+
+
+def test_business_api_client_posts_and_reads_report_snapshots() -> None:
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, body))
+        if method == "POST":
+            return (
+                200,
+                json.dumps(
+                    {
+                        "ok": True,
+                        "report_id": "report-1",
+                        "report_type": "dynamic",
+                        "title": "Dynamic Report",
+                        "snapshot_version": "report_snapshot:abc",
+                        "generated_at": "2026-07-05 10:30",
+                        "generated_by": "Tester",
+                        "scope_type": "project",
+                        "scope_key": "project-1",
+                        "project_ids": ["project-1"],
+                        "source_snapshot_versions": {"cost_snapshot:project-1:current": "snap-1"},
+                        "payload": {"title": "Dynamic Report"},
+                    }
+                ),
+            )
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "report_id": "report-1",
+                    "report_type": "dynamic",
+                    "title": "Dynamic Report",
+                    "snapshot_version": "report_snapshot:abc",
+                    "generated_at": "2026-07-05 10:30",
+                    "generated_by": "Tester",
+                    "scope_type": "project",
+                    "scope_key": "project-1",
+                    "project_ids": ["project-1"],
+                    "source_snapshot_versions": {"cost_snapshot:project-1:current": "snap-1"},
+                    "payload": {"title": "Dynamic Report"},
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    created = client.generate_report_snapshot(
+        {
+            "report_type": "dynamic",
+            "title": "Dynamic Report",
+            "project_ids": ["project-1"],
+            "payload": {"title": "Dynamic Report"},
+        }
+    )
+    fetched = client.read_report_snapshot("report-1")
+
+    assert created["report_id"] == "report-1"
+    assert fetched["snapshot_version"] == "report_snapshot:abc"
+    assert seen[0][0] == "POST"
+    assert seen[0][1].endswith("/reports/generate-snapshot")
+    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["title"] == "Dynamic Report"
+    assert seen[1][0] == "GET"
+    assert seen[1][1].endswith("/reports/report-1")
+
+
+def test_business_api_client_lists_report_snapshots() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "items": [
+                        {
+                            "report_id": "report-2",
+                            "report_type": "post_eval",
+                            "title": "Post Report",
+                            "snapshot_version": "report_snapshot:def",
+                            "generated_at": "2026-07-05 11:00",
+                            "generated_by": "Tester",
+                            "scope_type": "multi",
+                            "scope_key": "project-1,project-2",
+                            "project_ids": ["project-1", "project-2"],
+                            "source_snapshot_versions": {
+                                "cost_snapshot:project-1:current": "snap-1"
+                            },
+                        }
+                    ],
+                    "limit": 20,
+                    "offset": 0,
+                    "has_more": False,
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+    response = client.list_report_snapshots(
+        report_type="post_eval",
+        project_ids=("project-1",),
+        scope_type="multi",
+        limit=20,
+        offset=0,
+    )
+
+    assert response["items"][0]["report_id"] == "report-2"
+    assert seen["method"] == "GET"
+    assert "/reports?" in seen["url"]
+    assert "report_type=post_eval" in seen["url"]
+    assert "project_ids=project-1" in seen["url"]
+    assert "scope_type=multi" in seen["url"]
+    assert "limit=20" in seen["url"]
+
+
+def test_business_api_client_requires_token_for_protected_endpoints() -> None:
+    client = BusinessApiClient(base_url="https://example.test/business-api")
+
+    with pytest.raises(BusinessApiAuthError):
+        client.read_vendors()
+
+
+def test_business_api_client_maps_version_and_unavailable_errors() -> None:
+    def version_transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        return 426, json.dumps({"code": "client_version_unsupported", "message": "too old"})
+
+    version_client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=version_transport,
+    )
+    with pytest.raises(BusinessApiClientVersionError):
+        version_client.read_projects()
+
+    def unavailable_transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        return 503, json.dumps({"code": "read_model_unavailable", "message": "missing sqlite path"})
+
+    unavailable_client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=unavailable_transport,
+    )
+    with pytest.raises(BusinessApiUnavailable):
+        unavailable_client.read_projects()

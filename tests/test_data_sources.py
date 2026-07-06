@@ -3,6 +3,7 @@ import unittest
 from costflow.services.data_sources import (
     detect_external_cost_columns,
     parse_feishu_link,
+    prepare_external_cost_import,
     validate_external_cost_rows,
 )
 
@@ -96,6 +97,30 @@ class DataSourcesTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             parse_feishu_link("https://example.feishu.cn/docx/not-a-table")
+
+    def test_prepare_external_cost_import_returns_cleaned_rows_and_preview(self):
+        prepared = prepare_external_cost_import(
+            [
+                {
+                    "Cost Code": "4-2-10",
+                    "Incurred Cost": "100",
+                    "Pending Cost": "25",
+                    "Request No.": "REQ-1",
+                },
+                {
+                    "Cost Code": "",
+                    "Incurred Cost": "50",
+                    "Pending Cost": "5",
+                },
+            ],
+            valid_cost_codes={"04-02-0010"},
+        )
+
+        self.assertEqual(prepared.report.errors, [])
+        self.assertEqual(prepared.report.rows_imported, 1)
+        self.assertEqual(prepared.report.rows_skipped, 1)
+        self.assertEqual(prepared.report.preview_rows[0]["cost_code"], "04-02-0010")
+        self.assertEqual(prepared.cleaned_rows[0]["dynamic_cost"], 125.0)
 
 
 if __name__ == "__main__":

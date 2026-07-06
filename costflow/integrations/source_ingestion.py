@@ -15,9 +15,10 @@ import shutil
 import tempfile
 import time
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Iterable
+from typing import Any
 
 from openpyxl import Workbook, load_workbook
 
@@ -136,10 +137,28 @@ def ingest_source_artifact(
     source_key: str,
     artifact_path: str,
     db: Database,
+    *,
+    import_adapter: Any | None = None,
+    source_detail: str = "",
 ) -> SourceIngestionReport:
     report = SourceIngestionReport(source_key=source_key, artifact_path=artifact_path)
     try:
         rows = transform_artifact_to_flow_rows(source_key, artifact_path)
+        report.suspicious_amounts = find_suspicious_amounts(rows)  # ���澯, ����ֵ
+        if import_adapter is not None:
+            response = import_adapter.import_rows(
+                source_key=source_key,
+                source_detail=str(source_detail or artifact_path),
+                rows=list(rows),
+            )
+            try:
+                from costflow.services.split_cache import invalidate_source_split_cache
+
+                invalidate_source_split_cache(db)
+            except Exception:
+                pass
+            report.rows_imported = int(response.get("rows_imported") or len(rows))
+            return report
         report.suspicious_amounts = find_suspicious_amounts(rows)  # 仅告警, 不改值
         # R13: replace 前取该源现有 record_key, 与导入行 diff 出"新增"条数 + 涉及项目(大概内容)。
         dao = FlowTransactionDAO(db)
@@ -234,8 +253,17 @@ def ingest_source_artifact_for_root(
     source_key: str,
     artifact_path: str,
     root: str,
+    *,
+    import_adapter: Any | None = None,
+    source_detail: str = "",
 ) -> SourceIngestionReport:
-    return ingest_source_artifact(source_key, artifact_path, open_db(db_path(root)))
+    return ingest_source_artifact(
+        source_key,
+        artifact_path,
+        open_db(db_path(root)),
+        import_adapter=import_adapter,
+        source_detail=source_detail,
+    )
 
 
 def transform_artifact_to_flow_rows(source_key: str, artifact_path: str) -> list[dict[str, object]]:

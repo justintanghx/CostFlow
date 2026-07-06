@@ -47,6 +47,7 @@ def test_construct_main_window(main_window):
     assert main_window._v2_dyn_grid is not None
     assert main_window._v2_view_mode == ViewMode.FLOW
     assert main_window._costflow_db is not None
+    assert getattr(main_window, "_v2_cloud_jobs_action", None) is not None
     # 选中行助手在无选中时返回空列表(不崩)。
     # (AI 大清洗: 原 test_local_ai_wiring_end_to_end 的文档抽取器接线已退役删除,
     # 此处保留通用「无选中→空列表」的冒烟断言。)
@@ -247,6 +248,7 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
     assert "UI-P1" in display_state["project_ids"]
 
     window._v2_add_cost_summary_custom_column("Reviewer Note", "custom_reviewer_note")
+    assert "custom_reviewer_note" in [col.key for col in window._v2_dyn_grid.grid_model().columns()]
     window._v2_on_cell_edited(row.row_id, "custom_reviewer_note", "", "Checked")
     saved_cell = db.fetchone(
         """
