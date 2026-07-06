@@ -57,7 +57,11 @@ class StartupDialog(QDialog):
                 row.addWidget(cb)
                 row.addStretch(1)
                 btn = QPushButton(_lbl("导入 Excel/CSV…"), self)
-                btn.setToolTip("在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源")
+                btn.setToolTip(
+                    _lbl(
+                        "在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源"
+                    )
+                )
                 btn.clicked.connect(lambda _checked=False, k=key: self._handle_import(k))
                 row.addWidget(btn)
                 layout.addLayout(row)
@@ -67,7 +71,7 @@ class StartupDialog(QDialog):
             updated_at = meta.get("updated_at")
             if updated_at:
                 ts = datetime.fromtimestamp(float(updated_at)).strftime("%Y-%m-%d %H:%M")
-                text = f"  上次更新：{ts} ({meta.get('status') or 'unknown'})"
+                text = f"  {_lbl('上次更新：')}{ts} ({meta.get('status') or 'unknown'})"
             else:
                 text = ""
             lbl = QLabel(text, self)
@@ -80,7 +84,7 @@ class StartupDialog(QDialog):
         self.chk_cloud = QCheckBox(_lbl("从其他用户同步修改 (云端)"), self)
         self.chk_cloud.setEnabled(cloud_enabled)
         if not cloud_enabled:
-            self.chk_cloud.setToolTip("未配置云端账号 — 在 设置 中绑定后启用。")
+            self.chk_cloud.setToolTip(_lbl("未配置云端账号 — 在 设置 中绑定后启用。"))
         layout.addWidget(self.chk_cloud)
 
         layout.addStretch(1)
@@ -104,7 +108,9 @@ class StartupDialog(QDialog):
             ts = datetime.now().strftime("%Y-%m-%d %H:%M")
             lbl = self._status_labels.get(key)
             if lbl is not None:
-                lbl.setText(f"  上次更新：{ts} (导入成功)")
+                from costflow.services.i18n import label as _lbl
+
+                lbl.setText(f"  {_lbl('上次更新：')}{ts} ({_lbl('导入成功')})")
             # 已手动导入该源 → 取消其下载勾选, 避免「确认更新」又去下载覆盖。
             cb = self.checks.get(key)
             if cb is not None:

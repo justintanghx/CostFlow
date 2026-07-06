@@ -10,11 +10,17 @@ owner 决策 4: **仅界面英文**(按钮/菜单/列名/视角名/右键菜单/
 
 from __future__ import annotations
 
+import re
 from typing import Callable, Dict, List, Optional
 
 LANG_ZH = "zh"
 LANG_EN = "en"
 _VALID = (LANG_ZH, LANG_EN)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def normalize_language(lang: str | None) -> str:
+    return lang if lang in _VALID else LANG_ZH
 
 
 class Translator:
@@ -24,9 +30,12 @@ class Translator:
         self, strings: Optional[Dict[str, Dict[str, str]]] = None, language: str = LANG_ZH
     ) -> None:
         self._strings: Dict[str, Dict[str, str]] = dict(strings or {})
-        self._labels: Dict[str, str] = {}  # 中文标签 → 英文(列名等按原文反查, 见 label())
-        self._lang: str = language if language in _VALID else LANG_ZH
+        self._labels_zh_to_en: Dict[str, str] = {}
+        self._labels_en_to_zh: Dict[str, str] = {}
+        self._lang: str = normalize_language(language)
         self._listeners: List[Callable[[], None]] = []
+        self._missing_keys: set[str] = set()
+        self._unmapped_labels: set[str] = set()
 
     # ---- 语言状态 ----
     def language(self) -> str:
@@ -37,7 +46,7 @@ class Translator:
 
     def set_language(self, lang: str) -> None:
         """切语言并通知所有 retranslate 监听者; 同语言/非法值 → 无操作。"""
-        lang = lang if lang in _VALID else LANG_ZH
+        lang = normalize_language(lang)
         if lang == self._lang:
             return
         self._lang = lang
@@ -49,31 +58,75 @@ class Translator:
         return self._lang
 
     # ---- 取词条 ----
-    def t(self, key: str, default: Optional[str] = None) -> str:
-        """按当前语言取界面文字。缺当前语言→回退另一语言→回退 default→回退 key(永不空串)。"""
-        entry = self._strings.get(key)
+    def _translate_entry(
+        self, entry: Optional[Dict[str, str]], language: str, default: Optional[str], key: str
+    ) -> str:
         if entry is None:
+            self._missing_keys.add(str(key))
             return default if default is not None else str(key)
-        val = entry.get(self._lang)
+        val = entry.get(language)
         if val:
             return val
-        other = entry.get(LANG_EN if self._lang == LANG_ZH else LANG_ZH)
+        other = entry.get(LANG_EN if language == LANG_ZH else LANG_ZH)
         if other:
             return other
         return default if default is not None else str(key)
+
+    def t(self, key: str, default: Optional[str] = None) -> str:
+        """按当前语言取界面文字。缺当前语言→回退另一语言→回退 default→回退 key(永不空串)。"""
+        return self._translate_entry(self._strings.get(key), self._lang, default, key)
+
+    def t_for_language(self, key: str, lang: str, default: Optional[str] = None) -> str:
+        """按显式语言取词条, 不改变当前全局语言。"""
+        return self._translate_entry(self._strings.get(key), normalize_language(lang), default, key)
 
     def has(self, key: str) -> bool:
         return key in self._strings
 
     # ---- 标签反查翻译(列名/分组名等已硬编码中文的, 按中文原文映射英文, 免改 158 处列定义) ----
     def register_labels(self, mapping: Dict[str, str]) -> None:
-        self._labels.update({str(k): str(v) for k, v in (mapping or {}).items() if k and v})
+        for k, v in (mapping or {}).items():
+            if not k or not v:
+                continue
+            zh = str(k)
+            en = str(v)
+            self._labels_zh_to_en[zh] = en
+            self._labels_en_to_zh[en] = zh
 
     def label(self, text: str) -> str:
         """渲染期翻译已硬编码的中文标签: 英文界面且该中文有映射 → 英文, 否则原样返回。"""
         if self._lang == LANG_EN:
-            return self._labels.get(str(text), text)
+            raw = str(text)
+            mapped = self._labels_zh_to_en.get(raw)
+            if mapped is not None:
+                return mapped
+            if _CJK_RE.search(raw):
+                self._unmapped_labels.add(raw)
+            return text
         return text
+
+    def label_for_language(self, text: str, lang: str) -> str:
+        """Translate a registered system label for an explicit target language."""
+        raw = str(text)
+        target = normalize_language(lang)
+        if target == LANG_EN:
+            mapped = self._labels_zh_to_en.get(raw)
+            if mapped is not None:
+                return mapped
+            if _CJK_RE.search(raw):
+                self._unmapped_labels.add(raw)
+            return raw
+        return self._labels_en_to_zh.get(raw, raw)
+
+    def reset_debug_tracking(self) -> None:
+        self._missing_keys.clear()
+        self._unmapped_labels.clear()
+
+    def debug_snapshot(self) -> Dict[str, List[str]]:
+        return {
+            "missing_keys": sorted(self._missing_keys),
+            "unmapped_labels": sorted(self._unmapped_labels),
+        }
 
     # ---- 词条注册(分模块增量补充) ----
     def register(self, strings: Dict[str, Dict[str, str]]) -> None:
@@ -127,6 +180,11 @@ def t(key: str, default: Optional[str] = None) -> str:
     return _translator.t(key, default)
 
 
+def t_for_language(key: str, lang: str, default: Optional[str] = None) -> str:
+    _ensure_strings_installed()
+    return _translator.t_for_language(key, lang, default)
+
+
 def set_language(lang: str) -> None:
     _translator.set_language(lang)
 
@@ -147,6 +205,29 @@ def register_labels(mapping: Dict[str, str]) -> None:
     _translator.register_labels(mapping)
 
 
+def add_listener(callback: Callable[[], None]) -> None:
+    _translator.add_listener(callback)
+
+
+def remove_listener(callback: Callable[[], None]) -> None:
+    _translator.remove_listener(callback)
+
+
 def label(text: str) -> str:
     _ensure_strings_installed()
     return _translator.label(text)
+
+
+def label_for_language(text: str, lang: str) -> str:
+    _ensure_strings_installed()
+    return _translator.label_for_language(text, lang)
+
+
+def reset_debug_tracking() -> None:
+    _ensure_strings_installed()
+    _translator.reset_debug_tracking()
+
+
+def debug_snapshot() -> Dict[str, List[str]]:
+    _ensure_strings_installed()
+    return _translator.debug_snapshot()

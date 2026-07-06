@@ -64,6 +64,15 @@ def test_window_title_and_tooltip(_app):
     assert w.toolTip() == "Import from Excel…"
 
 
+def test_placeholder_translates_in_english(_app):
+    from PyQt6.QtWidgets import QLineEdit
+
+    i18n.set_language("en")
+    edit = QLineEdit()
+    edit.setPlaceholderText("搜索 项目编号/名称/经办人…")
+    assert edit.placeholderText() == "Search Project Code / Name / Cost Owner..."
+
+
 def test_install_is_idempotent(_app):
     # 重复安装不应叠加包装(否则会双重 label/存属性)。
     assert install_global_ui_translation() is True
@@ -92,3 +101,44 @@ def test_retranslate_tree_switches_persistent_widget(_app):
     i18n.set_language("zh")
     retranslate_tree(root)
     assert lbl.text() == "从 Excel 导入…"
+
+
+def test_retranslate_tree_switches_placeholder(_app):
+    from PyQt6.QtWidgets import QLineEdit, QWidget
+
+    i18n.set_language("zh")
+    root = QWidget()
+    edit = QLineEdit(root)
+    edit.setPlaceholderText("搜索 项目编号/名称/经办人…")
+    assert edit.placeholderText() == "搜索 项目编号/名称/经办人…"
+
+    i18n.set_language("en")
+    retranslate_tree(root)
+    assert edit.placeholderText() == "Search Project Code / Name / Cost Owner..."
+
+
+def test_runtime_status_template_translates_in_english(_app):
+    from PyQt6.QtWidgets import QLabel
+
+    i18n.set_language("en")
+    lbl = QLabel()
+    lbl.setText("筛选范围：全部 ▾")
+    assert lbl.text() == "Scope: All ▾"
+
+
+def test_runtime_count_template_translates_in_english(_app):
+    from PyQt6.QtWidgets import QLabel
+
+    i18n.set_language("en")
+    lbl = QLabel()
+    lbl.setText("合同台账：共 3 行。")
+    assert lbl.text() == "Contract Ledger: 3 rows."
+
+
+def test_runtime_cost_code_dict_template_translates_in_english(_app):
+    from PyQt6.QtWidgets import QLabel
+
+    i18n.set_language("en")
+    lbl = QLabel()
+    lbl.setText("科目释义：共 3 条科目。")
+    assert lbl.text() == "Cost Code Dictionary: 3 entries."

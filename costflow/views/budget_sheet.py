@@ -250,7 +250,9 @@ class BudgetSheetModel(QAbstractTableModel):
             if role != Qt.ItemDataRole.DisplayRole:
                 return None
             if section < 2:
-                return _RECOG_HEADERS[section]
+                from costflow.services.i18n import label
+
+                return label(_RECOG_HEADERS[section])
             return get_column_letter(section - 1)  # original col 0 → 'A'
         if role == Qt.ItemDataRole.DisplayRole:
             # 行号(折叠/展开状态改由 _OutlineHeader 在左侧画 Excel 式 +/- 方框, 见 bug4)。
@@ -930,30 +932,30 @@ class BudgetSheetWidget(QWidget):
         """Pin a single-row「列标签确认行」above the sheet: one dropdown per ORIGINAL column
         (col 0/1 are the static recognition cols), aligned to the data columns and synced on
         width + horizontal scroll. Changing a label re-runs recognition + persists (#4 确认行)."""
+        from costflow.services.i18n import label as _lbl
+
         n = self.model.columnCount()
         strip = QTableWidget(1, n, self)
         strip.horizontalHeader().setVisible(False)
-        strip.setVerticalHeaderLabels(["标签"])
+        strip.setVerticalHeaderLabels([_lbl("标签")])
         strip.verticalHeader().setFixedWidth(self.table.verticalHeader().width())
         strip.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         strip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        strip.setToolTip(
-            "列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别"
-        )
+        strip.setToolTip(_lbl("列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别"))
         for c, name in enumerate(_RECOG_HEADERS):  # 静态识别列
-            it = QTableWidgetItem(name)
+            it = QTableWidgetItem(_lbl(name))
             it.setFlags(Qt.ItemFlag.ItemIsEnabled)
             it.setBackground(QBrush(_RECOG_BG))
-            it.setToolTip("软件识别列（自动识别，可在单元格手动改）")
+            it.setToolTip(_lbl("软件识别列（自动识别，可在单元格手动改）"))
             strip.setItem(0, c, it)
         field_at = {v: k for k, v in self.model._field_index_map().items()}  # original_col → field
         for c in range(2, n):
             oc = c - 2
             combo = QComboBox(strip)
             for value, label in COLUMN_FIELD_CHOICES:
-                combo.addItem(label, value)
+                combo.addItem(_lbl(label), value)
             ix = combo.findData(field_at.get(oc, ""))
             combo.setCurrentIndex(ix if ix >= 0 else 0)
             combo.currentIndexChanged.connect(
@@ -1037,6 +1039,36 @@ class BudgetSheetWidget(QWidget):
         except Exception as e:
             print(f"budget cell audit warning: {e}")
 
+    def retranslate(self) -> None:
+        from costflow.services.i18n import label as _lbl
+
+        if self.model.columnCount() > 0:
+            self.model.headerDataChanged.emit(
+                Qt.Orientation.Horizontal,
+                0,
+                self.model.columnCount() - 1,
+            )
+        if self._label_strip is not None:
+            self._label_strip.setVerticalHeaderLabels([_lbl("标签")])
+            self._label_strip.setToolTip(
+                _lbl("列标签确认行：选每列对应的业务含义（Cost Code/名称/预算金额…），改后立即重识别")
+            )
+            for c, name in enumerate(_RECOG_HEADERS):
+                item = self._label_strip.item(0, c)
+                if item is not None:
+                    item.setText(_lbl(name))
+                    item.setToolTip(_lbl("软件识别列（自动识别，可在单元格手动改）"))
+            for oc, combo in self._label_combos.items():
+                current = combo.currentData()
+                combo.blockSignals(True)
+                combo.clear()
+                for value, label in COLUMN_FIELD_CHOICES:
+                    combo.addItem(_lbl(label), value)
+                idx = combo.findData(current)
+                combo.setCurrentIndex(idx if idx >= 0 else 0)
+                combo.blockSignals(False)
+        self._update_footer()
+
     def _refresh_parsed_from_model(self) -> None:
         """Keep ``self._parsed`` in step with live edits so the footer / detail-sum recompute
         against fresh state (and a later reload re-reads identical DB content)."""
@@ -1097,10 +1129,12 @@ class BudgetSheetWidget(QWidget):
         )
 
     def _update_footer(self) -> None:
+        from costflow.services.i18n import t as _t
+
         amt = self._parsed.get("budget_amount")
         detail = self._detail_sum()
         amt_txt = "—" if amt is None else f"{float(amt):,.2f}"
         warn = ""
         if amt is not None and abs(float(amt) - detail) > 0.5:
-            warn = "   ⚠ 与分项合计不一致"
-        self.footer.setText(f"汇总行金额(权威)：{amt_txt}    分项合计核对：{detail:,.2f}{warn}")
+            warn = _t("wd.budget.footer_warn")
+        self.footer.setText(_t("wd.budget.footer").format(amount=amt_txt, detail=detail, warn=warn))

@@ -10,10 +10,14 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QLineEdit, QPushButton
+import re
+
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton
 
 from costflow.views.grid_columns import ViewMode
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _grid_rows(window):
@@ -31,6 +35,14 @@ def _record_rows(window):
 def _select_projects(window, projects):
     window._v2_project_filter.set_confirmed_names(projects, emit=False)
     window._v2_apply_filters(immediate=True)
+
+
+def _first_filterable_section(window):
+    return next(
+        idx
+        for idx, (key, _label) in enumerate(window.table_model.COLUMNS)
+        if key not in {"attachment_display", "link_action", "folder_action"}
+    )
 
 
 def test_import_costflow_module():
@@ -68,12 +80,286 @@ def test_language_toggle_retranslates_view_bar(main_window):
     win._v2_toggle_language()  # → 英文
     assert flow_btn.text() == "Workflow"
     assert win._v2_home_view_buttons["cost_report"].text() == "Cost Report"
-    assert win._v2_lang_btn.text() == "中"
+    assert win._v2_lang_btn.text() == "Chinese"
     assert SettingsDAO(win._costflow_db).get("ui_language") == "en"
 
     win._v2_toggle_language()  # → 中文(复原, 不影响其它用例)
     assert flow_btn.text() == "流程视角"
     set_language("zh")
+
+
+def test_language_toggle_retranslates_without_heavy_widget_reload(main_window, monkeypatch):
+    from costflow.services.i18n import set_language
+
+    class _StubView:
+        def __init__(self):
+            self.retranslate_calls = 0
+
+        def retranslate(self):
+            self.retranslate_calls += 1
+
+        def load(self, *args, **kwargs):  # pragma: no cover - must not be called
+            raise AssertionError("heavy load should not run during UI language switch")
+
+        def reload(self, *args, **kwargs):  # pragma: no cover - must not be called
+            raise AssertionError("heavy reload should not run during UI language switch")
+
+    win = main_window
+    payment = _StubView()
+    metrics = _StubView()
+    budget = _StubView()
+    report = _StubView()
+    header_calls = []
+
+    monkeypatch.setattr(win._v2_dyn_grid, "retranslate_headers", lambda: header_calls.append(True))
+    win._v2_payment_widget = payment
+    win._v2_metrics_widget = metrics
+    win._v2_budget_workbook = budget
+    win._v2_cost_report_widget = report
+
+    set_language("en")
+    win._v2_retranslate_ui()
+
+    assert header_calls == [True]
+    assert payment.retranslate_calls == 1
+    assert metrics.retranslate_calls == 1
+    assert budget.retranslate_calls == 1
+    assert report.retranslate_calls == 1
+    set_language("zh")
+
+
+def test_language_toggle_retranslates_main_toolbar_buttons(main_window):
+    from costflow.services.i18n import set_language
+
+    win = main_window
+
+    set_language("en")
+    try:
+        win._v2_retranslate_ui()
+        texts = [
+            win.btn_columns.text(),
+            win.btn_group_cost.text(),
+            win.btn_export_excel.text(),
+            win.btn_export_csv.text(),
+            win.btn_find.text(),
+            win.btn_detach_table.text(),
+            win.btn_row_height.text(),
+            win.btn_undo_tb.text(),
+            win.btn_redo_tb.text(),
+            win.btn_import_format_tb.text(),
+            win._v2_flow_group_cost_btn.text(),
+            win._v2_columns_btn.text(),
+            win.btn_row_height.toolTip(),
+            win.btn_undo_tb.toolTip(),
+            win.btn_redo_tb.toolTip(),
+            win.btn_import_format_tb.toolTip(),
+            win._v2_flow_group_cost_btn.toolTip(),
+            win._v2_columns_btn.toolTip(),
+        ]
+    finally:
+        set_language("zh")
+
+    for text in texts:
+        assert not CJK_RE.search(text), f"toolbar text still contains Chinese: {text!r}"
+
+
+def test_toolbar_stateful_buttons_stay_english_while_clicking(main_window, monkeypatch):
+    from costflow.services.i18n import set_language
+
+    win = main_window
+    monkeypatch.setattr(win, "apply_filters", lambda: None)
+    monkeypatch.setattr(
+        win, "apply_auto_row_height", lambda: setattr(win, "auto_row_height_enabled", True)
+    )
+    monkeypatch.setattr(
+        win, "reset_row_height", lambda: setattr(win, "auto_row_height_enabled", False)
+    )
+
+    set_language("en")
+    try:
+        win._v2_retranslate_ui()
+        win.toggle_cost_grouping()
+        assert win.btn_group_cost.text() == "Ungroup Cost Code"
+        win.toggle_cost_grouping()
+        assert win.btn_group_cost.text() == "Group by Cost Code"
+        win._toggle_row_height(True)
+        assert win.btn_row_height.text() == "Row Height: Auto"
+        win._toggle_row_height(False)
+        assert win.btn_row_height.text() == "Row Height: Default"
+    finally:
+        set_language("zh")
+
+
+def test_header_and_table_menus_retranslate_to_english(loaded_window, monkeypatch):
+    from costflow.app import main_window as main_window_module
+    from costflow.services.i18n import set_language
+
+    win = loaded_window
+    section = _first_filterable_section(win)
+    captured: list[list[str]] = []
+
+    def fake_exec(menu, *_args, **_kwargs):
+        captured.append([action.text() for action in menu.actions() if not action.isSeparator()])
+        return None
+
+    monkeypatch.setattr(main_window_module.QMenu, "exec", fake_exec)
+
+    set_language("en")
+    try:
+        win._v2_retranslate_ui()
+        win.show_header_menu(section)
+
+        class _FakeIndex:
+            @staticmethod
+            def isValid():
+                return True
+
+            @staticmethod
+            def row():
+                return 0
+
+            @staticmethod
+            def column():
+                return section
+
+        class _FakeViewport:
+            @staticmethod
+            def mapToGlobal(pos):
+                return pos
+
+        class _FakeTable:
+            @staticmethod
+            def indexAt(_pos):
+                return _FakeIndex()
+
+            @staticmethod
+            def viewport():
+                return _FakeViewport()
+
+        monkeypatch.setattr(
+            win.table_model,
+            "data",
+            lambda _index, _role=None: "Alpha",
+        )
+        monkeypatch.setattr(win, "record_at_model_row", lambda _row: {"link": ""})
+        monkeypatch.setattr(win, "_v2_can_resolve_record_link", lambda _record: False)
+        win.show_table_context_menu(QPoint(0, 0), table=_FakeTable())
+    finally:
+        set_language("zh")
+
+    texts = [text for group in captured for text in group]
+    assert any("Sort Ascending" in text for text in texts)
+    assert "Copy This Cell" in texts
+    assert "Translate Selected Cell" in texts
+    assert "Download Attachments for This Row" in texts
+    for text in texts:
+        assert not CJK_RE.search(text), f"menu text still contains Chinese: {text!r}"
+
+
+def test_header_filter_dialog_english_title_and_blank_option(loaded_window, monkeypatch):
+    from costflow.app import main_window as main_window_module
+    from costflow.services.i18n import set_language
+
+    captured: dict[str, object] = {}
+    win = loaded_window
+    section = _first_filterable_section(win)
+
+    class _FakeDialog:
+        def __init__(self, title, values, selected_values, field=None, parent=None):
+            captured["title"] = title
+            captured["values"] = values
+            captured["selected_values"] = selected_values
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(main_window_module, "ColumnFilterDialog", _FakeDialog)
+    monkeypatch.setattr(
+        win,
+        "header_filter_source_records",
+        lambda field: [{field: ""}, {field: "Alpha"}],
+    )
+
+    set_language("en")
+    try:
+        win._v2_retranslate_ui()
+        win.show_header_filter_dialog(section)
+    finally:
+        set_language("zh")
+
+    assert "Filter" in str(captured["title"])
+    values = captured["values"]
+    assert ("(Blank)", main_window_module.HEADER_FILTER_BLANK_TOKEN) in values
+    for text in [str(captured["title"]), "Alpha", "(Blank)"]:
+        assert not CJK_RE.search(text), (
+            f"header filter dialog text still contains Chinese: {text!r}"
+        )
+
+
+def test_legacy_blank_header_filter_survives_language_switch(main_window):
+    from costflow.services.i18n import set_language
+
+    win = main_window
+    section = _first_filterable_section(win)
+    field = win.table_model.column_key(section)
+    win.column_filters = {
+        field: {
+            "allowed": {"(\u7a7a\u767d)"},
+            "include_terms": [],
+            "exclude_terms": [],
+            "date_mode": "none",
+        }
+    }
+
+    set_language("en")
+    try:
+        assert win.accepts_column_filters({field: ""})
+        assert not win.accepts_column_filters({field: "Alpha"})
+    finally:
+        set_language("zh")
+
+
+def test_account_menu_prompts_retranslate_to_english(main_window, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services.i18n import set_language
+
+    infos: list[tuple[str, str]] = []
+    questions: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: infos.append((title, text))),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda _parent, title, text, *args, **kwargs: (
+                questions.append((title, text)) or QMessageBox.StandardButton.No
+            )
+        ),
+    )
+
+    win = main_window
+    win._costflow_cloud = None
+
+    set_language("en")
+    try:
+        win._v2_retranslate_ui()
+        win._v2_user_management()
+        win._v2_ai_gateway_admin()
+        win._v2_online_sessions()
+        win._v2_change_password()
+        win._v2_show_reconcile()
+        win._v2_logout()
+    finally:
+        set_language("zh")
+
+    for title, text in infos + questions:
+        assert not CJK_RE.search(title), f"account prompt title still contains Chinese: {title!r}"
+        assert not CJK_RE.search(text), f"account prompt text still contains Chinese: {text!r}"
 
 
 def test_gateway_token_provider_uses_live_logged_in_client(main_window):
@@ -647,6 +933,7 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
 
     from costflow.db import FlowTransactionDAO
     from costflow.project_map import Project, ProjectIndex, VendorIndex
+    from costflow.services.i18n import set_language
 
     window = loaded_window
     db = window._costflow_db
@@ -744,40 +1031,64 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
     window._v2_apply_summary_display_filter(project_ids={"PMAP-1"}, persist=False)
     summary_row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PMAP-1")
 
-    captured_dialogs = []
-    original_exec = QDialog.exec
-
-    def capture_exec(dialog, *args, **kwargs):
-        captured_dialogs.append(dialog)
-        return QDialog.DialogCode.Rejected
-
-    QDialog.exec = capture_exec
     try:
-        window._v2_open_mapping_editor(summary_row.row_id)
-    finally:
-        QDialog.exec = original_exec
-    assert captured_dialogs
-    mapping_dialog = captured_dialogs[-1]
-    assert "编辑项目" in mapping_dialog.windowTitle()
-    assert mapping_dialog.findChildren(QListWidget)
-    button_texts = {button.text() for button in mapping_dialog.findChildren(QPushButton)}
-    assert {
-        "只看未匹配 token",
-        "只看低置信度 token",
-        "查看受影响流程明细",
-        "恢复系统自动识别",
-        "应用并刷新",
-        "取消",
-    } <= button_texts
+        set_language("en")
+        window._v2_retranslate_ui()
 
-    opened = []
-    original_open_mapping_editor = window._v2_open_mapping_editor
-    window._v2_open_mapping_editor = lambda row_id: opened.append(row_id)
-    try:
-        window._v2_adjust_project_mapping(summary_row.row_id)
+        captured_dialogs = []
+        original_exec = QDialog.exec
+
+        def capture_exec(dialog, *args, **kwargs):
+            captured_dialogs.append(dialog)
+            return QDialog.DialogCode.Rejected
+
+        QDialog.exec = capture_exec
+        try:
+            window._v2_open_mapping_editor(summary_row.row_id)
+        finally:
+            QDialog.exec = original_exec
+        assert captured_dialogs
+        mapping_dialog = captured_dialogs[-1]
+        assert (
+            mapping_dialog.windowTitle()
+            == 'Edit mapping tokens for project "Project Mapping Smoke"'
+        )
+        assert mapping_dialog.findChildren(QListWidget)
+        label_texts = {
+            label.text() for label in mapping_dialog.findChildren(QLabel) if label.text()
+        }
+        assert "Tokens currently in this project (uncheck = remove from project):" in label_texts
+        assert "Tokens in other projects (check = reroute to this project):" in label_texts
+        assert any(
+            text.startswith("Project [Project Mapping Smoke] currently contains 1 tokens.")
+            for text in label_texts
+        )
+        search = mapping_dialog.findChild(QLineEdit)
+        assert search is not None
+        assert (
+            search.placeholderText() == "Search token (supports Chinese and English fragments)..."
+        )
+        button_texts = {button.text() for button in mapping_dialog.findChildren(QPushButton)}
+        assert {
+            "Show unmatched tokens only",
+            "Show low-confidence tokens only",
+            "View affected flow details",
+            "Restore automatic recognition",
+            "Apply and refresh",
+            "Cancel",
+        } <= button_texts
+
+        opened = []
+        original_open_mapping_editor = window._v2_open_mapping_editor
+        window._v2_open_mapping_editor = lambda row_id: opened.append(row_id)
+        try:
+            window._v2_adjust_project_mapping(summary_row.row_id)
+        finally:
+            window._v2_open_mapping_editor = original_open_mapping_editor
+        assert opened == [summary_row.row_id]
     finally:
-        window._v2_open_mapping_editor = original_open_mapping_editor
-    assert opened == [summary_row.row_id]
+        set_language("zh")
+        window._v2_retranslate_ui()
 
 
 def test_scoped_window_and_right_click_service_integration(loaded_window, sample_projects):

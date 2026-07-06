@@ -116,7 +116,7 @@ class CostReportWidgetTest(unittest.TestCase):
         self.addCleanup(w.deleteLater)
         w.load_snapshots(_snaps())
         self.assertEqual(str(w._snap_list.item(0).data(_SNAPSHOT_ID_ROLE)), "S2")  # 新→旧
-        w._sort.setCurrentText(_SORT_AMT_ASC)
+        w._sort.setCurrentIndex(w._sort.findData(_SORT_AMT_ASC))
         self.assertEqual(str(w._snap_list.item(0).data(_SNAPSHOT_ID_ROLE)), "S1")  # 10万在前
 
     def test_filter_by_author(self):

@@ -38,6 +38,8 @@ def test_export_menu_routes_to_hierarchy_not_new_button(main_window, monkeypatch
 
 def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
     # 导出的 9 个 grid 视角(成本汇总…工人名单)必须都走主 grid(可 export_snapshot), 不混入栈页视图。
+    from costflow.views.grid_columns import ViewMode
+
     win = loaded_window
     specs = win._v2_export_grid_view_specs()
     names = [n for _vm, n in specs]
@@ -58,6 +60,18 @@ def test_export_grid_view_specs_are_grid_views_in_owner_order(loaded_window):
         win._v2_view_mode = vm
         assert win._v2_view_uses_main_grid(), vm
     win._v2_view_mode = saved
+    # ★所见即所得导出会临时切视角/范围渲染; 完后必须把 live 状态完整还原(否则导出后界面错乱)。
+    win._v2_view_mode = ViewMode.FLOW
+    saved = win._v2_export_capture_state()
+    assert saved["view"] == ViewMode.FLOW
+
+    # 模拟导出中途把状态切到别的项目/视角。
+    win._v2_view_mode = ViewMode.COST_CODE
+    win._nav_scope = object()
+    win._v2_export_restore_state(saved)
+
+    assert win._v2_view_mode == ViewMode.FLOW  # 视角还原
+    assert win._nav_scope == saved["nav_scope"]  # 范围还原
 
 
 def test_export_write_retries_when_file_locked(main_window, monkeypatch, tmp_path):
@@ -80,21 +94,3 @@ def test_export_write_retries_when_file_locked(main_window, monkeypatch, tmp_pat
     fname = win._v2_export_write_workbook([], str(tmp_path), "P_proj")
     assert fname == "P_proj(1).xlsx"  # 占用 → 换 (1)
     assert calls == ["P_proj.xlsx", "P_proj(1).xlsx"]
-
-
-def test_export_capture_and_restore_roundtrip(loaded_window):
-    # ★所见即所得导出会临时切视角/范围渲染; 完后必须把 live 状态完整还原(否则导出后界面错乱)。
-    from costflow.views.grid_columns import ViewMode
-
-    win = loaded_window
-    win._v2_view_mode = ViewMode.FLOW
-    saved = win._v2_export_capture_state()
-    assert saved["view"] == ViewMode.FLOW
-
-    # 模拟导出中途把状态切到别的项目/视角。
-    win._v2_view_mode = ViewMode.COST_CODE
-    win._nav_scope = object()
-    win._v2_export_restore_state(saved)
-
-    assert win._v2_view_mode == ViewMode.FLOW  # 视角还原
-    assert win._nav_scope == saved["nav_scope"]  # 范围还原

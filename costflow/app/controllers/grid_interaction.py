@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from PyQt6.QtCore import QPoint
 
+from costflow.services.i18n import label as _lbl
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -368,12 +369,12 @@ class GridInteractionMixin:
             summary_actions.extend(
                 [
                     (
-                        "跳转到该项目科目明细",
+                        _lbl("跳转到该项目科目明细"),
                         lambda: self._v2_open_cost_summary_project(row_id),
                         True,
                     ),
                     (
-                        "在独立窗口打开该项目",
+                        _lbl("在独立窗口打开该项目"),
                         lambda: self._v2_open_scoped_project_window(row_id),
                         True,
                     ),
@@ -388,7 +389,7 @@ class GridInteractionMixin:
             if grid is not None and grid is not self._v2_dyn_grid:
                 explain_actions.append(
                     (
-                        "显示科目详细解释",
+                        _lbl("显示科目详细解释"),
                         lambda: self._v2_show_cost_code_explanation_for_grid(grid, row_id, col_key),
                         True,
                     )
@@ -396,7 +397,7 @@ class GridInteractionMixin:
             else:
                 explain_actions.append(
                     (
-                        "显示科目详细解释",
+                        _lbl("显示科目详细解释"),
                         lambda: self._v2_show_cost_code_explanation(row_id, col_key),
                         True,
                     )
@@ -420,19 +421,19 @@ class GridInteractionMixin:
             download_actions.extend(
                 [
                     (
-                        "打开此行链接",
+                        _lbl("打开此行链接"),
                         lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
                         True,
                     ),
-                    ("下载此行附件", lambda: self._v2_download_single_row(rec_id), True),
-                    ("打开下载文件夹", lambda: self._v2_open_row_folder(rec_id), True),
+                    (_lbl("下载此行附件"), lambda: self._v2_download_single_row(rec_id), True),
+                    (_lbl("打开下载文件夹"), lambda: self._v2_open_row_folder(rec_id), True),
                 ]
             )
             # AI 分析此流程造价(单条·owner 大改造III): 同 FLOW/COST_CODE 门控 + 取 record_id。
             if hasattr(self, "_v2_ai_cost_analysis_single"):
                 download_actions.append(
                     (
-                        "AI 分析此流程造价",
+                        _lbl("AI 分析此流程造价"),
                         lambda rid=rec_id: self._v2_ai_cost_analysis_single(rid),
                         True,
                     )
@@ -445,7 +446,7 @@ class GridInteractionMixin:
         if rec_id >= 0 and col_key:
             history_actions.append(
                 (
-                    "查看单元格历史",
+                    _lbl("查看单元格历史"),
                     lambda: self._v2_show_cell_history(rec_id, col_key, grid=grid, row_id=row_id),
                     True,
                 )
@@ -460,7 +461,7 @@ class GridInteractionMixin:
                     _pid = str(getattr(_r, "recognized_project_id", "") or "")
             history_actions.append(
                 (
-                    "查看本项目修改记录…",
+                    _lbl("查看本项目修改记录…"),
                     lambda p=_pid: self._v2_show_change_log(project_id=p or None),
                     True,
                 )
@@ -478,21 +479,21 @@ class GridInteractionMixin:
             "contract_kind",
         }:
             split_actions.append(
-                ("插入合同拆分行", lambda: self._v2_insert_contract_split_row(row_id), True)
+                (_lbl("插入合同拆分行"), lambda: self._v2_insert_contract_split_row(row_id), True)
             )
         if eng is not None and row_id in eng.all_rows:
             sr = eng.all_rows[row_id]
             if sr.level in (2, 3) and sr.parent_row_id and sr.parent_row_id in eng.all_rows:
                 split_actions.append(
-                    ("打开上级完整行", lambda: self._v2_show_parent_row_content(row_id), True)
+                    (_lbl("打开上级完整行"), lambda: self._v2_show_parent_row_content(row_id), True)
                 )
             if sr.level in (0, 1, 2):
                 split_actions.append(
-                    ("插入拆分行", lambda: self._v2_insert_split_child(row_id), True)
+                    (_lbl("插入拆分行"), lambda: self._v2_insert_split_child(row_id), True)
                 )
             if sr.level in (2, 3):
                 split_actions.append(
-                    ("删除此拆分行", lambda: self._v2_delete_split_row(row_id), True)
+                    (_lbl("删除此拆分行"), lambda: self._v2_delete_split_row(row_id), True)
                 )
         if split_actions:
             sections.append(GridContextMenuSection(actions=split_actions, separator_before=True))
@@ -503,20 +504,20 @@ class GridInteractionMixin:
                 GridContextMenuSection(
                     actions=[
                         (
-                            "查看该笔合同",
+                            _lbl("查看该笔合同"),
                             lambda: self._v2_show_contract_for_row(grid, row_id, col_key),
                             True,
                         ),
                         # owner 2026-06-27: 合同范围/归属合同右键打开该合同预览/下载网址(全部命中合同各开一个)。
                         (
-                            "打开预览链接",
+                            _lbl("打开预览链接"),
                             lambda: self._v2_open_contract_links(
                                 grid, row_id, col_key, "preview_url"
                             ),
                             True,
                         ),
                         (
-                            "打开下载链接",
+                            _lbl("打开下载链接"),
                             lambda: self._v2_open_contract_links(
                                 grid, row_id, col_key, "download_url"
                             ),
@@ -544,7 +545,7 @@ class GridInteractionMixin:
                 GridContextMenuSection(
                     actions=[
                         (
-                            "查看该码预算明细",
+                            _lbl("查看该码预算明细"),
                             lambda: self._v2_show_budget_detail_for_code(grid, row_id),
                             True,
                         )
@@ -576,15 +577,15 @@ class GridInteractionMixin:
             # bug#4 4d(owner): 明细行(有 ::line_id)右键加「删除明细行」; 合同头行(无 line_id)不显。
             _line_id = (_lid.split("::", 1)[1] if "::" in _lid else "").strip()
             _ledger_actions: list = [
-                ("＋ 新增明细行", lambda: self._v2_ledger_add_line(row_id), True),
+                (_lbl("＋ 新增明细行"), lambda: self._v2_ledger_add_line(row_id), True),
             ]
             if _line_id:
                 _ledger_actions.append(
-                    ("－ 删除明细行", lambda r=row_id: self._v2_ledger_delete_line(r), True)
+                    (_lbl("－ 删除明细行"), lambda r=row_id: self._v2_ledger_delete_line(r), True)
                 )
             _ledger_actions.append(
                 (
-                    "打开该合同涉及流程…",
+                    _lbl("打开该合同涉及流程…"),
                     lambda c=_cid, lb=_clabel: self._v2_show_contract_processes(c, lb),
                     True,
                 )
@@ -602,12 +603,12 @@ class GridInteractionMixin:
             stack = getattr(self, "_v2_undo_stack", None)
             recog_actions.append(
                 (
-                    "返回上一步",
+                    _lbl("返回上一步"),
                     lambda: stack.undo() if stack is not None else None,
                     bool(stack is not None and stack.canUndo()),
                 )
             )
-            recog_actions.append(("返回初始", lambda: self._v2_reset_record_split(row_id), True))
+            recog_actions.append((_lbl("返回初始"), lambda: self._v2_reset_record_split(row_id), True))
         if recog_actions:
             sections.append(GridContextMenuSection(actions=recog_actions, separator_before=True))
 

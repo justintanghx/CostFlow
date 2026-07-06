@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
+from costflow.services.i18n import set_language
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
 
 class _FakeClient:
     def __init__(self):
@@ -114,6 +120,57 @@ def test_add_provider_saves_base_url_and_key(qapp, monkeypatch):
     dlg._on_add_provider()
     assert ("kimi_base_url", "https://api.moonshot.cn/v1/chat/completions") in c.config_sets
     assert ("kimi", "sk-k") in c.key_sets
+
+
+def test_gateway_action_prompts_are_english_in_english_mode(qapp, monkeypatch):
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from costflow.views.ai_gateway_admin_dialog import AiGatewayAdminDialog
+
+    prompts: list[tuple[str, str]] = []
+    infos: list[tuple[str, str]] = []
+    answers = iter(
+        [("kimi", True), ("https://api.moonshot.cn/v1/chat/completions", True), ("sk-k", True)]
+    )
+
+    def _fake_get_text(_parent, title, label, *_args, **_kwargs):
+        prompts.append((title, label))
+        return next(answers)
+
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(_fake_get_text))
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: infos.append((title, text))),
+    )
+
+    c = _FakeClient()
+    set_language("en")
+    try:
+        dlg = AiGatewayAdminDialog(c)
+        dlg._on_add_provider()
+
+        monkeypatch.setattr(
+            QInputDialog,
+            "getText",
+            staticmethod(
+                lambda _parent, title, label, *_args, **_kwargs: (
+                    prompts.append((title, label)) or ("sk-secret", True)
+                )
+            ),
+        )
+        dlg._on_set_key("glm", "Zhipu GLM")
+    finally:
+        set_language("zh")
+
+    assert prompts, "expected prompt capture for add provider / set key"
+    assert infos, "expected information message capture for add provider / set key"
+    for title, label in prompts:
+        assert not CJK_RE.search(title), f"prompt title still contains Chinese: {title!r}"
+        assert not CJK_RE.search(label), f"prompt label still contains Chinese: {label!r}"
+    for title, text in infos:
+        assert not CJK_RE.search(title), f"info title still contains Chinese: {title!r}"
+        assert not CJK_RE.search(text), f"info text still contains Chinese: {text!r}"
 
 
 def test_no_client_does_not_crash(qapp):

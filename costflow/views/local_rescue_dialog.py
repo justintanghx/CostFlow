@@ -16,22 +16,37 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ..services.i18n import t
 from ..services.local_rescue_service import LocalRescueService
 
 
 class LocalRescueDialog(QDialog):
     """Submit or approve project-scoped local rescue requests."""
 
-    PROJECT_COLS = [
-        "Project ID",
-        "Project",
-        "Profile",
-        "Splits",
-        "User splits",
-        "Overrides",
-        "Dead queue",
+    PROJECT_COL_KEYS = [
+        "dlg.local_rescue.project_col.id",
+        "dlg.local_rescue.project_col.project",
+        "dlg.local_rescue.project_col.profile",
+        "dlg.local_rescue.project_col.splits",
+        "dlg.local_rescue.project_col.user_splits",
+        "dlg.local_rescue.project_col.overrides",
+        "dlg.local_rescue.project_col.dead_queue",
     ]
-    REQUEST_COLS = ["Request ID", "Requester", "Project ID", "Project", "Summary"]
+    REQUEST_COL_KEYS = [
+        "dlg.local_rescue.request_col.id",
+        "dlg.local_rescue.request_col.requester",
+        "dlg.local_rescue.request_col.project_id",
+        "dlg.local_rescue.request_col.project",
+        "dlg.local_rescue.request_col.summary",
+    ]
+
+    REQUEST_SUMMARY_KEYS = {
+        "project_master": "dlg.local_rescue.summary.project_master",
+        "project_profile": "dlg.local_rescue.summary.project_profile",
+        "split_row": "dlg.local_rescue.summary.split_row",
+        "cost_code_override": "dlg.local_rescue.summary.cost_code_override",
+        "project_cost_override": "dlg.local_rescue.summary.project_cost_override",
+    }
 
     def __init__(
         self,
@@ -48,46 +63,42 @@ class LocalRescueDialog(QDialog):
         self._service = LocalRescueService(db)
         self._projects: list[dict] = []
         self._requests: list[dict] = []
-        self.setWindowTitle("本地数据救援")
         self.setMinimumSize(980, 560)
         self._build_ui()
+        self._apply_texts()
         self.refresh()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        hint = QLabel(
-            "提交救援申请不会直接覆盖云端。管理员批准后，申请内的项目数据才会进入标准同步队列。",
-            self,
-        )
-        hint.setWordWrap(True)
-        outer.addWidget(hint)
+        self._hint = QLabel(self)
+        self._hint.setWordWrap(True)
+        outer.addWidget(self._hint)
 
-        tabs = QTabWidget(self)
-        tabs.addTab(self._build_submit_tab(), "提交申请")
-        tabs.addTab(self._build_admin_tab(), "审批申请")
-        outer.addWidget(tabs)
+        self._tabs = QTabWidget(self)
+        self._tabs.addTab(self._build_submit_tab(), "")
+        self._tabs.addTab(self._build_admin_tab(), "")
+        outer.addWidget(self._tabs)
 
         footer = QHBoxLayout()
         footer.addStretch(1)
-        btn_close = QPushButton("关闭", self)
-        btn_close.clicked.connect(self.accept)
-        footer.addWidget(btn_close)
+        self._btn_close = QPushButton(self)
+        self._btn_close.clicked.connect(self.accept)
+        footer.addWidget(self._btn_close)
         outer.addLayout(footer)
 
     def _build_submit_tab(self) -> QWidget:
         box = QWidget(self)
         layout = QVBoxLayout(box)
         bar = QHBoxLayout()
-        btn_refresh = QPushButton("扫描本机", box)
-        btn_refresh.clicked.connect(self.refresh_projects)
-        bar.addWidget(btn_refresh)
-        btn_submit = QPushButton("提交选中项目", box)
-        btn_submit.clicked.connect(self._submit_selected)
-        bar.addWidget(btn_submit)
+        self.btn_scan = QPushButton(box)
+        self.btn_scan.clicked.connect(self.refresh_projects)
+        bar.addWidget(self.btn_scan)
+        self.btn_submit = QPushButton(box)
+        self.btn_submit.clicked.connect(self._submit_selected)
+        bar.addWidget(self.btn_submit)
         bar.addStretch(1)
         layout.addLayout(bar)
-        self.tbl_projects = QTableWidget(0, len(self.PROJECT_COLS), box)
-        self.tbl_projects.setHorizontalHeaderLabels(self.PROJECT_COLS)
+        self.tbl_projects = QTableWidget(0, len(self.PROJECT_COL_KEYS), box)
         self.tbl_projects.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_projects.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_projects.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -99,19 +110,18 @@ class LocalRescueDialog(QDialog):
         box = QWidget(self)
         layout = QVBoxLayout(box)
         bar = QHBoxLayout()
-        btn_refresh = QPushButton("刷新申请", box)
-        btn_refresh.clicked.connect(self.refresh_requests)
-        bar.addWidget(btn_refresh)
-        self.btn_approve = QPushButton("批准选中申请", box)
+        self.btn_refresh_requests = QPushButton(box)
+        self.btn_refresh_requests.clicked.connect(self.refresh_requests)
+        bar.addWidget(self.btn_refresh_requests)
+        self.btn_approve = QPushButton(box)
         self.btn_approve.clicked.connect(self._approve_selected)
         bar.addWidget(self.btn_approve)
-        self.btn_reject = QPushButton("拒绝选中申请", box)
+        self.btn_reject = QPushButton(box)
         self.btn_reject.clicked.connect(self._reject_selected)
         bar.addWidget(self.btn_reject)
         bar.addStretch(1)
         layout.addLayout(bar)
-        self.tbl_requests = QTableWidget(0, len(self.REQUEST_COLS), box)
-        self.tbl_requests.setHorizontalHeaderLabels(self.REQUEST_COLS)
+        self.tbl_requests = QTableWidget(0, len(self.REQUEST_COL_KEYS), box)
         self.tbl_requests.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_requests.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tbl_requests.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -121,7 +131,22 @@ class LocalRescueDialog(QDialog):
         layout.addWidget(self.lbl_admin)
         return box
 
+    def _apply_texts(self) -> None:
+        self.setWindowTitle(t("dlg.local_rescue.title"))
+        self._hint.setText(t("dlg.local_rescue.intro"))
+        self._tabs.setTabText(0, t("dlg.local_rescue.tab.submit"))
+        self._tabs.setTabText(1, t("dlg.local_rescue.tab.review"))
+        self._btn_close.setText(t("common.close"))
+        self.btn_scan.setText(t("dlg.local_rescue.scan"))
+        self.btn_submit.setText(t("dlg.local_rescue.submit"))
+        self.btn_refresh_requests.setText(t("dlg.local_rescue.refresh_requests"))
+        self.btn_approve.setText(t("dlg.local_rescue.approve"))
+        self.btn_reject.setText(t("dlg.local_rescue.reject"))
+        self.tbl_projects.setHorizontalHeaderLabels([t(key) for key in self.PROJECT_COL_KEYS])
+        self.tbl_requests.setHorizontalHeaderLabels([t(key) for key in self.REQUEST_COL_KEYS])
+
     def refresh(self) -> None:
+        self._apply_texts()
         self.refresh_projects()
         self.refresh_requests()
 
@@ -153,14 +178,17 @@ class LocalRescueDialog(QDialog):
                 row.get("requester_label") or row.get("requester_user_id") or "",
                 row.get("project_id", ""),
                 row.get("project_name", ""),
-                ", ".join(f"{k}:{v}" for k, v in sorted((counts or {}).items())),
+                ", ".join(
+                    f"{t(self.REQUEST_SUMMARY_KEYS.get(k, ''), k)}:{v}"
+                    for k, v in sorted((counts or {}).items())
+                ),
             ]
             for j, value in enumerate(values):
                 self.tbl_requests.setItem(i, j, QTableWidgetItem(str(value)))
         self.tbl_requests.resizeColumnsToContents()
         self.btn_approve.setEnabled(self._is_admin and bool(self._requests))
         self.btn_reject.setEnabled(self._is_admin and bool(self._requests))
-        self.lbl_admin.setText("" if self._is_admin else "当前账号不是管理员，只能提交申请。")
+        self.lbl_admin.setText("" if self._is_admin else t("dlg.local_rescue.not_admin"))
 
     def _selected_project_ids(self) -> list[str]:
         rows = {idx.row() for idx in self.tbl_projects.selectionModel().selectedRows()}
@@ -181,7 +209,11 @@ class LocalRescueDialog(QDialog):
     def _submit_selected(self) -> None:
         project_ids = [pid for pid in self._selected_project_ids() if pid]
         if not project_ids:
-            QMessageBox.information(self, "本地数据救援", "请先选择要提交的项目。")
+            QMessageBox.information(
+                self,
+                t("dlg.local_rescue.title"),
+                t("dlg.local_rescue.select_project"),
+            )
             return
         created = []
         for pid in project_ids:
@@ -193,21 +225,33 @@ class LocalRescueDialog(QDialog):
                 )
             )
         self.refresh_requests()
-        QMessageBox.information(self, "本地数据救援", f"已提交 {len(created)} 个救援申请。")
+        QMessageBox.information(
+            self,
+            t("dlg.local_rescue.title"),
+            t("dlg.local_rescue.submit_done").format(n=len(created)),
+        )
 
     def _approve_selected(self) -> None:
         if not self._is_admin:
-            QMessageBox.warning(self, "本地数据救援", "当前账号不是管理员。")
+            QMessageBox.warning(
+                self,
+                t("dlg.local_rescue.title"),
+                t("dlg.local_rescue.admin_only"),
+            )
             return
         request_ids = self._selected_request_ids()
         if not request_ids:
-            QMessageBox.information(self, "本地数据救援", "请先选择要批准的申请。")
+            QMessageBox.information(
+                self,
+                t("dlg.local_rescue.title"),
+                t("dlg.local_rescue.select_approve"),
+            )
             return
         if (
             QMessageBox.question(
                 self,
-                "批准救援申请",
-                f"确认批准 {len(request_ids)} 个申请并把项目数据加入同步队列？",
+                t("dlg.local_rescue.approve_title"),
+                t("dlg.local_rescue.approve_confirm").format(n=len(request_ids)),
             )
             != QMessageBox.StandardButton.Yes
         ):
@@ -217,20 +261,36 @@ class LocalRescueDialog(QDialog):
             counts = self._service.approve_request(rid, approved_by=self._current_user)
             total += sum(int(v) for v in counts.values())
         self.refresh_requests()
-        QMessageBox.information(self, "本地数据救援", f"已批准，入队 {total} 行业务数据。")
+        QMessageBox.information(
+            self,
+            t("dlg.local_rescue.title"),
+            t("dlg.local_rescue.approve_done").format(total=total),
+        )
 
     def _reject_selected(self) -> None:
         if not self._is_admin:
-            QMessageBox.warning(self, "本地数据救援", "当前账号不是管理员。")
+            QMessageBox.warning(
+                self,
+                t("dlg.local_rescue.title"),
+                t("dlg.local_rescue.admin_only"),
+            )
             return
         request_ids = self._selected_request_ids()
         if not request_ids:
-            QMessageBox.information(self, "本地数据救援", "请先选择要拒绝的申请。")
+            QMessageBox.information(
+                self,
+                t("dlg.local_rescue.title"),
+                t("dlg.local_rescue.select_reject"),
+            )
             return
         for rid in request_ids:
             self._service.reject_request(rid, rejected_by=self._current_user)
         self.refresh_requests()
-        QMessageBox.information(self, "本地数据救援", f"已拒绝 {len(request_ids)} 个申请。")
+        QMessageBox.information(
+            self,
+            t("dlg.local_rescue.title"),
+            t("dlg.local_rescue.reject_done").format(n=len(request_ids)),
+        )
 
 
 __all__ = ["LocalRescueDialog"]

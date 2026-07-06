@@ -27,13 +27,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-# 左栏排序选项(req#2): 标签 → (键函数取值, 是否逆序)。
-_SORT_NEW_FIRST = "时间（新→旧）"
-_SORT_OLD_FIRST = "时间（旧→新）"
-_SORT_AMT_DESC = "动态金额（高→低）"
-_SORT_AMT_ASC = "动态金额（低→高）"
-_SORT_PROJECT = "项目名"
-_SORT_AUTHOR = "编制人"
+# 左栏排序选项(req#2): 稳定 id → i18n label key。
+_SORT_NEW_FIRST = "time_desc"
+_SORT_OLD_FIRST = "time_asc"
+_SORT_AMT_DESC = "amount_desc"
+_SORT_AMT_ASC = "amount_asc"
+_SORT_PROJECT = "project"
+_SORT_AUTHOR = "author"
 _SORT_OPTIONS = (
     _SORT_NEW_FIRST,
     _SORT_OLD_FIRST,
@@ -42,6 +42,14 @@ _SORT_OPTIONS = (
     _SORT_PROJECT,
     _SORT_AUTHOR,
 )
+_SORT_LABEL_KEYS = {
+    _SORT_NEW_FIRST: "wd.report.sort.time_desc",
+    _SORT_OLD_FIRST: "wd.report.sort.time_asc",
+    _SORT_AMT_DESC: "wd.report.sort.amount_desc",
+    _SORT_AMT_ASC: "wd.report.sort.amount_asc",
+    _SORT_PROJECT: "wd.report.sort.project",
+    _SORT_AUTHOR: "wd.report.sort.author",
+}
 
 TAB_DYNAMIC = "动态成本报告"
 TAB_POST = "成本后评估"
@@ -76,25 +84,27 @@ class CostReportWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        from costflow.services.i18n import t
+
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         # 顶部操作栏。
         bar = QHBoxLayout()
         bar.setContentsMargins(6, 4, 6, 4)
-        self._btn_capture = QPushButton("📷 拍照（生成成本快照）", self)
+        self._btn_capture = QPushButton(t("wd.report.btn_capture"), self)
         self._btn_capture.clicked.connect(lambda: self.snapshot_requested.emit())
         bar.addWidget(self._btn_capture)
-        self._btn_report = QPushButton("📑 生成报告（可多项目合并）", self)
+        self._btn_report = QPushButton(t("wd.report.btn_report"), self)
         self._btn_report.clicked.connect(lambda: self.report_requested.emit())
         bar.addWidget(self._btn_report)
-        self._btn_history = QPushButton("📚 历次报告", self)
-        self._btn_history.setToolTip("查看已缓存/上传云端的历次报告版本（标题/时间/编制人）")
+        self._btn_history = QPushButton(t("wd.report.btn_history"), self)
+        self._btn_history.setToolTip(t("wd.report.btn_history_tip"))
         self._btn_history.clicked.connect(lambda: self.history_requested.emit())
         bar.addWidget(self._btn_history)
-        self._btn_pdf = QPushButton("导出 PDF", self)
+        self._btn_pdf = QPushButton(t("wd.report.btn_pdf"), self)
         self._btn_pdf.clicked.connect(lambda: self.export_requested.emit("pdf"))
         bar.addWidget(self._btn_pdf)
-        self._btn_word = QPushButton("导出 Word", self)
+        self._btn_word = QPushButton(t("wd.report.btn_word"), self)
         self._btn_word.clicked.connect(lambda: self.export_requested.emit("word"))
         bar.addWidget(self._btn_word)
         bar.addStretch(1)
@@ -111,16 +121,16 @@ class CostReportWidget(QWidget):
         left_box.setContentsMargins(4, 4, 4, 4)
         left_box.setSpacing(4)
         self._search = QLineEdit(left)
-        self._search.setPlaceholderText("检索拍照（项目/编制人/时间…）")
+        self._search.setPlaceholderText(t("wd.report.search_ph"))
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._apply_snap_filter)
         left_box.addWidget(self._search)
         # req#2: 排序 + 筛选(项目/编制人)。与检索框一起作用于左栏拍照列表。
         sort_row = QHBoxLayout()
         sort_row.setSpacing(3)
-        sort_row.addWidget(QLabel("排序", left))
+        self._sort_label = QLabel(t("wd.report.sort_label"), left)
+        sort_row.addWidget(self._sort_label)
         self._sort = QComboBox(left)
-        self._sort.addItems(list(_SORT_OPTIONS))
         self._sort.currentIndexChanged.connect(self._apply_snap_filter)
         sort_row.addWidget(self._sort, 1)
         left_box.addLayout(sort_row)
@@ -130,9 +140,11 @@ class CostReportWidget(QWidget):
         self._filter_project.currentIndexChanged.connect(self._apply_snap_filter)
         self._filter_author = QComboBox(left)
         self._filter_author.currentIndexChanged.connect(self._apply_snap_filter)
-        filt_row.addWidget(QLabel("项目", left))
+        self._filter_project_label = QLabel(t("wd.report.filter_project"), left)
+        filt_row.addWidget(self._filter_project_label)
         filt_row.addWidget(self._filter_project, 1)
-        filt_row.addWidget(QLabel("编制人", left))
+        self._filter_author_label = QLabel(t("wd.report.filter_author"), left)
+        filt_row.addWidget(self._filter_author_label)
         filt_row.addWidget(self._filter_author, 1)
         left_box.addLayout(filt_row)
         self._snap_list = QListWidget(left)
@@ -172,9 +184,32 @@ class CostReportWidget(QWidget):
         self._btn_pdf.setText(t("wd.report.btn_pdf"))
         self._btn_word.setText(t("wd.report.btn_word"))
         self._search.setPlaceholderText(t("wd.report.search_ph"))
+        self._sort_label.setText(t("wd.report.sort_label"))
+        self._filter_project_label.setText(t("wd.report.filter_project"))
+        self._filter_author_label.setText(t("wd.report.filter_author"))
+        self._retranslate_sort_options()
         if self._tabs.count() >= 2:
             self._tabs.setTabText(0, t("wd.report.tab_dynamic"))
             self._tabs.setTabText(1, t("wd.report.tab_post"))
+        self._rebuild_filter_options()
+        self._apply_snap_filter()
+        if not (getattr(self, "_dynamic_html", "") or getattr(self, "_post_html", "")):
+            self._set_placeholder()
+        else:
+            # Keep rendered report HTML intact; only chrome/list text should change on language toggle.
+            pass
+
+    def _retranslate_sort_options(self) -> None:
+        from costflow.services.i18n import t
+
+        prev = self._sort.currentData() or _SORT_NEW_FIRST
+        self._sort.blockSignals(True)
+        self._sort.clear()
+        for option in _SORT_OPTIONS:
+            self._sort.addItem(t(_SORT_LABEL_KEYS[option]), option)
+        index = self._sort.findData(prev)
+        self._sort.setCurrentIndex(index if index >= 0 else 0)
+        self._sort.blockSignals(False)
 
     def _set_placeholder(self) -> None:
         from costflow.services.i18n import t
@@ -192,12 +227,13 @@ class CostReportWidget(QWidget):
 
     def _rebuild_filter_options(self) -> None:
         """据当前全集刷新「项目 / 编制人」筛选下拉(保留用户已选, 失效则回「全部」)。req#2。"""
+        from costflow.services.i18n import t
 
         def _fill(combo: QComboBox, values: list[str]) -> None:
             prev = combo.currentText()
             combo.blockSignals(True)
             combo.clear()
-            combo.addItem("全部")
+            combo.addItem(t("wd.report.filter_all"))
             for v in values:
                 combo.addItem(v)
             i = combo.findText(prev)
@@ -220,6 +256,8 @@ class CostReportWidget(QWidget):
 
     def _apply_snap_filter(self) -> None:
         """按 检索框 + 项目/编制人筛选 + 排序 重建历次拍照列表(req#2)。"""
+        from costflow.services.i18n import t
+
         query = str(self._search.text() or "").strip().casefold()
         want_proj = (
             self._filter_project.currentText() if self._filter_project.currentIndex() > 0 else ""
@@ -246,8 +284,18 @@ class CostReportWidget(QWidget):
             head = label or _fmt_ts(s.get("created_at"))
             proj = str(s.get("project_name") or "")
             who = str(s.get("author") or "")
-            sub = f"{proj} · 动态 ${_fmt_amount(s.get('total_dynamic'))}"
-            text = f"{head}\n{sub}\n{_fmt_ts(s.get('created_at'))} · {who}"
+            sub = t("wd.report.snapshot_summary").format(
+                project=proj,
+                amount=_fmt_amount(s.get("total_dynamic")),
+            )
+            text = "{head}\n{sub}\n{meta}".format(
+                head=head,
+                sub=sub,
+                meta=t("wd.report.snapshot_meta").format(
+                    time=_fmt_ts(s.get("created_at")),
+                    author=who,
+                ),
+            )
             if query and query not in text.casefold():
                 continue
             if want_proj and proj != want_proj:
@@ -256,7 +304,7 @@ class CostReportWidget(QWidget):
                 continue
             rows.append((s, text))
 
-        sort_key = self._sort.currentText()
+        sort_key = self._sort.currentData() or _SORT_NEW_FIRST
         if sort_key == _SORT_OLD_FIRST:
             rows.sort(key=lambda rt: _ts(rt[0].get("created_at")))
         elif sort_key == _SORT_AMT_DESC:
@@ -280,11 +328,11 @@ class CostReportWidget(QWidget):
         total = len(self._all_snapshots)
         shown = len(rows)
         if not total:
-            self._hint.setText("该项目暂无历史拍照")
+            self._hint.setText(t("wd.report.hint.none"))
         elif shown < total:
-            self._hint.setText(f"显示 {shown} / 共 {total} 次拍照")
+            self._hint.setText(t("wd.report.hint.shown").format(shown=shown, total=total))
         else:
-            self._hint.setText(f"共 {total} 次拍照")
+            self._hint.setText(t("wd.report.hint.total").format(total=total))
 
     def _on_snap_context_menu(self, pos) -> None:
         """历次拍照右键菜单: 删除该拍照(req#19; 软删, 控制器确认后执行)。"""

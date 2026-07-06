@@ -18,16 +18,75 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # 存原文用的动态属性名前缀(每种 setter 一个槽, 避免按钮 setText 与 setToolTip 互相覆盖)。
 _PROP = "_i18n_src__"
 _INSTALLED = False
+_PROJECT_COUNT_RE = re.compile(r"^筛选范围：(?P<count>[\d,]+) 个项目 ▾$")
+_PROJECT_INFO_RE = re.compile(r"^项目信息表：共 (?P<count>[\d,]+) 个 Project master 项目。$")
+_OFF_PROCESS_RE = re.compile(r"^无流程成本：共 (?P<count>[\d,]+) 条。$")
+_COST_SUMMARY_RE = re.compile(
+    r"^成本汇总：Project master (?P<confirmed>[\d,]+) 行，未确认区域 (?P<unconfirmed>[\d,]+) 行。$"
+)
+_CONTRACT_LEDGER_RE = re.compile(r"^合同台账：共 (?P<count>[\d,]+) 行。$")
+
+
+_COST_CODE_DICT_RE = re.compile(r"^科目释义：共 (?P<count>[\d,]+) 条科目。$")
+
+
+def _parse_count(raw: str) -> int:
+    return int(str(raw).replace(",", ""))
+
+
+def _translate_runtime_template(text: str) -> str | None:
+    """Translate dynamic UI-only status text that cannot be pre-registered verbatim."""
+    try:
+        from costflow.services.i18n import current_language, t_for_language
+    except Exception:  # noqa: BLE001
+        return None
+
+    lang = current_language()
+    if lang != "en":
+        return None
+    if text == "筛选范围：全部 ▾":
+        return t_for_language("status.metrics_scope.all", lang)
+    if match := _PROJECT_COUNT_RE.match(text):
+        return t_for_language("status.metrics_scope.projects", lang).format(
+            count=_parse_count(match.group("count"))
+        )
+    if match := _PROJECT_INFO_RE.match(text):
+        return t_for_language("hint.project_info.count", lang).format(
+            count=_parse_count(match.group("count"))
+        )
+    if match := _COST_CODE_DICT_RE.match(text):
+        return t_for_language("hint.cost_code_dict.count", lang).format(
+            count=_parse_count(match.group("count"))
+        )
+    if match := _OFF_PROCESS_RE.match(text):
+        return t_for_language("hint.off_process.count", lang).format(
+            count=_parse_count(match.group("count"))
+        )
+    if match := _COST_SUMMARY_RE.match(text):
+        return t_for_language("hint.cost_summary.counts", lang).format(
+            confirmed=_parse_count(match.group("confirmed")),
+            unconfirmed=_parse_count(match.group("unconfirmed")),
+        )
+    if match := _CONTRACT_LEDGER_RE.match(text):
+        return t_for_language("hint.contract_ledger.count", lang).format(
+            count=_parse_count(match.group("count"))
+        )
+    return None
 
 
 def _label(text: str) -> str:
     """局部包裹 i18n.label, 任何异常都退回原文(挂钩绝不能让 UI 崩)。"""
     try:
+        runtime = _translate_runtime_template(text)
+        if runtime is not None:
+            return runtime
+
         from costflow.services.i18n import label
 
         return label(text)
@@ -92,6 +151,7 @@ def install_global_ui_translation() -> bool:
             QAbstractButton,
             QGroupBox,
             QLabel,
+            QLineEdit,
             QMenu,
             QMessageBox,
             QWidget,
@@ -108,6 +168,7 @@ def install_global_ui_translation() -> bool:
     _wrap_instance_setter(QWidget, "setWindowTitle")
     _wrap_instance_setter(QWidget, "setToolTip")
     _wrap_instance_setter(QAction, "setToolTip")
+    _wrap_instance_setter(QLineEdit, "setPlaceholderText")
 
     for mname in ("warning", "information", "critical", "question", "about"):
         _wrap_messagebox_static(QMessageBox, mname)
@@ -119,7 +180,7 @@ def install_global_ui_translation() -> bool:
 def _retranslate_widget(obj: Any) -> None:
     """对单个控件: 取存下的原文, 按当前语言重新落地(双向: 中→英 / 英→中)。"""
     from PyQt6.QtGui import QAction
-    from PyQt6.QtWidgets import QAbstractButton, QGroupBox, QLabel, QMenu, QWidget
+    from PyQt6.QtWidgets import QAbstractButton, QGroupBox, QLabel, QLineEdit, QMenu, QWidget
 
     table = (
         (QLabel, "setText"),
@@ -130,6 +191,7 @@ def _retranslate_widget(obj: Any) -> None:
         (QWidget, "setWindowTitle"),
         (QWidget, "setToolTip"),
         (QAction, "setToolTip"),
+        (QLineEdit, "setPlaceholderText"),
     )
     for cls, name in table:
         if not isinstance(obj, cls):

@@ -35,13 +35,18 @@ class OutlineCornerControl(QFrame):
         " QToolButton:hover { background:#eaf2ff; border-color:#5b8def; }"
         " QToolButton:checked { background:#2f6fde; border-color:#2459b8; color:#ffffff; }"
     )
-    _ROW_TIPS = {
-        1: "折到第一级",
-        2: "展开到第二级",
-        3: "展开到第三级",
-        4: "展开到明细",
+    _ROW_TIP_KEYS = {
+        1: "wd.outline.row.tip1",
+        2: "wd.outline.row.tip2",
+        3: "wd.outline.row.tip3",
+        4: "wd.outline.row.tip4",
     }
-    _COL_TIPS = {1: "最简列", 2: "常用列", 3: "更多列", 4: "全部列"}
+    _COL_TIP_KEYS = {
+        1: "wd.outline.col.tip1",
+        2: "wd.outline.col.tip2",
+        3: "wd.outline.col.tip3",
+        4: "wd.outline.col.tip4",
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -50,36 +55,58 @@ class OutlineCornerControl(QFrame):
             "#outlineCorner { background:#eef1f5; border-right:2px solid #aab4c2;"
             " border-bottom:2px solid #aab4c2; }"
         )
-        self.setToolTip(
-            "左上角级别控件: 竖排「列」切换显示的列集, 横排「行」按层级展开/折叠; 右键可配置列集"
-        )
-        self._col_label = QLabel("列", self)
+        self._col_label = QLabel("", self)
         self._col_label.setStyleSheet(
             "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
         )
-        self._col_label.setToolTip("横向列集 1/2/3/4(竖排数字)")
-        self._row_label = QLabel("行", self)
+        self._row_label = QLabel("", self)
         self._row_label.setStyleSheet(
             "color:#5b6573; font-size:9px; font-weight:bold; background:transparent;"
         )
-        self._row_label.setToolTip("纵向层级 1/2/3/4(横排数字)")
-        self._col_btns: List[QToolButton] = self._make_btns(self._COL_TIPS, "列", self.colLevelClicked)
-        self._row_btns: List[QToolButton] = self._make_btns(self._ROW_TIPS, "行", self.rowLevelClicked)
+        self._col_btns: List[QToolButton] = self._make_btns(self.colLevelClicked)
+        self._row_btns: List[QToolButton] = self._make_btns(self.rowLevelClicked)
         self._show_row = True
         self._show_col = True
+        self.retranslate()
 
-    def _make_btns(self, tips, axis, sig) -> "List[QToolButton]":
+    def _make_btns(self, sig) -> "List[QToolButton]":
         btns: List[QToolButton] = []
         for n in (1, 2, 3, 4):
             b = QToolButton(self)
             b.setText(str(n))
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip(f"{axis}展开到第 {n} 级 — {tips[n]}")
             b.setStyleSheet(self._BTN_QSS)
             b.clicked.connect(lambda _checked=False, lv=n: sig.emit(lv))
             btns.append(b)
         return btns
+
+    def retranslate(self) -> None:
+        from costflow.services.i18n import t
+
+        self.setToolTip(t("wd.outline.corner_tip"))
+        col_text = t("wd.outline.col_label")
+        row_text = t("wd.outline.row_label")
+        self._col_label.setText(col_text)
+        self._col_label.setToolTip(t("wd.outline.col_axis_tip"))
+        self._row_label.setText(row_text)
+        self._row_label.setToolTip(t("wd.outline.row_axis_tip"))
+        for i, button in enumerate(self._col_btns, start=1):
+            button.setToolTip(
+                t("wd.outline.button_tip").format(
+                    axis=col_text,
+                    n=i,
+                    tip=t(self._COL_TIP_KEYS[i]),
+                )
+            )
+        for i, button in enumerate(self._row_btns, start=1):
+            button.setToolTip(
+                t("wd.outline.button_tip").format(
+                    axis=row_text,
+                    n=i,
+                    tip=t(self._ROW_TIP_KEYS[i]),
+                )
+            )
 
     def set_axes(self, show_row: bool, show_col: bool) -> None:
         """按能力决定显哪根轴: 有行层级显「行」横排, 启用列级别显「列」竖排。"""
@@ -190,6 +217,10 @@ class TableOutlineCorner(QObject):
         """重套当前 行/列 级别(数据刷新后调用)。"""
         self._apply_columns(self._col_level)
         self._apply_rows(self._row_level)
+        self.reposition()
+
+    def retranslate(self) -> None:
+        self.corner.retranslate()
         self.reposition()
 
     def reposition(self) -> None:

@@ -77,5 +77,110 @@ class ChartsTest(unittest.TestCase):
         self.assertTrue(_is_png_uri(history_png(series)))
 
 
+class _FakeAxes:
+    def __init__(self):
+        self.title = ""
+        self.labels = []
+
+    def pie(self, *args, **kwargs):
+        return None
+
+    def bar(self, *args, label=None, **kwargs):
+        if label:
+            self.labels.append(label)
+
+    def plot(self, *args, label=None, **kwargs):
+        if label:
+            self.labels.append(label)
+
+    def axhline(self, *args, label=None, **kwargs):
+        if label:
+            self.labels.append(label)
+
+    def set_xticks(self, *args, **kwargs):
+        return None
+
+    def set_xticklabels(self, *args, **kwargs):
+        return None
+
+    def legend(self, *args, **kwargs):
+        return None
+
+    def set_title(self, title, *args, **kwargs):
+        self.title = title
+
+    def grid(self, *args, **kwargs):
+        return None
+
+    def set_ylim(self, *args, **kwargs):
+        return None
+
+    def text(self, *args, **kwargs):
+        return None
+
+
+class _FakeFigure:
+    def __init__(self):
+        self.axes = _FakeAxes()
+
+    def add_subplot(self, *args, **kwargs):
+        return self.axes
+
+
+def test_pie_uses_explicit_english_title(monkeypatch):
+    import costflow.services.cost_report_charts as charts
+
+    fig = _FakeFigure()
+    monkeypatch.setattr(charts, "_new_figure", lambda figsize: fig)
+    monkeypatch.setattr(charts, "_to_data_uri", lambda _: "data:image/png;base64,fake")
+
+    uri = charts.pie_png({"人工费": 100.0}, language="en")
+
+    assert uri == "data:image/png;base64,fake"
+    assert fig.axes.title == "Dynamic Cost Mix"
+
+
+def test_budget_vs_dynamic_chart_uses_explicit_english_labels(monkeypatch):
+    import costflow.services.cost_report_charts as charts
+
+    fig = _FakeFigure()
+    monkeypatch.setattr(charts, "_new_figure", lambda figsize: fig)
+    monkeypatch.setattr(charts, "_to_data_uri", lambda _: "data:image/png;base64,fake")
+
+    charts.bar_budget_vs_dynamic_png(
+        {"06-00-0000": {"desc": "结构", "budget": 180.0, "dynamic": 200.0}},
+        language="en",
+    )
+
+    assert fig.axes.title == "Current Dynamic Cost vs Budget (L1 Subjects)"
+    assert "Budget" in fig.axes.labels
+    assert "Dynamic Cost" in fig.axes.labels
+
+
+def test_history_chart_uses_explicit_english_labels(monkeypatch):
+    import costflow.services.cost_report_charts as charts
+
+    fig = _FakeFigure()
+    monkeypatch.setattr(charts, "_new_figure", lambda figsize: fig)
+    monkeypatch.setattr(charts, "_to_data_uri", lambda _: "data:image/png;base64,fake")
+
+    charts.history_png(
+        {
+            "labels": ["24-04-01 10:00", "24-05-01 10:00"],
+            "dynamics": [180.0, 220.0],
+            "budget_line": 200.0,
+        },
+        language="en",
+    )
+
+    assert (
+        fig.axes.title
+        == "Dynamic Cost Across Snapshots (bars above the budget line are over budget)"
+    )
+    assert "Dynamic Cost" in fig.axes.labels
+    assert "Dynamic Trend" in fig.axes.labels
+    assert "Budget" in fig.axes.labels
+
+
 if __name__ == "__main__":
     unittest.main()

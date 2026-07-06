@@ -2260,11 +2260,14 @@ class Grid(QTableView):
                                 covered.add((rr, cc))
         return origin
 
-    def export_snapshot(self, sheet_name: str = ""):
+    def export_snapshot(self, sheet_name: str = "", language: str | None = None):
         """把当前视图渲染态整理成 ExportSheet(所见即所得): 可见列/行 + 文字/背景/前景/粗体 +
         合并(读视图实际 span) + 折叠层级(cost_code_level)/折叠隐藏(isRowHidden) + http 单元格超链接
         (流程视角原始网址)。供 services.excel_workbook_export.export_views 写出带样式 xlsx。大改造III B2b。"""
         from costflow.services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+        from costflow.services.i18n import current_language, label_for_language
+
+        lang = language or current_language()
 
         def _brush_hex(v):
             if v is None:
@@ -2285,7 +2288,7 @@ class Grid(QTableView):
         out_cols = [
             ExportColumn(
                 key=col.key,
-                label=col.label,
+                label=label_for_language(self._header._leaf_label_for(col), lang),
                 width_chars=max(4.0, round((self.columnWidth(c) or col.width or 90) / 7.0, 1)),
                 align=getattr(col, "align", "left"),
                 group_id=str(getattr(col, "group_id", "") or ""),  # F1: 列 +/- 伸缩分组
@@ -2340,6 +2343,8 @@ class Grid(QTableView):
             for c in range(ncols):
                 key = cols[c].key
                 v = fr.cells.get(key, "")
+                if c == 0 and isinstance(v, str) and v:
+                    v = label_for_language(v, lang)
                 fcells.append(
                     ExportCell(
                         value="" if v is None else v,
@@ -2352,7 +2357,7 @@ class Grid(QTableView):
             outline_levels.append(0)
             collapsed_rows.append(False)
         return ExportSheet(
-            name=sheet_name or "Sheet",
+            name=label_for_language(sheet_name or "Sheet", lang),
             columns=out_cols,
             rows=rows_out,
             freeze_header_rows=1,
@@ -2518,6 +2523,30 @@ class Grid(QTableView):
 
     def retranslate_headers(self) -> None:
         """语言切换后重绘表头(req#4 E-M2): 列名/分组名经 i18n.label 即时翻译, 仅需重绘两个表头视图。"""
+        try:
+            from costflow.services.i18n import current_language, label_for_language
+
+            frows = self._footer_model.rows() if self._footer_model.rowCount() else []
+            fcols = self._footer_model.columns() if self._footer_model.rowCount() else []
+            if frows and fcols:
+                first_key = getattr(fcols[0], "key", "")
+                if first_key:
+                    frows[0].cells[first_key] = label_for_language(
+                        "合计（当前筛选）", current_language()
+                    )
+                    self._footer_model.dataChanged.emit(
+                        self._footer_model.index(0, 0),
+                        self._footer_model.index(0, 0),
+                        [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole],
+                    )
+        except Exception:
+            pass
+        try:
+            corner = getattr(self, "_corner", None)
+            if corner is not None and hasattr(corner, "retranslate"):
+                corner.retranslate()
+        except Exception:
+            pass
         for view in (self, self._frozen_view):
             try:
                 view.horizontalHeader().viewport().update()

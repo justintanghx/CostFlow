@@ -20,16 +20,18 @@ def safe_filename(name: str) -> str:
     return (cleaned or "项目")[:80]
 
 
-def qtableview_to_export_sheet(view, name: str):
+def qtableview_to_export_sheet(view, name: str, language: str | None = None):
     """通用「任意 QTableView 当前所见 → ExportSheet」(含真实合并)。用于项目预算等非主-grid 的表格视图,
     取得与 ``Grid.export_snapshot`` 同样的所见即所得效果(读 model.data 各 role + view 的实际 span)。"""
     from PyQt6.QtCore import Qt
 
     from .excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+    from .i18n import current_language, label_for_language
 
     model = view.model() if view is not None else None
     if model is None:
         return None
+    lang = language or current_language()
     nrows, ncols = model.rowCount(), model.columnCount()
     if ncols == 0:
         return None
@@ -52,7 +54,7 @@ def qtableview_to_export_sheet(view, name: str):
         out_cols.append(
             ExportColumn(
                 key=f"c{c}",
-                label="" if label is None else str(label),
+                label="" if label is None else label_for_language(str(label), lang),
                 width_chars=max(4.0, round(width / 7.0, 1)),
                 align="left",
             )
@@ -81,4 +83,10 @@ def qtableview_to_export_sheet(view, name: str):
                             if (rr, cc) != (r, c):
                                 covered.add((rr, cc))
         out_rows.append(cells)
-    return ExportSheet(name=name, columns=out_cols, rows=out_rows, freeze_header_rows=1, merges=merges)
+    return ExportSheet(
+        name=label_for_language(name, lang),
+        columns=out_cols,
+        rows=out_rows,
+        freeze_header_rows=1,
+        merges=merges,
+    )

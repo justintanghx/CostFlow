@@ -2235,7 +2235,12 @@ def collapsed_total_label(
     if group_id in (collapsed_groups or set()):
         grp = GROUP_BY_ID.get(group_id)
         if grp is not None and getattr(grp, "collapse_total_key", None) == col_key:
-            return "合计"
+            try:
+                from costflow.services.i18n import label
+
+                return label("合计")
+            except Exception:
+                return "合计"
     return default_label
 
 

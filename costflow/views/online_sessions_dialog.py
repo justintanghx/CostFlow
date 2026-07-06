@@ -7,8 +7,6 @@ helper (``CloudClient.admin_list_sessions`` / ``admin_force_offline``).
 
 from __future__ import annotations
 
-from typing import Optional
-
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
@@ -23,6 +21,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.i18n import t
+
 
 def _fmt_time(ts: str) -> str:
     # bug D3(owner 2026-06-23): 服务器会话时间是 UTC, 旧实现只截串不换算 → 显示成「美国时间」。
@@ -35,13 +35,11 @@ def _fmt_time(ts: str) -> str:
 class OnlineSessionsDialog(QDialog):
     """Admin view of who is online and on which device."""
 
-    COLS = ["状态", "用户名", "设备", "版本", "登录时间", "最近活跃"]
-
     def __init__(self, client, parent=None):
         super().__init__(parent)
         self._client = client
         self._rows: list[dict] = []
-        self.setWindowTitle("在线用户")
+        self.setWindowTitle(t("dlg.online_sessions.title"))
         self.setMinimumSize(720, 400)
         self._build_ui()
         self.refresh()
@@ -49,17 +47,26 @@ class OnlineSessionsDialog(QDialog):
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         bar = QHBoxLayout()
-        self.btn_kick = QPushButton("强制下线", self)
+        self.btn_kick = QPushButton(t("dlg.online_sessions.force_offline"), self)
         self.btn_kick.clicked.connect(self._on_force_offline)
         bar.addWidget(self.btn_kick)
         bar.addStretch(1)
-        btn_refresh = QPushButton("刷新", self)
+        btn_refresh = QPushButton(t("dlg.online_sessions.refresh"), self)
         btn_refresh.clicked.connect(self.refresh)
         bar.addWidget(btn_refresh)
         outer.addLayout(bar)
 
-        self.table = QTableWidget(0, len(self.COLS), self)
-        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table = QTableWidget(0, 6, self)
+        self.table.setHorizontalHeaderLabels(
+            [
+                t("dlg.online_sessions.col_status"),
+                t("dlg.online_sessions.col_username"),
+                t("dlg.online_sessions.col_device"),
+                t("dlg.online_sessions.col_version"),
+                t("dlg.online_sessions.col_login_at"),
+                t("dlg.online_sessions.col_last_seen"),
+            ]
+        )
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -77,7 +84,11 @@ class OnlineSessionsDialog(QDialog):
             self._rows = self._client.admin_list_sessions()
         except Exception as e:
             QGuiApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "在线用户", f"无法加载会话列表：\n{e}")
+            QMessageBox.warning(
+                self,
+                t("dlg.online_sessions.title"),
+                t("dlg.online_sessions.load_failed").format(error=e),
+            )
             return
         QGuiApplication.restoreOverrideCursor()
         # Online first, then most-recently-seen.
@@ -90,7 +101,9 @@ class OnlineSessionsDialog(QDialog):
             online = bool(s.get("online"))
             online_count += 1 if online else 0
             cells = [
-                "🟢 在线" if online else "⚪ 离线",
+                t("dlg.online_sessions.status_online")
+                if online
+                else t("dlg.online_sessions.status_offline"),
                 s.get("username") or "",
                 s.get("device_name") or "",
                 s.get("app_version") or "",
@@ -103,13 +116,20 @@ class OnlineSessionsDialog(QDialog):
                     item.setForeground(Qt.GlobalColor.darkGreen)
                 self.table.setItem(i, j, item)
         self.lbl_status.setText(
-            f"在线 {online_count} / 最近 {len(self._rows)} 个会话。"
+            t("dlg.online_sessions.summary").format(
+                online=online_count,
+                total=len(self._rows),
+            )
         )
 
-    def _selected(self) -> Optional[dict]:
+    def _selected(self) -> dict | None:
         rows = self.table.selectionModel().selectedRows()
         if not rows:
-            QMessageBox.information(self, "在线用户", "请先选中一个会话。")
+            QMessageBox.information(
+                self,
+                t("dlg.online_sessions.title"),
+                t("dlg.online_sessions.select_session"),
+            )
             return None
         return self._rows[rows[0].row()]
 
@@ -119,14 +139,18 @@ class OnlineSessionsDialog(QDialog):
             return
         who = f"{s.get('username') or ''}@{s.get('device_name') or ''}"
         if QMessageBox.question(
-            self, "强制下线",
-            f"确定让「{who}」下线吗？\n（对方软件仍开着，下次心跳会重新上线；"
-            f"这只是从列表移除当前记录。）",
+            self,
+            t("dlg.online_sessions.force_offline"),
+            t("dlg.online_sessions.confirm_offline").format(who=who),
         ) != QMessageBox.StandardButton.Yes:
             return
         try:
             self._client.admin_force_offline(s["session_id"])
         except Exception as e:
-            QMessageBox.warning(self, "强制下线", f"操作失败：\n{e}")
+            QMessageBox.warning(
+                self,
+                t("dlg.online_sessions.force_offline"),
+                t("dlg.online_sessions.action_failed").format(error=e),
+            )
             return
         self.refresh()

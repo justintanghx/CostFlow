@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
+import re
+import textwrap
 import unittest
 
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from costflow.app.controllers.grid_interaction import GridInteractionMixin
 from costflow.services.grid_filter_sort import (
     apply_header_state_to_rows,
     deserialize_header_filters,
     serialize_header_filters,
 )
+from costflow.services.i18n import label_for_language
 from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
@@ -25,6 +31,40 @@ from costflow.views.grid_context_menu import (
     build_grid_context_menu,
     populate_standard_grid_context_menu,
 )
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _grid_context_extra_section_label_audit():
+    source = textwrap.dedent(
+        inspect.getsource(GridInteractionMixin._v2_build_grid_context_extra_sections)
+    )
+    module = ast.parse(source)
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(module):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+
+    wrapped: list[str] = []
+    raw: list[tuple[int, str]] = []
+    for node in ast.walk(module):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            continue
+        text = node.value
+        if not CJK_RE.search(text):
+            continue
+        parent = parents.get(node)
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Name)
+            and parent.func.id == "_lbl"
+            and parent.args
+            and parent.args[0] is node
+        ):
+            wrapped.append(text)
+            continue
+        raw.append((getattr(node, "lineno", -1), text))
+    return wrapped, raw
 
 
 class HeaderFilterSpecSerializationTest(unittest.TestCase):
@@ -163,6 +203,13 @@ class GridContextMenuTest(unittest.TestCase):
         action = next(a for a in menu.actions() if a.text() == "删除明细行")
         action.triggered.emit(True)
         self.assertEqual(calls, ["deleted"])
+
+    def test_grid_interaction_extra_section_labels_are_wrapped_and_translatable(self):
+        wrapped, raw = _grid_context_extra_section_label_audit()
+        self.assertFalse(raw, f"raw Chinese labels remain in extra-section seam: {raw}")
+        self.assertTrue(wrapped, "expected wrapped labels in extra-section seam")
+        bad = [text for text in wrapped if CJK_RE.search(label_for_language(text, "en"))]
+        self.assertFalse(bad, f"wrapped labels still translate to Chinese in English mode: {bad}")
 
 
 if __name__ == "__main__":

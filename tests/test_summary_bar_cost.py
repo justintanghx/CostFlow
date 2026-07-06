@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
+from costflow.services.i18n import set_language
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
 
 def _footer_row():
     from costflow.views.grid import GridRow
@@ -107,3 +113,47 @@ def test_scope_cost_totals_sums_project_pending_cost(main_window, monkeypatch):
     assert (b, i) == (150.0, 110.0)
     assert u == 70.0
     assert d == 180.0  # 已发生 + 待发生
+
+
+def test_cost_code_summary_bar_is_english_in_english_mode(main_window):
+    from costflow.views.grid import GridRow
+    from costflow.views.grid_columns import ViewMode
+
+    class _Record:
+        record_id = 1
+        flow_type_group = "Lark"
+        display_flow_type = "Speed Lark"
+
+        def get(self, key, default=None):
+            return 999.0 if key == "amount" else default
+
+    win = main_window
+    win._v2_view_mode = ViewMode.COST_CODE
+    row = GridRow(row_id="1-L3-0-0", record_id=1, level=3)
+    row.raw_cells["split_amount"] = 888.0
+
+    set_language("en")
+    try:
+        win._v2_update_grid_summary_bar([_Record()], [row], footer=_footer_row())
+        text = win._v2_grid_summary_bar.text()
+    finally:
+        set_language("zh")
+
+    assert "Current view: Flows 1" in text
+    assert "Budget 100.00" in text
+    assert "Dynamic 150.00" in text
+    assert "Incurred 120.00" in text
+    assert "Pending 30.00" in text
+    assert not CJK_RE.search(text), text
+
+
+def test_selection_stats_text_is_english_in_english_mode(main_window):
+    set_language("en")
+    try:
+        text = main_window.selection_stats_text(main_window.table)
+    finally:
+        set_language("zh")
+
+    assert "Selection: Amount Count 0" in text
+    assert "Total 0.00" in text
+    assert not CJK_RE.search(text), text

@@ -1,6 +1,7 @@
 """大改造III C1d: 付款视角汇总合并(纯) + 复合子标签控件(冒烟)。"""
 
 import unittest
+from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
 
@@ -123,10 +124,26 @@ class PaymentWidgetTest(unittest.TestCase):
             export_views(sheets, path)
             wb = load_workbook(path)
             self.assertIn("汇总", wb.sheetnames)
-            self.assertEqual(wb["汇总"].cell(1, 1).value, "Cost Code")
+            self.assertEqual(wb["汇总"].cell(1, 1).value, "费用所属Cost Code")
         finally:
             if os.path.exists(path):
                 os.remove(path)
+
+    def test_export_sheets_english_names_and_headers(self):
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        w.load(
+            {"P1": _p1(), "P2": _p2()},
+            desc_by_code={"A": "钢筋"},
+            project_names={"P1": "项目一", "P2": "项目二"},
+        )
+
+        sheets = w.export_sheets(language="en")
+
+        self.assertEqual([s.name for s in sheets], ["Summary", "项目一", "项目二"])
+        self.assertEqual(sheets[0].columns[0].label, "Cost Code")
+        self.assertEqual(sheets[0].charts[0].title, "Payment by Month")
+        self.assertEqual(sheets[0].charts[0].value_title, "Per-Month payment")
 
     def test_export_sheets_empty(self):
         w = PaymentViewWidget()
@@ -174,6 +191,24 @@ class PaymentWidgetTest(unittest.TestCase):
         w._granularity_combo.setCurrentIndex(3)
         self.assertEqual(w.current_granularity(), "quarter")
         self.assertEqual(captured[-1], "quarter")
+
+    def test_jump_empty_prompt_is_english_in_english_mode(self):
+        from PyQt6.QtWidgets import QMessageBox
+
+        from costflow.services.i18n import set_language
+
+        set_language("en")
+        self.addCleanup(lambda: set_language("zh"))
+        w = PaymentViewWidget()
+        self.addCleanup(w.deleteLater)
+        seen = []
+        with patch.object(
+            QMessageBox,
+            "information",
+            side_effect=lambda *args: seen.append(args[1:3]),
+        ):
+            w._on_jump_clicked()
+        self.assertEqual(seen, [("Jump to Project", "No project tabs available.")])
 
 
 if __name__ == "__main__":

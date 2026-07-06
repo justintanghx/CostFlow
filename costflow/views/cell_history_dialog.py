@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl  # 条28: 渲染期翻译硬编码中文
+from costflow.services.i18n import label as _lbl, t
 
 _COLUMNS = ("时间", "用户", "原值", "新值")
 
@@ -52,19 +52,23 @@ class CellHistoryDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("cell_history_dialog")
-        self.setWindowTitle(_lbl("单元格历史"))
+        self.setWindowTitle(t("dlg.cell_history.title"))
         self.resize(760, 560)
 
         layout = QVBoxLayout(self)
         # #9(owner 2026-06-18): 单元格点开内容「挤成一坨」→ 加大窗口/留白, 详情框自动换行、够高、可读。
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
-        title = _lbl("该单元格的修改历史") + (f"（{column_label}）" if column_label else "")
+        title = (
+            t("dlg.cell_history.heading_named").format(column=_lbl(column_label))
+            if column_label
+            else t("dlg.cell_history.heading")
+        )
         layout.addWidget(QLabel(title))
 
         # 条 6: 原「查看修改详情 / 公式来源」已并入本弹窗——顶部展示 公式来源 / 覆盖 / 冲突。
         if details_text:
-            layout.addWidget(QLabel(_lbl("公式来源 / 覆盖 / 冲突：")))
+            layout.addWidget(QLabel(t("dlg.cell_history.details")))
             detail_box = QPlainTextEdit(self)
             detail_box.setObjectName("cell_history_details")
             detail_box.setReadOnly(True)
@@ -88,7 +92,7 @@ class CellHistoryDialog(QDialog):
         layout.addWidget(table, 1)
 
         if not history:
-            layout.addWidget(QLabel(_lbl("（暂无修改记录）")))
+            layout.addWidget(QLabel(t("dlg.cell_history.empty")))
 
     def _fill(self, history: Sequence) -> None:
         def _get(row, key):
@@ -102,7 +106,7 @@ class CellHistoryDialog(QDialog):
             self.table.insertRow(i)
             values = (
                 _format_time(r),
-                str(_get(r, "user_name") or "未知用户"),
+                str(_get(r, "user_name") or t("dlg.cell_history.unknown_user")),
                 str(_get(r, "original_value") or ""),
                 str(_get(r, "new_value") or ""),
             )

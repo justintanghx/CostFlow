@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 from costflow.cost_code import CostCodeIndex
 from costflow.db import Database
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
+from costflow.services.i18n import add_listener, label, remove_listener, t
 from costflow.services.project_views import CostSummaryFilter
 from costflow.services.scoped_views import Scope, ScopedViewService, scoped_column_view_key
 from costflow.views.grid import Grid, GridRow
@@ -28,13 +29,20 @@ from costflow.views.presenter import build_cost_summary_rows, build_project_info
 
 
 VIEW_BUTTONS = (
-    (ViewMode.COST_SUMMARY, "成本汇总"),
-    (ViewMode.PROJECT_INFO, "项目信息"),
-    (ViewMode.FLOW, "流程视角"),
-    (ViewMode.COST_CODE, "科目视角"),
-    (ViewMode.SUPPLIER, "供应商视角"),
-    (ViewMode.METRICS, "指标分析"),
-    (ViewMode.FEE_CATEGORY, "费用类别"),
+    (ViewMode.COST_SUMMARY, "view.cost_summary"),
+    (ViewMode.PROJECT_INFO, "view.project_info"),
+    (ViewMode.FLOW, "view.flow"),
+    (ViewMode.COST_CODE, "view.cost_code"),
+    (ViewMode.SUPPLIER, "view.supplier"),
+    (ViewMode.METRICS, "view.metrics"),
+    (ViewMode.FEE_CATEGORY, "view.fee_category"),
+)
+
+MODULE_BUTTONS = (
+    ("modules.contract_ledger", "view.contract_ledger"),
+    ("modules.labor_analysis", "dlg.scoped.module.labor_analysis"),
+    ("modules.worker_maintenance", "dlg.scoped.module.worker_maintenance"),
+    ("modules.supplier_maintenance", "dlg.scoped.module.supplier_maintenance"),
 )
 
 
@@ -84,27 +92,35 @@ class ScopedWorkbenchDialog(QDialog):
         self._on_module_action = on_module_action
         self._fallback_summary_rows = fallback_summary_rows
         self._rows_cache: dict[tuple, list[GridRow]] = {}
+        self._i18n_listener = self.retranslate
+        self._module_buttons: dict[str, QPushButton] = {}
 
-        self.setWindowTitle(f"独立作用域工作台 - {self.scope_label()}")
+        self.destroyed.connect(lambda *_: remove_listener(self._i18n_listener))
+        add_listener(self._i18n_listener)
+
+        self.setWindowTitle(t("dlg.scoped.title").format(scope=self.scope_label()))
         self._build_ui(dropdown_provider)
         self.reload_rows()
 
     def scope_label(self) -> str:
         labels = {
-            "cost_owner": "成本经办人",
-            "project_type": "项目类型",
-            "project_id": "Project ID",
+            "cost_owner": t("nav.cost_owner"),
+            "project_type": t("nav.project_type"),
+            "project_id": t("dlg.scoped.scope.project_id"),
         }
         key_text = "、".join(self.scope.keys())
         return f"{labels.get(self.scope.scope_type, self.scope.scope_type)}: {key_text}"
 
+    def _scope_banner_text(self) -> str:
+        return t("dlg.scoped.scope_banner").format(
+            scope=self.scope_label(),
+            count=len(self._project_ids),
+        )
+
     def _build_ui(self, dropdown_provider) -> None:
         layout = QVBoxLayout(self)
 
-        self.scope_label_widget = QLabel(
-            f"{self.scope_label()} | 项目数 {len(self._project_ids)} | 自动隐藏作用域外数据",
-            self,
-        )
+        self.scope_label_widget = QLabel(self._scope_banner_text(), self)
         self.scope_label_widget.setObjectName("scoped_workbench_scope_label")
         self.scope_label_widget.setStyleSheet(
             "color:#263238;background:#F1F8E9;border:1px solid #C5E1A5;border-radius:4px;padding:5px 8px;"
@@ -113,9 +129,9 @@ class ScopedWorkbenchDialog(QDialog):
 
         nav = QHBoxLayout()
         self._buttons: dict[ViewMode, QToolButton] = {}
-        for mode, label in VIEW_BUTTONS:
+        for mode, key in VIEW_BUTTONS:
             btn = QToolButton(self)
-            btn.setText(label)
+            btn.setText(t(key))
             btn.setCheckable(True)
             btn.setAutoExclusive(True)
             btn.clicked.connect(lambda _checked=False, m=mode: self.set_view_mode(m))
@@ -127,30 +143,30 @@ class ScopedWorkbenchDialog(QDialog):
         tools = QHBoxLayout()
         self.search_edit = QLineEdit(self)
         self.search_edit.setObjectName("scoped_workbench_filter_edit")
-        self.search_edit.setPlaceholderText("在当前子窗口内文本筛选…")
+        self.search_edit.setPlaceholderText(t("dlg.scoped.search_ph"))
         self.search_edit.textChanged.connect(self.apply_local_filter)
-        self.filter_status = QLabel("筛选：无", self)
+        self.filter_status = QLabel(t("dlg.scoped.filter.none"), self)
         self.filter_status.setObjectName("scoped_workbench_filter_status")
         self.filter_status.setStyleSheet("color:#5f6368;")
-        self.sort_status = QLabel("排序：无", self)
+        self.sort_status = QLabel(t("dlg.scoped.sort.none"), self)
         self.sort_status.setObjectName("scoped_workbench_sort_status")
         self.sort_status.setStyleSheet("color:#5f6368;")
-        self.btn_view_filters = QPushButton("查看筛选", self)
+        self.btn_view_filters = QPushButton(t("dlg.scoped.btn.view_filters"), self)
         self.btn_view_filters.setObjectName("scoped_workbench_view_filters_btn")
         self.btn_view_filters.clicked.connect(self._show_filter_summary)
-        self.btn_clear_filters = QPushButton("清空筛选", self)
+        self.btn_clear_filters = QPushButton(t("dlg.scoped.btn.clear_filters"), self)
         self.btn_clear_filters.setObjectName("scoped_workbench_clear_filters_btn")
         self.btn_clear_filters.clicked.connect(self._clear_all_filters)
-        self.btn_clear_sorts = QPushButton("清空排序", self)
+        self.btn_clear_sorts = QPushButton(t("dlg.scoped.btn.clear_sorts"), self)
         self.btn_clear_sorts.setObjectName("scoped_workbench_clear_sorts_btn")
         self.btn_clear_sorts.clicked.connect(self._clear_all_sorts)
-        self.btn_hide_column = QPushButton("隐藏当前列", self)
+        self.btn_hide_column = QPushButton(t("dlg.scoped.btn.hide_column"), self)
         self.btn_hide_column.setObjectName("scoped_workbench_hide_column_btn")
         self.btn_hide_column.clicked.connect(self.hide_current_column)
-        self.btn_reset_columns = QPushButton("恢复列显示", self)
+        self.btn_reset_columns = QPushButton(t("dlg.scoped.btn.reset_columns"), self)
         self.btn_reset_columns.setObjectName("scoped_workbench_reset_columns_btn")
         self.btn_reset_columns.clicked.connect(self.reset_hidden_columns)
-        self.btn_refresh = QPushButton("刷新", self)
+        self.btn_refresh = QPushButton(t("dlg.scoped.btn.refresh"), self)
         self.btn_refresh.setObjectName("scoped_workbench_refresh_btn")
         self.btn_refresh.clicked.connect(self.reload_rows)
         for widget in (
@@ -168,15 +184,11 @@ class ScopedWorkbenchDialog(QDialog):
         layout.addLayout(tools)
 
         module_tools = QHBoxLayout()
-        for action_id, label in (
-            ("modules.contract_ledger", "合同台账"),
-            ("modules.labor_analysis", "工时分析"),
-            ("modules.worker_maintenance", "工人维护"),
-            ("modules.supplier_maintenance", "供应商维护"),
-        ):
-            btn = QPushButton(label, self)
+        for action_id, key in MODULE_BUTTONS:
+            btn = QPushButton(t(key), self)
             btn.clicked.connect(lambda _checked=False, aid=action_id: self._trigger_module_action(aid))
             module_tools.addWidget(btn)
+            self._module_buttons[action_id] = btn
         module_tools.addStretch()
         layout.addLayout(module_tools)
 
@@ -210,9 +222,7 @@ class ScopedWorkbenchDialog(QDialog):
         else:
             self.grid.set_matrix_columns(_readonly_columns(self._mode, hidden))
         self.apply_local_filter()
-        self.scope_label_widget.setText(
-            f"{self.scope_label()} | 项目数 {len(self._project_ids)} | 自动隐藏作用域外数据"
-        )
+        self.scope_label_widget.setText(self._scope_banner_text())
 
     def apply_local_filter(self) -> None:
         rows = self._apply_header_state_to_rows(list(self._base_rows))
@@ -323,19 +333,19 @@ class ScopedWorkbenchDialog(QDialog):
             visible_count = self.grid.grid_model().rowCount()
         parts: list[str] = []
         if self.search_edit.text().strip():
-            parts.append("文本")
+            parts.append(t("dlg.scoped.filter.part_text"))
         header_filters = self._header_filters()
         if header_filters:
-            parts.append(f"表头 {len(header_filters)}")
+            parts.append(t("dlg.scoped.filter.part_header").format(count=len(header_filters)))
         if not parts:
-            self.filter_status.setText("筛选：无")
+            self.filter_status.setText(t("dlg.scoped.filter.none"))
             self.filter_status.setStyleSheet("color:#5f6368;")
         else:
-            self.filter_status.setText("筛选：" + " · ".join(parts))
+            self.filter_status.setText(t("dlg.scoped.filter.active").format(parts=" · ".join(parts)))
             self.filter_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
         sorts = self._header_sorts()
         if not sorts:
-            self.sort_status.setText("排序：无")
+            self.sort_status.setText(t("dlg.scoped.sort.none"))
             self.sort_status.setStyleSheet("color:#5f6368;")
         else:
             cols = self.grid.grid_model().columns()
@@ -343,38 +353,42 @@ class ScopedWorkbenchDialog(QDialog):
             sort_parts = []
             for i, (key, direction) in enumerate(sorts.items(), start=1):
                 arrow = "▲" if direction != "desc" else "▼"
-                sort_parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
-            self.sort_status.setText("排序：" + " → ".join(sort_parts))
+                sort_parts.append(f"{i}.{label(label_by_key.get(key, key))}{arrow}")
+            self.sort_status.setText(t("dlg.scoped.sort.active").format(parts=" → ".join(sort_parts)))
             self.sort_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
         self.status_label.setText(
-            f"当前视角 {self._mode.value}：显示 {visible_count} / {len(self._base_rows)} 行。"
+            t("dlg.scoped.status").format(
+                view=t(f"view.{self._mode.value}", self._mode.value),
+                visible=visible_count,
+                total=len(self._base_rows),
+            )
         )
 
     def _show_filter_summary(self) -> None:
         lines: list[str] = []
         query = self.search_edit.text().strip()
         if query:
-            lines.append(f"文本筛选：{query}")
+            lines.append(t("dlg.scoped.summary.text_filter").format(query=query))
         header_filters = self._header_filters()
         if header_filters:
             cols = self.grid.grid_model().columns()
             label_by_key = {c.key: c.label for c in cols}
-            lines.append(f"表头筛选：{len(header_filters)} 列")
+            lines.append(t("dlg.scoped.summary.header_filter_count").format(count=len(header_filters)))
             for key in header_filters:
-                lines.append(f"  · {label_by_key.get(key, key)}")
+                lines.append(f"  · {label(label_by_key.get(key, key))}")
         sorts = self._header_sorts()
         if sorts:
             cols = self.grid.grid_model().columns()
             label_by_key = {c.key: c.label for c in cols}
             sort_parts = []
             for i, (key, direction) in enumerate(sorts.items(), start=1):
-                arrow = "升序" if direction != "desc" else "降序"
-                sort_parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
-            lines.append("表头排序：" + " → ".join(sort_parts))
+                arrow = t("dlg.scoped.sort.asc") if direction != "desc" else t("dlg.scoped.sort.desc")
+                sort_parts.append(f"{i}.{label(label_by_key.get(key, key))}{arrow}")
+            lines.append(t("dlg.scoped.summary.header_sort").format(parts=" → ".join(sort_parts)))
         if not lines:
-            QMessageBox.information(self, "当前筛选 / 排序", "当前子窗口没有额外筛选或排序。")
+            QMessageBox.information(self, t("dlg.scoped.summary.title"), t("dlg.scoped.summary.empty"))
             return
-        QMessageBox.information(self, "当前筛选 / 排序", "\n".join(lines))
+        QMessageBox.information(self, t("dlg.scoped.summary.title"), "\n".join(lines))
 
     def _clear_all_filters(self) -> None:
         self.search_edit.blockSignals(True)
@@ -405,11 +419,40 @@ class ScopedWorkbenchDialog(QDialog):
         index = self.grid.currentIndex()
         columns = self.grid.grid_model().columns()
         if not index.isValid() or not (0 <= index.column() < len(columns)):
-            QMessageBox.information(self, "隐藏列", "请先选中要隐藏的列。")
+            QMessageBox.information(
+                self,
+                t("dlg.scoped.hide_column.title"),
+                t("dlg.scoped.hide_column.prompt"),
+            )
             return
         self._hidden_by_mode.setdefault(self._mode, set()).add(columns[index.column()].key)
         self._persist_hidden_columns(self._mode)
         self.reload_rows()
+
+    def retranslate(self) -> None:
+        self.setWindowTitle(t("dlg.scoped.title").format(scope=self.scope_label()))
+        self.scope_label_widget.setText(self._scope_banner_text())
+        for mode, key in VIEW_BUTTONS:
+            btn = self._buttons.get(mode)
+            if btn is not None:
+                btn.setText(t(key))
+        self.search_edit.setPlaceholderText(t("dlg.scoped.search_ph"))
+        self.btn_view_filters.setText(t("dlg.scoped.btn.view_filters"))
+        self.btn_clear_filters.setText(t("dlg.scoped.btn.clear_filters"))
+        self.btn_clear_sorts.setText(t("dlg.scoped.btn.clear_sorts"))
+        self.btn_hide_column.setText(t("dlg.scoped.btn.hide_column"))
+        self.btn_reset_columns.setText(t("dlg.scoped.btn.reset_columns"))
+        self.btn_refresh.setText(t("dlg.scoped.btn.refresh"))
+        for action_id, key in MODULE_BUTTONS:
+            btn = self._module_buttons.get(action_id)
+            if btn is not None:
+                btn.setText(t(key))
+        if hasattr(self.grid, "retranslate_headers"):
+            try:
+                self.grid.retranslate_headers()
+            except Exception:
+                pass
+        self._update_filter_sort_labels()
 
     def hide_selected_columns(self, fallback_col_key: str = "") -> None:
         model = self.grid.grid_model()

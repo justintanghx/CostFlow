@@ -1118,6 +1118,14 @@ def build_footer_row(
         footer.cells[first_key] = "合计（当前筛选）"
         footer.cell_bold.add(first_key)
         footer.cell_fg[first_key] = ui_colors.FOOTER_FG
+        try:
+            from costflow.services.i18n import current_language, label_for_language
+
+            footer.cells[first_key] = label_for_language(
+                "合计（当前筛选）", current_language()
+            )
+        except Exception:
+            pass
     parent_row_ids: Set[str] = set()
     row_ids = {str(r.row_id or "") for r in rows}
     for row in rows:

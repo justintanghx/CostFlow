@@ -693,12 +693,17 @@ class ColumnFilterDialog(QDialog):
         self.lst_values = CheckListWidget()
         layout.addWidget(self.lst_values, 1)
         layout.addLayout(btns)
+        resolved_values = [self._resolve_value_entry(value) for value in values]
+        payload_values = {payload_value for _, payload_value in resolved_values}
         allowed_values = self.current_filter.get("allowed")
-        selected_values = set(values) if allowed_values is None else set(allowed_values)
-        for value in values:
-            item = QListWidgetItem(value)
+        selected_values = payload_values if allowed_values is None else set(allowed_values)
+        for display_text, payload_value in resolved_values:
+            item = QListWidgetItem(display_text)
+            item.setData(Qt.ItemDataRole.UserRole, payload_value)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if value in selected_values else Qt.CheckState.Unchecked)
+            item.setCheckState(
+                Qt.CheckState.Checked if payload_value in selected_values else Qt.CheckState.Unchecked
+            )
             self.lst_values.addItem(item)
         self.lst_values.itemChanged.connect(self.mark_check_state_changed)
         self.txt_search.textChanged.connect(self.filter_values)
@@ -709,6 +714,13 @@ class ColumnFilterDialog(QDialog):
         self.btn_invert.clicked.connect(self.invert_visible_checked)
         self.btn_ok.clicked.connect(self.accept)
         self.btn_cancel.clicked.connect(self.reject)
+
+    @staticmethod
+    def _resolve_value_entry(value):
+        if isinstance(value, tuple) and len(value) == 2:
+            display_text, payload_value = value
+            return str(display_text), payload_value
+        return str(value), value
 
     def normalize_filter(self, selected_values, values):
         if isinstance(selected_values, dict):
@@ -787,13 +799,13 @@ class ColumnFilterDialog(QDialog):
             for row in range(self.lst_values.count()):
                 item = self.lst_values.item(row)
                 if self.item_matches_terms(item, terms):
-                    values.add(item.text())
+                    values.add(item.data(Qt.ItemDataRole.UserRole))
         else:
             values = set()
             for row in range(self.lst_values.count()):
                 item = self.lst_values.item(row)
                 if item.checkState() == Qt.CheckState.Checked:
-                    values.add(item.text())
+                    values.add(item.data(Qt.ItemDataRole.UserRole))
         return {
             "allowed": values,
             "include_terms": split_filter_terms(self.txt_include.text()),

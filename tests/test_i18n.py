@@ -87,6 +87,21 @@ class StringRegistryTest(unittest.TestCase):
         self.assertEqual(t("view.flow"), "Workflow")
         set_language("zh")  # 复原, 不影响其它用例
 
+    def test_t_for_language_and_label_for_language_do_not_mutate_global_language(self):
+        import costflow.i18n_strings  # noqa: F401
+        from costflow.services.i18n import (
+            current_language,
+            label_for_language,
+            set_language,
+            t_for_language,
+        )
+
+        set_language("zh")
+        self.assertEqual(current_language(), "zh")
+        self.assertEqual(t_for_language("view.flow", "en"), "Workflow")
+        self.assertEqual(label_for_language("付款视角", "en"), "Payments")
+        self.assertEqual(current_language(), "zh")
+
 
 class LabelTranslateTest(unittest.TestCase):
     """E-M2: 列名/分组名按中文原文反查英文(渲染期翻译, 免改列定义)。"""

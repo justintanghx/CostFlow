@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-_ALL = "（全部）"
+from costflow.services.i18n import t
 
 
 class ProjectPickerDialog(QDialog):
@@ -33,41 +33,42 @@ class ProjectPickerDialog(QDialog):
     否则单选。``selected_ids()`` 返回选中的 ``pid`` 列表(顺序同列表)。
     """
 
-    def __init__(self, projects, *, multi: bool = True, title: str = "选择项目", parent=None):
+    def __init__(self, projects, *, multi: bool = True, title: str | None = None, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(title)
+        self.setWindowTitle(title or t("project_picker.default_title"))
         self.resize(560, 600)
         self._projects = [dict(p) for p in (projects or [])]
         self._multi = multi
+        self._all_token = "__all__"
         # 多选时把选中 pid 存这里(不随筛选隐藏丢失): 过滤掉某项再放开仍保持勾选。
         self._selected: set[str] = set()
 
         lay = QVBoxLayout(self)
         # 二级筛选: 项目类型 / 成本经办人(来自项目信息)。
         frow = QHBoxLayout()
-        frow.addWidget(QLabel("项目类型："))
+        frow.addWidget(QLabel(t("nav.project_type") + ":"))
         self._type_cb = QComboBox(self)
-        self._type_cb.addItem(_ALL)
-        for t in sorted({str(p.get("project_type") or "") for p in self._projects} - {""}):
-            self._type_cb.addItem(t)
+        self._type_cb.addItem(t("wd.report.filter_all"), self._all_token)
+        for project_type in sorted({str(p.get("project_type") or "") for p in self._projects} - {""}):
+            self._type_cb.addItem(project_type, project_type)
         frow.addWidget(self._type_cb, 1)
-        frow.addWidget(QLabel("成本经办人："))
+        frow.addWidget(QLabel(t("nav.cost_owner") + ":"))
         self._owner_cb = QComboBox(self)
-        self._owner_cb.addItem(_ALL)
-        for o in sorted({str(p.get("cost_owner") or "") for p in self._projects} - {""}):
-            self._owner_cb.addItem(o)
+        self._owner_cb.addItem(t("wd.report.filter_all"), self._all_token)
+        for cost_owner in sorted({str(p.get("cost_owner") or "") for p in self._projects} - {""}):
+            self._owner_cb.addItem(cost_owner, cost_owner)
         frow.addWidget(self._owner_cb, 1)
         lay.addLayout(frow)
 
         self._search = QLineEdit(self)
-        self._search.setPlaceholderText("搜索项目名称 / 编号…")
+        self._search.setPlaceholderText(t("project_picker.search_placeholder"))
         lay.addWidget(self._search)
 
         if multi:
             brow = QHBoxLayout()
-            ball = QPushButton("全选", self)
+            ball = QPushButton(t("dlg.restore.select_all"), self)
             ball.clicked.connect(lambda: self._set_all(True))
-            bclr = QPushButton("清空", self)
+            bclr = QPushButton(t("common.clear"), self)
             bclr.clicked.connect(lambda: self._set_all(False))
             brow.addWidget(ball)
             brow.addWidget(bclr)
@@ -85,6 +86,8 @@ class ProjectPickerDialog(QDialog):
         bb = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self
         )
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(t("common.ok"))
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(t("common.cancel"))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
@@ -106,12 +109,12 @@ class ProjectPickerDialog(QDialog):
 
     # ---- filtering ---------------------------------------------------------
     def _passes(self, p: dict) -> bool:
-        t = self._type_cb.currentText()
-        o = self._owner_cb.currentText()
+        selected_type = self._type_cb.currentData()
+        selected_owner = self._owner_cb.currentData()
         s = self._search.text().strip().casefold()
-        if t != _ALL and str(p.get("project_type") or "") != t:
+        if selected_type != self._all_token and str(p.get("project_type") or "") != selected_type:
             return False
-        if o != _ALL and str(p.get("cost_owner") or "") != o:
+        if selected_owner != self._all_token and str(p.get("cost_owner") or "") != selected_owner:
             return False
         if s:
             hay = f"{p.get('name') or ''} {p.get('pid') or ''}".casefold()
@@ -144,7 +147,7 @@ class ProjectPickerDialog(QDialog):
 
     def _update_count(self) -> None:
         if hasattr(self, "_count"):
-            self._count.setText(f"已选 {len(self.selected_ids())} 个")
+            self._count.setText(t("project_picker.selected_count").format(count=len(self.selected_ids())))
 
     # ---- public ------------------------------------------------------------
     def selected_ids(self) -> list[str]:
