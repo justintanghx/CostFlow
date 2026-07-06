@@ -844,7 +844,11 @@ rows.
   **清空排序** controls per scope/mode.
 - **Dialogs/widgets**: search, column filter/mapping, AI settings, cloud login,
   startup prompt, import help and the embedded table viewer live under
-  `costflow/views` and `costflow/views/app_widgets.py`.
+  `costflow/views` and `costflow/views/app_widgets.py`. User/admin management,
+  account requests, online sessions, conflict inbox and dead-queue dialogs use
+  structured `costflow/i18n_strings.py` keys for all visible chrome, table
+  headers, prompts and status text so Chinese and English modes render the same
+  operational state instead of falling back to raw key names.
 - **Right-click action entry point**: `views/grid_context_menu.py` builds the
   standard menu (修改详情 / 翻译 / 下载 / AI at the top, then clipboard utilities,
   then view-specific extras). `GridInteractionMixin` resolves multi-cell
@@ -1537,7 +1541,7 @@ dev environment.
 | Project views (4–6) | `test_project_views.py`, `test_master_editing_in_views.py`, `test_grid_export_snapshot.py`, smoke | **Strong** — includes direct project-info draft rows, display-only Project Number edits that do not re-identify/recalculate/soft-delete/migrate ownership, ADU exterior/roof area formulas, Project Info area-sum column labels/order/grouping and cost-summary display gating |
 | Unified analysis (8) | `test_redesign_phase_7_8_9.py`, `test_indicator_views.py`, `test_metrics_widget.py` | **Strong** — includes contract-unit aggregation/splitting, standard project-name alias resolution, duplicate canonical contract suppression, metrics current-tab export and contract filter button behavior |
 | Reports (9) | `test_redesign_phase_7_8_9.py`, smoke | **Partial** — no Word/PDF export or scheduler tests |
-| Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, `test_recognition_edit.py`, smoke | **Partial** — no full admin UI tests |
+| Permissions / scoped (10–13) | `test_redesign_phase_10_13.py`, `test_recognition_edit.py`, `test_user_management.py`, `test_user_management_i18n.py`, `test_account_dialogs_i18n.py`, smoke | **Partial** — covers permission services plus user-management/account-request/online-session dialog rendering and English chrome/prompts; no live cloud admin UI clicks |
 | Source versioning | `test_redesign_phase_10_13.py` | **Partial** — service/mock only; no rollback UI tests |
 | Special modules | `test_redesign_phase_10_13.py`, `test_contract_ledger.py`, `test_contract_ledger_split.py`, `test_contract_matching.py`, `test_gated_upsert_guard.py`, smoke | **Strong** - includes contract ledger add/delete, repeated manual detail adds without overwriting edited rows, stale add/delete miss visibility, tombstones, import preservation, incomplete-source auto-split suppression and vendor+Cost Code attribution |
 | Right-click actions | `test_redesign_phase_14_15.py`, `test_grid_context_menu.py`, smoke | **Strong** - includes extra action signal triggering with Qt's `checked` argument |

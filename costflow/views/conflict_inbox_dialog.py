@@ -388,9 +388,16 @@ class ConflictInboxDialog(QDialog):
         if etype == "cell_state":
             record_id = _first(data, "record_id") or key.split(":", 1)[0]
             column = _field_label(field or data.get("column") or key.split(":", 1)[-1])
-            return t("dlg.conflict.location.cell_record").format(
-                record_id=record_id,
-                column=column,
+            return " 路 ".join(
+                part
+                for part in [
+                    label_text,
+                    t("dlg.conflict.location.cell_record").format(
+                        record_id=record_id,
+                        column=column,
+                    ),
+                ]
+                if part
             )
         parts = [label_text]
         if key:

@@ -772,9 +772,9 @@
   {
     "file": "costflow/views/conflict_inbox_dialog.py",
     "pattern": "fetchone(",
-    "line_hint": 407,
+    "line_hint": 414,
     "line_hints": [
-      407
+      414
     ],
     "expected_hit_count": 1,
     "feature_id": "sync_conflict_audit",

@@ -219,7 +219,7 @@ def test_cost_report_export_requires_cloud_snapshot_in_business_api_mode(
     monkeypatch.setattr(
         report_export,
         "export_word_doc",
-        lambda html, path: calls.append((html, path)) or True,
+        lambda html, path, **kwargs: calls.append((html, path, kwargs)) or True,
     )
 
     win._v2_on_cost_report_export("word")
@@ -259,10 +259,21 @@ def test_cost_report_export_allows_cached_cloud_snapshot_metadata(
     monkeypatch.setattr(
         report_export,
         "export_word_doc",
-        lambda html, path: calls.append((html, path)) or True,
+        lambda html, path, **kwargs: calls.append((html, path, kwargs)) or True,
     )
 
     win._v2_on_cost_report_export("word")
 
-    assert calls == [("<p>dynamic</p>", str(target))]
+    from costflow.services.i18n import current_language, t
+
+    assert calls == [
+        (
+            "<p>dynamic</p>",
+            str(target),
+            {
+                "document_title": t("report.title.dynamic_plain"),
+                "language": current_language(),
+            },
+        )
+    ]
     assert infos, "successful export should still show completion message"

@@ -553,8 +553,8 @@ _界面词条表(大改造III req#4, E 批) —— ``key → {"zh", "en"}``。._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| function | `all_strings` | 2387 |  |
-| function | `install` | 2394 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
+| function | `all_strings` | 2912 |  |
+| function | `install` | 2919 | 把全部词条 + 列名标签注册进 i18n 全局单例(模块导入时自动调用一次)。 |
 
 ### `costflow/loader.py`
 
@@ -4957,23 +4957,23 @@ _同步冲突收件箱 (硬化 B4 ·「提醒被覆盖者」).._
 | method | `ConflictInboxDialog._build_ui `(private)`` | 244 |  |
 | method | `ConflictInboxDialog._apply_texts `(private)`` | 294 |  |
 | method | `ConflictInboxDialog._location `(private)`` | 323 |  |
-| method | `ConflictInboxDialog._project_display `(private)`` | 402 |  |
-| method | `ConflictInboxDialog._display_values `(private)`` | 419 |  |
-| method | `ConflictInboxDialog.refresh` | 435 |  |
-| method | `ConflictInboxDialog._selected_ids `(private)`` | 469 |  |
-| method | `ConflictInboxDialog._selected_conflicts `(private)`` | 473 |  |
-| method | `ConflictInboxDialog._conflict_resolution_use_case `(private)`` | 477 |  |
-| method | `ConflictInboxDialog._to_conflict_entry `(private)`` | 483 |  |
-| method | `ConflictInboxDialog._on_resolve_selected `(private)`` | 497 |  |
-| method | `ConflictInboxDialog._on_resolve_all `(private)`` | 508 |  |
-| method | `ConflictInboxDialog._on_adopt_cloud `(private)`` | 523 |  |
-| method | `ConflictInboxDialog._on_force_local `(private)`` | 537 |  |
-| method | `ConflictInboxDialog._on_copy_local `(private)`` | 579 |  |
-| method | `ConflictInboxDialog._is_reimport `(private)`` | 592 |  |
-| method | `ConflictInboxDialog._reimport_selected `(private)`` | 596 |  |
-| method | `ConflictInboxDialog._on_adopt_source `(private)`` | 604 | 采用源值: 对选中的重导冲突, 清除变化字段上的本地单格手改(让源值生效), 再标记已处理。 |
-| method | `ConflictInboxDialog._on_keep_local `(private)`` | 640 | 保持我的: 对选中的重导冲突, 保留手改、仅标记已处理(不写数据)。 |
-| function | `unresolved_conflict_count` | 655 | 给账户菜单角标用的轻量计数(放这里避免 main_window 直接碰 DAO)。 |
+| method | `ConflictInboxDialog._project_display `(private)`` | 409 |  |
+| method | `ConflictInboxDialog._display_values `(private)`` | 426 |  |
+| method | `ConflictInboxDialog.refresh` | 442 |  |
+| method | `ConflictInboxDialog._selected_ids `(private)`` | 476 |  |
+| method | `ConflictInboxDialog._selected_conflicts `(private)`` | 480 |  |
+| method | `ConflictInboxDialog._conflict_resolution_use_case `(private)`` | 484 |  |
+| method | `ConflictInboxDialog._to_conflict_entry `(private)`` | 490 |  |
+| method | `ConflictInboxDialog._on_resolve_selected `(private)`` | 504 |  |
+| method | `ConflictInboxDialog._on_resolve_all `(private)`` | 515 |  |
+| method | `ConflictInboxDialog._on_adopt_cloud `(private)`` | 530 |  |
+| method | `ConflictInboxDialog._on_force_local `(private)`` | 544 |  |
+| method | `ConflictInboxDialog._on_copy_local `(private)`` | 586 |  |
+| method | `ConflictInboxDialog._is_reimport `(private)`` | 599 |  |
+| method | `ConflictInboxDialog._reimport_selected `(private)`` | 603 |  |
+| method | `ConflictInboxDialog._on_adopt_source `(private)`` | 611 | 采用源值: 对选中的重导冲突, 清除变化字段上的本地单格手改(让源值生效), 再标记已处理。 |
+| method | `ConflictInboxDialog._on_keep_local `(private)`` | 647 | 保持我的: 对选中的重导冲突, 保留手改、仅标记已处理(不写数据)。 |
+| function | `unresolved_conflict_count` | 662 | 给账户菜单角标用的轻量计数(放这里避免 main_window 直接碰 DAO)。 |
 
 ### `costflow/views/contract_view_dialog.py`
 
