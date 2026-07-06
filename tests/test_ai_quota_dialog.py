@@ -1,6 +1,6 @@
-"""每用户「AI 额度」对话框 (M3b) —— 载入回填(默认/限值) + 保存调 admin_set_quota(None=默认)。"""
-
 from __future__ import annotations
+
+from costflow.services.i18n import t
 
 
 class _FakeClient:
@@ -25,32 +25,29 @@ class _FakeClient:
 def test_quota_dialog_loads(qapp):
     from costflow.views.ai_quota_dialog import AiQuotaDialog
 
-    dlg = AiQuotaDialog(_FakeClient(), "u1", "张三")
+    dlg = AiQuotaDialog(_FakeClient(), "u1", "Zhang San")
     assert "3" in dlg._usage_label.text()
     assert "20" in dlg._usage_label.text()
-    # daily_limit=10 → 不勾默认, 数值 10。
     assert not dlg._daily_default.isChecked()
     assert dlg._daily_spin.value() == 10
-    # monthly_limit=None → 勾「用全员默认」。
     assert dlg._monthly_default.isChecked()
-    # 提示带全员默认值。
     assert "50" in dlg._hint.text()
 
 
 def test_quota_dialog_save(qapp):
     from costflow.views.ai_quota_dialog import AiQuotaDialog
 
-    c = _FakeClient()
-    dlg = AiQuotaDialog(c, "u1", "张三")
+    client = _FakeClient()
+    dlg = AiQuotaDialog(client, "u1", "Zhang San")
     dlg._daily_default.setChecked(False)
     dlg._daily_spin.setValue(5)
-    dlg._monthly_default.setChecked(True)  # 用默认 → None
+    dlg._monthly_default.setChecked(True)
     dlg._on_save()
-    assert c.set_calls == [("u1", 5, None)]
+    assert client.set_calls == [("u1", 5, None)]
 
 
 def test_quota_dialog_no_client(qapp):
     from costflow.views.ai_quota_dialog import AiQuotaDialog
 
-    dlg = AiQuotaDialog(None, "u1", "张三")
-    assert "未连接" in dlg._usage_label.text()
+    dlg = AiQuotaDialog(None, "u1", "Zhang San")
+    assert dlg._usage_label.text() == t("dlg.ai_quota.no_client")

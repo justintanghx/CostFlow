@@ -743,6 +743,23 @@ WIDGETS: dict[str, dict[str, str]] = {
         "zh": "暂无项目预算，点「导入预算…」开始",
         "en": 'No project budgets — click "Import Budget…" to start',
     },
+    "dlg.budget_detail.title": {"zh": "预算明细 - {code}", "en": "Budget Detail - {code}"},
+    "dlg.budget_detail.search": {"zh": "搜索明细行…", "en": "Search detail rows..."},
+    "dlg.budget_detail.selected_total": {
+        "zh": "已选预算单元格 {n} 个，合计 {total}",
+        "en": "Selected budget cells: {n}, total {total}",
+    },
+    "dlg.budget_detail.total": {
+        "zh": "可见预算行 {n} 条，合计 {total}",
+        "en": "Visible budget rows: {n}, total {total}",
+    },
+    "dlg.budget_detail.col.item": {"zh": "清单项", "en": "Item"},
+    "dlg.budget_detail.col.description": {"zh": "描述", "en": "Description"},
+    "dlg.budget_detail.col.quantity": {"zh": "工程量", "en": "Quantity"},
+    "dlg.budget_detail.col.unit": {"zh": "单位", "en": "Unit"},
+    "dlg.budget_detail.col.unit_price": {"zh": "单价", "en": "Unit Price"},
+    "dlg.budget_detail.col.budget": {"zh": "预算金额", "en": "Budget"},
+    "dlg.budget_detail.col.remark": {"zh": "备注", "en": "Remark"},
     "dlg.budget_history.title": {"zh": "{project} - 版本历史", "en": "{project} - Version History"},
     "dlg.budget_history.summary": {"zh": "共 {n} 个预算版本", "en": "{n} budget versions"},
     "dlg.budget_history.hint": {
