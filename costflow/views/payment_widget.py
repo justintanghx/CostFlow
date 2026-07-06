@@ -60,12 +60,13 @@ class PaymentViewWidget(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        from costflow.services.i18n import t
+
         # 顶部粒度切换栏。
         bar = QHBoxLayout()
         bar.setContentsMargins(6, 2, 6, 2)
-        self._gran_label = QLabel("时间粒度：")
+        self._gran_label = QLabel(t("wd.payment.gran_label"))
         bar.addWidget(self._gran_label)
-        from costflow.services.i18n import t
 
         self._granularity_combo = QComboBox(self)
         for g in GRANULARITIES:
@@ -73,8 +74,8 @@ class PaymentViewWidget(QWidget):
         self._granularity_combo.currentIndexChanged.connect(self._on_granularity_changed)
         bar.addWidget(self._granularity_combo)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目。
-        self._btn_jump = QPushButton("跳转项目 ▾", self)
-        self._btn_jump.setToolTip("项目太多时, 快速搜索并跳转到某个项目标签")
+        self._btn_jump = QPushButton(t("wd.payment.jump"), self)
+        self._btn_jump.setToolTip(t("wd.payment.jump_tip"))
         self._btn_jump.clicked.connect(self._on_jump_clicked)
         bar.addWidget(self._btn_jump)
         bar.addStretch(1)
@@ -95,30 +96,29 @@ class PaymentViewWidget(QWidget):
         self.retranslate()  # 按当前语言渲染粒度标签(req#4 E-M4)
 
     def retranslate(self) -> None:
-        """语言切换后重译付款视角持久化文字(粒度标签 + 汇总标签名); 表内容下次 load 随语言。
-
-        粒度下拉项(月/周/半月/季度)+ 图标题随语言切(E 长尾补全)。"""
-        from costflow.services.i18n import t
+        """Update visible chrome in place without reloading payment data."""
+        from costflow.services.i18n import current_language, label_for_language, t
 
         self._gran_label.setText(t("wd.payment.gran_label"))
         # 粒度下拉项按当前语言重设(userData=g 不变, 仅显示文字)。
         for i in range(self._granularity_combo.count()):
             g = self._granularity_combo.itemData(i)
             self._granularity_combo.setItemText(i, t(f"gran.{g}", GRANULARITY_LABELS.get(g, g)))
-        # 汇总标签固定在第 0 位(load 时第一个加入); 项目标签是数据名不译。
-        if self._tabs.count() and self._tabs.tabText(0) in ("汇总", "Summary"):
+        lang = current_language()
+        self._btn_jump.setText(t("wd.payment.jump"))
+        self._btn_jump.setToolTip(t("wd.payment.jump_tip"))
+        timelines, _desc, _names = self._loaded
+        if not timelines:
+            if self._tabs.count():
+                self._tabs.setTabText(0, t("view.payment"))
+            return
+        if len(timelines) > 1 and self._tabs.count():
             self._tabs.setTabText(0, t("wd.payment.summary_tab"))
-        # 图随表重绘(标题/图例已 i18n) → 重新 load 当前数据让图带新语言。
-        timelines, desc, names = self._loaded
-        if timelines:
-            self.load(
-                timelines,
-                desc_by_code=desc,
-                project_names=names,
-                amounts_by_project=self._amounts_by_project,
-                budget_total_by_project=self._budget_total_by_project,
-                incurred_total_by_project=self._incurred_total_by_project,
-            )
+        for i in range(self._tabs.count()):
+            self._retranslate_tab_content(i, lang)
+        for corner in self._payment_corners:
+            if hasattr(corner, "retranslate"):
+                corner.retranslate()
 
     def current_granularity(self) -> str:
         return self._granularity_combo.currentData() or "month"
@@ -129,16 +129,9 @@ class PaymentViewWidget(QWidget):
         付款视角是 widget 视图、不走主 Grid → 主网格 summary 读不到数据会显示全 0; 这里给出
         项目数/Cost Code 数/累计已付款/当前时间粒度, 让 owner 看到真实汇总。
         """
-        timelines, _desc, _names = self._loaded
-        if not timelines:
-            return "付款视角：当前没有付款数据（请先筛选含数据的项目）。"
-        merged = merge_timelines(timelines, granularity=self.current_granularity())
-        paid = sum(float(v or 0.0) for v in merged.code_total.values())
-        gl = GRANULARITY_LABELS.get(self.current_granularity(), "月")
-        return (
-            f"当前展示：付款视角 · 项目 {len(timelines):,} · "
-            f"Cost Code {len(merged.by_code):,} · 累计已付款 {paid:,.2f} · 时间粒度 {gl}"
-        )
+        from costflow.services.i18n import current_language
+
+        return self._summary_text_for_language(current_language())
 
     def _on_granularity_changed(self, _index: int) -> None:
         self.granularity_changed.emit(self.current_granularity())
@@ -146,11 +139,128 @@ class PaymentViewWidget(QWidget):
     def tab_labels(self) -> list[str]:
         return [self._tabs.tabText(i) for i in range(self._tabs.count())]
 
+    def _summary_text_for_language(self, language: str) -> str:
+        from costflow.services.i18n import label_for_language, t_for_language
+
+        timelines, _desc, _names = self._loaded
+        if not timelines:
+            return label_for_language("付款视角：当前没有付款数据（请先筛选含数据的项目）。", language)
+        merged = merge_timelines(timelines, granularity=self.current_granularity())
+        paid = sum(float(v or 0.0) for v in merged.code_total.values())
+        gran = t_for_language(
+            f"gran.{self.current_granularity()}",
+            language,
+            GRANULARITY_LABELS.get(self.current_granularity(), "月"),
+        )
+        return label_for_language(
+            (
+                f"当前展示：付款视角 · 项目 {len(timelines):,} · "
+                f"Cost Code {len(merged.by_code):,} · 累计已付款 {paid:,.2f} · 时间粒度 {gran}"
+            ),
+            language,
+        )
+
+    def _tab_timeline(self, index: int) -> MonthlyPaymentTimeline | None:
+        timelines, _desc, _names = self._loaded
+        items = list(timelines.items())[: self.MAX_PROJECT_TABS]
+        if not items:
+            return None
+        if len(items) > 1:
+            if index == 0:
+                return merge_timelines(timelines, granularity=self.current_granularity())
+            data_index = index - 1
+        else:
+            data_index = index
+        if 0 <= data_index < len(items):
+            return items[data_index][1]
+        return None
+
+    def _retranslate_tab_content(self, index: int, language: str) -> None:
+        from PyQt6.QtWidgets import QLabel, QTableView
+
+        from .payment_chart import monthly_totals
+
+        page = self._tabs.widget(index)
+        if page is None:
+            return
+        table = page.findChild(QTableView)
+        if table is not None:
+            self._retranslate_table_view(table, self._tab_timeline(index), language)
+        placeholder = page if isinstance(page, QLabel) else None
+        if placeholder is not None:
+            role = placeholder.property("i18n_role")
+            if role == "overflow":
+                placeholder.setText(
+                    t_for_language("wd.payment.overflow_note", language).format(
+                        total=len(timelines),
+                        limit=self.MAX_PROJECT_TABS,
+                    )
+                )
+                self._tabs.setTabText(index, t_for_language("wd.payment.more_tab", language))
+            else:
+                placeholder.setText(
+                    label_for_language(
+                        "图表需要 matplotlib —— 请运行： pip install matplotlib",
+                        language,
+                    )
+                )
+            return
+        chart = None
+        lay = page.layout() if hasattr(page, "layout") else None
+        if lay is not None and lay.count() >= 2:
+            item = lay.itemAt(1)
+            chart = item.widget() if item is not None else None
+        timeline = self._tab_timeline(index)
+        if chart is None or timeline is None:
+            return
+        if hasattr(chart, "figure") and getattr(chart.figure, "axes", None):
+            from costflow.services.i18n import t_for_language
+
+            months, _totals = monthly_totals(timeline)
+            period = t_for_language(
+                f"gran.{self.current_granularity()}",
+                language,
+                GRANULARITY_LABELS.get(self.current_granularity(), "月"),
+            )
+            ax = chart.figure.axes[0]
+            ax.set_title(t_for_language("wd.payment.chart_title", language).format(p=period))
+            legend = ax.get_legend()
+            if legend is not None:
+                texts = legend.get_texts()
+                if texts:
+                    texts[0].set_text(
+                        t_for_language("wd.payment.chart_legend_bar", language).format(p=period)
+                    )
+                if len(texts) > 1:
+                    texts[1].set_text(t_for_language("wd.payment.chart_legend_line", language))
+            if months:
+                ax.set_xticklabels(months, rotation=45, ha="right", fontsize=8)
+            chart.draw_idle()
+        elif isinstance(chart, QLabel):
+            chart.setText(label_for_language(chart.text(), language))
+
+    def _retranslate_table_view(
+        self, view: QTableView, timeline: MonthlyPaymentTimeline | None, language: str
+    ) -> None:
+        from costflow.services.i18n import label_for_language
+
+        model = view.model()
+        if model is None or timeline is None:
+            return
+        cols = build_payment_columns(timeline.months)
+        model.setHorizontalHeaderLabels([label_for_language(c.label, language) for c in cols])
+        last = model.rowCount() - 1
+        if last >= 0:
+            first = model.item(last, 0)
+            if first is not None and first.text() in {"合计", "Total"}:
+                first.setText(label_for_language("合计", language))
+
     def _on_jump_clicked(self) -> None:
         """条 2: WPS 式快速跳转——弹可搜索项目清单, 选中即跳到该项目标签。"""
         from PyQt6.QtWidgets import QDialog, QMessageBox
 
         from costflow.views.project_picker_dialog import ProjectPickerDialog
+        from costflow.services.i18n import t
 
         projects = []
         for i in range(self._tabs.count()):
@@ -159,9 +269,18 @@ class PaymentViewWidget(QWidget):
                 continue
             projects.append({"pid": label, "name": label, "project_type": "", "cost_owner": ""})
         if not projects:
-            QMessageBox.information(self, "跳转项目", "暂无项目标签。")
+            QMessageBox.information(
+                self,
+                t("wd.payment.jump_empty_title"),
+                t("wd.payment.jump_empty_body"),
+            )
             return
-        dlg = ProjectPickerDialog(projects, multi=False, title="跳转到项目", parent=self)
+        dlg = ProjectPickerDialog(
+            projects,
+            multi=False,
+            title=t("wd.payment.jump_dialog_title"),
+            parent=self,
+        )
         if dlg.exec() == QDialog.DialogCode.Accepted:
             ids = dlg.selected_ids()
             if ids:
@@ -225,13 +344,16 @@ class PaymentViewWidget(QWidget):
             )
         if len(items) > self.MAX_PROJECT_TABS:
             note = QLabel(
-                f"项目较多（共 {len(items)} 个），仅显示前 {self.MAX_PROJECT_TABS} 个；"
-                "请用项目筛选缩小范围。",
+                t("wd.payment.overflow_note").format(
+                    total=len(items),
+                    limit=self.MAX_PROJECT_TABS,
+                ),
                 self,
             )
             note.setWordWrap(True)
             note.setStyleSheet("color:#b06000; padding:16px;")
-            self._tabs.addTab(note, "⚠ 更多")
+            note.setProperty("i18n_role", "overflow")
+            self._tabs.addTab(note, t("wd.payment.more_tab"))
 
     def _make_tab(
         self,
@@ -328,7 +450,7 @@ class PaymentViewWidget(QWidget):
         self._payment_corners.append(ctl)
         return view
 
-    def export_sheets(self) -> list:
+    def export_sheets(self, language: str | None = None) -> list:
         """把当前各标签整理成带样式导出用的 ExportSheet 列表(汇总 + 各项目); 无数据返回空。大改造III(req6)。"""
         from ..services.excel_workbook_export import (
             ExportCell,
@@ -336,10 +458,12 @@ class PaymentViewWidget(QWidget):
             ExportColumn,
             ExportSheet,
         )
+        from ..services.i18n import current_language, label_for_language, t_for_language
 
         timelines, desc, names = self._loaded
         if not timelines:
             return []
+        lang = language or current_language()
 
         def _sheet(
             name: str, timeline: MonthlyPaymentTimeline, amounts: dict | None
@@ -355,33 +479,40 @@ class PaymentViewWidget(QWidget):
                 getattr(self, "_combined_by_code", None),
                 getattr(self, "_all_codes", None),
                 budget_total=budget_total,
+                language=lang,
             )
             ecols = [
                 ExportColumn(
                     c.key,
-                    c.label,
+                    label_for_language(c.label, lang),
                     width_chars=max(4.0, round((getattr(c, "width", 90) or 90) / 7.0, 1)),
                     align=getattr(c, "align", "left"),
                 )
                 for c in cols
             ]
             erows = [[ExportCell(value=row.cells.get(c.key, "")) for c in cols] for row in rows]
-            sheet = ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+            sheet = ExportSheet(
+                name=label_for_language(name, lang),
+                columns=ecols,
+                rows=erows,
+                freeze_header_rows=1,
+            )
             # 付款视角的「重中之重」= 柱状+折线图(owner 2026-06-19): 用**原生 Excel 图**(从每月支付额数据
             # 生成 Excel 自带的组合图, 可编辑/缩放), 不再是渲染图片。
             try:
-                from ..services.i18n import t
                 from .payment_chart import monthly_totals
 
                 months, totals = monthly_totals(timeline)
                 if months:
-                    period = t(f"gran.{self.current_granularity()}", "月")
+                    period = t_for_language(f"gran.{self.current_granularity()}", lang, "月")
                     sheet.charts.append(
                         ExportChart(
-                            title=t("wd.payment.chart_title").format(p=period),
+                            title=t_for_language("wd.payment.chart_title", lang).format(p=period),
                             categories=months,
                             values=totals,
-                            value_title=t("wd.payment.chart_legend_bar").format(p=period),
+                            value_title=t_for_language(
+                                "wd.payment.chart_legend_bar", lang
+                            ).format(p=period),
                         )
                     )
             except Exception as e:  # noqa: BLE001 — 图生成失败不毁表
@@ -392,7 +523,7 @@ class PaymentViewWidget(QWidget):
 
         merged_amounts = _merge_amounts(self._amounts_by_project)
         merged_tl = merge_timelines(timelines, granularity=self.current_granularity())
-        sheets = [_sheet(SUMMARY_TAB_LABEL, merged_tl, merged_amounts)]
+        sheets = [_sheet(t_for_language("wd.payment.summary_tab", lang, SUMMARY_TAB_LABEL), merged_tl, merged_amounts)]
         for pid, tl in list(timelines.items())[: self.MAX_PROJECT_TABS]:
             sheets.append(_sheet(names.get(pid, pid), tl, self._amounts_by_project.get(pid)))
         return sheets

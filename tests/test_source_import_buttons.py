@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from costflow.services import i18n
+
 
 def test_startup_dialog_per_source_import_buttons(qapp):
     from PyQt6.QtWidgets import QPushButton
@@ -31,6 +33,31 @@ def test_startup_dialog_no_import_buttons_without_callback(qapp):
 
     dlg = StartupDialog()  # 无 on_import → 保持旧行为, 无导入按钮
     assert [b for b in dlg.findChildren(QPushButton) if "导入" in b.text()] == []
+
+
+def test_startup_dialog_english_chrome_and_import_status(qapp):
+    from PyQt6.QtWidgets import QPushButton
+
+    from costflow.views.startup_dialog import StartupDialog
+
+    i18n.set_language("en")
+    try:
+        dlg = StartupDialog(on_import=lambda key: key == "speed_lark")
+        buttons = [b for b in dlg.findChildren(QPushButton)]
+        import_btns = [b for b in buttons if b.text() == "Import Excel/CSV…"]
+        assert len(import_btns) == 3
+        assert dlg.windowTitle() == "Startup Check — Database Update"
+        assert dlg.chk_cloud.text() == "Pull changes from others (cloud)"
+        assert (
+            dlg.chk_cloud.toolTip()
+            == "No cloud account configured — bind one in Settings to enable this."
+        )
+        assert import_btns[0].toolTip().startswith("Fallback when online download fails:")
+        import_btns[0].click()
+        assert "Import Successful" in dlg._status_labels["speed_lark"].text()
+        assert {b.text() for b in buttons} >= {"Confirm Update", "Skip"}
+    finally:
+        i18n.set_language("zh")
 
 
 def test_manual_import_ingests_local_file(loaded_window, tmp_path, monkeypatch):

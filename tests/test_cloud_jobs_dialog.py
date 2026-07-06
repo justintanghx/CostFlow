@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from costflow.services.business_api_client import BusinessApiUnavailable
+from costflow.services.i18n import set_language
 from costflow.views.cloud_jobs_dialog import CloudJobsDialog
 
 
@@ -70,34 +71,38 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
                 "created_at": "2026-07-05T00:01:00+00:00",
             }
 
-    dlg = CloudJobsDialog(None, client=_Client())
-    qtbot.addWidget(dlg)
-    dlg._timer.stop()
+    set_language("en")
+    try:
+        dlg = CloudJobsDialog(None, client=_Client())
+        qtbot.addWidget(dlg)
+        dlg._timer.stop()
 
-    assert dlg.windowTitle() == "浜戠浠诲姟"
-    assert dlg.btn_refresh.text() == "鍒锋柊"
-    assert dlg.table.rowCount() == 2
-    assert "鍏?2 鏉?" in dlg.lbl_status.text()
-    assert '"job_id": "job-1"' in dlg.detail.toPlainText()
-    assert dlg.table.item(0, 3).text() == "scope.dynamic_cost"
-    assert dlg.table.item(0, 4).text() == "batch-1"
-    assert dlg.table.item(0, 5).text() == "2"
+        assert dlg.windowTitle() == "Cloud Jobs"
+        assert dlg.btn_refresh.text() == "Refresh"
+        assert dlg.table.rowCount() == 2
+        assert "Total 2" in dlg.lbl_status.text()
+        assert '"job_id": "job-1"' in dlg.detail.toPlainText()
+        assert dlg.table.item(0, 3).text() == "scope.dynamic_cost"
+        assert dlg.table.item(0, 4).text() == "batch-1"
+        assert dlg.table.item(0, 5).text() == "2"
 
-    dlg.table.selectRow(1)
-    dlg._load_selected_detail()
-    assert '"job_id": "job-2"' in dlg.detail.toPlainText()
+        dlg.table.selectRow(1)
+        dlg._load_selected_detail()
+        assert '"job_id": "job-2"' in dlg.detail.toPlainText()
 
-    dlg.input_source_key.setText("scope.dynamic_cost")
-    dlg.input_source_batch_id.setText("batch-1")
-    dlg.refresh()
+        dlg.input_source_key.setText("scope.dynamic_cost")
+        dlg.input_source_batch_id.setText("batch-1")
+        dlg.refresh()
 
-    assert dlg.table.rowCount() == 1
-    assert "source=scope.dynamic_cost" in dlg.lbl_status.text()
-    assert "batch=batch-1" in dlg.lbl_status.text()
-    assert seen[0][0] == "list"
-    assert ("read", "job-1") in seen
-    assert ("read", "job-2") in seen
-    assert ("list", 100, 0, "", "", "scope.dynamic_cost", "batch-1") in seen
+        assert dlg.table.rowCount() == 1
+        assert "source=scope.dynamic_cost" in dlg.lbl_status.text()
+        assert "batch=batch-1" in dlg.lbl_status.text()
+        assert seen[0][0] == "list"
+        assert ("read", "job-1") in seen
+        assert ("read", "job-2") in seen
+        assert ("list", 100, 0, "", "", "scope.dynamic_cost", "batch-1") in seen
+    finally:
+        set_language("zh")
 
 
 def test_cloud_jobs_dialog_surfaces_api_errors(qtbot) -> None:
@@ -114,10 +119,14 @@ def test_cloud_jobs_dialog_surfaces_api_errors(qtbot) -> None:
         ):
             raise BusinessApiUnavailable("business api unavailable")
 
-    dlg = CloudJobsDialog(None, client=_Client())
-    qtbot.addWidget(dlg)
-    dlg._timer.stop()
+    set_language("en")
+    try:
+        dlg = CloudJobsDialog(None, client=_Client())
+        qtbot.addWidget(dlg)
+        dlg._timer.stop()
 
-    assert dlg.table.rowCount() == 0
-    assert "business api unavailable" in dlg.lbl_status.text()
-    assert "business api unavailable" in dlg.detail.toPlainText()
+        assert dlg.table.rowCount() == 0
+        assert "business api unavailable" in dlg.lbl_status.text()
+        assert "business api unavailable" in dlg.detail.toPlainText()
+    finally:
+        set_language("zh")

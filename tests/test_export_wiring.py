@@ -1,33 +1,229 @@
-"""大改造III B2b-ii: 导出 Excel 走带样式路径(所见即所得)。
+"""大改造III B2b-ii: 导出 Excel 走带样式路径(所见即所得)。"""
 
-表头第 1 行加粗即证明走的是 export_snapshot+export_views(带样式), 而非旧的零样式 pandas.to_excel。
-"""
+import re
 
-from openpyxl import load_workbook
-from PyQt6.QtWidgets import QFileDialog
+from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox, QPushButton
+
+from costflow.services.i18n import current_language, set_language
+from costflow.views.grid_columns import ViewMode
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _assert_no_cjk(texts, *, where):
+    bad = [text for text in texts if text and CJK_RE.search(text)]
+    assert not bad, f"{where} still has untranslated Chinese system text: {bad}"
 
 
 def test_export_excel_uses_styled_path(loaded_window, monkeypatch, tmp_path):
+    import costflow.services.excel_workbook_export as ewe
+
     win = loaded_window
     assert win._v2_dyn_grid is not None
     if not win._v2_grid_export_rows():
         return  # 该视图无可导出行 → 走不到带样式 v2 路径, 跳过
     out = tmp_path / "export.xlsx"
+    captured = {}
+    monkeypatch.setattr(win, "_v2_pick_export_language", lambda default=None: "en")
     monkeypatch.setattr(
         QFileDialog,
         "getSaveFileName",
         staticmethod(lambda *a, **k: (str(out), "Excel Files (*.xlsx)")),
     )
+
+    def fake_export_views(sheets, path):
+        captured["sheets"] = sheets
+        captured["path"] = path
+
+    monkeypatch.setattr(ewe, "export_views", fake_export_views)
     win.export_data("excel")
 
-    assert out.exists()
-    wb = load_workbook(str(out))
-    ws = wb[wb.sheetnames[0]]
-    assert ws.cell(1, 1).value is not None
-    assert ws.cell(1, 1).font.bold  # 零样式 pandas 不会加粗表头
+    assert captured["path"] == str(out)
+    assert len(captured["sheets"]) == 1
+    sheet = captured["sheets"][0]
+    assert sheet.name == "Workflow"
+    assert sheet.columns
+    assert sheet.rows
+    assert sheet.freeze_header_rows == 1  # 走 styled snapshot/export_snapshot 路径
 
 
-def test_current_view_label_falls_back(main_window):
+def test_current_view_label_falls_back():
     # 取不到 mode 时回退"数据"(不抛)。
-    main_window._v2_dyn_grid = None
-    assert main_window._v2_current_view_label() == "数据"
+    from costflow.app.main_window import MainWindow
+
+    win = MainWindow.__new__(MainWindow)
+    win._v2_dyn_grid = None
+    assert win._v2_current_view_label() == "数据"
+
+
+def test_export_language_picker_is_english_in_english_mode(loaded_window, monkeypatch):
+    captured = {}
+
+    def _fake_get_item(parent, title, prompt, items, current, editable):
+        captured["title"] = title
+        captured["prompt"] = prompt
+        captured["items"] = list(items)
+        captured["current"] = current
+        captured["editable"] = editable
+        return items[1], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(_fake_get_item))
+
+    set_language("en")
+    try:
+        choice = loaded_window._v2_pick_export_language()
+    finally:
+        set_language("zh")
+
+    assert choice == "en"
+    _assert_no_cjk(
+        [captured["title"], captured["prompt"], *captured["items"]],
+        where="export language picker",
+    )
+
+
+def test_export_column_picker_dialog_is_english(loaded_window, monkeypatch):
+    captured = {}
+
+    def _fake_exec(self, *args, **kwargs):
+        captured["dialog"] = self
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", _fake_exec)
+
+    set_language("en")
+    try:
+        result = loaded_window._v2_export_pick_columns(
+            [(ViewMode.FLOW, "流程视角"), (ViewMode.COST_SUMMARY, "成本汇总")]
+        )
+    finally:
+        set_language("zh")
+
+    assert result is None
+    dialog = captured["dialog"]
+    texts = [dialog.windowTitle()]
+    for widget in dialog.findChildren((QLabel, QPushButton)):
+        text = getattr(widget, "text", lambda: "")()
+        if text:
+            texts.append(text)
+    _assert_no_cjk(texts, where="export column picker")
+
+
+def test_export_cancel_language_choice_keeps_language_and_skips_save_dialog(
+    loaded_window, sample_projects, monkeypatch
+):
+    win = loaded_window
+    win._v2_project_filter.set_confirmed_names(sample_projects, emit=False)
+    win._v2_apply_filters(immediate=True)
+    assert win._v2_grid_export_rows()
+
+    monkeypatch.setattr(win, "_v2_pick_export_language", lambda default=None: None)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                AssertionError("save dialog should not open")
+            )
+        ),
+    )
+
+    set_language("en")
+    try:
+        before = current_language()
+        win.export_data("excel")
+        after = current_language()
+    finally:
+        set_language("zh")
+
+    assert before == "en"
+    assert after == "en"
+
+
+def test_hierarchy_export_failure_prompt_uses_current_ui_language_after_restore(
+    loaded_window, monkeypatch, tmp_path
+):
+    warnings = []
+    win = loaded_window
+
+    monkeypatch.setattr(win, "_nav_project_names", lambda: {"P1": "项目一"})
+    monkeypatch.setattr(win, "_v2_export_resolve_pids", lambda mode, names: ["P1"])
+    monkeypatch.setattr(win, "_v2_pick_export_language", lambda default=None: "zh")
+    monkeypatch.setattr(win, "_v2_export_pick_columns", lambda grid_views: {})
+    monkeypatch.setattr(
+        QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(tmp_path))
+    )
+    monkeypatch.setattr(win, "_v2_export_capture_state", lambda: {})
+    monkeypatch.setattr(win, "_v2_export_restore_state", lambda saved: None)
+    monkeypatch.setattr(win, "_v2_export_scope_to_project", lambda pid, name: None)
+    monkeypatch.setattr(win, "_V2_EXPORT_VIEWS", [])
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(
+            lambda _parent, title, text: (
+                warnings.append((title, text)) or QMessageBox.StandardButton.Ok
+            )
+        ),
+    )
+
+    set_language("en")
+    try:
+        win._v2_export_project_hierarchy("selected")
+        assert current_language() == "en"
+    finally:
+        set_language("zh")
+
+    assert warnings
+    _assert_no_cjk([text for pair in warnings for text in pair], where="hierarchy export warning")
+
+
+def test_export_resolve_all_projects_prompt_is_english(loaded_window, monkeypatch):
+    questions = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda _parent, title, text, *args, **kwargs: (
+                questions.append((title, text)) or QMessageBox.StandardButton.No
+            )
+        ),
+    )
+
+    set_language("en")
+    try:
+        loaded_window._v2_export_resolve_pids(
+            "all",
+            {f"P{i:02d}": f"项目{i:02d}" for i in range(21)},
+        )
+    finally:
+        set_language("zh")
+
+    assert questions
+    _assert_no_cjk(
+        [text for pair in questions for text in pair], where="export all projects prompt"
+    )
+
+
+def test_export_selected_projects_picker_title_is_english(loaded_window, monkeypatch):
+    import costflow.views.project_picker_dialog as project_picker_dialog
+
+    seen = {}
+
+    class _FakePicker:
+        def __init__(self, projects, multi, title, parent=None):
+            seen["title"] = title
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(project_picker_dialog, "ProjectPickerDialog", _FakePicker)
+
+    set_language("en")
+    try:
+        loaded_window._v2_export_resolve_pids("selected", {"P1": "项目一"})
+    finally:
+        set_language("zh")
+
+    _assert_no_cjk([seen["title"]], where="export selected project picker title")

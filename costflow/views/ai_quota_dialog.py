@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t
+
 
 class AiQuotaDialog(QDialog):
     """给单个用户设 AI 日/月 调用上限。``client`` = GatewayClient。"""
@@ -29,36 +31,36 @@ class AiQuotaDialog(QDialog):
         self._client = client
         self._user_id = str(user_id or "")
         self.setObjectName("ai_quota_dialog")
-        self.setWindowTitle(f"AI 额度 — {display_name or self._user_id}")
+        self.setWindowTitle(
+            t("dlg.ai_quota.title").format(user=display_name or self._user_id)
+        )
         self.resize(440, 300)
         self._build()
         self._load()
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            QLabel(
-                "限制这个用户用云端 AI（视觉识别 + AI 对话）的次数，防止 token 花费失控。\n"
-                "单元格翻译走本地模型，不计。"
-            )
-        )
-        self._usage_label = QLabel("（加载中…）", self)
+        layout.addWidget(QLabel(t("dlg.ai_quota.intro")))
+        self._usage_label = QLabel(t("dlg.ai_quota.loading"), self)
         layout.addWidget(self._usage_label)
 
         form = QFormLayout()
-        self._daily_default = QCheckBox("用全员默认", self)
+        self._daily_default = QCheckBox(t("dlg.ai_quota.use_default"), self)
         self._daily_spin = QSpinBox(self)
         self._daily_spin.setRange(0, 1000000)
-        self._daily_spin.setSuffix(" 次/天")
+        self._daily_spin.setSuffix(t("dlg.ai_quota.day_suffix"))
         self._daily_default.toggled.connect(lambda c: self._daily_spin.setEnabled(not c))
-        form.addRow("每天上限：", self._row(self._daily_default, self._daily_spin))
+        form.addRow(t("dlg.ai_quota.daily_limit"), self._row(self._daily_default, self._daily_spin))
 
-        self._monthly_default = QCheckBox("用全员默认", self)
+        self._monthly_default = QCheckBox(t("dlg.ai_quota.use_default"), self)
         self._monthly_spin = QSpinBox(self)
         self._monthly_spin.setRange(0, 100000000)
-        self._monthly_spin.setSuffix(" 次/月")
+        self._monthly_spin.setSuffix(t("dlg.ai_quota.month_suffix"))
         self._monthly_default.toggled.connect(lambda c: self._monthly_spin.setEnabled(not c))
-        form.addRow("每月上限：", self._row(self._monthly_default, self._monthly_spin))
+        form.addRow(
+            t("dlg.ai_quota.monthly_limit"),
+            self._row(self._monthly_default, self._monthly_spin),
+        )
         layout.addLayout(form)
 
         self._hint = QLabel("", self)
@@ -68,10 +70,10 @@ class AiQuotaDialog(QDialog):
 
         row = QHBoxLayout()
         row.addStretch()
-        save = QPushButton("保存", self)
+        save = QPushButton(t("common.save"), self)
         save.setObjectName("save_quota")
         save.clicked.connect(self._on_save)
-        close = QPushButton("关闭", self)
+        close = QPushButton(t("common.close"), self)
         close.clicked.connect(self.reject)
         row.addWidget(save)
         row.addWidget(close)
@@ -88,7 +90,7 @@ class AiQuotaDialog(QDialog):
 
     def _load(self) -> None:
         if self._client is None:
-            self._usage_label.setText("未连接 AI 网关。")
+            self._usage_label.setText(t("dlg.ai_quota.no_client"))
             return
         try:
             q = self._client.admin_get_quota(self._user_id) or {}
@@ -96,12 +98,15 @@ class AiQuotaDialog(QDialog):
             self._usage_label.setText(self._friendly_err(e))
             return
         self._usage_label.setText(
-            f"今日已用 {q.get('daily_used', 0)} 次 / 本月已用 {q.get('monthly_used', 0)} 次"
+            t("dlg.ai_quota.usage").format(
+                daily=q.get("daily_used", 0),
+                monthly=q.get("monthly_used", 0),
+            )
         )
         dd = q.get("default_daily")
         md = q.get("default_monthly")
         self._hint.setText(
-            f"全员默认：每天 {dd} 次 / 每月 {md} 次。0 = 不限。勾「用全员默认」即跟随默认。"
+            t("dlg.ai_quota.default_hint").format(daily=dd, monthly=md)
         )
         self._apply_limit(self._daily_default, self._daily_spin, q.get("daily_limit"))
         self._apply_limit(self._monthly_default, self._monthly_spin, q.get("monthly_limit"))
@@ -125,9 +130,9 @@ class AiQuotaDialog(QDialog):
         try:
             self._client.admin_set_quota(self._user_id, daily, monthly)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "AI 额度", self._friendly_err(e))
+            QMessageBox.warning(self, t("dlg.ai_quota.title_plain"), self._friendly_err(e))
             return
-        QMessageBox.information(self, "AI 额度", "已保存。")
+        QMessageBox.information(self, t("dlg.ai_quota.title_plain"), t("dlg.ai_quota.saved"))
         self.accept()
 
     @staticmethod
@@ -139,9 +144,9 @@ class AiQuotaDialog(QDialog):
         )
 
         if isinstance(e, GatewayForbidden):
-            return "需要超级管理员权限。"
+            return t("dlg.ai_quota.err_forbidden")
         if isinstance(e, GatewayAuthError):
-            return "登录已失效，请重新登录。"
+            return t("dlg.ai_quota.err_auth")
         if isinstance(e, GatewayUnavailable):
-            return "连不上 AI 网关（请检查网关地址/网络）。"
-        return f"操作失败：{e}"
+            return t("dlg.ai_quota.err_unavailable")
+        return t("dlg.ai_quota.err_failed").format(error=e)

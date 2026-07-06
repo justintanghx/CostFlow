@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from costflow.services.i18n import label as _lbl  # 条28: 渲染期按当前语言翻译硬编码中文
+from costflow.services.i18n import label as _lbl, t
 
 #: 审计重做(owner 2026-06-16): 加「视角」列(用户在哪个视角改的) + 单元格统一并账后, 列尽量可读
 #: (字段显列中文名而非内部 key, 类型含「单元格」等)。「操作」保持末列(恢复按钮)。
@@ -128,15 +128,15 @@ class ChangeLogDialog(QDialog):
         self._tab_proj: Optional[QPushButton] = None
         if self._on_reload is not None:
             bar = QHBoxLayout()
-            self._tab_all = QPushButton(_lbl("查看全部修改记录"), self)
+            self._tab_all = QPushButton(t("dlg.change_log.scope_all"), self)
             self._tab_all.setCheckable(True)
-            self._tab_all.setToolTip(_lbl("查看本软件所有用户、所有项目的修改记录"))
+            self._tab_all.setToolTip(t("dlg.change_log.scope_all_tip"))
             self._tab_all.clicked.connect(lambda: self._switch_scope(""))
             bar.addWidget(self._tab_all)
             proj_label = (
-                _lbl(f"查看本项目修改记录（{self._initial_pname}）")
+                t("dlg.change_log.scope_project_named").format(project=self._initial_pname)
                 if self._initial_pname
-                else _lbl("查看本项目修改记录")
+                else t("dlg.change_log.scope_project")
             )
             self._tab_proj = QPushButton(proj_label, self)
             self._tab_proj.setCheckable(True)
@@ -144,11 +144,9 @@ class ChangeLogDialog(QDialog):
             if not self._initial_pid:
                 # 入口未单选某项目 → 无法按项目查看, 置灰并提示。
                 self._tab_proj.setEnabled(False)
-                self._tab_proj.setToolTip(
-                    _lbl("未选择单个项目时无法按项目查看（请在顶部项目筛选中单选一个项目）")
-                )
+                self._tab_proj.setToolTip(t("dlg.change_log.scope_project_disabled_tip"))
             else:
-                self._tab_proj.setToolTip(_lbl("只查看当前项目的修改记录"))
+                self._tab_proj.setToolTip(t("dlg.change_log.scope_project_tip"))
             bar.addWidget(self._tab_proj)
             bar.addStretch()
             layout.addLayout(bar)
@@ -168,11 +166,10 @@ class ChangeLogDialog(QDialog):
     # ---- scope toggle helpers (Bug2) ----
     def _heading_text(self) -> str:
         if self._current_pid:
-            base = "本项目修改记录"
             if self._initial_pname:
-                base = f"修改记录（{self._initial_pname}）"
-            return _lbl(base + "（删除的行可点「恢复」找回）")
-        return _lbl("修改记录（删除的行可点「恢复」找回）")
+                return t("dlg.change_log.heading.named").format(project=self._initial_pname)
+            return t("dlg.change_log.heading.project")
+        return t("dlg.change_log.heading.global")
 
     def _sync_tab_checks(self) -> None:
         """按当前作用域勾选对应标签(全局→「全部」, 否则→「本项目」)。"""
@@ -201,7 +198,7 @@ class ChangeLogDialog(QDialog):
             self._empty_label.setVisible(not records)
         elif not records:
             # 入口时有数据现在没数据 → 后置补一个空标签。
-            self._empty_label = QLabel(_lbl("（暂无修改记录）"), self)
+            self._empty_label = QLabel(t("dlg.change_log.empty"), self)
             self.layout().addWidget(self._empty_label)
         self._heading.setText(self._heading_text())
         self._sync_tab_checks()

@@ -1135,6 +1135,77 @@ class FilteringMixin:
                 self._v2_in_apply = False
         self._v2_perf("legacy_filter.full", start, records=len(filtered))
 
+    def _v2_update_sort_status_label(self) -> None:
+        from costflow.services.i18n import label, t
+
+        lbl = getattr(self, "_v2_sort_status", None)
+        if lbl is None:
+            return
+        sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if not sorts:
+            lbl.setText(t("status.sort.none"))
+            lbl.setStyleSheet("color:#5f6368;")
+            lbl.setToolTip(t("status.sort.none_tip"))
+            return
+        try:
+            cols = self._v2_dyn_grid.grid_model().columns() if self._v2_dyn_grid else []
+            label_by_key = {c.key: label(c.label) for c in cols}
+        except Exception:
+            label_by_key = {}
+        parts = []
+        for i, (key, direction) in enumerate(sorts.items(), start=1):
+            arrow = "↑" if direction != "desc" else "↓"
+            parts.append(f"{i}.{label_by_key.get(key, key)}{arrow}")
+        lbl.setText(t("status.sort.active").format(parts=" -> ".join(parts)))
+        lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
+        lbl.setToolTip(t("status.sort.active_tip"))
+
+    def _v2_update_filter_status_label(self) -> None:
+        """Refresh the grid-bar label summarising active view filters."""
+        from costflow.services.i18n import t
+
+        lbl = getattr(self, "_v2_filter_status", None)
+        if lbl is None:
+            return
+        parts: list[str] = []
+        pf = getattr(self, "_v2_project_filter", None)
+        if pf is not None:
+            try:
+                state = pf.state()
+                names = getattr(state, "selected_names", set()) or set()
+                if names:
+                    parts.append(t("status.filter.part_projects").format(count=len(names)))
+            except Exception:
+                pass
+        cp = getattr(self, "_v2_combo_panel", None)
+        if cp is not None:
+            try:
+                cond_count = len([c for c in cp.conditions() if not c.is_empty()])
+                if cond_count:
+                    parts.append(t("status.filter.part_combos").format(count=cond_count))
+            except Exception:
+                pass
+        header_filters = getattr(self, "_v2_grid_header_filters", {}) or {}
+        if header_filters:
+            parts.append(t("status.filter.part_headers").format(count=len(header_filters)))
+        header_sorts = getattr(self, "_v2_grid_header_sorts", {}) or {}
+        if header_sorts:
+            parts.append(t("status.filter.part_sorts").format(count=len(header_sorts)))
+        display_state = getattr(self, "_v2_summary_display_filter", None)
+        if display_state and any(
+            getattr(display_state, attr, None)
+            for attr in ("cost_owners", "project_types", "project_ids")
+        ):
+            parts.append(t("status.filter.part_summary_display"))
+        if not parts:
+            lbl.setText(t("status.filter.none"))
+            lbl.setStyleSheet("color:#5f6368;")
+            lbl.setToolTip(t("status.filter.none_tip"))
+            return
+        lbl.setText(t("status.filter.active").format(parts=" · ".join(parts)))
+        lbl.setStyleSheet("color:#1A3A6C;font-weight:bold;")
+        lbl.setToolTip(t("status.filter.active_tip"))
+
     def jump_to_cell(self, row, col=None):
         if isinstance(row, tuple) and row and row[0] == "v2":
             _, row_id, col_key = row

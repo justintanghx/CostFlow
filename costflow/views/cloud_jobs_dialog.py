@@ -24,10 +24,11 @@ from costflow.services.business_api_client import (
     BusinessApiError,
     build_business_api_client_from_cloud,
 )
+from costflow.services.i18n import t
 
 
 class CloudJobsDialog(QDialog):
-    COLS = ["Created", "Type", "Status", "Source", "Batch", "Rows", "Scopes", "Diagnostics"]
+    COLS = ("Created", "Type", "Status", "Source", "Batch", "Rows", "Scopes", "Diagnostics")
 
     def __init__(self, db, cloud=None, *, client=None, parent=None) -> None:
         super().__init__(parent)
@@ -35,9 +36,9 @@ class CloudJobsDialog(QDialog):
         self._cloud = cloud
         self._client = client
         self._rows: list[dict[str, Any]] = []
-        self.setWindowTitle("浜戠浠诲姟")
         self.setMinimumSize(920, 560)
         self._build_ui()
+        self._retranslate()
         self._timer = QTimer(self)
         self._timer.setInterval(10000)
         self._timer.timeout.connect(self.refresh)
@@ -46,30 +47,29 @@ class CloudJobsDialog(QDialog):
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        hint = QLabel(
-            "杩欓噷鏄剧ず business_api 宸叉寔涔呭寲鐨勫悗鍙颁换鍔°€傚綋鍓嶉樁娈典粎绠＄悊鍛樺彲瑙侊紝"
-            "鐢ㄤ簬瑙傚療鎺掗槦銆佽繍琛屻€佸け璐ヤ笌璇婃柇 ID銆?",
-            self,
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#5f6368;")
-        outer.addWidget(hint)
+
+        self._hint = QLabel(self)
+        self._hint.setWordWrap(True)
+        self._hint.setStyleSheet("color:#5f6368;")
+        outer.addWidget(self._hint)
 
         filters = QHBoxLayout()
-        filters.addWidget(QLabel("Source key", self))
+        self._source_key_label = QLabel(self)
+        filters.addWidget(self._source_key_label)
         self.input_source_key = QLineEdit(self)
         self.input_source_key.setPlaceholderText("scope.dynamic_cost")
         self.input_source_key.returnPressed.connect(self.refresh)
         filters.addWidget(self.input_source_key, 1)
-        filters.addWidget(QLabel("Batch id", self))
+
+        self._source_batch_label = QLabel(self)
+        filters.addWidget(self._source_batch_label)
         self.input_source_batch_id = QLineEdit(self)
-        self.input_source_batch_id.setPlaceholderText("optional source batch id")
         self.input_source_batch_id.returnPressed.connect(self.refresh)
         filters.addWidget(self.input_source_batch_id, 1)
         outer.addLayout(filters)
 
         bar = QHBoxLayout()
-        self.btn_refresh = QPushButton("鍒锋柊", self)
+        self.btn_refresh = QPushButton(self)
         self.btn_refresh.clicked.connect(self.refresh)
         bar.addWidget(self.btn_refresh)
         bar.addStretch(1)
@@ -79,7 +79,7 @@ class CloudJobsDialog(QDialog):
         outer.addLayout(bar)
 
         self.table = QTableWidget(0, len(self.COLS), self)
-        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.setHorizontalHeaderLabels(list(self.COLS))
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -98,8 +98,16 @@ class CloudJobsDialog(QDialog):
 
         self.detail = QPlainTextEdit(self)
         self.detail.setReadOnly(True)
-        self.detail.setPlaceholderText("閫夋嫨涓€鏉′换鍔℃煡鐪嬭鎯呫€?")
         outer.addWidget(self.detail, 2)
+
+    def _retranslate(self) -> None:
+        self.setWindowTitle(t("dlg.cloud_jobs.title"))
+        self._hint.setText(t("dlg.cloud_jobs.hint"))
+        self._source_key_label.setText(t("dlg.cloud_jobs.source_key"))
+        self._source_batch_label.setText(t("dlg.cloud_jobs.source_batch_id"))
+        self.input_source_batch_id.setPlaceholderText(t("dlg.cloud_jobs.source_batch_ph"))
+        self.btn_refresh.setText(t("dlg.cloud_jobs.refresh"))
+        self.detail.setPlaceholderText(t("dlg.cloud_jobs.detail_placeholder"))
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
@@ -119,7 +127,7 @@ class CloudJobsDialog(QDialog):
             self._populate_table(selected_job_id=selected_job_id)
             self._set_status()
             if not self._rows:
-                self.detail.setPlainText("褰撳墠娌℃湁浜戠浠诲姟銆?")
+                self.detail.setPlainText(t("dlg.cloud_jobs.empty"))
                 return
             if selected_job_id:
                 for idx, row in enumerate(self._rows):
@@ -133,12 +141,12 @@ class CloudJobsDialog(QDialog):
             self._rows = []
             self.table.setRowCount(0)
             self.detail.setPlainText(str(exc))
-            self.lbl_status.setText(f"璇诲彇澶辫触: {exc}")
+            self.lbl_status.setText(t("dlg.cloud_jobs.load_failed").format(error=exc))
         except Exception as exc:  # noqa: BLE001
             self._rows = []
             self.table.setRowCount(0)
             self.detail.setPlainText(str(exc))
-            self.lbl_status.setText(f"璇诲彇澶辫触: {exc}")
+            self.lbl_status.setText(t("dlg.cloud_jobs.load_failed").format(error=exc))
 
     def _populate_table(self, *, selected_job_id: str = "") -> None:
         del selected_job_id
@@ -174,8 +182,14 @@ class CloudJobsDialog(QDialog):
             filters.append(f"batch={source_batch_id}")
         filter_text = f" | {'; '.join(filters)}" if filters else ""
         self.lbl_status.setText(
-            f"鍏?{total} 鏉?| queued {counts['queued']} | running {counts['running']} | "
-            f"failed {counts['failed']} | done {counts['done']}{filter_text}"
+            t("dlg.cloud_jobs.status").format(
+                total=total,
+                queued=counts["queued"],
+                running=counts["running"],
+                failed=counts["failed"],
+                done=counts["done"],
+                filters=filter_text,
+            )
         )
 
     def _selected_job_id(self) -> str:

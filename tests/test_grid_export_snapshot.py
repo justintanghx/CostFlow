@@ -295,6 +295,24 @@ class FooterUnitPriceAndExportTest(unittest.TestCase):
         self.assertEqual(snap.rows[-1][0].value, "合计（当前筛选）")
         self.assertEqual(snap.rows[-1][ci].value, "6,000.00")
 
+    def test_footer_band_respects_explicit_export_language(self):
+        from costflow.views.grid_columns import ViewMode, visible_columns
+        from costflow.views.presenter import build_footer_row
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        cols = visible_columns(ViewMode.CONTRACT_LEDGER)
+        amt = next(c.key for c in cols if c.is_amount)
+        data = [
+            GridRow(row_id="led-0", record_id=-1, level=0, cells={cols[0].key: "C0", amt: "6000"})
+        ]
+        footer = build_footer_row(data, cols, ViewMode.CONTRACT_LEDGER)
+        g.apply_state(rows=data, footer=footer, mode=ViewMode.CONTRACT_LEDGER)
+
+        snap = g.export_snapshot("x", language="en")
+
+        self.assertEqual(snap.rows[-1][0].value, "Total (Current Filter)")
+
 
 if __name__ == "__main__":
     unittest.main()

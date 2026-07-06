@@ -8,6 +8,7 @@ from costflow.services.cost_report_html import (
     render_snapshot_summary_html,
 )
 from costflow.services.cost_snapshot import build_cost_snapshot
+from costflow.services.i18n import set_language
 
 
 def _snap():
@@ -241,13 +242,13 @@ class CostReportBatch2FixTest(unittest.TestCase):
 
         titles = []
         orig = H.pie_png
-        H.pie_png = lambda cat, title="动态成本按费用类别构成": titles.append(title) or ""
+        H.pie_png = lambda cat, title="动态成本按费用类别构成", **kwargs: titles.append(title) or ""
         try:
             H._pies_side_by_side({"人工费": 100.0}, {"人工费": 80.0})
         finally:
             H.pie_png = orig
-        self.assertIn("预算按费用类别构成", titles)
-        self.assertIn("动态成本按费用类别构成", titles)
+        self.assertIn("预算构成", titles)
+        self.assertIn("动态成本构成", titles)
 
     def test_hierarchy_table_hides_both_empty_rows(self):
         from costflow.services.cost_report_html import _hierarchy_table
@@ -296,6 +297,96 @@ class CostReportBatch2FixTest(unittest.TestCase):
         }
         html = _l1_detail_table(snap, {}, 0.0)
         self.assertIn("合计", html)
+
+
+def test_snapshot_summary_supports_explicit_english_language():
+    set_language("zh")
+    try:
+        html = render_snapshot_summary_html(_snap(), language="en")
+    finally:
+        set_language("zh")
+    for text in (
+        "Cost Report",
+        "Snapshot Author",
+        "Budget Version",
+        "Project Total",
+        "Subject Details",
+    ):
+        assert text in html
+    assert "电气" in html
+
+
+def test_dynamic_report_supports_explicit_english_language():
+    set_language("zh")
+    try:
+        report = {
+            "generated_by": "bob@x.com",
+            "generated_at": "2024-06-11 14:30",
+            "projects": [
+                _proj(
+                    "项目A",
+                    {
+                        "06-11-0010": {
+                            "budget": 100.0,
+                            "dynamic": 130.0,
+                            "has_budget": True,
+                            "desc": "电气",
+                        }
+                    },
+                )
+            ],
+        }
+        html = render_dynamic_report_html(report, language="en")
+    finally:
+        set_language("zh")
+    for text in (
+        "Project Info",
+        "Budget vs Dynamic Cost",
+        "Compare with Previous Snapshot",
+        "Cost Warning",
+        "Prepared By",
+        "Generated At",
+    ):
+        assert text in html
+    assert "项目A" in html
+    assert "电气" in html
+
+
+def test_post_eval_supports_explicit_english_language():
+    set_language("zh")
+    try:
+        proj = _proj(
+            "项目B",
+            {
+                "06-11-0010": {
+                    "budget": 100.0,
+                    "dynamic": 130.0,
+                    "has_budget": True,
+                    "desc": "钢筋",
+                }
+            },
+        )
+        proj["history"] = [
+            {"captured_at": "1700000100", "total_dynamic": 120.0, "total_budget": 100.0},
+            {"captured_at": "1700000200", "total_dynamic": 130.0, "total_budget": 100.0},
+        ]
+        html = render_post_eval_html(
+            {"generated_by": "bob@x.com", "projects": [proj]},
+            language="en",
+        )
+    finally:
+        set_language("zh")
+    for text in (
+        "Cost Post-Evaluation",
+        "Project Info",
+        "Budget vs Dynamic Cost (Final)",
+        "Evaluation Summary",
+        "Prepared By",
+        "Generated At",
+    ):
+        assert text in html
+    assert "项目B" in html
+    assert "钢筋" in html
 
 
 if __name__ == "__main__":

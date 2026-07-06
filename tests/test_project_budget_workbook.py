@@ -1,11 +1,15 @@
 """Tests for the 项目预算 工作簿 (Feature 2): recognition, version DAO, render (M3)."""
 
+import re
+
 import pytest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import Database, MasterDataMirrorDAO, ProjectBudgetVersionDAO
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.budget_recognition import recognize_budget_row
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 @pytest.fixture
@@ -212,6 +216,105 @@ def test_workbook_widget_builds(qapp, db):
         assert wb.select_project_tab("P1") is True
     finally:
         wb.deleteLater()
+
+
+def test_workbook_retranslate_updates_summary_labels(qapp, db):
+    import types
+
+    from costflow.services.i18n import set_language
+    from costflow.views.budget_workbook import BudgetSummaryWidget, ProjectBudgetWorkbookWidget
+
+    MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
+    ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P1", _sample_version())
+    window = types.SimpleNamespace(_costflow_db=db)
+    wb = ProjectBudgetWorkbookWidget(window=window)
+    try:
+        set_language("en")
+        wb.retranslate()
+        summary = wb.tabs.widget(0)
+        assert isinstance(summary, BudgetSummaryWidget)
+        assert wb.tabs.tabText(0) == "Budget Summary"
+        assert wb.btn_import.toolTip() == "Batch import one or more budget Excel files"
+        assert wb.btn_summary.toolTip() == "Quickly return to Budget Summary (always the first tab)"
+        assert (
+            wb.btn_jump.toolTip()
+            == "When there are many projects, quickly search and jump to a project budget tab"
+        )
+        assert wb.btn_restore.toolTip() == "Restore previously soft-deleted project budget tabs"
+        assert summary._budget_cb.itemText(1) == "Has Budget"
+        assert summary._budget_cb.itemText(2) == "No Budget"
+        assert summary.src.item(0, 8).text() == "View Version"
+    finally:
+        set_language("zh")
+        wb.deleteLater()
+
+
+def test_workbook_action_prompts_retranslate_to_english(qapp, db, monkeypatch):
+    import types
+
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    from costflow.services.i18n import set_language
+    from costflow.views.budget_workbook import ProjectBudgetWorkbookWidget
+
+    MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
+    MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P2", "200 Oak Ave")
+    MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P3", "300 Pine Rd")
+    ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P3", _sample_version())
+    ProjectBudgetVersionDAO(db).soft_delete_tab(LOCAL_ORG_ID, "P3")
+
+    infos: list[tuple[str, str]] = []
+    warnings: list[tuple[str, str]] = []
+    questions: list[tuple[str, str]] = []
+    pickers: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: infos.append((title, text))),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: warnings.append((title, text))),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda _parent, title, text, *args, **kwargs: (
+                questions.append((title, text)) or QMessageBox.StandardButton.No
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        QInputDialog,
+        "getItem",
+        staticmethod(
+            lambda _parent, title, label, *_args, **_kwargs: (
+                pickers.append((title, label)) or ("", False)
+            )
+        ),
+    )
+
+    window = types.SimpleNamespace(_costflow_db=db)
+    wb = ProjectBudgetWorkbookWidget(window=window)
+    try:
+        set_language("en")
+        wb.retranslate()
+        wb._on_jump_clicked()
+        wb.open_version_history("P1")
+        wb._rename_tab("P1")
+        wb._soft_delete_tab("P1")
+        wb._hard_delete_tab("P1")
+        wb._on_restore_clicked()
+    finally:
+        set_language("zh")
+        wb.deleteLater()
+
+    for title, text in infos + warnings + questions + pickers:
+        assert not CJK_RE.search(title), f"dialog title still contains Chinese: {title!r}"
+        assert not CJK_RE.search(text), f"dialog text still contains Chinese: {text!r}"
 
 
 def test_freeze_panes_splits_frozen_rows(qapp):

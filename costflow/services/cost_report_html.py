@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from costflow.services.i18n import current_language, label_for_language, t_for_language
+
 from ..cost_logic import FEE_CATEGORIES
 from .cost_report_charts import (
     bar_budget_vs_dynamic_png,
@@ -49,11 +51,24 @@ def _esc(s) -> str:
     return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def render_snapshot_summary_html(snapshot: dict) -> str:
+def _lang(language: str | None) -> str:
+    return language or current_language()
+
+
+def _lbl(text: str, language: str | None) -> str:
+    return label_for_language(text, _lang(language))
+
+
+def _txt(key: str, language: str | None, default: str | None = None) -> str:
+    return t_for_language(key, _lang(language), default)
+
+
+def render_snapshot_summary_html(snapshot: dict, *, language: str | None = None) -> str:
     """单快照「动态成本报告」基础版 HTML。
 
     含: 标题(项目/拍照时间/拍照人) + 合计(预算/已发生/动态) + 成本预警(动态>预算标红) + 逐码表。
     """
+    lang = _lang(language)
     snap = snapshot or {}
     totals = snap.get("totals") or {}
     codes = snap.get("codes") or []
@@ -61,16 +76,16 @@ def render_snapshot_summary_html(snapshot: dict) -> str:
     over_codes = {r["code"] for r in overruns}
 
     head = f"""
-    <h2 style="color:{_NAVY}; margin-bottom:2px;">成本报告 · {_esc(snap.get("project_name"))}</h2>
+    <h2 style="color:{_NAVY}; margin-bottom:2px;">{_lbl("成本报告", lang)} · {_esc(snap.get("project_name"))}</h2>
     <p style="color:{_GREY}; margin-top:0;">
-      拍照人：{_esc(snap.get("author")) or "—"}　预算版本：{_esc(snap.get("budget_version_id")) or "—"}
+      {_lbl("拍照人", lang)}：{_esc(snap.get("author")) or "—"}　{_lbl("预算版本", lang)}：{_esc(snap.get("budget_version_id")) or "—"}
     </p>
     <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:8px 0;">
       <tr style="background:{_NAVY}; color:#fff;">
-        <th align="left">合计</th><th align="right">预算</th><th align="right">已发生</th><th align="right">动态成本</th>
+        <th align="left">{_lbl("合计", lang)}</th><th align="right">{_lbl("预算", lang)}</th><th align="right">{_lbl("已发生", lang)}</th><th align="right">{_lbl("动态成本", lang)}</th>
       </tr>
       <tr>
-        <td>项目合计</td>
+        <td>{_lbl("项目合计", lang)}</td>
         <td align="right">{_money(totals.get("budget"))}</td>
         <td align="right">{_money(totals.get("incurred"))}</td>
         <td align="right">{_money(total_dynamic(totals))}</td>
@@ -87,16 +102,16 @@ def render_snapshot_summary_html(snapshot: dict) -> str:
             for r in overruns
         )
         warn = f"""
-        <h3 style="color:{_RED};">⚠ 成本预警（动态成本超预算 {len(overruns)} 项）</h3>
+        <h3 style="color:{_RED};">{_txt("report.html.warn_over_budget", lang).format(count=len(overruns))}</h3>
         <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:6px 0;">
           <tr style="background:#FDECEA; color:{_RED};">
-            <th align="left">Cost Code</th><th align="left">科目</th>
-            <th align="right">预算</th><th align="right">动态成本</th><th align="right">超支</th>
+            <th align="left">Cost Code</th><th align="left">{_lbl("科目", lang)}</th>
+            <th align="right">{_lbl("预算", lang)}</th><th align="right">{_lbl("动态成本", lang)}</th><th align="right">{_lbl("超支", lang)}</th>
           </tr>{rows}
         </table>
         """
     else:
-        warn = "<p style='color:#2e7d32;'>✓ 无科目超预算。</p>"
+        warn = f"<p style='color:#2e7d32;'>✓ {_lbl('无科目超预算。', lang)}</p>"
 
     code_rows = "".join(
         f'<tr style="{"background:#FDECEA;" if c.get("code") in over_codes else ""}">'
@@ -107,11 +122,11 @@ def render_snapshot_summary_html(snapshot: dict) -> str:
         for c in codes
     )
     detail = f"""
-    <h3 style="color:{_NAVY};">逐科目明细</h3>
+    <h3 style="color:{_NAVY};">{_lbl("逐科目明细", lang)}</h3>
     <table cellspacing="0" cellpadding="5" style="border-collapse:collapse; margin:6px 0;">
       <tr style="background:#DCE7F7; color:{_NAVY};">
-        <th align="left">Cost Code</th><th align="left">科目中文描述</th>
-        <th align="right">预算</th><th align="right">已发生</th><th align="right">动态成本</th>
+        <th align="left">Cost Code</th><th align="left">{_lbl("科目中文描述", lang)}</th>
+        <th align="right">{_lbl("预算", lang)}</th><th align="right">{_lbl("已发生", lang)}</th><th align="right">{_lbl("动态成本", lang)}</th>
       </tr>{code_rows}
     </table>
     """
@@ -152,7 +167,8 @@ def _area(info: dict, key: str) -> float:
     return _f((info or {}).get(key))
 
 
-def _snapshot_meta_line(report: dict) -> str:
+def _snapshot_meta_line(report: dict, *, language: str | None = None) -> str:
+    lang = _lang(language)
     meta = dict((report or {}).get("report_snapshot_meta") or {})
     report_id = str(meta.get("report_id") or "").strip()
     snapshot_version = str(meta.get("snapshot_version") or "").strip()
@@ -160,48 +176,58 @@ def _snapshot_meta_line(report: dict) -> str:
         return ""
     parts = []
     if snapshot_version:
-        parts.append(f"快照版本：{_esc(snapshot_version)}")
+        parts.append(f"{_lbl('快照版本', lang)}: {_esc(snapshot_version)}")
     if report_id:
-        parts.append(f"报告ID：{_esc(report_id)}")
+        parts.append(f"{_lbl('报告ID', lang)}: {_esc(report_id)}")
     return (
-        f"<p style='color:{_GREY}; margin:2px 0 0; font-size:12px;'>{'　'.join(parts)}</p>"
+        f"<p style='color:{_GREY}; margin:2px 0 0; font-size:12px;'>{' · '.join(parts)}</p>"
     )
 
 
-def _info_section(snap: dict) -> str:
+def _info_section(snap: dict, *, language: str | None = None) -> str:
     """§一 项目信息: 项目名称/建筑面积/生活面积/层数/施工进展 + 拍照人/时间/预算版本(表格)。"""
+    lang = _lang(language)
     info = snap.get("project_info") or {}
     rows = [
-        ("项目名称", _esc(snap.get("project_name")) or "—"),
-        ("建筑面积", _money(info.get("building_area")) if info.get("building_area") else "—"),
-        ("生活面积", _money(info.get("living_area")) if info.get("living_area") else "—"),
-        ("层数", _esc(info.get("floor_count")) or "—"),
-        ("施工进展", _esc(info.get("project_latest_progress")) or "—"),
-        ("拍照人", _esc(snap.get("author")) or "—"),
-        ("拍照时间", _esc(_fmt_ts(snap.get("captured_at"))) or "—"),
-        ("预算版本", _esc(snap.get("budget_version_id")) or "—"),
+        (_lbl("项目名称", lang), _esc(snap.get("project_name")) or "—"),
+        (
+            _lbl("建筑面积", lang),
+            _money(info.get("building_area")) if info.get("building_area") else "—",
+        ),
+        (
+            _lbl("生活面积", lang),
+            _money(info.get("living_area")) if info.get("living_area") else "—",
+        ),
+        (_lbl("层数", lang), _esc(info.get("floor_count")) or "—"),
+        (_lbl("施工进展", lang), _esc(info.get("project_latest_progress")) or "—"),
+        (_lbl("拍照人", lang), _esc(snap.get("author")) or "—"),
+        (_lbl("拍照时间", lang), _esc(_fmt_ts(snap.get("captured_at"))) or "—"),
+        (_lbl("预算版本", lang), _esc(snap.get("budget_version_id")) or "—"),
     ]
     # 其余面积口径(若有)补充展示。
     for field, label in _AREA_FIELDS:
         if field in ("building_area", "living_area"):
             continue
         if info.get(field):
-            rows.append((label, _money(info.get(field))))
+            rows.append((_lbl(label, lang), _money(info.get(field))))
     cells = "".join(
         f"<tr><td style='color:{_GREY}; padding-right:18px;'>{k}</td>"
         f"<td align='right'>{v}</td></tr>"
         for k, v in rows
     )
-    return _h3("一、项目信息") + (
+    return _h3(_lbl("一、项目信息", lang)) + (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse;'>{cells}</table>"
     )
 
 
-def _combined_fee_category_table(budget_cat: dict, dynamic_cat: dict) -> str:
+def _combined_fee_category_table(
+    budget_cat: dict, dynamic_cat: dict, *, language: str | None = None
+) -> str:
     """合并费用类别表(条20/21): 一张表两组金额「预算 | 动态成本」各带占比, 并排对照。
 
     合计占比: total>0 → 100.0%; total=0 → 「—」(与各行一致, 不硬编码 100% 自相矛盾)。
     """
+    lang = _lang(language)
     bt = sum(_f(budget_cat.get(c)) for c in FEE_CATEGORIES)
     dt = sum(_f(dynamic_cat.get(c)) for c in FEE_CATEGORIES)
     body = ""
@@ -216,22 +242,33 @@ def _combined_fee_category_table(budget_cat: dict, dynamic_cat: dict) -> str:
     return (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
-        f"<th align='left'>费用类别</th>"
-        f"<th align='right'>预算金额</th><th align='right'>预算占比</th>"
-        f"<th align='right'>动态成本</th><th align='right'>动态占比</th></tr>{body}"
-        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
+        f"<th align='left'>{_lbl('费用类别', lang)}</th>"
+        f"<th align='right'>{_lbl('预算金额', lang)}</th><th align='right'>{_lbl('预算占比', lang)}</th>"
+        f"<th align='right'>{_lbl('动态成本', lang)}</th><th align='right'>{_lbl('动态占比', lang)}</th></tr>{body}"
+        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>{_lbl('合计', lang)}</td>"
         f"<td align='right'>{_money(bt)}</td><td align='right'>{_pct(bt, bt)}</td>"
         f"<td align='right'>{_money(dt)}</td><td align='right'>{_pct(dt, dt)}</td></tr></table>"
     )
 
 
-def _pies_side_by_side(budget_cat: dict, dynamic_cat: dict) -> str:
+def _pies_side_by_side(
+    budget_cat: dict, dynamic_cat: dict, *, language: str | None = None
+) -> str:
     """预算饼 + 动态饼 并排(条20/21: 左=预算构成, 右=动态构成)。两张皆空→空串。
 
     每张饼宽度收到 330px(报告容器 720px), 让两张并排不溢出/不换行。
     """
-    bu = pie_png(budget_cat, title="预算按费用类别构成")  # 条9: 预算饼图标题, 不再误显"动态成本…"
-    du = pie_png(dynamic_cat, title="动态成本按费用类别构成")
+    lang = _lang(language)
+    bu = pie_png(
+        budget_cat,
+        title=_lbl("预算构成", lang),
+        language=lang,
+    )
+    du = pie_png(
+        dynamic_cat,
+        title=_lbl("动态成本构成", lang),
+        language=lang,
+    )
     if not bu and not du:
         return ""
 
@@ -244,16 +281,19 @@ def _pies_side_by_side(budget_cat: dict, dynamic_cat: dict) -> str:
 
     return (
         f"<table cellspacing='0' cellpadding='0' style='border-collapse:collapse; width:100%; margin:6px 0;'>"
-        f"<tr>{_cell(bu, '预算构成')}{_cell(du, '动态成本构成')}</tr></table>"
+        f"<tr>{_cell(bu, _lbl('预算构成', lang))}{_cell(du, _lbl('动态成本构成', lang))}</tr></table>"
     )
 
 
-def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "") -> str:
+def _budget_vs_dynamic_section(
+    snap: dict, *, title: str, detail_html: str = "", language: str | None = None
+) -> str:
     """§二 预算与动态成本对比(合并原「二预算」+「三动态对比」, 条20/21)。
 
     含: 预算金额/建面单方/生活面积单方/总动态/执行比例(一行汇总) + 合并费用类别表(预算|动态)
     + 并排饼图(预算|动态) + 各报告自带明细 ``detail_html``(动态报告=逐L1+柱图; 后评估=逐一二三级)。
     """
+    lang = _lang(language)
     totals = snap.get("totals") or {}
     info = snap.get("project_info") or {}
     budget = _f(totals.get("budget"))
@@ -266,8 +306,8 @@ def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "")
     summary = f"""
     <table cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin:6px 0;">
       <tr style="background:{_NAVY}; color:#fff;">
-        <th align="left">预算金额</th><th align="right">建筑面积单方</th><th align="right">生活面积单方</th>
-        <th align="right">总动态成本</th><th align="right">预算执行比例</th>
+        <th align="left">{_lbl("预算金额", lang)}</th><th align="right">{_lbl("建筑面积单方", lang)}</th><th align="right">{_lbl("生活面积单方", lang)}</th>
+        <th align="right">{_lbl("总动态成本", lang)}</th><th align="right">{_lbl("预算执行比例", lang)}</th>
       </tr>
       <tr><td align="right"><b>{_money(budget)}</b></td>
         <td align="right">{_money(budget / ba) if ba else "—"}</td>
@@ -280,14 +320,17 @@ def _budget_vs_dynamic_section(snap: dict, *, title: str, detail_html: str = "")
     return (
         _h3(title)
         + summary
-        + _combined_fee_category_table(bcat, dcat)
-        + _pies_side_by_side(bcat, dcat)
+        + _combined_fee_category_table(bcat, dcat, language=lang)
+        + _pies_side_by_side(bcat, dcat, language=lang)
         + detail_html
     )
 
 
-def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
+def _l1_detail_table(
+    snap: dict, desc_by_l1: dict, area: float, *, language: str | None = None
+) -> str:
     """逐一级科目 预算/预算建面单方/本期动态/动态建面单方/差异/差异原因(动态报告§三)。"""
+    lang = _lang(language)
     detail = list(l1_detail_rows(snap, desc_by_l1, area))
     rows = ""
     for r in detail:
@@ -308,7 +351,7 @@ def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     tdev = round(td - tb, 2)
     tcolor = _RED if tdev > 0 else (_GREEN if tdev < 0 else "#000")
     foot = (
-        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
+        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>{_lbl('合计', lang)}</td>"
         f"<td align='right'>{_money(tb)}</td><td align='right'>—</td>"
         f"<td align='right'>{_money(td)}</td><td align='right'>—</td>"
         f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td><td></td></tr>"
@@ -316,21 +359,30 @@ def _l1_detail_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     return (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0; font-size:13px;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
-        f"<th align='left'>一级科目</th><th align='right'>预算金额</th><th align='right'>预算建面单方</th>"
-        f"<th align='right'>本期动态</th><th align='right'>动态建面单方</th>"
-        f"<th align='right'>差异金额</th><th align='left'>差异原因</th></tr>{rows}{foot}</table>"
+        f"<th align='left'>{_lbl('一级科目', lang)}</th><th align='right'>{_lbl('预算金额', lang)}</th><th align='right'>{_lbl('预算建面单方', lang)}</th>"
+        f"<th align='right'>{_lbl('本期动态', lang)}</th><th align='right'>{_lbl('动态建面单方', lang)}</th>"
+        f"<th align='right'>{_lbl('差异金额', lang)}</th><th align='left'>{_lbl('差异原因', lang)}</th></tr>{rows}{foot}</table>"
     )
 
 
-def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, hist_uri: str) -> str:
+def _prev_compare_section(
+    cmp: dict,
+    l1_now: dict,
+    l1_prev: dict,
+    bar_uri: str,
+    hist_uri: str,
+    *,
+    language: str | None = None,
+) -> str:
     """§四 与上期动态成本对比: 上期总动态 + 逐L1差异表(本次vs上次+原因) + 历次柱线图。"""
+    lang = _lang(language)
     if not cmp.get("has_previous"):
-        return _h3("三、与上期动态成本对比") + (
-            "<p style='color:#9aa0a6;'>本次为首次拍照，暂无上期对比。</p>"
+        return _h3(_lbl("三、与上期动态成本对比", lang)) + (
+            f"<p style='color:#9aa0a6;'>{_lbl('本次为首次拍照，暂无上期对比。', lang)}</p>"
             + (
-                _img(hist_uri, "历次趋势")
+                _img(hist_uri, _lbl("历次趋势", lang))
                 if hist_uri
-                else "<p style='color:#9aa0a6;'>暂无历次趋势。</p>"
+                else f"<p style='color:#9aa0a6;'>{_lbl('暂无历次趋势。', lang)}</p>"
             )
         )
     t = cmp.get("totals") or {}
@@ -358,7 +410,15 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
         d = round(now - prev, 2)
         c = _RED if d > 0 else (_GREEN if d < 0 else "#000")
         desc = (l1_now.get(k) or l1_prev.get(k) or {}).get("desc") or k
-        reason = "本期新增动态" if prev == 0 and now else ("动态回落" if d < 0 else "动态上升" if d > 0 else "无变化")
+        reason = (
+            _lbl("本期新增动态", lang)
+            if prev == 0 and now
+            else (
+                _lbl("动态回落", lang)
+                if d < 0
+                else _lbl("动态上升", lang) if d > 0 else _lbl("无变化", lang)
+            )
+        )
         rows += (
             f"<tr><td>{_esc(desc)}</td><td align='right'>{_money(prev)}</td>"
             f"<td align='right'>{_money(now)}</td>"
@@ -369,28 +429,31 @@ def _prev_compare_section(cmp: dict, l1_now: dict, l1_prev: dict, bar_uri: str, 
     tdelta = round(tnow - tprev, 2)
     tc = _RED if tdelta > 0 else (_GREEN if tdelta < 0 else "#000")
     foot = (
-        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>合计</td>"
+        f"<tr style='font-weight:bold; border-top:1px solid {_NAVY};'><td>{_lbl('合计', lang)}</td>"
         f"<td align='right'>{_money(tprev)}</td><td align='right'>{_money(tnow)}</td>"
         f"<td align='right' style='color:{tc};'>{_money(tdelta)}</td><td></td></tr>"
     )
     table = (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0; font-size:13px;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
-        f"<th align='left'>一级科目</th><th align='right'>上次动态</th><th align='right'>本次动态</th>"
-        f"<th align='right'>增减</th><th align='left'>原因</th></tr>{rows}{foot}</table>"
+        f"<th align='left'>{_lbl('一级科目', lang)}</th><th align='right'>{_lbl('上次动态', lang)}</th><th align='right'>{_lbl('本次动态', lang)}</th>"
+        f"<th align='right'>{_lbl('增减', lang)}</th><th align='left'>{_lbl('原因', lang)}</th></tr>{rows}{foot}</table>"
     )
     return (
-        _h3("三、与上期动态成本对比")
+        _h3(_lbl("三、与上期动态成本对比", lang))
         + head
         + table
-        + _img(bar_uri, "本次vs上次")
-        + _img(hist_uri, "历次趋势")
+        + _img(bar_uri, f"{_lbl('本次拍照', lang)} vs {_lbl('上次拍照', lang)}")
+        + _img(hist_uri, _lbl("历次趋势", lang))
     )
 
 
-def _warn_section(overruns: list) -> str:
+def _warn_section(overruns: list, *, language: str | None = None) -> str:
+    lang = _lang(language)
     if not overruns:
-        return _h3("四、成本预警", _GREEN) + "<p style='color:#2e7d32;'>✓ 无科目超预算，成本执行健康。</p>"
+        return _h3(_lbl("四、成本预警", lang), _GREEN) + (
+            f"<p style='color:#2e7d32;'>✓ {_lbl('无科目超预算，成本执行健康。', lang)}</p>"
+        )
     rows = "".join(
         f"<tr><td>{_esc(r['code'])}</td><td>{_esc(r['desc'])}</td>"
         f"<td align='right'>{_money(r['budget'])}</td>"
@@ -398,18 +461,21 @@ def _warn_section(overruns: list) -> str:
         f"<td align='right' style='color:{_RED};'><b>{_money(r['overrun'])}</b></td></tr>"
         for r in overruns
     )
-    return _h3(f"四、成本预警（动态超预算 {len(overruns)} 项）", _RED) + (
+    return _h3(
+        _txt("report.html.section.warn_over_budget", lang).format(count=len(overruns)), _RED
+    ) + (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:#FDECEA; color:{_RED};'>"
-        f"<th align='left'>Cost Code</th><th align='left'>科目</th>"
-        f"<th align='right'>预算</th><th align='right'>动态成本</th><th align='right'>超支</th>"
+        f"<th align='left'>Cost Code</th><th align='left'>{_lbl('科目', lang)}</th>"
+        f"<th align='right'>{_lbl('预算', lang)}</th><th align='right'>{_lbl('动态成本', lang)}</th><th align='right'>{_lbl('超支', lang)}</th>"
         f"</tr>{rows}</table>"
     )
 
 
-def _detail_section(devs: list) -> str:
+def _detail_section(devs: list, *, language: str | None = None) -> str:
     if not devs:
         return ""
+    lang = _lang(language)
     rows = ""
     for r in devs:
         dev = r["deviation"]
@@ -420,16 +486,17 @@ def _detail_section(devs: list) -> str:
             f"<td align='right'>{_money(r['dynamic'])}</td>"
             f"<td align='right' style='color:{color};'>{_money(dev)}</td></tr>"
         )
-    return _h3("关键明细（偏差最大）") + (
+    return _h3(_lbl("关键明细（偏差最大）", lang)) + (
         f"<table cellspacing='0' cellpadding='5' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:{_HEAD_BG}; color:{_NAVY};'>"
-        f"<th align='left'>Cost Code</th><th align='left'>科目</th>"
-        f"<th align='right'>预算</th><th align='right'>动态成本</th><th align='right'>偏差</th>"
+        f"<th align='left'>Cost Code</th><th align='left'>{_lbl('科目', lang)}</th>"
+        f"<th align='right'>{_lbl('预算', lang)}</th><th align='right'>{_lbl('动态成本', lang)}</th><th align='right'>{_lbl('偏差', lang)}</th>"
         f"</tr>{rows}</table>"
     )
 
 
-def _project_block(proj: dict) -> str:
+def _project_block(proj: dict, *, language: str | None = None) -> str:
+    lang = _lang(language)
     snap = proj.get("snapshot") or {}
     prev = proj.get("previous")
     desc_by_l1 = proj.get("desc_by_l1") or {}
@@ -440,31 +507,41 @@ def _project_block(proj: dict) -> str:
     area = _area(snap.get("project_info") or {}, "building_area")
     header = (
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
-        f"项目报告 · {_esc(snap.get('project_name'))}</h2>"
+        f"{_lbl('项目报告', lang)} · {_esc(snap.get('project_name'))}</h2>"
     )
     # 条20: 合并「二预算」+「三动态对比」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐L1明细+柱图)。
     detail = (
-        "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级科目）</p>"
-        + _l1_detail_table(snap, desc_by_l1, area)
-        + _img(bar_budget_vs_dynamic_png(l1_now), "动态vs预算")
+        f"<p style='margin:8px 0 2px; font-weight:bold;'>{_lbl('预算与动态对比明细（一级科目）', lang)}</p>"
+        + _l1_detail_table(snap, desc_by_l1, area, language=lang)
+        + _img(
+            bar_budget_vs_dynamic_png(l1_now, language=lang),
+            _lbl("动态vs预算", lang),
+        )
     )
     return (
         header
-        + _info_section(snap)
-        + _budget_vs_dynamic_section(snap, title="二、预算与动态成本对比", detail_html=detail)
-        + _detail_section(large_deviation_rows(snap, top_n=10))
+        + _info_section(snap, language=lang)
+        + _budget_vs_dynamic_section(
+            snap,
+            title=_lbl("二、预算与动态成本对比", lang),
+            detail_html=detail,
+            language=lang,
+        )
+        + _detail_section(large_deviation_rows(snap, top_n=10), language=lang)
         + _prev_compare_section(
             cmp,
             l1_now,
             l1_prev,
-            bar_current_vs_previous_png(l1_now, l1_prev),
-            history_png(series),
+            bar_current_vs_previous_png(l1_now, l1_prev, language=lang),
+            history_png(series, language=lang),
+            language=lang,
         )
-        + _warn_section(snapshot_overrun_rows(snap))
+        + _warn_section(snapshot_overrun_rows(snap), language=lang)
     )
 
 
-def _multi_summary(projects: list) -> str:
+def _multi_summary(projects: list, *, language: str | None = None) -> str:
+    lang = _lang(language)
     rows = ""
     tot_b = tot_d = 0.0
     for proj in projects:
@@ -481,40 +558,41 @@ def _multi_summary(projects: list) -> str:
             f"<td align='right' style='{over}'>{_money(d)}</td></tr>"
         )
     over_t = f"color:{_RED};" if tot_d > tot_b else ""
-    return _h3("多项目汇总") + (
+    return _h3(_lbl("多项目汇总", lang)) + (
         f"<table cellspacing='0' cellpadding='6' style='border-collapse:collapse; margin:6px 0;'>"
         f"<tr style='background:{_NAVY}; color:#fff;'>"
-        f"<th align='left'>项目</th><th align='right'>预算</th><th align='right'>动态成本</th></tr>"
+        f"<th align='left'>{_lbl('项目', lang)}</th><th align='right'>{_lbl('预算', lang)}</th><th align='right'>{_lbl('动态成本', lang)}</th></tr>"
         f"{rows}"
-        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>合计</td>"
+        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>{_lbl('合计', lang)}</td>"
         f"<td align='right'>{_money(tot_b)}</td>"
         f"<td align='right' style='{over_t}'>{_money(tot_d)}</td></tr>"
         f"</table>"
     )
 
 
-def render_dynamic_report_html(report: dict) -> str:
+def render_dynamic_report_html(report: dict, *, language: str | None = None) -> str:
     """完整动态成本报告 HTML（决策 26–29）。
 
     ``report`` = ``{title, generated_by, generated_at, projects:[{snapshot, previous, history,
     desc_by_l1}]}``。单项目 = projects 长度 1; 多项目自动加「多项目汇总」节(决策 29)。每项目含
     项目信息/成本总览(饼图)/动态对比(图a)/上期对比(图b)/成本预警/关键明细/历次趋势(图c)。
     """
+    lang = _lang(language)
     report = report or {}
     projects = report.get("projects") or []
     cover = (
-        f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or '成本报告')}</h1>"
-        f"<p style='color:{_GREY}; margin-top:0;'>编制人：{_esc(report.get('generated_by')) or '—'}　"
-        f"生成时间：{_esc(report.get('generated_at')) or '—'}</p>"
-        f"{_snapshot_meta_line(report)}"
+        f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or _lbl('成本报告', lang))}</h1>"
+        f"<p style='color:{_GREY}; margin-top:0;'>{_lbl('编制人', lang)}: {_esc(report.get('generated_by')) or '—'} · "
+        f"{_lbl('生成时间', lang)}: {_esc(report.get('generated_at')) or '—'}</p>"
+        f"{_snapshot_meta_line(report, language=lang)}"
     )
     body = [cover]
     if len(projects) > 1:
-        body.append(_multi_summary(projects))
+        body.append(_multi_summary(projects, language=lang))
     for proj in projects:
-        body.append(_project_block(proj))
+        body.append(_project_block(proj, language=lang))
     if not projects:
-        body.append("<p style='color:#9aa0a6;'>没有可生成报告的项目。</p>")
+        body.append(f"<p style='color:#9aa0a6;'>{_lbl('没有可生成报告的项目。', lang)}</p>")
     return (
         "<div style='font-family:Microsoft YaHei, sans-serif; color:#202124; max-width:720px;'>"
         + "".join(body)
@@ -527,8 +605,9 @@ def render_dynamic_report_html(report: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _auto_comment(snap: dict, series: dict) -> str:
+def _auto_comment(snap: dict, series: dict, *, language: str | None = None) -> str:
     """规则化自动点评(无 AI, 决策 22/31): 总体超支/结余% + 最大超支科目 + 历次趋势。"""
+    lang = _lang(language)
     totals = snap.get("totals") or {}
     budget = totals.get("budget", 0.0) or 0.0
     dynamic = total_dynamic(totals)  # 科目视角合计口径(非各码动态之和)
@@ -536,33 +615,60 @@ def _auto_comment(snap: dict, series: dict) -> str:
     if budget:
         dev = dynamic - budget
         pct = abs(dev / budget * 100)
-        verb = "超支" if dev > 0 else ("结余" if dev < 0 else "持平")
+        verb = _lbl("超支", lang) if dev > 0 else (_lbl("结余", lang) if dev < 0 else _lbl("持平", lang))
         parts.append(
-            f"项目动态成本 {_money(dynamic)}，较预算 {_money(budget)} {verb} {_money(abs(dev))}（{pct:.1f}%）。"
+            _txt("report.html.auto_comment.compare", lang).format(
+                dynamic=_money(dynamic),
+                budget=_money(budget),
+                verb=verb,
+                amount=_money(abs(dev)),
+                pct=pct,
+            )
         )
     else:
-        parts.append(f"项目动态成本 {_money(dynamic)}（暂无预算对比基准）。")
+        parts.append(_txt("report.html.auto_comment.no_budget", lang).format(dynamic=_money(dynamic)))
     overruns = snapshot_overrun_rows(snap)
     if overruns:
         t = overruns[0]
         parts.append(
-            f"超支最大科目：{_esc(t['code'])} {_esc(t['desc'])}（超支 {_money(t['overrun'])}）。"
+            _txt("report.html.auto_comment.top_overrun", lang).format(
+                code=_esc(t["code"]),
+                desc=_esc(t["desc"]),
+                amount=_money(t["overrun"]),
+            )
         )
     dyns = series.get("dynamics") or []
     if len(dyns) >= 2:
         first, last = dyns[0], dyns[-1]
-        tr = "上升" if last > first else ("下降" if last < first else "持平")
-        parts.append(
-            f"历次拍照动态成本从 {_money(first)} {tr}到 {_money(last)}（共 {len(dyns)} 次拍照）。"
-        )
+        if last > first:
+            parts.append(
+                _txt("report.html.auto_comment.history.up", lang).format(
+                    first=_money(first), last=_money(last), count=len(dyns)
+                )
+            )
+        elif last < first:
+            parts.append(
+                _txt("report.html.auto_comment.history.down", lang).format(
+                    first=_money(first), last=_money(last), count=len(dyns)
+                )
+            )
+        else:
+            parts.append(
+                _txt("report.html.auto_comment.history.flat", lang).format(
+                    first=_money(first), count=len(dyns)
+                )
+            )
     return " ".join(parts)
 
 
-def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
+def _hierarchy_table(
+    snap: dict, desc_by_l1: dict, area: float, *, language: str | None = None
+) -> str:
     """逐 一级/二级/三级 科目对比表(后评估§三): 科目(缩进) / 预算 / 预算建面单方 / 总动态 /
     动态建面单方 / 差异金额 / **预算超支 / 预算结余** / 差异原因 / 总结分析。
     owner 2026-06-24 大改造规则 7: 加超支/结余两列(与原差异列并存; 严格 > 显, 否则 —)。
     L1 加粗深底, L2 次底, L3 普通。"""
+    lang = _lang(language)
     rows = ""
     tb = td = 0.0
     tovr = tsur = 0.0
@@ -611,7 +717,7 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     tovr_txt = f"<span style='color:{_RED};'>{_money(tovr)}</span>" if tovr > 0 else "—"
     tsur_txt = f"<span style='color:{_GREEN};'>{_money(tsur)}</span>" if tsur > 0 else "—"
     foot = (
-        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>合计</td>"
+        f"<tr style='font-weight:bold; border-top:2px solid {_NAVY};'><td>{_lbl('合计', lang)}</td>"
         f"<td align='right'>{_money(tb)}</td><td align='right'>—</td>"
         f"<td align='right'>{_money(td)}</td><td align='right'>—</td>"
         f"<td align='right' style='color:{tcolor};'>{_money(tdev)}</td>"
@@ -621,62 +727,69 @@ def _hierarchy_table(snap: dict, desc_by_l1: dict, area: float) -> str:
     return (
         f"<table cellspacing='0' cellpadding='4' style='border-collapse:collapse; margin:6px 0; font-size:12px;'>"
         f"<tr style='background:{_NAVY}; color:#fff;'>"
-        f"<th align='left'>科目（一/二/三级）</th><th align='right'>预算金额</th>"
-        f"<th align='right'>预算建面单方</th><th align='right'>总动态成本</th>"
-        f"<th align='right'>动态建面单方</th><th align='right'>差异金额</th>"
-        f"<th align='right'>预算超支</th><th align='right'>预算结余</th>"
-        f"<th align='left'>差异原因</th><th align='left'>总结分析</th></tr>{rows}{foot}</table>"
+        f"<th align='left'>{_lbl('科目（一/二/三级）', lang)}</th><th align='right'>{_lbl('预算金额', lang)}</th>"
+        f"<th align='right'>{_lbl('预算建面单方', lang)}</th><th align='right'>{_lbl('总动态成本', lang)}</th>"
+        f"<th align='right'>{_lbl('动态建面单方', lang)}</th><th align='right'>{_lbl('差异金额', lang)}</th>"
+        f"<th align='right'>{_lbl('预算超支', lang)}</th><th align='right'>{_lbl('预算结余', lang)}</th>"
+        f"<th align='left'>{_lbl('差异原因', lang)}</th><th align='left'>{_lbl('总结分析', lang)}</th></tr>{rows}{foot}</table>"
     )
 
 
-def _post_project_block(proj: dict) -> str:
+def _post_project_block(proj: dict, *, language: str | None = None) -> str:
+    lang = _lang(language)
     snap = proj.get("snapshot") or {}
     desc_by_l1 = proj.get("desc_by_l1") or {}
     series = snapshot_history_series(proj.get("history") or [])
     area = _area(snap.get("project_info") or {}, "building_area")
     header = (
         f"<h2 style='color:{_NAVY}; border-bottom:2px solid {_NAVY}; padding-bottom:3px;'>"
-        f"成本后评估 · {_esc(snap.get('project_name'))}</h2>"
+        f"{_lbl('成本后评估', lang)} · {_esc(snap.get('project_name'))}</h2>"
     )
     # 条21: 合并「二预算」+「三动态对比(决算)」为一节(汇总 + 预算|动态费用类别表 + 并排饼图 + 逐一二三级明细)。
     detail = (
-        "<p style='margin:8px 0 2px; font-weight:bold;'>预算与动态对比明细（一级 / 二级 / 三级科目）</p>"
-        + _hierarchy_table(snap, desc_by_l1, area)
+        f"<p style='margin:8px 0 2px; font-weight:bold;'>{_lbl('预算与动态对比明细（一级 / 二级 / 三级科目）', lang)}</p>"
+        + _hierarchy_table(snap, desc_by_l1, area, language=lang)
     )
     return (
         header
-        + _info_section(snap)
-        + _budget_vs_dynamic_section(snap, title="二、预算与动态成本对比（决算）", detail_html=detail)
-        + _h3("历次拍照成本演变")
-        + (
-            _img(history_png(series), "历次演变")
-            or "<p style='color:#9aa0a6;'>仅一次拍照，暂无演变趋势。</p>"
+        + _info_section(snap, language=lang)
+        + _budget_vs_dynamic_section(
+            snap,
+            title=_lbl("二、预算与动态成本对比（决算）", lang),
+            detail_html=detail,
+            language=lang,
         )
-        + _h3("评估总结")
-        + f"<p style='line-height:1.7;'>{_esc(_auto_comment(snap, series))}</p>"
+        + _h3(_lbl("历次拍照成本演变", lang))
+        + (
+            _img(history_png(series, language=lang), _lbl("历次演变", lang))
+            or f"<p style='color:#9aa0a6;'>{_lbl('仅一次拍照，暂无演变趋势。', lang)}</p>"
+        )
+        + _h3(_lbl("评估总结", lang))
+        + f"<p style='line-height:1.7;'>{_esc(_auto_comment(snap, series, language=lang))}</p>"
     )
 
 
-def render_post_eval_html(report: dict) -> str:
+def render_post_eval_html(report: dict, *, language: str | None = None) -> str:
     """成本后评估 HTML（决策 31）：预算 vs 最新动态决算对比 + 历次拍照全程演变 + 自动点评。
 
     入参同 ``render_dynamic_report_html``（共用 ``report`` 结构）。多项目自动加汇总节。
     """
+    lang = _lang(language)
     report = report or {}
     projects = report.get("projects") or []
     cover = (
-        f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>成本后评估</h1>"
-        f"<p style='color:{_GREY}; margin-top:0;'>编制人：{_esc(report.get('generated_by')) or '—'}　"
-        f"生成时间：{_esc(report.get('generated_at')) or '—'}</p>"
-        f"{_snapshot_meta_line(report)}"
+        f"<h1 style='color:{_NAVY}; margin-bottom:2px;'>{_esc(report.get('title') or _lbl('成本后评估', lang))}</h1>"
+        f"<p style='color:{_GREY}; margin-top:0;'>{_lbl('编制人', lang)}: {_esc(report.get('generated_by')) or '—'} · "
+        f"{_lbl('生成时间', lang)}: {_esc(report.get('generated_at')) or '—'}</p>"
+        f"{_snapshot_meta_line(report, language=lang)}"
     )
     body = [cover]
     if len(projects) > 1:
-        body.append(_multi_summary(projects))
+        body.append(_multi_summary(projects, language=lang))
     for proj in projects:
-        body.append(_post_project_block(proj))
+        body.append(_post_project_block(proj, language=lang))
     if not projects:
-        body.append("<p style='color:#9aa0a6;'>没有可评估的项目。</p>")
+        body.append(f"<p style='color:#9aa0a6;'>{_lbl('没有可评估的项目。', lang)}</p>")
     return (
         "<div style='font-family:Microsoft YaHei, sans-serif; color:#202124; max-width:720px;'>"
         + "".join(body)

@@ -1,11 +1,11 @@
-"""大改造III D-M3: 成本报告导出(PDF / Word.doc / base64图注册)。"""
+"""Focused tests for cost report PDF/Word export helpers."""
 
 import os
 import tempfile
 import unittest
 
+import pytest
 from PyQt6.QtGui import QTextDocument
-from PyQt6.QtWidgets import QApplication
 
 from costflow.services.cost_report_charts import pie_png
 from costflow.services.report_export import (
@@ -15,7 +15,7 @@ from costflow.services.report_export import (
     word_doc_html,
 )
 
-_app = QApplication.instance() or QApplication([])
+pytestmark = pytest.mark.usefixtures("qapp")
 
 _REPORT = "<div><h1>成本报告</h1><table><tr><td>钢筋</td><td>100.00</td></tr></table>{img}</div>"
 
@@ -32,6 +32,14 @@ class WordDocTest(unittest.TestCase):
         self.assertIn("charset='utf-8'", out)
         self.assertIn("<p>报告正文</p>", out)
 
+    def test_word_doc_html_supports_explicit_english_title(self):
+        out = word_doc_html("<p>Body</p>", language="en")
+        self.assertIn("<title>Cost Report</title>", out)
+
+    def test_word_doc_html_prefers_explicit_document_title(self):
+        out = word_doc_html("<p>Body</p>", document_title="Dynamic Cost Report")
+        self.assertIn("<title>Dynamic Cost Report</title>", out)
+
     def test_export_word_doc_writes_file(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "report.doc")
@@ -42,17 +50,25 @@ class WordDocTest(unittest.TestCase):
             self.assertIn("成本报告", content)
             self.assertIn("钢筋", content)
 
+    def test_export_word_doc_writes_english_title_when_requested(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "report.doc")
+            self.assertTrue(export_word_doc("<p>Body</p>", path, language="en"))
+            with open(path, encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("<title>Cost Report</title>", content)
+
 
 class RegisterImagesTest(unittest.TestCase):
     def test_registers_base64_images(self):
         html = _report_with_image()
         doc = QTextDocument()
-        n = register_data_images(doc, html)
-        self.assertEqual(n, 1)  # 一张饼图被注册
+        count = register_data_images(doc, html)
+        self.assertEqual(count, 1)
 
     def test_no_images_zero(self):
         doc = QTextDocument()
-        self.assertEqual(register_data_images(doc, "<p>无图</p>"), 0)
+        self.assertEqual(register_data_images(doc, "<p>No image</p>"), 0)
 
 
 class ExportPdfTest(unittest.TestCase):
@@ -63,11 +79,10 @@ class ExportPdfTest(unittest.TestCase):
             self.assertTrue(os.path.exists(path))
             with open(path, "rb") as f:
                 head = f.read(5)
-            self.assertEqual(head[:4], b"%PDF")  # 真 PDF
+            self.assertEqual(head[:4], b"%PDF")
             self.assertGreater(os.path.getsize(path), 500)
 
     def test_pdf_actually_embeds_image(self):
-        # 带图 PDF 应显著大于无图 PDF —— 证明 register_data_images + 渲染顺序生效, 图真嵌入。
         with tempfile.TemporaryDirectory() as d:
             with_img = os.path.join(d, "with.pdf")
             no_img = os.path.join(d, "no.pdf")

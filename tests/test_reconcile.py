@@ -1,11 +1,25 @@
-"""硬化 C 同步对账 —— 本机 vs 云端逐表行数比对(对不上标红的底层逻辑)。"""
-
 from __future__ import annotations
 
+import re
+
 import pytest
+from PyQt6.QtWidgets import QMessageBox
 
 from costflow.db import MasterDataMirrorDAO, open_db
-from costflow.services.reconcile import RECONCILE_TABLES, reconcile, summarize
+from costflow.services.i18n import label, set_language
+from costflow.services.reconcile import (
+    RECONCILE_TABLES,
+    ContentReconcile,
+    reconcile,
+    summarize,
+)
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _assert_no_cjk(texts: list[str], *, where: str) -> None:
+    bad = [text for text in texts if text and CJK_RE.search(text)]
+    assert not bad, f"{where} still has untranslated Chinese system text: {bad}"
 
 
 class _FakeCloud:
@@ -15,10 +29,10 @@ class _FakeCloud:
         self._counts = counts
 
     def remote_count(self, table, *, exclude_deleted=False, user_modified_only=False):
-        v = self._counts.get(table)
-        if isinstance(v, Exception):
-            raise v
-        return int(v or 0)
+        value = self._counts.get(table)
+        if isinstance(value, Exception):
+            raise value
+        return int(value or 0)
 
 
 def _seed_cell_state(db, record_id, column="x"):
@@ -33,9 +47,9 @@ def test_reconcile_match_and_mismatch(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project("local", "S1", "A", source="import")
-    dao.upsert_project("local", "S2", "B", source="import")  # 本机 2 行
-    _seed_cell_state(db, 1)  # 本机 cell_state 1 行
-    cloud = _FakeCloud({"cloud_project_master": 2, "cell_state": 3})  # cell_state 云端 3
+    dao.upsert_project("local", "S2", "B", source="import")
+    _seed_cell_state(db, 1)
+    cloud = _FakeCloud({"cloud_project_master": 2, "cell_state": 3})
     res = reconcile(cloud, db, tables=("cloud_project_master", "cell_state"))
     by = {r.table: r for r in res}
     assert by["cloud_project_master"].match is True
@@ -48,16 +62,12 @@ def test_reconcile_match_and_mismatch(tmp_path):
 
 
 def test_reconcile_excludes_tombstones(tmp_path):
-    """对账只数**有效行**(is_deleted=0): 软删的行不计入 → 墓碑不会把本机数字虚高(两边同口径)。
-
-    新口径(硬化 C 修正): 各机软删的东西不同、存量去重会产生大量本机墓碑、服务器保留期会清云端旧墓碑,
-    若把墓碑计入两边迟早对不上。只数当前有效行 = 用户真正关心的活数据。"""
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project("local", "S1", "A", source="import")
-    dao.upsert_project("local", "S2", "B", source="import")  # 本机 2 活
-    dao.soft_delete_project("local", "S1")  # 软删 1 → 有效 1(墓碑不计)
-    cloud = _FakeCloud({"cloud_project_master": 1})  # 云端有效 1
+    dao.upsert_project("local", "S2", "B", source="import")
+    dao.soft_delete_project("local", "S1")
+    cloud = _FakeCloud({"cloud_project_master": 1})
     res = reconcile(cloud, db, tables=("cloud_project_master",))
     assert res[0].local == 1 and res[0].match is True
     db.close()
@@ -68,7 +78,7 @@ def test_reconcile_remote_error_is_isolated(tmp_path):
     cloud = _FakeCloud({"cloud_project_master": RuntimeError("no such table")})
     res = reconcile(cloud, db, tables=("cloud_project_master",))
     assert res[0].error and "no such table" in res[0].error
-    assert res[0].match is False  # 出错算对不上
+    assert res[0].match is False
     db.close()
 
 
@@ -86,15 +96,108 @@ def test_reconcile_dialog_renders(qapp, tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project("local", "S1", "A", source="import")
-    # 全表都给个云端数: project_master 对得上(1), 其余 0(本机也 0, 对得上)。
-    counts = {t: 0 for t in RECONCILE_TABLES}
+    counts = {table: 0 for table in RECONCILE_TABLES}
     counts["cloud_project_master"] = 1
     dlg = ReconcileDialog(_FakeCloud(counts), db)
     try:
         assert dlg.table.rowCount() == len(counts)
-        # 找到项目主数据那行, 状态应是一致。
-        labels = [dlg.table.item(r, 0).text() for r in range(dlg.table.rowCount())]
-        assert "项目主数据" in labels
+        labels = [dlg.table.item(row, 0).text() for row in range(dlg.table.rowCount())]
+        assert label("项目主数据") in labels
     finally:
         dlg.close()
     db.close()
+
+
+def test_reconcile_dialog_is_english_in_english_mode(qapp, tmp_path, monkeypatch):
+    import costflow.views.reconcile_dialog as reconcile_dialog
+
+    infos: list[tuple[str, str]] = []
+    questions: list[tuple[str, str]] = []
+    warnings: list[tuple[str, str]] = []
+
+    db = open_db(str(tmp_path / "t.db"))
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project("local", "S1", "A", source="import")
+    counts = {table: 0 for table in RECONCILE_TABLES}
+    counts["cloud_project_master"] = 1
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: infos.append((title, text))),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: warnings.append((title, text))),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda _parent, title, text, *args, **kwargs: (
+                questions.append((title, text)) or QMessageBox.StandardButton.Yes
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        reconcile_dialog,
+        "content_reconcile",
+        lambda *_args, **_kwargs: [
+            ContentReconcile(
+                table="cloud_project_master",
+                entity_type="project",
+                rev_mismatch=["P1"],
+            )
+        ],
+    )
+
+    class _FakeSyncEngine:
+        def __init__(self, cloud, db):
+            self.cloud = cloud
+            self.db = db
+
+        def reconcile_and_converge(self, progress=None):
+            if progress:
+                progress("Running")
+            return {
+                "push": {"pushed": 1},
+                "pulled_first": {"applied": 2},
+            }
+
+    monkeypatch.setattr("costflow.services.sync_engine.SyncEngine", _FakeSyncEngine)
+
+    dlg = None
+    try:
+        set_language("en")
+        dlg = reconcile_dialog.ReconcileDialog(_FakeCloud(counts), db)
+        texts = [
+            dlg.windowTitle(),
+            dlg._hint.text(),
+            dlg.btn_converge.text(),
+            dlg.btn_converge.toolTip(),
+            dlg.btn_deep_check.text(),
+            dlg.btn_deep_check.toolTip(),
+            dlg.btn_refresh.text(),
+            dlg.lbl_status.text(),
+        ]
+        texts.extend(
+            dlg.table.horizontalHeaderItem(i).text() for i in range(dlg.table.columnCount())
+        )
+        for row in range(dlg.table.rowCount()):
+            texts.append(dlg.table.item(row, 0).text())
+            texts.append(dlg.table.item(row, 4).text())
+        _assert_no_cjk(texts, where="reconcile dialog")
+
+        dlg.deep_check()
+        dlg.converge()
+    finally:
+        set_language("zh")
+        if dlg is not None:
+            dlg.close()
+        db.close()
+
+    _assert_no_cjk(
+        [value for pair in infos + questions + warnings for value in pair],
+        where="reconcile prompts",
+    )

@@ -56,6 +56,18 @@ class _TopBarButton(QToolButton):
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_anim)
 
+    def _sync_width(self) -> None:
+        fm = QFontMetrics(QFont(theme.FONT_STACK.split(",")[0].strip('"'), 10))
+        self.setMinimumWidth(20 + 8 + fm.horizontalAdvance(self._label) + 30)
+
+    def label(self) -> str:
+        return self._label
+
+    def set_label(self, label: str) -> None:
+        self._label = label
+        self._sync_width()
+        self.update()
+
     def setMenu(self, menu: QMenu) -> None:  # type: ignore[override]
         super().setMenu(menu)
         menu.aboutToShow.connect(self._on_menu_show)
@@ -128,6 +140,25 @@ class _TopBarButton(QToolButton):
         p.end()
 
 
+def _apply_menu_style(menu: QMenu) -> None:
+    menu.setObjectName("TopBarMenu")
+    menu.setStyleSheet(
+        f"""QMenu {{ background: {theme.SURFACE}; border: 1px solid {theme.LINE_STRONG};
+             border-radius: 8px; padding: 5px; }}
+            QMenu::item {{ padding: 6px 28px 6px 22px; border-radius: 5px; color: {theme.INK_BODY}; }}
+            QMenu::item:selected {{ background: {theme.ACCENT_SOFT}; color: {theme.ACCENT}; }}
+            QMenu::separator {{ height: 1px; background: {theme.LINE}; margin: 4px 6px; }}"""
+    )
+
+
+def _lang_toggle_label() -> str:
+    from costflow.services.i18n import is_english
+
+    return _t("common.lang_toggle_to_zh", "Chinese") if is_english() else _t(
+        "common.lang_toggle_to_en", "EN"
+    )
+
+
 def build_top_bar(window) -> QWidget:
     """构建并返回主窗口顶部自定义深色顶栏(经 ``setMenuWidget`` 装入)。"""
     bar = QWidget(window)
@@ -149,23 +180,18 @@ def build_top_bar(window) -> QWidget:
     h.setContentsMargins(10, 4, 10, 4)
     h.setSpacing(2)
 
+    menu_buttons: list[_TopBarButton] = []
     for label, icon_kind, menu in build_menus(window, bar):
-        menu.setObjectName("TopBarMenu")
-        menu.setStyleSheet(
-            f"""QMenu {{ background: {theme.SURFACE}; border: 1px solid {theme.LINE_STRONG};
-                 border-radius: 8px; padding: 5px; }}
-                QMenu::item {{ padding: 6px 28px 6px 22px; border-radius: 5px; color: {theme.INK_BODY}; }}
-                QMenu::item:selected {{ background: {theme.ACCENT_SOFT}; color: {theme.ACCENT}; }}
-                QMenu::separator {{ height: 1px; background: {theme.LINE}; margin: 4px 6px; }}"""
-        )
+        _apply_menu_style(menu)
         btn = _TopBarButton(label, icon_kind, bar)
         btn.setMenu(menu)
         h.addWidget(btn)
+        menu_buttons.append(btn)
 
     h.addStretch(1)
 
-    # 语言切换(地球图标 + 中/EN)
-    lang = _TopBarButton(_t("menu.language", "中 / EN"), "globe", bar)
+    # 语言切换(地球图标 + 目标语言)
+    lang = _TopBarButton(_lang_toggle_label(), "globe", bar)
     fn_lang = getattr(window, "_v2_toggle_language", None)
     if fn_lang is not None:
         lang.clicked.connect(lambda _=False, f=fn_lang: f())
@@ -200,4 +226,21 @@ def build_top_bar(window) -> QWidget:
         )
         h.addWidget(acct)
 
+    def _retranslate() -> None:
+        for btn, (label, _icon_kind, menu) in zip(
+            menu_buttons,
+            build_menus(window, bar),
+            strict=True,
+        ):
+            old_menu = btn.menu()
+            _apply_menu_style(menu)
+            btn.set_label(label)
+            btn.setMenu(menu)
+            if old_menu is not None and old_menu is not menu:
+                old_menu.deleteLater()
+        lang.set_label(_lang_toggle_label())
+
+    bar._menu_buttons = menu_buttons  # type: ignore[attr-defined]
+    bar._lang_button = lang  # type: ignore[attr-defined]
+    bar.retranslate = _retranslate  # type: ignore[attr-defined]
     return bar

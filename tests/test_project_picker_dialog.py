@@ -1,11 +1,15 @@
 """大改造III 反馈5: 成本拍照项目选择浮层(搜索 + 类型/经办人筛选 + 单/多选)。"""
 
+import re
 import unittest
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QPushButton
 
+from costflow.services.i18n import set_language
 from costflow.views.project_picker_dialog import ProjectPickerDialog
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 _app = QApplication.instance() or QApplication([])
 
@@ -65,6 +69,29 @@ class ProjectPickerDialogTest(unittest.TestCase):
         self.addCleanup(dlg.deleteLater)
         dlg._list.item(1).setSelected(True)
         self.assertEqual(dlg.selected_ids(), ["S0002"])
+
+    def test_english_mode_retranslates_system_text(self):
+        set_language("en")
+        self.addCleanup(lambda: set_language("zh"))
+        dlg = ProjectPickerDialog(_projects(), multi=True)
+        self.addCleanup(dlg.deleteLater)
+        texts = [
+            dlg.windowTitle(),
+            dlg._type_cb.itemText(0),
+            dlg._owner_cb.itemText(0),
+            dlg._search.placeholderText(),
+            dlg._count.text(),
+        ]
+        texts.extend(widget.text() for widget in dlg.findChildren(QPushButton) if widget.text())
+        self.assertEqual(texts[0], "Choose Project")
+        self.assertEqual(texts[1], "All")
+        self.assertEqual(texts[2], "All")
+        self.assertEqual(texts[3], "Search project name / ID...")
+        self.assertEqual(texts[4], "0 selected")
+        self.assertFalse(
+            any(CJK_RE.search(text) for text in texts),
+            f"project picker still contains Chinese system text: {texts}",
+        )
 
 
 if __name__ == "__main__":

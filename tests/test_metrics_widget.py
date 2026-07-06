@@ -111,6 +111,16 @@ class MetricsWidgetSmokeTest(unittest.TestCase):
         self.assertEqual([s.name for s in sheets], [w.TAB_CONTRACT])
         self.assertTrue(sheets[0].rows)
 
+    def test_export_current_sheet_english_name_and_total_label(self):
+        w = MetricsViewWidget()
+        w.load(*_tables())
+        w._tabs.setCurrentIndex(2)
+
+        sheets = w.export_current_sheet(language="en")
+
+        self.assertEqual([s.name for s in sheets], ["Per Contract"])
+        self.assertEqual(sheets[0].rows[-1][0].value, "Total (Current Filter)")
+
     def test_contract_filter_button_is_small_tab_button(self):
         w = MetricsViewWidget()
         w.load(*_tables())

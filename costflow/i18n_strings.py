@@ -7,10 +7,8 @@ owner 决策 4: 仅界面英文(数据值不译)。本表是单一来源, 按模
 
 from __future__ import annotations
 
-from typing import Dict
-
 # 视角名(常用视角栏 + 视角切换)。key 用既有 action_id 同名后缀, 便于查找。
-VIEW_NAMES: Dict[str, Dict[str, str]] = {
+VIEW_NAMES: dict[str, dict[str, str]] = {
     "view.cost_summary": {"zh": "成本汇总", "en": "Cost Summary"},
     "view.project_info": {"zh": "项目信息", "en": "Project Info"},
     "view.project_budget": {"zh": "项目预算", "en": "Project Budget"},
@@ -27,7 +25,7 @@ VIEW_NAMES: Dict[str, Dict[str, str]] = {
 }
 
 # 常用按钮 / 通用动作。
-COMMON: Dict[str, Dict[str, str]] = {
+COMMON: dict[str, dict[str, str]] = {
     "common.views_label": {"zh": "常用视角：", "en": "Views:"},
     "common.import_excel": {"zh": "从 Excel 导入…", "en": "Import from Excel…"},
     "common.add_row": {"zh": "新增行", "en": "Add Row"},
@@ -43,7 +41,7 @@ COMMON: Dict[str, Dict[str, str]] = {
     "common.export": {"zh": "导出", "en": "Export"},
     # 语言切换按钮自身(中文界面显示「EN」提示切到英文, 英文界面显示「中」)。
     "common.lang_toggle_to_en": {"zh": "EN", "en": "EN"},
-    "common.lang_toggle_to_zh": {"zh": "中", "en": "中"},
+    "common.lang_toggle_to_zh": {"zh": "中", "en": "Chinese"},
     "common.lang_toggle_tip": {
         "zh": "切换界面语言（中 / English）",
         "en": "Switch UI language (中 / English)",
@@ -55,7 +53,7 @@ COMMON: Dict[str, Dict[str, str]] = {
 
 
 # 顶部工具栏(E-M1): 按钮 + 下拉菜单项 + 计数器。emoji 字形保留(语言中性)。
-TOOLBAR: Dict[str, Dict[str, str]] = {
+TOOLBAR: dict[str, dict[str, str]] = {
     "tb.auto_update": {"zh": "⟳ 自动更新 ▾", "en": "⟳ Auto Update ▾"},
     "tb.import_help": {"zh": "⤓ 导入格式", "en": "⤓ Import Format"},
     "tb.import_help.tip": {
@@ -148,7 +146,7 @@ TOOLBAR: Dict[str, Dict[str, str]] = {
 
 # 列名 / 分组名(E-M2): 已硬编码在 grid_columns.py 158 处, 按**中文原文 → 英文**反查翻译,
 # 渲染期 grid 用 i18n.label() 转换, 免改列定义。英译初稿待 owner 过目。
-COLUMN_LABELS: Dict[str, str] = {
+COLUMN_LABELS: dict[str, str] = {
     # 无流程成本视角 (off-process cost)
     "无流程成本": "Off-Process Cost",
     "费用所属Cost Code": "Cost Code",
@@ -307,11 +305,12 @@ COLUMN_LABELS: Dict[str, str] = {
 
 # 右键 / 上下文菜单(E-M3, owner 特别强调)。菜单每次打开都重建 → 用 i18n.label() 按中文原文
 # 翻译, 自动随当前语言, 无需 retranslate。英译初稿待 owner 过目。
-MENU_LABELS: Dict[str, str] = {
+MENU_LABELS: dict[str, str] = {
     "查看修改详情 / 公式来源": "View Edit Details / Formula Source",
     "翻译所选单元格": "Translate Selected Cell",
     "下载所选行附件": "Download Selected Attachments",
     "AI 分析所选行…": "AI Analyze Selected Rows…",
+    "AI 分析此流程造价": "AI Cost Analysis for This Flow",
     "复制单元格 (Ctrl+C)": "Copy Cell (Ctrl+C)",
     "粘贴 (Ctrl+V)": "Paste (Ctrl+V)",
     "隐藏所选列": "Hide Selected Columns",
@@ -328,11 +327,14 @@ MENU_LABELS: Dict[str, str] = {
     "查看单元格历史": "View Cell History",
     "查看该笔合同": "View This Contract",
     "查看该码预算明细": "View Budget Detail",
+    "打开预览链接": "Open Preview Link",
+    "打开下载链接": "Open Download Link",
     "调整项目映射…": "Adjust Project Mapping…",
     "跳转到该项目科目明细": "Go to Project's Cost Code Detail",
     "返回上一步": "Back One Step",
     "返回初始": "Reset to Start",
     "＋ 新增明细行": "＋ Add Detail Row",
+    "－ 删除明细行": "－ Delete Detail Row",
     # 条23 交易行右键: 查看本项目修改记录(菜单自动经 label() 翻译)。
     "查看本项目修改记录…": "View Project Change Log…",
     # 条5 合同台账/指标 右键: 打开该合同涉及流程。
@@ -342,7 +344,7 @@ MENU_LABELS: Dict[str, str] = {
 
 # 条28: 数据工具条上的两个合并下拉(筛选/排序 ▾, 保存/备份 ▾)+ 汇总筛选钮。这些 QToolButton/
 # QAction 在 __init__ 建一次, 故用 t() key + 在 _v2_retranslate_ui 据 self._v2_menu_i18n 重设文字。
-MENUS: Dict[str, Dict[str, str]] = {
+MENUS: dict[str, dict[str, str]] = {
     "menu.filter_sort": {"zh": "筛选/排序 ▾", "en": "Filter / Sort ▾"},
     "menu.view_filters": {"zh": "查看筛选…", "en": "View Filters…"},
     "menu.clear_all_filters": {"zh": "清空全部筛选", "en": "Clear All Filters"},
@@ -357,14 +359,43 @@ MENUS: Dict[str, Dict[str, str]] = {
         "zh": "查看被保护/冲突单元格…",
         "en": "View Protected / Conflicted Cells…",
     },
+    "menu.cost_summary_filter": {"zh": "成本汇总筛选 ▾", "en": "Cost Summary Filters ▾"},
     "menu.summary_filter": {"zh": "筛选汇总展示项目 ▾", "en": "Filter Summary Projects ▾"},
+    "menu.summary_open_dialog": {
+        "zh": "打开筛选汇总展示项目…",
+        "en": "Open Summary Project Filter…",
+    },
+    "menu.summary_clear_display_filter": {
+        "zh": "清除筛选，展示所有项目",
+        "en": "Clear Filter and Show All Projects",
+    },
+    "menu.summary_insert_custom_column": {
+        "zh": "插入成本汇总自定义列…",
+        "en": "Insert Cost Summary Custom Column…",
+    },
+    "menu.summary_manage_custom_columns": {
+        "zh": "管理成本汇总自定义列/列显示…",
+        "en": "Manage Cost Summary Custom Columns / Column Visibility…",
+    },
+    "menu.summary_scope_cost_owner": {
+        "zh": "按成本经办人展示…",
+        "en": "Display by Cost Owner…",
+    },
+    "menu.summary_scope_project_type": {
+        "zh": "按项目类型展示…",
+        "en": "Display by Project Type…",
+    },
+    "menu.summary_selected_count": {
+        "zh": "当前已选条件：{count} 项",
+        "en": "Active Conditions: {count}",
+    },
 }
 
 
 # 主数据工具条按视角上下文化的增删/导入按钮 + 条23「查看修改记录」按钮 + 修改记录对话框
 # (条28 i18n)。这些是渲染期经 i18n.label() 反查的硬编码中文(按钮在 _v2_update_master_edit_buttons
 # 重设、对话框每次打开重建, 故 label() 自动随语言)。英译初稿待 owner 过目。
-UI_LABELS: Dict[str, str] = {
+UI_LABELS: dict[str, str] = {
     # 主数据增删按钮(各视角文案)。
     "＋新增项目": "＋ Add Project",
     "－删除选中项目": "－ Delete Selected Project",
@@ -383,6 +414,7 @@ UI_LABELS: Dict[str, str] = {
     "导入工人名单…": "Import Worker Roster…",
     # 条4: 功能区标签页 + 顶部静态按钮(切 EN 随语言, 经 label() 反查 + retranslate 重设)。
     "开始": "Start",
+    "数据": "Data",
     "数据源": "Data Source",
     "组合筛选": "Combined Filter",
     "下载": "Download",
@@ -516,7 +548,9 @@ UI_LABELS: Dict[str, str] = {
     "启动检查 — 数据库更新": "Startup Check — Database Update",
     "是否需要更新以下数据库？(可多选)": "Update these databases? (multi-select)",
     "导入 Excel/CSV…": "Import Excel/CSV…",
+    "在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源": "Fallback when online download fails: choose a local Excel/CSV file and import this data source through the same processing pipeline.",
     "从其他用户同步修改 (云端)": "Pull changes from others (cloud)",
+    "未配置云端账号 — 在 设置 中绑定后启用。": "No cloud account configured — bind one in Settings to enable this.",
     "确认更新": "Confirm Update",
     "跳过": "Skip",
     # 预算导入匹配弹窗标题
@@ -557,7 +591,7 @@ UI_LABELS: Dict[str, str] = {
 
 
 # B-D 批新视图(付款/指标/成本报告)的持久化 tab 名 + 按钮 + 占位(E-M4)。
-WIDGETS: Dict[str, Dict[str, str]] = {
+WIDGETS: dict[str, dict[str, str]] = {
     "wd.payment.gran_label": {"zh": "时间粒度：", "en": "Granularity:"},
     "wd.payment.summary_tab": {"zh": "汇总", "en": "Summary"},
     # 时间粒度项(下拉 + 图标题; {p} 占位粒度名, 中英结构不同各自模板)。
@@ -572,6 +606,105 @@ WIDGETS: Dict[str, Dict[str, str]] = {
         "zh": "当前没有付款数据（请先筛选含数据的项目）。",
         "en": "No payment data (filter projects with data first).",
     },
+    "wd.payment.jump": {"zh": "跳转项目 ▾", "en": "Jump to Project ▾"},
+    "wd.payment.jump_tip": {
+        "zh": "项目太多时, 快速搜索并跳转到某个项目标签",
+        "en": "When there are many projects, quickly search and jump to a project tab.",
+    },
+    "wd.payment.jump_empty_title": {"zh": "跳转项目", "en": "Jump to Project"},
+    "wd.payment.jump_empty_body": {"zh": "暂无项目标签。", "en": "No project tabs available."},
+    "wd.payment.jump_dialog_title": {"zh": "跳转到项目", "en": "Jump to Project"},
+    "wd.payment.overflow_note": {
+        "zh": "项目较多（共 {total} 个），仅显示前 {limit} 个；请用项目筛选缩小范围。",
+        "en": "There are many projects ({total} total). Only the first {limit} are shown; use project filters to narrow the scope.",
+    },
+    "wd.payment.more_tab": {"zh": "⚠ 更多", "en": "⚠ More"},
+    "dlg.scoped.title": {"zh": "独立作用域工作台 - {scope}", "en": "Scoped Workbench - {scope}"},
+    "dlg.scoped.picker.title": {"zh": "按{scope}展示", "en": "Display by {scope}"},
+    "dlg.scoped.picker.select_prompt": {
+        "zh": "请选择一个或多个作用域：",
+        "en": "Select one or more scopes:",
+    },
+    "dlg.scoped.picker.open_btn": {"zh": "打开独立窗口", "en": "Open Separate Window"},
+    "dlg.scoped.picker.empty": {
+        "zh": "请至少选择一个作用域。",
+        "en": "Select at least one scope.",
+    },
+    "dlg.scoped.scope_banner": {
+        "zh": "{scope} | 项目数 {count} | 自动隐藏作用域外数据",
+        "en": "{scope} | Projects {count} | Out-of-scope data hidden automatically",
+    },
+    "dlg.scoped.scope.project_id": {"zh": "Project ID", "en": "Project ID"},
+    "dlg.scoped.search_ph": {
+        "zh": "在当前子窗口内文本筛选…",
+        "en": "Filter text in this sub-window…",
+    },
+    "dlg.scoped.filter.none": {"zh": "筛选：无", "en": "Filter: None"},
+    "dlg.scoped.filter.active": {"zh": "筛选：{parts}", "en": "Filter: {parts}"},
+    "dlg.scoped.filter.part_text": {"zh": "文本", "en": "Text"},
+    "dlg.scoped.filter.part_header": {"zh": "表头 {count}", "en": "Headers {count}"},
+    "dlg.scoped.sort.none": {"zh": "排序：无", "en": "Sort: None"},
+    "dlg.scoped.sort.active": {"zh": "排序：{parts}", "en": "Sort: {parts}"},
+    "dlg.scoped.sort.asc": {"zh": "升序", "en": "Asc"},
+    "dlg.scoped.sort.desc": {"zh": "降序", "en": "Desc"},
+    "dlg.scoped.status": {
+        "zh": "当前视角 {view}：显示 {visible} / {total} 行。",
+        "en": "Current View {view}: showing {visible} / {total} rows.",
+    },
+    "dlg.scoped.summary.text_filter": {"zh": "文本筛选：{query}", "en": "Text Filter: {query}"},
+    "dlg.scoped.summary.header_filter_count": {
+        "zh": "表头筛选：{count} 列",
+        "en": "Header Filters: {count} columns",
+    },
+    "dlg.scoped.summary.header_sort": {"zh": "表头排序：{parts}", "en": "Header Sort: {parts}"},
+    "dlg.scoped.summary.title": {"zh": "当前筛选 / 排序", "en": "Current Filter / Sort"},
+    "dlg.scoped.summary.empty": {
+        "zh": "当前子窗口没有额外筛选或排序。",
+        "en": "There are no extra filters or sorts in the current sub-window.",
+    },
+    "dlg.scoped.btn.view_filters": {"zh": "查看筛选", "en": "View Filters"},
+    "dlg.scoped.btn.clear_filters": {"zh": "清空筛选", "en": "Clear Filters"},
+    "dlg.scoped.btn.clear_sorts": {"zh": "清空排序", "en": "Clear Sorts"},
+    "dlg.scoped.btn.hide_column": {"zh": "隐藏当前列", "en": "Hide Current Column"},
+    "dlg.scoped.btn.reset_columns": {"zh": "恢复列显示", "en": "Restore Columns"},
+    "dlg.scoped.btn.refresh": {"zh": "刷新", "en": "Refresh"},
+    "dlg.scoped.hide_column.title": {"zh": "隐藏列", "en": "Hide Column"},
+    "dlg.scoped.hide_column.prompt": {
+        "zh": "请先选中要隐藏的列。",
+        "en": "Select a column to hide first.",
+    },
+    "dlg.scoped.module.labor_analysis": {"zh": "工时分析", "en": "Labor Analysis"},
+    "dlg.scoped.module.worker_maintenance": {"zh": "工人维护", "en": "Worker Maintenance"},
+    "dlg.scoped.module.supplier_maintenance": {
+        "zh": "供应商维护",
+        "en": "Supplier Maintenance",
+    },
+    "wd.outline.corner_tip": {
+        "zh": "左上角级别控件: 竖排「列」切换显示的列集, 横排「行」按层级展开/折叠; 右键可配置列集",
+        "en": "Top-left level control: the vertical Column axis switches visible column sets, and the horizontal Row axis expands/collapses levels; right-click to configure column sets.",
+    },
+    "wd.outline.col_label": {"zh": "列", "en": "Col"},
+    "wd.outline.row_label": {"zh": "行", "en": "Row"},
+    "wd.outline.col_axis_tip": {
+        "zh": "横向列集 1/2/3/4(竖排数字)",
+        "en": "Horizontal column sets 1/2/3/4 (vertical digits)",
+    },
+    "wd.outline.row_axis_tip": {
+        "zh": "纵向层级 1/2/3/4(横排数字)",
+        "en": "Vertical hierarchy levels 1/2/3/4 (horizontal digits)",
+    },
+    "wd.outline.button_tip": {
+        "zh": "{axis}展开到第 {n} 级 — {tip}",
+        "en": "Expand {axis} to Level {n} — {tip}",
+    },
+    "wd.outline.row.tip1": {"zh": "折到第一级", "en": "Collapse to Level 1"},
+    "wd.outline.row.tip2": {"zh": "展开到第二级", "en": "Expand to Level 2"},
+    "wd.outline.row.tip3": {"zh": "展开到第三级", "en": "Expand to Level 3"},
+    "wd.outline.row.tip4": {"zh": "展开到明细", "en": "Expand to Details"},
+    "wd.outline.col.tip1": {"zh": "最简列", "en": "Minimal Columns"},
+    "wd.outline.col.tip2": {"zh": "常用列", "en": "Common Columns"},
+    "wd.outline.col.tip3": {"zh": "更多列", "en": "More Columns"},
+    "wd.outline.col.tip4": {"zh": "全部列", "en": "All Columns"},
     "wd.metrics.tab_building": {"zh": "建面单方", "en": "Per Building Area"},
     "wd.metrics.tab_benchmark": {"zh": "基准单方", "en": "Per Benchmark"},
     "wd.metrics.tab_contract": {"zh": "合同单方", "en": "Per Contract"},
@@ -610,11 +743,68 @@ WIDGETS: Dict[str, Dict[str, str]] = {
         "zh": "暂无项目预算，点「导入预算…」开始",
         "en": 'No project budgets — click "Import Budget…" to start',
     },
+    "dlg.budget_history.title": {"zh": "{project} - 版本历史", "en": "{project} - Version History"},
+    "dlg.budget_history.summary": {"zh": "共 {n} 个预算版本", "en": "{n} budget versions"},
+    "dlg.budget_history.hint": {
+        "zh": "双击可只读查看该版本；也可将历史版本设为当前版本。",
+        "en": "Double-click to open a version in read-only mode, or set a historical version as current.",
+    },
+    "dlg.budget_history.header.imported_at": {"zh": "导入时间", "en": "Imported At"},
+    "dlg.budget_history.header.imported_by": {"zh": "导入人", "en": "Imported By"},
+    "dlg.budget_history.header.budget_amount": {"zh": "预算金额", "en": "Budget Amount"},
+    "dlg.budget_history.header.source_file": {"zh": "来源文件", "en": "Source File"},
+    "dlg.budget_history.header.status": {"zh": "状态", "en": "Status"},
+    "dlg.budget_history.header.action": {"zh": "操作", "en": "Action"},
+    "dlg.budget_history.state.current": {"zh": "当前", "en": "Current"},
+    "dlg.budget_history.state.history": {"zh": "历史", "en": "History"},
+    "dlg.budget_history.current_badge": {"zh": "当前版本", "en": "Current Version"},
+    "dlg.budget_history.set_current": {"zh": "设为当前", "en": "Set as Current"},
+    "dlg.budget_history.set_current_title": {"zh": "设为当前版本", "en": "Set Current Version"},
+    "dlg.budget_history.set_current_failed": {
+        "zh": "设为当前失败：该版本可能已被删除。",
+        "en": "Failed to set as current: this version may have been deleted.",
+    },
+    "dlg.budget_history.set_current_done": {
+        "zh": "已切换为当前预算版本。",
+        "en": "Current budget version updated.",
+    },
+    "dlg.budget_history.readonly_title": {
+        "zh": "预算版本快照（{ts}）",
+        "en": "Budget Version Snapshot ({ts})",
+    },
+    "dlg.project_mapping.title": {
+        "zh": "编辑项目「{project}」的映射 token",
+        "en": 'Edit mapping tokens for project "{project}"',
+    },
+    "dlg.project_mapping.summary": {
+        "zh": "当前项目 [{project}] 包含 {count} 个 token。\n勾选 = 属于本项目；取消勾选 = 从本项目剔除（保持原解析或排除）。\n下方『候选』区里勾选别项目的 token, 表示把它强制重路由到本项目。",
+        "en": "Project [{project}] currently contains {count} tokens.\nChecked = belongs to this project; unchecked = remove it from this project (keep the original resolution or exclude it).\nChecking a token in Candidates forces it to reroute to this project.",
+    },
+    "dlg.project_mapping.permission_denied": {
+        "zh": "当前用户无项目映射编辑权限：\n{reason}",
+        "en": "Current user is not allowed to edit project mappings:\n{reason}",
+    },
+    "dlg.project_mapping.permission_failed": {
+        "zh": "权限检查失败：\n{error}",
+        "en": "Permission check failed:\n{error}",
+    },
+    "dlg.project_mapping.partial_write_failed": {
+        "zh": "部分映射已用于当前视图刷新，但业务表写入失败：\n{warnings}",
+        "en": "Some mappings were applied to the current view refresh, but writing business tables failed:\n{warnings}",
+    },
+    "dlg.project_mapping.bucket_prefix": {
+        "zh": "   ←  当前在: {bucket}",
+        "en": "   <- currently in: {bucket}",
+    },
+    "dlg.project_mapping.item": {
+        "zh": "{token}{bucket} | 状态:{state} | 方法:{method} | 置信度:{confidence} | 流程:{flow_count} | 金额:{amount}",
+        "en": "{token}{bucket} | State:{state} | Method:{method} | Confidence:{confidence} | Flows:{flow_count} | Amount:{amount}",
+    },
 }
 
 
 # 外壳 / 导航(UI 重构 Part1: 顶部菜单栏 + 左侧侧边栏 + 级联)。zh 与外壳代码默认值一致。
-SHELL: Dict[str, Dict[str, str]] = {
+SHELL: dict[str, dict[str, str]] = {
     "view.off_process_cost": {"zh": "无流程付款", "en": "Off-process Payments"},
     # 顶部菜单栏(top_menu_bar / top_bar)。
     "menu.data": {"zh": "数据", "en": "Data"},
@@ -656,11 +846,589 @@ SHELL: Dict[str, Dict[str, str]] = {
 }
 
 
+EXTENDED_STRINGS: dict[str, dict[str, str]] = {
+    # Common
+    "common.blank_value": {"zh": "(空白)", "en": "(Blank)"},
+    "common.clear": {"zh": "清空", "en": "Clear"},
+    "common.close": {"zh": "关闭", "en": "Close"},
+    "common.save": {"zh": "保存", "en": "Save"},
+    # Account menu
+    "account.button.normal": {"zh": "账户 ▾", "en": "Account ▾"},
+    "account.button.alert": {"zh": "账户 ⚠▾", "en": "Account ⚠▾"},
+    "account.current_label": {"zh": "当前: {label}", "en": "Current: {label}"},
+    "account.sync_conflicts": {"zh": "同步冲突…", "en": "Sync Conflicts…"},
+    "account.sync_conflicts_count": {"zh": "同步冲突 ({n})…", "en": "Sync Conflicts ({n})…"},
+    "account.sync_failed": {"zh": "同步失败…", "en": "Sync Failed…"},
+    "account.sync_failed_count": {"zh": "⚠ 同步失败 ({n})…", "en": "⚠ Sync Failed ({n})…"},
+    "account.cloud_jobs": {"zh": "云端任务…", "en": "Cloud Jobs..."},
+    "dlg.cloud_jobs.title": {"zh": "云端任务", "en": "Cloud Jobs"},
+    "dlg.cloud_jobs.hint": {
+        "zh": "仅显示 business_api 持久化计算任务。可按 source key / batch id 过滤，用于查看导入批次与重算诊断。",
+        "en": "Shows persisted business_api compute jobs only. Filter by source key / batch id to review import batches and recompute diagnostics.",
+    },
+    "dlg.cloud_jobs.source_key": {"zh": "Source key", "en": "Source key"},
+    "dlg.cloud_jobs.source_batch_id": {"zh": "Batch id", "en": "Batch id"},
+    "dlg.cloud_jobs.source_batch_ph": {
+        "zh": "可选 source batch id",
+        "en": "optional source batch id",
+    },
+    "dlg.cloud_jobs.refresh": {"zh": "刷新", "en": "Refresh"},
+    "dlg.cloud_jobs.detail_placeholder": {
+        "zh": "选择一条任务后查看详细 JSON。",
+        "en": "Select a job to view detail JSON.",
+    },
+    "dlg.cloud_jobs.empty": {"zh": "暂无云端任务。", "en": "No cloud jobs."},
+    "dlg.cloud_jobs.load_failed": {"zh": "加载失败: {error}", "en": "Load failed: {error}"},
+    "dlg.cloud_jobs.status": {
+        "zh": "共 {total} | queued {queued} | running {running} | failed {failed} | done {done}{filters}",
+        "en": "Total {total} | queued {queued} | running {running} | failed {failed} | done {done}{filters}",
+    },
+    "dlg.cloud_jobs.open_failed": {
+        "zh": "无法打开云端任务窗口：\n{error}",
+        "en": "Unable to open Cloud Jobs window:\n{error}",
+    },
+    # Toolbar / shell
+    "tb.data_columns": {"zh": "数据列显示/隐藏", "en": "Show/Hide Data Columns"},
+    "tb.group_cost.show": {"zh": "按成本代码归类展示", "en": "Group by Cost Code"},
+    "tb.group_cost.hide": {"zh": "取消成本代码归类", "en": "Ungroup Cost Code"},
+    "tb.export_excel": {"zh": "导出 Excel", "en": "Export Excel"},
+    "tb.export_csv": {"zh": "导出 CSV", "en": "Export CSV"},
+    "tb.search_window": {"zh": "Ctrl+F 检索", "en": "Ctrl+F Search"},
+    "tb.detach_window": {"zh": "单独窗口查看", "en": "Open in Separate Window"},
+    "tb.row_height.default": {"zh": "行高：默认", "en": "Row Height: Default"},
+    "tb.row_height.auto": {"zh": "行高：自动", "en": "Row Height: Auto"},
+    "tb.row_height.tip_detail": {
+        "zh": "切换行高：默认(紧凑) / 自动(按内容换行展开)",
+        "en": "Toggle row height: Default (compact) / Auto (wrap by content)",
+    },
+    "tb.undo.tip_detail": {
+        "zh": "撤销 (Ctrl+Z) — 点右侧箭头查看最近修改, 可撤回到某一步",
+        "en": "Undo (Ctrl+Z) — use the arrow on the right to review recent changes and roll back to a specific step",
+    },
+    "tb.redo.tip_detail": {
+        "zh": "重做 (Ctrl+Y) — 点右侧箭头查看并重做到某一步",
+        "en": "Redo (Ctrl+Y) — use the arrow on the right to review history and redo to a specific step",
+    },
+    "tb.import_help.main_tip": {
+        "zh": "各表导入已在对应视角内的导入按钮；这里仅查看导入文件的格式说明",
+        "en": "Imports for each table are now in the Import buttons within their respective views; this option only shows the format guide for import files",
+    },
+    "tb.flow_group_cost": {"zh": "按成本科目展示", "en": "Group by Cost Code"},
+    "tb.flow_group_cost.tip": {
+        "zh": "流程视角专属：按动态成本 Cost Code 归类并按 Cost Code 顺序展示",
+        "en": "Workflow view only: group by Dynamic Cost Code and display in Cost Code order",
+    },
+    "tb.columns_dialog": {"zh": "列显示…", "en": "Column Visibility…"},
+    "tb.columns_dialog.tip": {
+        "zh": "显示 / 隐藏列(按当前视角)；选择会被记住，重开软件后恢复。",
+        "en": "Show / hide columns by current view; selections are remembered and restored after restart.",
+    },
+    # Status bar / summaries
+    "status.data_summary.pending": {"zh": " | 含待发生项目", "en": " | Includes pending projects"},
+    "status.data_summary.full": {
+        "zh": "数据总行数：{loaded:,} / 筛选后：{filtered:,} / 可见：{visible:,}{pending_note} | (Lark {lark} / Ramp {ramp}) 付款方：{payers} / 收款人：{payees} / 总金额：{total:,.2f} | Lark金额：{lark_amount:,.2f} / Ramp金额：{ramp_amount:,.2f}",
+        "en": "Rows: {loaded:,} / Filtered: {filtered:,} / Visible: {visible:,}{pending_note} | (Lark {lark} / Ramp {ramp}) Payers: {payers} / Payees: {payees} / Total: {total:,.2f} | Lark Amount: {lark_amount:,.2f} / Ramp Amount: {ramp_amount:,.2f}",
+    },
+    "status.selection.full": {
+        "zh": "当前选中：金额数 {count} | 合计 {total:,.2f} | 均值 {average:,.2f} | 最小 {minimum:,.2f} | 最大 {maximum:,.2f}",
+        "en": "Selection: Amount Count {count} | Total {total:,.2f} | Average {average:,.2f} | Min {minimum:,.2f} | Max {maximum:,.2f}",
+    },
+    "status.cost_totals": {
+        "zh": " | 预算 {budget:,.2f} | 已发生 {incurred:,.2f} | 待发生 {pending:,.2f} | 动态 {dynamic:,.2f}",
+        "en": " | Budget {budget:,.2f} | Incurred {incurred:,.2f} | Pending {pending:,.2f} | Dynamic {dynamic:,.2f}",
+    },
+    "status.download_progress": {
+        "zh": " | 下载 {progress}（成功 {success} / 失败 {failed} / 跳过 {skipped}）",
+        "en": " | Download {progress} (success {success} / failed {failed} / skipped {skipped})",
+    },
+    "status.grid_summary.default": {
+        "zh": "当前展示：流程 {flows} | Lark {lark} / Ramp {ramp}",
+        "en": "Current view: Flows {flows} | Lark {lark} / Ramp {ramp}",
+    },
+    "status.grid_summary.amounts": {
+        "zh": " | 主金额 {flow_total:,.2f} | 拆分后 {split_total:,.2f}",
+        "en": " | Flow Amount {flow_total:,.2f} | Split Amount {split_total:,.2f}",
+    },
+    "status.filter.none": {"zh": "筛选：无", "en": "Filter: None"},
+    "status.filter.active": {"zh": "筛选：{parts}", "en": "Filter: {parts}"},
+    "status.filter.part_projects": {"zh": "项目 {count}", "en": "Projects {count}"},
+    "status.filter.part_combos": {"zh": "组合 {count}", "en": "Combos {count}"},
+    "status.filter.part_headers": {"zh": "表头 {count}", "en": "Headers {count}"},
+    "status.filter.part_sorts": {"zh": "排序 {count}", "en": "Sorts {count}"},
+    "status.filter.part_summary_display": {"zh": "汇总展示", "en": "Summary Display"},
+    "status.filter.none_tip": {
+        "zh": "当前视角没有额外的筛选或排序条件。",
+        "en": "No additional filters or sort conditions in the current view.",
+    },
+    "status.filter.active_tip": {
+        "zh": "当前视角活跃筛选摘要。点击「查看筛选」查看完整条件。",
+        "en": 'Summary of active filters for the current view. Click "View Filters" to see full conditions.',
+    },
+    "status.sort.none": {"zh": "排序：无", "en": "Sort: None"},
+    "status.sort.active": {"zh": "排序：{parts}", "en": "Sort: {parts}"},
+    "status.sort.none_tip": {"zh": "尚未设置多级排序", "en": "Multi-level sort not yet configured"},
+    "status.sort.active_tip": {
+        "zh": "多级排序优先级（从左到右）。点击右侧「清空排序」可一次性清除全部排序。",
+        "en": 'Multi-level sort priority from left to right. Click "Clear All Sorts" to remove every sort.',
+    },
+    "status.metrics_scope.all": {"zh": "筛选范围：全部 ▾", "en": "Scope: All ▾"},
+    "status.metrics_scope.projects": {
+        "zh": "筛选范围：{count} 个项目 ▾",
+        "en": "Scope: {count} Projects ▾",
+    },
+    "hint.project_info.count": {
+        "zh": "项目信息表：共 {count:,} 个 Project master 项目。",
+        "en": "Project Info: {count:,} Project master rows.",
+    },
+    "hint.cost_code_dict.count": {
+        "zh": "科目释义：共 {count:,} 条科目。",
+        "en": "Cost Code Dictionary: {count:,} entries.",
+    },
+    "hint.off_process.count": {"zh": "无流程成本：共 {count:,} 条。", "en": "Off-Process Cost: {count:,} rows."},
+    "hint.cost_summary.counts": {
+        "zh": "成本汇总：Project master {confirmed:,} 行，未确认区域 {unconfirmed:,} 行。",
+        "en": "Cost Summary: Project master {confirmed:,} rows, Unconfirmed Area {unconfirmed:,} rows.",
+    },
+    "hint.contract_ledger.count": {"zh": "合同台账：共 {count:,} 行。", "en": "Contract Ledger: {count:,} rows."},
+    # Header / table menus
+    "menu.header.sort_asc": {"zh": "{label} 升序排序（可多列）", "en": "Sort Ascending by {label}"},
+    "menu.header.sort_desc": {"zh": "{label} 降序排序（可多列）", "en": "Sort Descending by {label}"},
+    "menu.header.clear_sort": {"zh": "取消此列排序", "en": "Clear This Column Sort"},
+    "menu.header.clear_all_sorts": {"zh": "清除全部排序", "en": "Clear All Sorts"},
+    "menu.header.filter": {"zh": "{label} 筛选…", "en": "Filter {label}…"},
+    "menu.header.clear_filter": {"zh": "清除此列筛选", "en": "Clear This Column Filter"},
+    "menu.header.filter_dialog_title": {"zh": "{label} 筛选", "en": "{label} Filter"},
+    "menu.table.copy_cell": {"zh": "复制此单元格", "en": "Copy This Cell"},
+    "menu.table.translate_cell": {"zh": "翻译所选单元格", "en": "Translate Selected Cell"},
+    "menu.table.download_row_attachments": {
+        "zh": "下载此行附件到文件夹",
+        "en": "Download Attachments for This Row",
+    },
+    "menu.table.open_row_link": {"zh": "打开此行链接", "en": "Open Row Link"},
+    "menu.table.open_row_folder": {"zh": "打开此行文件夹", "en": "Open Row Folder"},
+    # Project picker
+    "wd.report.filter_all": {"zh": "全部", "en": "All"},
+    "wd.report.sort_label": {"zh": "排序：", "en": "Sort:"},
+    "wd.report.sort.time_desc": {"zh": "时间：最新在前", "en": "Time: Newest First"},
+    "wd.report.sort.time_asc": {"zh": "时间：最旧在前", "en": "Time: Oldest First"},
+    "wd.report.sort.amount_desc": {"zh": "金额：从高到低", "en": "Amount: High to Low"},
+    "wd.report.sort.amount_asc": {"zh": "金额：从低到高", "en": "Amount: Low to High"},
+    "wd.report.sort.project": {"zh": "项目名称", "en": "Project Name"},
+    "wd.report.sort.author": {"zh": "编制人", "en": "Prepared By"},
+    "wd.report.filter_project": {"zh": "项目：", "en": "Project:"},
+    "wd.report.filter_author": {"zh": "编制人：", "en": "Prepared By:"},
+    "wd.report.hint.none": {"zh": "暂无拍照记录。", "en": "No snapshots yet."},
+    "wd.report.snapshot_summary": {
+        "zh": "{project} · 动态 {amount}",
+        "en": "{project} · Dynamic {amount}",
+    },
+    "wd.report.snapshot_meta": {"zh": "{time} · {author}", "en": "{time} · {author}"},
+    "wd.report.hint.shown": {
+        "zh": "显示 {shown} / {total} 条拍照记录。",
+        "en": "Showing {shown} of {total} snapshots.",
+    },
+    "wd.report.hint.total": {"zh": "共 {total} 条拍照记录。", "en": "{total} snapshots total."},
+    "dlg.restore.select_all": {"zh": "全选", "en": "Select All"},
+    "project_picker.default_title": {"zh": "选择项目", "en": "Choose Project"},
+    "project_picker.search_placeholder": {"zh": "搜索项目名称 / 编号…", "en": "Search project name / ID..."},
+    "project_picker.selected_count": {"zh": "已选 {count} 个", "en": "{count} selected"},
+    # Change password dialog
+    "dlg.account.change_password.title": {"zh": "修改密码", "en": "Change Password"},
+    "dlg.account.change_password.intro": {
+        "zh": "修改你的登录密码。需要先输入当前密码验证。",
+        "en": "Change your login password. Enter your current password first for verification.",
+    },
+    "dlg.account.change_password.current": {"zh": "当前密码:", "en": "Current Password:"},
+    "dlg.account.change_password.new": {"zh": "新密码:", "en": "New Password:"},
+    "dlg.account.change_password.confirm": {"zh": "确认新密码:", "en": "Confirm New Password:"},
+    "dlg.account.change_password.submit": {"zh": "确定修改", "en": "Change Password"},
+    "dlg.account.change_password.err_missing": {
+        "zh": "请填写当前密码和新密码。",
+        "en": "Please enter the current password and the new password.",
+    },
+    "dlg.account.change_password.err_mismatch": {
+        "zh": "两次输入的新密码不一致。",
+        "en": "The two new passwords do not match.",
+    },
+    "dlg.account.change_password.err_failed": {"zh": "修改失败：{error}", "en": "Change failed: {error}"},
+    "dlg.account.change_password.err_bad_current": {
+        "zh": "当前密码不正确，或修改失败。",
+        "en": "The current password is incorrect, or the change failed.",
+    },
+    "dlg.account.change_password.success_title": {"zh": "成功", "en": "Success"},
+    "dlg.account.change_password.success": {
+        "zh": "密码已修改。下次登录请用新密码。",
+        "en": "Password changed. Use the new password next time you sign in.",
+    },
+    # Export flow
+    "export.projects.all_title": {"zh": "导出所有项目", "en": "Export All Projects"},
+    "export.projects.none": {"zh": "没有可导出的项目。", "en": "No projects available to export."},
+    "export.projects.all_confirm": {
+        "zh": "当前将导出 {count} 个项目，可能耗时较久。确定继续吗？",
+        "en": "You are about to export {count} projects. This may take a while. Continue?",
+    },
+    "export.projects.pick_title": {"zh": "选择要导出的项目", "en": "Select Projects to Export"},
+    "export.lang.title": {"zh": "导出语言", "en": "Export Language"},
+    "export.lang.prompt": {"zh": "请选择导出语言：", "en": "Choose the export language:"},
+    "export.lang.zh_option": {"zh": "中文版", "en": "Chinese version"},
+    "export.lang.en_option": {"zh": "English version", "en": "English version"},
+    "export.generic.title": {"zh": "导出", "en": "Export"},
+    "export.generic.none": {"zh": "当前没有可导出的数据。", "en": "No data available to export."},
+    "export.generic.success_title": {"zh": "导出完成", "en": "Export Complete"},
+    "export.generic.success": {"zh": "已导出：\n{path}", "en": "Exported to:\n{path}"},
+    "export.current.excel_title": {"zh": "导出 Excel (所见即所得)", "en": "Export Excel (WYSIWYG)"},
+    "export.current.csv_title": {"zh": "导出 CSV (所见即所得)", "en": "Export CSV (WYSIWYG)"},
+    "export.legacy.excel_title": {"zh": "导出 Excel", "en": "Export Excel"},
+    "export.legacy.csv_title": {"zh": "导出 CSV", "en": "Export CSV"},
+    "export.metrics.none": {"zh": "当前指标分析页没有可导出的数据。", "en": "No data to export on the current metrics page."},
+    "export.metrics.excel_title": {"zh": "导出指标分析当前页 (Excel)", "en": "Export Current Metrics Page (Excel)"},
+    "export.metrics.csv_title": {"zh": "导出指标分析当前页 (CSV)", "en": "Export Current Metrics Page (CSV)"},
+    "export.payment.csv_unsupported": {
+        "zh": "付款视角含多个项目标签，请用「导出 Excel」(CSV 不支持多标签)。",
+        "en": "The payment view contains multiple project tabs. Use Export Excel instead; CSV does not support multiple tabs.",
+    },
+    "export.payment.none": {"zh": "当前付款视角没有可导出的数据。", "en": "No data to export in the current payment view."},
+    "export.payment.excel_title": {"zh": "导出付款视角 (Excel)", "en": "Export Payment View (Excel)"},
+    "export.columns.title": {"zh": "选择要导出的列", "en": "Choose Columns to Export"},
+    "export.columns.prompt": {
+        "zh": "不想要的列可取消勾选（默认全选）。按视角分组：",
+        "en": "Uncheck any columns you do not want to export (all selected by default). Grouped by view:",
+    },
+    "export.hierarchy.title": {"zh": "导出项目层级表", "en": "Export Project Hierarchy Workbook"},
+    "export.hierarchy.not_ready": {"zh": "数据未就绪。", "en": "Data is not ready yet."},
+    "export.hierarchy.dir_title": {
+        "zh": "选择导出目录（每个项目一个 Excel 文件）",
+        "en": "Choose Export Folder (one Excel file per project)",
+    },
+    "export.hierarchy.success": {
+        "zh": "已导出 {count} 个项目文件到：\n{path}",
+        "en": "Exported {count} project files to:\n{path}",
+    },
+    "export.hierarchy.partial": {
+        "zh": "\n\n（{count} 个 sheet/项目有问题，详见 logs\\error_*.log）",
+        "en": "\n\n({count} sheets/projects had issues. See logs\\error_*.log.)",
+    },
+    "export.hierarchy.failed_detail_empty": {"zh": "（未捕获到具体错误）", "en": "(No detailed error captured)"},
+    "export.hierarchy.more": {"zh": "\n…另有 {count} 条", "en": "\n... and {count} more"},
+    "export.hierarchy.failed": {
+        "zh": "没有成功导出任何项目文件。具体原因：\n\n{detail}{more}\n\n完整日志：logs\\error_*.log（把上面的错误发我即可定位）。",
+        "en": "No project files were exported successfully. Details:\n\n{detail}{more}\n\nFull log: logs\\error_*.log",
+    },
+    # Cost report / report export
+    "dlg.report_capture.title": {"zh": "拍照", "en": "Snapshot"},
+    "dlg.report_capture.no_projects": {
+        "zh": "没有可拍照的项目（请先导入项目信息）。",
+        "en": "No projects are available for snapshots. Import project information first.",
+    },
+    "dlg.report_capture.project_picker": {"zh": "拍照 — 选择项目", "en": "Snapshot – Select Projects"},
+    "dlg.report_capture.none_selected": {"zh": "未选择任何项目。", "en": "No projects selected."},
+    "dlg.report_capture.done_title": {"zh": "拍照完成", "en": "Snapshot Complete"},
+    "dlg.report_capture.done": {
+        "zh": "已为 {count} 个项目生成成本快照。",
+        "en": "Generated cost snapshots for {count} projects.",
+    },
+    "dlg.report_capture.failed": {"zh": "失败：{projects}", "en": "Failed: {projects}"},
+    "dlg.report_delete_snapshot.fallback_label": {"zh": "该拍照", "en": "This Snapshot"},
+    "dlg.report_delete_snapshot.title": {"zh": "删除拍照", "en": "Delete Snapshot"},
+    "dlg.report_delete_snapshot.confirm": {
+        "zh": "确定删除「{label}」这次成本拍照吗？\n（仅从列表移除，不影响已导出的报告。）",
+        "en": "Delete the snapshot '{label}'?\n(This only removes it from the list and does not affect exported reports.)",
+    },
+    "dlg.report_generate.title": {"zh": "生成报告", "en": "Generate Report"},
+    "dlg.report_generate.no_snapshots": {
+        "zh": "还没有任何拍照，请先「拍照」生成快照。",
+        "en": "No snapshots yet. Generate a snapshot first.",
+    },
+    "dlg.report_generate.project_picker": {
+        "zh": "生成报告 — 选择项目（可多选合并为一份）",
+        "en": "Generate Report – Select Projects",
+    },
+    "dlg.report_generate.project_picker_intro": {
+        "zh": "勾选要并入这份报告的项目（每个项目取其最新拍照）：",
+        "en": "Select the projects to include in this report (the latest snapshot from each project will be used):",
+    },
+    "dlg.report_generate.done": {
+        "zh": "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。",
+        "en": "The report has been generated and cached. Title, generated time, and author were recorded and will sync to the cloud.",
+    },
+    "dlg.report_generate.failed_title": {"zh": "生成报告失败", "en": "Generate Report Failed"},
+    "dlg.report_generate.failed": {
+        "zh": "生成报告时出错：{error}",
+        "en": "Failed to generate report: {error}",
+    },
+    "dlg.report_version.snapshot_option": {
+        "zh": "{head} · {time} · 动态 ${amount} · {author}",
+        "en": "{head} · {time} · Dynamic ${amount} · {author}",
+    },
+    "dlg.report_version.budget_current_tag": {"zh": " · 当前", "en": " · Current"},
+    "dlg.report_version.budget_option": {
+        "zh": "{time} · 预算 ${amount} · {author}{tag}",
+        "en": "{time} · Budget ${amount} · {author}{tag}",
+    },
+    "report.title.multi_projects": {"zh": "多项目（{count}个）", "en": "Multiple Projects ({count})"},
+    "report.title.post_eval": {
+        "zh": "{project}成本后评估报告",
+        "en": "{project} Post-evaluation Cost Report",
+    },
+    "report.title.dynamic": {
+        "zh": "{project} {year}年{month}月第{week}周动态成本报告",
+        "en": "{project} Dynamic Cost Report - Week {week}, {year}-{month}",
+    },
+    "report.title.post_eval_plain": {"zh": "成本后评估报告", "en": "Post-evaluation Cost Report"},
+    "report.title.dynamic_plain": {"zh": "动态成本报告", "en": "Dynamic Cost Report"},
+    "dlg.report_export.title": {"zh": "导出", "en": "Export"},
+    "dlg.report_export.no_report": {
+        "zh": "请先生成或选择一份报告再导出。",
+        "en": "Please generate or select a report before exporting.",
+    },
+    "dlg.report_export.word_title": {"zh": "导出 Word", "en": "Export Word"},
+    "dlg.report_export.word_name": {"zh": "成本报告.doc", "en": "Cost Report.doc"},
+    "dlg.report_export.word_filter": {"zh": "Word 文档 (*.doc)", "en": "Word Document (*.doc)"},
+    "dlg.report_export.pdf_title": {"zh": "导出 PDF", "en": "Export PDF"},
+    "dlg.report_export.pdf_name": {"zh": "成本报告.pdf", "en": "Cost Report.pdf"},
+    "dlg.report_export.pdf_filter": {"zh": "PDF 文件 (*.pdf)", "en": "PDF File (*.pdf)"},
+    "dlg.report_export.success_title": {"zh": "导出成功", "en": "Export Successful"},
+    "dlg.report_export.success": {"zh": "已导出：\n{path}", "en": "Exported to:\n{path}"},
+    "dlg.report_export.failed_title": {"zh": "导出失败", "en": "Export Failed"},
+    "dlg.report_export.failed": {
+        "zh": "导出未成功（可能缺少打印支持）。",
+        "en": "Export failed (print support may be missing).",
+    },
+    "dlg.report_history.title": {"zh": "历次报告", "en": "Report History"},
+    "dlg.report_history.none": {
+        "zh": "还没有生成过报告。点「生成报告」后会自动缓存并上传云端。",
+        "en": "No reports have been generated yet. Use Generate Report to cache and upload one.",
+    },
+    "dlg.report_history.type.dynamic": {"zh": "动态成本报告", "en": "Dynamic Cost Report"},
+    "dlg.report_history.type.post_eval": {"zh": "成本后评估", "en": "Post-evaluation"},
+    "dlg.report_history.dialog_title": {"zh": "历次报告（双击回看）", "en": "Report History (double-click to open)"},
+    "dlg.report_history.intro": {
+        "zh": "双击一条历次报告回看（标题 · 类型 · 生成时间 · 编制人）：",
+        "en": "Double-click a report to review it (title · type · generated time · author):",
+    },
+    "dlg.report_history.untitled": {"zh": "（无标题）", "en": "(Untitled)"},
+    "dlg.ai_quota.title": {"zh": "AI 额度 - {user}", "en": "AI Quota - {user}"},
+    "dlg.ai_quota.title_plain": {"zh": "AI 额度", "en": "AI Quota"},
+    "dlg.ai_quota.intro": {
+        "zh": "为当前用户设置云端 AI 的日/月调用上限。勾选默认值表示跟随全员默认配置。",
+        "en": "Set the daily/monthly cloud AI quota for this user. Default means follow the global default.",
+    },
+    "dlg.ai_quota.loading": {"zh": "正在读取额度信息…", "en": "Loading quota information..."},
+    "dlg.ai_quota.use_default": {"zh": "使用默认值", "en": "Use default"},
+    "dlg.ai_quota.day_suffix": {"zh": " 次/日", "en": " / day"},
+    "dlg.ai_quota.month_suffix": {"zh": " 次/月", "en": " / month"},
+    "dlg.ai_quota.daily_limit": {"zh": "每日上限", "en": "Daily Limit"},
+    "dlg.ai_quota.monthly_limit": {"zh": "每月上限", "en": "Monthly Limit"},
+    "dlg.ai_quota.usage": {
+        "zh": "当前已用：今日 {daily} 次，本月 {monthly} 次",
+        "en": "Usage: {daily} today, {monthly} this month",
+    },
+    "dlg.ai_quota.default_hint": {
+        "zh": "当前全员默认值：每日 {daily} 次，每月 {monthly} 次。0 表示不限。",
+        "en": "Current global defaults: {daily} per day, {monthly} per month. 0 means unlimited.",
+    },
+    "dlg.ai_quota.no_client": {
+        "zh": "当前无法连接 AI 网关客户端。",
+        "en": "AI gateway client is not available.",
+    },
+    "dlg.ai_quota.saved": {"zh": "额度已保存。", "en": "Quota saved."},
+    "dlg.ai_quota.err_forbidden": {
+        "zh": "你没有权限管理 AI 额度。",
+        "en": "You do not have permission to manage AI quotas.",
+    },
+    "dlg.ai_quota.err_auth": {
+        "zh": "当前未登录或登录已失效，请重新登录后重试。",
+        "en": "You are not signed in or the session has expired. Sign in again and retry.",
+    },
+    "dlg.ai_quota.err_unavailable": {
+        "zh": "AI 网关当前不可用，请稍后再试。",
+        "en": "The AI gateway is currently unavailable. Please try again later.",
+    },
+    "dlg.ai_quota.err_failed": {"zh": "保存失败：{error}", "en": "Save failed: {error}"},
+    "dlg.ai_gateway.title": {"zh": "AI 网关设置", "en": "AI Gateway Settings"},
+    "dlg.ai_gateway.intro": {
+        "zh": "配置云端 AI 任务的供应商顺序、首选模型，以及由服务器托管的 API key。",
+        "en": "Configure provider order, preferred models, and server-side API keys for cloud AI tasks.",
+    },
+    "dlg.ai_gateway.model_group": {"zh": "模型路由", "en": "Model Routing"},
+    "dlg.ai_gateway.task": {"zh": "任务", "en": "Task"},
+    "dlg.ai_gateway.provider_order": {"zh": "供应商顺序", "en": "Provider Order"},
+    "dlg.ai_gateway.preferred_model": {"zh": "首选模型", "en": "Preferred Model"},
+    "dlg.ai_gateway.provider_placeholder": {"zh": "例如：glm,qwen", "en": "For example: glm,qwen"},
+    "dlg.ai_gateway.model_placeholder": {"zh": "可选：指定首选模型", "en": "Optional: preferred model"},
+    "dlg.ai_gateway.key_group": {"zh": "供应商密钥", "en": "Provider Keys"},
+    "dlg.ai_gateway.add_provider": {"zh": "添加供应商", "en": "Add Provider"},
+    "dlg.ai_gateway.save_config": {"zh": "保存配置", "en": "Save Configuration"},
+    "dlg.ai_gateway.no_client": {
+        "zh": "未连接 AI 网关或尚未登录。",
+        "en": "AI gateway not connected or not signed in.",
+    },
+    "dlg.ai_gateway.default_quota": {
+        "zh": "默认额度：每日 {daily} / 每月 {monthly} / 任务 {tasks}",
+        "en": "Default quota: daily {daily} / monthly {monthly} / tasks {tasks}",
+    },
+    "dlg.ai_gateway.key_set": {"zh": "已设置（{masked}）", "en": "Set ({masked})"},
+    "dlg.ai_gateway.key_missing": {"zh": "未设置", "en": "Not Set"},
+    "dlg.ai_gateway.set_replace": {"zh": "设置/替换", "en": "Set / Replace"},
+    "dlg.ai_gateway.add_provider_title": {"zh": "添加供应商", "en": "Add Provider"},
+    "dlg.ai_gateway.add_provider_id_prompt": {
+        "zh": "输入供应商代号（例如 kimi）：",
+        "en": "Enter the provider ID (for example, kimi):",
+    },
+    "dlg.ai_gateway.add_provider_url_prompt": {
+        "zh": "输入 {provider} 的 OpenAI 兼容 base URL：",
+        "en": "Enter the OpenAI-compatible base URL for {provider}:",
+    },
+    "dlg.ai_gateway.add_provider_key_prompt": {
+        "zh": "输入 {provider} 的 API key：",
+        "en": "Enter the API key for {provider}:",
+    },
+    "dlg.ai_gateway.add_provider_saved": {
+        "zh": "已保存供应商 {provider} 的 base URL 和 API key。",
+        "en": "Saved the base URL and API key for {provider}.",
+    },
+    "dlg.ai_gateway.partial_save_failed": {
+        "zh": "部分保存失败：\n{errors}",
+        "en": "Partial save failed:\n{errors}",
+    },
+    "dlg.ai_gateway.saved": {"zh": "配置已保存。", "en": "Configuration saved."},
+    "dlg.ai_gateway.set_key_title": {
+        "zh": "设置 {provider} API Key",
+        "en": "Set {provider} API Key",
+    },
+    "dlg.ai_gateway.set_key_prompt": {
+        "zh": "输入 {provider} 的 API key：",
+        "en": "Enter the API key for {provider}:",
+    },
+    "dlg.ai_gateway.key_saved": {
+        "zh": "{provider} 的 API key 已保存。",
+        "en": "Saved the API key for {provider}.",
+    },
+    "dlg.ai_gateway.vision": {"zh": "视觉识别（读小票/发票）", "en": "Vision (Receipts / Invoices)"},
+    "dlg.ai_gateway.chat": {"zh": "AI 对话", "en": "AI Chat"},
+    "dlg.ai_gateway.translate": {
+        "zh": "翻译（云端兜底；单元格翻译已走本地）",
+        "en": "Translation (cloud fallback; cell translation stays local)",
+    },
+    "dlg.ai_cost.title": {"zh": "AI 分析此流程造价", "en": "AI Cost Analysis for This Flow"},
+    "dlg.ai_cost.header.project": {"zh": "识别项目名称", "en": "Recognized Project"},
+    "dlg.ai_cost.header.code": {"zh": "识别 Cost Code", "en": "Recognized Cost Code"},
+    "dlg.ai_cost.header.location": {"zh": "部位", "en": "Location"},
+    "dlg.ai_cost.header.amount": {"zh": "识别拆分金额", "en": "Recognized Split Amount"},
+    "dlg.ai_cost.header.advice": {"zh": "AI 建议", "en": "AI Advice"},
+    "dlg.ai_cost.advice": {"zh": "AI 造价建议：{advice}", "en": "AI Cost Advice: {advice}"},
+    "dlg.ai_cost.insert": {"zh": "插入行", "en": "Insert Row"},
+    "dlg.ai_cost.reset": {"zh": "重置（回 AI 原始）", "en": "Reset (Restore AI Original)"},
+    "dlg.ai_cost.apply": {"zh": "应用", "en": "Apply"},
+    "dlg.ai_cost.pending": {"zh": "保存待确认", "en": "Save as Pending"},
+    "dlg.ai_cost.flow.request_no": {"zh": "流程编号：{value}", "en": "Flow ID: {value}"},
+    "dlg.ai_cost.flow.desc": {"zh": "流程详情：{value}", "en": "Flow Details: {value}"},
+    "dlg.ai_cost.flow.payee": {"zh": "收款单位：{value}", "en": "Payee: {value}"},
+    "dlg.ai_cost.flow.recognized_payee": {
+        "zh": "识别收款单位：{value}",
+        "en": "Recognized Payee: {value}",
+    },
+    "dlg.ai_cost.flow.amount": {"zh": "流程金额：{value}", "en": "Flow Amount: {value}"},
+    "dlg.ai_cost.head_intro": {
+        "zh": "请核对 AI 给出的拆分。识别项目名称 / Cost Code / 拆分金额三列均可改；部位仅供参考，不落账。",
+        "en": "Review the AI split suggestion. You can edit the recognized project, Cost Code, and split amount. Location is reference-only and is not posted.",
+    },
+    "dlg.ai_cost.warn_out_of_dict": {
+        "zh": "⚠ 有 {count} 行未配到科目释义字典内的成本科目，已置空待你手填（标黄）。",
+        "en": "⚠ {count} row(s) were not matched to a Cost Code in the dictionary. They were cleared for manual entry and highlighted in yellow.",
+    },
+    "dlg.ai_cost.warn_bad_json": {
+        "zh": "⚠ AI 返回解析异常，结果可能不完整，请仔细核对。",
+        "en": "⚠ The AI response could not be parsed cleanly. The result may be incomplete. Review it carefully.",
+    },
+    "dlg.ai_cost.total.unknown": {
+        "zh": "Σ金额 = {total}（未知流程金额，不校验）",
+        "en": "Σ Amount = {total} (flow amount unknown; no validation)",
+    },
+    "dlg.ai_cost.total.match": {
+        "zh": "✓ 与流程金额一致：Σ金额 = 流程金额 = {flow}",
+        "en": "✓ Matches the flow amount: Σ Amount = Flow Amount = {flow}",
+    },
+    "dlg.ai_cost.total.diff": {
+        "zh": "Σ = {total}，流程金额 = {flow}（差 {diff}，应用时差额并入末行）",
+        "en": "Σ = {total}, Flow Amount = {flow} (difference {diff}; the difference will be merged into the last row on apply)",
+    },
+    "dlg.conflict.entity.flow_transaction": {"zh": "流程·重导", "en": "Workflow Reimport"},
+    "dlg.conflict.field.sw_cost_code": {"zh": "成本码", "en": "Cost Code"},
+    "dlg.conflict.field.desc_cost_code": {"zh": "成本码(描述)", "en": "Cost Code (Description)"},
+    "report.html.warn_over_budget": {
+        "zh": "成本预警（{count} 个科目超预算）",
+        "en": "Cost Warning ({count} subjects over budget)",
+    },
+    "report.html.section.warn_over_budget": {
+        "zh": "四、成本预警（{count} 个科目超预算）",
+        "en": "Cost Warning ({count} subjects over budget)",
+    },
+    "report.html.auto_comment.compare": {
+        "zh": "当前动态成本 {dynamic}，预算 {budget}，{verb} {amount}（{pct:.1f}%）。",
+        "en": "Current dynamic cost {dynamic}, budget {budget}, {verb} {amount} ({pct:.1f}%).",
+    },
+    "report.html.auto_comment.no_budget": {
+        "zh": "当前动态成本 {dynamic}，暂无可用预算。",
+        "en": "Current dynamic cost {dynamic}; no budget is available.",
+    },
+    "report.html.auto_comment.top_overrun": {
+        "zh": "超支最多的科目是 {code}（{desc}），超支 {amount}。",
+        "en": "The largest overrun is {code} ({desc}) at {amount}.",
+    },
+    "report.html.auto_comment.history.up": {
+        "zh": "在 {count} 次拍照中，动态成本由 {first} 上升至 {last}。",
+        "en": "Across {count} snapshots, dynamic cost rose from {first} to {last}.",
+    },
+    "report.html.auto_comment.history.down": {
+        "zh": "在 {count} 次拍照中，动态成本由 {first} 下降至 {last}。",
+        "en": "Across {count} snapshots, dynamic cost fell from {first} to {last}.",
+    },
+    "report.html.auto_comment.history.flat": {
+        "zh": "在 {count} 次拍照中，动态成本维持在 {first}。",
+        "en": "Across {count} snapshots, dynamic cost stayed at {first}.",
+    },
+}
+
+
 # ── 全量 app i18n(UI 重构 Part1 收尾): 自动收割的「用户可见静态中文 → 英文」词条。
 # 由多 agent 扫遍 28 个 UI 文件抽取(仅静态字面量, 排除 f-string/格式化), 经全局挂钩
 # services/uitext 在渲染期 label() 反查。**英译为初稿, 待 owner 过目修订**。与上方手工
 # 词条冲突时以手工版为准(install() 里本表先注册, 手工表后注册覆盖)。
-HARVESTED_LABELS: Dict[str, str] = {
+HARVESTED_LABELS: dict[str, str] = {
+    "拍照人": "Snapshot Author",
+    "编制人": "Prepared By",
+    "生成时间": "Generated At",
+    "项目合计": "Project Total",
+    "合计": "Total",
+    "逐科目明细": "Subject Details",
+    "一、项目信息": "Project Info",
+    "二、预算与动态成本对比": "Budget vs Dynamic Cost",
+    "二、预算与动态成本对比（决算）": "Budget vs Dynamic Cost (Final)",
+    "三、与上期动态成本对比": "Compare with Previous Snapshot",
+    "四、成本预警": "Cost Warning",
+    "评估总结": "Evaluation Summary",
+    "动态成本按费用类别构成": "Dynamic Cost Mix",
+    "本次动态成本 vs 预算（一级科目）": "Current Dynamic Cost vs Budget (L1 Subjects)",
+    "本次 vs 上次拍照 动态成本（一级科目）": "Current vs Previous Snapshot Dynamic Cost (L1 Subjects)",
+    "历次拍照动态成本（柱超预算线 = 超支）": "Dynamic Cost Across Snapshots (bars above the budget line are over budget)",
+    "修改记录…": "Change Log…",
+    "本地数据救援…": "Local Data Rescue…",
+    "数据恢复…": "Data Restore…",
+    "项目信息": "Project Info",
+    "项目成本覆盖": "Project Cost Overrides",
+    "项目映射": "Project Mapping",
+    "项目主数据": "Project Master Data",
+    "供应商主数据": "Vendor Master Data",
+    "供应商映射": "Vendor Mapping",
+    "科目释义": "Cost Code Definitions",
+    "自定义列": "Custom Columns",
+    "合同台账": "Contract Ledger",
+    "合同明细": "Contract Details",
+    "工人名单": "Worker Roster",
+    "权限规则": "Permission Rules",
+    "拆分行（仅手动）": "Split Rows (Manual Only)",
+    "单元格修改": "Cell Edits",
     "(无)": "(None)",
     "(无上限)": "(No Upper Limit)",
     "(无下限)": "(No Lower Limit)",
@@ -781,7 +1549,7 @@ HARVESTED_LABELS: Dict[str, str] = {
     "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商": "Bulk import standard projects and vendors from Excel containing Project / Vendor sheets",
     "付款人": "Payer",
     "付款时间线与节奏": "Payment timeline and pace",
-    "付款视角": "Payment",
+    "付款视角": "Payments",
     "以下流程没有已下载附件、本次跳过（请先下载再核对）：": "The following flows have no downloaded attachments and will be skipped (please download first):",
     "你的账号申请已提交，请等待管理员审核开通。\n开通后用「用户名 + 初始密码」登录。": "Your account request has been submitted. Please wait for administrator approval.\nOnce approved, log in with your username + initial password.",
     "供应商单位": "Vendor/Supplier",
@@ -1380,7 +2148,12 @@ HARVESTED_LABELS: Dict[str, str] = {
     "继续导入": "Continue Import",
     "缓存服务尚未就绪。": "Cache service is not ready.",
     "缓存管理": "Cache Management",
-    "编制人": "Prepared by",
+    "编制人": "Prepared By",
+    "动态趋势": "Dynamic Trend",
+    "有预算": "Has Budget",
+    "无预算": "No Budget",
+    "查看版本": "View Version",
+    "永久删除此项目预算及其全部历史版本？\n⚠ 不可恢复（不同于软删除，无法在「已删标签…」里找回）。": "Permanently delete this project budget and all of its historical versions?\n⚠ This cannot be undone (unlike soft delete, it cannot be restored from \"Deleted Tabs...\").",
     "编辑": "Edit",
     "编辑资料": "Edit Profile",
     "编辑资料…": "Edit Profile...",
@@ -1594,9 +2367,9 @@ HARVESTED_LABELS: Dict[str, str] = {
 }
 
 
-def all_strings() -> Dict[str, Dict[str, str]]:
-    merged: Dict[str, Dict[str, str]] = {}
-    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS, SHELL):
+def all_strings() -> dict[str, dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    for section in (VIEW_NAMES, COMMON, TOOLBAR, WIDGETS, MENUS, SHELL, EXTENDED_STRINGS):
         merged.update(section)
     return merged
 
@@ -1613,3 +2386,4 @@ def install() -> None:
 
 
 install()
+

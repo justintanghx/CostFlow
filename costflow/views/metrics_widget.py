@@ -125,15 +125,7 @@ class MetricsViewWidget(QWidget):
     def retranslate(self) -> None:
         """语言切换后重译三子标签名 + 列名(req#4 E-M4 / 条28)。已加载过 → 重建表让列名即时随
         语言(保留当前子标签); 否则只改标签名(内容下次 load 随语言)。"""
-        from costflow.services.i18n import t
-
-        loaded = getattr(self, "_loaded", None)
-        if loaded:
-            cur = self._tabs.currentIndex()
-            self.load(loaded.get("building"), loaded.get("benchmark"), loaded.get("contract"))
-            if 0 <= cur < self._tabs.count():
-                self._tabs.setCurrentIndex(cur)
-            return
+        from costflow.services.i18n import current_language, label_for_language, t
         names = [
             t("wd.metrics.tab_building"),
             t("wd.metrics.tab_benchmark"),
@@ -142,6 +134,48 @@ class MetricsViewWidget(QWidget):
         for i, name in enumerate(names):
             if i < self._tabs.count():
                 self._tabs.setTabText(i, name)
+        lang = current_language()
+        if self._contract_filter_btn is not None:
+            self._contract_filter_btn.setToolTip(label_for_language("筛选合同单方 Cost Code", lang))
+        for kind in ("building", "benchmark", "contract"):
+            self._retranslate_kind(kind, lang)
+
+    def _retranslate_kind(self, kind: str, language: str) -> None:
+        from PyQt6.QtGui import QStandardItemModel
+
+        st = self._tab_state.get(kind)
+        if st:
+            table = self._filtered_table(st["table"], st.get("mode", "all"))
+            view = st["view"]
+        else:
+            table = self._loaded.get(kind)
+            view = self.table_view(kind)
+        if table is None or view is None:
+            return
+        model = view.model()
+        if model is None:
+            return
+        if hasattr(model, "sourceModel"):
+            model = model.sourceModel()
+        if not isinstance(model, QStandardItemModel):
+            return
+        from costflow.services.i18n import label_for_language
+
+        headers = []
+        for c in table.columns:
+            grp = label_for_language(table.group_labels.get(c.group_id, ""), language)
+            two = kind in ("building", "benchmark") and grp and c.group_id != G_FIXED
+            headers.append(
+                f"{grp}\n{label_for_language(c.label, language)}"
+                if two
+                else label_for_language(c.label, language)
+            )
+        model.setHorizontalHeaderLabels(headers)
+        last = model.rowCount() - 1
+        if last >= 0:
+            first = model.item(last, 0)
+            if first is not None and first.text() in {"合计（当前筛选）", "Total (Current Filter)"}:
+                first.setText(label_for_language("合计（当前筛选）", language))
 
     def load(
         self,
@@ -190,13 +224,15 @@ class MetricsViewWidget(QWidget):
     def _install_contract_filter_button(self) -> None:
         if self._tabs.count() < 3:
             return
+        from costflow.services.i18n import label as _lbl
+
         old_btn = self._contract_filter_btn
         if old_btn is not None:
             old_btn.deleteLater()
         btn = QToolButton(self._tabs)
         btn.setText("▾")
         btn.setAutoRaise(True)
-        btn.setToolTip("筛选合同单方 Cost Code")
+        btn.setToolTip(_lbl("筛选合同单方 Cost Code"))
         btn.setEnabled(bool(self._contract_filter_options))
         btn.clicked.connect(self._open_contract_filter_menu)
         self._contract_filter_btn = btn
@@ -206,8 +242,10 @@ class MetricsViewWidget(QWidget):
         btn = self._contract_filter_btn
         if btn is None:
             return
+        from costflow.services.i18n import label as _lbl
+
         menu = QMenu(self)
-        all_action = menu.addAction("全部")
+        all_action = menu.addAction(_lbl("全部"))
         all_action.setCheckable(True)
         all_action.setChecked(not self._contract_filter_keys)
         all_action.triggered.connect(self._clear_contract_filter)
@@ -536,15 +574,17 @@ class MetricsViewWidget(QWidget):
             return
         self.edited.emit(payload["kind"], payload["ident"], payload["key"], item.text())
 
-    def export_current_sheet(self) -> list:
+    def export_current_sheet(self, language: str | None = None) -> list:
         """Return a single ExportSheet for the currently visible metrics tab."""
         from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+        from ..services.i18n import current_language, label_for_language, t_for_language
 
         kind = self.current_kind()
+        lang = language or current_language()
         names = {
-            "building": self.TAB_BUILDING,
-            "benchmark": self.TAB_BENCHMARK,
-            "contract": self.TAB_CONTRACT,
+            "building": ("wd.metrics.tab_building", self.TAB_BUILDING),
+            "benchmark": ("wd.metrics.tab_benchmark", self.TAB_BENCHMARK),
+            "contract": ("wd.metrics.tab_contract", self.TAB_CONTRACT),
         }
         table = self._loaded.get(kind)
         st = self._tab_state.get(kind)
@@ -555,7 +595,11 @@ class MetricsViewWidget(QWidget):
         ecols = []
         for c in table.columns:
             grp = table.group_labels.get(c.group_id, "")
-            label = f"{grp} {c.label}".strip() if (grp and c.group_id != G_FIXED) else c.label
+            label = (
+                f"{label_for_language(grp, lang)} {label_for_language(c.label, lang)}".strip()
+                if (grp and c.group_id != G_FIXED)
+                else label_for_language(c.label, lang)
+            )
             ecols.append(
                 ExportColumn(
                     c.key,
@@ -568,19 +612,39 @@ class MetricsViewWidget(QWidget):
             [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
             for row in table.rows
         ]
-        return [ExportSheet(name=names.get(kind, "指标分析"), columns=ecols, rows=erows, freeze_header_rows=1)]
+        if erows and erows[-1] and erows[-1][0].value in {"合计（当前筛选）", "Total (Current Filter)"}:
+            erows[-1][0].value = label_for_language("合计（当前筛选）", lang)
+        return [
+            ExportSheet(
+                name=(
+                    t_for_language(names[kind][0], lang, names[kind][1])
+                    if kind in names
+                    else label_for_language("指标分析", lang)
+                ),
+                columns=ecols,
+                rows=erows,
+                freeze_header_rows=1,
+            )
+        ]
 
-    def export_sheets(self) -> list:
+    def export_sheets(self, language: str | None = None) -> list:
         """三子标签整理成带样式导出用的 ExportSheet 列表; 无数据返回空。大改造III(req6)。"""
         from ..services.excel_workbook_export import ExportCell, ExportColumn, ExportSheet
+        from ..services.i18n import current_language, label_for_language, t_for_language
 
-        def _sheet(name: str, table: MetricTable | None) -> ExportSheet | None:
+        lang = language or current_language()
+
+        def _sheet(name_key: str, name_default: str, table: MetricTable | None) -> ExportSheet | None:
             if table is None or not table.rows:
                 return None
             ecols = []
             for c in table.columns:
                 grp = table.group_labels.get(c.group_id, "")
-                label = f"{grp} {c.label}".strip() if (grp and c.group_id != G_FIXED) else c.label
+                label = (
+                    f"{label_for_language(grp, lang)} {label_for_language(c.label, lang)}".strip()
+                    if (grp and c.group_id != G_FIXED)
+                    else label_for_language(c.label, lang)
+                )
                 ecols.append(
                     ExportColumn(
                         c.key,
@@ -593,15 +657,25 @@ class MetricsViewWidget(QWidget):
                 [ExportCell(value=row.cells.get(c.key, "")) for c in table.columns]
                 for row in table.rows
             ]
-            return ExportSheet(name=name, columns=ecols, rows=erows, freeze_header_rows=1)
+            if erows and erows[-1] and erows[-1][0].value in {
+                "合计（当前筛选）",
+                "Total (Current Filter)",
+            }:
+                erows[-1][0].value = label_for_language("合计（当前筛选）", lang)
+            return ExportSheet(
+                name=t_for_language(name_key, lang, name_default),
+                columns=ecols,
+                rows=erows,
+                freeze_header_rows=1,
+            )
 
         sheets = []
-        for name, kind in (
-            (self.TAB_BUILDING, "building"),
-            (self.TAB_BENCHMARK, "benchmark"),
-            (self.TAB_CONTRACT, "contract"),
+        for name_key, name_default, kind in (
+            ("wd.metrics.tab_building", self.TAB_BUILDING, "building"),
+            ("wd.metrics.tab_benchmark", self.TAB_BENCHMARK, "benchmark"),
+            ("wd.metrics.tab_contract", self.TAB_CONTRACT, "contract"),
         ):
-            s = _sheet(name, self._loaded.get(kind))
+            s = _sheet(name_key, name_default, self._loaded.get(kind))
             if s is not None:
                 sheets.append(s)
         return sheets

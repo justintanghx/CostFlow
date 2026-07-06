@@ -27,9 +27,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-_NONE_LABEL = "（无：不做上期对比）"
-
-
 class ReportVersionDialog(QDialog):
     """按项目选择 本次/上次对比 动态快照版本 + 预算版本(后评估用)。"""
 
@@ -37,19 +34,16 @@ class ReportVersionDialog(QDialog):
         """``projects`` = ``[{pid, name, snapshots:[{id,label}], budget_versions:[{id,label}]}]``
         (snapshots / budget_versions 均最新在前; budget_versions 可缺省=空)。"""
         super().__init__(parent)
-        from costflow.services.i18n import label as _lbl  # 条28
+        from costflow.services.i18n import t
 
-        self.setWindowTitle(_lbl("生成报告 — 选择分析版本"))
+        self.setWindowTitle(t("dlg.report_version.title"))
         self.setMinimumWidth(460)
         # pid -> (本次快照, 上次对比快照, 预算版本)
         self._combos: dict[str, tuple[QComboBox, QComboBox, QComboBox | None]] = {}
         root = QVBoxLayout(self)
         root.addWidget(
             QLabel(
-                _lbl(
-                    "为每个项目选择本次报告的动态快照版本与预算版本。\n"
-                    "（动态成本取所选快照；成本后评估报告的预算列按所选「预算版本」现算。）"
-                )
+                t("dlg.report_version.intro")
             )
         )
         scroll = QScrollArea(self)
@@ -68,12 +62,12 @@ class ReportVersionDialog(QDialog):
                 label = str(s.get("label") or s.get("id") or "")
                 cur.addItem(label, str(s.get("id") or ""))
                 prev.addItem(label, str(s.get("id") or ""))
-            prev.addItem(_lbl(_NONE_LABEL), "")
+            prev.addItem(t("dlg.report_version.none_label"), "")
             # 默认: 本次=最新(第0项); 上次对比=次新(第1项), 只有一张快照则=（无）。
             cur.setCurrentIndex(0)
             prev.setCurrentIndex(1 if len(snaps) >= 2 else prev.count() - 1)
-            form.addRow(_lbl("本次动态快照："), cur)
-            form.addRow(_lbl("上次对比快照："), prev)
+            form.addRow(t("dlg.report_version.current_snapshot"), cur)
+            form.addRow(t("dlg.report_version.previous_snapshot"), prev)
             budget_combo: QComboBox | None = None
             if budgets:
                 budget_combo = QComboBox(box)
@@ -82,7 +76,7 @@ class ReportVersionDialog(QDialog):
                         str(b.get("label") or b.get("id") or ""), str(b.get("id") or "")
                     )
                 budget_combo.setCurrentIndex(0)  # 默认最新(当前)预算版本
-                form.addRow(_lbl("预算版本（用于后评估）："), budget_combo)
+                form.addRow(t("dlg.report_version.budget_version"), budget_combo)
             iv.addWidget(box)
             self._combos[pid] = (cur, prev, budget_combo)
         iv.addStretch(1)

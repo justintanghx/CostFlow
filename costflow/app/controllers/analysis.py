@@ -138,8 +138,23 @@ class AnalysisMixin:
             return
         from costflow.services.i18n import is_english, t
 
-        # 中文界面显示「EN」(提示点了切英文), 英文界面显示「中」。
-        btn.setText("中" if is_english() else "EN")
+        # 中文界面显示目标语言 EN；英文界面显示目标语言 Chinese，避免英语模式里残留中文。
+        target = (
+            t("common.lang_toggle_to_zh")
+            if is_english()
+            else t("common.lang_toggle_to_en")
+        )
+        setter = getattr(type(btn).setText, "_i18n_orig", None)
+        prop = getattr(type(btn).setText, "_i18n_prop", None)
+        if prop:
+            try:
+                btn.setProperty(prop, target)
+            except Exception:  # noqa: BLE001
+                pass
+        if callable(setter):
+            setter(btn, target)
+        else:
+            btn.setText(target)
         btn.setToolTip(t("common.lang_toggle_tip"))
 
     def _v2_retranslate_ui(self) -> None:
@@ -158,12 +173,28 @@ class AnalysisMixin:
                 tb.retranslate()
             except Exception as e:  # noqa: BLE001
                 print(f"toolbar retranslate warning: {e}")
+        top_bar = getattr(self, "menuWidget", lambda: None)()
+        if top_bar is not None and hasattr(top_bar, "retranslate"):
+            try:
+                top_bar.retranslate()
+            except Exception as e:  # noqa: BLE001
+                print(f"top bar retranslate warning: {e}")
         # 条28: 合并下拉(筛选/排序 ▾, 保存/备份 ▾)+ 汇总筛选钮——按 key 重设文字(QToolButton/QAction 同 setText)。
         for obj, key in getattr(self, "_v2_menu_i18n", []) or []:
             try:
                 obj.setText(t(key))
             except Exception as e:  # noqa: BLE001
                 print(f"menu retranslate warning: {e}")
+        if hasattr(self, "_v2_rebuild_summary_project_menu"):
+            try:
+                self._v2_rebuild_summary_project_menu()
+            except Exception as e:  # noqa: BLE001
+                print(f"summary project menu retranslate warning: {e}")
+        if hasattr(self, "_v2_refresh_account_menu"):
+            try:
+                self._v2_refresh_account_menu()
+            except Exception as e:  # noqa: BLE001
+                print(f"account menu retranslate warning: {e}")
         # 条4: 功能区标签页(开始/数据源/组合筛选/下载)+ 顶部静态按钮 随语言。
         from costflow.services.i18n import label as _lbl
 
@@ -187,6 +218,64 @@ class AnalysisMixin:
                     b.setText(_lbl(zh))
                 except Exception:  # noqa: BLE001
                     pass
+        for attr, key in (
+            ("btn_columns", "tb.data_columns"),
+            ("btn_export_excel", "tb.export_excel"),
+            ("btn_export_csv", "tb.export_csv"),
+            ("btn_find", "tb.search_window"),
+            ("btn_detach_table", "tb.detach_window"),
+            ("btn_import_format_tb", "tb.import_help"),
+            ("_v2_flow_group_cost_btn", "tb.flow_group_cost"),
+            ("_v2_columns_btn", "tb.columns_dialog"),
+        ):
+            b = getattr(self, attr, None)
+            if b is not None:
+                try:
+                    b.setText(t(key))
+                except Exception:  # noqa: BLE001
+                    pass
+        for attr, key in (
+            ("btn_row_height", "tb.row_height.tip_detail"),
+            ("btn_undo_tb", "tb.undo.tip_detail"),
+            ("btn_redo_tb", "tb.redo.tip_detail"),
+            ("btn_import_format_tb", "tb.import_help.main_tip"),
+            ("_v2_flow_group_cost_btn", "tb.flow_group_cost.tip"),
+            ("_v2_columns_btn", "tb.columns_dialog.tip"),
+        ):
+            b = getattr(self, attr, None)
+            if b is not None:
+                try:
+                    b.setToolTip(t(key))
+                except Exception:  # noqa: BLE001
+                    pass
+        if getattr(self, "btn_row_height", None) is not None:
+            try:
+                self.btn_row_height.setText(
+                    t("tb.row_height.auto")
+                    if getattr(self, "auto_row_height_enabled", False)
+                    else t("tb.row_height.default")
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(self, "btn_group_cost", None) is not None:
+            try:
+                self.btn_group_cost.setText(
+                    t("tb.group_cost.hide")
+                    if getattr(self, "group_by_cost_code", False)
+                    else t("tb.group_cost.show")
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(self, "btn_undo_tb", None) is not None:
+            try:
+                self.btn_undo_tb.setText(t("tb.undo"))
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(self, "btn_redo_tb", None) is not None:
+            try:
+                self.btn_redo_tb.setText(t("tb.redo"))
+            except Exception:  # noqa: BLE001
+                pass
         # 主数据增删改/导入按钮文案按视角上下文化重设(随语言变)。
         if hasattr(self, "_v2_update_master_edit_buttons"):
             try:
@@ -221,11 +310,37 @@ class AnalysisMixin:
             retranslate_tree()
         except Exception as e:  # noqa: BLE001
             print(f"retranslate_tree warning: {e}")
+        for attr, key in (
+            ("_v2_view_filters_btn", "menu.view_filters"),
+            ("_v2_clear_filters_btn", "menu.clear_all_filters"),
+        ):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                try:
+                    btn.setText(t(key))
+                except Exception as e:  # noqa: BLE001
+                    print(f"{attr} retranslate warning: {e}")
+        for fn in ("_v2_update_filter_status_label", "_v2_update_sort_status_label"):
+            cb = getattr(self, fn, None)
+            if callable(cb):
+                try:
+                    cb()
+                except Exception as e:  # noqa: BLE001
+                    print(f"{fn} retranslate warning: {e}")
+        for fn in ("update_data_stats", "update_selection_stats"):
+            cb = getattr(self, fn, None)
+            if callable(cb):
+                try:
+                    cb()
+                except Exception as e:  # noqa: BLE001
+                    print(f"{fn} retranslate warning: {e}")
         self._v2_update_lang_button()
 
     def _v2_create_summary_filter_button(self, parent=None):
+        from costflow.services.i18n import t
+
         btn = QToolButton(parent or self)
-        btn.setText("成本汇总筛选 ▾")
+        btn.setText(t("menu.cost_summary_filter"))
         btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(btn)
         for value in ("Speed Lark", "Ramp", "Payment - Project Expense (Hard Cost)"):
@@ -471,14 +586,21 @@ class AnalysisMixin:
         self._v2_apply_summary_display_filter(persist=True)
 
     def _v2_open_scoped_cost_owner_picker(self) -> None:
-        self._v2_open_scoped_profile_picker("cost_owner", "按成本经办人展示")
+        self._v2_open_scoped_profile_picker("cost_owner")
 
     def _v2_open_scoped_project_type_picker(self) -> None:
-        self._v2_open_scoped_profile_picker("project_type", "按项目类型展示")
+        self._v2_open_scoped_profile_picker("project_type")
 
-    def _v2_open_scoped_profile_picker(self, field_key: str, title: str) -> None:
+    def _v2_open_scoped_profile_picker(self, field_key: str) -> None:
+        from costflow.services.i18n import label as _label, t
+
+        scope_key = {
+            "cost_owner": "nav.cost_owner",
+            "project_type": "nav.project_type",
+        }.get(field_key, "dlg.scoped.scope.project_id")
+        title = t("dlg.scoped.picker.title").format(scope=t(scope_key))
         if self._costflow_db is None:
-            QMessageBox.warning(self, title, "数据库未初始化。")
+            QMessageBox.warning(self, title, _label("数据库未初始化。"))
             return
         rows = self._costflow_db.fetchall(
             f"""
@@ -497,7 +619,7 @@ class AnalysisMixin:
         dlg.setObjectName("scoped_profile_picker_dialog")
         dlg.resize(420, 520)
         layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel("请选择一个或多个作用域：", dlg))
+        layout.addWidget(QLabel(t("dlg.scoped.picker.select_prompt"), dlg))
         selector = QListWidget(dlg)
         selector.setObjectName("scoped_profile_picker_list")
         for value in values:
@@ -507,8 +629,8 @@ class AnalysisMixin:
             item.setCheckState(Qt.CheckState.Unchecked)
         layout.addWidget(selector, 1)
         buttons = QHBoxLayout()
-        btn_cancel = QPushButton("取消", dlg)
-        btn_open = QPushButton("打开独立窗口", dlg)
+        btn_cancel = QPushButton(t("common.cancel"), dlg)
+        btn_open = QPushButton(t("dlg.scoped.picker.open_btn"), dlg)
         btn_open.setObjectName("scoped_profile_picker_open_btn")
         btn_open.setStyleSheet("font-weight:bold;")
         buttons.addStretch()
@@ -526,7 +648,7 @@ class AnalysisMixin:
             if not chosen and selector.currentItem() is not None:
                 chosen = [str(selector.currentItem().data(Qt.ItemDataRole.UserRole))]
             if not chosen:
-                QMessageBox.information(dlg, title, "请至少选择一个作用域。")
+                QMessageBox.information(dlg, title, t("dlg.scoped.picker.empty"))
                 return
             self._v2_open_scoped_cost_summary_window(field_key, chosen[0], scope_keys=chosen)
             dlg.accept()
@@ -1197,6 +1319,8 @@ class AnalysisMixin:
             print(f"_v2_save_summary_project_filter warning: {e}")
 
     def _v2_rebuild_summary_project_menu(self) -> None:
+        from costflow.services.i18n import t
+
         btn = getattr(self, "_v2_summary_project_btn", None)
         if btn is None:
             return
@@ -1205,16 +1329,28 @@ class AnalysisMixin:
         active_count = sum(len(values) for values in state.values()) + len(
             self._v2_load_summary_project_filter()
         )
-        menu.addAction("打开筛选汇总展示项目…", self._v2_open_summary_display_filter_dialog)
-        menu.addAction("清除筛选，展示所有项目", self._v2_clear_summary_display_filter)
+        menu.addAction(t("menu.summary_open_dialog"), self._v2_open_summary_display_filter_dialog)
+        menu.addAction(
+            t("menu.summary_clear_display_filter"), self._v2_clear_summary_display_filter
+        )
         menu.addSeparator()
-        menu.addAction("插入成本汇总自定义列…", self._v2_open_cost_summary_custom_column_dialog)
-        menu.addAction("管理成本汇总自定义列/列显示…", self._v2_open_cost_summary_columns_manager)
-        menu.addAction("按成本经办人展示…", self._v2_open_scoped_cost_owner_picker)
-        menu.addAction("按项目类型展示…", self._v2_open_scoped_project_type_picker)
+        menu.addAction(
+            t("menu.summary_insert_custom_column"),
+            self._v2_open_cost_summary_custom_column_dialog,
+        )
+        menu.addAction(
+            t("menu.summary_manage_custom_columns"),
+            self._v2_open_cost_summary_columns_manager,
+        )
+        menu.addAction(t("menu.summary_scope_cost_owner"), self._v2_open_scoped_cost_owner_picker)
+        menu.addAction(
+            t("menu.summary_scope_project_type"), self._v2_open_scoped_project_type_picker
+        )
         if active_count:
             menu.addSeparator()
-            menu.addAction(f"当前已选条件：{active_count} 项").setEnabled(False)
+            menu.addAction(t("menu.summary_selected_count").format(count=active_count)).setEnabled(
+                False
+            )
         btn.setMenu(menu)
 
     def _v2_set_all_summary_projects(self, checked: bool) -> None:

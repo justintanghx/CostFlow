@@ -34,13 +34,15 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from costflow.services.i18n import t
+
 # 表格列序(部位只读、AI 建议只读, 其余三列可编辑)。
 _COL_PROJECT = 0
 _COL_CODE = 1
 _COL_LOCATION = 2
 _COL_AMOUNT = 3
 _COL_ADVICE = 4
-_HEADERS = ["识别项目名称", "识别 Cost Code", "部位", "识别拆分金额", "AI 建议"]
+_HEADER_COUNT = 5
 
 _OUT_OF_DICT_BG = QColor("#fff3cd")  # 字典外/空码行标黄(交人工)。
 _OK_COLOR = "#188038"
@@ -106,12 +108,9 @@ class AICostAnalysisDialog(QDialog):
         self.outcome = "cancel"  # apply / pending / cancel
 
         self.setObjectName("ai_cost_analysis_dialog")
-        title = "AI 分析此流程造价"
-        if self._record_label:
-            title += f" — {self._record_label}"
-        self.setWindowTitle(title)
         self.resize(900, 520)
         self._build()
+        self.retranslate()
         self._fill_rows(self._original_rows)
         self._recompute_total()
 
@@ -152,30 +151,31 @@ class AICostAnalysisDialog(QDialog):
         # 流程上下文(owner 报障: 要看到在给哪笔流程配码)。
         ctx = self._flow_context_text()
         if ctx:
-            ctxlbl = QLabel(ctx, self)
-            ctxlbl.setWordWrap(True)
-            ctxlbl.setStyleSheet(
+            self._ctx_label = QLabel(ctx, self)
+            self._ctx_label.setWordWrap(True)
+            self._ctx_label.setStyleSheet(
                 "background:#f1f3f4; border:1px solid #dadce0; border-radius:6px;"
                 " padding:6px 8px; color:#202124;"
             )
-            layout.addWidget(ctxlbl)
+            layout.addWidget(self._ctx_label)
+        else:
+            self._ctx_label = None
 
         # 顶部说明 + 警告(字典外码标黄提示)。
-        head = QLabel(self._head_text(), self)
-        head.setWordWrap(True)
-        layout.addWidget(head)
+        self._head_label = QLabel(self)
+        self._head_label.setWordWrap(True)
+        layout.addWidget(self._head_label)
 
-        if self._advice:
-            adv = QLabel(f"AI 造价建议：{self._advice}", self)
-            adv.setWordWrap(True)
-            adv.setStyleSheet("color:#5f6368;")
-            layout.addWidget(adv)
+        self._advice_label = QLabel(self)
+        self._advice_label.setWordWrap(True)
+        self._advice_label.setStyleSheet("color:#5f6368;")
+        layout.addWidget(self._advice_label)
 
         # 工具栏: 插入 / 删除 / 重置。
         tools = QHBoxLayout()
-        self._btn_insert = QPushButton("插入行", self)
-        self._btn_delete = QPushButton("删除选中行", self)
-        self._btn_reset = QPushButton("重置（回 AI 原始）", self)
+        self._btn_insert = QPushButton(self)
+        self._btn_delete = QPushButton(self)
+        self._btn_reset = QPushButton(self)
         self._btn_insert.clicked.connect(self._on_insert)
         self._btn_delete.clicked.connect(self._on_delete)
         self._btn_reset.clicked.connect(self._on_reset)
@@ -186,8 +186,7 @@ class AICostAnalysisDialog(QDialog):
         layout.addLayout(tools)
 
         # 表格。
-        self._table = QTableWidget(0, len(_HEADERS), self)
-        self._table.setHorizontalHeaderLabels(_HEADERS)
+        self._table = QTableWidget(0, _HEADER_COUNT, self)
         hdr = self._table.horizontalHeader()
         hdr.setSectionResizeMode(_COL_PROJECT, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(_COL_CODE, QHeaderView.ResizeMode.Interactive)
@@ -207,46 +206,79 @@ class AICostAnalysisDialog(QDialog):
 
         # 按钮: 应用 / 保存待确认 / 取消。
         box = QDialogButtonBox(self)
-        self._btn_apply = box.addButton("应用", QDialogButtonBox.ButtonRole.AcceptRole)
-        self._btn_pending = box.addButton(
-            "保存待确认", QDialogButtonBox.ButtonRole.ActionRole
-        )
-        box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
+        self._btn_apply = QPushButton(self)
+        self._btn_pending = QPushButton(self)
+        self._btn_cancel = QPushButton(self)
+        box.addButton(self._btn_apply, QDialogButtonBox.ButtonRole.AcceptRole)
+        box.addButton(self._btn_pending, QDialogButtonBox.ButtonRole.ActionRole)
+        box.addButton(self._btn_cancel, QDialogButtonBox.ButtonRole.RejectRole)
         self._btn_apply.clicked.connect(lambda: self._finish("apply"))
         self._btn_pending.clicked.connect(lambda: self._finish("pending"))
         box.rejected.connect(self.reject)
         layout.addWidget(box)
+
+    def retranslate(self) -> None:
+        title = t("dlg.ai_cost.title")
+        if self._record_label:
+            title += f" — {self._record_label}"
+        self.setWindowTitle(title)
+        if self._ctx_label is not None:
+            self._ctx_label.setText(self._flow_context_text())
+        self._head_label.setText(self._head_text())
+        if self._advice:
+            self._advice_label.setText(
+                t("dlg.ai_cost.advice").format(advice=self._advice)
+            )
+            self._advice_label.show()
+        else:
+            self._advice_label.hide()
+        self._btn_insert.setText(t("dlg.ai_cost.insert"))
+        self._btn_delete.setText(t("common.delete_selected"))
+        self._btn_reset.setText(t("dlg.ai_cost.reset"))
+        self._btn_apply.setText(t("dlg.ai_cost.apply"))
+        self._btn_pending.setText(t("dlg.ai_cost.pending"))
+        self._btn_cancel.setText(t("common.cancel"))
+        self._table.setHorizontalHeaderLabels(
+            [
+                t("dlg.ai_cost.header.project"),
+                t("dlg.ai_cost.header.code"),
+                t("dlg.ai_cost.header.location"),
+                t("dlg.ai_cost.header.amount"),
+                t("dlg.ai_cost.header.advice"),
+            ]
+        )
 
     def _flow_context_text(self) -> str:
         """本流程上下文一行(编号 / 详情 / 收款单位 / 识别收款单位 / 流程金额)。无信息 → 空串。"""
         fi = self._flow_info or {}
         bits = []
         if fi.get("request_no"):
-            bits.append(f"流程编号：{fi['request_no']}")
+            bits.append(t("dlg.ai_cost.flow.request_no").format(value=fi["request_no"]))
         if fi.get("desc"):
-            bits.append(f"流程详情：{fi['desc']}")
+            bits.append(t("dlg.ai_cost.flow.desc").format(value=fi["desc"]))
         if fi.get("payee"):
-            bits.append(f"收款单位：{fi['payee']}")
+            bits.append(t("dlg.ai_cost.flow.payee").format(value=fi["payee"]))
         if fi.get("recognized_payee"):
-            bits.append(f"识别收款单位：{fi['recognized_payee']}")
+            bits.append(
+                t("dlg.ai_cost.flow.recognized_payee").format(
+                    value=fi["recognized_payee"]
+                )
+            )
         # 流程金额优先用 flow_info, 缺则用确认窗已知的 flow_amount。
         amt = fi.get("amount")
         if amt in (None, "") and self._flow_amount:
             amt = self._flow_amount
         if amt not in (None, ""):
-            bits.append(f"流程金额：{_fmt_amount(amt)}")
+            bits.append(t("dlg.ai_cost.flow.amount").format(value=_fmt_amount(amt)))
         return "　|　".join(bits)
 
     def _head_text(self) -> str:
-        parts = [
-            "请核对 AI 给出的拆分。识别项目名称 / Cost Code / 拆分金额三列均可改；"
-            "部位仅供参考，不落账。"
-        ]
+        parts = [t("dlg.ai_cost.head_intro")]
         n = int(self._warnings.get("out_of_dict") or 0)
         if n > 0:
-            parts.append(f"⚠ 有 {n} 行未配到科目释义字典内的成本科目，已置空待你手填（标黄）。")
+            parts.append(t("dlg.ai_cost.warn_out_of_dict").format(count=n))
         if self._warnings.get("bad_json"):
-            parts.append("⚠ AI 返回解析异常，结果可能不完整，请仔细核对。")
+            parts.append(t("dlg.ai_cost.warn_bad_json"))
         return "  ".join(parts)
 
     # ---- 行渲染 ----------------------------------------------------------
@@ -378,17 +410,22 @@ class AICostAnalysisDialog(QDialog):
         flow = self._flow_amount
         diff = round(total - flow, 2)
         if flow <= 0:
-            self._lbl_total.setText(f"Σ金额 = {_fmt_amount(total)}（未知流程金额，不校验）")
+            self._lbl_total.setText(
+                t("dlg.ai_cost.total.unknown").format(total=_fmt_amount(total))
+            )
             self._lbl_total.setStyleSheet(f"color:{_OK_COLOR};")
         elif abs(diff) < 0.01:
             self._lbl_total.setText(
-                f"✓ 与流程金额一致：Σ金额 = 流程金额 = {_fmt_amount(flow)}"
+                t("dlg.ai_cost.total.match").format(flow=_fmt_amount(flow))
             )
             self._lbl_total.setStyleSheet(f"color:{_OK_COLOR}; font-weight:bold;")
         else:
             self._lbl_total.setText(
-                f"Σ = {_fmt_amount(total)}，流程金额 = {_fmt_amount(flow)}"
-                f"（差 {_fmt_amount(diff)}，应用时差额并入末行）"
+                t("dlg.ai_cost.total.diff").format(
+                    total=_fmt_amount(total),
+                    flow=_fmt_amount(flow),
+                    diff=_fmt_amount(diff),
+                )
             )
             self._lbl_total.setStyleSheet(f"color:{_WARN_COLOR}; font-weight:bold;")
 

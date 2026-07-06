@@ -74,6 +74,7 @@ def build_payment_rows(
     all_codes: list[str] | None = None,
     budget_total: float | None = None,
     incurred_total: float | None = None,
+    language: str | None = None,
 ) -> list[GridRow]:
     """逐 Cost Code 一行 + **科目层级折叠树**(L1/L2/L3 父子小计) + 底部合计行。条18。
 
@@ -92,6 +93,9 @@ def build_payment_rows(
     desc_by_code = desc_by_code or {}
     amounts_by_code = amounts_by_code or {}
     combined_by_code = combined_by_code or {}
+    from costflow.services.i18n import current_language, label_for_language
+
+    lang = language or current_language()
     months = list(timeline.months)
     mkeys = [month_column_key(m) for m in months]
     PAID, DYN = "__paid", "__dynamic"
@@ -206,7 +210,7 @@ def build_payment_rows(
                 _tot_sur_has = True
         _tot_dynamic = round(_tot_incurred + _tot_un, 2)
         total_cells = {
-            "pay_code": "合计",
+            "pay_code": label_for_language("合计", lang),
             "pay_desc": "",
             "pay_budget": _fmt_amount(_tot_budget),
             "pay_dynamic": _fmt_amount(_tot_dynamic),

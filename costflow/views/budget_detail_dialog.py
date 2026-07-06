@@ -25,15 +25,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from costflow.services.i18n import t
+
 # 列: (字段, 表头, 是否数值列[右对齐+按数值排序])
 _COLUMNS = [
-    ("item", "预算清单项", False),
-    ("description", "清单说明", False),
-    ("quantity", "工程量", True),
-    ("unit", "单位", False),
-    ("unit_price", "单价", True),
-    ("budget", "预算金额", True),
-    ("remark", "备注", False),
+    ("item", "dlg.budget_detail.col.item", False),
+    ("description", "dlg.budget_detail.col.description", False),
+    ("quantity", "dlg.budget_detail.col.quantity", True),
+    ("unit", "dlg.budget_detail.col.unit", False),
+    ("unit_price", "dlg.budget_detail.col.unit_price", True),
+    ("budget", "dlg.budget_detail.col.budget", True),
+    ("remark", "dlg.budget_detail.col.remark", False),
 ]
 
 
@@ -87,7 +89,7 @@ class BudgetDetailDialog(QDialog):
 
     def __init__(self, code: str, desc: str, wb_rows: Sequence, *, parent: QWidget | None = None):
         super().__init__(parent)
-        title = f"预算明细 — {code}"
+        title = t("dlg.budget_detail.title").format(code=code)
         if desc:
             title += f"  {desc}"
         self.setWindowTitle(title)
@@ -97,13 +99,13 @@ class BudgetDetailDialog(QDialog):
         self._rows = budget_detail_rows(wb_rows)
 
         self._search = QLineEdit()
-        self._search.setPlaceholderText("检索（清单项 / 说明 / 备注…）")
+        self._search.setPlaceholderText(t("dlg.budget_detail.search"))
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._apply_filter)
         layout.addWidget(self._search)
 
         self._table = QTableWidget(len(self._rows), len(_COLUMNS))
-        self._table.setHorizontalHeaderLabels([c[1] for c in _COLUMNS])
+        self._table.setHorizontalHeaderLabels([t(c[1]) for c in _COLUMNS])
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.setSortingEnabled(True)
@@ -156,7 +158,12 @@ class BudgetDetailDialog(QDialog):
         sel_budget = [it for it in selected if it.column() == bcol]
         if sel_budget:
             total = sum((_to_float(it.text()) or 0.0) for it in sel_budget)
-            self._status.setText(f"已选 {len(sel_budget)} 项预算金额，合计 {total:,.2f}")
+            self._status.setText(
+                t("dlg.budget_detail.selected_total").format(
+                    n=len(sel_budget),
+                    total=f"{total:,.2f}",
+                )
+            )
             return
         total = 0.0
         n = 0
@@ -168,4 +175,9 @@ class BudgetDetailDialog(QDialog):
             if fv is not None:
                 total += fv
                 n += 1
-        self._status.setText(f"共 {n} 行有金额，预算合计 {total:,.2f}（拖选金额格可单独求和）")
+        self._status.setText(
+            t("dlg.budget_detail.total").format(
+                n=n,
+                total=f"{total:,.2f}",
+            )
+        )

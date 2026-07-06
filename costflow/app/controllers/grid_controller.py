@@ -25,6 +25,8 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+from costflow.services.i18n import current_language, t
+
 # P3(增补15) 增量重识别替代「导入完成」全量重拆 总开关。默认开('1'); 置 "0" 退回原行为(不推进
 # 指纹, 下次启动照常全量重拆)做全量对照。这里管 runtime 字典/台账变后『重识别+推进指纹』的护栏路径。
 _INCREMENTAL_RECOG_RESPLIT = os.environ.get("COSTFLOW_INCREMENTAL_RECOG_RESPLIT", "1") != "0"
@@ -1423,7 +1425,11 @@ class GridMixin:
             return
         areas_by_project, names_by_project = self._v2_metrics_areas_and_names()
         if not names_by_project:
-            QMessageBox.information(self, "拍照", "没有可拍照的项目（请先导入项目信息）。")
+            QMessageBox.information(
+                self,
+                t("dlg.report_capture.title"),
+                t("dlg.report_capture.no_projects"),
+            )
             return
         ordered = sorted(names_by_project.items(), key=lambda kv: kv[1])  # [(pid, name)]
         projects = [
@@ -1437,12 +1443,21 @@ class GridMixin:
             }
             for pid, name in ordered
         ]
-        dlg = ProjectPickerDialog(projects, multi=True, title="拍照 — 选择项目", parent=self)
+        dlg = ProjectPickerDialog(
+            projects,
+            multi=True,
+            title=t("dlg.report_capture.project_picker"),
+            parent=self,
+        )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         chosen = dlg.selected_ids()
         if not chosen:
-            QMessageBox.information(self, "拍照", "未选择任何项目。")
+            QMessageBox.information(
+                self,
+                t("dlg.report_capture.title"),
+                t("dlg.report_capture.none_selected"),
+            )
             return
         records = list(getattr(self, "_costflow_records", []) or [])  # 全量=反映整个项目
         amounts_by_project = self._v2_subject_amounts_by_project(records)
@@ -1462,10 +1477,10 @@ class GridMixin:
                 print(f"_v2_on_cost_report_capture warning ({pid}): {e}")
                 failed.append(names_by_project.get(pid, pid))
         self._v2_load_cost_report_view()
-        msg = f"已为 {ok_count} 个项目生成成本快照。"
+        msg = t("dlg.report_capture.done").format(count=ok_count)
         if failed:
-            msg += "\n失败：" + "、".join(failed)
-        QMessageBox.information(self, "拍照完成", msg)
+            msg += "\n" + t("dlg.report_capture.failed").format(projects=", ".join(failed))
+        QMessageBox.information(self, t("dlg.report_capture.done_title"), msg)
 
     def _v2_capture_one_snapshot(self, db, pid, project_name, code_amounts, project_info):
         """给单个项目生成并存一张完整定格成本快照(反馈5 多选各拍一张的单元)。"""
@@ -1596,7 +1611,11 @@ class GridMixin:
                 }
             )
         return {
-            "title": "动态成本报告",
+            "title": (
+                t("report.title.post_eval_plain")
+                if for_post_eval
+                else t("report.title.dynamic_plain")
+            ),
             "generated_by": self._v2_current_author(),
             "generated_at": _fmt_ts(str(_time.time())),
             "projects": projects,
@@ -1644,11 +1663,11 @@ class GridMixin:
         row = dao.get_snapshot(str(snapshot_id))
         if row is None:
             return
-        label = str(row["label"] or "") or "该拍照"
+        label = str(row["label"] or "") or t("dlg.report_delete_snapshot.fallback_label")
         ok = QMessageBox.question(
             self,
-            "删除拍照",
-            f"确定删除「{label}」这次成本拍照吗？\n（仅从列表移除，不影响已导出的报告。）",
+            t("dlg.report_delete_snapshot.title"),
+            t("dlg.report_delete_snapshot.confirm").format(label=label),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1717,8 +1736,8 @@ class GridMixin:
             }
             for r in rows
         ]
+        project_name = str(snap.get("project_name") or row["project_id"] or pid or "")
         report = {
-            "title": "动态成本报告",
             "generated_by": self._v2_current_author(),
             "generated_at": _fmt_ts(str(time.time())),
             "projects": [
@@ -1730,9 +1749,12 @@ class GridMixin:
                 }
             ],
         }
+        dynamic_report = dict(report, title=self._v2_report_title([project_name], "dynamic"))
+        post_report = dict(report, title=self._v2_report_title([project_name], "post_eval"))
+        lang = current_language()
         rw.set_report_html(
-            dynamic_html=render_dynamic_report_html(report),
-            post_html=render_post_eval_html(report),
+            dynamic_html=render_dynamic_report_html(dynamic_report, language=lang),
+            post_html=render_post_eval_html(post_report, language=lang),
             dynamic_meta={},
             post_meta={},
         )
@@ -1770,13 +1792,17 @@ class GridMixin:
                 seen.add(pid)
                 pids.append(pid)
         if not pids:
-            QMessageBox.information(self, "生成报告", "还没有任何拍照，请先「拍照」生成快照。")
+            QMessageBox.information(
+                self,
+                t("dlg.report_generate.title"),
+                t("dlg.report_generate.no_snapshots"),
+            )
             return
         _areas, names = self._v2_metrics_areas_and_names()
         dlg = QDialog(self)
-        dlg.setWindowTitle("生成报告 — 选择项目（可多选合并为一份）")
+        dlg.setWindowTitle(t("dlg.report_generate.project_picker"))
         v = QVBoxLayout(dlg)
-        v.addWidget(QLabel("勾选要并入这份报告的项目（每个项目取其最新拍照）："))
+        v.addWidget(QLabel(t("dlg.report_generate.project_picker_intro")))
         lst = QListWidget(dlg)
         for pid in pids:
             it = QListWidgetItem(names.get(pid, pid))
@@ -1788,6 +1814,8 @@ class GridMixin:
         bb = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dlg
         )
+        bb.button(QDialogButtonBox.StandardButton.Ok).setText(t("common.ok"))
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText(t("common.cancel"))
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
         v.addWidget(bb)
@@ -1805,6 +1833,7 @@ class GridMixin:
         if overrides is None:
             return
         try:
+            lang = current_language()
             report = self._v2_build_cost_report(chosen, overrides=overrides)
             chosen_names = [names.get(p, p) for p in chosen]
             dyn_title = self._v2_report_title(chosen_names, "dynamic")
@@ -1845,8 +1874,8 @@ class GridMixin:
             post_report_payload = (
                 post_snapshot_result.payload if post_snapshot_result is not None else post_report
             )
-            dynamic_html = render_dynamic_report_html(dynamic_report_payload)
-            post_html = render_post_eval_html(post_report_payload)
+            dynamic_html = render_dynamic_report_html(dynamic_report_payload, language=lang)
+            post_html = render_post_eval_html(post_report_payload, language=lang)
             dynamic_meta = dict(dynamic_report_payload.get("report_snapshot_meta") or {})
             post_meta = dict(post_report_payload.get("report_snapshot_meta") or {})
             rw.set_report_html(
@@ -1868,18 +1897,28 @@ class GridMixin:
             if business_api_read_models_enabled(db) and (
                 dynamic_snapshot_result is None or post_snapshot_result is None
             ):
+                from costflow.services.i18n import label as _lbl
+
                 QMessageBox.warning(
                     self,
-                    "生成报告",
-                    "报告预览已生成，但云端正式快照未完成；本次不会进入正式报告历史，正式导出也会被禁用。",
+                    t("dlg.report_generate.title"),
+                    _lbl(
+                        "云端预照已生成，但云端正式报告快照未完成，本次不会进入正式报告历史；正式报告导出也会被禁用。"
+                    ),
                 )
             else:
                 QMessageBox.information(
-                    self, "生成报告", "报告已生成并缓存（标题/生成时间/编制人已记录，随云端同步）。"
+                    self,
+                    t("dlg.report_generate.title"),
+                    t("dlg.report_generate.done"),
                 )
         except Exception as e:  # noqa: BLE001 — 生成失败不应崩界面
             print(f"_v2_on_cost_report_generate warning: {e}")
-            QMessageBox.warning(self, "生成报告失败", f"生成报告时出错：{e}")
+            QMessageBox.warning(
+                self,
+                t("dlg.report_generate.failed_title"),
+                t("dlg.report_generate.failed").format(error=e),
+            )
 
     def _v2_pick_report_versions(self, project_ids, names):
         """item1: 弹「分析版本选择」窗, 每项目挑 本次/上次对比 动态快照。
@@ -1910,18 +1949,24 @@ class GridMixin:
             snaps = []
             for r in rows:
                 head = str(r["label"] or "").strip() or _fmt_ts(r["created_at"])
-                label = (
-                    f"{head} · {_fmt_ts(r['created_at'])} · 动态 $"
-                    f"{_fmt_amount(r['total_dynamic'])} · {str(r['author'] or '')}"
+                label = t("dlg.report_version.snapshot_option").format(
+                    head=head,
+                    time=_fmt_ts(r["created_at"]),
+                    amount=_fmt_amount(r["total_dynamic"]),
+                    author=str(r["author"] or ""),
                 )
                 snaps.append({"id": str(r["id"]), "label": label})
             # 预算版本(最新在前; 默认=最新)。owner: 后评估可独立选预算版本。
             bvers = []
             for bv in bdao.history_for_project("local", str(pid)):
-                tag = " · 当前" if int(bv["is_current"] or 0) else ""
-                blabel = (
-                    f"{_fmt_ts(bv['imported_at'])} · 预算 ${_fmt_amount(bv['budget_amount'])} · "
-                    f"{str(bv['imported_by'] or '')}{tag}"
+                tag = (
+                    t("dlg.report_version.budget_current_tag") if int(bv["is_current"] or 0) else ""
+                )
+                blabel = t("dlg.report_version.budget_option").format(
+                    time=_fmt_ts(bv["imported_at"]),
+                    amount=_fmt_amount(bv["budget_amount"]),
+                    author=str(bv["imported_by"] or ""),
+                    tag=tag,
                 )
                 bvers.append({"id": str(bv["version_id"]), "label": blabel})
             projects.append(
@@ -1944,10 +1989,19 @@ class GridMixin:
 
         now = datetime.now()
         wk = now.isocalendar()[1]
-        proj = names[0] if len(names) == 1 else f"多项目（{len(names)}个）"
+        proj = (
+            names[0]
+            if len(names) == 1
+            else t("report.title.multi_projects").format(count=len(names))
+        )
         if report_type == "post_eval":
-            return f"{proj}成本后评估报告"
-        return f"{proj} {now.year}年{now.month}月第{wk}周动态成本报告"
+            return t("report.title.post_eval").format(project=proj)
+        return t("report.title.dynamic").format(
+            project=proj,
+            year=now.year,
+            month=now.month,
+            week=wk,
+        )
 
     def _v2_persist_report_versions(
         self,
@@ -2023,7 +2077,11 @@ class GridMixin:
             return
         html = rw.current_report_html()
         if not html:
-            QMessageBox.information(self, "导出", "请先生成或选择一份报告再导出。")
+            QMessageBox.information(
+                self,
+                t("dlg.report_export.title"),
+                t("dlg.report_export.no_report"),
+            )
             return
         if business_api_read_models_enabled(db):
             report_meta = dict(rw.current_report_snapshot_meta() or {})
@@ -2039,20 +2097,44 @@ class GridMixin:
                 return
         if fmt == "word":
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出 Word", "成本报告.doc", "Word 文档 (*.doc)"
+                self,
+                t("dlg.report_export.word_title"),
+                t("dlg.report_export.word_name"),
+                t("dlg.report_export.word_filter"),
             )
-            ok = bool(path) and export_word_doc(html, path)
+            report_title = (
+                t("report.title.post_eval_plain")
+                if rw._tabs.currentWidget() is rw._report_post
+                else t("report.title.dynamic_plain")
+            )
+            ok = bool(path) and export_word_doc(
+                html,
+                path,
+                document_title=report_title,
+                language=current_language(),
+            )
         else:
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出 PDF", "成本报告.pdf", "PDF 文件 (*.pdf)"
+                self,
+                t("dlg.report_export.pdf_title"),
+                t("dlg.report_export.pdf_name"),
+                t("dlg.report_export.pdf_filter"),
             )
             ok = bool(path) and export_pdf(html, path)
         if not path:
             return
         if ok:
-            QMessageBox.information(self, "导出成功", f"已导出：\n{path}")
+            QMessageBox.information(
+                self,
+                t("dlg.report_export.success_title"),
+                t("dlg.report_export.success").format(path=path),
+            )
         else:
-            QMessageBox.warning(self, "导出失败", "导出未成功（可能缺少打印支持）。")
+            QMessageBox.warning(
+                self,
+                t("dlg.report_export.failed_title"),
+                t("dlg.report_export.failed"),
+            )
 
     def _v2_on_cost_report_history(self):
         """点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。"""
@@ -2140,7 +2222,9 @@ class GridMixin:
                 )
         if not entries:
             QMessageBox.information(
-                self, "历次报告", "还没有生成过报告。点「生成报告」后会自动缓存并上传云端。"
+                self,
+                t("dlg.report_history.title"),
+                t("dlg.report_history.none"),
             )
             return
 
@@ -2150,18 +2234,21 @@ class GridMixin:
             except (TypeError, ValueError, OSError):
                 return str(ts or "")
 
-        type_label = {"dynamic": "动态成本报告", "post_eval": "成本后评估"}
+        type_label = {
+            "dynamic": t("dlg.report_history.type.dynamic"),
+            "post_eval": t("dlg.report_history.type.post_eval"),
+        }
         dlg = QDialog(self)
-        dlg.setWindowTitle("历次报告（双击回看）")
+        dlg.setWindowTitle(t("dlg.report_history.dialog_title"))
         dlg.resize(580, 480)
         v = QVBoxLayout(dlg)
-        v.addWidget(QLabel("双击一条历次报告回看（标题 · 类型 · 生成时间 · 编制人）："))
+        v.addWidget(QLabel(t("dlg.report_history.intro")))
         lst = QListWidget(dlg)
         for entry in entries:
             rtype = entry["report_type"]
             line = (
-                f"{entry['title']}\n"
-                f"{type_label.get(rtype, rtype)} · {_fmt(entry['generated_at'])} · {entry['generated_by']}"
+                f"{entry['title'] or t('dlg.report_history.untitled')}\n"
+                f"{type_label.get(rtype, rtype)} · {_fmt(entry['generated_at'])} · {entry['generated_by'] or ''}"
             )
             it = QListWidgetItem(line)
             it.setData(
@@ -3740,19 +3827,23 @@ class GridMixin:
             add_btn.setVisible(show)
             if cfg:
                 add_btn.setText(_lbl(cfg[0]))
+                add_btn.setToolTip(add_btn.text())
         if del_btn is not None:
             del_btn.setVisible(show)
             if cfg:
                 del_btn.setText(_lbl(cfg[1]))
+                del_btn.setToolTip(del_btn.text())
         if imp_btn is not None:
             imp_btn.setVisible(show and bool(cfg[2]))
             if cfg and cfg[2] and imp_label:
                 imp_btn.setText(_lbl(imp_label[0]))
                 imp_btn.setToolTip(imp_label[1])
+                imp_btn.setToolTip(_lbl(imp_label[1]))
         # 条23: 修改记录按钮在所有可编辑主数据视角显示(增/删/改记录 + 恢复被删行)。
         log_btn = getattr(tb, "btn_master_changelog", None)
         if log_btn is not None:
             log_btn.setVisible(show)
+            log_btn.setToolTip(_lbl("查看增/删/改记录，并可恢复被删除的行(条23)"))
             log_btn.setText(_lbl("查看修改记录…"))
 
     def _v2_update_metric_mode_button(self) -> None:
@@ -4380,6 +4471,28 @@ class GridMixin:
                 )
         except Exception as e:
             print(f"persist cost summary column preferences failed: {e}")
+
+    def _v2_update_metrics_scope_button(self) -> None:
+        """Metrics scope button text follows the current UI language."""
+        from costflow.services.i18n import t
+
+        btn = getattr(self, "_v2_metrics_scope_btn", None)
+        if btn is None:
+            return
+        try:
+            from costflow.views.grid_columns import ViewMode
+
+            is_metrics = self._v2_view_mode == ViewMode.METRICS
+        except Exception:
+            is_metrics = False
+        btn.setVisible(is_metrics)
+        pids = getattr(self, "_v2_metrics_scope_pids", None)
+        if pids is None:
+            btn.setText(t("status.metrics_scope.all"))
+            btn.setStyleSheet("")
+        else:
+            btn.setText(t("status.metrics_scope.projects").format(count=len(pids)))
+            btn.setStyleSheet("color: #1a73e8; font-weight: bold;")
 
     def _v2_adjust_project_mapping(self, row_id: str) -> None:
         row = self._v2_grid_row_by_id(row_id)
