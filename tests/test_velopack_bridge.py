@@ -10,6 +10,8 @@ import pytest
 
 from costflow.services import velopack_bridge as vb
 
+pytestmark = pytest.mark.io
+
 
 def test_vp_download_uses_direct_full_before_vpk_when_no_base(monkeypatch, tmp_path):
     fake_vpk = tmp_path / "vpk.exe"

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from costflow.db import (
     AuditLogDAO,
     CellStateDAO,
@@ -25,6 +27,8 @@ from costflow.services.source_change_service import (
 )
 from costflow.services.sync_contracts import MutationContext
 from costflow.services.sync_engine import SyncEngine
+
+pytestmark = pytest.mark.sync
 
 
 class _MemoryServer:

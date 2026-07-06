@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import pytest
+
 from costflow.services.i18n import t
+
+pytestmark = pytest.mark.ui
 
 
 class _FakeClient:

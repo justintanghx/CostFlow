@@ -9,6 +9,8 @@ import os
 import tempfile
 import unittest
 
+import pytest
+
 from costflow.db import (
     SCHEMA_VERSION,
     ChangeLogDAO,
@@ -18,6 +20,8 @@ from costflow.db import (
     MasterDataMirrorDAO,
     WorkerRosterDAO,
 )
+
+pytestmark = pytest.mark.db
 
 ORG = "local"
 

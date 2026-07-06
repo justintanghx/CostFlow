@@ -158,7 +158,14 @@ def main_window(qapp, tmp_path, monkeypatch):
     try:
         yield window
     finally:
+        db = getattr(window, "_costflow_db", None)
         window.close()
+        qapp.processEvents()
+        if db is not None:
+            db.close()
+            window._costflow_db = None
+        window.deleteLater()
+        qapp.processEvents()
 
 
 @pytest.fixture

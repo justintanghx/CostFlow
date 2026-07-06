@@ -22,6 +22,7 @@ import pytest
 from costflow.services import update_apply as ua
 
 pytestmark = [
+    pytest.mark.io,
     pytest.mark.slow,
     pytest.mark.skipif(
         sys.platform != "win32",

@@ -1490,16 +1490,24 @@ Headless (offscreen) Qt suite under `tests/`, run with `pytest` + `pytest-qt`.
 **Policy:** never touch Playwright, xlwings, network or keyring in tests; mock
 or inject fakes per `conftest.py` patterns.
 
-Pytest markers are being adopted conservatively:
+### V1 layered test lanes
 
-- `unit`: pure logic / filesystem-light tests used by `scripts/check-fast.ps1`
-- `integration`: multi-module or persistence-backed tests outside the fast unit loop
-- `ui`: headless Qt / `MainWindow` / widget-driven tests
-- `slow`: intentionally long, oracle-style, or end-to-end tests excluded from fast loops
+CostFlow V1 test infrastructure keeps `powershell -File scripts/check.ps1` as
+the only full-repo gate, but adds narrower lanes for faster local feedback.
 
-`scripts/check-fast.ps1` currently runs `unit and not slow`, and automatically
-adds file-level xdist parallelism when `pytest-xdist` is installed in the local
-dev environment.
+- Registered pytest markers: `unit`, `db`, `ui`, `sync`, `io`, `slow`,
+  `timeout`.
+- `scripts/check-fast.ps1` is the fast lane. It runs `compileall`, then
+  `pytest -m "unit and not slow"` against an explicit whitelist of
+  high-confidence unit files, then `ruff` on that same whitelist. It is
+  intentionally narrower than the full gate and must not replace `check.ps1`.
+- `scripts/check-layer.ps1 -Layer <db|ui|sync|io>` provides starter layered
+  lanes for daily development. Each lane combines a marker expression with a
+  curated file list so the command scope is explicit and does not depend on
+  whole-repo marker completeness yet.
+- `scripts/test-inventory.ps1` outputs file counts, markers and heuristic risk
+  flags for audit work; `scripts/profile-tests.ps1` profiles selected slow test
+  files with per-file wall time and per-case duration output.
 
 ### Bug-fix acceptance discipline
 
@@ -1594,8 +1602,18 @@ python scripts/gen_docs.py
 # verify docs match code (no writes; used by check.ps1 / pre-commit / CI)
 python scripts/gen_docs.py --check
 
-# fast local gate (unit-marked tests; auto-parallel when pytest-xdist is installed)
-powershell -File scripts/check-fast.ps1
+# fast local feedback lane (explicit unit-file whitelist)
+powershell -ExecutionPolicy Bypass -File scripts/check-fast.ps1
+
+# layered starter lanes for focused local development
+powershell -ExecutionPolicy Bypass -File scripts/check-layer.ps1 -Layer db
+powershell -ExecutionPolicy Bypass -File scripts/check-layer.ps1 -Layer ui
+powershell -ExecutionPolicy Bypass -File scripts/check-layer.ps1 -Layer sync
+powershell -ExecutionPolicy Bypass -File scripts/check-layer.ps1 -Layer io
+
+# test audit helpers
+powershell -ExecutionPolicy Bypass -File scripts/test-inventory.ps1
+powershell -ExecutionPolicy Bypass -File scripts/profile-tests.ps1
 
 # faster sync-focused loop while developing sync fixes
 python -m pytest tests/test_sync_engine.py tests/test_sync_entity_flow.py tests/test_occ_multimachine_drill.py tests/test_multimachine_sync_drill.py tests/test_cell_state_mirror_drill.py tests/test_conflict_inbox.py
@@ -1620,6 +1638,10 @@ update them manually when behavior changes.
 `scripts/ci_check_pytest.py`, matching CI. Real test failures still fail the
 gate; a Python/Qt teardown exit-code glitch after all tests passed does not
 override the structured test report.
+
+`scripts/check-fast.ps1` and `scripts/check-layer.ps1` follow the same JUnit
+verification pattern, but they write reports to the temp directory and clean
+them up before exit so the worktree stays clean after local runs.
 
 Linting: `ruff` enforces `E/W/F/I/B/UP` strictly on `tests/`; the monolith-era
 modules carry advisory debt that is paid down as code is touched. Do not

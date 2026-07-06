@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import unittest
 
+import pytest
+
 from costflow.db import _normalize_master_name
 from costflow.project_map import Vendor, VendorResolution
 from costflow.services import vendor_scope_import as vsi
 from costflow.services.vendor_scope_import import plan_vendor_scope_import
+
+pytestmark = pytest.mark.unit
 
 
 def _vendors():

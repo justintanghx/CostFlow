@@ -6,8 +6,12 @@ owner 预算 Excel 金额带 $(如 "$40,141.50"), 原 _to_float 只去 "," 不�
 
 import unittest
 
+import pytest
+
 from costflow.services.project_views import _to_float as pv_to_float
 from costflow.views.presenter import _to_float as presenter_to_float
+
+pytestmark = pytest.mark.unit
 
 
 class ToFloatCurrencyTest(unittest.TestCase):

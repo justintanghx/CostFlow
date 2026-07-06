@@ -3,8 +3,12 @@
 import unittest
 from unittest import mock
 
+import pytest
+
 from costflow.services import construction_glossary as gl
 from costflow.services import translate
+
+pytestmark = pytest.mark.io
 
 
 class GlossaryTest(unittest.TestCase):

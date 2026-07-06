@@ -4,6 +4,7 @@ import unittest
 from datetime import date
 
 import pandas as pd
+import pytest
 from openpyxl import Workbook
 
 from costflow.db import CellStateDAO, Database, FlowTransactionDAO
@@ -18,6 +19,8 @@ from costflow.loader import (
     stable_record_id_from_flow_row,
 )
 from costflow.schema import COLUMN_KEYS, COLUMNS, TOTAL_SHEET_NAME, Record, record_id_for_key
+
+pytestmark = pytest.mark.io
 
 
 class LoaderHelperTest(unittest.TestCase):

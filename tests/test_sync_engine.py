@@ -12,8 +12,12 @@ contract purely from the local DB + queue:
 
 from __future__ import annotations
 
+import pytest
+
 from costflow.db import ConflictLogDAO, SyncQueueDAO, open_db
 from costflow.services.sync_engine import MAX_ATTEMPTS, SyncEngine
+
+pytestmark = pytest.mark.sync
 
 
 class _FakeCloud:

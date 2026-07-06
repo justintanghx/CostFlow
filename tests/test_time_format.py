@@ -2,7 +2,11 @@
 
 import unittest
 
+import pytest
+
 from costflow.services.time_format import beijing_str
+
+pytestmark = pytest.mark.unit
 
 
 class BeijingStrTest(unittest.TestCase):

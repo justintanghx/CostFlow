@@ -4,9 +4,12 @@ owner 要求：所有筛选都像 Excel/WPS，既能点行也能点 checkbox；�
 勾选(CheckState)是唯一口径，高亮选中不算勾选。
 """
 
+import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QAbstractItemView, QListWidgetItem
+
+pytestmark = pytest.mark.ui
 
 
 def _make(qapp):

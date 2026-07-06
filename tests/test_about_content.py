@@ -1,6 +1,10 @@
 """「软件信息」中英内容(costflow.about_content)单测 —— 纯函数, 无 Qt 依赖。"""
 
+import pytest
+
 from costflow import about_content as ac
+
+pytestmark = pytest.mark.unit
 
 
 def test_zh_en_same_structure():

@@ -13,11 +13,15 @@ Stucco 09-24→07-24 后: 09-00-0000 应 = Excel段值 − Stucco, 07-00-0000 �
 
 import unittest
 
+import pytest
+
 from costflow.views.presenter import (
     _cc_strict_under,
     _cc_under,
     _crossfence_budget_adjustments,
 )
+
+pytestmark = pytest.mark.unit
 
 
 def _row(budget, explicit, is_breakdown=False):

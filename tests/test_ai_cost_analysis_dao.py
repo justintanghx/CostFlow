@@ -12,8 +12,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from costflow.db import AICostAnalysisDAO, Database
 from costflow.services.sync_engine import MIRROR_ENTITIES
+
+pytestmark = pytest.mark.db
 
 ORG = "local"
 

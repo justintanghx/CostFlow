@@ -2,7 +2,11 @@
 
 import unittest
 
+import pytest
+
 from costflow.services.worker_roster_import import WorkerImportRow, parse_worker_rows
+
+pytestmark = pytest.mark.unit
 
 
 class ParseWorkerRowsTest(unittest.TestCase):

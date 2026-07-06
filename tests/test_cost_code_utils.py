@@ -1,6 +1,10 @@
 import unittest
 
+import pytest
+
 from costflow.services.cost_code_utils import looks_like_cost_code, normalise_cost_code
+
+pytestmark = pytest.mark.unit
 
 
 class CostCodeUtilsTest(unittest.TestCase):

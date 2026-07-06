@@ -2,8 +2,12 @@
 
 import unittest
 
+import pytest
+
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.services.worker_trade_codes import recognize_trade_code, recognize_worker_code
+
+pytestmark = pytest.mark.unit
 
 
 def _index() -> CostCodeIndex:

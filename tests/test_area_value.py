@@ -2,12 +2,16 @@
 
 import unittest
 
+import pytest
+
 from costflow.cost_logic import (
     BENCHMARK_AREA_TYPES,
     area_value,
     available_area_types,
     compute_area_metric,
 )
+
+pytestmark = pytest.mark.unit
 
 
 class AreaValueTest(unittest.TestCase):

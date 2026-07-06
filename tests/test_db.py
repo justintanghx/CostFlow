@@ -3,6 +3,8 @@ import sqlite3
 import tempfile
 import unittest
 
+import pytest
+
 from costflow.db import (
     SCHEMA_VERSION,
     AuditLogDAO,
@@ -15,6 +17,8 @@ from costflow.db import (
     SyncQueueDAO,
     open_db,
 )
+
+pytestmark = pytest.mark.db
 
 
 class DatabaseLightTest(unittest.TestCase):

@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from costflow.db import AuditLogDAO, ChangeLogDAO, Database
 from costflow.services.audit_sync import AUDIT_TABLE, AuditSyncService
+
+pytestmark = pytest.mark.sync
 
 
 class FakeServer:

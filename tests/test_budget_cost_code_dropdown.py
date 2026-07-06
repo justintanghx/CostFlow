@@ -4,11 +4,14 @@
 
 import unittest
 
+import pytest
 from PyQt6.QtCore import QModelIndex
 from PyQt6.QtWidgets import QAbstractItemView, QApplication, QStyleOptionViewItem, QWidget
 
 from costflow.views.budget_sheet import CostCodeComboDelegate
 from costflow.views.grid import FilterDropdownEditor
+
+pytestmark = pytest.mark.ui
 
 _app = QApplication.instance() or QApplication([])
 

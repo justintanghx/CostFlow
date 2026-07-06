@@ -1,5 +1,7 @@
 import unittest
 
+import pytest
+
 from costflow.services.formula_engine import (
     FormulaContext,
     FormulaError,
@@ -7,6 +9,8 @@ from costflow.services.formula_engine import (
     is_formula,
     safe_eval,
 )
+
+pytestmark = pytest.mark.unit
 
 
 class FormulaEngineTest(unittest.TestCase):
