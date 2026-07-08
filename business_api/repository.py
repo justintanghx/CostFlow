@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from .models import (
+    ClientDiagnosticItem,
+    ClientDiagnosticListResponse,
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
     ComputeJobListResponse,
@@ -101,6 +103,18 @@ class BusinessRepository(Protocol):
     ) -> ClientDiagnosticResponse:
         """Store a redacted client diagnostic event."""
 
+    async def list_client_diagnostics(
+        self,
+        *,
+        user_id: str = "",
+        component: str = "",
+        severity: str = "",
+        machine_id: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ClientDiagnosticListResponse:
+        """List redacted client diagnostic events for admin troubleshooting."""
+
     async def import_source(
         self,
         body: SourceImportRequest,
@@ -190,6 +204,9 @@ class StoredDiagnostic:
     severity: str
     component: str
     message: str
+    context: dict[str, object] = field(default_factory=dict)
+    redacted: bool = True
+    created_at: str = ""
     context_keys: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -572,10 +589,57 @@ class InMemoryBusinessRepository:
                     severity=body.severity,
                     component=body.component,
                     message=body.message,
+                    context=dict(body.context),
+                    redacted=body.redacted,
+                    created_at=datetime.now(UTC).isoformat(),
                     context_keys=context_keys,
                 )
             )
         return ClientDiagnosticResponse(diagnostics_id=diagnostics_id)
+
+    async def list_client_diagnostics(
+        self,
+        *,
+        user_id: str = "",
+        component: str = "",
+        severity: str = "",
+        machine_id: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ClientDiagnosticListResponse:
+        def _matches(item: StoredDiagnostic) -> bool:
+            if user_id and item.user_id != user_id:
+                return False
+            if component and item.component != component:
+                return False
+            if severity and item.severity != severity:
+                return False
+            if machine_id and str(item.context.get("machine_id") or "") != machine_id:
+                return False
+            return True
+
+        async with self._lock:
+            matching = [item for item in reversed(self.diagnostics) if _matches(item)]
+            page = matching[offset : offset + limit + 1]
+        return ClientDiagnosticListResponse(
+            items=[
+                ClientDiagnosticItem(
+                    diagnostics_id=item.diagnostics_id,
+                    operation_id=item.operation_id,
+                    user_id=item.user_id,
+                    severity=item.severity,
+                    component=item.component,
+                    message=item.message,
+                    context=dict(item.context),
+                    redacted=item.redacted,
+                    created_at=item.created_at,
+                )
+                for item in page[:limit]
+            ],
+            limit=limit,
+            offset=offset,
+            has_more=len(page) > limit,
+        )
 
     async def import_source(
         self,

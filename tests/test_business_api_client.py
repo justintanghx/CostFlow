@@ -49,6 +49,82 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["url"] == "https://example.test/business-api/read-models/projects"
     assert seen["headers"]["Authorization"] == "Bearer token-1"
     assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.0"
+    assert seen["headers"]["X-CostFlow-Operation-Id"]
+    assert seen["headers"]["X-CostFlow-Diagnostics-Id"]
+
+
+def test_business_api_client_uploads_api_request_diagnostics(monkeypatch) -> None:
+    events: list[dict[str, object]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "project_master",
+                    "snapshot_version": "project_master:abc",
+                    "generated_at": "2026-07-05T00:00:00+00:00",
+                    "scope": {},
+                    "payload": [],
+                }
+            ),
+        )
+
+    def upload_event_async(client, **kwargs):
+        events.append(kwargs)
+
+    from costflow.services import cloud_diagnostics
+
+    monkeypatch.setattr(cloud_diagnostics, "upload_event_async", upload_event_async)
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        version_provider=lambda: "2.2.0",
+        transport=transport,
+        diagnostics_enabled=True,
+    )
+
+    client.read_projects()
+
+    assert events[0]["component"] == "desktop.business_api"
+    assert events[0]["context"]["event_type"] == "api_request"
+    assert events[0]["context"]["path"] == "/read-models/projects"
+    assert events[0]["context"]["status"] == 200
+
+
+def test_business_api_client_records_client_diagnostic_without_recursive_event(monkeypatch) -> None:
+    calls: list[tuple[str, str, dict[str, str], bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        calls.append((method, url, headers, body))
+        return (200, '{"ok":true,"diagnostics_id":"diag-1"}')
+
+    def fail_upload_event_async(*args, **kwargs):
+        raise AssertionError("diagnostics upload should not recursively emit an API event")
+
+    from costflow.services import cloud_diagnostics
+
+    monkeypatch.setattr(cloud_diagnostics, "upload_event_async", fail_upload_event_async)
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    response = client.record_client_diagnostic(
+        {
+            "severity": "info",
+            "component": "desktop.test",
+            "message": "hello",
+            "context": {"machine_id": "m1"},
+            "redacted": True,
+        }
+    )
+
+    assert response["diagnostics_id"] == "diag-1"
+    assert calls[0][0] == "POST"
+    assert calls[0][1].endswith("/diagnostics/client-errors")
 
 
 def test_build_business_api_client_defaults_to_pinned_ca(tmp_path) -> None:

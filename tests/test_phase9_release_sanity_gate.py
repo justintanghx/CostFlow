@@ -108,6 +108,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[13].status == "pass"
     assert by_id[14].status == "pass"
     assert by_id[15].status == "pass"
+    assert by_id[16].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -199,3 +200,29 @@ def test_release_sanity_gate_fails_when_desktop_cloud_authority_can_fallback_to_
 
     assert check.status == "fail"
     assert "desktop cloud authority" in check.detail
+
+
+def test_release_sanity_gate_fails_when_cloud_diagnostics_ingestion_is_missing(
+    monkeypatch,
+) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "business_api_client.py":
+            return "def record_client_diagnostic(): pass"
+        if path.name == "cloud_diagnostics.py":
+            return "SENSITIVE_KEY_PARTS = ()"
+        if path.name == "app.py":
+            return "async def _record_auth_diagnostic(): pass"
+        if path.name == "models.py":
+            return "class ClientDiagnosticListResponse: pass"
+        if path.name == "error_guard.py":
+            return 'component="desktop.exception"'
+        if path.name == "perf_log.py":
+            return 'component="desktop.performance"'
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_cloud_diagnostics_ingestion_static()
+
+    assert check.status == "fail"
+    assert "cloud diagnostics/log ingestion" in check.detail

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -55,6 +57,7 @@ class BusinessApiClient:
         timeout: int = 30,
         verify_tls: bool = True,
         ca_cert: str | None = None,
+        diagnostics_enabled: bool | None = None,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
@@ -63,6 +66,9 @@ class BusinessApiClient:
         self._timeout = timeout
         self._verify_tls = verify_tls
         self._ca_cert = ca_cert
+        self._diagnostics_enabled = (
+            transport is None if diagnostics_enabled is None else diagnostics_enabled
+        )
 
     def is_available(self) -> bool:
         return bool(self._base_url and self._token())
@@ -177,6 +183,32 @@ class BusinessApiClient:
         encoded = urllib.parse.quote(str(report_id or "").strip(), safe="")
         return self._request("GET", f"/reports/{encoded}")
 
+    def record_client_diagnostic(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/diagnostics/client-errors", payload=payload)
+
+    def list_client_diagnostics(
+        self,
+        *,
+        user_id: str = "",
+        component: str = "",
+        severity: str = "",
+        machine_id: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        if user_id:
+            params.append(("user_id", str(user_id)))
+        if component:
+            params.append(("component", str(component)))
+        if severity:
+            params.append(("severity", str(severity)))
+        if machine_id:
+            params.append(("machine_id", str(machine_id)))
+        params.append(("limit", str(limit)))
+        params.append(("offset", str(offset)))
+        return self._request("GET", "/diagnostics/client-events", params=params)
+
     def _token(self) -> str:
         try:
             return str(self._token_provider() or "")
@@ -203,6 +235,8 @@ class BusinessApiClient:
             url = f"{url}?{query}"
         headers = {
             "X-CostFlow-Client-Version": self._version_provider(),
+            "X-CostFlow-Operation-Id": uuid.uuid4().hex,
+            "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
             "Content-Type": "application/json",
         }
         if token:
@@ -210,7 +244,29 @@ class BusinessApiClient:
         body = (
             json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         )
-        status, text = self._raw_request(method, url, headers=headers, body=body)
+        started = time.perf_counter()
+        status = 0
+        try:
+            status, text = self._raw_request(method, url, headers=headers, body=body)
+        except Exception as exc:
+            self._record_api_event(
+                method=method,
+                path=path,
+                status=0,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                operation_id=headers["X-CostFlow-Operation-Id"],
+                diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                error=type(exc).__name__,
+            )
+            raise
+        self._record_api_event(
+            method=method,
+            path=path,
+            status=status,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            operation_id=headers["X-CostFlow-Operation-Id"],
+            diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+        )
         return self._handle(status, text)
 
     def _raw_request(
@@ -255,6 +311,48 @@ class BusinessApiClient:
         if status == 503:
             raise BusinessApiUnavailable(detail or "business api read model is unavailable")
         raise BusinessApiError(detail or f"business api returned HTTP {status}")
+
+    def _record_api_event(
+        self,
+        *,
+        method: str,
+        path: str,
+        status: int,
+        elapsed_ms: float,
+        operation_id: str,
+        diagnostics_id: str,
+        error: str = "",
+    ) -> None:
+        if path.startswith("/diagnostics/"):
+            return
+        if not self._diagnostics_enabled:
+            return
+        try:
+            from . import cloud_diagnostics
+
+            severity = "info"
+            if error or status >= 500 or status == 0:
+                severity = "error"
+            elif status >= 400:
+                severity = "warning"
+            cloud_diagnostics.upload_event_async(
+                self,
+                severity=severity,
+                component="desktop.business_api",
+                message="business api request",
+                context={
+                    "event_type": "api_request",
+                    "method": method,
+                    "path": path,
+                    "status": status,
+                    "elapsed_ms": round(elapsed_ms, 2),
+                    "operation_id": operation_id,
+                    "diagnostics_id": diagnostics_id,
+                    "error": error,
+                },
+            )
+        except Exception:
+            pass
 
 
 def build_business_api_client(

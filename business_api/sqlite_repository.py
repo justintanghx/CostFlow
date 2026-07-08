@@ -34,6 +34,8 @@ from costflow.services.repository_adapters import (
 )
 
 from .models import (
+    ClientDiagnosticItem,
+    ClientDiagnosticListResponse,
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
     ComputeJobListResponse,
@@ -121,9 +123,7 @@ class SQLiteBusinessRepository:
                     user=user,
                     impact=impact,
                     entity_key=entity_key,
-                    guard_revisions=dict(
-                        _guard_revisions(body, primary_entity_key=entity_key)
-                    ),
+                    guard_revisions=dict(_guard_revisions(body, primary_entity_key=entity_key)),
                     audit_id=audit_id,
                     operation_id=operation_id,
                     diagnostics_id=diagnostics_id,
@@ -178,6 +178,72 @@ class SQLiteBusinessRepository:
                     ),
                 )
         return ClientDiagnosticResponse(diagnostics_id=diagnostics_id)
+
+    async def list_client_diagnostics(
+        self,
+        *,
+        user_id: str = "",
+        component: str = "",
+        severity: str = "",
+        machine_id: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ClientDiagnosticListResponse:
+        where = ["1 = 1"]
+        params: list[object] = []
+        if user_id:
+            where.append("user_id = ?")
+            params.append(user_id)
+        if component:
+            where.append("component = ?")
+            params.append(component)
+        if severity:
+            where.append("severity = ?")
+            params.append(severity)
+        params.extend([limit + 1, offset])
+        async with self._lock:
+            rows = self.db.fetchall(
+                f"""
+                SELECT diagnostics_id,
+                       operation_id,
+                       user_id,
+                       severity,
+                       component,
+                       message,
+                       context_json,
+                       redacted,
+                       created_at
+                FROM business_diagnostics
+                WHERE {" AND ".join(where)}
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                tuple(params),
+            )
+        items: list[ClientDiagnosticItem] = []
+        for row in rows:
+            context = _json_loads(row["context_json"], default={})
+            if machine_id and str(context.get("machine_id") or "") != machine_id:
+                continue
+            items.append(
+                ClientDiagnosticItem(
+                    diagnostics_id=str(row["diagnostics_id"] or ""),
+                    operation_id=str(row["operation_id"] or ""),
+                    user_id=str(row["user_id"] or ""),
+                    severity=str(row["severity"] or ""),
+                    component=str(row["component"] or ""),
+                    message=str(row["message"] or ""),
+                    context=dict(context),
+                    redacted=bool(row["redacted"]),
+                    created_at=str(row["created_at"] or ""),
+                )
+            )
+        return ClientDiagnosticListResponse(
+            items=items[:limit],
+            limit=limit,
+            offset=offset,
+            has_more=len(items) > limit,
+        )
 
     async def import_source(
         self,

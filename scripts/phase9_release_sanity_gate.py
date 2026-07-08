@@ -769,6 +769,100 @@ def _check_legacy_accounts_force_password_change(artifact_dir: Path) -> GateChec
     )
 
 
+def _check_cloud_diagnostics_ingestion_static() -> GateCheck:
+    client = _read_text(ROOT / "costflow" / "services" / "business_api_client.py")
+    diagnostics = _read_text(ROOT / "costflow" / "services" / "cloud_diagnostics.py")
+    app = _read_text(ROOT / "business_api" / "app.py")
+    models = _read_text(ROOT / "business_api" / "models.py")
+    error_guard = _read_text(ROOT / "costflow" / "services" / "error_guard.py")
+    perf_log = _read_text(ROOT / "costflow" / "services" / "perf_log.py")
+    client_tests = _read_text(ROOT / "tests" / "test_business_api_client.py")
+    api_tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    diagnostics_tests = _read_text(ROOT / "tests" / "test_cloud_diagnostics.py")
+    required = [
+        (
+            "business_api_client.py",
+            "def record_client_diagnostic",
+            client,
+        ),
+        (
+            "business_api_client.py",
+            "def list_client_diagnostics",
+            client,
+        ),
+        (
+            "business_api_client.py",
+            "upload_event_async",
+            client,
+        ),
+        (
+            "cloud_diagnostics.py",
+            "SENSITIVE_KEY_PARTS",
+            diagnostics,
+        ),
+        (
+            "cloud_diagnostics.py",
+            "cloud_diagnostics_queue.jsonl",
+            diagnostics,
+        ),
+        (
+            "app.py",
+            "async def _record_auth_diagnostic",
+            app,
+        ),
+        (
+            "app.py",
+            '@app.get("/diagnostics/client-events"',
+            app,
+        ),
+        (
+            "models.py",
+            "ClientDiagnosticListResponse",
+            models,
+        ),
+        (
+            "error_guard.py",
+            'component="desktop.exception"',
+            error_guard,
+        ),
+        (
+            "perf_log.py",
+            'component="desktop.performance"',
+            perf_log,
+        ),
+        (
+            "test_business_api_client.py",
+            "test_business_api_client_uploads_api_request_diagnostics",
+            client_tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_records_login_failures_as_diagnostics",
+            api_tests,
+        ),
+        (
+            "test_cloud_diagnostics.py",
+            "test_cloud_diagnostics_redacts_sensitive_context",
+            diagnostics_tests,
+        ),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            16,
+            "cloud_diagnostics_ingestion_ready",
+            "cloud diagnostics/log ingestion is not fully wired for release",
+            expected="client upload, auth diagnostics, admin query, redaction, local queue and tests",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        16,
+        "cloud_diagnostics_ingestion_ready",
+        "client/API/login/error/performance diagnostics have cloud ingestion wiring and tests",
+        evidence="business_api/app.py; costflow/services/business_api_client.py; costflow/services/cloud_diagnostics.py; tests/test_cloud_diagnostics.py",
+    )
+
+
 def build_gate_report(
     *,
     plan_dir: Path,
@@ -797,6 +891,7 @@ def build_gate_report(
         _check_legacy_accounts_force_password_change(artifact_dir),
         _check_legacy_local_ui_not_wired_static(),
         _check_desktop_cloud_authority_fail_closed_static(),
+        _check_cloud_diagnostics_ingestion_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

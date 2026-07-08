@@ -7,7 +7,6 @@ import sys
 import threading
 import traceback
 from datetime import datetime
-from typing import Optional
 
 _showing_error = False
 _log_dir = ""
@@ -103,6 +102,24 @@ def log_exception(exc: BaseException, context: str = "") -> str:
     text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {context}\n{text}\n")
+    try:
+        from . import cloud_diagnostics
+
+        client = cloud_diagnostics.active_client()
+        if client is not None:
+            cloud_diagnostics.upload_event_async(
+                client,
+                severity="error",
+                component="desktop.exception",
+                message=type(exc).__name__,
+                context={
+                    "event_type": "exception",
+                    "context": context,
+                    "local_log": os.path.basename(path),
+                },
+            )
+    except Exception:
+        pass
     return path
 
 

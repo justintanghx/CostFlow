@@ -16,6 +16,7 @@ from .config import Settings
 from .impact import ImpactGraph
 from .models import (
     ApiError,
+    ClientDiagnosticListResponse,
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
     ComputeJobListResponse,
@@ -120,6 +121,45 @@ def _require_admin_access(user: UserContext, *, feature: str) -> None:
             "message": f"{feature} currently requires admin access",
         },
     )
+
+
+async def _record_auth_diagnostic(
+    request: Request,
+    *,
+    username: str,
+    outcome: str,
+    severity: str,
+    message: str,
+    retry_after_seconds: int = 0,
+) -> None:
+    repository: BusinessRepository = request.app.state.repository
+    operation_id, diagnostics_id = _ids(request)
+    try:
+        await repository.record_client_diagnostic(
+            ClientDiagnosticRequest(
+                severity=severity,
+                component="auth.login",
+                message=message,
+                context={
+                    "event_type": "login",
+                    "outcome": outcome,
+                    "username": str(username or "").strip(),
+                    "ip_address": _client_ip(request),
+                    "client_version": request.headers.get("x-costflow-client-version", ""),
+                    "retry_after_seconds": retry_after_seconds,
+                },
+                redacted=True,
+            ),
+            user=UserContext(
+                user_id=f"auth:{str(username or '').strip() or 'unknown'}",
+                role="system",
+                display_name="auth",
+            ),
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+    except Exception:
+        pass
 
 
 def _error_payload(
@@ -331,6 +371,14 @@ def create_app(
         if lockout is not None:
             decision = lockout.check(username=body.username, ip_address=ip_address)
             if decision.locked:
+                await _record_auth_diagnostic(
+                    request,
+                    username=body.username,
+                    outcome="locked",
+                    severity="warning",
+                    message="login temporarily locked",
+                    retry_after_seconds=decision.retry_after_seconds,
+                )
                 raise HTTPException(
                     status_code=429,
                     detail={
@@ -345,6 +393,14 @@ def create_app(
             if lockout is not None:
                 decision = lockout.record_failure(username=body.username, ip_address=ip_address)
                 if decision.locked:
+                    await _record_auth_diagnostic(
+                        request,
+                        username=body.username,
+                        outcome="locked",
+                        severity="warning",
+                        message="login temporarily locked",
+                        retry_after_seconds=decision.retry_after_seconds,
+                    )
                     raise HTTPException(
                         status_code=429,
                         detail={
@@ -353,12 +409,26 @@ def create_app(
                         },
                         headers={"Retry-After": str(decision.retry_after_seconds)},
                     ) from exc
+            await _record_auth_diagnostic(
+                request,
+                username=body.username,
+                outcome="rejected",
+                severity="warning",
+                message="login rejected",
+            )
             raise HTTPException(
                 status_code=401,
                 detail={"code": "login_rejected", "message": "username or password is incorrect"},
             ) from exc
         if lockout is not None:
             lockout.record_success(username=body.username, ip_address=ip_address)
+        await _record_auth_diagnostic(
+            request,
+            username=body.username,
+            outcome="succeeded",
+            severity="info",
+            message="login succeeded",
+        )
         return token
 
     @app.get("/auth/me", response_model=UserContext)
@@ -467,6 +537,27 @@ def create_app(
             user=user,
             operation_id=operation_id,
             diagnostics_id=diagnostics_id,
+        )
+
+    @app.get("/diagnostics/client-events", response_model=ClientDiagnosticListResponse)
+    async def list_client_diagnostics(
+        user_id: str = Query(default=""),
+        component: str = Query(default=""),
+        severity: str = Query(default=""),
+        machine_id: str = Query(default=""),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        user: UserContext = Depends(_require_user),
+    ) -> ClientDiagnosticListResponse:
+        _require_admin_access(user, feature="client diagnostics")
+        repository: BusinessRepository = app.state.repository
+        return await repository.list_client_diagnostics(
+            user_id=user_id,
+            component=component,
+            severity=severity,
+            machine_id=machine_id,
+            limit=limit,
+            offset=offset,
         )
 
     @app.get("/read-models/projects", response_model=ReadModelEnvelope)

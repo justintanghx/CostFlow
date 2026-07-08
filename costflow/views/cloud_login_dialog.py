@@ -96,8 +96,7 @@ class CloudLoginDialog(QDialog):
         outer.addLayout(adv_form)
 
         btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel,
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             parent=self,
         )
         btns.button(QDialogButtonBox.StandardButton.Ok).setText(_lbl("登录"))
@@ -120,16 +119,17 @@ class CloudLoginDialog(QDialog):
 
     def _account_creation_disabled_notice(self) -> None:
         QMessageBox.information(
-            self, "注册",
+            self,
+            "注册",
             "注册功能将在后续版本接入。当前请联系管理员开通 Supabase 账号。",
         )
 
     def _on_login(self) -> None:
         if self._client is None:
             QMessageBox.information(
-                self, "云端同步",
-                "云端同步功能开发中，敬请期待。\n"
-                "（需要先安装 supabase Python 包并配置项目地址）",
+                self,
+                "云端同步",
+                "云端同步功能开发中，敬请期待。\n（需要先安装 supabase Python 包并配置项目地址）",
             )
             self.accept()
             return
@@ -146,9 +146,7 @@ class CloudLoginDialog(QDialog):
         email = self.edt_email.text().strip()
         pwd = self.edt_password.text()
         if not email or not pwd:
-            QMessageBox.information(
-                self, "请填写", "请同时填写邮箱与密码后再登录。"
-            )
+            QMessageBox.information(self, "请填写", "请同时填写邮箱与密码后再登录。")
             return
 
         try:
@@ -248,9 +246,7 @@ class LoginForm(QWidget):
             pix = QPixmap(asset_path("logo.png"))
             if not pix.isNull():
                 logo = QLabel(self)
-                logo.setPixmap(
-                    pix.scaledToHeight(24, Qt.TransformationMode.SmoothTransformation)
-                )
+                logo.setPixmap(pix.scaledToHeight(24, Qt.TransformationMode.SmoothTransformation))
                 header.addWidget(logo)
         except Exception:
             pass
@@ -409,9 +405,34 @@ class LoginForm(QWidget):
             return
         self.btn_login.setEnabled(True)
         if ok:
+            try:
+                from costflow.services import cloud_diagnostics
+                from costflow.services.business_api_client import (
+                    build_business_api_client_from_cloud,
+                )
+
+                diagnostics_client = build_business_api_client_from_cloud(
+                    getattr(self._client, "db", None),
+                    self._client,
+                )
+                cloud_diagnostics.set_active_client(diagnostics_client)
+                cloud_diagnostics.upload_event_async(
+                    diagnostics_client,
+                    severity="info",
+                    component="desktop.login",
+                    message="desktop login succeeded",
+                    context={
+                        "event_type": "login",
+                        "outcome": "succeeded",
+                        "username": username,
+                    },
+                )
+            except Exception:
+                pass
             self.submitted.emit()
         else:
             self._error("用户名或密码不正确。")
+
 
 class LoginGateDialog(QDialog):
     """登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。

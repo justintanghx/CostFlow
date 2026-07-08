@@ -2123,6 +2123,63 @@ def test_business_api_accepts_redacted_client_diagnostics() -> None:
     assert repo.diagnostics[0].context_keys == ("row_id", "table")
 
 
+def test_business_api_records_login_failures_as_diagnostics() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+
+    response = client.post(
+        "/auth/login",
+        headers={
+            "X-CostFlow-Client-Version": "2.2.0",
+            "X-CostFlow-Operation-Id": "op-login",
+            "X-CostFlow-Diagnostics-Id": "diag-login",
+        },
+        json={"username": "bad", "password": "bad"},
+    )
+
+    assert response.status_code == 401
+    event = repo.diagnostics[0]
+    assert event.component == "auth.login"
+    assert event.severity == "warning"
+    assert event.operation_id == "op-login"
+    assert event.diagnostics_id == "diag-login"
+    assert event.context["outcome"] == "rejected"
+    assert "password" not in event.context
+
+
+def test_business_api_admin_lists_client_diagnostics_and_editor_is_denied() -> None:
+    app = _app()
+    client = TestClient(app)
+
+    create = client.post(
+        "/diagnostics/client-errors",
+        headers=_headers(),
+        json={
+            "severity": "error",
+            "component": "desktop.business_api",
+            "message": "request failed",
+            "context": {"machine_id": "machine-1", "app_version": "2.2.0"},
+            "redacted": True,
+        },
+    )
+    assert create.status_code == 200
+
+    denied = client.get("/diagnostics/client-events", headers=_headers())
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "admin_access_required"
+
+    listed = client.get(
+        "/diagnostics/client-events?machine_id=machine-1",
+        headers=_admin_headers(),
+    )
+
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["items"][0]["component"] == "desktop.business_api"
+    assert body["items"][0]["context"]["app_version"] == "2.2.0"
+
+
 def test_business_api_report_snapshot_roundtrip() -> None:
     client = _client()
 

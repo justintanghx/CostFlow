@@ -12,6 +12,8 @@ import uuid
 from datetime import UTC, datetime
 
 from .models import (
+    ClientDiagnosticItem,
+    ClientDiagnosticListResponse,
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
     ComputeJobListResponse,
@@ -282,6 +284,76 @@ class PostgresBusinessRepository:
                     ),
                 )
         return ClientDiagnosticResponse(diagnostics_id=diagnostics_id)
+
+    async def list_client_diagnostics(
+        self,
+        *,
+        user_id: str = "",
+        component: str = "",
+        severity: str = "",
+        machine_id: str = "",
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ClientDiagnosticListResponse:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        where = ["true"]
+        params: list[object] = []
+        if user_id:
+            where.append("user_id = %s")
+            params.append(user_id)
+        if component:
+            where.append("component = %s")
+            params.append(component)
+        if severity:
+            where.append("severity = %s")
+            params.append(severity)
+        if machine_id:
+            where.append("context ->> 'machine_id' = %s")
+            params.append(machine_id)
+        params.extend([limit + 1, offset])
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    select diagnostics_id,
+                           operation_id,
+                           user_id,
+                           severity,
+                           component,
+                           message,
+                           context,
+                           redacted,
+                           created_at
+                    from business_diagnostics
+                    where {" and ".join(where)}
+                    order by created_at desc
+                    limit %s offset %s
+                    """,
+                    params,
+                )
+                rows = await cur.fetchall()
+        return ClientDiagnosticListResponse(
+            items=[
+                ClientDiagnosticItem(
+                    diagnostics_id=str(row["diagnostics_id"] or ""),
+                    operation_id=str(row["operation_id"] or ""),
+                    user_id=str(row["user_id"] or ""),
+                    severity=str(row["severity"] or ""),
+                    component=str(row["component"] or ""),
+                    message=str(row["message"] or ""),
+                    context=dict(row["context"] or {}),
+                    redacted=bool(row["redacted"]),
+                    created_at=str(row["created_at"] or ""),
+                )
+                for row in rows[:limit]
+            ],
+            limit=limit,
+            offset=offset,
+            has_more=len(rows) > limit,
+        )
 
     async def import_source(
         self,

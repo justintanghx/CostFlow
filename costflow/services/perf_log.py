@@ -59,6 +59,24 @@ def emit(label: str, ms: float | None = None, **fields) -> None:
     except Exception:
         pass
     write(line)
+    try:
+        from . import cloud_diagnostics
+
+        client = cloud_diagnostics.active_client()
+        if client is not None:
+            cloud_diagnostics.upload_event_async(
+                client,
+                severity="info",
+                component="desktop.performance",
+                message=str(label or "perf"),
+                context={
+                    "event_type": "performance",
+                    "elapsed_ms": ms,
+                    "fields": fields,
+                },
+            )
+    except Exception:
+        pass
 
 
 def write(line: str) -> None:

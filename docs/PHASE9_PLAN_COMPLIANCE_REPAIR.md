@@ -10,7 +10,7 @@ cutover packet remains `packet_ready=false` and `acceptance_ready=false`
 because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
 user-approved waiver, not a pass.
 
-The current source baseline is:
+The P0-1 reproducible source baseline is:
 
 ```text
 84c521a2 Capture Phase 9 cloud cutover source baseline
@@ -128,11 +128,9 @@ Current residual risk:
 
 Continue in this order:
 
-1. P0-5: implement full cloud diagnostics/log ingestion for version, API,
-   login, operation, error, security, and performance evidence.
-2. P0-6/P0-7: complete server-side auth/session/security closure, including
+1. P0-6/P0-7: complete server-side auth/session/security closure, including
    business-api login facade and step-up sensitive-operation verification.
-3. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
+2. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
    enforcement, and cloud job execution for long-running business work.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
@@ -168,3 +166,49 @@ Current residual risk:
 - This closes the user-visible P0-4 regression shown in the screenshot. It does
   not complete P0-10 cloud job execution for every long-running local compute
   path; that remains a separate P0 item.
+
+## P0-5 Cloud Diagnostics / Log Ingestion
+
+Status: complete for the code-level ingestion path and release-gate coverage.
+
+Implementation:
+
+- The business API now records login success, login rejection and temporary
+  lockout attempts as redacted diagnostics on the server-side `/auth/login`
+  path. Passwords and tokens are not written to the diagnostics context.
+- Authenticated desktop clients can upload redacted structured diagnostics
+  through `POST /diagnostics/client-errors`.
+- Admin users can query diagnostics through
+  `GET /diagnostics/client-events`; ordinary users are denied.
+- `BusinessApiClient` now sends `X-CostFlow-Operation-Id` and
+  `X-CostFlow-Diagnostics-Id` on API calls and asynchronously records
+  request metadata for normal business API requests.
+- `costflow.services.cloud_diagnostics` adds a stable per-install
+  `machine_id`, app version/platform context, secret/path redaction and a
+  short-term local JSONL queue for failed uploads.
+- Desktop login success registers the authenticated diagnostics client and
+  uploads a `desktop.login` event. `error_guard.log_exception()` and
+  `perf_log.emit()` upload redacted `desktop.exception` and
+  `desktop.performance` events when an authenticated diagnostics client is
+  available.
+
+Gate coverage:
+
+- `tests/test_business_api_contracts.py` covers login diagnostics, diagnostic
+  submission and admin-only diagnostics listing.
+- `tests/test_business_api_client.py` covers diagnostic headers, API request
+  metadata upload and non-recursive diagnostic upload.
+- `tests/test_cloud_diagnostics.py` covers redaction, failed-upload queueing
+  and queue flush.
+- `scripts/phase9_release_sanity_gate.py` includes check 16:
+  `cloud_diagnostics_ingestion_ready`.
+
+Current residual risk:
+
+- This is a structured cloud diagnostics path, not a raw full-file log upload.
+  That is intentional for Phase 9A: it gives administrators user/machine/version
+  and request/error/performance facts without uploading secrets, local database
+  files or broad business data. P0-7 still needs to finish routing the desktop
+  login itself through `business_api`; until then, server-side login diagnostics
+  are complete for `/auth/login`, while the desktop login path still has a
+  historical direct-Auth route to be removed in P0-7.

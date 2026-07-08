@@ -150,6 +150,26 @@ class ClientDiagnosticResponse(BaseModel):
     accepted: bool = True
 
 
+class ClientDiagnosticItem(BaseModel):
+    diagnostics_id: str
+    operation_id: str
+    user_id: str
+    severity: str
+    component: str
+    message: str
+    context: dict[str, Any] = Field(default_factory=dict)
+    redacted: bool = True
+    created_at: str = ""
+
+
+class ClientDiagnosticListResponse(BaseModel):
+    ok: Literal[True] = True
+    items: list[ClientDiagnosticItem] = Field(default_factory=list)
+    limit: int = 100
+    offset: int = 0
+    has_more: bool = False
+
+
 class QueueCounts(BaseModel):
     queued: int = 0
     running: int = 0
