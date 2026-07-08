@@ -981,3 +981,47 @@ Current residual risk:
 - P0-8 is complete for the current Business API business-write endpoints. It
   does not close the separate admin-management API audit/MFA/permission items;
   those remain tracked under P0-5/P0-6.
+
+## Pending Runtime Confirmations
+
+Status: waiting for explicit user confirmation before any new runtime code,
+server deployment, rebuild, signing, COS upload, Velopack promote, or
+same-version 2.2.0 replacement.
+
+Decision packet:
+
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_confirmation_packet_20260709.md`
+
+The current post-release truth boundary is:
+
+- Official 2.2.0 remains the already promoted package tied to commit
+  `265c93fef12035a72bce302b5893c74e7985a879` and tag
+  `v2.2.0-phase9`.
+- Current HEAD contains post-release documentation and planning updates. It is
+  not itself the released package source unless a new release/provenance cycle
+  is explicitly approved.
+- Strict server-side raw Excel upload/parsing is a future P0-10 hardening slice
+  until the user confirms whether it should be patched into same-version 2.2.0
+  or deferred to the next runtime train.
+- Clean VM / Sandbox / Hyper-V / remote two-machine acceptance and the final
+  repeat full `scripts/check.ps1` remain explicit Phase 9A waivers, not pass
+  evidence.
+
+Required confirmations before implementing strict raw-file upload:
+
+1. Release line: same-version 2.2.0 replacement or later runtime train.
+2. Endpoint: approval to add `POST /source/import-file`.
+3. Dependencies: approval to include minimal Excel parser dependencies in the
+   `business_api` container.
+4. Upload limit: recommended default is 50 MB unless the user chooses another
+   value.
+5. Raw retention: recommended default is hash/report-only retention, with raw
+   temporary files deleted after parse/import.
+6. Lark/Ramp browser boundary: local browser acquisition remains allowed; when
+   a real file is downloaded, upload it to `business_api`; normalized browser
+   output remains an explicit interim boundary until a real connector exists.
+7. Turnstile: keep for Phase 9B web/domain/account-request surfaces rather than
+   current desktop login.
+8. Verification: any new runtime/package change requires targeted tests,
+   documentation checks, release sanity evidence and package provenance before
+   promote.
